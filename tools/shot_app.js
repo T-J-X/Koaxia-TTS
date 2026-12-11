@@ -8,7 +8,8 @@
  *                          [--out DIR] [--scale N]
  *
  * Defaults: every state and every tab, 1224x700 (the window), scale 1, DIR .ui-shots/app under the repo root
- * (git-ignored). Each picture is DIR/<state>-<tab>.png.
+ * (git-ignored). Each picture is DIR/<state>-<tab>.png. The tray menu window (tray.html) is shot too, at the
+ * size it asks the host for: DIR/tray-<state>.png, and the quit question as DIR/tray-confirm.png.
  *
  * The page is served the way the exe serves it: from http://tauri.localhost/, with app/ui at the root and the
  * art listed in app/shell/ui-assets.txt from install/assets under assets/ (as app/shell/build.rs stages it).
@@ -109,10 +110,11 @@ async function main() {
   const saved = [];
   const browser = await chromium.launch();
 
-  async function shoot(state, tab) {
-    const label = `${state}-${tab}`;
+  async function shoot(state, tab, mode) {
+    const tray = Boolean(mode);
+    const label = tray ? (mode === 'confirm' ? 'tray-confirm' : `tray-${state}`) : `${state}-${tab}`;
     const context = await browser.newContext({
-      viewport: { width: WIDTH, height: HEIGHT },
+      viewport: tray ? { width: 460, height: 420 } : { width: WIDTH, height: HEIGHT },
       deviceScaleFactor: opts.scale,
     });
     const page = await context.newPage();
@@ -143,6 +145,18 @@ async function main() {
     });
 
     try {
+      if (tray) {
+        // The window is transparent round its card: a plain dark desktop behind it.
+        await page.goto(`${ORIGIN}/tray.html?state=${state}&mode=${mode}`, { waitUntil: 'load' });
+        await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.tray, null, { timeout: 15000 });
+        await page.evaluate(() => document.fonts.ready);
+        await page.addStyleTag({ content: 'html { background: #1d2740 !important; }' });
+        const size = await page.evaluate(() => window.__kafkaMock.tray);
+        const file = path.join(opts.out, `${label}.png`);
+        await page.screenshot({ path: file, animations: 'disabled', clip: { x: 0, y: 0, width: size.width, height: size.height } });
+        saved.push(file);
+        return;
+      }
       await page.goto(`${ORIGIN}/index.html?state=${state}&tab=${tab}`, { waitUntil: 'load' });
       await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
       await page.evaluate(() => document.fonts.ready);
@@ -165,7 +179,9 @@ async function main() {
   try {
     for (const state of opts.states) {
       for (const tab of opts.tabs) await shoot(state, tab);
+      await shoot(state, null, 'menu');
     }
+    await shoot(opts.states[0], null, 'confirm');
   } finally {
     await browser.close();
   }
