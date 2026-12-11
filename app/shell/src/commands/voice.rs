@@ -1,3 +1,312 @@
-//! The Voice tab: test lines through the exe's speak mode, Stop (C3).
+//! The Voice tab and the frame's own commands: the player's name (`PlayerName`), the voice's name, speaking
+//! a test line through the exe's speak mode and stopping it, the footer's bridge summary, and the Setup
+//! Guide.
+//!
+//! Speaking: [`speak`] runs this exe again as `--speak --voice <name> --text <line>` (hidden), which
+//! speaks through SAPI and exits ([`speak_mode`]); the bridge DLL is only ever loaded into that process.
+//! While it runs, a thread reads its sound level and emits [`LEVEL_EVENT`] every 65 ms, then
+//! [`DONE_EVENT`] once it has ended (spoken, failed, or stopped).
 
-super::area_commands![];
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use kafka_app_core::health::{self, BridgeSummary};
+use kafka_app_core::paths;
+use kafka_app_core::speech::{self, SpeakExit, SpeakRequest};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Runtime, State};
+
+use crate::host::HostState;
+
+super::area_commands![voice_info, set_player_name, speak, stop_speaking, bridge_summary, open_guide];
+
+/// `{ id, level }` while a line is spoken: how loud she is now (0..1).
+pub const LEVEL_EVENT: &str = "voice://level";
+/// `{ id, secs, outcome }` once it has ended: `spoken`, `default_voice`, `failed` or `stopped`.
+pub const DONE_EVENT: &str = "voice://done";
+
+/// The line being spoken: its process, and whether Stop ended it.
+struct Speaking {
+    id: u64,
+    child: Child,
+    stopped: bool,
+}
+
+static SPEAKING: Mutex<Option<Speaking>> = Mutex::new(None);
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Serialize)]
+pub struct VoiceInfo {
+    /// The saved name as the greeting says it (empty: none saved).
+    player_name: String,
+    /// The SAPI voice WoW picks (`Spoken Players Kafka`), named by its token.
+    voice_name: String,
+    token_key: String,
+}
+
+/// The player's name and the voice's name, from the registry.
+#[tauri::command(async)]
+fn voice_info() -> VoiceInfo {
+    let (saved, token_key, voice_name) = read_voice_settings();
+    VoiceInfo { player_name: health::clean_player_name(&saved.unwrap_or_default()), voice_name, token_key }
+}
+
+#[derive(Serialize)]
+pub struct SavedName {
+    /// The name as it was saved (cleaned: `kafka_app_core::health::clean_player_name`).
+    name: String,
+}
+
+/// Cleans and saves the player's name (`HKCU\SOFTWARE\KafkaTTS\PlayerName`).
+#[tauri::command(async)]
+fn set_player_name(name: String) -> Result<SavedName, String> {
+    let name = health::clean_player_name(&name);
+    save_player_name(&name).map_err(|e| format!("the name was not saved: {e}"))?;
+    Ok(SavedName { name })
+}
+
+#[derive(Serialize)]
+pub struct Started {
+    id: u64,
+}
+
+#[derive(Clone, Serialize)]
+struct Level {
+    id: u64,
+    level: f64,
+}
+
+#[derive(Clone, Serialize)]
+struct Done {
+    id: u64,
+    secs: f64,
+    outcome: &'static str,
+}
+
+/// Speaks `text` with the Kafka voice through the speak mode. A line already being spoken is stopped first.
+#[tauri::command(async)]
+fn speak<R: Runtime>(app: AppHandle<R>, text: String) -> Result<Started, String> {
+    let text = speech::speakable(&text).ok_or("there is nothing to say")?;
+    let (_, _, voice) = read_voice_settings();
+    let exe = std::env::current_exe().map_err(|e| format!("the app cannot find itself: {e}"))?;
+    stop_current();
+    let child = spawn_hidden(&exe, &speech::speak_args(&SpeakRequest { voice, text }))
+        .map_err(|e| format!("the speak mode did not start: {e}"))?;
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let pid = child.id();
+    *SPEAKING.lock().map_err(|_| "the speech state is broken")? = Some(Speaking { id, child, stopped: false });
+    std::thread::Builder::new()
+        .name("speech-level".into())
+        .spawn(move || follow(app, id, pid))
+        .map_err(|e| format!("the speech meter did not start: {e}"))?;
+    Ok(Started { id })
+}
+
+/// Stops the line being spoken (Esc, the Stop button). False when nothing was being spoken.
+#[tauri::command(async)]
+fn stop_speaking() -> bool {
+    stop_current()
+}
+
+/// What the footer says about WoW and the bridge's last line (`%LOCALAPPDATA%\KafkaTTS\bridge.log`).
+#[tauri::command(async)]
+fn bridge_summary() -> BridgeSummary {
+    health::read_bridge_summary(&paths::data_dir().join("bridge.log"))
+}
+
+/// Opens the Setup Guide (`tutorial.html` in the install folder) in the browser.
+#[tauri::command(async)]
+fn open_guide(host: State<'_, HostState>) -> Result<(), String> {
+    let guide = guide_candidates(&host.install_dir)
+        .into_iter()
+        .find(|p| p.is_file())
+        .ok_or("the Setup Guide (tutorial.html) is not in the install folder")?;
+    super::app::open_in_browser(&guide.to_string_lossy()).map_err(|e| format!("the browser did not open: {e}"))
+}
+
+/// Where the guide may be: the install folder (the installed kit), or `install\` beside it (a checkout).
+fn guide_candidates(install_dir: &Path) -> Vec<PathBuf> {
+    let mut out = vec![install_dir.join("tutorial.html"), install_dir.join("install").join("tutorial.html")];
+    if let Some(parent) = install_dir.parent() {
+        out.push(parent.join("tutorial.html"));
+        out.push(parent.join("install").join("tutorial.html"));
+    }
+    out
+}
+
+/// Ends the line being spoken; it is reported as stopped. True when one was.
+fn stop_current() -> bool {
+    let Ok(mut guard) = SPEAKING.lock() else { return false };
+    let Some(speaking) = guard.as_mut() else { return false };
+    if speaking.stopped || !matches!(speaking.child.try_wait(), Ok(None)) {
+        return false;
+    }
+    speaking.stopped = true;
+    let _ = speaking.child.kill();
+    true
+}
+
+/// Emits the level of line `id` every tick until its process ends, then how it ended.
+fn follow<R: Runtime>(app: AppHandle<R>, id: u64, pid: u32) {
+    let started = Instant::now();
+    let mut meter = Meter::new(pid);
+    let mut tick: u64 = 0;
+    let outcome = loop {
+        let ended = {
+            let Ok(mut guard) = SPEAKING.lock() else { break "failed" };
+            match guard.as_mut().filter(|s| s.id == id) {
+                // A newer line took its place (it was stopped first).
+                None => Some("stopped"),
+                Some(s) => match s.child.try_wait() {
+                    Ok(None) => None,
+                    Ok(Some(status)) => Some(if s.stopped { "stopped" } else { outcome(status.code()) }),
+                    Err(_) => Some("failed"),
+                },
+            }
+        };
+        if let Some(outcome) = ended {
+            break outcome;
+        }
+        let level = speech::speech_level(meter.peak(), tick);
+        let _ = app.emit(LEVEL_EVENT, Level { id, level });
+        tick += 1;
+        std::thread::sleep(Duration::from_millis(speech::LEVEL_TICK_MS));
+    };
+    if let Ok(mut guard) = SPEAKING.lock()
+        && guard.as_ref().is_some_and(|s| s.id == id)
+    {
+        *guard = None;
+    }
+    let secs = (started.elapsed().as_secs_f64() * 10.0).round() / 10.0;
+    let _ = app.emit(DONE_EVENT, Done { id, secs, outcome });
+}
+
+fn outcome(code: Option<i32>) -> &'static str {
+    match code.and_then(SpeakExit::from_code) {
+        Some(SpeakExit::Spoken) => "spoken",
+        Some(SpeakExit::DefaultVoice) => "default_voice",
+        _ => "failed",
+    }
+}
+
+/// The speak mode (`--speak ...` as the first argument): speaks the line and exits with a
+/// [`SpeakExit`] code. Returns without doing anything when the exe was not started in this mode.
+/// `main` calls it first, before the single instance check and the window.
+pub fn speak_mode() {
+    let Some(parsed) = speech::parse_speak_args(std::env::args_os().skip(1)) else { return };
+    let exit = match parsed {
+        Ok(request) => speak_now(&request),
+        Err(why) => {
+            eprintln!("{why}");
+            SpeakExit::Usage
+        }
+    };
+    std::process::exit(exit.code());
+}
+
+#[cfg(windows)]
+fn speak_now(request: &SpeakRequest) -> SpeakExit {
+    kafka_app_core::win::speech::speak(request)
+}
+
+#[cfg(not(windows))]
+fn speak_now(_request: &SpeakRequest) -> SpeakExit {
+    SpeakExit::Failed
+}
+
+/// The saved name, the voice token's key and the voice's name.
+#[cfg(windows)]
+fn read_voice_settings() -> (Option<String>, String, String) {
+    use kafka_app_core::win::settings;
+    let key = settings::token_key();
+    let name = settings::voice_name(&key);
+    (settings::player_name(), key, name)
+}
+
+#[cfg(not(windows))]
+fn read_voice_settings() -> (Option<String>, String, String) {
+    (None, speech::DEFAULT_TOKEN_KEY.into(), speech::DEFAULT_VOICE_NAME.into())
+}
+
+#[cfg(windows)]
+fn save_player_name(name: &str) -> std::io::Result<()> {
+    kafka_app_core::win::settings::set_player_name(name)
+}
+
+#[cfg(not(windows))]
+fn save_player_name(_name: &str) -> std::io::Result<()> {
+    Err(std::io::Error::other("the registry is Windows only"))
+}
+
+#[cfg(windows)]
+fn spawn_hidden(exe: &Path, args: &[std::ffi::OsString]) -> std::io::Result<Child> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    Command::new(exe).args(args).creation_flags(CREATE_NO_WINDOW).spawn()
+}
+
+#[cfg(not(windows))]
+fn spawn_hidden(exe: &Path, args: &[std::ffi::OsString]) -> std::io::Result<Child> {
+    Command::new(exe).args(args).spawn()
+}
+
+/// The speak process's peak meter (COM on the level thread), or no meter off Windows.
+#[cfg(windows)]
+struct Meter(Option<kafka_app_core::win::speech::PeakMeter>);
+
+#[cfg(windows)]
+impl Meter {
+    fn new(pid: u32) -> Self {
+        let com = kafka_app_core::win::speech::start_meter_thread();
+        Meter(com.then(|| kafka_app_core::win::speech::PeakMeter::new(pid)))
+    }
+
+    fn peak(&mut self) -> Option<f32> {
+        self.0.as_mut().and_then(|m| m.peak())
+    }
+}
+
+#[cfg(not(windows))]
+struct Meter;
+
+#[cfg(not(windows))]
+impl Meter {
+    fn new(_pid: u32) -> Self {
+        Meter
+    }
+
+    fn peak(&mut self) -> Option<f32> {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_guide_is_looked_for_in_the_install_folder_first() {
+        let dir = Path::new("kit").join("KafkaTTS");
+        let found = guide_candidates(&dir);
+        assert_eq!(found[0], dir.join("tutorial.html"));
+        assert_eq!(found[1], dir.join("install").join("tutorial.html"));
+        assert_eq!(found.len(), 4);
+    }
+
+    #[test]
+    fn outcomes_by_exit_code() {
+        assert_eq!(outcome(Some(0)), "spoken");
+        assert_eq!(outcome(Some(SpeakExit::DefaultVoice.code())), "default_voice");
+        assert_eq!(outcome(Some(SpeakExit::Failed.code())), "failed");
+        assert_eq!(outcome(Some(1)), "failed");
+        assert_eq!(outcome(None), "failed");
+    }
+
+    #[test]
+    fn nothing_to_stop_at_first() {
+        assert!(!stop_current());
+    }
+}

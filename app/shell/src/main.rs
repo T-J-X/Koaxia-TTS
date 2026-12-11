@@ -9,6 +9,9 @@ mod smoke;
 mod tray;
 
 fn main() {
+    // `--speak ...`: speak one line through SAPI and exit (the Voice tab's test lines). First, so that a
+    // speak process never shows a window or takes the single instance.
+    commands::voice::speak_mode();
     let smoke = smoke::SmokeTest::from_args(std::env::args_os());
     smoke.arm();
     tauri::Builder::default()

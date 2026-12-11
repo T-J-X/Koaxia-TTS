@@ -95,7 +95,7 @@ fn open_link(url: String) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-fn open_in_browser(url: &str) -> std::io::Result<()> {
+pub(super) fn open_in_browser(url: &str) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     std::process::Command::new("rundll32.exe")
@@ -106,6 +106,6 @@ fn open_in_browser(url: &str) -> std::io::Result<()> {
 }
 
 #[cfg(not(windows))]
-fn open_in_browser(url: &str) -> std::io::Result<()> {
+pub(super) fn open_in_browser(url: &str) -> std::io::Result<()> {
     std::process::Command::new("xdg-open").arg(url).spawn().map(drop)
 }
