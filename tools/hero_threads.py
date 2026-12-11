@@ -294,7 +294,8 @@ def make_helix(spec: dict, scene: str, mask: Mask) -> dict:
     across her body's local axis; smoothed along the height so it turns evenly. Wider (up to 1.5 times) if a
     turn would not show round her."""
     bottom, top = spec["bottom"], spec["top"]
-    count = int(round((bottom - top) / 10)) + 1
+    # An odd count, so every other station (as written) is still evenly spaced
+    count = 2 * max(2, int(round((bottom - top) / 20))) + 1
     rows = []
     guess = None
     for i in range(count):
@@ -336,8 +337,8 @@ def make_helix(spec: dict, scene: str, mask: Mask) -> dict:
         helix = {"kind": "helix", "turns": spec["turns"], "stations": stations}
         if not shows_round_her(helix, mask):
             break
-    # Fewer stations in the file: every other one, both ends kept
-    keep = stations[::2] if len(stations) % 2 else stations[::2] + [stations[-1]]
+    # Fewer stations in the file: every other one (both ends kept, the count is odd)
+    keep = stations[::2]
     return {
         "id": f"{scene}-helix", "kind": "helix", "turns": spec["turns"], "period": spec["period"],
         "dir": spec["dir"], "share": spec["share"], "width": spec["width"], "phase": 0.35,
@@ -404,7 +405,8 @@ def main(argv: list[str]) -> int:
                 stale.append(file.name)
         else:
             OUT.mkdir(parents=True, exist_ok=True)
-            file.write_text(text, encoding="utf-8", newline="\n")
+            with file.open("w", encoding="utf-8", newline="\n") as out:
+                out.write(text)
             print(file.relative_to(REPO))
     if stale:
         print("out of date (run python tools/hero_threads.py): " + ", ".join(stale), file=sys.stderr)

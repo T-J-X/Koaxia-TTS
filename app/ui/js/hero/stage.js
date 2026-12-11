@@ -59,12 +59,15 @@ export class Stage {
    * @param {{lens?: HTMLElement|null, still?: boolean, base?: string}} options lens: the glass column's
    *   element (its blur is drawn here); still: a screenshot run (one still frame); base: where heroes/ and
    *   assets/ are.
+   * @param {(reason: string) => void} [options.onFail] called once if the stage cannot go on (a scene did
+   *   not load, or the GPU context was lost and not given back): the page shows a still picture instead.
    */
-  constructor(host, { lens = null, still = false, base = '' } = {}) {
+  constructor(host, { lens = null, still = false, base = '', onFail = null } = {}) {
     this.host = host;
     this.lensEl = lens;
     this.base = base;
     this.shot = still;
+    this.onFail = onFail;
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'stage-art hero-canvas';
     this.canvas.setAttribute('aria-hidden', 'true');
@@ -75,7 +78,6 @@ export class Stage {
     });
     if (!gl) throw new Error('WebGL2 is not available');
     this.gl = gl;
-    host.appendChild(this.canvas);
 
     this.scenes = new Map();   // id -> scene (GPU resources), most recently used last
     this.top = null;           // the scene shown (fading in while fadeStart is set)
@@ -97,12 +99,38 @@ export class Stage {
     this.inkTarget = this.inks;
     this.size = { w: 0, h: 0, dpr: 1 };
     this.lensRect = null;
-    this.drawn = null;         // resolves the scene a setScene() is waiting to see drawn
+    this.waiting = [];         // setScene() calls waiting to see their scene drawn: resolve(drawn?)
     this.listeners = [];
 
     this.reduced = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
-    this.build();
+    try {
+      this.build();
+    } catch (err) {
+      this.loseContext();
+      throw err;
+    }
+    host.appendChild(this.canvas);
     this.watch();
+  }
+
+  loseContext() {
+    const lose = this.gl.getExtension('WEBGL_lose_context');
+    if (lose) lose.loseContext();
+  }
+
+  /** Settles every setScene() still waiting: true once its scene is drawn, false if it never will be. */
+  settle(drawn) {
+    const waiting = this.waiting;
+    this.waiting = [];
+    for (const resolve of waiting) resolve(drawn);
+  }
+
+  fail(reason) {
+    this.settle(false);
+    if (this.failed) return;
+    this.failed = true;
+    this.stop();
+    if (this.onFail) this.onFail(reason);
   }
 
   /** Whether anything moves: not with reduced motion, not in a screenshot run. */
@@ -145,8 +173,14 @@ export class Stage {
       e.preventDefault();
       this.stop();
       this.lost = true;
+      this.settle(false);
+      // Given back soon (a driver reset), the stage builds itself again; otherwise a still picture
+      clearTimeout(this.lostTimer);
+      this.lostTimer = setTimeout(() => { if (this.lost) this.fail('the GPU context was lost'); }, 3000);
     });
     on(this.canvas, 'webglcontextrestored', () => {
+      if (this.failed) return;
+      clearTimeout(this.lostTimer);
       this.lost = false;
       this.scenes.clear();
       this.top = null;
@@ -204,24 +238,27 @@ export class Stage {
 
   // ---- Scenes ----
 
-  /** Shows a scene; resolves once it is drawn (or failed to load). */
+  /** Shows a scene. Resolves true once it is drawn; false if another scene was asked for first, or it
+   *  cannot be drawn (it did not load, or the GPU context is gone). */
   setScene(id) {
-    if (id === this.wanted && this.top && this.top.id === id) return Promise.resolve();
+    if (this.failed) return Promise.resolve(false);
+    if (id === this.wanted && this.top && this.top.id === id) return Promise.resolve(true);
     this.wanted = id;
     return this.scene(id)
       .then((scene) => {
-        if (this.wanted !== id || this.lost) return undefined;
-        if (this.top && this.top !== scene) {
-          // A change while the last fade still runs: the picture under it goes now, the one fading in is
-          // made whole first (so the window never dims)
-          this.under = this.top;
-          this.fadeStart = this.motion ? performance.now() : 0;
-          if (!this.fadeStart) this.under = null;
+        if (this.wanted !== id || this.lost) return false;
+        if (this.top !== scene) {
+          if (this.top) {
+            // A change while the last fade still runs: the picture under it goes now, the one fading in
+            // is made whole first (so the window never dims)
+            this.under = this.motion ? this.top : null;
+            this.fadeStart = performance.now();
+          }
+          this.top = scene;
+          this.resetScene(scene);
         }
-        this.top = scene;
-        this.resetScene(scene);
         return new Promise((resolve) => {
-          this.drawn = resolve;
+          this.waiting.push(resolve);
           // While nobody can see the window no frame comes: draw this one now, still
           if (this.asleep) this.frame(0);
           else this.kick(true);
@@ -229,6 +266,8 @@ export class Stage {
       })
       .catch((err) => {
         console.error('hero', id, err);
+        this.fail(`scene ${id} did not load`);
+        return false;
       });
   }
 
@@ -507,6 +546,10 @@ export class Stage {
       this.drawScene(this.top, cam, look);
     }
     if (glitch > 0) this.drawGlitch(this.top, cam, glitch * alpha);
+    // The stage's smaller copies: the glass blurs from a quarter-size one (and the texture is only
+    // complete, so readable at all, with them)
+    gl.bindTexture(gl.TEXTURE_2D, stageT.tex);
+    gl.generateMipmap(gl.TEXTURE_2D);
 
     // On screen: the stage, then the glass column's blurred copy of it
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -518,11 +561,7 @@ export class Stage {
 
     this.frames++;
     if (!this.canvas.classList.contains('is-on')) this.canvas.classList.add('is-on');
-    if (this.drawn) {
-      const done = this.drawn;
-      this.drawn = null;
-      done();
-    }
+    this.settle(true);
   }
 
   resize() {
@@ -812,8 +851,6 @@ export class Stage {
       this.targets.lensB = target(gl, tw, th);
     }
     const stageT = this.targets.stage;
-    gl.bindTexture(gl.TEXTURE_2D, stageT.tex);
-    gl.generateMipmap(gl.TEXTURE_2D);
     const sigma = (LENS.sigma * dpr) / 4;
     const src = [rect.x / w, 1 - (rect.y + rect.h) / h, rect.w / w, rect.h / h];
     gl.disable(gl.BLEND);
@@ -843,16 +880,16 @@ export class Stage {
     gl.disable(gl.SCISSOR_TEST);
   }
 
-  /** For the screenshot tool: draws a frame now and says what is on the stage. */
+  /** For the screenshot tool: draws a frame now and says what is on the canvas (read back in the same
+   *  task, before the page shows it). */
   probe() {
     if (!this.top || !this.top.tex || this.lost) return { mode: 'webgl', scene: null, frames: this.frames };
     this.frame(0);
     const gl = this.gl;
-    const t = this.targets.stage;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
-    const px = new Uint8Array(t.width * t.height * 4);
-    gl.readPixels(0, 0, t.width, t.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const { width, height } = this.canvas;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const px = new Uint8Array(width * height * 4);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, px);
     let lit = 0;
     let sum = 0;
     let sum2 = 0;
@@ -873,10 +910,12 @@ export class Stage {
 
   destroy() {
     this.stop();
+    this.failed = true;
+    clearTimeout(this.lostTimer);
+    this.settle(false);
     for (const off of this.listeners) off();
     this.listeners = [];
-    const lose = this.gl.getExtension('WEBGL_lose_context');
-    if (lose) lose.loseContext();
+    this.loseContext();
     this.canvas.remove();
   }
 }

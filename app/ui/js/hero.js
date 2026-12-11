@@ -7,8 +7,9 @@
 // draws the blurred copy of itself under the column, so the lens element keeps only its tint and edge (its
 // CSS backdrop blur is switched off while the GPU draws it).
 //
-// Without WebGL2 a static picture stands in: the scene's art, filling the stage and right-aligned
-// (UniformToFill), crossfaded on a scene change, with the lens's CSS blur.
+// Without WebGL2, or if the GPU stage fails (a scene does not load, the GPU context is lost for good), a
+// static picture stands in: the scene's art, filling the stage and right-aligned (UniformToFill), crossfaded
+// on a scene change, with the lens's CSS blur.
 //
 // Motion stops with prefers-reduced-motion, while the window is hidden or minimised (pause() and resume(),
 // and the page's visibility), and in a screenshot run (window.__kafkaShot, set by tools/shot_app.js, or
@@ -41,7 +42,7 @@ export function init(stageEl, lensEl) {
   lens = lensEl || (stageEl && stageEl.parentElement && stageEl.parentElement.querySelector('.lens')) || null;
   if (!stage) return;
   try {
-    gpu = new Stage(stage, { lens, still: isShot() });
+    gpu = new Stage(stage, { lens, still: isShot(), onFail: toPicture });
   } catch (err) {
     console.warn('hero: the stage is drawn as a still picture:', err.message);
     gpu = null;
@@ -64,8 +65,31 @@ export function setScene(id) {
   if (!stage || !SCENES[id]) return Promise.resolve();
   if (shown === id) return pending;
   shown = id;
-  pending = gpu ? gpu.setScene(id) : showPicture(id);
+  if (!gpu) {
+    pending = showPicture(id);
+    return pending;
+  }
+  const drawing = gpu.setScene(id).then((drawn) => {
+    // The GPU stage gave up on this scene: wait for the picture that stands in
+    if (!drawn && !gpu && shown === id && pending !== drawing) return pending;
+    return undefined;
+  });
+  pending = drawing;
   return pending;
+}
+
+/** The GPU stage cannot go on: the still picture and the lens's own blur take over. */
+function toPicture(reason) {
+  if (!gpu) return;
+  console.warn('hero: the stage is drawn as a still picture:', reason);
+  const dead = gpu;
+  gpu = null;
+  if (lens) {
+    lens.style.backdropFilter = '';
+    lens.style.webkitBackdropFilter = '';
+    delete lens.dataset.hero;
+  }
+  pending = (shown ? showPicture(shown) : Promise.resolve()).then(() => dead.destroy());
 }
 
 function showPicture(id) {
