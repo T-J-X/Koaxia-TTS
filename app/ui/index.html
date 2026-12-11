@@ -18,70 +18,142 @@
 </head>
 <body data-state="grey" data-tab="voice">
 <div class="window" id="window">
-  <!-- The hero stage (js/hero.js fills it), the column's lens and the scrim: art only, never focused. -->
+  <!-- The hero stage (js/hero.js fills it), the column's lens and its grain, and the scrim: art only, never focused. -->
   <div class="stage" id="stage" aria-hidden="true"></div>
   <div class="lens" aria-hidden="true"></div>
+  <div class="lens-grain" aria-hidden="true"></div>
   <div class="scrim" aria-hidden="true"></div>
 
   <main class="column" id="column">
+    <!-- Row 0: Kafka's portrait in its state rings, the title, the live state, the equaliser and line counts. -->
     <header class="studio-head" id="studio-head">
-      <div class="avatar" aria-hidden="true"><img src="assets/kafka_avatar.png" alt=""></div>
+      <div class="avatar" aria-hidden="true">
+        <!-- Each ring is drawn (with its glow) once; its wrapper turns it as a layer, so nothing is re-filtered per frame. -->
+        <span class="spin spin-glow"><svg class="ring ring-glow" viewBox="0 0 104 104"><circle cx="52" cy="52" r="49.6" stroke="url(#ring-outer-paint)"/></svg></span>
+        <span class="spin spin-outer"><svg class="ring ring-outer" viewBox="0 0 104 104">
+          <defs>
+            <linearGradient id="ring-outer-paint" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" class="ring-a"/><stop offset="0.52" class="ring-b"/><stop offset="1" class="ring-c"/>
+            </linearGradient>
+          </defs>
+          <circle cx="52" cy="52" r="49.6" stroke="url(#ring-outer-paint)"/>
+        </svg></span>
+        <span class="spin spin-inner"><svg class="ring ring-inner" viewBox="0 0 104 104">
+          <defs>
+            <linearGradient id="ring-inner-paint" x1="1" y1="0" x2="0" y2="1">
+              <stop offset="0" class="ring-d"/><stop offset="0.52" class="ring-e"/><stop offset="1" class="ring-f"/>
+            </linearGradient>
+          </defs>
+          <circle cx="52" cy="52" r="44" stroke="url(#ring-inner-paint)"/>
+        </svg></span>
+        <div class="portrait"><img src="assets/kafka_avatar.png" alt=""></div>
+      </div>
       <div class="head-text">
         <h1 class="k-title" id="title">TRUE KAFKA TTS</h1>
         <p class="state-row" role="status" aria-live="polite">
           <span class="state-dot" aria-hidden="true"></span>
           <span class="state-line" id="state-line">Checking Kafka server...</span>
         </p>
-        <p class="k-meta" id="stats-line">Qwen 0 &#x00B7; Piper 0</p>
+        <div class="meter-row">
+          <span class="eq" id="eq" aria-hidden="true"><span style="--i:0"></span><span style="--i:1"></span><span style="--i:2"></span><span style="--i:3"></span><span style="--i:4"></span><span style="--i:5"></span><span style="--i:6"></span><span style="--i:7"></span><span style="--i:8"></span><span style="--i:9"></span><span style="--i:10"></span></span>
+          <p class="k-meta" id="stats-line">Qwen 0  &#x00B7;  Piper 0</p>
+        </div>
       </div>
     </header>
 
+    <!-- Row 1: the tabs left; the greeting name, the Setup Guide and the server restart right. -->
     <div class="toolbar">
       <div class="capsule" role="tablist" aria-label="Sections" id="tabbar">
-        <button type="button" class="tab" role="tab" id="tab-voice" data-tab="voice" aria-controls="panel-voice" aria-selected="true" title="Voice Studio (Ctrl+1)">Voice</button>
-        <button type="button" class="tab" role="tab" id="tab-wow" data-tab="wow" aria-controls="panel-wow" aria-selected="false" tabindex="-1" title="WoW Setup (Ctrl+2)">WoW</button>
-        <button type="button" class="tab" role="tab" id="tab-health" data-tab="health" aria-controls="panel-health" aria-selected="false" tabindex="-1" title="Bridge &amp; Health (Ctrl+3)">Health</button>
-        <button type="button" class="tab" role="tab" id="tab-models" data-tab="models" aria-controls="panel-models" aria-selected="false" tabindex="-1" title="Voice Model Swapper (Ctrl+4)">Models</button>
+        <button type="button" class="tab" role="tab" id="tab-voice" data-tab="voice" aria-controls="panel-voice" aria-selected="true" aria-keyshortcuts="Control+1" title="Voice (Ctrl+1)">Voice</button>
+        <button type="button" class="tab" role="tab" id="tab-wow" data-tab="wow" aria-controls="panel-wow" aria-selected="false" aria-keyshortcuts="Control+2" tabindex="-1" title="WoW Setup (Ctrl+2)">WoW</button>
+        <button type="button" class="tab" role="tab" id="tab-health" data-tab="health" aria-controls="panel-health" aria-selected="false" aria-keyshortcuts="Control+3" tabindex="-1" title="Bridge &amp; Health (Ctrl+3)">Health</button>
+        <button type="button" class="tab" role="tab" id="tab-models" data-tab="models" aria-controls="panel-models" aria-selected="false" aria-keyshortcuts="Control+4" tabindex="-1" title="Voice Model Swapper (Ctrl+4)">Models</button>
       </div>
-      <!-- C3: the name field, Guide and Restart. -->
-      <div class="capsule" id="util-capsule"></div>
+      <div class="capsule util-capsule" id="util-capsule">
+        <label class="k-label" for="player-name">Name</label>
+        <input class="field field-sm" id="player-name" type="text" maxlength="40" autocomplete="off" spellcheck="false"
+               aria-describedby="player-name-hint" title="Your name as Kafka should say it (spell it the way it sounds). Press Enter to save.">
+        <span class="sr-only" id="player-name-hint" hidden>Your name as Kafka should say it, spelled the way it sounds. Press Enter to save.</span>
+        <svg class="name-saved" id="name-saved" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5,8.5 L6.5,11.5 L12.5,4.5"/></svg>
+        <button type="button" class="btn btn-sm btn-quiet" id="btn-guide" title="Open the Setup Guide">Guide</button>
+        <button type="button" class="btn btn-sm btn-quiet" id="btn-server" title="Start or restart the Kafka server">Restart</button>
+      </div>
     </div>
 
-    <!-- C6: the update banner. -->
-    <div class="banner-slot" id="update-banner"></div>
+    <!-- Row 2: the update banner (C6 shows it and wires its buttons). -->
+    <section class="glass-raised update-banner" id="update-banner" data-state="ready" aria-labelledby="update-title" hidden>
+      <span class="update-dot" aria-hidden="true"></span>
+      <div class="update-text" role="status" aria-live="polite">
+        <p class="k-label update-title" id="update-title">Update ready</p>
+        <p class="k-meta update-desc" id="update-desc">A new True Kafka TTS release is ready on GitHub.</p>
+      </div>
+      <div class="update-actions">
+        <button type="button" class="btn btn-sm btn-quiet btn-caps" id="update-channel" title="Current update channel (click to switch between Alpha and Stable)">Alpha</button>
+        <button type="button" class="btn btn-sm btn-ghost btn-caps" id="update-download" title="Download and install the newest True Kafka TTS update from GitHub">Download update</button>
+        <button type="button" class="icon-btn icon-btn-sm icon-btn-quiet" id="update-dismiss" aria-label="Dismiss the update banner" title="Dismiss">
+          <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5,1.5 L8.5,8.5 M8.5,1.5 L1.5,8.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/></svg>
+        </button>
+      </div>
+    </section>
 
-    <!-- One empty panel per tab: js/tabs/<tab>.js builds its markup into its own section. -->
+    <!-- Row 3: one empty panel per tab: js/tabs/<tab>.js builds its markup into its own section. -->
     <div class="panels" id="panels">
-      <section class="panel" id="panel-voice" role="tabpanel" aria-labelledby="tab-voice" tabindex="0"></section>
+      <section class="panel" id="panel-voice" role="tabpanel" aria-labelledby="tab-voice" tabindex="-1"></section>
       <section class="panel" id="panel-wow" role="tabpanel" aria-labelledby="tab-wow" tabindex="0" hidden></section>
       <section class="panel" id="panel-health" role="tabpanel" aria-labelledby="tab-health" tabindex="0" hidden></section>
       <section class="panel" id="panel-models" role="tabpanel" aria-labelledby="tab-models" tabindex="0" hidden></section>
     </div>
 
+    <!-- Row 4: what WoW last did, the composer's keys, and the project link. -->
     <footer class="footer k-meta" id="footer">
       <div class="footer-meta"><span id="meta-wow">WoW: waiting</span><span id="meta-last">Last: none yet</span></div>
-      <a href="https://github.com/T-J-X/True-Kafka-TTS" id="footer-github" title="Open github.com/T-J-X/True-Kafka-TTS">T-J-X/True-Kafka-TTS</a>
+      <div class="footer-end">
+        <span class="footer-keys" aria-hidden="true">Up: history   Esc: stop</span>
+        <a href="https://github.com/T-J-X/True-Kafka-TTS" id="footer-github" title="Open github.com/T-J-X/True-Kafka-TTS">T-J-X/True-Kafka-TTS</a>
+      </div>
     </footer>
   </main>
 
-  <!-- Drag the window here; caption left, window buttons right. After the column in the markup so that
-       keyboard focus starts in the tab bar, not on Minimize. -->
+  <!-- Drag the window here: the caption and version left, the window buttons right (over Kafka's art). After the
+       column in the markup so that keyboard focus starts in the tab bar, not on a window button. -->
   <div class="drag-bar" id="drag-bar" data-tauri-drag-region>
-    <span class="k-label" id="studio-caption">Voice Studio</span>
+    <span class="k-label" id="studio-caption" data-tauri-drag-region>Voice</span>
+    <!-- C5 fills this: live CPU, GPU and the loaded model, on every tab (docs/PHASE2_DECISIONS.md). -->
+    <div class="sys-stats k-meta" id="sys-stats" role="group" aria-label="CPU, GPU and the loaded model"></div>
     <div class="window-buttons" id="window-buttons">
+      <button type="button" class="icon-btn" id="btn-update" aria-label="Check for updates" title="Check GitHub for updates">
+        <svg viewBox="5 2 14 15" aria-hidden="true"><path fill="currentColor" d="M11,2 L13,2 L13,9.5 L15.5,7 L17,8.5 L12,13.5 L7,8.5 L8.5,7 L11,9.5 Z M5,15 H19 V17 H5 Z"/></svg>
+        <span class="update-ready-dot" id="update-ready-dot" hidden></span>
+      </button>
+      <button type="button" class="icon-btn" id="btn-refresh" aria-label="Refresh the live status" aria-keyshortcuts="F5" title="Refresh live status (F5)">
+        <svg viewBox="4 4 16 16" aria-hidden="true"><path fill="currentColor" d="M17.65,6.35A7.958,7.958 0 0,0 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z"/></svg>
+      </button>
       <button type="button" class="icon-btn" id="btn-minimize" aria-label="Minimize" title="Minimize">
         <svg viewBox="0 0 10 10" aria-hidden="true"><rect x="0" y="4.25" width="10" height="1.5" rx="0.75" fill="currentColor"/></svg>
       </button>
-      <button type="button" class="icon-btn icon-btn-close" id="btn-close" aria-label="Close" title="Close (Alt+F4)">
+      <button type="button" class="icon-btn icon-btn-close" id="btn-close" aria-label="Close to the tray" title="Close (Alt+F4)">
         <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1,1 L9,9 M9,1 L1,9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/></svg>
       </button>
     </div>
   </div>
 
-  <div class="tjx-badge" aria-hidden="true">
+  <!-- BY TJX, bottom right over the art, with the kit's chromatic glitch. A second way to the project page:
+       the footer link is the keyboard's. -->
+  <a class="tjx-badge" id="tjx-badge" href="https://github.com/T-J-X/True-Kafka-TTS" tabindex="-1" aria-hidden="true" title="Open https://github.com/T-J-X/True-Kafka-TTS">
     <span class="by">BY</span>
-    <img src="assets/tjx_logo.png" alt="">
-  </div>
+    <span class="tjx-logo">
+      <img class="tjx-cyan" src="assets/tjx_logo_cyan.png" alt="">
+      <img class="tjx-mag" src="assets/tjx_logo_mag.png" alt="">
+      <img class="tjx-base" src="assets/tjx_logo.png" alt="">
+      <img class="tjx-tear" src="assets/tjx_logo.png" alt="">
+    </span>
+  </a>
+
+  <!-- What a frame button did, when the Voice tab (whose feedback line says it otherwise) is not open. -->
+  <p class="toast k-meta" id="frame-toast" role="status" aria-live="polite"></p>
+
+  <!-- The kit's one moving light, over the whole window (KSheenLayer): a pass every 14 s while it can be seen. -->
+  <div class="sheen" aria-hidden="true"></div>
 </div>
 </body>
 </html>

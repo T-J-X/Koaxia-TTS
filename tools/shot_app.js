@@ -8,7 +8,9 @@
  *                          [--out DIR] [--scale N]
  *
  * Defaults: every state and every tab, 1224x700 (the window), scale 1, DIR .ui-shots/app under the repo root
- * (git-ignored). Each picture is DIR/<state>-<tab>.png.
+ * (git-ignored). Each picture is DIR/<state>-<tab>.png. The Voice tab also gets DIR/<state>-voice-chat.png (a
+ * conversation, typed and clicked through the real composer) and, when ready, DIR/ready-voice-speaking.png
+ * (while she speaks); each scene checks what the tab did (the bubbles, the voice they name, Stop and Esc).
  *
  * The page is served the way the exe serves it: from http://tauri.localhost/, with app/ui at the root and the
  * art listed in app/shell/ui-assets.txt from install/assets under assets/ (as app/shell/build.rs stages it).
@@ -155,11 +157,72 @@ async function main() {
       const file = path.join(opts.out, `${label}.png`);
       await page.screenshot({ path: file, animations: 'disabled' });
       saved.push(file);
+      if (tab === 'voice') await voiceScenes(page, state, label);
     } catch (error) {
       problems.push(`[${label}] ${error.message.split('\n')[0]}`);
     } finally {
       await context.close();
     }
+  }
+
+  // The Voice tab driven through its own controls: a conversation, then (ready) a line while she speaks.
+  async function voiceScenes(page, state, label) {
+    const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
+    const name = await page.inputValue('#player-name');
+    check(name === 'Arthas', `the name field shows "${name}", not the saved name`);
+    check((await page.textContent('#greeting-text')).startsWith('Hi Arthas,'), 'the greeting does not say the saved name');
+    check(await page.isVisible('#chat-empty'), 'an empty chat shows no hint');
+    check(await page.isDisabled('#btn-clear'), 'Clear is enabled with nothing to clear');
+
+    await page.evaluate(() => { window.__kafkaMock.speech = 'instant'; });
+    const input = page.locator('#speak-input');
+    for (const line of ['For the Horde!', 'Is the raid ready?']) {
+      await input.fill(line);
+      await input.press('Enter');
+      await page.waitForFunction(() => !document.querySelector('.bubble.is-live'));
+    }
+    await page.click('.quick-row [data-quick="1"]');
+    await page.waitForFunction(() => document.querySelectorAll('.bubble').length === 6 && !document.querySelector('.bubble.is-live'));
+    const spoken = await page.evaluate(() => window.__kafkaMock.spoken);
+    check(spoken[2] === 'Did someone say [Thunderfury, Blessed Blade of the Windseeker]?', `the Thunderfury test said ${JSON.stringify(spoken[2])}`);
+    const voiceWord = { ready: 'Qwen 1.7B Neural', loading: 'Piper CPU', piper: 'Piper CPU', offline: 'Backup voice' }[state];
+    const heads = await page.$$eval('.bubble.is-kafka .bubble-head', (els) => els.map((e) => e.textContent));
+    check(heads.every((h) => h.includes(voiceWord) && /spoken in \d/.test(h)), `Kafka's bubbles say ${JSON.stringify(heads)}`);
+    await input.press('ArrowUp');
+    check(await input.inputValue() === 'Did someone say [Thunderfury, Blessed Blade of the Windseeker]?', 'Up does not bring back the last line');
+    await input.press('ArrowDown');
+    check(await input.inputValue() === '', 'Down past the newest line does not clear the box');
+    await page.waitForTimeout(300);   // the bubbles' entrance
+    const chat = path.join(opts.out, `${state}-voice-chat.png`);
+    await page.screenshot({ path: chat, animations: 'disabled' });
+    saved.push(chat);
+
+    if (state !== 'ready') return;
+    await page.evaluate(() => { window.__kafkaMock.speech = 'hold'; });
+    await input.fill('Stay a while and listen.');
+    await page.click('#btn-speak');
+    await page.waitForFunction(() => document.body.classList.contains('is-speaking'));
+    check(!(await page.isDisabled('#btn-stop')), 'Stop is not enabled while she speaks');
+    await page.waitForTimeout(400);
+    const speakingShot = path.join(opts.out, 'ready-voice-speaking.png');
+    await page.screenshot({ path: speakingShot, animations: 'disabled' });
+    saved.push(speakingShot);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.body.classList.contains('is-speaking'));
+    const last = await page.$$eval('.bubble.is-kafka .bubble-head', (els) => els[els.length - 1].textContent);
+    check(last.endsWith('stopped'), `Esc left the reply saying ${JSON.stringify(last)}`);
+    check(await page.isDisabled('#btn-stop'), 'Stop is still enabled after Esc');
+    await page.click('#btn-clear');
+    check(await page.isVisible('#chat-empty'), 'Clear does not bring the empty hint back');
+    // Clear while she speaks: the line can still be stopped, and the tab leaves the speaking state after.
+    await input.fill('One more thing.');
+    await input.press('Enter');
+    await page.waitForFunction(() => document.body.classList.contains('is-speaking'));
+    await page.click('#btn-clear');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.body.classList.contains('is-speaking'));
+    check(await page.isDisabled('#btn-stop'), 'Stop is still enabled after Clear and Esc');
+    check((await page.textContent('#speak-feedback')) === 'Speech stopped', 'the feedback does not say the speech stopped');
   }
 
   try {

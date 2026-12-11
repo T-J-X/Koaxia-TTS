@@ -1,1 +1,96 @@
-/* The Voice tab (C3). */
+/* The Voice tab: the greeting card, the chat card, the quick tests and the composer, top to bottom. The chat
+   takes the height that is left and scrolls on its own; the tab itself never scrolls. Cards are the kit's
+   KCard with padding 18,14 and 12 between them (as the WPF panel). */
+
+#panel-voice { display: flex; flex-direction: column; overflow: hidden; padding-right: 0; }
+#panel-voice[hidden] { display: none; }
+
+
+/* ---- The greeting Kafka would speak now, and a button to hear it ---- */
+.greeting-card {
+  flex: none; display: flex; align-items: center; gap: 16px;
+  margin-bottom: 12px; padding: 14px 18px;
+}
+.greeting { flex: 1; min-width: 0; color: var(--text); font: 400 12px/18px var(--mono); }
+.greeting-card .btn { flex: none; }
+.btn svg { width: 8px; height: 10px; flex: none; }
+
+/* ---- The chat ---- */
+.chat-card {
+  flex: 1; min-height: 0; display: flex; flex-direction: column;
+  margin-bottom: 12px; padding: 14px 18px;
+}
+.chat-head { display: flex; align-items: center; gap: 12px; min-height: 28px; flex: none; }
+.chat-head .k-label { flex: none; }
+.feedback {
+  flex: 1; min-width: 0; overflow: hidden;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;   /* a long message takes two lines */
+}
+/* Pulled 12 right so the word, not the button's padding, lines up with the card's content edge. */
+.chat-head .btn { flex: none; margin-right: -12px; }
+.chat-empty { flex: 1; display: grid; place-items: center; margin-top: 8px; text-align: center; color: var(--muted); }
+.chat-list {
+  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; padding: 16px 6px 0 0; margin-right: -6px;
+  /* Older lines fade out under the header instead of being cut by it. */
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 24px);
+  mask-image: linear-gradient(180deg, transparent 0, #000 24px);
+}
+.chat-list > :first-child { margin-top: auto; }
+.chat-list:focus-visible { outline-offset: 2px; border-radius: var(--r-2); }
+/* On the light glass the kit's white thumb would not show: this one is drawn in the muted ink. */
+.chat-list::-webkit-scrollbar-thumb { background-color: rgba(147, 160, 188, 0.5); }
+.chat-list::-webkit-scrollbar-thumb:hover { background-color: rgba(147, 160, 188, 0.85); }
+
+.bubble {
+  max-width: calc(100% - 80px); margin-bottom: 8px; padding: 8px 12px;
+  border: 1px solid var(--hairline); border-radius: var(--r-2);
+  animation: bubble-in 0.185s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.bubble.is-player { align-self: flex-end; background: rgba(219, 47, 140, 0.20); }
+.bubble.is-kafka {
+  align-self: flex-start;
+  background: linear-gradient(180deg, var(--glass-raised-a), var(--glass-raised-b));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+@keyframes bubble-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.bubble-head { margin-bottom: 4px; color: var(--muted); font: 400 11px/1.45 var(--mono); white-space: pre-wrap; }
+/* On the tinted bubble the muted ink would be too faint: the player's header takes the body ink. */
+.bubble.is-player .bubble-head { color: var(--text); }
+.bubble-voice { white-space: pre; }
+.voice-dot {
+  display: inline-block; width: 6px; height: 6px; margin: 0 6px 1px 0; border-radius: 50%;
+  background: currentColor; box-shadow: 0 0 6px currentColor; vertical-align: middle;
+}
+.bubble.is-live .bubble-state { color: var(--white); }
+.bubble-text { color: var(--white); font: 400 12px/18px var(--mono); overflow-wrap: anywhere; }
+
+/* ---- Quick tests ---- */
+.quick-row { flex: none; display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.quick-row .k-label { margin-right: 4px; }
+
+/* ---- Composer: one capsule holding the text box, Stop and Speak. Its hairline takes the accent while the
+   text box has the keyboard. Radius 23 = the 18 of the Speak button plus the 5 between it and the edge. ---- */
+.composer {
+  flex: none; display: flex; align-items: center; gap: 8px;
+  padding: 4px 4px 4px 16px;
+  border: 1px solid var(--edge-field); border-radius: 23px;
+  background: var(--well-bg);
+}
+.composer:hover { border-color: var(--edge-field-hover); }
+.composer:focus-within { border-color: var(--cyan); }
+.composer-input {
+  flex: 1; min-width: 0; height: 36px; padding: 0 2px;
+  border: 0; background: transparent; color: var(--white); caret-color: var(--cyan);
+  font: 400 12px/1 var(--mono);
+}
+.composer-input::placeholder { color: var(--muted); opacity: 1; }
+/* The capsule shows the keyboard (focus-within); the text box needs no ring of its own. */
+.composer-input:focus-visible { outline: none; }
+.stop-btn { color: var(--red); }
+.stop-btn svg { width: 10px; height: 10px; }
+
+@media (forced-colors: active) {
+  .composer:focus-within { outline: 2px solid Highlight; }
+  .bubble { border-color: CanvasText; }
+}
