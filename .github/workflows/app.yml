@@ -59,10 +59,10 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Version vectors match the tray's and PowerShell's tables
+      - name: Version vectors match the tray's and PowerShell's tables; the app's own name on screen
         run: |
           pip install pytest
-          python -m pytest -q -rs install/tests/test_version_rule.py
+          python -m pytest -q -rs install/tests/test_version_rule.py tools/tests/test_app_ui_text.py
       - name: Hero thread layouts fit the masks and match tools/hero_threads.py
         run: |
           pip install pillow
@@ -132,6 +132,20 @@ jobs:
           if (-not $r.page.fonts) { throw 'the fonts did not load' }
           if (-not $r.page.hero) { throw 'the hero art did not load' }
           if ($r.page.state -ne 'offline') { throw "no server runs here, yet the state is $($r.page.state)" }
+      - name: Speak mode (speaks through SAPI and exits, before any window)
+        shell: powershell
+        run: |
+          $exe = (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path
+          $p = Start-Process -FilePath $exe -ArgumentList '--speak' -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(30000)) { Stop-Process -Id $p.Id -Force; throw 'the speak mode did not exit' }
+          if ($p.ExitCode -ne 12) { throw "a bad speak command line exited with $($p.ExitCode), not 12" }
+          # No voice of that name: Windows' default voice says it (10), or SAPI has no sound device here (11).
+          $p = Start-Process -FilePath $exe -ArgumentList '--speak --voice "No Such Voice" --text "Hello there."' -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; throw 'the speak mode did not finish' }
+          if ($p.ExitCode -notin 10, 11) { throw "speaking with a missing voice exited with $($p.ExitCode)" }
+          "speak mode exit codes: 12, $($p.ExitCode)"
       - name: Name the exe
         shell: powershell
         run: |

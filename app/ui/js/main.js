@@ -1,8 +1,16 @@
-// The frame: tabs (click, arrow keys, Ctrl+1..4), the window buttons, the live status (the health command
-// every 3.5 s, as the WPF app polls), and pausing what moves while the window is hidden. Each tab module
-// builds its own panel; this file only switches between them and passes the status on as 'kafka:status'.
+// The frame: tabs (click, arrow keys, Ctrl+1..4), F5, the window buttons, the live status (the health command
+// every 3.5 s, as the WPF app polls) with the footer's bridge summary, the name field (PlayerName), Guide and
+// Restart, the equaliser and the portrait's glow while she speaks, and pausing what moves while the window
+// cannot be seen. Each tab module builds its own panel; this file switches between them and passes on:
+//   'kafka:status'  { status, health }   every poll
+//   'kafka:name'    { name }             the player's name (at start and when it is saved)
+//   'kafka:refresh'                       F5 or the refresh button: tabs re-read what they show
+//   'kafka:check-updates'                 the update button (C6 answers it)
+// and listens to 'kafka:voice' { speaking, level } from the Voice tab. A frame button's outcome (the name
+// saved, Guide, Restart) goes to the open tab's notice() when it has one (the Voice tab's feedback line), or
+// to a toast over the footer.
 
-import { call, listen, windowAction } from './api.js';
+import { call, errorText, listen, windowAction } from './api.js';
 import * as hero from './hero.js';
 import * as voice from './tabs/voice.js';
 import * as wow from './tabs/wow.js';
@@ -10,50 +18,96 @@ import * as health from './tabs/health.js';
 import * as models from './tabs/models.js';
 
 const POLL_MS = 3500;
+const DOT = '·';
 
 // Tab order is the tab bar's; the caption and hero scene follow the WPF app.
 const TABS = [
-  { module: voice, caption: 'Voice Studio', scene: 'studio' },
+  { module: voice, caption: 'Voice', scene: 'studio' },
   { module: wow, caption: 'WoW Setup', scene: 'studio_wow' },
   { module: health, caption: 'Bridge & Health', scene: 'studio_health' },
   { module: models, caption: 'Voice Model Swapper', scene: 'studio_models' },
 ];
 
 const $ = (id) => document.getElementById(id);
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let current = -1;
 let lastStatus = null;
 let pollTimer = 0;
+let awake = true;
 let playerName = '';
+let kitVersion = '';
+let savedTimer = 0;
+let saving = Promise.resolve();
+
+const fire = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
+
+let toastTimer = 0;
+function notify(text, tone = 'muted') {
+  const tab = TABS[current] && TABS[current].module;
+  if (tab && typeof tab.notice === 'function') {
+    tab.notice(text, tone);
+    return;
+  }
+  const el = $('frame-toast');
+  el.textContent = text;
+  el.className = `toast k-meta tone-${tone} is-on`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('is-on'), 4500);
+}
 
 function tabIndex(id) {
   return TABS.findIndex((t) => t.module.id === id);
 }
 
-function selectTab(index, { focus = false } = {}) {
-  if (index < 0 || index >= TABS.length || index === current) return;
-  const previous = current;
-  current = index;
-  TABS.forEach((tab, i) => {
-    const on = i === index;
-    const button = $(`tab-${tab.module.id}`);
-    button.setAttribute('aria-selected', String(on));
-    button.tabIndex = on ? 0 : -1;
-    $(`panel-${tab.module.id}`).hidden = !on;
-  });
+// via: 'start', 'click' and 'shortcut' hand the keyboard to the tab (the Voice tab's composer, as the WPF app
+// does); 'keys' (arrows in the tab bar) keep it on the tab bar, as the ARIA tabs pattern does.
+function selectTab(index, via = 'start') {
+  if (index < 0 || index >= TABS.length) return;
   const tab = TABS[index];
-  document.body.dataset.tab = tab.module.id;
-  $('studio-caption').textContent = tab.caption;
-  if (previous >= 0) TABS[previous].module.hide();
-  tab.module.show();
-  hero.setScene(tab.scene);
-  if (focus) $(`tab-${tab.module.id}`).focus();
+  if (index !== current) {
+    const previous = current;
+    current = index;
+    TABS.forEach((t, i) => {
+      const on = i === index;
+      const button = $(`tab-${t.module.id}`);
+      button.setAttribute('aria-selected', String(on));
+      button.tabIndex = on ? 0 : -1;
+      $(`panel-${t.module.id}`).hidden = !on;
+    });
+    document.body.dataset.tab = tab.module.id;
+    showCaption();
+    if (previous >= 0) {
+      TABS[previous].module.hide();
+      enter($(`panel-${tab.module.id}`));
+    }
+    hero.setScene(tab.scene);
+  }
+  tab.module.show({ focus: via !== 'keys' });
+  const button = $(`tab-${tab.module.id}`);
+  const panel = $(`panel-${tab.module.id}`);
+  // The keyboard never stays in a panel that just closed: the tab takes it when the panel did not.
+  if (via === 'keys' || (via !== 'start' && !panel.contains(document.activeElement))) button.focus();
+}
+
+/** Start-ViewEntrance: the opened tab fades in and rises 7px. */
+function enter(panel) {
+  if (reducedMotion.matches) return;
+  panel.classList.remove('is-entering');
+  void panel.offsetWidth;
+  panel.classList.add('is-entering');
+  panel.addEventListener('animationend', () => panel.classList.remove('is-entering'), { once: true });
+}
+
+function showCaption() {
+  const { caption } = TABS[current];
+  $('studio-caption').textContent = kitVersion ? `${caption}  ${DOT}  ${kitVersion}` : caption;
 }
 
 function wireTabs() {
   const bar = $('tabbar');
   bar.addEventListener('click', (e) => {
     const button = e.target.closest('[role="tab"]');
-    if (button) selectTab(tabIndex(button.dataset.tab));
+    if (button) selectTab(tabIndex(button.dataset.tab), 'click');
   });
   // Arrow keys, Home and End move along the tab bar (the ARIA tabs pattern, selection follows focus).
   bar.addEventListener('keydown', (e) => {
@@ -61,22 +115,33 @@ function wireTabs() {
     const to = { ArrowRight: current + 1, ArrowLeft: current - 1, Home: 0, End: last }[e.key];
     if (to === undefined) return;
     e.preventDefault();
-    selectTab(to < 0 ? last : to > last ? 0 : to, { focus: true });
+    selectTab(to < 0 ? last : to > last ? 0 : to, 'keys');
   });
   document.addEventListener('keydown', (e) => {
-    if (e.ctrlKey && !e.altKey && !e.metaKey && e.key >= '1' && e.key <= String(TABS.length)) {
+    if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.key >= '1' && e.key <= String(TABS.length)) {
       e.preventDefault();
-      selectTab(Number(e.key) - 1, { focus: true });
+      selectTab(Number(e.key) - 1, 'shortcut');
     } else if (e.key === 'F5') {
       e.preventDefault();
-      refresh();
+      refreshAll();
     }
   });
 }
 
 function wireWindow() {
   $('btn-minimize').addEventListener('click', () => windowAction('minimize'));
-  $('btn-close').addEventListener('click', () => windowAction('close'));
+  // Close hides to the tray (the host keeps running); a line being spoken stops, as in the WPF app.
+  $('btn-close').addEventListener('click', async () => {
+    call('stop_speaking').catch(() => {});
+    try {
+      await call('hide_to_tray');
+    } catch (err) {
+      console.warn('hide_to_tray', err);
+      windowAction('close');
+    }
+  });
+  $('btn-refresh').addEventListener('click', refreshAll);
+  $('btn-update').addEventListener('click', () => fire('kafka:check-updates'));
   // A link never moves the window off the app: it opens in the browser.
   document.addEventListener('click', (e) => {
     const link = e.target.closest('a[href]');
@@ -86,18 +151,56 @@ function wireWindow() {
   });
   // Nothing that moves only for show runs while nobody can see it, and the page stops polling: the page's
   // visibility, or the host saying the window was hidden to the tray or minimised.
-  const wake = (awake) => {
-    if (awake) {
-      hero.resume();
-      schedulePoll(0);
-    } else {
-      hero.pause();
-      clearTimeout(pollTimer);
-    }
-  };
   document.addEventListener('visibilitychange', () => wake(document.visibilityState === 'visible'));
-  listen('host://visible', (visible) => wake(Boolean(visible)));
+  listen('app://visibility', (v) => wake(v === 'shown'));
 }
+
+function wake(on) {
+  if (on === awake) return;
+  awake = on;
+  document.body.classList.toggle('is-asleep', !on);
+  if (on) {
+    hero.resume();
+    schedulePoll(0);
+    startPulses();
+  } else {
+    hero.pause();
+    clearTimeout(pollTimer);
+    stopPulses();
+  }
+}
+
+// ---- Pulses: the kit's sheen (0.9 s every 14 s) and the logo's glitch (0.26 s every 3.77 s) ----
+// Each is a one-shot CSS animation a timer starts, so nothing runs between them, nor while the window cannot
+// be seen, nor with reduced motion.
+const PULSES = [
+  { selector: '.sheen', every: 14000, first: 1200 },
+  { selector: '.tjx-logo', every: 3770, first: 3300 },
+];
+
+function startPulses() {
+  stopPulses();
+  if (reducedMotion.matches) return;
+  for (const pulse of PULSES) {
+    const el = document.querySelector(pulse.selector);
+    const run = () => {
+      el.classList.remove('is-pulsing');
+      void el.offsetWidth;
+      el.classList.add('is-pulsing');
+      pulse.timer = setTimeout(run, pulse.every);
+    };
+    pulse.timer = setTimeout(run, pulse.first);
+  }
+}
+
+function stopPulses() {
+  for (const pulse of PULSES) {
+    clearTimeout(pulse.timer);
+    document.querySelector(pulse.selector).classList.remove('is-pulsing');
+  }
+}
+
+// ---- Status ----
 
 // Writes only what changed: the status line is a live region, and a screen reader would read it again on
 // every poll otherwise.
@@ -107,52 +210,221 @@ function setText(id, text) {
   if (id === 'state-line' && el.title !== text) el.title = text;
 }
 
+function setState(colour) {
+  if (document.body.dataset.state !== colour) {
+    document.body.dataset.state = colour;
+    hero.setState(colour);
+  }
+}
+
 function applyStatus(answer) {
   const { status } = answer;
   lastStatus = status;
-  if (document.body.dataset.state !== status.colour) {
-    document.body.dataset.state = status.colour;
-    hero.setState(status.colour);
-  }
+  setState(status.colour);
   setText('state-line', status.state_line);
   setText('stats-line', status.stats_line);
-  window.dispatchEvent(new CustomEvent('kafka:status', { detail: answer }));
+  const server = $('btn-server');
+  setText('btn-server', status.server_button);
+  server.classList.toggle('is-start', !status.online);
+  fire('kafka:status', answer);
 }
 
-/** Reads /health once (through the health command) and shows it. */
+/** Reads /health once (through the health command) with the footer's bridge summary, and shows them. */
 export async function refresh() {
-  try {
-    applyStatus(await call('health', { who: playerName }));
-  } catch (err) {
-    console.error('health', err);
+  const [answer, bridge] = await Promise.allSettled([call('health', { who: playerName }), call('bridge_summary')]);
+  if (answer.status === 'fulfilled') applyStatus(answer.value);
+  else console.error('health', answer.reason);
+  if (bridge.status === 'fulfilled') {
+    setText('meta-wow', bridge.value.wow);
+    setText('meta-last', bridge.value.last);
   }
+}
+
+function refreshAll() {
+  fire('kafka:refresh');
+  return refresh();
 }
 
 function schedulePoll(delay = POLL_MS) {
   clearTimeout(pollTimer);
   pollTimer = setTimeout(async () => {
     await refresh();
-    if (!hero.isPaused()) schedulePoll();
+    if (awake) schedulePoll();
   }, delay);
 }
 
-/** The player's name as the greeting says it (C3 reads and saves PlayerName). */
-export function setPlayerName(name) {
-  playerName = String(name || '').trim();
+// ---- Name, Guide, Restart ----
+
+/** Saves the name in the box when it changed (Enter, leaving the box, Play greeting). */
+function savePlayerName() {
+  saving = saving.then(async () => {
+    const box = $('player-name');
+    if (box.value === playerName) return;
+    try {
+      const { name } = await call('set_player_name', { name: box.value });
+      box.value = name;
+      if (name === playerName) return;
+      playerName = name;
+      fire('kafka:name', { name });
+      notify(name ? `Greeting name saved as '${name}'` : 'Greeting name cleared', 'ok');
+      const badge = $('name-saved');
+      badge.classList.add('is-on');
+      clearTimeout(savedTimer);
+      savedTimer = setTimeout(() => badge.classList.remove('is-on'), 2000);
+      await refresh();
+    } catch (err) {
+      notify(`The name was not saved: ${errorText(err)}`, 'bad');
+    }
+  });
+  return saving;
 }
+
+function wireUtilities() {
+  const box = $('player-name');
+  box.addEventListener('keydown', async (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    await savePlayerName();
+    TABS[current].module.show({ focus: true });
+  });
+  box.addEventListener('blur', savePlayerName);
+
+  $('btn-guide').addEventListener('click', () => {
+    call('open_guide').catch((err) => notify(errorText(err), 'warn'));
+  });
+
+  $('btn-server').addEventListener('click', async () => {
+    const action = lastStatus && lastStatus.online ? 'Restart' : 'Start';
+    setState('amber');
+    setText('state-line', `${action}ing Kafka server...`);
+    try {
+      await call('restart_server');
+    } catch (err) {
+      notify(`The server did not ${action.toLowerCase()}: ${errorText(err)}`, 'bad');
+    }
+    schedulePoll(1500);
+  });
+}
+
+// ---- Her voice: the equaliser, the portrait's glow and the hero ----
+
+const REST_BARS = [6, 11, 8, 15, 10, 16, 11, 14, 8, 11, 6];   // the bars' heights in the XAML, for still motion
+
+function wireVoiceMeter() {
+  const bars = [...document.querySelectorAll('#eq span')];
+  const glow = document.querySelector('.spin-glow');
+  window.addEventListener('kafka:voice', (e) => {
+    const { speaking, level } = e.detail;
+    document.body.classList.toggle('is-speaking', speaking);
+    if (!speaking) {
+      for (const bar of bars) bar.style.transform = '';
+      glow.style.opacity = '';
+      hero.setVoice(0);
+      return;
+    }
+    if (!awake) return;
+    hero.setVoice(level);
+    glow.style.opacity = String(0.8 + 0.2 * level);
+    bars.forEach((bar, i) => {
+      const height = reducedMotion.matches ? REST_BARS[i] : 3 + (3 + 15 * level) * (0.5 + 0.5 * Math.random());
+      bar.style.transform = `scaleY(${(Math.min(18, height) / 18).toFixed(3)})`;
+    });
+  });
+}
+
+// ---- Tooltips: the kit's glass (a hint never pops up as a pale system box) ----
+
+const TIP_DELAY_MS = 500;
+
+function wireTooltips() {
+  const tip = document.createElement('div');
+  tip.className = 'tip';
+  tip.setAttribute('role', 'tooltip');
+  tip.hidden = true;
+  $('window').append(tip);
+  let owner = null;
+  let timer = 0;
+  const hide = () => {
+    clearTimeout(timer);
+    owner = null;
+    tip.hidden = true;
+  };
+  const show = (target, delay) => {
+    const el = target.closest('[title], [data-tip]');
+    if (el === owner) return;
+    hide();
+    if (!el) return;
+    // The title moves to data-tip so the system tooltip does not show as well (a newer title wins); it stays
+    // the control's description for a screen reader.
+    if (el.hasAttribute('title')) {
+      el.dataset.tip = el.getAttribute('title');
+      el.removeAttribute('title');
+      if (!el.hasAttribute('aria-describedby')) el.setAttribute('aria-description', el.dataset.tip);
+    }
+    if (!el.dataset.tip) return;
+    owner = el;
+    timer = setTimeout(() => {
+      if (owner !== el || !el.isConnected) return;
+      tip.textContent = el.dataset.tip;
+      tip.hidden = false;
+      const box = el.getBoundingClientRect();
+      const room = $('window').getBoundingClientRect();
+      const w = tip.offsetWidth;
+      const h = tip.offsetHeight;
+      const left = Math.min(Math.max(8, box.left + box.width / 2 - w / 2), room.width - w - 8);
+      const below = box.bottom + 8 + h <= room.height - 8;
+      tip.style.left = `${left}px`;
+      tip.style.top = `${below ? box.bottom + 8 : box.top - h - 8}px`;
+    }, delay);
+  };
+  // The pointer may move onto the hint without closing it (it can be read and hovered).
+  document.addEventListener('pointerover', (e) => { if (!tip.contains(e.target)) show(e.target, TIP_DELAY_MS); });
+  // Keyboard focus shows a control's hint too.
+  document.addEventListener('focusin', (e) => {
+    if (e.target.matches && e.target.matches(':focus-visible')) show(e.target, TIP_DELAY_MS);
+    else hide();
+  });
+  window.addEventListener('pointerdown', hide, true);
+  window.addEventListener('wheel', hide, true);
+  window.addEventListener('keydown', (e) => { if (e.key !== 'Shift' && e.key !== 'Tab') hide(); }, true);
+  document.addEventListener('pointerleave', hide);
+}
+
+// ---- Start ----
 
 async function boot() {
   hero.init($('stage'));
   wireTabs();
   wireWindow();
-  for (const tab of TABS) tab.module.mount($(`panel-${tab.module.id}`), { call, refresh });
+  wireUtilities();
+  wireVoiceMeter();
+  wireTooltips();
+  reducedMotion.addEventListener('change', () => (awake ? startPulses() : stopPulses()));
+
+  const voiceInfo = call('voice_info').catch((err) => {
+    console.warn('voice_info', err);
+    return { player_name: '', voice_name: '', token_key: '' };
+  });
+  const frameApi = { call, refresh, savePlayerName, voiceInfo };
+  for (const tab of TABS) tab.module.mount($(`panel-${tab.module.id}`), frameApi);
 
   const wanted = tabIndex(new URLSearchParams(location.search).get('tab') || 'voice');
   selectTab(wanted < 0 ? 0 : wanted);
-  if (document.visibilityState !== 'visible') hero.pause();
+  if (document.visibilityState !== 'visible') wake(false);
+  else startPulses();
+
+  const info = await voiceInfo;
+  playerName = info.player_name || '';
+  $('player-name').value = playerName;
+  fire('kafka:name', { name: playerName });
+
+  call('app_info').then((app) => {
+    kitVersion = app.kit_version || '';
+    showCaption();
+  }).catch((err) => console.warn('app_info', err));
 
   await Promise.all([refresh(), document.fonts.ready, hero.setScene(TABS[current].scene)]);
-  schedulePoll();
+  if (awake) schedulePoll();
 
   document.body.classList.add('is-ready');
   await call('ui_ready', {
