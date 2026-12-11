@@ -13,7 +13,10 @@ use kafka_app_core::version;
 use serde::Serialize;
 use tauri::image::Image;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewUrl,
+    WebviewWindowBuilder,
+};
 
 use crate::host::{self, HostState};
 
@@ -31,10 +34,22 @@ pub const OPEN_EVENT: &str = "tray://open";
 const ICON_CALLBACK_MESSAGE: u32 = 6002;
 
 const RINGS: [(StateColour, &[u8]); 4] = [
-    (StateColour::Green, include_bytes!("../../../install/assets/kafka_ring_green.png")),
-    (StateColour::Amber, include_bytes!("../../../install/assets/kafka_ring_amber.png")),
-    (StateColour::Red, include_bytes!("../../../install/assets/kafka_ring_red.png")),
-    (StateColour::Grey, include_bytes!("../../../install/assets/kafka_ring_grey.png")),
+    (
+        StateColour::Green,
+        include_bytes!("../../../install/assets/kafka_ring_green.png"),
+    ),
+    (
+        StateColour::Amber,
+        include_bytes!("../../../install/assets/kafka_ring_amber.png"),
+    ),
+    (
+        StateColour::Red,
+        include_bytes!("../../../install/assets/kafka_ring_red.png"),
+    ),
+    (
+        StateColour::Grey,
+        include_bytes!("../../../install/assets/kafka_ring_grey.png"),
+    ),
 ];
 
 /// The tray's state: the icon pictures, the icon's window (for the balloon), and the menu window's mode.
@@ -67,7 +82,12 @@ pub enum Mode {
 #[derive(Clone, Copy)]
 enum Anchor {
     /// At the pointer (physical pixels), in that monitor's work area.
-    Pointer { x: i32, y: i32, work: Area, scale: f64 },
+    Pointer {
+        x: i32,
+        y: i32,
+        work: Area,
+        scale: f64,
+    },
     /// In the middle of a work area.
     Centre { work: Area, scale: f64 },
 }
@@ -81,7 +101,11 @@ fn ring(colour: StateColour) -> Option<Image<'static>> {
     let (_, bytes) = RINGS.iter().find(|(c, _)| *c == colour)?;
     let image = Image::from_bytes(bytes).ok()?;
     let px = tray_core::ICON_PX;
-    Some(Image::new_owned(tray_core::downscale_rgba(image.rgba(), image.width(), image.height(), px), px, px))
+    Some(Image::new_owned(
+        tray_core::downscale_rgba(image.rgba(), image.width(), image.height(), px),
+        px,
+        px,
+    ))
 }
 
 fn cached_ring<R: Runtime>(app: &AppHandle<R>, colour: StateColour) -> Option<Image<'static>> {
@@ -98,13 +122,22 @@ fn cached_ring<R: Runtime>(app: &AppHandle<R>, colour: StateColour) -> Option<Im
 /// The tray icon, grey until the first answer. Click: open the app; right-click: the menu.
 pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     app.manage(TrayState::default());
-    let mut builder = TrayIconBuilder::with_id(ICON_ID).tooltip("True Kafka TTS").show_menu_on_left_click(false);
-    if let Some(icon) = cached_ring(app, StateColour::Grey).or_else(|| app.default_window_icon().cloned()) {
+    let mut builder = TrayIconBuilder::with_id(ICON_ID)
+        .tooltip("True Kafka TTS")
+        .show_menu_on_left_click(false);
+    if let Some(icon) =
+        cached_ring(app, StateColour::Grey).or_else(|| app.default_window_icon().cloned())
+    {
         builder = builder.icon(icon);
     }
     let tray = builder
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click { button, button_state: MouseButtonState::Up, .. } = event {
+            if let TrayIconEvent::Click {
+                button,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
                 let app = tray.app_handle();
                 match button {
                     MouseButton::Left => host::show_main(app),
@@ -121,7 +154,11 @@ pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         let hwnd = tray.with_inner_tray_icon(move |inner| {
             let hwnd = inner.window_handle() as isize;
             let app = handle.clone();
-            let hooked = kafka_app_core::win::notify::on_balloon_click(hwnd, ICON_CALLBACK_MESSAGE, Box::new(move || host::show_main(&app)));
+            let hooked = kafka_app_core::win::notify::on_balloon_click(
+                hwnd,
+                ICON_CALLBACK_MESSAGE,
+                Box::new(move || host::show_main(&app)),
+            );
             if !hooked {
                 host::log("the tray balloon cannot open the app (no subclass)");
             }
@@ -136,12 +173,16 @@ pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
 }
 
 pub fn exists<R: Runtime>(app: &AppHandle<R>) -> bool {
-    app.try_state::<TrayState>().is_some_and(|s| s.shown.load(Ordering::SeqCst))
+    app.try_state::<TrayState>()
+        .is_some_and(|s| s.shown.load(Ordering::SeqCst))
 }
 
 /// Runs `f` with the tray icon on the main thread: the tray library's icon is not thread-safe (it is
 /// reference counted without atomics), so it is never touched from the poll or quit threads.
-fn on_icon<R: Runtime>(app: &AppHandle<R>, f: impl FnOnce(&AppHandle<R>, tauri::tray::TrayIcon<R>) + Send + 'static) {
+fn on_icon<R: Runtime>(
+    app: &AppHandle<R>,
+    f: impl FnOnce(&AppHandle<R>, tauri::tray::TrayIcon<R>) + Send + 'static,
+) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Some(tray) = handle.tray_by_id(ICON_ID) {
@@ -185,7 +226,8 @@ pub fn balloon<R: Runtime>(app: &AppHandle<R>, title: &str, text: &str) -> bool 
     #[cfg(windows)]
     {
         let hwnd = *lock(&app.state::<TrayState>().icon_hwnd);
-        let shown = hwnd.is_some_and(|hwnd| kafka_app_core::win::notify::show_balloon(hwnd, title, text));
+        let shown =
+            hwnd.is_some_and(|hwnd| kafka_app_core::win::notify::show_balloon(hwnd, title, text));
         if !shown {
             host::log("the tray balloon could not be shown");
         }
@@ -234,7 +276,10 @@ pub struct TrayView {
 pub fn view<R: Runtime>(app: &AppHandle<R>) -> TrayView {
     let state = app.state::<HostState>();
     let (status, online) = state.life.status();
-    let kit = version::format_kit_version(&version::installed_kit_tag(&state.install_dir, &kafka_app_core::paths::local_appdata()));
+    let kit = version::format_kit_version(&version::installed_kit_tag(
+        &state.install_dir,
+        &kafka_app_core::paths::local_appdata(),
+    ));
     TrayView {
         mode: lock(&app.state::<TrayState>().menu).mode,
         header: tray_core::menu_header(&kit),
@@ -246,7 +291,11 @@ pub fn view<R: Runtime>(app: &AppHandle<R>) -> TrayView {
 
 /// The work area and scale of the monitor at a point (physical pixels).
 fn work_at<R: Runtime>(app: &AppHandle<R>, x: f64, y: f64) -> Option<(Area, f64)> {
-    let monitor = app.monitor_from_point(x, y).ok().flatten().or_else(|| app.primary_monitor().ok().flatten())?;
+    let monitor = app
+        .monitor_from_point(x, y)
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten())?;
     let r = monitor.work_area();
     let area = Area {
         left: r.position.x,
@@ -259,20 +308,37 @@ fn work_at<R: Runtime>(app: &AppHandle<R>, x: f64, y: f64) -> Option<(Area, f64)
 
 /// The menu at the pointer (`Show-TrayMenu`).
 pub fn show_menu<R: Runtime>(app: &AppHandle<R>) {
-    let Ok(pointer) = app.cursor_position() else { return };
-    let Some((work, scale)) = work_at(app, pointer.x, pointer.y) else { return };
-    open(app, Mode::Menu, Anchor::Pointer { x: pointer.x as i32, y: pointer.y as i32, work, scale });
+    let Ok(pointer) = app.cursor_position() else {
+        return;
+    };
+    let Some((work, scale)) = work_at(app, pointer.x, pointer.y) else {
+        return;
+    };
+    open(
+        app,
+        Mode::Menu,
+        Anchor::Pointer {
+            x: pointer.x as i32,
+            y: pointer.y as i32,
+            work,
+            scale,
+        },
+    );
 }
 
 /// The quit question, in the middle of the window's monitor (or the pointer's when the window is hidden).
 pub fn ask_quit<R: Runtime>(app: &AppHandle<R>) {
-    let main = app.get_webview_window(host::MAIN).filter(|w| w.is_visible().unwrap_or(false));
+    let main = app
+        .get_webview_window(host::MAIN)
+        .filter(|w| w.is_visible().unwrap_or(false));
     let at = main
         .and_then(|w| w.outer_position().ok())
         .map(|p| (f64::from(p.x) + 200.0, f64::from(p.y) + 200.0))
         .or_else(|| app.cursor_position().ok().map(|p| (p.x, p.y)))
         .unwrap_or((0.0, 0.0));
-    let Some((work, scale)) = work_at(app, at.0, at.1) else { return };
+    let Some((work, scale)) = work_at(app, at.0, at.1) else {
+        return;
+    };
     open(app, Mode::Confirm, Anchor::Centre { work, scale });
 }
 
@@ -289,22 +355,32 @@ fn open<R: Runtime>(app: &AppHandle<R>, mode: Mode, anchor: Anchor) {
 /// The page has drawn itself at `width` x `height` (CSS pixels): size the window, place it, show it, and give
 /// it the focus (so a click anywhere else closes it, as a menu does).
 pub fn layout<R: Runtime>(app: &AppHandle<R>, width: f64, height: f64) {
-    let Some(w) = app.get_webview_window(MENU) else { return };
+    let Some(w) = app.get_webview_window(MENU) else {
+        return;
+    };
     let anchor = lock(&app.state::<TrayState>().menu).anchor.take();
     let Some(anchor) = anchor else { return };
     let (width, height) = (width.clamp(120.0, 640.0), height.clamp(80.0, 720.0));
     let scale = match anchor {
         Anchor::Pointer { scale, .. } | Anchor::Centre { scale, .. } => scale,
     };
-    let size = ((width * scale).round() as i32, (height * scale).round() as i32);
+    let size = (
+        (width * scale).round() as i32,
+        (height * scale).round() as i32,
+    );
     let (x, y) = match anchor {
-        Anchor::Pointer { x, y, work, scale } => tray_core::menu_position((x, y), size, work, (10.0 * scale).round() as i32),
+        Anchor::Pointer { x, y, work, scale } => {
+            tray_core::menu_position((x, y), size, work, (10.0 * scale).round() as i32)
+        }
         Anchor::Centre { work, .. } => tray_core::centred(size, work),
     };
     // Placed first, then sized in the target monitor's pixels: a window moved onto a monitor of another
     // scale would otherwise be sized for the one it came from.
     let _ = w.set_position(PhysicalPosition::new(x, y));
-    let _ = w.set_size(PhysicalSize::new(size.0.max(1) as u32, size.1.max(1) as u32));
+    let _ = w.set_size(PhysicalSize::new(
+        size.0.max(1) as u32,
+        size.1.max(1) as u32,
+    ));
     let _ = w.show();
     let _ = w.set_always_on_top(true);
     let _ = w.set_focus();

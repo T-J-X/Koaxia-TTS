@@ -41,7 +41,9 @@ impl Supervision {
         }
         let since = *self.down_since.get_or_insert(now);
         let down_long_enough = now.saturating_duration_since(since) >= DOWN_FOR;
-        let not_started_lately = self.started_at.is_none_or(|at| now.saturating_duration_since(at) >= NOT_STARTED_WITHIN);
+        let not_started_lately = self
+            .started_at
+            .is_none_or(|at| now.saturating_duration_since(at) >= NOT_STARTED_WITHIN);
         down_long_enough && not_started_lately
     }
 }

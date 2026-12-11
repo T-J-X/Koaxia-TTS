@@ -11,8 +11,7 @@ pub const MAX_TIP_CHARS: usize = 63;
 
 /// The balloon shown the first time the window is hidden to the tray (then `TrayHintShown` is set).
 pub const BALLOON_TITLE: &str = "True Kafka TTS is still running";
-pub const BALLOON_TEXT: &str =
-    "Kafka's voice keeps working in WoW. Click the tray icon to open the app; right-click it to quit.";
+pub const BALLOON_TEXT: &str = "Kafka's voice keeps working in WoW. Click the tray icon to open the app; right-click it to quit.";
 
 /// The ring picture for a state: `kafka_ring_<colour>.png` in `install/assets`.
 pub fn ring_colour(colour: StateColour) -> &'static str {
@@ -139,7 +138,11 @@ pub fn menu_position(pointer: (i32, i32), size: (i32, i32), work: Area, slack: i
     let (x, y) = pointer;
     let (w, h) = size;
     let left = (x - w + slack).min(work.right - w).max(work.left);
-    let top = if y - h >= work.top { y - h + slack } else { y - slack };
+    let top = if y - h >= work.top {
+        y - h + slack
+    } else {
+        y - slack
+    };
     let top = top.min(work.bottom - h).max(work.top);
     (left, top)
 }
@@ -195,12 +198,26 @@ mod tests {
     use crate::health;
     use serde_json::json;
 
-    const SCREEN: Area = Area { left: 0, top: 0, right: 1920, bottom: 1040 };
+    const SCREEN: Area = Area {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1040,
+    };
 
     #[test]
     fn every_tray_tip_fits_in_63_characters() {
-        let answers = [None, Some(json!({"state": "idle"})), Some(json!({"state": "error", "error": "x".repeat(400)}))];
-        for colour in [StateColour::Green, StateColour::Amber, StateColour::Red, StateColour::Grey] {
+        let answers = [
+            None,
+            Some(json!({"state": "idle"})),
+            Some(json!({"state": "error", "error": "x".repeat(400)})),
+        ];
+        for colour in [
+            StateColour::Green,
+            StateColour::Amber,
+            StateColour::Red,
+            StateColour::Grey,
+        ] {
             for answer in &answers {
                 let tip = health::tray_tip(colour, answer.as_ref());
                 assert!(tip.chars().count() <= MAX_TIP_CHARS, "{tip}");
@@ -208,7 +225,8 @@ mod tests {
             }
         }
         // And from any /health answer, however long its words.
-        let long = json!({"state": "ready", "model_name": "m".repeat(300), "error": "e".repeat(300)});
+        let long =
+            json!({"state": "ready", "model_name": "m".repeat(300), "error": "e".repeat(300)});
         let status = health::live_status(Some(&long), 41729, &"n".repeat(200));
         assert!(status.tray_tip.chars().count() < 64);
     }
@@ -223,7 +241,10 @@ mod tests {
 
     #[test]
     fn the_menu_reads_as_the_wpf_one() {
-        assert_eq!(menu_header("Alpha 0.12.2"), "TRUE KAFKA TTS  \u{00B7}  ALPHA 0.12.2");
+        assert_eq!(
+            menu_header("Alpha 0.12.2"),
+            "TRUE KAFKA TTS  \u{00B7}  ALPHA 0.12.2"
+        );
         assert_eq!(menu_header(""), "TRUE KAFKA TTS");
         let labels: Vec<_> = menu_items(true).iter().map(|i| i.label).collect();
         assert_eq!(
@@ -242,7 +263,14 @@ mod tests {
         assert_eq!(menu_items(false)[2].label, "Start server");
         let items = menu_items(true);
         assert!(items[0].strong && items.iter().filter(|i| i.strong).count() == 1);
-        assert_eq!(items.iter().filter(|i| i.rule_before).map(|i| i.id).collect::<Vec<_>>(), ["open", "quit"]);
+        assert_eq!(
+            items
+                .iter()
+                .filter(|i| i.rule_before)
+                .map(|i| i.id)
+                .collect::<Vec<_>>(),
+            ["open", "quit"]
+        );
         for item in TrayItem::ALL {
             assert_eq!(TrayItem::from_id(item.id()), Some(item));
         }
@@ -252,25 +280,49 @@ mod tests {
     #[test]
     fn the_menu_opens_above_the_pointer_on_a_bottom_taskbar() {
         // Pointer on the tray, bottom right: the menu's bottom right corner at the pointer (less the slack).
-        assert_eq!(menu_position((1800, 1060), (260, 400), SCREEN, 10), (1550, 640));
+        assert_eq!(
+            menu_position((1800, 1060), (260, 400), SCREEN, 10),
+            (1550, 640)
+        );
         // Clamped into the work area, right and bottom.
-        assert_eq!(menu_position((1915, 1075), (260, 400), SCREEN, 10), (1660, 640));
+        assert_eq!(
+            menu_position((1915, 1075), (260, 400), SCREEN, 10),
+            (1660, 640)
+        );
     }
 
     #[test]
     fn the_menu_opens_below_the_pointer_on_a_top_taskbar() {
-        let work = Area { left: 0, top: 40, right: 1920, bottom: 1080 };
+        let work = Area {
+            left: 0,
+            top: 40,
+            right: 1920,
+            bottom: 1080,
+        };
         assert_eq!(menu_position((1800, 20), (260, 400), work, 10), (1550, 40));
         assert_eq!(menu_position((1800, 100), (260, 400), work, 10), (1550, 90));
     }
 
     #[test]
     fn the_menu_stays_on_a_left_taskbar_and_a_second_monitor() {
-        let work = Area { left: 60, top: 0, right: 1920, bottom: 1080 };
+        let work = Area {
+            left: 60,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
         assert_eq!(menu_position((30, 1000), (260, 400), work, 10), (60, 610));
         // A monitor left of the main one (negative coordinates).
-        let left_screen = Area { left: -1920, top: 0, right: 0, bottom: 1040 };
-        assert_eq!(menu_position((-100, 1060), (260, 400), left_screen, 10), (-350, 640));
+        let left_screen = Area {
+            left: -1920,
+            top: 0,
+            right: 0,
+            bottom: 1040,
+        };
+        assert_eq!(
+            menu_position((-100, 1060), (260, 400), left_screen, 10),
+            (-350, 640)
+        );
         // Bigger than the screen: its top left stays on screen.
         assert_eq!(menu_position((100, 100), (3000, 3000), SCREEN, 10), (0, 0));
     }
@@ -281,14 +333,25 @@ mod tests {
         let mut px = Vec::new();
         for _y in 0..4 {
             for x in 0..4 {
-                px.extend_from_slice(if x < 2 { &[255, 0, 0, 255] } else { &[0, 0, 255, 0] });
+                px.extend_from_slice(if x < 2 {
+                    &[255, 0, 0, 255]
+                } else {
+                    &[0, 0, 255, 0]
+                });
             }
         }
-        assert_eq!(downscale_rgba(&px, 4, 4, 2), [255, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255, 0, 0, 0, 0]);
+        assert_eq!(
+            downscale_rgba(&px, 4, 4, 2),
+            [255, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255, 0, 0, 0, 0]
+        );
         // Half covered: the colour stays red (no blue from clear pixels), the alpha halves.
         assert_eq!(downscale_rgba(&px, 4, 4, 1), [255, 0, 0, 128]);
         assert_eq!(downscale_rgba(&px, 4, 4, 32).len(), 32 * 32 * 4);
-        assert_eq!(downscale_rgba(&px[..8], 4, 4, 2), vec![0; 16], "too short: clear");
+        assert_eq!(
+            downscale_rgba(&px[..8], 4, 4, 2),
+            vec![0; 16],
+            "too short: clear"
+        );
     }
 
     #[test]

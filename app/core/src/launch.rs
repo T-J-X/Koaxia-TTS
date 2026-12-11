@@ -47,14 +47,20 @@ impl ServerSettings {
     /// The test values from the environment (see [`TEST_PYTHONW_ENV`]), when any is set.
     pub fn from_test_env(env: impl Fn(&str) -> Option<String>) -> Option<ServerSettings> {
         let get = |name: &str| env(name).filter(|v| !v.trim().is_empty());
-        let s = ServerSettings { pythonw: get(TEST_PYTHONW_ENV), args: get(TEST_ARGS_ENV), dir: get(TEST_DIR_ENV) };
+        let s = ServerSettings {
+            pythonw: get(TEST_PYTHONW_ENV),
+            args: get(TEST_ARGS_ENV),
+            dir: get(TEST_DIR_ENV),
+        };
         (s != ServerSettings::default()).then_some(s)
     }
 }
 
 /// The test port from the environment, when it is set to a port.
 pub fn test_port(env: impl Fn(&str) -> Option<String>) -> Option<u16> {
-    env(TEST_PORT_ENV).and_then(|v| v.trim().parse::<u16>().ok()).filter(|&p| p != 0)
+    env(TEST_PORT_ENV)
+        .and_then(|v| v.trim().parse::<u16>().ok())
+        .filter(|&p| p != 0)
 }
 
 /// One way to start the server, in the order they are tried.
@@ -62,7 +68,12 @@ pub fn test_port(env: impl Fn(&str) -> Option<String>) -> Option<u16> {
 pub enum Launch {
     /// `exe args` in `dir`, hidden; with `venv` set, `exe` is the base interpreter and
     /// `__PYVENV_LAUNCHER__=venv` goes in its environment.
-    Direct { exe: String, args: String, dir: String, venv: Option<String> },
+    Direct {
+        exe: String,
+        args: String,
+        dir: String,
+        venv: Option<String>,
+    },
     /// The voice's `StartCommand`: `exe args` hidden (`start-server.cmd` through `cmd.exe`).
     Command { exe: String, args: String },
     /// The server's scheduled task.
@@ -90,7 +101,8 @@ pub fn plan(
     fs: &impl Files,
 ) -> Vec<Launch> {
     let mut ways = Vec::new();
-    if let (Some(pythonw), Some(args), Some(dir)) = (&settings.pythonw, &settings.args, &settings.dir)
+    if let (Some(pythonw), Some(args), Some(dir)) =
+        (&settings.pythonw, &settings.args, &settings.dir)
         && fs.exists(pythonw)
     {
         let base = base_pythonw(pythonw, fs);
@@ -125,7 +137,9 @@ impl Files for RealFiles {
         std::path::Path::new(path).is_file()
     }
     fn read(&self, path: &str) -> Option<String> {
-        std::fs::read(path).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+        std::fs::read(path)
+            .ok()
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
     }
 }
 
@@ -150,7 +164,9 @@ pub fn base_pythonw(venv_pythonw: &str, fs: &impl Files) -> Option<String> {
     let venv = parent(scripts)?;
     let cfg = fs.read(&join(venv, "pyvenv.cfg"))?;
     // Every home line in turn, until one has the interpreter (as Get-BasePythonw tries them).
-    pyvenv_homes(&cfg).map(|home| join(home, leaf(venv_pythonw))).find(|exe| fs.exists(exe))
+    pyvenv_homes(&cfg)
+        .map(|home| join(home, leaf(venv_pythonw)))
+        .find(|exe| fs.exists(exe))
 }
 
 /// The `home` lines of a `pyvenv.cfg` (`^\s*home\s*=\s*(.+?)\s*$`, any case), in order.
@@ -196,7 +212,9 @@ fn parent(path: &str) -> Option<&str> {
 
 fn leaf(path: &str) -> &str {
     let trimmed = path.trim_end_matches(is_sep);
-    trimmed.rfind(is_sep).map_or(trimmed, |at| &trimmed[at + 1..])
+    trimmed
+        .rfind(is_sep)
+        .map_or(trimmed, |at| &trimmed[at + 1..])
 }
 
 fn join(dir: &str, name: &str) -> String {
@@ -213,7 +231,11 @@ mod tests {
     fn kit(with_base: bool) -> FakeFiles {
         let mut files = BTreeMap::new();
         files.insert(VENV_PYW.to_string(), String::new());
-        files.insert(r"C:\Kafka\venv\pyvenv.cfg".to_string(), "home = C:\\Python312\r\ninclude-system-site-packages = false\r\nversion = 3.12.7\r\n".into());
+        files.insert(
+            r"C:\Kafka\venv\pyvenv.cfg".to_string(),
+            "home = C:\\Python312\r\ninclude-system-site-packages = false\r\nversion = 3.12.7\r\n"
+                .into(),
+        );
         if with_base {
             files.insert(BASE_PYW.to_string(), String::new());
         }
@@ -230,23 +252,41 @@ mod tests {
 
     #[test]
     fn the_base_interpreter_comes_from_pyvenv_cfg() {
-        assert_eq!(base_pythonw(VENV_PYW, &kit(true)).as_deref(), Some(BASE_PYW));
+        assert_eq!(
+            base_pythonw(VENV_PYW, &kit(true)).as_deref(),
+            Some(BASE_PYW)
+        );
         // The file pyvenv.cfg names must be there.
         assert_eq!(base_pythonw(VENV_PYW, &kit(false)), None);
         // Any case and spacing, a trailing separator on home, and forward slashes.
         let mut fs = kit(true);
-        fs.0.insert(r"C:\Kafka\venv\pyvenv.cfg".into(), "version = 3.12\n  HOME=C:\\Python312\\  \n".into());
+        fs.0.insert(
+            r"C:\Kafka\venv\pyvenv.cfg".into(),
+            "version = 3.12\n  HOME=C:\\Python312\\  \n".into(),
+        );
         assert_eq!(base_pythonw(VENV_PYW, &fs).as_deref(), Some(BASE_PYW));
-        assert_eq!(base_pythonw("C:/Kafka/venv/Scripts/pythonw.exe", &fs).as_deref(), Some(BASE_PYW));
+        assert_eq!(
+            base_pythonw("C:/Kafka/venv/Scripts/pythonw.exe", &fs).as_deref(),
+            Some(BASE_PYW)
+        );
         // No pyvenv.cfg, no home line, or a path too short to have one.
         assert_eq!(base_pythonw(r"C:\Python312\pythonw.exe", &kit(true)), None);
         assert_eq!(pyvenv_homes("version = 3.12\nhome =\n").next(), None);
         // A first home without the interpreter: the next one.
-        fs.0.insert(r"C:\Kafka\venv\pyvenv.cfg".into(), "home = D:\\Gone\nhome = C:\\Python312\n".into());
+        fs.0.insert(
+            r"C:\Kafka\venv\pyvenv.cfg".into(),
+            "home = D:\\Gone\nhome = C:\\Python312\n".into(),
+        );
         assert_eq!(base_pythonw(VENV_PYW, &fs).as_deref(), Some(BASE_PYW));
         assert_eq!(base_pythonw("pythonw.exe", &kit(true)), None);
         // python.exe in the venv: python.exe from home.
-        assert_eq!(join(pyvenv_homes("home = D:\\Py").next().unwrap(), leaf(r"C:\v\Scripts\python.exe")), r"D:\Py\python.exe");
+        assert_eq!(
+            join(
+                pyvenv_homes("home = D:\\Py").next().unwrap(),
+                leaf(r"C:\v\Scripts\python.exe")
+            ),
+            r"D:\Py\python.exe"
+        );
     }
 
     #[test]
@@ -275,11 +315,17 @@ mod tests {
         assert_eq!(
             ways,
             vec![
-                Launch::Command { exe: r"C:\Windows\System32\cmd.exe".into(), args: r#"/d /s /c ""C:\Kafka\start-server.cmd"""#.into() },
+                Launch::Command {
+                    exe: r"C:\Windows\System32\cmd.exe".into(),
+                    args: r#"/d /s /c ""C:\Kafka\start-server.cmd"""#.into()
+                },
                 Launch::Task,
             ]
         );
-        assert_eq!(ways.iter().map(Launch::how).collect::<Vec<_>>(), ["command", "task"]);
+        assert_eq!(
+            ways.iter().map(Launch::how).collect::<Vec<_>>(),
+            ["command", "task"]
+        );
         // Any value missing: not direct.
         for missing in 0..3 {
             let mut s = settings();
@@ -291,24 +337,61 @@ mod tests {
             assert_eq!(plan(&s, None, false, &kit(true)), vec![Launch::Task]);
         }
         // A StartCommand that is not "exe" args is skipped.
-        assert_eq!(plan(&ServerSettings::default(), Some("cmd.exe /c x"), false, &kit(true)), vec![Launch::Task]);
+        assert_eq!(
+            plan(
+                &ServerSettings::default(),
+                Some("cmd.exe /c x"),
+                false,
+                &kit(true)
+            ),
+            vec![Launch::Task]
+        );
     }
 
     #[test]
     fn a_test_run_only_starts_directly() {
-        assert!(matches!(plan(&settings(), Some(r#""cmd.exe" /c x"#), true, &kit(true)).as_slice(), [Launch::Direct { .. }]));
-        assert!(plan(&settings(), Some(r#""cmd.exe" /c x"#), true, &FakeFiles::default()).is_empty());
+        assert!(matches!(
+            plan(&settings(), Some(r#""cmd.exe" /c x"#), true, &kit(true)).as_slice(),
+            [Launch::Direct { .. }]
+        ));
+        assert!(
+            plan(
+                &settings(),
+                Some(r#""cmd.exe" /c x"#),
+                true,
+                &FakeFiles::default()
+            )
+            .is_empty()
+        );
     }
 
     #[test]
     fn test_values_come_from_the_environment() {
-        let env = |vars: &'static [(&'static str, &'static str)]| move |name: &str| {
-            vars.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string())
+        let env = |vars: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                vars.iter()
+                    .find(|(k, _)| *k == name)
+                    .map(|(_, v)| v.to_string())
+            }
         };
         assert_eq!(ServerSettings::from_test_env(env(&[])), None);
-        assert_eq!(ServerSettings::from_test_env(env(&[(TEST_ARGS_ENV, "  ")])), None);
-        let s = ServerSettings::from_test_env(env(&[(TEST_PYTHONW_ENV, "p.exe"), (TEST_ARGS_ENV, "a"), (TEST_DIR_ENV, "d")]));
-        assert_eq!(s, Some(ServerSettings { pythonw: Some("p.exe".into()), args: Some("a".into()), dir: Some("d".into()) }));
+        assert_eq!(
+            ServerSettings::from_test_env(env(&[(TEST_ARGS_ENV, "  ")])),
+            None
+        );
+        let s = ServerSettings::from_test_env(env(&[
+            (TEST_PYTHONW_ENV, "p.exe"),
+            (TEST_ARGS_ENV, "a"),
+            (TEST_DIR_ENV, "d"),
+        ]));
+        assert_eq!(
+            s,
+            Some(ServerSettings {
+                pythonw: Some("p.exe".into()),
+                args: Some("a".into()),
+                dir: Some("d".into())
+            })
+        );
         assert_eq!(test_port(env(&[(TEST_PORT_ENV, " 41800 ")])), Some(41800));
         assert_eq!(test_port(env(&[(TEST_PORT_ENV, "0")])), None);
         assert_eq!(test_port(env(&[(TEST_PORT_ENV, "port")])), None);
@@ -317,8 +400,14 @@ mod tests {
 
     #[test]
     fn start_commands() {
-        assert_eq!(parse_start_command(r#""a b.exe"   x "y""#), Some(("a b.exe".into(), r#"x "y""#.into())));
-        assert_eq!(parse_start_command(r#""a.exe""#), Some(("a.exe".into(), String::new())));
+        assert_eq!(
+            parse_start_command(r#""a b.exe"   x "y""#),
+            Some(("a b.exe".into(), r#"x "y""#.into()))
+        );
+        assert_eq!(
+            parse_start_command(r#""a.exe""#),
+            Some(("a.exe".into(), String::new()))
+        );
         assert_eq!(parse_start_command(r#""" x"#), None);
         assert_eq!(parse_start_command(r#""unclosed"#), None);
         assert_eq!(parse_start_command("a.exe x"), None);
@@ -326,11 +415,23 @@ mod tests {
 
     #[test]
     fn server_processes_by_name_and_command_line() {
-        assert!(is_server_process("pythonw.exe", r#""C:\Py\pythonw.exe" "C:\Kafka\server\kafka_server.py" --port 41729"#));
+        assert!(is_server_process(
+            "pythonw.exe",
+            r#""C:\Py\pythonw.exe" "C:\Kafka\server\kafka_server.py" --port 41729"#
+        ));
         assert!(is_server_process("Python.exe", r"python KAFKA_SERVER.PY"));
         assert!(is_server_process("python3.12.exe", "kafka_server.py"));
-        assert!(!is_server_process("pythonw.exe", r"pythonw C:\Kafka\server\worker.py"));
-        assert!(!is_server_process("notepad.exe", r"notepad C:\Kafka\server\kafka_server.py"));
-        assert_eq!(voice_token_key(DEFAULT_TOKEN_KEY), r"SOFTWARE\Microsoft\Speech\Voices\Tokens\SpokenPlayers_kafka");
+        assert!(!is_server_process(
+            "pythonw.exe",
+            r"pythonw C:\Kafka\server\worker.py"
+        ));
+        assert!(!is_server_process(
+            "notepad.exe",
+            r"notepad C:\Kafka\server\kafka_server.py"
+        ));
+        assert_eq!(
+            voice_token_key(DEFAULT_TOKEN_KEY),
+            r"SOFTWARE\Microsoft\Speech\Voices\Tokens\SpokenPlayers_kafka"
+        );
     }
 }

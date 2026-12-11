@@ -3,11 +3,15 @@
 
 use std::time::{Duration, Instant};
 
-use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessCommandLineInformation};
+use windows_sys::Wdk::System::Threading::{
+    NtQueryInformationProcess, ProcessCommandLineInformation,
+};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
-use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess,
+};
 
 use super::OwnedHandle;
 use crate::{launch, wow};
@@ -24,13 +28,22 @@ pub fn list() -> Vec<ProcessEntry> {
     let mut out = Vec::new();
     // SAFETY: a process snapshot read with a correctly sized entry; the handle is owned.
     unsafe {
-        let Some(snap) = OwnedHandle::new(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)) else { return out };
+        let Some(snap) = OwnedHandle::new(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)) else {
+            return out;
+        };
         let mut entry: PROCESSENTRY32W = std::mem::zeroed();
         entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
         let mut more = Process32FirstW(snap.raw(), &mut entry) != 0;
         while more {
-            let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
-            out.push(ProcessEntry { pid: entry.th32ProcessID, name: String::from_utf16_lossy(&entry.szExeFile[..len]) });
+            let len = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            out.push(ProcessEntry {
+                pid: entry.th32ProcessID,
+                name: String::from_utf16_lossy(&entry.szExeFile[..len]),
+            });
             more = Process32NextW(snap.raw(), &mut entry) != 0;
         }
     }
@@ -52,12 +65,24 @@ pub fn command_line(pid: u32) -> Option<String> {
     unsafe {
         let process = OwnedHandle::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid))?;
         let mut needed: u32 = 0;
-        NtQueryInformationProcess(process.raw(), ProcessCommandLineInformation, std::ptr::null_mut(), 0, &mut needed);
+        NtQueryInformationProcess(
+            process.raw(),
+            ProcessCommandLineInformation,
+            std::ptr::null_mut(),
+            0,
+            &mut needed,
+        );
         if needed < size_of::<UnicodeString>() as u32 || needed > 1 << 20 {
             return None;
         }
         let mut buf = vec![0u64; (needed as usize).div_ceil(8)];
-        let status = NtQueryInformationProcess(process.raw(), ProcessCommandLineInformation, buf.as_mut_ptr().cast(), (buf.len() * 8) as u32, &mut needed);
+        let status = NtQueryInformationProcess(
+            process.raw(),
+            ProcessCommandLineInformation,
+            buf.as_mut_ptr().cast(),
+            (buf.len() * 8) as u32,
+            &mut needed,
+        );
         if status < 0 {
             return None;
         }
@@ -69,7 +94,9 @@ pub fn command_line(pid: u32) -> Option<String> {
         if us.buffer.is_null() || at < start || at + chars * 2 > end {
             return None;
         }
-        Some(String::from_utf16_lossy(std::slice::from_raw_parts(us.buffer, chars)))
+        Some(String::from_utf16_lossy(std::slice::from_raw_parts(
+            us.buffer, chars,
+        )))
     }
 }
 
@@ -77,7 +104,9 @@ pub fn command_line(pid: u32) -> Option<String> {
 pub fn terminate(pid: u32) -> bool {
     // SAFETY: the handle is owned and opened for termination.
     unsafe {
-        let Some(process) = OwnedHandle::new(OpenProcess(PROCESS_TERMINATE, 0, pid)) else { return false };
+        let Some(process) = OwnedHandle::new(OpenProcess(PROCESS_TERMINATE, 0, pid)) else {
+            return false;
+        };
         TerminateProcess(process.raw(), 1) != 0
     }
 }
@@ -127,17 +156,26 @@ mod tests {
             .spawn()
             .unwrap();
         let pid = child.id();
-        let found = list().into_iter().find(|p| p.pid == pid).expect("the child is listed");
+        let found = list()
+            .into_iter()
+            .find(|p| p.pid == pid)
+            .expect("the child is listed");
         assert!(found.name.eq_ignore_ascii_case("cmd.exe"), "{}", found.name);
         let cmd = command_line(pid).expect("its command line");
-        assert!(cmd.contains("kafka_marker") && cmd.to_ascii_lowercase().contains("cmd"), "{cmd}");
+        assert!(
+            cmd.contains("kafka_marker") && cmd.to_ascii_lowercase().contains("cmd"),
+            "{cmd}"
+        );
         assert!(!server_processes().contains(&pid), "cmd is not a server");
         assert!(terminate(pid));
         let _ = child.wait();
         assert!(!list().iter().any(|p| p.pid == pid));
         assert!(!terminate(pid));
         // This test's own process is never WoW.
-        let me = list().into_iter().find(|p| p.pid == std::process::id()).unwrap();
+        let me = list()
+            .into_iter()
+            .find(|p| p.pid == std::process::id())
+            .unwrap();
         assert!(!wow::is_wow_process(&me.name));
         assert!(command_line(std::process::id()).is_some());
     }

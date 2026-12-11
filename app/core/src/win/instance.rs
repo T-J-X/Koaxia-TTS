@@ -4,9 +4,12 @@
 
 use std::io;
 
-use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, GetLastError, SetLastError, WAIT_OBJECT_0};
+use windows_sys::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, GetLastError, SetLastError, WAIT_OBJECT_0,
+};
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, SetEvent, WaitForMultipleObjects,
+    CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, SetEvent,
+    WaitForMultipleObjects,
 };
 
 use super::{OwnedHandle, wide};
@@ -56,7 +59,11 @@ pub fn claim_as(mutex: &str, show: &str, exit: &str) -> io::Result<Claim> {
     };
     match mutex {
         Some(_) if error == ERROR_ALREADY_EXISTS => Ok(Claim::Second),
-        Some(mutex) => Ok(Claim::First(AppInstance { _mutex: mutex, show, exit })),
+        Some(mutex) => Ok(Claim::First(AppInstance {
+            _mutex: mutex,
+            show,
+            exit,
+        })),
         // Another app holds the name with rights this one lacks (one started elevated).
         None if error == ERROR_ACCESS_DENIED => Ok(Claim::Second),
         None => Err(io::Error::from_raw_os_error(error as i32)),
@@ -66,7 +73,8 @@ pub fn claim_as(mutex: &str, show: &str, exit: &str) -> io::Result<Claim> {
 fn create_event(name: &str) -> io::Result<OwnedHandle> {
     let name = wide(name);
     // SAFETY: a valid NUL-terminated name; auto-reset, not signalled.
-    OwnedHandle::new(unsafe { CreateEventW(std::ptr::null(), 0, 0, name.as_ptr()) }).ok_or_else(io::Error::last_os_error)
+    OwnedHandle::new(unsafe { CreateEventW(std::ptr::null(), 0, 0, name.as_ptr()) })
+        .ok_or_else(io::Error::last_os_error)
 }
 
 /// Sets the named event of a running app (`Set()` on `TryOpenExisting`). False when there is none.
@@ -99,10 +107,16 @@ mod tests {
     #[test]
     fn one_app_and_its_two_events() {
         let tag = format!("{}-{}", std::process::id(), line!());
-        let (m, s, e) = (format!(r"Local\KafkaTTS-Test-{tag}"), format!(r"Local\KafkaTTS-Test-{tag}-Show"), format!(r"Local\KafkaTTS-Test-{tag}-Exit"));
+        let (m, s, e) = (
+            format!(r"Local\KafkaTTS-Test-{tag}"),
+            format!(r"Local\KafkaTTS-Test-{tag}-Show"),
+            format!(r"Local\KafkaTTS-Test-{tag}-Exit"),
+        );
         assert!(!signal(&s), "no app yet: no event to set");
         assert!(!signal(&e));
-        let Claim::First(app) = claim_as(&m, &s, &e).unwrap() else { panic!("the first claim must win") };
+        let Claim::First(app) = claim_as(&m, &s, &e).unwrap() else {
+            panic!("the first claim must win")
+        };
         assert!(matches!(claim_as(&m, &s, &e).unwrap(), Claim::Second));
         assert!(signal(&s));
         assert_eq!(app.wait().unwrap(), AppSignal::Show);

@@ -10,8 +10,8 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use kafka_app_core::health::{self, LiveStatus};
@@ -78,7 +78,9 @@ impl HostState {
             .unwrap_or_else(|| PathBuf::from("."));
         let env = |name: &str| std::env::var(name).ok();
         let test_settings = ServerSettings::from_test_env(env);
-        let port = launch::test_port(env).or_else(installed_port).unwrap_or(server_api::DEFAULT_PORT);
+        let port = launch::test_port(env)
+            .or_else(installed_port)
+            .unwrap_or(server_api::DEFAULT_PORT);
         HostState {
             client: Client::new(port),
             install_dir,
@@ -102,7 +104,9 @@ impl HostState {
 /// The job for the server, made at start so that it is ready the moment a server is spawned.
 #[cfg(windows)]
 fn new_job() -> Option<kafka_app_core::win::job::Job> {
-    kafka_app_core::win::job::Job::kill_on_close().map_err(|e| log(&format!("no job for the server: {e}"))).ok()
+    kafka_app_core::win::job::Job::kill_on_close()
+        .map_err(|e| log(&format!("no job for the server: {e}")))
+        .ok()
 }
 
 /// The app's own state: quitting, the server it runs, and what it last saw.
@@ -132,7 +136,9 @@ impl Lifecycle {
 
     /// The last status, and whether the server answered (before the first poll: checking, offline).
     pub fn status(&self) -> (LiveStatus, bool) {
-        lock(&self.last).clone().unwrap_or_else(|| (health::checking("there"), false))
+        lock(&self.last)
+            .clone()
+            .unwrap_or_else(|| (health::checking("there"), false))
     }
 }
 
@@ -143,7 +149,11 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// `Write-AppLog`: a line in `%LOCALAPPDATA%\KafkaTTS\app.log` (moved to `app.log.1` past 200 KB). A log
 /// that cannot be written is not an error.
 pub fn log(text: &str) {
-    let _ = paths::append_log(&paths::app_log(&paths::data_dir()), &paths::log_stamp(), text);
+    let _ = paths::append_log(
+        &paths::app_log(&paths::data_dir()),
+        &paths::log_stamp(),
+        text,
+    );
 }
 
 /// The port the install chose (`HKLM\SOFTWARE\KafkaTTS\Port`).
@@ -151,7 +161,9 @@ fn installed_port() -> Option<u16> {
     #[cfg(windows)]
     {
         use kafka_app_core::win::registry::{Hive, read_number};
-        read_number(Hive::LocalMachine, launch::SETTINGS_KEY, "Port").and_then(|p| u16::try_from(p).ok()).filter(|&p| p != 0)
+        read_number(Hive::LocalMachine, launch::SETTINGS_KEY, "Port")
+            .and_then(|p| u16::try_from(p).ok())
+            .filter(|&p| p != 0)
     }
     #[cfg(not(windows))]
     {
@@ -194,26 +206,31 @@ pub fn claim_instance(args: &Args) -> Start {
 
 /// Listens for a second start (show) and the installer (exit) for the life of the app.
 #[cfg(windows)]
-fn watch_instance<R: Runtime>(app: &AppHandle<R>, instance: kafka_app_core::win::instance::AppInstance) {
+fn watch_instance<R: Runtime>(
+    app: &AppHandle<R>,
+    instance: kafka_app_core::win::instance::AppInstance,
+) {
     use kafka_app_core::win::instance::AppSignal;
     let app = app.clone();
     std::thread::Builder::new()
         .name("app-events".into())
-        .spawn(move || loop {
-            match instance.wait() {
-                Ok(AppSignal::Exit) => {
-                    exit_for_installer(&app);
-                    return;
-                }
-                Ok(AppSignal::Show) => {
-                    log("showing the window (the app was started again)");
-                    show_main(&app);
-                }
-                Err(e) => {
-                    // The app keeps its name for the rest of its life even so.
-                    log(&format!("app event: {e}"));
-                    std::mem::forget(instance);
-                    return;
+        .spawn(move || {
+            loop {
+                match instance.wait() {
+                    Ok(AppSignal::Exit) => {
+                        exit_for_installer(&app);
+                        return;
+                    }
+                    Ok(AppSignal::Show) => {
+                        log("showing the window (the app was started again)");
+                        show_main(&app);
+                    }
+                    Err(e) => {
+                        // The app keeps its name for the rest of its life even so.
+                        log(&format!("app event: {e}"));
+                        std::mem::forget(instance);
+                        return;
+                    }
                 }
             }
         })
@@ -258,7 +275,11 @@ pub fn setup<R: Runtime>(
         }
         log(&format!(
             "True Kafka TTS opened{} (pid {})",
-            if life.minimized_start { " in the tray" } else { "" },
+            if life.minimized_start {
+                " in the tray"
+            } else {
+                ""
+            },
             std::process::id()
         ));
     }
@@ -323,13 +344,21 @@ pub fn set_visibility<R: Runtime>(app: &AppHandle<R>, shown: bool) {
     let mut last = lock(&state.life.visible);
     if *last != Some(shown) {
         *last = Some(shown);
-        let _ = app.emit_to(MAIN, VISIBILITY_EVENT, if shown { "shown" } else { "hidden" });
+        let _ = app.emit_to(
+            MAIN,
+            VISIBILITY_EVENT,
+            if shown { "shown" } else { "hidden" },
+        );
     }
 }
 
 /// Whether the page can be seen now, as it was last told.
 pub fn visibility<R: Runtime>(app: &AppHandle<R>) -> &'static str {
-    if lock(&app.state::<HostState>().life.visible).unwrap_or(false) { "shown" } else { "hidden" }
+    if lock(&app.state::<HostState>().life.visible).unwrap_or(false) {
+        "shown"
+    } else {
+        "hidden"
+    }
 }
 
 /// `Show-AppWindow`: the window shown, restored and in front (over a full-screen game too, for a moment).
@@ -338,7 +367,9 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
         return;
     }
     tray::hide_menu(app);
-    let Some(w) = app.get_webview_window(MAIN) else { return };
+    let Some(w) = app.get_webview_window(MAIN) else {
+        return;
+    };
     let _ = w.show();
     if w.is_minimized().unwrap_or(false) {
         let _ = w.unminimize();
@@ -356,7 +387,8 @@ pub fn hide_main<R: Runtime>(app: &AppHandle<R>) {
     }
     set_visibility(app, false);
     let state = app.state::<HostState>();
-    if !tray::exists(app) || state.life.hint_shown.swap(true, Ordering::SeqCst) || tray_hint_shown() {
+    if !tray::exists(app) || state.life.hint_shown.swap(true, Ordering::SeqCst) || tray_hint_shown()
+    {
         return;
     }
     if tray::balloon(app, tray_core::BALLOON_TITLE, tray_core::BALLOON_TEXT) {
@@ -381,7 +413,9 @@ fn tray_hint_shown() -> bool {
 
 fn remember_tray_hint() {
     #[cfg(windows)]
-    if let Err(e) = kafka_app_core::win::registry::write_user_dword(launch::SETTINGS_KEY, TRAY_HINT_SHOWN, 1) {
+    if let Err(e) =
+        kafka_app_core::win::registry::write_user_dword(launch::SETTINGS_KEY, TRAY_HINT_SHOWN, 1)
+    {
         log(&format!("TrayHintShown: {e}"));
     }
 }
@@ -407,7 +441,9 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
             }
         }
         // The menu window is made once: Alt+F4 on it hides it.
-        (tray::MENU, WindowEvent::CloseRequested { api, .. }) if !app.state::<HostState>().life.quitting() => {
+        (tray::MENU, WindowEvent::CloseRequested { api, .. })
+            if !app.state::<HostState>().life.quitting() =>
+        {
             api.prevent_close();
             tray::hide_menu(app);
         }
@@ -446,17 +482,27 @@ fn start_locked(state: &HostState, why: &str) -> How {
         Some(test) => (test.clone(), None),
         None => installed_settings(),
     };
-    let ways = launch::plan(&settings, start_command.as_deref(), state.life.test_settings.is_some(), &launch::RealFiles);
+    let ways = launch::plan(
+        &settings,
+        start_command.as_deref(),
+        state.life.test_settings.is_some(),
+        &launch::RealFiles,
+    );
     for way in &ways {
         match spawn(state, way) {
             Ok(()) => {
                 log(&format!("starting the server ({why}): {}", way.how()));
                 return way.how();
             }
-            Err(e) => log(&format!("starting the server ({why}) {} failed: {e}", way.how())),
+            Err(e) => log(&format!(
+                "starting the server ({why}) {} failed: {e}",
+                way.how()
+            )),
         }
     }
-    log(&format!("starting the server ({why}): nothing could start it"));
+    log(&format!(
+        "starting the server ({why}): nothing could start it"
+    ));
     ""
 }
 
@@ -465,10 +511,20 @@ fn installed_settings() -> (ServerSettings, Option<String>) {
     #[cfg(windows)]
     {
         use kafka_app_core::win::registry::{Hive, read_string};
-        let get = |name: &str| read_string(Hive::LocalMachine, launch::SETTINGS_KEY, name).filter(|v| !v.is_empty());
-        let settings = ServerSettings { pythonw: get("ServerPythonw"), args: get("ServerArgs"), dir: get("ServerDir") };
+        let get = |name: &str| {
+            read_string(Hive::LocalMachine, launch::SETTINGS_KEY, name).filter(|v| !v.is_empty())
+        };
+        let settings = ServerSettings {
+            pythonw: get("ServerPythonw"),
+            args: get("ServerArgs"),
+            dir: get("ServerDir"),
+        };
         let token = get("TokenKey").unwrap_or_else(|| launch::DEFAULT_TOKEN_KEY.to_string());
-        let start = read_string(Hive::LocalMachine, &launch::voice_token_key(&token), "StartCommand");
+        let start = read_string(
+            Hive::LocalMachine,
+            &launch::voice_token_key(&token),
+            "StartCommand",
+        );
         (settings, start)
     }
     #[cfg(not(windows))]
@@ -485,7 +541,12 @@ fn spawn(state: &HostState, way: &Launch) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     let mut cmd = match way {
-        Launch::Direct { exe, args, dir, venv } => {
+        Launch::Direct {
+            exe,
+            args,
+            dir,
+            venv,
+        } => {
             let mut cmd = Command::new(exe);
             cmd.raw_arg(args).current_dir(dir);
             match venv {
@@ -507,28 +568,44 @@ fn spawn(state: &HostState, way: &Launch) -> std::io::Result<()> {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status()?;
-            return if status.success() { Ok(()) } else { Err(std::io::Error::other(format!("schtasks /Run: {status}"))) };
+            return if status.success() {
+                Ok(())
+            } else {
+                Err(std::io::Error::other(format!("schtasks /Run: {status}")))
+            };
         }
     };
-    let child = cmd.creation_flags(CREATE_NO_WINDOW).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
-    // Into the app's job, so that the server ends with the app however the app ends. (Python takes far
-    // longer to start than this takes, so the server has started nothing of its own yet.)
-    if let Some(job) = lock(&state.life.job).as_ref()
-        && let Err(e) = job.assign(&child)
-    {
-        log(&format!("the server is not in the app's job: {e}"));
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // In the app's job from its first instruction, so that the server and all it starts end with the app
+    // however the app ends.
+    match lock(&state.life.job).as_ref() {
+        Some(job) => {
+            let (_child, refused) = job.spawn(&mut cmd, CREATE_NO_WINDOW)?;
+            if let Some(e) = refused {
+                log(&format!("the server is not in the app's job: {e}"));
+            }
+        }
+        None => {
+            cmd.creation_flags(CREATE_NO_WINDOW).spawn()?;
+        }
     }
     Ok(())
 }
 
 #[cfg(not(windows))]
 fn spawn(_state: &HostState, _way: &Launch) -> std::io::Result<()> {
-    Err(std::io::Error::other("the server is started on Windows only"))
+    Err(std::io::Error::other(
+        "the server is started on Windows only",
+    ))
 }
 
 #[cfg(windows)]
 fn system32(exe: &str) -> PathBuf {
-    let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
     root.join("System32").join(exe)
 }
 
@@ -582,11 +659,16 @@ pub fn restart_server<R: Runtime>(app: &AppHandle<R>) -> RestartAnswer {
         let _one = lock(&state.life.server_op);
         if online {
             let left = stop_locked(&state);
-            log(&format!("restart: the server stopped ({left} processes left)"));
+            log(&format!(
+                "restart: the server stopped ({left} processes left)"
+            ));
         }
         start_locked(&state, if online { "restart" } else { "start" })
     };
-    let _ = app.emit(SERVER_EVENT, json!({ "action": action, "phase": "done", "how": how }));
+    let _ = app.emit(
+        SERVER_EVENT,
+        json!({ "action": action, "phase": "done", "how": how }),
+    );
     RestartAnswer { action, how }
 }
 
@@ -595,8 +677,12 @@ pub fn free_vram<R: Runtime>(app: &AppHandle<R>) {
     let client = app.state::<HostState>().client;
     // The server waits up to 10 s for the model's process to end.
     match client.post_json("/unload", &json!({}), Duration::from_secs(15)) {
-        Ok((status, _)) if (200..300).contains(&status) => log("freed the model from VRAM (tray menu)"),
-        Ok((status, _)) => log(&format!("freeing VRAM failed: the server answered {status}")),
+        Ok((status, _)) if (200..300).contains(&status) => {
+            log("freed the model from VRAM (tray menu)")
+        }
+        Ok((status, _)) => log(&format!(
+            "freeing VRAM failed: the server answered {status}"
+        )),
         Err(e) => log(&format!("freeing VRAM failed: {e}")),
     }
 }
@@ -611,7 +697,11 @@ pub struct QuitAnswer {
 
 /// Quit (`Invoke-AppQuit`). While WoW runs it asks first, unless told not to (`QuitWithoutAsking`) or the
 /// question was answered (`confirmed`); `dont_ask_again` with a confirmed quit sets `QuitWithoutAsking`.
-pub fn request_quit<R: Runtime>(app: &AppHandle<R>, confirmed: bool, dont_ask_again: bool) -> QuitAnswer {
+pub fn request_quit<R: Runtime>(
+    app: &AppHandle<R>,
+    confirmed: bool,
+    dont_ask_again: bool,
+) -> QuitAnswer {
     if app.state::<HostState>().life.quitting() {
         return QuitAnswer { asked: false };
     }
@@ -621,7 +711,11 @@ pub fn request_quit<R: Runtime>(app: &AppHandle<R>, confirmed: bool, dont_ask_ag
     }
     if confirmed && dont_ask_again {
         #[cfg(windows)]
-        if let Err(e) = kafka_app_core::win::registry::write_user_dword(launch::SETTINGS_KEY, QUIT_WITHOUT_ASKING, 1) {
+        if let Err(e) = kafka_app_core::win::registry::write_user_dword(
+            launch::SETTINGS_KEY,
+            QUIT_WITHOUT_ASKING,
+            1,
+        ) {
             log(&format!("QuitWithoutAsking: {e}"));
         }
     }
@@ -710,7 +804,12 @@ fn close_leaving_server<R: Runtime>(app: &AppHandle<R>, why: &str) {
 /// Runs one of the kit's `.cmd` tools (`Test Kafka Voice.cmd`, `Kafka Doctor.cmd`) in its own console, from
 /// the install folder (or its `install` folder, in a kit unpacked as it is in git).
 pub fn run_kit_cmd(install_dir: &Path, name: &str) {
-    let Some(cmd) = [install_dir.join(name), install_dir.join("install").join(name)].into_iter().find(|p| p.is_file()) else {
+    let Some(cmd) = [
+        install_dir.join(name),
+        install_dir.join("install").join(name),
+    ]
+    .into_iter()
+    .find(|p| p.is_file()) else {
         log(&format!("{name} is not in {}", install_dir.display()));
         return;
     };
@@ -742,7 +841,10 @@ pub fn open_logs_folder() {
     }
     #[cfg(windows)]
     {
-        let explorer = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows")).join("explorer.exe");
+        let explorer = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+            .join("explorer.exe");
         if let Err(e) = std::process::Command::new(explorer).arg(&dir).spawn() {
             log(&format!("open logs folder: {e}"));
         }
@@ -770,7 +872,10 @@ mod tests {
         assert!(args(&["app", "-Minimized"]).minimized);
         assert!(args(&["app", "/minimized"]).minimized);
         assert!(args(&["app", "-StartMinimized"]).minimized);
-        assert!(!args(&["--minimized"]).minimized, "the program's own name is not an argument");
+        assert!(
+            !args(&["--minimized"]).minimized,
+            "the program's own name is not an argument"
+        );
         assert!(!args(&["app", "--smoke-test", "minimized.json"]).minimized);
     }
 }
