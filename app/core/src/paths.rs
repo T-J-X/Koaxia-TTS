@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 pub const DATA_DIR_NAME: &str = "KafkaTTS";
 pub const APP_LOG: &str = "app.log";
 pub const QUIT_FLAG: &str = "app-quit.flag";
+/// The bridge's log (`bridge/src/log.rs`), in the same folder: what WoW last said.
+pub const BRIDGE_LOG: &str = "bridge.log";
 /// The server's lexicon, in the install folder's `server` folder (Edit lexicon opens it).
 pub const LEXICON: &str = "lexicon.txt";
 
@@ -43,6 +45,10 @@ pub fn app_log(data_dir: &Path) -> PathBuf {
 
 pub fn quit_flag(data_dir: &Path) -> PathBuf {
     data_dir.join(QUIT_FLAG)
+}
+
+pub fn bridge_log(data_dir: &Path) -> PathBuf {
+    data_dir.join(BRIDGE_LOG)
 }
 
 fn home_dir() -> Option<PathBuf> {

@@ -4,15 +4,16 @@
 
 use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::{
-    DEVICE_STATE_ACTIVE, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator,
-    eMultimedia, eRender,
+    DEVICE_STATE_ACTIVE, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
+    MMDeviceEnumerator, eMultimedia, eRender,
 };
 use windows::Win32::Media::Speech::{
-    ISpObjectToken, ISpObjectTokenCategory, ISpVoice, SPCAT_VOICES, SPF_IS_NOT_XML, SpObjectTokenCategory, SpVoice,
+    ISpObjectToken, ISpObjectTokenCategory, ISpVoice, SPCAT_VOICES, SPF_IS_NOT_XML,
+    SpObjectTokenCategory, SpVoice,
 };
 use windows::Win32::System::Com::{
-    CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
-    CoUninitialize,
+    CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+    CoTaskMemFree, CoUninitialize,
 };
 use windows::core::{HSTRING, Interface, PCWSTR};
 
@@ -53,18 +54,22 @@ unsafe fn speak_on_this_thread(request: &SpeakRequest) -> SpeakExit {
 unsafe fn find_voice(name: &str) -> Option<ISpObjectToken> {
     // SAFETY: plain COM calls; each string SAPI hands back is freed with CoTaskMemFree once read.
     unsafe {
-        let voices = CoCreateInstance::<_, ISpObjectTokenCategory>(&SpObjectTokenCategory, None, CLSCTX_ALL).ok()?;
+        let voices =
+            CoCreateInstance::<_, ISpObjectTokenCategory>(&SpObjectTokenCategory, None, CLSCTX_ALL)
+                .ok()?;
         voices.SetId(SPCAT_VOICES, false).ok()?;
         let tokens = voices.EnumTokens(PCWSTR::null(), PCWSTR::null()).ok()?;
         let mut count = 0u32;
         tokens.GetCount(&mut count).ok()?;
-        (0..count).filter_map(|i| tokens.Item(i).ok()).find(|token| {
-            token.GetStringValue(PCWSTR::null()).is_ok_and(|text| {
-                let found = text.to_string().unwrap_or_default();
-                CoTaskMemFree(Some(text.0 as *const _));
-                found.trim().eq_ignore_ascii_case(name.trim())
+        (0..count)
+            .filter_map(|i| tokens.Item(i).ok())
+            .find(|token| {
+                token.GetStringValue(PCWSTR::null()).is_ok_and(|text| {
+                    let found = text.to_string().unwrap_or_default();
+                    CoTaskMemFree(Some(text.0 as *const _));
+                    found.trim().eq_ignore_ascii_case(name.trim())
+                })
             })
-        })
     }
 }
 
@@ -87,6 +92,8 @@ const LOOKUP_FAILURES: u32 = 3;
 /// the default speakers until then. Made and read on one thread (see [`start_meter_thread`]).
 pub struct PeakMeter {
     pid: u32,
+    /// Made once and kept: looking for her session runs every third read until it appears.
+    devices: Option<IMMDeviceEnumerator>,
     found: Option<IAudioMeterInformation>,
     speakers: Option<IAudioMeterInformation>,
     lookups: u32,
@@ -96,7 +103,15 @@ pub struct PeakMeter {
 
 impl PeakMeter {
     pub fn new(pid: u32) -> Self {
-        PeakMeter { pid, found: None, speakers: None, lookups: 0, failures: 0, broken: false }
+        PeakMeter {
+            pid,
+            devices: None,
+            found: None,
+            speakers: None,
+            lookups: 0,
+            failures: 0,
+            broken: false,
+        }
     }
 
     /// 0..1, or `None` when there is no meter (no sound device, or the audio calls fail): the level then
@@ -118,6 +133,7 @@ impl PeakMeter {
                         self.broken = true;
                         self.found = None;
                         self.speakers = None;
+                        self.devices = None;
                         return None;
                     }
                 }
@@ -125,7 +141,9 @@ impl PeakMeter {
         }
         self.lookups = self.lookups.wrapping_add(1);
         let from_session = self.found.is_some();
-        let Some(meter) = self.found.as_ref().or(self.speakers.as_ref()) else { return Some(0.0) };
+        let Some(meter) = self.found.as_ref().or(self.speakers.as_ref()) else {
+            return Some(0.0);
+        };
         // SAFETY: a COM call on the thread that made the meter.
         match unsafe { meter.GetPeakValue() } {
             Ok(peak) => Some(peak.clamp(0.0, 1.0)),
@@ -143,25 +161,45 @@ impl PeakMeter {
     fn find(&mut self) -> windows::core::Result<Option<IAudioMeterInformation>> {
         // SAFETY: COM calls on the meter's thread, which has COM started.
         unsafe {
-            let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let devices = match &self.devices {
+                Some(devices) => devices.clone(),
+                None => self
+                    .devices
+                    .insert(CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?)
+                    .clone(),
+            };
             if self.speakers.is_none()
                 && let Ok(main) = devices.GetDefaultAudioEndpoint(eRender, eMultimedia)
             {
-                self.speakers = main.Activate::<IAudioMeterInformation>(CLSCTX_ALL, None).ok();
+                self.speakers = main
+                    .Activate::<IAudioMeterInformation>(CLSCTX_ALL, None)
+                    .ok();
             }
             let outputs = devices.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
             let count = outputs.GetCount()?;
             if count == 0 {
-                return Err(windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL));
+                return Err(windows::core::Error::from_hresult(
+                    windows::Win32::Foundation::E_FAIL,
+                ));
             }
             for d in 0..count {
-                let Ok(device) = outputs.Item(d) else { continue };
-                let Ok(manager) = device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { continue };
-                let Ok(sessions) = manager.GetSessionEnumerator() else { continue };
+                let Ok(device) = outputs.Item(d) else {
+                    continue;
+                };
+                let Ok(manager) = device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else {
+                    continue;
+                };
+                let Ok(sessions) = manager.GetSessionEnumerator() else {
+                    continue;
+                };
                 let Ok(n) = sessions.GetCount() else { continue };
                 for i in 0..n {
-                    let Ok(session) = sessions.GetSession(i) else { continue };
-                    let owner = session.cast::<IAudioSessionControl2>().and_then(|c| c.GetProcessId());
+                    let Ok(session) = sessions.GetSession(i) else {
+                        continue;
+                    };
+                    let owner = session
+                        .cast::<IAudioSessionControl2>()
+                        .and_then(|c| c.GetProcessId());
                     if owner.is_ok_and(|pid| pid == self.pid)
                         && let Ok(meter) = session.cast::<IAudioMeterInformation>()
                     {

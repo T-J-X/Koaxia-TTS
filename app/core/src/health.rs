@@ -240,24 +240,9 @@ pub fn clean_player_name(raw: &str) -> String {
         }
     }
     // `[\x00-\x1F\x7F{}\[\]<>"]` goes, then runs of white space are one space.
-    let kept = spans.chars().filter(|&c| !(c <= '\u{1F}' || c == '\u{7F}' || "{}[]<>\"".contains(c)));
-    let mut out = String::new();
-    let mut space = false;
-    for c in kept {
-        if c.is_whitespace() {
-            space = true;
-        } else {
-            if space && !out.is_empty() {
-                out.push(' ');
-            }
-            space = false;
-            out.push(c);
-        }
-    }
-    if out.chars().count() > PLAYER_NAME_MAX {
-        out = out.chars().take(PLAYER_NAME_MAX).collect::<String>().trim_end().to_string();
-    }
-    out
+    let kept: String = spans.chars().filter(|&c| !(c <= '\u{1F}' || c == '\u{7F}' || "{}[]<>\"".contains(c))).collect();
+    let out = kept.split_whitespace().collect::<Vec<_>>().join(" ");
+    truncate_chars(&out, PLAYER_NAME_MAX).trim_end().to_string()
 }
 
 /// What the footer says about WoW and the last line the bridge spoke (`Read-BridgeSummary`).
@@ -273,25 +258,18 @@ pub struct BridgeSummary {
 pub const BRIDGE_LOG_TAIL: usize = 80;
 
 /// `Read-BridgeSummary` over the bridge log's lines (oldest first; only the last [`BRIDGE_LOG_TAIL`] count).
-pub fn bridge_summary<'a, I>(lines: I) -> BridgeSummary
-where
-    I: IntoIterator<Item = &'a str>,
-    I::IntoIter: DoubleEndedIterator + ExactSizeIterator,
-{
+pub fn bridge_summary(lines: &[&str]) -> BridgeSummary {
     let mut last: Option<String> = None;
     let mut wow = false;
-    let lines = lines.into_iter();
-    let skip = lines.len().saturating_sub(BRIDGE_LOG_TAIL);
-    for line in lines.skip(skip).rev() {
+    for line in lines[lines.len().saturating_sub(BRIDGE_LOG_TAIL)..].iter().rev() {
+        let lower = line.to_ascii_lowercase();
         if last.is_none()
-            && let Some(time) = said_at(line)
+            && let Some(time) = said_at(line, &lower)
         {
-            let who = if line.to_ascii_lowercase().contains("fallback voice") { "Backup" } else { "Kafka" };
+            let who = if lower.contains("fallback voice") { "Backup" } else { "Kafka" };
             last = Some(format!("Last: {who} ({time})"));
         }
-        if !wow && loaded_into_wow(line) {
-            wow = true;
-        }
+        wow = wow || loaded_into_wow(&lower);
         if last.is_some() && wow {
             break;
         }
@@ -322,11 +300,12 @@ pub fn read_bridge_summary(log: &std::path::Path) -> BridgeSummary {
     }
     let text = String::from_utf8_lossy(&bytes);
     let lines: Vec<&str> = text.lines().collect();
-    bridge_summary(lines)
+    bridge_summary(&lines)
 }
 
 /// `^(\d\d:\d\d):\d\dZ.*said\s+"([^"]*)"` (any case): the line's "HH:MM" when it says a line was said.
-fn said_at(line: &str) -> Option<&str> {
+/// `lower` is the line in lower case.
+fn said_at<'a>(line: &'a str, lower: &str) -> Option<&'a str> {
     let b = line.as_bytes();
     let digit = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
     let stamp = digit(0) && digit(1) && b.get(2) == Some(&b':') && digit(3) && digit(4) && b.get(5) == Some(&b':')
@@ -334,8 +313,7 @@ fn said_at(line: &str) -> Option<&str> {
     if !stamp {
         return None;
     }
-    let lower = line[9..].to_ascii_lowercase();
-    let mut from = 0;
+    let mut from = 9;
     while let Some(at) = lower[from..].find("said") {
         let rest = &lower[from + at + 4..];
         let quoted = rest.trim_start_matches(|c: char| c.is_whitespace());
@@ -347,12 +325,13 @@ fn said_at(line: &str) -> Option<&str> {
     None
 }
 
-/// `loaded into .*Wow.*\.exe` (any case).
-fn loaded_into_wow(line: &str) -> bool {
-    let lower = line.to_ascii_lowercase();
+/// `loaded into .*Wow.*\.exe` (any case), tightened: the exe the bridge was loaded into is one of WoW's by its
+/// file name. The app's own speak mode loads the bridge too, and its path may hold "wow" (a `D:\WoW\` install).
+/// `lower` is the line in lower case.
+fn loaded_into_wow(lower: &str) -> bool {
     lower.find("loaded into ").is_some_and(|at| {
-        let rest = &lower[at + "loaded into ".len()..];
-        rest.find("wow").is_some_and(|w| rest[w + 3..].contains(".exe"))
+        let path = lower[at + "loaded into ".len()..].trim_end();
+        crate::wow::is_wow_exe(path.rsplit(['\\', '/']).next().unwrap_or(path))
     })
 }
 
@@ -697,7 +676,7 @@ mod tests {
 
     #[test]
     fn bridge_summary_reads_the_newest_lines() {
-        let none = bridge_summary(Vec::<&str>::new());
+        let none = bridge_summary(&[]);
         assert_eq!(none, BridgeSummary { wow: "WoW: waiting".into(), last: "Last: none yet".into() });
 
         let log = [
@@ -706,11 +685,11 @@ mod tests {
             "09:14:59Z [100] server unavailable (refused): said \"Pull in 3\" with the fallback voice",
             "09:15:00Z [100] something else",
         ];
-        let s = bridge_summary(log);
+        let s = bridge_summary(&log);
         assert_eq!(s.wow, "WoW: voice loaded");
         assert_eq!(s.last, "Last: Backup (09:14)");
 
-        let s = bridge_summary(log[..2].iter().copied());
+        let s = bridge_summary(&log[..2]);
         assert_eq!(s.last, "Last: Kafka (09:00)");
 
         // Not a said line: no stamp, no space after "said", no closing quote, or "not said" with no quote.
@@ -721,19 +700,21 @@ mod tests {
             "09:00:05Z said \"x",
             "09:00:05Z no fallback voice set: \"x\" not said",
         ] {
-            assert_eq!(bridge_summary([line]).last, "Last: none yet", "{line}");
+            assert_eq!(bridge_summary(&[line]).last, "Last: none yet", "{line}");
         }
-        assert_eq!(bridge_summary(["09:00:05Z [1] SAID   \"x\" ok"]).last, "Last: Kafka (09:00)");
-        // The app's own speak mode loading the voice is not WoW.
-        assert_eq!(bridge_summary(["09:00:01Z [7] Kafka voice 0.12.2 loaded into C:\\KafkaTTS\\True Kafka TTS.exe"]).wow, "WoW: waiting");
-        assert_eq!(bridge_summary(["09:00:01Z [7] loaded into D:\\Games\\WoWClassic.EXE"]).wow, "WoW: voice loaded");
+        assert_eq!(bridge_summary(&["09:00:05Z [1] SAID   \"x\" ok"]).last, "Last: Kafka (09:00)");
+        // The app's own speak mode loading the voice is not WoW, even from a folder named WoW.
+        let app = "09:00:01Z [7] Kafka voice 0.12.2 loaded into D:\\WoW\\KafkaTTS\\True Kafka TTS.exe";
+        assert_eq!(bridge_summary(&[app]).wow, "WoW: waiting");
+        assert_eq!(bridge_summary(&["09:00:01Z [7] loaded into D:\\Games\\WoWClassic.EXE"]).wow, "WoW: voice loaded");
+        assert_eq!(bridge_summary(&["09:00:01Z [7] loaded into D:\\WoW\\WowLauncher.exe"]).wow, "WoW: waiting");
 
         // Only the last 80 lines count.
-        let mut many = vec!["09:00:01Z [1] loaded into Wow.exe"];
+        let mut many = vec!["09:00:01Z [1] loaded into C:\\Games\\Wow.exe"];
         many.extend(std::iter::repeat_n("09:00:02Z [1] filler", BRIDGE_LOG_TAIL));
-        assert_eq!(bridge_summary(many.iter().copied()).wow, "WoW: waiting");
+        assert_eq!(bridge_summary(&many).wow, "WoW: waiting");
         many.pop();
-        assert_eq!(bridge_summary(many.iter().copied()).wow, "WoW: voice loaded");
+        assert_eq!(bridge_summary(&many).wow, "WoW: voice loaded");
     }
 
     #[test]

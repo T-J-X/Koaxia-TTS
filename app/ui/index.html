@@ -28,23 +28,24 @@
     <!-- Row 0: Kafka's portrait in its state rings, the title, the live state, the equaliser and line counts. -->
     <header class="studio-head" id="studio-head">
       <div class="avatar" aria-hidden="true">
-        <svg class="ring ring-glow" viewBox="0 0 104 104"><circle cx="52" cy="52" r="49.6" stroke="url(#ring-outer-paint)"/></svg>
-        <svg class="ring ring-outer" viewBox="0 0 104 104">
+        <!-- Each ring is drawn (with its glow) once; its wrapper turns it as a layer, so nothing is re-filtered per frame. -->
+        <span class="spin spin-glow"><svg class="ring ring-glow" viewBox="0 0 104 104"><circle cx="52" cy="52" r="49.6" stroke="url(#ring-outer-paint)"/></svg></span>
+        <span class="spin spin-outer"><svg class="ring ring-outer" viewBox="0 0 104 104">
           <defs>
             <linearGradient id="ring-outer-paint" x1="0" y1="0" x2="1" y2="1">
               <stop offset="0" class="ring-a"/><stop offset="0.52" class="ring-b"/><stop offset="1" class="ring-c"/>
             </linearGradient>
           </defs>
           <circle cx="52" cy="52" r="49.6" stroke="url(#ring-outer-paint)"/>
-        </svg>
-        <svg class="ring ring-inner" viewBox="0 0 104 104">
+        </svg></span>
+        <span class="spin spin-inner"><svg class="ring ring-inner" viewBox="0 0 104 104">
           <defs>
             <linearGradient id="ring-inner-paint" x1="1" y1="0" x2="0" y2="1">
               <stop offset="0" class="ring-d"/><stop offset="0.52" class="ring-e"/><stop offset="1" class="ring-f"/>
             </linearGradient>
           </defs>
           <circle cx="52" cy="52" r="44" stroke="url(#ring-inner-paint)"/>
-        </svg>
+        </svg></span>
         <div class="portrait"><img src="assets/kafka_avatar.png" alt=""></div>
       </div>
       <div class="head-text">
@@ -54,7 +55,7 @@
           <span class="state-line" id="state-line">Checking Kafka server...</span>
         </p>
         <div class="meter-row">
-          <span class="eq" id="eq" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span>
+          <span class="eq" id="eq" aria-hidden="true"><span style="--i:0"></span><span style="--i:1"></span><span style="--i:2"></span><span style="--i:3"></span><span style="--i:4"></span><span style="--i:5"></span><span style="--i:6"></span><span style="--i:7"></span><span style="--i:8"></span><span style="--i:9"></span><span style="--i:10"></span></span>
           <p class="k-meta" id="stats-line">Qwen 0  &#x00B7;  Piper 0</p>
         </div>
       </div>
@@ -80,16 +81,16 @@
     </div>
 
     <!-- Row 2: the update banner (C6 shows it and wires its buttons). -->
-    <section class="update-banner" id="update-banner" data-state="ready" aria-labelledby="update-title" hidden>
+    <section class="glass-raised update-banner" id="update-banner" data-state="ready" aria-labelledby="update-title" hidden>
       <span class="update-dot" aria-hidden="true"></span>
       <div class="update-text" role="status" aria-live="polite">
         <p class="k-label update-title" id="update-title">Update ready</p>
         <p class="k-meta update-desc" id="update-desc">A new True Kafka TTS release is ready on GitHub.</p>
       </div>
       <div class="update-actions">
-        <button type="button" class="btn btn-sm btn-quiet" id="update-channel" title="Current update channel (click to switch between Alpha and Stable)">Alpha</button>
-        <button type="button" class="btn btn-sm btn-ghost" id="update-download" title="Download and install the newest True Kafka TTS update from GitHub">Download update</button>
-        <button type="button" class="icon-btn icon-btn-sm" id="update-dismiss" aria-label="Dismiss the update banner" title="Dismiss">
+        <button type="button" class="btn btn-sm btn-quiet btn-caps" id="update-channel" title="Current update channel (click to switch between Alpha and Stable)">Alpha</button>
+        <button type="button" class="btn btn-sm btn-ghost btn-caps" id="update-download" title="Download and install the newest True Kafka TTS update from GitHub">Download update</button>
+        <button type="button" class="icon-btn icon-btn-sm icon-btn-quiet" id="update-dismiss" aria-label="Dismiss the update banner" title="Dismiss">
           <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5,1.5 L8.5,8.5 M8.5,1.5 L1.5,8.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/></svg>
         </button>
       </div>

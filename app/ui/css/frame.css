@@ -75,7 +75,6 @@ html, body { width: 100%; height: 100%; overflow: hidden; }
 }
 .sys-stats:empty { visibility: hidden; }
 #btn-update { position: relative; }
-#btn-update svg, #btn-refresh svg { width: 12px; height: 12px; }
 .update-ready-dot {
   position: absolute; right: 3px; top: 3px; width: 6px; height: 6px; border-radius: 50%;
   background: var(--green); box-shadow: 0 0 6px rgba(79, 216, 160, 0.8);
@@ -98,10 +97,14 @@ html, body { width: 100%; height: 100%; overflow: hidden; }
 .ring-outer circle { stroke-width: 2.8; stroke-dasharray: 50.4 14 11.2 14; }   /* WPF "18 5 4 5" x 2.8 */
 .ring-inner circle { stroke-width: 2; stroke-dasharray: 20 12; }               /* WPF "10 6" x 2 */
 .ring-glow circle { stroke-width: 5; }
-.ring-outer { filter: drop-shadow(0 0 6px var(--ring-glow)); animation: ring-turn 16s linear infinite; }
-.ring-inner { filter: drop-shadow(0 0 5px var(--ring-glow-2)); transform: rotate(90deg); animation: ring-turn-inner 11s linear infinite; }
-.ring-glow { filter: blur(7px); opacity: var(--glow, 0.77); animation: ring-turn 16s linear infinite, glow-breathe 2.6s ease-in-out infinite alternate; }
-body.is-speaking .ring-glow { animation: ring-turn 16s linear infinite; }
+.ring-outer { filter: drop-shadow(0 0 6px var(--ring-glow)); }
+.ring-inner { filter: drop-shadow(0 0 5px var(--ring-glow-2)); }
+.ring-glow { filter: blur(7px); }
+.spin { position: absolute; inset: 0; will-change: transform; }
+.spin-outer { animation: ring-turn 16s linear infinite; }
+.spin-inner { transform: rotate(90deg); animation: ring-turn-inner 11s linear infinite; }
+.spin-glow { opacity: 0.77; animation: ring-turn 16s linear infinite, glow-breathe 2.6s ease-in-out infinite alternate; }
+body.is-speaking .spin-glow { animation: ring-turn 16s linear infinite; }
 @keyframes ring-turn { to { transform: rotate(1turn); } }
 @keyframes ring-turn-inner { from { transform: rotate(450deg); } to { transform: rotate(90deg); } }
 @keyframes glow-breathe { from { opacity: 0.68; } to { opacity: 0.86; } }
@@ -149,17 +152,8 @@ body.is-speaking .ring-glow { animation: ring-turn 16s linear infinite; }
 body[data-state="green"] .eq span, body[data-state="amber"] .eq span {
   opacity: 0.7; transform: scaleY(0.26);
   animation: eq-ripple 2.55s ease-in-out infinite alternate;
+  animation-delay: calc(var(--i) * -0.47s);   /* each bar a step behind the last (--i in the markup) */
 }
-.eq span:nth-child(2)  { animation-delay: -0.47s !important; }
-.eq span:nth-child(3)  { animation-delay: -0.94s !important; }
-.eq span:nth-child(4)  { animation-delay: -1.41s !important; }
-.eq span:nth-child(5)  { animation-delay: -1.88s !important; }
-.eq span:nth-child(6)  { animation-delay: -2.35s !important; }
-.eq span:nth-child(7)  { animation-delay: -2.82s !important; }
-.eq span:nth-child(8)  { animation-delay: -3.29s !important; }
-.eq span:nth-child(9)  { animation-delay: -3.76s !important; }
-.eq span:nth-child(10) { animation-delay: -4.23s !important; }
-.eq span:nth-child(11) { animation-delay: -4.70s !important; }
 @keyframes eq-ripple { from { transform: scaleY(0.222); } to { transform: scaleY(0.306); } }
 body.is-speaking .eq span { animation: none; opacity: 1; transition: transform 0.06s linear; }
 /* The status words keep their double spaces round the dots, as the WPF app spaces them. */
@@ -232,14 +226,11 @@ body[data-state="red"] {
   .tab[aria-selected="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; border-color: SelectedItem; }
 }
 
-/* Row 2: the update banner (C6 shows it): a raised card whose edge, dot and title take the banner's tone. */
+/* Row 2: the update banner (C6 shows it): raised glass (.glass-raised) whose edge, dot and title take its tone. */
 .update-banner {
   --tone: var(--cyan);
   display: flex; align-items: center; gap: 10px;
   margin-bottom: 10px; padding: 8px 8px 8px 14px;
-  border: 1px solid var(--edge); border-radius: var(--r-3);
-  background: linear-gradient(180deg, var(--glass-raised-a), var(--glass-raised-b));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 .update-banner[data-state="ready"] { --tone: var(--green); border-color: rgba(79, 216, 160, 0.70); }
 .update-banner[data-state="failed"] { --tone: var(--amber); border-color: rgba(245, 181, 68, 0.70); }
@@ -248,9 +239,6 @@ body[data-state="red"] {
 .update-title { color: var(--tone); }
 .update-desc { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .update-actions { display: flex; align-items: center; gap: 4px; flex: none; }
-#update-channel, #update-download { text-transform: uppercase; }
-#update-dismiss { border-color: transparent; background-color: transparent; }
-#update-dismiss:hover { background-color: rgba(213, 220, 235, 0.12); border-color: transparent; }
 .update-banner:not([data-state="ready"]) #update-download { display: none; }
 
 /* Row 3: the open tab. Each panel scrolls on its own. */
@@ -292,44 +280,48 @@ body[data-state="red"] {
 .tjx-cyan, .tjx-mag { z-index: 1; opacity: 0; }
 .tjx-base { z-index: 2; filter: drop-shadow(0 0 8px rgba(124, 107, 255, 0.72)); }
 .tjx-tear { z-index: 3; opacity: 0; }
-/* The WPF burst: four 65 ms frames late in a 58-tick (3.77 s) cycle, slices of the logo torn sideways. */
-.tjx-base { animation: tjx-base 3.77s steps(1, end) infinite; }
-.tjx-cyan { animation: tjx-cyan 3.77s steps(1, end) infinite; }
-.tjx-mag  { animation: tjx-mag 3.77s steps(1, end) infinite; }
-.tjx-tear { animation: tjx-tear 3.77s steps(1, end) infinite; }
+/* The WPF burst: four 65 ms frames, slices of the logo torn sideways; main.js starts it every 3.77 s. */
+.tjx-logo.is-pulsing img { animation: 0.26s steps(1, end) 1; }
+.tjx-logo.is-pulsing .tjx-base { animation-name: tjx-base; }
+.tjx-logo.is-pulsing .tjx-cyan { animation-name: tjx-cyan; }
+.tjx-logo.is-pulsing .tjx-mag { animation-name: tjx-mag; }
+.tjx-logo.is-pulsing .tjx-tear { animation-name: tjx-tear; }
 @keyframes tjx-base {
-  0%, 93.10%, 100% { transform: none; }
-  87.93% { transform: translateX(-2px) skewX(-4deg); }
-  89.66% { transform: translateX(3px) skewX(3deg); }
-  91.38% { transform: translateX(-1px); }
+  0% { transform: translateX(-2px) skewX(-4deg); }
+  25% { transform: translateX(3px) skewX(3deg); }
+  50% { transform: translateX(-1px); }
+  75%, 100% { transform: none; }
 }
 @keyframes tjx-cyan {
-  0%, 93.10%, 100% { opacity: 0; transform: none; clip-path: inset(0); }
-  87.93% { opacity: 0.92; transform: translate(-8px, -1px) skewX(-5deg); clip-path: inset(7.4% 0 51.9% 0); }
-  89.66% { opacity: 0.88; transform: translate(7px, 1px) skewX(4deg); clip-path: inset(44.4% 0 14.8% 0); }
-  91.38% { opacity: 0.65; transform: translateX(-5px); clip-path: inset(22.2% 0 22.2% 0); }
+  0% { opacity: 0.92; transform: translate(-8px, -1px) skewX(-5deg); clip-path: inset(7.4% 0 51.9% 0); }
+  25% { opacity: 0.88; transform: translate(7px, 1px) skewX(4deg); clip-path: inset(44.4% 0 14.8% 0); }
+  50% { opacity: 0.65; transform: translateX(-5px); clip-path: inset(22.2% 0 22.2% 0); }
+  75%, 100% { opacity: 0; transform: none; clip-path: inset(0); }
 }
 @keyframes tjx-mag {
-  0%, 93.10%, 100% { opacity: 0; transform: none; clip-path: inset(0); }
-  87.93% { opacity: 0.92; transform: translate(8px, 1px) skewX(4deg); clip-path: inset(51.9% 0 3.7% 0); }
-  89.66% { opacity: 0.88; transform: translate(-7px, -1px) skewX(-4deg); clip-path: inset(11.1% 0 44.4% 0); }
-  91.38% { opacity: 0.65; transform: translateX(5px); clip-path: inset(29.6% 0 22.2% 0); }
+  0% { opacity: 0.92; transform: translate(8px, 1px) skewX(4deg); clip-path: inset(51.9% 0 3.7% 0); }
+  25% { opacity: 0.88; transform: translate(-7px, -1px) skewX(-4deg); clip-path: inset(11.1% 0 44.4% 0); }
+  50% { opacity: 0.65; transform: translateX(5px); clip-path: inset(29.6% 0 22.2% 0); }
+  75%, 100% { opacity: 0; transform: none; clip-path: inset(0); }
 }
 @keyframes tjx-tear {
-  0%, 91.38%, 100% { opacity: 0; transform: none; clip-path: inset(0); }
-  87.93% { opacity: 0.85; transform: translateX(10px); clip-path: inset(33.3% 0 46.3% 0); }
-  89.66% { opacity: 0.78; transform: translateX(-9px); clip-path: inset(66.7% 0 14.8% 0); }
+  0% { opacity: 0.85; transform: translateX(10px); clip-path: inset(33.3% 0 46.3% 0); }
+  25% { opacity: 0.78; transform: translateX(-9px); clip-path: inset(66.7% 0 14.8% 0); }
+  50%, 100% { opacity: 0; transform: none; clip-path: inset(0); }
 }
 
-/* ---- The sheen: a soft white band crossing the window at the kit's angle, 0.9 s every 14 s ---- */
-.sheen {
-  position: absolute; inset: 0; z-index: 40; pointer-events: none;
-  background: linear-gradient(101deg, rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, 0.22) 50%, rgba(255, 255, 255, 0) 55%) 100% 0 / 300% 100% no-repeat;
-  animation: sheen-pass 14s linear infinite;
+/* ---- The sheen: a soft white band crossing the window at the kit's angle; main.js starts a 0.9 s pass
+   every 14 s. The band moves by transform alone, on the compositor. ---- */
+.sheen { position: absolute; inset: 0; z-index: 40; overflow: hidden; pointer-events: none; }
+.sheen::before {
+  content: ""; position: absolute; top: -20%; bottom: -20%; left: 0; width: 30%;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.22) 50%, rgba(255, 255, 255, 0));
+  transform: translateX(-120%) skewX(-11deg);
 }
+.sheen.is-pulsing::before { animation: sheen-pass 0.9s linear 1; }
 @keyframes sheen-pass {
-  0% { background-position: 100% 0; }
-  6.43%, 100% { background-position: 0% 0; }
+  from { transform: translateX(-120%) skewX(-11deg); }
+  to { transform: translateX(360%) skewX(-11deg); }
 }
 @media (prefers-reduced-motion: reduce) { .sheen { display: none; } }
 @media (forced-colors: active) { .sheen, .lens-grain { display: none; } }

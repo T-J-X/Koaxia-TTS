@@ -96,13 +96,20 @@ fn open_link(url: String) -> Result<(), String> {
 
 #[cfg(windows)]
 pub(super) fn open_in_browser(url: &str) -> std::io::Result<()> {
+    hidden(std::process::Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", url])).spawn().map(drop)
+}
+
+/// A process started with no console window of its own.
+#[cfg(windows)]
+pub(super) fn hidden(command: &mut std::process::Command) -> &mut std::process::Command {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    std::process::Command::new("rundll32.exe")
-        .args(["url.dll,FileProtocolHandler", url])
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .map(drop)
+    command.creation_flags(CREATE_NO_WINDOW)
+}
+
+#[cfg(not(windows))]
+pub(super) fn hidden(command: &mut std::process::Command) -> &mut std::process::Command {
+    command
 }
 
 #[cfg(not(windows))]

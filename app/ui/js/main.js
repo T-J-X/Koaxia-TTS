@@ -3,13 +3,14 @@
 // Restart, the equaliser and the portrait's glow while she speaks, and pausing what moves while the window
 // cannot be seen. Each tab module builds its own panel; this file switches between them and passes on:
 //   'kafka:status'  { status, health }   every poll
-//   'kafka:name'    { name } or { error } the player's name was saved (or was not)
-//   'kafka:notice'  { text, tone }        a frame button's outcome worth a line (Guide, Restart)
+//   'kafka:name'    { name }             the player's name (at start and when it is saved)
 //   'kafka:refresh'                       F5 or the refresh button: tabs re-read what they show
 //   'kafka:check-updates'                 the update button (C6 answers it)
-// and listens to 'kafka:voice' { speaking, level } from the Voice tab.
+// and listens to 'kafka:voice' { speaking, level } from the Voice tab. A frame button's outcome (the name
+// saved, Guide, Restart) goes to the open tab's notice() when it has one (the Voice tab's feedback line), or
+// to a toast over the footer.
 
-import { call, listen, windowAction } from './api.js';
+import { call, errorText, listen, windowAction } from './api.js';
 import * as hero from './hero.js';
 import * as voice from './tabs/voice.js';
 import * as wow from './tabs/wow.js';
@@ -40,10 +41,13 @@ let saving = Promise.resolve();
 
 const fire = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
 
-// A frame button's outcome shows in the Voice tab's feedback line; on another tab, in a toast over the footer.
 let toastTimer = 0;
-function toast(text, tone = 'muted') {
-  if (current === tabIndex('voice')) return;
+function notify(text, tone = 'muted') {
+  const tab = TABS[current] && TABS[current].module;
+  if (tab && typeof tab.notice === 'function') {
+    tab.notice(text, tone);
+    return;
+  }
   const el = $('frame-toast');
   el.textContent = text;
   el.className = `toast k-meta tone-${tone} is-on`;
@@ -95,7 +99,7 @@ function enter(panel) {
 }
 
 function showCaption() {
-  const caption = current >= 0 ? TABS[current].caption : 'Voice';
+  const { caption } = TABS[current];
   $('studio-caption').textContent = kitVersion ? `${caption}  ${DOT}  ${kitVersion}` : caption;
 }
 
@@ -148,7 +152,7 @@ function wireWindow() {
   // Nothing that moves only for show runs while nobody can see it, and the page stops polling: the page's
   // visibility, or the host saying the window was hidden to the tray or minimised.
   document.addEventListener('visibilitychange', () => wake(document.visibilityState === 'visible'));
-  listen('app://visibility', (v) => wake(v === 'shown' || v === true));
+  listen('app://visibility', (v) => wake(v === 'shown'));
 }
 
 function wake(on) {
@@ -158,9 +162,41 @@ function wake(on) {
   if (on) {
     hero.resume();
     schedulePoll(0);
+    startPulses();
   } else {
     hero.pause();
     clearTimeout(pollTimer);
+    stopPulses();
+  }
+}
+
+// ---- Pulses: the kit's sheen (0.9 s every 14 s) and the logo's glitch (0.26 s every 3.77 s) ----
+// Each is a one-shot CSS animation a timer starts, so nothing runs between them, nor while the window cannot
+// be seen, nor with reduced motion.
+const PULSES = [
+  { selector: '.sheen', every: 14000, first: 1200 },
+  { selector: '.tjx-logo', every: 3770, first: 3300 },
+];
+
+function startPulses() {
+  stopPulses();
+  if (reducedMotion.matches) return;
+  for (const pulse of PULSES) {
+    const el = document.querySelector(pulse.selector);
+    const run = () => {
+      el.classList.remove('is-pulsing');
+      void el.offsetWidth;
+      el.classList.add('is-pulsing');
+      pulse.timer = setTimeout(run, pulse.every);
+    };
+    pulse.timer = setTimeout(run, pulse.first);
+  }
+}
+
+function stopPulses() {
+  for (const pulse of PULSES) {
+    clearTimeout(pulse.timer);
+    document.querySelector(pulse.selector).classList.remove('is-pulsing');
   }
 }
 
@@ -230,36 +266,31 @@ function savePlayerName() {
       if (name === playerName) return;
       playerName = name;
       fire('kafka:name', { name });
+      notify(name ? `Greeting name saved as '${name}'` : 'Greeting name cleared', 'ok');
       const badge = $('name-saved');
       badge.classList.add('is-on');
       clearTimeout(savedTimer);
       savedTimer = setTimeout(() => badge.classList.remove('is-on'), 2000);
       await refresh();
     } catch (err) {
-      fire('kafka:name', { error: `The name was not saved: ${String((err && err.message) || err)}` });
+      notify(`The name was not saved: ${errorText(err)}`, 'bad');
     }
   });
   return saving;
 }
 
 function wireUtilities() {
-  window.addEventListener('kafka:notice', (e) => toast(e.detail.text, e.detail.tone));
-  window.addEventListener('kafka:name', (e) => {
-    if (e.detail.quiet) return;
-    if (e.detail.error) toast(e.detail.error, 'bad');
-    else toast(e.detail.name ? `Greeting name saved as '${e.detail.name}'` : 'Greeting name cleared', 'ok');
-  });
   const box = $('player-name');
   box.addEventListener('keydown', async (e) => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
     await savePlayerName();
-    if (current === tabIndex('voice')) voice.show({ focus: true });
+    TABS[current].module.show({ focus: true });
   });
   box.addEventListener('blur', savePlayerName);
 
   $('btn-guide').addEventListener('click', () => {
-    call('open_guide').catch((err) => fire('kafka:notice', { text: String((err && err.message) || err), tone: 'warn' }));
+    call('open_guide').catch((err) => notify(errorText(err), 'warn'));
   });
 
   $('btn-server').addEventListener('click', async () => {
@@ -269,7 +300,7 @@ function wireUtilities() {
     try {
       await call('restart_server');
     } catch (err) {
-      fire('kafka:notice', { text: `The server did not ${action.toLowerCase()}: ${String((err && err.message) || err)}`, tone: 'bad' });
+      notify(`The server did not ${action.toLowerCase()}: ${errorText(err)}`, 'bad');
     }
     schedulePoll(1500);
   });
@@ -281,7 +312,7 @@ const REST_BARS = [6, 11, 8, 15, 10, 16, 11, 14, 8, 11, 6];   // the bars' heigh
 
 function wireVoiceMeter() {
   const bars = [...document.querySelectorAll('#eq span')];
-  const glow = document.querySelector('.ring-glow');
+  const glow = document.querySelector('.spin-glow');
   window.addEventListener('kafka:voice', (e) => {
     const { speaking, level } = e.detail;
     document.body.classList.toggle('is-speaking', speaking);
@@ -368,6 +399,7 @@ async function boot() {
   wireUtilities();
   wireVoiceMeter();
   wireTooltips();
+  reducedMotion.addEventListener('change', () => (awake ? startPulses() : stopPulses()));
 
   const voiceInfo = call('voice_info').catch((err) => {
     console.warn('voice_info', err);
@@ -376,14 +408,15 @@ async function boot() {
   const frameApi = { call, refresh, savePlayerName, voiceInfo };
   for (const tab of TABS) tab.module.mount($(`panel-${tab.module.id}`), frameApi);
 
-  const info = await voiceInfo;
-  playerName = info.player_name || '';
-  $('player-name').value = playerName;
-  if (playerName) fire('kafka:name', { name: playerName, quiet: true });
-
   const wanted = tabIndex(new URLSearchParams(location.search).get('tab') || 'voice');
   selectTab(wanted < 0 ? 0 : wanted);
   if (document.visibilityState !== 'visible') wake(false);
+  else startPulses();
+
+  const info = await voiceInfo;
+  playerName = info.player_name || '';
+  $('player-name').value = playerName;
+  fire('kafka:name', { name: playerName });
 
   call('app_info').then((app) => {
     kitVersion = app.kit_version || '';

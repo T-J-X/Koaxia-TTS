@@ -58,21 +58,32 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let args: Vec<OsString> = args.into_iter().map(|a| a.as_ref().to_os_string()).collect();
+    let args: Vec<OsString> = args
+        .into_iter()
+        .map(|a| a.as_ref().to_os_string())
+        .collect();
     if args.first().map(OsString::as_os_str) != Some(OsStr::new(SPEAK_FLAG)) {
         return None;
     }
-    let text = |a: &OsString| a.to_str().map(str::to_string).ok_or_else(|| "an argument is not Unicode".to_string());
-    Some((|| {
-        let [_, voice_flag, voice, text_flag, line] = args.as_slice() else {
-            return Err(format!("usage: {SPEAK_FLAG} {VOICE_FLAG} <name> {TEXT_FLAG} <line>"));
-        };
-        if voice_flag != VOICE_FLAG || text_flag != TEXT_FLAG {
-            return Err(format!("usage: {SPEAK_FLAG} {VOICE_FLAG} <name> {TEXT_FLAG} <line>"));
+    let text = |a: &OsString| {
+        a.to_str()
+            .map(str::to_string)
+            .ok_or_else(|| "an argument is not Unicode".to_string())
+    };
+    Some(match args.as_slice() {
+        [_, v, voice, t, line] if v == VOICE_FLAG && t == TEXT_FLAG => {
+            text(line).and_then(|line| {
+                let line = speakable(&line).ok_or_else(|| "nothing to say".to_string())?;
+                Ok(SpeakRequest {
+                    voice: text(voice)?,
+                    text: line,
+                })
+            })
         }
-        let line = speakable(&text(line)?).ok_or_else(|| "nothing to say".to_string())?;
-        Ok(SpeakRequest { voice: text(voice)?, text: line })
-    })())
+        _ => Err(format!(
+            "usage: {SPEAK_FLAG} {VOICE_FLAG} <name> {TEXT_FLAG} <line>"
+        )),
+    })
 }
 
 /// How the speak mode ended, by its exit code. The codes stay clear of 1, which is what a process ended
@@ -96,9 +107,14 @@ impl SpeakExit {
 
     /// The outcome of an exit code; `None` for a code the speak mode does not use (it was killed: Stop).
     pub fn from_code(code: i32) -> Option<SpeakExit> {
-        [SpeakExit::Spoken, SpeakExit::DefaultVoice, SpeakExit::Failed, SpeakExit::Usage]
-            .into_iter()
-            .find(|e| e.code() == code)
+        [
+            SpeakExit::Spoken,
+            SpeakExit::DefaultVoice,
+            SpeakExit::Failed,
+            SpeakExit::Usage,
+        ]
+        .into_iter()
+        .find(|e| e.code() == code)
     }
 }
 
@@ -121,14 +137,27 @@ mod tests {
     use super::*;
 
     fn req(voice: &str, text: &str) -> SpeakRequest {
-        SpeakRequest { voice: voice.into(), text: text.into() }
+        SpeakRequest {
+            voice: voice.into(),
+            text: text.into(),
+        }
     }
 
     #[test]
     fn the_command_line_round_trips() {
-        for line in ["Hello", "--text", "-- leading dashes", "Kill {skull} first, then {cross}.", "say \"this\" & that"] {
+        for line in [
+            "Hello",
+            "--text",
+            "-- leading dashes",
+            "Kill {skull} first, then {cross}.",
+            "say \"this\" & that",
+        ] {
             let r = req("Spoken Players Kafka", line);
-            assert_eq!(parse_speak_args(speak_args(&r)), Some(Ok(r.clone())), "{line}");
+            assert_eq!(
+                parse_speak_args(speak_args(&r)),
+                Some(Ok(r.clone())),
+                "{line}"
+            );
         }
     }
 
@@ -136,26 +165,49 @@ mod tests {
     fn only_the_first_argument_starts_the_speak_mode() {
         assert_eq!(parse_speak_args(Vec::<OsString>::new()), None);
         assert_eq!(parse_speak_args(["--minimized"]), None);
-        assert_eq!(parse_speak_args(["--minimized", "--speak", "--voice", "v", "--text", "t"]), None);
+        assert_eq!(
+            parse_speak_args(["--minimized", "--speak", "--voice", "v", "--text", "t"]),
+            None
+        );
         assert!(matches!(parse_speak_args(["--speak"]), Some(Err(_))));
-        assert!(matches!(parse_speak_args(["--speak", "--voice", "v"]), Some(Err(_))));
-        assert!(matches!(parse_speak_args(["--speak", "--text", "t", "--voice", "v"]), Some(Err(_))));
-        assert!(matches!(parse_speak_args(["--speak", "--voice", "v", "--text", "t", "extra"]), Some(Err(_))));
-        assert!(matches!(parse_speak_args(["--speak", "--voice", "v", "--text", "   "]), Some(Err(_))));
+        assert!(matches!(
+            parse_speak_args(["--speak", "--voice", "v"]),
+            Some(Err(_))
+        ));
+        assert!(matches!(
+            parse_speak_args(["--speak", "--text", "t", "--voice", "v"]),
+            Some(Err(_))
+        ));
+        assert!(matches!(
+            parse_speak_args(["--speak", "--voice", "v", "--text", "t", "extra"]),
+            Some(Err(_))
+        ));
+        assert!(matches!(
+            parse_speak_args(["--speak", "--voice", "v", "--text", "   "]),
+            Some(Err(_))
+        ));
     }
 
     #[test]
     fn lines_are_trimmed_and_capped() {
         assert_eq!(speakable("  hi  "), Some("hi".into()));
         assert_eq!(speakable(" \t\n"), None);
-        assert_eq!(speakable(&"a".repeat(MAX_LINE_CHARS + 50)).map(|s| s.len()), Some(MAX_LINE_CHARS));
+        assert_eq!(
+            speakable(&"a".repeat(MAX_LINE_CHARS + 50)).map(|s| s.len()),
+            Some(MAX_LINE_CHARS)
+        );
         let parsed = parse_speak_args(["--speak", "--voice", "v", "--text", "  spaced  "]);
         assert_eq!(parsed, Some(Ok(req("v", "spaced"))));
     }
 
     #[test]
     fn exit_codes() {
-        for e in [SpeakExit::Spoken, SpeakExit::DefaultVoice, SpeakExit::Failed, SpeakExit::Usage] {
+        for e in [
+            SpeakExit::Spoken,
+            SpeakExit::DefaultVoice,
+            SpeakExit::Failed,
+            SpeakExit::Usage,
+        ] {
             assert_eq!(SpeakExit::from_code(e.code()), Some(e));
         }
         assert_eq!(SpeakExit::from_code(1), None); // ended by Stop

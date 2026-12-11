@@ -30,7 +30,6 @@
 
   /* The state colours: blue-violet ready, amber Piper or resting, red offline, grey checking. */
   --state-ready: var(--cyan);   /* ThemeAccent: the same cyan wherever a state is named */
-  --state-ready-glow: rgba(124, 108, 255, 0.85);
   --state-amber: var(--amber);
   --state-red: var(--red);
   --state-grey: var(--muted);
@@ -167,6 +166,8 @@ img { -webkit-user-drag: none; user-select: none; }
   --ring: 0 0 0 2px var(--void), 0 0 0 4px var(--cyan);   /* the focus ring, also round pill shapes */
   --edge-control: rgba(255, 255, 255, 0.24);
   --edge-control-hover: rgba(255, 255, 255, 0.42);
+  --edge-field: rgba(255, 255, 255, 0.40);         /* a text field's edge: 3:1 against the glass */
+  --edge-field-hover: rgba(255, 255, 255, 0.56);
 }
 .btn, .icon-btn, .field, .composer, .tab {
   transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
@@ -188,6 +189,7 @@ img { -webkit-user-drag: none; user-select: none; }
 .btn:active:not(:disabled) { transform: translateY(1px); }
 .btn:disabled { cursor: default; opacity: 0.45; }
 .btn-sm { height: 28px; padding: 0 12px; border-radius: 14px; }
+.btn-caps { text-transform: uppercase; }   /* an action's label in capitals, as the WPF app sets its main ones */
 .btn-primary {
   padding: 0 20px; font-weight: 800; color: #FFFFFF;
   background: linear-gradient(135deg, #D02A85 0%, #8438E0 100%);
@@ -238,6 +240,9 @@ img { -webkit-user-drag: none; user-select: none; }
 .icon-btn:active:not(:disabled) { transform: translateY(1px); }
 .icon-btn-close:hover:not(:disabled) { color: #FFFFFF; background-color: rgba(214, 22, 44, 0.90); border-color: rgba(255, 120, 130, 0.75); }
 .icon-btn:disabled { cursor: default; opacity: 0.45; }
+/* No edge or fill until hovered (a dismiss in a card's corner). */
+.icon-btn-quiet { border-color: transparent; background-color: transparent; }
+.icon-btn-quiet:hover:not(:disabled) { border-color: transparent; background-color: rgba(213, 220, 235, 0.12); }
 .icon-btn-sm { width: 28px; height: 28px; }
 .icon-btn-sm svg { width: 10px; height: 10px; }
 
@@ -259,14 +264,14 @@ img { -webkit-user-drag: none; user-select: none; }
 /* ---- Fields (KInput): 36 high, a well with a cyan caret; the edge is 3:1 against the glass ---- */
 .field {
   height: 36px; padding: 0 12px;
-  border: 1px solid rgba(255, 255, 255, 0.40); border-radius: var(--r-2);
+  border: 1px solid var(--edge-field); border-radius: var(--r-2);
   background: var(--well-bg);
   color: var(--white);
   caret-color: var(--cyan);
   font: 400 13px/1 var(--mono);
 }
 .field::placeholder { color: var(--muted); opacity: 1; }
-.field:hover { border-color: rgba(255, 255, 255, 0.56); }
+.field:hover { border-color: var(--edge-field-hover); }
 .field:focus-visible { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px var(--cyan); }
 .field-sm { height: 28px; padding: 0 8px; font-size: 12px; }
 

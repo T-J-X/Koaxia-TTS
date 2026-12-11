@@ -4,11 +4,11 @@
 // voice, the way WoW speaks: the 'speak' command starts it and returns its id, then the host sends
 // 'voice://level' while she speaks and 'voice://done' once she has finished or was stopped.
 //
-// The frame (js/main.js) passes the status as the 'kafka:status' event, the player's name as 'kafka:name',
-// and notices from its own buttons as 'kafka:notice'. This module tells the frame how loud she is with
+// The frame (js/main.js) passes the status as the 'kafka:status' event and the player's name as 'kafka:name',
+// and shows its own buttons' outcomes here through notice(). This module tells the frame how loud she is with
 // 'kafka:voice' ({ speaking, level }), for the equaliser, the portrait's glow and the hero.
 
-import { listen } from '../api.js';
+import { errorText, listen } from '../api.js';
 
 export const id = 'voice';
 export const title = 'Voice';
@@ -51,7 +51,7 @@ function make(tag, props = {}, ...children) {
 export function mount(panel, frameApi) {
   api = frameApi;
   el.greeting = make('p', { class: 'greeting', id: 'greeting-text', text: 'Checking Kafka TTS status...' });
-  el.greet = make('button', { type: 'button', class: 'btn btn-ghost', id: 'btn-greet', title: "Hear this greeting in Kafka's voice", html: `${PLAY_ICON}<span>Play greeting</span>` });
+  el.greet = make('button', { type: 'button', class: 'btn btn-ghost btn-caps', id: 'btn-greet', title: "Hear this greeting in Kafka's voice", html: `${PLAY_ICON}<span>Play greeting</span>` });
   el.feedback = make('p', { class: 'k-meta feedback', id: 'speak-feedback', role: 'status', text: 'Ready' });
   el.clear = make('button', { type: 'button', class: 'btn btn-sm btn-quiet', id: 'btn-clear', title: 'Clear the chat', text: 'Clear', disabled: true });
   el.empty = make('p', { class: 'k-meta chat-empty', id: 'chat-empty', text: 'Nothing said yet. Type a line below and press Enter.' });
@@ -61,10 +61,10 @@ export function mount(panel, frameApi) {
     placeholder: 'Type a line for Kafka to say, then press Enter', ariaKeyshortcuts: 'Enter ArrowUp ArrowDown Escape',
   });
   el.stop = make('button', {
-    type: 'button', class: 'icon-btn stop-btn', id: 'btn-stop', disabled: true, ariaLabel: 'Stop speaking',
+    type: 'button', class: 'icon-btn icon-btn-close stop-btn', id: 'btn-stop', disabled: true, ariaLabel: 'Stop speaking',
     ariaKeyshortcuts: 'Escape', title: 'Stop speaking (Esc)', html: '<svg viewBox="0 0 10 10" aria-hidden="true"><rect width="10" height="10" rx="2" fill="currentColor"/></svg>',
   });
-  el.speak = make('button', { type: 'button', class: 'btn btn-primary', id: 'btn-speak', title: 'Speak this line (Enter)', html: `${PLAY_ICON}<span>Speak</span>` });
+  el.speak = make('button', { type: 'button', class: 'btn btn-primary btn-caps', id: 'btn-speak', title: 'Speak this line (Enter)', html: `${PLAY_ICON}<span>Speak</span>` });
 
   const quick = make('div', { class: 'quick-row', role: 'group', ariaLabelledby: 'quick-label' },
     make('span', { class: 'k-label', id: 'quick-label', text: 'Quick test' }),
@@ -99,8 +99,7 @@ export function mount(panel, frameApi) {
   });
 
   window.addEventListener('kafka:status', (e) => applyStatus(e.detail.status));
-  window.addEventListener('kafka:name', (e) => onName(e.detail));
-  window.addEventListener('kafka:notice', (e) => setFeedback(e.detail.text, e.detail.tone));
+  window.addEventListener('kafka:name', (e) => { playerName = e.detail.name; });
   listen('voice://level', onLevel);
   listen('voice://done', onDone);
   api.voiceInfo.then((info) => {
@@ -122,13 +121,9 @@ function applyStatus(next) {
   if (el.greeting.textContent !== next.greeting) el.greeting.textContent = next.greeting;
 }
 
-function onName({ name, error, quiet }) {
-  if (error) {
-    setFeedback(error, 'bad');
-    return;
-  }
-  playerName = name;
-  if (!quiet) setFeedback(name ? `Greeting name saved as '${name}'` : 'Greeting name cleared', 'ok');
+/** A frame button's outcome (the name saved, Guide, Restart), in the feedback line. */
+export function notice(text, tone) {
+  setFeedback(text, tone);
 }
 
 // ---- Speaking ----
@@ -162,7 +157,7 @@ export async function speakLine(line) {
   } catch (err) {
     setReplyState(reply, 'not spoken');
     if (current === mine) finish();
-    setFeedback(`Kafka could not speak: ${message(err)}`, 'bad');
+    setFeedback(`Kafka could not speak: ${errorText(err)}`, 'bad');
   }
 }
 
@@ -171,9 +166,8 @@ function onLevel({ id, level }) {
 }
 
 function onDone(done) {
-  const mine = Boolean(current && current.id === done.id);
   const reply = replies.get(done.id);
-  if (!reply && !mine) {
+  if (!reply) {
     // 'speak' has not answered yet: keep it for when it does (a few at most).
     early.set(done.id, done);
     if (early.size > 8) early.delete(early.keys().next().value);
@@ -188,8 +182,8 @@ function onDone(done) {
     failed: ['not spoken', 'Kafka could not speak: Windows speech failed. Kafka Doctor (Health tab) can find out why.', 'bad'],
   }[done.outcome] || ['not spoken', 'Kafka could not speak', 'bad'];
   // Its bubble may be gone (Clear while she spoke); the tab still leaves the speaking state.
-  if (reply && reply.isConnected) setReplyState(reply, words[0]);
-  if (mine) {
+  if (reply.isConnected) setReplyState(reply, words[0]);
+  if (current && current.id === done.id) {
     finish();
     setFeedback(words[1], words[2]);
     if (done.outcome !== 'stopped') api.refresh();
@@ -216,7 +210,6 @@ function tellFrame(speaking, level) {
 async function playGreeting() {
   // A name still being typed is saved first, so the greeting always says the name in the box.
   await api.savePlayerName();
-  await api.refresh();
   speakLine(status ? status.greeting : '');
 }
 
@@ -283,7 +276,6 @@ function setReplyState(bubble, words) {
 
 function clearChat() {
   el.list.replaceChildren();
-  replies.clear();
   syncEmpty();
   el.input.focus();
 }
@@ -306,6 +298,3 @@ function toneOf(colour) {
   return { green: 'accent', amber: 'warn', red: 'bad', grey: 'muted' }[colour] || 'muted';
 }
 
-function message(err) {
-  return String((err && err.message) || err || 'unknown error');
-}

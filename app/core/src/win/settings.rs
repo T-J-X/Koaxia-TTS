@@ -9,8 +9,8 @@ use std::io;
 use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS, WIN32_ERROR};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
-    RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
-    RegCloseKey, RegCreateKeyExW, RegGetValueW, RegSetValueExW,
+    RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegGetValueW,
+    RegSetValueExW,
 };
 use windows::core::{HSTRING, PCWSTR};
 
@@ -43,9 +43,13 @@ pub fn token_key() -> String {
 
 /// The voice's name: the default value of its token (`HKLM\...\Voices\Tokens\<key>`), or the kit's default.
 pub fn voice_name(token_key: &str) -> String {
-    read_string(HKEY_LOCAL_MACHINE, &format!(r"{VOICE_TOKENS}\{token_key}"), "")
-        .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_VOICE_NAME.to_string())
+    read_string(
+        HKEY_LOCAL_MACHINE,
+        &format!(r"{VOICE_TOKENS}\{token_key}"),
+        "",
+    )
+    .filter(|n| !n.trim().is_empty())
+    .unwrap_or_else(|| DEFAULT_VOICE_NAME.to_string())
 }
 
 /// A `REG_SZ` or `REG_EXPAND_SZ` value (`""` names the key's default value). `None` when the key or value
@@ -53,7 +57,11 @@ pub fn voice_name(token_key: &str) -> String {
 pub(crate) fn read_string(hive: HKEY, subkey: &str, value: &str) -> Option<String> {
     let subkey = HSTRING::from(subkey);
     let value = HSTRING::from(value);
-    let name = if value.is_empty() { PCWSTR::null() } else { PCWSTR(value.as_ptr()) };
+    let name = if value.is_empty() {
+        PCWSTR::null()
+    } else {
+        PCWSTR(value.as_ptr())
+    };
     let mut bytes: u32 = 0;
     let kinds = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ;
     // SAFETY: the strings outlive the calls; the first call only asks for the size, the second writes at
@@ -61,9 +69,26 @@ pub(crate) fn read_string(hive: HKEY, subkey: &str, value: &str) -> Option<Strin
     unsafe {
         // The value can grow between asking its size and reading it: ask again a few times.
         for _ in 0..3 {
-            ok(RegGetValueW(hive, &subkey, name, kinds, None, None, Some(&mut bytes))).ok()?;
+            ok(RegGetValueW(
+                hive,
+                &subkey,
+                name,
+                kinds,
+                None,
+                None,
+                Some(&mut bytes),
+            ))
+            .ok()?;
             let mut buf = vec![0u16; (bytes as usize).div_ceil(2)];
-            let read = RegGetValueW(hive, &subkey, name, kinds, None, Some(buf.as_mut_ptr().cast()), Some(&mut bytes));
+            let read = RegGetValueW(
+                hive,
+                &subkey,
+                name,
+                kinds,
+                None,
+                Some(buf.as_mut_ptr().cast()),
+                Some(&mut bytes),
+            );
             if read == ERROR_MORE_DATA {
                 continue;
             }
@@ -79,12 +104,26 @@ pub(crate) fn read_string(hive: HKEY, subkey: &str, value: &str) -> Option<Strin
 pub(crate) fn write_string(hive: HKEY, subkey: &str, value: &str, data: &str) -> io::Result<()> {
     let subkey = HSTRING::from(subkey);
     let value = HSTRING::from(value);
-    let bytes: Vec<u8> = data.encode_utf16().chain(std::iter::once(0)).flat_map(u16::to_le_bytes).collect();
+    let bytes: Vec<u8> = data
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .flat_map(u16::to_le_bytes)
+        .collect();
     let mut key = HKEY::default();
     // SAFETY: the strings and buffer outlive the calls, and the key opened here is closed here.
     unsafe {
         let options = REG_OPTION_NON_VOLATILE;
-        ok(RegCreateKeyExW(hive, &subkey, None, PCWSTR::null(), options, KEY_SET_VALUE, None, &mut key, None))?;
+        ok(RegCreateKeyExW(
+            hive,
+            &subkey,
+            None,
+            PCWSTR::null(),
+            options,
+            KEY_SET_VALUE,
+            None,
+            &mut key,
+            None,
+        ))?;
         let set = ok(RegSetValueExW(key, &value, None, REG_SZ, Some(&bytes)));
         let _ = RegCloseKey(key);
         set
@@ -92,7 +131,11 @@ pub(crate) fn write_string(hive: HKEY, subkey: &str, value: &str, data: &str) ->
 }
 
 fn ok(code: WIN32_ERROR) -> io::Result<()> {
-    if code == ERROR_SUCCESS { Ok(()) } else { Err(io::Error::from_raw_os_error(code.0 as i32)) }
+    if code == ERROR_SUCCESS {
+        Ok(())
+    } else {
+        Err(io::Error::from_raw_os_error(code.0 as i32))
+    }
 }
 
 #[cfg(test)]
@@ -107,13 +150,25 @@ mod tests {
         assert_eq!(read_string(HKEY_CURRENT_USER, &key, "PlayerName"), None);
         for name in ["Arthas", "Ma'ev Shadowsong", "\u{00C9}lune \u{1F319}", ""] {
             write_string(HKEY_CURRENT_USER, &key, "PlayerName", name).unwrap();
-            assert_eq!(read_string(HKEY_CURRENT_USER, &key, "PlayerName").as_deref(), Some(name));
+            assert_eq!(
+                read_string(HKEY_CURRENT_USER, &key, "PlayerName").as_deref(),
+                Some(name)
+            );
         }
         write_string(HKEY_CURRENT_USER, &key, "", "default value").unwrap();
-        assert_eq!(read_string(HKEY_CURRENT_USER, &key, "").as_deref(), Some("default value"));
+        assert_eq!(
+            read_string(HKEY_CURRENT_USER, &key, "").as_deref(),
+            Some("default value")
+        );
         assert_eq!(read_string(HKEY_CURRENT_USER, &key, "Missing"), None);
         // SAFETY: deletes only the key made above.
-        unsafe { ok(RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key.as_str()))).unwrap() };
+        unsafe {
+            ok(RegDeleteTreeW(
+                HKEY_CURRENT_USER,
+                &HSTRING::from(key.as_str()),
+            ))
+            .unwrap()
+        };
     }
 
     #[test]
