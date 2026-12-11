@@ -1,0 +1,13 @@
+[package]
+name = "kafka_app_core"
+description = "True Kafka TTS app logic: no Tauri, builds and tests on Linux and Windows"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "kafka_app_core"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,50 @@
+{
+ "_about": "Kit version rule test vectors shared by app/core (Rust), install/kafka_tray.py and install/common.ps1. install/tests/test_version_rule.py checks this file against its own tables.",
+ "tags": [
+  {"tag": "kit-v0.12.2", "version": [0, 12, 2], "shown": "Alpha 0.12.2"},
+  {"tag": "kit-v11", "version": [0, 11, 0], "shown": "Alpha 0.11.0"},
+  {"tag": "kit-v10", "version": [0, 10, 0], "shown": "Alpha 0.10.0"},
+  {"tag": "kit-v9", "version": [0, 9, 0], "shown": "Alpha 0.9.0"},
+  {"tag": "kit-v1", "version": [0, 1, 0], "shown": "Alpha 0.1.0"},
+  {"tag": "v0.12.0 (abc1234)", "version": [0, 12, 0], "shown": "Alpha 0.12.0"},
+  {"tag": "kit-v0.12.2 (1a2b3c4)", "version": [0, 12, 2], "shown": "Alpha 0.12.2"},
+  {"tag": "kit-v0.12", "version": [0, 12, 0], "shown": "Alpha 0.12.0"},
+  {"tag": "KIT-V0.12.2", "version": [0, 12, 2], "shown": "Alpha 0.12.2"},
+  {"tag": "kit-v0.12.3-rc1", "version": [0, 12, 3], "shown": "Alpha 0.12.3"},
+  {"tag": "  kit-v0.12.2  ", "version": [0, 12, 2], "shown": "Alpha 0.12.2"},
+  {"tag": "KafkaTTS_v11", "version": [0, 11, 0], "shown": "Alpha 0.11.0"},
+  {"tag": "kit-v1.0.0", "version": [1, 0, 0], "shown": "1.0.0"},
+  {"tag": "kit-v2.3", "version": [2, 3, 0], "shown": "2.3.0"},
+  {"tag": "kit-v1234567", "version": [0, 123456, 0], "shown": "Alpha 0.123456.0"},
+  {"tag": "kit-vT1", "version": [0, 0, 0], "shown": ""},
+  {"tag": "dev", "version": [0, 0, 0], "shown": ""},
+  {"tag": "from the repository", "version": [0, 0, 0], "shown": ""},
+  {"tag": "nav7", "version": [0, 0, 0], "shown": ""},
+  {"tag": "", "version": [0, 0, 0], "shown": ""}
+ ],
+ "updates": [
+  {"releases": [{"tag_name": "kit-v11", "draft": false, "prerelease": false, "published_at": "2026-01-01T00:00:00Z", "assets": [{"name": "kit-v11.zip.001"}, {"name": "kit.json"}]}, {"tag_name": "kit-v0.12.2", "draft": false, "prerelease": true, "published_at": "2026-01-01T00:00:00Z", "assets": [{"name": "kit-v0.12.2.zip.001"}, {"name": "kit.json"}]}], "installed": "kit-v9", "channel": "alpha", "want": "kit-v0.12.2"},
+  {"releases": [{"tag_name": "kit-v11", "draft": false, "prerelease": false, "published_at": "2026-01-01T00:00:00Z", "assets": [{"name": "kit-v11.zip.001"}, {"name": "kit.json"}]}, {"tag_name": "kit-v0.12.2", "draft": false, "prerelease": true, "published_at": "2026-01-01T00:00:00Z", "assets": [{"name": "kit-v0.12.2.zip.001"}, {"name": "kit.json"}]}], "installed": "kit-v9", "channel": "stable", "want": "kit-v11"},
+  {"releases": [{"tag_name": "kit-v11", "draft": false, "prerelease": false, "published_at": "2026-01-01T00:00:00Z", "assets": [{"name": "kit-v11.zip.001"}, {"name": "kit.json"}]}, {"tag_name": "kit-v0.12.2", "draft": false, "prerelease": true, "published_at": "2026-01-01T00:00:00Z", "assets": [{"name": "kit-v0.12.2.zip.001"}, {"name": "kit.json"}]}], "installed": "kit-v11", "channel": "stable", "want": null},
+  {"releases": [{"tag_name": "kit-v11", "draft": false, "prerelease": false, "published_at": "2026-01-01T00:00:00Z", "assets": [{"name": "kit-v11.zip.001"}, {"name": "kit.json"}]}, {"tag_name": "kit-v0.12.2", "draft": false, "prerelease": false, "published_at": "2026-01-01T00:00:00Z", "assets": [{"name": "kit-v0.12.2.zip.001"}, {"name": "kit.json"}]}], "installed": "kit-v0.12.2", "channel": "alpha", "want": null},
+  {"releases": [{"tag_name": "kit-v11", "draft": false, "prerelease": false, "published_at": "2026-01-01T00:00:00Z", "assets": [{"name": "kit-v11.zip.001"}, {"name": "kit.json"}]}, {"tag_name": "kit-v0.12.2", "draft": false, "prerelease": false, "published_at": "2026-01-01T00:00:00Z", "assets": [{"name": "kit-v0.12.2.zip.001"}, {"name": "kit.json"}]}], "installed": "v0.12.0 (abc1234)", "channel": "alpha", "want": "kit-v0.12.2"},
+  {"releases": [{"tag_name": "kit-v0.12.2", "draft": false, "prerelease": false, "published_at": "2026-03-01T00:00:00Z", "assets": [{"name": "kit-v0.12.2.zip.001"}, {"name": "kit.json"}]}, {"tag_name": "kit-v11", "draft": false, "prerelease": false, "published_at": "2026-06-01T00:00:00Z", "assets": [{"name": "kit-v11.zip.001"}, {"name": "kit.json"}]}, {"tag_name": "kit-v0.12.3", "draft": false, "prerelease": false, "published_at": "2026-01-01T00:00:00Z", "assets": [{"name": "kit-v0.12.3.zip.001"}]}, {"tag_name": "kit-v0.13.0", "draft": true, "prerelease": false, "published_at": "2026-01-01T00:00:00Z", "assets": [{"name": "kit-v0.13.0.zip.001"}, {"name": "kit.json"}]}], "installed": "kit-v9", "channel": "alpha", "want": "kit-v0.12.2"},
+  {"releases": [{"tag_name": "kit-v0.11.0", "draft": false, "prerelease": false, "published_at": "2026-02-01T00:00:00Z", "assets": [{"name": "kit-v0.11.0.zip.001"}, {"name": "kit.json"}]}, {"tag_name": "kit-v11", "draft": false, "prerelease": false, "published_at": "2026-01-01T00:00:00Z", "assets": [{"name": "kit-v11.zip.001"}, {"name": "kit.json"}]}], "installed": "", "channel": "alpha", "want": "kit-v0.11.0"},
+  {"releases": [{"tag_name": "kit-v11", "draft": false, "prerelease": false, "published_at": "2026-03-01T00:00:00Z", "assets": [{"name": "kit-v11.zip.001"}, {"name": "kit.json"}]}, {"tag_name": "kit-v0.11.0", "draft": false, "prerelease": false, "published_at": "2026-01-01T00:00:00Z", "assets": [{"name": "kit-v0.11.0.zip.001"}, {"name": "kit.json"}]}], "installed": "", "channel": "alpha", "want": "kit-v11"},
+  {"releases": [{"tag_name": "kit-v9", "draft": false, "prerelease": false, "published_at": "2026-01-01T00:00:00Z", "assets": [{"name": "kit-v9.zip.001"}, {"name": "kit.json"}]}, {"tag_name": "kit-v0.12.2", "draft": false, "prerelease": false, "published_at": "2026-01-01T00:00:00Z", "assets": [{"name": "kit-v0.12.2.zip.001"}, {"name": "kit.json"}]}], "installed": "", "channel": "alpha", "want": "kit-v0.12.2"},
+  {"releases": [{"tag_name": "kit-v9", "draft": false, "prerelease": false, "published_at": "2026-01-01T00:00:00Z", "assets": [{"name": "kit-v9.zip.001"}, {"name": "kit.json"}]}, {"tag_name": "kit-v0.12.2", "draft": false, "prerelease": false, "published_at": "2026-01-01T00:00:00Z", "assets": [{"name": "kit-v0.12.2.zip.001"}, {"name": "kit.json"}]}], "installed": "dev", "channel": "alpha", "want": "kit-v0.12.2"},
+  {"releases": [{"tag_name": "kit-vT2", "draft": false, "prerelease": false, "published_at": "2026-01-01T00:00:00Z", "assets": [{"name": "kit-vT2.zip.001"}, {"name": "kit.json"}]}], "installed": "kit-vT1", "channel": "alpha", "want": "kit-vT2"},
+  {"releases": [{"tag_name": "kit-vT2", "draft": false, "prerelease": false, "published_at": "2026-01-01T00:00:00Z", "assets": [{"name": "kit-vT2.zip.001"}, {"name": "kit.json"}]}], "installed": "kit-vT2", "channel": "alpha", "want": null},
+  {"releases": [{"tag_name": "kit-vT2", "draft": false, "prerelease": false, "published_at": "2026-01-01T00:00:00Z", "assets": [{"name": "kit-vT2.zip.001"}, {"name": "kit.json"}]}], "installed": "kit-v11", "channel": "alpha", "want": null},
+  {"releases": [{"tag_name": "Kit-v0.12.2", "draft": false, "prerelease": false, "published_at": "2026-01-01T00:00:00Z", "assets": [{"name": "Kit-v0.12.2.zip.001"}, {"name": "kit.json"}]}, {"tag_name": "other-v0.20.0", "draft": false, "prerelease": false, "published_at": "2026-01-01T00:00:00Z", "assets": [{"name": "other-v0.20.0.zip.001"}, {"name": "kit.json"}]}], "installed": "kit-v11", "channel": "alpha", "want": "Kit-v0.12.2"},
+  {"releases": [], "installed": "kit-v11", "channel": "alpha", "want": null}
+ ],
+ "installed": [
+  {"kit_version": "kit-v0.12.2\n", "note": "kit-v9\n", "want": "kit-v0.12.2"},
+  {"kit_version": "v0.12.0 (abc1234)\r\n", "note": "kit-v11\r\n", "want": "v0.12.0 (abc1234)"},
+  {"kit_version": "\ufeffkit-v0.12.2\r\n", "note": "kit-v11", "want": "kit-v0.12.2"},
+  {"kit_version": null, "note": "kit-v11\n", "want": "kit-v11"},
+  {"kit_version": "  \n", "note": "kit-v9\n", "want": "kit-v9"},
+  {"kit_version": null, "note": null, "want": ""}
+ ]
+}

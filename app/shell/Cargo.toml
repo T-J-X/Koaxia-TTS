@@ -1,0 +1,20 @@
+[package]
+name = "true_kafka_tts"
+description = "True Kafka TTS: the app window, tray and server host"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "true_kafka_tts"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+kafka_app_core = { path = "../core" }
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = [] }

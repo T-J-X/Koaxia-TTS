@@ -1,0 +1,23 @@
+{
+ "_about": "What dev/mock.js answers to the health command in each preview state. app/core/tests/mock_health.rs checks each status is what the app computes from the health.",
+ "port": 41729,
+ "who": "there",
+ "states": {
+  "ready": {
+   "health": {"state": "ready", "error": null, "backend": "qwen3-tts", "model_id": "qwen-1.7b", "model_name": "Qwen 1.7B Neural", "downloading_model": null, "sample_rate": 24000, "loading_s": null, "last_load_s": 96, "speed": 2.41, "lines": 37, "cache_hits": 5, "voice": "qwen", "piper": {"state": "ready", "error": null}, "lines_by_voice": {"qwen": 37, "piper": 4}, "last_line": null, "consistency": "balanced", "seed": 1234, "idle_unload_minutes": 30},
+   "status": {"cache_hits": 5, "colour": "green", "greeting": "Hi there, I've been waiting for you. This is the real Kafka using a bridge and not Piper, ready to use with World of Warcraft.", "online": true, "piper_lines": "4", "qwen_lines": "37", "server_button": "Restart", "state": "ready", "state_line": "Qwen 1.7B Neural Ready  ·  2.4x realtime", "stats_line": "Qwen 37  ·  Piper 4  ·  Cache 5", "tray_tip": "True Kafka TTS: Kafka is ready"}
+  },
+  "loading": {
+   "health": {"state": "loading", "error": null, "backend": "qwen3-tts", "model_id": "qwen-1.7b", "model_name": "Qwen 1.7B Neural", "downloading_model": null, "sample_rate": 24000, "loading_s": 31, "last_load_s": 96, "speed": 0, "lines": 0, "voice": "piper", "piper": {"state": "ready", "error": null}, "lines_by_voice": {"qwen": 0, "piper": 3}, "last_line": null, "consistency": "balanced", "seed": 1234, "idle_unload_minutes": 30},
+   "status": {"cache_hits": 0, "colour": "amber", "greeting": "Hi there, take your time, relax, and the TTS server will be on in about 1 minute.", "online": true, "piper_lines": "3", "qwen_lines": "0", "server_button": "Restart", "state": "loading", "state_line": "Piper Backup Active  ·  Loading Qwen 1.7B Neural (about 1 minute)", "stats_line": "Qwen 0  ·  Piper 3", "tray_tip": "True Kafka TTS: Kafka's Piper backup speaks"}
+  },
+  "piper": {
+   "health": {"state": "error", "error": "CUDA out of memory while loading Qwen3-TTS; starting it again in 40 s", "backend": "qwen3-tts", "model_id": "qwen-1.7b", "model_name": "Qwen 1.7B Neural", "downloading_model": null, "sample_rate": 24000, "voice": "piper", "piper": {"state": "ready", "error": null}, "lines_by_voice": {"qwen": 0, "piper": 9}, "last_line": null, "consistency": "balanced", "seed": 1234, "idle_unload_minutes": 30},
+   "status": {"cache_hits": 0, "colour": "amber", "greeting": "Hi there, take your time, relax, and the TTS server will be on in about 1 minute.", "online": true, "piper_lines": "9", "qwen_lines": "0", "server_button": "Restart", "state": "error", "state_line": "Kafka Piper CPU Backup Active", "stats_line": "Qwen 0  ·  Piper 9", "tray_tip": "True Kafka TTS: Kafka's Piper backup speaks"}
+  },
+  "offline": {
+   "health": null,
+   "status": {"cache_hits": 0, "colour": "red", "greeting": "Hi there, the TTS server is not running yet. Click Start above or wait a moment for it to warm up.", "online": false, "piper_lines": "0", "qwen_lines": "0", "server_button": "Start", "state": "offline", "state_line": "Server offline (port 41729)", "stats_line": "Qwen 0  ·  Piper 0", "tray_tip": "True Kafka TTS: the voice server is off"}
+  }
+ }
+}

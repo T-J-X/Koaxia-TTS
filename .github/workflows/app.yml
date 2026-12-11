@@ -1,0 +1,139 @@
+name: app
+
+# True Kafka TTS.exe (app/): the core crate's tests and lints, the Tauri shell cross-checked and built for
+# Windows from Linux (MinGW), screenshots of the UI, and on Windows the MSVC release build with its tests,
+# lints and a smoke start of the exe.
+
+on:
+  push:
+    branches: [main, claude/phase2-rust-app]
+    paths: ["app/**", "install/assets/**", "install/tests/test_version_rule.py", "tools/shot_app.js", ".github/workflows/app.yml"]
+  pull_request:
+    paths: ["app/**", "install/assets/**", "install/tests/test_version_rule.py", "tools/shot_app.js", ".github/workflows/app.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/target
+          key: app-linux-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: app-linux-
+      - name: Toolchain (clippy, the Windows GNU target, MinGW)
+        run: |
+          rustup component add clippy
+          rustup target add x86_64-pc-windows-gnu
+          # Some runner images ship without Ubuntu's universe source, where the cross compiler lives: add it and retry
+          sudo add-apt-repository -y universe
+          for i in 1 2 3; do sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 && break; sleep 15; done
+          command -v x86_64-w64-mingw32-gcc
+      - name: Core tests and lints
+        working-directory: app
+        run: |
+          cargo test -p kafka_app_core --locked
+          cargo clippy -p kafka_app_core --all-targets --locked -- -D warnings
+      - name: Shell cross-check and lints for Windows (MinGW)
+        working-directory: app
+        run: cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu --locked -- -D warnings
+      - name: Shell cross-build for Windows (MinGW)
+        working-directory: app
+        run: |
+          cargo build --release -p true_kafka_tts --target x86_64-pc-windows-gnu --locked
+          ls -l target/x86_64-pc-windows-gnu/release/true_kafka_tts.exe
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Version vectors match the tray's and PowerShell's tables
+        run: |
+          pip install pytest
+          python -m pytest -q -rs install/tests/test_version_rule.py
+      - name: Playwright and Chromium
+        run: |
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright@1.63.0
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
+      - name: UI screenshots (every state and tab; fails on any console error)
+        env:
+          NODE_PATH: ${{ runner.temp }}/pw/node_modules
+        run: node tools/shot_app.js --out "$RUNNER_TEMP/app-shots"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: app-ui-shots
+          path: ${{ runner.temp }}/app-shots/*.png
+          if-no-files-found: ignore
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/target
+          key: app-windows-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: app-windows-
+      - name: Toolchain
+        run: rustup component add clippy
+      - name: Release build (MSVC, static CRT)
+        working-directory: app
+        run: cargo build --release -p true_kafka_tts --locked
+      - name: Tests
+        working-directory: app
+        run: cargo test --workspace --locked
+      - name: Lints
+        working-directory: app
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: The exe needs no Visual C++ runtime DLL
+        shell: powershell
+        run: |
+          $exe = 'app\target\release\true_kafka_tts.exe'
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path $exe)))
+          foreach ($dll in 'VCRUNTIME140.dll', 'VCRUNTIME140_1.dll', 'MSVCP140.dll') {
+            if ($text.IndexOf($dll, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "the exe imports $dll" }
+          }
+          '{0:N1} MB, no VC runtime DLL' -f ((Get-Item $exe).Length / 1MB)
+      - name: Smoke start (loads the UI in WebView2, reports and exits)
+        shell: powershell
+        run: |
+          $exe = (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path
+          $report = Join-Path $env:RUNNER_TEMP 'app-smoke.json'
+          $p = Start-Process -FilePath $exe -ArgumentList @('--smoke-test', $report) -PassThru
+          $null = $p.Handle   # keeps the exit code readable after the process ends
+          if (-not $p.WaitForExit(150000)) { Stop-Process -Id $p.Id -Force; throw 'the exe did not report within 150 s' }
+          if ($p.ExitCode -ne 0) { throw "the exe exited with $($p.ExitCode)" }
+          $r = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+          $r | ConvertTo-Json -Depth 6
+          if ((@($r.page.tabs) -join ',') -ne 'voice,wow,health,models') { throw 'tabs' }
+          if ($r.page.panels -ne 4) { throw 'panels' }
+          if (-not $r.page.fonts) { throw 'the fonts did not load' }
+          if (-not $r.page.hero) { throw 'the hero art did not load' }
+          if ($r.page.state -ne 'offline') { throw "no server runs here, yet the state is $($r.page.state)" }
+      - name: Name the exe
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\app-exe" | Out-Null
+          Copy-Item 'app\target\release\true_kafka_tts.exe' "$env:RUNNER_TEMP\app-exe\True Kafka TTS.exe"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: true-kafka-tts-exe
+          path: ${{ runner.temp }}/app-exe/True Kafka TTS.exe

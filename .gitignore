@@ -19,3 +19,8 @@ bridge/target/
 
 # Local UI screenshots (tools/ui_shots.py, tools/shot_tutorial.js)
 .ui-shots/
+
+# The Rust app (app/): build output, the UI staged by app/shell/build.rs, and Tauri's generated schemas
+app/target/
+app/shell/ui-dist/
+app/shell/gen/
