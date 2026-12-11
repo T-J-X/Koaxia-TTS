@@ -45,7 +45,7 @@ function selectTab(index, { focus = false } = {}) {
   $('studio-caption').textContent = tab.caption;
   if (previous >= 0) TABS[previous].module.hide();
   tab.module.show();
-  hero.show(tab.scene);
+  hero.setScene(tab.scene);
   if (focus) $(`tab-${tab.module.id}`).focus();
 }
 
@@ -87,12 +87,12 @@ function wireWindow() {
   // Nothing that moves only for show runs while nobody can see it.
   const wake = () => {
     const awake = document.visibilityState === 'visible';
-    hero.setAwake(awake);
+    if (awake) hero.resume(); else hero.pause();
     if (awake) schedulePoll(0); else clearTimeout(pollTimer);
   };
   document.addEventListener('visibilitychange', wake);
   listen('host://visible', (visible) => {
-    hero.setAwake(Boolean(visible));
+    if (visible) hero.resume(); else hero.pause();
   });
 }
 
@@ -100,6 +100,7 @@ function applyStatus(answer) {
   const { status } = answer;
   lastStatus = status;
   document.body.dataset.state = status.colour;
+  hero.setState(status.colour);
   $('state-line').textContent = status.state_line;
   $('state-line').title = status.state_line;
   $('stats-line').textContent = status.stats_line;
@@ -136,9 +137,9 @@ async function boot() {
 
   const wanted = tabIndex(new URLSearchParams(location.search).get('tab') || 'voice');
   selectTab(wanted < 0 ? 0 : wanted);
-  hero.setAwake(document.visibilityState === 'visible');
+  if (document.visibilityState !== 'visible') hero.pause();
 
-  await Promise.all([refresh(), document.fonts.ready, hero.show(TABS[current].scene)]);
+  await Promise.all([refresh(), document.fonts.ready, hero.setScene(TABS[current].scene)]);
   schedulePoll();
 
   document.body.classList.add('is-ready');
