@@ -29,10 +29,10 @@
   --red-soft: #FF8FA3;
 
   /* The state colours: blue-violet ready, amber Piper or resting, red offline, grey checking. */
-  --state-ready: #8CEBFF;
+  --state-ready: var(--cyan);   /* ThemeAccent: the same cyan wherever a state is named */
   --state-ready-glow: rgba(124, 108, 255, 0.85);
   --state-amber: var(--amber);
-  --state-red: var(--red-soft);
+  --state-red: var(--red);
   --state-grey: var(--muted);
 
   /* one radius scale and one spacing scale (KCard 18, KWellCard/KInput 12, Shell 20) */
@@ -125,10 +125,9 @@ img { -webkit-user-drag: none; user-select: none; }
 /* A card on the glass column (KCard): the column is already a blurred lens, so no second blur; the kit's
    translucent fill, its light top edge, radius 18. */
 .card {
-  border: 1px solid var(--edge-soft);
-  border-top-color: rgba(255, 255, 255, 0.30);
+  border: 1px solid transparent;
   border-radius: var(--r-3);
-  background: linear-gradient(180deg, var(--fill-a), var(--fill-b));
+  background: linear-gradient(180deg, var(--fill-a), var(--fill-b)) padding-box, linear-gradient(180deg, rgba(255, 255, 255, 0.36), rgba(255, 255, 255, 0.12) 40%, rgba(255, 255, 255, 0.08)) border-box;
 }
 /* The same material set into a glass panel: no second blur, a deeper tint. */
 .well {
@@ -158,14 +157,21 @@ img { -webkit-user-drag: none; user-select: none; }
 .btn-sm { height: 28px; padding: 0 12px; border-radius: 14px; }
 .btn-primary {
   padding: 0 20px; font-weight: 800; color: #FFFFFF;
-  background: linear-gradient(135deg, #DB2F8C 0%, #8B3FE8 100%);
-  border-color: rgba(255, 255, 255, 0.32);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 6px 20px rgba(139, 63, 232, 0.40);
+  /* KBtnPrimary: the brand fill under a gloss (light at the top, a little shade at the foot) and a light edge
+     that fades down; the glow under it shows on hover only. */
+  border-color: transparent;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0) 60%, rgba(0, 0, 0, 0.15)) padding-box,
+    linear-gradient(135deg, #DB2F8C 0%, #8B3FE8 100%) padding-box,
+    linear-gradient(180deg, rgba(255, 255, 255, 0.65), rgba(255, 255, 255, 0.20) 45%, rgba(255, 255, 255, 0.10)) border-box;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30);
 }
 .btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, #E34199 0%, #9850EE 100%);
-  border-color: rgba(255, 255, 255, 0.52);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 8px 24px rgba(139, 63, 232, 0.56);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.04) 60%, rgba(0, 0, 0, 0.12)) padding-box,
+    linear-gradient(135deg, #E34199 0%, #9850EE 100%) padding-box,
+    linear-gradient(180deg, rgba(255, 255, 255, 0.80), rgba(255, 255, 255, 0.30) 45%, rgba(255, 255, 255, 0.14)) border-box;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.40), 0 6px 16px rgba(139, 63, 232, 0.60);
 }
 .btn-ghost {
   color: var(--white);

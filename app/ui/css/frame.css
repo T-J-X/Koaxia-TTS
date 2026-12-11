@@ -64,10 +64,10 @@ html, body { width: 100%; height: 100%; overflow: hidden; }
   display: flex; align-items: center; justify-content: space-between;
   padding: 10px 16px 0 24px;
 }
-.drag-bar .k-label { pointer-events: none; }
+.drag-bar .k-label { pointer-events: none; white-space: pre; }
 .window-buttons { display: flex; gap: 6px; }
 #btn-update { position: relative; }
-#btn-update svg { width: 14px; height: 14px; }
+#btn-update svg, #btn-refresh svg { width: 12px; height: 12px; }
 .update-ready-dot {
   position: absolute; right: 3px; top: 3px; width: 6px; height: 6px; border-radius: 50%;
   background: var(--green); box-shadow: 0 0 6px rgba(79, 216, 160, 0.8);
@@ -124,7 +124,8 @@ body.is-speaking .ring-glow { animation: ring-turn 16s linear infinite; }
 
 /* The equaliser: 11 bars, still at rest, a slow ripple while a voice is up, and with her words while she
    speaks (js/main.js sets each bar while she does). Grey and red: low and faint. */
-.meter-row { display: flex; align-items: center; gap: 12px; }
+.meter-row { display: flex; align-items: flex-end; gap: 12px; }
+.meter-row .k-meta { position: relative; top: 2px; }
 .eq { display: flex; align-items: flex-end; height: 18px; flex: none; }
 .eq span {
   width: 3.5px; height: 18px; margin: 0 2px; border-radius: 1.8px;
@@ -214,9 +215,8 @@ body[data-state="red"] {
 .tab:hover { color: var(--text); background: rgba(147, 160, 188, 0.10); }
 .tab[aria-selected="true"] {
   color: var(--white);
-  background: linear-gradient(180deg, rgba(34, 44, 74, 0.82), rgba(20, 28, 51, 0.82));
-  border-color: rgba(255, 255, 255, 0.30);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  border-color: transparent;
+  background: linear-gradient(180deg, var(--glass-raised-a), var(--glass-raised-b)) padding-box, linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.12) 40%, rgba(255, 255, 255, 0.08)) border-box;
 }
 .tab:focus-visible { outline-offset: 1px; }
 @media (forced-colors: active) {
@@ -239,6 +239,9 @@ body[data-state="red"] {
 .update-title { color: var(--tone); }
 .update-desc { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .update-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+#update-channel, #update-download { text-transform: uppercase; }
+#update-dismiss { border-color: transparent; background: transparent; }
+#update-dismiss:hover { background: rgba(213, 220, 235, 0.12); }
 .update-banner:not([data-state="ready"]) #update-download { display: none; }
 
 /* Row 3: the open tab. Each panel scrolls on its own. */
@@ -276,9 +279,10 @@ body[data-state="red"] {
 }
 .tjx-logo { position: relative; display: block; width: 134px; height: 54px; }
 .tjx-logo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+/* As the WPF stack: the cyan and magenta copies under the logo (a coloured fringe), the torn slice over it. */
+.tjx-cyan, .tjx-mag { z-index: 1; opacity: 0; }
 .tjx-base { z-index: 2; filter: drop-shadow(0 0 8px rgba(124, 107, 255, 0.72)); }
-.tjx-cyan, .tjx-mag, .tjx-tear { z-index: 3; opacity: 0; }
-.tjx-cyan, .tjx-mag { mix-blend-mode: screen; }
+.tjx-tear { z-index: 3; opacity: 0; }
 /* The WPF burst: four 65 ms frames late in a 58-tick (3.77 s) cycle, slices of the logo torn sideways. */
 .tjx-base { animation: tjx-base 3.77s steps(1, end) infinite; }
 .tjx-cyan { animation: tjx-cyan 3.77s steps(1, end) infinite; }
@@ -320,3 +324,12 @@ body[data-state="red"] {
 }
 @media (prefers-reduced-motion: reduce) { .sheen { display: none; } }
 @media (forced-colors: active) { .sheen, .lens-grain { display: none; } }
+
+/* ---- Tooltip: the kit's glass hint (js/main.js places it) ---- */
+.tip {
+  position: absolute; z-index: 60; max-width: 340px; pointer-events: none;
+  padding: 6px 10px; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 8px;
+  background: rgba(14, 20, 36, 0.95); color: var(--white);
+  font: 400 11px/1.45 var(--mono);
+  box-shadow: 0 8px 24px rgba(2, 5, 14, 0.5);
+}

@@ -20,13 +20,15 @@
 .greeting { flex: 1; min-width: 0; color: var(--text); font: 400 12px/18px var(--mono); }
 .greeting-card .btn { flex: none; }
 .btn svg { width: 8px; height: 10px; flex: none; }
+#btn-greet, #btn-speak { text-transform: uppercase; }
 
 /* ---- The chat ---- */
 .chat-card {
   flex: 1; min-height: 0; display: flex; flex-direction: column;
-  margin-bottom: 12px; padding: 14px 18px 10px;
+  margin-bottom: 12px; padding: 14px 18px;
 }
-.chat-head { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; min-height: 28px; flex: none; }
+.chat-head { display: flex; align-items: center; gap: 12px; min-height: 28px; flex: none; }
+.chat-empty { margin-top: 8px; }
 .chat-head .k-label { flex: none; }
 .feedback { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Pulled 12 right so the word, not the button's padding, lines up with the card's content edge. */
@@ -34,10 +36,10 @@
 .chat-empty { flex: 1; display: grid; place-items: center; text-align: center; color: var(--muted); }
 .chat-list {
   flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
-  display: flex; flex-direction: column; padding: 10px 6px 0 0; margin-right: -6px;
+  display: flex; flex-direction: column; padding: 16px 6px 0 0; margin-right: -6px;
   /* Older lines fade out under the header instead of being cut by it. */
-  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 14px);
-  mask-image: linear-gradient(180deg, transparent 0, #000 14px);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 24px);
+  mask-image: linear-gradient(180deg, transparent 0, #000 24px);
 }
 .chat-list > :first-child { margin-top: auto; }
 .chat-list:focus-visible { outline-offset: 2px; border-radius: var(--r-2); }
@@ -82,7 +84,7 @@
   transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 .composer:hover { border-color: rgba(255, 255, 255, 0.28); }
-.composer:focus-within { border-color: rgba(94, 225, 255, 0.70); box-shadow: 0 0 0 3px rgba(94, 225, 255, 0.12); }
+.composer:focus-within { border-color: var(--cyan); }
 .composer-input {
   flex: 1; min-width: 0; height: 36px; padding: 0 2px;
   border: 0; background: transparent; color: var(--white); caret-color: var(--cyan);

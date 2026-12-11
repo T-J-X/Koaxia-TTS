@@ -171,8 +171,9 @@ function onLevel({ id, level }) {
 }
 
 function onDone(done) {
+  const mine = Boolean(current && current.id === done.id);
   const reply = replies.get(done.id);
-  if (!reply) {
+  if (!reply && !mine) {
     // 'speak' has not answered yet: keep it for when it does (a few at most).
     early.set(done.id, done);
     if (early.size > 8) early.delete(early.keys().next().value);
@@ -186,8 +187,9 @@ function onDone(done) {
     stopped: ['stopped', 'Speech stopped', 'muted'],
     failed: ['not spoken', 'Kafka could not speak: Windows speech failed. Kafka Doctor (Health tab) can find out why.', 'bad'],
   }[done.outcome] || ['not spoken', 'Kafka could not speak', 'bad'];
-  setReplyState(reply, words[0]);
-  if (current && current.id === done.id) {
+  // Its bubble may be gone (Clear while she spoke); the tab still leaves the speaking state.
+  if (reply && reply.isConnected) setReplyState(reply, words[0]);
+  if (mine) {
     finish();
     setFeedback(words[1], words[2]);
     if (done.outcome !== 'stopped') api.refresh();

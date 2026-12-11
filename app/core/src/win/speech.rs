@@ -74,6 +74,15 @@ pub fn start_meter_thread() -> bool {
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() }
 }
 
+/// Ends COM on a meter thread, once its [`PeakMeter`] is gone.
+pub fn end_meter_thread() {
+    // SAFETY: balances the `CoInitializeEx` of `start_meter_thread` on the same thread.
+    unsafe { CoUninitialize() }
+}
+
+/// How many lookups in a row may fail (a device switching over) before the meter gives up for the line.
+const LOOKUP_FAILURES: u32 = 3;
+
 /// The loudest sample just played by one process: its own audio session once Windows lists it, all sound on
 /// the default speakers until then. Made and read on one thread (see [`start_meter_thread`]).
 pub struct PeakMeter {
@@ -81,12 +90,13 @@ pub struct PeakMeter {
     found: Option<IAudioMeterInformation>,
     speakers: Option<IAudioMeterInformation>,
     lookups: u32,
+    failures: u32,
     broken: bool,
 }
 
 impl PeakMeter {
     pub fn new(pid: u32) -> Self {
-        PeakMeter { pid, found: None, speakers: None, lookups: 0, broken: false }
+        PeakMeter { pid, found: None, speakers: None, lookups: 0, failures: 0, broken: false }
     }
 
     /// 0..1, or `None` when there is no meter (no sound device, or the audio calls fail): the level then
@@ -98,12 +108,18 @@ impl PeakMeter {
         // Her sound appears only once the voice has made some: look for it every third read until then.
         if self.found.is_none() && self.lookups.is_multiple_of(3) {
             match self.find() {
-                Ok(found) => self.found = found,
+                Ok(found) => {
+                    self.found = found;
+                    self.failures = 0;
+                }
                 Err(_) => {
-                    self.broken = true;
-                    self.found = None;
-                    self.speakers = None;
-                    return None;
+                    self.failures += 1;
+                    if self.failures >= LOOKUP_FAILURES {
+                        self.broken = true;
+                        self.found = None;
+                        self.speakers = None;
+                        return None;
+                    }
                 }
             }
         }

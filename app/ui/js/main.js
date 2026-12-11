@@ -284,6 +284,53 @@ function wireVoiceMeter() {
   });
 }
 
+// ---- Tooltips: the kit's glass (a hint never pops up as a pale system box) ----
+
+const TIP_DELAY_MS = 500;
+
+function wireTooltips() {
+  const tip = document.createElement('div');
+  tip.className = 'tip';
+  tip.setAttribute('role', 'tooltip');
+  tip.hidden = true;
+  $('window').append(tip);
+  let owner = null;
+  let timer = 0;
+  const hide = () => {
+    clearTimeout(timer);
+    owner = null;
+    tip.hidden = true;
+  };
+  document.addEventListener('pointerover', (e) => {
+    const el = e.target.closest('[title], [data-tip]');
+    if (el === owner) return;
+    hide();
+    if (!el) return;
+    // The title moves to data-tip so the system tooltip does not show as well (a newer title wins).
+    if (el.hasAttribute('title')) {
+      el.dataset.tip = el.getAttribute('title');
+      el.removeAttribute('title');
+    }
+    if (!el.dataset.tip) return;
+    owner = el;
+    timer = setTimeout(() => {
+      if (owner !== el || !el.isConnected) return;
+      tip.textContent = el.dataset.tip;
+      tip.hidden = false;
+      const box = el.getBoundingClientRect();
+      const room = $('window').getBoundingClientRect();
+      const w = tip.offsetWidth;
+      const h = tip.offsetHeight;
+      const left = Math.min(Math.max(8, box.left + box.width / 2 - w / 2), room.width - w - 8);
+      const below = box.bottom + 8 + h <= room.height - 8;
+      tip.style.left = `${left}px`;
+      tip.style.top = `${below ? box.bottom + 8 : box.top - h - 8}px`;
+    }, TIP_DELAY_MS);
+  });
+  for (const type of ['pointerdown', 'keydown', 'wheel', 'blur']) window.addEventListener(type, hide, true);
+  document.addEventListener('pointerleave', hide);
+}
+
 // ---- Start ----
 
 async function boot() {
@@ -292,6 +339,7 @@ async function boot() {
   wireWindow();
   wireUtilities();
   wireVoiceMeter();
+  wireTooltips();
 
   const voiceInfo = call('voice_info').catch((err) => {
     console.warn('voice_info', err);

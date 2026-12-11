@@ -4,9 +4,10 @@
 
 use std::io;
 
-use windows::Win32::Foundation::{ERROR_SUCCESS, WIN32_ERROR};
+use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS, WIN32_ERROR};
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_SZ,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
     RegCloseKey, RegCreateKeyExW, RegGetValueW, RegSetValueExW,
 };
 use windows::core::{HSTRING, PCWSTR};
@@ -17,13 +18,12 @@ use crate::speech::{DEFAULT_TOKEN_KEY, DEFAULT_VOICE_NAME};
 pub const SETTINGS_KEY: &str = r"SOFTWARE\KafkaTTS";
 const VOICE_TOKENS: &str = r"SOFTWARE\Microsoft\Speech\Voices\Tokens";
 
-/// The saved name, trimmed: HKCU first, then the installer's HKLM value. `None` when neither has one.
+/// The saved name, trimmed: the player's own (HKCU, even when they emptied it), else the installer's HKLM
+/// value. `None` when neither is there.
 pub fn player_name() -> Option<String> {
-    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
-        .into_iter()
-        .filter_map(|hive| read_string(hive, SETTINGS_KEY, "PlayerName"))
+    read_string(HKEY_CURRENT_USER, SETTINGS_KEY, "PlayerName")
+        .or_else(|| read_string(HKEY_LOCAL_MACHINE, SETTINGS_KEY, "PlayerName"))
         .map(|name| name.trim().to_string())
-        .find(|name| !name.is_empty())
 }
 
 /// Saves the name in `HKCU\SOFTWARE\KafkaTTS\PlayerName` (no elevation needed).
@@ -52,15 +52,23 @@ fn read_string(hive: HKEY, subkey: &str, value: &str) -> Option<String> {
     let value = HSTRING::from(value);
     let name = if value.is_empty() { PCWSTR::null() } else { PCWSTR(value.as_ptr()) };
     let mut bytes: u32 = 0;
+    let kinds = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ;
     // SAFETY: the strings outlive the calls; the first call only asks for the size, the second writes at
     // most `bytes` bytes into a buffer of that many.
     unsafe {
-        ok(RegGetValueW(hive, &subkey, name, RRF_RT_REG_SZ, None, None, Some(&mut bytes))).ok()?;
-        let mut buf = vec![0u16; (bytes as usize).div_ceil(2)];
-        ok(RegGetValueW(hive, &subkey, name, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut bytes)))
-            .ok()?;
-        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        Some(String::from_utf16_lossy(&buf[..len]))
+        // The value can grow between asking its size and reading it: ask again a few times.
+        for _ in 0..3 {
+            ok(RegGetValueW(hive, &subkey, name, kinds, None, None, Some(&mut bytes))).ok()?;
+            let mut buf = vec![0u16; (bytes as usize).div_ceil(2)];
+            let read = RegGetValueW(hive, &subkey, name, kinds, None, Some(buf.as_mut_ptr().cast()), Some(&mut bytes));
+            if read == ERROR_MORE_DATA {
+                continue;
+            }
+            ok(read).ok()?;
+            let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            return Some(String::from_utf16_lossy(&buf[..len]));
+        }
+        None
     }
 }
 

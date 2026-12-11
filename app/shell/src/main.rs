@@ -18,6 +18,7 @@ fn main() {
         .manage(host::HostState::new())
         .manage(smoke)
         .plugin(stay_on_the_app())
+        .plugin(commands::voice::plugin())
         .invoke_handler(commands::handler())
         .run(tauri::generate_context!())
         .expect("True Kafka TTS could not start its window");

@@ -184,7 +184,8 @@ pub fn live_status(health: Option<&Value>, port: u16, who: &str) -> LiveStatus {
 
 /// `Invoke-SpeakLine`: the voice that will say a test line. With no server the bridge's backup voice speaks
 /// (red); a ready server speaks with its model (the WPF app always said "Qwen 1.7B"; here the loaded model
-/// is named when `/health` names it); Piper speaks while the model loads, rests or failed (amber).
+/// is named when `/health` names it); Piper speaks while the model loads, rests or failed (amber). A server
+/// with no voice names none (grey; the WPF app showed its accent colour).
 pub fn speaker(health: Option<&Value>) -> Speaker {
     let Some(h) = health else {
         return Speaker { engine: "Backup voice".into(), colour: StateColour::Red };
@@ -199,7 +200,8 @@ pub fn speaker(health: Option<&Value>) -> Speaker {
     if text(h.get("voice")).eq_ignore_ascii_case("piper") {
         return Speaker { engine: "Piper CPU".into(), colour: StateColour::Amber };
     }
-    Speaker { engine: String::new(), colour: StateColour::Green }
+    // A server with a problem and no voice: the line still goes to the bridge, which names nothing yet.
+    Speaker { engine: String::new(), colour: StateColour::Grey }
 }
 
 /// The longest name the greeting says (`Get-CleanPlayerName`).
@@ -658,7 +660,7 @@ mod tests {
             assert_eq!(sp(json!({"state": st, "voice": "PIPER"})), Speaker { engine: "Piper CPU".into(), colour: StateColour::Amber });
         }
         // A server with no voice: the line still goes to the bridge, which names nothing yet.
-        assert_eq!(sp(json!({"state": "error", "voice": "none"})), Speaker { engine: String::new(), colour: StateColour::Green });
+        assert_eq!(sp(json!({"state": "error", "voice": "none"})), Speaker { engine: String::new(), colour: StateColour::Grey });
         assert_eq!(live_status(None, 1, WHO).speaker.engine, "Backup voice");
         assert_eq!(checking(WHO).speaker.colour, StateColour::Grey);
         assert_eq!(serde_json::to_value(speaker(None)).unwrap(), json!({"engine": "Backup voice", "colour": "red"}));

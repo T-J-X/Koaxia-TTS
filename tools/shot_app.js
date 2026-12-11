@@ -214,6 +214,15 @@ async function main() {
     check(await page.isDisabled('#btn-stop'), 'Stop is still enabled after Esc');
     await page.click('#btn-clear');
     check(await page.isVisible('#chat-empty'), 'Clear does not bring the empty hint back');
+    // Clear while she speaks: the line can still be stopped, and the tab leaves the speaking state after.
+    await input.fill('One more thing.');
+    await input.press('Enter');
+    await page.waitForFunction(() => document.body.classList.contains('is-speaking'));
+    await page.click('#btn-clear');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.body.classList.contains('is-speaking'));
+    check(await page.isDisabled('#btn-stop'), 'Stop is still enabled after Clear and Esc');
+    check((await page.textContent('#speak-feedback')) === 'Speech stopped', 'the feedback does not say the speech stopped');
   }
 
   try {

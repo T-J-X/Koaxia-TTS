@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -28,14 +28,18 @@ pub const LEVEL_EVENT: &str = "voice://level";
 /// `{ id, secs, outcome }` once it has ended: `spoken`, `default_voice`, `failed` or `stopped`.
 pub const DONE_EVENT: &str = "voice://done";
 
-/// The line being spoken: its process, and whether Stop ended it.
+/// A line's speak process, and whether Stop ended it. Each line has its own (its follow thread holds it to
+/// the end); [`CURRENT`] points at the newest.
 struct Speaking {
-    id: u64,
     child: Child,
     stopped: bool,
 }
 
-static SPEAKING: Mutex<Option<Speaking>> = Mutex::new(None);
+type Line = Arc<Mutex<Speaking>>;
+
+/// The line Stop ends. Held across stop, spawn and store in [`speak`], so two quick lines never leave a
+/// process that nothing can stop.
+static CURRENT: Mutex<Option<Line>> = Mutex::new(None);
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Serialize)]
@@ -92,16 +96,23 @@ fn speak<R: Runtime>(app: AppHandle<R>, text: String) -> Result<Started, String>
     let text = speech::speakable(&text).ok_or("there is nothing to say")?;
     let (_, _, voice) = read_voice_settings();
     let exe = std::env::current_exe().map_err(|e| format!("the app cannot find itself: {e}"))?;
-    stop_current();
+    let mut current = lock(&CURRENT);
+    if let Some(line) = current.take() {
+        stop(&line);
+    }
     let child = spawn_hidden(&exe, &speech::speak_args(&SpeakRequest { voice, text }))
         .map_err(|e| format!("the speak mode did not start: {e}"))?;
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let pid = child.id();
-    *SPEAKING.lock().map_err(|_| "the speech state is broken")? = Some(Speaking { id, child, stopped: false });
-    std::thread::Builder::new()
-        .name("speech-level".into())
-        .spawn(move || follow(app, id, pid))
-        .map_err(|e| format!("the speech meter did not start: {e}"))?;
+    let line: Line = Arc::new(Mutex::new(Speaking { child, stopped: false }));
+    let followed = Arc::clone(&line);
+    let thread = std::thread::Builder::new().name("speech-level".into());
+    if let Err(e) = thread.spawn(move || follow(app, id, pid, followed)) {
+        // Nothing would follow it or report it: it must not go on speaking.
+        let _ = lock(&line).child.kill();
+        return Err(format!("the speech meter did not start: {e}"));
+    }
+    *current = Some(line);
     Ok(Started { id })
 }
 
@@ -139,8 +150,12 @@ fn guide_candidates(install_dir: &Path) -> Vec<PathBuf> {
 
 /// Ends the line being spoken; it is reported as stopped. True when one was.
 fn stop_current() -> bool {
-    let Ok(mut guard) = SPEAKING.lock() else { return false };
-    let Some(speaking) = guard.as_mut() else { return false };
+    lock(&CURRENT).take().is_some_and(|line| stop(&line))
+}
+
+/// Ends one line's process if it is still running, marking it stopped. True when it was running.
+fn stop(line: &Line) -> bool {
+    let mut speaking = lock(line);
     if speaking.stopped || !matches!(speaking.child.try_wait(), Ok(None)) {
         return false;
     }
@@ -149,22 +164,23 @@ fn stop_current() -> bool {
     true
 }
 
+/// A lock that a panic elsewhere does not break for good (the state is a child handle and a flag).
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Emits the level of line `id` every tick until its process ends, then how it ended.
-fn follow<R: Runtime>(app: AppHandle<R>, id: u64, pid: u32) {
+fn follow<R: Runtime>(app: AppHandle<R>, id: u64, pid: u32, line: Line) {
     let started = Instant::now();
     let mut meter = Meter::new(pid);
     let mut tick: u64 = 0;
     let outcome = loop {
         let ended = {
-            let Ok(mut guard) = SPEAKING.lock() else { break "failed" };
-            match guard.as_mut().filter(|s| s.id == id) {
-                // A newer line took its place (it was stopped first).
-                None => Some("stopped"),
-                Some(s) => match s.child.try_wait() {
-                    Ok(None) => None,
-                    Ok(Some(status)) => Some(if s.stopped { "stopped" } else { outcome(status.code()) }),
-                    Err(_) => Some("failed"),
-                },
+            let mut speaking = lock(&line);
+            match speaking.child.try_wait() {
+                Ok(None) => None,
+                Ok(Some(status)) => Some(if speaking.stopped { "stopped" } else { outcome(status.code()) }),
+                Err(_) => Some("failed"),
             }
         };
         if let Some(outcome) = ended {
@@ -175,13 +191,26 @@ fn follow<R: Runtime>(app: AppHandle<R>, id: u64, pid: u32) {
         tick += 1;
         std::thread::sleep(Duration::from_millis(speech::LEVEL_TICK_MS));
     };
-    if let Ok(mut guard) = SPEAKING.lock()
-        && guard.as_ref().is_some_and(|s| s.id == id)
+    drop(meter);
     {
-        *guard = None;
+        let mut current = lock(&CURRENT);
+        if current.as_ref().is_some_and(|c| Arc::ptr_eq(c, &line)) {
+            *current = None;
+        }
     }
     let secs = (started.elapsed().as_secs_f64() * 10.0).round() / 10.0;
     let _ = app.emit(DONE_EVENT, Done { id, secs, outcome });
+}
+
+/// Ends a line still being spoken when the app exits: nothing could stop it after that.
+pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("voice")
+        .on_event(|_app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                stop_current();
+            }
+        })
+        .build()
 }
 
 fn outcome(code: Option<i32>) -> &'static str {
@@ -266,6 +295,16 @@ impl Meter {
 
     fn peak(&mut self) -> Option<f32> {
         self.0.as_mut().and_then(|m| m.peak())
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Meter {
+    /// The meter's COM objects go first, then COM ends on the thread.
+    fn drop(&mut self) {
+        if self.0.take().is_some() {
+            kafka_app_core::win::speech::end_meter_thread();
+        }
     }
 }
 
