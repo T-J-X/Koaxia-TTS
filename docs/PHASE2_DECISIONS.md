@@ -69,6 +69,9 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
 - `.ps1` files are pure ASCII with LF endings. The KIT block stays identical in all three screens.
 - Scratch files go outside the repo.
 - Never push to `main`, and never run the `kit.yml` release workflow, without the owner's explicit OK.
+- Cluster sessions merge their own green PRs into the phase branch. The merge orchestrator handles conflicts
+  and refused merges. Nothing goes to `main` or merges #12 until ALPHA_TODO section 10 passes and the owner
+  says so.
 
 ### Working rules
 
