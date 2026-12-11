@@ -12,8 +12,8 @@
 // stops (one still frame) with prefers-reduced-motion, in a screenshot run, and while the window is hidden
 // or minimised (pause()).
 
-import { DEPTH, DRIFT, clamp, easeOutCubic, inksFor, keyframes, lookFor, mix, seeded, swing } from './look.js';
-import { FLOATS, spotGeometry, threadGeometry, turnsOf } from './threads.js';
+import { DEPTH, DRIFT, clamp, easeOutCubic, inksFor, keyframes, lookFor, mix, rgb, seeded, swing } from './look.js';
+import { LAYOUT, spotGeometry, threadGeometry, turnsOf } from './threads.js';
 import * as S from './shaders.js';
 import { dropTarget, imageTexture, indexBuffer, program, target, vertexArray } from './gl.js';
 
@@ -27,24 +27,25 @@ const SHADE = { offset: [26, 16], color: [8 / 255, 0, 15 / 255], opacity: 0.45 }
 const LENS = { sigma: 26, saturate: 1.5 };   // css px
 const KEEP_SCENES = 3;
 const SPRITE_FLOATS = 10;
+const CORNERS = [[-1, -1], [1, -1], [-1, 1], [-1, 1], [1, -1], [1, 1]];
 
 // The heartbeat (Add-HeroSpot): the glow on the point and its ripple over one beat
 const BEAT_GLOW = [[0, 0.2], [0.07, 0.95], [0.18, 0.4], [0.27, 0.8], [0.5, 0.2], [1, 0.2]];
 const BEAT_SIZE = [[0, 0.8], [0.07, 1], [0.6, 2.6], [1, 2.6]];
 const BEAT_RING = [[0, 0], [0.07, 0.7], [0.6, 0], [1, 0]];
 
-// The art comes in as pictures (decoded off the main thread), the layouts as JSON from the page's own files.
-function loadImage(url) {
-  const img = new Image();
-  img.decoding = 'async';
-  img.src = url;
-  return img.decode().then(() => {
-    // Kept as decoded: not premultiplied, no colour conversion (the mask's alpha is her outline)
-    if (typeof createImageBitmap !== 'function') return img;
-    return createImageBitmap(img, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }).catch(() => img);
-  }, () => {
-    throw new Error(`${url} did not load`);
-  });
+// The art and the layouts come from the page's own files. A picture is decoded once, off the main thread,
+// as it is: not premultiplied, no colour conversion (the mask's alpha is her outline).
+async function loadImage(url) {
+  if (typeof createImageBitmap !== 'function') {
+    const img = new Image();
+    img.src = url;
+    await img.decode().catch(() => { throw new Error(`${url} did not load`); });
+    return img;
+  }
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: ${res.status}`);
+  return createImageBitmap(await res.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
 }
 
 async function loadLayout(url) {
@@ -53,24 +54,17 @@ async function loadLayout(url) {
   return res.json();
 }
 
-function hexColor(hex) {
-  const n = parseInt(hex, 16);
-  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
-}
-
 export class Stage {
   /**
    * @param {HTMLElement} host the stage element (the canvas fills it)
-   * @param {{lens?: HTMLElement|null, still?: boolean, base?: string}} options lens: the glass column's
-   *   element (its blur is drawn here); still: a screenshot run (one still frame); base: where heroes/ and
-   *   assets/ are.
+   * @param {{lens?: HTMLElement|null, still?: boolean}} options lens: the glass column's element (its blur
+   *   is drawn here); still: a screenshot run (one still frame).
    * @param {(reason: string) => void} [options.onFail] called once if the stage cannot go on (a scene did
    *   not load, or the GPU context was lost and not given back): the page shows a still picture instead.
    */
-  constructor(host, { lens = null, still = false, base = '', onFail = null } = {}) {
+  constructor(host, { lens = null, still = false, onFail = null } = {}) {
     this.host = host;
     this.lensEl = lens;
-    this.base = base;
     this.shot = still;
     this.onFail = onFail;
     this.canvas = document.createElement('canvas');
@@ -93,6 +87,7 @@ export class Stage {
     this.last = 0;
     this.frames = 0;
     this.raf = 0;
+    this.tickBound = (t) => this.tick(t);
     this.paused = false;
     this.voiceTarget = 0;
     this.voiceAt = 0;
@@ -102,8 +97,7 @@ export class Stage {
     this.glitchOn = false;
     this.tilt = [0, 0];
     this.tiltTarget = [0, 0];
-    this.state = 'grey';
-    this.inks = inksFor(this.state);
+    this.inks = inksFor('grey');
     this.inkTarget = this.inks;
     this.size = { w: 0, h: 0, dpr: 1 };
     this.lensRect = null;
@@ -117,7 +111,7 @@ export class Stage {
     // Drawn by the CPU (no usable GPU): one still frame, so the page's own work never waits on the stage
     const info = gl.getExtension('WEBGL_debug_renderer_info');
     const renderer = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
-    this.software = /swiftshader|basic render|llvmpipe|software/i.test(renderer) && !window.__kafkaHeroMotion;
+    this.software = /swiftshader|basic render|llvmpipe|software/i.test(renderer);
     try {
       this.build();
     } catch (err) {
@@ -177,7 +171,9 @@ export class Stage {
       lens: program(gl, S.FULL_VS, S.LENS_FS, []),
     };
     // A quad in art px, set per draw (the whole art, or one band of it for the tape glitch)
-    this.quad = vertexArray(gl, [2], new Float32Array(12), gl.DYNAMIC_DRAW);
+    this.quadData = new Float32Array(12);
+    this.quad = vertexArray(gl, [2], this.quadData, gl.DYNAMIC_DRAW);
+    this.spriteData = new Float32Array(SPRITE_FLOATS * 6 * 32);
     this.sprites = vertexArray(gl, [2, 2, 1, 4, 1], new Float32Array(SPRITE_FLOATS * 6 * 32), gl.DYNAMIC_DRAW);
     this.empty = gl.createVertexArray();
     this.targets = {};
@@ -255,7 +251,7 @@ export class Stage {
       this.lensRect = null;
       return;
     }
-    const h = this.host.getBoundingClientRect();
+    const h = this.hostRect;
     const l = this.lensEl.getBoundingClientRect();
     if (l.width < 1 || l.height < 1) {
       this.lensRect = null;
@@ -318,15 +314,12 @@ export class Stage {
   }
 
   async loadScene(entry) {
-    const data = await loadLayout(`${this.base}heroes/${entry.id}.json`);
-    const [art, clean, mask] = await Promise.all(
-      [data.art, data.clean, data.mask].map((f) => loadImage(`${this.base}assets/${f}`)),
-    );
+    const data = await loadLayout(`heroes/${entry.id}.json`);
+    const [art, clean, mask] = await Promise.all([data.art, data.clean, data.mask].map((f) => loadImage(`assets/${f}`)));
     if (this.lost) throw new Error('the GPU context was lost');
     const gl = this.gl;
     const [W, H] = data.size;
     const scene = entry;
-    scene.data = data;
     scene.W = W;
     scene.H = H;
     scene.focus = [data.focus[0] * W, data.focus[1] * H];
@@ -339,14 +332,19 @@ export class Stage {
 
     scene.threads = data.threads.map((t) => {
       const geo = threadGeometry(t);
-      const va = vertexArray(gl, [2, 2, 2, 1, 1, 1, 1], geo.data);
-      return { t, geo, va, far: indexBuffer(gl, va.vao, geo.far), near: indexBuffer(gl, va.vao, geo.near), head: 0 };
+      const va = vertexArray(gl, LAYOUT, geo.data);
+      // Only the path's length and whether it has ends are needed once the geometry is on the GPU
+      return {
+        t, length: geo.length, open: geo.open, va,
+        far: indexBuffer(gl, va.vao, geo.far), near: indexBuffer(gl, va.vao, geo.near), head: 0,
+      };
     });
     if (data.spot && data.spot.path && data.spot.path.length > 1) {
       const geo = spotGeometry(data.spot);
-      const va = vertexArray(gl, [2, 2, 2, 1, 1, 1, 1], geo.data);
+      const va = vertexArray(gl, LAYOUT, geo.data);
       // seconds: one beat at rest (60 a minute); at: how far through the beat it is (0..1)
-      scene.spot = { ...data.spot, seconds: data.spot.beat || 1, geo, va, all: indexBuffer(gl, va.vao, geo.all), at: 0 };
+      const { x, y, r } = data.spot;
+      scene.spot = { x, y, r, seconds: data.spot.beat || 1, length: geo.length, va, all: indexBuffer(gl, va.vao, geo.all), at: 0 };
     }
     scene.motes = this.motes(entry.id, W, H);
     scene.glitch = this.glitchSlices(entry.id, W, H);
@@ -410,7 +408,6 @@ export class Stage {
   resetScene(scene) {
     for (const th of scene.threads) th.head = th.t.phase || 0;
     if (scene.spot) scene.spot.at = 0;
-    scene.shownAt = this.time;
   }
 
   // Dust in the light (Add-HeroMotes): small sparks behind her, a few big soft ones floating in front
@@ -420,7 +417,7 @@ export class Stage {
     for (let i = 0; i < 18; i++) {
       const near = i % 3 === 0;
       const size = near ? 18 + 30 * rnd() : 5 + 7 * rnd();
-      const color = hexColor(rnd() < 0.55 ? 'FF7AD9' : '8FEFFF');
+      const color = rgb(rnd() < 0.55 ? '#FF7AD9' : '#8FEFFF');
       const op = near ? 0.12 + 0.14 * rnd() : 0.35 + 0.45 * rnd();
       // (right of the glass column, so no mote flickers behind its text)
       const x = W * (0.58 + 0.4 * rnd());
@@ -456,8 +453,7 @@ export class Stage {
   }
 
   setState(colour) {
-    this.state = String(colour || 'grey');
-    this.inkTarget = inksFor(this.state);
+    this.inkTarget = inksFor(String(colour || 'grey'));
     if (!this.motion) this.inks = this.inkTarget;
     this.kick(true);
   }
@@ -489,7 +485,7 @@ export class Stage {
     if (this.motion) {
       if (!this.raf) {
         this.last = performance.now();
-        this.raf = requestAnimationFrame((t) => this.tick(t));
+        this.raf = requestAnimationFrame(this.tickBound);
       }
     } else if (changed && !this.raf) {
       this.raf = requestAnimationFrame(() => {
@@ -517,7 +513,7 @@ export class Stage {
       this.last = now;
       this.frame(this.motion ? dt : 0);
     }
-    if (this.motion) this.raf = requestAnimationFrame((t) => this.tick(t));
+    if (this.motion) this.raf = requestAnimationFrame(this.tickBound);
   }
 
   /** Moves everything on by dt seconds and draws. */
@@ -588,10 +584,12 @@ export class Stage {
       this.drawScene(this.top, cam, look);
     }
     if (glitch > 0) this.drawGlitch(this.top, cam, glitch * alpha);
-    // The stage's smaller copies: the glass blurs from a quarter-size one (and the texture is only
-    // complete, so readable at all, with them)
-    gl.bindTexture(gl.TEXTURE_2D, stageT.tex);
-    gl.generateMipmap(gl.TEXTURE_2D);
+    // The stage's smaller copies, which the glass blurs from (the target has them from the start, so it is
+    // complete and readable without the glass too)
+    if (this.lensRect) {
+      gl.bindTexture(gl.TEXTURE_2D, stageT.tex);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    }
 
     // On screen: the stage, then the glass column's blurred copy of it
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -608,8 +606,9 @@ export class Stage {
 
   resize() {
     const gl = this.gl;
-    const w = this.host.clientWidth;
-    const h = this.host.clientHeight;
+    // The stage's size as last measured (resize and ResizeObserver), so a frame never forces a layout
+    const w = Math.round(this.hostRect ? this.hostRect.width : 0);
+    const h = Math.round(this.hostRect ? this.hostRect.height : 0);
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
     const pw = Math.max(1, Math.round(w * dpr));
     const ph = Math.max(1, Math.round(h * dpr));
@@ -650,9 +649,9 @@ export class Stage {
   /** Sets the art-to-screen uniforms of a program for a layer at `depth`. */
   place(u, scene, cam, depth) {
     const gl = this.gl;
-    const [sx, sy] = depth === null ? [0, 0] : cam.shift(depth);
+    const [sx, sy] = cam.shift(depth);
     gl.uniform2fv(u.u_focus, scene.focus);
-    gl.uniform4f(u.u_layer, depth === null ? 1 : cam.zoom(depth), cam.S, sx, sy);
+    gl.uniform4f(u.u_layer, cam.zoom(depth), cam.S, sx, sy);
     gl.uniform3fv(u.u_view, this.view(scene));
     gl.uniform2f(u.u_res, this.size.w, this.size.h);
   }
@@ -660,7 +659,8 @@ export class Stage {
   quadRect(x0, y0, x1, y1) {
     const gl = this.gl;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad.buf);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array([x0, y0, x1, y0, x0, y1, x0, y1, x1, y0, x1, y1]));
+    this.quadData.set([x0, y0, x1, y0, x0, y1, x0, y1, x1, y0, x1, y1]);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.quadData);
     gl.bindVertexArray(this.quad.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
@@ -748,21 +748,21 @@ export class Stage {
     gl.uniform1f(u.u_mode, 0);
     gl.uniform1f(u.u_threads, look.threads);
     gl.uniform1f(u.u_glow, look.glow);
+    gl.uniform1f(u.u_swell, look.swell);
     for (const th of scene.threads) {
       const ib = th[half];
       if (!ib.count) continue;
       const t = th.t;
       const turns = turnsOf(t);
       const share = t.share / turns;
-      gl.uniform1f(u.u_swell, look.swell);
       gl.uniform1f(u.u_half, 4 * t.width + 2);
-      gl.uniform1f(u.u_len, th.geo.length * look.swell);
+      gl.uniform1f(u.u_len, th.length * look.swell);
       gl.uniform1f(u.u_width, t.width);
       gl.uniform1f(u.u_head, th.head);
       gl.uniform1f(u.u_dir, t.dir >= 0 ? 1 : -1);
       gl.uniform1f(u.u_lights, t.lights || 1);
       gl.uniform4f(u.u_runs, 0.24 * share, share, 0.6 * share, 0.1 * share);
-      gl.uniform1f(u.u_open, th.geo.open ? 1 : 0);
+      gl.uniform1f(u.u_open, th.open ? 1 : 0);
       gl.bindVertexArray(th.va.vao);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib.buf);
       gl.drawElements(gl.TRIANGLES, ib.count, gl.UNSIGNED_SHORT, 0);
@@ -776,7 +776,7 @@ export class Stage {
     const spot = scene.spot;
     const motion = this.motion;
     const u01 = spot.at;
-    const len = spot.geo.length;
+    const len = spot.length;
     const L = Math.min(70, len * 0.35);
     // The light's leading edge: from the tube's start to past its end, quickening as it nears the heart
     const lead = motion ? -L + (len + L) * u01 * u01 + L : 0.6 * len + L;
@@ -820,12 +820,15 @@ export class Stage {
   drawSprites(list, scene, cam, depth) {
     if (!list.length) return;
     const gl = this.gl;
-    const data = new Float32Array(list.length * 6 * SPRITE_FLOATS);
-    const corners = [[-1, -1], [1, -1], [-1, 1], [-1, 1], [1, -1], [1, 1]];
+    const need = list.length * 6 * SPRITE_FLOATS;
+    if (this.spriteData.length < need) this.spriteData = new Float32Array(need);
+    const data = this.spriteData.subarray(0, need);
     let o = 0;
     for (const s of list) {
-      for (const [cx, cy] of corners) {
-        data.set([s.x, s.y, cx, cy, s.r, s.color[0], s.color[1], s.color[2], s.op, s.kind], o);
+      for (const [cx, cy] of CORNERS) {
+        data[o] = s.x; data[o + 1] = s.y; data[o + 2] = cx; data[o + 3] = cy; data[o + 4] = s.r;
+        data[o + 5] = s.color[0]; data[o + 6] = s.color[1]; data[o + 7] = s.color[2];
+        data[o + 8] = s.op; data[o + 9] = s.kind;
         o += SPRITE_FLOATS;
       }
     }
@@ -847,7 +850,7 @@ export class Stage {
     const gl = this.gl;
     const { prog, u } = this.p.glitch;
     gl.useProgram(prog);
-    this.place(u, scene, cam, null);
+    this.place(u, scene, cam, 0);   // the tape glitch lies over the whole stage, with no depth of its own
     this.bindTextures(u, { u_art: scene.tex.art });
     gl.uniform2f(u.u_size, scene.W, scene.H);
     for (const s of scene.glitch) {

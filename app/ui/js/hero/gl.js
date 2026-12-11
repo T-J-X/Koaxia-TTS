@@ -68,7 +68,7 @@ export function target(gl, width, height, { mips = false } = {}) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  return { tex, fb, width, height, mips };
+  return { tex, fb, width, height };
 }
 
 export function dropTarget(gl, t) {

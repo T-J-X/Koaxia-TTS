@@ -12,8 +12,8 @@
 // on a scene change, with the lens's CSS blur.
 //
 // Motion stops with prefers-reduced-motion, while the window is hidden or minimised (pause() and resume(),
-// and the page's visibility), and in a screenshot run (window.__kafkaShot, set by tools/shot_app.js, or
-// ?shot=1): one still frame is drawn.
+// and the page's visibility), and in a screenshot run (?shot=1, as tools/shot_app.js opens the page): one
+// still frame is drawn.
 
 import { Stage } from './hero/stage.js';
 
@@ -25,9 +25,6 @@ export const SCENES = {
   studio_models: 'assets/kafka_hero_lace_runway.jpg',
 };
 
-// The glass's blur when the CSS draws it (no GPU stage): frame.css's own, which the GPU's matches.
-const LENS_BLUR = '';
-
 let stage = null;   // the stage element
 let gpu = null;     // the GPU stage, when there is one
 let lens = null;
@@ -35,8 +32,8 @@ let shown = '';
 let pending = Promise.resolve();
 let paused = false;
 
-/** Who draws the glass's blur: the GPU stage ('none' here) or the CSS backdrop filter. The element keeps
- *  its tint, edge and shadow either way. */
+/** Who draws the glass's blur: the GPU stage ('none' here) or the CSS backdrop filter ('': frame.css's own,
+ *  which the GPU's matches). The element keeps its tint, edge and shadow either way. */
 function setLens(filter, by) {
   if (!lens) return;
   lens.style.backdropFilter = filter;
@@ -44,24 +41,21 @@ function setLens(filter, by) {
   lens.dataset.hero = by;
 }
 
-/** Whether this is a screenshot run (one still frame, nothing moves). */
-export function isShot() {
-  return window.__kafkaShot === true || new URLSearchParams(location.search).has('shot');
-}
-
-export function init(stageEl, lensEl) {
+/** Starts the stage in its element; the glass column (.lens) is found beside it. */
+export function init(stageEl) {
   stage = stageEl;
-  lens = lensEl || (stageEl && stageEl.parentElement && stageEl.parentElement.querySelector('.lens')) || null;
   if (!stage) return;
+  lens = (stage.parentElement && stage.parentElement.querySelector('.lens')) || null;
+  const shot = new URLSearchParams(location.search).has('shot');
   try {
-    gpu = new Stage(stage, { lens, still: isShot(), onFail: toPicture });
+    gpu = new Stage(stage, { lens, still: shot, onFail: toPicture });
   } catch (err) {
     console.warn('hero: the stage is drawn as a still picture:', err.message);
     gpu = null;
   }
   if (gpu) setLens('none', 'gpu');
-  else setLens(LENS_BLUR, 'picture');
-  if (isShot()) {
+  else setLens('', 'picture');
+  if (shot) {
     window.__kafkaHero = {
       probe: () => (gpu ? gpu.probe() : { mode: 'image', scene: shown }),
     };
@@ -92,7 +86,7 @@ function toPicture(reason) {
   console.warn('hero: the stage is drawn as a still picture:', reason);
   const dead = gpu;
   gpu = null;
-  setLens(LENS_BLUR, 'picture');
+  setLens('', 'picture');
   pending = (shown ? showPicture(shown) : Promise.resolve()).then(() => dead.destroy());
 }
 

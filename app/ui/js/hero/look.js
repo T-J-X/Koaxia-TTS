@@ -17,7 +17,7 @@ const INKS = {
   red: ['#FF4265', '#9F1239', '#E11D48', '#FFE1E7', '#FF6B86'],
 };
 
-function rgb(hex) {
+export function rgb(hex) {
   const n = parseInt(hex.slice(1), 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }

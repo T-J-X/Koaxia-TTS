@@ -8,6 +8,7 @@ in tools/hero_threads.py, independently of the tool.
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import re
@@ -34,7 +35,12 @@ def layout(scene):
 
 
 def her_mask(data):
-    with Image.open(ASSETS / data["mask"]) as m:
+    return mask_of(data["mask"])
+
+
+@functools.lru_cache(maxsize=None)
+def mask_of(name):
+    with Image.open(ASSETS / name) as m:
         alpha = m.getchannel("A")
         w, h = alpha.size
         px = alpha.tobytes()

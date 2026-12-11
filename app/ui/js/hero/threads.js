@@ -10,7 +10,9 @@
 // their ends, as the WPF window fades them) and the most the strip may reach on this side (art px: on the
 // inside of a tight bend the strip stops short of the bend's centre, or it would fold over itself).
 
-export const FLOATS = 10;
+/** Floats per attribute, in order: centre, offset, normal, side, s, brightness, reach limit. */
+export const LAYOUT = [2, 2, 2, 1, 1, 1, 1];
+export const FLOATS = LAYOUT.reduce((a, b) => a + b, 0);
 const STEPS_PER_TURN = 192;
 const NO_LIMIT = 1e4;
 
@@ -57,14 +59,14 @@ function frontOf(thread) {
 
 /** The points of a thread from its start to its end: [{cx, cy, ox, oy, angle}], with a point exactly at
  *  every half turn and every change of layer. A ring's last point is its first again. */
-export function pathPoints(thread) {
+export function pathPoints(thread, front = frontOf(thread)) {
   const turns = turnsOf(thread);
   const total = 2 * Math.PI * turns;
   const count = Math.ceil(STEPS_PER_TURN * turns);
   const angles = new Set();
   for (let i = 0; i <= count; i++) angles.add(Math.min(total, (total * i) / count));
   for (let k = 0; k * Math.PI <= total + 1e-9; k++) angles.add(Math.min(total, k * Math.PI));
-  for (const [a, b] of frontOf(thread)) {
+  for (const [a, b] of front) {
     angles.add(Math.min(Math.max(a, 0), 1) * total);
     angles.add(Math.min(Math.max(b, 0), 1) * total);
   }
@@ -139,26 +141,26 @@ function indices(from, to) {
 }
 
 /** A thread's geometry: {data (vertices), far, near (index lists: under her, over her), length (art px),
- *  turns, open}. */
+ *  open}. */
 export function threadGeometry(thread) {
-  const points = pathPoints(thread);
+  const front = frontOf(thread);
+  const points = pathPoints(thread, front);
   const open = thread.kind === 'helix';
   const { data, length } = strip(points, !open);
   const total = 2 * Math.PI * turnsOf(thread);
-  const front = frontOf(thread);
   const far = [];
   const near = [];
   for (let i = 0; i < points.length - 1; i++) {
     const u = (points[i].angle + points[i + 1].angle) / 2 / total;
     (front.some(([a, b]) => a <= u && u < b) ? near : far).push(...indices(i, i + 1));
   }
-  return { data, far, near, length, turns: turnsOf(thread), open };
+  return { data, far, near, length, open };
 }
 
-/** The heartbeat's path (the stethoscope tube) as a strip: s is in art pixels here, not a share. */
+/** The heartbeat's path (the stethoscope tube, two points at least) as a strip: s is in art pixels here,
+ *  not a share. */
 export function spotGeometry(spot) {
   const pts = spot.path.map(([x, y]) => ({ cx: x, cy: y, ox: 0, oy: 0 }));
-  if (pts.length < 2) return null;
   const { data, length } = strip(pts, false);
   for (let i = 0; i < data.length; i += FLOATS) data[i + 7] *= length;
   return { data, all: indices(0, pts.length - 1), length };

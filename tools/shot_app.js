@@ -15,7 +15,7 @@
  * Nothing is copied: every request is answered from disk, the page under the exe's content security policy.
  * Prints every console error, page error, failed or
  * missing file and any request that would leave the page, and exits 1 if there were any. A screenshot run
- * sets window.__kafkaShot, so the hero stage draws one still frame; the stage must be drawn on the GPU and
+ * opens the page with ?shot=1, so the hero stage draws one still frame; the stage must be drawn on the GPU and
  * not be blank (window.__kafkaHero.probe()).
  * Needs only the playwright package (and its Chromium).
  */
@@ -126,7 +126,6 @@ async function main() {
       viewport: { width: WIDTH, height: HEIGHT },
       deviceScaleFactor: opts.scale,
     });
-    await context.addInitScript(() => { window.__kafkaShot = true; });
     const page = await context.newPage();
     await page.route('**/*', async (route) => {
       const url = route.request().url();
@@ -157,7 +156,7 @@ async function main() {
     });
 
     try {
-      await page.goto(`${ORIGIN}/index.html?state=${state}&tab=${tab}`, { waitUntil: 'load' });
+      await page.goto(`${ORIGIN}/index.html?state=${state}&tab=${tab}&shot=1`, { waitUntil: 'load' });
       await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
       await page.evaluate(() => document.fonts.ready);
       const report = await page.evaluate(() => window.__kafkaMock.ready);
