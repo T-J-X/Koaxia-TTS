@@ -190,6 +190,24 @@ branch. Later clusters start from the merged phase branch.
 
 ### C6: Updater, installer, kit and docs
 
+The Rust app ships as **Alpha 0.13.0** (release `kit-v0.13.0`). Its installer does a **clean reinstall**, not
+an upgrade in place (0.12.2's tray kept coming back: its server task ran every 5 minutes and its tray was a
+pair of venv `pythonw` processes).
+
+- First, close the running app politely (set `Local\KafkaTTS-App-Exit`, wait), then find and remove every
+  leftover **by task name, process command line and shortcut name, never by paths an old kit wrote**:
+  processes (`helper-ui.ps1` under PowerShell, `kafka_tray.py` under pythonw, the supervisor and its worker,
+  an older exe), the scheduled tasks "KafkaTTS Server" and "KafkaTTS Tray" whatever their triggers, Start menu
+  and desktop shortcuts of every older kit ("Kafka voice tray", "True Kafka Voice Studio", the current ones),
+  the old install folder's code (`install\`, `server\`, `venv\`), the bridge DLL registration (the SAPI voice
+  token is made fresh), `app-quit.flag` and the restarts record.
+- Keep: the downloaded voice models (reuse in place or move into the new layout), the player's registry
+  settings (name, token key, idle unload, quiet mode), `server\lexicon.txt` edits, and the logs.
+- Then install 0.13.0 fresh. Reference: `install/uninstall.ps1` and the upgrade cleanup in
+  `install/install.ps1`.
+- Test: an install over a simulated 0.12.2 layout leaves exactly one app process, two tasks with the new
+  definitions, no 5-minute trigger, and the models in place.
+
 - Update check every 30 minutes and on demand, channel toggle, banner states (checking, ready, current,
   failed), dismiss, Download update.
 - Installer: copy and sign the exe, Start menu shortcut and the logon task point at the exe with
