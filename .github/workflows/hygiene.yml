@@ -25,5 +25,8 @@ jobs:
         # The rules come from the base: a branch made before they existed still gets checked, and a pull
         # request cannot loosen the rules it is checked against.
         run: |
-          git checkout "$BASE" -- tools/hygiene.py tools/hygiene-known-commits.txt
+          # A base from before the rules existed (main, until the phase branch lands) has none: the head's apply.
+          if git cat-file -e "$BASE:tools/hygiene.py" 2>/dev/null; then
+            git checkout "$BASE" -- tools/hygiene.py tools/hygiene-known-commits.txt
+          fi
           python tools/hygiene.py "$BASE" "$HEAD"
