@@ -79,7 +79,26 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
 
 ## Owner decisions after the baseline
 
-None yet.
+- **2026-12-11. Glass stays, controls go modern.** Keep the opaque frosted glass column as it is. Buttons,
+  text and animations must look modern: clean buttons with clear hover, press and focus states, crisp
+  readable type, short eased transitions (no bounce, no long fades). This refines "an improved version, not a
+  new design": the layout, glass, palette and state colours stay; the controls on the glass are redone.
+  Owner: C3 (frame and Voice tab) sets the controls in `kit.css`; C4 and C5 use them as they are.
+- **2026-12-11. Lightweight.** The app must stay light. Working targets until measured otherwise: no new UI
+  framework or bundler; nothing moves or polls while the window is hidden or minimised; one WebGL context;
+  the stage may drop below 60 fps when nothing changes rather than burn GPU; idle CPU while hidden near zero.
+  Every cluster; C8 measures it.
+- **2026-12-11. Threads intertwine with her.** The threads must weave round the character: passing behind and
+  in front of her body and limbs along their length, not rings floating beside her. This makes "threads that
+  hug her silhouette" a requirement for C7, not a stretch goal. The four thread tests stay.
+- **2026-12-11. Live CPU, GPU and loaded model.** The app shows CPU usage, GPU usage and which model is
+  loaded (or that none is, after Free VRAM or idle unload). Placement (orchestrator's call, the owner can
+  change it): a compact live readout in the frame, visible on every tab, with more detail on the Models tab.
+  Read natively by the Rust host (CPU from system times, GPU utilisation and dedicated memory from the Windows
+  GPU performance counters, so any vendor works), not by spawning `nvidia-smi`. The loaded model comes from
+  the server through `core::server_api`. Poll about every 2 s, only while the window is visible. Owners:
+  C3 puts an empty slot for it in the frame markup; C5 adds `core` metrics, the command and fills the slot
+  and the Models tab detail.
 
 ## Rulings between clusters
 
@@ -91,16 +110,16 @@ Settled from the plan and this log, without the owner.
 
 ## Status
 
-Last check: 2026-12-11 14:20 UTC.
+Last check: 2026-12-11 14:30 UTC.
 
 | Cluster | State | PR | Open issues |
 | :-- | :-- | :-- | :-- |
 | C1 Scaffold and CI | Done, merged | #13 (merged) | The "Voice Studio" caption came in here; C3 fixes it |
 | C2 Host lifecycle | Working, nothing pushed | - | Share the registry module with C3 |
-| C3 Frame and Voice tab | Working | branch pushed, no PR | "Voice Studio" in `app/ui/index.html` lines 66 and 119, `app/ui/js/main.js` lines 24 and 87 |
-| C7 Hero stage | Working, nothing pushed | - | - |
+| C3 Frame and Voice tab | Working | branch pushed, no PR | "Voice Studio" in `app/ui/index.html` lines 66 and 119, `app/ui/js/main.js` lines 24 and 87; modern controls and the stats slot (2026-12-11) |
+| C7 Hero stage | Working, nothing pushed | - | Threads must intertwine with her (2026-12-11) |
 | C4 WoW and Health | Not started (needs C3) | - | - |
-| C5 Models | Not started (needs C3) | - | - |
+| C5 Models | Not started (needs C3) | - | Owns the live CPU, GPU and model readout (2026-12-11) |
 | C6 Updater and installer | Not started (needs C2) | - | - |
 | C8 Parity audit | Not started (needs C2 to C6) | - | - |
 | Phase branch | Draft into `main`, CI green at `4b8ee41` | #12 | Goes to `main` only after ALPHA_TODO section 10 and the owner's OK |
