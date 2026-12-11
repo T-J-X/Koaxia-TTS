@@ -6,9 +6,10 @@
 //
 // A vertex is 10 floats: centre x, y (the ring's centre: the thread opens out about it with her voice), offset
 // x, y from that centre, normal x, y (across the path), side (-1 or 1: which edge of the strip), s (share of
-// the path's length from its start), brightness (a near half 1 at its middle, a far half 0.34, both 0.46 at
-// their ends, as the WPF window fades them) and the most the strip may reach on this side (art px: on the
-// inside of a tight bend the strip stops short of the bend's centre, or it would fold over itself).
+// the path's length from its start), brightness (a near half 1 at its middle, a far half 0.5, both 0.46 at
+// their ends; the WPF window's far half was 0.34, too faint once the threads lie close round her) and the most
+// the strip may reach on this side (art px: on the inside of a tight bend the strip stops short of the bend's
+// centre, or it would fold over itself).
 
 /** Floats per attribute, in order: centre, offset, normal, side, s, brightness, reach limit. */
 export const LAYOUT = [2, 2, 2, 1, 1, 1, 1];
@@ -118,7 +119,7 @@ function strip(points, closed) {
     const p = points[i];
     let light = 0.46;
     if (p.angle !== undefined) {
-      const mid = Math.sin(p.angle) > 0 ? 1 : 0.34;
+      const mid = Math.sin(p.angle) > 0 ? 1 : 0.5;
       light = mid + (0.46 - mid) * Math.abs(Math.cos(p.angle));
     }
     for (let side = 0; side < 2; side++) {

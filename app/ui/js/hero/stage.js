@@ -93,6 +93,7 @@ export class Stage {
     this.voiceAt = 0;
     this.voice = 0;
     this.pointerAt = 0;
+    this.stillVoice = 0;       // the voice a still frame shows (0; screenshots of her speaking set it)
     this.lastChange = -Infinity;
     this.glitchOn = false;
     this.tilt = [0, 0];
@@ -535,7 +536,7 @@ export class Stage {
     } else {
       // Still: at rest, and a scene change (or one under way when motion was turned off) is done at once
       this.time = 0;
-      this.voice = 0;
+      this.voice = this.stillVoice;
       this.tilt = [0, 0];
       this.inks = this.inkTarget;
       this.under = null;
@@ -749,6 +750,7 @@ export class Stage {
     gl.uniform1f(u.u_threads, look.threads);
     gl.uniform1f(u.u_glow, look.glow);
     gl.uniform1f(u.u_swell, look.swell);
+    gl.uniform1f(u.u_front, half === 'near' ? 1 : 0);
     for (const th of scene.threads) {
       const ib = th[half];
       if (!ib.count) continue;
@@ -926,6 +928,12 @@ export class Stage {
       Math.ceil(lens.w * dpr) + 1, Math.ceil(lens.h * dpr) + 1);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.disable(gl.SCISSOR_TEST);
+  }
+
+  /** For screenshots of her speaking: a still frame at this voice level (0..1), drawn now. */
+  showStillVoice(level) {
+    this.stillVoice = clamp(Number(level) || 0, 0, 1);
+    if (!this.motion) this.frame(0);
   }
 
   /** For the screenshot tool: draws a frame now and says what is on the canvas (read back in the same

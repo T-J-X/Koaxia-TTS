@@ -147,6 +147,7 @@ uniform float u_lights;
 uniform vec4 u_runs;      // the lengths of the glow, tail, body and head (share of the path)
 uniform float u_threads;
 uniform float u_glow;
+uniform float u_front;    // 1 where the thread is drawn over her: a faint shadow under it, so it reads as in front
 uniform float u_open;     // 1: the path has ends (a helix), which fade in and out
 uniform float u_aa;       // a device pixel in art px
 uniform vec3 u_silk;
@@ -182,7 +183,9 @@ void main() {
   float span = u_len / n;
   float e = fract(u_dir * (u_head - v_s) * n) * span;   // art px behind the nearest head
   if (e > 0.5 * span) e -= span;                          // just ahead of it
-  c = over(c, u_silk, 0.42 * line(lat, max(1.2, 0.4 * w)));
+  // The silk itself, whole and softly glowing, so a thread reads round her even where no light runs
+  c = over(c, u_silk, 0.14 * halo(lat, 1.2 * w));
+  c = over(c, u_silk, 0.7 * line(lat, max(1.6, 0.55 * w)));
   // A soft bloom of the silk's colour round the whole lit run, under the glow at its front
   c = over(c, u_silk, 0.2 * (0.6 + 0.4 * u_glow) * halo(toRun(e, u_runs.y * u_len, lat), 1.6 * w));
   c = over(c, u_glowInk, 0.5 * u_glow * halo(toRun(e, u_runs.x * u_len, lat), 1.2 * w));
@@ -192,8 +195,10 @@ void main() {
   float k = v_light * u_threads;
   if (u_open > 0.5) k *= smoothstep(0.0, 0.04, v_s) * smoothstep(1.0, 0.96, v_s);
   // Light adds to what is under it more than it covers it: half the alpha, so the threads glow on the
-  // dark scene and still read over her skin
-  o = vec4(c.rgb * k, c.a * k * 0.5);
+  // dark scene and still read over her skin. Under it, over her, a faint dark shadow.
+  vec4 light = vec4(c.rgb * k, c.a * k * 0.5);
+  float shade = 0.3 * u_front * halo(lat, 1.4 * w) * k;
+  o = vec4(light.rgb, light.a + shade * (1.0 - light.a));
 }`;
 
 /** Round sprites: dust (kind 0, a soft dot), the heartbeat's glow (kind 1) and its ripple (kind 2, a thin

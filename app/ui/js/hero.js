@@ -58,6 +58,8 @@ export function init(stageEl) {
   if (shot) {
     window.__kafkaHero = {
       probe: () => (gpu ? gpu.probe() : { mode: 'image', scene: shown }),
+      // A still frame of her speaking at this level (0..1), for the shots of the rest-to-voice range
+      voice: (level) => gpu && gpu.showStillVoice(level),
     };
   }
 }
