@@ -115,6 +115,10 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   C3 puts an empty slot for it in the frame markup; C5 adds `core` metrics, the command and fills the slot
   and the Models tab detail.
 
+- 2026-12-11. One WoW process list: C3's `wow.rs` `PROCESS_NAMES` and `is_wow_exe` (from `$WowProcessNames`).
+  C2 uses them instead of its own `WOW_PROCESS_NAMES`.
+- 2026-12-11. The glass: C3's `.lens` keeps its CSS backdrop blur as the fallback; C7's stage turns it off
+  and draws the blur on the GPU from the same frame.
 - **2026-12-11. Commit hygiene is enforced by CI.** A hygiene job (`tools/hygiene.py`) runs on every PR: author
   and committer `TJX <TJX@Ngage.com>`, no trailers, no AI tool names or personal paths. Known exceptions are
   listed in `tools/hygiene-known-commits.txt` and nowhere else.
@@ -138,13 +142,13 @@ Settled from the plan and this log, without the owner.
 
 ## Status
 
-Last check: 2026-12-11 14:40 UTC.
+Last check: 2026-12-11 14:45 UTC.
 
 | Cluster | State | PR | Open issues |
 | :-- | :-- | :-- | :-- |
 | C1 Scaffold and CI | Done, merged | #13 (merged) | - |
-| C2 Host lifecycle | Draft PR (replaces #16), behaviour matches the plan; every commit TJX at fdb53c4 | #21 | Fold `win/registry.rs` into `win/settings.rs` after #14; CI and review round |
-| C3 Frame and Voice tab | Draft PR; "Voice Studio" removed and guarded by a test at 76b11dc | #14 | Full check when ready: modern controls, the `sys-stats` slot, Voice tab parity |
+| C2 Host lifecycle | Draft PR (replaces #16), behaviour matches the plan; every commit TJX at fdb53c4 | #21 | Fold `win/registry.rs` and its WoW list into C3's modules after #14; CI and review round |
+| C3 Frame and Voice tab | Full drift check passed at 5b48feb; merging when CI is green | #14 | - |
 | C7 Hero stage | Draft PR, no drift found at 5d0c917 | #17 | Over/under weave along each thread still to do; windows CI pending |
 | C4 WoW and Health | Not started (needs C3) | - | - |
 | C5 Models | Not started (needs C3) | - | Owns the live CPU, GPU and model readout (2026-12-11) |
