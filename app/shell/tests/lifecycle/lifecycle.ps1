@@ -167,7 +167,9 @@ try {
     Assert-True ($log -match 'True Kafka TTS opened in the tray') 'app.log: opened in the tray'
     Assert-True ($log -match 'starting the server \(the app opened\): direct') 'app.log: the server started directly'
     Assert-True ($s.prefix -eq $venv) "the server runs as the venv (sys.prefix $($s.prefix))"
-    Assert-True ($s.launcher -eq $venvPythonw) '__PYVENV_LAUNCHER__ names the venv pythonw'
+    Write-Host "stub: $($s | ConvertTo-Json -Compress)"
+    # CPython reads __PYVENV_LAUNCHER__ at start (and takes it out of the environment): sys.executable is it.
+    Assert-True ($s.executable -eq $venvPythonw) "sys.executable is the venv pythonw ($($s.executable))"
     $servers = @(Get-ServerProcesses)
     Assert-True ($servers.Count -eq 1) "one server process, not the venv launcher and its child ($($servers.Count))"
     Assert-True ($servers[0].ExecutablePath -eq $basePythonw) "the server's process is the base pythonw ($($servers[0].ExecutablePath))"

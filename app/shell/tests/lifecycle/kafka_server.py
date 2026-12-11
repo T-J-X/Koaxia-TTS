@@ -76,7 +76,6 @@ def main() -> None:
         "prefix": sys.prefix,
         "base_prefix": sys.base_prefix,
         "executable": sys.executable,
-        "launcher": os.environ.get("__PYVENV_LAUNCHER__", ""),
     }
     tmp = args.info + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
