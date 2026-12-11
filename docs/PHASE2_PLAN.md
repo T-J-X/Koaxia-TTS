@@ -62,6 +62,9 @@ tools/shot_app.js       Playwright screenshots of app/ui with dev/mock.js (like 
 
 ## Decisions every cluster follows
 
+The owner's later decisions are logged, dated, in `docs/PHASE2_DECISIONS.md`; where they differ from this
+file, they win.
+
 1. **Two crates.** `core` has the logic and its tests, and builds on Linux. `shell` is the Tauri binary.
    Linux CI tests `core` and cross-checks `shell` for `x86_64-pc-windows-gnu` (MinGW, as in `bridge.yml`).
    Windows CI builds `shell` for MSVC with a static CRT, runs every test, and runs clippy with `-D warnings`.
@@ -187,6 +190,12 @@ branch. Later clusters start from the merged phase branch.
   (`/hardware`, `/hf/search`, fit badges, `/hf/download`, `/hf/status`, `/hf/cancel`, gated repos say they
   need a login, "Also show models Kafka cannot use").
 - Logic and its tests come from `install/tests/test_models_tab.py`.
+- Live system readout (owner, 2026-12-11): CPU usage, GPU usage and dedicated GPU memory, and the loaded
+  model (or "none" after Free VRAM or an idle unload). A compact strip in the frame on every tab (C3 leaves
+  the slot `id="sys-stats"`) and the detail on the Models tab. Read natively in Rust: CPU from system
+  times, GPU utilisation and dedicated memory from the Windows GPU performance counters (any vendor), no
+  `nvidia-smi` process; the loaded model through `core::server_api`. Poll about every 2 s, only while the
+  window is visible.
 
 ### C6: Updater, installer, kit and docs
 
