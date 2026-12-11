@@ -47,8 +47,19 @@ git diff origin/<phase branch>...HEAD | grep -n -i -E '^\+.*(co-authored|C:\\Use
 1. PR body: what it does, what is tested where, shared files touched, what is left, and the shots artifact
    link for UI work.
 2. Send the Rust orchestrator a short report (PR number, what it changes) when you open or update the PR.
-3. When everything above holds, merge into the phase branch
-   (`gh api -X PUT repos/T-J-X/True-Kafka-TTS/pulls/<n>/merge -f merge_method=merge`; mark it ready first
-   if it is a draft). If you cannot, or the branch conflicts, ask the merge orchestrator.
+3. When everything above holds, merge into the phase branch **locally, as TJX**. Never use GitHub's merge
+   button or the merge API: GitHub authors those merge commits with the account owner's personal email.
+
+   ```
+   git fetch origin
+   git checkout -B phase origin/<phase branch>
+   git -c user.name=TJX -c user.email=TJX@Ngage.com merge --no-ff --no-edit origin/<your branch>
+   git log -1 --format='%an <%ae> | %cn <%ce>'   # must print TJX <TJX@Ngage.com> twice
+   # run the checks again on the result, then:
+   git push origin phase:<phase branch>
+   ```
+
+   GitHub marks the PR merged when the push lands. If the push is refused because the phase branch moved,
+   fetch and do it again. If it conflicts, or you cannot push, ask the merge orchestrator.
 4. Send the phase 2 session one short message: PR number, merge SHA, done and tested, left.
 5. Never main, never PR #12.
