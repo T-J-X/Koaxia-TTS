@@ -262,5 +262,10 @@ exam, studio_models runway (download desk, install walk or balcony).
 
 - A feature-by-feature table of `helper-ui.ps1` against the exe, every gap closed or listed.
 - Full review pass; `docs/ALPHA_TODO.md` section 10 gets the exe's live checks for the owner.
+- Once every cluster is merged and no cluster branch is open: rewrite the commits listed in
+  `tools/hygiene-known-commits.txt` (published merges that GitHub authored with a personal email) so they are
+  authored and committed as TJX, with `git filter-repo` limited to the phase branch's own commits, force-push
+  the phase branch once, empty that file, and check `python tools/hygiene.py origin/main HEAD` is clean of
+  known commits before PR #12 leaves draft.
 - Format the whole Rust tree once (`cargo fmt`, with a `rustfmt.toml` for the 120-column style) and add
   `cargo fmt --check` to CI.
