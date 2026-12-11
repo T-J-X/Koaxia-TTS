@@ -243,14 +243,20 @@ def test_the_threads_weave_over_and_under_her(scene):
 
 
 def test_the_threads_intertwine_with_her():
-    """Not rings floating beside her: across the app's scenes, threads pass under her arms and hands on their
-    near side or over them on their far side, beyond the plain near-over, far-under rule."""
-    woven = 0
+    """Not rings floating beside her: in the app's scenes, threads pass under her arms and hands on their near
+    side or over them on their far side, beyond the plain near-over, far-under rule, where it shows (over
+    her silhouette), for at least 3% of their length."""
+    woven = []
     for scene in ("studio", "studio_wow", "studio_health", "studio_models"):
-        for thread in layout(scene)["threads"]:
+        data = layout(scene)
+        her = her_mask(data)
+        for thread in data["threads"]:
             turns = thread["turns"] if thread["kind"] == "helix" else 1
-            us = [(i + 0.5) / 1000 for i in range(1000)]
-            differs = sum(in_front(thread["front"], u) != (math.sin(2 * math.pi * turns * u) > 0) for u in us)
-            if differs > 20:
-                woven += 1
-    assert woven >= 4, f"only {woven} threads weave beyond the plain halves"
+            us = [(i + 0.5) / 2000 for i in range(2000)]
+            shows = sum(
+                in_front(thread["front"], u) != (math.sin(2 * math.pi * turns * u) > 0) and her(*point(thread, u)[0])
+                for u in us
+            )
+            if shows >= 0.03 * len(us):
+                woven.append(thread["id"])
+    assert len(woven) >= 2, f"only {woven} weave visibly beyond the plain halves"
