@@ -149,13 +149,13 @@ pub fn base_pythonw(venv_pythonw: &str, fs: &impl Files) -> Option<String> {
     let scripts = parent(venv_pythonw)?;
     let venv = parent(scripts)?;
     let cfg = fs.read(&join(venv, "pyvenv.cfg"))?;
-    let exe = join(pyvenv_home(&cfg)?, leaf(venv_pythonw));
-    fs.exists(&exe).then_some(exe)
+    // Every home line in turn, until one has the interpreter (as Get-BasePythonw tries them).
+    pyvenv_homes(&cfg).map(|home| join(home, leaf(venv_pythonw))).find(|exe| fs.exists(exe))
 }
 
-/// The `home` line of a `pyvenv.cfg` (`^\s*home\s*=\s*(.+?)\s*$`, any case), the first one.
-pub fn pyvenv_home(cfg: &str) -> Option<&str> {
-    cfg.lines().find_map(|line| {
+/// The `home` lines of a `pyvenv.cfg` (`^\s*home\s*=\s*(.+?)\s*$`, any case), in order.
+pub fn pyvenv_homes(cfg: &str) -> impl Iterator<Item = &str> {
+    cfg.lines().filter_map(|line| {
         let (key, value) = line.split_once('=')?;
         let value = value.trim();
         (key.trim().eq_ignore_ascii_case("home") && !value.is_empty()).then_some(value)
@@ -240,10 +240,13 @@ mod tests {
         assert_eq!(base_pythonw("C:/Kafka/venv/Scripts/pythonw.exe", &fs).as_deref(), Some(BASE_PYW));
         // No pyvenv.cfg, no home line, or a path too short to have one.
         assert_eq!(base_pythonw(r"C:\Python312\pythonw.exe", &kit(true)), None);
-        assert_eq!(pyvenv_home("version = 3.12\nhome =\n"), None);
+        assert_eq!(pyvenv_homes("version = 3.12\nhome =\n").next(), None);
+        // A first home without the interpreter: the next one.
+        fs.0.insert(r"C:\Kafka\venv\pyvenv.cfg".into(), "home = D:\\Gone\nhome = C:\\Python312\n".into());
+        assert_eq!(base_pythonw(VENV_PYW, &fs).as_deref(), Some(BASE_PYW));
         assert_eq!(base_pythonw("pythonw.exe", &kit(true)), None);
         // python.exe in the venv: python.exe from home.
-        assert_eq!(join(pyvenv_home("home = D:\\Py").unwrap(), leaf(r"C:\v\Scripts\python.exe")), r"D:\Py\python.exe");
+        assert_eq!(join(pyvenv_homes("home = D:\\Py").next().unwrap(), leaf(r"C:\v\Scripts\python.exe")), r"D:\Py\python.exe");
     }
 
     #[test]

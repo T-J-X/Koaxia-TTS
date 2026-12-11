@@ -35,8 +35,16 @@ fn fill(field: &mut [u16], text: &str) {
     field[n] = 0;
 }
 
-/// Shows a balloon from the tray icon (`hwnd`, `uid`). False when Windows refused (no such icon).
-pub fn show_balloon(hwnd: isize, uid: u32, title: &str, text: &str) -> bool {
+/// How far [`show_balloon`] looks for the icon's number: the tray library numbers its icons (and other
+/// things) from one counter, and each icon has its own window, so only one number answers on that window.
+const MAX_UID: u32 = 64;
+
+/// Shows a balloon from the tray icon whose window is `hwnd`. False when Windows refused (no such icon).
+pub fn show_balloon(hwnd: isize, title: &str, text: &str) -> bool {
+    (1..=MAX_UID).any(|uid| balloon_on(hwnd, uid, title, text))
+}
+
+fn balloon_on(hwnd: isize, uid: u32, title: &str, text: &str) -> bool {
     // SAFETY: a zeroed NOTIFYICONDATAW is valid; its size is set; the strings are NUL-terminated within their
     // fields.
     unsafe {
@@ -100,6 +108,6 @@ mod tests {
 
     #[test]
     fn no_icon_no_balloon() {
-        assert!(!show_balloon(0, 1, "t", "x"));
+        assert!(!show_balloon(0, "t", "x"));
     }
 }

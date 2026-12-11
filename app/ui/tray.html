@@ -16,16 +16,17 @@
 <div class="card glass-card" id="menu-card">
   <p class="k-label tray-head" id="tray-head">TRUE KAFKA TTS</p>
   <p class="tray-status"><span class="state-dot" aria-hidden="true"></span><span class="tray-line" id="tray-line">Checking Kafka server...</span></p>
-  <div class="tray-items" id="tray-items" role="menu" tabindex="-1" aria-labelledby="tray-head" aria-describedby="tray-line"></div>
+  <div class="tray-rule" aria-hidden="true"></div>
+  <div class="tray-items" id="tray-items" role="menu" tabindex="-1" aria-label="True Kafka TTS" aria-describedby="tray-line"></div>
 </div>
 
-<div class="card glass-card confirm" id="confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-body" hidden>
+<div class="card glass-card confirm" id="confirm-card" role="alertdialog" aria-modal="true" tabindex="-1" aria-labelledby="confirm-title" aria-describedby="confirm-body" hidden>
   <h1 class="confirm-title" id="confirm-title" data-tauri-drag-region>World of Warcraft is running</h1>
   <p class="confirm-body" id="confirm-body">Quitting True Kafka TTS stops Kafka's voice. WoW speaks with the backup Windows voice until you open True Kafka TTS again.</p>
   <label class="check"><input type="checkbox" id="confirm-again"><span class="check-box" aria-hidden="true"><svg viewBox="0 0 18 18"><path d="M4.2,9.4 L7.6,12.6 L13.8,5.8"/></svg></span><span>Don't ask again</span></label>
   <div class="confirm-row">
     <button type="button" class="btn btn-sm btn-quiet" id="confirm-keep">Keep running</button>
-    <button type="button" class="btn btn-sm btn-primary" id="confirm-quit">Quit</button>
+    <button type="button" class="btn btn-primary" id="confirm-quit">Quit</button>
   </div>
 </div>
 </body>

@@ -5,6 +5,7 @@
 //! quitting while WoW runs (its `confirm` mode), in the middle of the screen.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use kafka_app_core::health::StateColour;
 use kafka_app_core::tray::{self as tray_core, Area, MenuItem, TrayItem};
@@ -12,7 +13,7 @@ use kafka_app_core::version;
 use serde::Serialize;
 use tauri::image::Image;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Runtime, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewUrl, WebviewWindowBuilder};
 
 use crate::host::{self, HostState};
 
@@ -24,10 +25,8 @@ const ICON_ID: &str = "main";
 /// `tray_layout` with its size, and the host places and shows the window.
 pub const OPEN_EVENT: &str = "tray://open";
 
-/// The tray library's own numbers for its icon (tray-icon 0.27, pinned in Cargo.lock): it numbers icons from
-/// 1 (the app has one) and reports their events with this message. The balloon and its click use them.
-#[cfg(windows)]
-const ICON_UID: u32 = 1;
+/// The message the tray library (tray-icon 0.27, pinned in Cargo.lock) reports its icon's events with: the
+/// balloon's click is heard on it.
 #[cfg(windows)]
 const ICON_CALLBACK_MESSAGE: u32 = 6002;
 
@@ -42,6 +41,8 @@ const RINGS: [(StateColour, &[u8]); 4] = [
 #[derive(Default)]
 pub struct TrayState {
     rings: Mutex<Vec<(StateColour, Image<'static>)>>,
+    /// Whether the icon is up (read from any thread: the icon itself is only touched on the main thread).
+    shown: AtomicBool,
     #[cfg_attr(not(windows), allow(dead_code))]
     icon_hwnd: Mutex<Option<isize>>,
     menu: Mutex<MenuState>,
@@ -130,46 +131,71 @@ pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     }
     #[cfg(not(windows))]
     let _ = tray;
+    app.state::<TrayState>().shown.store(true, Ordering::SeqCst);
     Ok(())
 }
 
 pub fn exists<R: Runtime>(app: &AppHandle<R>) -> bool {
-    app.tray_by_id(ICON_ID).is_some()
+    app.try_state::<TrayState>().is_some_and(|s| s.shown.load(Ordering::SeqCst))
+}
+
+/// Runs `f` with the tray icon on the main thread: the tray library's icon is not thread-safe (it is
+/// reference counted without atomics), so it is never touched from the poll or quit threads.
+fn on_icon<R: Runtime>(app: &AppHandle<R>, f: impl FnOnce(&AppHandle<R>, tauri::tray::TrayIcon<R>) + Send + 'static) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(tray) = handle.tray_by_id(ICON_ID) {
+            f(&handle, tray);
+        }
+    });
 }
 
 /// The ring of the state (`Update-TrayState`).
 pub fn set_colour<R: Runtime>(app: &AppHandle<R>, colour: StateColour) {
-    if let (Some(tray), Some(image)) = (app.tray_by_id(ICON_ID), cached_ring(app, colour)) {
-        let _ = tray.set_icon(Some(image));
+    if let Some(image) = cached_ring(app, colour) {
+        on_icon(app, move |_, tray| {
+            let _ = tray.set_icon(Some(image));
+        });
     }
 }
 
 /// The tip (at most 63 characters: `health::tray_tip` cuts it).
 pub fn set_tip<R: Runtime>(app: &AppHandle<R>, tip: &str) {
-    if let Some(tray) = app.tray_by_id(ICON_ID) {
+    let tip = tip.to_string();
+    on_icon(app, move |_, tray| {
         let _ = tray.set_tooltip(Some(tip));
-    }
+    });
 }
 
 /// The tray icon taken away (Quit, the installer).
 pub fn remove<R: Runtime>(app: &AppHandle<R>) {
     hide_menu(app);
-    if let Some(tray) = app.remove_tray_by_id(ICON_ID) {
-        let _ = tray.set_visible(false);
+    if let Some(state) = app.try_state::<TrayState>() {
+        state.shown.store(false, Ordering::SeqCst);
     }
+    on_icon(app, |app, tray| {
+        let _ = tray.set_visible(false);
+        drop(tray);
+        app.remove_tray_by_id(ICON_ID);
+    });
 }
 
-/// A balloon from the tray icon.
-pub fn balloon<R: Runtime>(app: &AppHandle<R>, title: &str, text: &str) {
+/// A balloon from the tray icon. False when it could not be shown.
+pub fn balloon<R: Runtime>(app: &AppHandle<R>, title: &str, text: &str) -> bool {
     #[cfg(windows)]
     {
         let hwnd = *lock(&app.state::<TrayState>().icon_hwnd);
-        if !hwnd.is_some_and(|hwnd| kafka_app_core::win::notify::show_balloon(hwnd, ICON_UID, title, text)) {
+        let shown = hwnd.is_some_and(|hwnd| kafka_app_core::win::notify::show_balloon(hwnd, title, text));
+        if !shown {
             host::log("the tray balloon could not be shown");
         }
+        shown
     }
     #[cfg(not(windows))]
-    let _ = (app, title, text);
+    {
+        let _ = (app, title, text);
+        false
+    }
 }
 
 // ---- The menu window ----------------------------------------------------------------------------------------
@@ -275,8 +301,10 @@ pub fn layout<R: Runtime>(app: &AppHandle<R>, width: f64, height: f64) {
         Anchor::Pointer { x, y, work, scale } => tray_core::menu_position((x, y), size, work, (10.0 * scale).round() as i32),
         Anchor::Centre { work, .. } => tray_core::centred(size, work),
     };
-    let _ = w.set_size(LogicalSize::new(width, height));
+    // Placed first, then sized in the target monitor's pixels: a window moved onto a monitor of another
+    // scale would otherwise be sized for the one it came from.
     let _ = w.set_position(PhysicalPosition::new(x, y));
+    let _ = w.set_size(PhysicalSize::new(size.0.max(1) as u32, size.1.max(1) as u32));
     let _ = w.show();
     let _ = w.set_always_on_top(true);
     let _ = w.set_focus();

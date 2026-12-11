@@ -16,24 +16,28 @@ body { margin: 0; user-select: none; cursor: default; }
 #menu-card { width: 246px; padding: 8px; border-radius: 14px; }
 body[data-mode="confirm"] #menu-card { display: none; }
 
-.tray-head { margin: 4px 12px 2px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
-.tray-status { display: flex; align-items: center; gap: 8px; margin: 2px 12px 0; min-width: 0; }
+/* Whole-pixel line heights: the hairlines and capsules land on whole pixels at 125% and 150% too. */
+.tray-head { margin: 4px 12px 2px; line-height: 14px; letter-spacing: 0.08em; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+/* The state line may take two lines (the speed, the loading time, the server's error), then it is cut. */
+.tray-status { display: flex; align-items: flex-start; gap: 8px; margin: 2px 12px 0; min-width: 0; }
 .state-dot {
-  flex: none; width: 7px; height: 7px; border-radius: 50%;
+  flex: none; width: 7px; height: 7px; margin-top: 4.5px; border-radius: 50%;
   background: var(--state-ink); box-shadow: 0 0 8px var(--state-glow);
 }
 .tray-line {
-  max-width: 196px;
+  min-width: 0;
   color: var(--state-ink);
-  font: 400 11px/1.45 var(--mono);
-  white-space: pre; overflow: hidden; text-overflow: ellipsis;
+  font: 400 11px/16px var(--mono);
+  white-space: pre-wrap; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
 }
 body { --state-ink: var(--state-grey); --state-glow: rgba(147, 160, 188, 0.6); }
 body[data-state="green"] { --state-ink: var(--state-ready); --state-glow: var(--state-ready-glow); }
 body[data-state="amber"] { --state-ink: var(--state-amber); --state-glow: rgba(245, 181, 68, 0.85); }
 body[data-state="red"] { --state-ink: var(--state-red); --state-glow: rgba(255, 107, 129, 0.85); }
 
-.tray-rule { height: 1px; margin: 6px; background: var(--hairline); border: 0; }
+/* A border, not a background: it stays in Windows contrast themes. */
+.tray-rule { height: 0; margin: 6px; border: 0; border-top: 1px solid var(--hairline); }
 .tray-items { display: flex; flex-direction: column; }
 .tray-items:focus-visible { outline: none; }
 .tray-item {
@@ -43,22 +47,26 @@ body[data-state="red"] { --state-ink: var(--state-red); --state-glow: rgba(255, 
   font-weight: 700; letter-spacing: 0.02em;
 }
 .tray-item.is-strong { font-weight: 800; color: var(--white); }
-/* The item under the pointer or the keyboard: the same light fill (the menu moves focus with the pointer). */
-.tray-item:focus-visible { outline: none; color: #FFFFFF; background: rgba(213, 220, 235, 0.12); box-shadow: inset 0 0 0 1px rgba(94, 225, 255, 0.55); }
+/* One current item, as in a native menu: the focused one. The pointer moves the focus (tray.js), so hover
+   alone lights nothing; the keyboard adds the kit's 2px cyan ring. */
+.tray-item.btn-quiet:hover:not(:disabled) { color: var(--text); background: transparent; }
+.tray-item.btn-quiet:focus:not(:disabled) { color: #FFFFFF; background: rgba(213, 220, 235, 0.12); }
+.tray-item:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
 
 /* ---- The quit question: 420 wide ---- */
 .confirm { width: 420px; padding: 20px 22px 18px; border-radius: 16px; }
-.confirm-title { margin: 0; color: var(--white); font: 800 15px/1.3 var(--display); cursor: grab; }
+.confirm:focus-visible { outline: none; }
+.confirm-title { margin: 0; color: var(--white); font: 800 15px/20px var(--display); }
 .confirm-body { margin: 8px 0 12px; color: var(--text); font: 400 12px/18px var(--mono); }
-.confirm-row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.confirm-row { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 16px; }
 
 /* ---- KCheck: an 18px well with the brand fill and a white tick when checked ---- */
-.check { position: relative; display: inline-flex; align-items: center; gap: 10px; color: var(--text); font: 400 12px/1.4 var(--mono); cursor: pointer; }
+.check { position: relative; display: inline-flex; align-items: center; gap: 10px; min-height: 24px; color: var(--text); font: 400 12px/16px var(--mono); cursor: pointer; }
 .check input { position: absolute; opacity: 0; width: 18px; height: 18px; margin: 0; cursor: pointer; }
 .check-box {
   display: grid; place-items: center; flex: none;
   width: 18px; height: 18px; border-radius: 5px;
-  background: var(--well-bg); border: 1px solid rgba(255, 255, 255, 0.35);
+  background: var(--well-bg); border: 1px solid rgba(255, 255, 255, 0.45);
   transition: border-color 0.14s ease, background 0.14s ease;
 }
 .check-box svg { width: 18px; height: 18px; fill: none; stroke: #FFFFFF; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
@@ -66,6 +74,12 @@ body[data-state="red"] { --state-ink: var(--state-red); --state-glow: rgba(255, 
 .check input:checked + .check-box { background: linear-gradient(135deg, #DB2F8C, #8B3FE8); border-color: rgba(255, 255, 255, 0.32); }
 .check input:checked + .check-box svg { opacity: 1; }
 .check input:focus-visible + .check-box { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
+/* Windows contrast themes: the checked box and its tick in the theme's own colours. */
+@media (forced-colors: active) {
+  .check input:checked + .check-box { background: Highlight; }
+  .check-box svg { stroke: HighlightText; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .btn:active { transform: none; }

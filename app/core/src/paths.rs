@@ -95,13 +95,17 @@ fn remove_if_there(path: &Path) -> std::io::Result<()> {
 /// moved to `<log>.1` first (replacing the one there).
 pub fn append_log(log: &Path, stamp: &str, text: &str) -> std::io::Result<()> {
     use std::io::Write;
+    // The app logs from several threads: one rotation and one line at a time.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(dir) = log.parent() {
         std::fs::create_dir_all(dir)?;
     }
     if std::fs::metadata(log).map(|m| m.len() > APP_LOG_LIMIT).unwrap_or(false) {
         let mut old = log.as_os_str().to_owned();
         old.push(".1");
-        std::fs::rename(log, PathBuf::from(old))?;
+        // A log that cannot be moved (app.log.1 held open) still takes the line.
+        let _ = std::fs::rename(log, PathBuf::from(old));
     }
     // One line, whatever the text holds.
     let text = text.replace(['\r', '\n'], " ");

@@ -93,10 +93,16 @@ impl HostState {
                 last: Mutex::new(None),
                 visible: Mutex::new(None),
                 #[cfg(windows)]
-                job: Mutex::new(None),
+                job: Mutex::new(new_job()),
             },
         }
     }
+}
+
+/// The job for the server, made at start so that it is ready the moment a server is spawned.
+#[cfg(windows)]
+fn new_job() -> Option<kafka_app_core::win::job::Job> {
+    kafka_app_core::win::job::Job::kill_on_close().map_err(|e| log(&format!("no job for the server: {e}"))).ok()
 }
 
 /// The app's own state: quitting, the server it runs, and what it last saw.
@@ -170,7 +176,11 @@ pub fn claim_instance(args: &Args) -> Start {
         Ok(Claim::First(app)) => Start::Run(Some(app)),
         Ok(Claim::Second) => {
             if !args.minimized {
-                instance::signal(instance::SHOW_EVENT);
+                // The first app may still be making its events: a short while to find them.
+                let until = Instant::now() + Duration::from_secs(3);
+                while !instance::signal(instance::SHOW_EVENT) && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
             }
             Start::Exit
         }
@@ -200,7 +210,9 @@ fn watch_instance<R: Runtime>(app: &AppHandle<R>, instance: kafka_app_core::win:
                     show_main(&app);
                 }
                 Err(e) => {
+                    // The app keeps its name for the rest of its life even so.
                     log(&format!("app event: {e}"));
+                    std::mem::forget(instance);
                     return;
                 }
             }
@@ -227,7 +239,9 @@ pub fn setup<R: Runtime>(
             false
         }
     };
-    if let Err(e) = tray::create_menu_window(&handle) {
+    // Without a tray icon there is no menu to show, and a hidden window would keep the app alive once its
+    // window is closed.
+    if has_tray && let Err(e) = tray::create_menu_window(&handle) {
         log(&format!("no tray menu window: {e}"));
     }
     #[cfg(windows)]
@@ -267,6 +281,7 @@ fn start_poll<R: Runtime>(app: &AppHandle<R>) {
         .spawn(move || {
             let mut first = true;
             let mut shown_colour = None;
+            let mut shown_tip = String::new();
             loop {
                 let state = app.state::<HostState>();
                 if state.life.quitting() {
@@ -279,7 +294,10 @@ fn start_poll<R: Runtime>(app: &AppHandle<R>) {
                     shown_colour = Some(status.colour);
                     tray::set_colour(&app, status.colour);
                 }
-                tray::set_tip(&app, &status.tray_tip);
+                if shown_tip != status.tray_tip {
+                    shown_tip.clone_from(&status.tray_tip);
+                    tray::set_tip(&app, &status.tray_tip);
+                }
                 *lock(&state.life.last) = Some((status, online));
 
                 if state.life.owns_server && !state.life.quitting() {
@@ -316,6 +334,9 @@ pub fn visibility<R: Runtime>(app: &AppHandle<R>) -> &'static str {
 
 /// `Show-AppWindow`: the window shown, restored and in front (over a full-screen game too, for a moment).
 pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
+    if app.state::<HostState>().life.quitting() {
+        return;
+    }
     tray::hide_menu(app);
     let Some(w) = app.get_webview_window(MAIN) else { return };
     let _ = w.show();
@@ -338,8 +359,12 @@ pub fn hide_main<R: Runtime>(app: &AppHandle<R>) {
     if !tray::exists(app) || state.life.hint_shown.swap(true, Ordering::SeqCst) || tray_hint_shown() {
         return;
     }
-    tray::balloon(app, tray_core::BALLOON_TITLE, tray_core::BALLOON_TEXT);
-    remember_tray_hint();
+    if tray::balloon(app, tray_core::BALLOON_TITLE, tray_core::BALLOON_TEXT) {
+        remember_tray_hint();
+    } else {
+        // Not shown: the next hide tries again.
+        state.life.hint_shown.store(false, Ordering::SeqCst);
+    }
 }
 
 fn tray_hint_shown() -> bool {
@@ -369,11 +394,22 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     match (window.label(), event) {
         (MAIN, WindowEvent::CloseRequested { api, .. }) => {
             let state = app.state::<HostState>();
-            if state.life.quitting() || !state.life.owns_server || !tray::exists(app) {
+            if state.life.quitting() || !state.life.owns_server {
                 return;
             }
             api.prevent_close();
-            hide_main(app);
+            if tray::exists(app) {
+                hide_main(app);
+            } else {
+                // No tray to come back from: the app closes, and leaves the server running for WoW (as the WPF
+                // app did without its tray icon).
+                close_leaving_server(app, "closing (no tray icon)");
+            }
+        }
+        // The menu window is made once: Alt+F4 on it hides it.
+        (tray::MENU, WindowEvent::CloseRequested { api, .. }) if !app.state::<HostState>().life.quitting() => {
+            api.prevent_close();
+            tray::hide_menu(app);
         }
         (MAIN, WindowEvent::Resized(_)) => {
             let minimised = window.is_minimized().unwrap_or(false);
@@ -399,6 +435,10 @@ pub fn start_server<R: Runtime>(app: &AppHandle<R>, why: &str) -> How {
 }
 
 fn start_locked(state: &HostState, why: &str) -> How {
+    // Quit may have come while this waited for the lock: nothing starts after Quit.
+    if state.life.quitting() {
+        return "";
+    }
     lock(&state.life.supervision).started(Instant::now());
     let _ = paths::clear_quit_flag(&paths::data_dir());
     let _ = paths::clear_load_tries(&paths::log_dir());
@@ -471,16 +511,10 @@ fn spawn(state: &HostState, way: &Launch) -> std::io::Result<()> {
         }
     };
     let child = cmd.creation_flags(CREATE_NO_WINDOW).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
-    // Into the app's job, so that the server ends with the app however the app ends.
-    let mut job = lock(&state.life.job);
-    if job.is_none() {
-        match kafka_app_core::win::job::Job::kill_on_close() {
-            Ok(j) => *job = Some(j),
-            Err(e) => log(&format!("no job for the server: {e}")),
-        }
-    }
-    if let Some(j) = job.as_ref()
-        && let Err(e) = j.assign(&child)
+    // Into the app's job, so that the server ends with the app however the app ends. (Python takes far
+    // longer to start than this takes, so the server has started nothing of its own yet.)
+    if let Some(job) = lock(&state.life.job).as_ref()
+        && let Err(e) = job.assign(&child)
     {
         log(&format!("the server is not in the app's job: {e}"));
     }
@@ -561,7 +595,8 @@ pub fn free_vram<R: Runtime>(app: &AppHandle<R>) {
     let client = app.state::<HostState>().client;
     // The server waits up to 10 s for the model's process to end.
     match client.post_json("/unload", &json!({}), Duration::from_secs(15)) {
-        Ok(_) => log("freed the model from VRAM (tray menu)"),
+        Ok((status, _)) if (200..300).contains(&status) => log("freed the model from VRAM (tray menu)"),
+        Ok((status, _)) => log(&format!("freeing VRAM failed: the server answered {status}")),
         Err(e) => log(&format!("freeing VRAM failed: {e}")),
     }
 }
@@ -626,9 +661,6 @@ fn quit_now<R: Runtime>(app: &AppHandle<R>) {
         return;
     }
     log("quit: stopping the server, the model worker and Piper");
-    if let Err(e) = paths::set_quit_flag(&paths::data_dir(), &paths::log_stamp()) {
-        log(&format!("quit: the flag could not be written: {e}"));
-    }
     tray::remove(app);
     for label in [MAIN, tray::MENU] {
         if let Some(w) = app.get_webview_window(label) {
@@ -636,8 +668,13 @@ fn quit_now<R: Runtime>(app: &AppHandle<R>) {
         }
     }
     set_visibility(app, false);
+    // The flag under the server lock: a start or restart that is under way finishes first, and none starts
+    // after it (start_locked checks for Quit), so nothing clears the flag once it is written.
     let left = {
         let _one = lock(&state.life.server_op);
+        if let Err(e) = paths::set_quit_flag(&paths::data_dir(), &paths::log_stamp()) {
+            log(&format!("quit: the flag could not be written: {e}"));
+        }
         stop_locked(&state)
     };
     log(&format!("quit: done ({left} server processes left)"));
@@ -648,11 +685,16 @@ fn quit_now<R: Runtime>(app: &AppHandle<R>) {
 /// quit.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn exit_for_installer<R: Runtime>(app: &AppHandle<R>) {
+    close_leaving_server(app, "closing for the installer");
+}
+
+/// Ends the app without a quit: no flag, and the server it started keeps running (its job lets it go).
+fn close_leaving_server<R: Runtime>(app: &AppHandle<R>, why: &str) {
     let state = app.state::<HostState>();
     if state.life.quitting.swap(true, Ordering::SeqCst) {
         return;
     }
-    log("closing for the installer");
+    log(why);
     #[cfg(windows)]
     if let Some(job) = lock(&state.life.job).as_ref()
         && let Err(e) = job.release()
@@ -678,8 +720,9 @@ pub fn run_kit_cmd(install_dir: &Path, name: &str) {
         const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
         let dir = cmd.parent().unwrap_or(install_dir).to_path_buf();
         let started = std::process::Command::new(system32("cmd.exe"))
-            .args(["/d", "/c"])
-            .raw_arg(format!("\"{}\"", cmd.display()))
+            // /s and the doubled quotes: the path's own quotes survive (a folder named "Kafka (2)" or "R&D").
+            .args(["/d", "/s", "/c"])
+            .raw_arg(format!("\"\"{}\"\"", cmd.display()))
             .current_dir(dir)
             .creation_flags(CREATE_NEW_CONSOLE)
             .spawn();

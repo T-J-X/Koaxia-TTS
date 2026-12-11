@@ -109,12 +109,12 @@ mod tests {
         let job = Job::kill_on_close().unwrap();
         let mut child = long_runner();
         job.assign(&child).unwrap();
-        // cmd and the ping it starts.
+        // cmd and the ping it starts (and the console host Windows gives cmd, which is in the job too).
         let until = Instant::now() + Duration::from_secs(5);
         while job.active_processes().unwrap() < 2 && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(50));
         }
-        assert_eq!(job.active_processes().unwrap(), 2);
+        assert!(job.active_processes().unwrap() >= 2, "cmd and its child are in the job");
         drop(job);
         assert!(wait_gone(&mut child), "closing the job must end the process");
     }

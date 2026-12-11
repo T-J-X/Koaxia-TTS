@@ -33,23 +33,26 @@ function render(view) {
   document.body.dataset.state = view.colour;
   $('confirm-card').hidden = mode !== 'confirm';
   $('tray-head').textContent = view.header;
+  $('tray-head').title = view.header;
   $('tray-line').textContent = view.state_line;
   $('tray-line').title = view.state_line;
   const list = $('tray-items');
   list.replaceChildren();
-  for (const entry of view.items) {
-    if (entry.rule_before) list.append(rule());
+  // The hairline over the first item is drawn above the menu (tray.html): a menu starts with an item.
+  view.items.forEach((entry, i) => {
+    if (entry.rule_before && i > 0) list.append(rule());
     list.append(item(entry));
-  }
+  });
   if (mode === 'confirm') $('confirm-again').checked = false;
 }
 
 const items = () => [...document.querySelectorAll('.tray-item')];
 
 // The menu itself takes the keyboard (arrows then move to an item), as a native menu opens with nothing
-// highlighted; the question puts it on Quit, its default (Enter), as the WPF one did.
+// highlighted. The question takes it on the dialog, so a screen reader reads its title and words; Enter
+// there is Quit (its default, as in the WPF one) and Esc is Keep running.
 function focusFirst() {
-  if (mode === 'confirm') $('confirm-quit').focus();
+  if (mode === 'confirm') $('confirm-card').focus();
   else $('tray-items').focus();
 }
 
@@ -77,6 +80,7 @@ function wire() {
     const button = e.target.closest('.tray-item');
     if (button && document.activeElement !== button) button.focus({ focusVisible: false });
   });
+  $('tray-items').addEventListener('mouseleave', () => $('tray-items').focus({ focusVisible: false }));
   $('confirm-keep').addEventListener('click', hide);
   $('confirm-quit').addEventListener('click', () => {
     call('quit_app', { confirmed: true, dontAskAgain: $('confirm-again').checked })
@@ -89,10 +93,23 @@ function wire() {
       return;
     }
     if (mode === 'confirm') {
-      if (e.key === 'Enter' && e.target === $('confirm-again')) {
+      // Enter anywhere but on a button is the default, Quit.
+      if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) {
         e.preventDefault();
         $('confirm-quit').click();
+      } else if (e.key === 'Tab') {
+        // Tab stays in the question.
+        const ring = [$('confirm-again'), $('confirm-keep'), $('confirm-quit')];
+        const at = ring.indexOf(document.activeElement);
+        e.preventDefault();
+        const next = at < 0 ? (e.shiftKey ? ring.length - 1 : 0) : (at + (e.shiftKey ? -1 : 1) + ring.length) % ring.length;
+        ring[next].focus();
       }
+      return;
+    }
+    // A menu has no Tab stops: arrows move in it.
+    if (e.key === 'Tab') {
+      e.preventDefault();
       return;
     }
     const list = items();

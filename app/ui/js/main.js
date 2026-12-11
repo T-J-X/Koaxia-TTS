@@ -97,6 +97,8 @@ function wireWindow() {
   };
   document.addEventListener('visibilitychange', () => wake(document.visibilityState === 'visible'));
   listen('app://visibility', (visibility) => wake(visibility === 'shown'));
+  // Started hidden in the tray (--minimized): the host said so before this page listened.
+  call('app_visibility').then((v) => { if (v === 'hidden') wake(false); }).catch(() => {});
 }
 
 // Writes only what changed: the status line is a live region, and a screen reader would read it again on
