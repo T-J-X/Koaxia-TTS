@@ -51,7 +51,8 @@ app/
     css/kit.css         the glass kit: tokens, cards, buttons, chips, fields (from install/tutorial.html)
     css/<tab>.css       one per tab
     js/api.js           call(cmd, args): Tauri invoke in the app, the mock table in previews
-    js/hero.js          hero scenes: art, clean plate and mask parallax, rings, threads, sheen
+    js/hero/            the hero stage (WebGL): layers, parallax, threads, heartbeat, scene changes
+    heroes/<scene>.json per-pose thread layouts, made from the masks by tools/hero_threads.py
     js/tabs/<tab>.js    voice.js, wow.js, health.js, models.js: each renders into its own panel
     dev/mock.js         answers for every command, per state, for screenshots
     tray.html           the tray menu window
@@ -75,7 +76,8 @@ tools/shot_app.js       Playwright screenshots of app/ui with dev/mock.js (like 
 4. **Art is embedded.** `shell/build.rs` copies `app/ui` and the art it uses (fonts, `kafka_hero_lace_*`,
    avatar, rings, logos, icon) from `install/assets` into `shell/ui-dist/` (git-ignored), and that is
    `frontendDist`. `install/assets` stays the only copy in git. `tools/shot_app.js` stages the same way.
-5. **Look.** `install/tutorial.html` is the reference: Exo 2 and JetBrains Mono, dark glass column on the
+5. **Look: an improved version of today's app, not a new design.** The `KIT:BEGIN..KIT:END` and
+   `HERO:BEGIN..HERO:END` blocks of `helper-ui.ps1` are the spec; `install/tutorial.html` is the web reference: Exo 2 and JetBrains Mono, dark glass column on the
    left with backdrop blur, the subject on the right stage, hairlines, the state colours (blue-violet
    ready, amber Piper or resting, red offline, grey checking). Window 1224x700 frameless, as the WPF one.
    Animations stop when the window is hidden or minimised (`visibilitychange` and a host event), and
@@ -117,11 +119,11 @@ branch. Later clusters start from the merged phase branch.
 | :-- | :-- | :-- | :-- |
 | C1 | Scaffold and CI | - | - |
 | C2 | Host lifecycle: instance, tray, quit, server | C1 | C3 |
-| C3 | UI frame, hero and the Voice tab | C1 | C2 |
+| C3 | UI frame and the Voice tab | C1 | C2, C7 |
 | C4 | WoW and Health tabs | C3 | C5, C6 |
 | C5 | Models tab | C3 | C4, C6 |
 | C6 | Updater, installer, kit and docs | C2 | C4, C5 |
-| C7 | New hero art | the art on `art-incoming` | any |
+| C7 | Hero stage (WebGL) and per-pose threads | C1 | C2, C3 |
 | C8 | Parity audit, review and live-check list | C2 to C6 | - |
 
 ### C1: Scaffold and CI
@@ -157,11 +159,12 @@ branch. Later clusters start from the merged phase branch.
 - Tests: the policies in `core`; on Windows CI, the exe against a stub `kafka_server.py`: one instance, show
   event, exit event, Quit leaves the flag and no stub process, killing the exe kills the stub (job).
 
-### C3: UI frame, hero and the Voice tab
+### C3: UI frame and the Voice tab
 
-- Hero stage per tab (`studio`, `studio_wow`, `studio_health`, `studio_models` from `$HeroSpec` in
-  `helper-ui.ps1`): art, clean plate and mask for depth, rings and threads, sheen, the logo glitch, voice
-  level driving the threads, parallax, all paused when hidden.
+- Uses the hero stage through a small interface that C7 fills in: `hero.setScene(id)`, `hero.setVoice(level)`,
+  `hero.setState(colour)`, `hero.pause()`, `hero.resume()`. Until C7 lands, a static picture stands in.
+- The frosted glass column (676 px) blurs a live copy of the stage, as in the WPF window. Sheen and the logo
+  glitch from the KIT block.
 - Header: avatar in state rings, title, state dot and line, equaliser, Qwen and Piper line counts.
 - Tab bar (Voice, WoW, Health, Models; Ctrl+1..4, F5 refresh), name field (saves `PlayerName`), Guide
   (opens `tutorial.html`), Restart. The update banner's markup (C6 wires it).
@@ -196,11 +199,31 @@ branch. Later clusters start from the merged phase branch.
   fallback until the owner's live checks pass; a later change retires it.
 - README, READ ME FIRST, the Setup Guide and `docs/ALPHA_TODO.md` describe the new app.
 
-### C7: New hero art
+### C7: Hero stage (WebGL) and per-pose threads
 
-- From the `art-incoming` branch: fit each image to 1920x1080, make `_clean.jpg` and `_mask.png` like
-  `install/assets/kafka_hero_lace_*`, keep the left half dark and calm and the subject on the right.
-- Add them as hero scenes in `$HeroSpec` (WPF) and in `ui/js/hero.js`.
+The new rainy lace art is in `install/assets` (seven scenes, 1920x1080, each with `_clean.jpg` and
+`_mask.png`; `plate*(1-a) + art*a == art`). Screens to scenes: studio mic, studio_wow finger, studio_health
+exam, studio_models runway (download desk, install walk or balcony).
+
+- A GPU stage (WebGL, 60 fps) with the WPF layer stack: clean plate, her soft shadow, the back half of the
+  threads, Kafka (art through the mask), a rim light in the threads' colour, the front half of the threads,
+  near motes. Art fills and is right-aligned.
+- Mouse parallax by depth in art px (Plate 4, Shade 6, Dust 7, Aura/Back/Fig/Front 11, Near 20); nearer
+  layers grow more as the camera drifts slowly in towards Focus. Scene change: cross-fade with a short tape
+  glitch. Threads calm and dim at rest; with her voice they brighten, quicken and open out.
+- Motion stops when Windows animations are off (`prefers-reduced-motion`), the window is minimised or
+  hidden, or a screenshot run is going.
+- Threads adapt to each pose: layouts as data (`ui/heroes/<scene>.json`: centre, radii, tilt, period,
+  direction, light share, width, optional radius profile round the ring), made by a tool that reads the
+  mask (body centre and width at a height, tilt across the local body axis, rx about 1.2 to 1.3 times the
+  half-width), with threads round limbs where the pose invites them and a spiral up the runway figure.
+  Tests equal to `test_the_threads_really_go_round_her` in `install/tests/test_ui_design.py`: at least 30%
+  of each far half beside her, the two ends of a far half not both inside her, at least 20% of the near half
+  crossing her.
+- The exam heartbeat Spot from `$HeroSpec` (light down the stethoscope tube, lub-dub glow and ripple,
+  quicker with her voice).
+- The phase 1 session is fitting per-pose layouts for the WPF screens too; take its numbers when they land
+  on `claude/happy-hopper-zx4hus`.
 
 ### C8: Parity audit and review
 

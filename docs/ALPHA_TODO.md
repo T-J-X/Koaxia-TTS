@@ -4,7 +4,7 @@
 
 - Branch: the Alpha work branch (based on `main` at `fe8886b`, kit `0.12.2`). Do not push to `main` until the checklist in section 10 passes.
 - Status (latest pass): sections 1 to 7 are written and covered by tests on Linux. What is left needs a Windows PC (the live checks in
-  section 10), the new hero art (section 7) or the tester's log zip (section 9).
+  section 10) or the tester's log zip (section 9). The new hero art is in (section 7).
 - Work order that unblocks the most: section 3 (one app, clean Quit) -> section 2 (tray highlight) -> section 4 and 5 (Models tab UI over the
   endpoints that already exist) -> section 1 check -> section 7 (sheen, art) -> sections 8 and 9 (writing, log analysis).
 - Tests (the torch-dependent ones need the installed venv; Program Files is read-only, so put pytest on `PYTHONPATH`):
@@ -40,7 +40,7 @@ TODO = not started.
 | Duplicate processes in Task Manager | DONE (tests), live check pending: the base interpreter is started with `__PYVENV_LAUNCHER__` | `server/kafkatts/launch.py`, `common.ps1` `Start-KafkaServerDirect` |
 | Web pages could drive the local server | DONE (tests): loopback Host only, browsers may only read `/health`, POST bodies must be JSON | `server/kafkatts/guard.py`, `server/tests/test_guard.py` |
 | Hero sheen consistency | DONE (tests): one `KSheen*` definition in the `KIT:` block, timers stop when hidden | `helper-ui.ps1`, `installer-ui.ps1`, `download-ui.ps1` |
-| Concept art (penthouse, balcony) as hero scenes | **TODO**: waiting for the images to be added to the repo | `install/assets/` |
+| Concept art (penthouse, balcony) as hero scenes | DONE: all seven scenes replaced with the new rainy art; threads, focus and the exam heartbeat placed and tested | `install/assets/`, `HeroSpec` in the three screens |
 | Rust-first transport (named pipe / shared memory) | Spec written (`docs/RUST_PLAN.md` section 3), code **TODO** | `bridge/src/client.rs` uses TCP today |
 | Pinned-RAM fast VRAM swap | Plan written (`docs/RUST_PLAN.md` section 6, measure first), code **TODO** | `models.py`, `backends.py` |
 | A tester's RTX 5060 Ti 16 GB latency logs (about 4 s) | **TODO** (zip was never analysed; likely cause and method in `docs/RUST_PLAN.md` section 4) | the tester's log zip (not in the repo) |
@@ -126,9 +126,11 @@ and show the active preset in the UI.
   and intensity. Today each screen tunes its own. Update the identical-kit test if the block changes.
 - Animations from 0.12.x (3D depth, spirit threads, parallax, speech meter) stay. Cap GPU cost when the window is hidden or minimised
   (stop timers on hide). Verify idle CPU is about 0 when minimised to tray.
-- Add the two concept-art scenes (rainy penthouse window, rainy balcony) as extra hero scenes. Keep the left half dark and calm so
-  the glass column stays readable; keep the subject on the right stage. Generate extra scenes in the same style with ComfyUI,
-  optionally add depth maps for parallax. Keep all art tasteful for a 21+ audience and inside the existing "lace set" look.
+- DONE: the owner's new rainy art replaces all seven hero scenes (mic is the rainy penthouse window, balcony the rainy
+  balcony). Each scene is the art at 1920x1080, `_mask.png` (Kafka's outline, cut out with an anime-trained matting model) and
+  `_clean.jpg` (Kafka painted out where she is solid, the untouched art elsewhere). `HeroSpec` has new focus points and threads for
+  each, and the exam scene now uses the heartbeat spot: a light runs down the stethoscope tube and beats on the chestpiece.
+  Still optional: depth maps for parallax.
 - Check the 21+ gate and text in the installer, guide and README are consistent. Found: there is no 21+ gate anywhere today;
   whether to add one is the owner's decision.
 
