@@ -173,7 +173,7 @@ try {
     Assert-True ($servers[0].ExecutablePath -eq $basePythonw) "the server's process is the base pythonw ($($servers[0].ExecutablePath))"
     Assert-True ([bool]$s.child_in_job) "the server's child is in the server's own job (KillWithMe)"
     Assert-True (-not (Test-WindowShown $a.Id)) 'started minimized: no window on screen'
-    Assert-True ((Get-WebViews $a.Id).Count -eq 0) 'started minimized: no WebView2 at all until the app is opened'
+    Assert-True (@(Get-WebViews $a.Id).Count -eq 0) 'started minimized: no WebView2 at all until the app is opened'
 
     # Lightweight in the tray: the host's own CPU over 20 s while hidden (only the health watchdog runs).
     Start-Sleep -Seconds 5
@@ -182,7 +182,7 @@ try {
     Start-Sleep -Seconds 20
     $p.Refresh()
     $cpuPct = 100.0 * ($p.TotalProcessorTime - $cpu0).TotalSeconds / 20 / [Environment]::ProcessorCount
-    $webviews = Get-WebViews $a.Id
+    $webviews = @(Get-WebViews $a.Id)
     Write-Host ("measure: hidden in the tray, the exe used {0:N2}% CPU over 20 s, working set {1:N0} MB, private {2:N0} MB; {3} WebView2 browser process(es)" -f $cpuPct, ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), $webviews.Count)
     Assert-True ($cpuPct -lt 1.0) "the exe is idle in the tray ($([math]::Round($cpuPct, 2))% CPU)"
 
@@ -203,7 +203,7 @@ try {
         @($tray.items).Count -eq 8 -and $tray.items[2].label -eq 'Restart server' -and $tray.header -like 'TRUE KAFKA TTS*'
     } 15 'the tray menu has its 8 items and says Restart server'
     Write-Host 'ok: the tray menu reads as the WPF one'
-    Assert-True ((Get-AppProcesses).Count -eq 1) 'one app process'
+    Assert-True (@(Get-AppProcesses).Count -eq 1) 'one app process'
 
     # ---- 2. The installer's exit event: closes, no flag, the server left to the installer ----
     $exit = [Threading.EventWaitHandle]::OpenExisting('Local\KafkaTTS-App-Exit')
@@ -225,7 +225,7 @@ try {
     if ($answer) { Assert-True (($answer | ConvertFrom-Json).asked -eq $false) 'no WoW: Quit does not ask' }
     Assert-True ($a.WaitForExit(30000)) 'Quit ends the app'
     Assert-True (Test-Path -LiteralPath $flag) 'Quit leaves the quit flag'
-    Assert-True ((Get-ServerProcesses).Count -eq 0) 'Quit leaves no server process'
+    Assert-True (@(Get-ServerProcesses).Count -eq 0) 'Quit leaves no server process'
     Wait-Until { -not (Test-Alive $s.child) } 10 "the server's child ends with it"
     Assert-True ((Read-Log) -match 'quit: done \(0 server processes left\)') 'app.log: quit done, 0 left'
 
@@ -237,7 +237,7 @@ try {
     Wait-Until { -not (Test-Alive $s.pid) } 15 'the server ends with the killed app (its job)'
     Wait-Until { -not (Test-Alive $s.child) } 15 "the server's child ends too (nested jobs)"
     Write-Host 'ok: killing the exe leaves no server and no child'
-    Assert-True ((Get-ServerProcesses).Count -eq 0) 'no server process is left'
+    Assert-True (@(Get-ServerProcesses).Count -eq 0) 'no server process is left'
 
     # ---- 5. A server the app did not start is adopted, and Quit ends it by its command line ----
     if (Test-Path -LiteralPath $info) { Remove-Item -LiteralPath $info -Force }
@@ -251,7 +251,7 @@ try {
     Assert-True (([regex]::Matches((Read-Log), 'starting the server')).Count -eq $starts) 'a running server is not started again (adopted)'
     $null = Invoke-Page 'index.html' "window.__TAURI__.core.invoke('quit_app').then(v => JSON.stringify(v))"
     Assert-True ($a.WaitForExit(30000)) 'Quit ends the app'
-    Wait-Until { (Get-ServerProcesses).Count -eq 0 } 15 'Quit ends the adopted server by its command line'
+    Wait-Until { @(Get-ServerProcesses).Count -eq 0 } 15 'Quit ends the adopted server by its command line'
     Write-Host 'ok: the adopted server was ended'
     Write-Host "`nall lifecycle checks passed"
 } catch {
