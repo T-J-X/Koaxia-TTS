@@ -22,4 +22,8 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-        run: python tools/hygiene.py "$BASE" "$HEAD"
+        # The rules come from the base: a branch made before they existed still gets checked, and a pull
+        # request cannot loosen the rules it is checked against.
+        run: |
+          git checkout "$BASE" -- tools/hygiene.py tools/hygiene-known-commits.txt
+          python tools/hygiene.py "$BASE" "$HEAD"
