@@ -38,7 +38,8 @@ def test_ordinary_words_pass():
 
 
 def test_personal_paths_fail_but_generic_ones_pass():
-    assert hygiene.line_problems("x.ps1", r"$p = 'C:\Users\alice\AppData\Local'")
+    personal = "C:" + "\\Users\\" + "alice"   # built here, so this file does not add one itself
+    assert hygiene.line_problems("x.ps1", f"$p = '{personal}\\AppData\\Local'")
     assert hygiene.line_problems("x.md", r"C:\Users\<name>\AppData") == []
     assert hygiene.line_problems("x.md", r"C:\Users\Public\Desktop") == []
     assert hygiene.line_problems("x.cmd", r"C:\Users\%USERNAME%\AppData") == []
