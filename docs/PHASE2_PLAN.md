@@ -222,8 +222,12 @@ exam, studio_models runway (download desk, install walk or balcony).
   crossing her.
 - The exam heartbeat Spot from `$HeroSpec` (light down the stethoscope tube, lub-dub glow and ripple,
   quicker with her voice).
-- The phase 1 session is fitting per-pose layouts for the WPF screens too; take its numbers when they land
-  on `claude/happy-hopper-zx4hus`.
+- Starting data: the per-pose rings in `$HeroSpec` (HERO block of `helper-ui.ps1`), format
+  `cx cy rx ry tilt(deg, clockwise) seconds-per-turn direction(1/-1) light-share line-width` in art px on
+  the 1920x1080 art; the far half (upper half before tilt) is drawn under her, the near half over her. Each
+  scene has its own count, including quick threads round limbs and props. Carry them into the JSON, then go
+  further: radius varying round the ring from the mask, and a true helix for the runway. Keep the tests
+  above plus "no two scenes share a thread".
 
 ### C8: Parity audit and review
 
