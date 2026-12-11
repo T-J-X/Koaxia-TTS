@@ -128,8 +128,9 @@ and show the active preset in the UI.
   (stop timers on hide). Verify idle CPU is about 0 when minimised to tray.
 - DONE: the owner's new rainy art replaces all seven hero scenes (mic is the rainy penthouse window, balcony the rainy
   balcony). Each scene is the art at 1920x1080, `_mask.png` (Kafka's outline, cut out with an anime-trained matting model) and
-  `_clean.jpg` (Kafka painted out where she is solid, the untouched art elsewhere). `HeroSpec` has new focus points and threads for
-  each, and the exam scene now uses the heartbeat spot: a light runs down the stethoscope tube and beats on the chestpiece.
+  `_clean.jpg` (Kafka painted out where she is solid, the untouched art elsewhere). `HeroSpec` has new focus points and threads fitted to
+  each pose (rings sized to her width and lean, small quick ones round the microphone, a raised hand or the arm she leans on,
+  a different count and speed per scene), and the exam scene now uses the heartbeat spot: a light runs down the stethoscope tube and beats on the chestpiece.
   Still optional: depth maps for parallax.
 - Check the 21+ gate and text in the installer, guide and README are consistent. Found: there is no 21+ gate anywhere today;
   whether to add one is the owner's decision.

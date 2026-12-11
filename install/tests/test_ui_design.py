@@ -361,6 +361,15 @@ def test_the_threads_really_go_round_her(hero):
             assert crossing >= 0.2, f"{hero}: ring '{ring.strip()}' crosses her for only {crossing:.0%} of its near half"
 
 
+def test_every_scene_has_threads_of_its_own():
+    """The threads are fitted to each pose, not one layout copied across scenes: no two scenes share a thread."""
+    seen = {}
+    for hero, spec in hero_specs().items():
+        for ring in [" ".join(r.split()) for r in spec["Rings"].split(";") if r.strip()]:
+            assert ring not in seen, f"{hero} and {seen.get(ring)} share the thread '{ring}'"
+            seen[ring] = hero
+
+
 @pytest.mark.parametrize("hero", sorted(hero_specs()))
 def test_the_clean_plate_is_the_art_round_her(hero):
     """The stage shows clean * (1 - alpha) + art * alpha, so a still frame equals the art only if the painted-out
