@@ -145,8 +145,10 @@ $failed = $false
 try {
     # ---- 1. One app; opening it clears the flag and starts the server on the base interpreter ----
     Set-Content -LiteralPath $flag -Value 'quit before'
+    $started = Get-Date
     $a = Start-App @('--minimized')
     $s = Wait-Stub
+    Write-Host ("measure: the server answered {0:N1} s after the app started" -f ((Get-Date) - $started).TotalSeconds)
     Assert-True (-not (Test-Path -LiteralPath $flag)) 'opening the app clears the quit flag'
     $log = Read-Log
     Assert-True ($log -match 'True Kafka TTS opened in the tray') 'app.log: opened in the tray'
@@ -160,6 +162,17 @@ try {
     Assert-True ((Invoke-Page 'index.html' "window.__TAURI__.core.invoke('app_visibility')") -eq 'hidden') 'started minimized: the window is hidden'
     $tray = Invoke-Page 'tray.html' "window.__TAURI__.core.invoke('tray_state').then(v => JSON.stringify(v))" | ConvertFrom-Json
     Assert-True (@($tray.items).Count -eq 8 -and $tray.items[2].label -eq 'Restart server') 'the tray menu has its 8 items and says Restart server'
+
+    # Lightweight in the tray: the host's own CPU over 20 s while hidden (only the health watchdog runs).
+    Start-Sleep -Seconds 5
+    $p = Get-Process -Id $a.Id
+    $cpu0 = $p.TotalProcessorTime
+    Start-Sleep -Seconds 20
+    $p.Refresh()
+    $cpuPct = 100.0 * ($p.TotalProcessorTime - $cpu0).TotalSeconds / 20 / [Environment]::ProcessorCount
+    $webviews = @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object { $_.ParentProcessId -eq $a.Id })
+    Write-Host ("measure: hidden in the tray, the exe used {0:N2}% CPU over 20 s, working set {1:N0} MB, private {2:N0} MB; {3} WebView2 browser process(es)" -f $cpuPct, ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), $webviews.Count)
+    Assert-True ($cpuPct -lt 1.0) "the exe is idle in the tray ($([math]::Round($cpuPct, 2))% CPU)"
 
     $b = Start-App @('--minimized')
     Assert-True ($b.WaitForExit(20000)) 'a second start with --minimized ends'
