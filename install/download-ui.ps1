@@ -975,19 +975,22 @@ function Load-Bitmap([string]$path) {
 # minimised or hidden, and for the screenshot runs (which get a still frame). At rest the threads are calm: dim,
 # slow and close round her. While she speaks they follow her voice (Set-HeroVoice): brighter, quicker, opening out.
 # Rings (art pixels): centre x, centre y, radius x, radius y, tilt in degrees, seconds per turn, direction
-# (1 or -1), share of the ring the light covers, line width. Focus: the point the camera drifts towards.
+# (1 or -1), share of the ring the light covers, line width. Each scene has its own threads, fitted to her pose:
+# rings round her body sized to her width at that height and tilted with her lean, and small quick ones round an arm
+# or a prop where the pose has one (the microphone, a raised hand, the arm she leans on), each with its own speed.
+# Focus: the point the camera drifts towards.
 # Spot (optional, art pixels): 'x y r; x1,y1 x2,y2 ...' a heartbeat on her at (x, y), radius r: light runs along the
 # path (e.g. a stethoscope's tubing) to the point, which glows twice a beat (lub-dub) and sends out a ripple.
 # A screen can have alternates, '<id>_alt1', '<id>_alt2', ...: each window picks one of them (or the main one) the
 # first time it shows that screen and keeps it, so the scene changes from one launch to the next (Get-HeroPick).
 $script:HeroSpec = @{
-    'download'      = @{ Art = 'kafka_hero_lace_desk.jpg';    Focus = '0.79,0.22'; Rings = '1445 625 275 48 -6 13 1 0.32 4.4; 1465 455 260 45 8 17 -1 0.26 3.6' }
-    'install'       = @{ Art = 'kafka_hero_lace_walk.jpg';    Focus = '0.70,0.15'; Rings = '1365 440 340 56 3 14 1 0.32 4.4; 1360 300 210 37 5 18 -1 0.26 3.6' }
-    'install_alt1'  = @{ Art = 'kafka_hero_lace_balcony.jpg'; Focus = '0.77,0.20'; Rings = '1565 540 220 38 -8 14 1 0.32 4.4; 1540 350 215 37 -10 18 -1 0.26 3.6' }
-    'studio'        = @{ Art = 'kafka_hero_lace_mic.jpg';     Focus = '0.71,0.22'; Rings = '1340 570 320 52 8 13 1 0.32 4.4; 1320 420 260 45 -4 17 -1 0.26 3.6' }
-    'studio_wow'    = @{ Art = 'kafka_hero_lace_finger.jpg';  Focus = '0.76,0.26'; Rings = '1410 700 390 64 -6 13 1 0.32 4.4; 1400 470 370 60 -2 16 -1 0.28 4.0' }
-    'studio_health' = @{ Art = 'kafka_hero_lace_exam.jpg';    Focus = '0.75,0.21'; Rings = '1450 655 285 50 4 13 1 0.32 4.4; 1455 480 270 46 5 17 -1 0.26 3.6'; Spot = '1362 462 15; 1428,345 1416,370 1405,388 1394,404 1382,420 1372,438 1365,452' }
-    'studio_models' = @{ Art = 'kafka_hero_lace_runway.jpg';  Focus = '0.75,0.14'; Rings = '1440 440 260 44 -4 13 1 0.32 4.4; 1440 300 190 33 3 17 -1 0.26 3.6' }
+    'download'      = @{ Art = 'kafka_hero_lace_desk.jpg';    Focus = '0.79,0.22'; Rings = '1445 625 275 48 -6 13 1 0.32 4.4; 1465 455 260 45 8 17 -1 0.26 3.6; 1622 650 42 13 -6 10 1 0.45 2.8; 1275 418 42 13 -45 8 -1 0.45 2.8' }
+    'install'       = @{ Art = 'kafka_hero_lace_walk.jpg';    Focus = '0.70,0.15'; Rings = '1365 440 340 56 3 14 1 0.32 4.4; 1360 300 210 37 5 18 -1 0.26 3.6; 1478 292 38 11 -20 9 -1 0.45 2.6' }
+    'install_alt1'  = @{ Art = 'kafka_hero_lace_balcony.jpg'; Focus = '0.77,0.20'; Rings = '1565 540 220 38 -8 16 1 0.30 4.0; 1540 350 215 37 -10 20 -1 0.24 3.4' }
+    'studio'        = @{ Art = 'kafka_hero_lace_mic.jpg';     Focus = '0.71,0.22'; Rings = '1340 570 320 52 8 13 1 0.32 4.4; 1320 420 260 45 -4 17 -1 0.26 3.6; 1605 445 70 20 -80 9 1 0.45 2.8; 1185 318 46 11 0 6 -1 0.5 2.6' }
+    'studio_wow'    = @{ Art = 'kafka_hero_lace_finger.jpg';  Focus = '0.76,0.26'; Rings = '1410 700 390 64 -6 12 1 0.34 4.4; 1400 470 370 60 -2 15 -1 0.28 4.0; 1082 420 46 14 -5 7 1 0.5 2.8' }
+    'studio_health' = @{ Art = 'kafka_hero_lace_exam.jpg';    Focus = '0.75,0.21'; Rings = '1450 655 285 50 4 14 1 0.32 4.4; 1455 480 270 46 5 18 -1 0.26 3.6; 1290 378 50 15 10 9 -1 0.45 2.8'; Spot = '1362 462 15; 1428,345 1416,370 1405,388 1394,404 1382,420 1372,438 1365,452' }
+    'studio_models' = @{ Art = 'kafka_hero_lace_runway.jpg';  Focus = '0.75,0.14'; Rings = '1440 300 190 33 3 15 -1 0.28 3.6; 1440 440 260 44 -4 12 1 0.32 4.4; 1430 570 250 42 4 10 -1 0.3 4.0' }
 }
 # How far each layer moves with the mouse (art pixels): nearer layers move further. Kafka and both halves of her
 # threads move together, so a thread never comes apart where it passes behind her.
