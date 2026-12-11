@@ -2,7 +2,7 @@
 
 `docs/RUST_PLAN.md` section 2 decides what phase 2 is. This file says how it is built: the layout, the
 decisions every cluster shares, and the clusters in order. Each cluster is built, reviewed and merged on
-its own branch, in its own work session, into the phase branch `claude/phase2-rust-app`. The phase branch
+its own branch, in its own work session, into the phase branch (draft PR #12). The phase branch
 goes to `main` only after `docs/ALPHA_TODO.md` section 10 passes, live checks included.
 
 ## What phase 2 delivers
