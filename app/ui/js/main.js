@@ -84,26 +84,38 @@ function wireWindow() {
     e.preventDefault();
     call('open_link', { url: link.href }).catch((err) => console.warn('open_link', err));
   });
-  // Nothing that moves only for show runs while nobody can see it.
-  const wake = () => {
-    const awake = document.visibilityState === 'visible';
-    if (awake) hero.resume(); else hero.pause();
-    if (awake) schedulePoll(0); else clearTimeout(pollTimer);
+  // Nothing that moves only for show runs while nobody can see it, and the page stops polling: the page's
+  // visibility, or the host saying the window was hidden to the tray or minimised.
+  const wake = (awake) => {
+    if (awake) {
+      hero.resume();
+      schedulePoll(0);
+    } else {
+      hero.pause();
+      clearTimeout(pollTimer);
+    }
   };
-  document.addEventListener('visibilitychange', wake);
-  listen('host://visible', (visible) => {
-    if (visible) hero.resume(); else hero.pause();
-  });
+  document.addEventListener('visibilitychange', () => wake(document.visibilityState === 'visible'));
+  listen('host://visible', (visible) => wake(Boolean(visible)));
+}
+
+// Writes only what changed: the status line is a live region, and a screen reader would read it again on
+// every poll otherwise.
+function setText(id, text) {
+  const el = $(id);
+  if (el.textContent !== text) el.textContent = text;
+  if (id === 'state-line' && el.title !== text) el.title = text;
 }
 
 function applyStatus(answer) {
   const { status } = answer;
   lastStatus = status;
-  document.body.dataset.state = status.colour;
-  hero.setState(status.colour);
-  $('state-line').textContent = status.state_line;
-  $('state-line').title = status.state_line;
-  $('stats-line').textContent = status.stats_line;
+  if (document.body.dataset.state !== status.colour) {
+    document.body.dataset.state = status.colour;
+    hero.setState(status.colour);
+  }
+  setText('state-line', status.state_line);
+  setText('stats-line', status.stats_line);
   window.dispatchEvent(new CustomEvent('kafka:status', { detail: answer }));
 }
 
@@ -120,7 +132,7 @@ function schedulePoll(delay = POLL_MS) {
   clearTimeout(pollTimer);
   pollTimer = setTimeout(async () => {
     await refresh();
-    if (document.visibilityState === 'visible') schedulePoll();
+    if (!hero.isPaused()) schedulePoll();
   }, delay);
 }
 

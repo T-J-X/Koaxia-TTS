@@ -13,8 +13,12 @@ html, body { width: 100%; height: 100%; overflow: hidden; }
 /* A 1px hairline round the window, over everything (the WPF window's edge). */
 .window::after {
   content: ""; position: absolute; inset: 0; z-index: 50; pointer-events: none;
-  border: 1px solid rgba(255, 255, 255, 0.10);
+  border: 1px solid rgba(62, 230, 255, 0.28);   /* the WPF window's edge, #483EE6FF */
 }
+
+/* The frame's own words are not text to select. */
+.drag-bar, .studio-head, .capsule, .footer-meta, .tjx-badge { user-select: none; cursor: default; }
+.capsule button { cursor: pointer; }
 
 /* ---- Hero stage: the art fills the window; Kafka is on the right ---- */
 .stage { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
@@ -34,7 +38,7 @@ html, body { width: 100%; height: 100%; overflow: hidden; }
   backdrop-filter: blur(26px) saturate(150%);
   background:
     linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.22) 20%, rgba(255, 255, 255, 0.22) 80%, rgba(255, 255, 255, 0)) 50% 0 / calc(100% - 36px) 1px no-repeat,
-    linear-gradient(170deg, rgba(18, 26, 50, 0.42), rgba(8, 13, 28, 0.50));
+    linear-gradient(170deg, rgba(18, 26, 50, 0.18), rgba(8, 13, 28, 0.24));
   border: 1px solid rgba(255, 255, 255, 0.10);
   box-shadow: 0 24px 60px rgba(1, 3, 10, 0.45);
   pointer-events: none;
@@ -73,15 +77,15 @@ html, body { width: 100%; height: 100%; overflow: hidden; }
 }
 .avatar::before {
   inset: 1px;
-  background: conic-gradient(from 200deg, #3EE6FF, #5B7CFF, #A855F7, #E03B9D, #3EE6FF);
+  background: conic-gradient(from 200deg, var(--ring-a), var(--ring-b), var(--ring-c), var(--ring-a));
   -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.6px));
   mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.6px));
   filter: drop-shadow(0 0 8px var(--ring-glow, rgba(62, 230, 255, 0.75)));
 }
 .avatar::after {
   inset: 7px;
-  border: 2px dashed rgba(192, 132, 252, 0.70);
-  filter: drop-shadow(0 0 6px rgba(168, 85, 247, 0.70));
+  border: 2px dashed var(--ring-inner);
+  filter: drop-shadow(0 0 6px var(--ring-glow-2));
 }
 .avatar img { width: 78px; height: 78px; border-radius: 50%; object-fit: cover; }
 .head-text { min-width: 0; }
@@ -98,11 +102,27 @@ html, body { width: 100%; height: 100%; overflow: hidden; }
 }
 /* The status words keep their double spaces round the dots, as the WPF app spaces them. */
 #stats-line { white-space: pre; }
-body { --state-ink: var(--state-grey); --state-glow: rgba(147, 160, 188, 0.6); }
-body[data-state="green"] { --state-ink: var(--state-ready); --state-glow: var(--state-ready-glow); }
-body[data-state="amber"] { --state-ink: var(--state-amber); --state-glow: rgba(245, 181, 68, 0.85); --ring-glow: rgba(245, 181, 68, 0.75); }
-body[data-state="red"] { --state-ink: var(--state-red); --state-glow: rgba(255, 107, 129, 0.85); --ring-glow: rgba(255, 107, 129, 0.75); }
-body[data-state="grey"] { --ring-glow: rgba(147, 160, 188, 0.55); }
+/* The state colours of the words, the dot and the portrait's rings (Set-RingStateTheme in helper-ui.ps1). */
+body {
+  --state-ink: var(--state-grey); --state-glow: rgba(147, 160, 188, 0.6);
+  --ring-a: #8B94A8; --ring-b: #6B7489; --ring-c: #4B5266;
+  --ring-inner: rgba(147, 160, 188, 0.60); --ring-glow: rgba(147, 160, 188, 0.50); --ring-glow-2: rgba(147, 160, 188, 0.40);
+}
+body[data-state="green"] {
+  --state-ink: var(--state-ready); --state-glow: var(--state-ready-glow);
+  --ring-a: #3EE6FF; --ring-b: #6C7CFF; --ring-c: #B44CFF;
+  --ring-inner: rgba(192, 132, 252, 0.75); --ring-glow: rgba(62, 230, 255, 0.75); --ring-glow-2: rgba(168, 85, 247, 0.70);
+}
+body[data-state="amber"] {
+  --state-ink: var(--state-amber); --state-glow: rgba(245, 181, 68, 0.85);
+  --ring-a: #FFD166; --ring-b: #F5B726; --ring-c: #D97706;
+  --ring-inner: rgba(245, 158, 11, 0.75); --ring-glow: rgba(245, 183, 38, 0.75); --ring-glow-2: rgba(255, 159, 28, 0.70);
+}
+body[data-state="red"] {
+  --state-ink: var(--state-red); --state-glow: rgba(255, 107, 129, 0.85);
+  --ring-a: #FF4265; --ring-b: #E11D48; --ring-c: #9F1239;
+  --ring-inner: rgba(255, 107, 134, 0.75); --ring-glow: rgba(255, 66, 101, 0.75); --ring-glow-2: rgba(225, 29, 72, 0.70);
+}
 
 /* Row 1: the tab capsule left, the utility capsule (C3: name, Guide, Restart) right. Both 36 high. */
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
@@ -129,6 +149,9 @@ body[data-state="grey"] { --ring-glow: rgba(147, 160, 188, 0.55); }
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
 }
 .tab:focus-visible { outline-offset: 1px; }
+@media (forced-colors: active) {
+  .tab[aria-selected="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; border-color: SelectedItem; }
+}
 
 /* Row 2: the update banner (C6). */
 .banner-slot:empty { display: none; }

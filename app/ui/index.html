@@ -23,19 +23,6 @@
   <div class="lens" aria-hidden="true"></div>
   <div class="scrim" aria-hidden="true"></div>
 
-  <!-- Drag the window here; caption left, window buttons right. -->
-  <div class="drag-bar" id="drag-bar" data-tauri-drag-region>
-    <span class="k-label" id="studio-caption">Voice Studio</span>
-    <div class="window-buttons" id="window-buttons">
-      <button type="button" class="icon-btn" id="btn-minimize" aria-label="Minimize" title="Minimize">
-        <svg viewBox="0 0 10 10" aria-hidden="true"><rect x="0" y="4.25" width="10" height="1.5" rx="0.75" fill="currentColor"/></svg>
-      </button>
-      <button type="button" class="icon-btn icon-btn-close" id="btn-close" aria-label="Close" title="Close (Alt+F4)">
-        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1,1 L9,9 M9,1 L1,9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/></svg>
-      </button>
-    </div>
-  </div>
-
   <main class="column" id="column">
     <header class="studio-head" id="studio-head">
       <div class="avatar" aria-hidden="true"><img src="assets/kafka_avatar.png" alt=""></div>
@@ -50,12 +37,12 @@
     </header>
 
     <div class="toolbar">
-      <nav class="capsule" role="tablist" aria-label="Sections" id="tabbar">
+      <div class="capsule" role="tablist" aria-label="Sections" id="tabbar">
         <button type="button" class="tab" role="tab" id="tab-voice" data-tab="voice" aria-controls="panel-voice" aria-selected="true" title="Voice Studio (Ctrl+1)">Voice</button>
         <button type="button" class="tab" role="tab" id="tab-wow" data-tab="wow" aria-controls="panel-wow" aria-selected="false" tabindex="-1" title="WoW Setup (Ctrl+2)">WoW</button>
         <button type="button" class="tab" role="tab" id="tab-health" data-tab="health" aria-controls="panel-health" aria-selected="false" tabindex="-1" title="Bridge &amp; Health (Ctrl+3)">Health</button>
         <button type="button" class="tab" role="tab" id="tab-models" data-tab="models" aria-controls="panel-models" aria-selected="false" tabindex="-1" title="Voice Model Swapper (Ctrl+4)">Models</button>
-      </nav>
+      </div>
       <!-- C3: the name field, Guide and Restart. -->
       <div class="capsule" id="util-capsule"></div>
     </div>
@@ -76,6 +63,20 @@
       <a href="https://github.com/T-J-X/True-Kafka-TTS" id="footer-github" title="Open github.com/T-J-X/True-Kafka-TTS">T-J-X/True-Kafka-TTS</a>
     </footer>
   </main>
+
+  <!-- Drag the window here; caption left, window buttons right. After the column in the markup so that
+       keyboard focus starts in the tab bar, not on Minimize. -->
+  <div class="drag-bar" id="drag-bar" data-tauri-drag-region>
+    <span class="k-label" id="studio-caption">Voice Studio</span>
+    <div class="window-buttons" id="window-buttons">
+      <button type="button" class="icon-btn" id="btn-minimize" aria-label="Minimize" title="Minimize">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><rect x="0" y="4.25" width="10" height="1.5" rx="0.75" fill="currentColor"/></svg>
+      </button>
+      <button type="button" class="icon-btn icon-btn-close" id="btn-close" aria-label="Close" title="Close (Alt+F4)">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1,1 L9,9 M9,1 L1,9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/></svg>
+      </button>
+    </div>
+  </div>
 
   <div class="tjx-badge" aria-hidden="true">
     <span class="by">BY</span>
