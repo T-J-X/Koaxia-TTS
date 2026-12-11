@@ -128,13 +128,13 @@ Settled from the plan and this log, without the owner.
 
 ## Status
 
-Last check: 2026-12-11 14:25 UTC.
+Last check: 2026-12-11 14:35 UTC.
 
 | Cluster | State | PR | Open issues |
 | :-- | :-- | :-- | :-- |
-| C1 Scaffold and CI | Done, merged | #13 (merged) | The "Voice Studio" caption came in here; C3 fixes it |
-| C2 Host lifecycle | Working, nothing pushed | - | Share the registry module with C3 |
-| C3 Frame and Voice tab | Working | branch pushed, no PR | "Voice Studio" in `app/ui/index.html` lines 66 and 119, `app/ui/js/main.js` lines 24 and 87; modern controls and the stats slot (2026-12-11) |
+| C1 Scaffold and CI | Done, merged | #13 (merged) | - |
+| C2 Host lifecycle | Draft PR, behaviour matches the plan at a5293e7 | #16 | Merge commit 9b58e3d is not authored by TJX: redo it; fold `win/registry.rs` into `win/settings.rs` after #14; CI running |
+| C3 Frame and Voice tab | Draft PR; "Voice Studio" removed and guarded by a test at 76b11dc | #14 | Full check when ready: modern controls, the `sys-stats` slot, Voice tab parity |
 | C7 Hero stage | Draft PR, no drift found at 5d0c917 | #17 | Over/under weave along each thread still to do; windows CI pending |
 | C4 WoW and Health | Not started (needs C3) | - | - |
 | C5 Models | Not started (needs C3) | - | Owns the live CPU, GPU and model readout (2026-12-11) |
