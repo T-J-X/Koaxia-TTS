@@ -8,8 +8,9 @@
 // scene change cross-fades with two quick frames of torn tape. Her voice brightens, quickens and opens the
 // threads; the state colour tints them.
 //
-// Motion: a frame every display refresh while it moves. It stops (one still frame) with
-// prefers-reduced-motion, in a screenshot run, and while the window is hidden or minimised (pause()).
+// Motion: up to 60 frames a second while she speaks, the mouse moves or a scene changes; 30 at rest. It
+// stops (one still frame) with prefers-reduced-motion, in a screenshot run, and while the window is hidden
+// or minimised (pause()).
 
 import { DEPTH, DRIFT, clamp, easeOutCubic, inksFor, keyframes, lookFor, mix, seeded, swing } from './look.js';
 import { FLOATS, spotGeometry, threadGeometry, turnsOf } from './threads.js';
@@ -92,6 +93,7 @@ export class Stage {
     this.voiceTarget = 0;
     this.voiceAt = 0;
     this.voice = 0;
+    this.pointerAt = 0;
     this.tilt = [0, 0];
     this.tiltTarget = [0, 0];
     this.state = 'grey';
@@ -196,6 +198,7 @@ export class Stage {
       const { w, h } = this.size;
       if (!w || !h) return;
       const r = this.hostRect || this.host.getBoundingClientRect();
+      this.pointerAt = performance.now();
       this.tiltTarget = [
         clamp(((e.clientX - r.left) / w - 0.62) * 2.4, -1, 1),
         clamp(((e.clientY - r.top) / h - 0.5) * 2.0, -1, 1),
@@ -474,9 +477,16 @@ export class Stage {
   tick(now) {
     this.raf = 0;
     if (this.asleep || this.lost) return;
-    const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
-    this.last = now;
-    this.frame(this.motion ? dt : 0);
+    // Light (owner, 2026-12-11): at most 60 frames a second on any screen, and 30 while only the slow rest
+    // motion runs (no voice, no fade, the mouse still for a moment)
+    const busy = this.voice > 0.005 || this.voiceTarget > 0 || this.under
+      || now - this.pointerAt < 1500 || Math.abs(this.tilt[0] - this.tiltTarget[0]) > 0.003
+      || Math.abs(this.tilt[1] - this.tiltTarget[1]) > 0.003;
+    if (now - this.last >= (busy ? 1000 / 60 : 1000 / 30) - 2) {
+      const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
+      this.last = now;
+      this.frame(this.motion ? dt : 0);
+    }
     if (this.motion) this.raf = requestAnimationFrame((t) => this.tick(t));
   }
 
