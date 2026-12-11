@@ -32,6 +32,8 @@ and `HERO:BEGIN..HERO:END` blocks, made better, not replaced.
 
 - Commit as `TJX <TJX@Ngage.com>`:
   `git -c user.name=TJX -c user.email=TJX@Ngage.com commit ...`. No `Co-Authored-By` or any other trailer.
+- Merges too: merge locally with the same `-c user.name=TJX -c user.email=TJX@Ngage.com` and push. Never
+  GitHub's merge button or merge API: GitHub authors those commits with the account's personal email.
 - Committed files contain no real names, no `C:\Users\<name>` paths and no AI tool names. That includes branch
   names that start with one: write "the phase branch" or "PR #12".
 - `.ps1` files are pure ASCII with LF endings. `KIT:BEGIN..KIT:END` and `HERO:BEGIN..HERO:END` stay identical
