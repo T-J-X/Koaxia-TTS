@@ -6,6 +6,7 @@ name: app
 
 on:
   push:
+    branches: [main, claude/phase2-rust-app]
     paths: ["app/**", "install/assets/**", "install/tests/test_version_rule.py", "tools/shot_app.js", ".github/workflows/app.yml"]
   pull_request:
     paths: ["app/**", "install/assets/**", "install/tests/test_version_rule.py", "tools/shot_app.js", ".github/workflows/app.yml"]
