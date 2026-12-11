@@ -179,3 +179,18 @@ def test_powershell_and_python_agree_on_what_is_installed(ps_answers):
 def test_select_kit_update_and_find_ready_release_agree(ps_answers):
     python = [tray.find_ready_release(rels, inst, channel=ch) for rels, inst, ch in UPDATE_CASES]
     assert ps_answers["updates"] == python
+
+
+# The Rust app (app/core) reads the same cases from one JSON file; it must say what these tables say.
+VECTORS = HERE.parents[1] / "app" / "core" / "tests" / "version_vectors.json"
+
+
+def test_rust_vectors_match_these_tables():
+    data = json.loads(VECTORS.read_text(encoding="utf-8"))
+    assert [(row["tag"], tuple(row["version"]), row["shown"]) for row in data["tags"]] == \
+        [(tag, ver, shown) for tag, (ver, shown) in TABLE.items()]
+    assert [(row["releases"], row["installed"], row["channel"]) for row in data["updates"]] == \
+        [(rels, inst, ch) for rels, inst, ch in UPDATE_CASES]
+    for row in data["updates"]:
+        assert row["want"] == tray.find_ready_release(row["releases"], row["installed"], channel=row["channel"])
+    assert [(row["kit_version"], row["note"], row["want"]) for row in data["installed"]] == INSTALL_CASES

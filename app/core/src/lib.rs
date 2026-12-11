@@ -1,0 +1,57 @@
+//! True Kafka TTS app logic, without Tauri: it builds and tests on Linux and Windows. The Tauri binary
+//! (`app/shell`) calls into it; Windows-only code lives in [`win`].
+
+pub mod checks;
+pub mod health;
+pub mod launch;
+pub mod models;
+pub mod paths;
+pub mod server_api;
+pub mod supervise;
+pub mod version;
+pub mod wow;
+
+#[cfg(windows)]
+pub mod win;
+
+/// The app's name as Windows and the window show it.
+pub const PRODUCT_NAME: &str = "True Kafka TTS";
+/// The author, as the window's footer and About show it.
+pub const AUTHOR: &str = "TJX";
+pub const GITHUB_URL: &str = "https://github.com/T-J-X/True-Kafka-TTS";
+/// This build's version (the crate's), not the kit's.
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The web pages the app opens in the browser (the footer, CurseForge, Hugging Face). Anything else a
+/// page asks to open is refused. Each entry is a prefix that ends at a path boundary.
+pub const LINKS: &[&str] = &["https://github.com/T-J-X/True-Kafka-TTS"];
+
+/// Whether `url` is one of [`LINKS`] or a page under one.
+pub fn link_allowed(url: &str) -> bool {
+    // RFC 3986 characters only: no quotes, spaces, angle brackets or backslashes.
+    let url_char = |b: u8| b.is_ascii_alphanumeric() || b"-._~:/?#[]@!$&'()*+,;=%".contains(&b);
+    if url.len() > 2048 || !url.bytes().all(url_char) {
+        return false;
+    }
+    LINKS.iter().any(|prefix| {
+        url.strip_prefix(prefix)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_listed_links_open() {
+        assert!(link_allowed("https://github.com/T-J-X/True-Kafka-TTS"));
+        assert!(link_allowed("https://github.com/T-J-X/True-Kafka-TTS/releases"));
+        assert!(!link_allowed("https://github.com/T-J-X/True-Kafka-TTS-evil"));
+        assert!(!link_allowed("https://github.com/T-J-X/True-Kafka-TTS.evil.example"));
+        assert!(!link_allowed("http://github.com/T-J-X/True-Kafka-TTS"));
+        assert!(!link_allowed("file:///C:/Windows/System32/calc.exe"));
+        assert!(!link_allowed("https://github.com/T-J-X/True-Kafka-TTS/a b"));
+        assert!(!link_allowed("https://github.com/T-J-X/True-Kafka-TTS/\"&calc"));
+    }
+}

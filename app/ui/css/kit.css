@@ -1,0 +1,231 @@
+/* The glass kit: tokens, glass and well, buttons, chips, fields. Taken from install/tutorial.html, which matches
+   the KIT:BEGIN..KIT:END block of the WPF screens. Every tab's CSS builds on these; nothing here knows a tab. */
+
+@font-face { font-family: 'Exo 2'; src: url("../assets/fonts/Exo2-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: 'Exo 2'; src: url("../assets/fonts/Exo2-ExtraBold.ttf") format("truetype"); font-weight: 800; font-style: normal; font-display: block; }
+@font-face { font-family: 'Exo 2'; src: url("../assets/fonts/Exo2-Black.ttf") format("truetype"); font-weight: 900; font-style: normal; font-display: block; }
+@font-face { font-family: 'JetBrains Mono'; src: url("../assets/fonts/JetBrainsMono-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'JetBrains Mono'; src: url("../assets/fonts/JetBrainsMono-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: block; }
+
+:root {
+  color-scheme: dark;
+
+  --void: #070A14;
+  --shell: #0C111D;
+  --white: #F5F7FC;
+  --text: #D5DCEB;
+  --muted: #93A0BC;
+  --faint: #64718F;
+  --cyan: #5EE1FF;
+  --blue: #2B9BFF;
+  --indigo: #6378FF;
+  --violet: #8B3FE8;
+  --violet-hi: #C084FC;
+  --magenta: #DB2F8C;
+  --magenta-hi: #EC5AA8;
+  --green: #4FD8A0;
+  --amber: #F5B544;
+  --red: #FF6B81;
+  --red-soft: #FF8FA3;
+
+  /* The state colours: blue-violet ready, amber Piper or resting, red offline, grey checking. */
+  --state-ready: #8CEBFF;
+  --state-ready-glow: rgba(124, 108, 255, 0.85);
+  --state-amber: var(--amber);
+  --state-red: var(--red-soft);
+  --state-grey: var(--muted);
+
+  /* one radius scale and one spacing scale (KCard 18, KWellCard/KInput 12, Shell 20) */
+  --r-1: 6px;
+  --r-2: 12px;
+  --r-3: 18px;
+  --r-4: 20px;
+  --r-pill: 999px;
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+
+  /* the glass recipe (KGlass / KGlassRaised / KEdge / KHairline) */
+  --edge: rgba(255, 255, 255, 0.18);
+  --edge-soft: rgba(255, 255, 255, 0.12);
+  --hairline: rgba(255, 255, 255, 0.18);
+  --shine: rgba(255, 255, 255, 0.36);
+  --fill-a: rgba(21, 29, 53, 0.56);
+  --fill-b: rgba(13, 20, 39, 0.56);
+  --glass-raised-a: rgba(34, 44, 74, 0.66);
+  --glass-raised-b: rgba(20, 28, 51, 0.66);
+  --chip: rgba(16, 23, 41, 0.44);
+  --well-bg: rgba(7, 11, 22, 0.72);
+  --blur: 22px;
+  --shadow: 0 20px 48px rgba(2, 5, 14, 0.46), 0 2px 8px rgba(2, 5, 14, 0.30);
+
+  --display: "Exo 2", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { scrollbar-color: rgba(139, 168, 224, 0.42) transparent; scrollbar-width: thin; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(139, 168, 224, 0.36); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: rgba(62, 230, 255, 0.67); }
+::selection { background: rgba(155, 77, 255, 0.55); color: #fff; }
+
+body {
+  margin: 0;
+  background: var(--void);
+  color: var(--text);
+  font: 400 13px/1.55 var(--mono);
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3, p, ol, ul, dl, dd { margin: 0; }
+ol, ul { padding: 0; list-style: none; }
+a { color: var(--cyan); }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+strong { color: var(--white); font-weight: 700; }
+img { -webkit-user-drag: none; user-select: none; }
+[hidden] { display: none !important; }
+
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
+.sr-only {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+  overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+}
+
+/* ---- Text styles (KTextTitle, KTextLabel, KTextMeta) ---- */
+.k-title { color: var(--white); font: 900 26px/1.1 var(--display); letter-spacing: 0.02em; }
+.k-label { color: var(--muted); font: 700 10px/1.4 var(--display); letter-spacing: 0.14em; text-transform: uppercase; }
+.k-meta { color: var(--muted); font: 400 11px/1.45 var(--mono); }
+
+/* ---- Glass: translucent indigo fill, backdrop blur, 1px light border, 1px inner top highlight ---- */
+.glass {
+  position: relative;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-3);
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0), var(--shine) 22%, var(--shine) 78%, rgba(255, 255, 255, 0)) 50% 0 / calc(100% - 28px) 1px no-repeat,
+    linear-gradient(165deg, var(--fill-a), var(--fill-b));
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(165%);
+  backdrop-filter: blur(var(--blur)) saturate(165%);
+  box-shadow: var(--shadow);
+}
+.glass-raised {
+  border: 1px solid var(--edge);
+  border-radius: var(--r-3);
+  background: linear-gradient(180deg, var(--glass-raised-a), var(--glass-raised-b));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+/* The same material set into a glass panel: no second blur, a deeper tint. */
+.well {
+  border: 1px solid var(--edge-soft);
+  border-radius: var(--r-2);
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.20) 22%, rgba(255, 255, 255, 0.20) 78%, rgba(255, 255, 255, 0)) 50% 0 / calc(100% - 24px) 1px no-repeat,
+    linear-gradient(165deg, rgba(10, 16, 34, 0.46), rgba(6, 10, 24, 0.56));
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root { --fill-a: rgba(24, 34, 66, 0.94); --fill-b: rgba(12, 18, 38, 0.96); }
+}
+
+/* ---- Capsule buttons (KBtnPrimary / KBtnGhost / KBtnAccent / quiet) ---- */
+.btn {
+  position: relative;
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2);
+  height: 36px; padding: 0 16px;
+  border: 1px solid transparent; border-radius: 18px;
+  background: transparent;
+  font: 700 12px/1 var(--display); letter-spacing: 0.04em;
+  text-decoration: none; white-space: nowrap;
+  transition: transform 0.14s var(--ease), box-shadow 0.18s ease, background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+.btn:active { transform: scale(0.97); opacity: 0.88; }
+.btn:disabled { cursor: default; opacity: 0.45; transform: none; }
+.btn-sm { height: 28px; padding: 0 12px; border-radius: 14px; }
+.btn-primary {
+  padding: 0 20px; font-weight: 800; color: #FFFFFF;
+  background: linear-gradient(135deg, #DB2F8C 0%, #8B3FE8 100%);
+  border-color: rgba(255, 255, 255, 0.32);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 6px 20px rgba(139, 63, 232, 0.40);
+}
+.btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #E34199 0%, #9850EE 100%);
+  border-color: rgba(255, 255, 255, 0.52);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 8px 24px rgba(139, 63, 232, 0.56);
+}
+.btn-ghost {
+  color: var(--white);
+  background: linear-gradient(180deg, var(--glass-raised-a), var(--glass-raised-b));
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+.btn-ghost:hover:not(:disabled) {
+  color: #FFFFFF;
+  background: linear-gradient(180deg, rgba(48, 60, 96, 0.78), rgba(30, 40, 68, 0.78));
+  border-color: rgba(255, 255, 255, 0.38);
+}
+.btn-accent {
+  color: var(--white);
+  background: linear-gradient(180deg, var(--glass-raised-a), var(--glass-raised-b));
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+.btn-accent:hover:not(:disabled) { border-color: rgba(94, 225, 255, 0.55); }
+.btn-quiet { color: var(--text); }
+.btn-quiet:hover:not(:disabled) { color: #FFFFFF; background: rgba(213, 220, 235, 0.12); }
+
+/* ---- Round icon buttons (KBtnIcon, KBtnIconClose): 30x30 ---- */
+.icon-btn {
+  display: inline-grid; place-items: center;
+  width: 30px; height: 30px; padding: 0;
+  border: 1px solid var(--hairline); border-radius: 50%;
+  background: var(--chip);
+  color: var(--text);
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease, transform 0.12s var(--ease);
+}
+.icon-btn svg { width: 12px; height: 12px; display: block; }
+.icon-btn:hover { color: #FFFFFF; background: rgba(48, 60, 96, 0.72); border-color: rgba(255, 255, 255, 0.34); }
+.icon-btn:active { transform: scale(0.94); }
+.icon-btn-close:hover { color: #FFFFFF; background: rgba(232, 17, 35, 0.86); border-color: rgba(255, 120, 130, 0.7); }
+
+/* ---- Chips (status and choice pills) ---- */
+.chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 24px; padding: 0 10px;
+  border: 1px solid var(--hairline); border-radius: var(--r-pill);
+  background: var(--chip);
+  color: var(--text);
+  font: 700 10px/1 var(--display); letter-spacing: 0.08em; text-transform: uppercase;
+  white-space: nowrap;
+}
+.chip.is-on, .chip[aria-pressed="true"] { color: var(--white); border-color: rgba(94, 225, 255, 0.55); background: rgba(94, 225, 255, 0.12); }
+.chip.ok { color: var(--green); border-color: rgba(79, 216, 160, 0.45); background: rgba(79, 216, 160, 0.10); }
+.chip.warn { color: var(--amber); border-color: rgba(245, 181, 68, 0.46); background: rgba(245, 181, 68, 0.10); }
+.chip.bad { color: var(--red-soft); border-color: rgba(255, 107, 129, 0.50); background: rgba(255, 107, 129, 0.12); }
+
+/* ---- Fields (KInput): 36 high, a well with a cyan caret ---- */
+.field {
+  height: 36px; padding: 0 12px;
+  border: 1px solid var(--hairline); border-radius: var(--r-2);
+  background: var(--well-bg);
+  color: var(--white);
+  caret-color: var(--cyan);
+  font: 400 13px/1 var(--mono);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.field::placeholder { color: var(--faint); }
+.field:hover { border-color: rgba(255, 255, 255, 0.28); }
+.field:focus-visible { outline: none; border-color: rgba(94, 225, 255, 0.70); box-shadow: 0 0 0 3px rgba(94, 225, 255, 0.16); }
+.field-sm { height: 28px; padding: 0 8px; font-size: 12px; }
+
+/* ---- Motion: nothing moves for prefers-reduced-motion, or while the window is hidden ---- */
+body.is-asleep *, body.is-asleep *::before, body.is-asleep *::after { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

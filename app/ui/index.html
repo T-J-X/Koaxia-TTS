@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>True Kafka TTS by TJX</title>
+<link rel="icon" href="assets/kafka_app.ico">
+<link rel="preload" href="assets/fonts/Exo2-Black.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="assets/fonts/Exo2-Bold.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="assets/fonts/JetBrainsMono-Regular.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="css/kit.css">
+<link rel="stylesheet" href="css/frame.css">
+<link rel="stylesheet" href="css/voice.css">
+<link rel="stylesheet" href="css/wow.css">
+<link rel="stylesheet" href="css/health.css">
+<link rel="stylesheet" href="css/models.css">
+<script type="module" src="js/main.js"></script>
+</head>
+<body data-state="grey" data-tab="voice">
+<div class="window" id="window">
+  <!-- The hero stage (js/hero.js fills it), the column's lens and the scrim: art only, never focused. -->
+  <div class="stage" id="stage" aria-hidden="true"></div>
+  <div class="lens" aria-hidden="true"></div>
+  <div class="scrim" aria-hidden="true"></div>
+
+  <!-- Drag the window here; caption left, window buttons right. -->
+  <div class="drag-bar" id="drag-bar" data-tauri-drag-region>
+    <span class="k-label" id="studio-caption">Voice Studio</span>
+    <div class="window-buttons" id="window-buttons">
+      <button type="button" class="icon-btn" id="btn-minimize" aria-label="Minimize" title="Minimize">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><rect x="0" y="4.25" width="10" height="1.5" rx="0.75" fill="currentColor"/></svg>
+      </button>
+      <button type="button" class="icon-btn icon-btn-close" id="btn-close" aria-label="Close" title="Close (Alt+F4)">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1,1 L9,9 M9,1 L1,9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <main class="column" id="column">
+    <header class="studio-head" id="studio-head">
+      <div class="avatar" aria-hidden="true"><img src="assets/kafka_avatar.png" alt=""></div>
+      <div class="head-text">
+        <h1 class="k-title" id="title">TRUE KAFKA TTS</h1>
+        <p class="state-row" role="status" aria-live="polite">
+          <span class="state-dot" aria-hidden="true"></span>
+          <span class="state-line" id="state-line">Checking Kafka server...</span>
+        </p>
+        <p class="k-meta" id="stats-line">Qwen 0 &#x00B7; Piper 0</p>
+      </div>
+    </header>
+
+    <div class="toolbar">
+      <nav class="capsule" role="tablist" aria-label="Sections" id="tabbar">
+        <button type="button" class="tab" role="tab" id="tab-voice" data-tab="voice" aria-controls="panel-voice" aria-selected="true" title="Voice Studio (Ctrl+1)">Voice</button>
+        <button type="button" class="tab" role="tab" id="tab-wow" data-tab="wow" aria-controls="panel-wow" aria-selected="false" tabindex="-1" title="WoW Setup (Ctrl+2)">WoW</button>
+        <button type="button" class="tab" role="tab" id="tab-health" data-tab="health" aria-controls="panel-health" aria-selected="false" tabindex="-1" title="Bridge &amp; Health (Ctrl+3)">Health</button>
+        <button type="button" class="tab" role="tab" id="tab-models" data-tab="models" aria-controls="panel-models" aria-selected="false" tabindex="-1" title="Voice Model Swapper (Ctrl+4)">Models</button>
+      </nav>
+      <!-- C3: the name field, Guide and Restart. -->
+      <div class="capsule" id="util-capsule"></div>
+    </div>
+
+    <!-- C6: the update banner. -->
+    <div class="banner-slot" id="update-banner"></div>
+
+    <!-- One empty panel per tab: js/tabs/<tab>.js builds its markup into its own section. -->
+    <div class="panels" id="panels">
+      <section class="panel" id="panel-voice" role="tabpanel" aria-labelledby="tab-voice" tabindex="0"></section>
+      <section class="panel" id="panel-wow" role="tabpanel" aria-labelledby="tab-wow" tabindex="0" hidden></section>
+      <section class="panel" id="panel-health" role="tabpanel" aria-labelledby="tab-health" tabindex="0" hidden></section>
+      <section class="panel" id="panel-models" role="tabpanel" aria-labelledby="tab-models" tabindex="0" hidden></section>
+    </div>
+
+    <footer class="footer k-meta" id="footer">
+      <div class="footer-meta"><span id="meta-wow">WoW: waiting</span><span id="meta-last">Last: none yet</span></div>
+      <a href="https://github.com/T-J-X/True-Kafka-TTS" id="footer-github" title="Open github.com/T-J-X/True-Kafka-TTS">T-J-X/True-Kafka-TTS</a>
+    </footer>
+  </main>
+
+  <div class="tjx-badge" aria-hidden="true">
+    <span class="by">BY</span>
+    <img src="assets/tjx_logo.png" alt="">
+  </div>
+</div>
+</body>
+</html>
