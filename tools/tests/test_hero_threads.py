@@ -132,7 +132,7 @@ def test_the_layout_holds_what_the_stage_needs(scene):
             assert thread["rx"] > thread["ry"] > 0
             profile = thread.get("profile")
             if profile:
-                assert len(profile) >= 16 and all(0.8 <= p <= 1.25 for p in profile)
+                assert len(profile) >= 16 and all(0.75 <= p <= 1.3 for p in profile)
         else:
             assert thread["turns"] >= 2 and thread["lights"] >= 1 and len(thread["stations"]) >= 4
     with Image.open(ASSETS / data["mask"]) as m:

@@ -13,9 +13,10 @@ window), in art pixels on the 1920x1080 art: centre x, centre y, radius x, radiu
 clockwise), seconds per turn, direction (1 or -1), the share of the ring the light covers, line width. This
 tool carries them over and goes further, from the mask:
 
-- A ring round her body gets a radius profile: its radius varies round the ring so that it keeps the same
-  room outside her silhouette at every height it passes, instead of being a plain ellipse. Small quick rings
-  round a limb or a prop keep their plain shape.
+- A ring round her body is fitted to her: centred on her at its height, its radius 1.2 times as far as she
+  reaches at each angle round it (plus a little room), so it wraps close round her silhouette instead of
+  floating beside her. Its radius varies round the ring (a radius profile). Small quick rings round a limb
+  or a prop keep their plain shape.
 - The runway figure gets a true helix: one thread that climbs round her from her thighs to her shoulders,
   its centre, width and tilt following her body at every height (rx about 1.22 times her half-width there).
 
@@ -52,8 +53,9 @@ OUT = REPO / "app" / "ui" / "heroes"
 SIZE = (1920, 1080)
 PROFILE_STEPS = 48      # radius samples round a ring
 PROFILE_HARMONICS = 3   # the profile keeps only its slow changes round the ring
-PROFILE_RANGE = (0.86, 1.16)
-HUG = 0.6              # how much of her silhouette's shape a ring follows (0: a plain ellipse)
+PROFILE_RANGE = (0.78, 1.25)
+HUG_K = (1.2, 1.26, 1.33, 1.42, 1.52, 1.6)   # a body ring's radius against her reach, closest first
+HUG_ROOM = 10.0         # and this much room (art px) between her outline and the thread
 HUG_MIN_RX = 150        # rings at least this wide go round her body and get a profile
 SOLID = 128             # mask alpha from which a pixel is her
 
@@ -232,28 +234,41 @@ def smooth_periodic(values: list[float], harmonics: int) -> list[float]:
     return out
 
 
-def hug_profile(ring: dict, mask: Mask) -> list[float] | None:
-    """The radius scale round a body ring that follows her silhouette: at each angle, how far she reaches on
-    that side at the height the ring passes there, against her mean reach round the ring."""
+def reach_round(ring: dict, mask: Mask, a: float, limit: float) -> float:
+    """How far she reaches from the ring's axis on the side of angle a, at the height the ring passes there
+    (averaged over a band 8 px high); between the two sides at the front and back of the ring."""
+    v = ring["ry"] * math.sin(a)
+    band = [v - 4, v, v + 4]
+    right = sum(mask.reach(ring["cx"], ring["cy"], ring["tilt"], b, 1, limit) for b in band) / 3
+    left = sum(mask.reach(ring["cx"], ring["cy"], ring["tilt"], b, -1, limit) for b in band) / 3
+    c = math.cos(a)
+    return right * (1 + c) / 2 + left * (1 - c) / 2
+
+
+def hug_ring(ring: dict, mask: Mask) -> dict | None:
+    """A body ring fitted to her: centred on her at its height, and at each angle HUG_K times as far out as
+    she reaches there plus HUG_ROOM px, so it wraps close round her silhouette instead of floating beside her.
+    It keeps its height, tilt and shape (ry to rx). Looser (up to 1.6 times) while it would not show round
+    her (shows_round_her); None if even that does not."""
     limit = ring["rx"] * 1.5
-    reach = []
-    for i in range(PROFILE_STEPS):
-        a = 2 * math.pi * i / PROFILE_STEPS
-        v = ring["ry"] * math.sin(a)
-        band = [v - 4, v, v + 4]
-        right = sum(mask.reach(ring["cx"], ring["cy"], ring["tilt"], b, 1, limit) for b in band) / 3
-        left = sum(mask.reach(ring["cx"], ring["cy"], ring["tilt"], b, -1, limit) for b in band) / 3
-        c = math.cos(a)
-        reach.append(right * (1 + c) / 2 + left * (1 - c) / 2)
-    mean = sum(reach) / len(reach)
-    if mean < ring["rx"] * 0.2:
+    t = math.radians(ring["tilt"])
+    right = mask.reach(ring["cx"], ring["cy"], ring["tilt"], 0.0, 1, limit)
+    left = mask.reach(ring["cx"], ring["cy"], ring["tilt"], 0.0, -1, limit)
+    fitted = dict(ring)
+    if min(right, left) > 0.15 * ring["rx"]:
+        shift = (right - left) / 2
+        fitted["cx"] = round(ring["cx"] + shift * math.cos(t), 1)
+        fitted["cy"] = round(ring["cy"] + shift * math.sin(t), 1)
+    reach = [reach_round(fitted, mask, 2 * math.pi * i / PROFILE_STEPS, limit) for i in range(PROFILE_STEPS)]
+    if sum(reach) / len(reach) < ring["rx"] * 0.2:
         return None   # she is hardly on this ring's line: nothing to follow
-    raw = smooth_periodic([r / mean for r in reach], PROFILE_HARMONICS)
-    # Follow her shape a little less each time the ring would stop going round her (shows_round_her).
-    for hug in (HUG, HUG * 0.75, HUG * 0.5, HUG * 0.25):
-        profile = [round(min(max(1 + hug * (p - 1), PROFILE_RANGE[0]), PROFILE_RANGE[1]), 3) for p in raw]
-        if not shows_round_her({**ring, "profile": profile}, mask):
-            return profile
+    for k in HUG_K:
+        target = smooth_periodic([k * r + HUG_ROOM for r in reach], PROFILE_HARMONICS)
+        rx = min(max(sum(target) / len(target), 0.7 * ring["rx"]), 1.15 * ring["rx"])
+        candidate = {**fitted, "rx": round(rx, 1), "ry": round(ring["ry"] * rx / ring["rx"], 1),
+                     "profile": [round(min(max(v / rx, PROFILE_RANGE[0]), PROFILE_RANGE[1]), 3) for v in target]}
+        if not shows_round_her(candidate, mask):
+            return candidate
     return None
 
 
@@ -269,9 +284,7 @@ def make_ring(spec: str, index: int, scene: str, mask: Mask) -> dict:
         "phase": round((0.2 + 0.1 * index) % 1.0, 3),
     }
     if ring["rx"] >= HUG_MIN_RX:
-        profile = hug_profile(ring, mask)
-        if profile:
-            ring["profile"] = profile
+        ring = hug_ring(ring, mask) or ring
     return ring
 
 
