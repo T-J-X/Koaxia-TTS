@@ -10,7 +10,12 @@
 //!
 //! The paths here are Windows paths held as text (the tests run on Linux too): both `\` and `/` separate.
 
-use std::collections::BTreeMap;
+/// One app: the mutex a second start finds, the event it sets to show the first app's window, and the
+/// event the installer sets to close it (`$AppMutexName`, `$AppShowEventName`, `$AppExitEventName` in
+/// `install/common.ps1`).
+pub const APP_MUTEX: &str = r"Local\KafkaTTS-App";
+pub const SHOW_EVENT: &str = r"Local\KafkaTTS-App-Show";
+pub const EXIT_EVENT: &str = r"Local\KafkaTTS-App-Exit";
 
 /// The server's script: a process whose command line names it is the server (`Get-KafkaServerProcesses`).
 pub const SERVER_SCRIPT: &str = "kafka_server.py";
@@ -143,20 +148,6 @@ impl Files for RealFiles {
     }
 }
 
-/// A file system in memory, for tests: path (with `\`) -> contents. `/` in a path asked for reads as `\`,
-/// as Windows reads it.
-#[derive(Default)]
-pub struct FakeFiles(pub BTreeMap<String, String>);
-
-impl Files for FakeFiles {
-    fn exists(&self, path: &str) -> bool {
-        self.0.contains_key(&path.replace('/', "\\"))
-    }
-    fn read(&self, path: &str) -> Option<String> {
-        self.0.get(&path.replace('/', "\\")).cloned()
-    }
-}
-
 /// `Get-BasePythonw`: the interpreter a venv's `Scripts\pythonw.exe` starts (`home` in the venv's
 /// `pyvenv.cfg`, two folders up, with the same file name), when it is there.
 pub fn base_pythonw(venv_pythonw: &str, fs: &impl Files) -> Option<String> {
@@ -224,6 +215,21 @@ fn join(dir: &str, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
+
+    /// A file system in memory, for tests: path (with `\`) -> contents. `/` in a path asked for reads as `\`,
+    /// as Windows reads it.
+    #[derive(Default)]
+    struct FakeFiles(BTreeMap<String, String>);
+
+    impl Files for FakeFiles {
+        fn exists(&self, path: &str) -> bool {
+            self.0.contains_key(&path.replace('/', "\\"))
+        }
+        fn read(&self, path: &str) -> Option<String> {
+            self.0.get(&path.replace('/', "\\")).cloned()
+        }
+    }
 
     const VENV_PYW: &str = r"C:\Kafka\venv\Scripts\pythonw.exe";
     const BASE_PYW: &str = r"C:\Python312\pythonw.exe";

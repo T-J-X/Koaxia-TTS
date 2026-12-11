@@ -11,8 +11,9 @@ pub const APP_LOG: &str = "app.log";
 pub const QUIT_FLAG: &str = "app-quit.flag";
 /// The server's lexicon, in the install folder's `server` folder (Edit lexicon opens it).
 pub const LEXICON: &str = "lexicon.txt";
-/// The server's record of load tries that did not end well (`server/kafkatts/httpd.py`), in the log folder:
-/// removed when the server is started on purpose, so that it loads at once (`Clear-LoadTries`).
+/// The server's record of load tries that did not end well (`server/kafkatts/httpd.py`), in its state folder
+/// (the data folder: `kafka_server.py` keeps it beside its log): removed when the server is started on
+/// purpose, so that it loads at once (`Clear-LoadTries`).
 pub const RESTARTS_FILE: &str = "restarts.txt";
 /// `app.log` is moved to `app.log.1` when it grows past this (`Write-AppLog`).
 pub const APP_LOG_LIMIT: u64 = 200_000;
@@ -44,27 +45,12 @@ pub fn local_appdata() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// The server's log folder: `KAFKA_TTS_LOG_DIR` when set, else [`data_dir`] (`Get-LogDir`).
-pub fn log_dir() -> PathBuf {
-    log_dir_from(std::env::var_os("KAFKA_TTS_LOG_DIR"), data_dir())
-}
-
-/// [`log_dir`] with the environment passed in, for tests.
-pub fn log_dir_from(log_dir: Option<OsString>, data_dir: PathBuf) -> PathBuf {
-    log_dir.filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or(data_dir)
-}
-
 pub fn app_log(data_dir: &Path) -> PathBuf {
     data_dir.join(APP_LOG)
 }
 
 pub fn quit_flag(data_dir: &Path) -> PathBuf {
     data_dir.join(QUIT_FLAG)
-}
-
-/// Whether the app was quit on purpose (the flag is there).
-pub fn quit_flag_is_set(data_dir: &Path) -> bool {
-    quit_flag(data_dir).is_file()
 }
 
 /// `Set-AppQuitFlag`: leaves the flag, so that nothing starts the server again until the app is opened.
@@ -80,8 +66,8 @@ pub fn clear_quit_flag(data_dir: &Path) -> std::io::Result<()> {
 }
 
 /// `Clear-LoadTries`: the server loads at once when started on purpose.
-pub fn clear_load_tries(log_dir: &Path) -> std::io::Result<()> {
-    remove_if_there(&log_dir.join(RESTARTS_FILE))
+pub fn clear_load_tries(data_dir: &Path) -> std::io::Result<()> {
+    remove_if_there(&data_dir.join(RESTARTS_FILE))
 }
 
 fn remove_if_there(path: &Path) -> std::io::Result<()> {
@@ -163,14 +149,6 @@ mod tests {
         assert_eq!(quit_flag(&dir), base.join("KafkaTTS").join("app-quit.flag"));
     }
 
-    #[test]
-    fn log_dir_follows_the_server() {
-        let data = PathBuf::from("data");
-        assert_eq!(log_dir_from(None, data.clone()), data);
-        assert_eq!(log_dir_from(Some(OsString::new()), data.clone()), data);
-        assert_eq!(log_dir_from(Some("logs".into()), data), PathBuf::from("logs"));
-    }
-
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("kafka-paths-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -180,14 +158,14 @@ mod tests {
     #[test]
     fn the_quit_flag_is_set_and_cleared() {
         let dir = scratch("flag");
-        assert!(!quit_flag_is_set(&dir));
+        assert!(!quit_flag(&dir).exists());
         clear_quit_flag(&dir).unwrap(); // nothing there: fine
         set_quit_flag(&dir, "2026-12-11 10:00:00").unwrap();
-        assert!(quit_flag_is_set(&dir));
+        assert!(quit_flag(&dir).is_file());
         let text = std::fs::read_to_string(quit_flag(&dir)).unwrap();
         assert!(text.starts_with("True Kafka TTS was quit at 2026-12-11 10:00:00;") && text.ends_with("\r\n"));
         clear_quit_flag(&dir).unwrap();
-        assert!(!quit_flag_is_set(&dir));
+        assert!(!quit_flag(&dir).exists());
         std::fs::write(dir.join(RESTARTS_FILE), "x").unwrap();
         clear_load_tries(&dir).unwrap();
         assert!(!dir.join(RESTARTS_FILE).exists());

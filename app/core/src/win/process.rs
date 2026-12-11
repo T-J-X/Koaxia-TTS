@@ -152,7 +152,7 @@ mod tests {
     fn finds_a_process_and_its_command_line() {
         let mut child = std::process::Command::new("cmd.exe")
             .args(["/d", "/c", "ping -n 30 127.0.0.1 >nul & rem kafka_marker"])
-            .creation_flags(0x0800_0000)
+            .creation_flags(crate::win::CREATE_NO_WINDOW)
             .spawn()
             .unwrap();
         let pid = child.id();

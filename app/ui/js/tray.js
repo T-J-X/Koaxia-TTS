@@ -1,10 +1,11 @@
-// The tray menu window (tray.html). The host (app/shell/src/tray.rs) says when to open and in which mode
-// ('tray://open': { mode: 'menu' | 'confirm' }); this page draws itself from tray_state, tells the host its
-// size (tray_layout), and the host places, shows and focuses the window. Choosing an item is tray_action;
+// The tray menu window (tray.html). The host (app/shell/src/tray.rs) makes this window the first time the menu
+// or the quit question is wanted (the page then draws itself from tray_state), and after that sends what to
+// draw with 'tray://open'. The page tells the host its size (tray_layout), and the host places, shows and
+// focuses the window. Choosing an item is tray_action;
 // Esc and a click elsewhere hide it (tray_hide; the host hides it on focus loss itself). The quit question
 // answers with quit_app({ confirmed: true, dontAskAgain }).
 
-import { call, listen, inApp } from './api.js';
+import { call, listen } from './api.js';
 
 const $ = (id) => document.getElementById(id);
 let mode = 'menu';
@@ -38,11 +39,10 @@ function render(view) {
   $('tray-line').title = view.state_line;
   const list = $('tray-items');
   list.replaceChildren();
-  // The hairline over the first item is drawn above the menu (tray.html): a menu starts with an item.
-  view.items.forEach((entry, i) => {
-    if (entry.rule_before && i > 0) list.append(rule());
+  for (const entry of view.items) {
+    if (entry.rule_before) list.append(rule());
     list.append(item(entry));
-  });
+  }
   if (mode === 'confirm') $('confirm-again').checked = false;
 }
 
@@ -56,11 +56,9 @@ function focusFirst() {
   else $('tray-items').focus();
 }
 
-/** Draws the mode asked for and hands the host its size (the card and its 10px clear margin). */
-async function open(asked) {
-  const view = await call('tray_state');
-  if (asked) view.mode = asked;
-  render(view);
+/** Draws `view` (or what tray_state says) and hands the host its size (the card and its 10px margin). */
+async function open(view) {
+  render(view || (await call('tray_state')));
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const card = mode === 'confirm' ? $('confirm-card') : $('menu-card');
   const box = card.getBoundingClientRect();
@@ -121,13 +119,18 @@ function wire() {
       list[to].focus();
     }
   });
-  // Shown by the host: the first item (or Quit in the question) takes the keyboard.
+  // Shown by the host: the menu (or the question) takes the keyboard. Without the focus (Windows can refuse
+  // it), the item under the pointer still lights (tray.css, body.is-unfocused).
   window.addEventListener('focus', () => {
+    document.body.classList.remove('is-unfocused');
     if (!document.activeElement || document.activeElement === document.body) focusFirst();
   });
+  window.addEventListener('blur', () => document.body.classList.add('is-unfocused'));
+  if (!document.hasFocus()) document.body.classList.add('is-unfocused');
 }
 
+const show = (view) => open(view).catch((err) => console.error('tray open', err));
 wire();
-listen('tray://open', (payload) => open(payload && payload.mode).catch((err) => console.error('tray open', err)));
-// A preview draws itself at once (tray.html?mode=menu|confirm&state=...).
-if (!inApp) open(new URLSearchParams(location.search).get('mode') || 'menu').catch((err) => console.error('tray open', err));
+listen('tray://open', show);
+// Just made by the host, or a preview (tray.html?mode=menu|confirm&state=...): draw at once.
+show();

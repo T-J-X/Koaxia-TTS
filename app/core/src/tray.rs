@@ -2,9 +2,7 @@
 //! items and place on screen, and the one-time balloon. A port of `Get-TrayImage`, `New-TrayMenu`,
 //! `Show-TrayMenu` and `Hide-AppWindow` in `install/helper-ui.ps1`. The window itself is `app/ui/tray.html`.
 
-use serde::Serialize;
-
-use crate::health::StateColour;
+use serde::{Deserialize, Serialize};
 
 /// Windows takes at most this many characters in a tray tip (more and the call fails).
 pub const MAX_TIP_CHARS: usize = 63;
@@ -13,29 +11,18 @@ pub const MAX_TIP_CHARS: usize = 63;
 pub const BALLOON_TITLE: &str = "True Kafka TTS is still running";
 pub const BALLOON_TEXT: &str = "Kafka's voice keeps working in WoW. Click the tray icon to open the app; right-click it to quit.";
 
-/// The ring picture for a state: `kafka_ring_<colour>.png` in `install/assets`.
-pub fn ring_colour(colour: StateColour) -> &'static str {
-    match colour {
-        StateColour::Green => "green",
-        StateColour::Amber => "amber",
-        StateColour::Red => "red",
-        StateColour::Grey => "grey",
-    }
-}
-
 /// The menu's header: `TRUE KAFKA TTS  ·  ALPHA 0.12.2`, or the name alone when the kit's version is not
 /// known.
 pub fn menu_header(kit_version: &str) -> String {
-    let kit = kit_version.trim();
-    if kit.is_empty() {
-        "TRUE KAFKA TTS".into()
-    } else {
-        format!("TRUE KAFKA TTS  \u{00B7}  {}", kit.to_uppercase())
+    let name = crate::PRODUCT_NAME.to_uppercase();
+    match kit_version.trim() {
+        "" => name,
+        kit => format!("{name}  \u{00B7}  {}", kit.to_uppercase()),
     }
 }
 
-/// What a menu item does (the page sends its id back with `tray_action`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+/// What a menu item does. Its id is its snake_case name; the page sends it back with `tray_action`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TrayItem {
     Open,
@@ -60,23 +47,6 @@ impl TrayItem {
         TrayItem::Quit,
     ];
 
-    pub fn id(self) -> &'static str {
-        match self {
-            TrayItem::Open => "open",
-            TrayItem::TestVoice => "test_voice",
-            TrayItem::Server => "server",
-            TrayItem::FreeVram => "free_vram",
-            TrayItem::CheckUpdates => "check_updates",
-            TrayItem::Doctor => "doctor",
-            TrayItem::Logs => "logs",
-            TrayItem::Quit => "quit",
-        }
-    }
-
-    pub fn from_id(id: &str) -> Option<TrayItem> {
-        TrayItem::ALL.into_iter().find(|item| item.id() == id)
-    }
-
     /// The item's words; the server item says Start while no server answers.
     pub fn label(self, server_online: bool) -> &'static str {
         match self {
@@ -92,16 +62,16 @@ impl TrayItem {
         }
     }
 
-    /// A hairline goes before these (after the header, and before Quit).
+    /// A hairline goes before Quit (the one under the header is the page's own).
     pub fn rule_before(self) -> bool {
-        matches!(self, TrayItem::Open | TrayItem::Quit)
+        self == TrayItem::Quit
     }
 }
 
 /// One menu item as the page draws it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MenuItem {
-    pub id: &'static str,
+    pub id: TrayItem,
     pub label: &'static str,
     /// Open is bold.
     pub strong: bool,
@@ -113,7 +83,7 @@ pub fn menu_items(server_online: bool) -> Vec<MenuItem> {
     TrayItem::ALL
         .into_iter()
         .map(|item| MenuItem {
-            id: item.id(),
+            id: item,
             label: item.label(server_online),
             strong: item == TrayItem::Open,
             rule_before: item.rule_before(),
@@ -195,7 +165,7 @@ pub fn downscale_rgba(rgba: &[u8], width: u32, height: u32, size: u32) -> Vec<u8
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::health;
+    use crate::health::{self, StateColour};
     use serde_json::json;
 
     const SCREEN: Area = Area {
@@ -232,14 +202,6 @@ mod tests {
     }
 
     #[test]
-    fn the_icon_is_the_ring_of_the_state() {
-        assert_eq!(ring_colour(StateColour::Green), "green");
-        assert_eq!(ring_colour(StateColour::Amber), "amber");
-        assert_eq!(ring_colour(StateColour::Red), "red");
-        assert_eq!(ring_colour(StateColour::Grey), "grey");
-    }
-
-    #[test]
     fn the_menu_reads_as_the_wpf_one() {
         assert_eq!(
             menu_header("Alpha 0.12.2"),
@@ -263,18 +225,37 @@ mod tests {
         assert_eq!(menu_items(false)[2].label, "Start server");
         let items = menu_items(true);
         assert!(items[0].strong && items.iter().filter(|i| i.strong).count() == 1);
+        let ruled: Vec<_> = items
+            .iter()
+            .filter(|i| i.rule_before)
+            .map(|i| i.id)
+            .collect();
+        assert_eq!(ruled, [TrayItem::Quit]);
+        // The ids the page sends back: snake_case names, and nothing else.
+        let ids: Vec<_> = TrayItem::ALL
+            .iter()
+            .map(|i| serde_json::to_value(i).unwrap())
+            .collect();
         assert_eq!(
-            items
-                .iter()
-                .filter(|i| i.rule_before)
-                .map(|i| i.id)
-                .collect::<Vec<_>>(),
-            ["open", "quit"]
+            ids,
+            [
+                "open",
+                "test_voice",
+                "server",
+                "free_vram",
+                "check_updates",
+                "doctor",
+                "logs",
+                "quit"
+            ]
         );
         for item in TrayItem::ALL {
-            assert_eq!(TrayItem::from_id(item.id()), Some(item));
+            assert_eq!(
+                serde_json::from_value::<TrayItem>(serde_json::to_value(item).unwrap()).unwrap(),
+                item
+            );
         }
-        assert_eq!(TrayItem::from_id("format_c"), None);
+        assert!(serde_json::from_str::<TrayItem>("\"format_c\"").is_err());
     }
 
     #[test]

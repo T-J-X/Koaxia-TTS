@@ -49,12 +49,13 @@ pub struct AppInfo {
 #[tauri::command(async)]
 fn app_info(host: State<'_, HostState>) -> AppInfo {
     let kit_tag = version::installed_kit_tag(&host.install_dir, &paths::local_appdata());
+    let kit_version = host.kit_version().to_string();
     AppInfo {
         name: kafka_app_core::PRODUCT_NAME,
         author: kafka_app_core::AUTHOR,
         github: kafka_app_core::GITHUB_URL,
         app_version: kafka_app_core::APP_VERSION,
-        kit_version: version::format_kit_version(&kit_tag),
+        kit_version,
         kit_tag,
         port: host.client.port(),
         data_dir: paths::data_dir(),
@@ -173,10 +174,8 @@ fn tray_layout<R: Runtime>(app: AppHandle<R>, width: f64, height: f64) -> Result
 
 /// A tray menu item chosen, by its id.
 #[tauri::command(async)]
-fn tray_action<R: Runtime>(app: AppHandle<R>, id: String) -> Result<(), String> {
-    let item = kafka_app_core::tray::TrayItem::from_id(&id).ok_or_else(|| format!("no tray item {id:.40}"))?;
-    tray::action(&app, item);
-    Ok(())
+fn tray_action<R: Runtime>(app: AppHandle<R>, id: kafka_app_core::tray::TrayItem) {
+    tray::action(&app, id);
 }
 
 /// Hides the tray menu window (Esc, Keep running).

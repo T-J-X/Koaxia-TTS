@@ -153,7 +153,7 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    use crate::win::CREATE_NO_WINDOW;
 
     /// A process that runs a while and starts a child of its own (cmd -> ping).
     fn long_runner() -> Child {

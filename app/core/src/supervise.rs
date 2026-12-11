@@ -1,5 +1,5 @@
-//! When to start the server again, and when Quit asks first: pure policy with the clock passed in. A port of
-//! `Update-TrayState` and `Invoke-AppQuit` in `install/helper-ui.ps1`.
+//! When to start the server again: pure policy with the clock passed in. A port of `Update-TrayState` in
+//! `install/helper-ui.ps1`.
 //!
 //! While the app runs, a server down for 20 s and not started in the last 5 minutes is started again: a
 //! server takes a while to listen, and one that will not start is not started over and over.
@@ -32,6 +32,13 @@ impl Supervision {
         self.down_since = None;
     }
 
+    /// Whether the app started the server less than `within` ago (a start from Restart that the poll did not
+    /// see yet).
+    pub fn started_within(&self, now: Instant, within: Duration) -> bool {
+        self.started_at
+            .is_some_and(|at| now.saturating_duration_since(at) < within)
+    }
+
     /// One health poll: `up` says whether the server answered. True when the app should start it now; the
     /// caller then calls [`Supervision::started`].
     pub fn observe(&mut self, now: Instant, up: bool) -> bool {
@@ -46,11 +53,6 @@ impl Supervision {
             .is_none_or(|at| now.saturating_duration_since(at) >= NOT_STARTED_WITHIN);
         down_long_enough && not_started_lately
     }
-}
-
-/// Quit asks first while WoW runs, unless the player said not to ask again (`QuitWithoutAsking`).
-pub fn ask_before_quit(wow_running: bool, quit_without_asking: bool) -> bool {
-    wow_running && !quit_without_asking
 }
 
 #[cfg(test)]
@@ -116,10 +118,12 @@ mod tests {
     }
 
     #[test]
-    fn quit_asks_only_while_wow_runs() {
-        assert!(ask_before_quit(true, false));
-        assert!(!ask_before_quit(true, true));
-        assert!(!ask_before_quit(false, false));
-        assert!(!ask_before_quit(false, true));
+    fn a_start_just_made_is_seen() {
+        let t0 = Instant::now();
+        let mut s = Supervision::new();
+        assert!(!s.started_within(t0, 10 * S));
+        s.started(t0);
+        assert!(s.started_within(t0 + 9 * S, 10 * S));
+        assert!(!s.started_within(t0 + 10 * S, 10 * S));
     }
 }

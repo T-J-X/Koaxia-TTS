@@ -63,11 +63,16 @@ fn balloon_on(hwnd: isize, uid: u32, title: &str, text: &str) -> bool {
 
 type Callback = Box<dyn Fn() + Send + Sync + 'static>;
 
-/// Calls `on_click` when the balloon of the tray icon whose window is `hwnd` is clicked. `callback_message`
-/// is the message the icon reports with (its `uCallbackMessage`). Must be called on the thread that owns the
-/// window. The callback lives as long as the process (one icon, one subclass).
-pub fn on_balloon_click(hwnd: isize, callback_message: u32, on_click: Callback) -> bool {
-    let data = Box::into_raw(Box::new((callback_message, on_click)));
+/// The message the tray library (tray-icon 0.27, pinned in Cargo.lock) has its icon report events with
+/// (its `uCallbackMessage`). The library does not report a balloon click, so it is heard on this message.
+/// With [`show_balloon`]'s search for the icon's number, this is all the app relies on of the library's
+/// insides; a newer tray-icon must be checked against both.
+pub const TRAY_ICON_0_27_CALLBACK_MESSAGE: u32 = 6002;
+
+/// Calls `on_click` when the balloon of the tray icon whose window is `hwnd` is clicked. Must be called on
+/// the thread that owns the window. The callback lives as long as the process (one icon, one subclass).
+pub fn on_balloon_click(hwnd: isize, on_click: Callback) -> bool {
+    let data = Box::into_raw(Box::new((TRAY_ICON_0_27_CALLBACK_MESSAGE, on_click)));
     // SAFETY: `data` stays valid for the process's life (never freed); the window belongs to this thread.
     let ok =
         unsafe { SetWindowSubclass(hwnd as HWND, Some(subclass), 0x4B41_464B, data as usize) != 0 };

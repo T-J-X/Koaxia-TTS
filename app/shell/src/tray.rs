@@ -2,14 +2,14 @@
 //! popup menu, so hover always shows in dark and light Windows. The icon is the ring of the state
 //! (`kafka_ring_<colour>.png`); a click opens the app, a right-click opens the menu at the pointer. The menu
 //! window takes the focus when shown and hides when it loses it (or on Esc). The same window asks before
-//! quitting while WoW runs (its `confirm` mode), in the middle of the screen.
+//! quitting while WoW runs (its `confirm` mode), in the middle of the screen. The window is made the first
+//! time it is needed, so an app that sits in the tray has no WebView2 at all.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use kafka_app_core::health::StateColour;
 use kafka_app_core::tray::{self as tray_core, Area, MenuItem, TrayItem};
-use kafka_app_core::version;
 use serde::Serialize;
 use tauri::image::Image;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -18,20 +18,16 @@ use tauri::{
     WebviewWindowBuilder,
 };
 
-use crate::host::{self, HostState};
+use crate::host::{self, HostState, lock};
 
 /// The tray menu window's label.
 pub const MENU: &str = "tray";
 /// The tray icon's id.
 const ICON_ID: &str = "main";
-/// What the menu page hears when it is to show: `{ mode: "menu" | "confirm" }`. It draws itself, then calls
-/// `tray_layout` with its size, and the host places and shows the window.
+/// What the menu page hears when it is to show: the [`TrayView`] to draw. It draws it, then calls
+/// `tray_layout` with its size, and the host places and shows the window. (Made just now, the page asks
+/// for the view itself with `tray_state`.)
 pub const OPEN_EVENT: &str = "tray://open";
-
-/// The message the tray library (tray-icon 0.27, pinned in Cargo.lock) reports its icon's events with: the
-/// balloon's click is heard on it.
-#[cfg(windows)]
-const ICON_CALLBACK_MESSAGE: u32 = 6002;
 
 const RINGS: [(StateColour, &[u8]); 4] = [
     (
@@ -79,21 +75,12 @@ pub enum Mode {
     Confirm,
 }
 
+/// Where the window goes: at the pointer (physical pixels) or, without one, in the middle of the work area.
 #[derive(Clone, Copy)]
-enum Anchor {
-    /// At the pointer (physical pixels), in that monitor's work area.
-    Pointer {
-        x: i32,
-        y: i32,
-        work: Area,
-        scale: f64,
-    },
-    /// In the middle of a work area.
-    Centre { work: Area, scale: f64 },
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+struct Anchor {
+    pointer: Option<(i32, i32)>,
+    work: Area,
+    scale: f64,
 }
 
 /// The ring for a state, 32 px.
@@ -101,11 +88,8 @@ fn ring(colour: StateColour) -> Option<Image<'static>> {
     let (_, bytes) = RINGS.iter().find(|(c, _)| *c == colour)?;
     let image = Image::from_bytes(bytes).ok()?;
     let px = tray_core::ICON_PX;
-    Some(Image::new_owned(
-        tray_core::downscale_rgba(image.rgba(), image.width(), image.height(), px),
-        px,
-        px,
-    ))
+    let rgba = tray_core::downscale_rgba(image.rgba(), image.width(), image.height(), px);
+    Some(Image::new_owned(rgba, px, px))
 }
 
 fn cached_ring<R: Runtime>(app: &AppHandle<R>, colour: StateColour) -> Option<Image<'static>> {
@@ -123,7 +107,7 @@ fn cached_ring<R: Runtime>(app: &AppHandle<R>, colour: StateColour) -> Option<Im
 pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     app.manage(TrayState::default());
     let mut builder = TrayIconBuilder::with_id(ICON_ID)
-        .tooltip("True Kafka TTS")
+        .tooltip(kafka_app_core::PRODUCT_NAME)
         .show_menu_on_left_click(false);
     if let Some(icon) =
         cached_ring(app, StateColour::Grey).or_else(|| app.default_window_icon().cloned())
@@ -154,12 +138,10 @@ pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         let hwnd = tray.with_inner_tray_icon(move |inner| {
             let hwnd = inner.window_handle() as isize;
             let app = handle.clone();
-            let hooked = kafka_app_core::win::notify::on_balloon_click(
+            if !kafka_app_core::win::notify::on_balloon_click(
                 hwnd,
-                ICON_CALLBACK_MESSAGE,
                 Box::new(move || host::show_main(&app)),
-            );
-            if !hooked {
+            ) {
                 host::log("the tray balloon cannot open the app (no subclass)");
             }
             hwnd
@@ -242,11 +224,11 @@ pub fn balloon<R: Runtime>(app: &AppHandle<R>, title: &str, text: &str) -> bool 
 
 // ---- The menu window ----------------------------------------------------------------------------------------
 
-/// The menu window, made hidden at start: frameless, transparent round its glass card, on top, not in the
-/// taskbar. The page sizes it (`tray_layout`).
-pub fn create_menu_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+/// The menu window: frameless, transparent round its glass card, on top, not in the taskbar, hidden until
+/// the page has drawn itself and asked for its size (`tray_layout`).
+fn make_menu_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     WebviewWindowBuilder::new(app, MENU, WebviewUrl::App("tray.html".into()))
-        .title("True Kafka TTS")
+        .title(kafka_app_core::PRODUCT_NAME)
         .inner_size(268.0, 420.0)
         .resizable(false)
         .maximizable(false)
@@ -258,12 +240,12 @@ pub fn create_menu_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .skip_taskbar(true)
         .visible(false)
         .focused(true)
-        .build()?;
-    Ok(())
+        .build()
+        .map(drop)
 }
 
 /// What the menu page draws.
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct TrayView {
     mode: Mode,
     /// `TRUE KAFKA TTS  ·  ALPHA 0.12.2`
@@ -275,17 +257,13 @@ pub struct TrayView {
 
 pub fn view<R: Runtime>(app: &AppHandle<R>) -> TrayView {
     let state = app.state::<HostState>();
-    let (status, online) = state.life.status();
-    let kit = version::format_kit_version(&version::installed_kit_tag(
-        &state.install_dir,
-        &kafka_app_core::paths::local_appdata(),
-    ));
+    let status = state.life.status();
     TrayView {
         mode: lock(&app.state::<TrayState>().menu).mode,
-        header: tray_core::menu_header(&kit),
+        header: tray_core::menu_header(state.kit_version()),
         colour: status.colour,
+        items: tray_core::menu_items(status.online),
         state_line: status.state_line,
-        items: tray_core::menu_items(online),
     }
 }
 
@@ -317,9 +295,8 @@ pub fn show_menu<R: Runtime>(app: &AppHandle<R>) {
     open(
         app,
         Mode::Menu,
-        Anchor::Pointer {
-            x: pointer.x as i32,
-            y: pointer.y as i32,
+        Anchor {
+            pointer: Some((pointer.x as i32, pointer.y as i32)),
             work,
             scale,
         },
@@ -339,7 +316,15 @@ pub fn ask_quit<R: Runtime>(app: &AppHandle<R>) {
     let Some((work, scale)) = work_at(app, at.0, at.1) else {
         return;
     };
-    open(app, Mode::Confirm, Anchor::Centre { work, scale });
+    open(
+        app,
+        Mode::Confirm,
+        Anchor {
+            pointer: None,
+            work,
+            scale,
+        },
+    );
 }
 
 fn open<R: Runtime>(app: &AppHandle<R>, mode: Mode, anchor: Anchor) {
@@ -349,30 +334,42 @@ fn open<R: Runtime>(app: &AppHandle<R>, mode: Mode, anchor: Anchor) {
         menu.mode = mode;
         menu.anchor = Some(anchor);
     }
-    let _ = app.emit_to(MENU, OPEN_EVENT, serde_json::json!({ "mode": mode }));
+    if app.get_webview_window(MENU).is_some() {
+        let _ = app.emit_to(MENU, OPEN_EVENT, view(app));
+        return;
+    }
+    // The first time: made off the main thread (this may run in the tray icon's event handler, and making a
+    // window there would wait on itself). The page draws itself from tray_state once it has loaded.
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = make_menu_window(&app) {
+            host::log(&format!("no tray menu window: {e}"));
+        }
+    });
 }
 
-/// The page has drawn itself at `width` x `height` (CSS pixels): size the window, place it, show it, and give
-/// it the focus (so a click anywhere else closes it, as a menu does).
+/// The page has drawn itself at `width` x `height` (CSS pixels): place the window, size it, show it, and
+/// give it the focus (so a click anywhere else closes it, as a menu does).
 pub fn layout<R: Runtime>(app: &AppHandle<R>, width: f64, height: f64) {
     let Some(w) = app.get_webview_window(MENU) else {
         return;
     };
-    let anchor = lock(&app.state::<TrayState>().menu).anchor.take();
-    let Some(anchor) = anchor else { return };
-    let (width, height) = (width.clamp(120.0, 640.0), height.clamp(80.0, 720.0));
-    let scale = match anchor {
-        Anchor::Pointer { scale, .. } | Anchor::Centre { scale, .. } => scale,
+    let Some(Anchor {
+        pointer,
+        work,
+        scale,
+    }) = lock(&app.state::<TrayState>().menu).anchor.take()
+    else {
+        return;
     };
+    let (width, height) = (width.clamp(120.0, 640.0), height.clamp(80.0, 720.0));
     let size = (
         (width * scale).round() as i32,
         (height * scale).round() as i32,
     );
-    let (x, y) = match anchor {
-        Anchor::Pointer { x, y, work, scale } => {
-            tray_core::menu_position((x, y), size, work, (10.0 * scale).round() as i32)
-        }
-        Anchor::Centre { work, .. } => tray_core::centred(size, work),
+    let (x, y) = match pointer {
+        Some(at) => tray_core::menu_position(at, size, work, (10.0 * scale).round() as i32),
+        None => tray_core::centred(size, work),
     };
     // Placed first, then sized in the target monitor's pixels: a window moved onto a monitor of another
     // scale would otherwise be sized for the one it came from.
@@ -405,9 +402,7 @@ pub fn on_menu_blur<R: Runtime>(app: &AppHandle<R>) {
 
 /// A menu item chosen (`New-TrayMenu`'s handlers). Errors go to `app.log`, never up.
 pub fn action<R: Runtime>(app: &AppHandle<R>, item: TrayItem) {
-    if item != TrayItem::Quit {
-        hide_menu(app);
-    }
+    hide_menu(app);
     let install_dir = app.state::<HostState>().install_dir.clone();
     match item {
         TrayItem::Open => host::show_main(app),
@@ -426,7 +421,6 @@ pub fn action<R: Runtime>(app: &AppHandle<R>, item: TrayItem) {
         TrayItem::Doctor => host::run_kit_cmd(&install_dir, "Kafka Doctor.cmd"),
         TrayItem::Logs => host::open_logs_folder(),
         TrayItem::Quit => {
-            hide_menu(app);
             host::request_quit(app, false, false);
         }
     }

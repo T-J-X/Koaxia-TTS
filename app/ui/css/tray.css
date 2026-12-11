@@ -52,6 +52,8 @@ body[data-state="red"] { --state-ink: var(--state-red); --state-glow: rgba(255, 
 .tray-item.btn-quiet:hover:not(:disabled) { color: var(--text); background: transparent; }
 .tray-item.btn-quiet:focus:not(:disabled) { color: #FFFFFF; background: rgba(213, 220, 235, 0.12); }
 .tray-item:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
+/* Without the window's focus (Windows may refuse it) :focus cannot match: the pointer's item lights instead. */
+body.is-unfocused .tray-item.btn-quiet:hover:not(:disabled) { color: #FFFFFF; background: rgba(213, 220, 235, 0.12); }
 
 /* ---- The quit question: 420 wide ---- */
 .confirm { width: 420px; padding: 20px 22px 18px; border-radius: 16px; }
@@ -77,6 +79,7 @@ body[data-state="red"] { --state-ink: var(--state-red); --state-glow: rgba(255, 
 
 /* Windows contrast themes: the checked box and its tick in the theme's own colours. */
 @media (forced-colors: active) {
+  .tray-item:focus, body.is-unfocused .tray-item:hover { outline: 2px solid Highlight; outline-offset: -2px; }
   .check input:checked + .check-box { background: Highlight; }
   .check-box svg { stroke: HighlightText; }
 }

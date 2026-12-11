@@ -14,12 +14,13 @@ fn main() {
     // One app (not in a smoke test, which neither takes the name nor starts the server): a second start
     // asks the first to show its window and ends.
     #[cfg(windows)]
-    let instance = match smoke.active() {
-        true => None,
-        false => match host::claim_instance(&args) {
+    let instance = if smoke.active() {
+        None
+    } else {
+        match host::claim_instance(&args) {
             host::Start::Run(instance) => instance,
             host::Start::Exit => return,
-        },
+        }
     };
     smoke.arm();
     let owns_server = !smoke.active();

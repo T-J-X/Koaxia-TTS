@@ -52,6 +52,19 @@ function Test-Alive([int]$ProcessId) { [bool](Get-Process -Id $ProcessId -ErrorA
 
 function Get-AppProcesses { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe }) }
 
+# The app's own WebView2 browser processes (the window's page and the tray menu's).
+function Get-WebViews([int]$AppId) {
+    @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object { $_.ParentProcessId -eq $AppId })
+}
+
+# Whether the app has a visible top-level window on screen (what the player sees, not what the app thinks).
+function Test-WindowShown([int]$AppId) {
+    $p = Get-Process -Id $AppId -ErrorAction SilentlyContinue
+    if (-not $p) { return $false }
+    $p.Refresh()
+    return $p.MainWindowHandle -ne [IntPtr]::Zero
+}
+
 function Read-Log { if (Test-Path -LiteralPath $appLog) { Get-Content -LiteralPath $appLog -Raw } else { '' } }
 
 function Test-Health {
@@ -159,9 +172,8 @@ try {
     Assert-True ($servers.Count -eq 1) "one server process, not the venv launcher and its child ($($servers.Count))"
     Assert-True ($servers[0].ExecutablePath -eq $basePythonw) "the server's process is the base pythonw ($($servers[0].ExecutablePath))"
     Assert-True ([bool]$s.child_in_job) "the server's child is in the server's own job (KillWithMe)"
-    Assert-True ((Invoke-Page 'index.html' "window.__TAURI__.core.invoke('app_visibility')") -eq 'hidden') 'started minimized: the window is hidden'
-    $tray = Invoke-Page 'tray.html' "window.__TAURI__.core.invoke('tray_state').then(v => JSON.stringify(v))" | ConvertFrom-Json
-    Assert-True (@($tray.items).Count -eq 8 -and $tray.items[2].label -eq 'Restart server') 'the tray menu has its 8 items and says Restart server'
+    Assert-True (-not (Test-WindowShown $a.Id)) 'started minimized: no window on screen'
+    Assert-True ((Get-WebViews $a.Id).Count -eq 0) 'started minimized: no WebView2 at all until the app is opened'
 
     # Lightweight in the tray: the host's own CPU over 20 s while hidden (only the health watchdog runs).
     Start-Sleep -Seconds 5
@@ -170,20 +182,27 @@ try {
     Start-Sleep -Seconds 20
     $p.Refresh()
     $cpuPct = 100.0 * ($p.TotalProcessorTime - $cpu0).TotalSeconds / 20 / [Environment]::ProcessorCount
-    $webviews = @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object { $_.ParentProcessId -eq $a.Id })
+    $webviews = Get-WebViews $a.Id
     Write-Host ("measure: hidden in the tray, the exe used {0:N2}% CPU over 20 s, working set {1:N0} MB, private {2:N0} MB; {3} WebView2 browser process(es)" -f $cpuPct, ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), $webviews.Count)
     Assert-True ($cpuPct -lt 1.0) "the exe is idle in the tray ($([math]::Round($cpuPct, 2))% CPU)"
 
     $b = Start-App @('--minimized')
     Assert-True ($b.WaitForExit(20000)) 'a second start with --minimized ends'
-    Start-Sleep -Seconds 2
-    Assert-True ((Invoke-Page 'index.html' "window.__TAURI__.core.invoke('app_visibility')") -eq 'hidden') 'a second start with --minimized shows nothing'
+    Start-Sleep -Seconds 3
+    Assert-True (-not (Test-WindowShown $a.Id)) 'a second start with --minimized shows nothing'
     $b = Start-App
     Assert-True ($b.WaitForExit(20000)) 'a second start ends'
     Assert-True ($b.ExitCode -eq 0) "a second start exits 0 ($($b.ExitCode))"
     Wait-Until { (Read-Log) -match 'showing the window \(the app was started again\)' } 10 'the first app shows its window'
-    Wait-Until { (Invoke-Page 'index.html' "window.__TAURI__.core.invoke('app_visibility')") -eq 'shown' } 10 'the window is shown'
+    Wait-Until { Test-WindowShown $a.Id } 30 'the window is on screen'
+    Wait-Until { (Invoke-Page 'index.html' "window.__TAURI__.core.invoke('app_visibility')") -eq 'shown' } 10 'the page is told it is shown'
     Write-Host 'ok: a second start shows the first window'
+    # The tray menu's words, from the host's last poll (every 3.5 s).
+    Wait-Until {
+        $tray = Invoke-Page 'index.html' "window.__TAURI__.core.invoke('tray_state').then(v => JSON.stringify(v))" | ConvertFrom-Json
+        @($tray.items).Count -eq 8 -and $tray.items[2].label -eq 'Restart server' -and $tray.header -like 'TRUE KAFKA TTS*'
+    } 15 'the tray menu has its 8 items and says Restart server'
+    Write-Host 'ok: the tray menu reads as the WPF one'
     Assert-True ((Get-AppProcesses).Count -eq 1) 'one app process'
 
     # ---- 2. The installer's exit event: closes, no flag, the server left to the installer ----
@@ -194,7 +213,9 @@ try {
     Assert-True ($a.ExitCode -eq 0) "it exits 0 ($($a.ExitCode))"
     Assert-True (-not (Test-Path -LiteralPath $flag)) 'the exit event leaves no quit flag'
     Assert-True ((Read-Log) -match 'closing for the installer') 'app.log: closing for the installer'
-    Assert-True (Test-Alive $s.pid) 'the server is left running for the installer'
+    # A job that still ended its processes on close would do so a moment after the app is gone.
+    Start-Sleep -Seconds 3
+    Assert-True ((Test-Alive $s.pid) -and (Test-Health)) 'the server is left running (and answering) for the installer'
     Stop-Leftovers
 
     # ---- 3. Quit: the flag, and no server nor its child ----

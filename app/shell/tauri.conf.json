@@ -14,6 +14,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "True Kafka TTS by TJX",
         "url": "index.html",
         "width": 1224,

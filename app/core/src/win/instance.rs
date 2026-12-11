@@ -14,9 +14,7 @@ use windows_sys::Win32::System::Threading::{
 
 use super::{OwnedHandle, wide};
 
-pub const APP_MUTEX: &str = r"Local\KafkaTTS-App";
-pub const SHOW_EVENT: &str = r"Local\KafkaTTS-App-Show";
-pub const EXIT_EVENT: &str = r"Local\KafkaTTS-App-Exit";
+pub use crate::launch::{APP_MUTEX, EXIT_EVENT, SHOW_EVENT};
 
 /// What the app is asked through its events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,8 +46,6 @@ pub fn claim() -> io::Result<Claim> {
 
 /// [`claim`] under other names (tests).
 pub fn claim_as(mutex: &str, show: &str, exit: &str) -> io::Result<Claim> {
-    // The events first: a second start that finds the mutex then always finds the events to set.
-    let (show, exit) = (create_event(show)?, create_event(exit)?);
     let name = wide(mutex);
     // SAFETY: a valid NUL-terminated name; the handle is owned below. GetLastError right after the call.
     let (mutex, error) = unsafe {
@@ -58,12 +54,15 @@ pub fn claim_as(mutex: &str, show: &str, exit: &str) -> io::Result<Claim> {
         (OwnedHandle::new(h), GetLastError())
     };
     match mutex {
-        Some(_) if error == ERROR_ALREADY_EXISTS => Ok(Claim::Second),
-        Some(mutex) => Ok(Claim::First(AppInstance {
+        // The events only once the name is ours: a second start never needs to make them (it retries
+        // setting the show event while a first app that is starting makes it), and an app started elevated
+        // would refuse it the access.
+        Some(mutex) if error != ERROR_ALREADY_EXISTS => Ok(Claim::First(AppInstance {
             _mutex: mutex,
-            show,
-            exit,
+            show: create_event(show)?,
+            exit: create_event(exit)?,
         })),
+        Some(_) => Ok(Claim::Second),
         // Another app holds the name with rights this one lacks (one started elevated).
         None if error == ERROR_ACCESS_DENIED => Ok(Claim::Second),
         None => Err(io::Error::from_raw_os_error(error as i32)),

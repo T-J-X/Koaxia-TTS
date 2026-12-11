@@ -10,6 +10,9 @@ pub mod time;
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 
+/// `CreateProcess` flag: a console program gets no console window (pythonw needs none either way).
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 /// `s` as a NUL-terminated UTF-16 string.
 pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
