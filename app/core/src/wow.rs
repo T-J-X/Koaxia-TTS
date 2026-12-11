@@ -1,15 +1,23 @@
 //! WoW process names, addon detection, Spoken Players paths (C4).
 
-/// WoW's processes, by name without `.exe` (`$WowProcessNames` in `install/common.ps1`): Quit asks first
-/// while one runs, and the installer waits for them.
-pub const WOW_PROCESS_NAMES: &[&str] = &["Wow", "WowT", "WowB", "WowClassic", "WowClassicT", "WowClassicB"];
+/// WoW's process names, all flavours (`$WowProcessNames` in `install/common.ps1`).
+pub const PROCESS_NAMES: &[&str] = &[
+    "Wow",
+    "WowT",
+    "WowB",
+    "WowClassic",
+    "WowClassicT",
+    "WowClassicB",
+];
 
-/// Whether a process's image name (`Wow.exe`, any case) is one of WoW's (`Get-Process -Name`).
-pub fn is_wow_process(image_name: &str) -> bool {
-    let n = image_name.len();
-    let exe = n >= 4 && image_name.is_char_boundary(n - 4) && image_name[n - 4..].eq_ignore_ascii_case(".exe");
-    let name = if exe { &image_name[..n - 4] } else { image_name };
-    WOW_PROCESS_NAMES.iter().any(|w| w.eq_ignore_ascii_case(name))
+/// Whether an exe's file name (`Wow.exe`, any case) is one of WoW's.
+pub fn is_wow_exe(file_name: &str) -> bool {
+    let lower = file_name.to_ascii_lowercase();
+    lower.strip_suffix(".exe").is_some_and(|stem| {
+        PROCESS_NAMES
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(stem))
+    })
 }
 
 #[cfg(test)]
@@ -17,12 +25,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wow_processes() {
-        for name in ["Wow.exe", "wow.exe", "WOW.EXE", "WowClassic.exe", "WowClassicB.Exe", "WowT"] {
-            assert!(is_wow_process(name), "{name}");
+    fn wow_exes_by_file_name() {
+        for name in [
+            "Wow.exe",
+            "WOW.EXE",
+            "WowClassic.exe",
+            "wowclassict.exe",
+            "WowB.exe",
+        ] {
+            assert!(is_wow_exe(name), "{name}");
         }
-        for name in ["WowLauncher.exe", "Battle.net.exe", "wow64.exe", "", ".exe"] {
-            assert!(!is_wow_process(name), "{name}");
+        for name in [
+            "True Kafka TTS.exe",
+            "Wow",
+            "WowLauncher.exe",
+            "Battle.net.exe",
+            "wow.exe.bak",
+        ] {
+            assert!(!is_wow_exe(name), "{name}");
         }
     }
 }

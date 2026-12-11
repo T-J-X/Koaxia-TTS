@@ -9,6 +9,9 @@ mod smoke;
 mod tray;
 
 fn main() {
+    // `--speak ...`: speak one line through SAPI and exit (the Voice tab's test lines). First, so that a
+    // speak process never shows a window or takes the single instance.
+    commands::voice::speak_mode();
     let smoke = smoke::SmokeTest::from_args(std::env::args_os());
     let args = host::Args::parse(std::env::args_os());
     // One app (not in a smoke test, which neither takes the name nor starts the server): a second start
@@ -28,6 +31,7 @@ fn main() {
         .manage(host::HostState::new(&args, owns_server))
         .manage(smoke)
         .plugin(stay_on_the_app())
+        .plugin(commands::voice::plugin())
         .invoke_handler(commands::handler())
         .on_window_event(host::on_window_event)
         .setup(move |app| {

@@ -115,6 +115,20 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   C3 puts an empty slot for it in the frame markup; C5 adds `core` metrics, the command and fills the slot
   and the Models tab detail.
 
+- 2026-12-11. One WoW process list: C3's `wow.rs` `PROCESS_NAMES` and `is_wow_exe` (from `$WowProcessNames`).
+  C2 uses them instead of its own `WOW_PROCESS_NAMES`.
+- 2026-12-11. The glass: C3's `.lens` keeps its CSS backdrop blur as the fallback; C7's stage turns it off
+  and draws the blur on the GPU from the same frame.
+- **2026-12-11. Commit hygiene is enforced by CI.** A hygiene job (`tools/hygiene.py`) runs on every PR: author
+  and committer `TJX <TJX@Ngage.com>`, no trailers, no AI tool names or personal paths. Known exceptions are
+  listed in `tools/hygiene-known-commits.txt` and nowhere else.
+- **2026-12-11. The three API merge commits are rewritten once, in C8.** The merges of #13, #15 and #19 carry
+  the account's own email. After every cluster is merged and no cluster branch is open, C8 rewrites the phase
+  branch's own commits as TJX (filter-repo) with one force-push, then #12 can leave draft. Until then they
+  are waived in `tools/hygiene-known-commits.txt`. (Decided by the Phase 2 lead under the owner's "just do
+  all as needed".) A cluster branch that a force-push cannot fix is replaced by a new branch and PR with the
+  same tree, and the old PR is closed as superseded (C2, #16).
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.
@@ -122,17 +136,23 @@ Settled from the plan and this log, without the owner.
 - 2026-12-11. One Windows registry helper in `app/core/src/win/`. C3 pushed `win/settings.rs` (PlayerName,
   TokenKey, voice name). C2 needs `QuitWithoutAsking`, `TrayHintShown` and the HKLM launch values: it adds
   them to the same module (or a shared low-level reader both use) rather than a second registry wrapper.
+- 2026-12-11. Merge locally, not through the GitHub merge API or button: those author the merge commit with
+  the account's own email instead of `TJX <TJX@Ngage.com>`. Check out the phase branch, `git merge --no-ff`
+  the cluster branch as TJX, run the checks, push the phase branch; GitHub marks the PR merged.
+- 2026-12-11. Merge order for the first three clusters: C3 (#14), then C7 (#17), then C2 (#21). Each merges
+  the phase branch in after the one before it lands, so the shared files settle one at a time.
+- 2026-12-11. #20 was also merged through GitHub (03ad090), so it joins the commits C8 rewrites.
 
 ## Status
 
-Last check: 2026-12-11 14:10 UTC.
+Last check: 2026-12-11 17:10 UTC. The sessions hit the 5-hour usage limit at 14:55; it reset at 16:20 and the clusters were woken at 17:10.
 
 | Cluster | State | PR | Open issues |
 | :-- | :-- | :-- | :-- |
-| C1 Scaffold and CI | Done, merged | #13 (merged) | The "Voice Studio" caption came in here; C3 fixes it |
-| C2 Host lifecycle | Working, nothing pushed | - | Share the registry module with C3 |
-| C3 Frame and Voice tab | Working | branch pushed, no PR | "Voice Studio" in `app/ui/index.html` lines 66 and 119, `app/ui/js/main.js` lines 24 and 87; modern controls and the stats slot (2026-12-11) |
-| C7 Hero stage | Working, nothing pushed | - | Threads must intertwine with her (2026-12-11) |
+| C1 Scaffold and CI | Done, merged | #13 (merged) | - |
+| C2 Host lifecycle | Draft PR, every commit TJX; idle tray under 1% CPU (its own test) | #21 | `windows` job red at eb7479e; after #14, fold `win/registry.rs` and its WoW list into C3's modules; merges third |
+| C3 Frame and Voice tab | Green and mergeable at 9fc32c5; drift check passed | #14 | Finish checklist, then merge first |
+| C7 Hero stage | Green at a6eb575; over/under weave landed with tests (e4b1615) | #17 | Weave shots in the PR body; merges second, after #14 |
 | C4 WoW and Health | Not started (needs C3) | - | - |
 | C5 Models | Not started (needs C3) | - | Owns the live CPU, GPU and model readout (2026-12-11) |
 | C6 Updater and installer | Not started (needs C2) | - | - |

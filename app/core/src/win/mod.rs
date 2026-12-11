@@ -1,11 +1,12 @@
-//! Windows-only calls: the mutex and events, the Job Object, the registry, processes, the tray balloon
-//! (C2), and WinVerifyTrust (C4), each in its own file.
+//! Windows-only calls, each in its own file: the app's settings in the registry and the speak mode (C3); the
+//! mutex and events, the Job Object, processes and the tray balloon (C2); WinVerifyTrust (C4).
 
 pub mod instance;
 pub mod job;
 pub mod notify;
 pub mod process;
-pub mod registry;
+pub mod settings;
+pub mod speech;
 pub mod time;
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};

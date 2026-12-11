@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 pub const DATA_DIR_NAME: &str = "KafkaTTS";
 pub const APP_LOG: &str = "app.log";
 pub const QUIT_FLAG: &str = "app-quit.flag";
+/// The bridge's log (`bridge/src/log.rs`), in the same folder: what WoW last said.
+pub const BRIDGE_LOG: &str = "bridge.log";
 /// The server's lexicon, in the install folder's `server` folder (Edit lexicon opens it).
 pub const LEXICON: &str = "lexicon.txt";
 /// The server's record of load tries that did not end well (`server/kafkatts/httpd.py`), in its state folder
@@ -127,6 +129,10 @@ pub fn utc_stamp(secs: u64) -> String {
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
     format!("{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}", rem / 3600, rem / 60 % 60, rem % 60)
+}
+
+pub fn bridge_log(data_dir: &Path) -> PathBuf {
+    data_dir.join(BRIDGE_LOG)
 }
 
 fn home_dir() -> Option<PathBuf> {

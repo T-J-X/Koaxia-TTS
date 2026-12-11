@@ -2,17 +2,23 @@
 // index.html?state=ready|loading|piper|offline&tab=voice|wow|health|models. tools/shot_app.js opens the page
 // this way. A command with no answer here throws, so a new command must get its preview answer with it.
 // Each cluster adds its commands' answers to ANSWERS (and server routes to ROUTES).
+//
+// Events the host emits (voice://level, voice://done, app://visibility) go through emit(); listen() hears them.
+// How a spoken line plays is set on window.__kafkaMock.speech (tools/shot_app.js sets it):
+//   'auto'    she speaks for about 1.5 s, then it is spoken (the default)
+//   'instant' spoken at once
+//   'hold'    she keeps speaking until Stop (for a screenshot while she speaks)
 
 const params = new URLSearchParams(location.search);
 export const STATES = ['ready', 'loading', 'piper', 'offline'];
 export const state = STATES.includes(params.get('state')) ? params.get('state') : 'ready';
 
 // What the health command answers in each state, checked against the Rust status logic by
-// app/core/tests/mock_health.rs.
+// app/core/tests/mock_health.rs (with the greeting's name as "there").
 const healthData = fetch(new URL('./health.json', import.meta.url)).then((r) => r.json());
 
 /** What the page told the host (for tools/shot_app.js to wait on and read). */
-export const log = { ready: null, links: [], windowActions: [] };
+export const log = { ready: null, links: [], windowActions: [], calls: [], speech: 'auto', spoken: [] };
 window.__kafkaMock = log;
 
 const APP_INFO = {
@@ -26,15 +32,88 @@ const APP_INFO = {
   data_dir: '%LOCALAPPDATA%\\KafkaTTS',
 };
 
+// The registry as the preview has it.
+const registry = { playerName: 'Arthas', voiceName: 'Spoken Players Kafka', tokenKey: 'SpokenPlayers_kafka' };
+
+// What the footer says in each state (what core's bridge_summary reads from bridge.log).
+const BRIDGE = {
+  ready: { wow: 'WoW: voice loaded', last: 'Last: Kafka (21:47)' },
+  loading: { wow: 'WoW: voice loaded', last: 'Last: Kafka (21:12)' },
+  piper: { wow: 'WoW: voice loaded', last: 'Last: Backup (20:58)' },
+  offline: { wow: 'WoW: waiting', last: 'Last: none yet' },
+};
+
 // Server routes: 'METHOD /path' -> (body, query) => body. Missing: the call throws.
 const ROUTES = {};
 
+// ---- Events ----
+
+const listeners = new Map();
+
+/** Sends an event to the page as the host would. */
+export function emit(event, payload) {
+  for (const handler of listeners.get(event) || []) handler(payload);
+}
+
+export function listen(event, handler) {
+  if (!listeners.has(event)) listeners.set(event, new Set());
+  listeners.get(event).add(handler);
+  return () => listeners.get(event).delete(handler);
+}
+
+// ---- The speak mode ----
+
+let nextSpeakId = 1;
+let speaking = null;   // { id, timer, ticks, started }
+
+function endSpeech(outcome) {
+  if (!speaking) return;
+  const { id, timer, started } = speaking;
+  clearInterval(timer);
+  speaking = null;
+  emit('voice://done', { id, secs: Math.round((performance.now() - started) / 100) / 10, outcome });
+}
+
+function startSpeech(text) {
+  endSpeech('stopped');
+  const id = nextSpeakId++;
+  log.spoken.push(text);
+  const mode = log.speech;
+  const me = { id, ticks: 0, started: performance.now(), timer: 0 };
+  speaking = me;
+  // After 'speak' has answered, as the host's thread does.
+  setTimeout(() => {
+    if (speaking !== me) return;
+    if (mode === 'instant') {
+      endSpeech('spoken');
+      return;
+    }
+    me.timer = setInterval(() => {
+      me.ticks += 1;
+      const level = mode === 'hold' ? 0.62 : 0.3 + 0.6 * Math.abs(Math.sin(me.ticks * 0.7));
+      emit('voice://level', { id, level });
+      if (mode !== 'hold' && me.ticks >= 23) endSpeech('spoken');
+    }, 65);
+  }, 10);
+  return { id };
+}
+
+// The name as core's clean_player_name leaves it, near enough for a preview.
+function cleanName(raw) {
+  return String(raw).replace(/[‘’‚‛´`]/g, "'")
+    .replace(/\{[^}]*\}|\[[^\]]*\]|<[^>]*>/g, ' ')
+    .replace(/[\x00-\x1F\x7F{}[\]<>"]/g, '') // eslint-disable-line no-control-regex
+    .replace(/\s+/g, ' ').trim().slice(0, 24).trim();
+}
+
 const ANSWERS = {
   app_info: () => APP_INFO,
-  async health() {
+  async health({ who }) {
     const data = await healthData;
     const s = data.states[state];
-    return { status: s.status, health: s.health };
+    const name = String(who || '').trim() || data.who;
+    const status = { ...s.status, greeting: s.status.greeting.replace(`Hi ${data.who},`, `Hi ${name},`) };
+    return { status, health: s.health };
   },
   ui_ready({ report }) {
     log.ready = report;
@@ -93,11 +172,43 @@ const ANSWERS = {
     if (!handler) throw new Error(`mock: no answer for server_call ${method} ${path}`);
     return { status: 200, body: handler(body, new URLSearchParams(query)) };
   },
+
+  // The Voice tab and the frame (C3).
+  voice_info: () => ({ player_name: registry.playerName, voice_name: registry.voiceName, token_key: registry.tokenKey }),
+  set_player_name({ name }) {
+    registry.playerName = cleanName(name);
+    return { name: registry.playerName };
+  },
+  speak({ text }) {
+    const line = String(text || '').trim();
+    if (!line) throw new Error('there is nothing to say');
+    return startSpeech(line);
+  },
+  stop_speaking() {
+    const was = Boolean(speaking);
+    endSpeech('stopped');
+    return was;
+  },
+  bridge_summary: () => BRIDGE[state],
+  open_guide: () => null,
+
+  // The host (C2): the page calls these by name; C2 implements them.
+  restart_server: () => null,
+  hide_to_tray() {
+    log.windowActions.push('hide_to_tray');
+    emit('app://visibility', 'hidden');
+    return null;
+  },
+  quit_app() {
+    log.windowActions.push('quit_app');
+    return null;
+  },
 };
 
 export async function answer(cmd, args) {
   const handler = ANSWERS[cmd];
   if (!handler) throw new Error(`mock: no answer for command ${cmd}`);
+  log.calls.push(cmd);
   // Commands answer asynchronously in the app too.
   await new Promise((resolve) => setTimeout(resolve, 0));
   return handler(args || {});
@@ -105,8 +216,4 @@ export async function answer(cmd, args) {
 
 export function windowAction(action) {
   log.windowActions.push(action);
-}
-
-export function listen() {
-  return () => {};
 }

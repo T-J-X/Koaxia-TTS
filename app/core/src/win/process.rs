@@ -140,7 +140,7 @@ pub fn stop_servers(wait: Duration) -> usize {
 
 /// Whether WoW runs (`Test-WowRunning`).
 pub fn wow_running() -> bool {
-    list().iter().any(|p| wow::is_wow_process(&p.name))
+    list().iter().any(|p| wow::is_wow_exe(&p.name))
 }
 
 #[cfg(test)]
@@ -176,7 +176,7 @@ mod tests {
             .into_iter()
             .find(|p| p.pid == std::process::id())
             .unwrap();
-        assert!(!wow::is_wow_process(&me.name));
+        assert!(!wow::is_wow_exe(&me.name));
         assert!(command_line(std::process::id()).is_some());
     }
 }

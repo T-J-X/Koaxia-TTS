@@ -41,6 +41,11 @@ export async function windowAction(action) {
   }
 }
 
+/** A command's error as a sentence for the page. */
+export function errorText(err) {
+  return String((err && err.message) || err || 'unknown error');
+}
+
 /** Listens to an event the host emits; returns a function that stops listening. */
 export async function listen(event, handler) {
   if (!inApp) return (await mock()).listen(event, handler);

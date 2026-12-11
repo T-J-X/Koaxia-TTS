@@ -1,17 +1,300 @@
-// The Voice tab (C3 builds it): mount() builds its markup into its own panel, once; show() and hide()
-// run when the tab opens and closes. The app's status arrives as the 'kafka:status' event on window.
+// The Voice tab: the greeting card and Play greeting, the chat (each line typed and Kafka's answer, naming the
+// voice that said it in that voice's state colour), the quick tests, and the composer (Enter speaks, Up and
+// Down walk the history, Esc stops). A line is spoken by the exe's speak mode through SAPI with the Kafka
+// voice, the way WoW speaks: the 'speak' command starts it and returns its id, then the host sends
+// 'voice://level' while she speaks and 'voice://done' once she has finished or was stopped.
+//
+// The frame (js/main.js) passes the status as the 'kafka:status' event and the player's name as 'kafka:name',
+// and shows its own buttons' outcomes here through notice(). This module tells the frame how loud she is with
+// 'kafka:voice' ({ speaking, level }), for the equaliser, the portrait's glow and the hero.
+
+import { errorText, listen } from '../api.js';
 
 export const id = 'voice';
 export const title = 'Voice';
 
-export function mount(panel, api) {
-  void api;
-  const heading = document.createElement('h2');
-  heading.className = 'sr-only';
-  heading.textContent = title;
-  panel.append(heading);
+// The quick tests: the WPF app's lines, word for word. With no name saved, the line leaves it out.
+const QUICK_TESTS = [
+  { label: 'Raid callout', line: (n) => `Kill {skull} first, then {cross}. ${n ? `${n}, you` : 'You'} tank the adds.` },
+  { label: 'Thunderfury', line: () => 'Did someone say [Thunderfury, Blessed Blade of the Windseeker]?' },
+  { label: 'Pull timer', line: () => 'Pulling in three, two, one. Pop lust on pull!' },
+  { label: 'Guild whisper', line: (n) => `Hey${n ? ` ${n}` : ''}, ready check is up. Drop a feast when you zone in.` },
+];
+
+const DOT = '·';
+const PLAY_ICON = '<svg viewBox="0 0 10 11" aria-hidden="true"><path d="M1,0 L10,5.5 L1,11 Z" fill="currentColor"/></svg>';
+
+let api = null;
+let el = {};
+let status = null;          // the last 'kafka:status' status
+let playerName = '';
+let voiceName = 'Spoken Players Kafka';
+const history = [];
+let historyAt = 0;
+let current = null;         // { id, reply } while a line is spoken; id is null until 'speak' answers
+const replies = new Map();  // speak id -> the reply bubble it updates
+const early = new Map();    // 'voice://done' that came before 'speak' answered, by id
+
+function make(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === 'class') node.className = value;
+    else if (key === 'text') node.textContent = value;
+    else if (key === 'html') node.innerHTML = value;
+    else if (key.startsWith('aria') || key.startsWith('data') || key === 'role' || key === 'for') node.setAttribute(key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`), value);
+    else node[key] = value;
+  }
+  node.append(...children);
+  return node;
 }
 
-export function show() {}
+export function mount(panel, frameApi) {
+  api = frameApi;
+  el.greeting = make('p', { class: 'greeting', id: 'greeting-text', text: 'Checking Kafka TTS status...' });
+  el.greet = make('button', { type: 'button', class: 'btn btn-ghost btn-caps', id: 'btn-greet', title: "Hear this greeting in Kafka's voice", html: `${PLAY_ICON}<span>Play greeting</span>` });
+  el.feedback = make('p', { class: 'k-meta feedback', id: 'speak-feedback', role: 'status', text: 'Ready' });
+  el.clear = make('button', { type: 'button', class: 'btn btn-sm btn-quiet', id: 'btn-clear', title: 'Clear the chat', text: 'Clear', disabled: true });
+  el.empty = make('p', { class: 'k-meta chat-empty', id: 'chat-empty', text: 'Nothing said yet. Type a line below and press Enter.' });
+  el.list = make('ol', { class: 'chat-list', id: 'chat-list', ariaLabel: 'Voice chat', tabIndex: 0 });
+  el.input = make('input', {
+    class: 'composer-input', id: 'speak-input', type: 'text', maxLength: 2000, autocomplete: 'off', spellcheck: false,
+    placeholder: 'Type a line for Kafka to say, then press Enter', ariaKeyshortcuts: 'Enter ArrowUp ArrowDown Escape',
+  });
+  el.stop = make('button', {
+    type: 'button', class: 'icon-btn icon-btn-close stop-btn', id: 'btn-stop', disabled: true, ariaLabel: 'Stop speaking',
+    ariaKeyshortcuts: 'Escape', title: 'Stop speaking (Esc)', html: '<svg viewBox="0 0 10 10" aria-hidden="true"><rect width="10" height="10" rx="2" fill="currentColor"/></svg>',
+  });
+  el.speak = make('button', { type: 'button', class: 'btn btn-primary btn-caps', id: 'btn-speak', title: 'Speak this line (Enter)', html: `${PLAY_ICON}<span>Speak</span>` });
+
+  const quick = make('div', { class: 'quick-row', role: 'group', ariaLabelledby: 'quick-label' },
+    make('span', { class: 'k-label', id: 'quick-label', text: 'Quick test' }),
+    ...QUICK_TESTS.map((test, i) => make('button', { type: 'button', class: 'btn btn-chip', text: test.label, dataQuick: String(i) })));
+
+  panel.append(
+    make('h2', { class: 'sr-only', text: title }),
+    make('div', { class: 'card greeting-card' }, el.greeting, el.greet),
+    make('section', { class: 'card chat-card', ariaLabelledby: 'chat-label' },
+      make('div', { class: 'chat-head' },
+        make('h3', { class: 'k-label', id: 'chat-label', text: 'Voice chat' }), el.feedback, el.clear),
+      el.empty, el.list),
+    quick,
+    make('div', { class: 'composer' },
+      make('label', { class: 'sr-only', for: 'speak-input', text: 'A line for Kafka to say' }), el.input, el.stop, el.speak),
+  );
+
+  el.greet.addEventListener('click', playGreeting);
+  el.speak.addEventListener('click', sendInput);
+  el.stop.addEventListener('click', stop);
+  el.clear.addEventListener('click', clearChat);
+  quick.addEventListener('click', (e) => {
+    const button = e.target.closest('[data-quick]');
+    if (button) speakLine(QUICK_TESTS[Number(button.dataset.quick)].line(playerName));
+  });
+  el.input.addEventListener('keydown', onComposerKey);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && current) {
+      e.preventDefault();
+      stop();
+    }
+  });
+
+  window.addEventListener('kafka:status', (e) => applyStatus(e.detail.status));
+  window.addEventListener('kafka:name', (e) => { playerName = e.detail.name; });
+  listen('voice://level', onLevel);
+  listen('voice://done', onDone);
+  api.voiceInfo.then((info) => {
+    voiceName = info.voice_name || voiceName;
+    if (!current) setFeedback(`Ready through '${voiceName}'`);
+  });
+  syncEmpty();
+}
+
+/** The tab opens: `focus` (a click, Ctrl+1) puts the keyboard in the composer, as the WPF app does. */
+export function show({ focus = false } = {}) {
+  if (focus) el.input.focus();
+}
 
 export function hide() {}
+
+function applyStatus(next) {
+  status = next;
+  if (el.greeting.textContent !== next.greeting) el.greeting.textContent = next.greeting;
+}
+
+/** A frame button's outcome (the name saved, Guide, Restart), in the feedback line. */
+export function notice(text, tone) {
+  setFeedback(text, tone);
+}
+
+// ---- Speaking ----
+
+/** Says a line: the player's bubble, Kafka's answer naming her voice, and the speak mode. */
+export async function speakLine(line) {
+  const text = String(line || '').trim();
+  if (!text) return;
+  if (history[history.length - 1] !== text) history.push(text);
+  historyAt = history.length;
+
+  const speaker = (status && status.speaker) || { engine: '', colour: 'grey' };
+  addBubble({ player: true, sender: playerName || 'You', text });
+  const reply = addBubble({ player: false, sender: 'Kafka', text, speaker });
+  setReplyState(reply, 'speaking...');
+  setFeedback(speaker.engine ? `Speaking with ${speaker.engine}...` : 'Speaking...', toneOf(speaker.colour));
+
+  const mine = { id: null, reply };
+  current = mine;
+  el.stop.disabled = false;
+  tellFrame(true, 0.1);
+  try {
+    const { id } = await api.call('speak', { text });
+    mine.id = id;
+    replies.set(id, reply);
+    if (early.has(id)) {
+      const done = early.get(id);
+      early.delete(id);
+      onDone(done);
+    }
+  } catch (err) {
+    setReplyState(reply, 'not spoken');
+    if (current === mine) finish();
+    setFeedback(`Kafka could not speak: ${errorText(err)}`, 'bad');
+  }
+}
+
+function onLevel({ id, level }) {
+  if (current && current.id === id) tellFrame(true, level);
+}
+
+function onDone(done) {
+  const reply = replies.get(done.id);
+  if (!reply) {
+    // 'speak' has not answered yet: keep it for when it does (a few at most).
+    early.set(done.id, done);
+    if (early.size > 8) early.delete(early.keys().next().value);
+    return;
+  }
+  replies.delete(done.id);
+  const secs = Number(done.secs).toFixed(1);
+  const words = {
+    spoken: [`spoken in ${secs}s`, `Spoken in ${secs}s`, 'ok'],
+    default_voice: [`spoken in ${secs}s, Windows voice`, `Spoken in ${secs}s with the Windows default voice: '${voiceName}' is not installed`, 'warn'],
+    stopped: ['stopped', 'Speech stopped', 'muted'],
+    failed: ['not spoken', 'Kafka could not speak: Windows speech failed. Kafka Doctor (Health tab) can find out why.', 'bad'],
+  }[done.outcome] || ['not spoken', 'Kafka could not speak', 'bad'];
+  // Its bubble may be gone (Clear while she spoke); the tab still leaves the speaking state.
+  if (reply.isConnected) setReplyState(reply, words[0]);
+  if (current && current.id === done.id) {
+    finish();
+    setFeedback(words[1], words[2]);
+    if (done.outcome !== 'stopped') api.refresh();
+  }
+}
+
+function finish() {
+  current = null;
+  // A disabled button drops the keyboard: it goes back to the composer instead.
+  if (document.activeElement === el.stop) el.input.focus();
+  el.stop.disabled = true;
+  tellFrame(false, 0);
+}
+
+function stop() {
+  if (!current) return;
+  api.call('stop_speaking').catch((err) => console.warn('stop_speaking', err));
+}
+
+function tellFrame(speaking, level) {
+  window.dispatchEvent(new CustomEvent('kafka:voice', { detail: { speaking, level } }));
+}
+
+async function playGreeting() {
+  // A name still being typed is saved first, so the greeting always says the name in the box.
+  await api.savePlayerName();
+  speakLine(status ? status.greeting : '');
+}
+
+function sendInput() {
+  const text = el.input.value.trim();
+  if (!text) {
+    el.input.focus();
+    return;
+  }
+  el.input.value = '';
+  speakLine(text);
+  el.input.focus();
+}
+
+function onComposerKey(e) {
+  if (e.isComposing) return;
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    sendInput();
+  } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && history.length) {
+    e.preventDefault();
+    if (e.key === 'ArrowUp') {
+      historyAt = Math.max(0, historyAt - 1);
+      el.input.value = history[historyAt];
+    } else if (historyAt < history.length - 1) {
+      historyAt += 1;
+      el.input.value = history[historyAt];
+    } else {
+      historyAt = history.length;
+      el.input.value = '';
+    }
+    const end = el.input.value.length;
+    el.input.setSelectionRange(end, end);
+  }
+}
+
+// ---- The chat ----
+
+function addBubble({ player, sender, text, speaker }) {
+  const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  const head = make('p', { class: 'bubble-head' }, make('span', { class: 'bubble-who', text: `${sender}  ${time}` }));
+  if (speaker && speaker.engine) {
+    head.append(make('span', { class: `bubble-voice tone-${toneOf(speaker.colour)}` },
+      make('span', { class: 'sep', text: `  ${DOT}  ` }),
+      make('span', { class: 'voice-dot', ariaHidden: 'true' }),
+      speaker.engine));
+  }
+  const bubble = make('li', { class: `bubble ${player ? 'is-player' : 'is-kafka'}` }, head, make('p', { class: 'bubble-text', text }));
+  el.list.append(bubble);
+  syncEmpty();
+  bubble.scrollIntoView({ block: 'end', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  return bubble;
+}
+
+function setReplyState(bubble, words) {
+  let state = bubble.querySelector('.bubble-state');
+  if (!state) {
+    state = make('span', { class: 'bubble-state' });
+    bubble.querySelector('.bubble-head').append(state);
+  }
+  state.textContent = `  ${DOT}  ${words}`;
+  bubble.classList.toggle('is-live', words === 'speaking...');
+}
+
+function clearChat() {
+  el.list.replaceChildren();
+  syncEmpty();
+  el.input.focus();
+}
+
+function syncEmpty() {
+  const empty = el.list.children.length === 0;
+  el.empty.hidden = !empty;
+  el.list.hidden = empty;
+  el.clear.disabled = empty;
+}
+
+function setFeedback(text, tone = 'muted') {
+  el.feedback.textContent = text;
+  el.feedback.className = `k-meta feedback tone-${tone}`;
+  el.feedback.title = text;
+}
+
+/** A state colour as the text tone the kit names it. */
+function toneOf(colour) {
+  return { green: 'accent', amber: 'warn', red: 'bad', grey: 'muted' }[colour] || 'muted';
+}
+

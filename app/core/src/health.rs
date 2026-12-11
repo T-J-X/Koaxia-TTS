@@ -1,6 +1,9 @@
 //! `GET /health` -> what the app shows: the state colour, the status line, the line counts, the greeting
 //! and the tray tip. A port of `Update-LiveStatus`, `Format-EtaText`, `Format-GreetingLine` and
-//! `Get-TrayTip` in `install/helper-ui.ps1`, word for word.
+//! `Get-TrayTip` in `install/helper-ui.ps1`, word for word. With them, what the Voice tab and the footer
+//! need: which voice answers a test line ([`speaker`], from `Invoke-SpeakLine`), the player's name as the
+//! greeting says it ([`clean_player_name`], `Get-CleanPlayerName`) and what WoW last did
+//! ([`bridge_summary`], `Read-BridgeSummary`).
 //!
 //! PowerShell compares strings without regard to case (`-eq`, `-match`) and rounds half to even
 //! (`[Math]::Round`); both are kept here.
@@ -53,6 +56,17 @@ pub struct LiveStatus {
     /// "Restart" with a server, "Start" without one.
     pub server_button: String,
     pub online: bool,
+    /// The voice a test line is spoken with now.
+    pub speaker: Speaker,
+}
+
+/// Which voice answers a test line, as the chat bubble and the feedback line name it, with that voice's
+/// state colour (`Invoke-SpeakLine`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Speaker {
+    /// "Qwen 1.7B" (or the loaded model's name), "Piper CPU", "Backup voice", or empty when it is not known.
+    pub engine: String,
+    pub colour: StateColour,
 }
 
 const DOT: char = '\u{00B7}';
@@ -74,6 +88,7 @@ pub fn checking(who: &str) -> LiveStatus {
         tray_tip: tray_tip(StateColour::Grey, None),
         server_button: "Restart".into(),
         online: false,
+        speaker: Speaker { engine: String::new(), colour: StateColour::Grey },
     }
 }
 
@@ -163,7 +178,161 @@ pub fn live_status(health: Option<&Value>, port: u16, who: &str) -> LiveStatus {
         tray_tip: tray_tip(colour, health),
         server_button: if health.is_some() { "Restart" } else { "Start" }.into(),
         online: health.is_some(),
+        speaker: speaker(health),
     }
+}
+
+/// `Invoke-SpeakLine`: the voice that will say a test line. With no server the bridge's backup voice speaks
+/// (red); a ready server speaks with its model (the WPF app always said "Qwen 1.7B"; here the loaded model
+/// is named when `/health` names it); Piper speaks while the model loads, rests or failed (amber). A server
+/// with no voice names none (grey; the WPF app showed its accent colour).
+pub fn speaker(health: Option<&Value>) -> Speaker {
+    let Some(h) = health else {
+        return Speaker { engine: "Backup voice".into(), colour: StateColour::Red };
+    };
+    if text(h.get("state")).eq_ignore_ascii_case("ready") {
+        let engine = match h.get("model_name").filter(|v| truthy(v)) {
+            Some(name) => text(Some(name)),
+            None => "Qwen 1.7B".into(),
+        };
+        return Speaker { engine, colour: StateColour::Green };
+    }
+    if text(h.get("voice")).eq_ignore_ascii_case("piper") {
+        return Speaker { engine: "Piper CPU".into(), colour: StateColour::Amber };
+    }
+    // A server with a problem and no voice: the line still goes to the bridge, which names nothing yet.
+    Speaker { engine: String::new(), colour: StateColour::Grey }
+}
+
+/// The longest name the greeting says (`Get-CleanPlayerName`).
+pub const PLAYER_NAME_MAX: usize = 24;
+
+/// `Get-CleanPlayerName`: the name as Kafka will say it, one line of at most [`PLAYER_NAME_MAX`]
+/// characters. Curly quotes become a plain apostrophe; the marks that mean something in a spoken line go:
+/// `{skull}` raid icons, `[item]` links, `<tags>`, double quotes and control characters. Spaces collapse to
+/// one. Unlike the WPF app, an empty name stays empty (the greeting then says "Hi there") rather than
+/// falling back to a fixed name, and the cut never splits a character.
+pub fn clean_player_name(raw: &str) -> String {
+    let quoted: String = raw
+        .chars()
+        .map(|c| match c {
+            '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' | '\u{00B4}' | '`' => '\'',
+            c => c,
+        })
+        .collect();
+    // `\{[^}]*\}|\[[^\]]*\]|<[^>]*>` -> a space: an opener up to its first closer.
+    let chars: Vec<char> = quoted.chars().collect();
+    let mut spans = String::with_capacity(quoted.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let closer = match chars[i] {
+            '{' => Some('}'),
+            '[' => Some(']'),
+            '<' => Some('>'),
+            _ => None,
+        };
+        if let Some(end) = closer.and_then(|c| chars[i + 1..].iter().position(|&x| x == c)) {
+            spans.push(' ');
+            i += end + 2;
+        } else {
+            spans.push(chars[i]);
+            i += 1;
+        }
+    }
+    // `[\x00-\x1F\x7F{}\[\]<>"]` goes, then runs of white space are one space.
+    let kept: String = spans.chars().filter(|&c| !(c <= '\u{1F}' || c == '\u{7F}' || "{}[]<>\"".contains(c))).collect();
+    let out = kept.split_whitespace().collect::<Vec<_>>().join(" ");
+    truncate_chars(&out, PLAYER_NAME_MAX).trim_end().to_string()
+}
+
+/// What the footer says about WoW and the last line the bridge spoke (`Read-BridgeSummary`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BridgeSummary {
+    /// "WoW: waiting", or "WoW: voice loaded" once the bridge was loaded into WoW.
+    pub wow: String,
+    /// "Last: none yet", or "Last: Kafka (12:34)" / "Last: Backup (12:34)" (the log's UTC time).
+    pub last: String,
+}
+
+/// How many of the log's last lines are read (`Get-Content -Tail 80`).
+pub const BRIDGE_LOG_TAIL: usize = 80;
+
+/// `Read-BridgeSummary` over the bridge log's lines (oldest first; only the last [`BRIDGE_LOG_TAIL`] count).
+pub fn bridge_summary(lines: &[&str]) -> BridgeSummary {
+    let mut last: Option<String> = None;
+    let mut wow = false;
+    for line in lines[lines.len().saturating_sub(BRIDGE_LOG_TAIL)..].iter().rev() {
+        let lower = line.to_ascii_lowercase();
+        if last.is_none()
+            && let Some(time) = said_at(line, &lower)
+        {
+            let who = if lower.contains("fallback voice") { "Backup" } else { "Kafka" };
+            last = Some(format!("Last: {who} ({time})"));
+        }
+        wow = wow || loaded_into_wow(&lower);
+        if last.is_some() && wow {
+            break;
+        }
+    }
+    BridgeSummary {
+        wow: if wow { "WoW: voice loaded" } else { "WoW: waiting" }.into(),
+        last: last.unwrap_or_else(|| "Last: none yet".into()),
+    }
+}
+
+/// Reads the bridge's log (`%LOCALAPPDATA%\KafkaTTS\bridge.log`): its last 64 KB are more than 80 lines.
+/// No log (WoW never spoke) reads as waiting.
+pub fn read_bridge_summary(log: &std::path::Path) -> BridgeSummary {
+    use std::io::{Read, Seek, SeekFrom};
+    const TAIL_BYTES: u64 = 64 * 1024;
+    let mut bytes = Vec::new();
+    if let Ok(mut file) = std::fs::File::open(log) {
+        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+        let from = len.saturating_sub(TAIL_BYTES);
+        if file.seek(SeekFrom::Start(from)).is_ok() {
+            let _ = file.take(TAIL_BYTES).read_to_end(&mut bytes);
+        }
+        if from > 0 {
+            // The first line is cut: drop it.
+            let start = bytes.iter().position(|&b| b == b'\n').map_or(bytes.len(), |i| i + 1);
+            bytes.drain(..start);
+        }
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let lines: Vec<&str> = text.lines().collect();
+    bridge_summary(&lines)
+}
+
+/// `^(\d\d:\d\d):\d\dZ.*said\s+"([^"]*)"` (any case): the line's "HH:MM" when it says a line was said.
+/// `lower` is the line in lower case.
+fn said_at<'a>(line: &'a str, lower: &str) -> Option<&'a str> {
+    let b = line.as_bytes();
+    let digit = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
+    let stamp = digit(0) && digit(1) && b.get(2) == Some(&b':') && digit(3) && digit(4) && b.get(5) == Some(&b':')
+        && digit(6) && digit(7) && matches!(b.get(8), Some(b'Z' | b'z'));
+    if !stamp {
+        return None;
+    }
+    let mut from = 9;
+    while let Some(at) = lower[from..].find("said") {
+        let rest = &lower[from + at + 4..];
+        let quoted = rest.trim_start_matches(|c: char| c.is_whitespace());
+        if quoted.len() < rest.len() && quoted.starts_with('"') && quoted[1..].contains('"') {
+            return Some(&line[..5]);
+        }
+        from += at + 4;
+    }
+    None
+}
+
+/// `loaded into .*Wow.*\.exe` (any case), tightened: the exe the bridge was loaded into is one of WoW's by its
+/// file name. The app's own speak mode loads the bridge too, and its path may hold "wow" (a `D:\WoW\` install).
+/// `lower` is the line in lower case.
+fn loaded_into_wow(lower: &str) -> bool {
+    lower.find("loaded into ").is_some_and(|at| {
+        let path = lower[at + "loaded into ".len()..].trim_end();
+        crate::wow::is_wow_exe(path.rsplit(['\\', '/']).next().unwrap_or(path))
+    })
 }
 
 /// `Format-EtaText`: how long until the model is loaded, in words.
@@ -457,6 +626,111 @@ mod tests {
             assert!(tray_tip(colour, Some(&json!({"state": "idle"}))).chars().count() <= 63);
         }
         assert_eq!(truncate_chars(&"x".repeat(80), 63).len(), 63);
+    }
+
+    #[test]
+    fn speaker_names_the_voice_that_answers() {
+        let sp = |v: Value| speaker(Some(&v));
+        assert_eq!(speaker(None), Speaker { engine: "Backup voice".into(), colour: StateColour::Red });
+        assert_eq!(sp(json!({"state": "ready", "voice": "qwen"})), Speaker { engine: "Qwen 1.7B".into(), colour: StateColour::Green });
+        assert_eq!(sp(json!({"state": "Ready", "model_name": "LuxTTS Turbo"})).engine, "LuxTTS Turbo");
+        assert_eq!(sp(json!({"state": "ready", "model_name": ""})).engine, "Qwen 1.7B");
+        for st in ["loading", "idle", "error"] {
+            assert_eq!(sp(json!({"state": st, "voice": "PIPER"})), Speaker { engine: "Piper CPU".into(), colour: StateColour::Amber });
+        }
+        // A server with no voice: the line still goes to the bridge, which names nothing yet.
+        assert_eq!(sp(json!({"state": "error", "voice": "none"})), Speaker { engine: String::new(), colour: StateColour::Grey });
+        assert_eq!(live_status(None, 1, WHO).speaker.engine, "Backup voice");
+        assert_eq!(checking(WHO).speaker.colour, StateColour::Grey);
+        assert_eq!(serde_json::to_value(speaker(None)).unwrap(), json!({"engine": "Backup voice", "colour": "red"}));
+    }
+
+    #[test]
+    fn player_names_are_cleaned_as_the_wpf_app_does() {
+        assert_eq!(clean_player_name("Arthas"), "Arthas");
+        assert_eq!(clean_player_name("  Jaina   Proudmoore \t"), "Jaina Proudmoore");
+        // Curly quotes and backticks are apostrophes; double quotes go.
+        assert_eq!(clean_player_name("Ma\u{2019}ev"), "Ma'ev");
+        assert_eq!(clean_player_name("`Zul\u{00B4}jin\u{2018}"), "'Zul'jin'");
+        assert_eq!(clean_player_name("\"Thrall\""), "Thrall");
+        // Raid icons, item links and tags are spoken marks: they go with what is inside them.
+        assert_eq!(clean_player_name("{skull}Varian"), "Varian");
+        assert_eq!(clean_player_name("Anduin[Ashbringer]Wrynn"), "Anduin Wrynn");
+        assert_eq!(clean_player_name("<b>Sylvanas</b>"), "Sylvanas");
+        assert_eq!(clean_player_name("a[b{c]d}e"), "a de");
+        // A lone opener or closer is only a mark.
+        assert_eq!(clean_player_name("Tyr{ande"), "Tyrande");
+        assert_eq!(clean_player_name("Il]lidan>"), "Illidan");
+        // Control characters and new lines go; the name is one line.
+        assert_eq!(clean_player_name("Uth\u{7}er\r\nthe\u{7F}Light"), "UthertheLight");
+        assert_eq!(clean_player_name("Kel\nThuzad"), "KelThuzad");
+        // At most 24 characters, cut without a trailing space or a split character.
+        assert_eq!(clean_player_name("Bolvar Fordragon the Lich King"), "Bolvar Fordragon the Lic");
+        assert_eq!(clean_player_name("aaaaaaaaaaaaaaaaaaaaaaa bcd"), "aaaaaaaaaaaaaaaaaaaaaaa");
+        assert_eq!(clean_player_name(&"\u{00E9}".repeat(30)).chars().count(), 24);
+        assert_eq!(clean_player_name(&"\u{1F600}".repeat(30)).chars().count(), 24);
+        // Nothing left: empty (the greeting then says "there").
+        assert_eq!(clean_player_name(""), "");
+        assert_eq!(clean_player_name(" {star} [x] <y> \"\" "), "");
+    }
+
+    #[test]
+    fn bridge_summary_reads_the_newest_lines() {
+        let none = bridge_summary(&[]);
+        assert_eq!(none, BridgeSummary { wow: "WoW: waiting".into(), last: "Last: none yet".into() });
+
+        let log = [
+            "09:00:01Z [100] Kafka voice 0.12.2 loaded into C:\\Program Files\\World of Warcraft\\_retail_\\Wow.exe",
+            "09:00:05Z [100] said \"Hello there\" in 1.2s (first audio after 300ms, 1.1 s of speech)",
+            "09:14:59Z [100] server unavailable (refused): said \"Pull in 3\" with the fallback voice",
+            "09:15:00Z [100] something else",
+        ];
+        let s = bridge_summary(&log);
+        assert_eq!(s.wow, "WoW: voice loaded");
+        assert_eq!(s.last, "Last: Backup (09:14)");
+
+        let s = bridge_summary(&log[..2]);
+        assert_eq!(s.last, "Last: Kafka (09:00)");
+
+        // Not a said line: no stamp, no space after "said", no closing quote, or "not said" with no quote.
+        for line in [
+            "said \"x\"",
+            "9:00:05Z said \"x\"",
+            "09:00:05Z said\"x\"",
+            "09:00:05Z said \"x",
+            "09:00:05Z no fallback voice set: \"x\" not said",
+        ] {
+            assert_eq!(bridge_summary(&[line]).last, "Last: none yet", "{line}");
+        }
+        assert_eq!(bridge_summary(&["09:00:05Z [1] SAID   \"x\" ok"]).last, "Last: Kafka (09:00)");
+        // The app's own speak mode loading the voice is not WoW, even from a folder named WoW.
+        let app = "09:00:01Z [7] Kafka voice 0.12.2 loaded into D:\\WoW\\KafkaTTS\\True Kafka TTS.exe";
+        assert_eq!(bridge_summary(&[app]).wow, "WoW: waiting");
+        assert_eq!(bridge_summary(&["09:00:01Z [7] loaded into D:\\Games\\WoWClassic.EXE"]).wow, "WoW: voice loaded");
+        assert_eq!(bridge_summary(&["09:00:01Z [7] loaded into D:\\WoW\\WowLauncher.exe"]).wow, "WoW: waiting");
+
+        // Only the last 80 lines count.
+        let mut many = vec!["09:00:01Z [1] loaded into C:\\Games\\Wow.exe"];
+        many.extend(std::iter::repeat_n("09:00:02Z [1] filler", BRIDGE_LOG_TAIL));
+        assert_eq!(bridge_summary(&many).wow, "WoW: waiting");
+        many.pop();
+        assert_eq!(bridge_summary(&many).wow, "WoW: voice loaded");
+    }
+
+    #[test]
+    fn bridge_summary_from_the_log_file() {
+        let dir = std::env::temp_dir().join(format!("kafka-bridge-log-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("bridge.log");
+        assert_eq!(read_bridge_summary(&log).last, "Last: none yet");
+        // A long log: only its tail is read, and the cut first line is dropped.
+        let mut text = String::from("09:00:01Z [1] loaded into Wow.exe\r\n");
+        text.push_str(&"09:00:02Z [1] filler line that pads the log out\r\n".repeat(3000));
+        text.push_str("21:47:09Z [1] said \"Hi\" in 1s\r\n");
+        std::fs::write(&log, text).unwrap();
+        let s = read_bridge_summary(&log);
+        assert_eq!(s, BridgeSummary { wow: "WoW: waiting".into(), last: "Last: Kafka (21:47)".into() });
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

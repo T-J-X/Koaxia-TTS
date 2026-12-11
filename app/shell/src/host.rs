@@ -217,46 +217,28 @@ mod sys {
     use kafka_app_core::launch::{self, ServerSettings};
     pub use kafka_app_core::win::CREATE_NO_WINDOW;
     pub use kafka_app_core::win::job::Job;
-    use kafka_app_core::win::registry::{
-        Hive, read_flag, read_number, read_string, write_user_dword,
-    };
+    use kafka_app_core::win::settings;
 
     use super::log;
 
     /// The port the install chose (`HKLM\SOFTWARE\KafkaTTS\Port`).
     pub fn installed_port() -> Option<u16> {
-        read_number(Hive::LocalMachine, launch::SETTINGS_KEY, "Port")
-            .and_then(|p| u16::try_from(p).ok())
-            .filter(|&p| p != 0)
+        settings::installed_port()
     }
 
     /// What the install wrote (`HKLM\SOFTWARE\KafkaTTS`) and the voice's StartCommand.
     pub fn installed_settings() -> (ServerSettings, Option<String>) {
-        let get = |name: &str| {
-            read_string(Hive::LocalMachine, launch::SETTINGS_KEY, name).filter(|v| !v.is_empty())
-        };
-        let settings = ServerSettings {
-            pythonw: get("ServerPythonw"),
-            args: get("ServerArgs"),
-            dir: get("ServerDir"),
-        };
-        let token = get("TokenKey").unwrap_or_else(|| launch::DEFAULT_TOKEN_KEY.to_string());
-        let start = read_string(
-            Hive::LocalMachine,
-            &launch::voice_token_key(&token),
-            "StartCommand",
-        );
-        (settings, start)
+        settings::installed_server()
     }
 
     /// One of the player's values under `HKCU\SOFTWARE\KafkaTTS`, read as `if (Get-RegValue ...)` reads it.
     pub fn user_flag(name: &str) -> bool {
-        read_flag(Hive::CurrentUser, launch::SETTINGS_KEY, name)
+        settings::user_flag(name)
     }
 
     /// Sets one of the player's values to 1.
     pub fn set_user_flag(name: &str) {
-        if let Err(e) = write_user_dword(launch::SETTINGS_KEY, name, 1) {
+        if let Err(e) = settings::set_user_flag(name) {
             log(&format!("{name}: {e}"));
         }
     }

@@ -22,7 +22,7 @@ pub const SERVER_SCRIPT: &str = "kafka_server.py";
 /// The server's scheduled task (`$TaskName` in `common.ps1`).
 pub const SERVER_TASK: &str = "KafkaTTS Server";
 /// The voice's token key when the registry does not name one.
-pub const DEFAULT_TOKEN_KEY: &str = "SpokenPlayers_kafka";
+pub use crate::speech::DEFAULT_TOKEN_KEY;
 /// `HKLM` and `HKCU` both keep the app's settings here.
 pub const SETTINGS_KEY: &str = r"SOFTWARE\KafkaTTS";
 /// The variable that tells the base interpreter which venv it runs as.

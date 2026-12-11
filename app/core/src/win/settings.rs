@@ -1,0 +1,297 @@
+//! The app's registry helper: [`read_string`] and [`write_string`] are the one registry wrapper in the app,
+//! so other settings (the host's) are added here. With them, the values the Voice tab reads and writes: the
+//! player's name (`HKCU\SOFTWARE\KafkaTTS\PlayerName`, with the installer's `HKLM` value as a fallback, as
+//! `helper-ui.ps1` reads it), the voice token's key (`HKLM\SOFTWARE\KafkaTTS\TokenKey`) and the voice's
+//! name (its token's default value).
+
+use std::io;
+
+use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS, WIN32_ERROR};
+use windows::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_SET_VALUE, REG_DWORD, REG_OPTION_NON_VOLATILE,
+    REG_SZ, REG_VALUE_TYPE, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegCloseKey,
+    RegCreateKeyExW, RegGetValueW, RegSetValueExW,
+};
+use windows::core::{HSTRING, PCWSTR};
+
+use crate::launch::{self, ServerSettings};
+use crate::speech::{DEFAULT_TOKEN_KEY, DEFAULT_VOICE_NAME};
+
+/// `SOFTWARE\KafkaTTS` (under HKCU for the player's own settings, HKLM for the installer's).
+pub use crate::launch::SETTINGS_KEY;
+const VOICE_TOKENS: &str = r"SOFTWARE\Microsoft\Speech\Voices\Tokens";
+
+/// The saved name, trimmed: the player's own (HKCU, even when they emptied it), else the installer's HKLM
+/// value. `None` when neither is there.
+pub fn player_name() -> Option<String> {
+    read_string(HKEY_CURRENT_USER, SETTINGS_KEY, "PlayerName")
+        .or_else(|| read_string(HKEY_LOCAL_MACHINE, SETTINGS_KEY, "PlayerName"))
+        .map(|name| name.trim().to_string())
+}
+
+/// Saves the name in `HKCU\SOFTWARE\KafkaTTS\PlayerName` (no elevation needed).
+pub fn set_player_name(name: &str) -> io::Result<()> {
+    write_string(HKEY_CURRENT_USER, SETTINGS_KEY, "PlayerName", name)
+}
+
+/// The voice token's key: `HKLM\SOFTWARE\KafkaTTS\TokenKey`, or the kit's default.
+pub fn token_key() -> String {
+    read_string(HKEY_LOCAL_MACHINE, SETTINGS_KEY, "TokenKey")
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty())
+        .unwrap_or_else(|| DEFAULT_TOKEN_KEY.to_string())
+}
+
+/// The voice's name: the default value of its token (`HKLM\...\Voices\Tokens\<key>`), or the kit's default.
+pub fn voice_name(token_key: &str) -> String {
+    read_string(
+        HKEY_LOCAL_MACHINE,
+        &format!(r"{VOICE_TOKENS}\{token_key}"),
+        "",
+    )
+    .filter(|n| !n.trim().is_empty())
+    .unwrap_or_else(|| DEFAULT_VOICE_NAME.to_string())
+}
+
+// ---- The host's settings (C2) ---------------------------------------------------------------------------
+
+/// The port the install chose (`HKLM\SOFTWARE\KafkaTTS\Port`), when it is a port.
+pub fn installed_port() -> Option<u16> {
+    read_dword(HKEY_LOCAL_MACHINE, SETTINGS_KEY, "Port")
+        .or_else(|| {
+            read_string(HKEY_LOCAL_MACHINE, SETTINGS_KEY, "Port")?
+                .trim()
+                .parse()
+                .ok()
+        })
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|&p| p != 0)
+}
+
+/// How the install says to start the server (`ServerPythonw`, `ServerArgs`, `ServerDir` under
+/// `HKLM\SOFTWARE\KafkaTTS`, written by `install.ps1`), and the voice token's `StartCommand`.
+pub fn installed_server() -> (ServerSettings, Option<String>) {
+    let get =
+        |name: &str| read_string(HKEY_LOCAL_MACHINE, SETTINGS_KEY, name).filter(|v| !v.is_empty());
+    let settings = ServerSettings {
+        pythonw: get("ServerPythonw"),
+        args: get("ServerArgs"),
+        dir: get("ServerDir"),
+    };
+    let start = read_string(
+        HKEY_LOCAL_MACHINE,
+        &launch::voice_token_key(&token_key()),
+        "StartCommand",
+    );
+    (settings, start)
+}
+
+/// One of the player's values under `HKCU\SOFTWARE\KafkaTTS` (`QuitWithoutAsking`, `TrayHintShown`), read
+/// as `if (Get-RegValue ...)` reads it: a DWORD that is not 0, or a string that is not empty.
+pub fn user_flag(name: &str) -> bool {
+    match read_dword(HKEY_CURRENT_USER, SETTINGS_KEY, name) {
+        Some(v) => v != 0,
+        None => read_string(HKEY_CURRENT_USER, SETTINGS_KEY, name).is_some_and(|s| !s.is_empty()),
+    }
+}
+
+/// Sets one of the player's values to the DWORD 1 (as `Set-ItemProperty -Value 1` did).
+pub fn set_user_flag(name: &str) -> io::Result<()> {
+    write_dword(HKEY_CURRENT_USER, SETTINGS_KEY, name, 1)
+}
+
+/// A `REG_DWORD` value, or `None`.
+pub(crate) fn read_dword(hive: HKEY, subkey: &str, value: &str) -> Option<u32> {
+    let subkey = HSTRING::from(subkey);
+    let value = HSTRING::from(value);
+    let mut data: u32 = 0;
+    let mut bytes = size_of::<u32>() as u32;
+    // SAFETY: the strings outlive the call, which writes at most 4 bytes into `data`.
+    let read = unsafe {
+        RegGetValueW(
+            hive,
+            &subkey,
+            &value,
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut data).cast()),
+            Some(&mut bytes),
+        )
+    };
+    ok(read).ok().map(|()| data)
+}
+
+/// Writes a `REG_DWORD` value, making the key when it is not there.
+pub(crate) fn write_dword(hive: HKEY, subkey: &str, value: &str, data: u32) -> io::Result<()> {
+    write_value(hive, subkey, value, REG_DWORD, &data.to_le_bytes())
+}
+
+/// A `REG_SZ` or `REG_EXPAND_SZ` value (`""` names the key's default value). `None` when the key or value
+/// is missing.
+pub(crate) fn read_string(hive: HKEY, subkey: &str, value: &str) -> Option<String> {
+    let subkey = HSTRING::from(subkey);
+    let value = HSTRING::from(value);
+    let name = if value.is_empty() {
+        PCWSTR::null()
+    } else {
+        PCWSTR(value.as_ptr())
+    };
+    let mut bytes: u32 = 0;
+    let kinds = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ;
+    // SAFETY: the strings outlive the calls; the first call only asks for the size, the second writes at
+    // most `bytes` bytes into a buffer of that many.
+    unsafe {
+        // The value can grow between asking its size and reading it: ask again a few times.
+        for _ in 0..3 {
+            ok(RegGetValueW(
+                hive,
+                &subkey,
+                name,
+                kinds,
+                None,
+                None,
+                Some(&mut bytes),
+            ))
+            .ok()?;
+            let mut buf = vec![0u16; (bytes as usize).div_ceil(2)];
+            let read = RegGetValueW(
+                hive,
+                &subkey,
+                name,
+                kinds,
+                None,
+                Some(buf.as_mut_ptr().cast()),
+                Some(&mut bytes),
+            );
+            if read == ERROR_MORE_DATA {
+                continue;
+            }
+            ok(read).ok()?;
+            let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            return Some(String::from_utf16_lossy(&buf[..len]));
+        }
+        None
+    }
+}
+
+/// Writes a `REG_SZ` value, making the key when it is not there.
+pub(crate) fn write_string(hive: HKEY, subkey: &str, value: &str, data: &str) -> io::Result<()> {
+    let bytes: Vec<u8> = data
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    write_value(hive, subkey, value, REG_SZ, &bytes)
+}
+
+fn write_value(
+    hive: HKEY,
+    subkey: &str,
+    value: &str,
+    kind: REG_VALUE_TYPE,
+    bytes: &[u8],
+) -> io::Result<()> {
+    let subkey = HSTRING::from(subkey);
+    let value = HSTRING::from(value);
+    let mut key = HKEY::default();
+    // SAFETY: the strings and buffer outlive the calls, and the key opened here is closed here.
+    unsafe {
+        let options = REG_OPTION_NON_VOLATILE;
+        ok(RegCreateKeyExW(
+            hive,
+            &subkey,
+            None,
+            PCWSTR::null(),
+            options,
+            KEY_SET_VALUE,
+            None,
+            &mut key,
+            None,
+        ))?;
+        let set = ok(RegSetValueExW(key, &value, None, kind, Some(bytes)));
+        let _ = RegCloseKey(key);
+        set
+    }
+}
+
+fn ok(code: WIN32_ERROR) -> io::Result<()> {
+    if code == ERROR_SUCCESS {
+        Ok(())
+    } else {
+        Err(io::Error::from_raw_os_error(code.0 as i32))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::Registry::RegDeleteTreeW;
+
+    #[test]
+    fn strings_round_trip_through_the_registry() {
+        // A key of the test's own, removed after: the player's real settings are never touched.
+        let key = format!(r"SOFTWARE\KafkaTTS-Test-{}", std::process::id());
+        assert_eq!(read_string(HKEY_CURRENT_USER, &key, "PlayerName"), None);
+        for name in ["Arthas", "Ma'ev Shadowsong", "\u{00C9}lune \u{1F319}", ""] {
+            write_string(HKEY_CURRENT_USER, &key, "PlayerName", name).unwrap();
+            assert_eq!(
+                read_string(HKEY_CURRENT_USER, &key, "PlayerName").as_deref(),
+                Some(name)
+            );
+        }
+        write_string(HKEY_CURRENT_USER, &key, "", "default value").unwrap();
+        assert_eq!(
+            read_string(HKEY_CURRENT_USER, &key, "").as_deref(),
+            Some("default value")
+        );
+        assert_eq!(read_string(HKEY_CURRENT_USER, &key, "Missing"), None);
+        // SAFETY: deletes only the key made above.
+        unsafe {
+            ok(RegDeleteTreeW(
+                HKEY_CURRENT_USER,
+                &HSTRING::from(key.as_str()),
+            ))
+            .unwrap()
+        };
+    }
+
+    #[test]
+    fn the_hosts_flags_round_trip() {
+        let key = format!(r"SOFTWARE\KafkaTTS-Test-Flags-{}", std::process::id());
+        assert_eq!(read_dword(HKEY_CURRENT_USER, &key, "Flag"), None);
+        write_dword(HKEY_CURRENT_USER, &key, "Flag", 1).unwrap();
+        assert_eq!(read_dword(HKEY_CURRENT_USER, &key, "Flag"), Some(1));
+        assert_eq!(
+            read_string(HKEY_CURRENT_USER, &key, "Flag"),
+            None,
+            "a DWORD is not a string"
+        );
+        write_string(HKEY_CURRENT_USER, &key, "Text", "1").unwrap();
+        assert_eq!(
+            read_dword(HKEY_CURRENT_USER, &key, "Text"),
+            None,
+            "a string is not a DWORD"
+        );
+        // SAFETY: deletes only the key made above.
+        unsafe {
+            ok(RegDeleteTreeW(
+                HKEY_CURRENT_USER,
+                &HSTRING::from(key.as_str()),
+            ))
+            .unwrap()
+        };
+        // The real flags read without failing, whatever they are on this machine.
+        let _ = (
+            user_flag("QuitWithoutAsking"),
+            installed_port(),
+            installed_server(),
+        );
+    }
+
+    #[test]
+    fn the_voice_has_a_name_and_a_key() {
+        assert!(!token_key().is_empty());
+        assert!(!voice_name(&token_key()).is_empty());
+        assert_eq!(voice_name("No-Such-Token-Key"), DEFAULT_VOICE_NAME);
+    }
+}

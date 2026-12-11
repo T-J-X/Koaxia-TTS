@@ -29,7 +29,7 @@ fn the_names_match_common_ps1() {
             "install/common.ps1 has no line `{line}`"
         );
     }
-    let wow = wow::WOW_PROCESS_NAMES
+    let wow = wow::PROCESS_NAMES
         .iter()
         .map(|n| format!("'{n}'"))
         .collect::<Vec<_>>()
