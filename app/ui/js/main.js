@@ -21,7 +21,7 @@ const DOT = '·';
 
 // Tab order is the tab bar's; the caption and hero scene follow the WPF app.
 const TABS = [
-  { module: voice, caption: 'Voice Studio', scene: 'studio' },
+  { module: voice, caption: 'Voice', scene: 'studio' },
   { module: wow, caption: 'WoW Setup', scene: 'studio_wow' },
   { module: health, caption: 'Bridge & Health', scene: 'studio_health' },
   { module: models, caption: 'Voice Model Swapper', scene: 'studio_models' },
@@ -39,6 +39,17 @@ let savedTimer = 0;
 let saving = Promise.resolve();
 
 const fire = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
+
+// A frame button's outcome shows in the Voice tab's feedback line; on another tab, in a toast over the footer.
+let toastTimer = 0;
+function toast(text, tone = 'muted') {
+  if (current === tabIndex('voice')) return;
+  const el = $('frame-toast');
+  el.textContent = text;
+  el.className = `toast k-meta tone-${tone} is-on`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('is-on'), 4500);
+}
 
 function tabIndex(id) {
   return TABS.findIndex((t) => t.module.id === id);
@@ -84,7 +95,7 @@ function enter(panel) {
 }
 
 function showCaption() {
-  const caption = current >= 0 ? TABS[current].caption : 'Voice Studio';
+  const caption = current >= 0 ? TABS[current].caption : 'Voice';
   $('studio-caption').textContent = kitVersion ? `${caption}  ${DOT}  ${kitVersion}` : caption;
 }
 
@@ -232,6 +243,12 @@ function savePlayerName() {
 }
 
 function wireUtilities() {
+  window.addEventListener('kafka:notice', (e) => toast(e.detail.text, e.detail.tone));
+  window.addEventListener('kafka:name', (e) => {
+    if (e.detail.quiet) return;
+    if (e.detail.error) toast(e.detail.error, 'bad');
+    else toast(e.detail.name ? `Greeting name saved as '${e.detail.name}'` : 'Greeting name cleared', 'ok');
+  });
   const box = $('player-name');
   box.addEventListener('keydown', async (e) => {
     if (e.key !== 'Enter') return;
@@ -301,15 +318,17 @@ function wireTooltips() {
     owner = null;
     tip.hidden = true;
   };
-  document.addEventListener('pointerover', (e) => {
-    const el = e.target.closest('[title], [data-tip]');
+  const show = (target, delay) => {
+    const el = target.closest('[title], [data-tip]');
     if (el === owner) return;
     hide();
     if (!el) return;
-    // The title moves to data-tip so the system tooltip does not show as well (a newer title wins).
+    // The title moves to data-tip so the system tooltip does not show as well (a newer title wins); it stays
+    // the control's description for a screen reader.
     if (el.hasAttribute('title')) {
       el.dataset.tip = el.getAttribute('title');
       el.removeAttribute('title');
+      if (!el.hasAttribute('aria-describedby')) el.setAttribute('aria-description', el.dataset.tip);
     }
     if (!el.dataset.tip) return;
     owner = el;
@@ -325,9 +344,18 @@ function wireTooltips() {
       const below = box.bottom + 8 + h <= room.height - 8;
       tip.style.left = `${left}px`;
       tip.style.top = `${below ? box.bottom + 8 : box.top - h - 8}px`;
-    }, TIP_DELAY_MS);
+    }, delay);
+  };
+  // The pointer may move onto the hint without closing it (it can be read and hovered).
+  document.addEventListener('pointerover', (e) => { if (!tip.contains(e.target)) show(e.target, TIP_DELAY_MS); });
+  // Keyboard focus shows a control's hint too.
+  document.addEventListener('focusin', (e) => {
+    if (e.target.matches && e.target.matches(':focus-visible')) show(e.target, TIP_DELAY_MS);
+    else hide();
   });
-  for (const type of ['pointerdown', 'keydown', 'wheel', 'blur']) window.addEventListener(type, hide, true);
+  window.addEventListener('pointerdown', hide, true);
+  window.addEventListener('wheel', hide, true);
+  window.addEventListener('keydown', (e) => { if (e.key !== 'Shift' && e.key !== 'Tab') hide(); }, true);
   document.addEventListener('pointerleave', hide);
 }
 

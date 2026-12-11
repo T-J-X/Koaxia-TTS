@@ -66,6 +66,14 @@ html, body { width: 100%; height: 100%; overflow: hidden; }
 }
 .drag-bar .k-label { pointer-events: none; white-space: pre; }
 .window-buttons { display: flex; gap: 6px; }
+/* The live CPU, GPU and model readout (C5 fills it): one line, right-aligned to the glass column's right
+   edge (x 672), level with the caption. Nothing shows while it is empty. */
+.sys-stats {
+  position: absolute; top: 10px; left: 360px; width: 312px; height: 34px;
+  display: flex; align-items: center; justify-content: flex-end; gap: 12px;
+  overflow: hidden; white-space: nowrap;
+}
+.sys-stats:empty { visibility: hidden; }
 #btn-update { position: relative; }
 #btn-update svg, #btn-refresh svg { width: 12px; height: 12px; }
 .update-ready-dot {
@@ -210,15 +218,16 @@ body[data-state="red"] {
   background: transparent;
   color: var(--muted);
   font: 700 12px/1 var(--display); letter-spacing: 0.02em;
-  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
-.tab:hover { color: var(--text); background: rgba(147, 160, 188, 0.10); }
+.tab:hover { color: var(--text); background-color: rgba(147, 160, 188, 0.12); }
+.tab:active { transform: translateY(1px); }
 .tab[aria-selected="true"] {
   color: var(--white);
-  border-color: transparent;
-  background: linear-gradient(180deg, var(--glass-raised-a), var(--glass-raised-b)) padding-box, linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.12) 40%, rgba(255, 255, 255, 0.08)) border-box;
+  background-color: rgba(34, 44, 74, 0.86);
+  border-color: rgba(255, 255, 255, 0.30);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20);
 }
-.tab:focus-visible { outline-offset: 1px; }
+.tab[aria-selected="true"]:focus-visible { box-shadow: var(--ring); }
 @media (forced-colors: active) {
   .tab[aria-selected="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; border-color: SelectedItem; }
 }
@@ -240,8 +249,8 @@ body[data-state="red"] {
 .update-desc { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .update-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 #update-channel, #update-download { text-transform: uppercase; }
-#update-dismiss { border-color: transparent; background: transparent; }
-#update-dismiss:hover { background: rgba(213, 220, 235, 0.12); }
+#update-dismiss { border-color: transparent; background-color: transparent; }
+#update-dismiss:hover { background-color: rgba(213, 220, 235, 0.12); border-color: transparent; }
 .update-banner:not([data-state="ready"]) #update-download { display: none; }
 
 /* Row 3: the open tab. Each panel scrolls on its own. */
@@ -327,9 +336,20 @@ body[data-state="red"] {
 
 /* ---- Tooltip: the kit's glass hint (js/main.js places it) ---- */
 .tip {
-  position: absolute; z-index: 60; max-width: 340px; pointer-events: none;
+  position: absolute; z-index: 60; max-width: 340px;
   padding: 6px 10px; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 8px;
   background: rgba(14, 20, 36, 0.95); color: var(--white);
   font: 400 11px/1.45 var(--mono);
   box-shadow: 0 8px 24px rgba(2, 5, 14, 0.5);
 }
+
+/* ---- Toast: a frame button's outcome while another tab than Voice is open ---- */
+.toast {
+  position: absolute; left: 36px; bottom: 44px; z-index: 30; max-width: 624px;
+  padding: 8px 14px; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: var(--r-2);
+  background: rgba(14, 20, 36, 0.95); box-shadow: 0 8px 24px rgba(2, 5, 14, 0.5);
+  opacity: 0; transform: translateY(4px); pointer-events: none;
+  transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+.toast:empty { display: none; }
+.toast.is-on { opacity: 1; transform: none; }

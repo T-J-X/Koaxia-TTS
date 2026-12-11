@@ -5,12 +5,6 @@
 #panel-voice { display: flex; flex-direction: column; overflow: hidden; padding-right: 0; }
 #panel-voice[hidden] { display: none; }
 
-/* ---- Text tones: the state colours as words (ThemeAccent, ThemeOk, ThemeWarn, ThemeBad, ThemeInkMuted) ---- */
-.tone-accent { color: var(--cyan); }
-.tone-ok { color: var(--green); }
-.tone-warn { color: var(--amber); }
-.tone-bad { color: var(--red); }
-.tone-muted { color: var(--muted); }
 
 /* ---- The greeting Kafka would speak now, and a button to hear it ---- */
 .greeting-card {
@@ -30,7 +24,10 @@
 .chat-head { display: flex; align-items: center; gap: 12px; min-height: 28px; flex: none; }
 .chat-empty { margin-top: 8px; }
 .chat-head .k-label { flex: none; }
-.feedback { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.feedback {
+  flex: 1; min-width: 0; overflow: hidden;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;   /* a long message takes two lines */
+}
 /* Pulled 12 right so the word, not the button's padding, lines up with the card's content edge. */
 .chat-head .btn { flex: none; margin-right: -12px; }
 .chat-empty { flex: 1; display: grid; place-items: center; text-align: center; color: var(--muted); }
@@ -79,11 +76,10 @@
 .composer {
   flex: none; display: flex; align-items: center; gap: 8px;
   padding: 4px 4px 4px 16px;
-  border: 1px solid var(--hairline); border-radius: 23px;
+  border: 1px solid rgba(255, 255, 255, 0.40); border-radius: 23px;
   background: var(--well-bg);
-  transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
-.composer:hover { border-color: rgba(255, 255, 255, 0.28); }
+.composer:hover { border-color: rgba(255, 255, 255, 0.56); }
 .composer:focus-within { border-color: var(--cyan); }
 .composer-input {
   flex: 1; min-width: 0; height: 36px; padding: 0 2px;
@@ -95,7 +91,7 @@
 .composer-input:focus-visible { outline: none; }
 .stop-btn { color: var(--red); }
 .stop-btn svg { width: 10px; height: 10px; }
-.stop-btn:hover:not(:disabled) { color: #FFFFFF; background: rgba(232, 17, 35, 0.78); border-color: rgba(255, 120, 130, 0.7); }
+.stop-btn:hover:not(:disabled) { color: #FFFFFF; background-color: rgba(214, 22, 44, 0.90); border-color: rgba(255, 120, 130, 0.75); }
 
 @media (forced-colors: active) {
   .composer:focus-within { outline: 2px solid Highlight; }

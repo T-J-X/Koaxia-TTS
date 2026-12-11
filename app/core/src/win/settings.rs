@@ -1,6 +1,8 @@
-//! The registry values the Voice tab reads and writes: the player's name (`HKCU\SOFTWARE\KafkaTTS\PlayerName`,
-//! with the installer's `HKLM` value as a fallback, as `helper-ui.ps1` reads it), the voice token's key
-//! (`HKLM\SOFTWARE\KafkaTTS\TokenKey`) and the voice's name (its token's default value).
+//! The app's registry helper: [`read_string`] and [`write_string`] are the one registry wrapper in the app,
+//! so other settings (the host's) are added here. With them, the values the Voice tab reads and writes: the
+//! player's name (`HKCU\SOFTWARE\KafkaTTS\PlayerName`, with the installer's `HKLM` value as a fallback, as
+//! `helper-ui.ps1` reads it), the voice token's key (`HKLM\SOFTWARE\KafkaTTS\TokenKey`) and the voice's
+//! name (its token's default value).
 
 use std::io;
 
@@ -46,8 +48,9 @@ pub fn voice_name(token_key: &str) -> String {
         .unwrap_or_else(|| DEFAULT_VOICE_NAME.to_string())
 }
 
-/// A `REG_SZ` value (`""` names the key's default value). `None` when the key or value is missing.
-fn read_string(hive: HKEY, subkey: &str, value: &str) -> Option<String> {
+/// A `REG_SZ` or `REG_EXPAND_SZ` value (`""` names the key's default value). `None` when the key or value
+/// is missing.
+pub(crate) fn read_string(hive: HKEY, subkey: &str, value: &str) -> Option<String> {
     let subkey = HSTRING::from(subkey);
     let value = HSTRING::from(value);
     let name = if value.is_empty() { PCWSTR::null() } else { PCWSTR(value.as_ptr()) };
@@ -72,7 +75,8 @@ fn read_string(hive: HKEY, subkey: &str, value: &str) -> Option<String> {
     }
 }
 
-fn write_string(hive: HKEY, subkey: &str, value: &str, data: &str) -> io::Result<()> {
+/// Writes a `REG_SZ` value, making the key when it is not there.
+pub(crate) fn write_string(hive: HKEY, subkey: &str, value: &str, data: &str) -> io::Result<()> {
     let subkey = HSTRING::from(subkey);
     let value = HSTRING::from(value);
     let bytes: Vec<u8> = data.encode_utf16().chain(std::iter::once(0)).flat_map(u16::to_le_bytes).collect();

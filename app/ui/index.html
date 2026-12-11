@@ -63,7 +63,7 @@
     <!-- Row 1: the tabs left; the greeting name, the Setup Guide and the server restart right. -->
     <div class="toolbar">
       <div class="capsule" role="tablist" aria-label="Sections" id="tabbar">
-        <button type="button" class="tab" role="tab" id="tab-voice" data-tab="voice" aria-controls="panel-voice" aria-selected="true" aria-keyshortcuts="Control+1" title="Voice Studio (Ctrl+1)">Voice</button>
+        <button type="button" class="tab" role="tab" id="tab-voice" data-tab="voice" aria-controls="panel-voice" aria-selected="true" aria-keyshortcuts="Control+1" title="Voice (Ctrl+1)">Voice</button>
         <button type="button" class="tab" role="tab" id="tab-wow" data-tab="wow" aria-controls="panel-wow" aria-selected="false" aria-keyshortcuts="Control+2" tabindex="-1" title="WoW Setup (Ctrl+2)">WoW</button>
         <button type="button" class="tab" role="tab" id="tab-health" data-tab="health" aria-controls="panel-health" aria-selected="false" aria-keyshortcuts="Control+3" tabindex="-1" title="Bridge &amp; Health (Ctrl+3)">Health</button>
         <button type="button" class="tab" role="tab" id="tab-models" data-tab="models" aria-controls="panel-models" aria-selected="false" aria-keyshortcuts="Control+4" tabindex="-1" title="Voice Model Swapper (Ctrl+4)">Models</button>
@@ -72,7 +72,7 @@
         <label class="k-label" for="player-name">Name</label>
         <input class="field field-sm" id="player-name" type="text" maxlength="40" autocomplete="off" spellcheck="false"
                aria-describedby="player-name-hint" title="Your name as Kafka should say it (spell it the way it sounds). Press Enter to save.">
-        <span class="sr-only" id="player-name-hint">Your name as Kafka should say it, spelled the way it sounds. Press Enter to save.</span>
+        <span class="sr-only" id="player-name-hint" hidden>Your name as Kafka should say it, spelled the way it sounds. Press Enter to save.</span>
         <svg class="name-saved" id="name-saved" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5,8.5 L6.5,11.5 L12.5,4.5"/></svg>
         <button type="button" class="btn btn-sm btn-quiet" id="btn-guide" title="Open the Setup Guide">Guide</button>
         <button type="button" class="btn btn-sm btn-quiet" id="btn-server" title="Start or restart the Kafka server">Restart</button>
@@ -116,7 +116,9 @@
   <!-- Drag the window here: the caption and version left, the window buttons right (over Kafka's art). After the
        column in the markup so that keyboard focus starts in the tab bar, not on a window button. -->
   <div class="drag-bar" id="drag-bar" data-tauri-drag-region>
-    <span class="k-label" id="studio-caption" data-tauri-drag-region>Voice Studio</span>
+    <span class="k-label" id="studio-caption" data-tauri-drag-region>Voice</span>
+    <!-- C5 fills this: live CPU, GPU and the loaded model, on every tab (docs/PHASE2_DECISIONS.md). -->
+    <div class="sys-stats k-meta" id="sys-stats" role="group" aria-label="CPU, GPU and the loaded model"></div>
     <div class="window-buttons" id="window-buttons">
       <button type="button" class="icon-btn" id="btn-update" aria-label="Check for updates" title="Check GitHub for updates">
         <svg viewBox="5 2 14 15" aria-hidden="true"><path fill="currentColor" d="M11,2 L13,2 L13,9.5 L15.5,7 L17,8.5 L12,13.5 L7,8.5 L8.5,7 L11,9.5 Z M5,15 H19 V17 H5 Z"/></svg>
@@ -145,6 +147,9 @@
       <img class="tjx-tear" src="assets/tjx_logo.png" alt="">
     </span>
   </a>
+
+  <!-- What a frame button did, when the Voice tab (whose feedback line says it otherwise) is not open. -->
+  <p class="toast k-meta" id="frame-toast" role="status" aria-live="polite"></p>
 
   <!-- The kit's one moving light, over the whole window (KSheenLayer): a pass every 14 s while it can be seen. -->
   <div class="sheen" aria-hidden="true"></div>
