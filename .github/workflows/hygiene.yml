@@ -21,5 +21,15 @@ jobs:
       - name: Rules on base..head
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-        run: python tools/hygiene.py "$BASE" "$HEAD"
+        # The rules come from the base: a branch made before they existed still gets checked, and a pull
+        # request cannot loosen the rules it is checked against.
+        run: |
+          # The event's base SHA can be stale (from before the head was last pushed); the base branch's tip is not.
+          if tip=$(git rev-parse -q --verify "origin/$BASE_REF^{commit}"); then BASE=$tip; fi
+          # A base from before the rules existed (main, until the phase branch lands) has none: the head's apply.
+          if git cat-file -e "$BASE:tools/hygiene.py" 2>/dev/null; then
+            git checkout "$BASE" -- tools/hygiene.py tools/hygiene-known-commits.txt
+          fi
+          python tools/hygiene.py "$BASE" "$HEAD"
