@@ -1,0 +1,6 @@
+# Published merge commits made through GitHub's merge API, which authored them with the account's personal
+# email. They are rewritten once, before the phase branch goes to main (docs/PHASE2_PLAN.md, C8); this file is
+# emptied then. Do not add to it: merge locally as TJX instead (AGENTS.md).
+9376f25026ef3acd06ead23012e22abb10363f61
+d087fe63cd83ea39cd9ce18477e271d3ff0e312c
+f6061a7352bbfad54b8a695c6fd87317526e2b67

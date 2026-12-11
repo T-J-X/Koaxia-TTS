@@ -1,0 +1,25 @@
+name: hygiene
+
+# The repo's commit rules on every pull request (tools/hygiene.py): commits authored and committed as
+# TJX <TJX@Ngage.com>, no attribution trailers, and no AI tool names or personal paths in added lines.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  commits:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Rules on base..head
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python tools/hygiene.py "$BASE" "$HEAD"

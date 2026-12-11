@@ -40,6 +40,8 @@ git diff origin/<phase branch>...HEAD | grep -n -i -E '^\+.*(co-authored|C:\\Use
 - [ ] Every commit is `TJX <TJX@Ngage.com>` with no trailer (the first command prints nothing but merge
       message bodies).
 - [ ] No AI tool names (including branch names that start with one), real names or personal paths in the diff.
+- [ ] `python tools/hygiene.py origin/<phase branch> HEAD` prints `hygiene: ok` (CI's `hygiene` job runs it too).
+      Merge messages name the cluster, not the branch (a default message names the branch).
 - [ ] `.ps1` changes are pure ASCII with LF endings; the KIT and HERO blocks are identical in the three screens.
 
 ## Report and merge
@@ -53,7 +55,7 @@ git diff origin/<phase branch>...HEAD | grep -n -i -E '^\+.*(co-authored|C:\\Use
    ```
    git fetch origin
    git checkout -B phase origin/<phase branch>
-   git -c user.name=TJX -c user.email=TJX@Ngage.com merge --no-ff --no-edit origin/<your branch>
+   git -c user.name=TJX -c user.email=TJX@Ngage.com merge --no-ff -m "Merge <cluster>: <what it adds>" origin/<your branch>
    git log -1 --format='%an <%ae> | %cn <%ce>'   # must print TJX <TJX@Ngage.com> twice
    # run the checks again on the result, then:
    git push origin phase:<phase branch>
