@@ -115,6 +115,16 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   C3 puts an empty slot for it in the frame markup; C5 adds `core` metrics, the command and fills the slot
   and the Models tab detail.
 
+- **2026-12-11. Commit hygiene is enforced by CI.** A hygiene job (`tools/hygiene.py`) runs on every PR: author
+  and committer `TJX <TJX@Ngage.com>`, no trailers, no AI tool names or personal paths. Known exceptions are
+  listed in `tools/hygiene-known-commits.txt` and nowhere else.
+- **2026-12-11. The three API merge commits are rewritten once, in C8.** The merges of #13, #15 and #19 carry
+  the account's own email. After every cluster is merged and no cluster branch is open, C8 rewrites the phase
+  branch's own commits as TJX (filter-repo) with one force-push, then #12 can leave draft. Until then they
+  are waived in `tools/hygiene-known-commits.txt`. (Decided by the Phase 2 lead under the owner's "just do
+  all as needed".) A cluster branch that a force-push cannot fix is replaced by a new branch and PR with the
+  same tree, and the old PR is closed as superseded (C2, #16).
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.
