@@ -18,7 +18,7 @@ export const state = STATES.includes(params.get('state')) ? params.get('state') 
 const healthData = fetch(new URL('./health.json', import.meta.url)).then((r) => r.json());
 
 /** What the page told the host (for tools/shot_app.js to wait on and read). */
-export const log = { ready: null, links: [], windowActions: [], calls: [], speech: 'auto', spoken: [] };
+export const log = { ready: null, links: [], windowActions: [], calls: [], speech: 'auto', spoken: [], tools: [] };
 window.__kafkaMock = log;
 
 const APP_INFO = {
@@ -41,6 +41,66 @@ const BRIDGE = {
   loading: { wow: 'WoW: voice loaded', last: 'Last: Kafka (21:12)' },
   piper: { wow: 'WoW: voice loaded', last: 'Last: Backup (20:58)' },
   offline: { wow: 'WoW: waiting', last: 'Last: none yet' },
+};
+
+// The WoW tab (C4): what wow_setup finds on the PC in each state (core's addon_step words for each).
+const ADDON = {
+  installed: {
+    badge: 'INSTALLED', tone: 'ok', title: 'Addon ready', button: 'ADDON PAGE',
+    text: 'Spoken Players is installed (retail, classic). Restart WoW, then pick Kafka in /sp. After you install or update the Voicepack, re-run True Kafka TTS once.',
+  },
+  wow: {
+    badge: 'WOW FOUND', tone: 'warn', title: 'Install the addon', button: 'INSTALL ADDON',
+    text: 'WoW (retail) is here, but Spoken Players is not in Interface\\AddOns yet. Install it from CurseForge (Voicepack first if you use it), then restart WoW.',
+  },
+  none: {
+    badge: 'ADDON NEEDED', tone: 'muted', title: 'Install the addon', button: 'CURSEFORGE',
+    text: 'Install Spoken Players - Chat TTS from CurseForge. Already have it? Go to step 02, and re-run True Kafka TTS after you install or update the Voicepack.',
+  },
+};
+const WOW_FOUND = {
+  ready: { addon: ADDON.installed, found: { wow_flavours: ['retail', 'classic'], addon_flavours: ['retail', 'classic'] } },
+  loading: { addon: ADDON.wow, found: { wow_flavours: ['retail'], addon_flavours: [] } },
+  piper: { addon: ADDON.installed, found: { wow_flavours: ['retail', 'classic'], addon_flavours: ['retail', 'classic'] } },
+  offline: { addon: ADDON.none, found: { wow_flavours: [], addon_flavours: [] } },
+};
+
+// The Health tab (C4): the six checks as core's evaluate() words them, passing on a healthy PC; each state
+// breaks some, so every look of a row is in the shots.
+const AGAIN = "run 'Install Kafka' from the kit again: it signs and registers the voice again";
+const THUMB = '3F9A1C27B04E58D6A2C19E7F40B35D8C6E21A09B';
+function voiceChecks(broken) {
+  const name = registry.voiceName;
+  const rows = [
+    ['64-bit SAPI registered (WoW)', `'${name}' (${registry.tokenKey})`],
+    ['Rust COM engine (kafka_sapi.dll)', 'C:\\Program Files\\KafkaTTS\\kafka_sapi.dll'],
+    ['Authenticode signature valid', 'Valid, CN=Kafka TTS Local Signing'],
+    ['Per-PC signing cert trusted', `certificate ${THUMB} in Trusted Root and Trusted Publishers`],
+    [`Windows lists '${name}'`, `as '${name}', one of 4 voices`],
+    ['WoW allowed to list voices', 'no Wine key'],
+  ];
+  const checks = rows.map(([label, detail], i) => (broken[i]
+    ? { label, level: 'problem', detail: broken[i][0], fix: broken[i][1] }
+    : { label, level: 'ok', detail, fix: '' }));
+  const passed = checks.filter((c) => c.level === 'ok').length;
+  const summary = passed === 6
+    ? { text: 'All 6 checks passed', tone: 'ok', passed }
+    : { text: `${passed} of 6 checks passed. Run Kafka Doctor.`, tone: 'warn', passed };
+  const arrow = '→';
+  const pipeline = `Spoken Players ${arrow} 64-bit SAPI 5 ${arrow} signed kafka_sapi.dll ${arrow} 127.0.0.1:${APP_INFO.port} (Qwen / Piper)`;
+  return { checks, summary, pipeline };
+}
+const CHECKS = {
+  ready: {},
+  loading: {},
+  piper: {
+    5: ["the registry key HKEY_CURRENT_USER\\Software\\Wine exists (some game tools add it): WoW then shows only 'enUS Male/Female'",
+      'delete that key (Kafka Doctor offers to), then restart WoW'],
+  },
+  offline: {
+    2: ['UnknownError: The certificate chain ends in a root certificate this PC does not trust. WoW keeps the voice silent', AGAIN],
+    3: [`certificate ${THUMB} is not in LocalMachine\\Root or LocalMachine\\TrustedPublisher`, AGAIN],
+  },
 };
 
 // Server routes: 'METHOD /path' -> (body, query) => body. Missing: the call throws.
@@ -149,6 +209,23 @@ const ANSWERS = {
   },
   bridge_summary: () => BRIDGE[state],
   open_guide: () => null,
+
+  // The WoW and Health tabs (C4).
+  wow_setup: () => ({
+    ...WOW_FOUND[state],
+    voice_name: registry.voiceName,
+    pick_text: `Type /sp in WoW chat and select '${registry.voiceName}'. It is also under Esc > Options > Accessibility > TTS.`,
+  }),
+  edit_lexicon() {
+    log.tools.push('lexicon');
+    return null;
+  },
+  voice_checks: () => voiceChecks(CHECKS[state]),
+  run_tool({ tool }) {
+    if (!['doctor', 'console', 'logs', 'simulate'].includes(tool)) throw new Error(`unknown tool ${tool}`);
+    log.tools.push(tool);
+    return null;
+  },
 
   // The host (C2): the page calls these by name; C2 implements them.
   restart_server: () => null,

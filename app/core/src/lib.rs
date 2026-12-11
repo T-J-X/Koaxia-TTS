@@ -9,6 +9,7 @@ pub mod paths;
 pub mod server_api;
 pub mod speech;
 pub mod supervise;
+pub mod tools;
 pub mod version;
 pub mod wow;
 
@@ -25,7 +26,10 @@ pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The web pages the app opens in the browser (the footer, CurseForge, Hugging Face). Anything else a
 /// page asks to open is refused. Each entry is a prefix that ends at a path boundary.
-pub const LINKS: &[&str] = &["https://github.com/T-J-X/True-Kafka-TTS"];
+pub const LINKS: &[&str] = &[
+    "https://github.com/T-J-X/True-Kafka-TTS",
+    "https://www.curseforge.com/wow/addons/spoken-players-chat-tts",
+];
 
 /// Whether `url` is one of [`LINKS`] or a page under one.
 pub fn link_allowed(url: &str) -> bool {
@@ -62,5 +66,8 @@ mod tests {
         assert!(!link_allowed("https://github.com/T-J-X/True-Kafka-TTS/%2e%2e/%2E%2E/attacker"));
         assert!(!link_allowed("https://github.com/T-J-X/True-Kafka-TTS/./x"));
         assert!(link_allowed("https://github.com/T-J-X/True-Kafka-TTS/releases?q=a..b#x"));
+        assert!(link_allowed("https://www.curseforge.com/wow/addons/spoken-players-chat-tts"));
+        assert!(!link_allowed("https://www.curseforge.com/wow/addons/spoken-players-chat-tts-evil"));
+        assert!(!link_allowed("https://www.curseforge.com/wow/addons/other-addon"));
     }
 }

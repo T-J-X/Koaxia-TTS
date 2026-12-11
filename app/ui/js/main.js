@@ -405,7 +405,7 @@ async function boot() {
     console.warn('voice_info', err);
     return { player_name: '', voice_name: '', token_key: '' };
   });
-  const frameApi = { call, refresh, savePlayerName, voiceInfo };
+  const frameApi = { call, refresh, savePlayerName, voiceInfo, notify };
   for (const tab of TABS) tab.module.mount($(`panel-${tab.module.id}`), frameApi);
 
   const wanted = tabIndex(new URLSearchParams(location.search).get('tab') || 'voice');

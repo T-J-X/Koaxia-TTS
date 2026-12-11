@@ -1,0 +1,290 @@
+//! The kit's own tools the app starts: Kafka Doctor, the Voice console, the logs folder and Simulate WoW
+//! (the Health tab), and Notepad on the lexicon (the WoW tab). Each starts what the WPF buttons start
+//! (`install/helper-ui.ps1`, the `Tool*Btn` and `LexiconBtn` handlers), from the install folder. This module
+//! says what to run; the shell runs it.
+
+use std::path::{Path, PathBuf};
+
+use crate::paths;
+
+/// A tool of the Health tab, by the name the page uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Doctor,
+    Console,
+    Logs,
+    Simulate,
+}
+
+impl Tool {
+    pub fn parse(name: &str) -> Option<Tool> {
+        Some(match name {
+            "doctor" => Tool::Doctor,
+            "console" => Tool::Console,
+            "logs" => Tool::Logs,
+            "simulate" => Tool::Simulate,
+            _ => return None,
+        })
+    }
+
+    /// The kit file it runs (none for the logs folder).
+    pub fn file(self) -> Option<&'static str> {
+        match self {
+            Tool::Doctor => Some("Kafka Doctor.cmd"),
+            Tool::Console => Some("Test Kafka Voice.cmd"),
+            Tool::Simulate => Some("simulate-wow.ps1"),
+            Tool::Logs => None,
+        }
+    }
+
+    /// The tool's name in a sentence ("Kafka Doctor started").
+    pub fn title(self) -> &'static str {
+        match self {
+            Tool::Doctor => "Kafka Doctor",
+            Tool::Console => "The voice console",
+            Tool::Logs => "The logs folder",
+            Tool::Simulate => "Simulate WoW",
+        }
+    }
+}
+
+/// What to start: a program, its arguments, the folder it starts in, and whether it gets a console window
+/// of its own (the console tools; Notepad and Explorer have their own windows).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Launch {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub dir: Option<PathBuf>,
+    pub console: bool,
+}
+
+/// Where a kit file may be: the install folder (the installed kit), `install\` in it, then the same beside
+/// it (a checkout, where the exe is in `app\target\...` or the scripts are in `install\`).
+pub fn kit_file_candidates(install_dir: &Path, name: &str) -> Vec<PathBuf> {
+    let mut out = vec![
+        install_dir.join(name),
+        install_dir.join("install").join(name),
+    ];
+    if let Some(parent) = install_dir.parent() {
+        out.push(parent.join(name));
+        out.push(parent.join("install").join(name));
+    }
+    out
+}
+
+/// Where the lexicon may be: `server\lexicon.txt` in the install folder, then beside it.
+pub fn lexicon_candidates(install_dir: &Path) -> Vec<PathBuf> {
+    let mut out = vec![install_dir.join("server").join(paths::LEXICON)];
+    if let Some(parent) = install_dir.parent() {
+        out.push(parent.join("server").join(paths::LEXICON));
+    }
+    out
+}
+
+/// Windows' own programs, by full path under `%SystemRoot%` (never a `PATH` lookup).
+fn system_program(system_root: &Path, rel: &[&str]) -> PathBuf {
+    rel.iter()
+        .fold(system_root.to_path_buf(), |p, part| p.join(part))
+}
+
+/// What a tool starts. `found` is the first of a file's candidates that exists (the shell checks the disk);
+/// `voice` is the Kafka voice's name, for Simulate WoW.
+pub fn tool_launch(
+    tool: Tool,
+    found: Option<PathBuf>,
+    data_dir: &Path,
+    voice: &str,
+    system_root: &Path,
+) -> Result<Launch, String> {
+    if tool == Tool::Logs {
+        return Ok(Launch {
+            program: system_program(system_root, &["explorer.exe"]),
+            args: vec![data_dir.to_string_lossy().into_owned()],
+            dir: None,
+            console: false,
+        });
+    }
+    let name = tool.file().unwrap_or_default();
+    let file = found.ok_or_else(|| format!("{name} is not in the install folder"))?;
+    let dir = file.parent().map(Path::to_path_buf);
+    Ok(match tool {
+        // A .cmd runs through cmd.exe (the standard library quotes its path for it), in its own folder.
+        Tool::Doctor | Tool::Console => Launch {
+            program: file,
+            args: vec![],
+            dir,
+            console: true,
+        },
+        _ => Launch {
+            program: system_program(
+                system_root,
+                &["System32", "WindowsPowerShell", "v1.0", "powershell.exe"],
+            ),
+            args: [
+                "-NoExit",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                &file.to_string_lossy(),
+                "-Voice",
+                voice,
+            ]
+            .map(String::from)
+            .to_vec(),
+            dir,
+            console: true,
+        },
+    })
+}
+
+/// Notepad on the lexicon (`found`: the first of [`lexicon_candidates`] that exists).
+pub fn lexicon_launch(found: Option<PathBuf>, system_root: &Path) -> Result<Launch, String> {
+    let file = found.ok_or("lexicon.txt is not in the install folder's server folder")?;
+    Ok(Launch {
+        program: system_program(system_root, &["System32", "notepad.exe"]),
+        args: vec![file.to_string_lossy().into_owned()],
+        dir: None,
+        console: false,
+    })
+}
+
+/// `%SystemRoot%`, or `C:\Windows` when it is not set.
+pub fn system_root() -> PathBuf {
+    std::env::var_os("SystemRoot")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn root() -> PathBuf {
+        PathBuf::from("Windows")
+    }
+
+    #[test]
+    fn tools_by_name() {
+        for (name, tool) in [
+            ("doctor", Tool::Doctor),
+            ("console", Tool::Console),
+            ("logs", Tool::Logs),
+            ("simulate", Tool::Simulate),
+        ] {
+            assert_eq!(Tool::parse(name), Some(tool));
+        }
+        assert_eq!(Tool::parse("Doctor"), None);
+        assert_eq!(Tool::parse("cmd"), None);
+        assert_eq!(Tool::Doctor.file(), Some("Kafka Doctor.cmd"));
+        assert_eq!(Tool::Console.file(), Some("Test Kafka Voice.cmd"));
+        assert_eq!(Tool::Simulate.file(), Some("simulate-wow.ps1"));
+        assert_eq!(Tool::Logs.file(), None);
+    }
+
+    #[test]
+    fn kit_files_are_looked_for_in_the_install_folder_first() {
+        let dir = Path::new("kit").join("KafkaTTS");
+        let found = kit_file_candidates(&dir, "Kafka Doctor.cmd");
+        assert_eq!(
+            found,
+            [
+                dir.join("Kafka Doctor.cmd"),
+                dir.join("install").join("Kafka Doctor.cmd"),
+                Path::new("kit").join("Kafka Doctor.cmd"),
+                Path::new("kit").join("install").join("Kafka Doctor.cmd"),
+            ]
+        );
+        let lexicon = lexicon_candidates(&dir);
+        assert_eq!(
+            lexicon,
+            [
+                dir.join("server").join("lexicon.txt"),
+                Path::new("kit").join("server").join("lexicon.txt")
+            ]
+        );
+    }
+
+    #[test]
+    fn the_cmd_tools_run_in_their_own_folder_with_a_console() {
+        let file = Path::new("kit").join("Kafka Doctor.cmd");
+        let launch = tool_launch(
+            Tool::Doctor,
+            Some(file.clone()),
+            Path::new("data"),
+            "V",
+            &root(),
+        )
+        .unwrap();
+        assert_eq!(
+            launch,
+            Launch {
+                program: file,
+                args: vec![],
+                dir: Some(PathBuf::from("kit")),
+                console: true
+            }
+        );
+        let missing =
+            tool_launch(Tool::Console, None, Path::new("data"), "V", &root()).unwrap_err();
+        assert_eq!(missing, "Test Kafka Voice.cmd is not in the install folder");
+    }
+
+    #[test]
+    fn simulate_wow_names_the_voice() {
+        let file = Path::new("kit").join("simulate-wow.ps1");
+        let launch = tool_launch(
+            Tool::Simulate,
+            Some(file.clone()),
+            Path::new("data"),
+            "Spoken Players Kafka",
+            &root(),
+        )
+        .unwrap();
+        assert_eq!(
+            launch.program,
+            root()
+                .join("System32")
+                .join("WindowsPowerShell")
+                .join("v1.0")
+                .join("powershell.exe")
+        );
+        assert_eq!(
+            launch.args,
+            [
+                "-NoExit",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                &file.to_string_lossy(),
+                "-Voice",
+                "Spoken Players Kafka"
+            ]
+        );
+        assert!(launch.console);
+        assert_eq!(launch.dir, Some(PathBuf::from("kit")));
+    }
+
+    #[test]
+    fn the_logs_open_in_explorer() {
+        let data = Path::new("Local").join("KafkaTTS");
+        let launch = tool_launch(Tool::Logs, None, &data, "V", &root()).unwrap();
+        assert_eq!(launch.program, root().join("explorer.exe"));
+        assert_eq!(launch.args, [data.to_string_lossy()]);
+        assert!(!launch.console);
+    }
+
+    #[test]
+    fn the_lexicon_opens_in_notepad() {
+        let lex = Path::new("kit").join("server").join("lexicon.txt");
+        let launch = lexicon_launch(Some(lex.clone()), &root()).unwrap();
+        assert_eq!(launch.program, root().join("System32").join("notepad.exe"));
+        assert_eq!(launch.args, [lex.to_string_lossy()]);
+        assert_eq!(
+            lexicon_launch(None, &root()).unwrap_err(),
+            "lexicon.txt is not in the install folder's server folder"
+        );
+    }
+}

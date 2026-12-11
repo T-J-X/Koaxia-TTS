@@ -1,17 +1,206 @@
-// The Health tab (C4 builds it): mount() builds its markup into its own panel, once; show() and hide()
-// run when the tab opens and closes. The app's status arrives as the 'kafka:status' event on window.
+// The Health tab: the three ways a line gets spoken (the live one raised, with its ACTIVE word, from the status the
+// frame polls), the six checks of this PC's Windows voice (voice_checks: each a tick or an exclamation mark, a word
+// for a screen reader, and what was found), the path a chat line takes with the server's real port, and the four
+// tools (run_tool: Kafka Doctor, the voice console, the logs folder, Simulate WoW).
+//
+// The checks read the registry, the engine's signature and SAPI's voice list, so they run when the tab opens and
+// on F5 ('kafka:refresh'), on the host's blocking thread, never on a timer and never while the tab is hidden. The
+// words are the WPF app's (helper-ui.ps1, PanelTools, Update-PcHealthChecks).
+
+import { errorText } from '../api.js';
 
 export const id = 'health';
 export const title = 'Health';
 
-export function mount(panel, api) {
-  void api;
-  const heading = document.createElement('h2');
-  heading.className = 'sr-only';
-  heading.textContent = title;
-  panel.append(heading);
+// The voices, each keyed to the state colour that means it speaks (Update-LiveStatus): the cards are also the key
+// to the rings round Kafka.
+const TIERS = [
+  { key: 'qwen', colour: 'green', title: "Kafka's voice (GPU)", text: 'Qwen 1.7B on the NVIDIA GPU. Blue-violet ring.' },
+  { key: 'piper', colour: 'amber', title: 'Backup voice (CPU)', text: 'Piper speaks while Kafka warms up. Amber ring.' },
+  { key: 'wake', colour: 'red', title: 'Auto-wake', text: 'Backup speech while the server wakes. Red ring.' },
+];
+
+// The rows before the first answer (the WPF window's first words).
+const ROWS = [
+  '64-bit SAPI registered (WoW)',
+  'Rust COM engine (kafka_sapi.dll)',
+  'Authenticode signature valid',
+  'Per-PC signing cert trusted',
+  'Windows lists Kafka voice',
+  'WoW allowed to list voices',
+];
+
+// Set-CheckBadge's glyphs: a tick, an exclamation mark, and a dash while checking. The shape carries the result.
+const MARKS = { ok: 'M3.5,8.5 L6.5,11.5 L12.5,4.5', problem: 'M8,3.5 L8,9 M8,12.3 L8,12.7', pending: 'M5,8 L11,8' };
+const WORDS = { ok: 'Passed', problem: 'Failed', pending: 'Checking' };
+
+const TOOLS = [
+  { tool: 'doctor', label: 'Kafka Doctor', kind: 'btn-primary', tip: 'Check every part of the voice and write a report to the desktop', done: 'Kafka Doctor started: its report goes to the desktop' },
+  { tool: 'console', label: 'Voice console', kind: 'btn-ghost', tip: 'Speak a test line the way WoW does and print a short report', done: 'The voice console started' },
+  { tool: 'logs', label: 'Open logs', kind: 'btn-ghost', tip: 'Open the folder that holds the log files', done: 'Opened the logs folder' },
+  { tool: 'simulate', label: 'Simulate WoW', kind: 'btn-ghost', tip: 'Drive the voice the way WoW and Spoken Players do, without WoW', done: 'Simulate WoW started' },
+];
+
+const ARROW = '→';
+const SVG = 'http://www.w3.org/2000/svg';
+
+let api = null;
+let el = {};
+let open = false;
+let checking = null;     // the voice_checks call in flight
+let again = false;       // F5 came while it was in flight
+
+function make(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === 'class') node.className = value;
+    else if (key === 'text') node.textContent = value;
+    else if (key.startsWith('aria') || key.startsWith('data') || key === 'role') node.setAttribute(key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`), value);
+    else node[key] = value;
+  }
+  node.append(...children);
+  return node;
 }
 
-export function show() {}
+function mark() {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.classList.add('check-mark');
+  const path = document.createElementNS(SVG, 'path');
+  path.setAttribute('d', MARKS.pending);
+  svg.append(path);
+  return svg;
+}
 
-export function hide() {}
+export function mount(panel, frameApi) {
+  api = frameApi;
+
+  el.tiers = TIERS.map((tier) => make('li', { class: 'card tier', dataTier: tier.key, ariaLabelledby: `tier-${tier.key}-title` },
+    make('div', { class: 'tier-top' },
+      make('span', { class: 'tier-dot', ariaHidden: 'true' }),
+      make('span', { class: 'k-label tier-tag', text: 'ACTIVE', hidden: true })),
+    make('h3', { class: 'tier-title', id: `tier-${tier.key}-title`, text: tier.title }),
+    make('p', { class: 'k-meta tier-text', text: tier.text })));
+
+  el.summary = make('p', { class: 'k-meta health-summary tone-muted', id: 'health-summary', role: 'status', text: 'Checking this PC...' });
+  el.rows = ROWS.map((label, i) => {
+    const row = make('li', { class: 'check', dataLevel: 'pending', id: `check-${i}` },
+      mark(),
+      make('div', { class: 'check-text' },
+        make('p', { class: 'check-label' }, make('span', { class: 'sr-only check-word', text: `${WORDS.pending}: ` }), make('span', { class: 'check-name', text: label })),
+        make('p', { class: 'k-meta check-detail' })));
+    return row;
+  });
+  el.list = make('ul', { class: 'checks', ariaLabelledby: 'health-title', ariaBusy: 'true' }, ...el.rows);
+  el.pipeline = make('p', { class: 'k-meta pipeline', id: 'pipeline', text: pipeline(41729) });
+
+  el.tools = TOOLS.map((t) => make('button', { type: 'button', class: `btn ${t.kind} btn-caps tool-btn`, dataTool: t.tool, title: t.tip, text: t.label }));
+
+  panel.append(
+    make('h2', { class: 'sr-only', text: 'Bridge and health' }),
+    make('ul', { class: 'tiers', ariaLabel: 'The three voices' }, ...el.tiers),
+    make('section', { class: 'card health-card', ariaLabelledby: 'health-title' },
+      make('div', { class: 'health-head' },
+        make('h3', { class: 'tier-title', id: 'health-title', text: 'Windows voice health' }),
+        el.summary),
+      el.list,
+      el.pipeline),
+    make('div', { class: 'tools', role: 'group', ariaLabel: 'Tools' }, ...el.tools),
+  );
+
+  panel.querySelector('.tools').addEventListener('click', (e) => {
+    const button = e.target.closest('[data-tool]');
+    if (button) runTool(TOOLS.find((t) => t.tool === button.dataset.tool));
+  });
+  window.addEventListener('kafka:status', (e) => showTier(e.detail.status.colour));
+  window.addEventListener('kafka:refresh', () => { if (open) check(); });
+}
+
+/** The tab opens: run the checks again (the voice may have been installed or removed since). */
+export function show() {
+  if (!open) {
+    open = true;
+    check();
+  }
+}
+
+export function hide() {
+  open = false;
+}
+
+function pipeline(port) {
+  return `Spoken Players ${ARROW} 64-bit SAPI 5 ${ARROW} signed kafka_sapi.dll ${ARROW} 127.0.0.1:${port} (Qwen / Piper)`;
+}
+
+function setText(node, text) {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+// ---- The voice in use ----
+
+function showTier(colour) {
+  TIERS.forEach((tier, i) => {
+    const on = tier.colour === colour;
+    const card = el.tiers[i];
+    card.classList.toggle('is-active', on);
+    card.querySelector('.tier-tag').hidden = !on;
+    if (on) card.setAttribute('aria-current', 'true');
+    else card.removeAttribute('aria-current');
+  });
+}
+
+// ---- The checks ----
+
+/** voice_checks once at a time; an F5 during a run starts one more after it. */
+async function check() {
+  if (checking) {
+    again = true;
+    return checking;
+  }
+  el.list.setAttribute('aria-busy', 'true');
+  checking = (async () => {
+    try {
+      showChecks(await api.call('voice_checks'));
+    } catch (err) {
+      setText(el.summary, `The checks did not run: ${errorText(err)}`);
+      el.summary.className = 'k-meta health-summary tone-warn';
+    } finally {
+      el.list.setAttribute('aria-busy', 'false');
+      checking = null;
+    }
+    if (again && open) {
+      again = false;
+      check();
+    }
+  })();
+  return checking;
+}
+
+function showChecks({ checks, summary, pipeline: line }) {
+  checks.forEach((c, i) => {
+    const row = el.rows[i];
+    if (!row) return;
+    const level = c.level === 'ok' ? 'ok' : 'problem';
+    row.dataset.level = level;
+    row.querySelector('.check-mark path').setAttribute('d', MARKS[level]);
+    setText(row.querySelector('.check-word'), `${WORDS[level]}: `);
+    setText(row.querySelector('.check-name'), c.label);
+    setText(row.querySelector('.check-detail'), c.detail);
+    row.title = level === 'ok' ? `Passed: ${c.detail}` : `Failed: ${c.detail}. To fix: ${c.fix || 'run Kafka Doctor'}.`;
+  });
+  setText(el.summary, summary.text);
+  el.summary.className = `k-meta health-summary tone-${summary.tone}`;
+  setText(el.pipeline, line);
+}
+
+// ---- Tools ----
+
+async function runTool(tool) {
+  try {
+    await api.call('run_tool', { tool: tool.tool });
+    api.notify(tool.done, 'ok');
+  } catch (err) {
+    api.notify(`${tool.label} did not start: ${errorText(err)}`, 'bad');
+  }
+}

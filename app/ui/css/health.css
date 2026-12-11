@@ -1,1 +1,58 @@
-/* The Health tab (C4). */
+/* The Health tab: the three voices in a row of equal cards (12 apart), the six checks in a card that takes the
+   height that is left (two columns of three rows, each under a hairline), then the four tools (8 apart), as the
+   WPF panel lays them out. Cards are the kit's KCard with padding 18,14. */
+
+#panel-health { display: flex; flex-direction: column; }
+#panel-health[hidden] { display: none; }
+
+/* ---- The three voices: each dot is that voice's ring colour (the key to the rings round Kafka) ---- */
+.tiers { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+.tier { min-width: 0; padding: 14px 18px; transition: background-color var(--t-fast) var(--ease); }
+/* The voice that speaks now: raised glass (KGlassRaised) and its ACTIVE word in the brand ink. */
+.tier.is-active { background: linear-gradient(180deg, var(--glass-raised-a), var(--glass-raised-b)) padding-box; }
+.tier-top { display: flex; align-items: center; justify-content: space-between; height: 16px; }
+.tier-dot { width: 8px; height: 8px; border-radius: 50%; }
+.tier[data-tier="qwen"] .tier-dot { background: linear-gradient(135deg, #3EE6FF, #A855F7); }
+.tier[data-tier="piper"] .tier-dot { background: #F5B726; }
+.tier[data-tier="wake"] .tier-dot { background: #FF4265; }
+.tier.is-active .tier-dot { box-shadow: 0 0 8px currentColor; }
+.tier[data-tier="qwen"].is-active .tier-dot { color: #3EE6FF; }
+.tier[data-tier="piper"].is-active .tier-dot { color: #F5B726; }
+.tier[data-tier="wake"].is-active .tier-dot { color: #FF4265; }
+.tier-tag { color: var(--magenta-hi); }
+.tier-title { margin-top: 8px; color: var(--white); font: 800 13px/1.35 var(--display); letter-spacing: 0.01em; }
+.tier-text { margin-top: 4px; line-height: 16px; }
+
+/* ---- Windows voice health ---- */
+.health-card { flex: 1 0 auto; display: flex; flex-direction: column; min-height: 0; padding: 14px 18px; margin-bottom: 12px; }
+.health-head { flex: none; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.health-head .tier-title { margin-top: 0; }
+.health-summary { text-align: right; }
+.checks {
+  flex: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(44px, 1fr);
+  column-gap: 24px;
+}
+.check {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  border-top: 1px solid var(--hairline);
+}
+.checks[aria-busy="true"] .check { transition: opacity var(--t-fast) var(--ease); }
+.check-mark { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--faint); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.check[data-level="ok"] .check-mark { stroke: var(--green); }
+.check[data-level="problem"] .check-mark { stroke: var(--red); }
+.check-text { min-width: 0; }
+.check-label { color: var(--text); font: 400 12px/18px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* What was found, on one line (all of it in the row's hint). */
+.check-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.check-detail:empty { display: none; }
+.pipeline { flex: none; margin-top: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- Tools: four equal buttons; Kafka Doctor is the tab's one primary action ---- */
+.tools { flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.tool-btn { min-width: 0; padding: 0 10px; }
+
+@media (forced-colors: active) {
+  .check { border-top-color: CanvasText; }
+  .check-mark { stroke: CanvasText !important; }
+  .tier.is-active { outline: 2px solid Highlight; }
+}

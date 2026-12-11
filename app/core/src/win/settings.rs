@@ -8,17 +8,17 @@ use std::io;
 
 use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS, WIN32_ERROR};
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
-    RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegGetValueW,
-    RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE,
+    REG_SZ, RRF_RT_ANY, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW,
+    RegGetValueW, RegOpenKeyExW, RegSetValueExW,
 };
 use windows::core::{HSTRING, PCWSTR};
 
+use crate::checks::VOICE_TOKENS;
 use crate::speech::{DEFAULT_TOKEN_KEY, DEFAULT_VOICE_NAME};
 
 /// `SOFTWARE\KafkaTTS` (under HKCU for the player's own settings, HKLM for the installer's).
 pub const SETTINGS_KEY: &str = r"SOFTWARE\KafkaTTS";
-const VOICE_TOKENS: &str = r"SOFTWARE\Microsoft\Speech\Voices\Tokens";
 
 /// The saved name, trimmed: the player's own (HKCU, even when they emptied it), else the installer's HKLM
 /// value. `None` when neither is there.
@@ -100,6 +100,34 @@ pub(crate) fn read_string(hive: HKEY, subkey: &str, value: &str) -> Option<Strin
     }
 }
 
+/// Whether a key is there (and this user may read it).
+pub(crate) fn key_exists(hive: HKEY, subkey: &str) -> bool {
+    let subkey = HSTRING::from(subkey);
+    let mut key = HKEY::default();
+    // SAFETY: the string outlives the call, and a key opened here is closed here.
+    unsafe {
+        let opened = RegOpenKeyExW(hive, &subkey, None, KEY_READ, &mut key).is_ok();
+        if opened {
+            let _ = RegCloseKey(key);
+        }
+        opened
+    }
+}
+
+/// Whether a value of any type is there (`""` names the key's default value).
+pub(crate) fn value_exists(hive: HKEY, subkey: &str, value: &str) -> bool {
+    let subkey = HSTRING::from(subkey);
+    let value = HSTRING::from(value);
+    let name = if value.is_empty() {
+        PCWSTR::null()
+    } else {
+        PCWSTR(value.as_ptr())
+    };
+    let mut bytes: u32 = 0;
+    // SAFETY: the strings outlive the call, which only asks for the value's size.
+    unsafe { RegGetValueW(hive, &subkey, name, RRF_RT_ANY, None, None, Some(&mut bytes)).is_ok() }
+}
+
 /// Writes a `REG_SZ` value, making the key when it is not there.
 pub(crate) fn write_string(hive: HKEY, subkey: &str, value: &str, data: &str) -> io::Result<()> {
     let subkey = HSTRING::from(subkey);
@@ -161,6 +189,10 @@ mod tests {
             Some("default value")
         );
         assert_eq!(read_string(HKEY_CURRENT_USER, &key, "Missing"), None);
+        assert!(key_exists(HKEY_CURRENT_USER, &key));
+        assert!(value_exists(HKEY_CURRENT_USER, &key, "PlayerName"));
+        assert!(value_exists(HKEY_CURRENT_USER, &key, ""));
+        assert!(!value_exists(HKEY_CURRENT_USER, &key, "Missing"));
         // SAFETY: deletes only the key made above.
         unsafe {
             ok(RegDeleteTreeW(
@@ -169,6 +201,17 @@ mod tests {
             ))
             .unwrap()
         };
+        assert!(!key_exists(HKEY_CURRENT_USER, &key));
+        assert!(!value_exists(HKEY_CURRENT_USER, &key, "PlayerName"));
+    }
+
+    #[test]
+    fn keys_and_values_windows_has() {
+        let key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+        assert!(key_exists(HKEY_LOCAL_MACHINE, key));
+        assert!(value_exists(HKEY_LOCAL_MACHINE, key, "ProductName"));
+        assert!(read_string(HKEY_LOCAL_MACHINE, key, "ProductName").is_some_and(|n| n.contains("Windows")));
+        assert!(!key_exists(HKEY_LOCAL_MACHINE, r"SOFTWARE\KafkaTTS-No-Such-Key"));
     }
 
     #[test]
