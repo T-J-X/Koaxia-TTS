@@ -2,7 +2,10 @@
 
 ## Start here (for whoever picks this up)
 
-- Branch: the Alpha work branch (based on `main` at `fe8886b`, kit `0.12.2`). Do not push to `main` until the checklist in section 10 passes.
+- Branch: the Alpha work is merged into `main` (from `fe8886b`, kit `0.12.2`), on the owner's call once every CI check passed.
+  The three live checks in section 10 (Quit, tray highlight, VRAM drop) need a Windows PC and are still open: run them on an
+  alpha kit before the next release. `main` is live for the one-line installer (`get-kafka.ps1` fetches `download-ui.ps1` and its
+  art from it); the kit itself only changes for players when `kit.yml` is run.
 - Status (latest pass): sections 1 to 7 are written and covered by tests on Linux. What is left needs a Windows PC (the live checks in
   section 10) or the tester's log zip (section 9). The new hero art is in (section 7).
 - Work order that unblocks the most: section 3 (one app, clean Quit) -> section 2 (tray highlight) -> section 4 and 5 (Models tab UI over the
@@ -163,6 +166,8 @@ DONE: expanded into a decision doc, `docs/RUST_PLAN.md`. The notes below are the
 - DONE (as the design): Tutorial / Setup Guide and README updated for the single-app model, Models tab and HF search.
 
 ## 10. Verification checklist before the next release
+
+Status: the automated items pass in CI on Linux and Windows. The three Live items are still to do on a Windows PC.
 
 - `pytest server/tests install/tests` green (needs `torch` for `test_consistency.py`, so run in the install venv).
 - `install/tests/ui_checks.ps1` renders every screen with zero `ui-warn:*`.
