@@ -122,17 +122,20 @@ Settled from the plan and this log, without the owner.
 - 2026-12-11. One Windows registry helper in `app/core/src/win/`. C3 pushed `win/settings.rs` (PlayerName,
   TokenKey, voice name). C2 needs `QuitWithoutAsking`, `TrayHintShown` and the HKLM launch values: it adds
   them to the same module (or a shared low-level reader both use) rather than a second registry wrapper.
+- 2026-12-11. Merge locally, not through the GitHub merge API or button: those author the merge commit with
+  the account's own email instead of `TJX <TJX@Ngage.com>`. Check out the phase branch, `git merge --no-ff`
+  the cluster branch as TJX, run the checks, push the phase branch; GitHub marks the PR merged.
 
 ## Status
 
-Last check: 2026-12-11 14:10 UTC.
+Last check: 2026-12-11 14:25 UTC.
 
 | Cluster | State | PR | Open issues |
 | :-- | :-- | :-- | :-- |
 | C1 Scaffold and CI | Done, merged | #13 (merged) | The "Voice Studio" caption came in here; C3 fixes it |
 | C2 Host lifecycle | Working, nothing pushed | - | Share the registry module with C3 |
 | C3 Frame and Voice tab | Working | branch pushed, no PR | "Voice Studio" in `app/ui/index.html` lines 66 and 119, `app/ui/js/main.js` lines 24 and 87; modern controls and the stats slot (2026-12-11) |
-| C7 Hero stage | Working, nothing pushed | - | Threads must intertwine with her (2026-12-11) |
+| C7 Hero stage | Draft PR, no drift found at 5d0c917 | #17 | Over/under weave along each thread still to do; windows CI pending |
 | C4 WoW and Health | Not started (needs C3) | - | - |
 | C5 Models | Not started (needs C3) | - | Owns the live CPU, GPU and model readout (2026-12-11) |
 | C6 Updater and installer | Not started (needs C2) | - | - |
