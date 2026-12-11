@@ -28,8 +28,9 @@ pub struct AppInfo {
     data_dir: PathBuf,
 }
 
-/// What the header and the tray menu show about the app.
-#[tauri::command]
+/// What the header and the tray menu show about the app. (Every command that touches files or processes
+/// is async: Tauri runs sync commands on the main thread.)
+#[tauri::command(async)]
 fn app_info(host: State<'_, HostState>) -> AppInfo {
     let kit_tag = version::installed_kit_tag(&host.install_dir, &paths::local_appdata());
     AppInfo {
@@ -46,7 +47,7 @@ fn app_info(host: State<'_, HostState>) -> AppInfo {
 
 /// The page has built its frame and tabs. `report` says what it built; with `--smoke-test` it is written
 /// out and the app exits.
-#[tauri::command]
+#[tauri::command(async)]
 fn ui_ready<R: Runtime>(app: AppHandle<R>, smoke: State<'_, SmokeTest>, report: Value) {
     smoke.finish(&app, report);
 }
@@ -85,7 +86,7 @@ async fn server_call(
 }
 
 /// Opens one of the app's web pages (`kafka_app_core::LINKS`) in the default browser.
-#[tauri::command]
+#[tauri::command(async)]
 fn open_link(url: String) -> Result<(), String> {
     if !kafka_app_core::link_allowed(&url) {
         return Err(format!("not a page the app opens: {url:.80}"));

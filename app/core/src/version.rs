@@ -154,13 +154,14 @@ fn truthy(v: &Value) -> bool {
 /// fractional seconds and a `Z` or `+hh:mm` offset; a time with no zone is read as UTC.
 pub fn parse_iso8601(text: &str) -> Option<f64> {
     let t = text.trim();
-    let num = |s: &str| -> Option<i64> {
-        (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse().ok()).flatten()
+    // Fixed-width digits only.
+    let num = |s: &str, width: usize| -> Option<i64> {
+        (s.len() == width && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse().ok()).flatten()
     };
     let (date, time) = t.split_once(['T', 't', ' '])?;
     let mut d = date.split('-');
-    let (year, month, day) = (num(d.next()?)?, num(d.next()?)?, num(d.next()?)?);
-    if d.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    let (year, month, day) = (num(d.next()?, 4)?, num(d.next()?, 2)?, num(d.next()?, 2)?);
+    if d.next().is_some() || !(1..=12).contains(&month) || day < 1 || day > days_in_month(year, month) {
         return None;
     }
     let (clock, offset) = if let Some(c) = time.strip_suffix(['Z', 'z']) {
@@ -168,25 +169,49 @@ pub fn parse_iso8601(text: &str) -> Option<f64> {
     } else if let Some(at) = time.rfind(['+', '-']) {
         let (c, off) = time.split_at(at);
         let sign = if off.starts_with('-') { -1 } else { 1 };
-        let (oh, om) = off[1..].split_once(':').unwrap_or((&off[1..], "0"));
-        (c, sign * (num(oh)? * 3600 + num(om)? * 60))
+        let off = &off[1..];
+        let (oh, om) = match off.split_once(':') {
+            Some((h, m)) => (num(h, 2)?, num(m, 2)?),
+            None if off.len() == 4 => (num(&off[..2], 2)?, num(&off[2..], 2)?),
+            None => (num(off, 2)?, 0),
+        };
+        if oh > 23 || om > 59 {
+            return None;
+        }
+        (c, sign * (oh * 3600 + om * 60))
     } else {
         (time, 0)
     };
     let mut c = clock.split(':');
-    let (hour, minute) = (num(c.next()?)?, num(c.next()?)?);
+    let (hour, minute) = (num(c.next()?, 2)?, num(c.next()?, 2)?);
     let seconds: f64 = match c.next() {
         Some(s) => {
             let (whole, frac) = s.split_once('.').unwrap_or((s, ""));
-            num(whole)? as f64 + if frac.is_empty() { 0.0 } else { format!("0.{frac}").parse::<f64>().ok()? }
+            let frac = if frac.is_empty() {
+                0.0
+            } else if frac.bytes().all(|b| b.is_ascii_digit()) && frac.len() <= 9 {
+                format!("0.{frac}").parse::<f64>().ok()?
+            } else {
+                return None;
+            };
+            num(whole, 2)? as f64 + frac
         }
         None => 0.0,
     };
-    if hour > 23 || minute > 59 || seconds >= 61.0 {
+    if c.next().is_some() || hour > 23 || minute > 59 || seconds >= 60.0 {
         return None;
     }
     let days = days_from_civil(year, month, day);
     Some((days * 86400 + hour * 3600 + minute * 60 - offset) as f64 + seconds)
+}
+
+fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
 }
 
 /// Days since 1970-01-01 in the proleptic Gregorian calendar (Howard Hinnant's algorithm).
@@ -253,6 +278,12 @@ mod tests {
         assert_eq!(parse_iso8601("not a date"), None);
         assert_eq!(parse_iso8601(""), None);
         assert_eq!(parse_iso8601("2026-13-01T00:00:00Z"), None);
+        assert_eq!(parse_iso8601("2026-01-01T01:00:00+0100"), Some(1_767_225_600.0));
+        assert_eq!(parse_iso8601("2025-12-31T23:00:00-01:00"), Some(1_767_225_600.0));
+        assert_eq!(parse_iso8601("2026-02-31T00:00:00Z"), None);
+        assert_eq!(parse_iso8601("2023-02-29T00:00:00Z"), None);
+        assert_eq!(parse_iso8601("9999999999999999999-01-01T00:00:00Z"), None);
+        assert_eq!(parse_iso8601("2026-01-01T00:00:00+99:00"), None);
     }
 
     #[test]

@@ -1,10 +1,11 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "The app window: its own commands, events, and the window buttons (drag, minimise, close).",
+  "description": "The app window: its own commands (allowed by default), listening to the host's events, and the window buttons (drag, minimise, close, hide, show, focus). Nothing else from core: no tray, menu, path, image or emit.",
   "windows": ["main"],
   "permissions": [
-    "core:default",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
     "core:window:allow-start-dragging",
     "core:window:allow-minimize",
     "core:window:allow-close",

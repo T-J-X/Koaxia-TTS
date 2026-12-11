@@ -148,10 +148,14 @@ impl Client {
         self.port
     }
 
-    /// `GET /health` as JSON, or `None` when the server is not there or does not answer in time (the
-    /// app shows "Server offline"). A refusal or a 5xx still answers: it is passed on as it is.
+    /// `GET /health` as JSON, or `None` when nothing answers in time, the answer is not a 2xx or not
+    /// JSON (the app shows "Server offline"). The same as `Get-LiveHealth`, whose `GetResponse()` throws
+    /// on any status but 2xx.
     pub fn health(&self) -> Option<Value> {
         let resp = self.request(Method::Get, "/health", None, HEALTH_TIMEOUT).ok()?;
+        if !(200..300).contains(&resp.status) {
+            return None;
+        }
         resp.json().ok()
     }
 
@@ -211,9 +215,9 @@ impl Client {
             if raw.len() > MAX_RESPONSE_BYTES {
                 return Err(ApiError::BadResponse("answer too long".into()));
             }
-            // Done as soon as the whole body is in, without waiting for the server to close.
-            if let Some(Ok(resp)) = parse_response(&raw, false) {
-                return Ok(resp);
+            // Done as soon as the whole body is in (or the answer is bad), without waiting for a close.
+            if let Some(result) = parse_response(&raw, false) {
+                return result;
             }
         }
         match parse_response(&raw, true) {
@@ -265,7 +269,14 @@ fn io_error(e: io::Error) -> ApiError {
 
 /// Parses an HTTP/1.x answer. `None` while more bytes are needed; with `closed` (the server hung up) a
 /// body without a length runs to the end, and anything short is an error.
-fn parse_response(raw: &[u8], closed: bool) -> Option<Result<Response, ApiError>> {
+fn parse_response(mut raw: &[u8], closed: bool) -> Option<Result<Response, ApiError>> {
+    // An interim answer (100 Continue, 1xx) comes before the real one: skip its head.
+    while raw.starts_with(b"HTTP/1.") && raw.get(9) == Some(&b'1') {
+        match find(raw, b"\r\n\r\n") {
+            Some(end) => raw = &raw[end + 4..],
+            None => return closed.then(|| Err(ApiError::BadResponse("no complete header".into()))),
+        }
+    }
     let Some(head_end) = find(raw, b"\r\n\r\n") else {
         return closed.then(|| Err(ApiError::BadResponse("no complete header".into())));
     };
@@ -289,8 +300,8 @@ fn parse_response(raw: &[u8], closed: bool) -> Option<Result<Response, ApiError>
         let value = value.trim();
         if name.eq_ignore_ascii_case("content-length") {
             match value.parse::<usize>() {
-                Ok(n) => length = Some(n),
-                Err(_) => return Some(Err(ApiError::BadResponse("bad Content-Length".into()))),
+                Ok(n) if value.bytes().all(|b| b.is_ascii_digit()) && n <= MAX_RESPONSE_BYTES => length = Some(n),
+                _ => return Some(Err(ApiError::BadResponse("bad Content-Length".into()))),
             }
         } else if name.eq_ignore_ascii_case("transfer-encoding") && value.to_ascii_lowercase().contains("chunked") {
             chunked = true;
@@ -310,7 +321,7 @@ fn parse_response(raw: &[u8], closed: bool) -> Option<Result<Response, ApiError>
         Some(n) if rest.len() >= n => Some(Ok(Response { status, body: rest[..n].to_vec() })),
         Some(_) if closed => Some(Err(ApiError::BadResponse("body cut short".into()))),
         Some(_) => None,
-        None if closed || status == 204 || status == 304 || (100..200).contains(&status) => {
+        None if closed || status == 204 || status == 304 => {
             Some(Ok(Response { status, body: if closed { rest.to_vec() } else { Vec::new() } }))
         }
         None => None,
@@ -324,21 +335,24 @@ fn dechunk(mut rest: &[u8]) -> Option<Result<Vec<u8>, String>> {
         let line_end = find(rest, b"\r\n")?;
         let size_text = std::str::from_utf8(&rest[..line_end]).ok()?;
         let size_text = size_text.split(';').next().unwrap_or("").trim();
-        let Ok(size) = usize::from_str_radix(size_text, 16) else {
-            return Some(Err(format!("bad chunk size {size_text:.20}")));
+        let size = match usize::from_str_radix(size_text, 16) {
+            Ok(n) if n <= MAX_RESPONSE_BYTES - body.len() => n,
+            Ok(_) => return Some(Err("answer too long".into())),
+            Err(_) => return Some(Err(format!("bad chunk size {size_text:.20}"))),
         };
         rest = &rest[line_end + 2..];
         if size == 0 {
             return Some(Ok(body));
         }
+        // The chunk and its CRLF (size is at most MAX_RESPONSE_BYTES, so this cannot overflow).
         if rest.len() < size + 2 {
             return None;
         }
+        if &rest[size..size + 2] != b"\r\n" {
+            return Some(Err("chunk without its CRLF".into()));
+        }
         body.extend_from_slice(&rest[..size]);
         rest = &rest[size + 2..];
-        if body.len() > MAX_RESPONSE_BYTES {
-            return Some(Err("answer too long".into()));
-        }
     }
 }
 
@@ -523,6 +537,36 @@ mod tests {
             Client::new(1).request(Method::Post, "/speak", None, DEFAULT_TIMEOUT),
             Err(ApiError::Refused(_))
         ));
+    }
+
+    #[test]
+    fn health_is_offline_unless_2xx() {
+        let (port, _rx) = one_shot(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 30\r\n\r\n{\"ok\":false,\"error\":\"refused\"}");
+        assert!(Client::new(port).health().is_none());
+        let (port, _rx) = one_shot(b"HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\n\r\n{}");
+        assert!(Client::new(port).health().is_none());
+        let (port, _rx) = one_shot(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello");
+        assert!(Client::new(port).health().is_none());
+    }
+
+    #[test]
+    fn hostile_answers_are_errors_not_panics() {
+        for raw in [
+            &b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\nx"[..],
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n10000000000000000\r\nx",
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nabXY0\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\nContent-Length: +2\r\n\r\n{}",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 99999999999\r\n\r\n{}",
+        ] {
+            assert!(matches!(parse_response(raw, false), Some(Err(ApiError::BadResponse(_)))), "{}", String::from_utf8_lossy(raw));
+        }
+    }
+
+    #[test]
+    fn an_interim_answer_is_skipped() {
+        let raw = b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}";
+        assert_eq!(parse_response(raw, false).unwrap().unwrap(), Response { status: 200, body: b"{}".to_vec() });
+        assert!(parse_response(b"HTTP/1.1 100 Continue\r\n\r\n", false).is_none());
     }
 
     #[test]

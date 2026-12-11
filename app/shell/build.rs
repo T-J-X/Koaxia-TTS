@@ -34,6 +34,8 @@ fn stage(ui: &Path, assets: &Path, list: &Path, dist: &Path) -> io::Result<()> {
     for pattern in &patterns {
         let (folder, name) = pattern.rsplit_once('/').unwrap_or(("", pattern));
         let dir = assets.join(folder);
+        // A file added to the folder that matches must restage too.
+        println!("cargo:rerun-if-changed={}", dir.display());
         let mut found = false;
         let mut entries: Vec<_> = fs::read_dir(&dir)?.collect::<Result<_, _>>()?;
         entries.sort_by_key(|e| e.file_name());
