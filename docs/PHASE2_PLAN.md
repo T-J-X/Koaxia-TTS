@@ -1,0 +1,208 @@
+# Phase 2: the app in Rust (build plan)
+
+`docs/RUST_PLAN.md` section 2 decides what phase 2 is. This file says how it is built: the layout, the
+decisions every cluster shares, and the clusters in order. Each cluster is built, reviewed and merged on
+its own branch, in its own work session, into the phase branch `claude/phase2-rust-app`. The phase branch
+goes to `main` only after `docs/ALPHA_TODO.md` section 10 passes, live checks included.
+
+## What phase 2 delivers
+
+- `True Kafka TTS.exe`: a Rust host on Tauri 2 with a WebView2 UI. It replaces `install/helper-ui.ps1`
+  feature for feature: the window, its four tabs, the tray icon and menu, single instance, the quit flag,
+  starting and supervising the server, and the update check.
+- Python stays for the model worker. The host starts `server/kafka_server.py` (the supervisor) as it is.
+  The HTTP API on `127.0.0.1:41729` does not change, and neither does `server/kafkatts/guard.py`.
+- Piper and espeak-ng (GPL-3.0) stay in their own process. Nothing from them is linked into the exe.
+- The installer and `get-kafka.ps1` stay Windows PowerShell 5.1. They change only as far as needed to
+  install and register the exe instead of `helper-ui.ps1`.
+
+Not in phase 2 (later, on purpose):
+
+- The named pipe (`RUST_PLAN.md` section 3). Its point is closing the loopback TCP port, and the port stays
+  open while `supervisor.py` serves HTTP. It goes in with the step that moves `/speak` into the host.
+- Porting supervisor routes to Rust, and ONNX models in-process (phase 3).
+
+## Layout
+
+```
+app/
+  Cargo.toml            workspace: core + shell
+  core/                 crate kafka_app_core: no Tauri, builds and tests on Linux and Windows
+    src/lib.rs
+    src/paths.rs        %LOCALAPPDATA%\KafkaTTS, app.log, app-quit.flag
+    src/server_api.rs   HTTP client for the supervisor (loopback, JSON, guard-safe headers)
+    src/health.rs       /health -> state colour, status line, greeting, tray tip
+    src/version.rs      kit version rule and Select-KitUpdate, shared test vectors
+    src/launch.rs       how the server is started (registry values, pyvenv.cfg home, __PYVENV_LAUNCHER__)
+    src/supervise.rs    when to start the server again (pure policy, clock injected)
+    src/models.rs       model cards, stability, idle chips, Hugging Face fit and action
+    src/wow.rs          WoW process names, addon detection, Spoken Players paths
+    src/checks.rs       the six Windows voice checks (logic; the Windows calls live in win/)
+    src/win/            cfg(windows): mutex, events, Job Object, registry, processes, WinVerifyTrust
+  shell/                crate true_kafka_tts: the Tauri 2 binary "True Kafka TTS.exe"
+    build.rs            stages app/ui + the art it uses from install/assets into ui-dist/, then tauri_build
+    tauri.conf.json
+    src/main.rs         builder, plugins, windows
+    src/commands/       one file per area: app.rs, voice.rs, wow.rs, health.rs, models.rs, update.rs
+    src/tray.rs         tray icon and the tray menu window
+    src/host.rs         single instance, quit, server supervision
+  ui/                   plain HTML, CSS and ES modules; no bundler, no npm
+    index.html          frame, hero stage, glass column, tab bar, empty panel containers
+    css/kit.css         the glass kit: tokens, cards, buttons, chips, fields (from install/tutorial.html)
+    css/<tab>.css       one per tab
+    js/api.js           call(cmd, args): Tauri invoke in the app, the mock table in previews
+    js/hero.js          hero scenes: art, clean plate and mask parallax, rings, threads, sheen
+    js/tabs/<tab>.js    voice.js, wow.js, health.js, models.js: each renders into its own panel
+    dev/mock.js         answers for every command, per state, for screenshots
+    tray.html           the tray menu window
+tools/shot_app.js       Playwright screenshots of app/ui with dev/mock.js (like tools/shot_tutorial.js)
+.github/workflows/app.yml
+```
+
+## Decisions every cluster follows
+
+1. **Two crates.** `core` has the logic and its tests, and builds on Linux. `shell` is the Tauri binary.
+   Linux CI tests `core` and cross-checks `shell` for `x86_64-pc-windows-gnu` (MinGW, as in `bridge.yml`).
+   Windows CI builds `shell` for MSVC with a static CRT, runs every test, and runs clippy with `-D warnings`.
+   Tauri 2 checks and links for `x86_64-pc-windows-gnu` from Linux (tried: about a minute each).
+2. **The page never calls the server.** The guard refuses a browser `fetch()` on every route but `/health`.
+   Every server call goes through a Tauri command and `core::server_api`, which sends `Host: 127.0.0.1`,
+   `Content-Type: application/json` on every POST, and no `Origin` or `Sec-Fetch-*` headers.
+3. **The UI is static files.** No bundler and no npm, so the page can be screenshotted from disk.
+   `js/api.js` uses `window.__TAURI__.core.invoke` in the app (`withGlobalTauri`), and `dev/mock.js` in
+   previews. Each tab's markup is built by its own module into an empty `<section>` in `index.html`, so
+   clusters working on different tabs do not edit the same file.
+4. **Art is embedded.** `shell/build.rs` copies `app/ui` and the art it uses (fonts, `kafka_hero_lace_*`,
+   avatar, rings, logos, icon) from `install/assets` into `shell/ui-dist/` (git-ignored), and that is
+   `frontendDist`. `install/assets` stays the only copy in git. `tools/shot_app.js` stages the same way.
+5. **Look.** `install/tutorial.html` is the reference: Exo 2 and JetBrains Mono, dark glass column on the
+   left with backdrop blur, the subject on the right stage, hairlines, the state colours (blue-violet
+   ready, amber Piper or resting, red offline, grey checking). Window 1224x700 frameless, as the WPF one.
+   Animations stop when the window is hidden or minimised (`visibilitychange` and a host event), and
+   `prefers-reduced-motion` turns them off.
+6. **Names stay.** Mutex `Local\KafkaTTS-App`, events `Local\KafkaTTS-App-Show` and
+   `Local\KafkaTTS-App-Exit`, flag `%LOCALAPPDATA%\KafkaTTS\app-quit.flag`, registry `HKCU\SOFTWARE\KafkaTTS`
+   (`PlayerName`, `QuitWithoutAsking`, `TrayHintShown`, update channel) and `HKLM\SOFTWARE\KafkaTTS`
+   (`Port`, `TokenKey`, `ServerPythonw`, `ServerArgs`, `ServerDir`), AppUserModelID
+   `TJX.TrueKafkaTTS.VoiceStudio`, log `%LOCALAPPDATA%\KafkaTTS\app.log`. The installer, the bridge's
+   `start-server.cmd` and `launch.py` keep working unchanged. Single instance is our own mutex and events
+   (not `tauri-plugin-single-instance`), because the installer's `Stop-VoiceStudio` sets the exit event.
+7. **The tray menu is the app's own small glass window** (`ui/tray.html`), as in phase 1, not a native
+   popup: hover always shows, in dark and light Windows. It takes focus when shown and hides when it loses
+   it or on Esc.
+8. **The server runs in a Job Object** with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, started on the base
+   interpreter with `__PYVENV_LAUNCHER__` (as `Start-KafkaServerDirect` and `launch.py` do), hidden, as the
+   signed-in user. A server the host did not start (the scheduled task, `start-server.cmd`) is adopted:
+   Quit ends it by command line, as `Stop-KafkaServer` does.
+9. **Speaking a test line** runs the exe again in a hidden speak mode (`--speak`), which speaks through
+   SAPI with the Kafka voice. Stop ends that process. The bridge DLL is never loaded into the app.
+10. **The updater** is the kit's own: the GitHub releases check with the kit version rule (ported from
+    `Select-KitUpdate`, same test vectors), and "Download update" runs the same `get-kafka.ps1` one-liner
+    as today. The Tauri updater plugin is not used (it needs its own signing keys and bundle format).
+11. **Tests as we go.** Logic goes in `core` with unit tests. Each phase 1 behaviour in
+    `install/tests/test_app_lifecycle.py`, `server/tests/test_launch.py` and `bridge/tests/sapi_smoke.ps1`
+    gets a test for the exe that says the same thing. Windows CI starts the exe against a stub server.
+12. **Repo rules** (`docs/ALPHA_TODO.md`, Start here) apply: commit as `TJX <TJX@Ngage.com>`, no
+    attribution trailers, no real names or personal paths or AI tool names in committed files, `.ps1`
+    pure ASCII with LF endings, the `KIT:BEGIN..KIT:END` block identical in the three WPF screens while
+    they exist.
+
+## Clusters
+
+Each cluster: its own branch from the phase branch, a draft PR into the phase branch, tests and CI green,
+a self-review (code review, design critique, accessibility review, Rust review), then merged into the phase
+branch. Later clusters start from the merged phase branch.
+
+| # | Cluster | Needs | Can run with |
+| :-- | :-- | :-- | :-- |
+| C1 | Scaffold and CI | - | - |
+| C2 | Host lifecycle: instance, tray, quit, server | C1 | C3 |
+| C3 | UI frame, hero and the Voice tab | C1 | C2 |
+| C4 | WoW and Health tabs | C3 | C5, C6 |
+| C5 | Models tab | C3 | C4, C6 |
+| C6 | Updater, installer, kit and docs | C2 | C4, C5 |
+| C7 | New hero art | the art on `art-incoming` | any |
+| C8 | Parity audit, review and live-check list | C2 to C6 | - |
+
+### C1: Scaffold and CI
+
+- The `app/` workspace, both crates, `tauri.conf.json`, `build.rs` staging, icons from
+  `install/assets/kafka_app.ico`.
+- `core`: `paths`, `server_api` (blocking HTTP with `ureq` or similar, short timeouts, the guard-safe headers
+  above; a test against a local listener checks the exact request), `health` (state colour and status line
+  from `/health`, matching `Update-LiveStatus`), `version` (format rule and update selection with the test
+  vectors from `install/tests/test_version_rule.py` and `version_checks.ps1`).
+- `shell`: one window that loads `ui/index.html`, the commands `app_info`, `health` and `server_call`.
+- `ui`: the frame (drag bar, window buttons, glass column, tab bar, four empty panels), `kit.css`,
+  `api.js`, `dev/mock.js`.
+- `tools/shot_app.js` and `.github/workflows/app.yml`: Linux job (core tests, clippy, cross-check and cross
+  build of shell for windows-gnu, Playwright shots uploaded as an artifact), Windows job (release build,
+  tests, clippy, the exe uploaded as an artifact).
+
+### C2: Host lifecycle
+
+- Single instance with the mutex and the show and exit events. A second start shows the first window. The
+  exit event closes the app without marking a quit (the installer's way).
+- `--minimized`: start hidden in the tray (the logon task). X and Alt+F4 hide to the tray; the first time,
+  one balloon says the app is still running (`TrayHintShown`).
+- Tray icon in the ring colour of the state (`kafka_ring_*.png`), tip under 64 characters, left click
+  opens, right click opens the tray menu window: header with version, state dot and line, Open, Test voice,
+  Start or Restart server, Free VRAM now, Check for updates, Run Kafka Doctor, Open logs folder, Quit.
+- Quit: asks first while WoW runs (the same process names), with "Don't ask again" (`QuitWithoutAsking`);
+  then writes the flag, stops the server, the worker and Piper, and exits.
+- Opening the app clears the flag and starts the server when it is down. While the app runs, a server down
+  for 20 s and not started in the last 5 minutes is started again.
+- The Job Object, the base interpreter launch, and the fallbacks (`StartCommand`, then the task). `app.log`
+  with the same 200 KB rotation.
+- Tests: the policies in `core`; on Windows CI, the exe against a stub `kafka_server.py`: one instance, show
+  event, exit event, Quit leaves the flag and no stub process, killing the exe kills the stub (job).
+
+### C3: UI frame, hero and the Voice tab
+
+- Hero stage per tab (`studio`, `studio_wow`, `studio_health`, `studio_models` from `$HeroSpec` in
+  `helper-ui.ps1`): art, clean plate and mask for depth, rings and threads, sheen, the logo glitch, voice
+  level driving the threads, parallax, all paused when hidden.
+- Header: avatar in state rings, title, state dot and line, equaliser, Qwen and Piper line counts.
+- Tab bar (Voice, WoW, Health, Models; Ctrl+1..4, F5 refresh), name field (saves `PlayerName`), Guide
+  (opens `tutorial.html`), Restart. The update banner's markup (C6 wires it).
+- Voice tab: greeting card and Play greeting, the chat with bubbles naming the voice, quick tests,
+  composer (Enter speaks, Up and Down history, Esc stops), the speak mode and Stop, the speech meter.
+- Footer: WoW state, last line, the GitHub link, the TJX badge.
+
+### C4: WoW and Health tabs
+
+- WoW: addon detection (`Update-WowAddonDetection`, `Find-WowSpokenPlayers`), Copy `/sp`, CurseForge,
+  the three steps, the voice badge, Edit lexicon (Notepad on `server\lexicon.txt`).
+- Health: the three voice tiers (active tags), the six checks (`Get-VoiceChecks` in `common.ps1`, done in
+  Rust: registry, the DLL, WinVerifyTrust, the per-PC certificate, SAPI voice list, Wine key), the pipeline
+  line, and the four tools (Kafka Doctor, Voice console, Open logs, Simulate WoW).
+
+### C5: Models tab
+
+- The three model cards (`GET /models`, `POST /model`, `POST /model/delete`, download progress), Voice
+  stability chips and Memory (`/voice-settings`, `POST /unload`, idle chips), Find more voices
+  (`/hardware`, `/hf/search`, fit badges, `/hf/download`, `/hf/status`, `/hf/cancel`, gated repos say they
+  need a login, "Also show models Kafka cannot use").
+- Logic and its tests come from `install/tests/test_models_tab.py`.
+
+### C6: Updater, installer, kit and docs
+
+- Update check every 30 minutes and on demand, channel toggle, banner states (checking, ready, current,
+  failed), dismiss, Download update.
+- Installer: copy and sign the exe, Start menu shortcut and the logon task point at the exe with
+  `--minimized`, `Stop-VoiceStudio` and `Start-VoiceStudio` find and start the exe, the WebView2 runtime is
+  checked (and its installer offered when missing), uninstall removes it. `installer_checks.ps1` covers it.
+- `kit.yml` and the update zip carry the exe (built by a Windows job). `helper-ui.ps1` stays in the kit as a
+  fallback until the owner's live checks pass; a later change retires it.
+- README, READ ME FIRST, the Setup Guide and `docs/ALPHA_TODO.md` describe the new app.
+
+### C7: New hero art
+
+- From the `art-incoming` branch: fit each image to 1920x1080, make `_clean.jpg` and `_mask.png` like
+  `install/assets/kafka_hero_lace_*`, keep the left half dark and calm and the subject on the right.
+- Add them as hero scenes in `$HeroSpec` (WPF) and in `ui/js/hero.js`.
+
+### C8: Parity audit and review
+
+- A feature-by-feature table of `helper-ui.ps1` against the exe, every gap closed or listed.
+- Full review pass; `docs/ALPHA_TODO.md` section 10 gets the exe's live checks for the owner.

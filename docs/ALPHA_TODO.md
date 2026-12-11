@@ -45,6 +45,7 @@ TODO = not started.
 | Pinned-RAM fast VRAM swap | Plan written (`docs/RUST_PLAN.md` section 6, measure first), code **TODO** | `models.py`, `backends.py` |
 | A tester's RTX 5060 Ti 16 GB latency logs (about 4 s) | **TODO** (zip was never analysed; likely cause and method in `docs/RUST_PLAN.md` section 4) | the tester's log zip (not in the repo) |
 | PowerShell version / wrapper-replacement plan | DONE (writing) | `docs/RUST_PLAN.md` |
+| Phase 2: the app in Rust (Tauri 2, WebView2) | IN PROGRESS: build plan and clusters in `docs/PHASE2_PLAN.md` | `app/` |
 
 ## 1. Version numbering and updater (finish and verify)
 
