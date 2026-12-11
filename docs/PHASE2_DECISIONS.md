@@ -79,6 +79,18 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
 - Sessions review their own work with review skills and agents rather than waiting for the owner.
 - Never use reward-driven, self-scoring or evaluator-loop prompt optimisation.
 - Run sessions on the model the owner set, at high effort.
+- 2026-12-11. Each cluster runs with the best agent guide and skills. They are in the repo: `AGENTS.md`,
+  `SKILLS.md` and five project skills in `docs/skills/` (kafka-rust-app, kafka-rust-review, kafka-ui-review,
+  kafka-windows-ci, kafka-cluster-finish). Every cluster runs `kafka-cluster-finish` before its PR leaves
+  draft, and the orchestrator checks PRs against it. The PR says which reviews ran and what they changed.
+- 2026-12-11. Clusters get the skills and agents their work needs for UI and UX design, speed and the TTS:
+  - UI clusters (C3, C4, C5, C7): frontend-design, design-critique, accessibility-review, VectorLab motion,
+    reduced-motion and keyboard checks, and a visual review of the `tools/shot_app.js` renders.
+  - Speed (C2, C7, and C5's metrics): rust-performance and rust-concurrency, plus a review agent that
+    measures (frame time, idle CPU, memory) instead of guessing.
+  - TTS (C2, C3's speak mode, C5): a subagent briefed on `server/`, `bridge/` and the phase 1 parity tests.
+  - Everyone: `/code-review` and a Rust review agent; `/security-review` for C2 and C6 at least.
+  Plugin skills load only once the owner enables them; the project skills in `docs/skills/` work now.
 
 ## Owner decisions after the baseline
 
@@ -113,7 +125,7 @@ Settled from the plan and this log, without the owner.
 
 ## Status
 
-Last check: 2026-12-11 14:30 UTC.
+Last check: 2026-12-11 14:10 UTC.
 
 | Cluster | State | PR | Open issues |
 | :-- | :-- | :-- | :-- |
