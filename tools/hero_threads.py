@@ -1,0 +1,416 @@
+#!/usr/bin/env python3
+"""Makes the hero stage's thread layouts (app/ui/heroes/<scene>.json) from the art's masks.
+
+    python tools/hero_threads.py            write every scene's JSON
+    python tools/hero_threads.py --check    exit 1 if a JSON file differs from what the masks give
+
+Each hero is one picture in three files in install/assets: the art, the art with Kafka painted out
+(_clean.jpg) and her soft outline as an alpha mask (_mask.png). Glowing silk threads wrap round her: the far
+half of each thread is drawn under her, the near half over her (app/ui/js/hero/).
+
+The starting data are the per-pose rings of $HeroSpec in the HERO block of install/helper-ui.ps1 (the WPF
+window), in art pixels on the 1920x1080 art: centre x, centre y, radius x, radius y, tilt (degrees,
+clockwise), seconds per turn, direction (1 or -1), the share of the ring the light covers, line width. This
+tool carries them over and goes further, from the mask:
+
+- A ring round her body gets a radius profile: its radius varies round the ring so that it keeps the same
+  room outside her silhouette at every height it passes, instead of being a plain ellipse. Small quick rings
+  round a limb or a prop keep their plain shape.
+- The runway figure gets a true helix: one thread that climbs round her from her thighs to her shoulders,
+  its centre, width and tilt following her body at every height (rx about 1.22 times her half-width there).
+
+The JSON format (art pixels; angles in degrees, clockwise; the far half of a ring is its upper half before
+tilt):
+
+    {"scene", "art", "clean", "mask", "size": [W, H], "focus": [fx, fy] (share of W and H),
+     "threads": [
+       {"id", "kind": "ring", "cx", "cy", "rx", "ry", "tilt", "period" (seconds per turn), "dir" (1 or -1),
+        "share" (of one turn), "width", "phase" (where a still frame shows the light, share of the ring),
+        "profile": [r0, r1, ...] (optional: the radius scale at angles 360*i/n from the right-hand end of
+        the ring, running down through the near half first; linear in between)},
+       {"id", "kind": "helix", "turns", "period", "dir", "share", "width", "phase", "lights",
+        "stations": [{"cx", "cy", "rx", "ry", "tilt"}, ...] (the ring the helix passes through at equal
+        steps from its start (s = 0) to its end (s = 1); linear in between)}],
+     "spot": {"x", "y", "r", "path": [[x, y], ...], "beat"} (optional: a heartbeat; see the HERO block)}
+
+A point at angle t (radians) of a ring: (cx, cy) + rotate(tilt) * (p(t) * rx * cos t, p(t) * ry * sin t).
+A helix at s in 0..1: the station ring at s, at angle t = 2 * pi * turns * s. sin t > 0 is the near half.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+ASSETS = REPO / "install" / "assets"
+OUT = REPO / "app" / "ui" / "heroes"
+
+SIZE = (1920, 1080)
+PROFILE_STEPS = 48      # radius samples round a ring
+PROFILE_HARMONICS = 3   # the profile keeps only its slow changes round the ring
+PROFILE_RANGE = (0.86, 1.16)
+HUG = 0.6              # how much of her silhouette's shape a ring follows (0: a plain ellipse)
+HUG_MIN_RX = 150        # rings at least this wide go round her body and get a profile
+SOLID = 128             # mask alpha from which a pixel is her
+
+# Screens to scenes as in $HeroSpec. Rings are the WPF rings, carried as they are; "hug" gives a body ring
+# its radius profile. The runway's three rings become one helix.
+SCENES: dict[str, dict] = {
+    "download": {
+        "art": "kafka_hero_lace_desk.jpg", "focus": (0.79, 0.22),
+        "rings": "1445 625 275 48 -6 13 1 0.32 4.4; 1465 455 260 45 8 17 -1 0.26 3.6; "
+                 "1622 650 42 13 -6 10 1 0.45 2.8; 1275 418 42 13 -45 8 -1 0.45 2.8",
+    },
+    "install": {
+        "art": "kafka_hero_lace_walk.jpg", "focus": (0.70, 0.15),
+        "rings": "1365 440 340 56 3 14 1 0.32 4.4; 1360 300 210 37 5 18 -1 0.26 3.6; 1478 292 38 11 -20 9 -1 0.45 2.6",
+    },
+    "install_alt1": {
+        "art": "kafka_hero_lace_balcony.jpg", "focus": (0.77, 0.20),
+        "rings": "1565 540 220 38 -8 16 1 0.30 4.0; 1540 350 215 37 -10 20 -1 0.24 3.4",
+    },
+    "studio": {
+        "art": "kafka_hero_lace_mic.jpg", "focus": (0.71, 0.22),
+        "rings": "1340 570 320 52 8 13 1 0.32 4.4; 1320 420 260 45 -4 17 -1 0.26 3.6; "
+                 "1605 445 70 20 -80 9 1 0.45 2.8; 1185 318 46 11 0 6 -1 0.5 2.6",
+    },
+    "studio_wow": {
+        "art": "kafka_hero_lace_finger.jpg", "focus": (0.76, 0.26),
+        "rings": "1410 700 390 64 -6 12 1 0.34 4.4; 1400 470 370 60 -2 15 -1 0.28 4.0; 1082 420 46 14 -5 7 1 0.5 2.8",
+    },
+    "studio_health": {
+        "art": "kafka_hero_lace_exam.jpg", "focus": (0.75, 0.21),
+        "rings": "1450 655 285 50 4 14 1 0.32 4.4; 1455 480 270 46 5 18 -1 0.26 3.6; 1290 378 50 15 10 9 -1 0.45 2.8",
+        "spot": "1362 462 15; 1428,345 1416,370 1405,388 1394,404 1382,420 1372,438 1365,452",
+    },
+    "studio_models": {
+        "art": "kafka_hero_lace_runway.jpg", "focus": (0.75, 0.14),
+        "rings": "",
+        # From her thighs (y 625) up to her shoulders (y 285), three turns round her.
+        "helix": {"bottom": 625, "top": 285, "turns": 3.0, "period": 12.0, "dir": 1, "share": 0.3,
+                  "width": 4.2, "lights": 2},
+    },
+}
+
+
+# ---- The mask ----
+
+class Mask:
+    """Kafka's outline: her(x, y) is true where the mask is solid."""
+
+    def __init__(self, path: Path):
+        from PIL import Image
+
+        with Image.open(path) as im:
+            alpha = im.getchannel("A")
+            self.size = alpha.size
+            self.data = alpha.tobytes()
+
+    def her(self, x: float, y: float) -> bool:
+        w, h = self.size
+        xi, yi = int(x), int(y)
+        return 0 <= xi < w and 0 <= yi < h and self.data[yi * w + xi] >= SOLID
+
+    def reach(self, cx: float, cy: float, tilt: float, v: float, side: int, limit: float, gap: float = 36.0) -> float:
+        """How far she reaches from the axis (cx, cy) along the line at height v across the tilted axis, on one
+        side (+1 right, -1 left): the last solid point before a gap wider than `gap` (so a detached prop
+        further out does not count). 0 when she is not on that line within `limit`."""
+        c, s = math.cos(math.radians(tilt)), math.sin(math.radians(tilt))
+        last, u, seen = 0.0, 0.0, False
+        while u <= limit:
+            x = cx + side * u * c - v * s
+            y = cy + side * u * s + v * c
+            if self.her(x, y):
+                last, seen = u, True
+            elif seen and u - last > gap:
+                break
+            u += 2.0
+        return last
+
+
+# ---- Rings ----
+
+def parse_numbers(text: str) -> list[float]:
+    return [float(n) for n in text.replace(",", " ").split()]
+
+
+def ring_point(t: dict, angle: float, scale: float = 1.0) -> tuple[float, float]:
+    """A point of a ring (or a helix station) at `angle` radians, its radius scaled by `scale`."""
+    r = math.radians(t["tilt"])
+    dx, dy = scale * t["rx"] * math.cos(angle), scale * t["ry"] * math.sin(angle)
+    return (t["cx"] + dx * math.cos(r) - dy * math.sin(r), t["cy"] + dx * math.sin(r) + dy * math.cos(r))
+
+
+def profile_at(profile: list[float] | None, angle: float) -> float:
+    if not profile:
+        return 1.0
+    n = len(profile)
+    f = (angle / (2 * math.pi)) % 1.0 * n
+    i = int(f) % n
+    k = f - int(f)
+    return profile[i] * (1 - k) + profile[(i + 1) % n] * k
+
+
+def thread_points(thread: dict, steps: int = 192) -> list[tuple[float, float, bool]]:
+    """Points along a thread as the stage draws it: (x, y, near)."""
+    points = []
+    if thread["kind"] == "ring":
+        for i in range(steps):
+            a = 2 * math.pi * (i + 0.5) / steps
+            x, y = ring_point(thread, a, profile_at(thread.get("profile"), a))
+            points.append((x, y, math.sin(a) > 0))
+    else:
+        stations = thread["stations"]
+        total = int(steps * thread["turns"])
+        for i in range(total):
+            s = (i + 0.5) / total
+            a = 2 * math.pi * thread["turns"] * s
+            st = station_at(stations, s)
+            x, y = ring_point(st, a)
+            points.append((x, y, math.sin(a) > 0))
+    return points
+
+
+def station_at(stations: list[dict], s: float) -> dict:
+    f = min(max(s, 0.0), 1.0) * (len(stations) - 1)
+    i = min(int(f), len(stations) - 2)
+    k = f - i
+    a, b = stations[i], stations[i + 1]
+    return {key: a[key] * (1 - k) + b[key] * k for key in ("cx", "cy", "rx", "ry", "tilt")}
+
+
+def halves(points: list[tuple[float, float, bool]]) -> list[tuple[bool, list[tuple[float, float]]]]:
+    """The runs of a thread's points that are all near or all far: [(near, points), ...]. A ring's last run
+    joins its first (the ring is closed)."""
+    runs: list[tuple[bool, list[tuple[float, float]]]] = []
+    for x, y, near in points:
+        if runs and runs[-1][0] == near:
+            runs[-1][1].append((x, y))
+        else:
+            runs.append((near, [(x, y)]))
+    return runs
+
+
+def shows_round_her(thread: dict, mask: Mask) -> list[str]:
+    """What is wrong with a thread, or nothing: each far half shows beside her for at least 30% (and not
+    both its ends inside her), each near half crosses her for at least 20%. A helix's part-turns at its two
+    ends (under half a turn) are not judged on their own."""
+    problems = []
+    runs = halves(thread_points(thread))
+    if thread["kind"] == "ring" and len(runs) > 2 and runs[0][0] == runs[-1][0]:
+        runs = [(runs[0][0], runs[-1][1] + runs[0][1])] + runs[1:-1]
+    longest = max(len(r[1]) for r in runs)
+    for near, pts in runs:
+        if len(pts) < longest * 0.6:
+            continue
+        inside = [mask.her(x, y) for x, y in pts]
+        if near:
+            if sum(inside) / len(pts) < 0.2:
+                problems.append(f"a near half crosses her for only {sum(inside) / len(pts):.0%}")
+        else:
+            shown = 1 - sum(inside) / len(pts)
+            if shown < 0.3:
+                problems.append(f"only {shown:.0%} of a far half shows beside her")
+            if inside[0] and inside[-1]:
+                problems.append("both ends of a far half are inside her")
+    return problems
+
+
+def smooth_periodic(values: list[float], harmonics: int) -> list[float]:
+    """Keeps the slow changes of a periodic sequence: its mean and first `harmonics` Fourier terms."""
+    n = len(values)
+    out = [sum(values) / n] * n
+    for k in range(1, harmonics + 1):
+        a = sum(v * math.cos(2 * math.pi * k * i / n) for i, v in enumerate(values)) * 2 / n
+        b = sum(v * math.sin(2 * math.pi * k * i / n) for i, v in enumerate(values)) * 2 / n
+        for i in range(n):
+            out[i] += a * math.cos(2 * math.pi * k * i / n) + b * math.sin(2 * math.pi * k * i / n)
+    return out
+
+
+def hug_profile(ring: dict, mask: Mask) -> list[float] | None:
+    """The radius scale round a body ring that follows her silhouette: at each angle, how far she reaches on
+    that side at the height the ring passes there, against her mean reach round the ring."""
+    limit = ring["rx"] * 1.5
+    reach = []
+    for i in range(PROFILE_STEPS):
+        a = 2 * math.pi * i / PROFILE_STEPS
+        v = ring["ry"] * math.sin(a)
+        band = [v - 4, v, v + 4]
+        right = sum(mask.reach(ring["cx"], ring["cy"], ring["tilt"], b, 1, limit) for b in band) / 3
+        left = sum(mask.reach(ring["cx"], ring["cy"], ring["tilt"], b, -1, limit) for b in band) / 3
+        c = math.cos(a)
+        reach.append(right * (1 + c) / 2 + left * (1 - c) / 2)
+    mean = sum(reach) / len(reach)
+    if mean < ring["rx"] * 0.2:
+        return None   # she is hardly on this ring's line: nothing to follow
+    raw = smooth_periodic([r / mean for r in reach], PROFILE_HARMONICS)
+    # Follow her shape a little less each time the ring would stop going round her (shows_round_her).
+    for hug in (HUG, HUG * 0.75, HUG * 0.5, HUG * 0.25):
+        profile = [round(min(max(1 + hug * (p - 1), PROFILE_RANGE[0]), PROFILE_RANGE[1]), 3) for p in raw]
+        if not shows_round_her({**ring, "profile": profile}, mask):
+            return profile
+    return None
+
+
+def make_ring(spec: str, index: int, scene: str, mask: Mask) -> dict:
+    v = parse_numbers(spec)
+    if len(v) < 9:
+        raise ValueError(f"{scene}: ring '{spec}' needs 9 numbers")
+    ring = {
+        "id": f"{scene}-{index + 1}", "kind": "ring",
+        "cx": v[0], "cy": v[1], "rx": v[2], "ry": v[3], "tilt": v[4],
+        "period": v[5], "dir": 1 if v[6] >= 0 else -1, "share": v[7], "width": v[8],
+        # Where a still frame shows the light: on the near half, just right of centre (as in the WPF window)
+        "phase": round((0.2 + 0.1 * index) % 1.0, 3),
+    }
+    if ring["rx"] >= HUG_MIN_RX:
+        profile = hug_profile(ring, mask)
+        if profile:
+            ring["profile"] = profile
+    return ring
+
+
+# ---- The helix ----
+
+def body_line(mask: Mask, y: float, guess: float, limit: float = 420.0) -> tuple[float, float] | None:
+    """Her centre and half-width on the row at height y, found from `guess` outwards (gaps over 36 px end
+    her on that side)."""
+    right = mask.reach(guess, y, 0.0, 0.0, 1, limit)
+    left = mask.reach(guess, y, 0.0, 0.0, -1, limit)
+    if right + left < 20:
+        return None
+    lo, hi = guess - left, guess + right
+    return (lo + hi) / 2, (hi - lo) / 2
+
+
+def make_helix(spec: dict, scene: str, mask: Mask) -> dict:
+    """A helix climbing round her: stations every 10 px of height from bottom to top, each centred on her
+    body at that height, rx = 1.22 times her half-width there (kept within 140..320), ry = 0.17 rx, tilted
+    across her body's local axis; smoothed along the height so it turns evenly. Wider (up to 1.5 times) if a
+    turn would not show round her."""
+    bottom, top = spec["bottom"], spec["top"]
+    count = int(round((bottom - top) / 10)) + 1
+    rows = []
+    guess = None
+    for i in range(count):
+        y = bottom + (top - bottom) * i / (count - 1)
+        if guess is None:
+            # Start from the middle of her widest solid run on the first row
+            xs = [x for x in range(0, mask.size[0], 2) if mask.her(x, y)]
+            guess = (xs[0] + xs[-1]) / 2 if xs else mask.size[0] * 0.75
+        line = body_line(mask, y, guess)
+        if line is None:
+            raise ValueError(f"{scene}: the helix leaves her at y {y:.0f}")
+        rows.append((y, line[0], line[1]))
+        guess = line[0]
+
+    def smoothed(values: list[float], radius: int) -> list[float]:
+        out = []
+        for i in range(len(values)):
+            window = values[max(0, i - radius): i + radius + 1]
+            out.append(sum(window) / len(window))
+        return out
+
+    ys = [r[0] for r in rows]
+    # Her reach at each height: the widest she is within 30 px above or below (a turn's far half rises or
+    # falls across that much), so the ends of every half clear her.
+    lo = [min(r[1] - r[2] for r in rows[max(0, i - 3): i + 4]) for i in range(len(rows))]
+    hi = [max(r[1] + r[2] for r in rows[max(0, i - 3): i + 4]) for i in range(len(rows))]
+    cxs = smoothed([(a + b) / 2 for a, b in zip(lo, hi)], 8)
+    halfs = smoothed([(b - a) / 2 for a, b in zip(lo, hi)], 5)
+    for factor in (1.22, 1.3, 1.4, 1.5):
+        stations = []
+        for i, (y, cx, half) in enumerate(zip(ys, cxs, halfs)):
+            # Her local axis from the centre line 80 px above and below; the rings lie across it
+            j0, j1 = max(0, i - 8), min(len(ys) - 1, i + 8)
+            dx, dy = cxs[j1] - cxs[j0], ys[j1] - ys[j0]
+            tilt = math.degrees(math.atan2(dx, -dy)) if dy else 0.0
+            rx = min(max(half * factor, 140.0), 320.0)
+            stations.append({"cx": round(cx, 1), "cy": round(y, 1), "rx": round(rx, 1),
+                             "ry": round(rx * 0.17, 1), "tilt": round(max(-5.0, min(5.0, tilt)), 1)})
+        helix = {"kind": "helix", "turns": spec["turns"], "stations": stations}
+        if not shows_round_her(helix, mask):
+            break
+    # Fewer stations in the file: every other one, both ends kept
+    keep = stations[::2] if len(stations) % 2 else stations[::2] + [stations[-1]]
+    return {
+        "id": f"{scene}-helix", "kind": "helix", "turns": spec["turns"], "period": spec["period"],
+        "dir": spec["dir"], "share": spec["share"], "width": spec["width"], "phase": 0.35,
+        "lights": spec["lights"], "stations": keep,
+    }
+
+
+# ---- Scenes ----
+
+def make_scene(scene: str) -> dict:
+    spec = SCENES[scene]
+    art = spec["art"]
+    clean = art.replace(".jpg", "_clean.jpg")
+    mask_name = art.replace(".jpg", "_mask.png")
+    mask = Mask(ASSETS / mask_name)
+    if mask.size != SIZE:
+        raise ValueError(f"{mask_name}: {mask.size}, not {SIZE}")
+    threads = [make_ring(r, i, scene, mask) for i, r in enumerate(s for s in spec["rings"].split(";") if s.strip())]
+    if "helix" in spec:
+        threads.append(make_helix(spec["helix"], scene, mask))
+    for t in threads:
+        problems = shows_round_her(t, mask)
+        if problems:
+            raise ValueError(f"{scene}: thread {t['id']}: {'; '.join(problems)}")
+    out = {
+        "scene": scene, "art": art, "clean": clean, "mask": mask_name,
+        "size": list(SIZE), "focus": list(spec["focus"]), "threads": threads,
+    }
+    if "spot" in spec:
+        head, *rest = spec["spot"].split(";")
+        x, y, r = parse_numbers(head)
+        path = parse_numbers(rest[0]) if rest else []
+        out["spot"] = {"x": x, "y": y, "r": r, "path": [path[i:i + 2] for i in range(0, len(path) - 1, 2)],
+                       "beat": 1.0}
+    return out
+
+
+def render(data: dict) -> str:
+    """The JSON as written: one thread per line block, short number lists on one line."""
+    text = json.dumps(data, indent=1)
+    # Keep each list of plain numbers on one line (profiles, points, sizes)
+    import re
+
+    def flat(m: re.Match) -> str:
+        return "[" + ", ".join(p.strip() for p in m.group(1).split(",")) + "]"
+
+    return re.sub(r"\[\s*((?:-?[\d.]+,\s*)*-?[\d.]+)\s*\]", flat, text) + "\n"
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--check", action="store_true", help="only compare the JSON files with what the masks give")
+    parser.add_argument("scenes", nargs="*", help="scenes to make (default: all)")
+    args = parser.parse_args(argv)
+    scenes = args.scenes or sorted(SCENES)
+    stale = []
+    for scene in scenes:
+        if scene not in SCENES:
+            parser.error(f"unknown scene {scene}")
+        text = render(make_scene(scene))
+        file = OUT / f"{scene}.json"
+        if args.check:
+            if not file.is_file() or file.read_text(encoding="utf-8") != text:
+                stale.append(file.name)
+        else:
+            OUT.mkdir(parents=True, exist_ok=True)
+            file.write_text(text, encoding="utf-8", newline="\n")
+            print(file.relative_to(REPO))
+    if stale:
+        print("out of date (run python tools/hero_threads.py): " + ", ".join(stale), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

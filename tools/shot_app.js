@@ -12,8 +12,11 @@
  *
  * The page is served the way the exe serves it: from http://tauri.localhost/, with app/ui at the root and the
  * art listed in app/shell/ui-assets.txt from install/assets under assets/ (as app/shell/build.rs stages it).
- * Nothing is copied: every request is answered from disk. Prints every console error, page error, failed or
- * missing file and any request that would leave the page, and exits 1 if there were any.
+ * Nothing is copied: every request is answered from disk, the page under the exe's content security policy.
+ * Prints every console error, page error, failed or
+ * missing file and any request that would leave the page, and exits 1 if there were any. A screenshot run
+ * sets window.__kafkaShot, so the hero stage draws one still frame; the stage must be drawn on the GPU and
+ * not be blank (window.__kafkaHero.probe()).
  * Needs only the playwright package (and its Chromium).
  */
 
@@ -25,6 +28,7 @@ const ROOT = path.resolve(__dirname, '..');
 const UI = path.join(ROOT, 'app', 'ui');
 const ASSETS = path.join(ROOT, 'install', 'assets');
 const ASSET_LIST = path.join(ROOT, 'app', 'shell', 'ui-assets.txt');
+const TAURI_CONF = path.join(ROOT, 'app', 'shell', 'tauri.conf.json');
 const ORIGIN = 'http://tauri.localhost';
 const STATES = ['ready', 'loading', 'piper', 'offline'];
 const TABS = ['voice', 'wow', 'health', 'models'];
@@ -89,6 +93,12 @@ function assetPatterns() {
     .map((glob) => new RegExp(`^${glob.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*')}$`));
 }
 
+// The exe's content security policy (tauri.conf.json), so a page that would break in the app breaks here too.
+function contentPolicy() {
+  const csp = JSON.parse(fs.readFileSync(TAURI_CONF, 'utf8')).app.security.csp;
+  return Object.entries(csp).map(([key, value]) => `${key} ${value}`).join('; ');
+}
+
 // The file a request maps to, or null: app/ui for the page, install/assets for listed art.
 function fileFor(url, patterns) {
   let rel = decodeURIComponent(new URL(url).pathname).replace(/^\/+/, '');
@@ -105,6 +115,7 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   fs.mkdirSync(opts.out, { recursive: true });
   const patterns = assetPatterns();
+  const policy = contentPolicy();
   const problems = [];
   const saved = [];
   const browser = await chromium.launch();
@@ -115,6 +126,7 @@ async function main() {
       viewport: { width: WIDTH, height: HEIGHT },
       deviceScaleFactor: opts.scale,
     });
+    await context.addInitScript(() => { window.__kafkaShot = true; });
     const page = await context.newPage();
     await page.route('**/*', async (route) => {
       const url = route.request().url();
@@ -127,9 +139,11 @@ async function main() {
         problems.push(`[${label}] no such file: ${url}`);
         return route.fulfill({ status: 404, body: 'not found' });
       }
+      const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
       return route.fulfill({
         status: 200,
-        contentType: TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream',
+        headers: type.startsWith('text/html') ? { 'Content-Security-Policy': policy } : {},
+        contentType: type,
         body: fs.readFileSync(file),
       });
     });
@@ -152,6 +166,12 @@ async function main() {
       if (!report.hero) problems.push(`[${label}] the hero art did not load`);
       if (report.panels !== TABS.length) problems.push(`[${label}] ${report.panels} panels, not ${TABS.length}`);
       await page.waitForTimeout(800);   // the hero's crossfade
+      const stage = await page.evaluate(() => (window.__kafkaHero ? window.__kafkaHero.probe() : null));
+      if (!stage) problems.push(`[${label}] no hero stage`);
+      else if (stage.mode !== 'webgl') problems.push(`[${label}] the hero stage is a still picture, not drawn on the GPU`);
+      else if (!(stage.lit > 0.3 && stage.spread > 0.03)) {
+        problems.push(`[${label}] the hero canvas is blank (lit ${stage.lit}, spread ${stage.spread})`);
+      } else if (stage.motion) problems.push(`[${label}] the hero stage moves in a screenshot run`);
       const file = path.join(opts.out, `${label}.png`);
       await page.screenshot({ path: file, animations: 'disabled' });
       saved.push(file);

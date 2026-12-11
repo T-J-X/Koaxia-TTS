@@ -1,0 +1,882 @@
+// The hero stage on the GPU (WebGL2): Kafka in her scene, drawn as the WPF window's layer stack, with the
+// frosted glass of the left column drawn from the same frame.
+//
+// Layers, back to front: the clean plate, her soft shadow, far dust, the halo of light round her, the far
+// halves of her threads, Kafka (the art through her mask, with light wrap and a rim light on her edges), the
+// near halves of the threads, the heartbeat (exam scene), near dust. The mouse moves each layer by its depth;
+// the camera drifts slowly in towards the scene's focus and back, nearer layers growing a little more. A
+// scene change cross-fades with two quick frames of torn tape. Her voice brightens, quickens and opens the
+// threads; the state colour tints them.
+//
+// Motion: a frame every display refresh while it moves. It stops (one still frame) with
+// prefers-reduced-motion, in a screenshot run, and while the window is hidden or minimised (pause()).
+
+import { DEPTH, DRIFT, clamp, easeOutCubic, inksFor, keyframes, lookFor, mix, seeded, swing } from './look.js';
+import { FLOATS, spotGeometry, threadGeometry, turnsOf } from './threads.js';
+import * as S from './shaders.js';
+import { dropTarget, imageTexture, indexBuffer, program, target, vertexArray } from './gl.js';
+
+const FADE_MS = 460;
+const GLITCH = [[0, 0], [80, 0.9], [150, 0], [210, 0.7], [280, 0]];   // ms, opacity (held until the next)
+const SHADE = { offset: [26, 16], color: [8 / 255, 0, 15 / 255], opacity: 0.45 };
+const LENS = { sigma: 10, saturate: 1.35 };   // css px
+const KEEP_SCENES = 3;
+const SPRITE_FLOATS = 10;
+
+// The heartbeat (Add-HeroSpot): the glow on the point and its ripple over one beat
+const BEAT_GLOW = [[0, 0.2], [0.07, 0.95], [0.18, 0.4], [0.27, 0.8], [0.5, 0.2], [1, 0.2]];
+const BEAT_SIZE = [[0, 0.8], [0.07, 1], [0.6, 2.6], [1, 2.6]];
+const BEAT_RING = [[0, 0], [0.07, 0.7], [0.6, 0], [1, 0]];
+
+// The art comes in as pictures (decoded off the main thread), the layouts as JSON from the page's own files.
+function loadImage(url) {
+  const img = new Image();
+  img.decoding = 'async';
+  img.src = url;
+  return img.decode().then(() => {
+    // Kept as decoded: not premultiplied, no colour conversion (the mask's alpha is her outline)
+    if (typeof createImageBitmap !== 'function') return img;
+    return createImageBitmap(img, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }).catch(() => img);
+  }, () => {
+    throw new Error(`${url} did not load`);
+  });
+}
+
+async function loadLayout(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: ${res.status}`);
+  return res.json();
+}
+
+function hexColor(hex) {
+  const n = parseInt(hex, 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
+export class Stage {
+  /**
+   * @param {HTMLElement} host the stage element (the canvas fills it)
+   * @param {{lens?: HTMLElement|null, still?: boolean, base?: string}} options lens: the glass column's
+   *   element (its blur is drawn here); still: a screenshot run (one still frame); base: where heroes/ and
+   *   assets/ are.
+   */
+  constructor(host, { lens = null, still = false, base = '' } = {}) {
+    this.host = host;
+    this.lensEl = lens;
+    this.base = base;
+    this.shot = still;
+    this.canvas = document.createElement('canvas');
+    this.canvas.className = 'stage-art hero-canvas';
+    this.canvas.setAttribute('aria-hidden', 'true');
+    Object.assign(this.canvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%' });
+    const gl = this.canvas.getContext('webgl2', {
+      alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: true,
+      preserveDrawingBuffer: false, powerPreference: 'default',
+    });
+    if (!gl) throw new Error('WebGL2 is not available');
+    this.gl = gl;
+    host.appendChild(this.canvas);
+
+    this.scenes = new Map();   // id -> scene (GPU resources), most recently used last
+    this.top = null;           // the scene shown (fading in while fadeStart is set)
+    this.under = null;         // the scene it replaces, while the fade runs
+    this.fadeStart = 0;
+    this.wanted = '';
+    this.time = 0;             // seconds of motion so far (stands still while paused)
+    this.last = 0;
+    this.frames = 0;
+    this.raf = 0;
+    this.paused = false;
+    this.voiceTarget = 0;
+    this.voiceAt = 0;
+    this.voice = 0;
+    this.tilt = [0, 0];
+    this.tiltTarget = [0, 0];
+    this.state = 'grey';
+    this.inks = inksFor(this.state);
+    this.inkTarget = this.inks;
+    this.size = { w: 0, h: 0, dpr: 1 };
+    this.lensRect = null;
+    this.drawn = null;         // resolves the scene a setScene() is waiting to see drawn
+    this.listeners = [];
+
+    this.reduced = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+    this.build();
+    this.watch();
+  }
+
+  /** Whether anything moves: not with reduced motion, not in a screenshot run. */
+  get motion() {
+    return !this.shot && !(this.reduced && this.reduced.matches);
+  }
+
+  // ---- GPU resources that do not depend on a scene ----
+
+  build() {
+    const gl = this.gl;
+    const pos = ['a_pos'];
+    this.p = {
+      plate: program(gl, S.LAYER_VS, S.PLATE_FS, pos),
+      glow: program(gl, S.LAYER_VS, S.GLOW_FS, pos),
+      fig: program(gl, S.LAYER_VS, S.FIG_FS, pos),
+      glitch: program(gl, S.LAYER_VS, S.GLITCH_FS, pos),
+      thread: program(gl, S.THREAD_VS, S.THREAD_FS, ['a_center', 'a_off', 'a_normal', 'a_side', 'a_s', 'a_fade']),
+      sprite: program(gl, S.SPRITE_VS, S.SPRITE_FS, ['a_center', 'a_corner', 'a_radius', 'a_color', 'a_kind']),
+      copy: program(gl, S.FULL_VS, S.COPY_FS, []),
+      blur: program(gl, S.FULL_VS, S.BLUR_FS, []),
+      lens: program(gl, S.FULL_VS, S.LENS_FS, []),
+    };
+    // A quad in art px, set per draw (the whole art, or one band of it for the tape glitch)
+    this.quad = vertexArray(gl, [2], new Float32Array(12), gl.DYNAMIC_DRAW);
+    this.sprites = vertexArray(gl, [2, 2, 1, 4, 1], new Float32Array(SPRITE_FLOATS * 6 * 32), gl.DYNAMIC_DRAW);
+    this.empty = gl.createVertexArray();
+    this.targets = {};
+    gl.disable(gl.DEPTH_TEST);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  }
+
+  watch() {
+    const on = (target, type, fn, opts) => {
+      target.addEventListener(type, fn, opts);
+      this.listeners.push(() => target.removeEventListener(type, fn, opts));
+    };
+    on(this.canvas, 'webglcontextlost', (e) => {
+      e.preventDefault();
+      this.stop();
+      this.lost = true;
+    });
+    on(this.canvas, 'webglcontextrestored', () => {
+      this.lost = false;
+      this.scenes.clear();
+      this.top = null;
+      this.under = null;
+      this.targets = {};
+      this.build();
+      const id = this.wanted;
+      this.wanted = '';
+      if (id) this.setScene(id);
+    });
+    // The mouse: the stage lies under the controls and takes no pointer events, so ask the window
+    on(window, 'pointermove', (e) => {
+      const { w, h } = this.size;
+      if (!w || !h) return;
+      const r = this.hostRect || this.host.getBoundingClientRect();
+      this.tiltTarget = [
+        clamp(((e.clientX - r.left) / w - 0.62) * 2.4, -1, 1),
+        clamp(((e.clientY - r.top) / h - 0.5) * 2.0, -1, 1),
+      ];
+    }, { passive: true });
+    const away = () => { this.tiltTarget = [0, 0]; };
+    on(document.documentElement, 'pointerleave', away);
+    on(window, 'blur', away);
+    on(document, 'visibilitychange', () => this.kick());
+    if (this.reduced) on(this.reduced, 'change', () => this.kick(true));
+    const measure = () => {
+      this.hostRect = this.host.getBoundingClientRect();
+      this.measureLens();
+      this.kick(true);
+    };
+    on(window, 'resize', measure);
+    if (typeof ResizeObserver === 'function') {
+      this.resizer = new ResizeObserver(measure);
+      this.resizer.observe(this.host);
+      if (this.lensEl) this.resizer.observe(this.lensEl);
+      this.listeners.push(() => this.resizer.disconnect());
+    }
+    measure();
+  }
+
+  measureLens() {
+    if (!this.lensEl || !this.lensEl.isConnected) {
+      this.lensRect = null;
+      return;
+    }
+    const h = this.host.getBoundingClientRect();
+    const l = this.lensEl.getBoundingClientRect();
+    if (l.width < 1 || l.height < 1) {
+      this.lensRect = null;
+      return;
+    }
+    const radius = parseFloat(getComputedStyle(this.lensEl).borderTopLeftRadius) || 0;
+    this.lensRect = { x: l.left - h.left, y: l.top - h.top, w: l.width, h: l.height, radius };
+  }
+
+  // ---- Scenes ----
+
+  /** Shows a scene; resolves once it is drawn (or failed to load). */
+  setScene(id) {
+    if (id === this.wanted && this.top && this.top.id === id) return Promise.resolve();
+    this.wanted = id;
+    return this.scene(id)
+      .then((scene) => {
+        if (this.wanted !== id || this.lost) return undefined;
+        if (this.top && this.top !== scene) {
+          // A change while the last fade still runs: the picture under it goes now, the one fading in is
+          // made whole first (so the window never dims)
+          this.under = this.top;
+          this.fadeStart = this.motion ? performance.now() : 0;
+          if (!this.fadeStart) this.under = null;
+        }
+        this.top = scene;
+        this.resetScene(scene);
+        return new Promise((resolve) => {
+          this.drawn = resolve;
+          // While nobody can see the window no frame comes: draw this one now, still
+          if (this.asleep) this.frame(0);
+          else this.kick(true);
+        });
+      })
+      .catch((err) => {
+        console.error('hero', id, err);
+      });
+  }
+
+  scene(id) {
+    const cached = this.scenes.get(id);
+    if (cached) {
+      this.scenes.delete(id);
+      this.scenes.set(id, cached);
+      return cached.ready;
+    }
+    const entry = { id };
+    entry.ready = this.loadScene(entry);
+    this.scenes.set(id, entry);
+    entry.ready.catch(() => this.scenes.delete(id));
+    return entry.ready;
+  }
+
+  async loadScene(entry) {
+    const data = await loadLayout(`${this.base}heroes/${entry.id}.json`);
+    const [art, clean, mask] = await Promise.all(
+      [data.art, data.clean, data.mask].map((f) => loadImage(`${this.base}assets/${f}`)),
+    );
+    if (this.lost) throw new Error('the GPU context was lost');
+    const gl = this.gl;
+    const [W, H] = data.size;
+    const scene = entry;
+    scene.data = data;
+    scene.W = W;
+    scene.H = H;
+    scene.focus = [data.focus[0] * W, data.focus[1] * H];
+    scene.tex = { art: imageTexture(gl, art), clean: imageTexture(gl, clean), mask: imageTexture(gl, mask) };
+    for (const bitmap of [art, clean, mask]) if (bitmap.close) bitmap.close();
+    // Her outline blurred a little (rim, light wrap) and wide (shadow, halo); the plate blurred (light wrap)
+    scene.tex.soft = this.blurred(scene.tex.mask, W / 2, H / 2, 1, 1.5);
+    scene.tex.wide = this.blurred(scene.tex.mask, W / 4, H / 4, 2, 3.5);
+    scene.tex.plateBlur = this.blurred(scene.tex.clean, W / 4, H / 4, 2, 2.5);
+
+    scene.threads = data.threads.map((t) => {
+      const geo = threadGeometry(t);
+      const va = vertexArray(gl, [2, 2, 2, 1, 1, 1], geo.data);
+      return { t, geo, va, far: indexBuffer(gl, va.vao, geo.far), near: indexBuffer(gl, va.vao, geo.near), head: 0 };
+    });
+    if (data.spot && data.spot.path && data.spot.path.length > 1) {
+      const geo = spotGeometry(data.spot);
+      const va = vertexArray(gl, [2, 2, 2, 1, 1, 1], geo.data);
+      // seconds: one beat at rest (60 a minute); at: how far through the beat it is (0..1)
+      scene.spot = { ...data.spot, seconds: data.spot.beat || 1, geo, va, all: indexBuffer(gl, va.vao, geo.all), at: 0 };
+    }
+    scene.motes = this.motes(entry.id, W, H);
+    scene.glitch = this.glitchSlices(entry.id, W, H);
+    this.evict();
+    return scene;
+  }
+
+  /** A blurred copy of a texture: w x h, read at mip level lod, sigma in target pixels. */
+  blurred(tex, w, h, lod, sigma) {
+    const gl = this.gl;
+    const a = target(gl, Math.round(w), Math.round(h));
+    const b = target(gl, Math.round(w), Math.round(h));
+    gl.disable(gl.BLEND);
+    this.blurPass(tex, [0, 0, 1, 1], lod, a, [1 / a.width, 0], sigma);
+    this.blurPass(a.tex, [0, 0, 1, 1], 0, b, [0, 1 / b.height], sigma);
+    gl.enable(gl.BLEND);
+    dropTarget(gl, a);
+    gl.deleteFramebuffer(b.fb);
+    return b.tex;
+  }
+
+  blurPass(tex, rect, lod, dst, step, sigma) {
+    const gl = this.gl;
+    const { prog, u } = this.p.blur;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb);
+    gl.viewport(0, 0, dst.width, dst.height);
+    gl.useProgram(prog);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform1i(u.u_tex, 0);
+    gl.uniform4fv(u.u_rect, rect);
+    gl.uniform2fv(u.u_step, step);
+    gl.uniform1f(u.u_sigma, sigma);
+    gl.uniform1f(u.u_lod, lod);
+    gl.bindVertexArray(this.empty);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  /** Drops the scenes least recently shown, keeping a few (and never the two on screen). */
+  evict() {
+    for (const [id, scene] of this.scenes) {
+      if (this.scenes.size <= KEEP_SCENES) break;
+      if (scene === this.top || scene === this.under || !scene.tex) continue;
+      this.dropScene(scene);
+      this.scenes.delete(id);
+    }
+  }
+
+  dropScene(scene) {
+    const gl = this.gl;
+    for (const tex of Object.values(scene.tex || {})) gl.deleteTexture(tex);
+    for (const th of [...(scene.threads || []), ...(scene.spot ? [scene.spot] : [])]) {
+      gl.deleteVertexArray(th.va.vao);
+      gl.deleteBuffer(th.va.buf);
+      for (const ib of [th.far, th.near, th.all]) if (ib) gl.deleteBuffer(ib.buf);
+    }
+    scene.tex = null;
+  }
+
+  /** The threads start where a still frame shows them; the heartbeat at the start of a beat. */
+  resetScene(scene) {
+    for (const th of scene.threads) th.head = th.t.phase || 0;
+    if (scene.spot) scene.spot.at = 0;
+    scene.shownAt = this.time;
+  }
+
+  // Dust in the light (Add-HeroMotes): small sparks behind her, a few big soft ones floating in front
+  motes(id, W, H) {
+    const rnd = seeded(id);
+    const out = [];
+    for (let i = 0; i < 18; i++) {
+      const near = i % 3 === 0;
+      const size = near ? 18 + 30 * rnd() : 5 + 7 * rnd();
+      const color = hexColor(rnd() < 0.55 ? 'FF7AD9' : '8FEFFF');
+      const op = near ? 0.12 + 0.14 * rnd() : 0.35 + 0.45 * rnd();
+      const x = W * (0.54 + 0.44 * rnd());
+      const y = H * (0.06 + 0.88 * rnd());
+      const rise = -(40 + 110 * rnd());
+      const riseT = 9 + 12 * rnd();
+      const sway = 8 + 22 * rnd();
+      const swayT = 5 + 7 * rnd();
+      const twinkleT = 2.5 + 4 * rnd();
+      out.push({ near, r: size / 2, color, op, x, y, rise, riseT, sway, swayT, twinkleT });
+    }
+    return out;
+  }
+
+  // Torn tape (Start-HeroGlitch): bands of the new art knocked sideways, with a scan line on each
+  glitchSlices(id, W, H) {
+    const rnd = seeded(`${H}:${id}`);
+    const out = [];
+    for (let i = 0; i < 6; i++) {
+      const y = (H - 90) * rnd();
+      const h = 10 + 60 * rnd();
+      out.push({ y, h, shift: ((i % 2) * 2 - 1) * (14 + 46 * rnd()), ink: i % 2 ? 4 : 1 });
+    }
+    return out;
+  }
+
+  // ---- Voice, state, pause ----
+
+  setVoice(level) {
+    if (!this.motion) return;   // a still stage stays at rest
+    this.voiceTarget = clamp(Number(level) || 0, 0, 1);
+    this.voiceAt = performance.now();
+  }
+
+  setState(colour) {
+    this.state = String(colour || 'grey');
+    this.inkTarget = inksFor(this.state);
+    if (!this.motion) this.inks = this.inkTarget;
+    this.kick(true);
+  }
+
+  pause() {
+    this.paused = true;
+    this.stop();
+  }
+
+  resume() {
+    this.paused = false;
+    this.kick(true);
+  }
+
+  get asleep() {
+    return this.paused || document.visibilityState === 'hidden';
+  }
+
+  // ---- The frame loop ----
+
+  /** Draws a frame soon: the loop while it moves and someone can see it, else one still frame when
+   *  something changed (`changed`). */
+  kick(changed = false) {
+    if (this.lost) return;
+    if (this.asleep) {
+      this.stop();
+      return;
+    }
+    if (this.motion) {
+      if (!this.raf) {
+        this.last = performance.now();
+        this.raf = requestAnimationFrame((t) => this.tick(t));
+      }
+    } else if (changed && !this.raf) {
+      this.raf = requestAnimationFrame(() => {
+        this.raf = 0;
+        this.frame(0);
+      });
+    }
+  }
+
+  stop() {
+    if (this.raf) cancelAnimationFrame(this.raf);
+    this.raf = 0;
+  }
+
+  tick(now) {
+    this.raf = 0;
+    if (this.asleep || this.lost) return;
+    const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
+    this.last = now;
+    this.frame(this.motion ? dt : 0);
+    if (this.motion) this.raf = requestAnimationFrame((t) => this.tick(t));
+  }
+
+  /** Moves everything on by dt seconds and draws. */
+  frame(dt) {
+    const gl = this.gl;
+    if (!this.top || !this.top.tex || gl.isContextLost()) return;
+    this.resize();
+    const motion = this.motion;
+    if (motion) {
+      this.time += dt;
+      // Her voice: the threads rise with it quickly and settle back slowly; silence after a while
+      if (performance.now() - this.voiceAt > 600) this.voiceTarget = 0;
+      const k = this.voiceTarget > this.voice ? 0.07 : 0.3;
+      this.voice += (this.voiceTarget - this.voice) * (1 - Math.exp(-dt / k));
+      const kt = 1 - Math.exp(-dt / 0.35);
+      this.tilt = [mix(this.tilt[0], this.tiltTarget[0], kt), mix(this.tilt[1], this.tiltTarget[1], kt)];
+      const ki = 1 - Math.exp(-dt / 0.25);
+      this.inks = this.inks.map((c, i) => c.map((v, j) => mix(v, this.inkTarget[i][j], ki)));
+    } else {
+      this.time = 0;
+      this.voice = 0;
+      this.tilt = [0, 0];
+      this.inks = this.inkTarget;
+    }
+    const look = lookFor(this.voice);
+    const t = this.time;
+    // The camera drift: the stage grows about the focus, nearer layers a little more
+    const drift = motion ? swing(0, 1, DRIFT.seconds, t) : 0;
+    const cam = {
+      S: mix(DRIFT.from, DRIFT.to, drift),
+      zoom: (depth) => 1 + DRIFT.perDepth * depth * drift,
+      shift: (depth) => [-this.tilt[0] * depth, -this.tilt[1] * depth * 0.6],
+    };
+
+    // The fade between two scenes
+    let alpha = 1;
+    let glitch = 0;
+    if (this.under) {
+      const ms = performance.now() - this.fadeStart;
+      alpha = easeOutCubic(ms / FADE_MS);
+      for (const [at, value] of GLITCH) if (ms >= at) glitch = value;
+      if (ms >= FADE_MS && ms >= GLITCH[GLITCH.length - 1][0]) {
+        this.under = null;
+        this.evict();
+      }
+    }
+
+    const stageT = this.targets.stage;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, stageT.fb);
+    gl.viewport(0, 0, stageT.width, stageT.height);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    if (this.under && alpha < 1) {
+      this.advance(this.under, dt, look);
+      this.drawScene(this.under, cam, look);
+      const fadeT = this.targets.fade;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fadeT.fb);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      this.advance(this.top, dt, look);
+      this.drawScene(this.top, cam, look);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, stageT.fb);
+      this.copy(fadeT.tex, alpha);
+    } else {
+      this.advance(this.top, dt, look);
+      this.drawScene(this.top, cam, look);
+    }
+    if (glitch > 0) this.drawGlitch(this.top, cam, glitch * alpha);
+
+    // On screen: the stage, then the glass column's blurred copy of it
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.disable(gl.BLEND);
+    this.copy(stageT.tex, 1);
+    gl.enable(gl.BLEND);
+    this.drawLens();
+
+    this.frames++;
+    if (!this.canvas.classList.contains('is-on')) this.canvas.classList.add('is-on');
+    if (this.drawn) {
+      const done = this.drawn;
+      this.drawn = null;
+      done();
+    }
+  }
+
+  resize() {
+    const gl = this.gl;
+    const w = this.host.clientWidth;
+    const h = this.host.clientHeight;
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const pw = Math.max(1, Math.round(w * dpr));
+    const ph = Math.max(1, Math.round(h * dpr));
+    if (this.canvas.width === pw && this.canvas.height === ph && this.targets.stage) return;
+    this.canvas.width = pw;
+    this.canvas.height = ph;
+    this.size = { w, h, dpr };
+    dropTarget(gl, this.targets.stage);
+    dropTarget(gl, this.targets.fade);
+    this.targets.stage = target(gl, pw, ph, { mips: true });
+    this.targets.fade = target(gl, pw, ph);
+    this.dropLensTargets();
+  }
+
+  dropLensTargets() {
+    dropTarget(this.gl, this.targets.lensA);
+    dropTarget(this.gl, this.targets.lensB);
+    this.targets.lensA = null;
+    this.targets.lensB = null;
+  }
+
+  advance(scene, dt, look) {
+    for (const th of scene.threads) {
+      th.head += (th.t.dir * dt * look.speed) / (th.t.period * turnsOf(th.t));
+      th.head -= Math.floor(th.head);
+    }
+    if (scene.spot) scene.spot.at = (scene.spot.at + (dt * look.pulse) / scene.spot.seconds) % 1;
+  }
+
+  // ---- Drawing a scene ----
+
+  view(scene) {
+    const { w, h } = this.size;
+    const scale = Math.max(w / scene.W, h / scene.H);
+    return [w - scene.W * scale, (h - scene.H * scale) / 2, scale];
+  }
+
+  /** Sets the art-to-screen uniforms of a program for a layer at `depth`. */
+  place(u, scene, cam, depth) {
+    const gl = this.gl;
+    const [sx, sy] = depth === null ? [0, 0] : cam.shift(depth);
+    gl.uniform2fv(u.u_focus, scene.focus);
+    gl.uniform4f(u.u_layer, depth === null ? 1 : cam.zoom(depth), cam.S, sx, sy);
+    gl.uniform3fv(u.u_view, this.view(scene));
+    gl.uniform2f(u.u_res, this.size.w, this.size.h);
+  }
+
+  quadRect(x0, y0, x1, y1) {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quad.buf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array([x0, y0, x1, y0, x0, y1, x0, y1, x1, y0, x1, y1]));
+    gl.bindVertexArray(this.quad.vao);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+  }
+
+  bindTextures(u, map) {
+    const gl = this.gl;
+    Object.entries(map).forEach(([name, tex], i) => {
+      gl.activeTexture(gl.TEXTURE0 + i);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.uniform1i(u[name], i);
+    });
+  }
+
+  drawScene(scene, cam, look) {
+    const gl = this.gl;
+    const { W, H, tex } = scene;
+    const inks = this.inks;
+    // Overscan: the plate reaches past the art's edges so no layer shift uncovers the background
+    const pad = 40;
+
+    let { prog, u } = this.p.plate;
+    gl.useProgram(prog);
+    this.place(u, scene, cam, DEPTH.plate);
+    this.bindTextures(u, { u_clean: tex.clean });
+    gl.uniform2f(u.u_size, W, H);
+    this.quadRect(-pad, -pad, W + pad, H + pad);
+
+    ({ prog, u } = this.p.glow);
+    gl.useProgram(prog);
+    gl.uniform2f(u.u_size, W, H);
+    this.bindTextures(u, { u_wide: tex.wide });
+    this.place(u, scene, cam, DEPTH.shade);
+    gl.uniform2fv(u.u_offset, SHADE.offset);
+    gl.uniform3fv(u.u_color, SHADE.color);
+    gl.uniform1f(u.u_opacity, SHADE.opacity);
+    gl.uniform1f(u.u_topFade, 0);
+    this.quadRect(-pad, -pad, W + pad, H + pad);
+
+    this.drawMotes(scene, cam, false, look.dust);
+
+    gl.useProgram(prog);
+    this.bindTextures(u, { u_wide: tex.wide });
+    this.place(u, scene, cam, DEPTH.aura);
+    gl.uniform2f(u.u_offset, 0, -4);
+    gl.uniform3fv(u.u_color, inks[0]);
+    gl.uniform1f(u.u_opacity, look.aura);
+    gl.uniform1f(u.u_topFade, 1);
+    this.quadRect(-pad, -pad, W + pad, H + pad);
+
+    this.drawThreads(scene, cam, look, 'far');
+
+    ({ prog, u } = this.p.fig);
+    gl.useProgram(prog);
+    this.place(u, scene, cam, DEPTH.fig);
+    this.bindTextures(u, { u_art: tex.art, u_mask: tex.mask, u_soft: tex.soft, u_plateBlur: tex.plateBlur });
+    gl.uniform2f(u.u_size, W, H);
+    gl.uniform3fv(u.u_rim, inks[0]);
+    gl.uniform1f(u.u_aura, look.aura);
+    this.quadRect(0, 0, W, H);
+
+    this.drawThreads(scene, cam, look, 'near');
+    if (scene.spot) this.drawSpot(scene, cam);
+    this.drawMotes(scene, cam, true, 1);
+  }
+
+  threadUniforms(u, scene, cam, depth) {
+    const gl = this.gl;
+    const inks = this.inks;
+    gl.useProgram(this.p.thread.prog);
+    this.place(u, scene, cam, depth);
+    gl.uniform3fv(u.u_silk, inks[0]);
+    gl.uniform3fv(u.u_tail, inks[1]);
+    gl.uniform3fv(u.u_body, inks[2]);
+    gl.uniform3fv(u.u_headInk, inks[3]);
+    gl.uniform3fv(u.u_glowInk, inks[4]);
+    const scale = this.view(scene)[2] * cam.S * cam.zoom(depth) * this.size.dpr;
+    gl.uniform1f(u.u_aa, 1 / Math.max(scale, 1e-3));
+  }
+
+  drawThreads(scene, cam, look, half) {
+    const gl = this.gl;
+    const { u } = this.p.thread;
+    const depth = half === 'far' ? DEPTH.back : DEPTH.front;
+    this.threadUniforms(u, scene, cam, depth);
+    gl.uniform1f(u.u_mode, 0);
+    gl.uniform1f(u.u_mid, half === 'far' ? 0.34 : 1.0);
+    gl.uniform1f(u.u_threads, look.threads);
+    gl.uniform1f(u.u_glow, look.glow);
+    for (const th of scene.threads) {
+      const ib = th[half];
+      if (!ib.count) continue;
+      const t = th.t;
+      const turns = turnsOf(t);
+      const share = t.share / turns;
+      gl.uniform1f(u.u_swell, look.swell);
+      gl.uniform1f(u.u_half, 6.6 * t.width + 2);
+      gl.uniform1f(u.u_len, th.geo.length * look.swell);
+      gl.uniform1f(u.u_width, t.width);
+      gl.uniform1f(u.u_head, th.head);
+      gl.uniform1f(u.u_dir, t.dir >= 0 ? 1 : -1);
+      gl.uniform1f(u.u_lights, t.lights || 1);
+      gl.uniform4f(u.u_runs, 0.24 * share, share, 0.6 * share, 0.1 * share);
+      gl.uniform1f(u.u_open, th.geo.open ? 1 : 0);
+      gl.bindVertexArray(th.va.vao);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib.buf);
+      gl.drawElements(gl.TRIANGLES, ib.count, gl.UNSIGNED_SHORT, 0);
+    }
+  }
+
+  // The heartbeat on her (Add-HeroSpot): light runs down the tube to the point, which glows twice a beat
+  // (lub-dub) and sends out a ripple. It moves with her (the front layer).
+  drawSpot(scene, cam) {
+    const gl = this.gl;
+    const spot = scene.spot;
+    const motion = this.motion;
+    const u01 = spot.at;
+    const len = spot.geo.length;
+    const L = Math.min(70, len * 0.35);
+    // The light's leading edge: from the tube's start to past its end, quickening as it nears the heart
+    const lead = motion ? -L + (len + L) * u01 * u01 + L : 0.6 * len + L;
+    const { u } = this.p.thread;
+    this.threadUniforms(u, scene, cam, DEPTH.front);
+    gl.uniform1f(u.u_mode, 1);
+    gl.uniform1f(u.u_swell, 1);
+    gl.uniform1f(u.u_half, 16);
+    gl.uniform1f(u.u_head, lead);
+    gl.uniform4f(u.u_runs, 0, L, 0, 0);
+    gl.bindVertexArray(spot.va.vao);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, spot.all.buf);
+    gl.drawElements(gl.TRIANGLES, spot.all.count, gl.UNSIGNED_SHORT, 0);
+
+    const sprites = [];
+    const r = spot.r;
+    sprites.push({ x: spot.x, y: spot.y, r: 1.5 * r, color: [1, 1, 1], op: motion ? keyframes(BEAT_GLOW, u01) : 0.55, kind: 1 });
+    if (motion) {
+      const grow = keyframes(BEAT_SIZE, u01);
+      const stroke = 2 * grow;
+      const radius = r * grow + stroke / 2;
+      sprites.push({ x: spot.x, y: spot.y, r: radius, color: this.inks[3], op: keyframes(BEAT_RING, u01), kind: 2 + Math.min(0.99, stroke / radius) });
+    }
+    this.drawSprites(sprites, scene, cam, DEPTH.front);
+  }
+
+  drawMotes(scene, cam, near, opacity) {
+    const t = this.time;
+    const motion = this.motion;
+    const list = [];
+    for (const m of scene.motes) {
+      if (m.near !== near) continue;
+      const dx = motion ? swing(-m.sway, m.sway, m.swayT, t) : 0;
+      const dy = motion ? swing(0, m.rise, m.riseT, t) : 0;
+      const op = motion && !near ? swing(m.op * 0.35, m.op, m.twinkleT, t) : m.op;
+      list.push({ x: m.x + m.r + dx, y: m.y + m.r + dy, r: m.r, color: m.color, op: op * opacity, kind: 0 });
+    }
+    this.drawSprites(list, scene, cam, near ? DEPTH.near : DEPTH.dust);
+  }
+
+  drawSprites(list, scene, cam, depth) {
+    if (!list.length) return;
+    const gl = this.gl;
+    const data = new Float32Array(list.length * 6 * SPRITE_FLOATS);
+    const corners = [[-1, -1], [1, -1], [-1, 1], [-1, 1], [1, -1], [1, 1]];
+    let o = 0;
+    for (const s of list) {
+      for (const [cx, cy] of corners) {
+        data.set([s.x, s.y, cx, cy, s.r, s.color[0], s.color[1], s.color[2], s.op, s.kind], o);
+        o += SPRITE_FLOATS;
+      }
+    }
+    const { prog, u } = this.p.sprite;
+    gl.useProgram(prog);
+    this.place(u, scene, cam, depth);
+    gl.bindVertexArray(this.sprites.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.sprites.buf);
+    if (data.length > this.sprites.count * SPRITE_FLOATS) {
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+      this.sprites.count = data.length / SPRITE_FLOATS;
+    } else {
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+    }
+    gl.drawArrays(gl.TRIANGLES, 0, list.length * 6);
+  }
+
+  drawGlitch(scene, cam, opacity) {
+    const gl = this.gl;
+    const { prog, u } = this.p.glitch;
+    gl.useProgram(prog);
+    this.place(u, scene, cam, null);
+    this.bindTextures(u, { u_art: scene.tex.art });
+    gl.uniform2f(u.u_size, scene.W, scene.H);
+    for (const s of scene.glitch) {
+      gl.uniform1f(u.u_kind, 0);
+      gl.uniform1f(u.u_shift, s.shift);
+      gl.uniform1f(u.u_opacity, opacity);
+      this.quadRect(-80, s.y, scene.W + 80, s.y + s.h);
+      gl.uniform1f(u.u_kind, 1);
+      gl.uniform3fv(u.u_color, this.inks[s.ink]);
+      gl.uniform1f(u.u_opacity, opacity * 0.7);
+      this.quadRect(-80, s.y, scene.W + 80, s.y + 2);
+    }
+  }
+
+  copy(tex, alpha) {
+    const gl = this.gl;
+    const { prog, u } = this.p.copy;
+    gl.useProgram(prog);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform1i(u.u_tex, 0);
+    gl.uniform1f(u.u_alpha, alpha);
+    gl.bindVertexArray(this.empty);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  // The frosted glass: the stage under the column, blurred at a quarter of its resolution (read from the
+  // stage's own mip level 2) and drawn back inside the column's rounded rectangle. The blurred area reaches
+  // past the glass on every side, so the blur has no dark rim.
+  drawLens() {
+    const lens = this.lensRect;
+    if (!lens) return;
+    const gl = this.gl;
+    const { w, h, dpr } = this.size;
+    const margin = 3 * LENS.sigma;
+    const rect = { x: lens.x - margin, y: lens.y - margin, w: lens.w + 2 * margin, h: lens.h + 2 * margin };
+    const tw = Math.max(1, Math.ceil((rect.w * dpr) / 4));
+    const th = Math.max(1, Math.ceil((rect.h * dpr) / 4));
+    if (!this.targets.lensA || this.targets.lensA.width !== tw || this.targets.lensA.height !== th) {
+      this.dropLensTargets();
+      this.targets.lensA = target(gl, tw, th);
+      this.targets.lensB = target(gl, tw, th);
+    }
+    const stageT = this.targets.stage;
+    gl.bindTexture(gl.TEXTURE_2D, stageT.tex);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    const sigma = (LENS.sigma * dpr) / 4;
+    const src = [rect.x / w, 1 - (rect.y + rect.h) / h, rect.w / w, rect.h / h];
+    gl.disable(gl.BLEND);
+    this.blurPass(stageT.tex, src, 2, this.targets.lensA, [src[2] / tw, 0], sigma);
+    this.blurPass(this.targets.lensA.tex, [0, 0, 1, 1], 0, this.targets.lensB, [0, 1 / th], sigma);
+    gl.enable(gl.BLEND);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    const { prog, u } = this.p.lens;
+    gl.useProgram(prog);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.targets.lensB.tex);
+    gl.uniform1i(u.u_tex, 0);
+    gl.uniform4f(u.u_rect, rect.x, rect.y, rect.w, rect.h);
+    gl.uniform4f(u.u_lens, lens.x, lens.y, lens.w, lens.h);
+    gl.uniform1f(u.u_radius, lens.radius);
+    gl.uniform1f(u.u_dpr, dpr);
+    gl.uniform1f(u.u_height, this.canvas.height);
+    gl.uniform1f(u.u_saturate, LENS.saturate);
+    gl.bindVertexArray(this.empty);
+    // Only the glass's pixels run the shader
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(Math.floor(lens.x * dpr), Math.floor(this.canvas.height - (lens.y + lens.h) * dpr),
+      Math.ceil(lens.w * dpr) + 1, Math.ceil(lens.h * dpr) + 1);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.disable(gl.SCISSOR_TEST);
+  }
+
+  /** For the screenshot tool: draws a frame now and says what is on the stage. */
+  probe() {
+    if (!this.top || !this.top.tex || this.lost) return { mode: 'webgl', scene: null, frames: this.frames };
+    this.frame(0);
+    const gl = this.gl;
+    const t = this.targets.stage;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
+    const px = new Uint8Array(t.width * t.height * 4);
+    gl.readPixels(0, 0, t.width, t.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    let lit = 0;
+    let sum = 0;
+    let sum2 = 0;
+    const n = px.length / 4;
+    for (let i = 0; i < px.length; i += 4) {
+      const y = (0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]) / 255;
+      if (y > 0.04) lit++;
+      sum += y;
+      sum2 += y * y;
+    }
+    const mean = sum / n;
+    return {
+      mode: 'webgl', scene: this.top.id, threads: this.top.threads.length, spot: Boolean(this.top.spot),
+      lit: lit / n, spread: Math.sqrt(Math.max(0, sum2 / n - mean * mean)), lens: Boolean(this.lensRect),
+      frames: this.frames, motion: this.motion,
+    };
+  }
+
+  destroy() {
+    this.stop();
+    for (const off of this.listeners) off();
+    this.listeners = [];
+    const lose = this.gl.getExtension('WEBGL_lose_context');
+    if (lose) lose.loseContext();
+    this.canvas.remove();
+  }
+}
