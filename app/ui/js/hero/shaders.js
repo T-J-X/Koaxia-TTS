@@ -78,8 +78,9 @@ void main() {
   float edge = clamp((1.0 - soft) * 2.4, 0.0, 1.0);
   vec3 wrap = texture(u_plateBlur, uv).rgb;
   col = 1.0 - (1.0 - col) * (1.0 - wrap * edge * 0.42);
+  // Only edges that face up: her outline here is more solid than 10 px above it
   float above = texture(u_soft, uv - vec2(0.0, 10.0) / u_size).a;
-  float rim = clamp(1.0 - above * 1.2, 0.0, 1.0) * mix(1.0, 0.3, uv.y);
+  float rim = clamp((soft - above) * 2.5, 0.0, 1.0) * mix(1.0, 0.3, uv.y);
   col += u_rim * rim * u_aura * 0.5;
   o = vec4(col * a, a);
 }`;
@@ -111,28 +112,31 @@ in vec2 a_off;
 in vec2 a_normal;
 in float a_side;
 in float a_s;
-in float a_fade;
+in float a_light;
+in float a_limit;
 uniform float u_swell;
 uniform float u_half;
 out float v_s;
-out float v_fade;
+out float v_light;
 out float v_lat;
 ${ART_TO_CLIP}
 void main() {
-  vec2 p = a_center + a_off * u_swell + a_normal * a_side * u_half;
+  // On the inside of a tight bend the strip stops short of the bend's centre (it would fold over itself)
+  float half_ = min(u_half, a_limit * u_swell);
+  vec2 p = a_center + a_off * u_swell + a_normal * a_side * half_;
   v_s = a_s;
-  v_fade = a_fade;
-  v_lat = a_side * u_half;
+  v_light = a_light;
+  v_lat = a_side * half_;
   gl_Position = toClip(p);
 }`;
 
 /** The light along a thread: the faint whole silk, a soft glow round the leading part, a long tail, a
  *  violet body and a white-hot head, all ending together at the head (as the WPF window's dashes). The
- *  strip is 6.6 widths + 2 px each side of the path, room for the glow (sigma 2.2 widths). */
+ *  strip is 4 widths + 2 px each side of the path, room for the glow (sigma 1.2 widths). */
 export const THREAD_FS = `#version 300 es
 precision highp float;
 in float v_s;
-in float v_fade;
+in float v_light;
 in float v_lat;
 uniform float u_mode;     // 0 a thread, 1 the heartbeat's tube (s and the head in art px)
 uniform float u_len;      // the path's length, art px
@@ -141,7 +145,6 @@ uniform float u_head;     // where the head is (share of the path; art px for th
 uniform float u_dir;
 uniform float u_lights;
 uniform vec4 u_runs;      // the lengths of the glow, tail, body and head (share of the path)
-uniform float u_mid;      // strength at the middle of this half (near 1, far 0.34); its ends 0.46
 uniform float u_threads;
 uniform float u_glow;
 uniform float u_open;     // 1: the path has ends (a helix), which fade in and out
@@ -179,14 +182,14 @@ void main() {
   float span = u_len / n;
   float e = fract(u_dir * (u_head - v_s) * n) * span;   // art px behind the nearest head
   if (e > 0.5 * span) e -= span;                          // just ahead of it
-  c = over(c, u_silk, 0.28 * line(lat, max(1.2, 0.4 * w)));
+  c = over(c, u_silk, 0.42 * line(lat, max(1.2, 0.4 * w)));
   // A soft bloom of the silk's colour round the whole lit run, under the glow at its front
   c = over(c, u_silk, 0.2 * (0.6 + 0.4 * u_glow) * halo(toRun(e, u_runs.y * u_len, lat), 1.6 * w));
-  c = over(c, u_glowInk, 0.5 * u_glow * halo(toRun(e, u_runs.x * u_len, lat), 2.2 * w));
+  c = over(c, u_glowInk, 0.5 * u_glow * halo(toRun(e, u_runs.x * u_len, lat), 1.2 * w));
   c = over(c, u_tail, 0.6 * line(toRun(e, u_runs.y * u_len, lat), 0.85 * w));
   c = over(c, u_body, 0.88 * line(toRun(e, u_runs.z * u_len, lat), w));
   c = over(c, u_headInk, line(toRun(e, u_runs.w * u_len, lat), 1.25 * w));
-  float k = mix(u_mid, 0.46, v_fade) * u_threads;
+  float k = v_light * u_threads;
   if (u_open > 0.5) k *= smoothstep(0.0, 0.04, v_s) * smoothstep(1.0, 0.96, v_s);
   // Light adds to what is under it more than it covers it: half the alpha, so the threads glow on the
   // dark scene and still read over her skin
@@ -310,5 +313,7 @@ void main() {
   vec3 c = texture(u_tex, uv).rgb;
   float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = clamp(mix(vec3(lum), c, u_saturate), 0.0, 1.0);
+  // A little noise under one step of 8 bits, so the dark gradients do not band
+  c += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
   o = vec4(c, 1.0) * a;
 }`;

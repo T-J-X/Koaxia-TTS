@@ -17,6 +17,8 @@ tool carries them over and goes further, from the mask:
   reaches at each angle round it (plus a little room), so it wraps close round her silhouette instead of
   floating beside her. Its radius varies round the ring (a radius profile). Small quick rings round a limb
   or a prop keep their plain shape.
+- Every thread weaves over and under her along its length ("front", see weave()): its main crossing of her
+  in each half turn keeps its side, and the crossings of her arms, hands and props alternate from there.
 - The runway figure gets a true helix: one thread that climbs round her from her thighs to her shoulders,
   its centre, width and tilt following her body at every height (rx about 1.22 times her half-width there).
 
@@ -33,6 +35,9 @@ tilt):
         "stations": [{"cx", "cy", "rx", "ry", "tilt"}, ...] (the ring the helix passes through at equal
         steps from its start (s = 0) to its end (s = 1); linear in between)}],
      "spot": {"x", "y", "r", "path": [[x, y], ...], "beat"} (optional: a heartbeat; see the HERO block)}
+
+Every thread also has "front": [[u0, u1], ...], where along it (in share of its angle from its start, 0..1)
+it is drawn over her; the rest is drawn under her. Its brightness still follows its near and far halves.
 
 A point at angle t (radians) of a ring: (cx, cy) + rotate(tilt) * (p(t) * rx * cos t, p(t) * ry * sin t).
 A helix at s in 0..1: the station ring at s, at angle t = 2 * pi * turns * s. sin t > 0 is the near half.
@@ -359,6 +364,192 @@ def make_helix(spec: dict, scene: str, mask: Mask) -> dict:
     }
 
 
+# ---- The weave ----
+
+WEAVE_STEPS = 720       # samples per turn when finding where a thread crosses her
+WEAVE_MIN_RUN = 14.0    # art px: a crossing shorter than this (a strand of hair) does not count
+
+
+def point_at(thread: dict, u: float) -> tuple[float, float, float]:
+    """The point at share u (0..1) of a thread's angle from its start: (x, y, angle in radians)."""
+    turns = thread["turns"] if thread["kind"] == "helix" else 1.0
+    a = 2 * math.pi * turns * u
+    if thread["kind"] == "ring":
+        x, y = ring_point(thread, a, profile_at(thread.get("profile"), a))
+    else:
+        x, y = ring_point(station_at(thread["stations"], u), a)
+    return x, y, a
+
+
+def plain_halves(thread: dict, mask: Mask | None = None) -> list[list[float]]:
+    """The WPF window's rule as intervals: every near half (angles 0..pi of each turn) in front. With the mask,
+    each change of layer moves to the nearest place where it does not show (see the steps below)."""
+    turns = 1.0 if thread["kind"] == "ring" else thread["turns"]
+    count = int(round(2 * turns))
+    cuts = [k / (2 * turns) for k in range(count + 1)]
+    if mask is not None:
+        for i, u in enumerate(cuts):
+            # First where the stretch in front gets shorter (the thread dips under her edge sooner), up to
+            # a fifth of a turn; then the other way, up to a tenth
+            shrink = 1 if i % 2 == 0 else -1
+            steps = [shrink * j / 720 for j in range(0, 145)] + [-shrink * j / 720 for j in range(1, 73)]
+            for d in steps:
+                v = u + d / turns
+                if thread["kind"] == "helix" and not 0 < v < 1:
+                    continue
+                if clean_change(thread, v % 1.0, mask):
+                    cuts[i] = v
+                    break
+    spans = [[cuts[k], cuts[k + 1]] for k in range(0, count, 2)]
+    if thread["kind"] == "ring" and spans[0][0] < 0:
+        spans = [[0.0, spans[0][1]]] + spans[1:] + [[1 + spans[0][0], 1.0]]
+    return [[round(a, 4), round(b, 4)] for a, b in spans]
+
+
+def clean_change(thread: dict, u: float, mask: Mask) -> bool:
+    """Whether the thread can change layer at u unseen: it and 1.25 widths + 3 px either side are outside her."""
+    lap = thread.setdefault("_lap", sum(
+        math.dist(point_at(thread, i / 720)[:2], point_at(thread, (i + 1) / 720)[:2]) for i in range(720)))
+    du = (1.25 * thread["width"] + 3) / max(lap, 1.0)
+    return not any(mask.her(*point_at(thread, min(max(u + k * du / 2, 0.0), 1.0))[:2]) for k in (-2, -1, 0, 1, 2))
+
+
+def in_front(front: list[list[float]], u: float) -> bool:
+    return any(a <= u < b for a, b in front)
+
+
+def weave_problems(thread: dict, front: list[list[float]], mask: Mask) -> list[str]:
+    """What is wrong with a weave, or nothing: in every half turn the longest crossing of her keeps its side
+    (at least 80% of it), and the thread changes layer only where it and 1.25 widths + 3 px either side
+    are outside her."""
+    problems = []
+    turns = 1.0 if thread["kind"] == "ring" else thread["turns"]
+    steps = 360
+    for h in range(int(round(2 * turns))):
+        us = [(h + (i + 0.5) / steps) / (2 * turns) for i in range(steps)]
+        inside = [mask.her(*point_at(thread, u)[:2]) for u in us]
+        best, run = (0, 0), None
+        for i, on in enumerate(inside + [False]):
+            if on and run is None:
+                run = i
+            elif not on and run is not None:
+                if i - run > best[1] - best[0]:
+                    best = (run, i)
+                run = None
+        if best[1] - best[0] < 3:
+            continue
+        near = h % 2 == 0
+        kept = sum(in_front(front, us[i]) == near for i in range(*best)) / (best[1] - best[0])
+        if kept < 0.8:
+            problems.append(f"half turn {h}: its main crossing keeps its side for only {kept:.0%}")
+    for a, b in front:
+        for u in (a, b):
+            if u in (0.0, 1.0) and (thread["kind"] == "ring" or not 0 < u < 1):
+                continue
+            if not clean_change(thread, u, mask):
+                problems.append(f"it changes layer inside her at {u}")
+    return problems
+
+
+def weave(thread: dict, mask: Mask) -> list[list[float]]:
+    """The thread's weave ("front"), cleanly changing layer if it can (weave_round), else with the shortest
+    clean gap, else the WPF window's near and far halves."""
+    for min_gap in (3 * thread["width"] + 8, 1.25 * thread["width"] + 6):
+        front = weave_round(thread, mask, min_gap)
+        if not weave_problems(thread, front, mask):
+            return front
+    return plain_halves(thread, mask)
+
+
+def weave_round(thread: dict, mask: Mask, min_gap: float) -> list[list[float]]:
+    """Where a thread is drawn in front of her: [[u0, u1], ...] in share of its angle (the rest is drawn
+    behind her). The thread weaves over and under her along its length: in each half turn its longest
+    crossing of her silhouette keeps its side (the near half's in front of her body, the far half's behind),
+    and the other crossings of that half turn (an arm, a hand, a prop) alternate under and over from there.
+    The thread changes layer only in the middle of a gap between two crossings, outside her and at least
+    min_gap px long, so the change never shows."""
+    closed = thread["kind"] == "ring"
+    turns = 1.0 if closed else thread["turns"]
+    n = int(WEAVE_STEPS * turns)
+    us = [(i + 0.5) / n for i in range(n)]
+    pts = [point_at(thread, u) for u in us]
+    inside = [mask.her(x, y) for x, y, _ in pts]
+    step = [math.dist(pts[i][:2], pts[(i + 1) % n][:2]) for i in range(n)]
+
+    # Runs of samples inside her: [start, end] (end inclusive; may pass the end of a closed ring)
+    runs = []
+    i = 0
+    while i < n:
+        if inside[i]:
+            j = i
+            while j + 1 < n and inside[j + 1]:
+                j += 1
+            runs.append([i, j])
+            i = j + 1
+        else:
+            i += 1
+    if closed and len(runs) > 1 and runs[0][0] == 0 and runs[-1][1] == n - 1:
+        runs[0] = [runs[-1][0], runs[0][1] + n]
+        runs.pop()
+    if not runs:
+        return []
+
+    def length(a: int, b: int) -> float:
+        return sum(step[k % n] for k in range(a, b))
+
+    # Crossings closer than a clean gap are one crossing; a very short one is none
+    merged = [runs[0]]
+    for r in runs[1:]:
+        if length(merged[-1][1], r[0]) < min_gap:
+            merged[-1][1] = r[1]
+        else:
+            merged.append(r)
+    if closed and len(merged) > 1 and length(merged[-1][1], merged[0][0] + n) < min_gap:
+        merged[0] = [merged[-1][0], merged[0][1] + n]
+        merged.pop()
+    runs = [r for r in merged if length(r[0], r[1] + 1) >= WEAVE_MIN_RUN] or merged
+
+    # Each crossing's side: the longest in each half turn keeps its own, the others alternate from it
+    def half_of(r: list[int]) -> int:
+        return int(pts[((r[0] + r[1]) // 2) % n][2] // math.pi) % (2 * int(math.ceil(turns)))
+
+    front = {}
+    for h in sorted({half_of(r) for r in runs}):
+        group = [k for k, r in enumerate(runs) if half_of(r) == h]
+        main = max(group, key=lambda k: length(runs[k][0], runs[k][1] + 1))
+        near = math.sin(pts[((runs[main][0] + runs[main][1]) // 2) % n][2]) > 0
+        for pos, k in enumerate(group):
+            front[k] = near if (pos - group.index(main)) % 2 == 0 else not near
+
+    # Every sample takes its crossing's side; a gap takes its neighbours', changing in its middle
+    layer = [None] * n
+    for k, r in enumerate(runs):
+        for m in range(r[0], r[1] + 1):
+            layer[m % n] = front[k]
+    count = len(runs)
+    pairs = range(count) if closed else range(count - 1)
+    for k in pairs:
+        a_end = runs[k][1]
+        b_start = runs[(k + 1) % count][0] + (n if closed and k == count - 1 else 0)
+        mid = (a_end + b_start) // 2
+        for m in range(a_end + 1, b_start):
+            layer[m % n] = front[k] if m <= mid else front[(k + 1) % count]
+    if not closed:
+        for m in range(0, runs[0][0]):
+            layer[m] = front[0]
+        for m in range(runs[-1][1] + 1, n):
+            layer[m] = front[count - 1]
+
+    # As intervals of u; a closed ring's interval over its start is split in two
+    spans = []
+    for m in range(n):
+        if layer[m] and (m == 0 or not layer[m - 1]):
+            spans.append([m / n, None])
+        if layer[m] and (m == n - 1 or not layer[m + 1]):
+            spans[-1][1] = (m + 1) / n
+    return [[round(a, 4), round(b, 4)] for a, b in spans]
+
+
 # ---- Scenes ----
 
 def make_scene(scene: str) -> dict:
@@ -376,6 +567,14 @@ def make_scene(scene: str) -> dict:
         problems = shows_round_her(t, mask)
         if problems:
             raise ValueError(f"{scene}: thread {t['id']}: {'; '.join(problems)}")
+        t["front"] = weave(t, mask)
+        # A body thread changes layer only where it does not show; a small ring round a limb whose end lies
+        # inside her keeps the WPF window's change at that end
+        if t["kind"] == "helix" or t["rx"] >= HUG_MIN_RX:
+            problems = weave_problems(t, t["front"], mask)
+            if problems:
+                raise ValueError(f"{scene}: thread {t['id']}: {'; '.join(problems)}")
+        t.pop("_lap", None)
     out = {
         "scene": scene, "art": art, "clean": clean, "mask": mask_name,
         "size": list(SIZE), "focus": list(spec["focus"]), "threads": threads,

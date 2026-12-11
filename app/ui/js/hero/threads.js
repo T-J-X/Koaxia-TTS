@@ -1,15 +1,18 @@
 // The threads as geometry: each thread of a scene's JSON (app/ui/heroes/<scene>.json, made by
 // tools/hero_threads.py; the format is described there) becomes one triangle strip along its path, split into
-// its far halves (drawn under Kafka) and its near halves (drawn over her). The light that runs along it is
-// drawn by the thread shader from each vertex's place along the path.
+// the stretches drawn under Kafka and those drawn over her. The thread weaves: where it is drawn over her comes
+// from its "front" intervals (the WPF window's rule, near halves over her, when a thread has none). The light
+// that runs along it is drawn by the thread shader from each vertex's place along the path.
 //
-// A vertex is 9 floats: centre x, y (the ring's centre: the thread opens out about it with her voice), offset
+// A vertex is 10 floats: centre x, y (the ring's centre: the thread opens out about it with her voice), offset
 // x, y from that centre, normal x, y (across the path), side (-1 or 1: which edge of the strip), s (share of
-// the path's length from its start) and |cos t| (0 at the middle of a half, 1 at its ends: the halves fade
-// towards their ends as in the WPF window).
+// the path's length from its start), brightness (a near half 1 at its middle, a far half 0.34, both 0.46 at
+// their ends, as the WPF window fades them) and the most the strip may reach on this side (art px: on the
+// inside of a tight bend the strip stops short of the bend's centre, or it would fold over itself).
 
-export const FLOATS = 9;
+export const FLOATS = 10;
 const STEPS_PER_TURN = 192;
+const NO_LIMIT = 1e4;
 
 function profileAt(profile, angle) {
   if (!profile || !profile.length) return 1;
@@ -43,8 +46,17 @@ export function turnsOf(thread) {
   return thread.kind === 'helix' ? thread.turns : 1;
 }
 
+/** Where the thread is drawn over her: [[u0, u1], ...] in share of its angle. */
+function frontOf(thread) {
+  if (Array.isArray(thread.front)) return thread.front;
+  const turns = turnsOf(thread);
+  const out = [];
+  for (let k = 0; k < 2 * turns; k += 2) out.push([k / (2 * turns), Math.min(1, (k + 1) / (2 * turns))]);
+  return out;
+}
+
 /** The points of a thread from its start to its end: [{cx, cy, ox, oy, angle}], with a point exactly at
- *  every half turn (where it passes from far to near). A ring's last point is its first again. */
+ *  every half turn and every change of layer. A ring's last point is its first again. */
 export function pathPoints(thread) {
   const turns = turnsOf(thread);
   const total = 2 * Math.PI * turns;
@@ -52,6 +64,10 @@ export function pathPoints(thread) {
   const angles = new Set();
   for (let i = 0; i <= count; i++) angles.add(Math.min(total, (total * i) / count));
   for (let k = 0; k * Math.PI <= total + 1e-9; k++) angles.add(Math.min(total, k * Math.PI));
+  for (const [a, b] of frontOf(thread)) {
+    angles.add(Math.min(Math.max(a, 0), 1) * total);
+    angles.add(Math.min(Math.max(b, 0), 1) * total);
+  }
   return [...angles].sort((a, b) => a - b).map((angle) => {
     if (thread.kind === 'helix') {
       const st = stationAt(thread.stations, angle / total);
@@ -63,8 +79,8 @@ export function pathPoints(thread) {
   });
 }
 
-/** A strip along points [{cx, cy, ox, oy, angle?}]: vertices, the share of the length at each point, and
- *  the total length (art pixels). `closed`: the first and last point are the same place. */
+/** A strip along points [{cx, cy, ox, oy, angle?}]: vertices, and the total length (art pixels).
+ *  `closed`: the first and last point are the same place. */
 function strip(points, closed) {
   const n = points.length;
   const at = (i) => [points[i].cx + points[i].ox, points[i].cy + points[i].oy];
@@ -81,17 +97,33 @@ function strip(points, closed) {
     const prev = i > 0 ? i - 1 : closed ? n - 2 : 0;
     const next = i < n - 1 ? i + 1 : closed ? 1 : n - 1;
     const [xa, ya] = at(prev);
+    const [x, y] = at(i);
     const [xb, yb] = at(next);
     let tx = xb - xa;
     let ty = yb - ya;
     const tl = Math.hypot(tx, ty) || 1;
     tx /= tl;
     ty /= tl;
+    // How tightly the path bends here, and to which side: the radius of the circle through the neighbours
+    const ax = x - xa;
+    const ay = y - ya;
+    const bx = xb - x;
+    const by = yb - y;
+    const cross = ax * by - ay * bx;
+    const chord = Math.hypot(xb - xa, yb - ya);
+    const radius = Math.abs(cross) > 1e-9 ? (Math.hypot(ax, ay) * Math.hypot(bx, by) * chord) / (2 * Math.abs(cross)) : Infinity;
+    const inner = cross > 0 ? 1 : -1;   // the side (of normal (-ty, tx)) the bend's centre is on
     const p = points[i];
-    const fade = p.angle === undefined ? 0 : Math.abs(Math.cos(p.angle));
+    let light = 0.46;
+    if (p.angle !== undefined) {
+      const mid = Math.sin(p.angle) > 0 ? 1 : 0.34;
+      light = mid + (0.46 - mid) * Math.abs(Math.cos(p.angle));
+    }
     for (let side = 0; side < 2; side++) {
+      const sign = side ? 1 : -1;
+      const limit = sign === inner && Number.isFinite(radius) ? 0.9 * radius : NO_LIMIT;
       const o = (i * 2 + side) * FLOATS;
-      data.set([p.cx, p.cy, p.ox, p.oy, -ty, tx, side ? 1 : -1, lengths[i] / length, fade], o);
+      data.set([p.cx, p.cy, p.ox, p.oy, -ty, tx, sign, lengths[i] / length, light, limit], o);
     }
   }
   return { data, length };
@@ -106,23 +138,19 @@ function indices(from, to) {
   return out;
 }
 
-/** A thread's geometry: {data (vertices), far, near (index lists), length (art px), turns, open}. */
+/** A thread's geometry: {data (vertices), far, near (index lists: under her, over her), length (art px),
+ *  turns, open}. */
 export function threadGeometry(thread) {
   const points = pathPoints(thread);
   const open = thread.kind === 'helix';
   const { data, length } = strip(points, !open);
+  const total = 2 * Math.PI * turnsOf(thread);
+  const front = frontOf(thread);
   const far = [];
   const near = [];
-  // Split at every half turn: angles in (0, pi) are the near half (the lower half before tilt).
-  let start = 0;
-  for (let i = 1; i < points.length; i++) {
-    const halfTurn = Math.round(points[i].angle / Math.PI);
-    const boundary = Math.abs(points[i].angle - halfTurn * Math.PI) < 1e-9;
-    if (boundary || i === points.length - 1) {
-      const mid = (points[start].angle + points[i].angle) / 2;
-      (Math.sin(mid) > 0 ? near : far).push(...indices(start, i));
-      start = i;
-    }
+  for (let i = 0; i < points.length - 1; i++) {
+    const u = (points[i].angle + points[i + 1].angle) / 2 / total;
+    (front.some(([a, b]) => a <= u && u < b) ? near : far).push(...indices(i, i + 1));
   }
   return { data, far, near, length, turns: turnsOf(thread), open };
 }

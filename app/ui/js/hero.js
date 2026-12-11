@@ -25,12 +25,24 @@ export const SCENES = {
   studio_models: 'assets/kafka_hero_lace_runway.jpg',
 };
 
+// The glass's blur when the CSS draws it (no GPU stage): frame.css's own, which the GPU's matches.
+const LENS_BLUR = '';
+
 let stage = null;   // the stage element
 let gpu = null;     // the GPU stage, when there is one
 let lens = null;
 let shown = '';
 let pending = Promise.resolve();
 let paused = false;
+
+/** Who draws the glass's blur: the GPU stage ('none' here) or the CSS backdrop filter. The element keeps
+ *  its tint, edge and shadow either way. */
+function setLens(filter, by) {
+  if (!lens) return;
+  lens.style.backdropFilter = filter;
+  lens.style.webkitBackdropFilter = filter;
+  lens.dataset.hero = by;
+}
 
 /** Whether this is a screenshot run (one still frame, nothing moves). */
 export function isShot() {
@@ -47,12 +59,8 @@ export function init(stageEl, lensEl) {
     console.warn('hero: the stage is drawn as a still picture:', err.message);
     gpu = null;
   }
-  if (gpu && lens) {
-    // The GPU draws the glass's blur; the element keeps its tint, edge and shadow
-    lens.style.backdropFilter = 'none';
-    lens.style.webkitBackdropFilter = 'none';
-    lens.dataset.hero = 'gpu';
-  }
+  if (gpu) setLens('none', 'gpu');
+  else setLens(LENS_BLUR, 'picture');
   if (isShot()) {
     window.__kafkaHero = {
       probe: () => (gpu ? gpu.probe() : { mode: 'image', scene: shown }),
@@ -84,11 +92,7 @@ function toPicture(reason) {
   console.warn('hero: the stage is drawn as a still picture:', reason);
   const dead = gpu;
   gpu = null;
-  if (lens) {
-    lens.style.backdropFilter = '';
-    lens.style.webkitBackdropFilter = '';
-    delete lens.dataset.hero;
-  }
+  setLens(LENS_BLUR, 'picture');
   pending = (shown ? showPicture(shown) : Promise.resolve()).then(() => dead.destroy());
 }
 
@@ -134,6 +138,11 @@ export function resume() {
   paused = false;
   document.body.classList.remove('is-asleep');
   if (gpu) gpu.resume();
+}
+
+/** An in-app "reduce motion" setting: false keeps the stage still (the Windows setting is followed anyway). */
+export function setMotion(on) {
+  if (gpu) gpu.setMotion(on);
 }
 
 export function isPaused() {

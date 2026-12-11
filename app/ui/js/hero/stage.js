@@ -18,9 +18,13 @@ import * as S from './shaders.js';
 import { dropTarget, imageTexture, indexBuffer, program, target, vertexArray } from './gl.js';
 
 const FADE_MS = 460;
-const GLITCH = [[0, 0], [80, 0.9], [150, 0], [210, 0.7], [280, 0]];   // ms, opacity (held until the next)
+// The tape glitch: two quick frames (WPF 0.9 and 0.7, softer here), and none if the last scene change was
+// under a second ago, so tabbing quickly never flashes more than twice a second (WCAG 2.3.1)
+const GLITCH = [[0, 0], [80, 0.6], [150, 0], [210, 0.45], [280, 0]];   // ms, opacity (held until the next)
+const GLITCH_GAP_MS = 1000;
 const SHADE = { offset: [26, 16], color: [8 / 255, 0, 15 / 255], opacity: 0.45 };
-const LENS = { sigma: 10, saturate: 1.35 };   // css px
+// The glass: as strong as the CSS blur it replaces (blur(26px) saturate(150%)), so text on it reads as well
+const LENS = { sigma: 26, saturate: 1.5 };   // css px
 const KEEP_SCENES = 3;
 const SPRITE_FLOATS = 10;
 
@@ -75,7 +79,7 @@ export class Stage {
     Object.assign(this.canvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%' });
     const gl = this.canvas.getContext('webgl2', {
       alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: true,
-      preserveDrawingBuffer: false, powerPreference: 'default',
+      preserveDrawingBuffer: false, powerPreference: 'low-power',
     });
     if (!gl) throw new Error('WebGL2 is not available');
     this.gl = gl;
@@ -94,6 +98,8 @@ export class Stage {
     this.voiceAt = 0;
     this.voice = 0;
     this.pointerAt = 0;
+    this.lastChange = -Infinity;
+    this.glitchOn = false;
     this.tilt = [0, 0];
     this.tiltTarget = [0, 0];
     this.state = 'grey';
@@ -105,6 +111,13 @@ export class Stage {
     this.listeners = [];
 
     this.reduced = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+    // Windows high contrast: the stage is not drawn at all (the column's text keeps the window's colours)
+    this.forced = window.matchMedia ? window.matchMedia('(forced-colors: active)') : null;
+    this.allowed = true;
+    // Drawn by the CPU (no usable GPU): one still frame, so the page's own work never waits on the stage
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    const renderer = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
+    this.software = /swiftshader|basic render|llvmpipe|software/i.test(renderer) && !window.__kafkaHeroMotion;
     try {
       this.build();
     } catch (err) {
@@ -137,7 +150,14 @@ export class Stage {
 
   /** Whether anything moves: not with reduced motion, not in a screenshot run. */
   get motion() {
-    return !this.shot && !(this.reduced && this.reduced.matches);
+    return !this.shot && this.allowed && !this.software && !(this.reduced && this.reduced.matches)
+      && !(this.forced && this.forced.matches);
+  }
+
+  /** Lets the page turn motion off (an in-app setting) or back on; the OS setting still wins. */
+  setMotion(on) {
+    this.allowed = Boolean(on);
+    this.kick(true);
   }
 
   // ---- GPU resources that do not depend on a scene ----
@@ -150,7 +170,7 @@ export class Stage {
       glow: program(gl, S.LAYER_VS, S.GLOW_FS, pos),
       fig: program(gl, S.LAYER_VS, S.FIG_FS, pos),
       glitch: program(gl, S.LAYER_VS, S.GLITCH_FS, pos),
-      thread: program(gl, S.THREAD_VS, S.THREAD_FS, ['a_center', 'a_off', 'a_normal', 'a_side', 'a_s', 'a_fade']),
+      thread: program(gl, S.THREAD_VS, S.THREAD_FS, ['a_center', 'a_off', 'a_normal', 'a_side', 'a_s', 'a_light', 'a_limit']),
       sprite: program(gl, S.SPRITE_VS, S.SPRITE_FS, ['a_center', 'a_corner', 'a_radius', 'a_color', 'a_kind']),
       copy: program(gl, S.FULL_VS, S.COPY_FS, []),
       blur: program(gl, S.FULL_VS, S.BLUR_FS, []),
@@ -209,6 +229,12 @@ export class Stage {
     on(window, 'blur', away);
     on(document, 'visibilitychange', () => this.kick());
     if (this.reduced) on(this.reduced, 'change', () => this.kick(true));
+    const contrast = () => {
+      this.canvas.style.display = this.forced && this.forced.matches ? 'none' : '';
+      this.kick(true);
+    };
+    if (this.forced) on(this.forced, 'change', contrast);
+    contrast();
     const measure = () => {
       this.hostRect = this.host.getBoundingClientRect();
       this.measureLens();
@@ -254,8 +280,11 @@ export class Stage {
           if (this.top) {
             // A change while the last fade still runs: the picture under it goes now, the one fading in
             // is made whole first (so the window never dims)
+            const now = performance.now();
             this.under = this.motion ? this.top : null;
-            this.fadeStart = performance.now();
+            this.glitchOn = now - this.lastChange >= GLITCH_GAP_MS;
+            this.lastChange = now;
+            this.fadeStart = now;
           }
           this.top = scene;
           this.resetScene(scene);
@@ -310,12 +339,12 @@ export class Stage {
 
     scene.threads = data.threads.map((t) => {
       const geo = threadGeometry(t);
-      const va = vertexArray(gl, [2, 2, 2, 1, 1, 1], geo.data);
+      const va = vertexArray(gl, [2, 2, 2, 1, 1, 1, 1], geo.data);
       return { t, geo, va, far: indexBuffer(gl, va.vao, geo.far), near: indexBuffer(gl, va.vao, geo.near), head: 0 };
     });
     if (data.spot && data.spot.path && data.spot.path.length > 1) {
       const geo = spotGeometry(data.spot);
-      const va = vertexArray(gl, [2, 2, 2, 1, 1, 1], geo.data);
+      const va = vertexArray(gl, [2, 2, 2, 1, 1, 1, 1], geo.data);
       // seconds: one beat at rest (60 a minute); at: how far through the beat it is (0..1)
       scene.spot = { ...data.spot, seconds: data.spot.beat || 1, geo, va, all: indexBuffer(gl, va.vao, geo.all), at: 0 };
     }
@@ -393,7 +422,8 @@ export class Stage {
       const size = near ? 18 + 30 * rnd() : 5 + 7 * rnd();
       const color = hexColor(rnd() < 0.55 ? 'FF7AD9' : '8FEFFF');
       const op = near ? 0.12 + 0.14 * rnd() : 0.35 + 0.45 * rnd();
-      const x = W * (0.54 + 0.44 * rnd());
+      // (right of the glass column, so no mote flickers behind its text)
+      const x = W * (0.58 + 0.4 * rnd());
       const y = H * (0.06 + 0.88 * rnd());
       const rise = -(40 + 110 * rnd());
       const riseT = 9 + 12 * rnd();
@@ -507,10 +537,12 @@ export class Stage {
       const ki = 1 - Math.exp(-dt / 0.25);
       this.inks = this.inks.map((c, i) => c.map((v, j) => mix(v, this.inkTarget[i][j], ki)));
     } else {
+      // Still: at rest, and a scene change (or one under way when motion was turned off) is done at once
       this.time = 0;
       this.voice = 0;
       this.tilt = [0, 0];
       this.inks = this.inkTarget;
+      this.under = null;
     }
     const look = lookFor(this.voice);
     const t = this.time;
@@ -528,7 +560,7 @@ export class Stage {
     if (this.under) {
       const ms = performance.now() - this.fadeStart;
       alpha = easeOutCubic(ms / FADE_MS);
-      for (const [at, value] of GLITCH) if (ms >= at) glitch = value;
+      if (this.glitchOn) for (const [at, value] of GLITCH) if (ms >= at) glitch = value;
       if (ms >= FADE_MS && ms >= GLITCH[GLITCH.length - 1][0]) {
         this.under = null;
         this.evict();
@@ -714,7 +746,6 @@ export class Stage {
     const depth = half === 'far' ? DEPTH.back : DEPTH.front;
     this.threadUniforms(u, scene, cam, depth);
     gl.uniform1f(u.u_mode, 0);
-    gl.uniform1f(u.u_mid, half === 'far' ? 0.34 : 1.0);
     gl.uniform1f(u.u_threads, look.threads);
     gl.uniform1f(u.u_glow, look.glow);
     for (const th of scene.threads) {
@@ -724,7 +755,7 @@ export class Stage {
       const turns = turnsOf(t);
       const share = t.share / turns;
       gl.uniform1f(u.u_swell, look.swell);
-      gl.uniform1f(u.u_half, 6.6 * t.width + 2);
+      gl.uniform1f(u.u_half, 4 * t.width + 2);
       gl.uniform1f(u.u_len, th.geo.length * look.swell);
       gl.uniform1f(u.u_width, t.width);
       gl.uniform1f(u.u_head, th.head);
@@ -843,8 +874,8 @@ export class Stage {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
-  // The frosted glass: the stage under the column, blurred at a quarter of its resolution (read from the
-  // stage's own mip level 2) and drawn back inside the column's rounded rectangle. The blurred area reaches
+  // The frosted glass: the stage under the column, blurred at a quarter (or an eighth) of its resolution
+  // (read from the stage's own mip levels) and drawn back inside the column's rounded rectangle. The blurred area reaches
   // past the glass on every side, so the blur has no dark rim.
   drawLens() {
     const lens = this.lensRect;
@@ -853,18 +884,22 @@ export class Stage {
     const { w, h, dpr } = this.size;
     const margin = 3 * LENS.sigma;
     const rect = { x: lens.x - margin, y: lens.y - margin, w: lens.w + 2 * margin, h: lens.h + 2 * margin };
-    const tw = Math.max(1, Math.ceil((rect.w * dpr) / 4));
-    const th = Math.max(1, Math.ceil((rect.h * dpr) / 4));
+    // A quarter of the device resolution (mip level 2), or an eighth on a dense screen, so the kernel stays
+    // under 25 taps either way
+    const level = (LENS.sigma * dpr) / 4 > 8 ? 3 : 2;
+    const shrink = 2 ** level;
+    const tw = Math.max(1, Math.ceil((rect.w * dpr) / shrink));
+    const th = Math.max(1, Math.ceil((rect.h * dpr) / shrink));
     if (!this.targets.lensA || this.targets.lensA.width !== tw || this.targets.lensA.height !== th) {
       this.dropLensTargets();
       this.targets.lensA = target(gl, tw, th);
       this.targets.lensB = target(gl, tw, th);
     }
     const stageT = this.targets.stage;
-    const sigma = (LENS.sigma * dpr) / 4;
+    const sigma = (LENS.sigma * dpr) / shrink;
     const src = [rect.x / w, 1 - (rect.y + rect.h) / h, rect.w / w, rect.h / h];
     gl.disable(gl.BLEND);
-    this.blurPass(stageT.tex, src, 2, this.targets.lensA, [src[2] / tw, 0], sigma);
+    this.blurPass(stageT.tex, src, level, this.targets.lensA, [src[2] / tw, 0], sigma);
     this.blurPass(this.targets.lensA.tex, [0, 0, 1, 1], 0, this.targets.lensB, [0, 1 / th], sigma);
     gl.enable(gl.BLEND);
 

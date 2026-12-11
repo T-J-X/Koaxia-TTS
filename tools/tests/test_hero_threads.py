@@ -173,3 +173,78 @@ def test_every_screen_of_the_app_has_a_layout_and_its_art_is_staged():
         data = layout(scene)
         for name in ("art", "clean", "mask"):
             assert any(p.match(data[name]) for p in patterns), f"{data[name]} is not in ui-assets.txt"
+
+
+def point(thread, u):
+    """The point at share u (0..1) of a thread's angle, and the angle."""
+    turns = thread["turns"] if thread["kind"] == "helix" else 1
+    t = 2 * math.pi * turns * u
+    if thread["kind"] == "ring":
+        return on_ring(thread, t, profile_at(thread.get("profile"), t)), t
+    st = thread["stations"]
+    f = min(max(u, 0.0), 1.0) * (len(st) - 1)
+    j = min(int(f), len(st) - 2)
+    k = f - j
+    mid = {key: st[j][key] * (1 - k) + st[j + 1][key] * k for key in ("cx", "cy", "rx", "ry", "tilt")}
+    return on_ring(mid, t), t
+
+
+def in_front(front, u):
+    return any(a <= u < b for a, b in front)
+
+
+@pytest.mark.parametrize("scene", SCENES)
+def test_the_threads_weave_over_and_under_her(scene):
+    """Each thread says where it is drawn over her ("front"). In every half turn its longest crossing of her
+    keeps its side (the near half's over her, the far half's under her) for at least 80%, and a thread round
+    her body changes layer only where it, and a little either side, is outside her (or the change would show
+    as a cut). Small rings round a limb may keep the WPF window's change at a ring end."""
+    data = layout(scene)
+    her = her_mask(data)
+    for thread in data["threads"]:
+        front = thread["front"]
+        assert all(0 <= a < b <= 1 for a, b in front), f"{thread['id']}: bad intervals {front}"
+        assert all(front[i][1] <= front[i + 1][0] for i in range(len(front) - 1)), f"{thread['id']}: overlapping"
+        turns = thread["turns"] if thread["kind"] == "helix" else 1
+        steps = 300
+        for h in range(int(round(2 * turns))):
+            us = [(h + (i + 0.5) / steps) / (2 * turns) for i in range(steps)]
+            inside = [her(*point(thread, u)[0]) for u in us]
+            best, start = (0, 0), None
+            for i, on in enumerate(inside + [False]):
+                if on and start is None:
+                    start = i
+                elif not on and start is not None:
+                    best = max(best, (start, i), key=lambda r: r[1] - r[0])
+                    start = None
+            if best[1] - best[0] < 3:
+                continue
+            near = h % 2 == 0
+            kept = sum(in_front(front, us[i]) == near for i in range(*best)) / (best[1] - best[0])
+            assert kept >= 0.8, f"{scene}: {thread['id']} half turn {h} keeps its side for only {kept:.0%}"
+        if thread["kind"] == "ring" and thread["rx"] < 150:
+            continue
+        pts = [point(thread, i / 720)[0] for i in range(721)]
+        lap = sum(math.dist(pts[i], pts[i + 1]) for i in range(720))
+        du = (1.25 * thread["width"] + 3) / lap
+        for a, b in front:
+            for u in (a, b):
+                if u in (0.0, 1.0):
+                    continue
+                for k in (-1, -0.5, 0, 0.5, 1):
+                    x, y = point(thread, min(max(u + k * du, 0.0), 1.0))[0]
+                    assert not her(x, y), f"{scene}: {thread['id']} changes layer inside her at {u}"
+
+
+def test_the_threads_intertwine_with_her():
+    """Not rings floating beside her: across the app's scenes, threads pass under her arms and hands on their
+    near side or over them on their far side, beyond the plain near-over, far-under rule."""
+    woven = 0
+    for scene in ("studio", "studio_wow", "studio_health", "studio_models"):
+        for thread in layout(scene)["threads"]:
+            turns = thread["turns"] if thread["kind"] == "helix" else 1
+            us = [(i + 0.5) / 1000 for i in range(1000)]
+            differs = sum(in_front(thread["front"], u) != (math.sin(2 * math.pi * turns * u) > 0) for u in us)
+            if differs > 20:
+                woven += 1
+    assert woven >= 4, f"only {woven} threads weave beyond the plain halves"

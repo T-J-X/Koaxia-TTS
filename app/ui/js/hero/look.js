@@ -31,12 +31,12 @@ export function inksFor(state) {
 /** How the threads look for a voice of 0 (at rest) to 1 (speaking loudly) (Get-HeroLook). */
 export function lookFor(voice) {
   return {
-    threads: 0.5 + 0.5 * voice,   // both halves of every thread
+    threads: 0.6 + 0.4 * voice,   // every thread (WPF 0.5 at rest: a little more, so they read as silk)
     glow: 0.28 + 0.72 * voice,    // the soft halo round the light
     swell: 1.0 + 0.05 * voice,    // the rings open out
     speed: 0.45 + 1.4 * voice,    // how fast the light runs, against each thread's seconds per turn
     dust: 0.6 + 0.4 * voice,
-    aura: 0.45 + 0.35 * voice,    // her rim light
+    aura: 0.3 + 0.35 * voice,     // her halo and rim light (WPF 0.45 at rest: softer, no cut-out outline)
     pulse: 1.0 + 0.5 * voice,     // a heart that races a little while she speaks
   };
 }
