@@ -79,6 +79,13 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
 - Sessions review their own work with review skills and agents rather than waiting for the owner.
 - Never use reward-driven, self-scoring or evaluator-loop prompt optimisation.
 - Run sessions on the model the owner set, at high effort.
+- 2026-12-11. Each cluster runs its review with the best agents and every review skill it has. The
+  owner's list (SKILLS.md: the visual-review skills, design-critique, accessibility-review, rust-review,
+  rust-skills, and the CLUSTER_PROMPT checklist) is not in the repo or the work containers yet. Until it is,
+  each cluster runs, before it merges: `/code-review` at high effort, `/simplify`, `/security-review`, and
+  separate review subagents for Rust (safety, error handling, clippy-clean), accessibility (keyboard, focus,
+  contrast, reduced motion) and design (screenshots from `tools/shot_app.js` against the KIT and HERO
+  spec). The PR says which reviews ran and what they changed.
 
 ## Owner decisions after the baseline
 
@@ -113,7 +120,7 @@ Settled from the plan and this log, without the owner.
 
 ## Status
 
-Last check: 2026-12-11 14:30 UTC.
+Last check: 2026-12-11 14:10 UTC.
 
 | Cluster | State | PR | Open issues |
 | :-- | :-- | :-- | :-- |
