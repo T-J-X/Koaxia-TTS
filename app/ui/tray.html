@@ -2,9 +2,31 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>True Kafka TTS</title>
+<link rel="preload" href="assets/fonts/Exo2-Bold.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="assets/fonts/JetBrainsMono-Regular.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="stylesheet" href="css/kit.css">
+<link rel="stylesheet" href="css/tray.css">
+<script type="module" src="js/tray.js"></script>
 </head>
-<!-- The tray menu: the app's own small glass window (C2 builds it). -->
-<body></body>
+<!-- The tray menu: the app's own small glass window (host: app/shell/src/tray.rs). It draws the menu at the
+     pointer, or the quit question in the middle of the screen, then tells the host its size (tray_layout). -->
+<body data-state="grey" data-mode="menu">
+<div class="card glass-card" id="menu-card">
+  <p class="k-label tray-head" id="tray-head">TRUE KAFKA TTS</p>
+  <p class="tray-status"><span class="state-dot" aria-hidden="true"></span><span class="tray-line" id="tray-line">Checking Kafka server...</span></p>
+  <div class="tray-items" id="tray-items" role="menu" tabindex="-1" aria-labelledby="tray-head" aria-describedby="tray-line"></div>
+</div>
+
+<div class="card glass-card confirm" id="confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-body" hidden>
+  <h1 class="confirm-title" id="confirm-title" data-tauri-drag-region>World of Warcraft is running</h1>
+  <p class="confirm-body" id="confirm-body">Quitting True Kafka TTS stops Kafka's voice. WoW speaks with the backup Windows voice until you open True Kafka TTS again.</p>
+  <label class="check"><input type="checkbox" id="confirm-again"><span class="check-box" aria-hidden="true"><svg viewBox="0 0 18 18"><path d="M4.2,9.4 L7.6,12.6 L13.8,5.8"/></svg></span><span>Don't ask again</span></label>
+  <div class="confirm-row">
+    <button type="button" class="btn btn-sm btn-quiet" id="confirm-keep">Keep running</button>
+    <button type="button" class="btn btn-sm btn-primary" id="confirm-quit">Quit</button>
+  </div>
+</div>
+</body>
 </html>

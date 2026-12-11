@@ -2,14 +2,14 @@ name: app
 
 # True Kafka TTS.exe (app/): the core crate's tests and lints, the Tauri shell cross-checked and built for
 # Windows from Linux (MinGW), screenshots of the UI, and on Windows the MSVC release build with its tests,
-# lints and a smoke start of the exe.
+# lints, a smoke start of the exe, and its lifecycle against a stub server.
 
 on:
   push:
     branches: [main]
-    paths: ["app/**", "install/assets/**", "install/tests/test_version_rule.py", "tools/shot_app.js", ".github/workflows/app.yml"]
+    paths: ["app/**", "install/assets/**", "install/tests/test_version_rule.py", "server/kafkatts/supervisor.py", "tools/shot_app.js", ".github/workflows/app.yml"]
   pull_request:
-    paths: ["app/**", "install/assets/**", "install/tests/test_version_rule.py", "tools/shot_app.js", ".github/workflows/app.yml"]
+    paths: ["app/**", "install/assets/**", "install/tests/test_version_rule.py", "server/kafkatts/supervisor.py", "tools/shot_app.js", ".github/workflows/app.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -128,6 +128,12 @@ jobs:
           if (-not $r.page.fonts) { throw 'the fonts did not load' }
           if (-not $r.page.hero) { throw 'the hero art did not load' }
           if ($r.page.state -ne 'offline') { throw "no server runs here, yet the state is $($r.page.state)" }
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Lifecycle against a stub server (one app, show and exit events, Quit, the job)
+        shell: pwsh
+        run: ./app/shell/tests/lifecycle/lifecycle.ps1 -Exe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path
       - name: Name the exe
         shell: powershell
         run: |

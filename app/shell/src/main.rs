@@ -10,12 +10,32 @@ mod tray;
 
 fn main() {
     let smoke = smoke::SmokeTest::from_args(std::env::args_os());
+    let args = host::Args::parse(std::env::args_os());
+    // One app (not in a smoke test, which neither takes the name nor starts the server): a second start
+    // asks the first to show its window and ends.
+    #[cfg(windows)]
+    let instance = match smoke.active() {
+        true => None,
+        false => match host::claim_instance(&args) {
+            host::Start::Run(instance) => instance,
+            host::Start::Exit => return,
+        },
+    };
     smoke.arm();
+    let owns_server = !smoke.active();
     tauri::Builder::default()
-        .manage(host::HostState::new())
+        .manage(host::HostState::new(&args, owns_server))
         .manage(smoke)
         .plugin(stay_on_the_app())
         .invoke_handler(commands::handler())
+        .on_window_event(host::on_window_event)
+        .setup(move |app| {
+            host::setup(
+                app,
+                #[cfg(windows)]
+                instance,
+            )
+        })
         .run(tauri::generate_context!())
         .expect("True Kafka TTS could not start its window");
 }

@@ -1,5 +1,7 @@
-//! The app itself: what it is (`app_info`), the page saying it is up (`ui_ready`), and the one way the
-//! page reaches the server (`server_call`, through `kafka_app_core::server_api`).
+//! The app itself: what it is (`app_info`), the page saying it is up (`ui_ready`), the one way the page
+//! reaches the server (`server_call`, through `kafka_app_core::server_api`), and the app's life: Restart,
+//! Quit, hiding to the tray, and the tray menu window's own commands (`tray_*`). The host tells the page
+//! `app://visibility` (`"shown"` / `"hidden"`) whenever the window is shown, hidden or minimised.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -10,10 +12,24 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Runtime, State};
 
-use crate::host::HostState;
+use crate::host::{self, HostState, QuitAnswer, RestartAnswer};
 use crate::smoke::SmokeTest;
+use crate::tray::{self, TrayView};
 
-super::area_commands![app_info, ui_ready, server_call, open_link];
+super::area_commands![
+    app_info,
+    ui_ready,
+    server_call,
+    open_link,
+    restart_server,
+    quit_app,
+    hide_to_tray,
+    app_visibility,
+    tray_state,
+    tray_layout,
+    tray_action,
+    tray_hide,
+];
 
 #[derive(Serialize)]
 pub struct AppInfo {
@@ -108,4 +124,63 @@ fn open_in_browser(url: &str) -> std::io::Result<()> {
 #[cfg(not(windows))]
 fn open_in_browser(url: &str) -> std::io::Result<()> {
     std::process::Command::new("xdg-open").arg(url).spawn().map(drop)
+}
+
+/// The Restart button: with a server, stops it and starts it again; without one, starts it. Answers when the
+/// new server has been started (not when it listens): `{ action: "Restart" | "Start", how }`, `how` being
+/// `direct`, `command`, `task`, or `""` when nothing could start it.
+#[tauri::command]
+async fn restart_server<R: Runtime>(app: AppHandle<R>) -> Result<RestartAnswer, String> {
+    tauri::async_runtime::spawn_blocking(move || host::restart_server(&app)).await.map_err(|e| e.to_string())
+}
+
+/// Quit True Kafka TTS: the app and the server it runs. While WoW runs it asks first (`{ asked: true }`: the
+/// question is shown, and its Quit calls this again with `confirmed`); `dont_ask_again` with a confirmed quit
+/// stops it asking.
+#[tauri::command(async)]
+fn quit_app<R: Runtime>(app: AppHandle<R>, confirmed: Option<bool>, dont_ask_again: Option<bool>) -> QuitAnswer {
+    host::request_quit(&app, confirmed.unwrap_or(false), dont_ask_again.unwrap_or(false))
+}
+
+/// The window to the tray (as X does).
+#[tauri::command(async)]
+fn hide_to_tray<R: Runtime>(app: AppHandle<R>) {
+    host::hide_main(&app);
+}
+
+/// Whether the window is shown now (`"shown"` / `"hidden"`), for a page that starts before the first
+/// `app://visibility`.
+#[tauri::command(async)]
+fn app_visibility<R: Runtime>(app: AppHandle<R>) -> &'static str {
+    host::visibility(&app)
+}
+
+/// What the tray menu window draws: its mode, header, state and items.
+#[tauri::command(async)]
+fn tray_state<R: Runtime>(app: AppHandle<R>) -> TrayView {
+    tray::view(&app)
+}
+
+/// The tray menu page has drawn itself at this size (CSS pixels): the host places and shows it.
+#[tauri::command(async)]
+fn tray_layout<R: Runtime>(app: AppHandle<R>, width: f64, height: f64) -> Result<(), String> {
+    if !(width.is_finite() && height.is_finite()) {
+        return Err("not a size".into());
+    }
+    tray::layout(&app, width, height);
+    Ok(())
+}
+
+/// A tray menu item chosen, by its id.
+#[tauri::command(async)]
+fn tray_action<R: Runtime>(app: AppHandle<R>, id: String) -> Result<(), String> {
+    let item = kafka_app_core::tray::TrayItem::from_id(&id).ok_or_else(|| format!("no tray item {id:.40}"))?;
+    tray::action(&app, item);
+    Ok(())
+}
+
+/// Hides the tray menu window (Esc, Keep running).
+#[tauri::command(async)]
+fn tray_hide<R: Runtime>(app: AppHandle<R>) {
+    tray::hide_menu(&app);
 }

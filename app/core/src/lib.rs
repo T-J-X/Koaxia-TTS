@@ -8,6 +8,7 @@ pub mod models;
 pub mod paths;
 pub mod server_api;
 pub mod supervise;
+pub mod tray;
 pub mod version;
 pub mod wow;
 

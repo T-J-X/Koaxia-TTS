@@ -11,3 +11,18 @@ name = "kafka_app_core"
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+
+# The Windows calls in src/win: mutex and events, the Job Object, the registry, processes, the tray balloon.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Wdk_System_Threading",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

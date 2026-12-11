@@ -1,0 +1,105 @@
+//! The app's identity in the taskbar (AppUserModelID) and the tray icon's balloon: shown with
+//! `Shell_NotifyIconW(NIM_MODIFY, NIF_INFO)` on the icon the tray library made, and a click on it heard by
+//! subclassing that icon's window (the library does not report balloon clicks).
+
+use std::ffi::c_void;
+
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::UI::Shell::{
+    DefSubclassProc, NIF_INFO, NIIF_NONE, NIM_MODIFY, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW, SetCurrentProcessExplicitAppUserModelID,
+    SetWindowSubclass, Shell_NotifyIconW,
+};
+
+use super::wide;
+
+/// Gives the process its own taskbar identity (`TJX.TrueKafkaTTS.VoiceStudio`), so the taskbar shows the
+/// app's icon and groups its windows. False when Windows refused it.
+pub fn set_app_id(id: &str) -> bool {
+    let id = wide(id);
+    // SAFETY: a valid NUL-terminated id.
+    unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) >= 0 }
+}
+
+/// Copies `text` into a fixed UTF-16 field, cut to fit with its NUL.
+fn fill(field: &mut [u16], text: &str) {
+    let max = field.len() - 1;
+    let mut n = 0;
+    for unit in text.encode_utf16().take(max) {
+        field[n] = unit;
+        n += 1;
+    }
+    // Never end on half a surrogate pair.
+    if n > 0 && (0xD800..0xDC00).contains(&field[n - 1]) {
+        n -= 1;
+    }
+    field[n] = 0;
+}
+
+/// Shows a balloon from the tray icon (`hwnd`, `uid`). False when Windows refused (no such icon).
+pub fn show_balloon(hwnd: isize, uid: u32, title: &str, text: &str) -> bool {
+    // SAFETY: a zeroed NOTIFYICONDATAW is valid; its size is set; the strings are NUL-terminated within their
+    // fields.
+    unsafe {
+        let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+        nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+        nid.hWnd = hwnd as HWND;
+        nid.uID = uid;
+        nid.uFlags = NIF_INFO;
+        nid.dwInfoFlags = NIIF_NONE;
+        nid.Anonymous.uTimeout = 6000;
+        fill(&mut nid.szInfoTitle, title);
+        fill(&mut nid.szInfo, text);
+        Shell_NotifyIconW(NIM_MODIFY, &nid) != 0
+    }
+}
+
+type Callback = Box<dyn Fn() + Send + Sync + 'static>;
+
+/// Calls `on_click` when the balloon of the tray icon whose window is `hwnd` is clicked. `callback_message`
+/// is the message the icon reports with (its `uCallbackMessage`). Must be called on the thread that owns the
+/// window. The callback lives as long as the process (one icon, one subclass).
+pub fn on_balloon_click(hwnd: isize, callback_message: u32, on_click: Callback) -> bool {
+    let data = Box::into_raw(Box::new((callback_message, on_click)));
+    // SAFETY: `data` stays valid for the process's life (never freed); the window belongs to this thread.
+    let ok = unsafe { SetWindowSubclass(hwnd as HWND, Some(subclass), 0x4B41_464B, data as usize) != 0 };
+    if !ok {
+        // SAFETY: not handed to Windows, so still ours.
+        drop(unsafe { Box::from_raw(data) });
+    }
+    ok
+}
+
+unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _id: usize, data: usize) -> LRESULT {
+    // SAFETY: `data` is the pointer `on_balloon_click` leaked for this subclass.
+    let (callback_message, on_click) = unsafe { &*(data as *const c_void as *const (u32, Callback)) };
+    // The icon's messages carry the event in the low word of lParam.
+    if msg == *callback_message && (lparam as u32 & 0xFFFF) == NIN_BALLOONUSERCLICK {
+        on_click();
+    }
+    // SAFETY: the next handler in the chain gets the message unchanged.
+    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_is_cut_to_its_field() {
+        let mut field = [0xFFFFu16; 8];
+        fill(&mut field, "abc");
+        assert_eq!(&field[..4], &[97, 98, 99, 0]);
+        fill(&mut field, "a long title that does not fit");
+        assert_eq!(field[7], 0);
+        assert_eq!(String::from_utf16_lossy(&field[..7]), "a long ");
+        // A surrogate pair cut in half is dropped whole.
+        let mut field = [0u16; 3];
+        fill(&mut field, "a\u{1F600}");
+        assert_eq!(&field, &[97, 0, 0]);
+    }
+
+    #[test]
+    fn no_icon_no_balloon() {
+        assert!(!show_balloon(0, 1, "t", "x"));
+    }
+}

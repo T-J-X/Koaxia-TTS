@@ -1,1 +1,333 @@
-//! How the server is started: registry values, pyvenv.cfg home, __PYVENV_LAUNCHER__ (C2).
+//! How the server is started and found: a port of `Start-KafkaServerDirect`, `Get-BasePythonw` and
+//! `Get-KafkaServerProcesses` in `install/common.ps1`, and of `direct_python` in `server/kafkatts/launch.py`.
+//!
+//! The install says how (`install.ps1` writes `ServerPythonw`, `ServerArgs` and `ServerDir` under
+//! `HKLM\SOFTWARE\KafkaTTS`). The server is started on the base interpreter as the venv: a venv's
+//! `Scripts\pythonw.exe` is a launcher that starts the base interpreter and waits for it, so started
+//! through it the server is two processes; started on the base one with `__PYVENV_LAUNCHER__` naming the
+//! venv's executable it is one, and runs as the venv. When the install does not say how, the voice's
+//! `StartCommand` (`start-server.cmd`) starts it, else the server's scheduled task.
+//!
+//! The paths here are Windows paths held as text (the tests run on Linux too): both `\` and `/` separate.
+
+use std::collections::BTreeMap;
+
+/// The server's script: a process whose command line names it is the server (`Get-KafkaServerProcesses`).
+pub const SERVER_SCRIPT: &str = "kafka_server.py";
+/// The server's scheduled task (`$TaskName` in `common.ps1`).
+pub const SERVER_TASK: &str = "KafkaTTS Server";
+/// The voice's token key when the registry does not name one.
+pub const DEFAULT_TOKEN_KEY: &str = "SpokenPlayers_kafka";
+/// `HKLM` and `HKCU` both keep the app's settings here.
+pub const SETTINGS_KEY: &str = r"SOFTWARE\KafkaTTS";
+/// The variable that tells the base interpreter which venv it runs as.
+pub const PYVENV_LAUNCHER: &str = "__PYVENV_LAUNCHER__";
+
+/// Test-only: the port, and the three values the install writes, from the environment instead of the
+/// registry, so that Windows CI runs the exe against a stub server without an installed kit. With any of
+/// the server values set, the registry is not read for them and nothing else (StartCommand, the task) is
+/// tried.
+pub const TEST_PORT_ENV: &str = "KAFKA_APP_TEST_PORT";
+pub const TEST_PYTHONW_ENV: &str = "KAFKA_APP_TEST_SERVER_PYTHONW";
+pub const TEST_ARGS_ENV: &str = "KAFKA_APP_TEST_SERVER_ARGS";
+pub const TEST_DIR_ENV: &str = "KAFKA_APP_TEST_SERVER_DIR";
+
+/// What the install wrote about starting the server (any may be missing).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServerSettings {
+    /// The venv's `Scripts\pythonw.exe` (`ServerPythonw`).
+    pub pythonw: Option<String>,
+    /// The server's arguments, one command-line string (`ServerArgs`).
+    pub args: Option<String>,
+    /// The working folder (`ServerDir`).
+    pub dir: Option<String>,
+}
+
+impl ServerSettings {
+    /// The test values from the environment (see [`TEST_PYTHONW_ENV`]), when any is set.
+    pub fn from_test_env(env: impl Fn(&str) -> Option<String>) -> Option<ServerSettings> {
+        let get = |name: &str| env(name).filter(|v| !v.trim().is_empty());
+        let s = ServerSettings { pythonw: get(TEST_PYTHONW_ENV), args: get(TEST_ARGS_ENV), dir: get(TEST_DIR_ENV) };
+        (s != ServerSettings::default()).then_some(s)
+    }
+}
+
+/// The test port from the environment, when it is set to a port.
+pub fn test_port(env: impl Fn(&str) -> Option<String>) -> Option<u16> {
+    env(TEST_PORT_ENV).and_then(|v| v.trim().parse::<u16>().ok()).filter(|&p| p != 0)
+}
+
+/// One way to start the server, in the order they are tried.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Launch {
+    /// `exe args` in `dir`, hidden; with `venv` set, `exe` is the base interpreter and
+    /// `__PYVENV_LAUNCHER__=venv` goes in its environment.
+    Direct { exe: String, args: String, dir: String, venv: Option<String> },
+    /// The voice's `StartCommand`: `exe args` hidden (`start-server.cmd` through `cmd.exe`).
+    Command { exe: String, args: String },
+    /// The server's scheduled task.
+    Task,
+}
+
+impl Launch {
+    /// What `Start-KafkaServerDirect` says it did.
+    pub fn how(&self) -> &'static str {
+        match self {
+            Launch::Direct { .. } => "direct",
+            Launch::Command { .. } => "command",
+            Launch::Task => "task",
+        }
+    }
+}
+
+/// The ways to start the server, in order (`Start-KafkaServerDirect`): direct when the install says how and
+/// its `pythonw` is there, then the voice's StartCommand, then the scheduled task. In a test run
+/// (`test_only`), only the direct way.
+pub fn plan(
+    settings: &ServerSettings,
+    start_command: Option<&str>,
+    test_only: bool,
+    fs: &impl Files,
+) -> Vec<Launch> {
+    let mut ways = Vec::new();
+    if let (Some(pythonw), Some(args), Some(dir)) = (&settings.pythonw, &settings.args, &settings.dir)
+        && fs.exists(pythonw)
+    {
+        let base = base_pythonw(pythonw, fs);
+        ways.push(Launch::Direct {
+            exe: base.clone().unwrap_or_else(|| pythonw.clone()),
+            args: args.clone(),
+            dir: dir.clone(),
+            venv: base.map(|_| pythonw.clone()),
+        });
+    }
+    if test_only {
+        return ways;
+    }
+    if let Some((exe, args)) = start_command.and_then(parse_start_command) {
+        ways.push(Launch::Command { exe, args });
+    }
+    ways.push(Launch::Task);
+    ways
+}
+
+/// The file system as [`plan`] sees it (a fake one in tests).
+pub trait Files {
+    fn exists(&self, path: &str) -> bool;
+    fn read(&self, path: &str) -> Option<String>;
+}
+
+/// The real file system.
+pub struct RealFiles;
+
+impl Files for RealFiles {
+    fn exists(&self, path: &str) -> bool {
+        std::path::Path::new(path).is_file()
+    }
+    fn read(&self, path: &str) -> Option<String> {
+        std::fs::read(path).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+    }
+}
+
+/// A file system in memory, for tests: path (with `\`) -> contents. `/` in a path asked for reads as `\`,
+/// as Windows reads it.
+#[derive(Default)]
+pub struct FakeFiles(pub BTreeMap<String, String>);
+
+impl Files for FakeFiles {
+    fn exists(&self, path: &str) -> bool {
+        self.0.contains_key(&path.replace('/', "\\"))
+    }
+    fn read(&self, path: &str) -> Option<String> {
+        self.0.get(&path.replace('/', "\\")).cloned()
+    }
+}
+
+/// `Get-BasePythonw`: the interpreter a venv's `Scripts\pythonw.exe` starts (`home` in the venv's
+/// `pyvenv.cfg`, two folders up, with the same file name), when it is there.
+pub fn base_pythonw(venv_pythonw: &str, fs: &impl Files) -> Option<String> {
+    let scripts = parent(venv_pythonw)?;
+    let venv = parent(scripts)?;
+    let cfg = fs.read(&join(venv, "pyvenv.cfg"))?;
+    let exe = join(pyvenv_home(&cfg)?, leaf(venv_pythonw));
+    fs.exists(&exe).then_some(exe)
+}
+
+/// The `home` line of a `pyvenv.cfg` (`^\s*home\s*=\s*(.+?)\s*$`, any case), the first one.
+pub fn pyvenv_home(cfg: &str) -> Option<&str> {
+    cfg.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        let value = value.trim();
+        (key.trim().eq_ignore_ascii_case("home") && !value.is_empty()).then_some(value)
+    })
+}
+
+/// The voice token's `StartCommand`, `"exe" args` (`^"([^"]+)"\s*(.*)$`): the exe and the rest.
+pub fn parse_start_command(command: &str) -> Option<(String, String)> {
+    let rest = command.strip_prefix('"')?;
+    let (exe, args) = rest.split_once('"')?;
+    if exe.is_empty() {
+        return None;
+    }
+    Some((exe.to_string(), args.trim_start().to_string()))
+}
+
+/// `Get-KafkaServerProcesses`: a Python process (`python%`) whose command line names `kafka_server.py`,
+/// both without regard to case as WMI and `-like` compare.
+pub fn is_server_process(image_name: &str, command_line: &str) -> bool {
+    image_name.to_ascii_lowercase().starts_with("python")
+        && command_line.to_ascii_lowercase().contains(SERVER_SCRIPT)
+}
+
+/// The voice token's registry key under `HKLM`.
+pub fn voice_token_key(token_key: &str) -> String {
+    format!(r"SOFTWARE\Microsoft\Speech\Voices\Tokens\{token_key}")
+}
+
+fn is_sep(c: char) -> bool {
+    c == '\\' || c == '/'
+}
+
+fn parent(path: &str) -> Option<&str> {
+    let trimmed = path.trim_end_matches(is_sep);
+    let at = trimmed.rfind(is_sep)?;
+    Some(&trimmed[..at])
+}
+
+fn leaf(path: &str) -> &str {
+    let trimmed = path.trim_end_matches(is_sep);
+    trimmed.rfind(is_sep).map_or(trimmed, |at| &trimmed[at + 1..])
+}
+
+fn join(dir: &str, name: &str) -> String {
+    format!("{}\\{name}", dir.trim_end_matches(is_sep))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VENV_PYW: &str = r"C:\Kafka\venv\Scripts\pythonw.exe";
+    const BASE_PYW: &str = r"C:\Python312\pythonw.exe";
+
+    fn kit(with_base: bool) -> FakeFiles {
+        let mut files = BTreeMap::new();
+        files.insert(VENV_PYW.to_string(), String::new());
+        files.insert(r"C:\Kafka\venv\pyvenv.cfg".to_string(), "home = C:\\Python312\r\ninclude-system-site-packages = false\r\nversion = 3.12.7\r\n".into());
+        if with_base {
+            files.insert(BASE_PYW.to_string(), String::new());
+        }
+        FakeFiles(files)
+    }
+
+    fn settings() -> ServerSettings {
+        ServerSettings {
+            pythonw: Some(VENV_PYW.into()),
+            args: Some(r#""C:\Kafka\server\kafka_server.py" --port 41729"#.into()),
+            dir: Some(r"C:\Kafka\server".into()),
+        }
+    }
+
+    #[test]
+    fn the_base_interpreter_comes_from_pyvenv_cfg() {
+        assert_eq!(base_pythonw(VENV_PYW, &kit(true)).as_deref(), Some(BASE_PYW));
+        // The file pyvenv.cfg names must be there.
+        assert_eq!(base_pythonw(VENV_PYW, &kit(false)), None);
+        // Any case and spacing, a trailing separator on home, and forward slashes.
+        let mut fs = kit(true);
+        fs.0.insert(r"C:\Kafka\venv\pyvenv.cfg".into(), "version = 3.12\n  HOME=C:\\Python312\\  \n".into());
+        assert_eq!(base_pythonw(VENV_PYW, &fs).as_deref(), Some(BASE_PYW));
+        assert_eq!(base_pythonw("C:/Kafka/venv/Scripts/pythonw.exe", &fs).as_deref(), Some(BASE_PYW));
+        // No pyvenv.cfg, no home line, or a path too short to have one.
+        assert_eq!(base_pythonw(r"C:\Python312\pythonw.exe", &kit(true)), None);
+        assert_eq!(pyvenv_home("version = 3.12\nhome =\n"), None);
+        assert_eq!(base_pythonw("pythonw.exe", &kit(true)), None);
+        // python.exe in the venv: python.exe from home.
+        assert_eq!(join(pyvenv_home("home = D:\\Py").unwrap(), leaf(r"C:\v\Scripts\python.exe")), r"D:\Py\python.exe");
+    }
+
+    #[test]
+    fn started_on_the_base_interpreter_as_the_venv() {
+        let ways = plan(&settings(), None, false, &kit(true));
+        assert_eq!(
+            ways[0],
+            Launch::Direct {
+                exe: BASE_PYW.into(),
+                args: settings().args.unwrap(),
+                dir: r"C:\Kafka\server".into(),
+                venv: Some(VENV_PYW.into()),
+            }
+        );
+        assert_eq!(ways[1], Launch::Task);
+        // Without the base one: the venv's own pythonw, and no __PYVENV_LAUNCHER__.
+        let ways = plan(&settings(), None, false, &kit(false));
+        assert!(matches!(&ways[0], Launch::Direct { exe, venv: None, .. } if exe == VENV_PYW));
+    }
+
+    #[test]
+    fn then_the_start_command_then_the_task() {
+        let cmd = r#""C:\Windows\System32\cmd.exe" /d /s /c ""C:\Kafka\start-server.cmd"""#;
+        // The install's pythonw is gone: not direct.
+        let ways = plan(&settings(), Some(cmd), false, &FakeFiles::default());
+        assert_eq!(
+            ways,
+            vec![
+                Launch::Command { exe: r"C:\Windows\System32\cmd.exe".into(), args: r#"/d /s /c ""C:\Kafka\start-server.cmd"""#.into() },
+                Launch::Task,
+            ]
+        );
+        assert_eq!(ways.iter().map(Launch::how).collect::<Vec<_>>(), ["command", "task"]);
+        // Any value missing: not direct.
+        for missing in 0..3 {
+            let mut s = settings();
+            match missing {
+                0 => s.pythonw = None,
+                1 => s.args = None,
+                _ => s.dir = None,
+            }
+            assert_eq!(plan(&s, None, false, &kit(true)), vec![Launch::Task]);
+        }
+        // A StartCommand that is not "exe" args is skipped.
+        assert_eq!(plan(&ServerSettings::default(), Some("cmd.exe /c x"), false, &kit(true)), vec![Launch::Task]);
+    }
+
+    #[test]
+    fn a_test_run_only_starts_directly() {
+        assert!(matches!(plan(&settings(), Some(r#""cmd.exe" /c x"#), true, &kit(true)).as_slice(), [Launch::Direct { .. }]));
+        assert!(plan(&settings(), Some(r#""cmd.exe" /c x"#), true, &FakeFiles::default()).is_empty());
+    }
+
+    #[test]
+    fn test_values_come_from_the_environment() {
+        let env = |vars: &'static [(&'static str, &'static str)]| move |name: &str| {
+            vars.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string())
+        };
+        assert_eq!(ServerSettings::from_test_env(env(&[])), None);
+        assert_eq!(ServerSettings::from_test_env(env(&[(TEST_ARGS_ENV, "  ")])), None);
+        let s = ServerSettings::from_test_env(env(&[(TEST_PYTHONW_ENV, "p.exe"), (TEST_ARGS_ENV, "a"), (TEST_DIR_ENV, "d")]));
+        assert_eq!(s, Some(ServerSettings { pythonw: Some("p.exe".into()), args: Some("a".into()), dir: Some("d".into()) }));
+        assert_eq!(test_port(env(&[(TEST_PORT_ENV, " 41800 ")])), Some(41800));
+        assert_eq!(test_port(env(&[(TEST_PORT_ENV, "0")])), None);
+        assert_eq!(test_port(env(&[(TEST_PORT_ENV, "port")])), None);
+        assert_eq!(test_port(env(&[])), None);
+    }
+
+    #[test]
+    fn start_commands() {
+        assert_eq!(parse_start_command(r#""a b.exe"   x "y""#), Some(("a b.exe".into(), r#"x "y""#.into())));
+        assert_eq!(parse_start_command(r#""a.exe""#), Some(("a.exe".into(), String::new())));
+        assert_eq!(parse_start_command(r#""" x"#), None);
+        assert_eq!(parse_start_command(r#""unclosed"#), None);
+        assert_eq!(parse_start_command("a.exe x"), None);
+    }
+
+    #[test]
+    fn server_processes_by_name_and_command_line() {
+        assert!(is_server_process("pythonw.exe", r#""C:\Py\pythonw.exe" "C:\Kafka\server\kafka_server.py" --port 41729"#));
+        assert!(is_server_process("Python.exe", r"python KAFKA_SERVER.PY"));
+        assert!(is_server_process("python3.12.exe", "kafka_server.py"));
+        assert!(!is_server_process("pythonw.exe", r"pythonw C:\Kafka\server\worker.py"));
+        assert!(!is_server_process("notepad.exe", r"notepad C:\Kafka\server\kafka_server.py"));
+        assert_eq!(voice_token_key(DEFAULT_TOKEN_KEY), r"SOFTWARE\Microsoft\Speech\Voices\Tokens\SpokenPlayers_kafka");
+    }
+}
