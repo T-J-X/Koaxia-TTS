@@ -107,7 +107,9 @@ file, they win.
 11. **Tests as we go.** Logic goes in `core` with unit tests. Each phase 1 behaviour in
     `install/tests/test_app_lifecycle.py`, `server/tests/test_launch.py` and `bridge/tests/sapi_smoke.ps1`
     gets a test for the exe that says the same thing. Windows CI starts the exe against a stub server.
-12. **Repo rules** (`docs/ALPHA_TODO.md`, Start here) apply: commit as `TJX <TJX@Ngage.com>`, no
+12. **Agent guide and skills.** `AGENTS.md` and `SKILLS.md` at the root, project skills in
+    `docs/skills/`; every cluster reads them first and finishes with `kafka-cluster-finish`.
+13. **Repo rules** (`docs/ALPHA_TODO.md`, Start here) apply: commit as `TJX <TJX@Ngage.com>`, no
     attribution trailers, no real names or personal paths or AI tool names in committed files, `.ps1`
     pure ASCII with LF endings, the `KIT:BEGIN..KIT:END` block identical in the three WPF screens while
     they exist.
@@ -260,3 +262,5 @@ exam, studio_models runway (download desk, install walk or balcony).
 
 - A feature-by-feature table of `helper-ui.ps1` against the exe, every gap closed or listed.
 - Full review pass; `docs/ALPHA_TODO.md` section 10 gets the exe's live checks for the owner.
+- Format the whole Rust tree once (`cargo fmt`, with a `rustfmt.toml` for the 120-column style) and add
+  `cargo fmt --check` to CI.
