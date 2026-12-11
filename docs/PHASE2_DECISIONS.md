@@ -86,6 +86,14 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   separate review subagents for Rust (safety, error handling, clippy-clean), accessibility (keyboard, focus,
   contrast, reduced motion) and design (screenshots from `tools/shot_app.js` against the KIT and HERO
   spec). The PR says which reviews ran and what they changed.
+- 2026-12-11. Clusters get the skills and agents their work needs for UI and UX design, speed and the TTS:
+  - UI clusters (C3, C4, C5, C7): frontend-design, design-critique, accessibility-review, VectorLab motion,
+    reduced-motion and keyboard checks, and a visual review of the `tools/shot_app.js` renders.
+  - Speed (C2, C7, and C5's metrics): rust-performance and rust-concurrency, plus a review agent that
+    measures (frame time, idle CPU, memory) instead of guessing.
+  - TTS (C2, C3's speak mode, C5): a subagent briefed on `server/`, `bridge/` and the phase 1 parity tests.
+  - Everyone: `/code-review` and a Rust review agent; `/security-review` for C2 and C6 at least.
+  These plugins load only once the owner enables them. Until then the reviews in the entry above stand in.
 
 ## Owner decisions after the baseline
 
