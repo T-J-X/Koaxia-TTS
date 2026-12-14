@@ -212,13 +212,8 @@ def in_polygon(poly, x, y):
     return hit
 
 
-def to_outline(poly, x, y):
-    best = math.inf
-    for (x0, y0), (x1, y1) in zip(poly, poly[1:] + poly[:1]):
-        dx, dy = x1 - x0, y1 - y0
-        k = max(0.0, min(1.0, ((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy or 1.0)))
-        best = min(best, math.hypot(x - x0 - k * dx, y - y0 - k * dy))
-    return best
+def on_occluder(her, polys, x, y):
+    return her(x, y) and any(in_polygon(p, x, y) for p in polys)
 
 
 def body_thread(thread):
@@ -245,7 +240,7 @@ def test_the_threads_weave_over_and_under_her(scene):
     keeps its side (the near half's over her, the far half's under her) for at least 80% of it, leaving out
     where an arm, a hand or a prop lies in front of her (the scene's occluders: a thread round her body passes
     under those). A thread round her body changes layer only where it, and a little either side, is outside
-    her (or the change would show as a cut), or on the outline of an occluder (where it goes under an arm).
+    her (or the change would show as a cut), or where it goes under an occluder (an arm lies on its hidden side).
     Small rings round a limb may keep the WPF window's change at a ring end."""
     data = layout(scene)
     her = her_mask(data)
@@ -283,8 +278,12 @@ def test_the_threads_weave_over_and_under_her(scene):
             for u in (a, b):
                 if u in (0.0, 1.0):
                     continue
-                x0, y0 = point(thread, u)[0]
-                if any(to_outline(p, x0, y0) <= 28 for p in polys):
+                # A change inside her is allowed where the thread goes under an arm: on its hidden side, within
+                # 20 px along it, the thread is under an occluder
+                hidden_side = -1 if u == a else 1   # a front stretch starts at a (hidden before) and ends at b
+                step = 20 / lap
+                if any(on_occluder(her, polys, *point(thread, min(max(u + hidden_side * step * j / 5, 0.0), 1.0))[0])
+                       for j in range(1, 6)):
                     continue
                 for k in (-1, -0.5, 0, 0.5, 1):
                     x, y = point(thread, min(max(u + k * du, 0.0), 1.0))[0]

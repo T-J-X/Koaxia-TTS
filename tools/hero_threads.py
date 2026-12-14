@@ -149,6 +149,38 @@ class Mask:
             self.luma = im.convert("L").filter(ImageFilter.GaussianBlur(1.5)).tobytes()
         return self
 
+    def core(self, x: float, y: float) -> bool:
+        """Whether (x, y) is deep inside her: at least CORE_PX from her outline (her torso; arms and other
+        thin parts are not). A chamfer distance on the mask at a quarter of its size, made once."""
+        if not hasattr(self, "_core"):
+            w, h = self.size[0] // 4, self.size[1] // 4
+            big = 10 ** 6
+            dist = [[0 if not self.her(4 * x + 2, 4 * y + 2) else big for x in range(w)] for y in range(h)]
+            for y in range(h):
+                row, up = dist[y], dist[y - 1] if y else None
+                for x in range(w):
+                    if row[x]:
+                        best = row[x]
+                        if x:
+                            best = min(best, row[x - 1] + 3)
+                        if up is not None:
+                            best = min(best, up[x] + 3, up[x - 1] + 4 if x else big, up[x + 1] + 4 if x + 1 < w else big)
+                        row[x] = best
+            for y in range(h - 1, -1, -1):
+                row, down = dist[y], dist[y + 1] if y + 1 < h else None
+                for x in range(w - 1, -1, -1):
+                    if row[x]:
+                        best = row[x]
+                        if x + 1 < w:
+                            best = min(best, row[x + 1] + 3)
+                        if down is not None:
+                            best = min(best, down[x] + 3, down[x + 1] + 4 if x + 1 < w else big, down[x - 1] + 4 if x else big)
+                        row[x] = best
+            # chamfer 3-4 counts 3 per quarter-size pixel, that is 3 per 4 px
+            self._core = [[v * 4 / 3 >= CORE_PX for v in row] for row in dist]
+        xi, yi = int(x) // 4, int(y) // 4
+        return 0 <= yi < len(self._core) and 0 <= xi < len(self._core[0]) and self._core[yi][xi]
+
     def brightness(self, x: float, y: float) -> int:
         w, h = self.size
         xi, yi = min(max(int(x), 0), w - 1), min(max(int(y), 0), h - 1)
@@ -157,10 +189,6 @@ class Mask:
     def under(self, x: float, y: float) -> bool:
         """Whether (x, y) is her, covered by something in front of her body (an arm, a hand, a prop)."""
         return self.her(x, y) and any(inside(poly, x, y) for poly in getattr(self, "occluders", []))
-
-    def at_edge(self, x: float, y: float, reach: float = 16.0) -> bool:
-        """Whether (x, y) is within reach px of the outline of something in front of her."""
-        return any(edge_distance(poly, x, y) <= reach for poly in getattr(self, "occluders", []))
 
     def her(self, x: float, y: float) -> bool:
         w, h = self.size
@@ -329,25 +357,60 @@ def reach_round(ring: dict, mask: Mask, a: float, limit: float) -> float:
 
 BODY_TILT_MAX = 15.0    # degrees either way: a body ring lies across her body's axis, which leans this much at most
 BODY_TURN_MAX = 6.0     # degrees: and at most this far from its WPF tilt (her arms and legs pull a seated pose's axis)
+CORE_PX = 40.0          # art px: deeper than this inside her outline is her torso, not an arm
 LIMB_ROOM = 6.0         # art px between a limb's outline and the small ring round it
 LIMB_TURN_MAX = 25.0    # degrees: a limb ring turns at most this far from its WPF tilt (the window may catch her body)
 
 
+def core_centre(mask: Mask, y: float, guess: float) -> float | None:
+    """The middle of her torso's core (Mask.core) on the row at height y: the run of core pixels nearest
+    the guess, if one is within 150 px of it."""
+    xs = [x for x in range(int(guess - 300), int(guess + 301), 4) if mask.core(x, y)]
+    if not xs:
+        return None
+    runs, start = [], xs[0]
+    for a, b in zip(xs, xs[1:] + [None]):
+        if b is None or b - a > 4:
+            runs.append((start, a))
+            start = b
+    lo, hi = min(runs, key=lambda r: 0 if r[0] <= guess <= r[1] else min(abs(r[0] - guess), abs(r[1] - guess)))
+    mid = (lo + hi) / 2
+    return mid if abs(mid - guess) <= 150 else None
+
+
 def body_tilt(mask: Mask, cx: float, cy: float) -> float | None:
-    """The tilt across her body's local axis at height cy: the line through her body's centre on the rows
-    60 px above to 60 px below (a least-squares fit), as degrees clockwise; None if she is not on enough of
-    those rows."""
-    rows = []
-    for d in range(-60, 61, 10):
-        line = body_line(mask, cy + d, cx)
-        if line:
-            rows.append((cy + d, line[0]))
+    """The tilt across her body's local axis at height cy, as degrees clockwise: a least-squares line through
+    the middle of her torso's core (Mask.core: her arms and other thin parts left out) on the rows from 60 px
+    above to 60 px below, each row found from the one next to it, rows more than 20 px off the line left
+    out. None if her core is not on enough of those rows or the line leans BODY_TILT_MAX or more."""
+    start = core_centre(mask, cy, cx)
+    if start is None:
+        return None
+    rows = [(cy, start)]
+    for direction in (-1, 1):
+        guess = start
+        for k in range(1, 7):
+            x = core_centre(mask, cy + direction * 10 * k, guess)
+            if x is None:
+                break
+            rows.append((cy + direction * 10 * k, x))
+            guess = x
+
+    def fit(points: list[tuple[float, float]]) -> tuple[float, float]:
+        my = sum(y for y, _ in points) / len(points)
+        mx = sum(x for _, x in points) / len(points)
+        slope = sum((y - my) * (x - mx) for y, x in points) / sum((y - my) ** 2 for y, _ in points)
+        return slope, mx - slope * my
+
     if len(rows) < 7:
         return None
-    my = sum(y for y, _ in rows) / len(rows)
-    mx = sum(x for _, x in rows) / len(rows)
-    slope = sum((y - my) * (x - mx) for y, x in rows) / sum((y - my) ** 2 for y, _ in rows)
-    return max(-BODY_TILT_MAX, min(BODY_TILT_MAX, math.degrees(math.atan(-slope))))
+    slope, at = fit(rows)
+    rows = [(y, x) for y, x in rows if abs(x - (at + slope * y)) <= 20]
+    if len(rows) < 7:
+        return None
+    slope, _ = fit(rows)
+    tilt = math.degrees(math.atan(-slope))
+    return tilt if abs(tilt) < BODY_TILT_MAX else None
 
 
 def hug_ring(ring: dict, mask: Mask) -> dict | None:
@@ -548,11 +611,7 @@ def lap_of(thread: dict) -> float:
 
 
 def clean_change(thread: dict, u: float, mask: Mask, lap: float) -> bool:
-    """Whether the thread can change layer at u unseen: it and 1.25 widths + 3 px either side are outside her,
-    or it is near the outline of something in front of her (where it goes under an arm: the outline is drawn
-    roughly and the change sits on the art's edge within SNAP_PX of it)."""
-    if mask.at_edge(*point_at(thread, u)[:2], 2 * SNAP_PX):
-        return True
+    """Whether the thread can change layer at u unseen: it and 1.25 widths + 3 px either side are outside her."""
     du = (1.25 * thread["width"] + 3) / max(lap, 1.0)
     return not any(mask.her(*point_at(thread, min(max(u + k * du / 2, 0.0), 1.0))[:2]) for k in (-2, -1, 0, 1, 2))
 
@@ -561,7 +620,8 @@ def in_front(front: list[list[float]], u: float) -> bool:
     return any(a <= u < b for a, b in front)
 
 
-def weave_problems(thread: dict, front: list[list[float]], mask: Mask, lap: float) -> list[str]:
+def weave_problems(thread: dict, front: list[list[float]], mask: Mask, lap: float,
+                   edges: list[float] = ()) -> list[str]:
     """What is wrong with a weave, or nothing: in every half turn the longest crossing of her keeps its side
     (at least 80% of it), and the thread changes layer only where it and 1.25 widths + 3 px either side
     are outside her."""
@@ -584,7 +644,9 @@ def weave_problems(thread: dict, front: list[list[float]], mask: Mask, lap: floa
         for u in (a, b):
             if u in (0.0, 1.0) and (thread["kind"] == "ring" or not 0 < u < 1):
                 continue
-            if not clean_change(thread, u, mask, lap):
+            # (a change occlude() put on an arm's drawn edge is meant to be seen: the thread goes under it)
+            on_edge = any(abs(u - e) < 1.5 / (WEAVE_STEPS * turns_of(thread)) for e in edges)
+            if not on_edge and not clean_change(thread, u, mask, lap):
                 problems.append(f"it changes layer inside her at {u}")
     return problems
 
@@ -593,48 +655,65 @@ def weave(thread: dict, mask: Mask) -> tuple[list[list[float]], list[str]]:
     """The thread's weave ("front") and what is wrong with it: over and under her (weave_round) if that
     changes layer cleanly, else the WPF window's near and far halves with clean changes where it can."""
     lap = lap_of(thread)
-    front = occlude(thread, weave_round(thread, mask, 3 * thread["width"] + 8), mask)
-    problems = weave_problems(thread, front, mask, lap)
+    front, edges = occlude(thread, weave_round(thread, mask, 3 * thread["width"] + 8), mask)
+    problems = weave_problems(thread, front, mask, lap, edges)
     if problems:
-        front = occlude(thread, plain_halves(thread, mask, lap), mask)
-        problems = weave_problems(thread, front, mask, lap)
+        front, edges = occlude(thread, plain_halves(thread, mask, lap), mask)
+        problems = weave_problems(thread, front, mask, lap, edges)
     return front, problems
 
 
 SNAP_PX = 14.0   # how far a change of layer may move to sit on an arm's drawn edge
 
 
-def occlude(thread: dict, front: list[list[float]], mask: Mask) -> list[list[float]]:
+def occlude(thread: dict, front: list[list[float]], mask: Mask) -> tuple[list[list[float]], list[float]]:
     """Where the thread would be drawn over her but something lies in front of her body there (an arm, a
     hand, a prop: the scene's occluders), a thread round her body passes under that instead: more than one
-    crossing on the near side. Each change of layer this makes moves to the strongest change of brightness in the art within
-    SNAP_PX along the thread, so it sits on the arm's drawn outline."""
+    crossing on the near side. Each change of layer this makes moves to the strongest change of brightness
+    in the art within SNAP_PX along the thread, so it sits on the arm's drawn outline: outwards where the arm
+    is wider than its rough outline, inwards where the outline is too wide (the thread then stays over her
+    body up to the arm's edge). Returns the new "front" and where (u) those changes are."""
     if thread["kind"] == "ring" and thread["rx"] < HUG_MIN_RX:
-        return front   # a small ring wraps the limb or prop itself: it goes over it on its near side
+        return front, []   # a small ring wraps the limb or prop itself: it goes over it on its near side
+    closed = thread["kind"] == "ring"
     n = int(WEAVE_STEPS * turns_of(thread))
     pts = [point_at(thread, (i + 0.5) / n) for i in range(n)]
     layer = [in_front(front, (i + 0.5) / n) for i in range(n)]
     hidden = [layer[i] and mask.under(*pts[i][:2]) for i in range(n)]
-    if not any(hidden):
-        return front
-    step = max(lap_of(thread) / n, 1e-6)
-    k = max(1, int(SNAP_PX / step))
+    runs = runs_of(hidden)
+    if not runs:
+        return front, []
+    if closed and len(runs) > 1 and runs[0][0] == 0 and runs[-1][1] == n:
+        runs = [(runs[-1][0], runs[0][1] + n)] + runs[1:-1]   # one stretch across the ring's start
+    k = max(1, int(SNAP_PX / max(lap_of(thread) / n, 1e-6)))
     luma = [mask.brightness(*p[:2]) for p in pts]
-    for start, end in runs_of(hidden):
-        # Move each end of the hidden stretch to the art's edge nearby (but never past the stretch's middle)
+
+    def edge(j: int) -> int:
+        return abs(luma[j % n] - luma[(j - 1) % n])
+
+    def lowest(j: int) -> int:
+        return j if closed else max(1, j)
+
+    def highest(j: int) -> int:
+        return j if closed else min(n - 1, j)
+
+    edges = []
+    for start, end in runs:
         mid = (start + end) // 2
-        best_start = max(range(max(1, start - k), min(mid, start + k) + 1), key=lambda j: abs(luma[j] - luma[j - 1]))
-        best_end = max(range(max(mid + 1, end - k), min(n - 1, end + k) + 1), key=lambda j: abs(luma[j] - luma[j - 1]))
+        before = range(lowest(start - k), min(mid, highest(start + k)) + 1)
+        after = range(max(mid + 1, lowest(end - k)), highest(end + k) + 1)
+        best_start = max(before, key=edge) if before else start
+        best_end = max(after, key=edge) if after else end
         for i in range(best_start, best_end):
-            if layer[i] or i in range(start, end):
-                layer[i] = False
+            layer[i % n] = False
+        edges += [(best_start % n) / n, (best_end % n) / n]
     spans = []
     for m in range(n):
         if layer[m] and (m == 0 or not layer[m - 1]):
             spans.append([m / n, None])
         if layer[m] and (m == n - 1 or not layer[m + 1]):
             spans[-1][1] = (m + 1) / n
-    return [[round(a, 4), round(b, 4)] for a, b in spans]
+    return [[round(a, 4), round(b, 4)] for a, b in spans], edges
 
 
 def weave_round(thread: dict, mask: Mask, min_gap: float) -> list[list[float]]:
