@@ -108,7 +108,6 @@ export class Stage {
     this.reduced = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
     // Windows high contrast: the stage is not drawn at all (the column's text keeps the window's colours)
     this.forced = window.matchMedia ? window.matchMedia('(forced-colors: active)') : null;
-    this.allowed = true;
     // Drawn by the CPU (no usable GPU): one still frame, so the page's own work never waits on the stage
     const info = gl.getExtension('WEBGL_debug_renderer_info');
     const renderer = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
@@ -145,15 +144,10 @@ export class Stage {
 
   /** Whether anything moves: not with reduced motion, not in a screenshot run. */
   get motion() {
-    return !this.shot && this.allowed && !this.software && !(this.reduced && this.reduced.matches)
+    return !this.shot && !this.software && !(this.reduced && this.reduced.matches)
       && !(this.forced && this.forced.matches);
   }
 
-  /** Lets the page turn motion off (an in-app setting) or back on; the OS setting still wins. */
-  setMotion(on) {
-    this.allowed = Boolean(on);
-    this.kick(true);
-  }
 
   // ---- GPU resources that do not depend on a scene ----
 

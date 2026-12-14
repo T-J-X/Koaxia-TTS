@@ -136,11 +136,6 @@ export function resume() {
   if (gpu) gpu.resume();
 }
 
-/** An in-app "reduce motion" setting: false keeps the stage still (the Windows setting is followed anyway). */
-export function setMotion(on) {
-  if (gpu) gpu.setMotion(on);
-}
-
 export function isPaused() {
   return paused;
 }
