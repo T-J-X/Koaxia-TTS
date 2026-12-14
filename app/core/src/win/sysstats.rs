@@ -259,6 +259,15 @@ mod tests {
             }
         };
         println!("open: {:?} wall, {:?} CPU", opened.elapsed(), process_cpu() - cpu0);
+        for counter in [q.engines, q.memory] {
+            let names: Vec<String> = read_array(counter)
+                .unwrap_or_default()
+                .into_iter()
+                .take(4)
+                .map(|(n, _)| n)
+                .collect();
+            println!("instances (first 4): {names:?}");
+        }
         let mut worst = Duration::ZERO;
         let mut cpu_total = Duration::ZERO;
         let rounds = 5u32;

@@ -420,6 +420,8 @@ fn stability_change_says_how_it_went() {
         r.line,
         Line::new("The server did not answer. Click Start above first.", Tone::Bad)
     );
+    assert_eq!(r.view, voice_settings_offline(), "no chip lights from an old reading");
+    let r = stability_set(&Answer::reply(500, json!({"error": "boom"})), Some(&prev));
     assert_eq!(
         r.view.stability,
         Some("consistent"),
@@ -587,6 +589,15 @@ fn a_download_that_ends_badly_says_how() {
         );
         hf.status(&a, "").unwrap().progress.unwrap()
     };
+    // No error, but the model never arrived (the server restarted mid-download): not "finished".
+    assert_eq!(
+        ended("", false),
+        Progress {
+            pct: 0.0,
+            text: "The download stopped before it finished. Try it again.".into(),
+            tone: Tone::Warn
+        }
+    );
     assert_eq!(
         ended("cancelled", false),
         Progress {

@@ -657,8 +657,18 @@ pub fn stability_set(answer: &Answer, previous: Option<&Value>) -> SettingsChang
     };
     SettingsChange {
         ok: false,
-        view: voice_settings_view(previous),
+        view: failed_view(answer, previous),
         line,
+    }
+}
+
+/// The rows after a change that did not work: the last settings read, or the offline rows when the server
+/// did not answer (no chip lights from an old reading).
+fn failed_view(answer: &Answer, previous: Option<&Value>) -> VoiceSettingsView {
+    if answer.answered() {
+        voice_settings_view(previous)
+    } else {
+        voice_settings_offline()
     }
 }
 
@@ -669,7 +679,7 @@ pub fn idle_set(answer: &Answer, previous: Option<&Value>) -> SettingsChange {
         let line = view.memory_note.clone();
         return SettingsChange { ok: true, view, line };
     }
-    let mut view = voice_settings_view(previous);
+    let mut view = failed_view(answer, previous);
     view.memory_note = Line::new(
         if answer.answered() {
             "Not saved"
@@ -898,6 +908,8 @@ pub struct HfSearch {
     query: Option<String>,
     results: Vec<Value>,
     watching: bool,
+    /// The repo the followed download is for (it must be among the downloaded ones for "finished").
+    watched_repo: String,
 }
 
 /// What a search came back with.
@@ -1072,6 +1084,7 @@ impl HfSearch {
         if (answer.code == 200 || answer.code == 202) && answer.ok() {
             let repo = text(answer.get("repo"));
             self.watching = true;
+            self.watched_repo = repo.clone();
             self.mark(&repo, true, 1.0, None);
             return HfProgressed {
                 progress: Some(Progress {
@@ -1100,6 +1113,7 @@ impl HfSearch {
         } else {
             Line::new(format!("Download failed: {}", answer.error_text()), Tone::Bad)
         };
+        self.watching = false;
         HfProgressed {
             progress: None,
             status: Some(status),
@@ -1124,6 +1138,9 @@ impl HfSearch {
         let installed = answer.get("installed_hf");
         if answer.get("downloading").is_some_and(truthy) {
             self.watching = true;
+            if !repo.is_empty() {
+                self.watched_repo = repo.clone();
+            }
             let msg = match text(answer.get("status")) {
                 m if m.is_empty() => format!("Downloading {repo}..."),
                 m => m,
@@ -1166,13 +1183,21 @@ impl HfSearch {
                 text: format!("Download failed: {err}"),
                 tone: Tone::Bad,
             }
-        } else {
+        } else if self.watched_repo.is_empty() || in_list(installed, &self.watched_repo) {
             Progress {
                 pct: 100.0,
                 text: "Download finished. Models Kafka can speak with now say Use.".into(),
                 tone: Tone::Ok,
             }
+        } else {
+            // No error, yet the model is not there: the server restarted or stopped it.
+            Progress {
+                pct: 0.0,
+                text: "The download stopped before it finished. Try it again.".into(),
+                tone: Tone::Warn,
+            }
         };
+        self.watched_repo.clear();
         self.mark("", false, 0.0, installed);
         Some(HfProgressed {
             progress: Some(progress),
@@ -1187,6 +1212,15 @@ impl HfSearch {
     pub fn watching(&self) -> bool {
         self.watching
     }
+}
+
+/// Whether `repo` is in `/hf/status`'s `installed_hf` list.
+fn in_list(installed_hf: Option<&Value>, repo: &str) -> bool {
+    installed_hf
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|i| text(i.get("repo")).eq_ignore_ascii_case(repo))
 }
 
 /// `Invoke-HfUse` came back.
