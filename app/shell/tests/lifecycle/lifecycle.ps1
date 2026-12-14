@@ -352,6 +352,10 @@ try {
     # ---- 1b. The weight once the window has been opened: shown, hidden to the tray, minimised (C8) ----
     # Owner, lightweight: nothing moves or polls while the window cannot be seen, one WebGL context. The
     # composer keeps the keyboard focus while hidden (a blinking caret): measured with it focused, then not.
+    $host_ = Invoke-Page 'index.html' "window.__TAURI__.core.invoke('app_visibility')"
+    $before = Get-PageProbe
+    Write-Host ("measure: shown, the host says {0}; the page says {1}, asleep {2}" -f $host_, $before.visibility, $before.asleep)
+    Assert-True (-not $before.asleep) "shown: the page is awake (the host says $host_, the document says $($before.visibility))"
     [void](Invoke-Page 'index.html' $pageReset)
     $m = Measure-WebViews 10
     $pg = Get-PageProbe
