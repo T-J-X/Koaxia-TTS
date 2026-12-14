@@ -219,8 +219,13 @@ class RustSupervisor(Running):
         return ports[-1] if ports else 0
 
     def worker_argv(self) -> list[str]:
+        """The running worker's command line, without the --port and --parent-pid each start adds (the argv the
+        Python one keeps)."""
         import psutil
-        return psutil.Process(self.worker_pid).cmdline()
+        argv = psutil.Process(self.worker_pid).cmdline()
+        if len(argv) >= 4 and argv[-4] == "--port" and argv[-2] == "--parent-pid":
+            argv = argv[:-4]
+        return argv
 
     def stop(self) -> None:
         # Quit in the app leaves the marker: the supervisor ends its worker and Piper and exits.

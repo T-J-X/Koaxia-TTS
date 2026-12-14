@@ -370,3 +370,72 @@ def test_the_idle_watch_does_not_park_a_worker_that_was_replaced_or_sent_a_line(
     assert worker.park("idle", idle=old) is None and not worker.parked and not new.ended
     worker.line_came()                      # a line just came
     assert worker.park("idle", idle=new) is None and not worker.parked
+
+
+# ---- voice settings and Free VRAM over HTTP (from test_consistency.py, which needs torch) ----------------
+
+def test_supervisor_voice_settings_persist_restart_the_worker_and_unload(run):
+    """The supervisor's endpoints persist voice-settings.json, restart the worker on its new command line, and
+    /unload answers cleanly."""
+    from kafkatts.backends import load_voice_settings
+
+    port, sup = run(piper=False)
+    wait_for(lambda: health(port)["state"] == "ready", 30, "Qwen (stub) ready")
+    first, starts = sup.worker_pid, sup.worker_starts
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn.request("POST", "/voice-settings",
+                 body=json.dumps({"consistency": "deterministic", "seed": 777, "idle_unload_minutes": 5.0}).encode(),
+                 headers={"Content-Type": "application/json"})
+    r = conn.getresponse()
+    assert r.status == 200
+    res = json.loads(r.read().decode())
+    conn.close()
+    assert res == {
+        "ok": True,
+        "consistency": "deterministic",
+        "seed": 777,
+        "idle_unload_minutes": 5.0,
+        "restarting": True,
+        "resting": False,
+    }
+    # The worker was started again, once, on its new command line
+    wait_for(lambda: sup.worker_pid not in (None, first) and health(port)["state"] == "ready", 30, "the new worker")
+    assert sup.worker_starts == starts + 1
+    argv = sup.worker_argv()
+    assert "--consistency" in argv and "deterministic" in argv
+    assert "--seed" in argv and "777" in argv
+    assert "--idle-unload-minutes" in argv and "5.0" in argv
+    assert load_voice_settings(sup.state_dir) == {
+        "consistency": "deterministic",
+        "seed": 777,
+        "idle_unload_minutes": 5.0,
+    }
+    # Model swap preserves --idle-unload-minutes across replace_worker_model_args
+    swapped = supervisor.replace_worker_model_args(argv, "new_ckpt", "qwen")
+    assert "--idle-unload-minutes" in swapped and "5.0" in swapped
+
+    h = health(port)
+    assert h["consistency"] == "deterministic" and h["seed"] == 777 and h["idle_unload_minutes"] == 5.0
+
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn.request("POST", "/unload", body=b"", headers={"Content-Length": "0", "Content-Type": "application/json"})
+    u_res = json.loads(conn.getresponse().read().decode())
+    conn.close()
+    assert u_res["ok"] is True and u_res["state"] == "unloaded"
+
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn.request("POST", "/voice-settings", body=json.dumps({"consistency": "invalid_preset"}).encode(),
+                 headers={"Content-Type": "application/json"})
+    assert conn.getresponse().status == 400
+    conn.close()
+
+
+def test_supervisor_unload_ends_the_live_worker(run):
+    """Free VRAM now ends the worker process, not just its model: the CUDA context and PyTorch's RAM
+    go too. It stays down (parked) until a line comes."""
+    port, sup = run(piper=False)
+    wait_for(lambda: health(port)["state"] == "ready", 30, "Qwen (stub) ready")
+    pid = sup.worker_pid
+    assert post_json(port, "/unload", {}) == {"ok": True, "state": "unloaded", "ended_pid": pid}
+    assert not pid_alive(pid) and sup.parked and health(port)["worker"]["pid"] is None
+    assert health(port)["state"] == "idle" and health(port)["voice"] == "none"
