@@ -8,6 +8,11 @@ publish.workspace = true
 [lib]
 name = "kafka_app_core"
 
+[features]
+# Only for the server tests: shorter times and stand-ins for Hugging Face, the hardware and the disk, read from
+# KAFKA_TTS_TEST_* (never in the exe players get).
+test-hooks = []
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
