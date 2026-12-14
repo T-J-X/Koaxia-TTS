@@ -165,6 +165,11 @@ try {
         "(app $(@(Get-VoiceStudioProcesses).Count), tray $(@(Get-TrayProcesses).Count), server $(@(Get-KafkaServerProcesses).Count))"
     Start-Sleep -Seconds 3   # the older exe sets up its exit event
 
+    # The kit's pins name PyTorch and the voice packages, which a runner does not have: here the pins are what this
+    # venv has (pip's version), so it stands for a venv that matches; a stale pin is checked below.
+    $pipVersion = "$(@(& (Join-Path $dir 'venv\Scripts\python.exe') -c 'import importlib.metadata as m; print(m.version(''pip''))') | Select-Object -Last 1)".Trim()
+    $VenvPins = [ordered]@{ 'pip' = $pipVersion }
+
     # ---- The clean reinstall: the steps install.ps1 runs ---------------------------------------------------
     New-Item -ItemType Directory -Force -Path (Join-Path $kit 'app') | Out-Null
     Copy-Item -LiteralPath $Exe (Join-Path $kit "app\$AppExeName")
@@ -180,7 +185,7 @@ try {
     $leftLinks = @($oldNames | Where-Object { Test-Path -LiteralPath $_ })
     Check 'every older shortcut is gone' ($leftLinks.Count -eq 0) ($leftLinks -join ', ')
     Check 'the old code is gone: install\ and start-server.cmd' (-not (Test-Path (Join-Path $dir 'install')) -and -not (Test-Path (Join-Path $dir 'start-server.cmd')))
-    Check 'a whole Python environment is kept (a fast update reuses it; nothing runs from it now)' (Test-Path (Join-Path $dir 'venv\Scripts\python.exe'))
+    Check 'a whole Python environment with the pinned packages is kept (nothing runs from it now)' (Test-Path (Join-Path $dir 'venv\Scripts\python.exe'))
     Check 'a junction inside the old code is removed as a link: what it points at stays' (Test-Path -LiteralPath $outsideFile)
     Check 'a folder that only shares a name with the kit's is left alone' (Test-Path -LiteralPath (Join-Path $dir 'notkit\server\keep.txt'))
     $serverLeft = @(Get-ChildItem -LiteralPath (Join-Path $dir 'server') -Force | ForEach-Object { $_.Name } | Sort-Object)
@@ -263,6 +268,11 @@ try {
     Remove-Item -LiteralPath (Join-Path $root 'half-venv\.kafka-ok')
     Copy-Item -LiteralPath (Join-Path $dir 'venv') (Join-Path $root 'orphan-venv') -Recurse
     Set-Content -LiteralPath (Join-Path $root 'orphan-venv\pyvenv.cfg') -Value 'home = C:\no\such\python'
+    $pinned = $VenvPins
+    $VenvPins = [ordered]@{ 'pip' = '0.0.1' }
+    $stale = Test-KeptVenv (Join-Path $dir 'venv')
+    $VenvPins = $pinned
+    Check 'Test-KeptVenv: a venv whose packages are not the pins is not kept' (-not $stale)
     Check 'Test-KeptVenv: whole yes; half made, orphaned and missing no' ((Test-KeptVenv (Join-Path $dir 'venv')) -and
         -not (Test-KeptVenv (Join-Path $root 'half-venv')) -and -not (Test-KeptVenv (Join-Path $root 'orphan-venv')) -and
         -not (Test-KeptVenv (Join-Path $root 'no-venv')))

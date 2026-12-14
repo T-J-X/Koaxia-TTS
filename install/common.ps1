@@ -17,6 +17,11 @@ $TorchProbe = 'import sys, torch; ok = torch.cuda.is_available(); print(sys.vers
 # (with commas in it) instead, while a card with a warning (a corrupted infoROM: exit code 14) still
 # prints its line.
 $GpuLinePattern = '^[^,]+,\s*\d+(\.\d+)+\s*,'
+# The installed version of each package named after the code (name=version;...; '' when it is not there).
+$VenvPinsProbe = 'import importlib.metadata as m, sys; d = {x.metadata[''Name''].lower().replace(''_'', ''-''): x.version for x in m.distributions() if x.metadata[''Name'']}; print('';''.join(p + ''='' + d.get(p, '''') for p in sys.argv[1:]))'
+# What a kept venv must have, exactly (Alpha 0.13.0's pins: tools/kit-inputs/requirements-lock.txt). get-kafka.ps1
+# keeps its own copy for choosing a fast update; install/tests/test_clean_reinstall.py checks the three agree.
+$VenvPins = [ordered]@{ 'torch' = '2.9.1+cu128'; 'torchaudio' = '2.9.1+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
 $PackagesProbe = 'import importlib.metadata as m; print('', ''.join(p + '' '' + m.version(p) for p in (''faster-qwen3-tts'', ''qwen-tts-hf'', ''transformers'', ''numpy'')))'
 
 $ProjectName = 'True Kafka TTS'
@@ -1259,16 +1264,32 @@ function Remove-KitVoiceRegistration {
 }
 
 function Test-KeptVenv([string]$Venv) {
-    # A whole Python environment is kept, whichever kit made it: its marker says every package went in
-    # (.kafka-ok) and the interpreter it was made from is still there (pyvenv.cfg's home). Its processes were
-    # ended by command line already, so nothing of an earlier kit runs from it; a fast update reuses it. A half
-    # made or broken one goes, and the install makes it again.
+    # A Python environment is kept (owner, 2026-12-14) when it is whole (.kafka-ok: every package went in), the
+    # interpreter it was made from is still there (pyvenv.cfg's home), and its packages are this kit's pins
+    # ($VenvPins), whichever kit made it: a fast update then reuses it instead of a 3 GB online rebuild. Its
+    # processes were ended by command line already, so nothing of an earlier kit runs from it. A stale, half made
+    # or broken one goes (get-kafka.ps1 gives that PC the full kit).
     if (-not (Test-Path -LiteralPath (Join-Path $Venv '.kafka-ok'))) { return $false }
     $cfg = Join-Path $Venv 'pyvenv.cfg'
-    if (-not (Test-Path -LiteralPath $cfg) -or -not (Test-Path -LiteralPath (Join-Path $Venv 'Scripts\python.exe'))) { return $false }
+    $python = Join-Path $Venv 'Scripts\python.exe'
+    if (-not (Test-Path -LiteralPath $cfg) -or -not (Test-Path -LiteralPath $python)) { return $false }
     $line = @(Get-Content -LiteralPath $cfg -ErrorAction SilentlyContinue | Where-Object { "$_" -match '^\s*home\s*=' }) | Select-Object -First 1
     $home_ = "$line" -replace '^\s*home\s*=\s*', ''
-    return [bool]($home_ -and (Test-Path -LiteralPath (Join-Path $home_.Trim() 'python.exe')))
+    if (-not $home_ -or -not (Test-Path -LiteralPath (Join-Path $home_.Trim() 'python.exe'))) { return $false }
+    $names = @($VenvPins.Keys)
+    $said = "$(@(Invoke-Quiet { & $python -c $VenvPinsProbe @names }) | Select-Object -Last 1)"
+    $have = @{}
+    foreach ($pair in $said.Split(';')) {
+        $kv = $pair.Split('=', 2)
+        if ($kv.Count -eq 2) { $have[$kv[0].Trim()] = $kv[1].Trim() }
+    }
+    foreach ($name in $names) {
+        if ($have[$name] -ne $VenvPins[$name]) {
+            Write-Host "  the Python environment has $name $(if ($have[$name]) { $have[$name] } else { '(none)' }), this kit needs $($VenvPins[$name]): it is made again"
+            return $false
+        }
+    }
+    return $true
 }
 
 function Remove-KitTree([string]$Path) {

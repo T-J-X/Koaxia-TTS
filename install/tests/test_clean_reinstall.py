@@ -105,6 +105,27 @@ def test_what_is_kept():
     # a whole venv stays (a fast update reuses it; its processes were ended by command line); a half-made one goes
     kept = function(COMMON, "Test-KeptVenv")
     assert "'.kafka-ok'" in kept and "pyvenv.cfg" in kept and "'python.exe'" in kept
+    assert "& $python -c $VenvPinsProbe @names" in kept and "$have[$name] -ne $VenvPins[$name]" in kept
+
+
+def _pins(src, var):
+    m = re.search(var + r" = \[ordered\]@\{(.*?)\}", src)
+    assert m, var
+    return dict(re.findall(r"'([^']+)' = '([^']+)'", m.group(1)))
+
+
+def test_the_venv_pins_agree_with_the_kit_lock_and_get_kafka():
+    """owner, 2026-12-14: a venv is kept only when it matches 0.13.0's pinned packages; get-kafka.ps1 takes the
+    fast update only then (else the full kit)."""
+    common = _pins(COMMON, r"\$VenvPins")
+    get_kafka = _pins(text("get-kafka.ps1"), r"\$pins")
+    assert common == get_kafka and set(common) >= {"torch", "torchaudio", "faster-qwen3-tts", "piper-tts"}
+    lock = dict(line.split("==", 1) for line in text("tools/kit-inputs/requirements-lock.txt").splitlines()
+                if "==" in line and not line.startswith("#"))
+    for name, version in common.items():
+        assert lock.get(name, "").split()[0] == version, name
+    probe = re.search(r"^\$VenvPinsProbe = '(.*)'$", COMMON, re.M).group(1)
+    assert probe in text("get-kafka.ps1") and '"' not in probe
 
 
 def test_code_is_removed_only_when_it_is_the_kits_and_never_through_a_junction():
