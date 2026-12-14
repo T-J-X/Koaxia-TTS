@@ -12,6 +12,7 @@
 
 import { call, errorText, listen, windowAction } from './api.js';
 import * as hero from './hero.js';
+import * as sysstats from './sysstats.js';
 import * as voice from './tabs/voice.js';
 import * as wow from './tabs/wow.js';
 import * as health from './tabs/health.js';
@@ -399,6 +400,7 @@ function wireTooltips() {
 
 async function boot() {
   hero.init($('stage'));
+  sysstats.init();
   wireTabs();
   wireWindow();
   wireUtilities();
