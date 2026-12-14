@@ -196,6 +196,14 @@ Settled from the plan and this log, without the owner.
   renderer, frames averaging over 33 ms for 2 s drop to 30 fps, then to still. Found because the live stage
   saturated WebView2 on a GPU-less CI runner. C7 fixes it in #30 with a test. C2's lifecycle test runs with
   reduced motion only until then, and runs with the hero live again afterwards.
+- 2026-12-14. Rulings on C8's first audit (#37):
+  - The player name keeps the HKLM fallback when HKCU is blank, but there is no built-in default name: with
+    none saved the app says "Hi there" and "You".
+  - Removing a model with an inline "Delete files?" confirm instead of a Yes/No box is accepted, if it takes a
+    second explicit click (nothing is deleted when it times out), works from the keyboard and is announced.
+  - The hero's rest glow 0.35 and rim light 0.30 stand with the owner-approved legibility change.
+  - The update banner keeps the WPF wording unless a change fixes a stated problem.
+  - Bugs go back to the cluster that wrote the code, as a small follow-up PR from its own session.
 
 ## Status
 
