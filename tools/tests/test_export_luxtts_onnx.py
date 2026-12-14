@@ -39,8 +39,9 @@ def exported(tmp_path_factory):
     checkpoint = lux.make_random_checkpoint(out / "random-checkpoint", "tiny")
     ref_text = (lux.ROOT / "refs" / "kafka_ref_clean.txt").read_text(encoding="utf-8").strip()
     ref_audio = lux.ROOT / "refs" / "kafka_ref_clean.wav"
-    lux.export(lux.load_backend(checkpoint, ref_audio, ref_text), out, lux.TINY_CONFIG)
-    return out, lux.load_backend(checkpoint, ref_audio, ref_text)
+    backend = lux.load_backend(checkpoint, ref_audio, ref_text)
+    lux.export(backend, out, lux.TINY_CONFIG)
+    return out, backend
 
 
 def test_files(exported):

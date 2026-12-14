@@ -75,7 +75,8 @@ fn matches_pytorch() {
     assert_eq!(table.ids(ref_phonemes), ids(&meta["prompt_tokens"]));
 
     // The reference clip's features, against torchaudio's.
-    let wav = dsp::read_wav(&repo().join("refs/kafka_ref_clean.wav")).unwrap();
+    let ref_wav = repo().join("refs/kafka_ref_clean.wav");
+    let wav = dsp::read_wav(&ref_wav).unwrap();
     let prompt = dsp::prompt_features(&wav, 0.1, 0.1).unwrap();
     let want = f32s(&fx, "prompt_features");
     assert_eq!(
@@ -110,15 +111,8 @@ fn matches_pytorch() {
         runtime: Some("/nonexistent/onnxruntime-lib".into()),
         ..opts.clone()
     };
-    let ref_wav = repo().join("refs/kafka_ref_clean.wav");
     assert!(LuxEngine::load(&onnx, &ref_wav, ref_phonemes, &missing).is_err());
-    let mut engine = LuxEngine::load(
-        &onnx,
-        &repo().join("refs/kafka_ref_clean.wav"),
-        ref_phonemes,
-        &opts,
-    )
-    .unwrap();
+    let mut engine = LuxEngine::load(&onnx, &ref_wav, ref_phonemes, &opts).unwrap();
     // Once one library is loaded, another is refused rather than silently ignored.
     let other = EngineOptions {
         runtime: Some(onnx.join("tokens.txt")),

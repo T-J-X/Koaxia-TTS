@@ -20,7 +20,6 @@ pub struct LuxConfig {
     pub t_shift: f32,
     pub speed: f32,
     pub target_rms: f32,
-    pub pad_id: i64,
     #[serde(default = "default_max_frames")]
     pub max_frames: usize,
 }
@@ -44,7 +43,6 @@ impl Default for LuxConfig {
             t_shift: 0.5,
             speed: 1.15,
             target_rms: 0.1,
-            pad_id: 0,
             max_frames: default_max_frames(),
         }
     }

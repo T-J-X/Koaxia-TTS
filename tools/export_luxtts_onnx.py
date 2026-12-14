@@ -24,13 +24,14 @@ Plus tokens.txt and luxtts-onnx.json (sample rate, STFT and solver settings) bes
 --verify runs one line through PyTorch (`kafkatts.luxtts.LuxTTSBackend`, the kit's own path, on the CPU) and
 through the ONNX graphs with the same noise, and prints the largest absolute error of the text condition,
 the mel features and the audio. --fixtures writes that line's inputs and outputs for the Rust parity test
-(`app/engine_lux`, KAFKA_LUX_FIXTURES). --random-weights builds a model of the right shapes with random
+(`app/lux/tests/parity.rs`, KAFKA_LUX_FIXTURES). --random-weights builds a model of the right shapes with random
 weights ("full": LuxTTS's own sizes, "tiny": small, for tests) when the real weights are not to hand.
 """
 
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import math
 import os
@@ -55,6 +56,7 @@ HOP = 256
 FEAT_DIM = 100
 FEAT_SCALE = 0.1
 OPSET = 17
+GRAPHS = ("text_encoder", "fm_decoder", "vocos")  # as kafka_lux::config::GRAPHS
 # The longest input the graphs take, in frames (at 24000 / 256 frames a second: about 85 s, prompt included).
 # The relative-position tables are built to this size before tracing; a longer trace would rebuild them in
 # the graph from the example's length and bake that length in.
@@ -227,16 +229,6 @@ def _export(module, args, path: Path, input_names, output_names, dynamic_axes) -
                           dynamic_axes=dynamic_axes, opset_version=OPSET, do_constant_folding=True, dynamo=False)
 
 
-def _meta(path: Path, meta: dict) -> None:
-    import onnx
-
-    model = onnx.load(str(path))
-    for key, value in meta.items():
-        prop = model.metadata_props.add()
-        prop.key, prop.value = key, str(value)
-    onnx.save(model, str(path))
-
-
 def extend_positions(model, frames: int = MAX_FRAMES) -> None:
     from kafkatts.zipvoice_arch.zipformer import CompactRelPositionalEncoding
 
@@ -246,8 +238,9 @@ def extend_positions(model, frames: int = MAX_FRAMES) -> None:
 
 
 def export(backend, out: Path, cfg: dict) -> None:
+    """Traces copies of the backend's model and vocoder: the backend stays as the kit loads it, for verify()."""
     out.mkdir(parents=True, exist_ok=True)
-    model = backend.model.eval()
+    model = copy.deepcopy(backend.model).eval()
     extend_positions(model)
     p = backend.prompt_features.size(1)
     tokens = torch.tensor([backend._text_to_ids("Hello there.")], dtype=torch.long)
@@ -257,16 +250,13 @@ def export(backend, out: Path, cfg: dict) -> None:
                                  torch.tensor(1.0)), out / "text_encoder.onnx",
             ["tokens", "prompt_tokens", "prompt_features_len", "speed"], ["text_condition"],
             {"tokens": {1: "S"}, "prompt_tokens": {1: "P"}, "text_condition": {1: "T"}})
-    t_frames = p + 40
-    x = torch.randn(1, t_frames, FEAT_DIM)
+    x = torch.randn(1, p + 40, FEAT_DIM)
     _export(FmDecoder(model), (torch.tensor(0.5), x, x.clone(), x.clone(), torch.tensor(3.0)),
             out / "fm_decoder.onnx", ["t", "x", "text_condition", "speech_condition", "guidance_scale"], ["v"],
             {name: {0: "N", 1: "T"} for name in ("x", "text_condition", "speech_condition", "v")})
-    _export(Vocos(backend.vocos.eval()), (torch.randn(1, 40, FEAT_DIM) * FEAT_SCALE,), out / "vocos.onnx",
+    _export(Vocos(copy.deepcopy(backend.vocos).eval()), (torch.randn(1, 40, FEAT_DIM) * FEAT_SCALE,), out / "vocos.onnx",
             ["features"], ["spec_re", "spec_im"],
             {"features": {0: "N", 1: "T"}, "spec_re": {0: "N", 2: "T"}, "spec_im": {0: "N", 2: "T"}})
-    _meta(out / "fm_decoder.onnx", {"feat_dim": FEAT_DIM, "sample_rate": SAMPLE_RATE})
-    _meta(out / "vocos.onnx", {"n_fft": N_FFT, "hop_length": HOP, "sample_rate": SAMPLE_RATE})
     shutil.copyfile(Path(backend.checkpoint) / "tokens.txt", out / "tokens.txt")
     (out / "luxtts-onnx.json").write_text(json.dumps({
         "format": 1,
@@ -282,7 +272,7 @@ def export(backend, out: Path, cfg: dict) -> None:
 def quantize_int8(out: Path) -> None:
     from onnxruntime.quantization import QuantType, quantize_dynamic
 
-    for name in ("text_encoder", "fm_decoder", "vocos"):
+    for name in GRAPHS:
         src, dst = out / f"{name}.onnx", out / f"{name}_int8.onnx"
         quantize_dynamic(str(src), str(dst), weight_type=QuantType.QInt8)
         print(f"int8: {dst.name} {dst.stat().st_size / 1e6:.1f} MB")
@@ -312,15 +302,10 @@ def istft(re: np.ndarray, im: np.ndarray) -> np.ndarray:
 
 
 class OnnxLux:
-    def __init__(self, folder: Path, suffix: str = "", threads: int = 0):
+    def __init__(self, folder: Path, suffix: str = ""):
         import onnxruntime as ort
 
-        opts = ort.SessionOptions()
-        if threads:
-            opts.intra_op_num_threads = threads
-        self.te = ort.InferenceSession(str(folder / f"text_encoder{suffix}.onnx"), opts)
-        self.fm = ort.InferenceSession(str(folder / f"fm_decoder{suffix}.onnx"), opts)
-        self.voc = ort.InferenceSession(str(folder / f"vocos{suffix}.onnx"), opts)
+        self.te, self.fm, self.voc = (ort.InferenceSession(str(folder / f"{g}{suffix}.onnx")) for g in GRAPHS)
 
     def text_condition(self, tokens, prompt_tokens, prompt_len, speed) -> np.ndarray:
         return self.te.run(None, {"tokens": np.array([tokens], dtype=np.int64),
@@ -329,7 +314,6 @@ class OnnxLux:
                                   "speed": np.array(speed, dtype=np.float32)})[0]
 
     def solve(self, text_condition, prompt_features, noise, num_steps, guidance, t_shift) -> np.ndarray:
-        t_frames = text_condition.shape[1]
         p = prompt_features.shape[1]
         speech = np.zeros_like(text_condition)
         speech[:, :p] = prompt_features
@@ -343,7 +327,7 @@ class OnnxLux:
             x1 = x + (np.float32(1.0) - t) * v
             x0 = x - t * v
             x = (np.float32(1.0) - t_next) * x0 + t_next * x1 if step < num_steps - 1 else x1
-        return x[:, p:t_frames]
+        return x[:, p:]
 
     def vocode(self, features) -> np.ndarray:
         re, im = self.voc.run(None, {"features": features})
@@ -401,10 +385,7 @@ def verify(backend, onnx_dir: Path, text: str, seed: int = 1234, suffix: str = "
     t_ox = time.perf_counter() - t_ox
     # The inverse STFT on its own, against torch's, on the PyTorch spectrum.
     with torch.inference_mode():
-        h = vocos.head.out(vocos.backbone(py_feat.permute(0, 2, 1) / FEAT_SCALE)).transpose(1, 2)
-        mag, phase = h.chunk(2, dim=1)
-        mag = torch.clamp(torch.exp(mag), max=1e2)
-        re, im = (mag * torch.cos(phase))[0].numpy(), (mag * torch.sin(phase))[0].numpy()
+        re, im = (a[0].numpy() for a in Vocos(vocos)(py_feat))
     istft_err = max_err(istft(re, im), py_wav_raw.numpy())
 
     result = {
@@ -430,17 +411,14 @@ def write_fixtures(folder: Path, backend, text, tokens, prompt_tokens, p, noise,
         "prompt_features": backend.prompt_features.numpy()[0], "noise": noise[0], "text_condition": tc[0],
         "features": feat[0], "audio": wav, "spec_re": re, "spec_im": im, "audio_raw": wav_raw,
     }
-    shapes = {}
+    from kafkatts.phonemize_stdio import phonemes as to_phonemes  # the rule the Rust engine's helper uses
+
     for name, arr in arrays.items():
-        arr = np.ascontiguousarray(arr, dtype="<f4")
-        arr.tofile(folder / f"{name}.f32")
-        shapes[name] = list(arr.shape)
-    phonemes = "".join("".join(s) for s in backend.phonemizer.phonemize("en-us", text))
-    ref_phonemes = "".join("".join(s) for s in backend.phonemizer.phonemize("en-us", backend.ref_text))
+        np.ascontiguousarray(arr, dtype="<f4").tofile(folder / f"{name}.f32")
     (folder / "fixture.json").write_text(json.dumps({
-        "text": text, "phonemes": phonemes, "tokens": tokens, "ref_text": backend.ref_text,
-        "ref_phonemes": ref_phonemes, "prompt_tokens": prompt_tokens, "prompt_features_len": p,
-        "prompt_rms": backend.prompt_rms, "seed": seed, "shapes": shapes,
+        "text": text, "phonemes": to_phonemes(backend.phonemizer, text), "tokens": tokens,
+        "ref_text": backend.ref_text, "ref_phonemes": to_phonemes(backend.phonemizer, backend.ref_text),
+        "prompt_tokens": prompt_tokens, "prompt_features_len": p, "prompt_rms": backend.prompt_rms, "seed": seed,
     }, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
 
@@ -480,8 +458,6 @@ def main(argv=None) -> int:
     if args.int8:
         quantize_int8(args.out)
     if args.verify or args.fixtures:
-        # A fresh backend, loaded as the kit loads it: tracing leaves the exported model's state changed.
-        backend = load_backend(checkpoint, args.ref_audio, ref_text)
         res = verify(backend, args.out, args.text, fixtures=args.fixtures)
         print(json.dumps(res, indent=1))
         if args.int8:

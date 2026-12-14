@@ -19,10 +19,8 @@ import sys
 
 
 def _phonemizer():
-    try:
-        from piper_tts.phonemize_espeak import EspeakPhonemizer
-    except ImportError:  # piper-tts 1.9 also installs it as 'piper'
-        from piper.phonemize_espeak import EspeakPhonemizer
+    from piper_tts.phonemize_espeak import EspeakPhonemizer  # the same import as LuxTTSBackend.load
+
     return EspeakPhonemizer()
 
 

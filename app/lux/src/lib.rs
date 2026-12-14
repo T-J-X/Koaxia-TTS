@@ -8,8 +8,8 @@
 //! Phonemes come from outside: espeak-ng is GPL-3.0 and never linked here. [`phonemize::ProcessPhonemizer`]
 //! asks a separate process (the kit's piper espeak, `server/kafkatts/phonemize_stdio.py`).
 //!
-//! The hook for the supervisor: [`LuxEngine::load`] once (and drop it to unload), then
-//! [`LuxEngine::say`] per line, which returns 24 kHz mono `f32` samples.
+//! The hook for the supervisor: [`LuxEngine::load_with_text`] once (and drop it to unload), then
+//! [`LuxEngine::say`] per line, which returns 24 kHz mono `f32` samples; [`onnx_status`] for `GET /models`.
 
 pub mod config;
 pub mod dsp;

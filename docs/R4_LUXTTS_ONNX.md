@@ -118,11 +118,15 @@ R1 calls, behind its own switch (the ServerEngine switch, default `python`; an `
 1. Engine data for `GET /models`: for the LuxTTS model, `kafka_lux::onnx_status(<LuxTTS folder>/onnx)`, which
    serialises to `{"engine": "onnx", "ready": bool, "int8": bool, "missing": [...], "error": null}`. Put it beside
    the model's `backend` ("luxtts") as `engines: {"python": {...}, "onnx": {...}}`, so the app shows it as data.
-2. Phonemes: `ProcessPhonemizer::from_command(<the supervisor's own Command for the helper>)`, so the venv
-   environment, working folder and Job Object are the supervisor's. Requests carry ids, stray stdout lines are
+2. Phonemes: `ProcessPhonemizer::from_command(<the supervisor's own Command for the helper>)`, built with
+   `kafka_app_core`'s launch rules (`base_pythonw`, `PYVENV_LAUNCHER`, `win::job::Job`), so the venv
+   environment, working folder and Job Object are the supervisor's. `spawn` and `kit_python` are for
+   `lux-say` and the tests. Requests carry ids, stray stdout lines are
    skipped, and a helper that does not answer in 10 s is ended and reported (the line then goes to Piper).
-3. Load (on activate or first line): `LuxEngine::load(folder, ref_wav, ref_phonemes, &EngineOptions { provider:
-   Provider::Auto, .. })`, with `ref_phonemes` from the phonemizer process for `refs/kafka_ref_clean.txt`. Its
+3. Load (on activate or first line): `LuxEngine::load_with_text(folder, ref_wav, <refs/kafka_ref_clean.txt>,
+   &mut phonemizer, &EngineOptions { provider: Provider::Auto, .. })`. An empty transcript is an error: the
+   model times every line from the clip's frames per phoneme, so the Python backend's "Hello." stand-in would
+   mistime it. Its
    `device()` says CPU, CUDA or DirectML for `/health`.
 4. A line: `engine.say(text, &mut phonemizer)` returns 24 kHz mono samples, `elapsed` and `speed()`. The
    Python worker's `frames` are `pacing.py`'s 12.5-a-second frames (1920 samples), so report
@@ -135,8 +139,8 @@ R1 calls, behind its own switch (the ServerEngine switch, default `python`; an `
 Where the files come from (to decide with R1): the kit already has PyTorch, so the installer or the first switch
 to `onnx` can run `tools/export_luxtts_onnx.py --checkpoint <LuxTTS folder> --out <LuxTTS folder>/onnx` once (about
 10 s plus loading). ONNX Runtime: the DirectML build (`onnxruntime.dll` and `DirectML.dll`, MIT, about 20 MB) beside
-the exe covers any DirectX 12 GPU and the CPU (the engine loads the `DirectML.dll` beside `onnxruntime.dll` first,
-so a copy in System32 is not picked up instead; one ONNX Runtime per process, so switching builds takes a restart); the kit's Python already carries the CPU build (piper depends on
+the exe covers any DirectX 12 GPU and the CPU (the engine loads `onnxruntime.dll` with `LOAD_WITH_ALTERED_SEARCH_PATH`, so its
+dependencies, `DirectML.dll` among them, come from its own folder and not System32; one ONNX Runtime per process, so switching builds takes a restart); the kit's Python already carries the CPU build (piper depends on
 `onnxruntime`), which `ORT_DYLIB_PATH` can point at.
 
 ## What is left (owner, on the RTX PC)

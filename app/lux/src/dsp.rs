@@ -204,33 +204,11 @@ pub fn prompt_features(wav: &Wav, target_rms: f32, feat_scale: f32) -> Result<Pr
     let x: Vec<f32> = wav.samples.iter().map(|&s| s * lift).collect();
 
     // STFT, centre=True with reflect padding, |X|.
-    let half = N_FFT / 2;
     let n = x.len();
-    let padded: Vec<f32> = (0..n + 2 * half)
-        .map(|i| {
-            let j = i as isize - half as isize;
-            let j = if j < 0 {
-                -j
-            } else if j >= n as isize {
-                2 * (n as isize - 1) - j
-            } else {
-                j
-            };
-            x[j as usize]
-        })
-        .collect();
-    let stft_frames = 1 + (padded.len() - N_FFT) / HOP;
-    let keep = round_half_even(n as f64 / HOP as f64).min(stft_frames);
-    let window = hann();
+    let keep = round_half_even(n as f64 / HOP as f64).min(stft_frame_count(n));
     let fb = mel_filterbank();
-    let fft = FftPlanner::<f32>::new().plan_fft_forward(N_FFT);
-    let mut buf = vec![Complex32::new(0.0, 0.0); N_FFT];
     let mut features = vec![0f32; keep * N_MELS];
-    for t in 0..keep {
-        for (k, c) in buf.iter_mut().enumerate() {
-            *c = Complex32::new(padded[t * HOP + k] * window[k], 0.0);
-        }
-        fft.process(&mut buf);
+    stft(&x, keep, |t, buf| {
         let row = &mut features[t * N_MELS..(t + 1) * N_MELS];
         for (b, weights) in fb.iter().enumerate() {
             let mag = buf[b].norm();
@@ -241,12 +219,46 @@ pub fn prompt_features(wav: &Wav, target_rms: f32, feat_scale: f32) -> Result<Pr
         for v in row.iter_mut() {
             *v = v.max(1e-7).ln() * feat_scale;
         }
-    }
+    });
     Ok(Prompt {
         features,
         frames: keep,
         rms: if clip_rms > 0.0 { clip_rms } else { target_rms },
     })
+}
+
+/// Frames of a centred STFT of `n` samples: 1 + n / hop.
+fn stft_frame_count(n: usize) -> usize {
+    1 + n / HOP
+}
+
+/// `torch.stft(n_fft=1024, hop_length=256, hann, center=True, pad_mode="reflect")` of `x` (at least
+/// 1024 samples): the first `frames` frames, each handed to `each` as its full 1024-point spectrum (bins
+/// 0..=512 are the one-sided ones).
+fn stft(x: &[f32], frames: usize, mut each: impl FnMut(usize, &[Complex32])) {
+    let (n, half) = (x.len(), N_FFT / 2);
+    assert!(n >= N_FFT && frames <= stft_frame_count(n));
+    let reflect = |i: usize| {
+        let j = i as isize - half as isize;
+        let j = if j < 0 {
+            -j
+        } else if j >= n as isize {
+            2 * (n as isize - 1) - j
+        } else {
+            j
+        };
+        x[j as usize]
+    };
+    let window = hann();
+    let fft = FftPlanner::<f32>::new().plan_fft_forward(N_FFT);
+    let mut buf = vec![Complex32::new(0.0, 0.0); N_FFT];
+    for t in 0..frames {
+        for (k, c) in buf.iter_mut().enumerate() {
+            *c = Complex32::new(reflect(t * HOP + k) * window[k], 0.0);
+        }
+        fft.process(&mut buf);
+        each(t, &buf);
+    }
 }
 
 /// `torch.istft(n_fft=1024, hop_length=256, win_length=1024, hann, center=True)` of one spectrum given as
@@ -356,35 +368,14 @@ mod tests {
         let x: Vec<f32> = (0..n)
             .map(|i| (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 24_000.0).cos() * 0.3)
             .collect();
-        let half = N_FFT / 2;
-        let padded: Vec<f32> = (0..n + N_FFT)
-            .map(|i| {
-                let j = i as isize - half as isize;
-                let j = if j < 0 {
-                    -j
-                } else if j >= n as isize {
-                    2 * (n as isize - 1) - j
-                } else {
-                    j
-                };
-                x[j as usize]
-            })
-            .collect();
-        let frames = 1 + n / HOP;
-        let window = hann();
-        let fft = FftPlanner::<f32>::new().plan_fft_forward(N_FFT);
+        let frames = stft_frame_count(n);
         let (mut re, mut im) = (vec![0f32; N_BINS * frames], vec![0f32; N_BINS * frames]);
-        let mut buf = vec![Complex32::new(0.0, 0.0); N_FFT];
-        for t in 0..frames {
-            for k in 0..N_FFT {
-                buf[k] = Complex32::new(padded[t * HOP + k] * window[k], 0.0);
-            }
-            fft.process(&mut buf);
+        stft(&x, frames, |t, buf| {
             for b in 0..N_BINS {
                 re[b * frames + t] = buf[b].re;
                 im[b * frames + t] = buf[b].im;
             }
-        }
+        });
         let y = Istft::new().run(&re, &im, frames);
         assert_eq!(y.len(), HOP * (frames - 1));
         let err = x

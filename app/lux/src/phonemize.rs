@@ -5,14 +5,14 @@
 //!
 //! Protocol: one JSON object per line each way. The engine writes `{"id": n, "text": "..."}`; the process
 //! answers `{"id": n, "phonemes": "..."}` (espeak's IPA, NFD code points, sentences joined) or
-//! `{"id": n, "error": "..."}`. Lines that are not the answer to the request in flight (a library printing
-//! to stdout, an answer that came after its timeout) are skipped, so a stray line cannot shift the answers.
+//! `{"id": n, "error": "..."}`. The helper keeps its stdout for answers only, and a timed-out process is
+//! ended, so any other line is a broken protocol: the process is ended and the error reported at once.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -44,7 +44,8 @@ struct Answer {
 }
 
 impl ProcessPhonemizer {
-    /// Starts `program args...` with piped stdin and stdout (stderr goes to ours, for its log lines).
+    /// Starts `program args...` with piped stdin and stdout (stderr goes to ours, for its log lines). For
+    /// `lux-say` and tests: the app builds its command with its own launch rules and uses `from_command`.
     pub fn spawn(program: &Path, args: &[String]) -> Result<Self> {
         let mut cmd = Command::new(program);
         cmd.args(args);
@@ -126,28 +127,22 @@ impl Phonemizer for ProcessPhonemizer {
         {
             return Err(self.fail(format!("cannot write to it: {e}")));
         }
-        let deadline = Instant::now() + self.timeout;
-        loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            let line = match self.lines.recv_timeout(left) {
-                Ok(Ok(line)) => line,
-                Ok(Err(e)) => return Err(self.fail(format!("cannot read from it: {e}"))),
-                Err(RecvTimeoutError::Timeout) => {
-                    return Err(self.fail(format!("no answer in {:?}", self.timeout)));
-                }
-                Err(RecvTimeoutError::Disconnected) => return Err(self.fail("it ended".into())),
-            };
-            let Ok(answer) = serde_json::from_str::<Answer>(line.trim_end()) else {
-                continue; // not ours: a stray line on its stdout
-            };
-            if answer.id != Some(id) {
-                continue; // an answer to an earlier request that timed out
+        let line = match self.lines.recv_timeout(self.timeout) {
+            Ok(Ok(line)) => line,
+            Ok(Err(e)) => return Err(self.fail(format!("cannot read from it: {e}"))),
+            Err(RecvTimeoutError::Timeout) => {
+                return Err(self.fail(format!("no answer in {:?}", self.timeout)));
             }
-            return match (answer.phonemes, answer.error) {
-                (Some(p), None) => Ok(p),
-                (_, Some(e)) => Err(Error::Phonemizer(e)),
-                (None, None) => Err(Error::Phonemizer("empty answer".into())),
-            };
+            Err(RecvTimeoutError::Disconnected) => return Err(self.fail("it ended".into())),
+        };
+        let answer = match serde_json::from_str::<Answer>(line.trim_end()) {
+            Ok(a) if a.id == Some(id) => a,
+            _ => return Err(self.fail(format!("not an answer to request {id}: {line:?}"))),
+        };
+        match (answer.phonemes, answer.error) {
+            (Some(p), None) => Ok(p),
+            (_, Some(e)) => Err(Error::Phonemizer(e)),
+            (None, None) => Err(Error::Phonemizer("empty answer".into())),
         }
     }
 }
@@ -160,21 +155,10 @@ impl Drop for ProcessPhonemizer {
     }
 }
 
-/// Fixed answers, for tests and for callers that already have phonemes.
-pub struct FixedPhonemizer(pub std::collections::HashMap<String, String>);
-
-impl Phonemizer for FixedPhonemizer {
-    fn phonemize(&mut self, text: &str) -> Result<String> {
-        self.0
-            .get(text)
-            .cloned()
-            .ok_or_else(|| Error::Phonemizer(format!("no phonemes for {text:?}")))
-    }
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     fn sh(script: &str) -> Result<ProcessPhonemizer> {
         ProcessPhonemizer::spawn(Path::new("/bin/sh"), &["-c".into(), script.into()])
@@ -191,12 +175,13 @@ mod tests {
     }
 
     #[test]
-    fn stray_lines_and_stale_answers_are_skipped() {
-        let script = format!(
-            r#"echo 'a library printed this'; echo '{{"id": 999, "phonemes": "stale"}}'; {ECHO}"#
-        );
+    fn a_line_that_is_not_the_answer_is_a_broken_protocol() {
+        let script = format!(r#"echo 'a library printed this'; {ECHO}"#);
         let mut p = sh(&script).unwrap();
-        assert_eq!(p.phonemize("hello").unwrap(), "həlˈoʊ");
+        assert!(
+            matches!(p.phonemize("hello"), Err(Error::Phonemizer(m)) if m.contains("not an answer"))
+        );
+        assert!(p.phonemize("hello").is_err());
     }
 
     #[test]

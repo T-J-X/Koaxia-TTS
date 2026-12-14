@@ -8,9 +8,9 @@ use ort::environment::Environment;
 use ort::ep;
 use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
-use ort::value::Tensor;
+use ort::value::{Tensor, TensorRef};
 
-use crate::config::LuxConfig;
+use crate::config::{GRAPHS, LuxConfig};
 use crate::dsp::{self, Istft, N_BINS, N_MELS, Prompt};
 use crate::noise::torch_randn;
 use crate::phonemize::Phonemizer;
@@ -58,10 +58,6 @@ impl Device {
             Device::Cuda => "CUDA",
             Device::DirectMl => "DirectML",
         }
-    }
-
-    pub fn is_gpu(self) -> bool {
-        self != Device::Cpu
     }
 }
 
@@ -119,11 +115,8 @@ impl Synthesis {
 pub struct Trace {
     /// (frames incl. prompt, 100)
     pub text_condition: Vec<f32>,
-    pub total_frames: usize,
     /// (line frames, 100): the solver's output without the prompt.
     pub features: Vec<f32>,
-    /// The inverse STFT's output before the clamp and loudness match.
-    pub audio_raw: Vec<f32>,
     pub audio: Vec<f32>,
 }
 
@@ -145,17 +138,18 @@ pub fn default_runtime_path() -> Option<PathBuf> {
     beside.is_file().then_some(beside)
 }
 
-/// Loads ONNX Runtime once per process. A later call for another library is refused (a process can hold
-/// one ONNX Runtime): switching builds, CPU to DirectML say, takes a restart of the process.
+/// Loads ONNX Runtime once per process. `None` takes whatever is loaded (or the default library); a later
+/// call naming another library is refused, since a process holds one ONNX Runtime: switching builds, CPU to
+/// DirectML say, takes a restart of the process.
 fn runtime(path: Option<&Path>) -> Result<Environment> {
     let mut slot = RUNTIME.lock().unwrap_or_else(|p| p.into_inner());
-    let wanted = path
-        .map(Path::to_path_buf)
-        .or_else(default_runtime_path)
-        .map(|p| std::path::absolute(&p).unwrap_or(p));
+    let same_file = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    };
     if let Some((loaded, env)) = slot.as_ref() {
-        return match wanted {
-            Some(w) if &w != loaded => Err(Error::Runtime(format!(
+        return match path {
+            Some(w) if !same_file(w, loaded) => Err(Error::Runtime(format!(
                 "ONNX Runtime is already loaded from {}; using {} takes a restart",
                 loaded.display(),
                 w.display()
@@ -163,12 +157,16 @@ fn runtime(path: Option<&Path>) -> Result<Environment> {
             _ => Ok(env.clone()),
         };
     }
-    let lib = wanted.ok_or_else(|| {
-        Error::Runtime(
-            "ONNX Runtime was not found: put onnxruntime.dll beside the exe or set ORT_DYLIB_PATH"
-                .into(),
-        )
-    })?;
+    let lib = path
+        .map(Path::to_path_buf)
+        .or_else(default_runtime_path)
+        .ok_or_else(|| {
+            Error::Runtime(
+                "ONNX Runtime was not found: put onnxruntime.dll beside the exe or set ORT_DYLIB_PATH"
+                    .into(),
+            )
+        })?;
+    let lib = std::path::absolute(&lib).unwrap_or(lib);
     if !lib.is_file() {
         return Err(Error::Runtime(format!(
             "ONNX Runtime was not found at {}",
@@ -176,7 +174,7 @@ fn runtime(path: Option<&Path>) -> Result<Environment> {
         )));
     }
     #[cfg(windows)]
-    preload_beside(&lib)?;
+    load_with_its_folder(&lib)?;
     let env = ort::init_from(&lib)
         .map_err(|e| Error::Runtime(format!("cannot load {}: {e}", lib.display())))?
         .with_name("kafka-lux")
@@ -191,23 +189,19 @@ fn runtime(path: Option<&Path>) -> Result<Environment> {
     Ok(env)
 }
 
-/// Windows looks for a DLL's own dependencies beside the exe, in System32 and on PATH, not beside the DLL.
-/// A DirectML build of ONNX Runtime in another folder would then pick up System32's older DirectML.dll, or
-/// fail. Loading the DirectML.dll that sits beside it first makes that copy the one in use.
+/// Windows looks for a DLL's dependencies beside the exe, in System32 and on PATH, not beside the DLL: an
+/// ONNX Runtime in another folder (a DirectML build, say) would pick up System32's older DirectML.dll, or
+/// fail. Loading it first with `LOAD_WITH_ALTERED_SEARCH_PATH` resolves every dependency from its own
+/// folder; ort's load of the same path then gets this module.
 #[cfg(windows)]
-fn preload_beside(lib: &Path) -> Result<()> {
-    let Some(dir) = lib.parent() else {
-        return Ok(());
-    };
-    let dml = dir.join("DirectML.dll");
-    if dml.is_file() {
-        // SAFETY: loading a DLL runs its initialisation. DirectML.dll is Microsoft's library, shipped with
-        // the ONNX Runtime build beside it, which ort loads the same way next.
-        let library = unsafe { libloading::Library::new(&dml) }
-            .map_err(|e| Error::Runtime(format!("cannot load {}: {e}", dml.display())))?;
-        // Kept for the life of the process, as ONNX Runtime itself is.
-        std::mem::forget(library);
-    }
+fn load_with_its_folder(lib: &Path) -> Result<()> {
+    use libloading::os::windows::{LOAD_WITH_ALTERED_SEARCH_PATH, Library};
+    // SAFETY: loading a DLL runs its initialisation; this is the ONNX Runtime library that ort loads next
+    // in any case. The path is absolute, as the flag requires.
+    let library = unsafe { Library::load_with_flags(lib, LOAD_WITH_ALTERED_SEARCH_PATH) }
+        .map_err(|e| Error::Runtime(format!("cannot load {}: {e}", lib.display())))?;
+    // Kept for the life of the process, as ort keeps its own handle.
+    std::mem::forget(library);
     Ok(())
 }
 
@@ -282,8 +276,27 @@ pub struct LuxEngine {
 }
 
 impl LuxEngine {
+    /// [`LuxEngine::load`] with the reference transcript as text, phonemized by `phonemizer`.
+    pub fn load_with_text(
+        model_dir: &Path,
+        ref_wav: &Path,
+        ref_text: &str,
+        phonemizer: &mut dyn Phonemizer,
+        opts: &EngineOptions,
+    ) -> Result<Self> {
+        if ref_text.trim().is_empty() {
+            return Err(Error::Format(
+                "the reference clip's transcript is empty".into(),
+            ));
+        }
+        let ref_phonemes = phonemizer.phonemize(ref_text.trim())?;
+        Self::load(model_dir, ref_wav, &ref_phonemes, opts)
+    }
+
     /// Loads the graphs from `model_dir` (`text_encoder.onnx`, `fm_decoder.onnx`, `vocos.onnx`,
-    /// `tokens.txt`, `luxtts-onnx.json`) and the reference clip with its transcript's phonemes.
+    /// `tokens.txt`, `luxtts-onnx.json`) and the reference clip with its transcript's phonemes. The
+    /// transcript must be the clip's: the model times every line from the clip's frames per phoneme, so a
+    /// missing one is an error, not a stand-in (Python's backend falls back to "Hello.", which mistimes).
     pub fn load(
         model_dir: &Path,
         ref_wav: &Path,
@@ -300,15 +313,15 @@ impl LuxEngine {
                 prompt.frames
             )));
         }
-        let prompt_ids = tokens.ids(if ref_phonemes.is_empty() {
-            "həlˈoʊ."
-        } else {
-            ref_phonemes
-        });
+        if ref_phonemes.trim().is_empty() {
+            return Err(Error::Format(
+                "the reference clip's transcript has no phonemes".into(),
+            ));
+        }
+        let prompt_ids = tokens.ids(ref_phonemes);
         let env = runtime(opts.runtime.as_deref())?;
         let sfx = if opts.int8 { "_int8" } else { "" };
-        let files = ["text_encoder", "fm_decoder", "vocos"]
-            .map(|n| model_dir.join(format!("{n}{sfx}.onnx")));
+        let files = GRAPHS.map(|n| model_dir.join(format!("{n}{sfx}.onnx")));
         let mut last_err = None;
         for &device in candidates(opts.provider) {
             let built = (|| {
@@ -345,16 +358,8 @@ impl LuxEngine {
         self.device
     }
 
-    pub fn config(&self) -> &LuxConfig {
-        &self.cfg
-    }
-
     pub fn prompt_frames(&self) -> usize {
         self.prompt.frames
-    }
-
-    pub fn tokens(&self) -> &TokenTable {
-        &self.tokens
     }
 
     /// Text to audio: phonemes from `phonemizer` (out of process), then [`LuxEngine::speak_phonemes`].
@@ -378,8 +383,8 @@ impl LuxEngine {
     pub fn run(&mut self, ids: &[i64], noise: Option<&[f32]>) -> Result<Trace> {
         let p = self.prompt.frames;
         let outputs = self.te.run(ort::inputs![
-            "tokens" => Tensor::from_array(([1usize, ids.len()], ids.to_vec()))?,
-            "prompt_tokens" => Tensor::from_array(([1usize, self.prompt_ids.len()], self.prompt_ids.clone()))?,
+            "tokens" => TensorRef::from_array_view(([1usize, ids.len()], ids))?,
+            "prompt_tokens" => TensorRef::from_array_view(([1usize, self.prompt_ids.len()], &self.prompt_ids[..]))?,
             "prompt_features_len" => Tensor::from_array(((), vec![p as i64]))?,
             "speed" => scalar_f32(self.cfg.speed)?,
         ])?;
@@ -427,18 +432,14 @@ impl LuxEngine {
         self.lines += 1;
 
         let shape3 = [1usize, total, N_MELS];
-        let tc = Tensor::from_array((shape3, text_condition.clone()))?;
-        let sc = Tensor::from_array((
-            shape3,
-            solver::speech_condition(&self.prompt.features, total, N_MELS),
-        ))?;
+        let speech = solver::speech_condition(&self.prompt.features, total, N_MELS);
         let ts = solver::time_steps(self.cfg.num_steps, self.cfg.t_shift);
         for s in 0..self.cfg.num_steps {
             let outputs = self.fm.run(ort::inputs![
                 "t" => scalar_f32(ts[s])?,
-                "x" => Tensor::from_array((shape3, x.clone()))?,
-                "text_condition" => &tc,
-                "speech_condition" => &sc,
+                "x" => TensorRef::from_array_view((shape3, &x[..]))?,
+                "text_condition" => TensorRef::from_array_view((shape3, &text_condition[..]))?,
+                "speech_condition" => TensorRef::from_array_view((shape3, &speech[..]))?,
                 "guidance_scale" => scalar_f32(self.cfg.guidance_scale)?,
             ])?;
             let (_, v) = output(&outputs, "v")?;
@@ -450,11 +451,11 @@ impl LuxEngine {
             }
             solver::step(&mut x, v, ts[s], ts[s + 1], s + 1 == self.cfg.num_steps);
         }
-        let features = x[p * N_MELS..].to_vec();
+        let features = &x[p * N_MELS..];
         let frames = total - p;
 
         let outputs = self.voc.run(ort::inputs![
-            "features" => Tensor::from_array(([1usize, frames, N_MELS], features.clone()))?,
+            "features" => TensorRef::from_array_view(([1usize, frames, N_MELS], features))?,
         ])?;
         let (_, re) = output(&outputs, "spec_re")?;
         let (_, im) = output(&outputs, "spec_im")?;
@@ -463,22 +464,17 @@ impl LuxEngine {
                 "the vocoder's spectrum has the wrong size".into(),
             ));
         }
-        let audio_raw = self.istft.run(re, im, frames);
+        let samples = self.istft.run(re, im, frames);
         drop(outputs);
         let gain = if self.prompt.rms < self.cfg.target_rms {
             self.prompt.rms / self.cfg.target_rms
         } else {
             1.0
         };
-        let audio = audio_raw
-            .iter()
-            .map(|&s| s.clamp(-1.0, 1.0) * gain)
-            .collect();
+        let audio = samples.iter().map(|&s| s.clamp(-1.0, 1.0) * gain).collect();
         Ok(Trace {
             text_condition,
-            total_frames: total,
-            features,
-            audio_raw,
+            features: features.to_vec(),
             audio,
         })
     }
@@ -510,7 +506,7 @@ mod tests {
         let e = LuxEngine::load(
             Path::new("/nonexistent"),
             Path::new("/nonexistent.wav"),
-            "",
+            "həlˈoʊ",
             &EngineOptions::default(),
         );
         assert!(matches!(e, Err(Error::Io(..))), "{:?}", e.err());

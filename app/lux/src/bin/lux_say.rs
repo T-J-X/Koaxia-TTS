@@ -92,34 +92,32 @@ fn parse() -> Result<Args, String> {
 
 fn run(a: Args) -> Result<(), String> {
     let e = |e: kafka_lux::Error| e.to_string();
-    // The reference clip's transcript must match the clip: the model times the line from the clip's frames
-    // per phoneme. So a missing transcript is an error, never a silent stand-in.
-    let mut phonemizer = match (&a.phonemes, &a.ref_phonemes) {
-        (Some(_), Some(_)) => None,
-        _ => Some(ProcessPhonemizer::kit_python(&a.python, &a.script).map_err(e)?),
+    // The helper process starts only if a phoneme string is not given.
+    let mut helper: Option<ProcessPhonemizer> = None;
+    let mut phonemize = |text: &str| -> Result<String, String> {
+        let p = match helper.as_mut() {
+            Some(p) => p,
+            None => helper.insert(ProcessPhonemizer::kit_python(&a.python, &a.script).map_err(e)?),
+        };
+        p.phonemize(text).map_err(e)
     };
     let t = Instant::now();
-    let ref_phonemes = match (&a.ref_phonemes, phonemizer.as_mut()) {
-        (Some(p), _) => p.clone(),
-        (None, Some(p)) => {
+    let ref_phonemes = match &a.ref_phonemes {
+        Some(p) => p.clone(),
+        None => {
             let ref_text = std::fs::read_to_string(&a.ref_text)
                 .map_err(|err| format!("cannot read {}: {err}", a.ref_text.display()))?;
-            if ref_text.trim().is_empty() {
-                return Err(format!("{} is empty", a.ref_text.display()));
-            }
-            p.phonemize(ref_text.trim()).map_err(e)?
+            phonemize(ref_text.trim())?
         }
-        (None, None) => unreachable!(),
     };
     let phonemize_ref = t.elapsed();
     let t = Instant::now();
     let mut engine = LuxEngine::load(&a.model, &a.reference, &ref_phonemes, &a.opts).map_err(e)?;
     let load = t.elapsed();
     let t = Instant::now();
-    let phonemes = match (&a.phonemes, phonemizer.as_mut()) {
-        (Some(p), _) => p.clone(),
-        (None, Some(p)) => p.phonemize(&a.text).map_err(e)?,
-        (None, None) => unreachable!(),
+    let phonemes = match &a.phonemes {
+        Some(p) => p.clone(),
+        None => phonemize(&a.text)?,
     };
     let phonemize = t.elapsed();
     eprintln!(
@@ -152,18 +150,17 @@ fn run(a: Args) -> Result<(), String> {
         }
         ms.sort_by(f64::total_cmp);
         let median = ms[ms.len() / 2];
-        println!(
-            "{{\"device\": \"{}\", \"runs\": {}, \"median_ms\": {:.1}, \"min_ms\": {:.1}, \"max_ms\": {:.1}, \
-             \"audio_s\": {:.3}, \"rtf\": {:.3}, \"load_ms\": {}}}",
-            engine.device().name(),
-            ms.len(),
-            median,
-            ms[0],
-            ms[ms.len() - 1],
-            first.seconds(),
-            median / 1000.0 / first.seconds(),
-            load.as_millis()
-        );
+        let report = serde_json::json!({
+            "device": engine.device().name(),
+            "runs": ms.len(),
+            "median_ms": median,
+            "min_ms": ms[0],
+            "max_ms": ms[ms.len() - 1],
+            "audio_s": first.seconds(),
+            "rtf": median / 1000.0 / first.seconds(),
+            "load_ms": load.as_millis() as u64,
+        });
+        println!("{report}");
     }
     if let Some(out) = a.out {
         std::fs::write(&out, dsp::wav_bytes(&first.audio, dsp::SAMPLE_RATE))
