@@ -979,7 +979,8 @@ pub fn check_updates<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Whether the app lives on with no window (the tray's app, not a smoke test, and not ending).
+/// Whether the app lives on with no window: always, however its server started (started here or adopted),
+/// except in a smoke test (`owns_server` is false only there) or once it is ending.
 pub fn stays_in_tray<R: Runtime>(app: &AppHandle<R>) -> bool {
     let life = &app.state::<HostState>().life;
     life.owns_server && !life.ending()

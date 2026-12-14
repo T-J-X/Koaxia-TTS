@@ -383,6 +383,18 @@ try {
     Wait-Until { ([regex]::Matches((Read-Log), 'True Kafka TTS opened')).Count -gt $opens } 30 'the app opened'
     Start-Sleep -Seconds 8
     Assert-True (([regex]::Matches((Read-Log), 'starting the server')).Count -eq $starts) 'a running server is not started again (adopted)'
+    # At rest with an adopted server: the window closes after its time in the tray, the app (and its tray
+    # icon) lives on, and a start shows the window again.
+    Wait-Until { Test-WindowShown $a.Id } 30 'the window is on screen (adopted server)'
+    $rests = ([regex]::Matches((Read-Log), 'the window was closed after its time in the tray')).Count
+    Assert-True (Close-Window $a.Id) 'WM_CLOSE is sent to the window (adopted server)'
+    Wait-Until { ([regex]::Matches((Read-Log), 'the window was closed after its time in the tray')).Count -gt $rests } 60 'the window is closed at rest (adopted server)'
+    Start-Sleep -Seconds 3
+    Assert-True (Test-Alive $a.Id) 'the app lives on with no window (adopted server)'
+    $b = Start-App
+    Assert-True ($b.WaitForExit(20000)) 'a second start ends (adopted server, window at rest)'
+    Wait-Until { Test-WindowShown $a.Id } 30 'the window is made again (adopted server)'
+    Write-Host 'ok: with an adopted server the app also rests in the tray'
     $null = Invoke-Page 'index.html' "window.__TAURI__.core.invoke('quit_app').then(v => JSON.stringify(v))"
     Assert-True ($a.WaitForExit(30000)) 'Quit ends the app'
     Wait-Until { @(Get-ServerProcesses).Count -eq 0 } 15 'Quit ends the adopted server by its command line'
