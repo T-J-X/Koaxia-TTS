@@ -223,7 +223,7 @@ const ANSWERS = {
     const tooltip = `Check for updates (${ch} channel)`;
     if (mode === 'failed') {
       const banner = { state: 'failed', title: 'Update check failed', desc: 'Could not read GitHub Releases just now. Try again in a moment.' };
-      return { channel: ch, banner: manual ? banner : null, available: null, tooltip, installed: APP_INFO.kit_version };
+      return { channel: ch, banner: manual ? banner : null, available: null, tooltip, installed: APP_INFO.kit_version, failed: true };
     }
     if (mode === 'ready') {
       const tag = 'kit-v0.13.0';
@@ -231,12 +231,12 @@ const ANSWERS = {
       const banner = {
         state: 'ready',
         title: 'Update ready  ·  Alpha 0.13.0',
-        desc: `You have ${APP_INFO.kit_version}. Your voice models and settings stay.`,
+        desc: `You have ${APP_INFO.kit_version}. A fast update from the ${ch} channel keeps your voice model and settings.`,
       };
-      return { channel: ch, banner: show ? banner : null, available: tag, tooltip: 'Update ready: Alpha 0.13.0 (click to see it)', installed: APP_INFO.kit_version };
+      return { channel: ch, banner: show ? banner : null, available: tag, tooltip: 'Update ready: Alpha 0.13.0 (click to see it)', installed: APP_INFO.kit_version, failed: false };
     }
     const banner = { state: 'current', title: `Up to date  ·  ${APP_INFO.kit_version}`, desc: `Nothing newer is ready on the ${ch} channel.` };
-    return { channel: ch, banner: manual ? banner : null, available: null, tooltip, installed: APP_INFO.kit_version };
+    return { channel: ch, banner: manual ? banner : null, available: null, tooltip, installed: APP_INFO.kit_version, failed: false };
   },
   download_update() {
     log.windowActions.push('download_update');

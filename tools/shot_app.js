@@ -244,10 +244,10 @@ async function main() {
     if (b.state !== 'ready') problems.push(`[${label}] a check by hand on the stable channel: ${JSON.stringify(b)}`);
     await page.click('#update-download');
     const started = await page.waitForFunction(() => window.__kafkaMock.windowActions.includes('download_update') &&
-      /starting/i.test(document.getElementById('update-title').textContent), null, { timeout: 5000 }).then(() => true, () => false);
-    if (!started) problems.push(`[${label}] Download update did not call download_update and say it is starting`);
+      document.getElementById('update-download').disabled, null, { timeout: 5000 }).then(() => true, () => false);
+    if (!started) problems.push(`[${label}] Download update did not call download_update and rest its button`);
     b = await banner();
-    if (b.download) problems.push(`[${label}] Download update can be clicked twice`);
+    if (b.state !== 'ready' || !b.download) problems.push(`[${label}] after Download update the banner should stay ready: ${JSON.stringify(b)}`);
     const file = path.join(opts.out, `${label}-started.png`);
     await page.screenshot({ path: file, animations: 'disabled' });
     saved.push(file);

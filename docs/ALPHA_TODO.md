@@ -186,7 +186,7 @@ Automated (CI on Linux and Windows; must be green on the phase branch):
 - `app.yml` windows job: MSVC release build, every test and clippy, the smoke start, the speak mode, the lifecycle test (one app,
   show and exit events, Quit, the job), and `install/tests/reinstall_checks.ps1`: a clean reinstall over a simulated 0.12.2 install
   with the real exe (one app process, two tasks with the new definitions and no 5-minute trigger, the old shortcuts gone, models,
-  settings and lexicon kept, a second reinstall keeps the venv, uninstall removes the exe, its shortcut and both tasks).
+  settings and lexicon kept, a whole venv is kept and a half-made one removed, a junction in the old code is not followed, uninstall removes the exe, its shortcut and both tasks).
 - `kit-tools.yml` (`tools/tests`, `get_kafka_test.ps1`), and `tools/kit.py verify` in `kit.yml` checks that the kit carries
   `app/True Kafka TTS.exe`.
 - `install/tests/ui_checks.ps1` renders every screen with zero `ui-warn:*`; `install/tests/installer_checks.ps1`; bridge `cargo test`.

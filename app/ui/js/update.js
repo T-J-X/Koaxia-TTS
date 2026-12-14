@@ -11,6 +11,7 @@
 import { call, errorText, listen } from './api.js';
 
 const $ = (id) => document.getElementById(id);
+const DOWNLOAD_REST_MS = 30 * 1000;
 
 let channel = 'alpha';
 let checking = null;     // the banner while a check by hand runs
@@ -46,9 +47,12 @@ function showChannel(info) {
 }
 
 function apply(view) {
-  available = view.available || null;
-  $('update-ready-dot').hidden = !available;
-  $('btn-update').title = view.tooltip;
+  // A check that could not read GitHub keeps what an earlier one found (the dot and its tooltip), as the WPF app.
+  if (!view.failed) {
+    available = view.available || null;
+    $('update-ready-dot').hidden = !available;
+    $('btn-update').title = view.tooltip;
+  }
   if (view.banner) showBanner(view.banner);
 }
 
@@ -113,15 +117,17 @@ function wire() {
   });
 
   $('update-download').addEventListener('click', async () => {
+    const button = $('update-download');
+    if (button.disabled) return;
+    // The banner stays ready, as in the WPF app, so a failed update can be started again; the button rests at once
+    // (before the call) and for a moment after, so that a double click does not start two.
+    button.disabled = true;
     try {
       await call('download_update');
-      // 'current' (blue, no Download button): it has started; a second click would start a second one.
-      showBanner({
-        state: 'current',
-        title: 'Update starting',
-        desc: 'It runs in its own window, and closes this app when it installs.',
-      });
+      $('update-desc').textContent = 'The update runs in its own window, and closes this app when it installs.';
+      setTimeout(() => { button.disabled = false; }, DOWNLOAD_REST_MS);
     } catch (err) {
+      button.disabled = false;
       showBanner({ state: 'failed', title: 'Update did not start', desc: errorText(err) });
     }
   });

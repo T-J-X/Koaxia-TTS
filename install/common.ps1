@@ -813,6 +813,9 @@ function Get-WineKey([string]$User) {
 # a slash, quote or space, before a quote, space or the end): never by a folder an earlier kit was put in.
 # The test scripts that name these scripts in their own command lines are left alone.
 
+# Windows PowerShell and pwsh themselves (not the ISE, where a script is only open for editing).
+$PowerShellImageNames = @('powershell.exe', 'pwsh.exe')
+
 function Test-CommandLineNames([string]$CommandLine, [string]$File) {
     if (-not $CommandLine) { return $false }
     if ($CommandLine -match '(?i)(ui_checks|installer_checks|reinstall_checks|sapi_smoke)\.ps1') { return $false }
@@ -825,7 +828,7 @@ function Get-TrayProcesses {
     $procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
     $matched = @($procs | Where-Object {
         $_.ProcessId -ne $PID -and (
-            (($_.Name -like 'powershell*' -or $_.Name -like 'pwsh*') -and (Test-CommandLineNames "$($_.CommandLine)" 'helper-ui.ps1')) -or
+            (($PowerShellImageNames -contains "$($_.Name)") -and (Test-CommandLineNames "$($_.CommandLine)" 'helper-ui.ps1')) -or
             ($_.Name -like 'python*' -and (Test-CommandLineNames "$($_.CommandLine)" 'kafka_tray.py')))
     })
     if ($matched.Count -eq 0) { return @() }
@@ -998,7 +1001,7 @@ function Get-VoiceStudioProcesses {
         Where-Object {
             $_.ProcessId -ne $PID -and (
                 ($AppImageNames -contains "$($_.Name)") -or
-                (($_.Name -like 'powershell*' -or $_.Name -like 'pwsh*') -and (Test-CommandLineNames "$($_.CommandLine)" 'helper-ui.ps1')))
+                (($PowerShellImageNames -contains "$($_.Name)") -and (Test-CommandLineNames "$($_.CommandLine)" 'helper-ui.ps1')))
         })
 }
 
@@ -1042,8 +1045,11 @@ function Install-AppExe([string]$Kit, [string]$InstallDir) {
     $kitApp = Join-Path $Kit "app\$AppExeName"
     $appExe = Join-Path $InstallDir $AppExeName
     if (-not (Test-Path -LiteralPath $kitApp)) {
+        if (Test-Path -LiteralPath $appExe) {
+            Write-Warning "this kit has no app ($AppExeName in its app folder): keeping the installed one"
+            return $appExe
+        }
         Write-Warning "this kit has no app ($AppExeName in its app folder): the voice works, but there is no True Kafka TTS window or tray icon"
-        Remove-Item -LiteralPath $appExe -Force -ErrorAction SilentlyContinue
         return $null
     }
     try {
@@ -1088,9 +1094,12 @@ function Install-WebView2Runtime {
     # Microsoft's Evergreen bootstrapper: downloaded, checked (signed by Microsoft, and the signature Valid), run
     # silently. Returns '' when the runtime is there afterwards, else what went wrong.
     $setup = Join-Path ([IO.Path]::GetTempPath()) "MicrosoftEdgeWebview2Setup_$PID.exe"
+    $hold = $null
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         Invoke-WebRequest -Uri $WebView2Bootstrapper -OutFile $setup -UseBasicParsing -TimeoutSec 120
+        # Held open, readable but not writable, from the check until it has run: what runs is what was checked.
+        $hold = [IO.File]::Open($setup, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
         $sig = Get-AuthenticodeSignature -LiteralPath $setup
         if ($sig.Status -ne 'Valid' -or "$($sig.SignerCertificate.Subject)" -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
             return "the downloaded setup is not signed by Microsoft ($($sig.Status))"
@@ -1101,6 +1110,7 @@ function Install-WebView2Runtime {
     } catch {
         return $_.Exception.Message
     } finally {
+        if ($hold) { $hold.Dispose() }
         Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue
     }
 }
@@ -1248,34 +1258,60 @@ function Remove-KitVoiceRegistration {
     foreach ($key in $classKeys) { Remove-Item -LiteralPath $key -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
-function Test-CurrentVenv([string]$Venv) {
-    # A venv this kit or a later one made (its marker names kit 0.13.0 or newer): kept. One an earlier kit made
-    # is code it left, and goes.
-    $marker = Join-Path $Venv '.kafka-ok'
-    if (-not (Test-Path -LiteralPath $marker)) { return $false }
-    $line = "$(Get-Content -LiteralPath $marker -TotalCount 1 -ErrorAction SilentlyContinue)"
-    return (Get-KitVersion $line) -ge (New-Object Version 0, 13, 0)
+function Test-KeptVenv([string]$Venv) {
+    # A whole Python environment is kept, whichever kit made it: its marker says every package went in
+    # (.kafka-ok) and the interpreter it was made from is still there (pyvenv.cfg's home). Its processes were
+    # ended by command line already, so nothing of an earlier kit runs from it; a fast update reuses it. A half
+    # made or broken one goes, and the install makes it again.
+    if (-not (Test-Path -LiteralPath (Join-Path $Venv '.kafka-ok'))) { return $false }
+    $cfg = Join-Path $Venv 'pyvenv.cfg'
+    if (-not (Test-Path -LiteralPath $cfg) -or -not (Test-Path -LiteralPath (Join-Path $Venv 'Scripts\python.exe'))) { return $false }
+    $line = @(Get-Content -LiteralPath $cfg -ErrorAction SilentlyContinue | Where-Object { "$_" -match '^\s*home\s*=' }) | Select-Object -First 1
+    $home_ = "$line" -replace '^\s*home\s*=\s*', ''
+    return [bool]($home_ -and (Test-Path -LiteralPath (Join-Path $home_.Trim() 'python.exe')))
+}
+
+function Remove-KitTree([string]$Path) {
+    # A folder and what is in it, without following a junction or link inside it (rmdir /s removes a junction
+    # itself, never what it points at); a link in the folder's place is removed as a link.
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return }
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($item.FullName, $false); return }
+    & (Join-Path $env:SystemRoot 'System32\cmd.exe') /d /c "rmdir /s /q `"$($item.FullName)`"" 2>&1 | Out-Null
+    if (Test-Path -LiteralPath $Path) { throw "could not remove $Path (a file in it is in use?): close what uses it and run Install Kafka again" }
 }
 
 function Remove-KitCode([string]$InstallDir) {
-    # The code of earlier kits in the folder this install goes into: install\, server\ (but its lexicon.txt and
-    # lexicon.default.txt, so edits are kept), a venv an earlier kit made, start-server.cmd (written again).
-    # Not models\, piper\, refs\, python\ or anything else there.
+    # The code of earlier kits in the folder this install goes into, each only when it is the kit's (its own
+    # files are in it): install\ (install.ps1 and common.ps1), server\ (kafka_server.py; all but lexicon.txt and
+    # lexicon.default.txt, so edits are kept), venv\ (pyvenv.cfg; only a half-made or broken one, see
+    # Test-KeptVenv), and start-server.cmd (written again). Not models\, piper\, refs\, python\ or anything else.
+    # Never a drive's root.
     if (-not $InstallDir -or -not (Test-Path -LiteralPath $InstallDir -PathType Container)) { return }
+    $full = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
+    if ("$full\" -eq [IO.Path]::GetPathRoot("$full\")) { throw "$InstallDir is a drive's root: install Kafka into a folder of its own (for example $($full)\KafkaTTS)" }
+    $ours = @{
+        'install' = @('install.ps1', 'common.ps1')
+        'server'  = @('kafka_server.py')
+        'venv'    = @('pyvenv.cfg')
+    }
     foreach ($dir in 'install', 'venv', 'server') {
-        $path = Join-Path $InstallDir $dir
+        $path = Join-Path $full $dir
         if (-not (Test-Path -LiteralPath $path -PathType Container)) { continue }
-        if ($dir -eq 'venv' -and (Test-CurrentVenv $path)) { Write-Host '  keeping the Python environment (made by Alpha 0.13 or later)'; continue }
+        $marks = @($ours[$dir] | Where-Object { Test-Path -LiteralPath (Join-Path $path $_) -PathType Leaf })
+        if ($marks.Count -eq 0) { Write-Warning "leaving $($path): it does not look like the kit's"; continue }
+        if ($dir -eq 'venv' -and (Test-KeptVenv $path)) { Write-Host '  keeping the Python environment (complete; nothing runs from it now)'; continue }
         if ($dir -eq 'server') {
-            Get-ChildItem -LiteralPath $path -Force -ErrorAction SilentlyContinue |
-                Where-Object { $_.Name -notin 'lexicon.txt', 'lexicon.default.txt' } |
-                Remove-Item -Recurse -Force -ErrorAction Stop
+            foreach ($child in @(Get-ChildItem -LiteralPath $path -Force -ErrorAction SilentlyContinue)) {
+                if ($child.Name -in 'lexicon.txt', 'lexicon.default.txt') { continue }
+                if ($child.PSIsContainer) { Remove-KitTree $child.FullName } else { Remove-Item -LiteralPath $child.FullName -Force -ErrorAction Stop }
+            }
         } else {
-            Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop
+            Remove-KitTree $path
         }
         Write-Host "  removed $path$(if ($dir -eq 'server') { ' (lexicon.txt kept)' })"
     }
-    Remove-Item -LiteralPath (Join-Path $InstallDir 'start-server.cmd') -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $full 'start-server.cmd') -Force -ErrorAction SilentlyContinue
 }
 
 function Remove-EarlierKits([string]$InstallDir, [string]$User) {

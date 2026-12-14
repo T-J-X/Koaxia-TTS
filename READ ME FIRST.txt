@@ -166,8 +166,8 @@ Click "Download update" in the app, or run "Install Kafka" from a newer kit.
 Every install is a clean reinstall: it removes the old app, server and tray,
 the old scheduled tasks and shortcuts, and the old program files, then
 installs fresh. It keeps the voice models you downloaded, your name and
-settings, your edits to server\lexicon.txt, and the logs. An update from
-Alpha 0.12 sets up Python once more; later updates keep it.
+settings, your edits to server\lexicon.txt, the logs, and Python with
+its packages (so an update stays quick).
 
 
 UNINSTALL

@@ -91,6 +91,8 @@ pub struct UpdateView {
     pub tooltip: String,
     /// What is installed, as it reads ("Alpha 0.12.2"), or "".
     pub installed: String,
+    /// GitHub could not be read: the page keeps what an earlier check found (as the WPF app did).
+    pub failed: bool,
 }
 
 /// The banner while a check asked for by hand runs.
@@ -127,9 +129,11 @@ pub fn complete_check(
         available: None,
         tooltip: idle_tooltip(channel),
         installed: installed_name.clone(),
+        failed: false,
     };
     // An answer that is not a list is a failure too (GitHub's "rate limited" object).
     let Some(list) = releases.filter(|r| r.is_array()) else {
+        view.failed = true;
         if manual {
             view.banner = Some(Banner {
                 state: "failed",
@@ -154,7 +158,10 @@ pub fn complete_check(
                 view.banner = Some(Banner {
                     state: "ready",
                     title: format!("Update ready  {DOT}  {name}"),
-                    desc: format!("{from}Your voice models and settings stay."),
+                    desc: format!(
+                        "{from}A fast update from the {} channel keeps your voice model and settings.",
+                        channel.as_str()
+                    ),
                 });
             }
             view.available = Some(tag);
@@ -298,18 +305,15 @@ mod tests {
         assert_eq!(b.title, "Update ready  \u{00B7}  Alpha 0.13.0");
         assert_eq!(
             b.desc,
-            "You have Alpha 0.12.2. Your voice models and settings stay."
+            "You have Alpha 0.12.2. A fast update from the alpha channel keeps your voice model and settings."
         );
         // Stable skips the pre-release.
         let v = complete_check(Some(&list), "kit-v0.12.2", Channel::Stable, false, None);
         assert_eq!(v.available.as_deref(), Some("kit-v0.12.3"));
-        assert_eq!(v.channel, Channel::Stable);
+        assert!(v.banner.unwrap().desc.contains("from the stable channel"));
         // Nothing installed says which: the banner leaves "You have" out.
         let v = complete_check(Some(&list), "", Channel::Alpha, false, None);
-        assert_eq!(
-            v.banner.unwrap().desc,
-            "Your voice models and settings stay."
-        );
+        assert!(v.banner.unwrap().desc.starts_with("A fast update"));
     }
 
     #[test]
@@ -364,9 +368,17 @@ mod tests {
 
     #[test]
     fn a_failed_check_says_so_only_when_asked() {
-        assert_eq!(
-            complete_check(None, "kit-v0.12.2", Channel::Alpha, false, None).banner,
-            None
+        let quiet = complete_check(None, "kit-v0.12.2", Channel::Alpha, false, None);
+        assert_eq!((quiet.banner, quiet.failed), (None, true));
+        assert!(
+            !complete_check(
+                Some(&releases()),
+                "kit-v0.12.2",
+                Channel::Alpha,
+                false,
+                None
+            )
+            .failed
         );
         let b = complete_check(None, "kit-v0.12.2", Channel::Alpha, true, None)
             .banner
