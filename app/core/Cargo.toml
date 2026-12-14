@@ -21,7 +21,8 @@ fancy-regex = { version = "0.14", default-features = false, features = ["std", "
 # The Windows calls in core/src/win. `windows`: SAPI for the speak mode, the audio peak meter, the registry
 # (settings.rs). `windows-sys`: the host's mutex and events, the Job Object, processes and command lines, the
 # tray balloon (already in the build through the tray library, so it costs no new crate). Also `windows`: the live
-# readout's CPU times, GPU counters (PDH) and adapters (DXGI).
+# readout's CPU times, GPU counters (PDH) and adapters (DXGI). The supervisor (server/): Hugging Face downloads
+# (WinHTTP), and the hardware readout's memory, cores and free disk space (windows-sys).
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
     "Win32_Foundation",
@@ -29,6 +30,7 @@ windows = { version = "0.62", features = [
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
     "Win32_Media_Speech",
+    "Win32_Networking_WinHttp",
     "Win32_Security",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
@@ -41,6 +43,7 @@ windows-sys = { version = "0.61", features = [
     "Wdk_System_Threading",
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",
     "Win32_System_SystemInformation",

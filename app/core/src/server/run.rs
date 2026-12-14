@@ -23,9 +23,16 @@ pub const QUIT_FLAG_NAME: &str = "app-quit.flag";
 /// `%LOCALAPPDATA%\KafkaTTS\server.log` (`~/.local/state/KafkaTTS/server.log` elsewhere), as
 /// `default_log_path` in kafka_server.py.
 pub fn default_log_path() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| {
-        std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join(".local").join("state")
-    });
+    let base = std::env::var_os("LOCALAPPDATA")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join(".local")
+                .join("state")
+        });
     base.join("KafkaTTS").join("server.log")
 }
 
@@ -44,7 +51,11 @@ fn installed_command() -> Option<(String, Vec<String>)> {
 }
 
 fn default_python() -> String {
-    if cfg!(windows) { "pythonw.exe".into() } else { "python3".into() }
+    if cfg!(windows) {
+        "pythonw.exe".into()
+    } else {
+        "python3".into()
+    }
 }
 
 /// Runs the supervisor until it is stopped. Returns the process's exit code: 0, or 2 for a bad option or a
@@ -60,7 +71,10 @@ pub fn main(argv: Vec<String>) -> i32 {
             }
             None => {
                 eprintln!("kafka_server.py: error: no server command given and none installed");
-                log::note_startup_failure(&default_log_path(), "no server command given and none installed");
+                log::note_startup_failure(
+                    &default_log_path(),
+                    "no server command given and none installed",
+                );
                 return 2;
             }
         }
@@ -75,14 +89,21 @@ pub fn main(argv: Vec<String>) -> i32 {
             return 2;
         }
     };
-    let python = args.python.clone().or(python_from_install).unwrap_or_else(default_python);
+    let python = args
+        .python
+        .clone()
+        .or(python_from_install)
+        .unwrap_or_else(default_python);
     run(&args, &python)
 }
 
 fn run(args: &Args, python: &str) -> i32 {
     let log_path = args.log.clone().unwrap_or_else(default_log_path);
     let log = Arc::new(Log::open(&log_path, args.verbose));
-    let state_dir = log_path.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
+    let state_dir = log_path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
     let flag = state_dir.join(QUIT_FLAG_NAME);
     if flag.is_file() {
         // Quit in the app: nothing starts the voice again until the app is opened (it removes the marker)
@@ -97,8 +118,12 @@ fn run(args: &Args, python: &str) -> i32 {
     let seed = args.seed.unwrap_or(saved.seed);
     // The supervisor loads no model: with nothing chosen, automatic, so the worker picks by its own model.
     let idle = args.idle_unload_minutes.or(saved.idle_unload_minutes);
-    let bundled = args.checkpoint.as_ref().map(PathBuf::from).filter(|p| p.is_dir());
-    let models = Arc::new(ModelManager::new(&state_dir, bundled, None));
+    let bundled = args
+        .checkpoint
+        .as_ref()
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir());
+    let models = Arc::new(ModelManager::new(&state_dir, bundled.as_deref(), None));
     let worker_log = log_path.with_file_name("qwen.log");
     let mut command = cli::worker_command(&args.raw, &args.script.display().to_string(), python);
     command.extend(["--log".into(), worker_log.display().to_string()]);
@@ -145,7 +170,10 @@ fn run(args: &Args, python: &str) -> i32 {
     let lexicon = LexiconFile::new(
         Some(args.lexicon.clone()),
         Box::new(move |p: &Path| {
-            lex_log.warning(&format!("{} is not UTF-8: read as Windows-1252 (save it as UTF-8)", p.display()))
+            lex_log.warning(&format!(
+                "{} is not UTF-8: read as Windows-1252 (save it as UTF-8)",
+                p.display()
+            ))
         }),
     );
     let active_id = models.active_id();
@@ -161,7 +189,11 @@ fn run(args: &Args, python: &str) -> i32 {
         log.clone(),
         t,
     ));
-    let host = if args.host == "localhost" { "127.0.0.1" } else { args.host.as_str() };
+    let host = if args.host == "localhost" {
+        "127.0.0.1"
+    } else {
+        args.host.as_str()
+    };
     let listener = match TcpListener::bind((host, args.port)) {
         Ok(l) => l,
         Err(e) => {
@@ -170,7 +202,10 @@ fn run(args: &Args, python: &str) -> i32 {
             } else {
                 "is the server already running?"
             };
-            log.error(&format!("cannot listen on {}:{} ({e}): {why}", args.host, args.port));
+            log.error(&format!(
+                "cannot listen on {}:{} ({e}): {why}",
+                args.host, args.port
+            ));
             return 2;
         }
     };
@@ -185,7 +220,11 @@ fn run(args: &Args, python: &str) -> i32 {
     sup.start();
     watch_quit_flag(sup.clone(), flag);
     let handler = sup.clone();
-    super::http::serve(listener, Arc::new(move |conn| handler.handle(conn)), Arc::new(AtomicBool::new(false)));
+    super::http::serve(
+        listener,
+        Arc::new(move |conn| handler.handle(conn)),
+        Arc::new(AtomicBool::new(false)),
+    );
     sup.worker.stop();
     sup.piper.stop();
     0
@@ -194,15 +233,20 @@ fn run(args: &Args, python: &str) -> i32 {
 /// Quit in the app leaves the marker and ends the server's processes; should this one be missed, it sees the
 /// marker and ends itself (its worker and Piper with it).
 fn watch_quit_flag(sup: Arc<Supervisor>, flag: PathBuf) {
-    let _ = std::thread::Builder::new().name("kafkatts-quit".into()).spawn(move || {
-        loop {
-            std::thread::sleep(Duration::from_secs(1));
-            if flag.is_file() {
-                sup.log.info(&format!("True Kafka TTS was quit ({}): the server stops", flag.display()));
-                sup.worker.stop();
-                sup.piper.stop();
-                std::process::exit(0);
+    let _ = std::thread::Builder::new()
+        .name("kafkatts-quit".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(1));
+                if flag.is_file() {
+                    sup.log.info(&format!(
+                        "True Kafka TTS was quit ({}): the server stops",
+                        flag.display()
+                    ));
+                    sup.worker.stop();
+                    sup.piper.stop();
+                    std::process::exit(0);
+                }
             }
-        }
-    });
+        });
 }

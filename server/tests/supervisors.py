@@ -236,12 +236,12 @@ def start(kind: str, tmp_path: Path, monkeypatch=None, *, worker: tuple = ("--st
           piper: bool = False, fake_worker: Optional[str] = None, models: bool = False,
           checkpoint: Optional[Path] = None, timings: Optional[dict] = None, hf_endpoint: Optional[str] = None,
           hardware: Optional[dict] = None, disk_free: Optional[int] = None, start_worker: bool = True,
-          idle_unload_minutes: Optional[float] = None) -> Running:
+          idle_unload_minutes: Optional[float] = None, state_dir: Optional[Path] = None) -> Running:
     """Starts a supervisor of `kind` with a worker of `kind`'s own making: kafka_server.py --worker with the
     options in `worker`, or fake_worker.py in mode `fake_worker`. Its logs and state go in `tmp_path/state`.
     `start_worker=False` (Python only): the worker is never started, as a Supervisor without start()."""
     skip_unless_available(kind)
-    state = tmp_path / "state"
+    state = state_dir or tmp_path / "state"
     state.mkdir(parents=True, exist_ok=True)
     script = FAKE_WORKER if fake_worker else SERVER
     env_fake = {"KAFKA_TTS_FAKE_WORKER": fake_worker} if fake_worker else {}
@@ -285,7 +285,7 @@ def start(kind: str, tmp_path: Path, monkeypatch=None, *, worker: tuple = ("--st
         command.append("--server")
     command += ["--python", sys.executable, str(script), *worker, "--port", "0", "--log", str(state / "server.log"),
                 "--lexicon", str(LEXICON)]
-    if checkpoint is not None:
+    if checkpoint is not None and "--checkpoint" not in worker:
         command += ["--checkpoint", str(checkpoint)]
     if piper:
         command += ["--piper", str(VOICE)]

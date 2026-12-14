@@ -43,7 +43,11 @@ pub fn rate_to_speed(rate: i64) -> f64 {
 
 /// Python's `repr()` of a string, for the log.
 pub fn py_repr(text: &str) -> String {
-    let quote = if text.contains('\'') && !text.contains('"') { '"' } else { '\'' };
+    let quote = if text.contains('\'') && !text.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
     let mut out = String::new();
     out.push(quote);
     for c in text.chars() {
@@ -98,7 +102,8 @@ impl FrameEnd {
             self.buf.extend_from_slice(&data[i..end]);
             i = end;
             if self.buf.len() == 4 {
-                let length = u32::from_le_bytes([self.buf[0], self.buf[1], self.buf[2], self.buf[3]]);
+                let length =
+                    u32::from_le_bytes([self.buf[0], self.buf[1], self.buf[2], self.buf[3]]);
                 self.buf.clear();
                 if length == 0 {
                     self.done = true;
@@ -123,22 +128,32 @@ impl Writer {
         let failed = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel::<Vec<u8>>();
         let f = failed.clone();
-        let thread = std::thread::Builder::new().name("kafkatts-writer".into()).spawn(move || {
-            for data in rx {
-                if f.load(Ordering::SeqCst) {
-                    continue;
+        let thread = std::thread::Builder::new()
+            .name("kafkatts-writer".into())
+            .spawn(move || {
+                for data in rx {
+                    if f.load(Ordering::SeqCst) {
+                        continue;
+                    }
+                    if out.write_all(&data).and_then(|()| out.flush()).is_err() {
+                        f.store(true, Ordering::SeqCst);
+                    }
                 }
-                if out.write_all(&data).and_then(|()| out.flush()).is_err() {
-                    f.store(true, Ordering::SeqCst);
-                }
-            }
-        })?;
-        Ok(Writer { tx: Some(tx), failed, gone, thread: Some(thread) })
+            })?;
+        Ok(Writer {
+            tx: Some(tx),
+            failed,
+            gone,
+            thread: Some(thread),
+        })
     }
 
     fn write(&self, data: &[u8]) -> io::Result<()> {
         if self.failed.load(Ordering::SeqCst) {
-            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "the client hung up"));
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "the client hung up",
+            ));
         }
         if let Some(tx) = &self.tx {
             let _ = tx.send(data.to_vec());
@@ -171,19 +186,28 @@ fn watch_hangup(conn: &Conn) -> Arc<AtomicBool> {
     let gone = Arc::new(AtomicBool::new(false));
     if let Ok(mut s) = conn.stream.try_clone() {
         let g = gone.clone();
-        let _ = std::thread::Builder::new().name("kafkatts-hangup".into()).spawn(move || {
-            let mut buf = [0u8; 512];
-            loop {
-                match s.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(_) => continue,
-                    Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => continue,
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(_) => break,
+        let _ = std::thread::Builder::new()
+            .name("kafkatts-hangup".into())
+            .spawn(move || {
+                let mut buf = [0u8; 512];
+                loop {
+                    match s.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(_) => continue,
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                            ) =>
+                        {
+                            continue;
+                        }
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(_) => break,
+                    }
                 }
-            }
-            g.store(true, Ordering::SeqCst);
-        });
+                g.store(true, Ordering::SeqCst);
+            });
     }
     gone
 }
@@ -240,7 +264,11 @@ impl Supervisor {
             models,
             state_dir,
             voice: Mutex::new(Voice {
-                consistency: if consistency.is_empty() { settings::DEFAULT_CONSISTENCY.into() } else { consistency },
+                consistency: if consistency.is_empty() {
+                    settings::DEFAULT_CONSISTENCY.into()
+                } else {
+                    consistency
+                },
                 seed,
                 idle_auto: idle_unload_minutes.is_none(),
                 idle_minutes: idle_unload_minutes.unwrap_or(0.0),
@@ -263,9 +291,13 @@ impl Supervisor {
     /// Starts Piper's load and the worker's watch, each on a thread of its own.
     pub fn start(self: &Arc<Self>) {
         let piper = self.piper.clone();
-        let _ = std::thread::Builder::new().name("kafkatts-piper".into()).spawn(move || piper.load());
+        let _ = std::thread::Builder::new()
+            .name("kafkatts-piper".into())
+            .spawn(move || piper.load());
         let w = self.worker.clone();
-        let _ = std::thread::Builder::new().name("kafkatts-worker".into()).spawn(move || w.run());
+        let _ = std::thread::Builder::new()
+            .name("kafkatts-worker".into())
+            .spawn(move || w.run());
     }
 
     pub fn voice(&self) -> &'static str {
@@ -285,28 +317,51 @@ impl Supervisor {
             let spec = mm.active_spec();
             out.set("model_id", Json::from(spec.id.as_str()));
             out.set("model_name", Json::from(spec.name.as_str()));
-            out.set("downloading_model", mm.downloading_summary().unwrap_or(Json::Null));
+            out.set(
+                "downloading_model",
+                mm.downloading_summary().unwrap_or(Json::Null),
+            );
         }
         let (lines, last) = {
             let s = self.said.lock().unwrap_or_else(|e| e.into_inner());
             (s.lines_by_voice.clone(), s.last_line.clone())
         };
-        let since = self.started.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let since = self
+            .started
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
         let (consistency, seed) = {
             let v = self.voice_lock();
             (v.consistency.clone(), v.seed)
         };
         out.set("sample_rate", Json::from(SAMPLE_RATE));
         out.set("voice", Json::from(self.voice()));
-        out.set("piper", Json::obj().with("state", self.piper.state()).with("error", self.piper.error()));
+        out.set(
+            "piper",
+            Json::obj()
+                .with("state", self.piper.state())
+                .with("error", self.piper.error()),
+        );
         out.set("lines_by_voice", lines);
         out.set("last_line", last);
-        out.set("supervisor", Json::obj().with("pid", std::process::id()).with("since", since));
-        out.set("consistency", qwen.get("consistency").cloned().unwrap_or(Json::Str(consistency)));
+        out.set(
+            "supervisor",
+            Json::obj()
+                .with("pid", std::process::id())
+                .with("since", since),
+        );
+        out.set(
+            "consistency",
+            qwen.get("consistency")
+                .cloned()
+                .unwrap_or(Json::Str(consistency)),
+        );
         out.set("seed", qwen.get("seed").cloned().unwrap_or(Json::Int(seed)));
         out.set(
             "idle_unload_minutes",
-            qwen.get("idle_unload_minutes").cloned().unwrap_or(Json::Float(self.effective_idle_unload_minutes())),
+            qwen.get("idle_unload_minutes")
+                .cloned()
+                .unwrap_or(Json::Float(self.effective_idle_unload_minutes())),
         );
         out
     }
@@ -317,7 +372,11 @@ impl Supervisor {
             let v = self.voice_lock();
             (v.idle_auto, v.idle_minutes)
         };
-        if auto { settings::default_idle_unload_minutes(&cli::active_backend(&self.worker.argv())) } else { minutes }
+        if auto {
+            settings::default_idle_unload_minutes(&cli::active_backend(&self.worker.argv()))
+        } else {
+            minutes
+        }
     }
 
     pub fn voice_settings(&self) -> Json {
@@ -328,21 +387,45 @@ impl Supervisor {
             .with("seed", v.seed)
             .with("idle_unload_minutes", Json::Float(idle))
             .with("idle_unload_auto", v.idle_auto)
-            .with("presets", Json::Array(settings::CONSISTENCY_PRESET_ORDER.iter().map(|p| Json::from(*p)).collect()))
+            .with(
+                "presets",
+                Json::Array(
+                    settings::CONSISTENCY_PRESET_ORDER
+                        .iter()
+                        .map(|p| Json::from(*p))
+                        .collect(),
+                ),
+            )
     }
 
     fn post_worker_json(&self, path: &str, body: &Json) -> Option<Json> {
         let port = self.worker.live_port()?;
-        let (status, data) = worker::call(port, "POST", path, Some(body.dumps().as_bytes()), Duration::from_secs(5))?;
-        (status == 200).then(|| Json::parse(&String::from_utf8_lossy(&data)).ok()).flatten()
+        let (status, data) = worker::call(
+            port,
+            "POST",
+            path,
+            Some(body.dumps().as_bytes()),
+            Duration::from_secs(5),
+        )?;
+        (status == 200)
+            .then(|| Json::parse(&String::from_utf8_lossy(&data)).ok())
+            .flatten()
     }
 
-    pub fn set_voice_settings(&self, consistency: Option<&Json>, seed: Option<&Json>, idle: Option<&Json>) -> (u16, Json) {
+    pub fn set_voice_settings(
+        &self,
+        consistency: Option<&Json>,
+        seed: Option<&Json>,
+        idle: Option<&Json>,
+    ) -> (u16, Json) {
         let (cur_cons, cur_seed) = {
             let v = self.voice_lock();
             (v.consistency.clone(), v.seed)
         };
-        let cons = consistency.map_or(cur_cons.clone(), Json::py_str).trim().to_lowercase();
+        let cons = consistency
+            .map_or(cur_cons.clone(), Json::py_str)
+            .trim()
+            .to_lowercase();
         if !settings::is_preset(&cons) {
             let given = consistency.map_or(cur_cons.clone(), Json::py_str);
             return (
@@ -361,7 +444,12 @@ impl Supervisor {
             Some(s) => match s.py_int() {
                 Some(v) => v,
                 None => {
-                    return (400, Json::obj().with("ok", false).with("error", format!("invalid seed '{}'", s.py_str())));
+                    return (
+                        400,
+                        Json::obj()
+                            .with("ok", false)
+                            .with("error", format!("invalid seed '{}'", s.py_str())),
+                    );
                 }
             },
         };
@@ -374,7 +462,10 @@ impl Supervisor {
                 _ => {
                     return (
                         400,
-                        Json::obj().with("ok", false).with("error", format!("invalid idle_unload_minutes '{}'", v.py_str())),
+                        Json::obj().with("ok", false).with(
+                            "error",
+                            format!("invalid idle_unload_minutes '{}'", v.py_str()),
+                        ),
                     );
                 }
             },
@@ -409,8 +500,12 @@ impl Supervisor {
         } else {
             self.worker.set_argv(new_argv);
             if let Some(c) = chosen {
-                self.post_worker_json("/voice-settings", &Json::obj().with("idle_unload_minutes", Json::Float(c)));
-                self.log.info(&format!("updated idle_unload_minutes={c:.2} min on worker"));
+                self.post_worker_json(
+                    "/voice-settings",
+                    &Json::obj().with("idle_unload_minutes", Json::Float(c)),
+                );
+                self.log
+                    .info(&format!("updated idle_unload_minutes={c:.2} min on worker"));
             }
         }
         let parked = self.worker.parked();
@@ -430,7 +525,13 @@ impl Supervisor {
     /// Free VRAM now: end the worker, not just its model (its CUDA context and PyTorch's RAM go too).
     pub fn unload_vram(&self) -> (u16, Json) {
         let pid = self.worker.park("Free VRAM now", None);
-        (200, Json::obj().with("ok", true).with("state", "unloaded").with("ended_pid", pid))
+        (
+            200,
+            Json::obj()
+                .with("ok", true)
+                .with("state", "unloaded")
+                .with("ended_pid", pid),
+        )
     }
 
     /// Start a resting worker without a line (Kafka Doctor checks that the voice loads).
@@ -448,7 +549,11 @@ impl Supervisor {
             return Err(format!("model {} is not installed yet", spec.id));
         };
         mm.save_active_id(&spec.id);
-        let argv = cli::replace_worker_model_args(&self.worker.argv(), &local.display().to_string(), &spec.backend);
+        let argv = cli::replace_worker_model_args(
+            &self.worker.argv(),
+            &local.display().to_string(),
+            &spec.backend,
+        );
         self.worker.replace_argv(argv);
         self.worker.unpark(&format!("{} was picked", spec.id));
         self.log.info(&format!(
@@ -462,15 +567,31 @@ impl Supervisor {
 
     pub fn select_model(self: &Arc<Self>, model_id: &str) -> (u16, Json) {
         let Some(mm) = &self.models else {
-            return (400, Json::obj().with("ok", false).with("error", "model switching is not enabled in this mode"));
+            return (
+                400,
+                Json::obj()
+                    .with("ok", false)
+                    .with("error", "model switching is not enabled in this mode"),
+            );
         };
         let Some(spec) = mm.resolve_spec_by_id(model_id) else {
-            return (400, Json::obj().with("ok", false).with("error", format!("unknown model '{model_id}'")));
+            return (
+                400,
+                Json::obj()
+                    .with("ok", false)
+                    .with("error", format!("unknown model '{model_id}'")),
+            );
         };
         if mm.resolve_path(&spec).is_some() {
             let (ok, reason) = mm.check_activatable(&spec);
             if !ok {
-                return (400, Json::obj().with("ok", false).with("error", reason).with("models", mm.list_models()));
+                return (
+                    400,
+                    Json::obj()
+                        .with("ok", false)
+                        .with("error", reason)
+                        .with("models", Json::Array(mm.list_models())),
+                );
             }
             if mm.active_id().to_lowercase() == spec.id.to_lowercase() && self.worker.ready() {
                 return (
@@ -479,7 +600,7 @@ impl Supervisor {
                         .with("ok", true)
                         .with("action", "already_active")
                         .with("model", spec.id.as_str())
-                        .with("models", mm.list_models()),
+                        .with("models", Json::Array(mm.list_models())),
                 );
             }
             if let Err(e) = self.switch_to_model(&spec) {
@@ -491,7 +612,7 @@ impl Supervisor {
                     .with("ok", true)
                     .with("action", "switched")
                     .with("model", spec.id.as_str())
-                    .with("models", mm.list_models()),
+                    .with("models", Json::Array(mm.list_models())),
             );
         }
         if spec.id.starts_with("hf:") {
@@ -499,23 +620,35 @@ impl Supervisor {
                 400,
                 Json::obj()
                     .with("ok", false)
-                    .with("error", format!("model {} is not downloaded yet; use /hf/download first", spec.repo))
-                    .with("models", mm.list_models()),
+                    .with(
+                        "error",
+                        format!(
+                            "model {} is not downloaded yet; use /hf/download first",
+                            spec.repo
+                        ),
+                    )
+                    .with("models", Json::Array(mm.list_models())),
             );
         }
         let me = Arc::downgrade(self);
         let (ok, msg) = mm.start_download(
-            &spec,
-            Box::new(move |ready: ModelSpec| {
+            spec.clone(),
+            Some(Box::new(move |ready: ModelSpec| {
                 if let Some(sup) = me.upgrade()
                     && let Err(e) = sup.switch_to_model(&ready)
                 {
                     sup.log.error(&e);
                 }
-            }),
+            })),
         );
         if !ok {
-            return (409, Json::obj().with("ok", false).with("error", msg).with("models", mm.list_models()));
+            return (
+                409,
+                Json::obj()
+                    .with("ok", false)
+                    .with("error", msg)
+                    .with("models", Json::Array(mm.list_models())),
+            );
         }
         (
             202,
@@ -524,23 +657,40 @@ impl Supervisor {
                 .with("action", "downloading")
                 .with("message", msg)
                 .with("model", spec.id.as_str())
-                .with("models", mm.list_models()),
+                .with("models", Json::Array(mm.list_models())),
         )
     }
 
     pub fn delete_model(&self, model_id: &str) -> (u16, Json) {
         let Some(mm) = &self.models else {
-            return (400, Json::obj().with("ok", false).with("error", "model management is not enabled in this mode"));
+            return (
+                400,
+                Json::obj()
+                    .with("ok", false)
+                    .with("error", "model management is not enabled in this mode"),
+            );
         };
         let (ok, msg) = mm.delete_model(model_id);
-        (if ok { 200 } else { 400 }, Json::obj().with("ok", ok).with("message", msg).with("models", mm.list_models()))
+        (
+            if ok { 200 } else { 400 },
+            Json::obj()
+                .with("ok", ok)
+                .with("message", msg)
+                .with("models", Json::Array(mm.list_models())),
+        )
     }
 
     pub fn said(&self, voice: &str, text: &str) {
         let mut s = self.said.lock().unwrap_or_else(|e| e.into_inner());
-        let n = s.lines_by_voice.get(voice).and_then(Json::py_int).unwrap_or(0);
+        let n = s
+            .lines_by_voice
+            .get(voice)
+            .and_then(Json::py_int)
+            .unwrap_or(0);
         s.lines_by_voice.set(voice, Json::Int(n + 1));
-        let at = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+        let at = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64());
         s.last_line = Json::obj()
             .with("voice", voice)
             .with("at", Json::Float(super::pyjson::py_round(at, 1)))
@@ -560,7 +710,10 @@ impl Supervisor {
         match method.as_str() {
             "GET" | "POST" => {}
             other => {
-                let _ = conn.send(&http::error_response(501, &format!("Unsupported method ({})", py_repr(other))));
+                let _ = conn.send(&http::error_response(
+                    501,
+                    &format!("Unsupported method ({})", py_repr(other)),
+                ));
                 let _ = conn.stream.shutdown(Shutdown::Write);
                 return;
             }
@@ -581,7 +734,11 @@ impl Supervisor {
         if let Some(held) = self.refusals.to_log(Instant::now()) {
             let h = &conn.request.headers;
             let opt = |v: Option<&str>| v.map_or("None".to_string(), py_repr);
-            let more = if held > 0 { format!(" ({held} more refused since the last note)") } else { String::new() };
+            let more = if held > 0 {
+                format!(" ({held} more refused since the last note)")
+            } else {
+                String::new()
+            };
             self.log.warning(&format!(
                 "refused {method} {route} (Host {}, Origin {}): {reason}{more}",
                 opt(h.get("Host")),
@@ -600,7 +757,11 @@ impl Supervisor {
             "/health" => {
                 let health = self.health();
                 if guard::from_browser(&conn.request.headers) {
-                    let _ = conn.send(&http::json_response(200, &guard::health_for_page(&health), true));
+                    let _ = conn.send(&http::json_response(
+                        200,
+                        &guard::health_for_page(&health),
+                        true,
+                    ));
                 } else {
                     conn.send_json(200, &health);
                 }
@@ -609,9 +770,12 @@ impl Supervisor {
             "/models" => {
                 let hw = detect_hardware(self.models_dir().as_deref());
                 let body = match &self.models {
-                    None => Json::obj().with("models", Json::Array(vec![])).with("active_id", Json::Null).with("hardware", hw),
+                    None => Json::obj()
+                        .with("models", Json::Array(vec![]))
+                        .with("active_id", Json::Null)
+                        .with("hardware", hw),
                     Some(mm) => Json::obj()
-                        .with("models", mm.list_models())
+                        .with("models", Json::Array(mm.list_models()))
                         .with("active_id", mm.active_id())
                         .with("hardware", hw),
                 };
@@ -621,18 +785,41 @@ impl Supervisor {
                 let qs = http::parse_qs(conn.request.query());
                 let first = |name: &str| qs.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
                 let q = first("q").unwrap_or_default();
-                let limit = first("limit").and_then(|l| Json::Str(l).py_int()).unwrap_or(15);
+                let limit = first("limit")
+                    .and_then(|l| Json::Str(l).py_int())
+                    .unwrap_or(15);
                 let mm = self.models.as_ref();
                 let hw = detect_hardware(self.models_dir().as_deref());
                 let installed = mm.map(|m| m.installed_hf_repos()).unwrap_or_default();
                 let active_repo = mm.map(|m| m.active_spec().repo.clone());
                 let dl = mm.and_then(|m| m.downloading_summary());
-                let dl_repo = dl.as_ref().and_then(|d| d.get("repo")).and_then(Json::as_str).map(str::to_string);
-                let dl_pct = dl.as_ref().and_then(|d| d.get("pct")).filter(|p| p.truthy()).and_then(Json::py_int).unwrap_or(0);
-                match models::search_hf_models(&q, &hw, limit, &installed, active_repo.as_deref(), dl_repo.as_deref(), dl_pct) {
+                let dl_repo = dl
+                    .as_ref()
+                    .and_then(|d| d.get("repo"))
+                    .and_then(Json::as_str)
+                    .map(str::to_string);
+                let dl_pct = dl
+                    .as_ref()
+                    .and_then(|d| d.get("pct"))
+                    .filter(|p| p.truthy())
+                    .and_then(Json::py_int)
+                    .unwrap_or(0);
+                match models::search_hf_models(
+                    &q,
+                    &hw,
+                    limit,
+                    &installed,
+                    active_repo.as_deref(),
+                    dl_repo.as_deref(),
+                    dl_pct,
+                ) {
                     Ok(results) => conn.send_json(
                         200,
-                        &Json::obj().with("ok", true).with("query", q).with("hardware", hw).with("results", Json::Array(results)),
+                        &Json::obj()
+                            .with("ok", true)
+                            .with("query", q)
+                            .with("hardware", hw)
+                            .with("results", Json::Array(results)),
                     ),
                     Err(e) => conn.send_json(
                         502,
@@ -689,13 +876,22 @@ impl Supervisor {
     }
 
     fn post(self: &Arc<Self>, conn: &mut Conn, route: &str) {
-        let id_of = |req: &Json, key: &str| req.get(key).filter(|v| v.truthy()).map(Json::py_str).unwrap_or_default();
+        let id_of = |req: &Json, key: &str| {
+            req.get(key)
+                .filter(|v| v.truthy())
+                .map(Json::py_str)
+                .unwrap_or_default()
+        };
         match route {
             "/model" | "/model/delete" => match Self::read_json_body(conn, false) {
                 Err(e) => Self::bad(conn, e),
                 Ok(req) => {
                     let id = id_of(&req, "id");
-                    let (status, body) = if route == "/model" { self.select_model(&id) } else { self.delete_model(&id) };
+                    let (status, body) = if route == "/model" {
+                        self.select_model(&id)
+                    } else {
+                        self.delete_model(&id)
+                    };
                     conn.send_json(status, &body);
                 }
             },
@@ -713,7 +909,10 @@ impl Supervisor {
                 Err(e) => Self::bad(conn, e),
                 Ok(_) => {
                     let cancelled = self.models.as_ref().is_some_and(|m| m.cancel_download());
-                    conn.send_json(200, &Json::obj().with("ok", true).with("cancelled", cancelled));
+                    conn.send_json(
+                        200,
+                        &Json::obj().with("ok", true).with("cancelled", cancelled),
+                    );
                 }
             },
             "/voice-settings" => match Self::read_json_body(conn, false) {
@@ -730,7 +929,11 @@ impl Supervisor {
             "/unload" | "/wake" => match Self::read_json_body(conn, true) {
                 Err(e) => Self::bad(conn, e),
                 Ok(_) => {
-                    let (status, body) = if route == "/unload" { self.unload_vram() } else { self.wake() };
+                    let (status, body) = if route == "/unload" {
+                        self.unload_vram()
+                    } else {
+                        self.wake()
+                    };
                     conn.send_json(status, &body);
                 }
             },
@@ -760,15 +963,20 @@ impl Supervisor {
             return;
         }
         let body = conn.read_body(length as usize);
-        let request = String::from_utf8(body.clone()).ok().and_then(|t| Json::parse(&t).ok());
-        let parsed = request.as_ref().filter(|r| r.as_object().is_some()).and_then(|r| {
-            let text = r.get("text").map_or(String::new(), Json::py_str);
-            let rate = match r.get("rate") {
-                None => Some(0),
-                Some(v) => v.py_int(),
-            }?;
-            Some((text, rate))
-        });
+        let request = String::from_utf8(body.clone())
+            .ok()
+            .and_then(|t| Json::parse(&t).ok());
+        let parsed = request
+            .as_ref()
+            .filter(|r| r.as_object().is_some())
+            .and_then(|r| {
+                let text = r.get("text").map_or(String::new(), Json::py_str);
+                let rate = match r.get("rate") {
+                    None => Some(0),
+                    Some(v) => v.py_int(),
+                }?;
+                Some((text, rate))
+            });
         let Some((text, rate)) = parsed else {
             conn.send_json(400, &Json::obj().with("error", "bad JSON"));
             return;
@@ -803,7 +1011,8 @@ impl Supervisor {
             if self.piper.state() != "ready" {
                 // Qwen failed before any audio, and no Piper to take it
                 if !headers_sent {
-                    let mut body = Json::obj().with("error", "Qwen3-TTS failed and the Piper voice is not ready");
+                    let mut body = Json::obj()
+                        .with("error", "Qwen3-TTS failed and the Piper voice is not ready");
                     body.merge(&self.health());
                     conn.send_json(503, &body);
                 }
@@ -825,7 +1034,12 @@ impl Supervisor {
             Said::Samples(0)
         } else {
             let w = &writer;
-            self.piper.say(&clean, rate_to_speed(rate), &mut |frame| w.write(frame), &|| w.alive())
+            self.piper.say(
+                &clean,
+                rate_to_speed(rate),
+                &mut |frame| w.write(frame),
+                &|| w.alive(),
+            )
         };
         let shown = py_repr(&first_chars(&text, 80));
         match said {
@@ -839,12 +1053,17 @@ impl Supervisor {
                     started.elapsed().as_secs_f64() * 1000.0
                 ));
             }
-            Said::Cancelled => self.log.info(&format!("line {shown} stopped by the client")),
+            Said::Cancelled => self
+                .log
+                .info(&format!("line {shown} stopped by the client")),
             Said::Failed(why) => {
-                self.log.error(&format!("line {shown} failed in Piper: {why}"));
+                self.log
+                    .error(&format!("line {shown} failed in Piper: {why}"));
                 if self.piper.needs_restart() {
                     let piper = self.piper.clone();
-                    let _ = std::thread::Builder::new().name("kafkatts-piper".into()).spawn(move || piper.load());
+                    let _ = std::thread::Builder::new()
+                        .name("kafkatts-piper".into())
+                        .spawn(move || piper.load());
                 }
             }
         }
@@ -855,7 +1074,13 @@ impl Supervisor {
     /// audio, so until then Piper can still take the line. Returns (outcome, whether the headers went out):
     /// "said"; "stopped" (the bridge hung up); "broken" (the worker failed after audio had gone out); or why it
     /// failed before any audio. The line is put on record just before the end frame goes on to the bridge.
-    fn relay(&self, conn: &mut Conn, gone: &Arc<AtomicBool>, body: &[u8], text: &str) -> (String, bool) {
+    fn relay(
+        &self,
+        conn: &mut Conn,
+        gone: &Arc<AtomicBool>,
+        body: &[u8],
+        text: &str,
+    ) -> (String, bool) {
         let started = Instant::now();
         let Some(port) = self.worker.live_port() else {
             return ("no answer: the worker is not running".into(), false);
@@ -890,23 +1115,36 @@ impl Supervisor {
                 break format!("no audio within {:.0} s", self.t.first_audio.as_secs_f64());
             }
             if writer.is_some() && now.duration_since(last) > self.t.stall {
-                self.log.error(&format!("Qwen3-TTS stalled for {:.0} s in a line", self.t.stall.as_secs_f64()));
+                self.log.error(&format!(
+                    "Qwen3-TTS stalled for {:.0} s in a line",
+                    self.t.stall.as_secs_f64()
+                ));
                 break "broken".into();
             }
-            let alive = writer.as_ref().map_or(!gone.load(Ordering::SeqCst), Writer::alive);
+            let alive = writer
+                .as_ref()
+                .map_or(!gone.load(Ordering::SeqCst), Writer::alive);
             if !alive {
                 break "stopped".into();
             }
             let (chunk, why): (&[u8], String) = match sock.read(&mut buf) {
                 Ok(n) => (&buf[..n], "it closed the line".into()),
-                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => {
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock
+                            | io::ErrorKind::TimedOut
+                            | io::ErrorKind::Interrupted
+                    ) =>
+                {
                     continue;
                 }
                 Err(e) => (&[][..], e.to_string()),
             };
             if chunk.is_empty() {
                 if writer.is_some() {
-                    self.log.error(&format!("Qwen3-TTS ended a line without its end ({why})"));
+                    self.log
+                        .error(&format!("Qwen3-TTS ended a line without its end ({why})"));
                     break "broken".into();
                 }
                 break format!("no audio: {why}");
