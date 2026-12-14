@@ -142,7 +142,7 @@ pub fn hann() -> Vec<f32> {
         .collect()
 }
 
-/// torchaudio's `melscale_fbanks(513, 0, 12000, 100, 24000, norm=None, mel_scale="htk")`, as [bin][mel].
+/// torchaudio's `melscale_fbanks(513, 0, 12000, 100, 24000, norm=None, mel_scale="htk")`, indexed `[bin][mel]`.
 pub fn mel_filterbank() -> Vec<[f32; N_MELS]> {
     let hz_to_mel = |f: f64| 2595.0 * (1.0 + f / 700.0).log10();
     let mel_to_hz = |m: f64| 700.0 * (10f64.powf(m / 2595.0) - 1.0);
