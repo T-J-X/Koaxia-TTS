@@ -47,6 +47,8 @@ and `HERO:BEGIN..HERO:END` blocks, made better, not replaced.
 - The owner is hands-off: review your own work with the skills in `SKILLS.md`. Ask the owner only for what they
   alone can do (money, accounts, physical access such as live checks on their Windows PC with an RTX GPU).
 - No reward-driven, self-scoring or evaluator-loop prompt optimisation.
+- Push your branch at least hourly (WIP commits as TJX are fine): a usage-limit stop or a reclaimed container
+  must not lose work.
 - Scratch files go outside the repo. The model worker needs `NUMBA_CACHE_DIR` set or it hangs importing
   `librosa`.
 
