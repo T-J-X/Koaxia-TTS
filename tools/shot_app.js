@@ -11,6 +11,9 @@
  * (git-ignored). Each picture is DIR/<state>-<tab>.png. The Voice tab also gets DIR/<state>-voice-chat.png (a
  * conversation, typed and clicked through the real composer) and, when ready, DIR/ready-voice-speaking.png
  * (while she speaks); each scene checks what the tab did (the bubbles, the voice they name, Stop and Esc).
+ * The window is transparent round its rounded shell, so every PNG keeps its alpha; DIR/corners@2x.png shows
+ * the shell's four corners at 2x over a dark and a light desktop, and the run checks that the margin is clear
+ * and the corners are cut round.
  *
  * The page is served the way the exe serves it: from http://tauri.localhost/, with app/ui at the root and the
  * art listed in app/shell/ui-assets.txt from install/assets under assets/ (as app/shell/build.rs stages it).
@@ -174,11 +177,78 @@ async function main() {
         problems.push(`[${label}] the hero canvas is blank (lit ${stage.lit}, spread ${stage.spread})`);
       } else if (stage.motion) problems.push(`[${label}] the hero stage moves in a screenshot run`);
       const file = path.join(opts.out, `${label}.png`);
-      await page.screenshot({ path: file, animations: 'disabled' });
+      await page.screenshot({ path: file, animations: 'disabled', omitBackground: true });
       saved.push(file);
       if (tab === 'voice') await voiceScenes(page, state, label);
+      if (tab === 'voice' && state === 'ready') await cornerSheet(label);
     } catch (error) {
       problems.push(`[${label}] ${error.message.split('\n')[0]}`);
+    } finally {
+      await context.close();
+    }
+  }
+
+  // The rounded shell at 2x: its four corners over a dark and a light desktop, and checks on the alpha.
+  async function cornerSheet(label) {
+    const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: 2 });
+    try {
+      const page = await context.newPage();
+      await page.route('**/*', (route) => {
+        const file = fileFor(route.request().url(), patterns);
+        if (!file || !fs.existsSync(file)) return route.fulfill({ status: 404, body: '' });
+        const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+        return route.fulfill({ status: 200, contentType: type, body: fs.readFileSync(file) });
+      });
+      await page.goto(`${ORIGIN}/index.html?state=ready&tab=voice&shot=1`, { waitUntil: 'load' });
+      await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
+      await page.waitForTimeout(800);
+      const png = (await page.screenshot({ animations: 'disabled', omitBackground: true })).toString('base64');
+      const sheet = await context.newPage();
+      const result = await sheet.evaluate(async ({ png, w, h }) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${png}`;
+        await img.decode();
+        const full = document.createElement('canvas');
+        full.width = img.width; full.height = img.height;
+        const fx = full.getContext('2d');
+        fx.drawImage(img, 0, 0);
+        const scale = img.width / w;
+        const alpha = (x, y) => fx.getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1).data[3];
+        const checks = {
+          // The window's corners: past the shell and its shadow.
+          margin: [alpha(1, 1), alpha(w - 2, 1), alpha(1, h - 2), alpha(w - 2, h - 2)],
+          // Just inside the shell's box but outside its curve: only the soft shadow, never the shell.
+          cut: [alpha(14, 14), alpha(w - 15, 14), alpha(14, h - 15), alpha(w - 15, h - 15)],
+          inside: [alpha(40, 40), alpha(w - 41, h - 41), alpha(w / 2, h / 2)],
+        };
+        // The sheet: each corner (64px square) over a dark and a light desktop, drawn twice as large again.
+        const tile = 64 * scale;
+        const corners = [[0, 0], [img.width - tile, 0], [0, img.height - tile], [img.width - tile, img.height - tile]];
+        // Columns: top left, top right, bottom left, bottom right; rows: a dark and a light desktop.
+        const size = tile * 2;
+        const gap = 16;
+        const out = document.createElement('canvas');
+        out.width = size * 4 + gap * 5; out.height = size * 2 + gap * 3;
+        const ox = out.getContext('2d');
+        ox.imageSmoothingEnabled = false;
+        ox.fillStyle = '#7A7F8C';
+        ox.fillRect(0, 0, out.width, out.height);
+        ['#1E2230', '#E9EBEF'].forEach((desk, row) => corners.forEach(([cx, cy], col) => {
+          const x = gap + col * (size + gap);
+          const y = gap + row * (size + gap);
+          ox.fillStyle = desk;
+          ox.fillRect(x, y, size, size);
+          ox.drawImage(full, cx, cy, tile, tile, x, y, size, size);
+        }));
+        return { checks, sheet: out.toDataURL('image/png').split(',')[1] };
+      }, { png, w: WIDTH, h: HEIGHT });
+      const file = path.join(opts.out, 'corners@2x.png');
+      fs.writeFileSync(file, Buffer.from(result.sheet, 'base64'));
+      saved.push(file);
+      const { margin, cut, inside } = result.checks;
+      if (margin.some((a) => a > 2)) problems.push(`[${label}] the window's corners are not clear: alpha ${margin}`);
+      if (cut.some((a) => a > 96)) problems.push(`[${label}] the shell's corners are not cut round: alpha ${cut}`);
+      if (inside.some((a) => a !== 255)) problems.push(`[${label}] the shell is not opaque inside: alpha ${inside}`);
     } finally {
       await context.close();
     }
@@ -213,7 +283,7 @@ async function main() {
     check(await input.inputValue() === '', 'Down past the newest line does not clear the box');
     await page.waitForTimeout(300);   // the bubbles' entrance
     const chat = path.join(opts.out, `${state}-voice-chat.png`);
-    await page.screenshot({ path: chat, animations: 'disabled' });
+    await page.screenshot({ path: chat, animations: 'disabled', omitBackground: true });
     saved.push(chat);
 
     if (state !== 'ready') return;
@@ -224,7 +294,7 @@ async function main() {
     check(!(await page.isDisabled('#btn-stop')), 'Stop is not enabled while she speaks');
     await page.waitForTimeout(400);
     const speakingShot = path.join(opts.out, 'ready-voice-speaking.png');
-    await page.screenshot({ path: speakingShot, animations: 'disabled' });
+    await page.screenshot({ path: speakingShot, animations: 'disabled', omitBackground: true });
     saved.push(speakingShot);
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.body.classList.contains('is-speaking'));

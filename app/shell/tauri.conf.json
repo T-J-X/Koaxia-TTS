@@ -21,10 +21,11 @@
         "resizable": false,
         "maximizable": false,
         "decorations": false,
-        "shadow": true,
+        "transparent": true,
+        "shadow": false,
         "center": true,
         "focus": true,
-        "backgroundColor": "#070A14",
+        "backgroundColor": "#00000000",
         "dragDropEnabled": false
       }
     ],

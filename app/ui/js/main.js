@@ -371,10 +371,13 @@ function wireTooltips() {
       const room = $('window').getBoundingClientRect();
       const w = tip.offsetWidth;
       const h = tip.offsetHeight;
-      const left = Math.min(Math.max(8, box.left + box.width / 2 - w / 2), room.width - w - 8);
-      const below = box.bottom + 8 + h <= room.height - 8;
+      // In the shell's own coordinates (it sits in the window's transparent margin).
+      const x = box.left - room.left;
+      const y = box.top - room.top;
+      const left = Math.min(Math.max(8, x + box.width / 2 - w / 2), room.width - w - 8);
+      const below = y + box.height + 8 + h <= room.height - 8;
       tip.style.left = `${left}px`;
-      tip.style.top = `${below ? box.bottom + 8 : box.top - h - 8}px`;
+      tip.style.top = `${below ? y + box.height + 8 : y - h - 8}px`;
     }, delay);
   };
   // The pointer may move onto the hint without closing it (it can be read and hovered).
