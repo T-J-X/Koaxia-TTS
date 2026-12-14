@@ -122,7 +122,8 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
 - **2026-12-11. Commit hygiene is enforced by CI.** A hygiene job (`tools/hygiene.py`) runs on every PR: author
   and committer `TJX <TJX@Ngage.com>`, no trailers, no AI tool names or personal paths. Known exceptions are
   listed in `tools/hygiene-known-commits.txt` and nowhere else.
-- **2026-12-11. The three API merge commits are rewritten once, in C8.** The merges of #13, #15 and #19 carry
+- **2026-12-11. The three API merge commits are rewritten once, in C8.** (Superseded 2026-12-14: rewritten
+  earlier, by the merge orchestrator; see below.) The merges of #13, #15 and #19 carry
   the account's own email. After every cluster is merged and no cluster branch is open, C8 rewrites the phase
   branch's own commits as TJX (filter-repo) with one force-push, then #12 can leave draft. Until then they
   are waived in `tools/hygiene-known-commits.txt`. (Decided by the Phase 2 lead under the owner's "just do
@@ -173,6 +174,16 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   not the frame rate. This replaces the earlier 30 fps at rest and 60 fps while busy. Still in force: a still
   frame on a software renderer, the slow-renderer cap, and nothing running while hidden, minimised or with
   reduced motion.
+
+- **2026-12-14. The four API merge commits are rewritten now, by the merge orchestrator, not later by C8.**
+  Owner: "rewrite the three commits with my personal email", then chose "after C3 to C6 land". The four are
+  9376f25 (#13), d087fe6 (#15), f6061a7 (#19) and 03ad090 (#20). Once #34 (C3) and #36 (C6) are merged, the
+  merge orchestrator asks every session to stop pushing, rewrites the phase branch and every open cluster
+  branch (C8, R1, R4 and the C2, C5 and C7 follow-ups included) with one rule (author and committer of exactly
+  those four become `TJX <TJX@Ngage.com>`; nothing else changes), force-pushes each once and empties
+  `tools/hygiene-known-commits.txt`. Each session then hard-resets to its rewritten branch before it works
+  again; nothing is pushed from the old history. C8 drops its own rewrite step. This replaces the timing in
+  "rewritten once, in C8" (2026-12-11) and in "C8 starts early" (2026-12-14).
 
 ## Rulings between clusters
 
