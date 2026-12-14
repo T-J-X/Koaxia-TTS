@@ -13,10 +13,11 @@ window), in art pixels on the 1920x1080 art: centre x, centre y, radius x, radiu
 clockwise), seconds per turn, direction (1 or -1), the share of the ring the light covers, line width. This
 tool carries them over and goes further, from the mask:
 
-- A ring round her body is fitted to her: centred on her at its height, its radius 1.2 times as far as she
-  reaches at each angle round it (plus a little room), so it wraps close round her silhouette instead of
-  floating beside her. Its radius varies round the ring (a radius profile). Small quick rings round a limb
-  or a prop keep their plain shape.
+- A ring round her body is fitted to her: tilted across her body's local axis, centred on her at its height,
+  its radius 1.2 times as far as she reaches at each angle round it (plus a little room), so it wraps close
+  round her silhouette instead of floating beside her. Its radius varies round the ring (a radius profile).
+- A small quick ring round a limb or a prop is fitted to it too: tilted across the limb, centred on it and
+  sized to its thickness (fit_limb_ring).
 - Every thread weaves over and under her along its length ("front", see weave()): its main crossing of her
   in each half turn keeps its side, and the crossings of her arms, hands and props alternate from there.
 - The runway figure gets a true helix: one thread that climbs round her from her thighs to her shoulders,
@@ -38,6 +39,9 @@ tilt):
 
 Every thread also has "front": [[u0, u1], ...], where along it (in share of its angle from its start, 0..1)
 it is drawn over her; the rest is drawn under her. Its brightness still follows its near and far halves.
+A scene may have "occluders": [{"name", "points": [[x, y], ...]}], outlines (drawn by hand, roughly) of what
+lies in front of her body: an arm, a hand, a prop. A thread round her body passes under them on its near
+side, changing layer on the art's own edge nearby. The stage does not read them; they explain "front".
 
 A point at angle t (radians) of a ring: (cx, cy) + rotate(tilt) * (p(t) * rx * cos t, p(t) * ry * sin t).
 A helix at s in 0..1: the station ring at s, at angle t = 2 * pi * turns * s. sin t > 0 is the near half.
@@ -82,20 +86,38 @@ SCENES: dict[str, dict] = {
     },
     "studio": {
         "art": "kafka_hero_lace_mic.jpg", "focus": (0.71, 0.22),
+        "occluders": {
+            "right glove": [1468, 525, 1540, 520, 1570, 555, 1565, 630, 1530, 670, 1495, 655, 1470, 600],
+            "right arm": [1480, 385, 1560, 372, 1660, 430, 1705, 480, 1650, 505, 1590, 540, 1545, 520, 1520, 460],
+            "left glove": [1000, 565, 1060, 568, 1125, 590, 1120, 615, 1050, 615, 1000, 605],
+            "mic stand": [1157, 440, 1188, 440, 1192, 1080, 1153, 1080],
+        },
         "rings": "1340 570 320 52 8 13 1 0.32 4.4; 1320 420 260 45 -4 17 -1 0.26 3.6; "
                  "1605 445 70 20 -80 9 1 0.45 2.8; 1185 318 46 11 0 6 -1 0.5 2.6",
     },
     "studio_wow": {
         "art": "kafka_hero_lace_finger.jpg", "focus": (0.76, 0.26),
+        "occluders": {
+            "chair back": [1395, 395, 1470, 365, 1560, 390, 1640, 470, 1650, 900, 1350, 900, 1330, 560, 1360, 470],
+            "raised arm": [1030, 190, 1100, 180, 1150, 330, 1140, 520, 1110, 640, 1060, 640, 1040, 500, 1020, 330],
+        },
         "rings": "1410 700 390 64 -6 12 1 0.34 4.4; 1400 470 370 60 -2 15 -1 0.28 4.0; 1082 420 46 14 -5 7 1 0.5 2.8",
     },
     "studio_health": {
         "art": "kafka_hero_lace_exam.jpg", "focus": (0.75, 0.21),
+        "occluders": {
+            "pen arm": [1250, 305, 1335, 300, 1330, 430, 1300, 600, 1225, 610, 1215, 470, 1245, 420],
+            "left sleeve": [1540, 450, 1620, 440, 1700, 570, 1705, 750, 1690, 850, 1620, 840, 1580, 710, 1550, 570],
+        },
         "rings": "1450 655 285 50 4 14 1 0.32 4.4; 1455 480 270 46 5 18 -1 0.26 3.6; 1290 378 50 15 10 9 -1 0.45 2.8",
         "spot": "1362 462 15; 1428,345 1416,370 1405,388 1394,404 1382,420 1372,438 1365,452",
     },
     "studio_models": {
         "art": "kafka_hero_lace_runway.jpg", "focus": (0.75, 0.14),
+        "occluders": {
+            "left arm": [1350, 380, 1375, 380, 1360, 470, 1345, 580, 1290, 585, 1285, 520, 1320, 470],
+            "right arm": [1555, 380, 1580, 380, 1610, 470, 1650, 560, 1610, 575, 1590, 500, 1565, 450],
+        },
         "rings": "",
         # From her thighs (y 625) up to her shoulders (y 285), three turns round her.
         "helix": {"bottom": 625, "top": 285, "turns": 3.0, "period": 12.0, "dir": 1, "share": 0.3,
@@ -117,6 +139,29 @@ class Mask:
             self.size = alpha.size
             self.data = alpha.tobytes()
 
+    def with_scene(self, art: Path, occluders: dict[str, list[float]]) -> "Mask":
+        """Adds what lies in front of her body (polygons, art px) and the art's brightness, slightly blurred
+        (where a thread passes under an arm it changes layer on the arm's drawn edge)."""
+        from PIL import Image, ImageFilter
+
+        self.occluders = [[(pts[i], pts[i + 1]) for i in range(0, len(pts), 2)] for pts in occluders.values()]
+        with Image.open(art) as im:
+            self.luma = im.convert("L").filter(ImageFilter.GaussianBlur(1.5)).tobytes()
+        return self
+
+    def brightness(self, x: float, y: float) -> int:
+        w, h = self.size
+        xi, yi = min(max(int(x), 0), w - 1), min(max(int(y), 0), h - 1)
+        return self.luma[yi * w + xi]
+
+    def under(self, x: float, y: float) -> bool:
+        """Whether (x, y) is her, covered by something in front of her body (an arm, a hand, a prop)."""
+        return self.her(x, y) and any(inside(poly, x, y) for poly in getattr(self, "occluders", []))
+
+    def at_edge(self, x: float, y: float, reach: float = 16.0) -> bool:
+        """Whether (x, y) is within reach px of the outline of something in front of her."""
+        return any(edge_distance(poly, x, y) <= reach for poly in getattr(self, "occluders", []))
+
     def her(self, x: float, y: float) -> bool:
         w, h = self.size
         xi, yi = int(x), int(y)
@@ -137,6 +182,25 @@ class Mask:
                 break
             u += 2.0
         return last
+
+
+def inside(poly: list[tuple[float, float]], x: float, y: float) -> bool:
+    """Whether (x, y) is inside a polygon (even-odd rule)."""
+    hit = False
+    for (x0, y0), (x1, y1) in zip(poly, poly[1:] + poly[:1]):
+        if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
+            hit = not hit
+    return hit
+
+
+def edge_distance(poly: list[tuple[float, float]], x: float, y: float) -> float:
+    """How far (x, y) is from a polygon's outline."""
+    best = math.inf
+    for (x0, y0), (x1, y1) in zip(poly, poly[1:] + poly[:1]):
+        dx, dy = x1 - x0, y1 - y0
+        k = max(0.0, min(1.0, ((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy or 1.0)))
+        best = min(best, math.hypot(x - x0 - k * dx, y - y0 - k * dy))
+    return best
 
 
 # ---- Rings ----
@@ -263,11 +327,46 @@ def reach_round(ring: dict, mask: Mask, a: float, limit: float) -> float:
     return right * (1 + c) / 2 + left * (1 - c) / 2
 
 
+BODY_TILT_MAX = 15.0    # degrees either way: a body ring lies across her body's axis, which leans this much at most
+BODY_TURN_MAX = 6.0     # degrees: and at most this far from its WPF tilt (her arms and legs pull a seated pose's axis)
+LIMB_ROOM = 6.0         # art px between a limb's outline and the small ring round it
+LIMB_TURN_MAX = 25.0    # degrees: a limb ring turns at most this far from its WPF tilt (the window may catch her body)
+
+
+def body_tilt(mask: Mask, cx: float, cy: float) -> float | None:
+    """The tilt across her body's local axis at height cy: the line through her body's centre on the rows
+    60 px above to 60 px below (a least-squares fit), as degrees clockwise; None if she is not on enough of
+    those rows."""
+    rows = []
+    for d in range(-60, 61, 10):
+        line = body_line(mask, cy + d, cx)
+        if line:
+            rows.append((cy + d, line[0]))
+    if len(rows) < 7:
+        return None
+    my = sum(y for y, _ in rows) / len(rows)
+    mx = sum(x for _, x in rows) / len(rows)
+    slope = sum((y - my) * (x - mx) for y, x in rows) / sum((y - my) ** 2 for y, _ in rows)
+    return max(-BODY_TILT_MAX, min(BODY_TILT_MAX, math.degrees(math.atan(-slope))))
+
+
 def hug_ring(ring: dict, mask: Mask) -> dict | None:
-    """A body ring fitted to her: centred on her at its height, and at each angle HUG_K times as far out as
-    she reaches there plus HUG_ROOM px, so it wraps close round her silhouette instead of floating beside her.
-    It keeps its height, tilt and shape (ry to rx). None if it would not show round her (shows_round_her):
-    the ring then keeps its WPF fit."""
+    """A body ring fitted to her: tilted across her body's local axis (body_tilt, within BODY_TURN_MAX of its
+    WPF tilt, which holds the pose's viewing angle), centred on her at its
+    height, and at each angle HUG_K times as far out as she reaches there plus HUG_ROOM px, so it wraps close
+    round her silhouette instead of floating beside her. It keeps its height and shape (ry to rx). With its
+    WPF tilt if the fitted one would not show round her; None if neither does (the ring keeps its WPF fit)."""
+    tilt = body_tilt(mask, ring["cx"], ring["cy"])
+    if tilt is not None:
+        tilt = round(ring["tilt"] + max(-BODY_TURN_MAX, min(BODY_TURN_MAX, tilt - ring["tilt"])), 1)
+    for t in ([tilt] if tilt is not None else []) + [ring["tilt"]]:
+        fitted = fit_body_ring({**ring, "tilt": t}, mask)
+        if fitted:
+            return fitted
+    return None
+
+
+def fit_body_ring(ring: dict, mask: Mask) -> dict | None:
     limit = ring["rx"] * 1.5
     t = math.radians(ring["tilt"])
     right = mask.reach(ring["cx"], ring["cy"], ring["tilt"], 0.0, 1, limit)
@@ -302,7 +401,47 @@ def make_ring(spec: str, index: int, scene: str, mask: Mask) -> dict:
     }
     if ring["rx"] >= HUG_MIN_RX:
         ring = hug_ring(ring, mask) or ring
+    else:
+        ring = fit_limb_ring(ring, mask) or ring
     return ring
+
+
+def fit_limb_ring(ring: dict, mask: Mask) -> dict | None:
+    """A small ring round a limb or a prop fitted to it: tilted across the limb's axis (the long axis of her
+    outline within 1.6 radii of the ring's centre; the WPF tilt if that outline is not long, or turns more
+    than LIMB_TURN_MAX from it), centred across the limb, and 1.3 times its half-thickness plus LIMB_ROOM
+    wide. It keeps its shape (ry to rx). None if it would not show round her (the ring keeps its WPF fit)."""
+    cx, cy, r0 = ring["cx"], ring["cy"], ring["rx"]
+    reach = 1.6 * r0
+    pts = [(x, y) for x in range(int(cx - reach), int(cx + reach) + 1, 2)
+           for y in range(int(cy - reach), int(cy + reach) + 1, 2)
+           if (x - cx) ** 2 + (y - cy) ** 2 <= reach * reach and mask.her(x, y)]
+    if len(pts) < 20:
+        return None
+    mx = sum(x for x, _ in pts) / len(pts)
+    my = sum(y for _, y in pts) / len(pts)
+    sxx = sum((x - mx) ** 2 for x, _ in pts) / len(pts)
+    syy = sum((y - my) ** 2 for _, y in pts) / len(pts)
+    sxy = sum((x - mx) * (y - my) for x, y in pts) / len(pts)
+    spread = math.sqrt(max((sxx - syy) ** 2 + 4 * sxy * sxy, 0.0))
+    long_, short = (sxx + syy + spread) / 2, (sxx + syy - spread) / 2
+    tilt = ring["tilt"]
+    if long_ > 1.6 * max(short, 1e-6):
+        axis = math.degrees(0.5 * math.atan2(2 * sxy, sxx - syy))
+        across = (axis + 90 + 90) % 180 - 90
+        turn = (across - ring["tilt"] + 90) % 180 - 90
+        if abs(turn) <= LIMB_TURN_MAX:
+            tilt = round(ring["tilt"] + turn, 1)
+    t = math.radians(tilt)
+    right = mask.reach(cx, cy, tilt, 0.0, 1, 2 * r0, gap=8.0)
+    left = mask.reach(cx, cy, tilt, 0.0, -1, 2 * r0, gap=8.0)
+    if min(right, left) <= 0:
+        return None
+    shift = (right - left) / 2
+    rx = min(max(1.3 * (right + left) / 2 + LIMB_ROOM, 0.6 * r0), 1.6 * r0)
+    fitted = {**ring, "cx": round(cx + shift * math.cos(t), 1), "cy": round(cy + shift * math.sin(t), 1),
+              "tilt": tilt, "rx": round(rx, 1), "ry": round(ring["ry"] * rx / r0, 1)}
+    return None if shows_round_her(fitted, mask) else fitted
 
 
 # ---- The helix ----
@@ -409,7 +548,11 @@ def lap_of(thread: dict) -> float:
 
 
 def clean_change(thread: dict, u: float, mask: Mask, lap: float) -> bool:
-    """Whether the thread can change layer at u unseen: it and 1.25 widths + 3 px either side are outside her."""
+    """Whether the thread can change layer at u unseen: it and 1.25 widths + 3 px either side are outside her,
+    or it is near the outline of something in front of her (where it goes under an arm: the outline is drawn
+    roughly and the change sits on the art's edge within SNAP_PX of it)."""
+    if mask.at_edge(*point_at(thread, u)[:2], 2 * SNAP_PX):
+        return True
     du = (1.25 * thread["width"] + 3) / max(lap, 1.0)
     return not any(mask.her(*point_at(thread, min(max(u + k * du / 2, 0.0), 1.0))[:2]) for k in (-2, -1, 0, 1, 2))
 
@@ -432,7 +575,9 @@ def weave_problems(thread: dict, front: list[list[float]], mask: Mask, lap: floa
         if best[1] - best[0] < 3:
             continue
         near = h % 2 == 0
-        kept = sum(in_front(front, us[i]) == near for i in range(*best)) / (best[1] - best[0])
+        # (where something lies in front of her the thread passes under it, whichever side it is on)
+        own = [i for i in range(*best) if not mask.under(*point_at(thread, us[i])[:2])] or list(range(*best))
+        kept = sum(in_front(front, us[i]) == near for i in own) / len(own)
         if kept < 0.8:
             problems.append(f"half turn {h}: its main crossing keeps its side for only {kept:.0%}")
     for a, b in front:
@@ -448,12 +593,48 @@ def weave(thread: dict, mask: Mask) -> tuple[list[list[float]], list[str]]:
     """The thread's weave ("front") and what is wrong with it: over and under her (weave_round) if that
     changes layer cleanly, else the WPF window's near and far halves with clean changes where it can."""
     lap = lap_of(thread)
-    front = weave_round(thread, mask, 3 * thread["width"] + 8)
+    front = occlude(thread, weave_round(thread, mask, 3 * thread["width"] + 8), mask)
     problems = weave_problems(thread, front, mask, lap)
     if problems:
-        front = plain_halves(thread, mask, lap)
+        front = occlude(thread, plain_halves(thread, mask, lap), mask)
         problems = weave_problems(thread, front, mask, lap)
     return front, problems
+
+
+SNAP_PX = 14.0   # how far a change of layer may move to sit on an arm's drawn edge
+
+
+def occlude(thread: dict, front: list[list[float]], mask: Mask) -> list[list[float]]:
+    """Where the thread would be drawn over her but something lies in front of her body there (an arm, a
+    hand, a prop: the scene's occluders), a thread round her body passes under that instead: more than one
+    crossing on the near side. Each change of layer this makes moves to the strongest change of brightness in the art within
+    SNAP_PX along the thread, so it sits on the arm's drawn outline."""
+    if thread["kind"] == "ring" and thread["rx"] < HUG_MIN_RX:
+        return front   # a small ring wraps the limb or prop itself: it goes over it on its near side
+    n = int(WEAVE_STEPS * turns_of(thread))
+    pts = [point_at(thread, (i + 0.5) / n) for i in range(n)]
+    layer = [in_front(front, (i + 0.5) / n) for i in range(n)]
+    hidden = [layer[i] and mask.under(*pts[i][:2]) for i in range(n)]
+    if not any(hidden):
+        return front
+    step = max(lap_of(thread) / n, 1e-6)
+    k = max(1, int(SNAP_PX / step))
+    luma = [mask.brightness(*p[:2]) for p in pts]
+    for start, end in runs_of(hidden):
+        # Move each end of the hidden stretch to the art's edge nearby (but never past the stretch's middle)
+        mid = (start + end) // 2
+        best_start = max(range(max(1, start - k), min(mid, start + k) + 1), key=lambda j: abs(luma[j] - luma[j - 1]))
+        best_end = max(range(max(mid + 1, end - k), min(n - 1, end + k) + 1), key=lambda j: abs(luma[j] - luma[j - 1]))
+        for i in range(best_start, best_end):
+            if layer[i] or i in range(start, end):
+                layer[i] = False
+    spans = []
+    for m in range(n):
+        if layer[m] and (m == 0 or not layer[m - 1]):
+            spans.append([m / n, None])
+        if layer[m] and (m == n - 1 or not layer[m + 1]):
+            spans[-1][1] = (m + 1) / n
+    return [[round(a, 4), round(b, 4)] for a, b in spans]
 
 
 def weave_round(thread: dict, mask: Mask, min_gap: float) -> list[list[float]]:
@@ -542,7 +723,7 @@ def make_scene(scene: str) -> dict:
     art = spec["art"]
     clean = art.replace(".jpg", "_clean.jpg")
     mask_name = art.replace(".jpg", "_mask.png")
-    mask = Mask(ASSETS / mask_name)
+    mask = Mask(ASSETS / mask_name).with_scene(ASSETS / art, spec.get("occluders", {}))
     if mask.size != SIZE:
         raise ValueError(f"{mask_name}: {mask.size}, not {SIZE}")
     threads = [make_ring(r, i, scene, mask) for i, r in enumerate(s for s in spec["rings"].split(";") if s.strip())]
@@ -561,6 +742,9 @@ def make_scene(scene: str) -> dict:
         "scene": scene, "art": art, "clean": clean, "mask": mask_name,
         "size": list(SIZE), "focus": list(spec["focus"]), "threads": threads,
     }
+    if spec.get("occluders"):
+        out["occluders"] = [{"name": name, "points": [pts[i:i + 2] for i in range(0, len(pts), 2)]}
+                            for name, pts in spec["occluders"].items()]
     if "spot" in spec:
         head, *rest = spec["spot"].split(";")
         x, y, r = parse_numbers(head)

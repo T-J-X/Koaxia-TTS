@@ -199,14 +199,57 @@ def in_front(front, u):
     return any(a <= u < b for a, b in front)
 
 
+def occluders(data):
+    """What lies in front of her body in a scene: polygons [[(x, y), ...], ...] (art px)."""
+    return [[tuple(p) for p in o["points"]] for o in data.get("occluders", [])]
+
+
+def in_polygon(poly, x, y):
+    hit = False
+    for (x0, y0), (x1, y1) in zip(poly, poly[1:] + poly[:1]):
+        if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
+            hit = not hit
+    return hit
+
+
+def to_outline(poly, x, y):
+    best = math.inf
+    for (x0, y0), (x1, y1) in zip(poly, poly[1:] + poly[:1]):
+        dx, dy = x1 - x0, y1 - y0
+        k = max(0.0, min(1.0, ((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy or 1.0)))
+        best = min(best, math.hypot(x - x0 - k * dx, y - y0 - k * dy))
+    return best
+
+
+def body_thread(thread):
+    """A thread round her body (a body ring or the helix), not a small ring round a limb or a prop."""
+    return thread["kind"] == "helix" or thread["rx"] >= 150
+
+
+def drawn(thread, her, polys, steps=2000):
+    """What the stage draws along a thread: [(x, y, near half?, drawn over her?, on her?, under an occluder?)]."""
+    turns = thread["turns"] if thread["kind"] == "helix" else 1
+    out = []
+    for i in range(int(steps * turns)):
+        u = (i + 0.5) / int(steps * turns)
+        (x, y), t = point(thread, u)
+        on = her(x, y)
+        out.append((x, y, math.sin(t) > 0, in_front(thread["front"], u), on,
+                    on and body_thread(thread) and any(in_polygon(p, x, y) for p in polys)))
+    return out
+
+
 @pytest.mark.parametrize("scene", SCENES)
 def test_the_threads_weave_over_and_under_her(scene):
     """Each thread says where it is drawn over her ("front"). In every half turn its longest crossing of her
-    keeps its side (the near half's over her, the far half's under her) for at least 80%, and a thread round
-    her body changes layer only where it, and a little either side, is outside her (or the change would show
-    as a cut). Small rings round a limb may keep the WPF window's change at a ring end."""
+    keeps its side (the near half's over her, the far half's under her) for at least 80% of it, leaving out
+    where an arm, a hand or a prop lies in front of her (the scene's occluders: a thread round her body passes
+    under those). A thread round her body changes layer only where it, and a little either side, is outside
+    her (or the change would show as a cut), or on the outline of an occluder (where it goes under an arm).
+    Small rings round a limb may keep the WPF window's change at a ring end."""
     data = layout(scene)
     her = her_mask(data)
+    polys = occluders(data)
     for thread in data["threads"]:
         front = thread["front"]
         assert all(0 <= a < b <= 1 for a, b in front), f"{thread['id']}: bad intervals {front}"
@@ -215,7 +258,8 @@ def test_the_threads_weave_over_and_under_her(scene):
         steps = 300
         for h in range(int(round(2 * turns))):
             us = [(h + (i + 0.5) / steps) / (2 * turns) for i in range(steps)]
-            inside = [her(*point(thread, u)[0]) for u in us]
+            pts = [point(thread, u)[0] for u in us]
+            inside = [her(x, y) for x, y in pts]
             best, start = (0, 0), None
             for i, on in enumerate(inside + [False]):
                 if on and start is None:
@@ -225,10 +269,12 @@ def test_the_threads_weave_over_and_under_her(scene):
                     start = None
             if best[1] - best[0] < 3:
                 continue
+            own = [i for i in range(*best)
+                   if not (body_thread(thread) and any(in_polygon(p, *pts[i]) for p in polys))] or list(range(*best))
             near = h % 2 == 0
-            kept = sum(in_front(front, us[i]) == near for i in range(*best)) / (best[1] - best[0])
+            kept = sum(in_front(front, us[i]) == near for i in own) / len(own)
             assert kept >= 0.8, f"{scene}: {thread['id']} half turn {h} keeps its side for only {kept:.0%}"
-        if thread["kind"] == "ring" and thread["rx"] < 150:
+        if not body_thread(thread):
             continue
         pts = [point(thread, i / 720)[0] for i in range(721)]
         lap = sum(math.dist(pts[i], pts[i + 1]) for i in range(720))
@@ -237,26 +283,50 @@ def test_the_threads_weave_over_and_under_her(scene):
             for u in (a, b):
                 if u in (0.0, 1.0):
                     continue
+                x0, y0 = point(thread, u)[0]
+                if any(to_outline(p, x0, y0) <= 28 for p in polys):
+                    continue
                 for k in (-1, -0.5, 0, 0.5, 1):
                     x, y = point(thread, min(max(u + k * du, 0.0), 1.0))[0]
                     assert not her(x, y), f"{scene}: {thread['id']} changes layer inside her at {u}"
 
 
+@pytest.mark.parametrize("scene", SCENES)
+def test_where_an_arm_lies_in_front_of_her_the_thread_passes_under_it(scene):
+    """Checks the layers the stage draws (not the geometric halves): where an arm, a hand or a prop lies in
+    front of her (the scene's occluders), the near side of a thread round her body is drawn under it for at
+    least 75% (the change of layer sits on the arm's drawn edge, inside the rough outline)."""
+    data = layout(scene)
+    her = her_mask(data)
+    polys = occluders(data)
+    for thread in data["threads"]:
+        if not body_thread(thread):
+            continue
+        covered = [s for s in drawn(thread, her, polys) if s[2] and s[5]]
+        if covered:
+            under = sum(not s[3] for s in covered) / len(covered)
+            assert under >= 0.75, f"{scene}: {thread['id']} passes under her arms for only {under:.0%}"
+
+
 def test_the_threads_intertwine_with_her():
-    """Not rings floating beside her: in the app's scenes, threads pass under her arms and hands on their near
-    side or over them on their far side, beyond the plain near-over, far-under rule, where it shows (over
-    her silhouette), for at least 3% of their length."""
+    """Not rings floating beside her: in the app's scenes, at least four threads cross over her more than
+    once along their near side (over her body, under an arm or a prop, over her again)."""
     woven = []
     for scene in ("studio", "studio_wow", "studio_health", "studio_models"):
         data = layout(scene)
         her = her_mask(data)
+        polys = occluders(data)
         for thread in data["threads"]:
-            turns = thread["turns"] if thread["kind"] == "helix" else 1
-            us = [(i + 0.5) / 2000 for i in range(2000)]
-            shows = sum(
-                in_front(thread["front"], u) != (math.sin(2 * math.pi * turns * u) > 0) and her(*point(thread, u)[0])
-                for u in us
-            )
-            if shows >= 0.03 * len(us):
+            if not body_thread(thread):
+                continue
+            samples = drawn(thread, her, polys)
+            crossings, run = 0, 0
+            for s in samples + [(0, 0, False, False, False, False)]:
+                if s[3] and s[4]:
+                    run += 1
+                else:
+                    crossings += run >= 8
+                    run = 0
+            if crossings >= 2:
                 woven.append(thread["id"])
-    assert len(woven) >= 2, f"only {woven} weave visibly beyond the plain halves"
+    assert len(woven) >= 4, f"only {woven} cross over her more than once"
