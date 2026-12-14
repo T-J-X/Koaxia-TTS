@@ -56,13 +56,12 @@ function focusFirst() {
   else $('tray-items').focus();
 }
 
-/** Draws `view` (or what tray_state says) and hands the host its size (the card and its 10px margin). */
+/** Draws `view` (or what tray_state says) and hands the host its size (the rounded shell and its 12px margin). */
 async function open(view) {
   render(view || (await call('tray_state')));
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  const card = mode === 'confirm' ? $('confirm-card') : $('menu-card');
-  const box = card.getBoundingClientRect();
-  await call('tray_layout', { width: Math.ceil(box.width + 20), height: Math.ceil(box.height + 20) });
+  const box = $('tray-shell').getBoundingClientRect();
+  await call('tray_layout', { width: Math.ceil(box.width + 24), height: Math.ceil(box.height + 24) });
   focusFirst();
 }
 

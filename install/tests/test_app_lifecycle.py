@@ -104,12 +104,16 @@ def test_one_logon_task_starts_the_app_hidden_and_the_server_task_has_no_trigger
     task = function(COMMON, "Register-ServerTask")
     assert "-Trigger" not in task and "New-ScheduledTaskTrigger" not in task
     studio = function(COMMON, "Register-StudioTrayTask")
-    assert "-StartMinimized" in studio and "-AtLogOn" in studio
-    assert "Register-StudioTrayTask -Task $TrayTaskName -Script $studioPs1 -User $User" in INSTALL_PS1
+    # the Rust app (True Kafka TTS.exe), started hidden in the tray; helper-ui.ps1 stays in the kit, unregistered
+    assert "-Execute $Exe -Argument '--minimized'" in studio and "-AtLogOn" in studio
+    assert "Register-StudioTrayTask -Task $TrayTaskName -Exe $appExe -User $User" in INSTALL_PS1
     assert "Register-TrayTask -Task" not in INSTALL_PS1  # the Python tray program is no longer started
-    # the Start menu has one entry for the app; the old tray and Voice Studio entries are removed
-    assert "'True Kafka TTS.lnk'" in INSTALL_PS1
-    assert "foreach ($old in 'Kafka voice tray.lnk', 'True Kafka Voice Studio.lnk')" in INSTALL_PS1
+    # the Start menu has one entry for the app, pointing at the exe; every older entry goes by name first
+    assert "$AppShortcutName = 'True Kafka TTS.lnk'" in COMMON
+    shortcut = function(COMMON, "New-AppShortcut")
+    assert "$shortcut.TargetPath = $AppExe" in shortcut and "Set-ShortcutAppId $lnk $AppUserModelId" in shortcut
+    for old in ("Kafka voice tray.lnk", "True Kafka Voice Studio.lnk"):
+        assert f"'{old}'" in COMMON
 
 
 def test_the_server_starts_on_the_base_interpreter():

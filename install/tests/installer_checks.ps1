@@ -36,7 +36,7 @@ Check 'Find-FallbackToken runs' $true "($fb)"
 $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
 $old = (& python -c 'print("a b")' 2>&1 | ForEach-Object { "$_" }) -join ' '
 Write-Host "note: a double-quoted string through python -c here gives: $old"
-foreach ($name in 'PythonProbe', 'TorchProbe', 'PackagesProbe') {
+foreach ($name in 'PythonProbe', 'TorchProbe', 'PackagesProbe', 'VenvPinsProbe') {
     $code = (Get-Variable -Name $name).Value
     $out = (& python -c $code 2>&1 | ForEach-Object { "$_" }) -join ' '
     Check "$name reaches Python intact" (-not $code.Contains('"') -and $out -notmatch 'SyntaxError') $out
@@ -47,7 +47,7 @@ $quoted = @(Get-ChildItem -Path $install -Filter *.ps1 -Recurse | Where-Object {
 Check 'no python -c code with a double quote in the scripts' ($quoted.Count -eq 0) ($quoted -join ', ')
 # PowerShell names ignore case: Doctor's '$clsid = <registry value>' overwrote common.ps1's $Clsid, so
 # it compared the value with itself and always said the voice was ours.
-$settings = 'Clsid', 'TaskName', 'TrayTaskName', 'VoicesTokens', 'SettingsKey', 'BackupRoot', 'PythonProbe', 'TorchProbe', 'PackagesProbe', 'GpuLinePattern'
+$settings = 'Clsid', 'TaskName', 'TrayTaskName', 'VoicesTokens', 'SettingsKey', 'BackupRoot', 'PythonProbe', 'TorchProbe', 'PackagesProbe', 'VenvPinsProbe', 'VenvPins', 'GpuLinePattern'
 $clashes = @(Get-ChildItem -Path $install -Filter *.ps1 | Where-Object { $_.Name -ne 'common.ps1' } | ForEach-Object {
     $file = $_
     foreach ($name in $settings) {

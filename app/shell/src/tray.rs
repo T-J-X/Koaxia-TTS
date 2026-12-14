@@ -52,6 +52,8 @@ const RINGS: [(StateColour, &[u8]); 4] = [
 #[derive(Default)]
 pub struct TrayState {
     rings: Mutex<Vec<(StateColour, Image<'static>)>>,
+    /// The same rings at full size, for the window's taskbar and Alt+Tab icon.
+    full_rings: Mutex<Vec<(StateColour, Image<'static>)>>,
     /// Whether the icon is up (read from any thread: the icon itself is only touched on the main thread).
     shown: AtomicBool,
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -90,6 +92,42 @@ fn ring(colour: StateColour) -> Option<Image<'static>> {
     let px = tray_core::ICON_PX;
     let rgba = tray_core::downscale_rgba(image.rgba(), image.width(), image.height(), px);
     Some(Image::new_owned(rgba, px, px))
+}
+
+/// The window's taskbar and Alt+Tab icon: the ring of the state at full size (`Set-RingStateTheme`). Grey
+/// (before the first answer) keeps the icon the window has, as the WPF app did.
+///
+/// The poll and the making of the window both call this; one at a time, each reading the state as it is now,
+/// so a slower call can never put back an older colour.
+pub fn set_window_icon<R: Runtime>(app: &AppHandle<R>) {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _one = lock(&ONE_AT_A_TIME);
+    let colour = app.state::<HostState>().life.status().colour;
+    if colour == StateColour::Grey {
+        return;
+    }
+    let Some(w) = app.get_webview_window(host::MAIN) else {
+        return;
+    };
+    let Some(image) = full_ring(app, colour) else {
+        return;
+    };
+    if w.set_icon(image).is_ok() {
+        host::log(&format!("window icon: {}", tray_core::ring_name(colour)));
+    }
+}
+
+/// The ring for a state at full size (256 px), decoded once.
+fn full_ring<R: Runtime>(app: &AppHandle<R>, colour: StateColour) -> Option<Image<'static>> {
+    let state = app.state::<TrayState>();
+    let mut rings = lock(&state.full_rings);
+    if let Some((_, image)) = rings.iter().find(|(c, _)| *c == colour) {
+        return Some(image.clone());
+    }
+    let (_, bytes) = RINGS.iter().find(|(c, _)| *c == colour)?;
+    let image = Image::from_bytes(bytes).ok()?.to_owned();
+    rings.push((colour, image.clone()));
+    Some(image)
 }
 
 fn cached_ring<R: Runtime>(app: &AppHandle<R>, colour: StateColour) -> Option<Image<'static>> {
@@ -240,6 +278,7 @@ fn make_menu_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     .minimizable(false)
     .decorations(false)
     .transparent(true)
+    .background_color(tauri::window::Color(0, 0, 0, 0))
     .shadow(false)
     .always_on_top(true)
     .skip_taskbar(true)
