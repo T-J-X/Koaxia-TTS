@@ -86,17 +86,17 @@ Each fix is re-checked here when it lands.
 | Item | Routed to | Ruling | Fix (re-checked by C8) |
 | :-- | :-- | :-- | :-- |
 | Bug 1 (hero cap) | C7 | fix | #43 (`96a5b05`): every refresh draws uncapped, at rest and speaking; capped holds 30; the cap needs a 40-gap median over 25 ms; pacing tested at 60, 75, 120 and 144 Hz. Closed: merged at `8e89ac6` |
-| Bug 2 (download error) | C5 | fix | #44: the reason stays until the next action; a shot scene, route, field and catalogue tests. Code checked |
+| Bug 2 (download error) | C5 | fix | Closed: #44 merged at `37bf17c`. The reason stays until the next action; a shot scene, route, field and catalogue tests |
 | Bugs 3, 5, 6; the taskbar icon colour | C2 | fix | Closed: #40, merged at `934ad34`. Speech stops on every hide, Quit and close; the update check is kept until the page is up (it acts once C6's listener lands); no tray icon closes leaving the server; the window icon follows the ring. CI has no sound device, so stopping on hide is a live check |
-| Bugs 4, 7, 9; the intro bubble; Restart's amber | C3, follow-up PR | fix | pending |
+| Bugs 4, 7, 9; the intro bubble; Restart's amber | C3, follow-up PR | fix | Closed: #50 merged at `eb9fec7`. A Stop before `speak` answers is kept and sent; Ctrl+1..4 by `e.code`; `app://server` shows the words and dot only and says why when nothing could start it; the intro line; the page also takes the host's word for its visibility at boot |
 | Bug 8 (browser keys and menu) | C8 | fix | #42: browser keys off in both windows, no browser menu but in text fields. Reviewed, CI green; merges after #34 |
 | #34's shadow, corner check, idle check, conflict | C3, in #34 | fix | Closed: #34 merged (`ced0ca7` after the rewrite). The hairline is WPF's `#483EE6FF` exactly; the shadow is as close to WPF's as the 12 px margin allows (accepted); the corner check samples along each visible corner's curve; idle CPU transparent at most opaque plus one point |
 | #25's items | C4, before merge | fix | 57fdb43: the GPU tier's words when offline, a failed re-check resets rows, one Kafka Doctor launcher, the real port. "NVIDIA GPU" stays (accepted: the GPU voice is CUDA-only, as in WPF) |
-| C6's items | C6, in #36 | fix | #36 merged (`ddb4db3`): installer side done; re-audit of the updater below |
-| `PlayerName` default `Louie` | C3 | accepted change: no default ("Hi there", "You"); the HKLM fallback when HKCU is blank stays a gap to fix | pending |
+| C6's items | C6, in #36 | fix | #36 merged (`ddb4db3`). The updater re-audit (C8) found the banner line cut to half its words, a stale tooltip after Download update, Download re-enabled after 30 s (a second installer could race the first), no `CREATE_NEW_CONSOLE` for the update shell, a 45 s budget per phase not overall, and a tray check stuck if the page fails to boot: all fixed in #53, code checked, waiting to merge |
+| `PlayerName` default `Louie` | C3 | accepted change: no default ("Hi there", "You"); the HKLM fallback when HKCU is blank stays a gap to fix | Closed: #50 (`eb9fec7`), HKCU then HKLM, skipping blanks |
 | Remove's inline "Delete files?" | C5 | accepted if it is an explicit second click, reachable by keyboard and announced | #44: met |
 | Rest glow 0.35 and rim light 0.30 | C7 | accepted, with the owner's legibility change (threads 0.75 at rest) | - |
-| C6's ready banner sentence | C6 | keeps the WPF wording | pending |
+| C6's ready banner sentence | C6 | keeps the WPF wording | Done in #36; #53 lets it wrap to two lines so it is read whole |
 | WebView2 memory while hidden (about 450 to 480 MB) | C2, follow-up | not a WPF gap: invisible and `TrySuspend` on hide, the window closed after about 5 minutes hidden, with numbers | pending |
 
 ### Accepted changes (decided, not gaps)
@@ -157,6 +157,11 @@ menu, C4's WoW and Health checks, an update started mid-line).
   reviewed and green, waiting its turn. The four API merge commits were rewritten as TJX by the merge orchestrator
   (`tools/hygiene-known-commits.txt` is empty); `tools/hygiene.py` lets through only the two placeholder user names of
   `server/tests/test_guard.py`.
+- 2026-12-14 (late): C5's #44 and C3's #50 merged and closed; C6's updater re-audited (fixes in #53). A suspected
+  "page asleep while shown" was this audit's own test error (C2's WM_CLOSE step, merged ahead of step 1b, had left the
+  window in the tray) and is withdrawn; step 1b now shows the window first. Still real and with C2 (#51): WebView2's
+  document stays "visible" while the window is hidden, so only the page's own `wake(false)` stops it; #51 tells WebView2
+  and suspends it.
 
 ## Detail by area
 
