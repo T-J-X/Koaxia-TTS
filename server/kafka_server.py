@@ -385,9 +385,10 @@ def main(argv=None) -> int:
         backend.consistency = consistency
         backend.seed = seed
     elif args.backend == "luxtts":
-        from kafkatts.luxtts import LuxTTSBackend
+        from kafkatts.luxtts import LuxTTSBackend, short_reference
         boost_worker_priority()
-        backend = LuxTTSBackend(args.checkpoint, ref_audio=args.ref_audio, ref_text=args.ref_text,
+        lux_audio, lux_text = short_reference(args.ref_audio, args.ref_text)
+        backend = LuxTTSBackend(args.checkpoint, ref_audio=lux_audio, ref_text=lux_text,
                                 device=args.device, seed=seed)
         backend.consistency = consistency
     else:

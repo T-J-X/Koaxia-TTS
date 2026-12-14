@@ -1,8 +1,8 @@
 """Self-contained LuxTTS (distilled 4-step ZipVoice + 24 kHz Vocos) backend.
 
 Zero extra pip dependencies: uses the venv's existing PyTorch (CUDA/CPU), torchaudio,
-soundfile, and piper_tts's bundled espeak-ng phonemizer. Clones directly from the same
-reference clip (refs/kafka_ref_clean.wav + .txt) in ~300 ms and ~530 MB VRAM.
+soundfile, and piper_tts's bundled espeak-ng phonemizer. Clones from the short 4.75 s reference clip
+(refs/kafka_ref_short.wav + .txt, see short_reference) in ~300 ms and ~530 MB VRAM.
 """
 
 from __future__ import annotations
@@ -84,6 +84,24 @@ def _build_vocos_24k():
             return self.head(self.backbone(features))
 
     return Vocos24k()
+
+
+# LuxTTS clones Kafka from a 4 to 5 s clip (the owner's decision of 2026-12-14): the model's prompt is the
+# clip's frames, so a clip half as long roughly halves its CPU time. Qwen3-TTS keeps the 9.5 s clip.
+FULL_REFERENCE = "kafka_ref_clean.wav"
+SHORT_REFERENCE = "kafka_ref_short.wav"
+
+
+def short_reference(ref_audio: Optional[str], ref_text: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    """The clip and transcript LuxTTS uses: the kit's short clip (refs/kafka_ref_short.wav and its .txt) when it
+    was given the kit's 9.5 s clip and the short one sits beside it; any other clip as given."""
+    if not ref_audio or Path(ref_audio).name.lower() != FULL_REFERENCE:
+        return ref_audio, ref_text
+    short = Path(ref_audio).with_name(SHORT_REFERENCE)
+    text = short.with_suffix(".txt")
+    if not (short.is_file() and text.is_file()):
+        return ref_audio, ref_text
+    return str(short), text.read_text(encoding="utf-8-sig").strip()
 
 
 class LuxTTSBackend(Backend):

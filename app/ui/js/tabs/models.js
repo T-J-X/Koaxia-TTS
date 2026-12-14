@@ -206,7 +206,7 @@ export function mount(panel, frameApi) {
     el.hfProgress, el.hfStatus, el.results,
     make('p', { class: 'k-meta tone-muted hf-foot', text: 'Kafka speaks with Qwen3-TTS Base and LuxTTS models: they clone her from refs\\kafka_ref_clean.wav, so they can say Use. Other models need a new server backend first, so they are Download only.' }));
 
-  const reference = make('p', { class: 'card k-meta tone-muted reference-note', text: 'Every model clones Kafka from the bundled clip (refs\\kafka_ref_clean.wav). Only one model is loaded in VRAM at a time.' });
+  const reference = make('p', { class: 'card k-meta tone-muted reference-note', text: 'Qwen3-TTS clones Kafka from the bundled clip (refs\\kafka_ref_clean.wav), LuxTTS from its first 4.75 s (refs\\kafka_ref_short.wav). Only one model is loaded in VRAM at a time.' });
 
   panel.append(make('h2', { class: 'sr-only', text: title }), head, live, el.cardList, settings, hf, reference);
 

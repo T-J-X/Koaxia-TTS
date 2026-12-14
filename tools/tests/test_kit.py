@@ -48,6 +48,9 @@ FAKE_REPO_FILES = {
     "server/tests/test_x.py": "# not shipped",
     "server/lexicon.txt": "Louis = Louie\n",
     "refs/kafka_ref_clean.wav": "RIFF",
+    "refs/kafka_ref_clean.txt": "Before I joined the Stellaron Hunters, the nature of my work meant ...\n",
+    "refs/kafka_ref_short.wav": "RIFF",
+    "refs/kafka_ref_short.txt": "Before I joined the Stellaron Hunters, the nature of my work\n",
     "piper/en_US-kafka-medium.onnx": "onnx",
     "piper/en_US-kafka-medium.onnx.json": "{}",
     "outputs/sample.txt": "sample",
@@ -193,6 +196,17 @@ def test_missing_layout_and_markers_fail(built, tmp_path):
     f = failed(unpinned)
     assert any(name.startswith("fix 3") for name in f)
     assert "every lock entry has its wheel, and no stray wheels" in f
+
+
+def test_the_kit_carries_both_reference_clips(built, tmp_path):
+    """Qwen3-TTS clones from the 9.5 s clip, LuxTTS from the 4.75 s one: a kit without either fails."""
+    with zipfile.ZipFile(built) as z:
+        names = z.namelist()
+    for rel in ("refs/kafka_ref_clean.wav", "refs/kafka_ref_clean.txt", "refs/kafka_ref_short.wav",
+                "refs/kafka_ref_short.txt"):
+        assert f"{KIT_NAME}/{rel}" in names, rel
+        gone = rewrite(built, tmp_path / "gone.zip", drop={rel})
+        assert "layout: every required file is there" in failed(gone), rel
 
 
 def test_a_kit_without_the_app_fails(stand_ins, tmp_path, capfd):
