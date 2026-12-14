@@ -1,0 +1,144 @@
+# R4: LuxTTS in-process through ONNX and `ort`
+
+Cluster R4 of "After phase 2: everything in Rust that can be" (`docs/PHASE2_PLAN.md`), and `docs/RUST_PLAN.md`
+section 5. LuxTTS today is `server/kafkatts/luxtts.py`: a distilled 4-step ZipVoice (`server/kafkatts/zipvoice_arch/`)
+and a 24 kHz Vocos head, cloning from `refs/kafka_ref_clean.wav` and its transcript, with phonemes from piper's
+bundled espeak-ng. R4 runs the same model in Rust, with no Python in the speaking path, behind a switch. Nothing
+here changes the Python worker or the default engine.
+
+## What is in the tree
+
+| Piece | Where | What it does |
+| :-- | :-- | :-- |
+| Export | `tools/export_luxtts_onnx.py` | Writes `text_encoder.onnx`, `fm_decoder.onnx` (one solver step), `vocos.onnx` (to the complex spectrum), `tokens.txt` and `luxtts-onnx.json` from the kit's own checkpoint; `--verify` checks them against `LuxTTSBackend`; `--int8`; `--random-weights` when the real ones are not to hand |
+| Engine | `app/lux` (crate `kafka_lux`) | Loads ONNX Runtime at run time (`ort`, `load-dynamic`), runs the three graphs, the 4-step anchored Euler loop, the inverse STFT and the reference clip's mel features in Rust |
+| Phonemes | `server/kafkatts/phonemize_stdio.py`, `kafka_lux::phonemize` | espeak-ng in its own process (JSON lines over stdin and stdout); nothing GPL in the exe |
+| CLI | `lux-say` (`app/lux/src/bin/lux_say.rs`) | One line to a WAV; `--bench N` for latency and real-time factor |
+| Checks | `tools/tests/test_export_luxtts_onnx.py`, `app/lux/tests/parity.rs`, `server/tests/test_phonemize_stdio.py`, `.github/workflows/lux.yml` | Export against PyTorch; Rust against PyTorch stage by stage; the helper against the backend's phonemes; the real weights on Linux and Windows with samples |
+| Measuring | `tools/bench_luxtts.py`, `tools/compare_wavs.py` | The Python backend timed the same way; an objective distance between two takes |
+
+The graphs are split where k2-fsa's ZipVoice export splits them, with the same input and output names, so the
+engine also runs upstream's `text_encoder.onnx` and `fm_decoder.onnx` (Vocos must come from the export tool).
+
+## Licences
+
+- LuxTTS weights and code (YatharthS/LuxTTS): Apache-2.0 (the model card). Converting to ONNX and shipping the
+  result are allowed; keep the licence and a notice of the change with the files.
+- ZipVoice architecture (k2-fsa, in `server/kafkatts/zipvoice_arch/`): Apache-2.0.
+- The 24 kHz Vocos head: MIT.
+- `ort` (MIT or Apache-2.0), `rustfft` (MIT or Apache-2.0), ONNX Runtime and its DirectML build (MIT).
+- espeak-ng (GPL-3.0): only in its own process, as today (the helper runs on the kit's Python with piper's
+  bundled copy). The exe links nothing of it.
+
+## Gate 1: export (measured, real weights)
+
+`python tools/export_luxtts_onnx.py --checkpoint <LuxTTS> --out <dir> --verify --int8`, line "Hello there,
+Trailblazer. Shall we take a little walk?" (359 frames, 3.82 s), PyTorch CPU against ONNX Runtime CPU, same noise:
+
+| | Largest absolute error |
+| :-- | :-- |
+| Text condition | 8.9e-8 |
+| Mel features (solver output) | 2.9e-6 |
+| Audio (RMS 0.134) | 4.9e-4 |
+| Inverse STFT alone (numpy against `torch.istft`) | 2.4e-7 |
+
+Graph sizes: fm_decoder 479 MB, text_encoder 20 MB, vocos 54 MB (int8: 125, 8 and 14 MB). The test runs the same
+check on a tiny random model at 33, 359 and 1013 frames (all under 2e-6).
+
+Two traps the tool handles: the relative-position tables are built to 8000 frames before tracing (otherwise the
+trace rebuilds them from the example's length and bakes it in), and the check uses a freshly loaded backend
+(tracing leaves the exported model's state changed).
+
+## Gate 2: Rust inference (measured)
+
+Parity, Rust end to end against PyTorch, real weights, seed 1234 (`app/lux/tests/parity.rs`):
+
+| Stage | Largest absolute error |
+| :-- | :-- |
+| Reference mel (Rust STFT and filterbank against torchaudio) | 1.5e-4 |
+| Noise (Rust mt19937 and Box-Muller against `torch.randn`) | 4.8e-7: the same draw |
+| Text condition | 8.9e-8 |
+| Mel features | 8.9e-6 |
+| Audio | 6.9e-4 |
+
+So on the CPU the Rust engine says the same take as the Python backend: `compare_wavs.py` gives a log-mel
+correlation of 0.99999 and a mel-cepstral distortion of 0.25 dB. (A different seed, a different take of the
+same line, scores 55 dB and 0.55: the distance is frame by frame and only meaningful for the same seed.)
+
+Speed and memory, this container (4 vCPU Xeon at 2.3 GHz, shared; runs vary by about 40 %), same line, warm:
+
+| Engine | Median per line | Real-time factor | Peak RAM | Load |
+| :-- | :-- | :-- | :-- | :-- |
+| Python, PyTorch CPU (4 threads) | 3.66 s | 0.96 | 1.6 GB | 1.5 s |
+| Rust, ONNX Runtime CPU fp32 | 3.97 s | 1.04 | 1.1 GB | 1.6 s |
+| Rust, int8 (dynamic) | 3.44 s | 0.90 | 0.6 GB | 1.1 s |
+
+The CI runners' numbers (Linux and Windows, CPU, and a DirectML try on Windows) are in the `lux` workflow's job
+summary and the `lux-samples-*` artifacts.
+
+What the numbers say:
+
+- On the CPU the two engines do the same work (the same graph), so the same speed is expected. The gains are no
+  Python in the speaking path, about 0.5 GB less RAM, and ONNX Runtime's GPU providers.
+- The reference prompt dominates: every one of the 4 steps runs the decoder over prompt plus line, and the Kafka
+  clip is 9.5 s (892 frames). One step over 1251 frames takes about 1.2 s here; with a 4.5 s clip, about 0.57 s.
+  **A 4 to 5 s reference clip would roughly halve CPU time.** That changes the voice asset, so it is the owner's
+  call, after a listen.
+- int8 is not a drop-in: dynamic int8 drifts far (mel-cepstral distortion 18 dB, correlation 0.93; per-channel
+  MatMul-only 12.5 dB and 0.976) for a small gain in speed. The engine supports it (`--int8`), off by default;
+  whether it sounds as good is for a listen.
+- Piper-class (under 100 ms on the CPU) is out of reach for this model with this prompt; on a GPU the Python
+  path already takes about 300 ms a line.
+
+## Gate 3: text front end
+
+Phonemes stay with espeak-ng in its own process: `server/kafkatts/phonemize_stdio.py` on the kit's Python, using
+piper's bundled espeak-ng exactly as `LuxTTSBackend._text_to_ids` does (the test checks the strings are
+identical). The engine starts it once and asks it per line (`ProcessPhonemizer`); one line costs well under a
+millisecond of the line's time, the reference transcript about 0.1 to 0.2 s once at load. R1 already runs Piper in
+a process of its own (`server/kafkatts/piper_proc.py`); that process could answer phoneme requests too, so there
+is one GPL process, not two.
+
+A permissive replacement, looked at, not adopted:
+
+- OpenPhonemizer (BSD-3-Clause-Clear): a DeepPhonemizer model trained to give espeak-ng's IPA. Its checkpoint is a
+  PyTorch pickle (loading it runs code from the download), and it is a second model to ship and run. Its phoneme
+  error against espeak on our lines was not measured here. If measured later: the same lines through both, the
+  character error rate on the NFD strings the model reads, then a listen.
+- A dictionary (CMUdict, BSD-2-Clause) with ARPAbet to IPA rules: espeak's en-us IPA has symbols ARPAbet does not
+  (`ᵻ`, `ɚ`, `ɾ`, `ɐ`) and its own stress and punctuation, which the model was trained on; a mapping would
+  change what the model hears. Not recommended.
+
+## Gate 4: the hook for the Rust supervisor (R1)
+
+R1 (the supervisor branch) has not landed in the phase branch yet, so R4 delivers a library and a CLI. What
+R1 calls, behind its own switch (the ServerEngine switch, default `python`; an `onnx` value for LuxTTS):
+
+1. Engine data for `GET /models`: for the LuxTTS model, `kafka_lux::onnx_status(<LuxTTS folder>/onnx)`, which
+   serialises to `{"engine": "onnx", "ready": bool, "int8": bool, "missing": [...], "error": null}`. Put it beside
+   the model's `backend` ("luxtts") as `engines: {"python": {...}, "onnx": {...}}`, so the app shows it as data.
+2. Load (on activate or first line): `LuxEngine::load(folder, ref_wav, ref_phonemes, &EngineOptions { provider:
+   Provider::Auto, .. })`, with `ref_phonemes` from the phonemizer process for `refs/kafka_ref_clean.txt`. Its
+   `device()` says CPU, CUDA or DirectML for `/health`.
+3. A line: `engine.say(text, &mut phonemizer)` returns 24 kHz mono samples, `elapsed` and `speed()`, the same
+   fields the Python worker reports (`frames`, `first_audio_ms`, `speed`). Cut the samples into the server's
+   frames as the Piper relay does. A line needs `&mut` access (ONNX Runtime sessions run one call at a time): keep the
+   engine behind the worker's lock, as the Python backend's `lock`.
+4. Unload: drop the engine. That frees its sessions and their GPU memory; ONNX Runtime's library stays loaded.
+5. Failure: any `Err` falls back to Piper exactly as a dead Python worker does today.
+
+Where the files come from (to decide with R1): the kit already has PyTorch, so the installer or the first switch
+to `onnx` can run `tools/export_luxtts_onnx.py --checkpoint <LuxTTS folder> --out <LuxTTS folder>/onnx` once (about
+10 s plus loading). ONNX Runtime: the DirectML build (`onnxruntime.dll` and `DirectML.dll`, MIT, about 20 MB) beside
+the exe covers any DirectX 12 GPU and the CPU; the kit's Python already carries the CPU build (piper depends on
+`onnxruntime`), which `ORT_DYLIB_PATH` can point at.
+
+## What is left (owner, on the RTX PC)
+
+- GPU latency and VRAM: `lux-say --provider directml --bench 10` (and `--provider cuda` with a CUDA build of ONNX
+  Runtime) against `python tools/bench_luxtts.py --device cuda:0`: Python is about 300 ms a line and 530 MB.
+- A listen: the `lux-samples-linux` and `lux-samples-windows` artifacts (Python, Rust fp32, Rust int8 of one line),
+  and the same on the GPU, where the noise is drawn differently and only a listen can compare.
+- Whether to record a shorter reference clip (about 4 to 5 s) for twice the CPU speed.
+- That unloading frees VRAM as the Python worker's unload does (Task Manager's dedicated GPU memory before and
+  after).

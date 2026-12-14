@@ -19,7 +19,7 @@ pub mod phonemize;
 pub mod solver;
 pub mod tokens;
 
-pub use config::LuxConfig;
+pub use config::{LuxConfig, OnnxStatus, onnx_status};
 pub use engine::{Device, EngineOptions, LuxEngine, Provider, Synthesis};
 pub use phonemize::{Phonemizer, ProcessPhonemizer};
 

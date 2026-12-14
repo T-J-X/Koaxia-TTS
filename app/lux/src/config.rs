@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result};
 
@@ -87,6 +87,50 @@ impl LuxConfig {
     }
 }
 
+/// The graphs a model folder needs, by name; `_int8` variants are optional.
+pub const GRAPHS: [&str; 3] = ["text_encoder", "fm_decoder", "vocos"];
+
+/// What a supervisor reports about the ONNX engine for a LuxTTS folder (engine data for `GET /models`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OnnxStatus {
+    /// Always "onnx": the engine's name beside the Python worker's.
+    pub engine: &'static str,
+    /// Every fp32 graph, `tokens.txt` and a readable `luxtts-onnx.json` (or none, for upstream graphs).
+    pub ready: bool,
+    /// All three `*_int8.onnx` graphs are there too.
+    pub int8: bool,
+    /// Files that are missing, relative to the folder.
+    pub missing: Vec<String>,
+    /// Why the folder cannot be used, when a file is there but wrong.
+    pub error: Option<String>,
+}
+
+/// Looks at a folder made by `tools/export_luxtts_onnx.py` without loading anything.
+pub fn onnx_status(folder: &Path) -> OnnxStatus {
+    let mut missing: Vec<String> = GRAPHS
+        .iter()
+        .map(|g| format!("{g}.onnx"))
+        .chain(["tokens.txt".to_string()])
+        .filter(|f| !folder.join(f).is_file())
+        .collect();
+    missing.sort();
+    let int8 = GRAPHS
+        .iter()
+        .all(|g| folder.join(format!("{g}_int8.onnx")).is_file());
+    let error = if folder.is_dir() {
+        LuxConfig::load(folder).err().map(|e| e.to_string())
+    } else {
+        Some(format!("{} is not a folder", folder.display()))
+    };
+    OnnxStatus {
+        engine: "onnx",
+        ready: missing.is_empty() && error.is_none(),
+        int8,
+        missing,
+        error,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,6 +144,39 @@ mod tests {
         assert_eq!(cfg.num_steps, 4);
         assert_eq!(cfg.max_frames, 8000);
         assert_eq!(cfg.speed, 1.15);
+    }
+
+    #[test]
+    fn status_of_a_folder() {
+        let dir = std::env::temp_dir().join(format!("kafka-lux-status-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = onnx_status(&dir);
+        assert!(!s.ready && !s.int8 && s.error.is_none());
+        assert_eq!(
+            s.missing,
+            [
+                "fm_decoder.onnx",
+                "text_encoder.onnx",
+                "tokens.txt",
+                "vocos.onnx"
+            ]
+        );
+        for f in [
+            "text_encoder.onnx",
+            "fm_decoder.onnx",
+            "vocos.onnx",
+            "tokens.txt",
+        ] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        assert!(onnx_status(&dir).ready);
+        std::fs::write(dir.join("luxtts-onnx.json"), b"{not json").unwrap();
+        let s = onnx_status(&dir);
+        assert!(!s.ready && s.error.is_some());
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["engine"], "onnx");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(onnx_status(&dir).error.is_some());
     }
 
     #[test]
