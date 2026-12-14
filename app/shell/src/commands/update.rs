@@ -109,7 +109,8 @@ fn releases() -> Result<Value, String> {
         return answer.clone();
     }
     let answer = test_hooks::releases().unwrap_or_else(update::fetch_releases);
-    *last = Some((Instant::now(), answer.clone()));
+    // Only an answer is reused: after a failure the next check (a retry by hand) asks again.
+    *last = answer.is_ok().then(|| (Instant::now(), answer.clone()));
     answer
 }
 

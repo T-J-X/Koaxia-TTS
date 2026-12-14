@@ -151,7 +151,17 @@ def test_the_voice_registration_is_made_fresh():
     reg = function(COMMON, "Remove-KitVoiceRegistration")
     assert "if (\"$($token.GetValue('CLSID'))\" -ne $Clsid) { continue }" in reg  # only tokens that name the bridge
     assert "Copy-RegistryKey -From $backup -To $path" in reg   # the voicepack's voice is put back meanwhile
-    assert INSTALL.index("Remove-EarlierKits") < INSTALL.index("Set-ItemProperty $token -Name 'CLSID' -Value $Clsid")
+    # made fresh just before it is written again, so an install stopped earlier still leaves WoW a voice
+    step5 = INSTALL[INSTALL.index("# ---- 5. The COM class"):]
+    assert step5.index("Remove-KitVoiceRegistration") < step5.index("Set-ItemProperty $token -Name 'CLSID' -Value $Clsid")
+    assert "Remove-KitVoiceRegistration" not in function(COMMON, "Remove-EarlierKits").split("#")[0]
+
+
+def test_no_task_keeps_the_server_task():
+    # -NoTask leaves out only the app's logon task: the server task (no trigger) is what start-server.cmd runs
+    step4 = INSTALL[INSTALL.index("Write-GlitchStep 4 7"):INSTALL.index("# ---- 5. The COM class")]
+    register = step4.index("Register-ServerTask -Task $TaskName")
+    assert register < step4.index("if (-not $NoTask)")
 
 
 def test_the_exe_is_installed_signed_and_started_minimized():

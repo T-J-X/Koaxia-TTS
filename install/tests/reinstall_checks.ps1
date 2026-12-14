@@ -196,7 +196,9 @@ try {
     Check 'the models the app downloaded and the server settings are kept' ((Test-Path $downloaded) -and (Test-Path (Join-Path $data 'voice-settings.json')))
     Check 'the quit flag and the restarts record are gone' (-not (Test-Path (Join-Path $data 'app-quit.flag')) -and -not (Test-Path (Join-Path $data 'restarts.txt')))
     Check "the player's name is kept" ((Get-RegValue $hkcu 'PlayerName') -eq 'Reinstall Test')
-    Check "the voice's registration is gone (it is made fresh)" (-not (Test-Path $token) -and -not (Test-Path $classKey))
+    Check "the voice stays registered until install.ps1 step 5 makes it again (a stop before that leaves WoW a voice)" ((Test-Path $token) -and (Test-Path $classKey))
+    Remove-KitVoiceRegistration   # as install.ps1 step 5 does first
+    Check "the voice's registration is gone, made fresh by step 5" (-not (Test-Path $token) -and -not (Test-Path $classKey))
 
     # Then install.ps1 copies the app, makes the venv and the server again, and registers the tasks
     $appExe = Install-AppExe -Kit $kit -InstallDir $dir

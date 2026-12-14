@@ -405,7 +405,8 @@ async function boot() {
   wireVoiceMeter();
   wireTooltips();
   reducedMotion.addEventListener('change', () => (awake ? startPulses() : stopPulses()));
-  // The update banner hears the tray's Check for updates before ui_ready (when the host hands over one kept for it).
+  // The update banner listens for the tray's Check for updates before ui_ready: the host keeps one asked for while
+  // the window was being made and sends it then (C2, PR #40).
   const updatesHeard = updates.init().catch((err) => console.error('updates', err));
 
   const voiceInfo = call('voice_info').catch((err) => {

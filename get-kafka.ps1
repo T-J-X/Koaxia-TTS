@@ -275,6 +275,12 @@ try {
     if ($existingInstallDir -and ($env:KAFKA_FULL_KIT -ne '1') -and (Test-Path -LiteralPath $existingInstallDir)) {
         $hasVenvOk  = (Test-Path -LiteralPath (Join-Path $existingInstallDir 'venv\.kafka-ok')) -and (Test-Path -LiteralPath (Join-Path $existingInstallDir 'venv\Scripts\python.exe'))
         if ($hasVenvOk) {
+            # The interpreter the venv was made from must still be there (pyvenv.cfg's home), as Test-KeptVenv has it
+            $cfgLine = @(Get-Content -LiteralPath (Join-Path $existingInstallDir 'venv\pyvenv.cfg') -ErrorAction SilentlyContinue | Where-Object { "$_" -match '^\s*home\s*=' }) | Select-Object -First 1
+            $venvHome = ("$cfgLine" -replace '^\s*home\s*=\s*', '').Trim()
+            if (-not $venvHome -or -not (Test-Path -LiteralPath (Join-Path $venvHome 'python.exe'))) { $hasVenvOk = $false }
+        }
+        if ($hasVenvOk) {
             # The installer keeps the venv only when its packages are the kit's pins (install\common.ps1
             # $VenvPins, Test-KeptVenv; this is its copy): an older one is made again, from the full kit's wheels.
             $pins = [ordered]@{ 'torch' = '2.9.1+cu128'; 'torchaudio' = '2.9.1+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
