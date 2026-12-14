@@ -104,7 +104,7 @@ function meter(key, label) {
 
 function card(id) {
   const c = {
-    name: make('h4', { class: 'model-name' }),
+    name: make('h4', { class: 'model-name', id: `model-name-${id.replace(/[^\w-]/g, '_')}` }),
     badge: make('span', { class: 'k-label model-badge' }),
     spec: make('span', { class: 'k-meta model-spec' }),
     desc: make('p', { class: 'k-meta model-desc' }),
@@ -113,6 +113,8 @@ function card(id) {
     remove: make('button', { type: 'button', class: 'btn btn-sm btn-quiet model-remove', text: 'Remove', hidden: true, title: 'Delete downloaded model files to free disk space', dataId: id }),
     act: make('button', { type: 'button', class: 'btn btn-ghost btn-caps model-act', dataId: id }),
   };
+  c.remove.setAttribute('aria-describedby', c.name.id);
+  c.act.setAttribute('aria-describedby', c.name.id);
   c.track = make('span', { class: 'progress-track', role: 'progressbar', ariaValuemin: '0', ariaValuemax: '100' }, c.fill);
   c.progress = make('div', { class: 'progress', hidden: true }, c.track, c.progText);
   c.root = make('li', { class: 'card model-card', dataId: id },
@@ -184,7 +186,7 @@ export function mount(panel, frameApi) {
   el.showAll = make('input', { type: 'checkbox', id: 'hf-show-all' });
   el.hfFill = make('i', { class: 'progress-fill' });
   el.hfTrack = make('span', { class: 'progress-track', role: 'progressbar', ariaValuemin: '0', ariaValuemax: '100', ariaLabel: 'Download' }, el.hfFill);
-  el.hfProgText = make('p', { class: 'k-meta progress-text', id: 'hf-progress-text', role: 'status' });
+  el.hfProgText = make('p', { class: 'k-meta progress-text', id: 'hf-progress-text', ariaLive: 'polite' });
   el.hfCancel = make('button', { type: 'button', class: 'btn btn-sm btn-quiet', id: 'btn-hf-cancel', text: 'Cancel', title: 'Stop this download' });
   el.hfProgress = make('div', { class: 'hf-progress', hidden: true }, make('div', { class: 'progress' }, el.hfTrack, el.hfProgText), el.hfCancel);
   el.hfStatus = make('p', { class: 'k-meta tone-muted hf-status', id: 'hf-status', role: 'status', text: 'Search to see which models run well on this PC.' });
@@ -341,7 +343,12 @@ function drawCards(panel) {
     for (const t of confirming.values()) clearTimeout(t);
     confirming.clear();
     el.cards.clear();
+    const had = el.cardList.contains(document.activeElement) ? document.activeElement.dataset.id : null;
     el.cardList.replaceChildren(...ids.map(card));
+    if (had != null) {
+      const c = el.cards.get(had) || el.cards.values().next().value;
+      if (c) queueMicrotask(() => (c.act.disabled ? c.root.querySelector('button:not(:disabled):not([hidden])') || el.freeVram : c.act).focus());
+    }
   }
   for (const m of panel.cards) {
     const c = el.cards.get(m.id);
@@ -399,7 +406,7 @@ async function removeModel(id, button) {
   if (!confirming.has(id)) {
     button.textContent = 'Delete files?';
     button.classList.add('is-confirming');
-    button.setAttribute('aria-label', `Delete the downloaded files for ${cardName(id)} to free disk space? Press again to delete.`);
+    setLine(el.note, { text: `Delete the downloaded files for ${cardName(id)}? Press again to delete.`, tone: 'warn' }, 'k-meta models-note');
     confirming.set(id, setTimeout(() => resetRemove(id, button), CONFIRM_MS));
     return;
   }
@@ -419,7 +426,6 @@ function resetRemove(id, button) {
   confirming.delete(id);
   button.textContent = 'Remove';
   button.classList.remove('is-confirming');
-  button.removeAttribute('aria-label');
 }
 
 function afterCardAction(r) {
@@ -514,6 +520,7 @@ async function freeVram() {
 // ---- Find more voices ----
 
 let lastView = null;
+let hfWasDownloading = false;
 
 function drawView(view) {
   lastView = view;
@@ -527,7 +534,9 @@ function drawRows() {
   if (!lastView) return;
   const all = el.showAll.checked;
   const rows = lastView.rows.filter((r) => all || r.usable);
+  const had = el.results.contains(document.activeElement) ? document.activeElement.dataset.repo : null;
   el.results.replaceChildren(...rows.map(row));
+  if (had != null) refocus(el.results.querySelector(`button[data-repo="${CSS.escape(had)}"]`));
   setLine(el.hfStatus, { text: all ? lastView.status_all : lastView.status, tone: 'muted' }, 'k-meta hf-status');
   el.hfStatus.removeAttribute('title');
 }
@@ -567,7 +576,16 @@ async function search() {
   });
 }
 
-function drawHfProgress(progress) {
+/** Focus back on `button` after a redraw; a button that is now disabled hands it to Cancel or the search box. */
+function refocus(button) {
+  if (button && !button.disabled) button.focus();
+  else if (!el.hfProgress.hidden && !el.hfCancel.hidden) el.hfCancel.focus();
+  else el.query.focus();
+}
+
+/** The progress row. `announce`: say this line (a download starting or ending), not each percentage. */
+function drawHfProgress(progress, announce = true) {
+  el.hfProgText.setAttribute('aria-live', announce ? 'polite' : 'off');
   el.hfProgress.hidden = !progress;
   if (!progress) return;
   el.hfFill.style.transform = `scaleX(${(Math.max(1, progress.pct) / 100).toFixed(3)})`;
@@ -580,7 +598,8 @@ function applyProgress(r) {
   if (!r) return;
   hfDownloading = r.downloading;
   el.hfCancel.hidden = !r.downloading;
-  drawHfProgress(r.progress);
+  drawHfProgress(r.progress, !r.downloading || !hfWasDownloading);
+  hfWasDownloading = r.downloading;
   if (r.status) setLine(el.hfStatus, r.status, 'k-meta hf-status');
   if (r.view && r.view.searched) drawView(r.view);
   if (r.ended) {
