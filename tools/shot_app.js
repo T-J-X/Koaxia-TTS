@@ -13,7 +13,8 @@
  * (while she speaks); each scene checks what the tab did (the bubbles, the voice they name, Stop and Esc).
  * The tray menu window (tray.html) is shot too, at the size it asks the host for: DIR/tray-<state>.png,
  * and the quit question as DIR/tray-confirm.png.
- * The Models tab also gets DIR/<state>-models-settings.png and DIR/<state>-models-search.png (a search, all rows).
+ * The Models tab also gets DIR/<state>-models-settings.png and DIR/<state>-models-search.png (a search, all rows),
+ * and its buttons are pressed: DIR/ready-models-actions.png and DIR/piper-models-refused.png.
  *
  * The page is served the way the exe serves it: from http://tauri.localhost/, with app/ui at the root and the
  * art listed in app/shell/ui-assets.txt from install/assets under assets/ (as app/shell/build.rs stages it).
@@ -207,7 +208,10 @@ async function main() {
       await page.screenshot({ path: file, animations: 'disabled' });
       saved.push(file);
       if (tab === 'voice') await voiceScenes(page, state, label);
-      if (tab === 'models') await modelsScenes(page, state, label);
+      if (tab === 'models') {
+        await modelsScenes(page, state, label);
+        if (state === 'ready' || state === 'piper') await modelsActions(page, state, label);
+      }
     } catch (error) {
       problems.push(`[${label}] ${error.message.split('\n')[0]}`);
     } finally {
@@ -303,6 +307,73 @@ async function main() {
     const found = path.join(opts.out, `${state}-models-search.png`);
     await page.screenshot({ path: found, animations: 'disabled' });
     saved.push(found);
+  }
+
+  // The Models tab's buttons pressed through the page, as a player would: the chips, Free VRAM, Remove (its
+  // two-step confirm, and no delete when the time runs out), Use on a card, and on the search a download
+  // that is cancelled, one that finishes and Use. 'piper' has a server that refuses downloads: the reason
+  // must stay on the status line (C8 audit).
+  async function modelsActions(page, state, label) {
+    const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
+    const calls = () => page.evaluate(() => window.__kafkaMock.calls.slice());
+    const text = (sel) => page.textContent(sel);
+    const waitText = (sel, re, what) => page.waitForFunction(([s, r]) => new RegExp(r).test(document.querySelector(s).textContent),
+      [sel, re.source], { timeout: 8000 }).catch(() => problems.push(`[${label}] ${what}: ${sel} never matched ${re}`));
+
+    if (state === 'piper') {
+      await page.click('#hf-results button[data-kind="download"]');
+      await waitText('#hf-status', /Another download is running/, 'a refused download');
+      await page.waitForTimeout(4000);   // a frame status and a redraw of the rows later, it is still there
+      check(/Another download is running/.test(await text('#hf-status')), 'the refused download\'s reason was replaced');
+      const shot = path.join(opts.out, 'piper-models-refused.png');
+      await page.screenshot({ path: shot, animations: 'disabled' });
+      saved.push(shot);
+      return;
+    }
+
+    // The chips and Free VRAM.
+    await page.click('#panel-models button[data-kind="stability"][data-value="deterministic"]');
+    await waitText('#stability-hint', /Reloading the voice as Steady/, 'Steady');
+    check(await page.getAttribute('button[data-value="deterministic"]', 'aria-pressed') === 'true', 'Steady is not pressed');
+    await page.click('#panel-models button[data-kind="idle"][data-value="30"]');
+    await waitText('#memory-note', /Unloads after 30 idle min/, 'the 30 min chip');
+    await page.click('#btn-free-vram');
+    await waitText('#memory-note', /VRAM freed/, 'Free VRAM');
+
+    // Remove asks; the time running out deletes nothing; a second press deletes.
+    const remove = '.model-card[data-id="luxtts"] .model-remove';
+    await page.focus(remove);
+    await page.keyboard.press('Enter');
+    check((await text(remove)) === 'Delete files?', 'Remove does not ask first');
+    check(/Press again to delete/.test(await text('#models-note')), 'the confirm is not on the status note');
+    await page.waitForTimeout(4600);
+    check((await text(remove)) === 'Remove', 'the confirm did not go back to Remove');
+    check(!(await calls()).includes('model_remove'), 'the time running out deleted the model');
+    await page.click(remove);
+    await page.click(remove);
+    await page.waitForFunction(() => window.__kafkaMock.calls.includes('model_remove'));
+    await page.waitForFunction((s) => document.querySelector(s).hidden, remove).catch(() => problems.push(`[${label}] Remove still shows after deleting`));
+
+    // Use on a card.
+    await page.click('.model-card[data-id="qwen-0.6b"] .model-act');
+    await waitText('.model-card[data-id="qwen-0.6b"] .model-act', /ACTIVE/, 'Use on a card');
+
+    // The search: a download, cancelled; again, to the end; then Use on its row.
+    await page.evaluate(() => document.querySelector('.hf-card').scrollIntoView({ block: 'start' }));
+    const download = '#hf-results button[data-kind="download"]';
+    await page.click(download);
+    await page.waitForSelector('#btn-hf-cancel:not([hidden])');
+    await page.click('#btn-hf-cancel');
+    await waitText('#hf-progress-text', /Download cancelled/, 'Cancel');
+    await page.click(download);
+    await waitText('#hf-progress-text', /Download finished/, 'a finished download');
+    const use = '#hf-results button[data-kind="use"]';
+    check(await page.$(use) !== null, 'no row says USE after the download');
+    const shot = path.join(opts.out, 'ready-models-actions.png');
+    await page.screenshot({ path: shot, animations: 'disabled' });
+    saved.push(shot);
+    await page.click(use);
+    await waitText('#hf-status', /Switching models/, 'Use on a row');
   }
 
   // The page as the app runs it (not a screenshot run) where WebGL is really the CPU (headless Chromium's

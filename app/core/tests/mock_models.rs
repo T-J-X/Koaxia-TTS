@@ -147,6 +147,15 @@ fn answers(server: &Value, health: Option<&Value>, last_list: &Value) -> Value {
         .collect();
     for repo in &repos {
         let mut h = hf.clone();
+        // A server may refuse (`server.<state>.hf_download`: its code and body), as one busy with a download.
+        if let Some(refusal) = server.get("hf_download") {
+            let code = refusal["code"].as_u64().unwrap() as u16;
+            started.insert(
+                repo.clone(),
+                to(h.download_started(&Answer::reply(code, refusal["body"].clone()), &active_id)),
+            );
+            continue;
+        }
         let ok = json!({"ok": true, "repo": repo, "status": format!("Downloading {repo}...")});
         started.insert(repo.clone(), to(h.download_started(&answer(&ok), &active_id)));
         let ended = |error: &str| {
