@@ -1077,6 +1077,17 @@ export class Stage {
     return out;
   }
 
+  /** How many pixels differ by at least 10 levels in any colour between two readings (a thread over white
+   *  barely brightens it, but tints it). */
+  static changedPixels(with_, without) {
+    let n = 0;
+    for (let i = 0; i < with_.length; i += 4) {
+      if (Math.abs(with_[i] - without[i]) >= 10 || Math.abs(with_[i + 1] - without[i + 1]) >= 10
+        || Math.abs(with_[i + 2] - without[i + 2]) >= 10) n++;
+    }
+    return n;
+  }
+
   /** For the screenshot tool, the depth order: for the threads round her body, the share of the pixels the
    *  stretches drawn under her ("far") and over her ("near") light as drawn, against drawn over everything.
    *  Under her they light fewer (she hides them); over her, all. */
@@ -1089,8 +1100,8 @@ export class Stage {
       let whole = 0;
       scene.threads.forEach((th, index) => {
         if (!(th.t.kind === 'helix' || th.t.rx >= 150)) return;
-        shown += Stage.litPixels(this.readStill({ only: index, layer }), scene0);
-        whole += Stage.litPixels(this.readStill({ only: index, layer, allFront: true }), scene0);
+        shown += Stage.changedPixels(this.readStill({ only: index, layer }), scene0);
+        whole += Stage.changedPixels(this.readStill({ only: index, layer, allFront: true }), scene0);
       });
       return whole ? shown / whole : 0;
     };
