@@ -140,6 +140,8 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
     model, not voice conversion). The project's code is MIT-licensed; the licence of the pretrained weights
     is checked separately when the zip arrives. v2Pro needs a little more VRAM than v2; exact figures come
     from the owner's setup.
+  - Carried to the SoVITS cluster: the server reports its engines and fallback chain, so the Health tab's
+    voice tiers can be built from data (C4 now names the loaded engine from `/health`).
 
 ## Rulings between clusters
 
@@ -162,19 +164,22 @@ Settled from the plan and this log, without the owner.
   exists only in a session's container.
 - 2026-12-14. Merge order after C3: C7 (#17), C2 (#21), then C4 (#25) and C5 in whichever order is green
   first.
+- 2026-12-14. Carried to C8: the Voice tab's focused text box keeps its caret blinking while the window
+  is hidden (about 60 ms of main thread a minute in Chromium; it may stop in WebView2). C8 measures it on
+  Windows and blurs the box on hide if it costs anything.
 
 ## Status
 
-Last check: 2026-12-14 11:55 UTC. The weekly limit has reset; all clusters woken. C5's work survived and is pushed.
+Last check: 2026-12-14 12:10 UTC.
 
 | Cluster | State | PR | Open issues |
 | :-- | :-- | :-- | :-- |
 | C1 Scaffold and CI | Done, merged | #13 (merged) | - |
-| C2 Host lifecycle | Registry and WoW lists folded into C3's modules (60c6f96) | #21 | `windows` job red again; merges after #17 |
+| C2 Host lifecycle | Windows test fixed (a hidden start's helper window); next to merge | #21 | - |
 | C3 Frame and Voice tab | Done, merged (e7e6678) | #14 | - |
-| C7 Hero stage | Green at dad3d53; shots approved | #17 | Merge next; limb-weave follow-up before C8 |
-| C4 WoW and Health | Drift check passed at 772f2c2; green | #25 | Own UI review findings to fix (button label, mouse-only failure text, stuck "checking"); merges after #21 |
-| C5 Models | Work in progress pushed (ce8e2fb) | - | Open a draft PR; owns the live CPU, GPU and model readout; engines as data (SoVITS later) |
+| C7 Hero stage | Merged (fd2718c); weave follow-up approved (shots checked) | #17, #30 | #30 merges when green |
+| C4 WoW and Health | Review findings fixed (c597a45); loaded engine named from `/health` | #25 | Merges after #21 |
+| C5 Models | Ready: engines as data (a fourth engine tested), readout about 0.75% of one core while visible, nothing while hidden | #26 | Merges after #21 |
 | C6 Updater and installer | Not started (needs C2) | - | - |
 | C8 Parity audit | Not started (needs C2 to C6) | - | - |
 | Phase branch | Draft into `main`, CI green at `d3babb6` | #12 | Goes to `main` only after ALPHA_TODO section 10 and the owner's OK |
