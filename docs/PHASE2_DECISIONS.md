@@ -136,6 +136,10 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   from the server (`GET /models`), never a fixed three, so a new engine needs no UI rewrite. Like Piper, it
   runs in its own process behind the server, and nothing of it is linked into the exe until its licence is
   checked.
+  - 2026-12-14. The owner confirmed it is GPT-SoVITS v2Pro (the June 2025 v2Pro series; a text-to-speech
+    model, not voice conversion). The project's code is MIT-licensed; the licence of the pretrained weights
+    is checked separately when the zip arrives. v2Pro needs a little more VRAM than v2; exact figures come
+    from the owner's setup.
 
 ## Rulings between clusters
 
