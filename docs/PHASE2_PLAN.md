@@ -273,5 +273,7 @@ exam, studio_models runway (download desk, install walk or balcony).
   authored and committed as TJX, with `git filter-repo` limited to the phase branch's own commits, force-push
   the phase branch once, empty that file, and check `python tools/hygiene.py origin/main HEAD` is clean of
   known commits before PR #12 leaves draft.
+- Carried items: the composer's text caret keeps blinking while the window is hidden (stop it with the
+  rest of the motion).
 - Format the whole Rust tree once (`cargo fmt`, with a `rustfmt.toml` for the 120-column style) and add
   `cargo fmt --check` to CI.
