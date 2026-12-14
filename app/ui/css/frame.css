@@ -149,10 +149,22 @@ body.is-speaking .spin-glow { animation: ring-turn 16s linear infinite; }
 .eq span:nth-child(4), .eq span:nth-child(8)  { background: #8B6EFF; }
 .eq span:nth-child(5), .eq span:nth-child(7)  { background: #A855F7; }
 .eq span:nth-child(6) { background: #C82E86; }
+/* Each bar's step (not a style attribute in the markup: the exe's CSP refuses those) */
+.eq span:nth-child(1) { --i: 0; }
+.eq span:nth-child(2) { --i: 1; }
+.eq span:nth-child(3) { --i: 2; }
+.eq span:nth-child(4) { --i: 3; }
+.eq span:nth-child(5) { --i: 4; }
+.eq span:nth-child(6) { --i: 5; }
+.eq span:nth-child(7) { --i: 6; }
+.eq span:nth-child(8) { --i: 7; }
+.eq span:nth-child(9) { --i: 8; }
+.eq span:nth-child(10) { --i: 9; }
+.eq span:nth-child(11) { --i: 10; }
 body[data-state="green"] .eq span, body[data-state="amber"] .eq span {
   opacity: 0.7; transform: scaleY(0.26);
   animation: eq-ripple 2.55s ease-in-out infinite alternate;
-  animation-delay: calc(var(--i) * -0.47s);   /* each bar a step behind the last (--i in the markup) */
+  animation-delay: calc(var(--i) * -0.47s);   /* each bar a step behind the last (--i below) */
 }
 @keyframes eq-ripple { from { transform: scaleY(0.222); } to { transform: scaleY(0.306); } }
 body.is-speaking .eq span { animation: none; opacity: 1; transition: transform 0.06s linear; }

@@ -15,8 +15,13 @@
  *
  * The page is served the way the exe serves it: from http://tauri.localhost/, with app/ui at the root and the
  * art listed in app/shell/ui-assets.txt from install/assets under assets/ (as app/shell/build.rs stages it).
- * Nothing is copied: every request is answered from disk. Prints every console error, page error, failed or
- * missing file and any request that would leave the page, and exits 1 if there were any.
+ * Nothing is copied: every request is answered from disk, the page under the exe's content security policy.
+ * Prints every console error, page error, failed or
+ * missing file and any request that would leave the page, and exits 1 if there were any. A screenshot run
+ * opens the page with ?shot=1, so the hero stage draws one still frame; the stage must be drawn on the GPU and
+ * not be blank (window.__kafkaHero.probe()), and in the ready state every thread round her body must show for at
+ * least half its length at rest (window.__kafkaHero.threads()). Last, the page as the app runs it, on
+ * headless Chromium's software WebGL: the hero stage must stand still with the main thread idle.
  * Needs only the playwright package (and its Chromium).
  */
 
@@ -28,6 +33,7 @@ const ROOT = path.resolve(__dirname, '..');
 const UI = path.join(ROOT, 'app', 'ui');
 const ASSETS = path.join(ROOT, 'install', 'assets');
 const ASSET_LIST = path.join(ROOT, 'app', 'shell', 'ui-assets.txt');
+const TAURI_CONF = path.join(ROOT, 'app', 'shell', 'tauri.conf.json');
 const ORIGIN = 'http://tauri.localhost';
 const STATES = ['ready', 'loading', 'piper', 'offline'];
 const TABS = ['voice', 'wow', 'health', 'models'];
@@ -92,6 +98,12 @@ function assetPatterns() {
     .map((glob) => new RegExp(`^${glob.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*')}$`));
 }
 
+// The exe's content security policy (tauri.conf.json), so a page that would break in the app breaks here too.
+function contentPolicy() {
+  const csp = JSON.parse(fs.readFileSync(TAURI_CONF, 'utf8')).app.security.csp;
+  return Object.entries(csp).map(([key, value]) => `${key} ${value}`).join('; ');
+}
+
 // The file a request maps to, or null: app/ui for the page, install/assets for listed art.
 function fileFor(url, patterns) {
   let rel = decodeURIComponent(new URL(url).pathname).replace(/^\/+/, '');
@@ -108,6 +120,7 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   fs.mkdirSync(opts.out, { recursive: true });
   const patterns = assetPatterns();
+  const policy = contentPolicy();
   const problems = [];
   const saved = [];
   const browser = await chromium.launch();
@@ -130,9 +143,11 @@ async function main() {
         problems.push(`[${label}] no such file: ${url}`);
         return route.fulfill({ status: 404, body: 'not found' });
       }
+      const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
       return route.fulfill({
         status: 200,
-        contentType: TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream',
+        headers: type.startsWith('text/html') ? { 'Content-Security-Policy': policy } : {},
+        contentType: type,
         body: fs.readFileSync(file),
       });
     });
@@ -146,7 +161,7 @@ async function main() {
     });
 
     try {
-      await page.goto(`${ORIGIN}/index.html?state=${state}&tab=${tab}`, { waitUntil: 'load' });
+      await page.goto(`${ORIGIN}/index.html?state=${state}&tab=${tab}&shot=1`, { waitUntil: 'load' });
       await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
       await page.evaluate(() => document.fonts.ready);
       const report = await page.evaluate(() => window.__kafkaMock.ready);
@@ -155,6 +170,25 @@ async function main() {
       if (!report.hero) problems.push(`[${label}] the hero art did not load`);
       if (report.panels !== TABS.length) problems.push(`[${label}] ${report.panels} panels, not ${TABS.length}`);
       await page.waitForTimeout(800);   // the hero's crossfade
+      const stage = await page.evaluate(() => (window.__kafkaHero ? window.__kafkaHero.probe() : null));
+      if (!stage) problems.push(`[${label}] no hero stage`);
+      else if (stage.mode !== 'webgl') problems.push(`[${label}] the hero stage is a still picture, not drawn on the GPU`);
+      else if (!(stage.lit > 0.3 && stage.spread > 0.03)) {
+        problems.push(`[${label}] the hero canvas is blank (lit ${stage.lit}, spread ${stage.spread})`);
+      } else if (stage.motion) problems.push(`[${label}] the hero stage moves in a screenshot run`);
+      // The threads round her must show at rest (owner: they visibly intertwine with her): each lights at least
+      // half the pixels it would light drawn over her for its whole length (what she and her props hide, it
+      // does not light). A layout with both WoW rings behind the chair back scored 36%; now every ring is 63%
+      // or more. Measured once per scene, in the ready state.
+      if (state === 'ready') {
+        const threads = await page.evaluate(() => window.__kafkaHero.threads());
+        for (const t of threads) {
+          if (t.body && t.visible < 0.5) {
+            problems.push(`[${label}] thread ${t.id} shows for only ${Math.round(t.visible * 100)}% at rest`);
+          }
+        }
+        console.log(`${label}: ${threads.map((t) => `${t.id} ${Math.round(t.visible * 100)}%`).join(', ')}`);
+      }
       const file = path.join(opts.out, `${label}.png`);
       await page.screenshot({ path: file, animations: 'disabled' });
       saved.push(file);
@@ -257,10 +291,56 @@ async function main() {
     saved.push(found);
   }
 
+  // The page as the app runs it (not a screenshot run) where WebGL is really the CPU (headless Chromium's
+  // SwiftShader): the hero stage must stand still, leave the glass to the CSS blur, and leave the main
+  // thread idle (no task over 50 ms, no frame drawn for 2 s once the page is up).
+  async function stillWithoutGpu() {
+    const label = 'no-gpu';
+    const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT } });
+    const page = await context.newPage();
+    await page.route('**/*', async (route) => {
+      const file = fileFor(route.request().url(), patterns);
+      if (!file || !fs.existsSync(file)) return route.fulfill({ status: 404, body: 'not found' });
+      const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+      return route.fulfill({ status: 200, contentType: type, body: fs.readFileSync(file),
+        headers: type.startsWith('text/html') ? { 'Content-Security-Policy': policy } : {} });
+    });
+    page.on('pageerror', (error) => problems.push(`[${label}] page error: ${error.message}`));
+    try {
+      await page.goto(`${ORIGIN}/index.html?state=ready&tab=voice`, { waitUntil: 'load' });
+      await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
+      await page.waitForTimeout(1500);
+      const r = await page.evaluate(() => new Promise((resolve) => {
+        const canvas = document.querySelector('canvas.hero-canvas');
+        if (!canvas) { resolve(null); return; }
+        let longTasks = 0;
+        const watch = new PerformanceObserver((list) => { longTasks += list.getEntries().length; });
+        watch.observe({ type: 'longtask' });
+        const seen = canvas.dataset.motion;
+        setTimeout(() => {
+          watch.disconnect();
+          resolve({ motion: seen, lens: document.querySelector('.lens').dataset.hero, longTasks });
+        }, 2000);
+      }));
+      if (!r) problems.push(`[${label}] no hero canvas`);
+      else {
+        if (r.motion !== 'still') problems.push(`[${label}] the hero stage moves on a software renderer`);
+        if (r.lens !== 'picture') problems.push(`[${label}] the GPU draws the glass on a software renderer`);
+        if (r.longTasks) problems.push(`[${label}] ${r.longTasks} long task(s) on the main thread in 2 s`);
+        console.log(`${label}: stage ${r.motion}, glass ${r.lens}, ${r.longTasks} long tasks in 2 s`);
+      }
+    } catch (error) {
+      problems.push(`[${label}] ${error.message.split('\n')[0]}`);
+    } finally {
+      await context.close();
+    }
+  }
+
   try {
     for (const state of opts.states) {
       for (const tab of opts.tabs) await shoot(state, tab);
     }
+    await stillWithoutGpu();
   } finally {
     await browser.close();
   }
