@@ -85,7 +85,7 @@ Each fix is re-checked here when it lands.
 
 | Item | Routed to | Ruling | Fix (re-checked by C8) |
 | :-- | :-- | :-- | :-- |
-| Bug 1 (hero cap) | C7 | fix | #43 (`96a5b05`): every refresh draws uncapped, at rest and speaking; capped holds 30; the cap needs a 40-gap median over 25 ms; pacing tested at 60, 75, 120 and 144 Hz. Code checked; closes at its merge |
+| Bug 1 (hero cap) | C7 | fix | #43 (`96a5b05`): every refresh draws uncapped, at rest and speaking; capped holds 30; the cap needs a 40-gap median over 25 ms; pacing tested at 60, 75, 120 and 144 Hz. Closed: merged at `8e89ac6` |
 | Bug 2 (download error) | C5 | fix | #44: the reason stays until the next action; a shot scene, route, field and catalogue tests. Code checked |
 | Bugs 3, 5, 6; the taskbar icon colour | C2 | fix | Closed: #40, merged at `934ad34`. Speech stops on every hide, Quit and close; the update check is kept until the page is up (it acts once C6's listener lands); no tray icon closes leaving the server; the window icon follows the ring. CI has no sound device, so stopping on hide is a live check |
 | Bugs 4, 7, 9; the intro bubble; Restart's amber | C3, follow-up PR | fix | pending |
