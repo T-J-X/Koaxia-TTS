@@ -8,7 +8,8 @@
 // scene change cross-fades with two quick frames of torn tape. Her voice brightens, quickens and opens the
 // threads; the state colour tints them.
 //
-// Motion: up to 60 frames a second while she speaks, the mouse moves or a scene changes; 30 at rest. It
+// Motion: one frame per screen refresh (owner, 2026-12-14: 120 a second on a 120 Hz screen), at rest and
+// while she speaks; her voice shows in the look, not the rate. 30 a second once a slow renderer is caught. It
 // stops (one still frame) with prefers-reduced-motion, in a screenshot run, and while the window is hidden
 // or minimised (pause()).
 
@@ -22,7 +23,7 @@ const FADE_MS = 460;
 // under a second ago, so tabbing quickly never flashes more than twice a second (WCAG 2.3.1)
 const GLITCH = [[0, 0], [80, 0.6], [150, 0], [210, 0.45], [280, 0]];   // ms, opacity (held until the next)
 const GLITCH_GAP_MS = 1000;
-const CAP_FRAME_MS = 25;    // busy frames further apart than this on average (under 40 a second): keep to 30
+const CAP_FRAME_MS = 25;    // frames further apart than this (median; under 40 a second): keep to 30
 const SLOW_FRAME_MS = 45;   // frames further apart than this (under 22 a second) mean drawing is too costly
 const SLOW_COST_MS = 12;    // and so does a frame that really costs this much (a GPU draws one in under 2 ms)
 const SHADE = { offset: [26, 16], color: [8 / 255, 0, 15 / 255], opacity: 0.45 };
@@ -124,7 +125,7 @@ export class Stage {
     const renderer = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
     this.software = slowGpu || /swiftshader|basic render|llvmpipe|software|warp/i.test(renderer);
     this.slow = false;         // set by the watchdog when drawing is too costly here (see watchdog)
-    this.capped = false;       // set by the watchdog: 30 frames a second at most, busy or not, from then on
+    this.capped = false;       // set by the watchdog: 30 frames a second at most from then on
     this.fastIntervals = [];
     this.wasBusy = false;
     this.due = 0;
@@ -525,18 +526,13 @@ export class Stage {
   tick(now) {
     this.raf = 0;
     if (this.asleep || this.lost) return;
-    // Light (owner, 2026-12-11): about 60 frames a second while she speaks, the mouse moves or a scene
-    // fades, and 30 while only the slow rest motion runs; 30 always once the watchdog has capped the rate
-    const lively = this.voice > 0.005 || this.voiceTarget > 0 || this.under
-      || now - this.pointerAt < 1500 || Math.abs(this.tilt[0] - this.tiltTarget[0]) > 0.003
-      || Math.abs(this.tilt[1] - this.tiltTarget[1]) > 0.003;
-    const busy = lively && !this.capped;
-    const budget = busy ? 1000 / 60 : 1000 / 30;
-    // Frames are due at even steps of the budget (not at whole refreshes after it), so a 75 or 144 Hz
-    // screen gets 60 a second on average, not 75 or 72. A step is never more than a budget after the last
-    // frame drawn, so a screen refreshing slightly fast (60.05 Hz) never drifts past one.
+    // Pace (owner, 2026-12-14): every screen refresh draws, at rest and while she speaks (60, 120 or 144 a
+    // second); once the watchdog has capped the rate, 30 a second, at even steps (a 144 Hz screen gets 30,
+    // not 29), never more than a step after the last frame drawn
+    const busy = !this.capped;
+    const budget = busy ? 0 : 1000 / 30;
     const due = Math.min(this.due, this.last + budget);
-    if (now >= due - 1) {
+    if (busy || now >= due - 1) {
       const interval = now - this.last;
       const dt = Math.min(0.1, Math.max(0, interval / 1000));
       this.due = now - due < budget ? due + budget : now + budget;
@@ -561,10 +557,10 @@ export class Stage {
 
   /** The watchdog, for a GPU path that is really the CPU which the context flag and the renderer's name did
    *  not give away.
-   *  - The rate cap: over the last 40 frames drawn back to back at the busy rate (60 a second), if they come
-   *    more than CAP_FRAME_MS apart (the median, so one stall such as a scene's upload does not count;
-   *    under 40 a second), the stage keeps to the rest rate (30 a second) from then on. Frames at the rest
-   *    rate never count towards it.
+   *  - The rate cap: over the last 40 frames drawn back to back at the screen's rate, if they come more than
+   *    CAP_FRAME_MS apart (the median, so one stall such as a scene's upload does not count; under 40 a
+   *    second), the stage keeps to 30 a second from then on. A healthy 60, 120 or 144 Hz screen never
+   *    comes near it.
    *  - Standing still: if the last 60 frames drawn come more than SLOW_FRAME_MS apart (median), or a frame
    *    really costs over SLOW_COST_MS (median of five of the first 150 frames), the stage stands still from
    *    then on, one frame per change, and leaves the glass to the CSS blur. */
