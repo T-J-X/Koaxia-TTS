@@ -295,6 +295,9 @@ exam, studio_models runway (download desk, install walk or balcony).
   authored and committed as TJX, with `git filter-repo` limited to the phase branch's own commits, force-push
   the phase branch once, empty that file, and check `python tools/hygiene.py origin/main HEAD` is clean of
   known commits before PR #12 leaves draft.
+- 0.13.0 also waits on the follow-ups to C8's first audit (`docs/PHASE2_PARITY.md`): the hero's 60/30 fps cap,
+  speech going on after Alt+F4, hiding with no tray icon, the update check lost after a minimised start,
+  Ctrl+R reloading the page, and the rest each owning cluster fixes before or after its merge.
 - Carried items: the composer's text caret keeps blinking while the window is hidden (stop it with the
   rest of the motion).
 - Format the whole Rust tree once (`cargo fmt`, with a `rustfmt.toml` for the 120-column style) and add
