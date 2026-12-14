@@ -55,6 +55,10 @@ HOP = 256
 FEAT_DIM = 100
 FEAT_SCALE = 0.1
 OPSET = 17
+# The longest input the graphs take, in frames (at 24000 / 256 frames a second: about 85 s, prompt included).
+# The relative-position tables are built to this size before tracing; a longer trace would rebuild them in
+# the graph from the example's length and bake that length in.
+MAX_FRAMES = 8000
 
 # LuxTTS's own config.json "model" block, for --random-weights full.
 FULL_CONFIG = {
@@ -233,9 +237,18 @@ def _meta(path: Path, meta: dict) -> None:
     onnx.save(model, str(path))
 
 
+def extend_positions(model, frames: int = MAX_FRAMES) -> None:
+    from kafkatts.zipvoice_arch.zipformer import CompactRelPositionalEncoding
+
+    for module in model.modules():
+        if isinstance(module, CompactRelPositionalEncoding):
+            module.extend_pe(torch.zeros(frames))
+
+
 def export(backend, out: Path, cfg: dict) -> None:
     out.mkdir(parents=True, exist_ok=True)
     model = backend.model.eval()
+    extend_positions(model)
     p = backend.prompt_features.size(1)
     tokens = torch.tensor([backend._text_to_ids("Hello there.")], dtype=torch.long)
     prompt_tokens = torch.tensor(backend.prompt_tokens, dtype=torch.long)
@@ -260,7 +273,7 @@ def export(backend, out: Path, cfg: dict) -> None:
         "sample_rate": SAMPLE_RATE, "n_fft": N_FFT, "hop_length": HOP, "n_mels": FEAT_DIM,
         "feat_scale": FEAT_SCALE, "num_steps": backend.num_steps, "guidance_scale": backend.guidance_scale,
         "t_shift": backend.t_shift, "speed": backend.speed_scale, "target_rms": backend._target_rms,
-        "pad_id": int(model.pad_id), "language": "en-us", "model": cfg,
+        "pad_id": int(model.pad_id), "language": "en-us", "max_frames": MAX_FRAMES, "model": cfg,
     }, indent=2) + "\n", encoding="utf-8")
     print(f"exported to {out} in {time.perf_counter() - t0:.1f} s: "
           + ", ".join(f"{f.name} {f.stat().st_size / 1e6:.1f} MB" for f in sorted(out.glob("*.onnx"))))
@@ -467,6 +480,8 @@ def main(argv=None) -> int:
     if args.int8:
         quantize_int8(args.out)
     if args.verify or args.fixtures:
+        # A fresh backend, loaded as the kit loads it: tracing leaves the exported model's state changed.
+        backend = load_backend(checkpoint, args.ref_audio, ref_text)
         res = verify(backend, args.out, args.text, fixtures=args.fixtures)
         print(json.dumps(res, indent=1))
         if args.int8:
