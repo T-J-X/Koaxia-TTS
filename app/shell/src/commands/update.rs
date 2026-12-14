@@ -5,7 +5,6 @@
 //! (`app://check-updates`), and when the channel changes. Not the Tauri updater plugin (plan decision 10).
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use kafka_app_core::update::{self, Banner, Channel, UpdateView};
@@ -30,16 +29,6 @@ const REUSE: Duration = Duration::from_secs(10);
 /// The last answer from GitHub, and when; one request at a time (the lock is held while it runs).
 static LAST: Mutex<Option<(Instant, Result<Value, String>)>> = Mutex::new(None);
 
-/// A check asked for while the page may not be listening yet (the tray's Check for updates right after a
-/// `--minimized` start, when the window is still being made): the page asks for it when it loads.
-static PENDING: AtomicBool = AtomicBool::new(false);
-
-/// The tray menu's Check for updates: remembered until the page checks by hand (`app://check-updates` is also
-/// sent, for a page that is already listening).
-pub fn request_check() {
-    PENDING.store(true, Ordering::SeqCst);
-}
-
 #[derive(Serialize)]
 pub struct UpdateInfo {
     channel: Channel,
@@ -49,8 +38,6 @@ pub struct UpdateInfo {
     tooltip: String,
     /// How often the page checks on its own while the window can be seen.
     check_every_ms: u64,
-    /// A check by hand was asked for before the page could hear it (the tray, while the window was being made).
-    manual_pending: bool,
 }
 
 fn info(channel: Channel) -> UpdateInfo {
@@ -59,7 +46,6 @@ fn info(channel: Channel) -> UpdateInfo {
         checking: update::checking_banner(channel),
         tooltip: update::idle_tooltip(channel),
         check_every_ms: update::CHECK_EVERY.as_millis() as u64,
-        manual_pending: PENDING.load(Ordering::SeqCst),
     }
 }
 
@@ -88,9 +74,6 @@ async fn check_updates(
 ) -> Result<UpdateView, String> {
     let install_dir = host.install_dir.clone();
     let manual = manual.unwrap_or(false);
-    if manual {
-        PENDING.store(false, Ordering::SeqCst);
-    }
     tauri::async_runtime::spawn_blocking(move || {
         let channel = sys::channel();
         let installed = version::installed_kit_tag(&install_dir, &paths::local_appdata());

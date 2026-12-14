@@ -52,7 +52,6 @@ function updateInfo() {
     checking: { state: 'checking', title: `Checking for updates  ·  ${title} channel`, desc: 'Asking GitHub Releases for the newest kit...' },
     tooltip: `Check for updates (${updateChannel} channel)`,
     check_every_ms: 30 * 60 * 1000,
-    manual_pending: false,
   };
 }
 
