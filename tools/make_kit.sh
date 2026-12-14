@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build KafkaTTS_kit.zip: one folder "KafkaTTS" with everything needed to install the voice.
 #   bash tools/make_kit.sh [output.zip]
-#   bash tools/make_kit.sh --with-model <Qwen3-TTS-12Hz-1.7B-Base folder> [--offline <folder>] [output.zip]
+#   bash tools/make_kit.sh --with-model <Qwen3-TTS-12Hz-1.7B-Base folder> [--offline <folder>] [--app <exe>] [output.zip]
 # With --with-model the kit carries the voice model (about 4.5 GB) in models\, and the installer
 # copies it instead of downloading it.
 # With --offline it also carries what the installer would otherwise download, so a PC needs no
@@ -9,6 +9,9 @@
 # python-build-standalone's install_only build), <folder>/wheels (every package as win_amd64
 # wheels, PyTorch for CUDA included) and <folder>/vc_redist.x64.exe (the Visual C++ runtime), and
 # <folder>/locked.txt if there is one (the exact versions, installed as wheels/requirements-lock.txt).
+# With --app it carries the app, True Kafka TTS.exe (built from app/ on Windows, see kit.yml), as
+# app\True Kafka TTS.exe, where the installer copies it from. Without it the kit has no app (tests and
+# builds from the repository may leave it out): a warning says so, and tools/kit.py verify fails it.
 # KIT_NAME names the top folder (default KafkaTTS; give each release its own, e.g. KafkaTTS_v2, so an
 # old unzipped kit is never mistaken for it) and KIT_VERSION is printed by the installer.
 # The kit lists every file with its size in kit-manifest.txt: the installer stops on a kit that is
@@ -17,6 +20,7 @@ set -euo pipefail
 NAME="${KIT_NAME:-KafkaTTS}"
 MODEL=""
 OFFLINE=""
+APP=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --with-model) MODEL="$(realpath "$2")"; shift 2
@@ -25,9 +29,12 @@ while [ $# -gt 0 ]; do
       [ -f "$OFFLINE/python/python.exe" ] && [ -f "$OFFLINE/python/python312.dll" ] && ls "$OFFLINE"/wheels/torch-*-cp312-*.whl >/dev/null 2>&1 \
         && [ -f "$OFFLINE/vc_redist.x64.exe" ] \
         || { echo "--offline needs python/python.exe (3.12), wheels/torch-*-cp312-*.whl and vc_redist.x64.exe in $OFFLINE" >&2; exit 1; } ;;
+    --app) APP="$(realpath "$2")"; shift 2
+      [ -f "$APP" ] || { echo "--app needs the built exe (True Kafka TTS.exe): $APP is not a file" >&2; exit 1; } ;;
     *) break ;;
   esac
 done
+[ -n "$APP" ] || echo "warning: no --app: the kit has no app/True Kafka TTS.exe" >&2
 cd "$(dirname "$0")/.."
 OUT="$(realpath -m "${1:-KafkaTTS_kit.zip}")"
 STAGE="$(mktemp -d)"
@@ -74,6 +81,10 @@ if [ -n "$OFFLINE" ]; then
   [ -f "$OFFLINE/locked.txt" ] && grep -v '^ *#' "$OFFLINE/locked.txt" | sed '/^ *$/d' > "$STAGE/KafkaTTS/wheels/requirements-lock.txt"
   mkdir -p "$STAGE/KafkaTTS/vcredist"
   ln -s "$OFFLINE/vc_redist.x64.exe" "$STAGE/KafkaTTS/vcredist/vc_redist.x64.exe"
+fi
+if [ -n "$APP" ]; then
+  mkdir -p "$STAGE/KafkaTTS/app"
+  ln -s "$APP" "$STAGE/KafkaTTS/app/True Kafka TTS.exe"
 fi
 find "$STAGE" \( -name '__pycache__' -o -name '.pytest_cache' \) -type d -prune -exec rm -rf {} +
 echo "$VERSION" > "$STAGE/KafkaTTS/kit-version.txt"
