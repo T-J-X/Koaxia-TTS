@@ -123,6 +123,48 @@ const ANSWERS = {
     log.links.push(url);
     return null;
   },
+  // The host's life (C2): Restart, Quit, the tray, and the tray menu window (tray.html?mode=menu|confirm).
+  async restart_server() {
+    return { action: state === 'offline' ? 'Start' : 'Restart', how: 'direct' };
+  },
+  quit_app({ confirmed }) {
+    log.windowActions.push(confirmed ? 'quit-confirmed' : 'quit');
+    return { asked: false };
+  },
+  hide_to_tray() {
+    log.windowActions.push('hide-to-tray');
+    return null;
+  },
+  app_visibility: () => 'shown',
+  async tray_state() {
+    const s = (await healthData).states[state];
+    const online = state !== 'offline';
+    const items = [
+      ['open', 'Open True Kafka TTS'], ['test_voice', 'Test voice'],
+      ['server', online ? 'Restart server' : 'Start server'], ['free_vram', 'Free VRAM now'],
+      ['check_updates', 'Check for updates'], ['doctor', 'Run Kafka Doctor'], ['logs', 'Open logs folder'],
+      ['quit', 'Quit True Kafka TTS'],
+    ].map(([id, label]) => ({ id, label, strong: id === 'open', rule_before: id === 'quit' }));
+    return {
+      mode: params.get('mode') === 'confirm' ? 'confirm' : 'menu',
+      header: `TRUE KAFKA TTS  \u00B7  ${APP_INFO.kit_version.toUpperCase()}`,
+      colour: s.status.colour,
+      state_line: s.status.state_line,
+      items,
+    };
+  },
+  tray_layout({ width, height }) {
+    log.tray = { width, height };
+    return null;
+  },
+  tray_action({ id }) {
+    log.windowActions.push(`tray:${id}`);
+    return null;
+  },
+  tray_hide() {
+    log.windowActions.push('tray-hide');
+    return null;
+  },
   server_call({ method, path, body }) {
     if (state === 'offline') throw new Error('the server is not reachable: connection refused');
     const [route, query = ''] = String(path).split('?');

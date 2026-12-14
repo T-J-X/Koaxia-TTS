@@ -14,6 +14,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "True Kafka TTS by TJX",
         "url": "index.html",
         "width": 1224,
@@ -23,6 +24,7 @@
         "decorations": false,
         "shadow": true,
         "center": true,
+        "visible": false,
         "focus": true,
         "backgroundColor": "#070A14",
         "dragDropEnabled": false
