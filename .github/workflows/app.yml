@@ -2,14 +2,15 @@ name: app
 
 # True Kafka TTS.exe (app/): the core crate's tests and lints, the Tauri shell cross-checked and built for
 # Windows from Linux (MinGW), screenshots of the UI, and on Windows the MSVC release build with its tests,
-# lints, a smoke start of the exe, and its lifecycle against a stub server.
+# lints, a smoke start of the exe, its lifecycle against a stub server, and the installer's clean reinstall of it
+# over a simulated 0.12.2 install (install/tests/reinstall_checks.ps1).
 
 on:
   push:
     branches: [main]
-    paths: ["app/**", "install/assets/**", "install/tests/test_version_rule.py", "server/kafkatts/supervisor.py", "tools/shot_app.js", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/test_version_rule.py", "server/kafkatts/supervisor.py", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   pull_request:
-    paths: ["app/**", "install/assets/**", "install/tests/test_version_rule.py", "server/kafkatts/supervisor.py", "tools/shot_app.js", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/test_version_rule.py", "server/kafkatts/supervisor.py", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -176,6 +177,18 @@ jobs:
       - name: Lifecycle against a stub server (test build; one app, show and exit events, Quit, the job)
         shell: pwsh
         run: ./app/shell/tests/lifecycle/lifecycle.ps1 -Exe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path
+      - name: Clean reinstall over a simulated 0.12.2 install, with the exe players get (Windows PowerShell 5.1)
+        shell: powershell
+        run: ./install/tests/reinstall_checks.ps1 -Exe "$env:RUNNER_TEMP\app-exe\True Kafka TTS.exe" -Python python
+      - name: Rounded transparent window (the desktop shows in its corners) and its idle cost against the old opaque one
+        shell: powershell
+        run: ./tools/app_window_check.ps1 -Exe "$env:RUNNER_TEMP\app-exe\True Kafka TTS.exe" -TestExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -OutDir "$env:RUNNER_TEMP\app-window"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: app-window
+          path: ${{ runner.temp }}/app-window/*.png
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v7
         with:
           name: true-kafka-tts-exe

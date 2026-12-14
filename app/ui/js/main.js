@@ -5,7 +5,7 @@
 //   'kafka:status'  { status, health }   every poll
 //   'kafka:name'    { name }             the player's name (at start and when it is saved)
 //   'kafka:refresh'                       F5 or the refresh button: tabs re-read what they show
-//   'kafka:check-updates'                 the update button (C6 answers it)
+//   'kafka:check-updates'                 the update button (js/update.js answers it)
 // and listens to 'kafka:voice' { speaking, level } from the Voice tab. A frame button's outcome (the name
 // saved, Guide, Restart) goes to the open tab's notice() when it has one (the Voice tab's feedback line), or
 // to a toast over the footer.
@@ -13,6 +13,7 @@
 import { call, errorText, listen, windowAction } from './api.js';
 import * as hero from './hero.js';
 import * as sysstats from './sysstats.js';
+import * as updates from './update.js';
 import * as voice from './tabs/voice.js';
 import * as wow from './tabs/wow.js';
 import * as health from './tabs/health.js';
@@ -102,6 +103,24 @@ function enter(panel) {
 function showCaption() {
   const { caption } = TABS[current];
   $('studio-caption').textContent = kitVersion ? `${caption}  ${DOT}  ${kitVersion}` : caption;
+}
+
+/** Marks each scrollable panel that has more below (.has-more fades its foot), on scroll and on resize. */
+function wirePanelCues() {
+  const panels = TABS.map((t) => $(`panel-${t.module.id}`));
+  const cue = (panel) => panel.classList.toggle('has-more', panel.scrollHeight - panel.scrollTop - panel.clientHeight > 2);
+  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => panels.forEach(cue)) : null;
+  for (const panel of panels) {
+    panel.addEventListener('scroll', () => cue(panel), { passive: true });
+    if (observer) {
+      observer.observe(panel);
+      for (const child of panel.children) observer.observe(child);
+    }
+    new MutationObserver(() => {
+      cue(panel);
+      if (observer) for (const child of panel.children) observer.observe(child);
+    }).observe(panel, { childList: true, subtree: true });
+  }
 }
 
 function wireTabs() {
@@ -374,10 +393,13 @@ function wireTooltips() {
       const room = $('window').getBoundingClientRect();
       const w = tip.offsetWidth;
       const h = tip.offsetHeight;
-      const left = Math.min(Math.max(8, box.left + box.width / 2 - w / 2), room.width - w - 8);
-      const below = box.bottom + 8 + h <= room.height - 8;
+      // In the shell's own coordinates (it sits in the window's transparent margin).
+      const x = box.left - room.left;
+      const y = box.top - room.top;
+      const left = Math.min(Math.max(8, x + box.width / 2 - w / 2), room.width - w - 8);
+      const below = y + box.height + 8 + h <= room.height - 8;
       tip.style.left = `${left}px`;
-      tip.style.top = `${below ? box.bottom + 8 : box.top - h - 8}px`;
+      tip.style.top = `${below ? y + box.height + 8 : y - h - 8}px`;
     }, delay);
   };
   // The pointer may move onto the hint without closing it (it can be read and hovered).
@@ -404,13 +426,17 @@ async function boot() {
   wireVoiceMeter();
   wireTooltips();
   reducedMotion.addEventListener('change', () => (awake ? startPulses() : stopPulses()));
+  // The update banner listens for the tray's Check for updates before ui_ready: the host keeps one asked for while
+  // the window was being made and sends it then (C2, PR #40).
+  const updatesHeard = updates.init().catch((err) => console.error('updates', err));
 
   const voiceInfo = call('voice_info').catch((err) => {
     console.warn('voice_info', err);
     return { player_name: '', voice_name: '', token_key: '' };
   });
-  const frameApi = { call, refresh, savePlayerName, voiceInfo };
+  const frameApi = { call, refresh, savePlayerName, voiceInfo, notify };
   for (const tab of TABS) tab.module.mount($(`panel-${tab.module.id}`), frameApi);
+  wirePanelCues();
 
   const wanted = tabIndex(new URLSearchParams(location.search).get('tab') || 'voice');
   selectTab(wanted < 0 ? 0 : wanted);
@@ -431,6 +457,7 @@ async function boot() {
   if (awake) schedulePoll();
 
   document.body.classList.add('is-ready');
+  await updatesHeard;
   await call('ui_ready', {
     report: {
       tabs: TABS.map((t) => t.module.id),

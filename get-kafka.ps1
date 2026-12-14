@@ -274,6 +274,25 @@ try {
     $canFastUpdate = $false
     if ($existingInstallDir -and ($env:KAFKA_FULL_KIT -ne '1') -and (Test-Path -LiteralPath $existingInstallDir)) {
         $hasVenvOk  = (Test-Path -LiteralPath (Join-Path $existingInstallDir 'venv\.kafka-ok')) -and (Test-Path -LiteralPath (Join-Path $existingInstallDir 'venv\Scripts\python.exe'))
+        if ($hasVenvOk) {
+            # The interpreter the venv was made from must still be there (pyvenv.cfg's home), as Test-KeptVenv has it
+            $cfgLine = @(Get-Content -LiteralPath (Join-Path $existingInstallDir 'venv\pyvenv.cfg') -ErrorAction SilentlyContinue | Where-Object { "$_" -match '^\s*home\s*=' }) | Select-Object -First 1
+            $venvHome = ("$cfgLine" -replace '^\s*home\s*=\s*', '').Trim()
+            if (-not $venvHome -or -not (Test-Path -LiteralPath (Join-Path $venvHome 'python.exe'))) { $hasVenvOk = $false }
+        }
+        if ($hasVenvOk) {
+            # The installer keeps the venv only when its packages are the kit's pins (install\common.ps1
+            # $VenvPins, Test-KeptVenv; this is its copy): an older one is made again, from the full kit's wheels.
+            $pins = [ordered]@{ 'torch' = '2.9.1+cu128'; 'torchaudio' = '2.9.1+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
+            $probe = 'import importlib.metadata as m, sys; d = {x.metadata[''Name''].lower().replace(''_'', ''-''): x.version for x in m.distributions() if x.metadata[''Name'']}; print('';''.join(p + ''='' + d.get(p, '''') for p in sys.argv[1:]))'
+            $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+            $said = "$(@(& (Join-Path $existingInstallDir 'venv\Scripts\python.exe') -c $probe @($pins.Keys) 2>$null) | Select-Object -Last 1)"
+            $ErrorActionPreference = $saved
+            $have = @{}
+            foreach ($pair in $said.Split(';')) { $kv = $pair.Split('=', 2); if ($kv.Count -eq 2) { $have[$kv[0].Trim()] = $kv[1].Trim() } }
+            foreach ($name in @($pins.Keys)) { if ($have[$name] -ne $pins[$name]) { $hasVenvOk = $false } }
+            if (-not $hasVenvOk) { Say '  The installed Python packages are older than this kit needs: getting the full kit.' 'Yellow' }
+        }
         $hasModelOk = Test-Path -LiteralPath (Join-Path $existingInstallDir 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors')
         $hasPiperOk = Test-Path -LiteralPath (Join-Path $existingInstallDir 'piper\en_US-kafka-medium.onnx')
         $canFastUpdate = $hasVenvOk -and $hasModelOk -and $hasPiperOk

@@ -939,7 +939,7 @@ $xamlRaw = @'
 
                 <Border Style="{StaticResource KWellCard}" Padding="13,10">
                   <TextBlock Style="{StaticResource KTextMeta}" TextWrapping="Wrap" LineHeight="16"
-                             Text="Includes Qwen3-TTS 1.7B GPU voice, instant Kafka Piper CPU fallback, per-PC signed 64-bit Rust SAPI 5 bridge ('Spoken Players Kafka') and Voice Studio."/>
+                             Text="Includes Qwen3-TTS 1.7B GPU voice, instant Kafka Piper CPU fallback, per-PC signed 64-bit Rust SAPI 5 bridge ('Spoken Players Kafka') and the True Kafka TTS app."/>
                 </Border>
               </StackPanel>
             </Border>
@@ -954,7 +954,7 @@ $xamlRaw = @'
                   </StackPanel>
                 </Button>
                 <Button x:Name="GuidePreviewBtn" Content="SETUP GUIDE" Style="{StaticResource KBtnGlass}" Margin="0,0,8,0"/>
-                <Button x:Name="HelperPreviewBtn" Content="VOICE STUDIO" Style="{StaticResource KBtnGlass}"/>
+                <Button x:Name="HelperPreviewBtn" Content="THE APP" Style="{StaticResource KBtnGlass}"/>
               </StackPanel>
               <Button x:Name="CancelBtn" Content="Cancel" Style="{StaticResource KBtnGhost}" Foreground="{StaticResource KInkMuted}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
             </Grid>
@@ -1106,7 +1106,7 @@ $xamlRaw = @'
 
               <Grid x:Name="DoneDock" Visibility="Collapsed">
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
-                  <Button x:Name="DoneHelperBtn" Content="OPEN VOICE STUDIO" Style="{StaticResource KBtnPrimary}" Margin="0,0,8,0"/>
+                  <Button x:Name="DoneHelperBtn" Content="OPEN TRUE KAFKA TTS" Style="{StaticResource KBtnPrimary}" Margin="0,0,8,0"/>
                   <Button x:Name="DoneGuideBtn" Content="SETUP GUIDE" Style="{StaticResource KBtnGlass}" Margin="0,0,8,0"/>
                   <Button x:Name="DoneTestBtn" Content="TEST VOICE" Style="{StaticResource KBtnGlass}" Margin="0,0,8,0"/>
                   <Button x:Name="DoneSimBtn" Content="SIMULATE WOW" Style="{StaticResource KBtnGlass}"/>
@@ -2119,11 +2119,9 @@ function Update-DirTelemetry([string]$dirPath) {
     if (Test-Path -LiteralPath $g) { Start-Process $g }
 })
 (Find-El 'HelperPreviewBtn').Add_Click({
-    $ui = Join-Path $PSScriptRoot 'helper-ui.ps1'
-    if (Test-Path -LiteralPath $ui) {
-        Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden `
-            -ArgumentList '-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$ui`""
-    } else { Start-Process (Join-Path $PSScriptRoot 'tutorial.html') }
+    # Before installing, the Setup Guide shows the app (its pictures and what each tab does); the app itself
+    # opens once it is installed.
+    Start-Process (Join-Path $PSScriptRoot 'tutorial.html')
 })
 
 # ---- Live Motion Timer (multi-slice glitch on BY TJX logo) ----
@@ -2435,7 +2433,7 @@ function Show-InstallDone {
     (Find-El 'StatusTag').Text = 'COMPLETE'
     (Find-El 'StatusTag').Foreground = Brush '#4FD8A0'
     (Find-El 'StepPct').Foreground = Brush '#4FD8A0'
-    (Find-El 'StepSub').Text = "Restart WoW, type /sp, and pick '$($script:finalVoice)'. Open Voice Studio anytime from the tray."
+    (Find-El 'StepSub').Text = "Restart WoW, type /sp, and pick '$($script:finalVoice)'. Open True Kafka TTS anytime from the tray."
     (Find-El 'RunningDock').Visibility = 'Collapsed'
     (Find-El 'FailedDock').Visibility  = 'Collapsed'
     (Find-El 'DoneDock').Visibility    = 'Visible'
@@ -2573,13 +2571,8 @@ $pollTimer.Add_Tick({
     if (Test-Path -LiteralPath $g) { Start-Process $g }
 })
 (Find-El 'DoneHelperBtn').Add_Click({
-    # The installed one, opened as the signed-in user (this window runs as administrator): common.ps1
-    if (Test-Path -LiteralPath (Join-Path $script:finalDir 'helper-ui.ps1')) { Start-VoiceStudio $script:finalDir; return }
-    $ui = Join-Path $PSScriptRoot 'helper-ui.ps1'
-    if (Test-Path -LiteralPath $ui) {
-        Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden `
-            -ArgumentList '-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$ui`""
-    }
+    # The installed True Kafka TTS.exe, opened as the signed-in user (this window runs as administrator): common.ps1
+    Start-VoiceStudio $script:finalDir
 })
 (Find-El 'DoneTestBtn').Add_Click({
     $cmd = Join-Path $script:finalDir 'Test Kafka Voice.cmd'

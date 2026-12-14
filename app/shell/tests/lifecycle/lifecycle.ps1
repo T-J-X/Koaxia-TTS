@@ -72,22 +72,35 @@ public static class KafkaWindows {
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int max);
-    public static bool Shown(uint pid, string title) {
-        bool found = false;
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wparam, IntPtr lparam);
+    static IntPtr Find(uint pid, string title) {
+        IntPtr found = IntPtr.Zero;
         EnumWindows((hwnd, lparam) => {
             uint owner;
             GetWindowThreadProcessId(hwnd, out owner);
             if (owner != pid || !IsWindowVisible(hwnd)) { return true; }
             var text = new StringBuilder(256);
             GetWindowText(hwnd, text, text.Capacity);
-            if (text.ToString() == title) { found = true; return false; }
+            if (text.ToString() == title) { found = hwnd; return false; }
             return true;
         }, IntPtr.Zero);
         return found;
     }
+    public static bool Shown(uint pid, string title) { return Find(pid, title) != IntPtr.Zero; }
+    // What the X button and Alt+F4 send: WM_CLOSE.
+    public static bool Close(uint pid, string title) {
+        IntPtr hwnd = Find(pid, title);
+        return hwnd != IntPtr.Zero && PostMessage(hwnd, 0x0010, IntPtr.Zero, IntPtr.Zero);
+    }
 }
 '@
 function Test-WindowShown([int]$AppId) { [KafkaWindows]::Shown([uint32]$AppId, 'True Kafka TTS by TJX') }
+function Close-Window([int]$AppId) { [KafkaWindows]::Close([uint32]$AppId, 'True Kafka TTS by TJX') }
+
+# The app's speak mode processes (the exe started with --speak for one line).
+function Get-SpeakChildren([int]$AppId) {
+    @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $AppId" | Where-Object { $_.CommandLine -match '--speak' })
+}
 
 function Read-Log { if (Test-Path -LiteralPath $appLog) { Get-Content -LiteralPath $appLog -Raw } else { '' } }
 
@@ -313,6 +326,28 @@ try {
     } 15 'the tray menu has its 8 items and says Restart server'
     Write-Host 'ok: the tray menu reads as the WPF one'
     Assert-True (@(Get-AppProcesses).Count -eq 1) 'one app process'
+    # The taskbar icon follows the server's state: the stub is ready, so the made window wears the green ring.
+    Wait-Until { (Read-Log) -match 'window icon: green' } 15 'app.log: the window icon turned green'
+    Write-Host 'ok: the window icon is the green ring'
+
+    # X (WM_CLOSE) while a line is spoken: the window hides to the tray and the line stops with it.
+    $line = 'This is a long line for the lifecycle test, long enough that it is still being spoken when the window is closed. ' * 4
+    $spoke = Invoke-Page 'index.html' "window.__TAURI__.core.invoke('speak', {text: $(ConvertTo-Json $line)}).then(v => JSON.stringify(v), e => 'ERROR ' + String(e))"
+    Write-Host "speak answered: $spoke"
+    Assert-True ($spoke -notlike 'ERROR*') 'the speak command starts a line'
+    Start-Sleep -Milliseconds 500
+    $speaking = @(Get-SpeakChildren $a.Id)
+    Assert-True (Close-Window $a.Id) 'WM_CLOSE is sent to the window'
+    Wait-Until { -not (Test-WindowShown $a.Id) } 10 'WM_CLOSE hides the window'
+    Assert-True (@(Get-AppProcesses).Count -eq 1) 'WM_CLOSE leaves the app running in the tray'
+    if ($speaking.Count -gt 0) {
+        Wait-Until { @(Get-SpeakChildren $a.Id).Count -eq 0 } 10 'the --speak process ends with the hidden window'
+        Assert-True ((Read-Log) -match 'hiding the window: the line being spoken was stopped') 'app.log: the line was stopped on hide'
+        Write-Host 'ok: closing the window stopped the line being spoken'
+    } else {
+        # No sound device on the runner: the speak mode ends at once, so there is no line left to stop.
+        Write-Host 'NOT TESTED: the --speak process had already ended before WM_CLOSE (no sound device?); the stop on hide was not shown'
+    }
 
     # ---- 1b. The weight once the window has been opened: shown, hidden to the tray, minimised (C8) ----
     # Owner, lightweight: nothing moves or polls while the window cannot be seen, one WebGL context. The

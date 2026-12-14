@@ -1,8 +1,9 @@
 """Tests of tools/kit.py and tools/make_kit.sh with tiny stand-ins for the big inputs.
 
-A fake repository (the files the verifier looks at, with the fixes' markers) and a fake offline
-folder (empty python.exe, a file named like every wheel) go through make_kit.sh; the verifier must
-pass the result, and fail it once it is damaged. The real build (kit.yml) uses the real inputs.
+A fake repository (the files the verifier looks at, with the fixes' markers), a fake offline
+folder (empty python.exe, a file named like every wheel) and a fake app exe (just a PE header) go
+through make_kit.sh; the verifier must pass the result, and fail it once it is damaged. The real
+build (kit.yml) uses the real inputs.
 """
 
 from __future__ import annotations
@@ -61,6 +62,14 @@ def write(path: Path, text: str | bytes) -> None:
         path.write_text(text)
 
 
+def fake_pe(machine: int = 0x8664) -> bytes:
+    """The head of a Windows PE file: "MZ", e_lfanew at 0x3C pointing at "PE\\0\\0", then the machine."""
+    head = bytearray(0x40)
+    head[:2] = b"MZ"
+    struct.pack_into("<I", head, 0x3C, 0x40)
+    return bytes(head) + b"PE\0\0" + struct.pack("<H", machine) + b"\0" * 18
+
+
 def fake_inputs(base: Path) -> tuple[Path, Path]:
     """An offline folder and a model folder shaped like the real ones, with tiny files."""
     offline, model = base / "offline", base / "model"
@@ -73,18 +82,22 @@ def fake_inputs(base: Path) -> tuple[Path, Path]:
             write(model / path[len(kit.MODEL_DIR) + 1:], "{}")
     write(offline / "vc_redist.x64.exe", b"MZ" + b"\0" * 100)
     shutil.copyfile(kit.LOCK, offline / "locked.txt")
+    write(base / "app-exe" / "True Kafka TTS.exe", fake_pe())
     return offline, model
 
 
-def make_kit(repo: Path, offline: Path, model: Path, out: Path) -> Path:
+def make_kit(repo: Path, offline: Path, model: Path, out: Path, app: bool = True) -> Path:
+    """make_kit.sh with the stand-ins; the app exe is the one fake_inputs wrote next to offline/."""
     env = dict(os.environ, KIT_NAME=KIT_NAME, KIT_VERSION="test")
+    exe = ["--app", str(offline.parent / "app-exe" / "True Kafka TTS.exe")] if app else []
     subprocess.run(["bash", str(repo / "tools" / "make_kit.sh"), "--with-model", str(model),
-                    "--offline", str(offline), str(out)], check=True, env=env, cwd=repo)
+                    "--offline", str(offline), *exe, str(out)], check=True, env=env, cwd=repo)
     return out
 
 
 @pytest.fixture(scope="module")
-def built(tmp_path_factory) -> Path:
+def stand_ins(tmp_path_factory) -> tuple[Path, Path, Path]:
+    """A fake repository, offline folder and model folder."""
     base = tmp_path_factory.mktemp("kit")
     repo = base / "repo"
     for rel, text in FAKE_REPO_FILES.items():
@@ -94,7 +107,13 @@ def built(tmp_path_factory) -> Path:
     write(repo / "bridge/dist/kafka_sapi.dll.sha256", hashlib.sha256(dll).hexdigest() + "  kafka_sapi.dll\n")
     write(repo / "tools/make_kit.sh", (TOOLS / "make_kit.sh").read_text())
     offline, model = fake_inputs(base)
-    return make_kit(repo, offline, model, base / "kit.zip")
+    return repo, offline, model
+
+
+@pytest.fixture(scope="module")
+def built(stand_ins) -> Path:
+    repo, offline, model = stand_ins
+    return make_kit(repo, offline, model, repo.parent / "kit.zip")
 
 
 def failed(zip_path: Path, **kw) -> list[str]:
@@ -123,6 +142,7 @@ def test_built_kit_passes(built):
     with zipfile.ZipFile(built) as z:
         names = z.namelist()
     assert f"{KIT_NAME}/piper/en_US-kafka-medium.onnx" in names
+    assert f"{KIT_NAME}/{kit.APP_EXE}" in names
     assert not any("/tests/" in n for n in names)
 
 
@@ -173,6 +193,23 @@ def test_missing_layout_and_markers_fail(built, tmp_path):
     f = failed(unpinned)
     assert any(name.startswith("fix 3") for name in f)
     assert "every lock entry has its wheel, and no stray wheels" in f
+
+
+def test_a_kit_without_the_app_fails(stand_ins, tmp_path, capfd):
+    repo, offline, model = stand_ins
+    no_app = make_kit(repo, offline, model, tmp_path / "no_app.zip", app=False)
+    assert "warning: no --app" in capfd.readouterr().err
+    f = failed(no_app)
+    assert "layout: every required file is there" in f
+    assert "the app is a 64-bit Windows exe" in f
+
+
+def test_an_app_that_is_not_a_64_bit_exe_fails(built, tmp_path):
+    assert kit.pe_machine(fake_pe()) == 0x8664
+    for name, data in (("text", b"not an exe at all"), ("mz_only", b"MZ" + b"\0" * 100),
+                       ("x86", fake_pe(0x014C)), ("arm64", fake_pe(0xAA64))):
+        bad = rewrite(built, tmp_path / f"{name}.zip", replace={kit.APP_EXE: data})
+        assert "the app is a 64-bit Windows exe" in failed(bad), name
 
 
 def test_junk_folders_fail(built, tmp_path):
