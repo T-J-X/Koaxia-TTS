@@ -87,6 +87,8 @@ file, they win.
    `HERO:BEGIN..HERO:END` blocks of `helper-ui.ps1` are the spec; `install/tutorial.html` is the web reference: Exo 2 and JetBrains Mono, dark glass column on the
    left with backdrop blur, the subject on the right stage, hairlines, the state colours (blue-violet
    ready, amber Piper or resting, red offline, grey checking). Window 1224x700 frameless, as the WPF one.
+   The window is rounded like the WPF one (owner, 2026-12-14): a transparent window with a 20 px rounded
+   shell, the cyan hairline and a soft shadow, everything clipped to the radius, the tray menu too.
    Animations stop when the window is hidden or minimised (`visibilitychange` and a host event), and
    `prefers-reduced-motion` turns them off.
 6. **Names stay.** Mutex `Local\KafkaTTS-App`, events `Local\KafkaTTS-App-Show` and
@@ -266,7 +268,8 @@ exam, studio_models runway (download desk, install walk or balcony).
 
 ### C8: Parity audit and review
 
-- A feature-by-feature table of `helper-ui.ps1` against the exe, every gap closed or listed.
+- A feature-by-feature table of `helper-ui.ps1` against the exe, every gap closed or listed. It includes the window
+  itself: rounded corners, hairline and shadow match.
 - Full review pass; `docs/ALPHA_TODO.md` section 10 gets the exe's live checks for the owner.
 - Once every cluster is merged and no cluster branch is open: rewrite the commits listed in
   `tools/hygiene-known-commits.txt` (published merges that GitHub authored with a personal email) so they are
