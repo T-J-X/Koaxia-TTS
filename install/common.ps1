@@ -1209,13 +1209,51 @@ function Get-KitShortcutFolders([string]$User) {
     return @($all | Select-Object -Unique)
 }
 
+function Get-ReparseTag([string]$Path) {
+    # The reparse tag of a file or folder (0 when it has none): FindFirstFile's dwReserved0.
+    if (-not ('KafkaKit.Reparse' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace KafkaKit {
+    public static class Reparse {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct FindData {
+            public uint Attributes; public uint Created0, Created1, Accessed0, Accessed1, Written0, Written1;   // FILETIMEs, 4-aligned
+            public uint SizeHigh; public uint SizeLow; public uint Reserved0; public uint Reserved1;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string ShortName;
+        }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern IntPtr FindFirstFileW(string name, out FindData data);
+        [DllImport("kernel32.dll")] static extern bool FindClose(IntPtr handle);
+        public static uint Tag(string path) {
+            FindData data;
+            IntPtr h = FindFirstFileW(path.TrimEnd('\\'), out data);
+            if (h == new IntPtr(-1)) return 0;
+            FindClose(h);
+            return (data.Attributes & 0x400) != 0 ? data.Reserved0 : 0;
+        }
+    }
+}
+'@
+    }
+    return [KafkaKit.Reparse]::Tag($Path)
+}
+
+function Test-LinkPath([string]$Path) {
+    # A junction, mount point or symbolic link (a name-surrogate reparse tag), not a OneDrive placeholder or another
+    # reparse point that is the file or folder itself.
+    return ((Get-ReparseTag $Path) -band 0x20000000) -ne 0
+}
+
 function Test-NoReparsePoint([string]$Path) {
     # True when nothing on the way to $Path (from its drive's root) is a junction or link: the elevated installer
     # then removes a file in a folder the player can write only where it really is, never through a link they made.
+    # (A OneDrive Desktop's folders are reparse points too, but not links: they are fine.)
     $at = $Path
     while ($at) {
-        $item = Get-Item -LiteralPath $at -Force -ErrorAction SilentlyContinue
-        if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+        if ((Test-Path -LiteralPath $at) -and (Test-LinkPath $at)) { return $false }
         $up = Split-Path $at -Parent
         if (-not $up -or $up -eq $at) { break }
         $at = $up
@@ -1312,7 +1350,7 @@ function Remove-KitTree([string]$Path) {
     # itself, never what it points at); a link in the folder's place is removed as a link.
     $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
     if (-not $item) { return }
-    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($item.FullName, $false); return }
+    if (Test-LinkPath $item.FullName) { [IO.Directory]::Delete($item.FullName, $false); return }
     & (Join-Path $env:SystemRoot 'System32\cmd.exe') /d /c "rmdir /s /q `"$($item.FullName)`"" 2>&1 | Out-Null
     if (Test-Path -LiteralPath $Path) { throw "could not remove $Path (a file in it is in use?): close what uses it and run Install Kafka again" }
 }
@@ -1331,10 +1369,15 @@ function Remove-KitCode([string]$InstallDir) {
         'server'  = @('kafka_server.py')
         'venv'    = @('pyvenv.cfg')
     }
+    # A venv\ is the kit's only beside the kit's own files (or with the kit's marker): pyvenv.cfg alone is any venv.
+    $kitHere = (Test-Path -LiteralPath (Join-Path $full 'kafka_sapi.dll')) -or (Test-Path -LiteralPath (Join-Path $full 'kit-version.txt')) -or
+               (Test-Path -LiteralPath (Join-Path $full 'server\kafka_server.py'))
     foreach ($dir in 'install', 'venv', 'server') {
         $path = Join-Path $full $dir
         if (-not (Test-Path -LiteralPath $path -PathType Container)) { continue }
+        if (-not (Test-NoReparsePoint $path)) { Write-Warning "leaving $($path): it is a link to another folder"; continue }
         $marks = @($ours[$dir] | Where-Object { Test-Path -LiteralPath (Join-Path $path $_) -PathType Leaf })
+        if ($dir -eq 'venv' -and -not ($kitHere -or (Test-Path -LiteralPath (Join-Path $path '.kafka-ok')))) { $marks = @() }
         if ($marks.Count -eq 0) { Write-Warning "leaving $($path): it does not look like the kit's"; continue }
         if ($dir -eq 'venv' -and (Test-KeptVenv $path)) { Write-Host '  keeping the Python environment (complete; nothing runs from it now)'; continue }
         if ($dir -eq 'server') {

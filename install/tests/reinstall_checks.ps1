@@ -297,6 +297,18 @@ try {
     Write-Stub (Join-Path $trap 'Kafka Doctor.lnk') 'not a shortcut of ours'
     $linked = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'KafkaTTS-ReinstallTest'
     New-Item -ItemType Junction -Path $linked -Target $trap | Out-Null
+    # A server\ that is a junction (to someone's own folder) and a venv\ of the player's own are left alone
+    $own = Join-Path $root 'own'
+    Write-Stub (Join-Path $root 'elsewhere\kafka_server.py') 'a developer checkout'
+    Write-Stub (Join-Path $root 'elsewhere\work.py') 'theirs'
+    New-Item -ItemType Directory -Force -Path $own | Out-Null
+    New-Item -ItemType Junction -Path (Join-Path $own 'server') -Target (Join-Path $root 'elsewhere') | Out-Null
+    Write-Stub (Join-Path $own 'venv\pyvenv.cfg') 'home = C:\Python312'
+    Remove-KitCode $own
+    Check 'Remove-KitCode leaves a server\ junction and what it points at' ((Test-Path (Join-Path $root 'elsewhere\work.py')) -and (Test-Path (Join-Path $own 'server')))
+    Check "Remove-KitCode leaves a venv that is not beside the kit's files" (Test-Path (Join-Path $own 'venv\pyvenv.cfg'))
+    [IO.Directory]::Delete((Join-Path $own 'server'), $false)
+    Check 'Test-LinkPath: a junction is a link, a folder is not' ((Test-LinkPath $linked) -and -not (Test-LinkPath $trap))
     Check 'Test-NoReparsePoint: a path through a junction is refused' (-not (Test-NoReparsePoint (Join-Path $linked 'Kafka Doctor.lnk')) -and
         (Test-NoReparsePoint (Join-Path $trap 'Kafka Doctor.lnk')))
     [IO.Directory]::Delete($linked, $false)
