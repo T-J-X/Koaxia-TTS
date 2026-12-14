@@ -172,9 +172,12 @@ function wireWindow() {
   // Nothing that moves only for show runs while nobody can see it, and the page stops polling: the page's
   // visibility, or the host saying the window was hidden to the tray or minimised.
   document.addEventListener('visibilitychange', () => wake(document.visibilityState === 'visible'));
-  listen('app://visibility', (v) => wake(v === 'shown'));
-  // Started hidden in the tray (--minimized): the host said so before this page listened.
-  call('app_visibility').then((v) => { if (v === 'hidden') wake(false); }).catch(() => {});
+  // Then the host's word, once this listens: a window made at its first show (a --minimized start, or after its
+  // rest in the tray) loads before it is shown, and the host's "shown" can go out before this page listens.
+  listen('app://visibility', (v) => wake(v === 'shown'))
+    .then(() => call('app_visibility'))
+    .then((v) => wake(v === 'shown'))
+    .catch(() => {});
 }
 
 function wake(on) {
@@ -440,8 +443,9 @@ async function boot() {
 
   const wanted = tabIndex(new URLSearchParams(location.search).get('tab') || 'voice');
   selectTab(wanted < 0 ? 0 : wanted);
-  if (document.visibilityState !== 'visible') wake(false);
-  else startPulses();
+  // Asleep or awake is the host's word (wireWindow), not the document's at load: the page may load before its
+  // window is shown.
+  if (awake) startPulses();
 
   const info = await voiceInfo;
   playerName = info.player_name || '';

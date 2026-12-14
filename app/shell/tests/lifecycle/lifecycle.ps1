@@ -112,6 +112,28 @@ function Format-Footprint($f) {
     "exe {0} MB working set ({1} MB private); {2} WebView2 process(es), {3} MB working set ({4} MB private)" -f $f.ExeWs, $f.ExePrivate, $f.Views, $f.ViewWs, $f.ViewPrivate
 }
 
+# Whether the shown page is awake and working: its document can be seen, it is not asleep, and it calls the host
+# (its status poll) within $Seconds. Every command is a request to ipc.localhost (Tauri's IPC on Windows), which
+# the page's resource timing lists.
+function Get-PageBusy([int]$Seconds) {
+    [void](Invoke-Page 'index.html' "(() => { performance.setResourceTimingBufferSize(10000); performance.clearResourceTimings(); return true; })()")
+    Start-Sleep -Seconds $Seconds
+    (Invoke-Page 'index.html' @'
+(() => JSON.stringify({
+  visibility: document.visibilityState,
+  asleep: document.body.classList.contains('is-asleep'),
+  calls: performance.getEntriesByType('resource').filter((e) => /^https?:\/\/ipc\.localhost\//.test(e.name)).length
+}))()
+'@) | ConvertFrom-Json
+}
+function Assert-PageBusy([string]$When) {
+    $busy = Get-PageBusy 10
+    Write-Host ("measure: {0}: the page's document is {1}, asleep {2}, {3} host calls in 10 s" -f $When, $busy.visibility, $busy.asleep, $busy.calls)
+    Assert-True ($busy.visibility -eq 'visible') "${When}: the shown page's document can be seen ($($busy.visibility))"
+    Assert-True (-not $busy.asleep) "${When}: the shown page is awake"
+    Assert-True ($busy.calls -gt 0) "${When}: the shown page calls the host within 10 s ($($busy.calls))"
+}
+
 # The app's speak mode processes (the exe started with --speak for one line).
 function Get-SpeakChildren([int]$AppId) {
     @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $AppId" | Where-Object { $_.CommandLine -match '--speak' })
@@ -282,6 +304,8 @@ try {
     Write-Host ("measure: shown, the WebView2 processes used {0:N1}% CPU over 10 s (the hero stage live)" -f $viewPct)
     Wait-Until { (Invoke-Page 'index.html' "window.__TAURI__.core.invoke('app_visibility')") -eq 'shown' } 10 'the page is told it is shown'
     Write-Host 'ok: a second start shows the first window'
+    # Made at its first show after a --minimized start, the page loads before it is shown: it must still wake.
+    Assert-PageBusy 'shown after a --minimized start'
     # The tray menu's words, from the host's last poll (every 3.5 s).
     Wait-Until {
         $raw = Invoke-Page 'index.html' "window.__TAURI__.core.invoke('tray_state').then(v => JSON.stringify(v), e => 'ERROR ' + String(e))"
@@ -337,6 +361,7 @@ try {
     $pageUp = ((Get-Date) - $reopen).TotalSeconds
     Write-Host ("measure: reopened from rest: window on screen {0:N1} s, page up {1:N1} s after the start" -f $onScreen, $pageUp)
     Wait-Until { (Invoke-Page 'index.html' "window.__TAURI__.core.invoke('app_visibility')") -eq 'shown' } 10 'the new page is told it is shown'
+    Assert-PageBusy 'reopened from rest'
     Write-Host 'ok: the window rests in the tray and comes back'
 
     # ---- 2. The installer's exit event: closes, no flag, the server left to the installer ----
