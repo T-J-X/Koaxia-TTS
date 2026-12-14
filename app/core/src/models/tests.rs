@@ -872,7 +872,9 @@ fn every_field_the_tab_reads_is_written_by_the_server() {
 fn the_fixture_is_the_servers_catalogue() {
     // The fixture's models are the server's CATALOG (server/kafkatts/models.py): as many, and each one's fields
     // in its own ModelSpec(...) block.
-    let catalog = &SERVER_MODELS[SERVER_MODELS.find("CATALOG: tuple").unwrap()..];
+    // Windows checks the Python sources out with CRLF line endings.
+    let models_py = SERVER_MODELS.replace("\r\n", "\n");
+    let catalog = &models_py[models_py.find("CATALOG: tuple").unwrap()..];
     let catalog = &catalog[..catalog.find("\n)\n").unwrap()];
     let specs: Vec<&str> = catalog.split("    ModelSpec(").skip(1).collect();
     let fixture_models = fixture()["models"]["models"].as_array().unwrap().clone();
