@@ -157,6 +157,16 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   wait until C3 to C6 are all merged and no cluster branch is open. The Phase 2 session starts it; clusters
   never start other clusters.
 
+- **2026-12-14. The full Rust build: everything in Rust that can be.** After 0.13.0, clusters R1 to R5 move
+  the rest into Rust (plan: "After phase 2"): R1 the supervisor as `True Kafka TTS.exe --server`, with the
+  Python model worker kept; R2 the named pipe; R3 the installer logic in the exe (only `get-kafka.ps1` stays
+  PowerShell, which supersedes the baseline's "installer stays PowerShell" for R3); R4 LuxTTS on ONNX in
+  process with `ort`; R5 a Piper-class ONNX voice. Each sits behind a switch (`ServerEngine` python|rust,
+  default python), so 0.13.0 ships unchanged. What stays out of Rust: the UI layer (HTML, CSS and JS in
+  WebView2, by design), espeak-ng and Piper (GPL, own process), and models with no ONNX path (Qwen3-TTS, and
+  SoVITS v2Pro unless it converts). The Rust supervisor keeps the HTTP API and the guard's behaviour exactly;
+  the existing server tests run against both supervisors. Owner also confirmed local merges.
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.
