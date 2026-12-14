@@ -151,6 +151,22 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   - Carried to the SoVITS cluster: the server reports its engines and fallback chain, so the Health tab's
     voice tiers can be built from data (C4 now names the loaded engine from `/health`).
 
+- **2026-12-14. C8 starts early, as a rolling audit.** The owner asked for C8 to start once C2 merged. It
+  audits what is merged now and re-audits each later cluster as it lands, and reports gaps to the owning
+  cluster. The final pass, the section 10 live-check list and the one-time rewrite of the API merge commits
+  wait until C3 to C6 are all merged and no cluster branch is open. The Phase 2 session starts it; clusters
+  never start other clusters.
+
+- **2026-12-14. The full Rust build: everything in Rust that can be.** After 0.13.0, clusters R1 to R5 move
+  the rest into Rust (plan: "After phase 2"): R1 the supervisor as `True Kafka TTS.exe --server`, with the
+  Python model worker kept; R2 the named pipe; R3 the installer logic in the exe (only `get-kafka.ps1` stays
+  PowerShell, which supersedes the baseline's "installer stays PowerShell" for R3); R4 LuxTTS on ONNX in
+  process with `ort`; R5 a Piper-class ONNX voice. Each sits behind a switch (`ServerEngine` python|rust,
+  default python), so 0.13.0 ships unchanged. What stays out of Rust: the UI layer (HTML, CSS and JS in
+  WebView2, by design), espeak-ng and Piper (GPL, own process), and models with no ONNX path (Qwen3-TTS, and
+  SoVITS v2Pro unless it converts). The Rust supervisor keeps the HTTP API and the guard's behaviour exactly;
+  the existing server tests run against both supervisors. Owner also confirmed local merges.
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.
@@ -180,19 +196,27 @@ Settled from the plan and this log, without the owner.
   renderer, frames averaging over 33 ms for 2 s drop to 30 fps, then to still. Found because the live stage
   saturated WebView2 on a GPU-less CI runner. C7 fixes it in #30 with a test. C2's lifecycle test runs with
   reduced motion only until then, and runs with the hero live again afterwards.
+- 2026-12-14. Rulings on C8's first audit (#37):
+  - The player name keeps the HKLM fallback when HKCU is blank, but there is no built-in default name: with
+    none saved the app says "Hi there" and "You".
+  - Removing a model with an inline "Delete files?" confirm instead of a Yes/No box is accepted, if it takes a
+    second explicit click (nothing is deleted when it times out), works from the keyboard and is announced.
+  - The hero's rest glow 0.35 and rim light 0.30 stand with the owner-approved legibility change.
+  - The update banner keeps the WPF wording unless a change fixes a stated problem.
+  - Bugs go back to the cluster that wrote the code, as a small follow-up PR from its own session.
 
 ## Status
 
-Last check: 2026-12-14 12:10 UTC.
+Last check: 2026-12-14 13:30 UTC.
 
 | Cluster | State | PR | Open issues |
 | :-- | :-- | :-- | :-- |
 | C1 Scaffold and CI | Done, merged | #13 (merged) | - |
-| C2 Host lifecycle | Windows test fixed (a hidden start's helper window); next to merge | #21 | - |
-| C3 Frame and Voice tab | Done, merged (e7e6678) | #14 | - |
-| C7 Hero stage | Merged (fd2718c); weave follow-up approved (shots checked) | #17, #30 | #30 merges when green |
+| C2 Host lifecycle | Done, merged (21f3278); 0.02% CPU and 14 MB in the tray, 1.0% shown | #21 | - |
+| C3 Frame and Voice tab | Merged (e7e6678); rounded window ready, transparency costs nothing measured | #14, #34 | #34 merges after #25 |
+| C7 Hero stage | Done, merged (fd2718c, 04d074a) | #17, #30 | Live check: smoothness on the RTX PC |
 | C4 WoW and Health | Review findings fixed (c597a45); loaded engine named from `/health` | #25 | Merges after #21 |
-| C5 Models | Ready: engines as data (a fourth engine tested), readout about 0.75% of one core while visible, nothing while hidden | #26 | Merges after #21 |
-| C6 Updater and installer | Not started (needs C2) | - | - |
-| C8 Parity audit | Not started (needs C2 to C6) | - | - |
+| C5 Models | Done, merged (802c5ef) | #26 | Live check: GPU numbers against Task Manager on the RTX PC |
+| C6 Updater and installer | Started 14 Dec | - | - |
+| C8 Parity audit | Starting as a rolling audit | - | Final pass after C3 to C6 |
 | Phase branch | Draft into `main`, CI green at `d3babb6` | #12 | Goes to `main` only after ALPHA_TODO section 10 and the owner's OK |
