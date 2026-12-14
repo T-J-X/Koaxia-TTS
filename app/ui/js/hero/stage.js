@@ -119,7 +119,7 @@ export class Stage {
     const info = gl.getExtension('WEBGL_debug_renderer_info');
     const renderer = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
     this.software = slowGpu || /swiftshader|basic render|llvmpipe|software|warp/i.test(renderer);
-    this.slow = false;         // set by the watchdog when drawing is too costly here (see watch)
+    this.slow = false;         // set by the watchdog when drawing is too costly here (see watchdog)
     this.intervals = [];
     this.costs = [];
     this.drawn = 0;
@@ -532,7 +532,7 @@ export class Stage {
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         this.costs.push(performance.now() - t0);
       }
-      this.watch(interval);
+      this.watchdog(interval);
     }
     if (this.motion) this.raf = requestAnimationFrame(this.tickBound);
   }
@@ -541,7 +541,7 @@ export class Stage {
    *  and the renderer's name did not give away) if a frame's real cost (median of the last 5 timed frames)
    *  is over SLOW_COST_MS, or the frames keep coming further apart than SLOW_FRAME_MS (median of the last 30).
    *  The stage then stands still from then on, one frame per change. */
-  watch(interval) {
+  watchdog(interval) {
     const median = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
     this.intervals.push(interval);
     if (this.intervals.length > 30) this.intervals.shift();
