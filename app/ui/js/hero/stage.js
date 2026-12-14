@@ -675,7 +675,28 @@ export class Stage {
     const inks = this.inks;
     // Overscan: the plate reaches past the art's edges so no layer shift uncovers the background
     const pad = 40;
+    this.drawBack(scene, cam, look, pad);
+    this.drawThreads(scene, cam, look, 'far');
+    {
+      const { prog, u } = this.p.fig;
+      gl.useProgram(prog);
+      this.place(u, scene, cam, DEPTH.fig);
+      this.bindTextures(u, { u_art: tex.art, u_mask: tex.mask, u_soft: tex.soft, u_plateBlur: tex.plateBlur });
+      gl.uniform2f(u.u_size, W, H);
+      gl.uniform3fv(u.u_rim, inks[0]);
+      gl.uniform1f(u.u_aura, look.aura);
+      this.quadRect(0, 0, W, H);
+    }
+    this.drawThreads(scene, cam, look, 'near');
+    if (scene.spot) this.drawSpot(scene, cam);
+    this.drawMotes(scene, cam, true, 1);
+  }
 
+  /** The layers behind the threads: the plate, her shadow, far dust, the halo round her. */
+  drawBack(scene, cam, look, pad) {
+    const gl = this.gl;
+    const { W, H, tex } = scene;
+    const inks = this.inks;
     let { prog, u } = this.p.plate;
     gl.useProgram(prog);
     this.place(u, scene, cam, DEPTH.plate);
@@ -704,21 +725,6 @@ export class Stage {
     gl.uniform1f(u.u_opacity, look.aura);
     gl.uniform1f(u.u_topFade, 1);
     this.quadRect(-pad, -pad, W + pad, H + pad);
-
-    this.drawThreads(scene, cam, look, 'far');
-
-    ({ prog, u } = this.p.fig);
-    gl.useProgram(prog);
-    this.place(u, scene, cam, DEPTH.fig);
-    this.bindTextures(u, { u_art: tex.art, u_mask: tex.mask, u_soft: tex.soft, u_plateBlur: tex.plateBlur });
-    gl.uniform2f(u.u_size, W, H);
-    gl.uniform3fv(u.u_rim, inks[0]);
-    gl.uniform1f(u.u_aura, look.aura);
-    this.quadRect(0, 0, W, H);
-
-    this.drawThreads(scene, cam, look, 'near');
-    if (scene.spot) this.drawSpot(scene, cam);
-    this.drawMotes(scene, cam, true, 1);
   }
 
   threadUniforms(u, scene, cam, depth) {
@@ -745,24 +751,33 @@ export class Stage {
     gl.uniform1f(u.u_glow, look.glow);
     gl.uniform1f(u.u_swell, look.swell);
     gl.uniform1f(u.u_front, half === 'near' ? 1 : 0);
-    for (const th of scene.threads) {
-      const ib = th[half];
-      if (!ib.count) continue;
-      const t = th.t;
-      const turns = turnsOf(t);
-      const share = t.share / turns;
-      gl.uniform1f(u.u_half, 4 * t.width + 2);
-      gl.uniform1f(u.u_len, th.length * look.swell);
-      gl.uniform1f(u.u_width, t.width);
-      gl.uniform1f(u.u_head, th.head);
-      gl.uniform1f(u.u_dir, t.dir >= 0 ? 1 : -1);
-      gl.uniform1f(u.u_lights, t.lights || 1);
-      gl.uniform4f(u.u_runs, 0.24 * share, share, 0.6 * share, 0.1 * share);
-      gl.uniform1f(u.u_open, th.open ? 1 : 0);
-      gl.bindVertexArray(th.va.vao);
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib.buf);
-      gl.drawElements(gl.TRIANGLES, ib.count, gl.UNSIGNED_SHORT, 0);
-    }
+    const only = this.measuring ? this.measuring.only : null;
+    const allFront = Boolean(this.measuring && this.measuring.allFront);
+    scene.threads.forEach((th, index) => {
+      if (only !== null && only !== index) return;
+      // (measuring: the whole thread over her, so nothing of it is hidden)
+      const parts = allFront ? (half === 'near' ? [th.far, th.near] : []) : [th[half]];
+      parts.forEach((ib) => this.drawThread(u, th, ib, look));
+    });
+  }
+
+  /** One stretch of a thread (an index list: its part under or over her). */
+  drawThread(u, th, ib, look) {
+    if (!ib.count) return;
+    const gl = this.gl;
+    const t = th.t;
+    const share = t.share / turnsOf(t);
+    gl.uniform1f(u.u_half, 4 * t.width + 2);
+    gl.uniform1f(u.u_len, th.length * look.swell);
+    gl.uniform1f(u.u_width, t.width);
+    gl.uniform1f(u.u_head, th.head);
+    gl.uniform1f(u.u_dir, t.dir >= 0 ? 1 : -1);
+    gl.uniform1f(u.u_lights, t.lights || 1);
+    gl.uniform4f(u.u_runs, 0.24 * share, share, 0.6 * share, 0.1 * share);
+    gl.uniform1f(u.u_open, th.open ? 1 : 0);
+    gl.bindVertexArray(th.va.vao);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib.buf);
+    gl.drawElements(gl.TRIANGLES, ib.count, gl.UNSIGNED_SHORT, 0);
   }
 
   // The heartbeat on her (Add-HeroSpot): light runs down the tube to the point, which glows twice a beat
@@ -928,6 +943,43 @@ export class Stage {
   showStillVoice(level) {
     this.stillVoice = clamp(Number(level) || 0, 0, 1);
     if (!this.motion) this.frame(0);
+  }
+
+  /** For the screenshot tool: how much of each thread shows in the still frame, as the share of the pixels it
+   *  lights drawn over her for its whole length that it lights as it is drawn (what she hides, it does not
+   *  light): [{id, body (a thread round her body), visible (0..1)}]. */
+  threadVisibility() {
+    const scene = this.top;
+    if (!scene || !scene.tex || this.lost) return [];
+    const gl = this.gl;
+    const read = (measuring) => {
+      this.measuring = measuring;
+      this.frame(0);
+      this.measuring = null;
+      const t = this.targets.stage;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
+      const px = new Uint8Array(t.width * t.height * 4);
+      gl.readPixels(0, 0, t.width, t.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return px;
+    };
+    const lit = (with_, without) => {
+      let n = 0;
+      for (let i = 0; i < with_.length; i += 4) {
+        const a = 0.2126 * with_[i] + 0.7152 * with_[i + 1] + 0.0722 * with_[i + 2];
+        const b = 0.2126 * without[i] + 0.7152 * without[i + 1] + 0.0722 * without[i + 2];
+        if (a - b >= 10) n++;
+      }
+      return n;
+    };
+    const scene0 = read({ only: -1 });
+    const out = scene.threads.map((th, index) => {
+      const shown = lit(read({ only: index }), scene0);
+      const whole = lit(read({ only: index, allFront: true }), scene0);
+      return { id: th.t.id, body: th.t.kind === 'helix' || th.t.rx >= 150, visible: whole ? shown / whole : 0 };
+    });
+    this.frame(0);
+    return out;
   }
 
   /** For the screenshot tool: draws a frame now and says what is on the canvas (read back in the same

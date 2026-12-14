@@ -200,8 +200,9 @@ def in_front(front, u):
 
 
 def occluders(data):
-    """What lies in front of her body in a scene: polygons [[(x, y), ...], ...] (art px)."""
-    return [[tuple(p) for p in o["points"]] for o in data.get("occluders", [])]
+    """What lies in front of her body in a scene: [(polygon [(x, y), ...] in art px, the ids of the threads
+    that go round it too rather than under it)]."""
+    return [([tuple(p) for p in o["points"]], set(o.get("round", []))) for o in data.get("occluders", [])]
 
 
 def in_polygon(poly, x, y):
@@ -212,8 +213,8 @@ def in_polygon(poly, x, y):
     return hit
 
 
-def on_occluder(her, polys, x, y):
-    return her(x, y) and any(in_polygon(p, x, y) for p in polys)
+def on_occluder(her, polys, x, y, thread_id=""):
+    return her(x, y) and any(in_polygon(p, x, y) for p, round_ in polys if thread_id not in round_)
 
 
 def body_thread(thread):
@@ -230,7 +231,7 @@ def drawn(thread, her, polys, steps=2000):
         (x, y), t = point(thread, u)
         on = her(x, y)
         out.append((x, y, math.sin(t) > 0, in_front(thread["front"], u), on,
-                    on and body_thread(thread) and any(in_polygon(p, x, y) for p in polys)))
+                    body_thread(thread) and on_occluder(her, polys, x, y, thread["id"])))
     return out
 
 
@@ -265,7 +266,7 @@ def test_the_threads_weave_over_and_under_her(scene):
             if best[1] - best[0] < 3:
                 continue
             own = [i for i in range(*best)
-                   if not (body_thread(thread) and any(in_polygon(p, *pts[i]) for p in polys))] or list(range(*best))
+                   if not (body_thread(thread) and on_occluder(her, polys, *pts[i], thread["id"]))] or list(range(*best))
             near = h % 2 == 0
             kept = sum(in_front(front, us[i]) == near for i in own) / len(own)
             assert kept >= 0.8, f"{scene}: {thread['id']} half turn {h} keeps its side for only {kept:.0%}"
@@ -282,7 +283,8 @@ def test_the_threads_weave_over_and_under_her(scene):
                 # 20 px along it, the thread is under an occluder
                 hidden_side = -1 if u == a else 1   # a front stretch starts at a (hidden before) and ends at b
                 step = 20 / lap
-                if any(on_occluder(her, polys, *point(thread, min(max(u + hidden_side * step * j / 5, 0.0), 1.0))[0])
+                if any(on_occluder(her, polys, *point(thread, min(max(u + hidden_side * step * j / 5, 0.0), 1.0))[0],
+                                   thread["id"])
                        for j in range(1, 6)):
                     continue
                 for k in (-1, -0.5, 0, 0.5, 1):
@@ -307,25 +309,34 @@ def test_where_an_arm_lies_in_front_of_her_the_thread_passes_under_it(scene):
             assert under >= 0.75, f"{scene}: {thread['id']} passes under her arms for only {under:.0%}"
 
 
+def weaves(samples, closed):
+    """Whether a thread goes over her, under something on its near side, and over her again: the stretches
+    on her (drawn over: "O", drawn under on the near side: "U", under on the far side: "F"), each at least 8
+    samples, in order along the thread (joined across a ring's start), contain O, U, O."""
+    marks = [("O" if s[3] else "U" if s[2] else "F") if s[4] else "" for s in samples]
+    if closed and "" in marks:
+        cut = marks.index("")
+        marks = marks[cut:] + marks[:cut]
+    runs, last, length = [], None, 0
+    for m in marks + [""]:
+        if m == last:
+            length += 1
+            continue
+        if last and length >= 8 and (not runs or runs[-1] != last):
+            runs.append(last)
+        last, length = m, 1
+    return "OUO" in "".join(runs)
+
+
 def test_the_threads_intertwine_with_her():
-    """Not rings floating beside her: in the app's scenes, at least four threads cross over her more than
-    once along their near side (over her body, under an arm or a prop, over her again)."""
+    """Not rings floating beside her: in the app's scenes, at least four threads round her body go over her,
+    under an arm or a prop on their near side, and over her again."""
     woven = []
     for scene in ("studio", "studio_wow", "studio_health", "studio_models"):
         data = layout(scene)
         her = her_mask(data)
         polys = occluders(data)
         for thread in data["threads"]:
-            if not body_thread(thread):
-                continue
-            samples = drawn(thread, her, polys)
-            crossings, run = 0, 0
-            for s in samples + [(0, 0, False, False, False, False)]:
-                if s[3] and s[4]:
-                    run += 1
-                else:
-                    crossings += run >= 8
-                    run = 0
-            if crossings >= 2:
+            if body_thread(thread) and weaves(drawn(thread, her, polys), thread["kind"] == "ring"):
                 woven.append(thread["id"])
-    assert len(woven) >= 4, f"only {woven} cross over her more than once"
+    assert len(woven) >= 4, f"only {woven} go over, under and over her"
