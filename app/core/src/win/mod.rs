@@ -7,6 +7,7 @@ pub mod notify;
 pub mod process;
 pub mod settings;
 pub mod speech;
+pub mod sysstats;
 pub mod time;
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
