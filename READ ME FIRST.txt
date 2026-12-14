@@ -167,7 +167,8 @@ Every install is a clean reinstall: it removes the old app, server and tray,
 the old scheduled tasks and shortcuts, and the old program files, then
 installs fresh. It keeps the voice models you downloaded, your name and
 settings, your edits to server\lexicon.txt, the logs, and Python with
-its packages (so an update stays quick).
+its packages when they are the versions this kit needs (so an update stays
+quick; an older set is replaced from the full kit).
 
 
 UNINSTALL
