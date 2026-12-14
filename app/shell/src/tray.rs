@@ -227,21 +227,25 @@ pub fn balloon<R: Runtime>(app: &AppHandle<R>, title: &str, text: &str) -> bool 
 /// The menu window: frameless, transparent round its glass card, on top, not in the taskbar, hidden until
 /// the page has drawn itself and asked for its size (`tray_layout`).
 fn make_menu_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
-    WebviewWindowBuilder::new(app, MENU, WebviewUrl::App("tray.html".into()))
-        .title(kafka_app_core::PRODUCT_NAME)
-        .inner_size(268.0, 420.0)
-        .resizable(false)
-        .maximizable(false)
-        .minimizable(false)
-        .decorations(false)
-        .transparent(true)
-        .shadow(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .visible(false)
-        .focused(true)
-        .build()
-        .map(drop)
+    host::with_test_args(WebviewWindowBuilder::new(
+        app,
+        MENU,
+        WebviewUrl::App("tray.html".into()),
+    ))
+    .title(kafka_app_core::PRODUCT_NAME)
+    .inner_size(268.0, 420.0)
+    .resizable(false)
+    .maximizable(false)
+    .minimizable(false)
+    .decorations(false)
+    .transparent(true)
+    .shadow(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .visible(false)
+    .focused(true)
+    .build()
+    .map(drop)
 }
 
 /// What the menu page draws.

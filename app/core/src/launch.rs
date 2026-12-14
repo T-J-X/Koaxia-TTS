@@ -36,6 +36,23 @@ pub const TEST_PORT_ENV: &str = "KAFKA_APP_TEST_PORT";
 pub const TEST_PYTHONW_ENV: &str = "KAFKA_APP_TEST_SERVER_PYTHONW";
 pub const TEST_ARGS_ENV: &str = "KAFKA_APP_TEST_SERVER_ARGS";
 pub const TEST_DIR_ENV: &str = "KAFKA_APP_TEST_SERVER_DIR";
+/// Test-only: WebView2 arguments added to the app's windows (Windows CI opens the DevTools port with it, to
+/// call the page's commands as the page does).
+pub const TEST_BROWSER_ARGS_ENV: &str = "KAFKA_APP_TEST_BROWSER_ARGS";
+
+/// The arguments WebView2 starts with when the app does not set its own (wry's default: no mini menu over
+/// selected text, no SmartScreen).
+pub const DEFAULT_BROWSER_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+
+/// The WebView2 arguments for the app's windows: `None` (WebView2's and wry's defaults) unless a test adds its
+/// own (see [`TEST_BROWSER_ARGS_ENV`]); then the defaults and the test's. Every window of the app gets the
+/// same, since they share one WebView2 environment.
+pub fn browser_args(env: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let extra = env(TEST_BROWSER_ARGS_ENV)?;
+    let extra = extra.trim();
+    (!extra.is_empty()).then(|| format!("{DEFAULT_BROWSER_ARGS} {extra}"))
+}
 
 /// What the install wrote about starting the server (any may be missing).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -402,6 +419,19 @@ mod tests {
         assert_eq!(test_port(env(&[(TEST_PORT_ENV, "0")])), None);
         assert_eq!(test_port(env(&[(TEST_PORT_ENV, "port")])), None);
         assert_eq!(test_port(env(&[])), None);
+    }
+
+    #[test]
+    fn browser_args_only_for_a_test() {
+        assert_eq!(browser_args(|_| None), None);
+        assert_eq!(browser_args(|_| Some("  ".into())), None);
+        assert_eq!(
+            browser_args(|name| (name == TEST_BROWSER_ARGS_ENV)
+                .then(|| "--remote-debugging-port=9222".into())),
+            Some(format!(
+                "{DEFAULT_BROWSER_ARGS} --remote-debugging-port=9222"
+            ))
+        );
     }
 
     #[test]
