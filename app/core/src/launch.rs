@@ -47,11 +47,21 @@ pub const DEFAULT_BROWSER_ARGS: &str =
 
 /// The WebView2 arguments for the app's windows: `None` (WebView2's and wry's defaults) unless a test adds its
 /// own (see [`TEST_BROWSER_ARGS_ENV`]); then the defaults and the test's. Every window of the app gets the
-/// same, since they share one WebView2 environment.
+/// same, since they share one WebView2 environment. Only the flags the test needs are taken (the variable
+/// reaches the release exe too): `--remote-debugging-port=<port>` (DevTools listens on 127.0.0.1 only) and
+/// `--force-prefers-reduced-motion`; anything else is dropped.
 pub fn browser_args(env: impl Fn(&str) -> Option<String>) -> Option<String> {
-    let extra = env(TEST_BROWSER_ARGS_ENV)?;
-    let extra = extra.trim();
-    (!extra.is_empty()).then(|| format!("{DEFAULT_BROWSER_ARGS} {extra}"))
+    let raw = env(TEST_BROWSER_ARGS_ENV)?;
+    let allowed: Vec<&str> = raw
+        .split_whitespace()
+        .filter(|arg| {
+            *arg == "--force-prefers-reduced-motion"
+                || arg
+                    .strip_prefix("--remote-debugging-port=")
+                    .is_some_and(|port| port.parse::<u16>().is_ok_and(|p| p != 0))
+        })
+        .collect();
+    (!allowed.is_empty()).then(|| format!("{DEFAULT_BROWSER_ARGS} {}", allowed.join(" ")))
 }
 
 /// What the install wrote about starting the server (any may be missing).
@@ -425,12 +435,33 @@ mod tests {
     fn browser_args_only_for_a_test() {
         assert_eq!(browser_args(|_| None), None);
         assert_eq!(browser_args(|_| Some("  ".into())), None);
+        let args = |value: &'static str| {
+            browser_args(move |name| (name == TEST_BROWSER_ARGS_ENV).then(|| value.into()))
+        };
         assert_eq!(
-            browser_args(|name| (name == TEST_BROWSER_ARGS_ENV)
-                .then(|| "--remote-debugging-port=9222".into())),
+            args("--remote-debugging-port=9222"),
             Some(format!(
                 "{DEFAULT_BROWSER_ARGS} --remote-debugging-port=9222"
             ))
+        );
+        assert_eq!(
+            args(" --remote-debugging-port=9222  --force-prefers-reduced-motion "),
+            Some(format!(
+                "{DEFAULT_BROWSER_ARGS} --remote-debugging-port=9222 --force-prefers-reduced-motion"
+            ))
+        );
+        // Only those two: nothing else the variable might carry reaches WebView2.
+        assert_eq!(
+            args(
+                "--remote-debugging-address=0.0.0.0 --load-extension=x --remote-debugging-port=9222"
+            ),
+            Some(format!(
+                "{DEFAULT_BROWSER_ARGS} --remote-debugging-port=9222"
+            ))
+        );
+        assert_eq!(
+            args("--remote-debugging-port=0 --remote-debugging-port=x --no-sandbox"),
+            None
         );
     }
 
