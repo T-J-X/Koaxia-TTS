@@ -7,9 +7,9 @@ name: app
 on:
   push:
     branches: [main]
-    paths: ["app/**", "install/assets/**", "install/tests/test_version_rule.py", "tools/shot_app.js", ".github/workflows/app.yml"]
+    paths: ["app/**", "install/assets/**", "install/tests/test_version_rule.py", "tools/shot_app.js", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   pull_request:
-    paths: ["app/**", "install/assets/**", "install/tests/test_version_rule.py", "tools/shot_app.js", ".github/workflows/app.yml"]
+    paths: ["app/**", "install/assets/**", "install/tests/test_version_rule.py", "tools/shot_app.js", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -63,11 +63,15 @@ jobs:
         run: |
           pip install pytest
           python -m pytest -q -rs install/tests/test_version_rule.py tools/tests/test_app_ui_text.py
+      - name: Hero thread layouts fit the masks and match tools/hero_threads.py
+        run: |
+          pip install pillow
+          python -m pytest -q -rs tools/tests/test_hero_threads.py
       - name: Playwright and Chromium
         run: |
           npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright@1.63.0
           "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
-      - name: UI screenshots (every state and tab; fails on any console error)
+      - name: UI screenshots (every state and tab; fails on any console error or a blank hero stage)
         env:
           NODE_PATH: ${{ runner.temp }}/pw/node_modules
         run: node tools/shot_app.js --out "$RUNNER_TEMP/app-shots"
