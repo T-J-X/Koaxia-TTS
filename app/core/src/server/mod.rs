@@ -13,3 +13,4 @@ pub mod settings;
 pub mod proc;
 pub mod timings;
 pub mod worker;
+pub mod piper;
