@@ -2,14 +2,14 @@ name: app
 
 # True Kafka TTS.exe (app/): the core crate's tests and lints, the Tauri shell cross-checked and built for
 # Windows from Linux (MinGW), screenshots of the UI, and on Windows the MSVC release build with its tests,
-# lints and a smoke start of the exe.
+# lints, a smoke start of the exe, and its lifecycle against a stub server.
 
 on:
   push:
     branches: [main]
-    paths: ["app/**", "install/assets/**", "install/tests/test_version_rule.py", "tools/shot_app.js", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "install/assets/**", "install/tests/test_version_rule.py", "server/kafkatts/supervisor.py", "tools/shot_app.js", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   pull_request:
-    paths: ["app/**", "install/assets/**", "install/tests/test_version_rule.py", "tools/shot_app.js", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "install/assets/**", "install/tests/test_version_rule.py", "server/kafkatts/supervisor.py", "tools/shot_app.js", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -146,11 +146,33 @@ jobs:
           if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; throw 'the speak mode did not finish' }
           if ($p.ExitCode -notin 10, 11) { throw "speaking with a missing voice exited with $($p.ExitCode)" }
           "speak mode exit codes: 12, $($p.ExitCode)"
+      - name: The exe players get has no test hooks
+        shell: powershell
+        run: |
+          $exe = 'app\target\release\true_kafka_tts.exe'
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path $exe)))
+          foreach ($name in 'KAFKA_APP_TEST_', 'remote-debugging') {
+            if ($text.IndexOf($name, [StringComparison]::Ordinal) -ge 0) { throw "the release exe contains $name" }
+          }
+          'no KAFKA_APP_TEST_ variables and no remote debugging in the release exe'
       - name: Name the exe
         shell: powershell
         run: |
           New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\app-exe" | Out-Null
           Copy-Item 'app\target\release\true_kafka_tts.exe' "$env:RUNNER_TEMP\app-exe\True Kafka TTS.exe"
+      # The lifecycle test runs a build with the test hooks (a stub server, the DevTools port); the exe above,
+      # the one players get, was copied out first.
+      - name: Test build (release, with the test-hooks feature)
+        working-directory: app
+        run: |
+          cargo clippy -p true_kafka_tts --all-targets --features test-hooks --locked -- -D warnings
+          cargo build --release -p true_kafka_tts --features test-hooks --locked
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Lifecycle against a stub server (test build; one app, show and exit events, Quit, the job)
+        shell: pwsh
+        run: ./app/shell/tests/lifecycle/lifecycle.ps1 -Exe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path
       - uses: actions/upload-artifact@v7
         with:
           name: true-kafka-tts-exe
