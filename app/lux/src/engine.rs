@@ -1,0 +1,384 @@
+//! The engine: three ONNX Runtime sessions and the steps between them, as `LuxTTSBackend.say`.
+
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+use ort::environment::Environment;
+use ort::ep;
+use ort::session::Session;
+use ort::session::builder::GraphOptimizationLevel;
+use ort::value::Tensor;
+
+use crate::config::LuxConfig;
+use crate::dsp::{self, Istft, N_BINS, N_MELS, Prompt};
+use crate::noise::torch_randn;
+use crate::phonemize::Phonemizer;
+use crate::solver;
+use crate::tokens::TokenTable;
+use crate::{Error, Result};
+
+/// Which execution provider to ask ONNX Runtime for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Provider {
+    /// CUDA, then DirectML (Windows), then the CPU: the first that the loaded runtime supports.
+    Auto,
+    Cpu,
+    Cuda,
+    DirectMl,
+}
+
+impl std::str::FromStr for Provider {
+    type Err = String;
+    fn from_str(s: &str) -> std::result::Result<Self, String> {
+        match s.to_ascii_lowercase().as_str() {
+            "auto" => Ok(Provider::Auto),
+            "cpu" => Ok(Provider::Cpu),
+            "cuda" | "gpu" => Ok(Provider::Cuda),
+            "directml" | "dml" => Ok(Provider::DirectMl),
+            other => Err(format!("unknown provider {other:?} (auto, cpu, cuda, directml)")),
+        }
+    }
+}
+
+/// Where the graphs run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Device {
+    Cpu,
+    Cuda,
+    DirectMl,
+}
+
+impl Device {
+    pub fn name(self) -> &'static str {
+        match self {
+            Device::Cpu => "CPU",
+            Device::Cuda => "CUDA",
+            Device::DirectMl => "DirectML",
+        }
+    }
+
+    pub fn is_gpu(self) -> bool {
+        self != Device::Cpu
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct EngineOptions {
+    pub provider: Provider,
+    /// Threads inside each graph call; 0 leaves ONNX Runtime's default (one per physical core).
+    pub threads: usize,
+    /// Use the `*_int8.onnx` graphs (dynamic int8 weights).
+    pub int8: bool,
+    /// Seed the noise of every line, as the Python backend does with 1234. `None`: a new seed each line.
+    pub seed: Option<u64>,
+    /// The ONNX Runtime library (`onnxruntime.dll` / `libonnxruntime.so`). `None`: `ORT_DYLIB_PATH`, then
+    /// the file beside the running exe.
+    pub runtime: Option<PathBuf>,
+}
+
+impl Default for EngineOptions {
+    fn default() -> Self {
+        EngineOptions { provider: Provider::Auto, threads: 0, int8: false, seed: Some(1234), runtime: None }
+    }
+}
+
+/// One spoken line.
+#[derive(Debug, Clone)]
+pub struct Synthesis {
+    /// 24 kHz mono, -1..1.
+    pub audio: Vec<f32>,
+    /// Mel frames of the line (without the prompt).
+    pub frames: usize,
+    /// Time from phoneme ids to audio (phonemizing not included).
+    pub elapsed: Duration,
+}
+
+impl Synthesis {
+    pub fn seconds(&self) -> f64 {
+        self.audio.len() as f64 / dsp::SAMPLE_RATE as f64
+    }
+
+    /// Seconds of speech per second of work (the Python backend's "speed"); 1 / real-time factor.
+    pub fn speed(&self) -> f64 {
+        self.seconds() / self.elapsed.as_secs_f64().max(1e-6)
+    }
+}
+
+/// Every intermediate of one line, for the parity tests.
+#[derive(Debug, Clone)]
+pub struct Trace {
+    /// (frames incl. prompt, 100)
+    pub text_condition: Vec<f32>,
+    pub total_frames: usize,
+    /// (line frames, 100): the solver's output without the prompt.
+    pub features: Vec<f32>,
+    /// The inverse STFT's output before the clamp and loudness match.
+    pub audio_raw: Vec<f32>,
+    pub audio: Vec<f32>,
+}
+
+static RUNTIME: OnceLock<std::result::Result<Environment, String>> = OnceLock::new();
+
+/// Where ONNX Runtime is looked for when no path is given.
+pub fn default_runtime_path() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("ORT_DYLIB_PATH") {
+        return Some(PathBuf::from(p));
+    }
+    let name = if cfg!(windows) { "onnxruntime.dll" } else { "libonnxruntime.so" };
+    let beside = std::env::current_exe().ok()?.parent()?.join(name);
+    beside.is_file().then_some(beside)
+}
+
+/// Loads ONNX Runtime once per process. The first caller's library wins.
+fn runtime(path: Option<&Path>) -> Result<Environment> {
+    RUNTIME
+        .get_or_init(|| {
+            let lib = path.map(Path::to_path_buf).or_else(default_runtime_path).ok_or_else(|| {
+                "ONNX Runtime was not found: put onnxruntime.dll beside the exe or set ORT_DYLIB_PATH".to_string()
+            })?;
+            if !lib.is_file() {
+                return Err(format!("ONNX Runtime was not found at {}", lib.display()));
+            }
+            ort::init_from(&lib)
+                .map_err(|e| format!("cannot load {}: {e}", lib.display()))?
+                .with_name("kafka-lux")
+                .build()
+                .map_err(|e| format!("cannot start ONNX Runtime from {}: {e}", lib.display()))
+        })
+        .clone()
+        .map_err(Error::Runtime)
+}
+
+fn rt(e: impl std::fmt::Display) -> Error {
+    Error::Runtime(e.to_string())
+}
+
+fn session(env: &Environment, path: &Path, device: Device, threads: usize) -> Result<Session> {
+    if !path.is_file() {
+        return Err(Error::Format(format!("missing {}", path.display())));
+    }
+    let mut b = Session::builder(env)?.with_optimization_level(GraphOptimizationLevel::All).map_err(rt)?;
+    if threads > 0 {
+        b = b.with_intra_threads(threads).map_err(rt)?;
+    }
+    b = match device {
+        Device::Cpu => b,
+        Device::Cuda => b.with_execution_providers([ep::CUDA::default().build().error_on_failure()]).map_err(rt)?,
+        // DirectML needs the memory pattern off and sequential execution (the default).
+        Device::DirectMl => b
+            .with_memory_pattern(false)
+            .map_err(rt)?
+            .with_execution_providers([ep::DirectML::default().build().error_on_failure()])
+            .map_err(rt)?,
+    };
+    b.commit_from_file(path).map_err(|e| Error::Runtime(format!("{}: {e}", path.display())))
+}
+
+fn candidates(p: Provider) -> &'static [Device] {
+    match p {
+        Provider::Auto if cfg!(windows) => &[Device::Cuda, Device::DirectMl, Device::Cpu],
+        Provider::Auto => &[Device::Cuda, Device::Cpu],
+        Provider::Cpu => &[Device::Cpu],
+        Provider::Cuda => &[Device::Cuda],
+        Provider::DirectMl => &[Device::DirectMl],
+    }
+}
+
+fn scalar_f32(v: f32) -> Result<Tensor<f32>> {
+    Ok(Tensor::from_array(((), vec![v]))?)
+}
+
+pub struct LuxEngine {
+    te: Session,
+    fm: Session,
+    voc: Session,
+    cfg: LuxConfig,
+    tokens: TokenTable,
+    prompt: Prompt,
+    prompt_ids: Vec<i64>,
+    device: Device,
+    seed: Option<u64>,
+    lines: u64,
+    istft: Istft,
+}
+
+impl LuxEngine {
+    /// Loads the graphs from `model_dir` (`text_encoder.onnx`, `fm_decoder.onnx`, `vocos.onnx`,
+    /// `tokens.txt`, `luxtts-onnx.json`) and the reference clip with its transcript's phonemes.
+    pub fn load(model_dir: &Path, ref_wav: &Path, ref_phonemes: &str, opts: &EngineOptions) -> Result<Self> {
+        let cfg = LuxConfig::load(model_dir)?;
+        let tokens = TokenTable::load(&model_dir.join("tokens.txt"))?;
+        let prompt = dsp::prompt_features(&dsp::read_wav(ref_wav)?, cfg.target_rms, cfg.feat_scale)?;
+        if prompt.frames >= cfg.max_frames / 2 {
+            return Err(Error::Format(format!("the reference clip is too long ({} frames)", prompt.frames)));
+        }
+        let prompt_ids = tokens.ids(if ref_phonemes.is_empty() { "həlˈoʊ." } else { ref_phonemes });
+        let env = runtime(opts.runtime.as_deref())?;
+        let sfx = if opts.int8 { "_int8" } else { "" };
+        let files = ["text_encoder", "fm_decoder", "vocos"].map(|n| model_dir.join(format!("{n}{sfx}.onnx")));
+        let mut last_err = None;
+        for &device in candidates(opts.provider) {
+            let built = (|| {
+                Ok::<_, Error>((
+                    session(&env, &files[0], device, opts.threads)?,
+                    session(&env, &files[1], device, opts.threads)?,
+                    session(&env, &files[2], device, opts.threads)?,
+                ))
+            })();
+            match built {
+                Ok((te, fm, voc)) => {
+                    return Ok(LuxEngine {
+                        te,
+                        fm,
+                        voc,
+                        cfg,
+                        tokens,
+                        prompt,
+                        prompt_ids,
+                        device,
+                        seed: opts.seed,
+                        lines: 0,
+                        istft: Istft::new(),
+                    });
+                }
+                Err(e @ Error::Format(_)) => return Err(e),
+                Err(e) => last_err = Some(e),
+            }
+        }
+        Err(last_err.unwrap_or_else(|| Error::Runtime("no execution provider".into())))
+    }
+
+    pub fn device(&self) -> Device {
+        self.device
+    }
+
+    pub fn config(&self) -> &LuxConfig {
+        &self.cfg
+    }
+
+    pub fn prompt_frames(&self) -> usize {
+        self.prompt.frames
+    }
+
+    pub fn tokens(&self) -> &TokenTable {
+        &self.tokens
+    }
+
+    /// Text to audio: phonemes from `phonemizer` (out of process), then [`LuxEngine::speak_phonemes`].
+    pub fn say(&mut self, text: &str, phonemizer: &mut dyn Phonemizer) -> Result<Synthesis> {
+        let phonemes = phonemizer.phonemize(text)?;
+        self.speak_phonemes(&phonemes)
+    }
+
+    pub fn speak_phonemes(&mut self, phonemes: &str) -> Result<Synthesis> {
+        let ids = self.tokens.ids(phonemes);
+        let t0 = Instant::now();
+        let trace = self.run(&ids, None)?;
+        Ok(Synthesis { frames: trace.features.len() / N_MELS, audio: trace.audio, elapsed: t0.elapsed() })
+    }
+
+    /// The whole line with every intermediate; `noise` replaces the seeded draw when given.
+    pub fn run(&mut self, ids: &[i64], noise: Option<&[f32]>) -> Result<Trace> {
+        let p = self.prompt.frames;
+        let outputs = self.te.run(ort::inputs![
+            "tokens" => Tensor::from_array(([1usize, ids.len()], ids.to_vec()))?,
+            "prompt_tokens" => Tensor::from_array(([1usize, self.prompt_ids.len()], self.prompt_ids.clone()))?,
+            "prompt_features_len" => Tensor::from_array(((), vec![p as i64]))?,
+            "speed" => scalar_f32(self.cfg.speed)?,
+        ])?;
+        let (shape, data) = outputs["text_condition"].try_extract_tensor::<f32>()?;
+        if shape.len() != 3 || shape[0] != 1 || shape[2] != N_MELS as i64 {
+            return Err(Error::Runtime(format!("text_condition has shape {:?}", &shape[..])));
+        }
+        let total = shape[1] as usize;
+        let text_condition = data.to_vec();
+        drop(outputs);
+        if total > self.cfg.max_frames {
+            return Err(Error::Format(format!("the line is too long ({total} frames, at most {})", self.cfg.max_frames)));
+        }
+        if total <= p + 1 {
+            return Err(Error::Runtime(format!("no frames for the line ({total} with a {p}-frame prompt)")));
+        }
+
+        let n = total * N_MELS;
+        let mut x = match noise {
+            Some(v) if v.len() == n => v.to_vec(),
+            Some(v) => return Err(Error::Format(format!("noise has {} values, want {n}", v.len()))),
+            None => {
+                let seed = self.seed.unwrap_or_else(|| {
+                    let nanos = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_nanos() as u64)
+                        .unwrap_or(0);
+                    nanos ^ self.lines.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                });
+                torch_randn(seed, n)
+            }
+        };
+        self.lines += 1;
+
+        let shape3 = [1usize, total, N_MELS];
+        let tc = Tensor::from_array((shape3, text_condition.clone()))?;
+        let sc = Tensor::from_array((shape3, solver::speech_condition(&self.prompt.features, total, N_MELS)))?;
+        let ts = solver::time_steps(self.cfg.num_steps, self.cfg.t_shift);
+        for s in 0..self.cfg.num_steps {
+            let outputs = self.fm.run(ort::inputs![
+                "t" => scalar_f32(ts[s])?,
+                "x" => Tensor::from_array((shape3, x.clone()))?,
+                "text_condition" => &tc,
+                "speech_condition" => &sc,
+                "guidance_scale" => scalar_f32(self.cfg.guidance_scale)?,
+            ])?;
+            let (_, v) = outputs["v"].try_extract_tensor::<f32>()?;
+            if v.len() != n {
+                return Err(Error::Runtime(format!("v has {} values, want {n}", v.len())));
+            }
+            solver::step(&mut x, v, ts[s], ts[s + 1], s + 1 == self.cfg.num_steps);
+        }
+        let features = x[p * N_MELS..].to_vec();
+        let frames = total - p;
+
+        let outputs = self.voc.run(ort::inputs![
+            "features" => Tensor::from_array(([1usize, frames, N_MELS], features.clone()))?,
+        ])?;
+        let (_, re) = outputs["spec_re"].try_extract_tensor::<f32>()?;
+        let (_, im) = outputs["spec_im"].try_extract_tensor::<f32>()?;
+        if re.len() != N_BINS * frames || im.len() != N_BINS * frames {
+            return Err(Error::Runtime("the vocoder's spectrum has the wrong size".into()));
+        }
+        let audio_raw = self.istft.run(re, im, frames);
+        drop(outputs);
+        let gain = if self.prompt.rms < self.cfg.target_rms { self.prompt.rms / self.cfg.target_rms } else { 1.0 };
+        let audio = audio_raw.iter().map(|&s| s.clamp(-1.0, 1.0) * gain).collect();
+        Ok(Trace { text_condition, total_frames: total, features, audio_raw, audio })
+    }
+
+    /// Two short lines, as `LuxTTSBackend.warm_up`, so the first real line does not pay for allocation.
+    pub fn warm_up(&mut self) -> Result<()> {
+        for ph in ["wˈɔːɹmɪŋ ˈʌp.", "həlˈoʊ ðˈɛɹ, hˌaʊ dˈʌz ðɪs sˈaʊnd?"] {
+            self.speak_phonemes(ph)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn providers_parse_and_fall_back_to_the_cpu() {
+        assert_eq!("DirectML".parse::<Provider>().unwrap(), Provider::DirectMl);
+        assert_eq!("gpu".parse::<Provider>().unwrap(), Provider::Cuda);
+        assert!("tpu".parse::<Provider>().is_err());
+        assert_eq!(candidates(Provider::Auto).last(), Some(&Device::Cpu));
+        assert_eq!(candidates(Provider::Cpu), &[Device::Cpu]);
+    }
+
+    #[test]
+    fn missing_model_folder_is_a_clear_error() {
+        let e = LuxEngine::load(Path::new("/nonexistent"), Path::new("/nonexistent.wav"), "", &EngineOptions::default());
+        assert!(matches!(e, Err(Error::Io(..))), "{:?}", e.err());
+    }
+}

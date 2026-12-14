@@ -1,0 +1,353 @@
+//! The signal side: WAV in and out, the reference clip's log-mel features (torchaudio's `MelSpectrogram` as
+//! `LuxTTSBackend.load` uses it) and the inverse STFT that ends Vocos (`torch.istft`).
+
+use std::path::Path;
+use std::sync::Arc;
+
+use rustfft::num_complex::Complex32;
+use rustfft::{Fft, FftPlanner};
+
+use crate::{Error, Result};
+
+pub const N_FFT: usize = 1024;
+pub const HOP: usize = 256;
+pub const N_BINS: usize = N_FFT / 2 + 1;
+pub const N_MELS: usize = 100;
+pub const SAMPLE_RATE: u32 = 24_000;
+
+/// Mono samples in -1..1 and their rate.
+#[derive(Debug, Clone)]
+pub struct Wav {
+    pub sample_rate: u32,
+    pub samples: Vec<f32>,
+}
+
+/// Reads a PCM (8, 16, 24 or 32 bit) or 32-bit float WAV; channels are averaged, as `soundfile` plus
+/// `mean(axis=1)` does.
+pub fn read_wav(path: &Path) -> Result<Wav> {
+    parse_wav(&crate::read_file(path)?).map_err(|m| Error::Format(format!("{}: {m}", path.display())))
+}
+
+pub fn parse_wav(data: &[u8]) -> std::result::Result<Wav, String> {
+    if data.len() < 12 || &data[0..4] != b"RIFF" || &data[8..12] != b"WAVE" {
+        return Err("not a WAV file".into());
+    }
+    let u16_at = |o: usize| u16::from_le_bytes([data[o], data[o + 1]]);
+    let u32_at = |o: usize| u32::from_le_bytes([data[o], data[o + 1], data[o + 2], data[o + 3]]);
+    let mut pos = 12;
+    let mut fmt: Option<(u16, u16, u32, u16)> = None;
+    while pos + 8 <= data.len() {
+        let id = &data[pos..pos + 4];
+        let size = u32_at(pos + 4) as usize;
+        let body = pos + 8;
+        let end = body.checked_add(size).filter(|&e| e <= data.len()).unwrap_or(data.len());
+        if id == b"fmt " && end - body >= 16 {
+            let mut format = u16_at(body);
+            let bits = u16_at(body + 14);
+            if format == 0xFFFE && end - body >= 26 {
+                format = u16_at(body + 24); // WAVE_FORMAT_EXTENSIBLE: the sub-format's first two bytes
+            }
+            fmt = Some((format, u16_at(body + 2), u32_at(body + 4), bits));
+        } else if id == b"data" {
+            let (format, channels, rate, bits) = fmt.ok_or("data before fmt")?;
+            if channels == 0 {
+                return Err("no channels".into());
+            }
+            let bytes = &data[body..end];
+            let frame: Vec<f32> = match (format, bits) {
+                (1, 8) => bytes.iter().map(|&b| (b as f32 - 128.0) / 128.0).collect(),
+                (1, 16) => bytes.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect(),
+                (1, 24) => bytes
+                    .chunks_exact(3)
+                    .map(|c| (i32::from_le_bytes([0, c[0], c[1], c[2]]) >> 8) as f32 / 8_388_608.0)
+                    .collect(),
+                (1, 32) => bytes
+                    .chunks_exact(4)
+                    .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]) as f32 / 2_147_483_648.0)
+                    .collect(),
+                (3, 32) => bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect(),
+                _ => return Err(format!("unsupported sample format {format} with {bits} bits")),
+            };
+            let ch = channels as usize;
+            let samples = frame.chunks_exact(ch).map(|f| f.iter().sum::<f32>() / ch as f32).collect();
+            return Ok(Wav { sample_rate: rate, samples });
+        }
+        pos = body + size + (size & 1);
+    }
+    Err("no data chunk".into())
+}
+
+/// 16-bit PCM mono, as the bridge and the server's WAVs are.
+pub fn wav_bytes(samples: &[f32], sample_rate: u32) -> Vec<u8> {
+    let data_len = (samples.len() * 2) as u32;
+    let mut out = Vec::with_capacity(44 + samples.len() * 2);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&sample_rate.to_le_bytes());
+    out.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    for &s in samples {
+        out.extend_from_slice(&((s.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes());
+    }
+    out
+}
+
+pub fn rms(samples: &[f32]) -> f32 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    let sum: f64 = samples.iter().map(|&s| (s as f64) * (s as f64)).sum();
+    (sum / samples.len() as f64).sqrt() as f32
+}
+
+/// `torch.hann_window(1024)` (periodic).
+pub fn hann() -> Vec<f32> {
+    (0..N_FFT)
+        .map(|n| (0.5 - 0.5 * (2.0 * std::f64::consts::PI * n as f64 / N_FFT as f64).cos()) as f32)
+        .collect()
+}
+
+/// torchaudio's `melscale_fbanks(513, 0, 12000, 100, 24000, norm=None, mel_scale="htk")`, as [bin][mel].
+pub fn mel_filterbank() -> Vec<[f32; N_MELS]> {
+    let hz_to_mel = |f: f64| 2595.0 * (1.0 + f / 700.0).log10();
+    let mel_to_hz = |m: f64| 700.0 * (10f64.powf(m / 2595.0) - 1.0);
+    let f_max = (SAMPLE_RATE / 2) as f64;
+    let (m_min, m_max) = (hz_to_mel(0.0), hz_to_mel(f_max));
+    let f_pts: Vec<f64> = (0..N_MELS + 2)
+        .map(|i| mel_to_hz(m_min + (m_max - m_min) * i as f64 / (N_MELS + 1) as f64))
+        .collect();
+    (0..N_BINS)
+        .map(|b| {
+            let f = f_max * b as f64 / (N_BINS - 1) as f64;
+            let mut row = [0f32; N_MELS];
+            for (m, w) in row.iter_mut().enumerate() {
+                let down = (f - f_pts[m]) / (f_pts[m + 1] - f_pts[m]);
+                let up = (f_pts[m + 2] - f) / (f_pts[m + 2] - f_pts[m + 1]);
+                *w = down.min(up).max(0.0) as f32;
+            }
+            row
+        })
+        .collect()
+}
+
+/// Python's `round` (half to even), for `int(round(len / 256.0))`.
+fn round_half_even(x: f64) -> usize {
+    let r = x.round();
+    let r = if (x - x.trunc()).abs() == 0.5 && r % 2.0 != 0.0 { r - 1.0 } else { r };
+    r.max(0.0) as usize
+}
+
+/// The reference clip as the model's prompt: `LuxTTSBackend.load` from the RMS lift to the `* 0.1`.
+pub struct Prompt {
+    /// (frames, 100), row-major.
+    pub features: Vec<f32>,
+    pub frames: usize,
+    /// The clip's RMS before the lift (`prompt_rms`), which scales every line's audio.
+    pub rms: f32,
+}
+
+pub fn prompt_features(wav: &Wav, target_rms: f32, feat_scale: f32) -> Result<Prompt> {
+    if wav.sample_rate != SAMPLE_RATE {
+        return Err(Error::Format(format!(
+            "the reference clip is {} Hz; LuxTTS needs {SAMPLE_RATE} Hz",
+            wav.sample_rate
+        )));
+    }
+    if wav.samples.len() < N_FFT {
+        return Err(Error::Format("the reference clip is too short".into()));
+    }
+    let clip_rms = rms(&wav.samples);
+    let lift = if clip_rms > 0.0 && clip_rms < target_rms { target_rms / clip_rms } else { 1.0 };
+    let x: Vec<f32> = wav.samples.iter().map(|&s| s * lift).collect();
+
+    // STFT, centre=True with reflect padding, |X|.
+    let half = N_FFT / 2;
+    let n = x.len();
+    let padded: Vec<f32> = (0..n + 2 * half)
+        .map(|i| {
+            let j = i as isize - half as isize;
+            let j = if j < 0 { -j } else if j >= n as isize { 2 * (n as isize - 1) - j } else { j };
+            x[j as usize]
+        })
+        .collect();
+    let stft_frames = 1 + (padded.len() - N_FFT) / HOP;
+    let keep = round_half_even(n as f64 / HOP as f64).min(stft_frames);
+    let window = hann();
+    let fb = mel_filterbank();
+    let fft = FftPlanner::<f32>::new().plan_fft_forward(N_FFT);
+    let mut buf = vec![Complex32::new(0.0, 0.0); N_FFT];
+    let mut features = vec![0f32; keep * N_MELS];
+    for t in 0..keep {
+        for (k, c) in buf.iter_mut().enumerate() {
+            *c = Complex32::new(padded[t * HOP + k] * window[k], 0.0);
+        }
+        fft.process(&mut buf);
+        let row = &mut features[t * N_MELS..(t + 1) * N_MELS];
+        for (b, weights) in fb.iter().enumerate() {
+            let mag = buf[b].norm();
+            for (m, w) in weights.iter().enumerate() {
+                row[m] += w * mag;
+            }
+        }
+        for v in row.iter_mut() {
+            *v = v.max(1e-7).ln() * feat_scale;
+        }
+    }
+    Ok(Prompt { features, frames: keep, rms: if clip_rms > 0.0 { clip_rms } else { target_rms } })
+}
+
+/// `torch.istft(n_fft=1024, hop_length=256, win_length=1024, hann, center=True)` of one spectrum given as
+/// real and imaginary parts, each (513, frames) row-major. Returns `hop * (frames - 1)` samples.
+pub struct Istft {
+    ifft: Arc<dyn Fft<f32>>,
+    window: Vec<f32>,
+}
+
+impl Default for Istft {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Istft {
+    pub fn new() -> Self {
+        Istft { ifft: FftPlanner::<f32>::new().plan_fft_inverse(N_FFT), window: hann() }
+    }
+
+    pub fn run(&self, re: &[f32], im: &[f32], frames: usize) -> Vec<f32> {
+        assert_eq!(re.len(), N_BINS * frames);
+        assert_eq!(im.len(), N_BINS * frames);
+        if frames < 2 {
+            return Vec::new();
+        }
+        let total = N_FFT + HOP * (frames - 1);
+        let mut out = vec![0f32; total];
+        let mut env = vec![0f32; total];
+        let mut buf = vec![Complex32::new(0.0, 0.0); N_FFT];
+        let scale = 1.0 / N_FFT as f32;
+        for t in 0..frames {
+            // A real signal's full spectrum from its half; like irfft, the imaginary parts of the DC and
+            // Nyquist bins are ignored.
+            buf[0] = Complex32::new(re[t], 0.0);
+            for b in 1..N_BINS - 1 {
+                let c = Complex32::new(re[b * frames + t], im[b * frames + t]);
+                buf[b] = c;
+                buf[N_FFT - b] = c.conj();
+            }
+            buf[N_BINS - 1] = Complex32::new(re[(N_BINS - 1) * frames + t], 0.0);
+            self.ifft.process(&mut buf);
+            let start = t * HOP;
+            for k in 0..N_FFT {
+                let w = self.window[k];
+                out[start + k] += buf[k].re * scale * w;
+                env[start + k] += w * w;
+            }
+        }
+        let half = N_FFT / 2;
+        (half..total - half).map(|i| out[i] / env[i]).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wav_round_trip() {
+        let samples: Vec<f32> = (0..100).map(|i| ((i as f32) * 0.1).sin() * 0.5).collect();
+        let back = parse_wav(&wav_bytes(&samples, 24_000)).unwrap();
+        assert_eq!(back.sample_rate, 24_000);
+        assert_eq!(back.samples.len(), 100);
+        for (a, b) in samples.iter().zip(&back.samples) {
+            assert!((a - b).abs() < 1e-4);
+        }
+        assert!(parse_wav(b"RIFF\0\0\0\0WAVE").is_err());
+        assert!(parse_wav(b"not a wav").is_err());
+    }
+
+    #[test]
+    fn stereo_is_averaged() {
+        let mut w = wav_bytes(&[0.5, -0.5, 0.25, 0.25], 24_000);
+        w[22] = 2; // channels
+        let back = parse_wav(&w).unwrap();
+        assert_eq!(back.samples.len(), 2);
+        assert!(back.samples[0].abs() < 1e-4 && (back.samples[1] - 0.25).abs() < 1e-4);
+    }
+
+    #[test]
+    fn filterbank_is_triangles_over_the_band() {
+        let fb = mel_filterbank();
+        assert_eq!(fb.len(), N_BINS);
+        assert!(fb[0].iter().all(|&w| w == 0.0)); // 0 Hz is the first filter's foot
+        for m in 0..N_MELS {
+            let peak = fb.iter().map(|r| r[m]).fold(0f32, f32::max);
+            assert!(peak > 0.3 && peak <= 1.0, "mel {m} peaks at {peak}");
+        }
+    }
+
+    #[test]
+    fn python_round() {
+        assert_eq!(round_half_even(2.5), 2);
+        assert_eq!(round_half_even(3.5), 4);
+        assert_eq!(round_half_even(3.4), 3);
+        assert_eq!(round_half_even(3.6), 4);
+    }
+
+    #[test]
+    fn istft_inverts_a_known_tone() {
+        // A 1 kHz cosine through a forward STFT (centre, reflect) and back.
+        let n = 24_000;
+        let x: Vec<f32> = (0..n).map(|i| (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 24_000.0).cos() * 0.3).collect();
+        let half = N_FFT / 2;
+        let padded: Vec<f32> = (0..n + N_FFT)
+            .map(|i| {
+                let j = i as isize - half as isize;
+                let j = if j < 0 { -j } else if j >= n as isize { 2 * (n as isize - 1) - j } else { j };
+                x[j as usize]
+            })
+            .collect();
+        let frames = 1 + n / HOP;
+        let window = hann();
+        let fft = FftPlanner::<f32>::new().plan_fft_forward(N_FFT);
+        let (mut re, mut im) = (vec![0f32; N_BINS * frames], vec![0f32; N_BINS * frames]);
+        let mut buf = vec![Complex32::new(0.0, 0.0); N_FFT];
+        for t in 0..frames {
+            for k in 0..N_FFT {
+                buf[k] = Complex32::new(padded[t * HOP + k] * window[k], 0.0);
+            }
+            fft.process(&mut buf);
+            for b in 0..N_BINS {
+                re[b * frames + t] = buf[b].re;
+                im[b * frames + t] = buf[b].im;
+            }
+        }
+        let y = Istft::new().run(&re, &im, frames);
+        assert_eq!(y.len(), HOP * (frames - 1));
+        let err = x.iter().zip(&y).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+        assert!(err < 1e-4, "round trip error {err}");
+    }
+
+    #[test]
+    fn prompt_needs_24k() {
+        let wav = Wav { sample_rate: 16_000, samples: vec![0.1; 4096] };
+        assert!(prompt_features(&wav, 0.1, 0.1).is_err());
+        let wav = Wav { sample_rate: 24_000, samples: vec![0.1; 10] };
+        assert!(prompt_features(&wav, 0.1, 0.1).is_err());
+    }
+
+    #[test]
+    fn prompt_shape_and_lift() {
+        let samples: Vec<f32> = (0..24_000).map(|i| ((i as f32) * 0.05).sin() * 0.01).collect();
+        let p = prompt_features(&Wav { sample_rate: 24_000, samples }, 0.1, 0.1).unwrap();
+        assert_eq!(p.frames, 94); // round(24000 / 256) = round(93.75)
+        assert_eq!(p.features.len(), 94 * N_MELS);
+        assert!((p.rms - 0.00707).abs() < 1e-4);
+    }
+}

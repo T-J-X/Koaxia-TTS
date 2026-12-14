@@ -1,0 +1,19 @@
+[package]
+name = "kafka_lux"
+description = "LuxTTS (distilled ZipVoice + Vocos) in-process through ONNX Runtime: the Rust LuxTTS engine"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+# ONNX Runtime is loaded at run time (onnxruntime.dll beside the exe, or ORT_DYLIB_PATH): nothing is linked,
+# so the exe still builds for x86_64-pc-windows-gnu and the CPU, CUDA or DirectML build of the library is
+# chosen by which file is there.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-17", "cuda", "directml"] }
+rustfft = "6.4"
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[[bin]]
+name = "lux-say"
+path = "src/bin/lux_say.rs"
