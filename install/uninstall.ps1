@@ -22,11 +22,14 @@ $tokenKey = if ($settings -and $settings.PSObject.Properties['TokenKey']) { $set
 Write-Step 'Stopping True Kafka TTS and the server'
 Suspend-ServerTask | Out-Null
 try { [void](Stop-VoiceStudio) } catch { }   # True Kafka TTS.exe, asked first (its exit event), so its tray icon goes too
-[void](Remove-KitTasks)                        # its logon task and the server's task, by name
+[void](Remove-KitTasks -Note '')               # its logon task and the server's task, by name
 Stop-KafkaTray
 Stop-KafkaServer
 Clear-AppQuitFlag
-[void](Remove-KitShortcuts)                    # the Start menu entry, the guide and the desktop icons, by name
+# The Start menu entry, the guide and the desktop icons, by name; the player's own folders too (install.ps1 kept
+# who plays as User)
+$player = if ($settings -and $settings.PSObject.Properties['User']) { "$($settings.User)" } else { '' }
+[void](Remove-KitShortcuts $player)
 Remove-Item (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) $StartMenuFolderName) -Recurse -Force -ErrorAction SilentlyContinue
 
 Write-Step 'Removing the voice'

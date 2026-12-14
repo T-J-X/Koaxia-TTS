@@ -253,17 +253,21 @@ if ($dll -like '*\bridge\dist\kafka_sapi.dll' -and (Test-Path $dllSum)) {
                "restore or allow kafka_sapi.dll if it is listed, or extract the zip again; then run Install Kafka again.")
     }
 }
-# The bridge DLL in use (a program speaking with the voice) would stop the copy below after the clean reinstall
-# had begun: checked first, while nothing has changed.
+# A running True Kafka TTS would keep running (and showing) the old version: it is asked to close (its exit
+# event), and opened again at the end; the old tray goes too (their speak lines hold the bridge DLL).
+$studioWasOpen = $false
+try { $studioWasOpen = Stop-VoiceStudio } catch { }
+Stop-KafkaTray
+# The bridge DLL still in use (WoW or another program speaking with the voice) would stop the copy below after the
+# clean reinstall had begun: checked now, while nothing has been removed.
 $dllTarget = Join-Path $InstallDir 'kafka_sapi.dll'
 if (Test-Path -LiteralPath $dllTarget) {
     try { [IO.File]::Open($dllTarget, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None).Dispose() } catch {
-        throw "kafka_sapi.dll is in use (WoW, or another program speaking with the voice, is still running?): close it and run Install Kafka again. Nothing was changed."
+        throw "kafka_sapi.dll is in use (WoW, or another program speaking with the voice, is still running?): close it and run Install Kafka again. Nothing was removed."
     }
 }
-# A running True Kafka TTS would keep running (and showing) the old version: it is asked to close (its exit
-# event), and opened again at the end. Then whatever earlier kits left goes (common.ps1 Remove-EarlierKits).
-$studioWasOpen = Remove-EarlierKits -InstallDir $InstallDir -User $User
+# Then whatever earlier kits left goes (common.ps1 Remove-EarlierKits).
+if (Remove-EarlierKits -InstallDir $InstallDir -User $User) { $studioWasOpen = $true }
 New-Item -ItemType Directory -Force -Path $InstallDir, (Join-Path $InstallDir 'server') | Out-Null
 # What Voice Studio and the tray show as the installed version (Alpha 0.x.y): this kit's, or none
 if (Test-Path -LiteralPath $versionFile) { Copy-Item -LiteralPath $versionFile (Join-Path $InstallDir 'kit-version.txt') -Force }
@@ -473,16 +477,24 @@ Set-ItemProperty $SettingsKey -Name 'ServerPythonw' -Value $venvPythonw
 Set-ItemProperty $SettingsKey -Name 'ServerArgs' -Value ($serverArgs -join ' ')
 Set-ItemProperty $SettingsKey -Name 'ServerDir' -Value $serverDir
 Clear-AppQuitFlag -User $User   # installing is asking for the voice: a Quit before it no longer keeps it down
+# The server's task has no trigger (it starts nothing by itself), so it is registered with -NoTask too: it is
+# what start-server.cmd runs when a line finds the server down. -NoTask leaves out only the app's logon task.
+Write-GlitchStep 4 7 'REGISTERING THE VOICE SERVER TASK'
+Register-ServerTask -Task $TaskName -Pythonw $venvPythonw -ServerArgs $serverArgs -WorkingDirectory $serverDir -User $User
+Clear-LoadTries -User $User   # earlier failed tries would make the new server wait before loading
 if (-not $NoTask) {
-    Write-GlitchStep 4 7 'REGISTERING THE VOICE SERVER TASK'
-    Register-ServerTask -Task $TaskName -Pythonw $venvPythonw -ServerArgs $serverArgs -WorkingDirectory $serverDir -User $User
-    Clear-LoadTries -User $User   # earlier failed tries would make the new server wait before loading
     Start-ScheduledTask -TaskName $TaskName
     Write-Host "  task '$TaskName' registered and started"
+} else {
+    Write-Host "  task '$TaskName' registered (on demand only)"
 }
 
 # ---- 5. The COM class and the voice token ------------------------------------------------------------
 Write-GlitchStep 5 7 "REGISTERING 64-BIT SAPI VOICE '$VoiceName'"
+# Made fresh: every earlier registration of the bridge goes first (by its CLSID). Done here, not with the rest of
+# the clean reinstall, so that an install stopped before this point leaves WoW a voice (the bridge speaks with
+# its fallback voice while the server is down).
+Remove-KitVoiceRegistration
 $classKey = "HKLM:\SOFTWARE\Classes\CLSID\$Clsid"
 Confirm-Key "$classKey\InprocServer32"
 Set-ItemProperty $classKey -Name '(default)' -Value 'Kafka TTS SAPI bridge'

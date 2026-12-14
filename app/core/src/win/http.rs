@@ -55,7 +55,11 @@ pub fn get(
     max_bytes: usize,
 ) -> io::Result<Answer> {
     let started = Instant::now();
-    let ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
+    // Each of WinHTTP's phases (resolve, connect, send, receive) gets a quarter, so together they stay within
+    // `timeout`; the body's reads are checked against it as well.
+    let ms = i32::try_from(timeout.as_millis() / 4)
+        .unwrap_or(i32::MAX)
+        .max(1000);
     let (agent, host_w, path_w, verb) = (wide(user_agent), wide(host), wide(path), wide("GET"));
     let accept = wide("Accept: application/vnd.github+json");
     // SAFETY: every string outlives the calls that read it; each handle is closed by its `Handle`; buffers are

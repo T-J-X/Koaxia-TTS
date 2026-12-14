@@ -1244,7 +1244,7 @@ function Remove-KitShortcuts([string]$User) {
     return $removed
 }
 
-function Remove-KitTasks {
+function Remove-KitTasks([string]$Note = ' (it is made again below)') {
     # The kit's two scheduled tasks by name, whatever their triggers and actions: stopped, then removed (the
     # install registers them again with today's definitions). Returns the folders their actions ran from.
     $from = @()
@@ -1256,7 +1256,7 @@ function Remove-KitTasks {
         }
         Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
         Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
-        Write-Host "  removed the scheduled task '$name' (it is made again below)"
+        Write-Host "  removed the scheduled task '$name'$Note"
     }
     return @($from | Select-Object -Unique)
 }
@@ -1365,10 +1365,10 @@ function Remove-EarlierKits([string]$InstallDir, [string]$User) {
         throw ("an earlier True Kafka TTS is still running ($(@($left | ForEach-Object { "$($_.Name) $($_.ProcessId)" }) -join ', ')) " +
                "and could not be ended: restart the PC, then run Install Kafka again.")
     }
-    # 3. Shortcuts by name, the voice's registration, the quit flag and the restarts record.
+    # 3. Shortcuts by name, the quit flag and the restarts record. (The voice's registration is made fresh in
+    # install.ps1 step 5, Remove-KitVoiceRegistration, just before it is written again.)
     $shortcuts = Remove-KitShortcuts $User
     if ($shortcuts) { Write-Host "  removed $shortcuts shortcut(s) of earlier kits" }
-    Remove-KitVoiceRegistration
     Clear-AppQuitFlag -User $User
     Clear-LoadTries -User $User
     # 4. Code in the install folder.
