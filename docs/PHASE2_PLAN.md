@@ -235,8 +235,11 @@ pair of venv `pythonw` processes).
   processes (`helper-ui.ps1` under PowerShell, `kafka_tray.py` under pythonw, the supervisor and its worker,
   an older exe), the scheduled tasks "KafkaTTS Server" and "KafkaTTS Tray" whatever their triggers, Start menu
   and desktop shortcuts of every older kit ("Kafka voice tray", "True Kafka Voice Studio", the current ones),
-  the old install folder's code (`install\`, `server\`, `venv\`), the bridge DLL registration (the SAPI voice
+  the old install folder's code (`install\`, `server\`), the bridge DLL registration (the SAPI voice
   token is made fresh), `app-quit.flag` and the restarts record.
+- The venv (owner's ruling, 2026-12-14): kept when it is complete and matches 0.13.0's pinned packages;
+  a stale or broken one is removed and that PC takes the full kit (no 3 GB online rebuild that could fail
+  halfway).
 - Keep: the downloaded voice models (reuse in place or move into the new layout), the player's registry
   settings (name, token key, idle unload, quiet mode), `server\lexicon.txt` edits, and the logs.
 - Then install 0.13.0 fresh. Reference: `install/uninstall.ps1` and the upgrade cleanup in
@@ -295,6 +298,9 @@ exam, studio_models runway (download desk, install walk or balcony).
   authored and committed as TJX, with `git filter-repo` limited to the phase branch's own commits, force-push
   the phase branch once, empty that file, and check `python tools/hygiene.py origin/main HEAD` is clean of
   known commits before PR #12 leaves draft.
+- 0.13.0 also waits on the follow-ups to C8's first audit (`docs/PHASE2_PARITY.md`): the hero's 60/30 fps cap,
+  speech going on after Alt+F4, hiding with no tray icon, the update check lost after a minimised start,
+  Ctrl+R reloading the page, and the rest each owning cluster fixes before or after its merge.
 - Carried items: the composer's text caret keeps blinking while the window is hidden (stop it with the
   rest of the motion).
 - Format the whole Rust tree once (`cargo fmt`, with a `rustfmt.toml` for the 120-column style) and add
