@@ -251,7 +251,8 @@ try {
     Write-Host 'ok: a second start shows the first window'
     # The tray menu's words, from the host's last poll (every 3.5 s).
     Wait-Until {
-        $tray = Invoke-Page 'index.html' "window.__TAURI__.core.invoke('tray_state').then(v => JSON.stringify(v))" | ConvertFrom-Json
+        $raw = Invoke-Page 'index.html' "window.__TAURI__.core.invoke('tray_state').then(v => JSON.stringify(v), e => 'ERROR ' + String(e))"
+        try { $tray = $raw | ConvertFrom-Json } catch { Write-Host "tray_state answered: $raw"; throw }
         @($tray.items).Count -eq 8 -and $tray.items[2].label -eq 'Restart server' -and $tray.header -like 'TRUE KAFKA TTS*'
     } 15 'the tray menu has its 8 items and says Restart server'
     Write-Host 'ok: the tray menu reads as the WPF one'
