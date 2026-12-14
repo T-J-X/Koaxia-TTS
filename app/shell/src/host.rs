@@ -421,6 +421,7 @@ pub fn setup<R: Runtime>(
         ));
     }
     start_poll(&handle);
+    rest::start(&handle);
 
     if life.minimized_start && has_tray {
         set_visibility(&handle, false);

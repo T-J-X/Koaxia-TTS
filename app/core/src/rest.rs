@@ -2,11 +2,11 @@
 //! suspended at once. Left in the tray for [`RELEASE_AFTER`], the window is closed (and the tray menu's with
 //! it), so no WebView2 process is left; it is made again the next time it is shown.
 //!
-//! [`Rest`] says which hide a release belongs to: each hide gives a [`Ticket`], and showing the window (or a
-//! release) makes every earlier ticket stale, so a timer from an old hide never closes a window shown since.
+//! [`Rest`] says when the window is due and which hide a release belongs to: showing the window (or a release)
+//! makes every earlier [`Ticket`] stale, so a release from an old hide never closes a window shown since.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 /// How long the window stays in the tray before it is closed.
 pub const RELEASE_AFTER: Duration = Duration::from_secs(5 * 60);
@@ -30,15 +30,37 @@ pub fn test_release_after(env: impl Fn(&str) -> Option<String>) -> Option<Durati
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ticket(u64);
 
+/// What the rest thread does next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    /// Release the window now (the caller then calls [`Rest::take`] or [`Rest::put_off`]).
+    Release(Ticket),
+    /// Nothing before this long.
+    Wait(Duration),
+    /// Nothing until the window is hidden.
+    Idle,
+}
+
+/// The window's rest: one thread waits on it ([`Rest::wait_due`]), so showing and hiding the window many
+/// times never piles up timers.
 #[derive(Debug, Default)]
 pub struct Rest {
     state: Mutex<State>,
+    changed: Condvar,
 }
 
 #[derive(Debug, Default)]
 struct State {
     generation: u64,
     hidden: bool,
+    /// When the hidden window is released; `None` when it is seen, or a release is being made.
+    due_at: Option<Instant>,
+}
+
+impl State {
+    fn current(&self, ticket: Ticket) -> bool {
+        self.hidden && self.generation == ticket.0
+    }
 }
 
 impl Rest {
@@ -47,41 +69,85 @@ impl Rest {
             state: Mutex::new(State {
                 generation: 0,
                 hidden: false,
+                due_at: None,
             }),
+            changed: Condvar::new(),
         }
     }
 
-    /// The window can no longer be seen. A ticket when it was seen until now (the caller starts the release
-    /// timer); `None` when it was already hidden, whose timer still runs.
-    pub fn hidden(&self) -> Option<Ticket> {
+    /// The window can no longer be seen (at `now`): it is released `after` from now. False when it was
+    /// already out of sight (minimised, then hidden to the tray), whose wait goes on.
+    pub fn hidden(&self, now: Instant, after: Duration) -> bool {
         let mut s = self.lock();
         if s.hidden {
-            return None;
+            return false;
         }
         s.hidden = true;
         s.generation += 1;
-        Some(Ticket(s.generation))
+        s.due_at = Some(now + after);
+        self.changed.notify_all();
+        true
     }
 
-    /// The window can be seen again: every ticket so far is stale.
+    /// The window can be seen again: no release, and every ticket so far is stale.
     pub fn shown(&self) {
         let mut s = self.lock();
         s.hidden = false;
         s.generation += 1;
+        s.due_at = None;
+        self.changed.notify_all();
     }
 
-    /// Whether the window is still hidden since the hide that gave `ticket`.
-    pub fn due(&self, ticket: Ticket) -> bool {
-        let s = self.lock();
-        s.hidden && s.generation == ticket.0
+    /// What to do at `now`. A release is handed out once: until it is taken or put off, nothing else is due.
+    pub fn next(&self, now: Instant) -> Next {
+        Self::next_locked(&mut self.lock(), now)
     }
 
-    /// The release itself: true (once) when `ticket` is still due; the ticket is then spent. The window stays
-    /// hidden: the next show makes it again.
+    fn next_locked(s: &mut State, now: Instant) -> Next {
+        match s.due_at {
+            Some(at) if s.hidden && now >= at => {
+                s.due_at = None;
+                Next::Release(Ticket(s.generation))
+            }
+            Some(at) if s.hidden => Next::Wait(at - now),
+            _ => Next::Idle,
+        }
+    }
+
+    /// Blocks until a release is due, and hands it out (the rest thread's loop).
+    pub fn wait_due(&self) -> Ticket {
+        let mut s = self.lock();
+        loop {
+            s = match Self::next_locked(&mut s, Instant::now()) {
+                Next::Release(ticket) => return ticket,
+                Next::Wait(d) => {
+                    self.changed
+                        .wait_timeout(s, d)
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0
+                }
+                Next::Idle => self.changed.wait(s).unwrap_or_else(PoisonError::into_inner),
+            };
+        }
+    }
+
+    /// The release could not be made now (the window is only minimised, or the tray menu is open): it is
+    /// tried again `after` from `now`, if the window is still hidden since that hide.
+    pub fn put_off(&self, ticket: Ticket, now: Instant, after: Duration) {
+        let mut s = self.lock();
+        if s.current(ticket) {
+            s.due_at = Some(now + after);
+            self.changed.notify_all();
+        }
+    }
+
+    /// The release itself: true (once) when the window is still hidden since the hide that gave `ticket`.
+    /// The window stays out of sight: the next show makes it again.
     pub fn take(&self, ticket: Ticket) -> bool {
         let mut s = self.lock();
-        if s.hidden && s.generation == ticket.0 {
+        if s.current(ticket) {
             s.generation += 1;
+            s.due_at = None;
             true
         } else {
             false
@@ -96,50 +162,130 @@ impl Rest {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use std::sync::mpsc;
+
+    const AFTER: Duration = Duration::from_secs(300);
+
+    fn release(next: Next) -> Ticket {
+        match next {
+            Next::Release(t) => t,
+            other => panic!("expected a release, got {other:?}"),
+        }
+    }
 
     #[test]
-    fn a_window_left_hidden_is_released_once() {
+    fn a_window_left_hidden_is_released_once_after_its_time() {
         let rest = Rest::new();
-        let t = rest.hidden().expect("the first hide gives a ticket");
-        assert!(rest.due(t));
+        let t0 = Instant::now();
+        assert_eq!(rest.next(t0), Next::Idle, "seen: nothing to do");
+        assert!(rest.hidden(t0, AFTER));
+        assert_eq!(
+            rest.next(t0 + Duration::from_secs(60)),
+            Next::Wait(Duration::from_secs(240))
+        );
+        let t = release(rest.next(t0 + AFTER));
+        assert_eq!(rest.next(t0 + AFTER * 2), Next::Idle, "handed out once");
         assert!(rest.take(t), "still hidden: released");
         assert!(!rest.take(t), "only once");
-        assert!(!rest.due(t));
+        assert_eq!(
+            rest.next(t0 + AFTER * 3),
+            Next::Idle,
+            "released: nothing more until shown and hidden"
+        );
     }
 
     #[test]
     fn showing_the_window_makes_the_old_hide_stale() {
         let rest = Rest::new();
-        let t = rest.hidden().unwrap();
+        let t0 = Instant::now();
+        rest.hidden(t0, AFTER);
+        let t = release(rest.next(t0 + AFTER));
+        // Shown between the hand-out and the release on the main thread.
         rest.shown();
-        assert!(!rest.due(t));
         assert!(!rest.take(t), "shown since: not released");
-        let again = rest.hidden().expect("hidden again: a new ticket");
+        assert_eq!(rest.next(t0 + AFTER * 2), Next::Idle);
+        assert!(
+            rest.hidden(t0 + AFTER * 2, AFTER),
+            "hidden again: a new wait"
+        );
+        assert!(!rest.take(t), "the old ticket still does nothing");
+        let again = release(rest.next(t0 + AFTER * 3));
         assert_ne!(again, t);
-        assert!(!rest.take(t), "the old timer still does nothing");
         assert!(rest.take(again));
     }
 
     #[test]
-    fn a_second_hide_keeps_the_first_timer() {
-        // Minimised, then hidden to the tray: the window was already out of sight, so the wait is not
-        // started again.
+    fn a_second_hide_keeps_the_first_wait() {
+        // Minimised, then hidden to the tray: the window was already out of sight, so the wait goes on.
         let rest = Rest::new();
-        let t = rest.hidden().unwrap();
-        assert_eq!(rest.hidden(), None);
-        assert!(rest.due(t));
+        let t0 = Instant::now();
+        assert!(rest.hidden(t0, AFTER));
+        assert!(!rest.hidden(t0 + Duration::from_secs(200), AFTER));
+        assert!(matches!(rest.next(t0 + AFTER), Next::Release(_)));
     }
 
     #[test]
-    fn released_then_shown_then_hidden_starts_over() {
+    fn a_put_off_release_comes_back_later() {
         let rest = Rest::new();
-        let t = rest.hidden().unwrap();
-        assert!(rest.take(t));
-        // The window is made again and shown, then hidden.
+        let t0 = Instant::now();
+        rest.hidden(t0, AFTER);
+        let t = release(rest.next(t0 + AFTER));
+        rest.put_off(t, t0 + AFTER, Duration::from_secs(60));
+        assert_eq!(rest.next(t0 + AFTER), Next::Wait(Duration::from_secs(60)));
+        let again = release(rest.next(t0 + AFTER + Duration::from_secs(60)));
+        assert_eq!(again, t, "the same hide");
+        assert!(rest.take(again));
+        // Put off after a show: nothing comes back.
         rest.shown();
-        let t2 = rest.hidden().unwrap();
-        assert!(rest.due(t2));
-        assert!(rest.take(t2));
+        rest.put_off(again, t0, Duration::ZERO);
+        assert_eq!(rest.next(t0 + AFTER * 9), Next::Idle);
+    }
+
+    #[test]
+    fn many_shows_and_hides_leave_one_wait() {
+        let rest = Rest::new();
+        let t0 = Instant::now();
+        for i in 0..1000 {
+            rest.hidden(t0 + Duration::from_millis(i), AFTER);
+            rest.shown();
+        }
+        assert_eq!(
+            rest.next(t0 + AFTER * 2),
+            Next::Idle,
+            "shown last: nothing due"
+        );
+        rest.hidden(t0 + Duration::from_secs(1), AFTER);
+        assert_eq!(
+            rest.next(t0 + AFTER),
+            Next::Wait(Duration::from_secs(1)),
+            "only the last hide counts"
+        );
+    }
+
+    #[test]
+    fn the_waiting_thread_wakes_for_a_hide_and_not_for_a_show() {
+        let rest = Arc::new(Rest::new());
+        let (tx, rx) = mpsc::channel();
+        let waiter = Arc::clone(&rest);
+        std::thread::spawn(move || {
+            let _ = tx.send(waiter.wait_due());
+        });
+        // Hidden, then shown before its time: nothing is handed out.
+        rest.hidden(Instant::now(), Duration::from_millis(100));
+        rest.shown();
+        assert!(
+            rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "shown in time: no release"
+        );
+        // Hidden and left: handed out after its time.
+        let hidden_at = Instant::now();
+        rest.hidden(hidden_at, Duration::from_millis(50));
+        let t = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("released after its time");
+        assert!(hidden_at.elapsed() >= Duration::from_millis(50));
+        assert!(rest.take(t));
     }
 
     #[test]
