@@ -120,7 +120,7 @@ const CHECKS = {
 const modelsData = fetch(new URL('./models.json', import.meta.url)).then((r) => r.json());
 const models = async () => (await modelsData).answers[state];
 const pick = (map, key) => (key in map ? map[key] : Object.values(map)[0]);
-const hfMock = { repo: null, cancelled: false };   // the download a preview started
+const hfMock = { repo: null, cancelled: false, reads: 0, panel: null };   // what a preview's clicks changed
 
 // Server routes: 'METHOD /path' -> (body, query) => body. Missing: the call throws.
 const ROUTES = {};
@@ -329,9 +329,18 @@ const ANSWERS = {
   },
 
   // The Models tab and the live readout (C5).
-  models_panel: async () => (await models()).models_panel,
-  model_use: async ({ id }) => pick((await models()).model_use, id),
-  model_remove: async ({ id }) => pick((await models()).model_remove, id),
+  // The cards stay as a Use or a Remove left them (the server's list after it), as the server's would.
+  models_panel: async () => hfMock.panel || (await models()).models_panel,
+  async model_use({ id }) {
+    const answer = pick((await models()).model_use, id);
+    if (answer.panel) hfMock.panel = answer.panel;
+    return answer;
+  },
+  async model_remove({ id }) {
+    const answer = pick((await models()).model_remove, id);
+    if (answer.panel) hfMock.panel = answer.panel;
+    return answer;
+  },
   voice_settings: async () => (await models()).voice_settings,
   set_stability: async ({ preset }) => pick((await models()).set_stability, preset),
   set_idle_unload: async ({ minutes }) => pick((await models()).set_idle_unload, String(minutes)),
@@ -342,12 +351,14 @@ const ANSWERS = {
   async hf_download({ repo }) {
     const a = await models();
     const answer = pick(a.hf_download, repo);
-    if (answer.downloading) Object.assign(hfMock, { repo: Object.keys(a.hf_done)[0], cancelled: false });
+    if (answer.downloading) Object.assign(hfMock, { repo: Object.keys(a.hf_done)[0], cancelled: false, reads: 0 });
     return answer;
   },
+  // A download a preview started runs for three reads (Cancel can be pressed), then finishes or is cancelled.
   async hf_status() {
     const a = await models();
     if (!hfMock.repo) return a.hf_status;
+    if (!hfMock.cancelled && hfMock.reads++ < 3) return pick(a.hf_running, hfMock.repo);
     const ended = pick(hfMock.cancelled ? a.hf_cancelled : a.hf_done, hfMock.repo);
     hfMock.repo = null;
     return ended;
