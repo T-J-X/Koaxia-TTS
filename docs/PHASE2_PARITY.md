@@ -83,23 +83,27 @@ Withdrawn after checking: "the installer's exit leaves a `--speak` child running
 
 Each fix is re-checked here when it lands.
 
-| Item | Routed to | Ruling |
-| :-- | :-- | :-- |
-| Bug 1 (hero cap) | C7 | fix |
-| Bug 2 (download error) | C5 | fix |
-| Bugs 3, 5, 6; the taskbar icon colour | C2 | fix (5 with C6: the host keeps a pending check, `update_info` hands it to the page) |
-| Bugs 4, 7, 8, 9; the intro bubble; Restart's amber | C3, follow-up PR | fix |
-| #34's shadow, corner check, idle check, conflict | C3, in #34 | fix |
-| #25's items | C4, before merge | fix |
-| C6's items | C6, in #36 | fix |
-| `PlayerName` default `Louie` | C3 | accepted change: no default ("Hi there", "You"); the HKLM fallback when HKCU is blank stays a gap to fix |
-| Remove's inline "Delete files?" | C5 | accepted if it is an explicit second click, reachable by keyboard and announced |
-| Rest glow 0.35 and rim light 0.30 | C7 | accepted, with the owner's legibility change (threads 0.75 at rest) |
-| C6's ready banner sentence | C6 | keeps the WPF wording |
+| Item | Routed to | Ruling | Fix (re-checked by C8) |
+| :-- | :-- | :-- | :-- |
+| Bug 1 (hero cap) | C7 | fix | #43: the cap judged on busy frames only and gating every busy cause; pacing tested against made-up refreshes. Being updated for the 2026-12-14 refresh-rate decision (below) |
+| Bug 2 (download error) | C5 | fix | #44: the reason stays until the next action; a shot scene, route, field and catalogue tests. Code checked |
+| Bugs 3, 5, 6; the taskbar icon colour | C2 | fix | #40: speech stops on every hide, Quit and close; the update check kept until the page is up; no tray icon closes leaving the server; the window icon follows the ring. Code checked |
+| Bugs 4, 7, 9; the intro bubble; Restart's amber | C3, follow-up PR | fix | pending |
+| Bug 8 (browser keys and menu) | C8 | fix | #42: browser keys off in both windows, no browser menu but in text fields. Reviewed, CI green; merges after #34 |
+| #34's shadow, corner check, idle check, conflict | C3, in #34 | fix | pending |
+| #25's items | C4, before merge | fix | 57fdb43: the GPU tier's words when offline, a failed re-check resets rows, one Kafka Doctor launcher, the real port. "NVIDIA GPU" stays (accepted: the GPU voice is CUDA-only, as in WPF) |
+| C6's items | C6, in #36 | fix | installer side done on C6's branch; the update check's listener must be up before `ui_ready` (C2's #40 delivers it then) |
+| `PlayerName` default `Louie` | C3 | accepted change: no default ("Hi there", "You"); the HKLM fallback when HKCU is blank stays a gap to fix | pending |
+| Remove's inline "Delete files?" | C5 | accepted if it is an explicit second click, reachable by keyboard and announced | #44: met |
+| Rest glow 0.35 and rim light 0.30 | C7 | accepted, with the owner's legibility change (threads 0.75 at rest) | - |
+| C6's ready banner sentence | C6 | keeps the WPF wording | pending |
+| WebView2 memory while hidden (about 450 to 480 MB) | C2, follow-up | not a WPF gap: invisible and `TrySuspend` on hide, the window closed after about 5 minutes hidden, with numbers | pending |
 
 ### Accepted changes (decided, not gaps)
 
-The window is rounded (2026-12-14); threads brighter at rest, 0.75 (2026-12-14); a still stage on software WebGL
+The hero runs at the display's refresh rate (for example 120 fps on a 120 Hz screen), at rest and while she
+speaks, on a capable GPU; the software-renderer still frame and the slow-renderer cap stay, and nothing runs while
+hidden (owner, 2026-12-14, superseding the 30 fps at rest of 2026-12-11). The window is rounded (2026-12-14); threads brighter at rest, 0.75 (2026-12-14); a still stage on software WebGL
 (2026-12-14); engines as data, so no fixed three cards before the server answers (2026-12-14); the live CPU, GPU and
 model readout (2026-12-11); controls redone modern on the same glass (2026-12-11); never "Voice Studio" (baseline);
 the server in a Job Object (plan decision 8); `--speak` instead of a PowerShell SAPI process (plan decision 9); the
@@ -130,15 +134,16 @@ WoW and Health checks run when their tab opens or on F5 rather than at start (li
   WebView2), so the page's own `wake(false)` is what stops the work, and Chromium neither throttles nor trims the
   hidden page. Suggestion for C2 (not a gap against WPF, whose window also kept its memory): set the WebView2
   controller invisible on hide (`put_IsVisible(false)`, then `TrySuspend`) to give memory back, and measure it.
-  The first run's host-call counter wrapped `__TAURI__.core.invoke`, a read-only module export, so it counted
-  nothing; it now wraps `__TAURI_INTERNALS__.invoke` and the step asserts it counts the status poll while shown.
+  The host-call count first wrapped `__TAURI__.core.invoke` (a read-only module export: it counted nothing),
+  then `__TAURI_INTERNALS__.invoke` (also read-only; the new assertion caught it). It now counts the page's
+  requests to `ipc.localhost` in its resource timing, and the step asserts it sees the status poll while shown.
 - **The caret:** nothing blurs the composer on hide, and it costs nothing measurable: hidden with the box focused
   0.08% CPU, blurred 0.10% (noise). The carried item is closed with no change.
 
 ### Live checks for the owner (gathered for `docs/ALPHA_TODO.md` section 10)
 
 Quit leaves no process; tray hover highlight in dark and light mode; VRAM drops on a swap and on Free VRAM; a test
-line in the Kafka voice, Stop mid-line and the meter; 60 fps smoothness and idle GPU of the hero on the RTX PC; the
+line in the Kafka voice, Stop mid-line and the meter; the hero running smoothly at the monitor's refresh rate, and its idle GPU, on the RTX PC; the
 readout's GPU numbers against Task Manager; the clean reinstall over 0.12.2; WebView2 present or offered; an update
 started while a line is spoken; the rounded corners, hairline and shadow beside the WPF window. C4 and C6 add theirs
 when they land.

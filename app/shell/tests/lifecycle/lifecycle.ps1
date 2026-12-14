@@ -173,33 +173,36 @@ function Measure-WebViews([int]$Seconds) {
 # What the page says about itself, and how often it asked for a frame or called the host since the counters
 # were last reset (Reset-PageCounters wraps requestAnimationFrame and the Tauri invoke once).
 $pageProbe = @'
-JSON.stringify({
-  visibility: document.visibilityState,
-  asleep: document.body.classList.contains('is-asleep'),
-  focus: document.activeElement ? (document.activeElement.id || document.activeElement.tagName) : '',
-  canvases: document.querySelectorAll('canvas').length,
-  heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : -1,
-  frames: window.__c8 ? window.__c8.frames : -1,
-  calls: window.__c8 ? window.__c8.calls : -1,
-  callNames: window.__c8 ? Object.keys(window.__c8.names).join(',') : ''
-})
+(() => {
+  const ipc = performance.getEntriesByType('resource').filter((e) => /^https?:\/\/ipc\.localhost\//.test(e.name));
+  const names = [...new Set(ipc.map((e) => decodeURIComponent(e.name.replace(/^https?:\/\/ipc\.localhost\//, '').split('?')[0])))];
+  return JSON.stringify({
+    visibility: document.visibilityState,
+    asleep: document.body.classList.contains('is-asleep'),
+    focus: document.activeElement ? (document.activeElement.id || document.activeElement.tagName) : '',
+    canvases: document.querySelectorAll('canvas').length,
+    heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : -1,
+    counting: Boolean(window.__c8 && window.requestAnimationFrame === window.__c8.raf),
+    frames: window.__c8 ? window.__c8.frames : -1,
+    calls: ipc.length,
+    callNames: names.join(',')
+  });
+})()
 '@
+# Frame requests: requestAnimationFrame wrapped once. Host calls: every command is a request to ipc.localhost
+# (Tauri's IPC on Windows), which the page's resource timing lists; nothing of Tauri's needs wrapping (its
+# globals are read-only).
 $pageReset = @'
 (() => {
   if (!window.__c8) {
-    const c = window.__c8 = { frames: 0, calls: 0, names: {} };
+    const c = window.__c8 = { frames: 0 };
     const raf = window.requestAnimationFrame.bind(window);
-    window.requestAnimationFrame = (f) => { c.frames++; return raf(f); };
-    // __TAURI__.core is a module namespace (read-only); its invoke calls __TAURI_INTERNALS__.invoke.
-    const inner = window.__TAURI_INTERNALS__;
-    const invoke = inner.invoke.bind(inner);
-    const counted = (cmd, args, opts) => { c.calls++; c.names[cmd] = 1; return invoke(cmd, args, opts); };
-    try { inner.invoke = counted; } catch (e) { /* checked below */ }
-    if (inner.invoke !== counted) c.calls = -1;
+    c.raf = (f) => { c.frames++; return raf(f); };
+    window.requestAnimationFrame = c.raf;
+    performance.setResourceTimingBufferSize(10000);
   }
   window.__c8.frames = 0;
-  if (window.__c8.calls >= 0) window.__c8.calls = 0;
-  window.__c8.names = {};
+  performance.clearResourceTimings();
   return true;
 })()
 '@
@@ -318,6 +321,7 @@ try {
     $m = Measure-WebViews 10
     $pg = Get-PageProbe
     Write-Host ("measure: shown, WebView2 {0:N2}% CPU over 10 s, {1} process(es), working set {2:N0} MB, private {3:N0} MB; page heap {4} MB, {5} canvas(es), {6} frame requests, {7} host calls ({8})" -f $m.Cpu, $m.Count, $m.WorkMB, $m.PrivMB, $pg.heapMB, $pg.canvases, $pg.frames, $pg.calls, $pg.callNames)
+    Assert-True ($pg.counting) 'the frame counter is in place'
     Assert-True ($pg.calls -gt 0) "shown: the page's status poll calls the host, so the counter counts ($($pg.calls): $($pg.callNames))"
     $p = Get-Process -Id $a.Id
     Write-Host ("measure: shown, the exe's working set {0:N0} MB, private {1:N0} MB" -f ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB))
