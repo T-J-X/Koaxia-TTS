@@ -542,3 +542,11 @@ def test_hf_download_of_a_gated_repo_says_it_needs_a_login(monkeypatch, tmp_path
     while mm.hf_status()["downloading"] and time.monotonic() < deadline:
         time.sleep(0.05)
     assert mm.hf_status()["needs_login"] is False  # whatever else this stand-in repository lacks
+
+
+def test_ram_from_proc_meminfo_without_psutil(tmp_path):
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("MemTotal:       16384000 kB\nMemFree:         1000000 kB\nMemAvailable:    8192000 kB\n")
+    ram = hardware._ram_via_proc_meminfo(str(meminfo))
+    assert ram == {"total_gb": 15.62, "available_gb": 7.81}
+    assert hardware._ram_via_proc_meminfo(str(tmp_path / "missing")) is None

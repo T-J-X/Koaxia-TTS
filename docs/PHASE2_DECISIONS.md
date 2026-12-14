@@ -29,7 +29,7 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
 - Slow camera drift towards Focus, a glitch cross-fade on a scene change, threads calm at rest that follow
   her voice.
 - Motion stops when Windows animations are off, or the window is minimised or hidden.
-- Improve smoothness (GPU stage at 60 fps), the glass and the edges.
+- Improve smoothness (a GPU stage at the screen's refresh rate, per 2026-12-14), the glass and the edges.
 
 ### Art and threads
 
@@ -101,7 +101,7 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   Owner: C3 (frame and Voice tab) sets the controls in `kit.css`; C4 and C5 use them as they are.
 - **2026-12-11. Lightweight.** The app must stay light. Working targets until measured otherwise: no new UI
   framework or bundler; nothing moves or polls while the window is hidden or minimised; one WebGL context;
-  the stage may drop below 60 fps when nothing changes rather than burn GPU; idle CPU while hidden near zero.
+  the stage runs at the screen's refresh rate (2026-12-14) and stops entirely while hidden; idle CPU while hidden near zero.
   Every cluster; C8 measures it.
 - **2026-12-11. Threads intertwine with her.** The threads must weave round the character: passing behind and
   in front of her body and limbs along their length, not rings floating beside her. This makes "threads that
@@ -122,7 +122,8 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
 - **2026-12-11. Commit hygiene is enforced by CI.** A hygiene job (`tools/hygiene.py`) runs on every PR: author
   and committer `TJX <TJX@Ngage.com>`, no trailers, no AI tool names or personal paths. Known exceptions are
   listed in `tools/hygiene-known-commits.txt` and nowhere else.
-- **2026-12-11. The three API merge commits are rewritten once, in C8.** The merges of #13, #15 and #19 carry
+- **2026-12-11. The three API merge commits are rewritten once, in C8.** (Superseded 2026-12-14: rewritten
+  earlier, by the merge orchestrator; see below.) The merges of #13, #15 and #19 carry
   the account's own email. After every cluster is merged and no cluster branch is open, C8 rewrites the phase
   branch's own commits as TJX (filter-repo) with one force-push, then #12 can leave draft. Until then they
   are waived in `tools/hygiene-known-commits.txt`. (Decided by the Phase 2 lead under the owner's "just do
@@ -167,6 +168,23 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   SoVITS v2Pro unless it converts). The Rust supervisor keeps the HTTP API and the guard's behaviour exactly;
   the existing server tests run against both supervisors. Owner also confirmed local merges.
 
+- **2026-12-14. The animation runs at the screen's refresh rate.** Owner: "the animation frame rate is fine to
+  match the screen; if my PC is 120 Hz, run it at that." On a capable GPU the hero stage renders at the
+  display's refresh rate (60, 120, 144 Hz), at rest and while she speaks. Calm versus lively is in the look,
+  not the frame rate. This replaces the earlier 30 fps at rest and 60 fps while busy. Still in force: a still
+  frame on a software renderer, the slow-renderer cap, and nothing running while hidden, minimised or with
+  reduced motion.
+
+- **2026-12-14. The four API merge commits are rewritten now, by the merge orchestrator, not later by C8.**
+  Owner: "rewrite the three commits with my personal email", then chose "after C3 to C6 land". The four are
+  9376f25 (#13), d087fe6 (#15), f6061a7 (#19) and 03ad090 (#20). Once #34 (C3) and #36 (C6) are merged, the
+  merge orchestrator asks every session to stop pushing, rewrites the phase branch and every open cluster
+  branch (C8, R1, R4 and the C2, C5 and C7 follow-ups included) with one rule (author and committer of exactly
+  those four become `TJX <TJX@Ngage.com>`; nothing else changes), force-pushes each once and empties
+  `tools/hygiene-known-commits.txt`. Each session then hard-resets to its rewritten branch before it works
+  again; nothing is pushed from the old history. C8 drops its own rewrite step. This replaces the timing in
+  "rewritten once, in C8" (2026-12-11) and in "C8 starts early" (2026-12-14).
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.
@@ -193,9 +211,22 @@ Settled from the plan and this log, without the owner.
   Windows and blurs the box on hide if it costs anything.
 - 2026-12-14. Lightweight on PCs without a usable GPU: on a software WebGL renderer (WARP, SwiftShader,
   Basic Render, llvmpipe) the hero stage draws one still frame and the glass falls back to the CSS blur. On any
-  renderer, frames averaging over 33 ms for 2 s drop to 30 fps, then to still. Found because the live stage
+  renderer, busy frames with a median over 25 ms across 40 frames cap the stage at 30 fps, and it then goes still if still too slow. Found because the live stage
   saturated WebView2 on a GPU-less CI runner. C7 fixes it in #30 with a test. C2's lifecycle test runs with
   reduced motion only until then, and runs with the hero live again afterwards.
+- 2026-12-14. Rulings on C8's first audit (#37):
+  - The player name keeps the HKLM fallback when HKCU is blank, but there is no built-in default name: with
+    none saved the app says "Hi there" and "You".
+  - Removing a model with an inline "Delete files?" confirm instead of a Yes/No box is accepted, if it takes a
+    second explicit click (nothing is deleted when it times out), works from the keyboard and is announced.
+  - The hero's rest glow 0.35 and rim light 0.30 stand with the owner-approved legibility change.
+  - The update banner keeps the WPF wording unless a change fixes a stated problem.
+  - Bugs go back to the cluster that wrote the code, as a small follow-up PR from its own session.
+- 2026-12-14. The clean reinstall keeps a working Python venv. It keeps one that is complete (`.kafka-ok`, base
+  interpreter present) and matches 0.13.0's pinned packages, so players avoid a 3 GB online rebuild that could
+  fail halfway. A stale or broken venv is removed, and that PC gets the full kit, not the fast update. Old
+  processes and triggers are still found and ended by command line and task name. This changes the plan's
+  "remove venv".
 
 ## Status
 

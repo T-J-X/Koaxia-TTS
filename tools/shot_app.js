@@ -11,6 +11,9 @@
  * (git-ignored). Each picture is DIR/<state>-<tab>.png. The Voice tab also gets DIR/<state>-voice-chat.png (a
  * conversation, typed and clicked through the real composer) and, when ready, DIR/ready-voice-speaking.png
  * (while she speaks); each scene checks what the tab did (the bubbles, the voice they name, Stop and Esc).
+ * The window is transparent round its rounded shell, so every PNG keeps its alpha; DIR/corners@2x.png shows
+ * the shell's four corners at 2x over a dark and a light desktop, and the run checks that the margin is clear
+ * and the corners are cut round.
  * The tray menu window (tray.html) is shot too, at the size it asks the host for: DIR/tray-<state>.png,
  * and the quit question as DIR/tray-confirm.png.
  * The Models tab also gets DIR/<state>-models-settings.png and DIR/<state>-models-search.png (a search, all rows),
@@ -23,7 +26,9 @@
  * missing file and any request that would leave the page, and exits 1 if there were any. A screenshot run
  * opens the page with ?shot=1, so the hero stage draws one still frame; the stage must be drawn on the GPU and
  * not be blank (window.__kafkaHero.probe()), and in the ready state every thread round her body must show for at
- * least half its length at rest (window.__kafkaHero.threads()). Last, the page as the app runs it, on
+ * least half its length at rest (window.__kafkaHero.threads()), the threads drawn under her must be partly
+ * hidden by her and the ones over her not at all (depth()), and on the Voice tab her voice must brighten the
+ * threads and the frame pacing must hold (light(), pacing()). Last, the page as the app runs it, on
  * headless Chromium's software WebGL: the hero stage must stand still with the main thread idle.
  * Needs only the playwright package (and its Chromium).
  */
@@ -128,9 +133,12 @@ async function main() {
   const saved = [];
   const browser = await chromium.launch();
 
+  // mode: 'menu' or 'confirm' (the tray menu window), or 'update' (the window with an update ready, then the
+  // update banner driven through its buttons).
   async function shoot(state, tab, mode) {
-    const tray = Boolean(mode);
-    const label = tray ? (mode === 'confirm' ? 'tray-confirm' : `tray-${state}`) : `${state}-${tab}`;
+    const update = mode === 'update';
+    const tray = Boolean(mode) && !update;
+    const label = tray ? (mode === 'confirm' ? 'tray-confirm' : `tray-${state}`) : update ? `${state}-update` : `${state}-${tab}`;
     const context = await browser.newContext({
       viewport: tray ? { width: 460, height: 420 } : { width: WIDTH, height: HEIGHT },
       deviceScaleFactor: opts.scale,
@@ -176,7 +184,7 @@ async function main() {
         saved.push(file);
         return;
       }
-      await page.goto(`${ORIGIN}/index.html?state=${state}&tab=${tab}&shot=1`, { waitUntil: 'load' });
+      await page.goto(`${ORIGIN}/index.html?state=${state}&tab=${tab}&shot=1${update ? '&update=ready' : ''}`, { waitUntil: 'load' });
       await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
       await page.evaluate(() => document.fonts.ready);
       const report = await page.evaluate(() => window.__kafkaMock.ready);
@@ -204,16 +212,168 @@ async function main() {
         }
         console.log(`${label}: ${threads.map((t) => `${t.id} ${Math.round(t.visible * 100)}%`).join(', ')}`);
       }
+
+      // The depth order: the stretches of the threads round her drawn under her are partly hidden by her, the
+      // ones drawn over her not at all (each against the same stretches drawn over everything)
+      if (state === 'ready') {
+        const depth = await page.evaluate(() => window.__kafkaHero.depth());
+        if (!depth || depth.near === null || depth.far === null) problems.push(`[${label}] no thread round her to measure the depth order on`);
+        else if (!(depth.near >= 0.9)) problems.push(`[${label}] threads drawn over her are hidden (${JSON.stringify(depth)})`);
+        else if (!(depth.far <= 0.5)) problems.push(`[${label}] threads drawn under her are not hidden by her (${JSON.stringify(depth)})`);
+        else console.log(`${label}: depth: under her ${Math.round(depth.far * 100)}% shows, over her ${Math.round(depth.near * 100)}%`);
+      }
+
+      // Calm at rest, following her voice (the Voice tab, ready): speaking at 0.8 the threads light clearly
+      // more of the stage than at rest. The frame pacing (the real scheduler against made-up refreshes,
+      // owner 2026-12-14): one frame per refresh at 60, 75, 120 and 144 Hz, at rest and speaking, never
+      // capped; 30 a second once capped; a renderer that cannot keep up (frames 35 or 40 ms apart) caps.
+      if (state === 'ready' && tab === 'voice') {
+        const rest = await page.evaluate(() => window.__kafkaHero.light(0));
+        const loud = await page.evaluate(() => window.__kafkaHero.light(0.8));
+        if (!(rest > 0)) problems.push(`[${label}] the threads light nothing to measure`);
+        else if (!(loud >= rest * 1.15)) problems.push(`[${label}] her voice does not brighten the threads (${rest} -> ${loud} px)`);
+        const pace = (o) => page.evaluate((opts) => window.__kafkaHero.pacing(opts), o);
+        const cases = [
+          ['rest, 60 Hz', { hz: 60, seconds: 4 }, (r) => Math.abs(r.perSecond - 60) <= 1 && !r.capped],
+          ['speaking, 60 Hz', { hz: 60, seconds: 4, voice: 0.8 }, (r) => Math.abs(r.perSecond - 60) <= 1 && !r.capped],
+          ['rest, 75 Hz', { hz: 75, seconds: 4 }, (r) => Math.abs(r.perSecond - 75) <= 1 && !r.capped],
+          ['speaking, 75 Hz', { hz: 75, seconds: 4, voice: 0.8 }, (r) => Math.abs(r.perSecond - 75) <= 1 && !r.capped],
+          ['rest, 120 Hz', { hz: 120, seconds: 4 }, (r) => Math.abs(r.perSecond - 120) <= 1 && !r.capped],
+          ['speaking, 120 Hz', { hz: 120, seconds: 4, voice: 0.8 }, (r) => Math.abs(r.perSecond - 120) <= 1 && !r.capped],
+          ['rest, 144 Hz', { hz: 144, seconds: 4 }, (r) => Math.abs(r.perSecond - 144) <= 1 && !r.capped],
+          ['speaking, 144 Hz', { hz: 144, seconds: 4, voice: 0.8 }, (r) => Math.abs(r.perSecond - 144) <= 1 && !r.capped],
+          // one stall (a scene's upload) does not cap a healthy renderer
+          ['speaking, 60 Hz, one stall', { hz: 60, seconds: 4, voice: 0.8, stallMs: 400 }, (r) => !r.capped],
+          ['speaking, 144 Hz, capped', { hz: 144, seconds: 4, voice: 0.8, capped: true }, (r) => Math.abs(r.perSecond - 30) <= 1 && r.capped],
+          ['rest, 60 Hz, capped', { hz: 60, seconds: 4, capped: true }, (r) => Math.abs(r.perSecond - 30) <= 1 && r.capped],
+          // the watchdog sets the cap itself: starts uncapped, ends capped, drawing every refresh (about 29/s)
+          ['speaking, refreshes 35 ms apart', { hz: 1000 / 35, seconds: 4, voice: 0.8 }, (r) => r.capped && !r.slow && Math.abs(r.perSecond - 1000 / 35) <= 1.5],
+          ['rest, refreshes 35 ms apart', { hz: 1000 / 35, seconds: 4 }, (r) => r.capped && !r.slow],
+          ['speaking, refreshes 40 ms apart', { hz: 25, seconds: 4, voice: 0.8 }, (r) => r.capped && !r.slow],
+        ];
+        const seen = [];
+        for (const [name, options, ok] of cases) {
+          const r = await pace(options);
+          seen.push(`${name} ${r ? r.perSecond.toFixed(1) : '?'}/s${r && r.capped ? ' capped' : ''}`);
+          if (!r || !ok(r)) problems.push(`[${label}] frame pacing, ${name}: ${JSON.stringify(r)}`);
+        }
+        console.log(`${label}: threads light ${rest} px at rest, ${loud} px speaking; ${seen.join('; ')}`);
+      }
       const file = path.join(opts.out, `${label}.png`);
-      await page.screenshot({ path: file, animations: 'disabled' });
+      await page.screenshot({ path: file, animations: 'disabled', omitBackground: true });
       saved.push(file);
-      if (tab === 'voice') await voiceScenes(page, state, label);
-      if (tab === 'models') {
-        await modelsScenes(page, state, label);
-        if (state === 'ready' || state === 'piper') await modelsActions(page, state, label);
+      if (update) await updateScenes(page, label);
+      else {
+        if (tab === 'voice') await voiceScenes(page, state, label);
+        if (tab === 'voice' && state === 'ready') await cornerSheet(label);
+        if (tab === 'models') {
+          await modelsScenes(page, state, label);
+          if (state === 'ready' || state === 'piper') await modelsActions(page, state, label);
+        }
       }
     } catch (error) {
       problems.push(`[${label}] ${error.message.split('\n')[0]}`);
+    } finally {
+      await context.close();
+    }
+  }
+
+  // The update banner (C6): an update found by the check at start shows it ready with Download update; Dismiss
+  // hides it; the top bar's button asks again by hand and it is back; the channel button switches to Stable.
+  async function updateScenes(page, label) {
+    const banner = () => page.evaluate(() => {
+      const el = document.getElementById('update-banner');
+      return { hidden: el.hidden, state: el.dataset.state, title: document.getElementById('update-title').textContent,
+        dot: !document.getElementById('update-ready-dot').hidden,
+        download: getComputedStyle(document.getElementById('update-download')).display !== 'none' };
+    });
+    let b = await banner();
+    if (b.hidden || b.state !== 'ready' || !b.download || !b.dot) {
+      problems.push(`[${label}] an update at start did not show ready with Download update: ${JSON.stringify(b)}`);
+    }
+    await page.click('#update-dismiss');
+    b = await banner();
+    if (!b.hidden || !b.dot) problems.push(`[${label}] Dismiss left the banner, or took the top bar's dot: ${JSON.stringify(b)}`);
+    await page.click('#btn-update');
+    await page.waitForFunction(() => !document.getElementById('update-banner').hidden);
+    await page.click('#update-channel');
+    await page.waitForFunction(() => /Stable/i.test(document.getElementById('update-channel').textContent));
+    await page.waitForFunction(() => window.__kafkaMock.calls.filter((c) => c === 'check_updates').length >= 3);
+    b = await banner();
+    if (b.state !== 'ready') problems.push(`[${label}] a check by hand on the stable channel: ${JSON.stringify(b)}`);
+    await page.click('#update-download');
+    const started = await page.waitForFunction(() => window.__kafkaMock.windowActions.includes('download_update') &&
+      document.getElementById('update-download').disabled, null, { timeout: 5000 }).then(() => true, () => false);
+    if (!started) problems.push(`[${label}] Download update did not call download_update and rest its button`);
+    b = await banner();
+    if (b.state !== 'ready' || !b.download) problems.push(`[${label}] after Download update the banner should stay ready: ${JSON.stringify(b)}`);
+    const file = path.join(opts.out, `${label}-started.png`);
+    await page.screenshot({ path: file, animations: 'disabled' });
+    saved.push(file);
+  }
+
+  // The rounded shell at 2x: its four corners over a dark and a light desktop, and checks on the alpha.
+  async function cornerSheet(label) {
+    const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: 2 });
+    try {
+      const page = await context.newPage();
+      await page.route('**/*', (route) => {
+        const file = fileFor(route.request().url(), patterns);
+        if (!file || !fs.existsSync(file)) return route.fulfill({ status: 404, body: '' });
+        const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+        return route.fulfill({ status: 200, contentType: type, body: fs.readFileSync(file) });
+      });
+      await page.goto(`${ORIGIN}/index.html?state=ready&tab=voice&shot=1`, { waitUntil: 'load' });
+      await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
+      await page.waitForTimeout(800);
+      const png = (await page.screenshot({ animations: 'disabled', omitBackground: true })).toString('base64');
+      const sheet = await context.newPage();
+      const result = await sheet.evaluate(async ({ png, w, h }) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${png}`;
+        await img.decode();
+        const full = document.createElement('canvas');
+        full.width = img.width; full.height = img.height;
+        const fx = full.getContext('2d');
+        fx.drawImage(img, 0, 0);
+        const scale = img.width / w;
+        const alpha = (x, y) => fx.getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1).data[3];
+        const checks = {
+          // The window's corners: past the shell and its shadow.
+          margin: [alpha(1, 1), alpha(w - 2, 1), alpha(1, h - 2), alpha(w - 2, h - 2)],
+          // Just inside the shell's box but outside its curve: only the soft shadow, never the shell.
+          // (16, 16) is outside a 20px curve but inside one under about 13px: the radius is the kit's.
+          cut: [alpha(14, 14), alpha(w - 15, 14), alpha(14, h - 15), alpha(w - 15, h - 15), alpha(16, 16), alpha(w - 17, 16)],
+          inside: [alpha(40, 40), alpha(w - 41, h - 41), alpha(w / 2, h / 2)],
+        };
+        // The sheet: each corner (64px square) over a dark and a light desktop, drawn twice as large again.
+        const tile = 64 * scale;
+        const corners = [[0, 0], [img.width - tile, 0], [0, img.height - tile], [img.width - tile, img.height - tile]];
+        // Columns: top left, top right, bottom left, bottom right; rows: a dark and a light desktop.
+        const size = tile * 2;
+        const gap = 16;
+        const out = document.createElement('canvas');
+        out.width = size * 4 + gap * 5; out.height = size * 2 + gap * 3;
+        const ox = out.getContext('2d');
+        ox.imageSmoothingEnabled = false;
+        ox.fillStyle = '#7A7F8C';
+        ox.fillRect(0, 0, out.width, out.height);
+        ['#1E2230', '#E9EBEF'].forEach((desk, row) => corners.forEach(([cx, cy], col) => {
+          const x = gap + col * (size + gap);
+          const y = gap + row * (size + gap);
+          ox.fillStyle = desk;
+          ox.fillRect(x, y, size, size);
+          ox.drawImage(full, cx, cy, tile, tile, x, y, size, size);
+        }));
+        return { checks, sheet: out.toDataURL('image/png').split(',')[1] };
+      }, { png, w: WIDTH, h: HEIGHT });
+      const file = path.join(opts.out, 'corners@2x.png');
+      fs.writeFileSync(file, Buffer.from(result.sheet, 'base64'));
+      saved.push(file);
+      const { margin, cut, inside } = result.checks;
+      if (margin.some((a) => a > 2)) problems.push(`[${label}] the window's corners are not clear: alpha ${margin}`);
+      if (cut.some((a) => a > 96)) problems.push(`[${label}] the shell's corners are not cut round: alpha ${cut}`);
+      if (inside.some((a) => a !== 255)) problems.push(`[${label}] the shell is not opaque inside: alpha ${inside}`);
     } finally {
       await context.close();
     }
@@ -248,7 +408,7 @@ async function main() {
     check(await input.inputValue() === '', 'Down past the newest line does not clear the box');
     await page.waitForTimeout(300);   // the bubbles' entrance
     const chat = path.join(opts.out, `${state}-voice-chat.png`);
-    await page.screenshot({ path: chat, animations: 'disabled' });
+    await page.screenshot({ path: chat, animations: 'disabled', omitBackground: true });
     saved.push(chat);
 
     if (state !== 'ready') return;
@@ -259,7 +419,7 @@ async function main() {
     check(!(await page.isDisabled('#btn-stop')), 'Stop is not enabled while she speaks');
     await page.waitForTimeout(400);
     const speakingShot = path.join(opts.out, 'ready-voice-speaking.png');
-    await page.screenshot({ path: speakingShot, animations: 'disabled' });
+    await page.screenshot({ path: speakingShot, animations: 'disabled', omitBackground: true });
     saved.push(speakingShot);
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.body.classList.contains('is-speaking'));
@@ -288,7 +448,7 @@ async function main() {
     await page.evaluate(() => document.querySelector('.settings-card').scrollIntoView({ block: 'start' }));
     await page.waitForTimeout(200);
     const settings = path.join(opts.out, `${state}-models-settings.png`);
-    await page.screenshot({ path: settings, animations: 'disabled' });
+    await page.screenshot({ path: settings, animations: 'disabled', omitBackground: true });
     saved.push(settings);
 
     await page.fill('#hf-query', 'qwen');
@@ -305,7 +465,7 @@ async function main() {
     await page.evaluate(() => document.querySelector('.hf-card').scrollIntoView({ block: 'start' }));
     await page.waitForTimeout(200);
     const found = path.join(opts.out, `${state}-models-search.png`);
-    await page.screenshot({ path: found, animations: 'disabled' });
+    await page.screenshot({ path: found, animations: 'disabled', omitBackground: true });
     saved.push(found);
   }
 
@@ -433,6 +593,7 @@ async function main() {
       for (const tab of opts.tabs) await shoot(state, tab);
       await shoot(state, null, 'menu');
     }
+    await shoot(opts.states[0], 'voice', 'update');
     await shoot(opts.states[0], null, 'confirm');
     await stillWithoutGpu();
   } finally {
