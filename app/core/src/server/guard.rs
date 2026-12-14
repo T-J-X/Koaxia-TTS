@@ -289,7 +289,7 @@ mod tests {
             .with("voice", "piper")
             .with(
                 "error",
-                r"OSError: C:\Users\First Last\AppData\Local\KafkaTTS\models\x missing",
+                r"OSError: D:\Games\First Last\KafkaTTS\models\x missing",
             )
             .with("last_line", Json::obj().with("text", "secret"))
             .with("supervisor", Json::obj().with("pid", 5))
@@ -309,11 +309,11 @@ mod tests {
     fn a_page_never_reads_a_path() {
         for (error, hidden) in [
             (
-                r"ValueError: C:\Users\First Last\AppData\Local\KafkaTTS\models\x is a 'base' model",
+                r"ValueError: D:\Games\First Last\KafkaTTS\models\x is a 'base' model",
                 "First Last",
             ),
             (
-                r"cannot open 'C:\Users\someone\ref.wav': no such file",
+                r"cannot open 'E:\Clips\someone\ref.wav': no such file",
                 "someone",
             ),
             (
