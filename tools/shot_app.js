@@ -302,10 +302,24 @@ async function main() {
       document.getElementById('update-download').disabled, null, { timeout: 5000 }).then(() => true, () => false);
     if (!started) problems.push(`[${label}] Download update did not call download_update and rest its button`);
     b = await banner();
-    if (b.state !== 'ready' || !b.download) problems.push(`[${label}] after Download update the banner should stay ready: ${JSON.stringify(b)}`);
+    const said = await page.evaluate(() => ({ title: document.getElementById('update-title').textContent,
+      desc: document.getElementById('update-desc').textContent,
+      tip: document.getElementById('update-desc').title || document.getElementById('update-desc').dataset.tip || '' }));
+    if (b.state !== 'ready' || !b.download || said.title !== 'Update starting' || said.tip !== said.desc) {
+      problems.push(`[${label}] after Download update: the ready banner titled 'Update starting', its tooltip the new line: ${JSON.stringify({ ...b, ...said })}`);
+    }
     const file = path.join(opts.out, `${label}-started.png`);
     await page.screenshot({ path: file, animations: 'disabled' });
     saved.push(file);
+    // The button rests (no second installer) until a check by hand shows the banner again
+    await page.waitForTimeout(300);
+    if (!(await page.evaluate(() => document.getElementById('update-download').disabled))) {
+      problems.push(`[${label}] Download update can start a second installer`);
+    }
+    await page.click('#btn-update');
+    const back = await page.waitForFunction(() => !document.getElementById('update-download').disabled &&
+      /ready/i.test(document.getElementById('update-title').textContent), null, { timeout: 5000 }).then(() => true, () => false);
+    if (!back) problems.push(`[${label}] a check by hand did not offer Download update again`);
   }
 
   // The rounded shell at 2x: its four corners over a dark and a light desktop, and checks on the alpha.
