@@ -85,9 +85,9 @@ Each fix is re-checked here when it lands.
 
 | Item | Routed to | Ruling | Fix (re-checked by C8) |
 | :-- | :-- | :-- | :-- |
-| Bug 1 (hero cap) | C7 | fix | #43: the cap judged on busy frames only and gating every busy cause; pacing tested against made-up refreshes. Being updated for the 2026-12-14 refresh-rate decision (below) |
+| Bug 1 (hero cap) | C7 | fix | #43 (`96a5b05`): every refresh draws uncapped, at rest and speaking; capped holds 30; the cap needs a 40-gap median over 25 ms; pacing tested at 60, 75, 120 and 144 Hz. Code checked; closes at its merge |
 | Bug 2 (download error) | C5 | fix | #44: the reason stays until the next action; a shot scene, route, field and catalogue tests. Code checked |
-| Bugs 3, 5, 6; the taskbar icon colour | C2 | fix | #40: speech stops on every hide, Quit and close; the update check kept until the page is up; no tray icon closes leaving the server; the window icon follows the ring. Code checked |
+| Bugs 3, 5, 6; the taskbar icon colour | C2 | fix | Closed: #40, merged at `934ad34`. Speech stops on every hide, Quit and close; the update check is kept until the page is up (it acts once C6's listener lands); no tray icon closes leaving the server; the window icon follows the ring. CI has no sound device, so stopping on hide is a live check |
 | Bugs 4, 7, 9; the intro bubble; Restart's amber | C3, follow-up PR | fix | pending |
 | Bug 8 (browser keys and menu) | C8 | fix | #42: browser keys off in both windows, no browser menu but in text fields. Reviewed, CI green; merges after #34 |
 | #34's shadow, corner check, idle check, conflict | C3, in #34 | fix | pending |
@@ -118,16 +118,16 @@ WoW and Health checks run when their tab opens or on F5 rather than at start (li
   (`kit.css:279`); the readout stops and closes its GPU query (`system_stats_pause`); a `--minimized` start makes
   no window and no WebView2 until opened. The lifecycle test (step 1b) asserts it on Windows: no frame requests and
   no host calls from the page while hidden or minimised, and WebView2 under 1% CPU.
-- **Measured on the Windows runner** (lifecycle step 1b, run `49300429716`; no GPU there, so the stage stands
-  still and the live stage's cost is a live check on the RTX PC):
+- **Measured on the Windows runner** (lifecycle step 1b, at `804cc23`; no GPU there, so the stage stands still
+  and the live stage's cost is a live check on the RTX PC):
 
   | State | WebView2 CPU | WebView2 memory (6 processes) | The exe | Page |
   | :-- | --: | :-- | :-- | :-- |
-  | Started `--minimized`, never opened (C2's step) | none running | none | 0.00% CPU, 14 MB working set, 3 MB private | - |
-  | Shown | 0.86% over 10 s | 470 MB working set, 201 MB private | 39 MB working set, 11 MB private | 2 MB JS heap, 1 canvas |
-  | Hidden to the tray, composer focused | 0.08% over 20 s | 479 MB working set, 200 MB private | - | 0 frame requests |
-  | Hidden to the tray, nothing focused | 0.10% over 20 s | - | - | - |
-  | Minimised | 0.06% over 20 s | 452 MB working set | - | 0 frame requests |
+  | Started `--minimized`, never opened (C2's step) | none running | none | 0.00% CPU, 15 MB working set, 3 MB private | - |
+  | Shown | 0.94% over 10 s | 449 MB working set, 175 MB private | 40 MB working set, 11 MB private | 2 MB JS heap, 1 canvas, 11 host calls in 10 s (`health`, `bridge_summary`, `system_stats`) |
+  | Hidden to the tray, composer focused | 0.06% over 20 s | 459 MB working set, 175 MB private | - | 0 frame requests, 0 host calls |
+  | Hidden to the tray, nothing focused | 0.06% over 20 s | - | - | - |
+  | Minimised | 0.08% over 20 s | 447 MB working set | - | 0 frame requests, 0 host calls |
 
   CPU is a share of the whole machine. Once opened, WebView2 keeps its memory while hidden: the page's
   `document.visibilityState` stays "visible" when the window is hidden or minimised (the host does not tell
@@ -138,7 +138,7 @@ WoW and Health checks run when their tab opens or on F5 rather than at start (li
   then `__TAURI_INTERNALS__.invoke` (also read-only; the new assertion caught it). It now counts the page's
   requests to `ipc.localhost` in its resource timing, and the step asserts it sees the status poll while shown.
 - **The caret:** nothing blurs the composer on hide, and it costs nothing measurable: hidden with the box focused
-  0.08% CPU, blurred 0.10% (noise). The carried item is closed with no change.
+  0.06% CPU, blurred 0.06% (the first run: 0.08% and 0.10%). The carried item is closed with no change.
 
 ### Live checks for the owner (gathered for `docs/ALPHA_TODO.md` section 10)
 
