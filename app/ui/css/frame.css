@@ -69,7 +69,7 @@ html, body { width: 100%; height: 100%; overflow: hidden; }
 /* The live CPU, GPU and model readout (C5 fills it): one line, right-aligned to the glass column's right
    edge (x 672), level with the caption. Nothing shows while it is empty. */
 .sys-stats {
-  position: absolute; top: 10px; left: 360px; width: 312px; height: 34px;
+  position: absolute; top: 10px; left: 296px; width: 376px; height: 34px;
   display: flex; align-items: center; justify-content: flex-end; gap: 12px;
   overflow: hidden; white-space: nowrap;
 }

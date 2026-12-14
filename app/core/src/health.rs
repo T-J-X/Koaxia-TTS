@@ -434,7 +434,7 @@ fn restart_seconds(err: &str) -> Option<u64> {
 
 /// A JSON value as PowerShell's `"$value"` writes it: strings as they are, numbers in their shortest
 /// form, `true`/`false` as `True`/`False`, null as nothing.
-fn text(value: Option<&Value>) -> String {
+pub(crate) fn text(value: Option<&Value>) -> String {
     match value {
         None | Some(Value::Null) => String::new(),
         Some(Value::String(s)) => s.clone(),
@@ -449,7 +449,7 @@ fn text(value: Option<&Value>) -> String {
 }
 
 /// PowerShell's truthiness for a JSON value: null, false, 0, "" and an empty list are false.
-fn truthy(value: &Value) -> bool {
+pub(crate) fn truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(b) => *b,
@@ -461,7 +461,7 @@ fn truthy(value: &Value) -> bool {
 }
 
 /// A number, or a string that reads as one (`[double]"2.5"`).
-fn number(value: &Value) -> Option<f64> {
+pub(crate) fn number(value: &Value) -> Option<f64> {
     match value {
         Value::Number(n) => n.as_f64(),
         Value::String(s) => s.trim().parse::<f64>().ok(),
@@ -470,13 +470,13 @@ fn number(value: &Value) -> Option<f64> {
 }
 
 /// `[Math]::Round(x, digits)`: half to even.
-fn round_half_even(x: f64, digits: i32) -> f64 {
+pub(crate) fn round_half_even(x: f64, digits: i32) -> f64 {
     let scale = 10f64.powi(digits);
     (x * scale).round_ties_even() / scale
 }
 
 /// A double as PowerShell writes it in a string: `2.4`, `2`, `12.5`.
-fn ps_number(x: f64) -> String {
+pub(crate) fn ps_number(x: f64) -> String {
     if x.fract() == 0.0 && x.abs() < 1e15 {
         format!("{}", x as i64)
     } else {
