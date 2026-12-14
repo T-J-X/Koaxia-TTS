@@ -115,12 +115,12 @@ impl HostState {
             .ok()
             .and_then(|exe| exe.parent().map(PathBuf::from))
             .unwrap_or_else(|| PathBuf::from("."));
-        let env = |name: &str| std::env::var(name).ok();
-        let source = match ServerSettings::from_test_env(env) {
+        let (test_settings, test_port) = test_hooks::server();
+        let source = match test_settings {
             Some(test) => ServerSource::Test(test),
             None => ServerSource::Installed,
         };
-        let port = launch::test_port(env)
+        let port = test_port
             .or_else(sys::installed_port)
             .unwrap_or(server_api::DEFAULT_PORT);
         HostState {
@@ -440,13 +440,49 @@ fn make_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     }
 }
 
-/// A window with the test's WebView2 arguments, when a test gives some (`KAFKA_APP_TEST_BROWSER_ARGS`).
-pub(crate) fn with_test_args<'a, R: Runtime, M: Manager<R>>(
-    builder: WebviewWindowBuilder<'a, R, M>,
-) -> WebviewWindowBuilder<'a, R, M> {
-    match launch::browser_args(|name| std::env::var(name).ok()) {
-        Some(args) => builder.additional_browser_args(&args),
-        None => builder,
+pub(crate) use test_hooks::with_test_args;
+
+/// Windows CI's hooks (`KAFKA_APP_TEST_*`: the stub server's port and values, the DevTools port), built only
+/// with the `test-hooks` feature, which the lifecycle test's build turns on. The exe players get has none:
+/// it never reads those variables (CI checks that their names are not in it).
+#[cfg(feature = "test-hooks")]
+mod test_hooks {
+    use kafka_app_core::launch::{self, ServerSettings};
+    use tauri::{Manager, Runtime, WebviewWindowBuilder};
+
+    fn env(name: &str) -> Option<String> {
+        std::env::var(name).ok()
+    }
+
+    /// The stub server's values and port.
+    pub fn server() -> (Option<ServerSettings>, Option<u16>) {
+        (ServerSettings::from_test_env(env), launch::test_port(env))
+    }
+
+    /// A window with the test's WebView2 arguments, when a test gives some.
+    pub fn with_test_args<'a, R: Runtime, M: Manager<R>>(
+        builder: WebviewWindowBuilder<'a, R, M>,
+    ) -> WebviewWindowBuilder<'a, R, M> {
+        match launch::browser_args(env) {
+            Some(args) => builder.additional_browser_args(&args),
+            None => builder,
+        }
+    }
+}
+
+#[cfg(not(feature = "test-hooks"))]
+mod test_hooks {
+    use kafka_app_core::launch::ServerSettings;
+    use tauri::{Manager, Runtime, WebviewWindowBuilder};
+
+    pub fn server() -> (Option<ServerSettings>, Option<u16>) {
+        (None, None)
+    }
+
+    pub fn with_test_args<'a, R: Runtime, M: Manager<R>>(
+        builder: WebviewWindowBuilder<'a, R, M>,
+    ) -> WebviewWindowBuilder<'a, R, M> {
+        builder
     }
 }
 
