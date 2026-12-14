@@ -220,7 +220,7 @@ export function mount(panel, frameApi) {
       search();
     }
   });
-  el.showAll.addEventListener('change', () => drawRows());
+  el.showAll.addEventListener('change', () => { newAction(); drawRows(); });
   el.hfCancel.addEventListener('click', cancelDownload);
   el.results.addEventListener('click', onRowClick);
 
@@ -528,6 +528,9 @@ async function freeVram() {
 
 let lastView = null;
 let hfWasDownloading = false;
+// What the last action said (a download that could not start, a failed search, Use's answer): it stays on the
+// status line until the player's next action, however often the rows are drawn again (Start-HfDownload).
+let hfNotice = null;
 
 function drawView(view) {
   lastView = view;
@@ -544,7 +547,23 @@ function drawRows() {
   const had = el.results.contains(document.activeElement) ? document.activeElement.dataset.repo : null;
   el.results.replaceChildren(...rows.map(row));
   if (had != null) refocus(el.results.querySelector(`button[data-repo="${CSS.escape(had)}"]`));
+  if (hfNotice) {
+    setLine(el.hfStatus, hfNotice, 'k-meta hf-status');
+    return;
+  }
   setLine(el.hfStatus, { text: all ? lastView.status_all : lastView.status, tone: 'muted' }, 'k-meta hf-status');
+  el.hfStatus.removeAttribute('title');
+}
+
+/** A line on the status that stays until the player's next action. */
+function say(line) {
+  hfNotice = line;
+  setLine(el.hfStatus, line, 'k-meta hf-status');
+}
+
+/** The player acted again: the counts come back on the next draw. */
+function newAction() {
+  hfNotice = null;
   el.hfStatus.removeAttribute('title');
 }
 
@@ -566,17 +585,21 @@ function row(r) {
 async function search() {
   await once('hf-search', async () => {
     el.search.disabled = true;
-    setLine(el.hfStatus, { text: 'Searching Hugging Face...', tone: 'accent' }, 'k-meta hf-status');
+    newAction();
+    say({ text: 'Searching Hugging Face...', tone: 'accent' });
     try {
       const r = await call('hf_search', { query: el.query.value.trim(), activeId });
       if (r.hardware) { setText(el.hardware, r.hardware); hardwareAt = Date.now(); }
-      if (r.ok) drawView(r.view);
+      if (r.ok) {
+        hfNotice = null;
+        drawView(r.view);
+      }
       else {
-        setLine(el.hfStatus, r.failed, 'k-meta hf-status');
+        say(r.failed);
         if (r.failed_tip) el.hfStatus.title = r.failed_tip;
       }
     } catch (err) {
-      setLine(el.hfStatus, { text: errorText(err), tone: 'bad' }, 'k-meta hf-status');
+      say({ text: errorText(err), tone: 'bad' });
     } finally {
       el.search.disabled = false;
     }
@@ -607,8 +630,8 @@ function applyProgress(r) {
   el.hfCancel.hidden = !r.downloading;
   drawHfProgress(r.progress, !r.downloading || !hfWasDownloading);
   hfWasDownloading = r.downloading;
-  if (r.status) setLine(el.hfStatus, r.status, 'k-meta hf-status');
   if (r.view && r.view.searched) drawView(r.view);
+  if (r.status) say(r.status);
   if (r.ended) {
     readCards();
     api.refresh();
@@ -619,13 +642,14 @@ function applyProgress(r) {
 async function onRowClick(e) {
   const button = e.target.closest('button[data-kind]');
   if (!button || button.disabled) return;
+  newAction();
   if (button.dataset.kind === 'use') {
     await once('hf-use', async () => {
-      setLine(el.hfStatus, { text: `Switching to ${button.dataset.name}...`, tone: 'accent' }, 'k-meta hf-status');
+      say({ text: `Switching to ${button.dataset.name}...`, tone: 'accent' });
       try {
-        setLine(el.hfStatus, await call('hf_use', { id: button.dataset.id }), 'k-meta hf-status');
+        say(await call('hf_use', { id: button.dataset.id }));
       } catch (err) {
-        setLine(el.hfStatus, { text: errorText(err), tone: 'bad' }, 'k-meta hf-status');
+        say({ text: errorText(err), tone: 'bad' });
       }
       api.refresh();
       pokeStats();
@@ -641,7 +665,7 @@ async function onRowClick(e) {
         if (r.downloading) readHfStatus();
       } catch (err) {
         drawHfProgress(null);
-        setLine(el.hfStatus, { text: errorText(err), tone: 'bad' }, 'k-meta hf-status');
+        say({ text: errorText(err), tone: 'bad' });
       }
     });
   }

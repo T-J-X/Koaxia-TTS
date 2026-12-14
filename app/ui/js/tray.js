@@ -83,6 +83,8 @@ function wire() {
     call('quit_app', { confirmed: true, dontAskAgain: $('confirm-again').checked })
       .catch((err) => console.warn('quit_app', err));
   });
+  // No browser menu on the tray menu (the host turns off the browser keys too).
+  document.addEventListener('contextmenu', (e) => e.preventDefault());
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       e.preventDefault();

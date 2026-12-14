@@ -18,8 +18,8 @@ goes to `main` only after `docs/ALPHA_TODO.md` section 10 passes, live checks in
 
 Not in phase 2 (later, on purpose):
 
-- A SoVITS voice engine (owner, 2026-12-14): a later cluster, started only once the owner's SoVITS zip has
-  been read (which SoVITS, licence, model size, Python and GPU needs). Until then nothing assumes a fixed set
+- A SoVITS voice engine (GPT-SoVITS v2Pro; owner, 2026-12-14): the owner adds it from the repo themselves, so
+  the repo gets an "add an engine" guide instead of a SoVITS cluster. Until then nothing assumes a fixed set
   of engines: the app reads them from `GET /models`, the installer and the clean reinstall keep whatever
   engines and models are there, and a new engine runs in its own process until its licence is checked.
 - The named pipe (`RUST_PLAN.md` section 3). Its point is closing the loopback TCP port, and the port stays
@@ -43,8 +43,7 @@ not put at risk.
 - R4's live check (owner, RTX PC; for the R phase, not 0.13.0's section 10): GPU latency and VRAM of the ONNX
   LuxTTS against PyTorch, `lux-say --provider directml --bench 10` against `tools/bench_luxtts.py --device
   cuda:0`, as `docs/R4_LUXTTS_ONNX.md` says. CI runners have no GPU; audio parity with PyTorch is measured
-  there (MCD 0.25 dB). Open owner question: a 4 to 5 s reference clip instead of 9.5 s (about half the
-  start-up time).
+  there (MCD 0.25 dB). Owner, 2026-12-14: LuxTTS uses a 4 to 5 s reference clip instead of 9.5 s (about half the start-up time).
 - R2 design note (from a first read of R1, PR #45): R1's `http::Conn` and the supervisor's writer and hang-up
   watch are tied to `TcpStream`; the pipe server needs a stream trait (or a pipe `Conn`) so `/speak` is served
   over the pipe as well as TCP. R2, R3 and R5 are paused (owner, 2026-12-14, to save usage) until a leaner plan.
