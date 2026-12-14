@@ -48,12 +48,12 @@ export function init(stageEl) {
   lens = (stage.parentElement && stage.parentElement.querySelector('.lens')) || null;
   const shot = new URLSearchParams(location.search).has('shot');
   try {
-    gpu = new Stage(stage, { lens, still: shot, onFail: toPicture });
+    gpu = new Stage(stage, { lens, still: shot, onFail: toPicture, onStill: () => setLens('', 'picture') });
   } catch (err) {
     console.warn('hero: the stage is drawn as a still picture:', err.message);
     gpu = null;
   }
-  if (gpu) setLens('none', 'gpu');
+  if (gpu && gpu.glass) setLens('none', 'gpu');
   else setLens('', 'picture');
   if (shot) {
     window.__kafkaHero = {

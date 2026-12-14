@@ -22,6 +22,7 @@ const FADE_MS = 460;
 // under a second ago, so tabbing quickly never flashes more than twice a second (WCAG 2.3.1)
 const GLITCH = [[0, 0], [80, 0.6], [150, 0], [210, 0.45], [280, 0]];   // ms, opacity (held until the next)
 const GLITCH_GAP_MS = 1000;
+const CAP_FRAME_MS = 33;    // frames further apart than this on average: keep to the rest rate (30 a second)
 const SLOW_FRAME_MS = 45;   // frames further apart than this (under 22 a second) mean drawing is too costly
 const SLOW_COST_MS = 12;    // and so does a frame that really costs this much (a GPU draws one in under 2 ms)
 const SHADE = { offset: [26, 16], color: [8 / 255, 0, 15 / 255], opacity: 0.45 };
@@ -61,14 +62,17 @@ export class Stage {
    * @param {HTMLElement} host the stage element (the canvas fills it)
    * @param {{lens?: HTMLElement|null, still?: boolean}} options lens: the glass column's element (its blur
    *   is drawn here); still: a screenshot run (one still frame).
+   * @param {() => void} [options.onStill] called if the stage stands still for good because drawing is too
+   *   costly here (a software renderer, or the watchdog): it then leaves the glass to the CSS blur.
    * @param {(reason: string) => void} [options.onFail] called once if the stage cannot go on (a scene did
    *   not load, or the GPU context was lost and not given back): the page shows a still picture instead.
    */
-  constructor(host, { lens = null, still = false, onFail = null } = {}) {
+  constructor(host, { lens = null, still = false, onFail = null, onStill = null } = {}) {
     this.host = host;
     this.lensEl = lens;
     this.shot = still;
     this.onFail = onFail;
+    this.onStill = onStill;
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'stage-art hero-canvas';
     this.canvas.setAttribute('aria-hidden', 'true');
@@ -120,6 +124,7 @@ export class Stage {
     const renderer = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
     this.software = slowGpu || /swiftshader|basic render|llvmpipe|software|warp/i.test(renderer);
     this.slow = false;         // set by the watchdog when drawing is too costly here (see watchdog)
+    this.capped = false;       // set by the watchdog: 30 frames a second at most, busy or not
     this.intervals = [];
     this.costs = [];
     this.drawn = 0;
@@ -131,6 +136,7 @@ export class Stage {
       throw err;
     }
     host.appendChild(this.canvas);
+    if (this.software && !this.shot) this.leaveGlass();   // (screenshots show the GPU glass, still anyway)
     this.watch();
   }
 
@@ -485,6 +491,8 @@ export class Stage {
    *  something changed (`changed`). */
   kick(changed = false) {
     if (this.lost) return;
+    const state = this.motion ? 'moving' : 'still';
+    if (this.canvas.dataset.motion !== state) this.canvas.dataset.motion = state;   // (for the shot tool)
     if (this.asleep) {
       this.stop();
       return;
@@ -513,7 +521,7 @@ export class Stage {
     if (this.asleep || this.lost) return;
     // Light (owner, 2026-12-11): at most 60 frames a second on any screen, and 30 while only the slow rest
     // motion runs (no voice, no fade, the mouse still for a moment)
-    const busy = this.voice > 0.005 || this.voiceTarget > 0 || this.under
+    const busy = !this.capped && this.voice > 0.005 || this.voiceTarget > 0 || this.under
       || now - this.pointerAt < 1500 || Math.abs(this.tilt[0] - this.tiltTarget[0]) > 0.003
       || Math.abs(this.tilt[1] - this.tiltTarget[1]) > 0.003;
     if (now - this.last >= (busy ? 1000 / 60 : 1000 / 30) - 2) {
@@ -537,22 +545,41 @@ export class Stage {
     if (this.motion) this.raf = requestAnimationFrame(this.tickBound);
   }
 
-  /** The watchdog: drawing is too costly here (a GPU path that is really the CPU, which the context flags
-   *  and the renderer's name did not give away) if a frame's real cost (median of the last 5 timed frames)
-   *  is over SLOW_COST_MS, or the frames keep coming further apart than SLOW_FRAME_MS (median of the last 30).
-   *  The stage then stands still from then on, one frame per change. */
+  /** The watchdog, for a GPU path that is really the CPU which the context flag and the renderer's name did
+   *  not give away. Over the last 60 frames drawn (about 2 s at the rest rate): if they come more than
+   *  CAP_FRAME_MS apart on average, the stage keeps to the rest rate (30 a second) from then on; if they
+   *  still come more than SLOW_FRAME_MS apart, or a frame really costs over SLOW_COST_MS (median of five of
+   *  the first 150 frames), it stands still from then on, one frame per change, and leaves the glass to
+   *  the CSS blur. */
   watchdog(interval) {
     const median = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
     this.intervals.push(interval);
-    if (this.intervals.length > 30) this.intervals.shift();
+    if (this.intervals.length > 60) this.intervals.shift();
     const cost = this.costs.length === 5 ? median(this.costs) : 0;
-    const apart = this.intervals.length === 30 ? median(this.intervals) : 0;
-    if (cost > SLOW_COST_MS || apart > SLOW_FRAME_MS) {
+    const full = this.intervals.length === 60;
+    const mean = full ? this.intervals.reduce((a, b) => a + b, 0) / 60 : 0;
+    if (cost > SLOW_COST_MS || (full && median(this.intervals) > SLOW_FRAME_MS)) {
       this.slow = true;
       console.warn('hero: drawing is too costly here (%d ms a frame, %d ms apart); the stage stands still',
-        Math.round(cost), Math.round(apart));
+        Math.round(cost), Math.round(mean));
+      this.leaveGlass();
       this.kick(true);
+    } else if (full && mean > CAP_FRAME_MS && !this.capped) {
+      this.capped = true;
+      this.intervals = [];
     }
+  }
+
+  /** The stage stands still for good: the glass goes back to the CSS blur (the page's own lens). */
+  leaveGlass() {
+    this.lensEl = null;
+    this.lensRect = null;
+    if (this.onStill) this.onStill();
+  }
+
+  /** Whether the stage draws the glass column's blur (not when it stands still because drawing is costly). */
+  get glass() {
+    return Boolean(this.lensEl);
   }
 
   /** Moves everything on by dt seconds and draws. */
