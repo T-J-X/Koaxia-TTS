@@ -1,1 +1,135 @@
-/* The Models tab (C5). */
+/* The Models tab (TAB 3 of the WPF app, made with kit.css's controls): the header, what this PC is doing now,
+   the three model cards, voice stability and memory, Find more voices and the reference note, top to bottom.
+   The tab scrolls. Cards are the kit's KCard with padding 16,12 and 10 between them (as the XAML). And the
+   frame's live strip (#sys-stats in the drag bar), which js/sysstats.js fills. */
+
+#panel-models { padding-right: 10px; }
+#panel-models > * + * { margin-top: 10px; }
+#panel-models .card { padding: 12px 16px; }
+
+/* A word in a colour the kit has no tone class for (ThemeInkHi). */
+.tone-hi { color: var(--white); }
+
+.models-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 0 2px 2px; }
+.models-head-text { min-width: 0; }
+.models-head-text .k-meta { margin-top: 3px; }
+.models-title { color: var(--white); font: 700 13px/1.3 var(--display); letter-spacing: 0.02em; }
+.models-head > .models-title, .models-head .models-title { font-size: 15px; }
+.models-note { flex: none; max-width: 40%; margin-top: 2px; text-align: right; }
+
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 18px; }
+.card-head > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
+
+/* ---- This PC now: three meters and the loaded model ---- */
+.meters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 10px; }
+.meter { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; align-items: center; gap: 6px 8px; min-width: 0; }
+.meter-key { grid-row: 1; grid-column: 1; }
+.meter-value { grid-row: 1; grid-column: 2; justify-self: end; color: var(--white); font: 400 12px/1.2 var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.meter-bar { grid-row: 2; grid-column: 1 / -1; position: relative; height: 4px; border-radius: 2px; background: rgba(36, 49, 74, 0.9); overflow: hidden; }
+.meter-fill, .progress-fill {
+  position: absolute; inset: 0; transform-origin: 0 50%; transform: scaleX(0);
+  border-radius: inherit; background: var(--cyan);
+  transition: transform 0.4s var(--ease);
+}
+.meter.is-unknown .meter-value { color: var(--muted); }
+.live-model { display: flex; align-items: baseline; gap: 8px; margin-top: 12px; min-width: 0; white-space: nowrap; }
+.live-model .k-label { flex: none; }
+.live-model-name { flex: none; font: 400 12px/1.2 var(--mono); }
+.live-model-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.live-gpu { color: var(--text); }
+
+/* The model's state as a dot beside its words (never the colour alone): green loaded, amber loading,
+   grey none or checking, red offline. */
+.model-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); align-self: center; }
+.model-dot[data-state="loaded"], [data-state="loaded"] > .model-dot { background: var(--green); box-shadow: 0 0 6px rgba(79, 216, 160, 0.7); }
+.model-dot[data-state="loading"], [data-state="loading"] > .model-dot { background: var(--amber); }
+.model-dot[data-state="offline"], [data-state="offline"] > .model-dot { background: var(--red); }
+
+/* ---- The three model cards ---- */
+.model-cards { display: flex; flex-direction: column; gap: 10px; }
+.model-card { display: flex; align-items: center; gap: 12px; }
+.model-card[data-state="active"] { background: linear-gradient(180deg, var(--glass-raised-a), var(--glass-raised-b)) padding-box; border-color: rgba(79, 216, 160, 0.70); }
+.model-card[data-state="downloading"] { background: linear-gradient(180deg, var(--glass-raised-a), var(--glass-raised-b)) padding-box; border-color: rgba(94, 225, 255, 0.60); }
+.model-card[data-state="active"]::before, .model-card[data-state="downloading"]::before { opacity: 0.5; }
+.model-main { flex: 1; min-width: 0; }
+.model-top { display: flex; align-items: baseline; gap: 10px; min-width: 0; white-space: nowrap; }
+.model-name { flex: none; color: var(--white); font: 700 13px/1.3 var(--display); letter-spacing: 0.02em; }
+.model-badge { flex: none; }
+.model-spec { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.model-desc { margin-top: 4px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-actions { flex: none; display: flex; align-items: center; gap: 6px; }
+.model-act { min-width: 112px; height: 32px; }
+.model-act.tone-ok { color: var(--green); }
+.model-act.tone-accent { color: var(--cyan); }
+.model-act.tone-muted { color: var(--muted); }
+.model-act:disabled { opacity: 1; cursor: default; background-color: rgba(16, 23, 41, 0.44); }
+.model-act:disabled.tone-muted { opacity: 0.7; }
+.model-remove.is-confirming { color: var(--red-soft); background-color: rgba(255, 107, 129, 0.12); }
+
+/* A download's bar and the line under it (also under the search). */
+.progress { margin-top: 6px; min-width: 0; }
+.progress-track { position: relative; display: block; height: 4px; border-radius: 2px; background: rgba(36, 49, 74, 0.9); overflow: hidden; }
+.progress-text { margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fill-ok { background: var(--green); }
+.fill-warn { background: var(--amber); }
+.fill-bad { background: var(--red); }
+.fill-muted { background: var(--muted); }
+
+/* ---- Voice stability and memory ---- */
+.chip-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+/* The chip in use (Set-ChipRow): raised fill, accent edge, bright text. */
+.btn-chip[aria-pressed="true"] {
+  color: var(--white);
+  background: linear-gradient(180deg, var(--glass-raised-a), var(--glass-raised-b));
+  border-color: rgba(94, 225, 255, 0.70);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+.settings-hint { margin-top: 6px; }
+.hairline { height: 1px; margin: 12px 0; border: 0; background: var(--hairline); }
+.memory-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; flex-wrap: wrap; }
+.idle-group { display: flex; align-items: center; gap: 8px; }
+.idle-group .chip-row { margin-top: 0; gap: 6px; }
+.idle-label { color: var(--text); }
+
+/* ---- Find more voices ---- */
+.hf-hardware { margin-top: 4px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hf-search { display: flex; gap: 8px; margin-top: 10px; }
+.hf-query { flex: 1; min-width: 0; }
+.hf-query::-webkit-search-cancel-button { filter: grayscale(1) brightness(1.6); cursor: pointer; }
+.hf-search .btn { min-width: 104px; }
+.hf-check { display: inline-flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--text); cursor: pointer; }
+.hf-check input { width: 14px; height: 14px; margin: 0; accent-color: var(--cyan); cursor: pointer; }
+.hf-check input:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.hf-progress { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.hf-progress .progress { flex: 1; margin-top: 0; }
+.hf-progress .btn { flex: none; margin-right: -12px; }
+.hf-status { margin-top: 10px; }
+.hf-results { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.hf-results:empty { display: none; }
+.hf-row { display: flex; align-items: center; gap: 12px; padding: 8px 12px; }
+.hf-row.is-active { border-color: rgba(79, 216, 160, 0.70); }
+.hf-main { flex: 1; min-width: 0; }
+.hf-top { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.hf-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--white); font: 700 13px/1.3 var(--display); letter-spacing: 0.02em; }
+.hf-fit { flex: none; }
+.hf-meta { margin-top: 3px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hf-note { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hf-act { flex: none; min-width: 104px; height: 32px; }
+.hf-act.tone-ok { color: var(--green); }
+.hf-act.tone-accent { color: var(--cyan); }
+.hf-act.tone-warn { color: var(--amber); }
+.hf-act.tone-muted { color: var(--muted); }
+.hf-act:disabled { opacity: 1; background-color: rgba(16, 23, 41, 0.44); }
+.hf-foot { margin-top: 4px; line-height: 16px; }
+.reference-note { line-height: 16px; }
+
+/* ---- The frame's live strip: CPU, GPU and the loaded model, one line, on every tab ---- */
+.sys-stats .stat { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; flex: none; }
+.sys-stats .stat-k { color: var(--muted); font: 700 10px/1 var(--display); letter-spacing: 0.14em; }
+.sys-stats .stat-v { color: var(--text); font: 400 11px/1 var(--mono); white-space: pre; }
+.sys-stats .stat-model { flex: 0 1 auto; align-items: center; gap: 6px; overflow: hidden; }
+.sys-stats .stat-model .stat-v { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sys-stats .stat-model[data-state="none"] .stat-v, .sys-stats .stat-model[data-state="checking"] .stat-v { color: var(--muted); }
+.sys-stats .stat-model[data-state="offline"] .stat-v { color: var(--red-soft); }
+.sys-stats .model-dot { width: 6px; height: 6px; }
+@media (prefers-reduced-motion: reduce) { .meter-fill, .progress-fill { transition: none; } }
