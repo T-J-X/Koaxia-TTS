@@ -167,6 +167,13 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   SoVITS v2Pro unless it converts). The Rust supervisor keeps the HTTP API and the guard's behaviour exactly;
   the existing server tests run against both supervisors. Owner also confirmed local merges.
 
+- **2026-12-14. The animation runs at the screen's refresh rate.** Owner: "the animation frame rate is fine to
+  match the screen; if my PC is 120 Hz, run it at that." On a capable GPU the hero stage renders at the
+  display's refresh rate (60, 120, 144 Hz), at rest and while she speaks. Calm versus lively is in the look,
+  not the frame rate. This replaces the earlier 30 fps at rest and 60 fps while busy. Still in force: a still
+  frame on a software renderer, the slow-renderer cap, and nothing running while hidden, minimised or with
+  reduced motion.
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.
