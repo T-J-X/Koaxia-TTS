@@ -196,6 +196,16 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   (`GET /models`) and runs in its own process, a worked example with a stand-in engine, and tests that a new
   engine appears in the Models and Health tabs with no UI change. This replaces the plan for a SoVITS session.
 
+- **2026-12-14. Alpha 0.13.0 ships as planned.** Owner: "Yes go ahead ship 0.13 as planned." 0.13.0 is the Rust
+  app on the Python server (default `ServerEngine` python), with the 4 to 5 s LuxTTS clip and the "add an engine"
+  guide. It does not wait for R2, R3, R5 or SoVITS, which come in later releases behind their switches. The gate
+  is unchanged: section 10's live checks and the owner's OK before `kit.yml` runs and #12 merges.
+- **2026-12-14. Leaner working (owner: "burning too much").** One job per session, then it goes quiet (never
+  archived); messages only for a blocker, a merge result or a ruling; at most two working sessions besides the
+  orchestrator; medium effort for routine work; one independent review per code PR; no CI polling; the
+  orchestrator checks in every 3 hours. Role briefs reach new sessions through their start-up instructions and
+  are not committed.
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.
