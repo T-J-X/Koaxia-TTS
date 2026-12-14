@@ -405,7 +405,8 @@ async function boot() {
   wireVoiceMeter();
   wireTooltips();
   reducedMotion.addEventListener('change', () => (awake ? startPulses() : stopPulses()));
-  updates.init().catch((err) => console.error('updates', err));
+  // The update banner hears the tray's Check for updates before ui_ready (when the host hands over one kept for it).
+  const updatesHeard = updates.init().catch((err) => console.error('updates', err));
 
   const voiceInfo = call('voice_info').catch((err) => {
     console.warn('voice_info', err);
@@ -433,6 +434,7 @@ async function boot() {
   if (awake) schedulePoll();
 
   document.body.classList.add('is-ready');
+  await updatesHeard;
   await call('ui_ready', {
     report: {
       tabs: TABS.map((t) => t.module.id),

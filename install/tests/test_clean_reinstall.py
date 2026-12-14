@@ -26,7 +26,7 @@ COMMON = text("install/common.ps1")
 INSTALL = text("install/install.ps1")
 UNINSTALL = text("install/uninstall.ps1")
 CLEAN_FUNCTIONS = ["Remove-EarlierKits", "Remove-KitTasks", "Remove-KitShortcuts", "Get-KitShortcutFolders",
-                   "Remove-KitVoiceRegistration", "Remove-KitCode", "Test-KeptVenv", "Remove-KitTree"]
+                   "Remove-KitVoiceRegistration", "Remove-KitCode", "Test-KeptVenv", "Remove-KitTree", "Test-NoReparsePoint"]
 CLEAN = "\n".join(function(COMMON, n) for n in CLEAN_FUNCTIONS)
 # The same without comments: what the code does, not what it says.
 CLEAN_CODE = "\n".join(line.split(" #", 1)[0] for line in CLEAN.splitlines() if not line.lstrip().startswith("#"))
@@ -215,3 +215,10 @@ def test_reinstall_checks_run_in_windows_ci():
     for what in ("Remove-EarlierKits", "RepetitionInterval", "kafka_tray.py", "helper-ui.ps1", "models",
                  "Kafka voice tray.lnk", "Get-ShortcutAppId", "uninstall.ps1"):
         assert what in checks, what
+
+
+def test_shortcuts_in_the_players_folders_are_never_removed_through_a_link():
+    # the installer runs elevated; the player's Desktop and Start menu are theirs to write
+    shortcuts = function(COMMON, "Remove-KitShortcuts")
+    assert "(Test-NoReparsePoint $lnk)" in shortcuts and "(Test-NoReparsePoint $folder)" in shortcuts
+    assert "ReparsePoint" in function(COMMON, "Test-NoReparsePoint")

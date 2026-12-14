@@ -1209,6 +1209,20 @@ function Get-KitShortcutFolders([string]$User) {
     return @($all | Select-Object -Unique)
 }
 
+function Test-NoReparsePoint([string]$Path) {
+    # True when nothing on the way to $Path (from its drive's root) is a junction or link: the elevated installer
+    # then removes a file in a folder the player can write only where it really is, never through a link they made.
+    $at = $Path
+    while ($at) {
+        $item = Get-Item -LiteralPath $at -Force -ErrorAction SilentlyContinue
+        if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+        $up = Split-Path $at -Parent
+        if (-not $up -or $up -eq $at) { break }
+        $at = $up
+    }
+    return $true
+}
+
 function Remove-KitShortcuts([string]$User) {
     # Every shortcut any kit made, by its name, in the Start menu and desktop folders; then the kit's Start menu
     # folder if nothing else is in it. Returns how many went.
@@ -1216,12 +1230,13 @@ function Remove-KitShortcuts([string]$User) {
     foreach ($folder in @(Get-KitShortcutFolders $User)) {
         foreach ($name in $KitShortcutNames) {
             $lnk = Join-Path $folder $name
-            if (Test-Path -LiteralPath $lnk -PathType Leaf) {
+            if ((Test-Path -LiteralPath $lnk -PathType Leaf) -and (Test-NoReparsePoint $lnk)) {
                 Remove-Item -LiteralPath $lnk -Force -ErrorAction SilentlyContinue
                 if (-not (Test-Path -LiteralPath $lnk)) { $removed++ }
             }
         }
         if ((Split-Path $folder -Leaf) -eq $StartMenuFolderName -and (Test-Path -LiteralPath $folder -PathType Container) -and
+            (Test-NoReparsePoint $folder) -and
             @(Get-ChildItem -LiteralPath $folder -Force -ErrorAction SilentlyContinue).Count -eq 0) {
             Remove-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue
         }
