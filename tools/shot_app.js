@@ -292,8 +292,9 @@ async function main() {
     const name = await page.inputValue('#player-name');
     check(name === 'Arthas', `the name field shows "${name}", not the saved name`);
     check((await page.textContent('#greeting-text')).startsWith('Hi Arthas,'), 'the greeting does not say the saved name');
-    check(await page.isVisible('#chat-empty'), 'an empty chat shows no hint');
-    check(await page.isDisabled('#btn-clear'), 'Clear is enabled with nothing to clear');
+    // The chat opens with Kafka's first line, as the WPF app does.
+    check((await page.$$('.bubble.is-intro')).length === 1, 'the chat does not open with Kafka\'s first line');
+    check(!(await page.isVisible('#chat-empty')), 'the empty hint shows over Kafka\'s first line');
 
     await page.evaluate(() => { window.__kafkaMock.speech = 'instant'; });
     const input = page.locator('#speak-input');
@@ -303,11 +304,11 @@ async function main() {
       await page.waitForFunction(() => !document.querySelector('.bubble.is-live'));
     }
     await page.click('.quick-row [data-quick="1"]');
-    await page.waitForFunction(() => document.querySelectorAll('.bubble').length === 6 && !document.querySelector('.bubble.is-live'));
+    await page.waitForFunction(() => document.querySelectorAll('.bubble').length === 7 && !document.querySelector('.bubble.is-live'));
     const spoken = await page.evaluate(() => window.__kafkaMock.spoken);
     check(spoken[2] === 'Did someone say [Thunderfury, Blessed Blade of the Windseeker]?', `the Thunderfury test said ${JSON.stringify(spoken[2])}`);
     const voiceWord = { ready: 'Qwen 1.7B Neural', loading: 'Piper CPU', piper: 'Piper CPU', offline: 'Backup voice' }[state];
-    const heads = await page.$$eval('.bubble.is-kafka .bubble-head', (els) => els.map((e) => e.textContent));
+    const heads = await page.$$eval('.bubble.is-kafka:not(.is-intro) .bubble-head', (els) => els.map((e) => e.textContent));
     check(heads.every((h) => h.includes(voiceWord) && /spoken in \d/.test(h)), `Kafka's bubbles say ${JSON.stringify(heads)}`);
     await input.press('ArrowUp');
     check(await input.inputValue() === 'Did someone say [Thunderfury, Blessed Blade of the Windseeker]?', 'Up does not bring back the last line');
@@ -344,6 +345,28 @@ async function main() {
     await page.waitForFunction(() => !document.body.classList.contains('is-speaking'));
     check(await page.isDisabled('#btn-stop'), 'Stop is still enabled after Clear and Esc');
     check((await page.textContent('#speak-feedback')) === 'Speech stopped', 'the feedback does not say the speech stopped');
+    // Esc at once after Enter, before 'speak' has answered: the line is still stopped.
+    await input.fill('Stop me straight away.');
+    await input.press('Enter');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.body.classList.contains('is-speaking'), null, { timeout: 5000 });
+    const quick = await page.$$eval('.bubble.is-kafka .bubble-head', (els) => els[els.length - 1].textContent);
+    check(quick.endsWith('stopped'), `Esc straight after Enter left the reply saying ${JSON.stringify(quick)}`);
+
+    // Ctrl+2 and Ctrl+1 by the keys' places (e.code), so AZERTY's & and é keys work too.
+    await page.keyboard.press('Control+Digit2');
+    check(await page.getAttribute('#tab-wow', 'aria-selected') === 'true', 'Ctrl+2 does not open the WoW tab');
+    await page.keyboard.press('Control+Digit1');
+    check(await page.getAttribute('#tab-voice', 'aria-selected') === 'true', 'Ctrl+1 does not open the Voice tab');
+
+    // Restart: the words and dot say so (the rings keep the state), and a start nothing could make is told.
+    await page.evaluate(() => { window.__kafkaMock.startHow = ''; });
+    const rings = await page.evaluate(() => document.body.dataset.state);
+    await page.click('#btn-server');
+    await page.waitForFunction(() => /Kafka server\.\.\.$/.test(document.getElementById('state-line').textContent));
+    check(await page.evaluate(() => document.body.dataset.state) === rings, 'Restart changed the rings\' state colour');
+    await page.waitForFunction(() => /^Nothing could restart/.test(document.getElementById('speak-feedback').textContent));
+    await page.evaluate(() => { delete window.__kafkaMock.startHow; });
   }
 
   // The Models tab's lower half: voice stability and memory, then a Hugging Face search through the real

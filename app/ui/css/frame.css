@@ -191,6 +191,11 @@ body[data-state="red"] {
   --ring-glow: rgba(255, 66, 101, 0.85); --ring-glow-2: rgba(225, 29, 72, 0.80);
 }
 
+/* Starting or restarting the server: the words and the dot turn amber, as the WPF Restart button did; the
+   portrait's rings and the stage keep the last state until the server answers. */
+body.is-starting-server .state-line { color: var(--state-amber); }
+body.is-starting-server .state-dot { background: var(--state-amber); box-shadow: 0 0 10px rgba(245, 181, 68, 0.85); }
+
 /* Row 1: the tab capsule left, the utility capsule (name, Guide, Restart) right. Both 36 high and hold 28-high
    parts: 1 border + 3 padding is a 4px inset all round. */
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
