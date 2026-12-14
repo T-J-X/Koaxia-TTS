@@ -16,13 +16,10 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "kafkatts" / "phonemize_stdio.py"
 
-try:
+try:  # the helper's own import
     from piper_tts.phonemize_espeak import EspeakPhonemizer
 except ImportError:
-    try:
-        from piper.phonemize_espeak import EspeakPhonemizer
-    except ImportError:
-        EspeakPhonemizer = None
+    EspeakPhonemizer = None
 
 pytestmark = pytest.mark.skipif(EspeakPhonemizer is None and not os.environ.get("KAFKA_TTS_REQUIRE_PIPER"),
                                 reason="piper-tts is not installed")
@@ -79,3 +76,17 @@ def test_only_answers_reach_stdout():
     assert [json.loads(x) for x in proc.stdout.splitlines()] == [{"id": 1, "phonemes": "hi"},
                                                                  {"id": 2, "phonemes": "hi"}]
     assert "stray print" in proc.stderr and "stray write" in proc.stderr
+
+
+def test_no_stderr():
+    """Started with no stderr at all (pythonw, or a parent that passes none), it still answers."""
+    code = "\n".join([
+        "import runpy, sys",
+        "sys.stderr = None",
+        f"g = runpy.run_path({str(SCRIPT)!r}, run_name='helper')",
+        "sys.exit(g['main']())",
+    ])
+    proc = subprocess.run([sys.executable, "-I", "-c", code], input=json.dumps({"id": 4, "text": "Hi."}) + "\n",
+                          capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout.splitlines()[-1])["id"] == 4

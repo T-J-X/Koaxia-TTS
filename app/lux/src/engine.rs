@@ -120,9 +120,17 @@ pub struct Trace {
     pub audio: Vec<f32>,
 }
 
-/// The ONNX Runtime library this process loaded, and its environment. Only a success is kept: a load that
-/// failed (the library not there yet) is tried again on the next call.
-static RUNTIME: Mutex<Option<(PathBuf, Environment)>> = Mutex::new(None);
+/// The ONNX Runtime library this process loaded (kept from the moment ort has it: ort cannot load another)
+/// and its environment (kept once built). A load or build that failed is tried again on the next call.
+struct Runtime {
+    lib: Option<PathBuf>,
+    env: Option<Environment>,
+}
+
+static RUNTIME: Mutex<Runtime> = Mutex::new(Runtime {
+    lib: None,
+    env: None,
+});
 
 /// Where ONNX Runtime is looked for when no path is given.
 pub fn default_runtime_path() -> Option<PathBuf> {
@@ -142,50 +150,59 @@ pub fn default_runtime_path() -> Option<PathBuf> {
 /// call naming another library is refused, since a process holds one ONNX Runtime: switching builds, CPU to
 /// DirectML say, takes a restart of the process.
 fn runtime(path: Option<&Path>) -> Result<Environment> {
-    let mut slot = RUNTIME.lock().unwrap_or_else(|p| p.into_inner());
+    let mut rt = RUNTIME.lock().unwrap_or_else(|p| p.into_inner());
     let same_file = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
         _ => a == b,
     };
-    if let Some((loaded, env)) = slot.as_ref() {
-        return match path {
-            Some(w) if !same_file(w, loaded) => Err(Error::Runtime(format!(
-                "ONNX Runtime is already loaded from {}; using {} takes a restart",
-                loaded.display(),
-                w.display()
-            ))),
-            _ => Ok(env.clone()),
-        };
-    }
-    let lib = path
-        .map(Path::to_path_buf)
-        .or_else(default_runtime_path)
-        .ok_or_else(|| {
-            Error::Runtime(
-                "ONNX Runtime was not found: put onnxruntime.dll beside the exe or set ORT_DYLIB_PATH"
-                    .into(),
-            )
-        })?;
-    let lib = std::path::absolute(&lib).unwrap_or(lib);
-    if !lib.is_file() {
+    if let (Some(loaded), Some(wanted)) = (&rt.lib, path)
+        && !same_file(wanted, loaded)
+    {
         return Err(Error::Runtime(format!(
-            "ONNX Runtime was not found at {}",
-            lib.display()
+            "ONNX Runtime is already loaded from {}; using {} takes a restart",
+            loaded.display(),
+            wanted.display()
         )));
     }
-    #[cfg(windows)]
-    load_with_its_folder(&lib)?;
-    let env = ort::init_from(&lib)
-        .map_err(|e| Error::Runtime(format!("cannot load {}: {e}", lib.display())))?
-        .with_name("kafka-lux")
-        .build()
-        .map_err(|e| {
-            Error::Runtime(format!(
-                "cannot start ONNX Runtime from {}: {e}",
-                lib.display()
-            ))
-        })?;
-    *slot = Some((lib, env.clone()));
+    if let Some(env) = &rt.env {
+        return Ok(env.clone());
+    }
+    let lib = match &rt.lib {
+        Some(lib) => lib.clone(),
+        None => {
+            let lib = path
+                .map(Path::to_path_buf)
+                .or_else(default_runtime_path)
+                .ok_or_else(|| {
+                    Error::Runtime(
+                        "ONNX Runtime was not found: put onnxruntime.dll beside the exe or set \
+                         ORT_DYLIB_PATH"
+                            .into(),
+                    )
+                })?;
+            let lib = std::path::absolute(&lib).unwrap_or(lib);
+            if !lib.is_file() {
+                return Err(Error::Runtime(format!(
+                    "ONNX Runtime was not found at {}",
+                    lib.display()
+                )));
+            }
+            #[cfg(windows)]
+            load_with_its_folder(&lib)?;
+            lib
+        }
+    };
+    // Once this succeeds ort holds the library for the life of the process, whatever happens next.
+    let builder = ort::init_from(&lib)
+        .map_err(|e| Error::Runtime(format!("cannot load {}: {e}", lib.display())))?;
+    rt.lib = Some(lib.clone());
+    let env = builder.with_name("kafka-lux").build().map_err(|e| {
+        Error::Runtime(format!(
+            "cannot start ONNX Runtime from {}: {e}",
+            lib.display()
+        ))
+    })?;
+    rt.env = Some(env.clone());
     Ok(env)
 }
 

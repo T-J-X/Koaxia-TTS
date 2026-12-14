@@ -34,8 +34,10 @@ def main() -> int:
     # write a line into the answers.
     stdout = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8", newline="\n")
     sys.stdout.flush()
-    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
-    sys.stdout = sys.stderr
+    # Under pythonw, or a parent that passes no stderr, there is none: stray output then goes nowhere.
+    sink = sys.stderr if sys.stderr is not None else open(os.devnull, "w", encoding="utf-8")
+    os.dup2(sink.fileno(), sys.stdout.fileno())
+    sys.stdout = sys.stderr = sink
     try:
         phonemizer = _phonemizer()
         failure = ""

@@ -149,7 +149,12 @@ fn run(a: Args) -> Result<(), String> {
             );
         }
         ms.sort_by(f64::total_cmp);
-        let median = ms[ms.len() / 2];
+        let mid = ms.len() / 2;
+        let median = if ms.len().is_multiple_of(2) {
+            (ms[mid - 1] + ms[mid]) / 2.0
+        } else {
+            ms[mid]
+        };
         let report = serde_json::json!({
             "device": engine.device().name(),
             "runs": ms.len(),

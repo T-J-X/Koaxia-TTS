@@ -413,6 +413,19 @@ def write_fixtures(folder: Path, backend, text, tokens, prompt_tokens, p, noise,
     }
     from kafkatts.phonemize_stdio import phonemes as to_phonemes  # the rule the Rust engine's helper uses
 
+    # The reference clip at 44.1 kHz, and the prompt features the backend makes from it (it resamples to 24 kHz):
+    # the Rust engine's resampler is checked against torchaudio's on this.
+    import soundfile as sf
+    import torchaudio
+
+    clip, rate = sf.read(str(backend.ref_audio), dtype="float32")
+    clip_44k = torchaudio.functional.resample(torch.from_numpy(clip).unsqueeze(0), rate, 44100)[0].numpy()
+    sf.write(str(folder / "ref_44k.wav"), clip_44k, 44100, subtype="FLOAT")
+    clip_44k = sf.read(str(folder / "ref_44k.wav"), dtype="float32")[0]
+    arrays["ref_44k_to_24k"] = torchaudio.functional.resample(torch.from_numpy(clip_44k).unsqueeze(0), 44100,
+                                                              24000)[0].numpy()
+    arrays["prompt_features_44k"] = load_backend(Path(backend.checkpoint), folder / "ref_44k.wav",
+                                                 backend.ref_text).prompt_features.numpy()[0]
     for name, arr in arrays.items():
         np.ascontiguousarray(arr, dtype="<f4").tofile(folder / f"{name}.f32")
     (folder / "fixture.json").write_text(json.dumps({

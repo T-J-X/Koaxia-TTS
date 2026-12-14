@@ -176,6 +176,61 @@ fn round_half_even(x: f64) -> usize {
     r.max(0.0) as usize
 }
 
+/// `torchaudio.functional.resample(x, orig, new)` with its defaults (windowed sinc, Hann window squared,
+/// `lowpass_filter_width=6`, `rolloff=0.99`), as `LuxTTSBackend.load` resamples a reference clip that is not
+/// at 24 kHz. Returns `ceil(len * new / orig)` samples.
+pub fn resample(x: &[f32], orig: u32, new: u32) -> Vec<f32> {
+    if orig == new || x.is_empty() {
+        return x.to_vec();
+    }
+    let gcd = |mut a: u32, mut b: u32| {
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        a
+    };
+    let g = gcd(orig, new);
+    let (orig, new) = ((orig / g) as usize, (new / g) as usize);
+    let lowpass_width = 6.0f64;
+    let base = orig.min(new) as f64 * 0.99;
+    let width = (lowpass_width * orig as f64 / base).ceil() as usize;
+    let taps = 2 * width + orig;
+    let scale = base / orig as f64;
+    // One kernel per output phase, as torchaudio's `_get_sinc_resample_kernel`.
+    let kernels: Vec<Vec<f32>> = (0..new)
+        .map(|phase| {
+            (0..taps)
+                .map(|k| {
+                    let idx = (k as f64 - width as f64) / orig as f64;
+                    let t = ((-(phase as f64) / new as f64 + idx) * base)
+                        .clamp(-lowpass_width, lowpass_width);
+                    let window = (t * std::f64::consts::PI / lowpass_width / 2.0)
+                        .cos()
+                        .powi(2);
+                    let t = t * std::f64::consts::PI;
+                    let sinc = if t == 0.0 { 1.0 } else { t.sin() / t };
+                    (sinc * window * scale) as f32
+                })
+                .collect()
+        })
+        .collect();
+    // Zero padding of `width` before and `width + orig` after, then a strided convolution.
+    let mut padded = vec![0f32; width];
+    padded.extend_from_slice(x);
+    padded.resize(padded.len() + width + orig, 0.0);
+    let frames = (padded.len() - taps) / orig + 1;
+    let target = (x.len() * new).div_ceil(orig);
+    let mut out = Vec::with_capacity(frames * new);
+    for f in 0..frames {
+        let chunk = &padded[f * orig..f * orig + taps];
+        for kernel in &kernels {
+            out.push(kernel.iter().zip(chunk).map(|(k, s)| k * s).sum());
+        }
+    }
+    out.truncate(target);
+    out
+}
+
 /// The reference clip as the model's prompt: `LuxTTSBackend.load` from the RMS lift to the `* 0.1`.
 pub struct Prompt {
     /// (frames, 100), row-major.
@@ -186,22 +241,22 @@ pub struct Prompt {
 }
 
 pub fn prompt_features(wav: &Wav, target_rms: f32, feat_scale: f32) -> Result<Prompt> {
-    if wav.sample_rate != SAMPLE_RATE {
-        return Err(Error::Format(format!(
-            "the reference clip is {} Hz; LuxTTS needs {SAMPLE_RATE} Hz",
-            wav.sample_rate
-        )));
+    if wav.sample_rate == 0 {
+        return Err(Error::Format(
+            "the reference clip has no sample rate".into(),
+        ));
     }
-    if wav.samples.len() < N_FFT {
+    let samples = resample(&wav.samples, wav.sample_rate, SAMPLE_RATE);
+    if samples.len() < N_FFT {
         return Err(Error::Format("the reference clip is too short".into()));
     }
-    let clip_rms = rms(&wav.samples);
+    let clip_rms = rms(&samples);
     let lift = if clip_rms > 0.0 && clip_rms < target_rms {
         target_rms / clip_rms
     } else {
         1.0
     };
-    let x: Vec<f32> = wav.samples.iter().map(|&s| s * lift).collect();
+    let x: Vec<f32> = samples.iter().map(|&s| s * lift).collect();
 
     // STFT, centre=True with reflect padding, |X|.
     let n = x.len();
@@ -387,9 +442,32 @@ mod tests {
     }
 
     #[test]
-    fn prompt_needs_24k() {
+    fn resample_keeps_a_tone_and_its_length() {
+        // 1 kHz at 44.1 kHz to 24 kHz: torchaudio's length rule, and the tone survives.
+        let x: Vec<f32> = (0..44_100)
+            .map(|i| (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 44_100.0).sin() * 0.5)
+            .collect();
+        let y = resample(&x, 44_100, 24_000);
+        assert_eq!(y.len(), 24_000);
+        let err = (2000..22_000)
+            .map(|i| {
+                (y[i] - (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 24_000.0).sin() * 0.5)
+                    .abs()
+            })
+            .fold(0f32, f32::max);
+        assert!(err < 2e-3, "tone error {err}");
+        assert_eq!(resample(&x[..10], 44_100, 24_000).len(), 6); // ceil(10 * 80 / 147)
+        assert_eq!(resample(&x[..100], 24_000, 24_000), x[..100].to_vec());
+        assert_eq!(
+            resample(&x[..48_000.min(x.len())], 48_000, 24_000).len(),
+            22_050
+        );
+    }
+
+    #[test]
+    fn prompt_needs_a_rate_and_enough_samples() {
         let wav = Wav {
-            sample_rate: 16_000,
+            sample_rate: 0,
             samples: vec![0.1; 4096],
         };
         assert!(prompt_features(&wav, 0.1, 0.1).is_err());

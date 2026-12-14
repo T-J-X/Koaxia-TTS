@@ -56,6 +56,7 @@ Parity, Rust end to end against PyTorch, real weights, seed 1234 (`app/lux/tests
 | Stage | Largest absolute error |
 | :-- | :-- |
 | Reference mel (Rust STFT and filterbank against torchaudio) | 1.5e-4 |
+| The clip at 44.1 kHz resampled to 24 kHz (Rust against `torchaudio.functional.resample`) | 2.3e-6 |
 | Noise (Rust mt19937 and Box-Muller against `torch.randn`) | 4.8e-7: the same draw |
 | Text condition | 8.9e-8 |
 | Mel features | 8.9e-6 |
@@ -73,8 +74,16 @@ Speed and memory, this container (4 vCPU Xeon at 2.3 GHz, shared; runs vary by a
 | Rust, ONNX Runtime CPU fp32 | 3.97 s | 1.04 | 1.1 GB | 1.6 s |
 | Rust, int8 (dynamic) | 3.44 s | 0.90 | 0.6 GB | 1.1 s |
 
-The CI runners' numbers (Linux and Windows, CPU, and a DirectML try on Windows) are in the `lux` workflow's job
-summary and the `lux-samples-*` artifacts.
+The CI runners, same line, warm, median of 5 (`lux` workflow; samples in the `lux-samples-*` artifacts):
+
+| Runner | Rust fp32 | Rust int8 | Python (PyTorch CPU) |
+| :-- | :-- | :-- | :-- |
+| Linux (ubuntu-latest) | 2.81 s, RTF 0.74 | 2.51 s, RTF 0.66 | 5.14 s, RTF 1.35 (2 threads) |
+| Windows (windows-latest, MSVC) | 3.24 s, RTF 0.85 | | |
+
+Parity held on both runners (Windows: mel 5.9e-6, audio 6.6e-4). The DirectML try loads ONNX Runtime's DirectML
+build and its provider, which answers "No devices detected": the runners have no GPU, so GPU numbers wait for the
+owner's PC.
 
 What the numbers say:
 
@@ -121,8 +130,9 @@ R1 calls, behind its own switch (the ServerEngine switch, default `python`; an `
 2. Phonemes: `ProcessPhonemizer::from_command(<the supervisor's own Command for the helper>)`, built with
    `kafka_app_core`'s launch rules (`base_pythonw`, `PYVENV_LAUNCHER`, `win::job::Job`), so the venv
    environment, working folder and Job Object are the supervisor's. `spawn` and `kit_python` are for
-   `lux-say` and the tests. Requests carry ids, stray stdout lines are
-   skipped, and a helper that does not answer in 10 s is ended and reported (the line then goes to Piper).
+   `lux-say` and the tests. Requests carry ids; a line that is not the
+   answer (the helper keeps its stdout for answers, so this means a broken helper) or no answer in 10 s ends
+   the helper and every later call fails: start a new `ProcessPhonemizer`, and the line meanwhile goes to Piper.
 3. Load (on activate or first line): `LuxEngine::load_with_text(folder, ref_wav, <refs/kafka_ref_clean.txt>,
    &mut phonemizer, &EngineOptions { provider: Provider::Auto, .. })`. An empty transcript is an error: the
    model times every line from the clip's frames per phoneme, so the Python backend's "Hello." stand-in would

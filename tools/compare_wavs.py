@@ -68,6 +68,8 @@ def mfcc(log_mel: np.ndarray) -> np.ndarray:
 
 def compare(a: np.ndarray, b: np.ndarray) -> dict:
     n = min(len(a), len(b))
+    if n <= N_FFT // 2:
+        raise SystemExit(f"a take is too short to compare ({len(a)} and {len(b)} samples)")
     ma, mb = mel(a[:n]), mel(b[:n])
     # Floor both at 80 dB under the reference's peak, so silence (and 16-bit rounding in it) does not count.
     floor = max(float(ma.max()), 1e-9) * 1e-4
@@ -77,7 +79,7 @@ def compare(a: np.ndarray, b: np.ndarray) -> dict:
     return {
         "a_s": round(len(a) / SR, 3),
         "b_s": round(len(b) / SR, 3),
-        "max_abs": float(np.max(np.abs(a[:n] - b[:n]))) if n else 0.0,
+        "max_abs": float(np.max(np.abs(a[:n] - b[:n]))),
         "log_mel_l1_db": round(float(np.mean(np.abs(la - lb))), 4),
         "mcd_db": round(float(mcd), 4),
         "log_mel_corr": round(float(np.corrcoef(la.ravel(), lb.ravel())[0, 1]), 5),

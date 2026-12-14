@@ -6,8 +6,8 @@
 //! - `KAFKA_LUX_ONNX`: the graphs exported in the same run;
 //! - `ORT_DYLIB_PATH`: an ONNX Runtime library (the one in Python's onnxruntime wheel will do).
 //!
-//! CI's `lux` workflow sets all three on a tiny random-weight model; the real weights are checked by hand the
-//! same way. The reference clip is `refs/kafka_ref_clean.wav`, as in the export tool.
+//! CI's `lux` workflow sets all three on the real weights, downloaded and exported in the same run, on Linux and
+//! on Windows. The reference clip is `refs/kafka_ref_clean.wav`, as in the export tool.
 
 use std::path::{Path, PathBuf};
 
@@ -84,6 +84,15 @@ fn matches_pytorch() {
         meta["prompt_features_len"].as_i64().unwrap()
     );
     let mel_err = max_err(&prompt.features, &want);
+    // The same clip at 44.1 kHz: Rust's resampler against torchaudio's, through the backend's own load.
+    let clip_44k = dsp::read_wav(&fx.join("ref_44k.wav")).unwrap();
+    assert_eq!(clip_44k.sample_rate, 44_100);
+    let resample_err = max_err(
+        &dsp::resample(&clip_44k.samples, 44_100, 24_000),
+        &f32s(&fx, "ref_44k_to_24k"),
+    );
+    let prompt_44k = dsp::prompt_features(&clip_44k, 0.1, 0.1).unwrap();
+    let mel_44k_err = max_err(&prompt_44k.features, &f32s(&fx, "prompt_features_44k"));
     let rms_err = (prompt.rms - meta["prompt_rms"].as_f64().unwrap() as f32).abs();
 
     // The noise, against torch.randn after manual_seed.
@@ -131,10 +140,21 @@ fn matches_pytorch() {
     let audio_err2 = max_err(&trace2.audio, &f32s(&fx, "audio"));
 
     println!(
-        "parity: prompt_mel {mel_err:.2e}, prompt_rms {rms_err:.2e}, noise {noise_err:.2e}, istft {istft_err:.2e}, \
+        "parity: prompt_mel {mel_err:.2e}, resample {resample_err:.2e}, prompt_mel_from_44k {mel_44k_err:.2e}, prompt_rms {rms_err:.2e}, noise {noise_err:.2e}, istft {istft_err:.2e}, \
          text_condition {tc_err:.2e}, mel {feat_err:.2e}, audio {audio_err:.2e} (given noise {audio_err2:.2e})"
     );
     assert!(mel_err < 1e-3, "reference features differ by {mel_err}");
+    assert!(
+        resample_err < 1e-5,
+        "resampling differs from torchaudio by {resample_err}"
+    );
+    // The top mel band lies above the resampler's 11.88 kHz cutoff, nearly silent, where the log turns a
+    // 1e-6 sample difference into about 5e-3; torchaudio's own mel of the two resampled signals differs as
+    // much there, and by under 3e-4 in every band below it.
+    assert!(
+        mel_44k_err < 1e-2,
+        "features of the 44.1 kHz clip differ by {mel_44k_err}"
+    );
     assert!(rms_err < 1e-5);
     assert!(noise_err < 1e-5, "noise differs by {noise_err}");
     assert!(istft_err < 1e-4, "istft differs by {istft_err}");
