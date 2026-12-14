@@ -250,7 +250,7 @@ pub struct LoadedModel {
     pub name: String,
     /// What the strip says: the model's name, "Loading <name>", "none" or "offline".
     pub text: String,
-    /// The Models tab's longer line.
+    /// The Models tab's longer line, after `text`.
     pub detail: String,
 }
 
@@ -261,7 +261,7 @@ pub fn loaded_model(health: Option<&Value>) -> LoadedModel {
             state: ModelState::Offline,
             name: String::new(),
             text: "offline".into(),
-            detail: "The server is not running, so no model is loaded.".into(),
+            detail: "The server is not running.".into(),
         };
     };
     let name = match h.get("model_name").filter(|v| truthy(v)) {
@@ -272,25 +272,25 @@ pub fn loaded_model(health: Option<&Value>) -> LoadedModel {
         "ready" => LoadedModel {
             state: ModelState::Loaded,
             text: name.clone(),
-            detail: format!("{name} is loaded in VRAM."),
+            detail: "Loaded in VRAM.".into(),
             name,
         },
         "loading" => LoadedModel {
             state: ModelState::Loading,
             text: format!("Loading {name}"),
-            detail: format!("{name} is loading. Piper speaks until it is ready."),
+            detail: "Loading into VRAM. Piper speaks until it is ready.".into(),
             name,
         },
         "idle" => LoadedModel {
             state: ModelState::None,
             text: "none".into(),
-            detail: format!("None: VRAM is free. The next line loads {name} again."),
+            detail: format!("VRAM is free. The next line loads {name} again."),
             name,
         },
         _ => LoadedModel {
             state: ModelState::None,
             text: "none".into(),
-            detail: format!("None: {name} is not loaded. Piper speaks."),
+            detail: format!("{name} is not loaded. Piper speaks."),
             name,
         },
     }

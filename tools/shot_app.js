@@ -10,7 +10,8 @@
  * Defaults: every state and every tab, 1224x700 (the window), scale 1, DIR .ui-shots/app under the repo root
  * (git-ignored). Each picture is DIR/<state>-<tab>.png. The Voice tab also gets DIR/<state>-voice-chat.png (a
  * conversation, typed and clicked through the real composer) and, when ready, DIR/ready-voice-speaking.png
- * (while she speaks); each scene checks what the tab did (the bubbles, the voice they name, Stop and Esc).
+ * (while she speaks); each scene checks what the tab did (the bubbles, the voice they name, Stop and Esc). The
+ * Models tab also gets DIR/<state>-models-settings.png and DIR/<state>-models-search.png (a search, all rows).
  *
  * The page is served the way the exe serves it: from http://tauri.localhost/, with app/ui at the root and the
  * art listed in app/shell/ui-assets.txt from install/assets under assets/ (as app/shell/build.rs stages it).
@@ -158,6 +159,7 @@ async function main() {
       await page.screenshot({ path: file, animations: 'disabled' });
       saved.push(file);
       if (tab === 'voice') await voiceScenes(page, state, label);
+      if (tab === 'models') await modelsScenes(page, state, label);
     } catch (error) {
       problems.push(`[${label}] ${error.message.split('\n')[0]}`);
     } finally {
@@ -223,6 +225,36 @@ async function main() {
     await page.waitForFunction(() => !document.body.classList.contains('is-speaking'));
     check(await page.isDisabled('#btn-stop'), 'Stop is still enabled after Clear and Esc');
     check((await page.textContent('#speak-feedback')) === 'Speech stopped', 'the feedback does not say the speech stopped');
+  }
+
+  // The Models tab's lower half: voice stability and memory, then a Hugging Face search through the real
+  // controls, and (when the server answers) a download started from a result row.
+  async function modelsScenes(page, state, label) {
+    const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
+    const strip = await page.textContent('#sys-stats');
+    check(/CPU/.test(strip) && /GPU/.test(strip), `the live strip says ${JSON.stringify(strip)}`);
+    await page.evaluate(() => document.querySelector('.settings-card').scrollIntoView({ block: 'start' }));
+    await page.waitForTimeout(200);
+    const settings = path.join(opts.out, `${state}-models-settings.png`);
+    await page.screenshot({ path: settings, animations: 'disabled' });
+    saved.push(settings);
+
+    await page.fill('#hf-query', 'qwen');
+    await page.press('#hf-query', 'Enter');
+    await page.waitForFunction(() => !document.querySelector('#btn-hf-search').disabled
+      && !/Searching/.test(document.querySelector('#hf-status').textContent));
+    const rows = await page.$$eval('.hf-row', (els) => els.length);
+    check(state === 'offline' ? rows === 0 : rows > 0, `the search shows ${rows} rows`);
+    if (state !== 'offline') {
+      await page.check('#hf-show-all');
+      const all = await page.$$eval('.hf-row', (els) => els.length);
+      check(all > rows, 'ticking the box shows no more rows');
+    }
+    await page.evaluate(() => document.querySelector('.hf-card').scrollIntoView({ block: 'start' }));
+    await page.waitForTimeout(200);
+    const found = path.join(opts.out, `${state}-models-search.png`);
+    await page.screenshot({ path: found, animations: 'disabled' });
+    saved.push(found);
   }
 
   try {

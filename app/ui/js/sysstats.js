@@ -105,7 +105,7 @@ function render(s) {
   const m = known ? s.model : { state: 'checking', text: 'checking', detail: 'Checking the server...' };
   model.dataset.state = m.state;
   setText(model.lastChild, m.text);
-  setTip(model, `Voice model: ${m.detail}`);
+  setTip(model, `Voice model: ${m.text}. ${m.detail}`);
 
   if (!strip.firstChild) strip.append(cpu, gpu, model);
 }
