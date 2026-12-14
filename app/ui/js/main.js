@@ -19,6 +19,8 @@ import * as health from './tabs/health.js';
 import * as models from './tabs/models.js';
 
 const POLL_MS = 3500;
+// The fields whose own right-click menu (Cut, Copy, Paste) stays.
+const TEXT_FIELDS = 'textarea, input[type="text"], input[type="search"], input:not([type])';
 const DOT = '·';
 
 // Tab order is the tab bar's; the caption and hero scene follow the WPF app.
@@ -131,9 +133,9 @@ function wireTabs() {
 
 function wireWindow() {
   // An app, not a browser: no Back, Reload, Save as or Print menu (the host turns off Ctrl+R, Ctrl+P and the
-  // other browser keys); a text field keeps its Cut, Copy and Paste.
+  // other browser keys); a text field keeps its Cut, Copy and Paste (not a checkbox: its menu is the page's).
   document.addEventListener('contextmenu', (e) => {
-    if (!e.target.closest('input, textarea')) e.preventDefault();
+    if (!(e.target instanceof Element && e.target.closest(TEXT_FIELDS))) e.preventDefault();
   });
   $('btn-minimize').addEventListener('click', () => windowAction('minimize'));
   // Close hides to the tray (the host keeps running); a line being spoken stops, as in the WPF app.
