@@ -515,7 +515,10 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
     let Some(w) = app.get_webview_window(MAIN) else {
         let app = app.clone();
         std::thread::spawn(move || match make_main(&app) {
-            Ok(()) => show_main(&app),
+            Ok(()) => {
+                log("the window was made");
+                show_main(&app);
+            }
             Err(e) => log(&format!("the window could not be made: {e}")),
         });
         return;
