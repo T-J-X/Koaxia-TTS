@@ -3,7 +3,7 @@
   The app's lifecycle on Windows CI, against a stub server (kafka_server.py here), with no kit installed:
     1. Opening the app clears the quit flag and starts the server on the base interpreter as the venv, in one
        process; a second start sets the show event and ends; a second start with --minimized shows nothing.
-       1b. Once opened, the window's weight shown, hidden to the tray and minimised: WebView2 CPU and memory,
+       1b. Once opened (shown again after the WM_CLOSE step), the window's weight shown, hidden to the tray and minimised: WebView2 CPU and memory,
        and, while it cannot be seen, no frame requests and no host calls from the page (C8 measures it).
     2. The installer's exit event closes the app without leaving the flag (the server is left running).
     3. Quit (from the page, through quit_app) leaves the flag and no server process, nor the server's child.
@@ -352,6 +352,12 @@ try {
     # ---- 1b. The weight once the window has been opened: shown, hidden to the tray, minimised (C8) ----
     # Owner, lightweight: nothing moves or polls while the window cannot be seen, one WebGL context. The
     # composer keeps the keyboard focus while hidden (a blinking caret): measured with it focused, then not.
+    # The step before hid the window to the tray (WM_CLOSE): shown again first, as a player opens it.
+    $show = [Threading.EventWaitHandle]::OpenExisting('Local\KafkaTTS-App-Show')
+    [void]$show.Set()
+    Wait-Until { Test-WindowShown $a.Id } 15 'the show event shows the window again'
+    Wait-Until { (Invoke-Page 'index.html' "window.__TAURI__.core.invoke('app_visibility')") -eq 'shown' } 10 'the host says it is shown'
+    Start-Sleep -Seconds 5
     $host_ = Invoke-Page 'index.html' "window.__TAURI__.core.invoke('app_visibility')"
     $before = Get-PageProbe
     Write-Host ("measure: shown, the host says {0}; the page says {1}, asleep {2}" -f $host_, $before.visibility, $before.asleep)
@@ -384,7 +390,6 @@ try {
     $m = Measure-WebViews 20
     Write-Host ("measure: hidden to the tray, nothing focused, WebView2 {0:N2}% CPU over 20 s (focused: {1:N2}%)" -f $m.Cpu, $focusedCpu)
 
-    $show = [Threading.EventWaitHandle]::OpenExisting('Local\KafkaTTS-App-Show')
     [void]$show.Set()
     Wait-Until { Test-WindowShown $a.Id } 15 'the show event shows the window again'
     Wait-Until { -not (Get-PageProbe).asleep } 10 'the page wakes when shown'
