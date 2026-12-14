@@ -1,0 +1,181 @@
+"""Alpha 0.13.0's installer does a clean reinstall and installs the Rust app (True Kafka TTS.exe).
+
+Owner's decisions (docs/PHASE2_DECISIONS.md, docs/PHASE2_PLAN.md C6): before installing, everything earlier kits left
+is found by task name, process command line and shortcut name, never by paths an old kit wrote, and removed; the
+voice models (whatever engines), the player's settings, server\\lexicon.txt and the logs stay. These read the scripts as
+text; install/tests/reinstall_checks.ps1 runs the same functions over a simulated 0.12.2 install on Windows CI.
+"""
+
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def text(rel):
+    return (ROOT / rel).read_bytes().decode("ascii").replace("\r\n", "\n")
+
+
+def function(src, name):
+    m = re.search(rf"^function {re.escape(name)}\b.*?^}}$", src, re.S | re.M)
+    assert m, f"function {name} not found"
+    return m.group(0)
+
+
+COMMON = text("install/common.ps1")
+INSTALL = text("install/install.ps1")
+UNINSTALL = text("install/uninstall.ps1")
+CLEAN_FUNCTIONS = ["Remove-EarlierKits", "Remove-KitTasks", "Remove-KitShortcuts", "Get-KitShortcutFolders",
+                   "Remove-KitVoiceRegistration", "Remove-KitCode", "Test-CurrentVenv"]
+CLEAN = "\n".join(function(COMMON, n) for n in CLEAN_FUNCTIONS)
+# The same without comments: what the code does, not what it says.
+CLEAN_CODE = "\n".join(line.split(" #", 1)[0] for line in CLEAN.splitlines() if not line.lstrip().startswith("#"))
+
+
+def test_the_clean_reinstall_runs_before_anything_is_copied():
+    step2 = INSTALL[INSTALL.index("# ---- 2. Files"):INSTALL.index("# ---- 3. Python")]
+    clean = step2.index("Remove-EarlierKits -InstallDir $InstallDir -User $User")
+    # after the kit's own DLL is checked (a damaged kit stops before anything is removed), before any copy
+    assert step2.index("Get-FileHash -LiteralPath $dll") < clean
+    assert clean < step2.index("Copy-Item")
+    # and after every check that can stop the install (step 0: kit, disk, GPU, WoW running)
+    assert INSTALL.index("while (Test-WowRunning)") < INSTALL.index("Remove-EarlierKits")
+
+
+def test_the_app_is_closed_politely_first():
+    earlier = function(COMMON, "Remove-EarlierKits")
+    assert earlier.index("Stop-VoiceStudio") < earlier.index("Remove-KitTasks") < earlier.index("Stop-KafkaServer")
+    stop = function(COMMON, "Stop-VoiceStudio")
+    # the exit event first (the app closes, leaving no quit flag), then its window, then it is ended
+    assert stop.index("TryOpenExisting($AppExitEventName") < stop.index("CloseMainWindow") < stop.index("Terminate")
+    assert "$AppExitEventName = 'Local\\KafkaTTS-App-Exit'" in COMMON
+
+
+def test_leftovers_are_found_by_task_name_command_line_and_shortcut_name_never_by_old_paths():
+    # no registry value an earlier kit wrote (its paths) decides what is removed
+    for value in ("'InstallDir'", "'ServerPythonw'", "'ServerDir'", "'ServerArgs'", "'Checkpoint'", "StartCommand"):
+        assert value not in CLEAN, value
+    tasks = function(COMMON, "Remove-KitTasks")
+    assert "foreach ($name in $TaskName, $TrayTaskName)" in tasks and "Unregister-ScheduledTask -TaskName $name" in tasks
+    # an old task's folder is only named in a warning, never removed
+    earlier = function(COMMON, "Remove-EarlierKits")
+    assert "Write-Warning \"an earlier kit ran from" in earlier
+    assert "Remove-KitCode $InstallDir" in earlier and earlier.count("Remove-KitCode") == 1
+    # every shortcut any kit made, by name
+    for name in ("True Kafka TTS.lnk", "True Kafka Voice Studio.lnk", "Kafka voice tray.lnk", "Kafka voice guide.lnk",
+                 "Test Kafka Voice.lnk", "Kafka Doctor.lnk"):
+        assert f"'{name}'" in COMMON[COMMON.index("$KitShortcutNames"):], name
+
+
+def test_processes_are_matched_by_program_and_script_name_as_a_whole_word():
+    match = function(COMMON, "Test-CommandLineNames")
+    assert "[regex]::Escape($File)" in match
+    pattern = r"""(?i)(^|[\\/"' ])helper-ui\.ps1(["' ]|$)"""
+    lines = {
+        r'powershell.exe -STA -File "C:\Program Files\KafkaTTS\helper-ui.ps1" -StartMinimized': True,
+        "powershell -Command Start-Sleep -Seconds 60 # helper-ui.ps1": True,
+        r'"C:\x\venv\Scripts\pythonw.exe" helper-ui.ps1': True,
+        r"notepad.exe C:\notes\my-helper-ui.ps1": False,
+        r"powershell -File C:\x\helper-ui.ps1.bak": False,
+    }
+    for line, want in lines.items():
+        assert bool(re.search(pattern, line)) == want, line
+    # helper-ui.ps1 only under Windows PowerShell or pwsh, the Python scripts only under Python, the exe by name
+    tray = function(COMMON, "Get-TrayProcesses")
+    assert "($_.Name -like 'powershell*' -or $_.Name -like 'pwsh*') -and (Test-CommandLineNames" in tray
+    assert "$_.Name -like 'python*' -and (Test-CommandLineNames \"$($_.CommandLine)\" 'kafka_tray.py')" in tray
+    app = function(COMMON, "Get-VoiceStudioProcesses")
+    assert "$AppImageNames -contains \"$($_.Name)\"" in app and "$_.ProcessId -ne $PID" in app
+    assert "$AppImageNames = @('True Kafka TTS.exe', 'true_kafka_tts.exe')" in COMMON
+
+
+def test_what_is_kept():
+    code = function(COMMON, "Remove-KitCode")
+    assert "foreach ($dir in 'install', 'venv', 'server')" in code
+    assert "$_.Name -notin 'lexicon.txt', 'lexicon.default.txt'" in code
+    for kept in ("models", "piper", "refs", "python"):
+        assert f"'{kept}'" not in code
+    # the logs folder: only the quit flag and the restarts record go
+    earlier = function(COMMON, "Remove-EarlierKits")
+    assert "Clear-AppQuitFlag -User $User" in earlier and "Clear-LoadTries -User $User" in earlier
+    assert "Get-LogDir" not in CLEAN and "KafkaTTS\\models" not in CLEAN
+    # the player's settings: no registry key of the player's is removed
+    assert "HKCU" not in CLEAN and "$SettingsKey" not in CLEAN
+    # a venv made by 0.13 or later stays (a fast update keeps it); an earlier kit's goes
+    assert "(Get-KitVersion $line) -ge (New-Object Version 0, 13, 0)" in function(COMMON, "Test-CurrentVenv")
+
+
+def test_no_fixed_set_of_engines():
+    # owner, 2026-12-14: the clean reinstall keeps and reads whatever engines and models are there
+    for engine in ("Qwen", "LuxTTS", "Lux", "Piper", "SoVITS"):
+        assert engine.lower() not in CLEAN_CODE.lower(), engine
+
+
+def test_the_voice_registration_is_made_fresh():
+    reg = function(COMMON, "Remove-KitVoiceRegistration")
+    assert "if (\"$($token.GetValue('CLSID'))\" -ne $Clsid) { continue }" in reg  # only tokens that name the bridge
+    assert "Copy-RegistryKey -From $backup -To $path" in reg   # the voicepack's voice is put back meanwhile
+    assert INSTALL.index("Remove-EarlierKits") < INSTALL.index("Set-ItemProperty $token -Name 'CLSID' -Value $Clsid")
+
+
+def test_the_exe_is_installed_signed_and_started_minimized():
+    assert "$appExe = Install-AppExe -Kit $Kit -InstallDir $InstallDir" in INSTALL
+    assert 'Join-Path $Kit "app\\$AppExeName"' in function(COMMON, "Install-AppExe")
+    sign = INSTALL[INSTALL.index("$scriptsToSign = "):INSTALL.index("$thumbprint = Protect-BridgeDll")]
+    assert "if ($appExe) { $scriptsToSign += $appExe }" in sign
+    assert "-AdditionalPaths $scriptsToSign" in INSTALL
+    studio = function(COMMON, "Register-StudioTrayTask")
+    assert "-Argument '--minimized'" in studio and "New-ScheduledTaskTrigger -AtLogOn -User $User" in studio
+    assert "Repetition" not in COMMON and "-Once" not in function(COMMON, "Register-ServerTask")
+    assert "$AppUserModelId = 'TJX.TrueKafkaTTS.VoiceStudio'" in COMMON
+    host = text("app/shell/src/host.rs")
+    assert 'APP_USER_MODEL_ID: &str = "TJX.TrueKafkaTTS.VoiceStudio"' in host
+
+
+def test_nothing_registers_or_starts_helper_ui():
+    # helper-ui.ps1 is copied into the install folder and signed (the fallback until the owner's live checks pass),
+    # never registered or started
+    for rel in ("install/install.ps1", "install/installer-ui.ps1", "install/common.ps1"):
+        src = text(rel)
+        assert not re.search(r"Join-Path[^\n]*'helper-ui\.ps1'\)?\s*$", src, re.M), rel
+        for line in src.splitlines():
+            if "helper-ui.ps1" in line and not line.lstrip().startswith("#"):
+                assert not re.search(r"Start-Process|-File|Register-|New-ScheduledTaskAction|TargetPath", line), f"{rel}: {line.strip()}"
+    assert "$studioPs1" not in INSTALL
+    start = function(COMMON, "Start-VoiceStudio")
+    assert "helper-ui.ps1" not in start and "$AppExeName" in start
+
+
+def test_stop_and_start_find_the_exe():
+    assert "Get-VoiceStudioProcesses" in function(COMMON, "Stop-VoiceStudio")
+    wait = INSTALL[INSTALL.index("Register-StudioTrayTask -Task"):INSTALL.index("# ---- 7.")]
+    assert "Get-VoiceStudioProcesses" in wait and "Get-TrayProcesses" not in wait
+
+
+def test_webview2_is_checked_and_its_setup_offered():
+    check = function(COMMON, "Test-WebView2Runtime")
+    assert "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" in COMMON and "'pv'" in check and "WOW6432Node" in check
+    setup = function(COMMON, "Install-WebView2Runtime")
+    # the download is checked before it runs: a valid signature from Microsoft
+    assert setup.index("Get-AuthenticodeSignature") < setup.index("Start-Process -FilePath $setup")
+    assert "O=Microsoft Corporation" in setup and "$sig.Status -ne 'Valid'" in setup
+    assert "https://go.microsoft.com/fwlink/p/?LinkId=2124703" in COMMON
+    # interactive: asked; never a silent failure
+    web = INSTALL[INSTALL.index("if (Test-WebView2Runtime)"):]
+    assert "Read-GlitchChoice 'Download and install it now? (Y/N)'" in web and "Write-Warning" in web
+
+
+def test_uninstall_removes_the_exe_its_shortcut_and_its_task():
+    assert "Remove-KitTasks" in UNINSTALL and "Remove-KitShortcuts" in UNINSTALL
+    assert "Join-Path $installDir $AppExeName" in UNINSTALL
+    # before -KeepFiles decides about the rest of the folder
+    assert UNINSTALL.index("$AppExeName") < UNINSTALL.index("if (-not $KeepFiles")
+
+
+def test_reinstall_checks_run_in_windows_ci():
+    app_yml = text(".github/workflows/app.yml")
+    assert "install/tests/reinstall_checks.ps1" in app_yml
+    checks = text("install/tests/reinstall_checks.ps1")
+    for what in ("Remove-EarlierKits", "RepetitionInterval", "kafka_tray.py", "helper-ui.ps1", "models",
+                 "Kafka voice tray.lnk", "Get-ShortcutAppId", "uninstall.ps1"):
+        assert what in checks, what

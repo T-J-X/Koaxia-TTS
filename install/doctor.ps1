@@ -71,7 +71,7 @@ try {
     $voices = @((New-Object -ComObject SAPI.SpVoice).GetVoices() | ForEach-Object { $_.GetDescription() })
     Info "$($voices.Count) voices on this PC: $($voices -join ', ')"
 } catch { }
-$trays = @(Get-TrayProcesses)
+$trays = @(Get-VoiceStudioProcesses)
 if ($trays.Count) { Good 'True Kafka TTS is running (its tray icon)' }
 elseif (Get-ScheduledTask -TaskName $TrayTaskName -ErrorAction SilentlyContinue) { Info "True Kafka TTS is not running: Start menu > Kafka voice > True Kafka TTS starts it" }
 if (Test-Path -LiteralPath (Get-AppQuitFlagPath)) {
