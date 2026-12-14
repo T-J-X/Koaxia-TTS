@@ -15,17 +15,20 @@ serde_json.workspace = true
 # The Windows calls in core/src/win. `windows`: SAPI for the speak mode, the audio peak meter, the registry
 # (settings.rs). `windows-sys`: the host's mutex and events, the Job Object, processes and command lines, the
 # tray balloon, the update check's HTTPS request through WinHTTP (already in the build through the tray library,
-# so it costs no new crate).
+# so it costs no new crate). Also `windows`: the live readout's CPU times, GPU counters (PDH) and adapters (DXGI).
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Dxgi",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
     "Win32_Media_Speech",
     "Win32_Security",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
+    "Win32_System_Performance",
     "Win32_System_Registry",
+    "Win32_System_Threading",
     "Win32_System_Variant",
 ] }
 windows-sys = { version = "0.61", features = [
