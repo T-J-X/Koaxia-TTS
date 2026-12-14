@@ -13,6 +13,7 @@ pub mod supervise;
 pub mod sysstats;
 pub mod tools;
 pub mod tray;
+pub mod update;
 pub mod version;
 pub mod wow;
 

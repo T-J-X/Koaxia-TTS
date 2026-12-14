@@ -102,6 +102,18 @@ pub fn set_user_flag(name: &str) -> io::Result<()> {
     write_dword(HKEY_CURRENT_USER, SETTINGS_KEY, name, 1)
 }
 
+// ---- The update channel (C6) -----------------------------------------------------------------------------
+
+/// `Get-UpdateChannel`: `HKCU\SOFTWARE\KafkaTTS\UpdateChannel`, alpha unless it says stable.
+pub fn update_channel() -> crate::update::Channel {
+    crate::update::Channel::parse(read_string(HKEY_CURRENT_USER, SETTINGS_KEY, crate::update::CHANNEL_VALUE).as_deref())
+}
+
+/// `Set-UpdateChannel`: saves `alpha` or `stable` (no elevation needed).
+pub fn set_update_channel(channel: crate::update::Channel) -> io::Result<()> {
+    write_string(HKEY_CURRENT_USER, SETTINGS_KEY, crate::update::CHANNEL_VALUE, channel.as_str())
+}
+
 /// A `REG_DWORD` value, or `None`.
 pub(crate) fn read_dword(hive: HKEY, subkey: &str, value: &str) -> Option<u32> {
     let subkey = HSTRING::from(subkey);
