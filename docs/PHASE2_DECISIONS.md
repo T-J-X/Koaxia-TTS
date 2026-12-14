@@ -204,6 +204,11 @@ Settled from the plan and this log, without the owner.
   - The hero's rest glow 0.35 and rim light 0.30 stand with the owner-approved legibility change.
   - The update banner keeps the WPF wording unless a change fixes a stated problem.
   - Bugs go back to the cluster that wrote the code, as a small follow-up PR from its own session.
+- 2026-12-14. The clean reinstall keeps a working Python venv. It keeps one that is complete (`.kafka-ok`, base
+  interpreter present) and matches 0.13.0's pinned packages, so players avoid a 3 GB online rebuild that could
+  fail halfway. A stale or broken venv is removed, and that PC gets the full kit, not the fast update. Old
+  processes and triggers are still found and ended by command line and task name. This changes the plan's
+  "remove venv".
 
 ## Status
 
