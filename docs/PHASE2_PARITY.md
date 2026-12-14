@@ -90,9 +90,9 @@ Each fix is re-checked here when it lands.
 | Bugs 3, 5, 6; the taskbar icon colour | C2 | fix | Closed: #40, merged at `934ad34`. Speech stops on every hide, Quit and close; the update check is kept until the page is up (it acts once C6's listener lands); no tray icon closes leaving the server; the window icon follows the ring. CI has no sound device, so stopping on hide is a live check |
 | Bugs 4, 7, 9; the intro bubble; Restart's amber | C3, follow-up PR | fix | pending |
 | Bug 8 (browser keys and menu) | C8 | fix | #42: browser keys off in both windows, no browser menu but in text fields. Reviewed, CI green; merges after #34 |
-| #34's shadow, corner check, idle check, conflict | C3, in #34 | fix | pending |
+| #34's shadow, corner check, idle check, conflict | C3, in #34 | fix | Closed: #34 merged (`ced0ca7` after the rewrite). The hairline is WPF's `#483EE6FF` exactly; the shadow is as close to WPF's as the 12 px margin allows (accepted); the corner check samples along each visible corner's curve; idle CPU transparent at most opaque plus one point |
 | #25's items | C4, before merge | fix | 57fdb43: the GPU tier's words when offline, a failed re-check resets rows, one Kafka Doctor launcher, the real port. "NVIDIA GPU" stays (accepted: the GPU voice is CUDA-only, as in WPF) |
-| C6's items | C6, in #36 | fix | installer side done on C6's branch; the update check's listener must be up before `ui_ready` (C2's #40 delivers it then) |
+| C6's items | C6, in #36 | fix | #36 merged (`ddb4db3`): installer side done; re-audit of the updater below |
 | `PlayerName` default `Louie` | C3 | accepted change: no default ("Hi there", "You"); the HKLM fallback when HKCU is blank stays a gap to fix | pending |
 | Remove's inline "Delete files?" | C5 | accepted if it is an explicit second click, reachable by keyboard and announced | #44: met |
 | Rest glow 0.35 and rim light 0.30 | C7 | accepted, with the owner's legibility change (threads 0.75 at rest) | - |
@@ -140,17 +140,23 @@ WoW and Health checks run when their tab opens or on F5 rather than at start (li
 - **The caret:** nothing blurs the composer on hide, and it costs nothing measurable: hidden with the box focused
   0.06% CPU, blurred 0.06% (the first run: 0.08% and 0.10%). The carried item is closed with no change.
 
-### Live checks for the owner (gathered for `docs/ALPHA_TODO.md` section 10)
+### Live checks for the owner
 
-Quit leaves no process; tray hover highlight in dark and light mode; VRAM drops on a swap and on Free VRAM; a test
-line in the Kafka voice, Stop mid-line and the meter; the hero running smoothly at the monitor's refresh rate, and its idle GPU, on the RTX PC; the
-readout's GPU numbers against Task Manager; the clean reinstall over 0.12.2; WebView2 present or offered; an update
-started while a line is spoken; the rounded corners, hairline and shadow beside the WPF window. C4 and C6 add theirs
-when they land.
+They are in `docs/ALPHA_TODO.md` section 10, one numbered list: C6's nine (the update over 0.12.2, WoW speaks, sign-out and
+in, Quit, Check for updates and the channel, WebView2 offered, VRAM on a swap and Free VRAM, the tray hover, uninstall) and
+the others the clusters reported (10 to 22: the rounded window, the Voice tab and Alt+F4, the hero at the refresh rate, the
+readout against Task Manager, the taskbar icon colour, the tray's update check after a logon start, the browser keys and
+menu, C4's WoW and Health checks, an update started mid-line).
 
 ### Re-audit log
 
 - 2026-12-14: first pass (this file).
+- 2026-12-14: C2's #40 (bugs 3, 5, 6, the taskbar icon), C7's #43 (bug 1, then the refresh-rate decision), C3's #34 (the
+  rounded window) and C6's #36 merged and re-checked; C4's fixes in `57fdb43` checked; C5's #44 (bug 2) and C3's #50 (bugs
+  4, 7, 9, the intro bubble, Restart's words, the PlayerName fallback) checked in code, waiting to merge; C8's #42 (bug 8)
+  reviewed and green, waiting its turn. The four API merge commits were rewritten as TJX by the merge orchestrator
+  (`tools/hygiene-known-commits.txt` is empty); `tools/hygiene.py` lets through only the two placeholder user names of
+  `server/tests/test_guard.py`.
 
 ## Detail by area
 
