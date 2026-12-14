@@ -10,7 +10,7 @@
 // saved, Guide, Restart) goes to the open tab's notice() when it has one (the Voice tab's feedback line), or
 // to a toast over the footer.
 
-import { call, errorText, listen, windowAction } from './api.js';
+import { call, errorText, inApp, listen, windowAction } from './api.js';
 import * as hero from './hero.js';
 import * as sysstats from './sysstats.js';
 import * as updates from './update.js';
@@ -175,10 +175,14 @@ function wireWindow() {
   // Nothing that moves only for show runs while nobody can see it, and the page stops polling: the page's
   // visibility, or the host saying the window was hidden to the tray or minimised.
   document.addEventListener('visibilitychange', () => wake(document.visibilityState === 'visible'));
-  listen('app://visibility', (v) => wake(v === 'shown'));
   listen('app://server', onServerEvent);
-  // Started hidden in the tray (--minimized): the host said so before this page listened.
-  call('app_visibility').then((v) => { if (v === 'hidden') wake(false); }).catch(() => {});
+  // The host knows whether the window is shown; WebView2 fires no visibilitychange when the host shows it,
+  // and the page may start before the window is shown (--minimized, then the tray) or after an
+  // app://visibility it could not hear yet. So: listen first, then ask, and go by the answer either way.
+  return listen('app://visibility', (v) => wake(v === 'shown'))
+    .then(() => call('app_visibility'))
+    .then((v) => wake(v === 'shown'))
+    .catch((err) => console.warn('app_visibility', err));
 }
 
 function wake(on) {
@@ -450,7 +454,7 @@ async function boot() {
   hero.init($('stage'));
   sysstats.init();
   wireTabs();
-  wireWindow();
+  const visibility = wireWindow();
   wireUtilities();
   wireVoiceMeter();
   wireTooltips();
@@ -469,8 +473,10 @@ async function boot() {
 
   const wanted = tabIndex(new URLSearchParams(location.search).get('tab') || 'voice');
   selectTab(wanted < 0 ? 0 : wanted);
-  if (document.visibilityState !== 'visible') wake(false);
+  // In a preview the page's own visibility decides; in the app the host's answer does (wireWindow).
+  if (!inApp && document.visibilityState !== 'visible') wake(false);
   else startPulses();
+  if (inApp) await visibility;
 
   const info = await voiceInfo;
   playerName = info.player_name || '';

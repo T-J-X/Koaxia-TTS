@@ -220,7 +220,8 @@ const ANSWERS = {
     log.windowActions.push('hide-to-tray');
     return null;
   },
-  app_visibility: () => 'shown',
+  // ?visible=hidden: as the exe started with --minimized, before the tray shows the window.
+  app_visibility: () => (params.get('visible') === 'hidden' ? 'hidden' : 'shown'),
   async tray_state() {
     const s = (await healthData).states[state];
     const online = state !== 'offline';

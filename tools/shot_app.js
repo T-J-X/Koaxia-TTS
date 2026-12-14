@@ -265,6 +265,7 @@ async function main() {
       else {
         if (tab === 'voice') await voiceScenes(page, state, label);
         if (tab === 'voice' && state === 'ready') await cornerSheet(label);
+      if (tab === 'voice' && state === 'ready') await hiddenStart(label);
         if (tab === 'models') await modelsScenes(page, state, label);
       }
     } catch (error) {
@@ -370,6 +371,32 @@ async function main() {
       if (margin.some((a) => a > 2)) problems.push(`[${label}] the window's corners are not clear: alpha ${margin}`);
       if (cut.some((a) => a > 96)) problems.push(`[${label}] the shell's corners are not cut round: alpha ${cut}`);
       if (inside.some((a) => a !== 255)) problems.push(`[${label}] the shell is not opaque inside: alpha ${inside}`);
+    } finally {
+      await context.close();
+    }
+  }
+
+  // Started hidden (--minimized): the page sleeps by the host's answer, and wakes when the host shows it,
+  // whatever the page's own visibility says (WebView2 fires no visibilitychange for that).
+  async function hiddenStart(label) {
+    const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT } });
+    try {
+      const page = await context.newPage();
+      await page.route('**/*', (route) => {
+        const file = fileFor(route.request().url(), patterns);
+        if (!file || !fs.existsSync(file)) return route.fulfill({ status: 404, body: '' });
+        const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+        return route.fulfill({ status: 200, contentType: type, body: fs.readFileSync(file) });
+      });
+      await page.goto(`${ORIGIN}/index.html?state=ready&tab=voice&shot=1&visible=hidden`, { waitUntil: 'load' });
+      await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
+      if (!(await page.evaluate(() => document.body.classList.contains('is-asleep')))) {
+        problems.push(`[${label}] started hidden, the page is awake`);
+      }
+      await page.evaluate(async () => (await import('/dev/mock.js')).emit('app://visibility', 'shown'));
+      if (await page.evaluate(() => document.body.classList.contains('is-asleep'))) {
+        problems.push(`[${label}] shown by the host, the page stays asleep`);
+      }
     } finally {
       await context.close();
     }
