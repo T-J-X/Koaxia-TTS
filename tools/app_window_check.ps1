@@ -6,9 +6,10 @@
 .DESCRIPTION
   Starts the exe twice: as it ships (transparent round its rounded shell), then opaque with the native shadow
   (KAFKA_TEST_OPAQUE_WINDOW=1, as before the window was rounded). Each time it captures the screen before the
-  app starts and once its window has drawn, and saves a picture of the window. For the transparent window it
-  checks that the four corners of the window still show what was on the screen before (the transparent
-  margin), and that the app drew inside. For both it measures the CPU time of the app and its WebView2
+  app starts and once its window has drawn, and saves a picture of the window. Behind the window it puts a
+  bright magenta backdrop, so a margin that is not transparent (black, or the app's dark blue) cannot pass for
+  the desktop: for the transparent window, the window's corners on screen must still show the magenta, and
+  the app must have drawn inside. For both it measures the CPU time of the app and its WebView2
   processes over a stretch of idle time and prints it as a share of one core.
   Windows PowerShell 5.1. Exits 1 when a check fails.
 #>
@@ -72,7 +73,34 @@ function Get-CpuSeconds($Ids) {
     return $sum
 }
 
+# A borderless magenta pane at the screen's top left, the size of the window, not topmost: the app's window
+# goes over it, so its transparent corners show magenta.
+function Show-Backdrop {
+    $form = New-Object System.Windows.Forms.Form
+    $form.FormBorderStyle = 'None'
+    $form.ShowInTaskbar = $false
+    $form.StartPosition = 'Manual'
+    $form.BackColor = [System.Drawing.Color]::FromArgb(255, 0, 255)
+    $form.Location = New-Object System.Drawing.Point $screen.Left, $screen.Top
+    $form.Size = New-Object System.Drawing.Size 1224, 700
+    $form.Show()
+    $form.Refresh()
+    [System.Windows.Forms.Application]::DoEvents()
+    Start-Sleep -Milliseconds 500
+    return $form
+}
+
+# Waits while the backdrop keeps answering Windows (a form that stops pumping messages is shown as hung).
+function Wait-Pumping([double]$Seconds) {
+    $until = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $until) {
+        [System.Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 50
+    }
+}
+
 function Invoke-WindowRun([string]$Label, [bool]$Opaque) {
+    $backdrop = Show-Backdrop
     $before = Get-Screen
     if ($Opaque) { $env:KAFKA_TEST_OPAQUE_WINDOW = '1' } else { Remove-Item Env:KAFKA_TEST_OPAQUE_WINDOW -ErrorAction SilentlyContinue }
     $proc = Start-Process -FilePath $Exe -PassThru
@@ -80,21 +108,24 @@ function Invoke-WindowRun([string]$Label, [bool]$Opaque) {
     try {
         $deadline = (Get-Date).AddSeconds(90)
         while ($proc.MainWindowHandle -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline) {
-            Start-Sleep -Milliseconds 500
+            Wait-Pumping 0.5
             $proc.Refresh()
             if ($proc.HasExited) { throw "$Label`: the app exited with $($proc.ExitCode) before it showed a window" }
         }
         if ($proc.MainWindowHandle -eq [IntPtr]::Zero) { throw "$Label`: no window within 90 s" }
         # To the screen's top left (SWP_NOSIZE | SWP_NOZORDER), so as much of it as possible is on screen.
-        [void][KafkaCi.Win]::SetWindowPos($proc.MainWindowHandle, [IntPtr]::Zero, $screen.Left, $screen.Top, 0, 0, 0x0005)
-        Start-Sleep -Seconds 8   # the page, its fonts and the hero's first frames
+        if (-not [KafkaCi.Win]::SetWindowPos($proc.MainWindowHandle, [IntPtr]::Zero, $screen.Left, $screen.Top, 0, 0, 0x0005)) {
+            throw "$Label`: the window could not be moved to the screen's top left"
+        }
+        Wait-Pumping 8   # the page, its fonts and the hero's first frames
         $rect = New-Object KafkaCi.Win+RECT
         [void][KafkaCi.Win]::GetWindowRect($proc.MainWindowHandle, [ref]$rect)
         $w = $rect.Right - $rect.Left
         $h = $rect.Bottom - $rect.Top
         $after = Get-Screen
-        "$Label`: window at ($($rect.Left), $($rect.Top)), $w x $h"
+        Write-Host "$Label`: window at ($($rect.Left), $($rect.Top)), $w x $h"
 
+        if ($rect.Left -lt $screen.Left -or $rect.Top -lt $screen.Top) { throw "$Label`: the window is off the screen's top left" }
         $cw = [Math]::Min($w, $screen.Right - $rect.Left)
         $ch = [Math]::Min($h, $screen.Bottom - $rect.Top)
         $crop = $after.Bitmap.Clone((New-Object System.Drawing.Rectangle ($rect.Left - $after.Left), ($rect.Top - $after.Top), $cw, $ch), $after.Bitmap.PixelFormat)
@@ -116,22 +147,27 @@ function Invoke-WindowRun([string]$Label, [bool]$Opaque) {
                 if ($x -ge $screen.Right -or $y -ge $screen.Bottom) { continue }
                 $seen++
                 $d = Get-Difference (Get-Pixel $before $x $y) (Get-Pixel $after $x $y)
-                if ($d -gt 6) { $failures += "$Label`: the window's corner at ($($c[0]), $($c[1])) covers the desktop (difference $d)" }
+                $m = Get-Difference (Get-Pixel $after $x $y) ([System.Drawing.Color]::FromArgb(255, 0, 255))
+                if ($d -gt 6 -or $m -gt 24) {
+                    $failures += "$Label`: the window's corner at ($($c[0]), $($c[1])) does not show the backdrop (changed by $d, $m from magenta)"
+                }
             }
-            "$Label`: $seen corners on screen checked"
+            Write-Host "$Label`: $seen corners on screen checked, all show the backdrop: $($failures.Count -eq 0)"
             if ($seen -lt 2) { $failures += "$Label`: fewer than two of the window's corners are on screen" }
         }
 
         $ids = Get-ProcessTree $proc.Id
         $t0 = Get-CpuSeconds $ids
-        Start-Sleep -Seconds $IdleSeconds
+        Wait-Pumping $IdleSeconds
         $t1 = Get-CpuSeconds $ids
         $share = ($t1 - $t0) / $IdleSeconds * 100
-        "{0}: {1} processes, idle CPU {2:N1}% of one core over {3} s" -f $Label, $ids.Count, $share, $IdleSeconds
+        Write-Host ("{0}: {1} processes, idle CPU {2:N1}% of one core over {3} s" -f $Label, $ids.Count, $share, $IdleSeconds)
         $before.Bitmap.Dispose()
         $after.Bitmap.Dispose()
-        return @{ Failures = $failures; Cpu = $share }
+        return @{ Failures = @($failures); Cpu = $share }
     } finally {
+        $backdrop.Close()
+        $backdrop.Dispose()
         foreach ($id in @(Get-ProcessTree $proc.Id)) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
         Start-Sleep -Seconds 2
     }
@@ -140,7 +176,7 @@ function Invoke-WindowRun([string]$Label, [bool]$Opaque) {
 $rounded = Invoke-WindowRun 'transparent' $false
 $opaque = Invoke-WindowRun 'opaque' $true
 "idle CPU: transparent {0:N1}%, opaque {1:N1}% of one core (no GPU on the runner: WebView2 draws in software here)" -f $rounded.Cpu, $opaque.Cpu
-$failures = @($rounded.Failures) + @($opaque.Failures)
+$failures = @(@($rounded.Failures) + @($opaque.Failures) | Where-Object { $_ })
 if ($failures.Count -gt 0) {
     $failures | ForEach-Object { Write-Host $_ }
     exit 1
