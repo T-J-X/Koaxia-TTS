@@ -62,6 +62,10 @@ export function init(stageEl) {
       voice: (level) => gpu && gpu.showStillVoice(level),
       // How much of each thread shows in the still frame (tools/shot_app.js checks the threads round her)
       threads: () => (gpu ? gpu.threadVisibility() : []),
+      // The depth order, the threads' light at a voice level, and the frame pacing (shot_app.js checks them)
+      depth: () => (gpu ? gpu.depthOrder() : null),
+      light: (level) => (gpu ? gpu.threadLight(level) : 0),
+      pacing: (options) => (gpu ? gpu.pacing(options) : null),
     };
   }
 }
