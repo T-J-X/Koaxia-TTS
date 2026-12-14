@@ -130,7 +130,9 @@ pub fn call(client: &Client, method: Method, path: &str, body: Option<&Value>, t
     }
 }
 
-/// The timeouts the WPF app gave each call (`Start-StudioCall`'s last number, `Get-LiveModels`).
+/// Each call's timeout: `Start-StudioCall`'s last number in the WPF app. Two are longer, as they no longer
+/// hold the window: `GET /models` (700 ms in `Get-LiveModels`) and a card's switch or remove (4 s in
+/// `Invoke-ModelApi`).
 pub mod timeouts {
     use std::time::Duration;
     pub const MODELS: Duration = Duration::from_secs(3);

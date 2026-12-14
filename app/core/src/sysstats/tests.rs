@@ -228,6 +228,9 @@ fn short_names() {
     assert_eq!(short_gpu_name("AMD Radeon(TM) Graphics"), "Graphics");
     assert_eq!(short_gpu_name("  Intel(R) Arc(TM) A770 Graphics "), "Arc A770 Graphics");
     assert_eq!(short_gpu_name("NVIDIA "), "NVIDIA");
+    // A name with non-ASCII where a prefix would end is left whole, never cut mid-character.
+    assert_eq!(short_gpu_name("Intel® Iris® Xe Graphics"), "Intel® Iris® Xe Graphics");
+    assert_eq!(short_gpu_name("NVIDIA GeForce® RTX 4070"), "GeForce® RTX 4070");
 }
 
 #[test]

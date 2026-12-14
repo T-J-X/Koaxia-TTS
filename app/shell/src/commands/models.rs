@@ -128,12 +128,13 @@ async fn voice_settings(host: State<'_, HostState>) -> Result<VoiceSettingsView,
     let client = host.client;
     blocking(move || {
         let a = get(client, "/voice-settings", timeouts::SETTINGS_GET);
-        if a.code != 200 || !a.body.is_object() {
-            return models::voice_settings_offline();
+        let mut tab = lock(&TAB);
+        // A read that fails keeps what was read last (Request-VoiceSettings); the page says "Server offline"
+        // itself when /health says so.
+        if a.code == 200 && a.body.is_object() {
+            tab.settings = Some(a.body);
         }
-        let view = models::voice_settings_view(Some(&a.body));
-        lock(&TAB).settings = Some(a.body);
-        view
+        models::voice_settings_view(tab.settings.as_ref())
     })
     .await
 }
@@ -186,10 +187,6 @@ async fn free_vram(host: State<'_, HostState>) -> Result<Line, String> {
     let client = host.client;
     blocking(move || {
         let a = post(client, "/unload", json!({}), timeouts::UNLOAD);
-        if a.ok() {
-            // Free VRAM changed: the next hardware line reads the PC again.
-            lock(&TAB).hardware = None;
-        }
         models::vram_freed(&a)
     })
     .await
@@ -206,7 +203,7 @@ async fn hardware_line(host: State<'_, HostState>) -> Result<String, String> {
         let mut tab = lock(&TAB);
         if a.code == 200 && a.body.is_object() {
             tab.hardware = Some(a.body);
-        } else if tab.hardware.is_none() && a.answered() {
+        } else if tab.hardware.is_none() {
             return models::HARDWARE_RETRY.to_string();
         }
         models::hardware_line(tab.hardware.as_ref())
@@ -293,8 +290,11 @@ async fn hf_use(host: State<'_, HostState>, id: String) -> Result<Line, String> 
 #[tauri::command]
 async fn system_stats(health: Option<Value>) -> Result<SystemStats, String> {
     blocking(move || {
-        let (cpu, gpu) = lock(&MONITOR).sample();
-        sysstats::system_stats(cpu, gpu.as_ref(), health.as_ref().filter(|h| h.is_object()))
+        let mut monitor = lock(&MONITOR);
+        let (cpu, gpu) = monitor.sample();
+        let mut stats = sysstats::system_stats(cpu, gpu.as_ref(), health.as_ref().filter(|h| h.is_object()));
+        stats.gpu_error = monitor.gpu_error().map(str::to_string);
+        stats
     })
     .await
 }
