@@ -93,6 +93,13 @@ function Test-Health {
     try { (Invoke-RestMethod -Uri "http://127.0.0.1:$port/health" -TimeoutSec 2).state -eq 'ready' } catch { $false }
 }
 
+# Whether a page's URL is that page of the app: the main window's page is served at the root
+# (http://tauri.localhost/), so "index.html" also matches the bare root.
+function Test-PageUrl([string]$Url, [string]$Page) {
+    $path = ([Uri]$Url).AbsolutePath.TrimStart('/')
+    return ($path -eq $Page) -or ($Page -eq 'index.html' -and $path -eq '')
+}
+
 # Runs JavaScript in one of the app's pages through the DevTools protocol; returns the value (or $null when
 # the app ended before it answered, as Quit does).
 function Invoke-Page([string]$Page, [string]$Expression) {
@@ -103,7 +110,7 @@ function Invoke-Page([string]$Page, [string]$Expression) {
         Wait-Until {
             try {
                 $script:targets = @(Invoke-RestMethod -Uri "http://127.0.0.1:$cdpPort/json/list" -TimeoutSec 2)
-                $script:target = $script:targets | Where-Object { $_.type -eq 'page' -and $_.url -like "*$Page*" } | Select-Object -First 1
+                $script:target = $script:targets | Where-Object { $_.type -eq 'page' -and (Test-PageUrl $_.url $Page) } | Select-Object -First 1
                 [bool]$script:target
             } catch { $script:listError = $_.Exception.Message; $false }
         } 60 "the DevTools target $Page"
