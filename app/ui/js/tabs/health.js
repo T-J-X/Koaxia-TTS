@@ -15,7 +15,8 @@ export const title = 'Health';
 // The voices, each keyed to the state colour that means it speaks (Update-LiveStatus): the cards are also the key
 // to the rings round Kafka.
 const TIERS = [
-  { key: 'qwen', colour: 'green', title: "Kafka's voice (GPU)", text: 'Qwen 1.7B on the NVIDIA GPU. Blue-violet ring.' },
+  // The GPU voice names the model the server has (engines are data: docs/PHASE2_DECISIONS.md, 14 Dec).
+  { key: 'qwen', colour: 'green', title: "Kafka's voice (GPU)", text: 'Qwen 1.7B on the NVIDIA GPU. Blue-violet ring.', model: true },
   { key: 'piper', colour: 'amber', title: 'Backup voice (CPU)', text: 'Piper speaks while Kafka warms up. Amber ring.' },
   { key: 'wake', colour: 'red', title: 'Auto-wake', text: 'Backup speech while the server wakes. Red ring.' },
 ];
@@ -114,7 +115,10 @@ export function mount(panel, frameApi) {
     const button = e.target.closest('[data-tool]');
     if (button) runTool(TOOLS.find((t) => t.tool === button.dataset.tool));
   });
-  window.addEventListener('kafka:status', (e) => showTier(e.detail.status.colour));
+  window.addEventListener('kafka:status', (e) => {
+    showTier(e.detail.status.colour);
+    showModel(e.detail.health);
+  });
   window.addEventListener('kafka:refresh', () => { if (open) check(); });
 }
 
@@ -148,6 +152,15 @@ function showTier(colour) {
     card.querySelector('.tier-tag').hidden = !on;
     if (on) card.setAttribute('aria-current', 'true');
     else card.removeAttribute('aria-current');
+  });
+}
+
+/** The GPU tier names the server's model ("Qwen 1.7B Neural", "LuxTTS"); the WPF words until it answers. */
+function showModel(health) {
+  const name = health && typeof health.model_name === 'string' ? health.model_name.trim() : '';
+  TIERS.forEach((tier, i) => {
+    if (!tier.model || !name) return;
+    setText(el.tiers[i].querySelector('.tier-text'), `${name} on the NVIDIA GPU. Blue-violet ring.`);
   });
 }
 
