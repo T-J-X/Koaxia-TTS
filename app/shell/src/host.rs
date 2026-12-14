@@ -433,10 +433,20 @@ fn make_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .find(|w| w.label == MAIN)
         .cloned();
     match config {
-        Some(config) => WebviewWindowBuilder::from_config(app, &config)?
+        Some(config) => with_test_args(WebviewWindowBuilder::from_config(app, &config)?)
             .build()
             .map(drop),
         None => Err(tauri::Error::WindowNotFound),
+    }
+}
+
+/// A window with the test's WebView2 arguments, when a test gives some (`KAFKA_APP_TEST_BROWSER_ARGS`).
+pub(crate) fn with_test_args<'a, R: Runtime, M: Manager<R>>(
+    builder: WebviewWindowBuilder<'a, R, M>,
+) -> WebviewWindowBuilder<'a, R, M> {
+    match launch::browser_args(|name| std::env::var(name).ok()) {
+        Some(args) => builder.additional_browser_args(&args),
+        None => builder,
     }
 }
 

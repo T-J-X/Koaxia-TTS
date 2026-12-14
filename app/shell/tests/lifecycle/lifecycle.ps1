@@ -10,7 +10,7 @@
     5. A server the app did not start is adopted: Quit ends it by its command line.
   The port and the three server values come from KAFKA_APP_TEST_* (core/src/launch.rs); %LOCALAPPDATA% is a
   scratch folder, so app.log and app-quit.flag are the test's own. Quit is asked of the page through the
-  WebView2 DevTools port (WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS).
+  WebView2 DevTools port, which the app opens for a test (KAFKA_APP_TEST_BROWSER_ARGS).
 .PARAMETER Exe
   The built true_kafka_tts.exe.
 #>
@@ -189,7 +189,9 @@ $env:KAFKA_APP_TEST_SERVER_DIR = $here
 # software on a runner without a GPU and kept the browser too busy to answer DevTools: a real problem for a
 # player without a usable GPU, fixed on the stage's side in #30. Without this flag the test then also proves
 # the exe stays responsive on a GPU-less machine.
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$cdpPort --force-prefers-reduced-motion"
+# Through the app's own WebView2 options (the WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS variable is not applied
+# over them).
+$env:KAFKA_APP_TEST_BROWSER_ARGS = "--remote-debugging-port=$cdpPort --force-prefers-reduced-motion"
 Write-Host "exe $Exe, stub port $port, DevTools port $cdpPort, data $dataDir"
 
 $failed = $false
