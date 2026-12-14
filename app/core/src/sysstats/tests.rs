@@ -202,14 +202,39 @@ fn without_dxgi_the_busiest_memory_names_the_gpu() {
     let s = system_stats(Some(12.4), Some(&g), None);
     assert_eq!(s.gpu.unwrap().vram_text, "3.1 GB");
     assert_eq!(s.cpu_text, "12%");
-    assert_eq!(gpu_reading(&engines(), &[], &[]), None, "no adapter at all");
+    assert_eq!(gpu_reading(&[], &[], &[]), None, "no adapter at all");
+    // Only engine counters (no memory instance): the adapter they name.
+    let g = gpu_reading(&engines(), &[], &[]).unwrap();
+    assert!(g.busy_pct.is_some() && g.used_bytes.is_none());
 }
 
 #[test]
-fn an_adapter_with_no_counters_reads_as_unknown() {
+fn dxgi_and_counters_that_disagree_fall_back_to_the_counters() {
+    // A CI runner's display: DXGI lists one adapter the counters do not know (another LUID, no memory).
+    let basic = [AdapterInfo {
+        luid: Luid { high: 0, low: 0x695E },
+        name: "Microsoft Basic Render Driver".into(),
+        dedicated_bytes: 0,
+    }];
+    let g = gpu_reading(&engines(), &memory(), &basic).unwrap();
+    assert_eq!(
+        (g.name.as_str(), g.busy_pct, g.used_bytes),
+        ("GPU", Some(47.75), Some(3_328_599_654))
+    );
+    // The big card is in the counters but the integrated one is not: the big card.
+    let g = gpu_reading(&engines(), &memory(), &adapters()).unwrap();
+    assert_eq!(g.name, "NVIDIA GeForce RTX 3070 Ti");
+}
+
+#[test]
+fn the_adapter_the_counters_know_is_read() {
+    // Only the integrated GPU has counters: it is the one read, its memory unknown.
     let only_intel_counters: Vec<(String, f64)> = engines().into_iter().filter(|(n, _)| n.contains("C2F1")).collect();
     let g = gpu_reading(&only_intel_counters, &[], &adapters()).unwrap();
-    assert_eq!((g.busy_pct, g.used_bytes), (None, None));
+    assert_eq!(
+        (g.name.as_str(), g.busy_pct, g.used_bytes),
+        ("Intel(R) UHD Graphics 770", Some(71.0), None)
+    );
     assert_eq!(system_stats(None, Some(&g), None).gpu.unwrap().vram_text, "");
     // The integrated GPU alone: its numbers.
     let g = gpu_reading(&engines(), &memory(), &adapters()[..1]).unwrap();

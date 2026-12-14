@@ -50,6 +50,7 @@ let hardwareAt = 0;
 let fastTimer = 0;
 let lastStats = null;
 const inflight = new Set();
+let cardSerial = 0;          // DOM ids for the cards' names (model ids may hold any character)
 const confirming = new Map();   // card id -> timer while its Remove waits for a second press
 
 function make(tag, props = {}, ...children) {
@@ -104,7 +105,7 @@ function meter(key, label) {
 
 function card(id) {
   const c = {
-    name: make('h4', { class: 'model-name', id: `model-name-${id.replace(/[^\w-]/g, '_')}` }),
+    name: make('h4', { class: 'model-name', id: `model-name-${++cardSerial}` }),
     badge: make('span', { class: 'k-label model-badge' }),
     spec: make('span', { class: 'k-meta model-spec' }),
     desc: make('p', { class: 'k-meta model-desc' }),
@@ -273,14 +274,14 @@ function readExtras(force) {
   }
   if (online && (force || now - settingsAt > SETTINGS_EVERY_MS)) {
     settingsAt = now;
-    once('settings', async () => drawSettings(await call('voice_settings')));
+    once('settings', async () => drawSettings(await call('voice_settings'))).catch((err) => console.warn('voice_settings', err));
   } else if (health !== undefined && !online) {
     settingsAt = 0;
     drawSettings(null);
   }
   if (health && (health.downloading_model || hfDownloading)) readHfStatus();
   if (searched && activeId !== renderedActive) {
-    once('hf-view', async () => drawView(await call('hf_view', { activeId })));
+    once('hf-view', async () => drawView(await call('hf_view', { activeId }))).catch((err) => console.warn('hf_view', err));
   }
 }
 
@@ -325,6 +326,7 @@ function drawLive() {
   drawMeter('vram', g ? g.vram_pct : null, g && g.vram_text ? g.vram_text : '--');
   setText(el.gpuName, g ? g.name : 'No GPU counters');
   if (stats.gpu_error) setTip(el.gpuName, stats.gpu_error);
+  else { el.gpuName.removeAttribute('title'); delete el.gpuName.dataset.tip; }
   const m = known ? stats.model : { state: 'checking', text: 'checking', detail: 'Checking the server...' };
   el.modelDot.dataset.state = m.state;
   setText(el.modelName, m.text);
@@ -335,7 +337,7 @@ function drawLive() {
 
 function drawCards(panel) {
   cardsDownloading = panel.downloading;
-  if (!inflight.has('card-act')) setLine(el.note, panel.note, 'k-meta models-note');
+  if (!inflight.has('card-act') && !confirming.size) setLine(el.note, panel.note, 'k-meta models-note');
   setText(el.vramNote, panel.vram_note);
   // The list decides the cards: built again only when its models change (a remove keeps its confirm).
   const ids = panel.cards.map((m) => m.id);
@@ -629,8 +631,9 @@ async function onRowClick(e) {
       el.hfCancel.hidden = true;
       drawHfProgress({ pct: 1, text: `Checking ${repo} on Hugging Face...`, tone: 'accent' });
       try {
-        applyProgress(await call('hf_download', { repo, activeId }));
-        readHfStatus();
+        const r = await call('hf_download', { repo, activeId });
+        applyProgress(r);
+        if (r.downloading) readHfStatus();
       } catch (err) {
         drawHfProgress(null);
         setLine(el.hfStatus, { text: errorText(err), tone: 'bad' }, 'k-meta hf-status');

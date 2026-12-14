@@ -60,8 +60,11 @@ function setAwake(on) {
   else if (!busy) pause();   // a reading on its way pauses when it is back (poll's finally)
 }
 
+// The next reading waits for a pause on its way, so a quick hide and show never closes the query after it.
+let pausing = Promise.resolve();
+
 function pause() {
-  call('system_stats_pause').catch((err) => console.warn('system_stats_pause', err));
+  pausing = call('system_stats_pause').catch((err) => console.warn('system_stats_pause', err));
 }
 
 function schedule(delay = POLL_MS) {
@@ -73,6 +76,7 @@ async function poll() {
   if (busy) return;
   busy = true;
   try {
+    await pausing;
     const stats = await call('system_stats', { health: known ? health : null });
     render(stats);
     window.dispatchEvent(new CustomEvent('kafka:sysstats', { detail: { stats, known } }));

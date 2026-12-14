@@ -151,7 +151,8 @@ pub struct GpuReading {
 
 /// The GPU to show and its numbers, from one collection of the two counters (`(instance name, value)`
 /// pairs) and the adapters DXGI lists. The one shown is the adapter with the most dedicated memory (the
-/// card the voice runs on, not the CPU's integrated graphics); with no DXGI list, the one using the most.
+/// card the voice runs on, not the CPU's integrated graphics) among those the counters report; with none,
+/// the adapter the counters report using the most.
 /// `None` when there is no GPU to read.
 pub fn gpu_reading(
     engines: &[(String, f64)],
@@ -178,15 +179,30 @@ pub fn gpu_reading(
         }
     }
 
-    let (luid, name, total) = match adapters.iter().max_by_key(|a| a.dedicated_bytes) {
+    // The card with the most dedicated memory that the counters know; else whatever adapter the counters
+    // report using the most (a PC whose DXGI list and counters disagree, or a virtual machine's display).
+    let counted = |l: &Luid| used.contains_key(l) || busy.keys().any(|(b, _, _)| b == l);
+    let (luid, name, total) = match adapters
+        .iter()
+        .filter(|a| counted(&a.luid))
+        .max_by_key(|a| a.dedicated_bytes)
+    {
         Some(a) => (
             a.luid,
             a.name.trim().to_string(),
             (a.dedicated_bytes > 0).then_some(a.dedicated_bytes),
         ),
         None => {
-            let (luid, _) = used.iter().max_by(|a, b| a.1.total_cmp(b.1))?;
-            (*luid, "GPU".to_string(), None)
+            let luid = match used.iter().max_by(|a, b| a.1.total_cmp(b.1)) {
+                Some((l, _)) => *l,
+                None => busy.keys().next()?.0,
+            };
+            let named = adapters.iter().find(|a| a.luid == luid);
+            (
+                luid,
+                named.map_or_else(|| "GPU".to_string(), |a| a.name.trim().to_string()),
+                None,
+            )
         }
     };
     let busy_pct = busy
@@ -431,6 +447,13 @@ impl Monitor {
                     r.busy_pct = None;
                 }
                 self.last_gpu = Some(r.clone());
+                if self
+                    .gpu_error
+                    .as_deref()
+                    .is_some_and(|e| e.starts_with("a GPU reading failed"))
+                {
+                    self.gpu_error = None;
+                }
                 Some(r)
             }
             Ok(None) => None,
