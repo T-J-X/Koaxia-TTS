@@ -232,14 +232,15 @@ try {
     $server = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     $tray = Get-ScheduledTask -TaskName $TrayTaskName -ErrorAction SilentlyContinue
     # A task with no trigger can hand back $null for its list: what is counted is the triggers that are there.
-    $serverTriggers = if ($server) { @($server.Triggers | Where-Object { $_ }) } else { @() }
+    # @() round the whole if: a single trigger would come back bare, and a CimInstance has no Count in PowerShell 5.1
+    $serverTriggers = @(if ($server) { $server.Triggers | Where-Object { $_ } })
     $serverAction = if ($server) { @($server.Actions | Where-Object { $_ })[0] } else { $null }
     $serverExe = if ($serverAction) { "$($serverAction.Execute)".Trim([char]34) } else { '' }
     $serverArgs = if ($serverAction) { "$($serverAction.Arguments)" } else { '' }
     $serverCount = $serverTriggers.Count
     Check 'the server task has no trigger and runs the server' ($serverCount -eq 0 -and $serverExe -eq $pythonw -and $serverArgs -like '*kafka_server.py*') `
         "(triggers $serverCount; runs [$serverExe] [$serverArgs])"
-    $trayTriggers = if ($tray) { @($tray.Triggers | Where-Object { $_ }) } else { @() }
+    $trayTriggers = @(if ($tray) { $tray.Triggers | Where-Object { $_ } })
     $trayAction = if ($tray) { @($tray.Actions | Where-Object { $_ })[0] } else { $null }
     $trayExe = if ($trayAction) { "$($trayAction.Execute)".Trim([char]34) } else { '' }
     $trayArgs = if ($trayAction) { "$($trayAction.Arguments)" } else { '' }
@@ -285,6 +286,7 @@ try {
         -not (Test-KeptVenv (Join-Path $root 'no-venv')))
     $half = Join-Path $root 'half'
     New-Item -ItemType Directory -Force -Path $half | Out-Null
+    Write-Stub (Join-Path $half 'kit-version.txt') 'kit-v0.12.2'   # the kit's folder
     Copy-Item -LiteralPath (Join-Path $root 'half-venv') (Join-Path $half 'venv') -Recurse
     Remove-KitCode $half
     Check 'Remove-KitCode removes a half-made venv' (-not (Test-Path (Join-Path $half 'venv')))
