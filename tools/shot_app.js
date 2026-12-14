@@ -22,7 +22,9 @@
  * missing file and any request that would leave the page, and exits 1 if there were any. A screenshot run
  * opens the page with ?shot=1, so the hero stage draws one still frame; the stage must be drawn on the GPU and
  * not be blank (window.__kafkaHero.probe()), and in the ready state every thread round her body must show for at
- * least half its length at rest (window.__kafkaHero.threads()). Last, the page as the app runs it, on
+ * least half its length at rest (window.__kafkaHero.threads()), the threads drawn under her must be partly
+ * hidden by her and the ones over her not at all (depth()), and on the Voice tab her voice must brighten the
+ * threads and the frame pacing must hold (light(), pacing()). Last, the page as the app runs it, on
  * headless Chromium's software WebGL: the hero stage must stand still with the main thread idle.
  * Needs only the playwright package (and its Chromium).
  */
@@ -202,6 +204,42 @@ async function main() {
           }
         }
         console.log(`${label}: ${threads.map((t) => `${t.id} ${Math.round(t.visible * 100)}%`).join(', ')}`);
+      }
+
+      // The depth order: the stretches of the threads round her drawn under her are partly hidden by her, the
+      // ones drawn over her not at all (each against the same stretches drawn over everything)
+      if (state === 'ready') {
+        const depth = await page.evaluate(() => window.__kafkaHero.depth());
+        if (!depth || !(depth.near >= 0.9)) problems.push(`[${label}] threads drawn over her are hidden (${JSON.stringify(depth)})`);
+        else if (!(depth.far <= depth.near - 0.1)) problems.push(`[${label}] threads drawn under her are not hidden by her (${JSON.stringify(depth)})`);
+        else console.log(`${label}: depth: under her ${Math.round(depth.far * 100)}% shows, over her ${Math.round(depth.near * 100)}%`);
+      }
+
+      // Calm at rest, following her voice (the Voice tab, ready): speaking at 0.8 the threads light clearly
+      // more of the stage than at rest, and the frame pacing (the real scheduler against made-up refreshes)
+      // is 30 a second at rest and 60 while she speaks on 60 and 144 Hz screens, holds 30 once capped, caps
+      // only a renderer that cannot keep up while busy, and never caps a healthy one at rest.
+      if (state === 'ready' && tab === 'voice') {
+        const rest = await page.evaluate(() => window.__kafkaHero.light(0));
+        const loud = await page.evaluate(() => window.__kafkaHero.light(0.8));
+        if (!(loud >= rest * 1.15)) problems.push(`[${label}] her voice does not brighten the threads (${rest} -> ${loud} px)`);
+        const pace = (o) => page.evaluate((opts) => window.__kafkaHero.pacing(opts), o);
+        const cases = [
+          ['rest, 60 Hz', { hz: 60, seconds: 4 }, (r) => Math.abs(r.perSecond - 30) <= 2 && !r.capped],
+          ['rest, 144 Hz', { hz: 144, seconds: 4 }, (r) => Math.abs(r.perSecond - 30) <= 2 && !r.capped],
+          ['speaking, 60 Hz', { hz: 60, seconds: 4, voice: 0.8 }, (r) => Math.abs(r.perSecond - 60) <= 2 && !r.capped],
+          ['speaking, 144 Hz', { hz: 144, seconds: 4, voice: 0.8 }, (r) => Math.abs(r.perSecond - 60) <= 3 && !r.capped],
+          ['speaking, 75 Hz', { hz: 75, seconds: 4, voice: 0.8 }, (r) => Math.abs(r.perSecond - 60) <= 3 && !r.capped],
+          ['speaking, capped', { hz: 60, seconds: 4, voice: 0.8, capped: true }, (r) => Math.abs(r.perSecond - 30) <= 2 && r.capped],
+          ['speaking, refreshes 40 ms apart', { hz: 25, seconds: 4, voice: 0.8 }, (r) => r.capped && !r.slow],
+        ];
+        const seen = [];
+        for (const [name, options, ok] of cases) {
+          const r = await pace(options);
+          seen.push(`${name} ${r ? r.perSecond.toFixed(1) : '?'}/s${r && r.capped ? ' capped' : ''}`);
+          if (!r || !ok(r)) problems.push(`[${label}] frame pacing, ${name}: ${JSON.stringify(r)}`);
+        }
+        console.log(`${label}: threads light ${rest} px at rest, ${loud} px speaking; ${seen.join('; ')}`);
       }
       const file = path.join(opts.out, `${label}.png`);
       await page.screenshot({ path: file, animations: 'disabled' });
