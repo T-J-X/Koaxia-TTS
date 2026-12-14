@@ -102,7 +102,7 @@ function Invoke-Page([string]$Page, [string]$Expression) {
     try {
         Wait-Until {
             try {
-                $script:targets = @(Invoke-RestMethod -Uri "http://127.0.0.1:$cdpPort/json/list" -TimeoutSec 2)
+                $script:targets = @(Invoke-RestMethod -Uri "http://127.0.0.1:$cdpPort/json/list" -TimeoutSec 10)
                 $script:target = $script:targets | Where-Object { $_.type -eq 'page' -and $_.url -like "*$Page*" } | Select-Object -First 1
                 [bool]$script:target
             } catch { $script:listError = $_.Exception.Message; $false }
@@ -185,7 +185,9 @@ $env:KAFKA_APP_TEST_PORT = "$port"
 $env:KAFKA_APP_TEST_SERVER_PYTHONW = $venvPythonw
 $env:KAFKA_APP_TEST_SERVER_ARGS = "`"$stub`" --port $port --info `"$info`""
 $env:KAFKA_APP_TEST_SERVER_DIR = $here
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$cdpPort"
+# Reduced motion: the hero stage stands still (it renders WebGL in software on a runner without a GPU, which
+# kept the browser too busy to answer DevTools); this test is about the app's life, not the stage.
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$cdpPort --force-prefers-reduced-motion"
 Write-Host "exe $Exe, stub port $port, DevTools port $cdpPort, data $dataDir"
 
 $failed = $false
@@ -231,6 +233,13 @@ try {
     Assert-True ($b.ExitCode -eq 0) "a second start exits 0 ($($b.ExitCode))"
     Wait-Until { (Read-Log) -match 'showing the window \(the app was started again\)' } 10 'the first app shows its window'
     Wait-Until { Test-WindowShown $a.Id } 30 'the window is on screen'
+    # The cost of the shown window: every WebView2 process's CPU over 10 s (the runner runs no other WebView2).
+    Start-Sleep -Seconds 3
+    $cpu = { (@(Get-Process -Name msedgewebview2 -ErrorAction SilentlyContinue) | ForEach-Object { $_.TotalProcessorTime.TotalSeconds } | Measure-Object -Sum).Sum }
+    $before = & $cpu
+    Start-Sleep -Seconds 10
+    $viewPct = 100.0 * ((& $cpu) - $before) / 10 / [Environment]::ProcessorCount
+    Write-Host ("measure: shown, the WebView2 processes used {0:N1}% CPU over 10 s (reduced motion)" -f $viewPct)
     Wait-Until { (Invoke-Page 'index.html' "window.__TAURI__.core.invoke('app_visibility')") -eq 'shown' } 10 'the page is told it is shown'
     Write-Host 'ok: a second start shows the first window'
     # The tray menu's words, from the host's last poll (every 3.5 s).
