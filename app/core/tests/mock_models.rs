@@ -5,14 +5,18 @@
 use std::fs;
 use std::path::Path;
 
-use kafka_app_core::models::{self, Answer, CATALOG, HfSearch, IDLE_CHIPS, STABILITY_PRESETS};
+use kafka_app_core::models::{self, Answer, HfSearch, IDLE_CHIPS, STABILITY_PRESETS};
 use kafka_app_core::sysstats::{self, GpuReading};
 use serde_json::{Map, Value, json};
 
 const STATES: [&str; 4] = ["ready", "loading", "piper", "offline"];
 
 fn answer(v: &Value) -> Answer {
-    if v.is_null() { Answer::no_answer("connection refused") } else { Answer::reply(200, v.clone()) }
+    if v.is_null() {
+        Answer::no_answer("connection refused")
+    } else {
+        Answer::reply(200, v.clone())
+    }
 }
 
 fn to(v: impl serde::Serialize) -> Value {
@@ -20,17 +24,30 @@ fn to(v: impl serde::Serialize) -> Value {
 }
 
 /// What each command answers in one state, from what the server says in it.
-fn answers(server: &Value, health: Option<&Value>) -> Value {
+fn answers(server: &Value, health: Option<&Value>, last_list: &Value) -> Value {
     let online = !server["models"].is_null();
     let active_id = models::active_id(health);
     let list = &server["models"]["models"];
     let mut out = Map::new();
 
-    out.insert("models_panel".into(), to(models::models_panel(online.then_some(list))));
+    // Offline, the tab shows the last list it read: the previews' ready list.
+    let panel = if online {
+        models::models_panel(Some(list))
+    } else {
+        models::models_offline(Some(last_list))
+    };
+    out.insert("models_panel".into(), to(panel));
 
     // A card's button: the server switches (its list then has that model active), or Remove deletes it.
     let (mut uses, mut removes) = (Map::new(), Map::new());
-    for c in &CATALOG {
+    let ids: Vec<String> = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| m["id"].as_str().unwrap().to_string())
+        .collect();
+    for id in &ids {
+        let id = id.as_str();
         let reply = |f: &dyn Fn(&mut Value)| {
             if !online {
                 return Answer::no_answer("connection refused");
@@ -39,24 +56,24 @@ fn answers(server: &Value, health: Option<&Value>) -> Value {
             for m in l.as_array_mut().unwrap() {
                 f(m);
             }
-            Answer::reply(200, json!({"ok": true, "action": "switched", "model": c.id, "models": l}))
+            Answer::reply(200, json!({"ok": true, "action": "switched", "model": id, "models": l}))
         };
         let switched = reply(&|m| {
-            let me = m["id"] == c.id;
+            let me = m["id"] == id;
             m["active"] = json!(me);
             if me {
                 m["installed"] = json!(true);
                 m["can_delete"] = json!(false);
             }
         });
-        uses.insert(c.id.into(), to(models::model_switched(&switched)));
+        uses.insert(id.into(), to(models::model_switched(&switched)));
         let removed = reply(&|m| {
-            if m["id"] == c.id {
+            if m["id"] == id {
                 m["installed"] = json!(false);
                 m["can_delete"] = json!(false);
             }
         });
-        removes.insert(c.id.into(), to(models::model_removed(&removed)));
+        removes.insert(id.into(), to(models::model_removed(&removed)));
     }
     out.insert("model_use".into(), Value::Object(uses));
     out.insert("model_remove".into(), Value::Object(removes));
@@ -64,7 +81,11 @@ fn answers(server: &Value, health: Option<&Value>) -> Value {
     let vs = &server["voice_settings"];
     out.insert(
         "voice_settings".into(),
-        to(if online { models::voice_settings_view(Some(vs)) } else { models::voice_settings_offline() }),
+        to(if online {
+            models::voice_settings_view(Some(vs))
+        } else {
+            models::voice_settings_offline()
+        }),
     );
     let set = |change: &Value| {
         let mut body = vs.clone();
@@ -81,22 +102,38 @@ fn answers(server: &Value, health: Option<&Value>) -> Value {
     };
     let mut stab = Map::new();
     for (p, _, _) in STABILITY_PRESETS {
-        stab.insert(p.into(), to(models::stability_set(&set(&json!({"consistency": p})), Some(vs))));
+        stab.insert(
+            p.into(),
+            to(models::stability_set(&set(&json!({"consistency": p})), Some(vs))),
+        );
     }
     out.insert("set_stability".into(), Value::Object(stab));
     let mut idle = Map::new();
     for (m, _, _) in IDLE_CHIPS {
-        idle.insert(m.to_string(), to(models::idle_set(&set(&json!({"idle_unload_minutes": m})), Some(vs))));
+        idle.insert(
+            m.to_string(),
+            to(models::idle_set(&set(&json!({"idle_unload_minutes": m})), Some(vs))),
+        );
     }
     out.insert("set_idle_unload".into(), Value::Object(idle));
-    let unloaded = if online { json!({"ok": true, "state": "unloaded", "ended_pid": 4242}) } else { Value::Null };
+    let unloaded = if online {
+        json!({"ok": true, "state": "unloaded", "ended_pid": 4242})
+    } else {
+        Value::Null
+    };
     out.insert("free_vram".into(), to(models::vram_freed(&answer(&unloaded))));
-    out.insert("hardware_line".into(), to(models::hardware_line(online.then_some(&server["hardware"]))));
+    out.insert(
+        "hardware_line".into(),
+        to(models::hardware_line(online.then_some(&server["hardware"]))),
+    );
 
     // Find more voices: the search, a download of the first row that can be downloaded (the mock answers it for
     // any row), its end or its cancel, and Use.
     let mut hf = HfSearch::default();
-    out.insert("hf_search".into(), to(hf.searched(&answer(&server["hf_search"]), &active_id)));
+    out.insert(
+        "hf_search".into(),
+        to(hf.searched(&answer(&server["hf_search"]), &active_id)),
+    );
     let status = answer(&server["hf_status"]);
     out.insert("hf_status".into(), to(hf.clone().status(&status, &active_id)));
     let (mut started, mut done, mut cancelled) = (Map::new(), Map::new(), Map::new());
@@ -125,7 +162,10 @@ fn answers(server: &Value, health: Option<&Value>) -> Value {
         cancelled.insert(repo.clone(), to(h.status(&answer(&ended("cancelled")), &active_id)));
     }
     if !online {
-        started.insert("*".into(), to(hf.clone().download_started(&Answer::no_answer("refused"), &active_id)));
+        started.insert(
+            "*".into(),
+            to(hf.clone().download_started(&Answer::no_answer("refused"), &active_id)),
+        );
     }
     out.insert("hf_download".into(), Value::Object(started));
     out.insert("hf_done".into(), Value::Object(done));
@@ -146,7 +186,10 @@ fn answers(server: &Value, health: Option<&Value>) -> Value {
         used_bytes: s["gpu"]["used_bytes"].as_u64(),
         total_bytes: s["gpu"]["total_bytes"].as_u64(),
     };
-    out.insert("system_stats".into(), to(sysstats::system_stats(s["cpu_pct"].as_f64(), Some(&gpu), health)));
+    out.insert(
+        "system_stats".into(),
+        to(sysstats::system_stats(s["cpu_pct"].as_f64(), Some(&gpu), health)),
+    );
     Value::Object(out)
 }
 
@@ -159,7 +202,11 @@ fn mock_models_answers_are_what_core_computes() {
     let mut want = Map::new();
     for state in STATES {
         let h = &health["states"][state]["health"];
-        want.insert(state.into(), answers(&data["server"][state], (!h.is_null()).then_some(h)));
+        let last = &data["server"]["ready"]["models"]["models"];
+        want.insert(
+            state.into(),
+            answers(&data["server"][state], (!h.is_null()).then_some(h), last),
+        );
     }
     let want = Value::Object(want);
     if std::env::var_os("KAFKA_UPDATE_MOCK").is_some() {
@@ -180,14 +227,21 @@ fn mock_models_answers_are_what_core_computes() {
 fn write(data: &Value) -> String {
     let line = |v: &Value| serde_json::to_string(v).unwrap();
     let mut out = format!("{{\n \"_about\": {},\n \"server\": {{\n", line(&data["_about"]));
-    let server: Vec<String> = STATES.iter().map(|s| format!("  \"{s}\": {}", line(&data["server"][s]))).collect();
+    let server: Vec<String> = STATES
+        .iter()
+        .map(|s| format!("  \"{s}\": {}", line(&data["server"][s])))
+        .collect();
     out += &server.join(",\n");
     out += "\n },\n \"answers\": {\n";
     let answers: Vec<String> = STATES
         .iter()
         .map(|s| {
-            let cmds: Vec<String> =
-                data["answers"][s].as_object().unwrap().iter().map(|(k, v)| format!("   \"{k}\": {}", line(v))).collect();
+            let cmds: Vec<String> = data["answers"][s]
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(k, v)| format!("   \"{k}\": {}", line(v)))
+                .collect();
             format!("  \"{s}\": {{\n{}\n  }}", cmds.join(",\n"))
         })
         .collect();
