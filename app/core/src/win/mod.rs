@@ -1,5 +1,48 @@
-//! Windows-only calls: the mutex and events, the Job Object, the registry, processes, WinVerifyTrust
-//! (C2 and C4 add them here, each in its own file).
+//! Windows-only calls, each in its own file: the app's settings in the registry and the speak mode (C3); the
+//! mutex and events, the Job Object, processes and the tray balloon (C2); WinVerifyTrust (C4).
 
+pub mod instance;
+pub mod job;
+pub mod notify;
+pub mod process;
 pub mod settings;
 pub mod speech;
+pub mod time;
+
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+
+/// `CreateProcess` flag: a console program gets no console window (pythonw needs none either way).
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// `s` as a NUL-terminated UTF-16 string.
+pub(crate) fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// A kernel handle this process owns, closed when dropped. Kernel handles may be used from any thread.
+#[derive(Debug)]
+pub struct OwnedHandle(HANDLE);
+
+// SAFETY: a kernel object handle is a process-wide value; the kernel serialises calls on it.
+unsafe impl Send for OwnedHandle {}
+// SAFETY: as above; nothing here mutates the handle value itself.
+unsafe impl Sync for OwnedHandle {}
+
+impl OwnedHandle {
+    /// Takes `handle` (null or `INVALID_HANDLE_VALUE`: `None`).
+    pub(crate) fn new(handle: HANDLE) -> Option<OwnedHandle> {
+        (!handle.is_null() && handle != windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE)
+            .then_some(OwnedHandle(handle))
+    }
+
+    pub fn raw(&self) -> HANDLE {
+        self.0
+    }
+}
+
+impl Drop for OwnedHandle {
+    fn drop(&mut self) {
+        // SAFETY: the handle is open and owned by this value alone.
+        unsafe { CloseHandle(self.0) };
+    }
+}
