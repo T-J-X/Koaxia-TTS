@@ -264,7 +264,8 @@ The new rainy lace art is in `install/assets` (seven scenes, 1920x1080, each wit
 `_mask.png`; `plate*(1-a) + art*a == art`). Screens to scenes: studio mic, studio_wow finger, studio_health
 exam, studio_models runway (download desk, install walk or balcony).
 
-- A GPU stage (WebGL, 60 fps) with the WPF layer stack: clean plate, her soft shadow, the back half of the
+- A GPU stage (WebGL) running at the screen's refresh rate, at rest and while she speaks (owner, 2026-12-14:
+  120 fps on a 120 Hz screen), with the safety nets for slow and software renderers, and with the WPF layer stack: clean plate, her soft shadow, the back half of the
   threads, Kafka (art through the mask), a rim light in the threads' colour, the front half of the threads,
   near motes. Art fills and is right-aligned.
 - Mouse parallax by depth in art px (Plate 4, Shade 6, Dust 7, Aura/Back/Fig/Front 11, Near 20); nearer
