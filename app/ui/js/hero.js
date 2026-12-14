@@ -48,18 +48,20 @@ export function init(stageEl) {
   lens = (stage.parentElement && stage.parentElement.querySelector('.lens')) || null;
   const shot = new URLSearchParams(location.search).has('shot');
   try {
-    gpu = new Stage(stage, { lens, still: shot, onFail: toPicture });
+    gpu = new Stage(stage, { lens, still: shot, onFail: toPicture, onStill: () => setLens('', 'picture') });
   } catch (err) {
     console.warn('hero: the stage is drawn as a still picture:', err.message);
     gpu = null;
   }
-  if (gpu) setLens('none', 'gpu');
+  if (gpu && gpu.glass) setLens('none', 'gpu');
   else setLens('', 'picture');
   if (shot) {
     window.__kafkaHero = {
       probe: () => (gpu ? gpu.probe() : { mode: 'image', scene: shown }),
       // A still frame of her speaking at this level (0..1), for the shots of the rest-to-voice range
       voice: (level) => gpu && gpu.showStillVoice(level),
+      // How much of each thread shows in the still frame (tools/shot_app.js checks the threads round her)
+      threads: () => (gpu ? gpu.threadVisibility() : []),
     };
   }
 }
@@ -134,11 +136,6 @@ export function resume() {
   paused = false;
   document.body.classList.remove('is-asleep');
   if (gpu) gpu.resume();
-}
-
-/** An in-app "reduce motion" setting: false keeps the stage still (the Windows setting is followed anyway). */
-export function setMotion(on) {
-  if (gpu) gpu.setMotion(on);
 }
 
 export function isPaused() {
