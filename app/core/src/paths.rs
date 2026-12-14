@@ -13,6 +13,14 @@ pub const QUIT_FLAG: &str = "app-quit.flag";
 pub const BRIDGE_LOG: &str = "bridge.log";
 /// The server's lexicon, in the install folder's `server` folder (Edit lexicon opens it).
 pub const LEXICON: &str = "lexicon.txt";
+/// The server's record of load tries that did not end well (`server/kafkatts/httpd.py`), in its state folder
+/// (the data folder: `kafka_server.py` keeps it beside its log): removed when the server is started on
+/// purpose, so that it loads at once (`Clear-LoadTries`).
+pub const RESTARTS_FILE: &str = "restarts.txt";
+/// `app.log` is moved to `app.log.1` when it grows past this (`Write-AppLog`).
+pub const APP_LOG_LIMIT: u64 = 200_000;
+/// What the flag file says (`Set-AppQuitFlag`); only its presence matters.
+const QUIT_FLAG_TEXT: &str = "opening it starts the voice again";
 
 /// `%LOCALAPPDATA%\KafkaTTS` from the environment (the home folder when LOCALAPPDATA is not set, as
 /// `kafka_tray.py` does).
@@ -47,6 +55,82 @@ pub fn quit_flag(data_dir: &Path) -> PathBuf {
     data_dir.join(QUIT_FLAG)
 }
 
+/// `Set-AppQuitFlag`: leaves the flag, so that nothing starts the server again until the app is opened.
+/// `stamp` is when, as text.
+pub fn set_quit_flag(data_dir: &Path, stamp: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(data_dir)?;
+    std::fs::write(quit_flag(data_dir), format!("True Kafka TTS was quit at {stamp}; {QUIT_FLAG_TEXT}\r\n"))
+}
+
+/// `Clear-AppQuitFlag`: opening the app asks for the voice again. No flag is not an error.
+pub fn clear_quit_flag(data_dir: &Path) -> std::io::Result<()> {
+    remove_if_there(&quit_flag(data_dir))
+}
+
+/// `Clear-LoadTries`: the server loads at once when started on purpose.
+pub fn clear_load_tries(data_dir: &Path) -> std::io::Result<()> {
+    remove_if_there(&data_dir.join(RESTARTS_FILE))
+}
+
+fn remove_if_there(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// `Write-AppLog`: one line, `<stamp> <text>`, CRLF, appended to `log`; a log over [`APP_LOG_LIMIT`] is
+/// moved to `<log>.1` first (replacing the one there).
+pub fn append_log(log: &Path, stamp: &str, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    // The app logs from several threads: one rotation and one line at a time.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(dir) = log.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    if std::fs::metadata(log).map(|m| m.len() > APP_LOG_LIMIT).unwrap_or(false) {
+        let mut old = log.as_os_str().to_owned();
+        old.push(".1");
+        // A log that cannot be moved (app.log.1 held open) still takes the line.
+        let _ = std::fs::rename(log, PathBuf::from(old));
+    }
+    // One line, whatever the text holds.
+    let text = text.replace(['\r', '\n'], " ");
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(log)?;
+    file.write_all(format!("{stamp} {text}\r\n").as_bytes())
+}
+
+/// Local time as the logs write it, `yyyy-MM-dd HH:mm:ss` (UTC where the local time is not known).
+pub fn log_stamp() -> String {
+    #[cfg(windows)]
+    {
+        crate::win::time::local_stamp()
+    }
+    #[cfg(not(windows))]
+    {
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        utc_stamp(secs)
+    }
+}
+
+/// `yyyy-MM-dd HH:mm:ss` for seconds since 1970 (UTC).
+pub fn utc_stamp(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    // Days to a civil date (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}", rem / 3600, rem / 60 % 60, rem % 60)
+}
+
 pub fn bridge_log(data_dir: &Path) -> PathBuf {
     data_dir.join(BRIDGE_LOG)
 }
@@ -69,6 +153,52 @@ mod tests {
         assert_eq!(dir, base.join("KafkaTTS"));
         assert_eq!(app_log(&dir), base.join("KafkaTTS").join("app.log"));
         assert_eq!(quit_flag(&dir), base.join("KafkaTTS").join("app-quit.flag"));
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("kafka-paths-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn the_quit_flag_is_set_and_cleared() {
+        let dir = scratch("flag");
+        assert!(!quit_flag(&dir).exists());
+        clear_quit_flag(&dir).unwrap(); // nothing there: fine
+        set_quit_flag(&dir, "2026-12-11 10:00:00").unwrap();
+        assert!(quit_flag(&dir).is_file());
+        let text = std::fs::read_to_string(quit_flag(&dir)).unwrap();
+        assert!(text.starts_with("True Kafka TTS was quit at 2026-12-11 10:00:00;") && text.ends_with("\r\n"));
+        clear_quit_flag(&dir).unwrap();
+        assert!(!quit_flag(&dir).exists());
+        std::fs::write(dir.join(RESTARTS_FILE), "x").unwrap();
+        clear_load_tries(&dir).unwrap();
+        assert!(!dir.join(RESTARTS_FILE).exists());
+        clear_load_tries(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_log_rotates_past_200_kb() {
+        let dir = scratch("log");
+        let log = app_log(&dir);
+        append_log(&log, "2026-12-11 10:00:00", "first\r\nline").unwrap();
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "2026-12-11 10:00:00 first  line\r\n");
+        std::fs::write(&log, vec![b'x'; APP_LOG_LIMIT as usize]).unwrap();
+        append_log(&log, "s", "still one file").unwrap(); // at the limit, not past it
+        assert!(!dir.join("app.log.1").exists());
+        append_log(&log, "s", "now two").unwrap();
+        assert!(dir.join("app.log.1").exists());
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "s now two\r\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn utc_stamps() {
+        assert_eq!(utc_stamp(0), "1970-01-01 00:00:00");
+        assert_eq!(utc_stamp(951_782_400), "2000-02-29 00:00:00");
+        assert_eq!(utc_stamp(1_796_986_799), "2026-12-11 10:59:59");
     }
 
     #[test]

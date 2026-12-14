@@ -153,6 +153,8 @@ function wireWindow() {
   // visibility, or the host saying the window was hidden to the tray or minimised.
   document.addEventListener('visibilitychange', () => wake(document.visibilityState === 'visible'));
   listen('app://visibility', (v) => wake(v === 'shown'));
+  // Started hidden in the tray (--minimized): the host said so before this page listened.
+  call('app_visibility').then((v) => { if (v === 'hidden') wake(false); }).catch(() => {});
 }
 
 function wake(on) {
