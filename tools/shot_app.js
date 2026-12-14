@@ -217,9 +217,9 @@ async function main() {
       }
 
       // Calm at rest, following her voice (the Voice tab, ready): speaking at 0.8 the threads light clearly
-      // more of the stage than at rest, and the frame pacing (the real scheduler against made-up refreshes)
-      // is 30 a second at rest and 60 while she speaks on 60 and 144 Hz screens, holds 30 once capped, caps
-      // only a renderer that cannot keep up while busy, and never caps a healthy one at rest.
+      // more of the stage than at rest. The frame pacing (the real scheduler against made-up refreshes,
+      // owner 2026-12-14): one frame per refresh at 60, 75, 120 and 144 Hz, at rest and speaking, never
+      // capped; 30 a second once capped; a renderer that cannot keep up (frames 35 or 40 ms apart) caps.
       if (state === 'ready' && tab === 'voice') {
         const rest = await page.evaluate(() => window.__kafkaHero.light(0));
         const loud = await page.evaluate(() => window.__kafkaHero.light(0.8));
@@ -227,18 +227,21 @@ async function main() {
         else if (!(loud >= rest * 1.15)) problems.push(`[${label}] her voice does not brighten the threads (${rest} -> ${loud} px)`);
         const pace = (o) => page.evaluate((opts) => window.__kafkaHero.pacing(opts), o);
         const cases = [
-          ['rest, 60 Hz', { hz: 60, seconds: 4 }, (r) => Math.abs(r.perSecond - 30) <= 2 && !r.capped],
-          ['rest, 144 Hz', { hz: 144, seconds: 4 }, (r) => Math.abs(r.perSecond - 30) <= 2 && !r.capped],
-          ['speaking, 60 Hz', { hz: 60, seconds: 4, voice: 0.8 }, (r) => Math.abs(r.perSecond - 60) <= 2 && !r.capped],
-          ['speaking, 144 Hz', { hz: 144, seconds: 4, voice: 0.8 }, (r) => Math.abs(r.perSecond - 60) <= 3 && !r.capped],
-          ['speaking, 75 Hz', { hz: 75, seconds: 4, voice: 0.8 }, (r) => Math.abs(r.perSecond - 60) <= 3 && !r.capped],
-          // a 60 Hz screen refreshing a little fast never drops a frame
-          ['speaking, 60.05 Hz for 60 s', { hz: 60.05, seconds: 60, voice: 0.8 }, (r) => r.perSecond >= 60.04 && !r.capped],
-          // one stall (a scene's upload while busy) does not cap a healthy renderer
+          ['rest, 60 Hz', { hz: 60, seconds: 4 }, (r) => Math.abs(r.perSecond - 60) <= 1 && !r.capped],
+          ['speaking, 60 Hz', { hz: 60, seconds: 4, voice: 0.8 }, (r) => Math.abs(r.perSecond - 60) <= 1 && !r.capped],
+          ['rest, 75 Hz', { hz: 75, seconds: 4 }, (r) => Math.abs(r.perSecond - 75) <= 1 && !r.capped],
+          ['speaking, 75 Hz', { hz: 75, seconds: 4, voice: 0.8 }, (r) => Math.abs(r.perSecond - 75) <= 1 && !r.capped],
+          ['rest, 120 Hz', { hz: 120, seconds: 4 }, (r) => Math.abs(r.perSecond - 120) <= 1 && !r.capped],
+          ['speaking, 120 Hz', { hz: 120, seconds: 4, voice: 0.8 }, (r) => Math.abs(r.perSecond - 120) <= 1 && !r.capped],
+          ['rest, 144 Hz', { hz: 144, seconds: 4 }, (r) => Math.abs(r.perSecond - 144) <= 1 && !r.capped],
+          ['speaking, 144 Hz', { hz: 144, seconds: 4, voice: 0.8 }, (r) => Math.abs(r.perSecond - 144) <= 1 && !r.capped],
+          // one stall (a scene's upload) does not cap a healthy renderer
           ['speaking, 60 Hz, one stall', { hz: 60, seconds: 4, voice: 0.8, stallMs: 400 }, (r) => !r.capped],
-          ['speaking, capped', { hz: 60, seconds: 4, voice: 0.8, capped: true }, (r) => Math.abs(r.perSecond - 30) <= 2 && r.capped],
+          ['speaking, 144 Hz, capped', { hz: 144, seconds: 4, voice: 0.8, capped: true }, (r) => Math.abs(r.perSecond - 30) <= 1 && r.capped],
+          ['rest, 60 Hz, capped', { hz: 60, seconds: 4, capped: true }, (r) => Math.abs(r.perSecond - 30) <= 1 && r.capped],
           // the watchdog sets the cap itself: starts uncapped, ends capped, drawing every refresh (about 29/s)
           ['speaking, refreshes 35 ms apart', { hz: 1000 / 35, seconds: 4, voice: 0.8 }, (r) => r.capped && !r.slow && Math.abs(r.perSecond - 1000 / 35) <= 1.5],
+          ['rest, refreshes 35 ms apart', { hz: 1000 / 35, seconds: 4 }, (r) => r.capped && !r.slow],
           ['speaking, refreshes 40 ms apart', { hz: 25, seconds: 4, voice: 0.8 }, (r) => r.capped && !r.slow],
         ];
         const seen = [];
