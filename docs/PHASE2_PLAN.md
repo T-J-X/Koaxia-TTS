@@ -24,7 +24,26 @@ Not in phase 2 (later, on purpose):
   engines and models are there, and a new engine runs in its own process until its licence is checked.
 - The named pipe (`RUST_PLAN.md` section 3). Its point is closing the loopback TCP port, and the port stays
   open while `supervisor.py` serves HTTP. It goes in with the step that moves `/speak` into the host.
-- Porting supervisor routes to Rust, and ONNX models in-process (phase 3).
+- Porting supervisor routes to Rust, and ONNX models in-process: the R clusters below, after 0.13.0's app.
+
+## After phase 2: everything in Rust that can be (owner, 2026-12-14)
+
+The owner wants a full Rust build: everything in Rust that can be. Phase 2 (0.13.0) moves the app; these
+clusters move the rest, in this order, each behind a switch until the owner's live checks pass, so 0.13.0 is
+not put at risk.
+
+| # | Cluster | What moves to Rust | What stays, and why |
+| :-- | :-- | :-- | :-- |
+| R1 | Supervisor in Rust | `supervisor.py`, `models.py`, `hardware.py`, `guard.py`, the lexicon and text rules it applies, `launch.py`: the HTTP API on 127.0.0.1:41729, worker lifecycle (Job Object, park, idle, swap), the Piper fallback relay, Hugging Face search and downloads. `True Kafka TTS.exe --server` runs it headless, so `start-server.cmd` and the task can start it without the window | The model worker (`httpd.py`, `backends.py`, `luxtts.py`, `streaming.py`): PyTorch and the Qwen CUDA graphs |
+| R2 | Named pipe transport | Bridge to host over `\\.\pipe\KafkaTTS` with an ACL for the signed-in user, same frame format (`RUST_PLAN.md` section 3); then the TCP port closes to everything but `/health` | Nothing |
+| R3 | Installer logic in the exe | The install, clean reinstall, signing, SAPI registration and uninstall steps become `True Kafka TTS.exe --install` / `--uninstall` | `get-kafka.ps1`: the one-line bootstrap must be PowerShell, the only thing on a stock PC that can download and start the installer |
+| R4 | LuxTTS in-process | LuxTTS exported to ONNX, run with `ort` inside the host on GPU or CPU (`RUST_PLAN.md` phase 3, section 5) | Qwen3-TTS until a native or ONNX path matches the Python one's speed |
+| R5 | Piper-class voice | A Piper-class ONNX voice through `ort` | espeak-ng phonemizer (GPL-3.0) stays in its own process, or is replaced by a non-GPL phonemizer |
+
+- R1's contract: the existing HTTP tests in `server/tests` (`test_httpd.py`, `test_supervisor.py`,
+  `test_guard.py`, `test_memory.py`, `test_hardware_hf.py`) run against both supervisors, Python and Rust,
+  and both must pass before the switch's default changes.
+- The SoVITS engine (above) plugs into whichever supervisor is current, as data.
 
 ## Layout
 
@@ -276,6 +295,9 @@ exam, studio_models runway (download desk, install walk or balcony).
   authored and committed as TJX, with `git filter-repo` limited to the phase branch's own commits, force-push
   the phase branch once, empty that file, and check `python tools/hygiene.py origin/main HEAD` is clean of
   known commits before PR #12 leaves draft.
+- 0.13.0 also waits on the follow-ups to C8's first audit (`docs/PHASE2_PARITY.md`): the hero's 60/30 fps cap,
+  speech going on after Alt+F4, hiding with no tray icon, the update check lost after a minimised start,
+  Ctrl+R reloading the page, and the rest each owning cluster fixes before or after its merge.
 - Carried items: the composer's text caret keeps blinking while the window is hidden (stop it with the
   rest of the motion).
 - Format the whole Rust tree once (`cargo fmt`, with a `rustfmt.toml` for the 120-column style) and add
