@@ -7,9 +7,9 @@ name: app
 on:
   push:
     branches: [main]
-    paths: ["app/**", "install/assets/**", "install/tests/test_version_rule.py", "tools/shot_app.js", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "install/assets/**", "install/tests/test_version_rule.py", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   pull_request:
-    paths: ["app/**", "install/assets/**", "install/tests/test_version_rule.py", "tools/shot_app.js", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "install/assets/**", "install/tests/test_version_rule.py", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -146,6 +146,15 @@ jobs:
           if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; throw 'the speak mode did not finish' }
           if ($p.ExitCode -notin 10, 11) { throw "speaking with a missing voice exited with $($p.ExitCode)" }
           "speak mode exit codes: 12, $($p.ExitCode)"
+      - name: Rounded transparent window (the desktop shows in its corners) and its idle cost
+        shell: powershell
+        run: ./tools/app_window_check.ps1 -Exe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -OutDir "$env:RUNNER_TEMP\app-window"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: app-window
+          path: ${{ runner.temp }}/app-window/*.png
+          if-no-files-found: ignore
       - name: Name the exe
         shell: powershell
         run: |

@@ -20,8 +20,23 @@ fn main() {
         .plugin(stay_on_the_app())
         .plugin(commands::voice::plugin())
         .invoke_handler(commands::handler())
-        .run(tauri::generate_context!())
+        .run(context())
         .expect("True Kafka TTS could not start its window");
+}
+
+/// The app's context. The main window is transparent round its rounded shell (`tauri.conf.json`). With
+/// `KAFKA_TEST_OPAQUE_WINDOW=1` (only Windows CI sets it, to compare the idle cost) it starts opaque with the
+/// native shadow instead, as before the window was rounded.
+fn context() -> tauri::Context<tauri::Wry> {
+    let mut context = tauri::generate_context!();
+    if std::env::var_os("KAFKA_TEST_OPAQUE_WINDOW").is_some_and(|v| v == "1") {
+        for window in &mut context.config_mut().app.windows {
+            window.transparent = false;
+            window.shadow = true;
+            window.background_color = Some(tauri::utils::config::Color(7, 10, 20, 255));
+        }
+    }
+    context
 }
 
 /// The window only ever shows the app's own pages: a link that would take it elsewhere is refused (links

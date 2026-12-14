@@ -74,9 +74,10 @@ html { scrollbar-color: rgba(139, 168, 224, 0.42) transparent; scrollbar-width: 
 ::-webkit-scrollbar-thumb:hover { background-color: rgba(62, 230, 255, 0.67); }
 ::selection { background: rgba(155, 77, 255, 0.55); color: #fff; }
 
+/* Every window is transparent round its .shell (owner, 2026-12-14: rounded like the WPF app). */
+html, body { background: transparent; }
 body {
   margin: 0;
-  background: var(--void);
   color: var(--text);
   font: 400 13px/1.55 var(--mono);
   -webkit-font-smoothing: antialiased;
@@ -92,6 +93,25 @@ img { -webkit-user-drag: none; user-select: none; }
 
 :focus { outline: none; }
 :focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
+/* ---- The window's shell: a rounded glass pane inside a transparent margin (the WPF window's Border:
+   Margin 12, CornerRadius 20, a #483EE6FF hairline, a soft drop shadow). Everything in it is clipped to its
+   corners. The native window is transparent and has no shadow of its own (tauri.conf.json). ---- */
+:root { --shell-margin: 12px; --shell-radius: 20px; }
+.shell {
+  position: absolute; inset: var(--shell-margin);
+  overflow: hidden; isolation: isolate;
+  border-radius: var(--shell-radius);
+  background: var(--shell);
+  /* The shadow ends inside the 12px margin (blur and offset sum to 12), so no edge is cut off by the window. */
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 3px 9px rgba(0, 0, 0, 0.55);
+}
+/* The hairline, over everything in the shell. */
+.shell::after {
+  content: ""; position: absolute; inset: 0; z-index: 50; pointer-events: none;
+  border: 1px solid rgba(62, 230, 255, 0.28); border-radius: inherit;
+}
+@media (forced-colors: active) { .shell::after { border-color: CanvasText; } }
 
 .sr-only {
   position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
