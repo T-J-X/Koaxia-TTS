@@ -533,7 +533,8 @@ export class Stage {
     const busy = lively && !this.capped;
     const budget = busy ? 1000 / 60 : 1000 / 30;
     // Frames are due at even steps of the budget (not at whole refreshes after it), so a 75 or 144 Hz
-    // screen gets 60 a second on average, not 75 or 72
+    // screen gets 60 a second on average, not 75 or 72. A step is never more than a budget after the last
+    // frame drawn, so a screen refreshing slightly fast (60.05 Hz) never drifts past one.
     const due = Math.min(this.due, this.last + budget);
     if (now >= due - 1) {
       const interval = now - this.last;
@@ -561,8 +562,9 @@ export class Stage {
   /** The watchdog, for a GPU path that is really the CPU which the context flag and the renderer's name did
    *  not give away.
    *  - The rate cap: over the last 40 frames drawn back to back at the busy rate (60 a second), if they come
-   *    more than CAP_FRAME_MS apart on average (under 40 a second), the stage keeps to the rest rate (30 a
-   *    second) from then on. Frames at the rest rate never count towards it.
+   *    more than CAP_FRAME_MS apart (the median, so one stall such as a scene's upload does not count;
+   *    under 40 a second), the stage keeps to the rest rate (30 a second) from then on. Frames at the rest
+   *    rate never count towards it.
    *  - Standing still: if the last 60 frames drawn come more than SLOW_FRAME_MS apart (median), or a frame
    *    really costs over SLOW_COST_MS (median of five of the first 150 frames), the stage stands still from
    *    then on, one frame per change, and leaves the glass to the CSS blur. */
@@ -582,8 +584,7 @@ export class Stage {
         Math.round(cost), Math.round(apart));
       this.leaveGlass();
       this.kick(true);
-    } else if (!this.capped && this.fastIntervals.length === 40
-      && this.fastIntervals.reduce((a, b) => a + b, 0) / 40 > CAP_FRAME_MS) {
+    } else if (!this.capped && this.fastIntervals.length === 40 && median(this.fastIntervals) > CAP_FRAME_MS) {
       this.capped = true;
     }
   }
@@ -1103,7 +1104,7 @@ export class Stage {
         shown += Stage.changedPixels(this.readStill({ only: index, layer }), scene0);
         whole += Stage.changedPixels(this.readStill({ only: index, layer, allFront: true }), scene0);
       });
-      return whole ? shown / whole : 0;
+      return whole ? shown / whole : null;
     };
     const out = { far: share('far'), near: share('near') };
     this.frame(0);
@@ -1123,12 +1124,14 @@ export class Stage {
 
   /** For the screenshot tool, the frame pacing: runs the real scheduler (tick) against a screen refreshing
    *  `hz` times a second for `seconds`, at a voice level, without drawing, and says how many frames it drew
-   *  a second and whether it ended capped. `slowMs`: each refresh arrives this late (a slow renderer).
+   *  a second and whether it ended capped. `slowMs`: each refresh arrives this late (a slow renderer);
+   *  `stallMs`: one refresh a second in arrives this late (a stall).
    *  Leaves the stage as it was. */
-  pacing({ hz = 60, seconds = 2, voice = 0, capped = false, slowMs = 0 } = {}) {
+  pacing({ hz = 60, seconds = 2, voice = 0, capped = false, slowMs = 0, stallMs = 0 } = {}) {
     const keep = {};
     for (const key of ['voice', 'voiceTarget', 'capped', 'slow', 'intervals', 'fastIntervals', 'costs', 'drawn',
-      'last', 'due', 'wasBusy', 'pointerAt', 'under', 'tilt', 'tiltTarget', 'shot']) keep[key] = this[key];
+      'last', 'due', 'wasBusy', 'pointerAt', 'under', 'tilt', 'tiltTarget', 'shot', 'raf'])
+      keep[key] = this[key];
     const frame = this.frame;
     const watch = this.leaveGlass;
     let frames = 0;
@@ -1137,22 +1140,27 @@ export class Stage {
     Object.assign(this, {
       voice, voiceTarget: voice, capped, slow: false, intervals: [], fastIntervals: [], costs: [0, 0, 0, 0, 0],
       drawn: 0, wasBusy: false, pointerAt: -Infinity, under: null, tilt: [0, 0], tiltTarget: [0, 0], shot: false,
-      simulating: true,
+      simulating: true, last: 0, due: 0,
     });
-    let now = 0;
-    this.last = 0;
-    this.due = 0;
-    const step = 1000 / hz + slowMs;
-    while (now < seconds * 1000) {
-      now += step;
-      this.tick(now);
+    try {
+      let now = 0;
+      const step = 1000 / hz + slowMs;
+      let stalled = !stallMs;
+      while (now < seconds * 1000) {
+        now += step;
+        if (!stalled && now > 1000) {   // one refresh a second in comes stallMs late
+          now += stallMs;
+          stalled = true;
+        }
+        this.tick(now);
+      }
+      return { perSecond: frames / seconds, capped: this.capped, slow: this.slow };
+    } finally {
+      this.frame = frame;
+      this.leaveGlass = watch;
+      this.simulating = false;
+      Object.assign(this, keep);
     }
-    const out = { perSecond: frames / seconds, capped: this.capped, slow: this.slow };
-    this.frame = frame;
-    this.leaveGlass = watch;
-    this.simulating = false;
-    Object.assign(this, keep);
-    return out;
   }
 
   /** For the screenshot tool: draws a frame now and says what is on the canvas (read back in the same

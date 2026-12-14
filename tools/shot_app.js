@@ -210,7 +210,8 @@ async function main() {
       // ones drawn over her not at all (each against the same stretches drawn over everything)
       if (state === 'ready') {
         const depth = await page.evaluate(() => window.__kafkaHero.depth());
-        if (!depth || !(depth.near >= 0.9)) problems.push(`[${label}] threads drawn over her are hidden (${JSON.stringify(depth)})`);
+        if (!depth || depth.near === null || depth.far === null) problems.push(`[${label}] no thread round her to measure the depth order on`);
+        else if (!(depth.near >= 0.9)) problems.push(`[${label}] threads drawn over her are hidden (${JSON.stringify(depth)})`);
         else if (!(depth.far <= depth.near - 0.1)) problems.push(`[${label}] threads drawn under her are not hidden by her (${JSON.stringify(depth)})`);
         else console.log(`${label}: depth: under her ${Math.round(depth.far * 100)}% shows, over her ${Math.round(depth.near * 100)}%`);
       }
@@ -222,7 +223,8 @@ async function main() {
       if (state === 'ready' && tab === 'voice') {
         const rest = await page.evaluate(() => window.__kafkaHero.light(0));
         const loud = await page.evaluate(() => window.__kafkaHero.light(0.8));
-        if (!(loud >= rest * 1.15)) problems.push(`[${label}] her voice does not brighten the threads (${rest} -> ${loud} px)`);
+        if (!(rest > 0)) problems.push(`[${label}] the threads light nothing to measure`);
+        else if (!(loud >= rest * 1.15)) problems.push(`[${label}] her voice does not brighten the threads (${rest} -> ${loud} px)`);
         const pace = (o) => page.evaluate((opts) => window.__kafkaHero.pacing(opts), o);
         const cases = [
           ['rest, 60 Hz', { hz: 60, seconds: 4 }, (r) => Math.abs(r.perSecond - 30) <= 2 && !r.capped],
@@ -230,6 +232,10 @@ async function main() {
           ['speaking, 60 Hz', { hz: 60, seconds: 4, voice: 0.8 }, (r) => Math.abs(r.perSecond - 60) <= 2 && !r.capped],
           ['speaking, 144 Hz', { hz: 144, seconds: 4, voice: 0.8 }, (r) => Math.abs(r.perSecond - 60) <= 3 && !r.capped],
           ['speaking, 75 Hz', { hz: 75, seconds: 4, voice: 0.8 }, (r) => Math.abs(r.perSecond - 60) <= 3 && !r.capped],
+          // a 60 Hz screen refreshing a little fast never drops a frame
+          ['speaking, 60.05 Hz for 60 s', { hz: 60.05, seconds: 60, voice: 0.8 }, (r) => r.perSecond >= 60.04 && !r.capped],
+          // one stall (a scene's upload while busy) does not cap a healthy renderer
+          ['speaking, 60 Hz, one stall', { hz: 60, seconds: 4, voice: 0.8, stallMs: 400 }, (r) => !r.capped],
           ['speaking, capped', { hz: 60, seconds: 4, voice: 0.8, capped: true }, (r) => Math.abs(r.perSecond - 30) <= 2 && r.capped],
           ['speaking, refreshes 40 ms apart', { hz: 25, seconds: 4, voice: 0.8 }, (r) => r.capped && !r.slow],
         ];
