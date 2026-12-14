@@ -104,6 +104,24 @@ function showCaption() {
   $('studio-caption').textContent = kitVersion ? `${caption}  ${DOT}  ${kitVersion}` : caption;
 }
 
+/** Marks each scrollable panel that has more below (.has-more fades its foot), on scroll and on resize. */
+function wirePanelCues() {
+  const panels = TABS.map((t) => $(`panel-${t.module.id}`));
+  const cue = (panel) => panel.classList.toggle('has-more', panel.scrollHeight - panel.scrollTop - panel.clientHeight > 2);
+  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => panels.forEach(cue)) : null;
+  for (const panel of panels) {
+    panel.addEventListener('scroll', () => cue(panel), { passive: true });
+    if (observer) {
+      observer.observe(panel);
+      for (const child of panel.children) observer.observe(child);
+    }
+    new MutationObserver(() => {
+      cue(panel);
+      if (observer) for (const child of panel.children) observer.observe(child);
+    }).observe(panel, { childList: true, subtree: true });
+  }
+}
+
 function wireTabs() {
   const bar = $('tabbar');
   bar.addEventListener('click', (e) => {
@@ -414,6 +432,7 @@ async function boot() {
   });
   const frameApi = { call, refresh, savePlayerName, voiceInfo };
   for (const tab of TABS) tab.module.mount($(`panel-${tab.module.id}`), frameApi);
+  wirePanelCues();
 
   const wanted = tabIndex(new URLSearchParams(location.search).get('tab') || 'voice');
   selectTab(wanted < 0 ? 0 : wanted);
