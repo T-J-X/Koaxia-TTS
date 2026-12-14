@@ -312,13 +312,13 @@ fn saved_player_name() -> Option<String> {
 
 /// The Kafka voice's name: its token's (`TokenKey`) default value.
 #[cfg(windows)]
-fn voice_name() -> String {
+pub(super) fn voice_name() -> String {
     use kafka_app_core::win::settings;
     settings::voice_name(&settings::token_key())
 }
 
 #[cfg(not(windows))]
-fn voice_name() -> String {
+pub(super) fn voice_name() -> String {
     speech::DEFAULT_VOICE_NAME.into()
 }
 
