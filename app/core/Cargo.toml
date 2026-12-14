@@ -11,6 +11,7 @@ name = "kafka_app_core"
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+fancy-regex = { version = "0.14", default-features = false, features = ["std", "unicode", "perf"] }
 
 # The Windows calls in core/src/win. `windows`: SAPI for the speak mode, the audio peak meter, the registry
 # (settings.rs). `windows-sys`: the host's mutex and events, the Job Object, processes and command lines, the
