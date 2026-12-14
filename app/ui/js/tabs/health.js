@@ -120,6 +120,8 @@ export function mount(panel, frameApi) {
     showModel(e.detail.health);
   });
   window.addEventListener('kafka:refresh', () => { if (open) check(); });
+  // The real port before the checks answer (the server's may not be the default).
+  api.call('app_info').then((app) => { if (app.port) setText(el.pipeline, pipeline(app.port)); }).catch(() => {});
 }
 
 /** The tab opens: run the checks again (the voice may have been installed or removed since). */
@@ -155,12 +157,12 @@ function showTier(colour) {
   });
 }
 
-/** The GPU tier names the server's model ("Qwen 1.7B Neural", "LuxTTS"); the WPF words until it answers. */
+/** The GPU tier names the server's model ("Qwen 1.7B Neural", "LuxTTS"); the WPF words while none answers. */
 function showModel(health) {
   const name = health && typeof health.model_name === 'string' ? health.model_name.trim() : '';
   TIERS.forEach((tier, i) => {
-    if (!tier.model || !name) return;
-    setText(el.tiers[i].querySelector('.tier-text'), `${name} on the NVIDIA GPU. Blue-violet ring.`);
+    if (!tier.model) return;
+    setText(el.tiers[i].querySelector('.tier-text'), name ? `${name} on the NVIDIA GPU. Blue-violet ring.` : tier.text);
   });
 }
 
@@ -179,9 +181,14 @@ async function check() {
     } catch (err) {
       setText(el.summary, `The checks did not run: ${errorText(err)}`);
       el.summary.className = 'k-meta health-summary tone-warn';
+      // Nothing of the last run stays: no tick, no detail, no hint.
       for (const row of el.rows) {
         row.dataset.level = 'none';
+        row.querySelector('.check-mark path').setAttribute('d', MARKS.pending);
         setText(row.querySelector('.check-word'), `${WORDS.none}: `);
+        setText(row.querySelector('.check-detail'), '');
+        setText(row.querySelector('.check-fix'), '');
+        delete row.dataset.tip;
       }
     } finally {
       el.list.setAttribute('aria-busy', 'false');
