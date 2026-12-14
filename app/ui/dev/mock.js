@@ -103,6 +103,13 @@ const CHECKS = {
   },
 };
 
+// The Models tab's and the live readout's answers in each state, made by the app's own code from what the server
+// would say (checked by app/core/tests/mock_models.rs). Answers for one model or repo fall back to the first.
+const modelsData = fetch(new URL('./models.json', import.meta.url)).then((r) => r.json());
+const models = async () => (await modelsData).answers[state];
+const pick = (map, key) => (key in map ? map[key] : Object.values(map)[0]);
+const hfMock = { repo: null, cancelled: false };   // the download a preview started
+
 // Server routes: 'METHOD /path' -> (body, query) => body. Missing: the call throws.
 const ROUTES = {};
 
@@ -268,6 +275,38 @@ const ANSWERS = {
     log.tools.push(tool);
     return null;
   },
+
+  // The Models tab and the live readout (C5).
+  models_panel: async () => (await models()).models_panel,
+  model_use: async ({ id }) => pick((await models()).model_use, id),
+  model_remove: async ({ id }) => pick((await models()).model_remove, id),
+  voice_settings: async () => (await models()).voice_settings,
+  set_stability: async ({ preset }) => pick((await models()).set_stability, preset),
+  set_idle_unload: async ({ minutes }) => pick((await models()).set_idle_unload, String(minutes)),
+  free_vram: async () => (await models()).free_vram,
+  hardware_line: async () => (await models()).hardware_line,
+  hf_search: async () => (await models()).hf_search,
+  hf_view: async () => (await models()).hf_search.view,
+  async hf_download({ repo }) {
+    const a = await models();
+    const answer = pick(a.hf_download, repo);
+    if (answer.downloading) Object.assign(hfMock, { repo: Object.keys(a.hf_done)[0], cancelled: false });
+    return answer;
+  },
+  async hf_status() {
+    const a = await models();
+    if (!hfMock.repo) return a.hf_status;
+    const ended = pick(hfMock.cancelled ? a.hf_cancelled : a.hf_done, hfMock.repo);
+    hfMock.repo = null;
+    return ended;
+  },
+  hf_cancel() {
+    hfMock.cancelled = Boolean(hfMock.repo);
+    return { cancelled: hfMock.cancelled };
+  },
+  hf_use: async ({ id }) => pick((await models()).hf_use, id),
+  system_stats: async () => (await models()).system_stats,
+  system_stats_pause: () => null,
 
   // The host (C2): the page calls these by name; C2 implements them.
   restart_server: () => null,
