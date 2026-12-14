@@ -187,7 +187,7 @@ try {
     Check 'the old code is gone: install\ and start-server.cmd' (-not (Test-Path (Join-Path $dir 'install')) -and -not (Test-Path (Join-Path $dir 'start-server.cmd')))
     Check 'a whole Python environment with the pinned packages is kept (nothing runs from it now)' (Test-Path (Join-Path $dir 'venv\Scripts\python.exe'))
     Check 'a junction inside the old code is removed as a link: what it points at stays' (Test-Path -LiteralPath $outsideFile)
-    Check 'a folder that only shares a name with the kit's is left alone' (Test-Path -LiteralPath (Join-Path $dir 'notkit\server\keep.txt'))
+    Check "a folder that only shares a name with the kit's is left alone" (Test-Path -LiteralPath (Join-Path $dir 'notkit\server\keep.txt'))
     $serverLeft = @(Get-ChildItem -LiteralPath (Join-Path $dir 'server') -Force | ForEach-Object { $_.Name } | Sort-Object)
     Check 'server\ keeps only the lexicon' (($serverLeft -join ',') -eq 'lexicon.default.txt,lexicon.txt') ($serverLeft -join ',')
     Check 'the lexicon edit is kept' ((Get-Content -LiteralPath (Join-Path $dir 'server\lexicon.txt') -Raw) -match 'Arthas AR-thus')
