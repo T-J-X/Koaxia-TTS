@@ -48,7 +48,12 @@ class ToneBackend(Backend):
         self.pitch_hz = 180.0 + 4.0 * (seconds % 10.0)
 
     # Step 3: speak one sentence as 24 kHz mono float32 PCM in chunks of whole 80 ms frames, through emit().
+    # The lock (from Backend) keeps two lines, or a line and an unload, off the model at once.
     def say(self, text, emit, playback=1.0, banked_s=0.0, alive=None, max_wait_s=None) -> dict:
+        with self.lock:
+            return self._say(text, emit, alive)
+
+    def _say(self, text, emit, alive) -> dict:
         if self.pitch_hz is None:
             raise RuntimeError("say() before load()")
         t0 = time.perf_counter()
