@@ -87,6 +87,7 @@ pub struct GpuQuery {
     engines: PDH_HCOUNTER,
     memory: PDH_HCOUNTER,
     adapters: Vec<AdapterInfo>,
+    adapters_reread: bool,
 }
 
 // SAFETY: a PDH query handle is not tied to the thread that opened it; the host keeps the query behind a
@@ -107,6 +108,7 @@ impl GpuQuery {
             engines: PDH_HCOUNTER::default(),
             memory: PDH_HCOUNTER::default(),
             adapters: Vec::new(),
+            adapters_reread: false,
         };
         // SAFETY: `q.query` is open; the paths are NUL-terminated HSTRINGs alive for the call.
         pdh(
@@ -127,6 +129,19 @@ impl GpuQuery {
     pub fn sample(&mut self) -> io::Result<Option<GpuReading>> {
         // SAFETY: `self.query` is open until drop.
         pdh(unsafe { PdhCollectQueryData(self.query) }, "PdhCollectQueryData")?;
+        let reading = self.read()?;
+        // A driver reset or update gives the adapter a new LUID: read the adapters again, once per query.
+        if reading.as_ref().is_some_and(|r| r.used_bytes.is_none()) && !self.adapters_reread {
+            self.adapters_reread = true;
+            self.adapters = adapters().unwrap_or_default();
+            return self.read();
+        }
+        Ok(reading)
+    }
+
+    /// The GPU from the last collection, without collecting again (the one [`GpuQuery::open`] took: its
+    /// memory is there, its use is not, as that is a rate between two collections).
+    pub fn read(&self) -> io::Result<Option<GpuReading>> {
         let engines = read_array(self.engines).unwrap_or_default();
         let memory = read_array(self.memory)?;
         Ok(gpu_reading(&engines, &memory, &self.adapters))

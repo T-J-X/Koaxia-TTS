@@ -228,9 +228,15 @@ fn every_model_the_server_lists_gets_a_card() {
         m["active"] = json!(m["id"] == "sovits-v4");
         m["downloading"] = json!(false);
     }
-    let r = model_switched(&Answer::reply(200, json!({"ok": true, "action": "switched", "models": switched})));
+    let r = model_switched(&Answer::reply(
+        200,
+        json!({"ok": true, "action": "switched", "models": switched}),
+    ));
     let p = r.panel.unwrap();
-    assert_eq!((p.cards[3].button.as_str(), p.note.text.as_str()), ("ACTIVE", "Active: GPT-SoVITS v4"));
+    assert_eq!(
+        (p.cards[3].button.as_str(), p.note.text.as_str()),
+        ("ACTIVE", "Active: GPT-SoVITS v4")
+    );
     // An entry with no id is not a card.
     list.as_array_mut().unwrap().push(json!({"name": "nameless"}));
     assert_eq!(models_panel(Some(&list)).cards.len(), 4);

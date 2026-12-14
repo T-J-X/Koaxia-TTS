@@ -56,7 +56,11 @@ function setAwake(on) {
   awake = on;
   clearTimeout(timer);
   if (on) schedule(0);
-  else call('system_stats_pause').catch((err) => console.warn('system_stats_pause', err));
+  else if (!busy) pause();   // a reading on its way pauses when it is back (poll's finally)
+}
+
+function pause() {
+  call('system_stats_pause').catch((err) => console.warn('system_stats_pause', err));
 }
 
 function schedule(delay = POLL_MS) {
@@ -76,6 +80,7 @@ async function poll() {
   } finally {
     busy = false;
     if (awake) schedule();
+    else pause();
   }
 }
 

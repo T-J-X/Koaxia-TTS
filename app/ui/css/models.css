@@ -7,6 +7,8 @@
 #panel-models > * + * { margin-top: 10px; }
 #panel-models .card { padding: 12px 16px; }
 
+/* The host's lines keep their two spaces round a dot ("4.2 GB VRAM  ·  1.7x RT"), as the WPF app shows them. */
+
 /* A word in a colour the kit has no tone class for (ThemeInkHi). */
 .tone-hi { color: var(--white); }
 
@@ -15,7 +17,7 @@
 .models-head-text .k-meta { margin-top: 3px; }
 .models-title { color: var(--white); font: 700 13px/1.3 var(--display); letter-spacing: 0.02em; }
 .models-head > .models-title, .models-head .models-title { font-size: 15px; }
-.models-note { flex: none; max-width: 40%; margin-top: 2px; text-align: right; }
+.models-note { flex: none; max-width: 40%; margin-top: 2px; text-align: right; white-space: pre-wrap; }
 
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 18px; }
 .card-head > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
@@ -55,7 +57,7 @@
 .model-top { display: flex; align-items: baseline; gap: 10px; min-width: 0; white-space: nowrap; }
 .model-name { flex: none; margin: 0; color: var(--white); font: 700 13px/1.3 var(--display); letter-spacing: 0.02em; }
 .model-badge { flex: none; }
-.model-spec { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.model-spec { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .model-desc { margin-top: 4px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-actions { flex: none; display: flex; align-items: center; gap: 6px; }
 .model-act { min-width: 112px; height: 32px; }
@@ -92,7 +94,7 @@
 .idle-label { color: var(--text); }
 
 /* ---- Find more voices ---- */
-.hf-hardware { margin-top: 4px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hf-hardware { margin-top: 4px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .hf-search { display: flex; gap: 8px; margin-top: 10px; }
 .hf-query { flex: 1; min-width: 0; }
 .hf-query::-webkit-search-cancel-button { filter: grayscale(1) brightness(1.6); cursor: pointer; }
@@ -112,7 +114,7 @@
 .hf-top { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .hf-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--white); font: 700 13px/1.3 var(--display); letter-spacing: 0.02em; }
 .hf-fit { flex: none; }
-.hf-meta { margin-top: 3px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hf-meta { margin-top: 3px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .hf-note { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hf-act { flex: none; min-width: 104px; height: 32px; }
 .hf-act.tone-ok { color: var(--green); }

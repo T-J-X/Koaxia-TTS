@@ -262,7 +262,10 @@ function refreshAll(force) {
 /** Update-StudioExtras: what is due, and the rows again when the model in use changed. */
 function readExtras(force) {
   const now = Date.now();
-  if (force || now - hardwareAt > HARDWARE_EVERY_MS) {
+  if (health !== undefined && !online) {
+    hardwareAt = 0;   // read the PC as soon as the server answers (Request-Hardware runs only while online)
+    setText(el.hardware, 'This PC: start the server to check it');
+  } else if (online && (force || now - hardwareAt > HARDWARE_EVERY_MS)) {
     hardwareAt = now;
     once('hardware', async () => setText(el.hardware, await call('hardware_line').catch((err) => errorText(err))));
   }
@@ -318,7 +321,8 @@ function drawLive() {
   const g = stats.gpu;
   drawMeter('gpu', g ? g.busy_pct : null, g ? g.busy_text : 'no GPU counters');
   drawMeter('vram', g ? g.vram_pct : null, g && g.vram_text ? g.vram_text : '--');
-  setText(el.gpuName, g ? g.name : 'No GPU found');
+  setText(el.gpuName, g ? g.name : 'No GPU counters');
+  if (stats.gpu_error) setTip(el.gpuName, stats.gpu_error);
   const m = known ? stats.model : { state: 'checking', text: 'checking', detail: 'Checking the server...' };
   el.modelDot.dataset.state = m.state;
   setText(el.modelName, m.text);
@@ -349,13 +353,12 @@ function drawCards(panel) {
     setText(c.spec, m.spec);
     setText(c.desc, m.desc);
     setTip(c.desc, m.desc);
-    if (!confirming.has(m.id)) {
-      setText(c.act, m.button);
-      c.act.disabled = !m.enabled;
-      c.act.className = `btn btn-ghost btn-caps model-act tone-${m.button_tone}`;
-      setTip(c.act, m.button_tip);
-    }
+    setText(c.act, m.button);
+    c.act.disabled = !m.enabled;
+    c.act.className = `btn btn-ghost btn-caps model-act tone-${m.button_tone}`;
+    setTip(c.act, m.button_tip);
     c.remove.hidden = !m.can_delete;
+    if (!m.can_delete && confirming.has(m.id)) resetRemove(m.id, c.remove);
     c.progress.hidden = !m.progress;
     if (m.progress) {
       c.fill.style.transform = `scaleX(${(m.progress.pct / 100).toFixed(3)})`;

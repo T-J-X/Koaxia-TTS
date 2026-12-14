@@ -216,7 +216,7 @@ pub fn short_gpu_name(name: &str) -> String {
         "Intel(R) ",
         "Intel ",
     ] {
-        if n.len() > prefix.len() && n[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        if n.len() > prefix.len() && n.get(..prefix.len()).is_some_and(|h| h.eq_ignore_ascii_case(prefix)) {
             n = &n[prefix.len()..];
             break;
         }
@@ -306,6 +306,8 @@ pub struct SystemStats {
     pub cpu_text: String,
     /// `None`: no GPU counters on this PC.
     pub gpu: Option<GpuStats>,
+    /// Why the GPU part is missing or its use unknown (the Models tab shows it), when it is.
+    pub gpu_error: Option<String>,
     pub model: LoadedModel,
 }
 
@@ -361,6 +363,7 @@ pub fn system_stats(cpu_pct: Option<f64>, gpu: Option<&GpuReading>, health: Opti
         cpu_pct,
         cpu_text: pct_text(cpu_pct),
         gpu,
+        gpu_error: None,
         model: loaded_model(health),
     }
 }
@@ -374,12 +377,18 @@ pub struct Monitor {
     prev_cpu: Option<CpuTimes>,
     #[cfg(windows)]
     gpu: Option<crate::win::sysstats::GpuQuery>,
-    /// The GPU counters could not be opened: not tried again until the next pause.
     #[cfg(windows)]
-    gpu_failed: bool,
+    last_gpu: Option<GpuReading>,
+    /// Why the GPU could not be read (opening the counters is not tried again until the next pause).
+    gpu_error: Option<String>,
 }
 
 impl Monitor {
+    /// Why the GPU part is missing or stale, for the Models tab and the log (`None`: it reads fine).
+    pub fn gpu_error(&self) -> Option<&str> {
+        self.gpu_error.as_deref()
+    }
+
     /// CPU use since the last reading, and the GPU's numbers.
     pub fn sample(&mut self) -> (Option<f64>, Option<GpuReading>) {
         (self.sample_cpu(), self.sample_gpu())
@@ -388,10 +397,11 @@ impl Monitor {
     /// Closes the GPU query and forgets the CPU times (nothing is read while the window is hidden).
     pub fn pause(&mut self) {
         self.prev_cpu = None;
+        self.gpu_error = None;
         #[cfg(windows)]
         {
             self.gpu = None;
-            self.gpu_failed = false;
+            self.last_gpu = None;
         }
     }
 
@@ -405,13 +415,31 @@ impl Monitor {
 
     #[cfg(windows)]
     fn sample_gpu(&mut self) -> Option<GpuReading> {
-        if self.gpu.is_none() && !self.gpu_failed {
+        let fresh = self.gpu.is_none() && self.gpu_error.is_none();
+        if fresh {
             match crate::win::sysstats::GpuQuery::open() {
                 Ok(q) => self.gpu = Some(q),
-                Err(_) => self.gpu_failed = true,
+                Err(e) => self.gpu_error = Some(format!("the GPU counters could not be opened: {e}")),
             }
         }
-        self.gpu.as_mut()?.sample().ok().flatten()
+        let q = self.gpu.as_mut()?;
+        // The query was just opened: its one collection has the memory but no use yet (a rate needs two).
+        let read = if fresh { q.read() } else { q.sample() };
+        match read {
+            Ok(Some(mut r)) => {
+                if fresh {
+                    r.busy_pct = None;
+                }
+                self.last_gpu = Some(r.clone());
+                Some(r)
+            }
+            Ok(None) => None,
+            // One failed collection keeps the last numbers, its use unknown, so the strip does not flicker.
+            Err(e) => {
+                self.gpu_error = Some(format!("a GPU reading failed: {e}"));
+                self.last_gpu.clone().map(|r| GpuReading { busy_pct: None, ..r })
+            }
+        }
     }
 
     #[cfg(not(windows))]
