@@ -120,7 +120,7 @@ const CHECKS = {
 const modelsData = fetch(new URL('./models.json', import.meta.url)).then((r) => r.json());
 const models = async () => (await modelsData).answers[state];
 const pick = (map, key) => (key in map ? map[key] : Object.values(map)[0]);
-const hfMock = { repo: null, cancelled: false };   // the download a preview started
+const hfMock = { repo: null, cancelled: false, reads: 0, panel: null };   // what a preview's clicks changed
 
 // Server routes: 'METHOD /path' -> (body, query) => body. Missing: the call throws.
 const ROUTES = {};
@@ -203,8 +203,14 @@ const ANSWERS = {
     return null;
   },
   // The host's life (C2): Restart, Quit, the tray, and the tray menu window (tray.html?mode=menu|confirm).
+  // As host::restart_server: app://server begin, then done with how it started ('' when nothing could).
   async restart_server() {
-    return { action: state === 'offline' ? 'Start' : 'Restart', how: 'direct' };
+    const action = state === 'offline' ? 'Start' : 'Restart';
+    const how = log.startHow === undefined ? 'direct' : log.startHow;
+    emit('app://server', { action, phase: 'begin' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    emit('app://server', { action, phase: 'done', how });
+    return { action, how };
   },
   quit_app({ confirmed }) {
     log.windowActions.push(confirmed ? 'quit-confirmed' : 'quit');
@@ -214,7 +220,8 @@ const ANSWERS = {
     log.windowActions.push('hide-to-tray');
     return null;
   },
-  app_visibility: () => 'shown',
+  // ?visible=hidden: as the exe started with --minimized, before the tray shows the window.
+  app_visibility: () => (params.get('visible') === 'hidden' ? 'hidden' : 'shown'),
   async tray_state() {
     const s = (await healthData).states[state];
     const online = state !== 'offline';
@@ -322,9 +329,18 @@ const ANSWERS = {
   },
 
   // The Models tab and the live readout (C5).
-  models_panel: async () => (await models()).models_panel,
-  model_use: async ({ id }) => pick((await models()).model_use, id),
-  model_remove: async ({ id }) => pick((await models()).model_remove, id),
+  // The cards stay as a Use or a Remove left them (the server's list after it), as the server's would.
+  models_panel: async () => hfMock.panel || (await models()).models_panel,
+  async model_use({ id }) {
+    const answer = pick((await models()).model_use, id);
+    if (answer.panel) hfMock.panel = answer.panel;
+    return answer;
+  },
+  async model_remove({ id }) {
+    const answer = pick((await models()).model_remove, id);
+    if (answer.panel) hfMock.panel = answer.panel;
+    return answer;
+  },
   voice_settings: async () => (await models()).voice_settings,
   set_stability: async ({ preset }) => pick((await models()).set_stability, preset),
   set_idle_unload: async ({ minutes }) => pick((await models()).set_idle_unload, String(minutes)),
@@ -335,12 +351,14 @@ const ANSWERS = {
   async hf_download({ repo }) {
     const a = await models();
     const answer = pick(a.hf_download, repo);
-    if (answer.downloading) Object.assign(hfMock, { repo: Object.keys(a.hf_done)[0], cancelled: false });
+    if (answer.downloading) Object.assign(hfMock, { repo: Object.keys(a.hf_done)[0], cancelled: false, reads: 0 });
     return answer;
   },
+  // A download a preview started runs for three reads (Cancel can be pressed), then finishes or is cancelled.
   async hf_status() {
     const a = await models();
     if (!hfMock.repo) return a.hf_status;
+    if (!hfMock.cancelled && hfMock.reads++ < 3) return pick(a.hf_running, hfMock.repo);
     const ended = pick(hfMock.cancelled ? a.hf_cancelled : a.hf_done, hfMock.repo);
     hfMock.repo = null;
     return ended;
@@ -352,18 +370,6 @@ const ANSWERS = {
   hf_use: async ({ id }) => pick((await models()).hf_use, id),
   system_stats: async () => (await models()).system_stats,
   system_stats_pause: () => null,
-
-  // The host (C2): the page calls these by name; C2 implements them.
-  restart_server: () => null,
-  hide_to_tray() {
-    log.windowActions.push('hide_to_tray');
-    emit('app://visibility', 'hidden');
-    return null;
-  },
-  quit_app() {
-    log.windowActions.push('quit_app');
-    return null;
-  },
 };
 
 export async function answer(cmd, args) {
