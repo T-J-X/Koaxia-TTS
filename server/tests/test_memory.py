@@ -41,6 +41,20 @@ def _install_fake_models(models_dir: Path) -> None:
         (lux / rel).write_bytes(b"x")
 
 
+def _our_processes(children) -> list:
+    """The supervisor's running children that are programs of ours. Windows gives every console program started
+    hidden (CREATE_NO_WINDOW) a console host of its own, conhost.exe: that is Windows', not a model holder."""
+    import psutil
+    out = []
+    for c in children:
+        try:
+            if c.is_running() and c.status() != psutil.STATUS_ZOMBIE and c.name().lower() != "conhost.exe":
+                out.append(c)
+        except psutil.Error:
+            pass  # ended while being looked at
+    return out
+
+
 def _swap_twice(work: str) -> None:
     """Runs in a fresh interpreter (see test_a_model_swap_ends_the_old_worker_and_the_supervisor_holds_no_model):
     a Supervisor with a real stub worker, swapped to Qwen 0.6B and then LuxTTS. Prints what it saw as JSON."""
@@ -84,9 +98,9 @@ def _swap_twice(work: str) -> None:
             seen["idle"].append(sup.health()["idle_unload_minutes"])
             try:
                 import psutil
-                kids = [c for c in psutil.Process().children(recursive=True) if c.is_running()
-                        and c.status() != psutil.STATUS_ZOMBIE]
+                kids = _our_processes(psutil.Process().children(recursive=True))
                 seen["children"].append(sorted(c.pid for c in kids))
+                seen.setdefault("children_names", []).append(sorted(c.name() for c in kids))
             except ImportError:
                 seen["children"].append(None)
         gc.collect()
@@ -133,9 +147,9 @@ def _swap_twice_over_http(tmp_path, supervisors) -> dict:
         pid = wait_for(lambda: (lambda p: p if p and p != old else None)(ready_worker()), 120, "a new worker")
         seen["workers"].append(pid)
         seen["idle"].append(idle())
-        kids = [c for c in psutil.Process(sup.proc.pid).children(recursive=True) if c.is_running()
-                and c.status() != psutil.STATUS_ZOMBIE]
+        kids = _our_processes(psutil.Process(sup.proc.pid).children(recursive=True))
         seen["children"].append(sorted(c.pid for c in kids))
+        seen.setdefault("children_names", []).append(sorted(c.name() for c in kids))
     seen["model_modules"], seen["backends"] = [], []  # no Python in the Rust supervisor at all
     seen["argv_tail"] = sup.worker_argv()[-4:]
     return seen
