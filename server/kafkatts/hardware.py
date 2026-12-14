@@ -242,7 +242,29 @@ def detect_ram() -> dict[str, float]:
     via_win32 = _ram_via_ctypes()
     if via_win32 is not None:
         return via_win32
+    via_proc = _ram_via_proc_meminfo()
+    if via_proc is not None:
+        return via_proc
     return {"total_gb": 0.0, "available_gb": 0.0}
+
+
+def _ram_via_proc_meminfo(path: str = "/proc/meminfo") -> Optional[dict[str, float]]:
+    # Linux without psutil (test machines, containers): the kernel's own numbers, in kB
+    try:
+        fields = {}
+        with open(path, encoding="ascii", errors="replace") as fh:
+            for line in fh:
+                name, _, rest = line.partition(":")
+                parts = rest.split()
+                if parts and parts[0].isdigit():
+                    fields[name.strip()] = int(parts[0]) * 1024
+        total = fields.get("MemTotal")
+        if not total:
+            return None
+        available = fields.get("MemAvailable", fields.get("MemFree", 0))
+        return {"total_gb": round(total / (1024 ** 3), 2), "available_gb": round(available / (1024 ** 3), 2)}
+    except OSError:
+        return None
 
 
 def detect_disk_free_gb(models_dir: Optional[Path] = None) -> float:
