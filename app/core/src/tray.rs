@@ -4,12 +4,24 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::health::StateColour;
+
 /// Windows takes at most this many characters in a tray tip (more and the call fails).
 pub const MAX_TIP_CHARS: usize = 63;
 
 /// The balloon shown the first time the window is hidden to the tray (then `TrayHintShown` is set).
 pub const BALLOON_TITLE: &str = "True Kafka TTS is still running";
 pub const BALLOON_TEXT: &str = "Kafka's voice keeps working in WoW. Click the tray icon to open the app; right-click it to quit.";
+
+/// The ring picture's name for a state: `kafka_ring_<name>.png` in `install/assets`.
+pub fn ring_name(colour: StateColour) -> &'static str {
+    match colour {
+        StateColour::Green => "green",
+        StateColour::Amber => "amber",
+        StateColour::Red => "red",
+        StateColour::Grey => "grey",
+    }
+}
 
 /// The menu's header: `TRUE KAFKA TTS  ·  ALPHA 0.12.2`, or the name alone when the kit's version is not
 /// known.
@@ -165,7 +177,7 @@ pub fn downscale_rgba(rgba: &[u8], width: u32, height: u32, size: u32) -> Vec<u8
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::health::{self, StateColour};
+    use crate::health;
     use serde_json::json;
 
     const SCREEN: Area = Area {
@@ -199,6 +211,24 @@ mod tests {
             json!({"state": "ready", "model_name": "m".repeat(300), "error": "e".repeat(300)});
         let status = health::live_status(Some(&long), 41729, &"n".repeat(200));
         assert!(status.tray_tip.chars().count() < 64);
+    }
+
+    #[test]
+    fn each_state_has_its_ring_picture() {
+        for colour in [
+            StateColour::Green,
+            StateColour::Amber,
+            StateColour::Red,
+            StateColour::Grey,
+        ] {
+            let name = ring_name(colour);
+            // The picture is there, and its name is the state's own word.
+            let png = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../install/assets")
+                .join(format!("kafka_ring_{name}.png"));
+            assert!(png.is_file(), "{}", png.display());
+            assert_eq!(serde_json::to_value(colour).unwrap(), name);
+        }
     }
 
     #[test]
