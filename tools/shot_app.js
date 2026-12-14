@@ -212,7 +212,7 @@ async function main() {
         const depth = await page.evaluate(() => window.__kafkaHero.depth());
         if (!depth || depth.near === null || depth.far === null) problems.push(`[${label}] no thread round her to measure the depth order on`);
         else if (!(depth.near >= 0.9)) problems.push(`[${label}] threads drawn over her are hidden (${JSON.stringify(depth)})`);
-        else if (!(depth.far <= depth.near - 0.1)) problems.push(`[${label}] threads drawn under her are not hidden by her (${JSON.stringify(depth)})`);
+        else if (!(depth.far <= 0.5)) problems.push(`[${label}] threads drawn under her are not hidden by her (${JSON.stringify(depth)})`);
         else console.log(`${label}: depth: under her ${Math.round(depth.far * 100)}% shows, over her ${Math.round(depth.near * 100)}%`);
       }
 

@@ -780,6 +780,7 @@ export class Stage {
     this.drawThreads(scene, cam, look, 'near');
     if (scene.spot) this.drawSpot(scene, cam);
     this.drawMotes(scene, cam, true, 1);
+    this.drawThreads(scene, cam, look, 'top');
   }
 
   /** The layers behind the threads: the plate, her shadow, far dust, the halo round her. */
@@ -832,24 +833,26 @@ export class Stage {
   }
 
   drawThreads(scene, cam, look, half) {
+    const m = this.measuring;
+    // (measuring: 'top' draws the threads over everything, after the spot and the motes, so nothing of them
+    // is hidden; the other passes then draw none)
+    const allFront = Boolean(m && m.allFront);
+    if (allFront !== (half === 'top')) return;
     const gl = this.gl;
     const { u } = this.p.thread;
-    const depth = half === 'far' ? DEPTH.back : DEPTH.front;
-    this.threadUniforms(u, scene, cam, depth);
-    gl.uniform1f(u.u_mode, 0);
-    gl.uniform1f(u.u_threads, look.threads);
-    gl.uniform1f(u.u_glow, look.glow);
-    gl.uniform1f(u.u_swell, look.swell);
-    gl.uniform1f(u.u_front, half === 'near' ? 1 : 0);
-    const only = this.measuring && this.measuring.only !== undefined ? this.measuring.only : null;
-    const allFront = Boolean(this.measuring && this.measuring.allFront);
-    scene.threads.forEach((th, index) => {
-      if (only !== null && only !== index) return;
-      // (measuring: the whole thread over her, so nothing of it is hidden)
-      const layer = this.measuring && this.measuring.layer;   // only the stretches drawn under ('far') or over her
-      let parts = allFront ? (half === 'near' ? [th.far, th.near] : []) : [th[half]];
-      if (layer) parts = parts.filter((ib) => ib === th[layer]);
-      parts.forEach((ib) => this.drawThread(u, th, ib, look));
+    const only = m && m.only !== undefined ? m.only : null;
+    const sources = (half === 'top' ? ['far', 'near'] : [half]).filter((source) => !(m && m.layer) || source === m.layer);
+    sources.forEach((source) => {
+      this.threadUniforms(u, scene, cam, source === 'far' ? DEPTH.back : DEPTH.front);
+      gl.uniform1f(u.u_mode, 0);
+      gl.uniform1f(u.u_threads, look.threads);
+      gl.uniform1f(u.u_glow, look.glow);
+      gl.uniform1f(u.u_swell, look.swell);
+      // the faint shadow under a thread over her; none while measuring, so both readings draw alike
+      gl.uniform1f(u.u_front, source === 'near' && !m ? 1 : 0);
+      scene.threads.forEach((th, index) => {
+        if (only === null || only === index) this.drawThread(u, th, th[source], look);
+      });
     });
   }
 
@@ -1159,6 +1162,7 @@ export class Stage {
       this.frame = frame;
       this.leaveGlass = watch;
       this.simulating = false;
+      if (this.raf && this.raf !== keep.raf) cancelAnimationFrame(this.raf);   // one the slow path asked for
       Object.assign(this, keep);
     }
   }
