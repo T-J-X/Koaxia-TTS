@@ -941,8 +941,6 @@ pub fn open_logs_folder() {
 
 /// Check for updates: the window shown, and the page asked to check.
 pub fn check_updates<R: Runtime>(app: &AppHandle<R>) {
-    // Remembered for a page still loading (after a --minimized start the window is made now): it asks on load.
-    crate::commands::update::request_check();
     show_main(app);
     let _ = app.emit_to(MAIN, CHECK_UPDATES_EVENT, ());
 }

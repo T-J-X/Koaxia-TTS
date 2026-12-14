@@ -136,15 +136,10 @@ function wire() {
 /** Wires the banner, and checks once now if the window can be seen (else when it is first shown). */
 export async function init() {
   wire();
-  let pending = false;
   try {
-    const info = await call('update_info');
-    showChannel(info);
-    pending = Boolean(info.manual_pending);
+    showChannel(await call('update_info'));
   } catch (err) {
     console.warn('update_info', err);
   }
-  // The tray's Check for updates before this page could hear it (the window was being made): that check, by hand.
-  if (pending) check(true);
-  else if (awake) check(false);
+  if (awake) check(false);
 }
