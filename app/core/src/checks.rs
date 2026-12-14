@@ -97,11 +97,11 @@ impl Trust {
         match self.0 as u32 {
             0 => ("Valid", message("Signature verified.")),
             0x800B_0100 => ("NotSigned", message("The file is not digitally signed.")),
-            0x800B_0003 => (
+            0x800B_0001 => (
                 "NotSupportedFileFormat",
                 message("The file's form is not one that can be signed."),
             ),
-            0x8009_6010 => (
+            0x8009_6010 | 0x8009_200D => (
                 "HashMismatch",
                 message("The file was changed after it was signed."),
             ),
@@ -113,9 +113,13 @@ impl Trust {
                 "UnknownError",
                 message("The signing certificate has expired."),
             ),
-            0x800B_0111 | 0x800B_0004 => (
+            0x800B_0111 => (
                 "NotTrusted",
                 message("The signature is not trusted on this PC."),
+            ),
+            0x800B_0004 => (
+                "UnknownError",
+                message("The subject is not trusted for this action."),
             ),
             0x8009_2026 => (
                 "UnknownError",
@@ -265,12 +269,10 @@ fn engine_check(engine: &EngineFacts) -> Check {
 
 fn signature_checks(sig: &SignatureFacts) -> [Check; 2] {
     let signed = if sig.trust.valid() {
-        let by = sig
-            .signer
-            .as_ref()
-            .map(|s| s.subject.as_str())
-            .unwrap_or_default();
-        Check::ok(SIGNED, format!("Valid, {by}"))
+        match &sig.signer {
+            Some(signer) => Check::ok(SIGNED, format!("Valid, {}", signer.subject)),
+            None => Check::ok(SIGNED, "Valid"),
+        }
     } else {
         let (status, message) = sig.trust.status();
         Check::problem(
@@ -301,10 +303,11 @@ fn signature_checks(sig: &SignatureFacts) -> [Check; 2] {
             } else {
                 Check::problem(
                     TRUSTED,
+                    // The reason first (Get-VoiceChecks puts the thumbprint first): the row shows two lines.
                     format!(
-                        "certificate {} is not in LocalMachine\\{}",
-                        signer.thumbprint,
-                        absent.join(" or LocalMachine\\")
+                        "not in LocalMachine\\{}: certificate {}",
+                        absent.join(" or LocalMachine\\"),
+                        signer.thumbprint
                     ),
                     AGAIN,
                 )
@@ -332,19 +335,24 @@ fn voice_list_check(facts: &Facts) -> Check {
         .filter(|v| v.id.to_ascii_lowercase().ends_with(&suffix))
         .collect();
     let count = voices.len();
+    // Get-VoiceChecks warns of too many voices whether or not Kafka is among them.
+    let crowded = if count > TOO_MANY_VOICES {
+        format!(
+            "; {count} voices: WoW stalls for a while at every login and /reload with this many (uninstall \
+             voicepack voices you do not use)"
+        )
+    } else {
+        String::new()
+    };
     if let [voice] = ours.as_slice() {
-        let mut detail = format!("as '{}', one of {count} voices", voice.name);
-        if count > TOO_MANY_VOICES {
-            detail.push_str(&format!(
-                "; {count} voices: WoW stalls for a while at every login and /reload with this many (uninstall \
-                 voicepack voices you do not use)"
-            ));
-        }
-        Check::ok(label, detail)
+        Check::ok(
+            label,
+            format!("as '{}', one of {count} voices{crowded}", voice.name),
+        )
     } else {
         Check::problem(
             label,
-            format!("it is not among the {count} voices Windows lists"),
+            format!("it is not among the {count} voices Windows lists{crowded}"),
             AGAIN,
         )
     }
@@ -571,7 +579,7 @@ mod tests {
         );
         assert_eq!(
             checks[3].detail,
-            format!(r"certificate {THUMB} is not in LocalMachine\Root")
+            format!(r"not in LocalMachine\Root: certificate {THUMB}")
         );
         assert_eq!(summary(&checks).passed, 4);
 
@@ -580,7 +588,7 @@ mod tests {
         assert_eq!(
             evaluate(&facts)[3].detail,
             format!(
-                r"certificate {THUMB} is not in LocalMachine\Root or LocalMachine\TrustedPublisher"
+                r"not in LocalMachine\Root or LocalMachine\TrustedPublisher: certificate {THUMB}"
             )
         );
     }
@@ -602,11 +610,29 @@ mod tests {
     }
 
     #[test]
+    fn a_valid_signature_whose_signer_was_not_read() {
+        let mut facts = healthy();
+        facts.signature.as_mut().unwrap().signer = None;
+        let checks = evaluate(&facts);
+        assert_eq!(
+            (checks[2].level, checks[2].detail.as_str()),
+            (Level::Ok, "Valid")
+        );
+        assert_eq!(checks[3].level, Level::Problem);
+    }
+
+    #[test]
     fn trust_words() {
         assert_eq!(Trust(0).status().0, "Valid");
         assert!(Trust(0).valid());
         assert_eq!(Trust(0x8009_6010_u32 as i32).status().0, "HashMismatch");
         assert_eq!(Trust(0x800B_0111_u32 as i32).status().0, "NotTrusted");
+        assert_eq!(Trust(0x8009_200D_u32 as i32).status().0, "HashMismatch");
+        assert_eq!(
+            Trust(0x800B_0001_u32 as i32).status().0,
+            "NotSupportedFileFormat"
+        );
+        assert_eq!(Trust(0x800B_0004_u32 as i32).status().0, "UnknownError");
         assert_eq!(
             Trust(0x8007_0005_u32 as i32).status(),
             ("UnknownError", "WinVerifyTrust answered 0x80070005.".into())
@@ -664,6 +690,21 @@ mod tests {
         facts.voices.as_mut().unwrap().pop();
         facts.voices.as_mut().unwrap().push(voice(KEY, NAME));
         assert!(!evaluate(&facts)[4].detail.contains("stalls"));
+        // Said too when Kafka is not among them.
+        let mut voices: Vec<Voice> = (0..=TOO_MANY_VOICES)
+            .map(|i| voice(&format!("Pack_{i}"), "Pack"))
+            .collect();
+        voices.push(voice("Other", "Other"));
+        facts.voices = Ok(voices);
+        let check = &evaluate(&facts)[4];
+        assert!(!check.passed());
+        assert!(
+            check
+                .detail
+                .starts_with("it is not among the 62 voices Windows lists; 62 voices: WoW stalls"),
+            "{}",
+            check.detail
+        );
     }
 
     #[test]

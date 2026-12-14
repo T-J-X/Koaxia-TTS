@@ -9,12 +9,12 @@ use std::path::Path;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Media::Speech::{ISpObjectTokenCategory, SPCAT_VOICES, SpObjectTokenCategory};
 use windows::Win32::Security::Cryptography::{
-    CERT_CONTEXT, CERT_FIND_SHA1_HASH, CERT_NAME_RDN_TYPE, CERT_OPEN_STORE_FLAGS,
-    CERT_QUERY_ENCODING_TYPE, CERT_SHA1_HASH_PROP_ID, CERT_STORE_OPEN_EXISTING_FLAG,
-    CERT_STORE_PROV_SYSTEM_W, CERT_STORE_READONLY_FLAG, CERT_SYSTEM_STORE_LOCAL_MACHINE,
-    CERT_X500_NAME_STR, CRYPT_INTEGER_BLOB, CertCloseStore, CertFindCertificateInStore,
-    CertFreeCertificateContext, CertGetCertificateContextProperty, CertGetNameStringW,
-    CertOpenStore, PKCS_7_ASN_ENCODING, X509_ASN_ENCODING,
+    CERT_CONTEXT, CERT_FIND_SHA1_HASH, CERT_NAME_RDN_TYPE, CERT_NAME_STR_REVERSE_FLAG,
+    CERT_OPEN_STORE_FLAGS, CERT_QUERY_ENCODING_TYPE, CERT_SHA1_HASH_PROP_ID,
+    CERT_STORE_OPEN_EXISTING_FLAG, CERT_STORE_PROV_SYSTEM_W, CERT_STORE_READONLY_FLAG,
+    CERT_SYSTEM_STORE_LOCAL_MACHINE, CERT_X500_NAME_STR, CRYPT_INTEGER_BLOB, CertCloseStore,
+    CertFindCertificateInStore, CertFreeCertificateContext, CertGetCertificateContextProperty,
+    CertGetNameStringW, CertOpenStore, PKCS_7_ASN_ENCODING, X509_ASN_ENCODING,
 };
 use windows::Win32::Security::WinTrust::{
     WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO,
@@ -189,7 +189,8 @@ unsafe fn sha1(cert: *const CERT_CONTEXT) -> Option<[u8; 20]> {
 /// # Safety
 /// `cert` is a valid certificate context.
 unsafe fn subject(cert: *const CERT_CONTEXT) -> String {
-    let format = CERT_X500_NAME_STR.0;
+    // CN first, as .NET's Subject (which Get-AuthenticodeSignature shows) writes it.
+    let format = CERT_X500_NAME_STR.0 | CERT_NAME_STR_REVERSE_FLAG;
     let para = Some((&raw const format).cast::<c_void>());
     // SAFETY: the first call asks for the length in characters (with its NUL); the second writes at most that.
     unsafe {
@@ -319,6 +320,7 @@ mod tests {
         assert!(sig.trust.valid(), "{:?}", sig.trust.status());
         let signer = sig.signer.expect("a signer");
         assert!(signer.subject.contains("Microsoft"), "{}", signer.subject);
+        assert!(signer.subject.starts_with("CN="), "{}", signer.subject);
         assert_eq!(signer.thumbprint.len(), 40);
         assert!(
             signer

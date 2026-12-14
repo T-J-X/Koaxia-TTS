@@ -99,7 +99,7 @@ const CHECKS = {
   },
   offline: {
     2: ['UnknownError: The certificate chain ends in a root certificate this PC does not trust. WoW keeps the voice silent', AGAIN],
-    3: [`certificate ${THUMB} is not in LocalMachine\\Root or LocalMachine\\TrustedPublisher`, AGAIN],
+    3: [`not in LocalMachine\\Root or LocalMachine\\TrustedPublisher: certificate ${THUMB}`, AGAIN],
   },
 };
 

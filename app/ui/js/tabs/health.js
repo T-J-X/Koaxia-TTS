@@ -32,7 +32,7 @@ const ROWS = [
 
 // Set-CheckBadge's glyphs: a tick, an exclamation mark, and a dash while checking. The shape carries the result.
 const MARKS = { ok: 'M3.5,8.5 L6.5,11.5 L12.5,4.5', problem: 'M8,3.5 L8,9 M8,12.3 L8,12.7', pending: 'M5,8 L11,8' };
-const WORDS = { ok: 'Passed', problem: 'Failed', pending: 'Checking' };
+const WORDS = { ok: 'Passed', problem: 'Failed', pending: 'Checking', none: 'Not checked' };
 
 const TOOLS = [
   { tool: 'doctor', label: 'Kafka Doctor', kind: 'btn-primary', tip: 'Check every part of the voice and write a report to the desktop', done: 'Kafka Doctor started: its report goes to the desktop' },
@@ -89,7 +89,8 @@ export function mount(panel, frameApi) {
       mark(),
       make('div', { class: 'check-text' },
         make('p', { class: 'check-label' }, make('span', { class: 'sr-only check-word', text: `${WORDS.pending}: ` }), make('span', { class: 'check-name', text: label })),
-        make('p', { class: 'k-meta check-detail' })));
+        make('p', { class: 'k-meta check-detail' }),
+        make('p', { class: 'sr-only check-fix' })));
     return row;
   });
   el.list = make('ul', { class: 'checks', ariaLabelledby: 'health-title', ariaBusy: 'true' }, ...el.rows);
@@ -165,6 +166,10 @@ async function check() {
     } catch (err) {
       setText(el.summary, `The checks did not run: ${errorText(err)}`);
       el.summary.className = 'k-meta health-summary tone-warn';
+      for (const row of el.rows) {
+        row.dataset.level = 'none';
+        setText(row.querySelector('.check-word'), `${WORDS.none}: `);
+      }
     } finally {
       el.list.setAttribute('aria-busy', 'false');
       checking = null;
@@ -187,7 +192,10 @@ function showChecks({ checks, summary, pipeline: line }) {
     setText(row.querySelector('.check-word'), `${WORDS[level]}: `);
     setText(row.querySelector('.check-name'), c.label);
     setText(row.querySelector('.check-detail'), c.detail);
-    row.title = level === 'ok' ? `Passed: ${c.detail}` : `Failed: ${c.detail}. To fix: ${c.fix || 'run Kafka Doctor'}.`;
+    // How to fix it: said to a screen reader with the row, and in the row's hint for the mouse.
+    const fix = level === 'ok' ? '' : `To fix: ${c.fix || 'run Kafka Doctor'}.`;
+    setText(row.querySelector('.check-fix'), fix);
+    row.dataset.tip = level === 'ok' ? `Passed: ${c.detail}` : `Failed: ${c.detail}. ${fix}`;
   });
   setText(el.summary, summary.text);
   el.summary.className = `k-meta health-summary tone-${summary.tone}`;
