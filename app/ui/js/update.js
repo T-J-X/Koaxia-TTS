@@ -100,11 +100,12 @@ function wake(on) {
   else clearTimeout(timer);
 }
 
+/** Wires the buttons and events; resolves once the host's events are heard. */
 function wire() {
   window.addEventListener('kafka:check-updates', () => check(true));
-  listen('app://check-updates', () => check(true));
+  const heard = [listen('app://check-updates', () => check(true))];
   document.addEventListener('visibilitychange', () => wake(document.visibilityState === 'visible'));
-  listen('app://visibility', (v) => wake(v === 'shown'));
+  heard.push(listen('app://visibility', (v) => wake(v === 'shown')));
 
   $('update-channel').addEventListener('click', async () => {
     try {
@@ -137,11 +138,19 @@ function wire() {
     hideBanner();
     $('btn-update').focus();
   });
+  return Promise.all(heard);
 }
 
-/** Wires the banner, and checks once now if the window can be seen (else when it is first shown). */
-export async function init() {
-  wire();
+/** Wires the banner, and checks once now if the window can be seen (else when it is first shown). The promise it
+ * returns resolves once the page hears app://check-updates: main.js waits for it before ui_ready, when the host hands
+ * over a Check for updates asked for in the tray while the window was being made. */
+export function init() {
+  const listening = wire();
+  start().catch((err) => console.error('updates', err));
+  return listening;
+}
+
+async function start() {
   try {
     showChannel(await call('update_info'));
   } catch (err) {

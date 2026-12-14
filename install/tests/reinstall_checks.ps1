@@ -281,6 +281,23 @@ try {
     Copy-Item -LiteralPath (Join-Path $root 'half-venv') (Join-Path $half 'venv') -Recurse
     Remove-KitCode $half
     Check 'Remove-KitCode removes a half-made venv' (-not (Test-Path (Join-Path $half 'venv')))
+    # A whole venv whose packages are not this kit's pins (an older kit's) is replaced, as get-kafka.ps1's full kit does
+    $staleDir = Join-Path $root 'stale'
+    New-Item -ItemType Directory -Force -Path $staleDir | Out-Null
+    Copy-Item -LiteralPath (Join-Path $dir 'venv') (Join-Path $staleDir 'venv') -Recurse
+    $pinned = $VenvPins
+    $VenvPins = [ordered]@{ 'pip' = '0.0.1' }
+    Remove-KitCode $staleDir
+    $VenvPins = $pinned
+    Check 'Remove-KitCode removes a whole venv whose packages are not the pins' (-not (Test-Path (Join-Path $staleDir 'venv')))
+    # A shortcut name reached through a junction in a Start menu folder is not followed
+    $trap = Join-Path $root 'trap'
+    Write-Stub (Join-Path $trap 'Kafka Doctor.lnk') 'not a shortcut of ours'
+    $linked = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'KafkaTTS-ReinstallTest'
+    New-Item -ItemType Junction -Path $linked -Target $trap | Out-Null
+    Check 'Test-NoReparsePoint: a path through a junction is refused' (-not (Test-NoReparsePoint (Join-Path $linked 'Kafka Doctor.lnk')) -and
+        (Test-NoReparsePoint (Join-Path $trap 'Kafka Doctor.lnk')))
+    [IO.Directory]::Delete($linked, $false)
 
     # ---- Uninstall: the exe, its shortcut and both tasks go ---------------------------------------------------
     $appExe = Install-AppExe -Kit $kit -InstallDir $dir
