@@ -151,6 +151,12 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   - Carried to the SoVITS cluster: the server reports its engines and fallback chain, so the Health tab's
     voice tiers can be built from data (C4 now names the loaded engine from `/health`).
 
+- **2026-12-14. C8 starts early, as a rolling audit.** The owner asked for C8 to start once C2 merged. It
+  audits what is merged now and re-audits each later cluster as it lands, and reports gaps to the owning
+  cluster. The final pass, the section 10 live-check list and the one-time rewrite of the API merge commits
+  wait until C3 to C6 are all merged and no cluster branch is open. The Phase 2 session starts it; clusters
+  never start other clusters.
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.
@@ -183,16 +189,16 @@ Settled from the plan and this log, without the owner.
 
 ## Status
 
-Last check: 2026-12-14 12:10 UTC.
+Last check: 2026-12-14 13:30 UTC.
 
 | Cluster | State | PR | Open issues |
 | :-- | :-- | :-- | :-- |
 | C1 Scaffold and CI | Done, merged | #13 (merged) | - |
-| C2 Host lifecycle | Windows test fixed (a hidden start's helper window); next to merge | #21 | - |
-| C3 Frame and Voice tab | Done, merged (e7e6678) | #14 | - |
-| C7 Hero stage | Merged (fd2718c); weave follow-up approved (shots checked) | #17, #30 | #30 merges when green |
+| C2 Host lifecycle | Done, merged (21f3278); 0.02% CPU and 14 MB in the tray, 1.0% shown | #21 | - |
+| C3 Frame and Voice tab | Merged (e7e6678); rounded window ready, transparency costs nothing measured | #14, #34 | #34 merges after #25 |
+| C7 Hero stage | Done, merged (fd2718c, 04d074a) | #17, #30 | Live check: smoothness on the RTX PC |
 | C4 WoW and Health | Review findings fixed (c597a45); loaded engine named from `/health` | #25 | Merges after #21 |
-| C5 Models | Ready: engines as data (a fourth engine tested), readout about 0.75% of one core while visible, nothing while hidden | #26 | Merges after #21 |
-| C6 Updater and installer | Not started (needs C2) | - | - |
-| C8 Parity audit | Not started (needs C2 to C6) | - | - |
+| C5 Models | Done, merged (802c5ef) | #26 | Live check: GPU numbers against Task Manager on the RTX PC |
+| C6 Updater and installer | Started 14 Dec | - | - |
+| C8 Parity audit | Starting as a rolling audit | - | Final pass after C3 to C6 |
 | Phase branch | Draft into `main`, CI green at `d3babb6` | #12 | Goes to `main` only after ALPHA_TODO section 10 and the owner's OK |
