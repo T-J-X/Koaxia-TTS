@@ -252,6 +252,9 @@ fn the_loaded_model_follows_health() {
         (failed.state, failed.text.as_str(), failed.name.as_str()),
         (ModelState::None, "none", DEFAULT_MODEL_NAME)
     );
+    // An engine the app does not know (engines are data): named the way the server names it.
+    let new = m(json!({"state": "ready", "model_id": "sovits-test", "model_name": "GPT-SoVITS test"}));
+    assert_eq!((new.state, new.text.as_str()), (ModelState::Loaded, "GPT-SoVITS test"));
     let off = loaded_model(None);
     assert_eq!((off.state, off.text.as_str()), (ModelState::Offline, "offline"));
 }

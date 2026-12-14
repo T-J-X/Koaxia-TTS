@@ -221,6 +221,15 @@ fn every_model_the_server_lists_gets_a_card() {
         "VRAM in use: LuxTTS Turbo about 0.5 GB, Qwen3-TTS 0.6B about 2.2 GB, GPT-SoVITS v4 about 3.1 GB, \
          Qwen3-TTS 1.7B about 4.2 GB. Piper and the bridge use none."
     );
+    // It can be picked: its id is one the tab sends, and the server's answer to it is drawn like any other.
+    assert_eq!(clean_id("sovits-v4").as_deref(), Some("sovits-v4"));
+    let mut switched = list.clone();
+    for m in switched.as_array_mut().unwrap() {
+        m["active"] = json!(m["id"] == "sovits-v4");
+    }
+    let r = model_switched(&Answer::reply(200, json!({"ok": true, "action": "switched", "models": switched})));
+    let p = r.panel.unwrap();
+    assert_eq!((p.cards[3].button.as_str(), p.note.text.as_str()), ("ACTIVE", "Active: GPT-SoVITS v4"));
     // An entry with no id is not a card.
     list.as_array_mut().unwrap().push(json!({"name": "nameless"}));
     assert_eq!(models_panel(Some(&list)).cards.len(), 4);
