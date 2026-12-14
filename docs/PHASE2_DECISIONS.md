@@ -142,19 +142,27 @@ Settled from the plan and this log, without the owner.
 - 2026-12-11. Merge order for the first three clusters: C3 (#14), then C7 (#17), then C2 (#21). Each merges
   the phase branch in after the one before it lands, so the shared files settle one at a time.
 - 2026-12-11. #20 was also merged through GitHub (03ad090), so it joins the commits C8 rewrites.
+- 2026-12-14. C7's threads: brightness at rest stays at 0.75 (not WPF's 0.5) so the weave is legible, for the
+  owner's "intertwine" decision. #17 merges as it is; a follow-up PR fits limb and
+  prop rings and tilt from the mask, weaves rings over and under her arms (more than one crossing), and
+  makes the weave test check what is drawn. It lands before C8 starts.
+- 2026-12-14. Push at least every hour, even unfinished work. A usage-limit stop must not lose work that
+  exists only in a session's container.
+- 2026-12-14. Merge order after C3: C7 (#17), C2 (#21), then C4 (#25) and C5 in whichever order is green
+  first.
 
 ## Status
 
-Last check: 2026-12-11 17:10 UTC. The sessions hit the 5-hour usage limit at 14:55; it reset at 16:20 and the clusters were woken at 17:10.
+Last check: 2026-12-14 11:45 UTC. Every session stopped on the weekly usage limit on 11 Dec (17:30-18:40 UTC); it reset on 13 Dec at 04:00 and the clusters were woken at 11:45 on 14 Dec.
 
 | Cluster | State | PR | Open issues |
 | :-- | :-- | :-- | :-- |
 | C1 Scaffold and CI | Done, merged | #13 (merged) | - |
-| C2 Host lifecycle | Draft PR, every commit TJX; idle tray under 1% CPU (its own test) | #21 | `windows` job red at eb7479e; after #14, fold `win/registry.rs` and its WoW list into C3's modules; merges third |
-| C3 Frame and Voice tab | Green and mergeable at 9fc32c5; drift check passed | #14 | Finish checklist, then merge first |
-| C7 Hero stage | Green at a6eb575; over/under weave landed with tests (e4b1615) | #17 | Weave shots in the PR body; merges second, after #14 |
-| C4 WoW and Health | Not started (needs C3) | - | - |
-| C5 Models | Not started (needs C3) | - | Owns the live CPU, GPU and model readout (2026-12-11) |
+| C2 Host lifecycle | Registry and WoW lists folded into C3's modules (60c6f96) | #21 | `windows` job red again; merges after #17 |
+| C3 Frame and Voice tab | Done, merged (e7e6678) | #14 | - |
+| C7 Hero stage | Green at dad3d53; shots approved | #17 | Merge next; limb-weave follow-up before C8 |
+| C4 WoW and Health | Drift check passed at 772f2c2; green | #25 | Own UI review findings to fix (button label, mouse-only failure text, stuck "checking"); merges after #21 |
+| C5 Models | Started 11 Dec; no branch pushed | - | Work may be lost with its container; owns the live CPU, GPU and model readout |
 | C6 Updater and installer | Not started (needs C2) | - | - |
 | C8 Parity audit | Not started (needs C2 to C6) | - | - |
-| Phase branch | Draft into `main`, CI green at `4b8ee41` | #12 | Goes to `main` only after ALPHA_TODO section 10 and the owner's OK |
+| Phase branch | Draft into `main`, CI green at `d3babb6` | #12 | Goes to `main` only after ALPHA_TODO section 10 and the owner's OK |
