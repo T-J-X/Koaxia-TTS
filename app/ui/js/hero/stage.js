@@ -22,6 +22,8 @@ const FADE_MS = 460;
 // under a second ago, so tabbing quickly never flashes more than twice a second (WCAG 2.3.1)
 const GLITCH = [[0, 0], [80, 0.6], [150, 0], [210, 0.45], [280, 0]];   // ms, opacity (held until the next)
 const GLITCH_GAP_MS = 1000;
+const SLOW_FRAME_MS = 45;   // frames further apart than this (under 22 a second) mean drawing is too costly
+const SLOW_COST_MS = 12;    // and so does a frame that really costs this much (a GPU draws one in under 2 ms)
 const SHADE = { offset: [26, 16], color: [8 / 255, 0, 15 / 255], opacity: 0.45 };
 // The glass: as strong as the CSS blur it replaces (blur(26px) saturate(150%)), so text on it reads as well
 const LENS = { sigma: 26, saturate: 1.5 };   // css px
@@ -71,10 +73,15 @@ export class Stage {
     this.canvas.className = 'stage-art hero-canvas';
     this.canvas.setAttribute('aria-hidden', 'true');
     Object.assign(this.canvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%' });
-    const gl = this.canvas.getContext('webgl2', {
+    const options = {
       alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: true,
       preserveDrawingBuffer: false, powerPreference: 'low-power',
-    });
+    };
+    // A GPU that is really the CPU (SwiftShader, Microsoft's WARP) refuses a context with this flag: the
+    // stage then takes one without it and stands still (it would keep the browser process busy otherwise)
+    let gl = this.canvas.getContext('webgl2', { ...options, failIfMajorPerformanceCaveat: true });
+    const slowGpu = !gl;
+    if (!gl) gl = this.canvas.getContext('webgl2', options);
     if (!gl) throw new Error('WebGL2 is not available');
     this.gl = gl;
 
@@ -111,7 +118,12 @@ export class Stage {
     // Drawn by the CPU (no usable GPU): one still frame, so the page's own work never waits on the stage
     const info = gl.getExtension('WEBGL_debug_renderer_info');
     const renderer = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
-    this.software = /swiftshader|basic render|llvmpipe|software/i.test(renderer);
+    this.software = slowGpu || /swiftshader|basic render|llvmpipe|software|warp/i.test(renderer);
+    this.slow = false;         // set by the watchdog when drawing is too costly here (see watch)
+    this.intervals = [];
+    this.costs = [];
+    this.drawn = 0;
+    this.onePixel = new Uint8Array(4);
     try {
       this.build();
     } catch (err) {
@@ -144,7 +156,7 @@ export class Stage {
 
   /** Whether anything moves: not with reduced motion, not in a screenshot run. */
   get motion() {
-    return !this.shot && !this.software && !(this.reduced && this.reduced.matches)
+    return !this.shot && !this.software && !this.slow && !(this.reduced && this.reduced.matches)
       && !(this.forced && this.forced.matches);
   }
 
@@ -479,6 +491,7 @@ export class Stage {
     }
     if (this.motion) {
       if (!this.raf) {
+        this.intervals = [];   // (the watchdog judges a run of frames, not the gap before it starts)
         this.last = performance.now();
         this.raf = requestAnimationFrame(this.tickBound);
       }
@@ -505,10 +518,41 @@ export class Stage {
       || Math.abs(this.tilt[1] - this.tiltTarget[1]) > 0.003;
     if (now - this.last >= (busy ? 1000 / 60 : 1000 / 30) - 2) {
       const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
+      const interval = now - this.last;
       this.last = now;
+      // What drawing really costs, on every 30th of the first 150 frames: the frame and the GPU's work on it
+      // (reading one pixel back waits for that; gl.finish does not, in a browser)
+      const timed = this.costs.length < 5 && ++this.drawn % 30 === 0;
+      const t0 = timed ? performance.now() : 0;
       this.frame(this.motion ? dt : 0);
+      if (timed) {
+        const gl = this.gl;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.targets.stage.fb);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.onePixel);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        this.costs.push(performance.now() - t0);
+      }
+      this.watch(interval);
     }
     if (this.motion) this.raf = requestAnimationFrame(this.tickBound);
+  }
+
+  /** The watchdog: drawing is too costly here (a GPU path that is really the CPU, which the context flags
+   *  and the renderer's name did not give away) if a frame's real cost (median of the last 5 timed frames)
+   *  is over SLOW_COST_MS, or the frames keep coming further apart than SLOW_FRAME_MS (median of the last 30).
+   *  The stage then stands still from then on, one frame per change. */
+  watch(interval) {
+    const median = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
+    this.intervals.push(interval);
+    if (this.intervals.length > 30) this.intervals.shift();
+    const cost = this.costs.length === 5 ? median(this.costs) : 0;
+    const apart = this.intervals.length === 30 ? median(this.intervals) : 0;
+    if (cost > SLOW_COST_MS || apart > SLOW_FRAME_MS) {
+      this.slow = true;
+      console.warn('hero: drawing is too costly here (%d ms a frame, %d ms apart); the stage stands still',
+        Math.round(cost), Math.round(apart));
+      this.kick(true);
+    }
   }
 
   /** Moves everything on by dt seconds and draws. */
