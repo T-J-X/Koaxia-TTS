@@ -139,22 +139,41 @@ function Invoke-WindowRun([string]$Label, [string]$Path, [bool]$Opaque) {
         $inside += Get-Difference (Get-Pixel $before ($rect.Left + 400) ($rect.Top + 500)) (Get-Pixel $after ($rect.Left + 400) ($rect.Top + 500))
         if ($inside -lt 12) { $failures += "$Label`: the app drew nothing that differs from the desktop (difference $inside)" }
         if (-not $Opaque) {
-            # The window's own corners: outside the shell (12 px margin) and its curve, so the desktop shows.
+            # Each corner of the window, sampled at three depths along its diagonal (window px, mirrored for
+            # each corner): (1, 1) in the transparent margin; (14, 14) and (16, 16), inside the shell's box but
+            # outside its 20 px curve (a smaller radius would cover (16, 16)), where only the soft shadow
+            # darkens the backdrop; and (32, 32), inside the shell. The first three must still show the
+            # magenta backdrop (a shadow may darken it, never cover it); the last must not.
             # Only the corners on screen can be seen; at least the two on the left always are.
-            $corners = @(@(1, 1), @(($w - 2), 1), @(1, ($h - 2)), @(($w - 2), ($h - 2)))
+            $magenta = [System.Drawing.Color]::FromArgb(255, 0, 255)
             $seen = 0
-            foreach ($c in $corners) {
-                $x = $rect.Left + $c[0]
-                $y = $rect.Top + $c[1]
-                if ($x -ge $screen.Right -or $y -ge $screen.Bottom) { continue }
-                $seen++
-                $d = Get-Difference (Get-Pixel $before $x $y) (Get-Pixel $after $x $y)
-                $m = Get-Difference (Get-Pixel $after $x $y) ([System.Drawing.Color]::FromArgb(255, 0, 255))
-                if ($d -gt 6 -or $m -gt 24) {
-                    $failures += "$Label`: the window's corner at ($($c[0]), $($c[1])) does not show the backdrop (changed by $d, $m from magenta)"
+            foreach ($corner in @(@(0, 0), @(1, 0), @(0, 1), @(1, 1))) {
+                $at = {
+                    param([int]$Depth)
+                    $x = if ($corner[0] -eq 0) { $rect.Left + $Depth } else { $rect.Left + $w - 1 - $Depth }
+                    $y = if ($corner[1] -eq 0) { $rect.Top + $Depth } else { $rect.Top + $h - 1 - $Depth }
+                    return @($x, $y)
                 }
+                $far = & $at 32
+                if ($far[0] -ge $screen.Right -or $far[1] -ge $screen.Bottom -or ($corner[0] -eq 1 -and ($rect.Left + $w - 1) -ge $screen.Right) -or ($corner[1] -eq 1 -and ($rect.Top + $h - 1) -ge $screen.Bottom)) { continue }
+                $seen++
+                $name = @('top left', 'top right', 'bottom left', 'bottom right')[$corner[0] + 2 * $corner[1]]
+                $edge = & $at 1
+                $d = Get-Difference (Get-Pixel $before $edge[0] $edge[1]) (Get-Pixel $after $edge[0] $edge[1])
+                $m = Get-Difference (Get-Pixel $after $edge[0] $edge[1]) $magenta
+                if ($d -gt 6 -or $m -gt 24) { $failures += "$Label`: the $name corner's margin does not show the backdrop (changed by $d, $m from magenta)" }
+                foreach ($depth in 14, 16) {
+                    $p = & $at $depth
+                    $c = Get-Pixel $after $p[0] $p[1]
+                    if (-not ($c.R -gt 70 -and $c.B -gt 70 -and $c.G -lt 60)) {
+                        $failures += "$Label`: the $name corner is not cut round: ($depth, $depth) is $($c.R),$($c.G),$($c.B), not the backdrop"
+                    }
+                }
+                $p = & $at 32
+                $c = Get-Pixel $after $p[0] $p[1]
+                if ($c.R -gt 70 -and $c.B -gt 70 -and $c.G -lt 60) { $failures += "$Label`: the $name corner's shell at (32, 32) shows the backdrop" }
             }
-            Write-Host "$Label`: $seen corners on screen checked, all show the backdrop: $($failures.Count -eq 0)"
+            Write-Host "$Label`: $seen corners on screen checked along the curve, all right: $($failures.Count -eq 0)"
             if ($seen -lt 2) { $failures += "$Label`: fewer than two of the window's corners are on screen" }
         }
 
@@ -179,6 +198,10 @@ $rounded = Invoke-WindowRun 'transparent' $Exe $false
 $opaque = Invoke-WindowRun 'opaque' $TestExe $true
 "idle CPU: transparent {0:N1}%, opaque {1:N1}% of one core (no GPU on the runner: WebView2 draws in software here)" -f $rounded.Cpu, $opaque.Cpu
 $failures = @(@($rounded.Failures) + @($opaque.Failures) | Where-Object { $_ })
+# Transparency may cost no more than a point of one core when idle.
+if ($rounded.Cpu -gt $opaque.Cpu + 1.0) {
+    $failures += "the transparent window costs {0:N1}% of one core idle, more than the opaque one's {1:N1}% plus 1" -f $rounded.Cpu, $opaque.Cpu
+}
 if ($failures.Count -gt 0) {
     $failures | ForEach-Object { Write-Host $_ }
     exit 1
