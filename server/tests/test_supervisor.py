@@ -14,8 +14,8 @@ from pathlib import Path
 import pytest
 
 from kafkatts import supervisor
-from kafkatts.supervisor import FrameEnd, PiperFallback, Supervisor, Worker, make_supervisor_server, worker_command
-from kafkatts.textnorm import LexiconFile
+from kafkatts.supervisor import FrameEnd, PiperFallback, Worker, worker_command
+from supervisors import pid_alive, wait_for
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVER = ROOT / "server" / "kafka_server.py"
@@ -61,45 +61,24 @@ def health(port):
     return supervisor.get_health(port, timeout=5)
 
 
-def wait_for(check, seconds, what):
-    until = time.monotonic() + seconds
-    while time.monotonic() < until:
-        value = check()
-        if value:
-            return value
-        time.sleep(0.2)
-    raise AssertionError(f"timed out waiting for {what}")
+TIMINGS = {"poll": 0.2, "restart_again": 0.5, "restart_first": 0.5}
 
 
 @pytest.fixture()
-def run(tmp_path, monkeypatch):
-    monkeypatch.setattr(supervisor, "POLL_S", 0.2)
-    monkeypatch.setattr(supervisor, "RESTART_AGAIN_S", 0.5)
-    monkeypatch.setattr(supervisor, "RESTART_FIRST_S", 0.5)
-    started = []
+def run(supervisors):
+    """Starts a supervisor of the test's kind (Python or Rust, supervisors.py) with the stub worker."""
 
     def start(*stub_options, piper=True):
-        command = [sys.executable, str(SERVER), "--worker", "--stub", "--stub-speed", "20",
-                   "--log", str(tmp_path / "qwen.log"), *stub_options]
-        sup = Supervisor(Worker(command, cwd=str(SERVER.parent)),
-                         PiperFallback(str(VOICE) if piper else None), LexiconFile(tmp_path / "lexicon.txt"))
-        server = make_supervisor_server(sup, "127.0.0.1", 0)
-        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
-        sup.start()
-        started.append((sup, server))
-        return server.server_address[1], sup
+        sup = supervisors(worker=("--stub", "--stub-speed", "20", *stub_options), piper=piper, timings=TIMINGS)
+        return sup.port, sup
 
-    yield start
-    for sup, server in started:
-        sup.worker.stop()
-        server.shutdown()
-        server.server_close()
+    return start
 
 
 @need_piper
 def test_piper_speaks_while_qwen_loads_then_qwen_takes_over(run):
     port, sup = run("--stub-load-s", "12")   # long enough that Piper is surely ready first, on a busy runner too
-    wait_for(lambda: sup.piper.state == "ready", 30, "Piper")
+    wait_for(lambda: sup.piper_state == "ready", 30, "Piper")
     h = health(port)
     assert h["state"] == "loading" and h["voice"] == "piper"
     status, voice, seconds, ended = speak(port, "Hello Louis, Qwen is still loading.")
@@ -118,7 +97,7 @@ def test_piper_speaks_while_qwen_loads_then_qwen_takes_over(run):
 @need_piper
 def test_rate_makes_piper_faster(run):
     port, sup = run("--stub-load-s", "60")
-    wait_for(lambda: sup.piper.state == "ready", 30, "Piper")
+    wait_for(lambda: sup.piper_state == "ready", 30, "Piper")
     _, _, normal, _ = speak(port, "The quick brown fox jumps over the lazy dog.")
     _, _, fast, _ = speak(port, "The quick brown fox jumps over the lazy dog.", rate=10)
     assert fast < normal * 0.7
@@ -127,14 +106,15 @@ def test_rate_makes_piper_faster(run):
 @need_piper
 def test_a_failed_load_leaves_piper_speaking_and_the_worker_is_started_again(run):
     port, sup = run("--stub-fail")
-    wait_for(lambda: sup.piper.state == "ready", 30, "Piper")
+    wait_for(lambda: sup.piper_state == "ready", 30, "Piper")
     h = wait_for(lambda: (lambda x: x if x and x["state"] == "error" else None)(health(port)), 30, "the load to fail")
     assert "told to fail" in h["error"]
     status, voice, _, ended = speak(port, "Qwen failed, Piper speaks.")
     assert (status, voice, ended) == (200, "piper", True)
     # The worker exits 15 s after the failed load (httpd.EXIT_AFTER_FAILURE_S) and is started again.
-    wait_for(lambda: sup.worker.starts >= 2, 40, "a second worker")
-    assert "exit code 3" in (sup.worker.last_error or "") or sup.worker.proc is not None
+    wait_for(lambda: sup.worker_starts >= 2, 40, "a second worker")
+    h = health(port)
+    assert "exit code 3" in (h.get("error") or "") or h["worker"]["pid"] is not None
     status, voice, _, ended = speak(port, "Still Piper.")
     assert (status, voice, ended) == (200, "piper", True)
 
@@ -142,12 +122,12 @@ def test_a_failed_load_leaves_piper_speaking_and_the_worker_is_started_again(run
 @need_piper
 def test_a_killed_worker_is_replaced_and_lines_go_on(run):
     port, sup = run()
-    wait_for(lambda: health(port)["state"] == "ready" and sup.piper.state == "ready", 30, "Qwen (stub) and Piper ready")
-    first = sup.worker.proc.pid
-    sup.worker.proc.kill()
+    wait_for(lambda: health(port)["state"] == "ready" and sup.piper_state == "ready", 30, "Qwen (stub) and Piper ready")
+    first = sup.worker_pid
+    sup.kill_worker()
     status, voice, _, ended = speak(port, "The worker died just now.")
     assert status == 200 and ended and voice in ("piper", "qwen")
-    wait_for(lambda: sup.worker.proc is not None and sup.worker.proc.pid != first and health(port)["state"] == "ready",
+    wait_for(lambda: sup.worker_pid not in (None, first) and health(port)["state"] == "ready",
              30, "a new worker ready")
     assert speak(port, "Back on Qwen.")[1] == "qwen"
 
@@ -166,32 +146,32 @@ def test_free_vram_ends_the_worker_until_the_next_line(run):
     VRAM now ends the whole process, and nothing starts it again until a line comes."""
     port, sup = run()
     wait_for(lambda: health(port)["state"] == "ready", 30, "Qwen (stub) ready")
-    proc, starts = sup.worker.proc, sup.worker.starts
-    assert post_json(port, "/unload", {}) == {"ok": True, "state": "unloaded", "ended_pid": proc.pid}
-    assert proc.poll() is not None
+    pid, starts = sup.worker_pid, sup.worker_starts
+    assert post_json(port, "/unload", {}) == {"ok": True, "state": "unloaded", "ended_pid": pid}
+    assert not pid_alive(pid)
     time.sleep(1.0)  # five watch ticks: a stopped worker would be started again by now
     h = health(port)
     assert (h["state"], h["parked"], h["error"]) == ("idle", True, None)
-    assert sup.worker.proc is None and sup.worker.starts == starts
+    assert h["worker"]["pid"] is None and sup.worker_starts == starts
     assert post_json(port, "/unload", {})["ended_pid"] is None  # again: nothing left to end
 
     speak(port, "Wake up.")  # Piper says this one (without Piper the bridge's Windows voice does)
     wait_for(lambda: health(port)["state"] == "ready", 30, "a new worker ready")
-    assert sup.worker.proc.pid != proc.pid and sup.worker.starts == starts + 1
+    assert sup.worker_pid != pid and sup.worker_starts == starts + 1
     assert speak(port, "Back on Qwen.")[1] == "qwen"
 
 
 def test_a_worker_that_unloaded_after_its_idle_time_is_ended_too(run):
     port, sup = run()
     wait_for(lambda: health(port)["state"] == "ready", 30, "Qwen (stub) ready")
-    proc = sup.worker.proc
+    pid = sup.worker_pid
     # What the worker does by itself once the idle time has passed (httpd.Service._watch). The supervisor can
     # see "unloaded" in the worker's health and end it before this reply is fully written: a cut reply is fine.
     try:
-        assert post_json(sup.worker.port, "/unload", {})["state"] == "unloaded"
-    except (http.client.IncompleteRead, ConnectionError):
+        assert post_json(sup.worker_port, "/unload", {})["state"] == "unloaded"
+    except (http.client.IncompleteRead, ConnectionError, json.JSONDecodeError):
         pass
-    wait_for(lambda: proc.poll() is not None and sup.worker.parked, 15, "the idle worker to be ended")
+    wait_for(lambda: not pid_alive(pid) and sup.parked, 15, "the idle worker to be ended")
     assert health(port)["state"] == "idle"
 
 
@@ -199,10 +179,10 @@ def test_an_idle_worker_a_line_just_reached_is_left_to_load(run):
     port, sup = run()
     wait_for(lambda: health(port)["state"] == "ready", 30, "Qwen (stub) ready")
     assert speak(port, "One line.")[1] == "qwen"
-    proc = sup.worker.proc
-    post_json(sup.worker.port, "/unload", {})
+    pid = sup.worker_pid
+    post_json(sup.worker_port, "/unload", {})
     time.sleep(1.0)
-    assert sup.worker.proc is proc and proc.poll() is None and not sup.worker.parked
+    assert sup.worker_pid == pid and pid_alive(pid) and not sup.parked
 
 
 def test_a_parked_worker_starts_again_for_a_new_model_but_not_for_new_voice_settings(tmp_path):
@@ -264,105 +244,34 @@ def test_resample_keeps_the_length_in_time():
     assert abs(len(out) - 24000) <= 1
 
 
-class _StalledWorker:
-    """A worker that answers 200 and then gives its audio only after `delay` seconds."""
-
-    def __init__(self, delay):
-        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-
-        class H(BaseHTTPRequestHandler):
-            protocol_version = "HTTP/1.1"
-
-            def log_message(self, *a):
-                pass
-
-            def do_POST(self):
-                self.rfile.read(int(self.headers["Content-Length"]))
-                self.send_response(200)
-                self.send_header("Connection", "close")
-                self.end_headers()
-                self.wfile.flush()
-                time.sleep(delay)
-                try:
-                    self.wfile.write(struct.pack("<I", 4) + b"\0\0\0\0" + struct.pack("<I", 0))
-                except OSError:
-                    pass
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-
-
-class _Alive:
-    pid = 1
-    killed = False
-
-    def poll(self):
-        return None
-
-    def kill(self):
-        self.killed = True
-
-
 @need_piper
-def test_a_worker_with_no_audio_in_time_leaves_the_line_to_piper_before_the_bridge_gives_up(tmp_path):
-    fake = _StalledWorker(delay=20)
-    w = Worker(["unused"])
-    w.proc, w.port, w.snapshot = _Alive(), fake.server.server_address[1], {"state": "ready"}
-    piper = PiperFallback(str(VOICE))
-    piper.load()
-    sup = Supervisor(w, piper, LexiconFile(tmp_path / "lexicon.txt"))
-    server = make_supervisor_server(sup, "127.0.0.1", 0)
-    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
-    try:
-        for n in range(supervisor.SLOW_LINES_TO_RESTART):
-            started = time.monotonic()
-            status, voice, seconds, ended = speak(server.server_address[1], "Hello there.")
-            assert (status, voice, ended) == (200, "piper", True) and seconds > 0.3
-            assert time.monotonic() - started < 6.0  # the bridge's FirstAudioMs
-        assert w.proc.killed  # three slow lines in a row: the stuck worker is ended
-    finally:
-        server.shutdown()
-        server.server_close()
-        fake.server.shutdown()
+def test_a_worker_with_no_audio_in_time_leaves_the_line_to_piper_before_the_bridge_gives_up(supervisors):
+    """A worker that answers 200 and then gives its audio only after 20 s (fake_worker.py, stalled)."""
+    sup = supervisors(fake_worker="stalled:20", piper=True, timings=TIMINGS)
+    wait_for(lambda: (health(sup.port) or {}).get("state") == "ready" and sup.piper_state == "ready", 30,
+             "the worker and Piper ready")
+    first = sup.worker_pid
+    for n in range(supervisor.SLOW_LINES_TO_RESTART):
+        started = time.monotonic()
+        status, voice, seconds, ended = speak(sup.port, "Hello there.")
+        assert (status, voice, ended) == (200, "piper", True) and seconds > 0.3
+        assert time.monotonic() - started < 6.0  # the bridge's FirstAudioMs
+    # three slow lines in a row: the stuck worker is ended
+    wait_for(lambda: not pid_alive(first), 10, "the stuck worker to be ended")
 
 
-def test_a_worker_that_resets_while_taking_a_line_does_not_leave_the_caller_waiting(tmp_path, monkeypatch):
+def test_a_worker_that_resets_while_taking_a_line_does_not_leave_the_caller_waiting(supervisors):
     """On Windows a worker killed a moment ago can still accept the connection and then reset it while the
     line goes over. That is the worker failing, not the bridge hanging up: the caller must get an answer."""
-    real_connect = socket.create_connection
-
-    class ResettingWorker:
-        def sendall(self, _data):
-            raise ConnectionResetError(10054, "An existing connection was forcibly closed by the remote host")
-
-        def close(self):
-            pass
-
-    class Alive:
-        pid = 1
-
-        def poll(self):
-            return None
-
-    worker = Worker([sys.executable, "-c", "pass"])
-    worker.port = 1  # never dialled for real: the fake below answers for it
-    worker.proc, worker.snapshot = Alive(), {"state": "ready"}
-    monkeypatch.setattr(supervisor.socket, "create_connection",
-                        lambda address, *a, **k: ResettingWorker() if address[1] == worker.port else real_connect(address, *a, **k))
-    sup = Supervisor(worker, PiperFallback(None), LexiconFile(tmp_path / "lexicon.txt"))
-    server = make_supervisor_server(sup, "127.0.0.1", 0)
-    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
-    try:
-        body = json.dumps({"text": "The worker died just now.", "rate": 0}).encode()
-        sock = real_connect(("127.0.0.1", server.server_address[1]), timeout=5)
-        sock.sendall(b"POST /speak HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
-                     + f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
-        reply = sock.recv(65536)  # before the fix: nothing came, and this timed out
-        sock.close()
-        assert reply.startswith(b"HTTP/1.1 503"), reply[:80]
-    finally:
-        server.shutdown()
-        server.server_close()
+    sup = supervisors(fake_worker="reset", piper=False, timings=TIMINGS)
+    wait_for(lambda: (health(sup.port) or {}).get("state") == "ready", 30, "the worker ready")
+    body = json.dumps({"text": "The worker died just now.", "rate": 0}).encode()
+    sock = socket.create_connection(("127.0.0.1", sup.port), timeout=5)
+    sock.sendall(b"POST /speak HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+                 + f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
+    reply = sock.recv(65536)  # before the fix: nothing came, and this timed out
+    sock.close()
+    assert reply.startswith(b"HTTP/1.1 503"), reply[:80]
 
 
 @need_piper
