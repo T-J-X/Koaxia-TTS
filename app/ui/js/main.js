@@ -5,13 +5,14 @@
 //   'kafka:status'  { status, health }   every poll
 //   'kafka:name'    { name }             the player's name (at start and when it is saved)
 //   'kafka:refresh'                       F5 or the refresh button: tabs re-read what they show
-//   'kafka:check-updates'                 the update button (C6 answers it)
+//   'kafka:check-updates'                 the update button (js/update.js answers it)
 // and listens to 'kafka:voice' { speaking, level } from the Voice tab. A frame button's outcome (the name
 // saved, Guide, Restart) goes to the open tab's notice() when it has one (the Voice tab's feedback line), or
 // to a toast over the footer.
 
 import { call, errorText, listen, windowAction } from './api.js';
 import * as hero from './hero.js';
+import * as updates from './update.js';
 import * as voice from './tabs/voice.js';
 import * as wow from './tabs/wow.js';
 import * as health from './tabs/health.js';
@@ -402,6 +403,7 @@ async function boot() {
   wireVoiceMeter();
   wireTooltips();
   reducedMotion.addEventListener('change', () => (awake ? startPulses() : stopPulses()));
+  updates.init().catch((err) => console.error('updates', err));
 
   const voiceInfo = call('voice_info').catch((err) => {
     console.warn('voice_info', err);

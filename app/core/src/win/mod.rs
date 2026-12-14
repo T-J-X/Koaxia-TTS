@@ -1,6 +1,8 @@
 //! Windows-only calls, each in its own file: the app's settings in the registry and the speak mode (C3); the
-//! mutex and events, the Job Object, processes and the tray balloon (C2); WinVerifyTrust (C4).
+//! mutex and events, the Job Object, processes and the tray balloon (C2); WinVerifyTrust (C4); the update
+//! check's HTTPS request (C6).
 
+pub mod http;
 pub mod instance;
 pub mod job;
 pub mod notify;

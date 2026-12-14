@@ -10,6 +10,7 @@ pub mod server_api;
 pub mod speech;
 pub mod supervise;
 pub mod tray;
+pub mod update;
 pub mod version;
 pub mod wow;
 

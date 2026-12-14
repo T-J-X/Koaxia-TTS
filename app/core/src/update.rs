@@ -1,0 +1,430 @@
+//! The update check: GitHub's releases list, the update channel, and what the update banner says. A port of
+//! `Start-UpdateCheck`, `Complete-UpdateCheck`, `Show-UpdateBanner`, `Get-UpdateChannel` and the
+//! `UpdateNowBtn` handler in `install/helper-ui.ps1` (the update selection itself is
+//! [`crate::version::select_kit_update`]).
+//!
+//! The check runs at start, every 30 minutes while the window can be seen, and on demand (the top bar's
+//! button, the tray menu's Check for updates, a change of channel). Only a check asked for by hand says
+//! "up to date" or "failed"; one on its own shows the banner only for an update, and not for one the player
+//! dismissed. Download update runs get-kafka.ps1, the same one-liner as the WPF app: it downloads the kit and
+//! runs its installer, which closes this app first (the exit event).
+
+use std::time::Duration;
+
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::version::{format_kit_version, select_kit_update};
+
+/// Where the releases are: `https://api.github.com/repos/T-J-X/True-Kafka-TTS/releases?per_page=50`.
+pub const RELEASES_HOST: &str = "api.github.com";
+pub const RELEASES_PATH: &str = "/repos/T-J-X/True-Kafka-TTS/releases?per_page=50";
+/// GitHub refuses a request with no User-Agent.
+pub const USER_AGENT: &str = "True-Kafka-TTS-App";
+/// How long the whole check may take (the WPF app gave up after 45 s).
+pub const CHECK_TIMEOUT: Duration = Duration::from_secs(45);
+/// The largest releases list read (50 releases with their assets are a few hundred kilobytes).
+pub const MAX_RELEASES_BYTES: usize = 8 * 1024 * 1024;
+/// The check on its own, while the window can be seen.
+pub const CHECK_EVERY: Duration = Duration::from_secs(30 * 60);
+/// The registry value (`HKCU\SOFTWARE\KafkaTTS\UpdateChannel`).
+pub const CHANNEL_VALUE: &str = "UpdateChannel";
+/// The one-line installer Download update runs.
+pub const GET_KAFKA_URL: &str =
+    "https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1";
+
+const DOT: char = '\u{00B7}';
+
+/// Which releases count: `alpha` takes pre-releases, `stable` skips them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Channel {
+    Alpha,
+    Stable,
+}
+
+impl Channel {
+    /// `Get-UpdateChannel` / `Set-UpdateChannel`: `stable` (any case, spaces round it) is stable; anything
+    /// else, or nothing, is alpha.
+    pub fn parse(text: Option<&str>) -> Channel {
+        match text {
+            Some(t) if t.trim().eq_ignore_ascii_case("stable") => Channel::Stable,
+            _ => Channel::Alpha,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Channel::Alpha => "alpha",
+            Channel::Stable => "stable",
+        }
+    }
+
+    /// The channel button's other choice.
+    pub fn other(self) -> Channel {
+        match self {
+            Channel::Alpha => Channel::Stable,
+            Channel::Stable => Channel::Alpha,
+        }
+    }
+}
+
+/// What the banner shows: `checking`, `ready`, `current` or `failed` (its tone: blue, green, blue, amber).
+/// Titles are in sentence case; the banner's label style sets them in capitals.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Banner {
+    pub state: &'static str,
+    pub title: String,
+    pub desc: String,
+}
+
+/// What a check found, for the page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UpdateView {
+    pub channel: Channel,
+    /// The banner to show, or `None` to leave it as it is (a check on its own that found nothing, or an update
+    /// the player dismissed).
+    pub banner: Option<Banner>,
+    /// The tag of the update that is ready (the top bar's dot), or `None`.
+    pub available: Option<String>,
+    /// The top bar button's tooltip.
+    pub tooltip: String,
+    /// What is installed, as it reads ("Alpha 0.12.2"), or "".
+    pub installed: String,
+}
+
+/// The banner while a check asked for by hand runs.
+pub fn checking_banner(channel: Channel) -> Banner {
+    Banner {
+        state: "checking",
+        title: format!(
+            "Checking for updates  {DOT}  {} channel",
+            title_case(channel.as_str())
+        ),
+        desc: "Asking GitHub Releases for the newest kit...".into(),
+    }
+}
+
+/// The top bar button's tooltip with nothing ready.
+pub fn idle_tooltip(channel: Channel) -> String {
+    format!("Check for updates ({} channel)", channel.as_str())
+}
+
+/// `Complete-UpdateCheck`. `releases`: GitHub's list, or `None` when it could not be read. `installed`: the
+/// installed kit's tag. `manual`: the player asked (the banner says "up to date" or "failed" too).
+/// `dismissed`: the update the player closed the banner on (a check on its own does not show it again).
+pub fn complete_check(
+    releases: Option<&Value>,
+    installed: &str,
+    channel: Channel,
+    manual: bool,
+    dismissed: Option<&str>,
+) -> UpdateView {
+    let installed_name = format_kit_version(installed);
+    let mut view = UpdateView {
+        channel,
+        banner: None,
+        available: None,
+        tooltip: idle_tooltip(channel),
+        installed: installed_name.clone(),
+    };
+    // An answer that is not a list is a failure too (GitHub's "rate limited" object).
+    let Some(list) = releases.filter(|r| r.is_array()) else {
+        if manual {
+            view.banner = Some(Banner {
+                state: "failed",
+                title: "Update check failed".into(),
+                desc: "Could not read GitHub Releases just now. Try again in a moment.".into(),
+            });
+        }
+        return view;
+    };
+    match select_kit_update(list, installed, channel.as_str()) {
+        Some(tag) => {
+            let name = Some(format_kit_version(&tag))
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| tag.clone());
+            view.tooltip = format!("Update ready: {name} (click to see it)");
+            if manual || dismissed != Some(tag.as_str()) {
+                let from = if installed_name.is_empty() {
+                    String::new()
+                } else {
+                    format!("You have {installed_name}. ")
+                };
+                view.banner = Some(Banner {
+                    state: "ready",
+                    title: format!("Update ready  {DOT}  {name}"),
+                    desc: format!("{from}Your voice models and settings stay."),
+                });
+            }
+            view.available = Some(tag);
+        }
+        None if manual => {
+            let label = if installed_name.is_empty() {
+                "newest".to_string()
+            } else {
+                installed_name
+            };
+            view.banner = Some(Banner {
+                state: "current",
+                title: format!("Up to date  {DOT}  {label}"),
+                desc: format!(
+                    "Nothing newer is ready on the {} channel.",
+                    channel.as_str()
+                ),
+            });
+        }
+        None => {}
+    }
+    view
+}
+
+/// Reads GitHub's answer: the releases list, or why not. `status` is the HTTP status.
+pub fn read_releases(status: u16, body: &[u8]) -> Result<Value, String> {
+    if status != 200 {
+        return Err(format!("GitHub answered {status}"));
+    }
+    let value: Value =
+        serde_json::from_slice(body).map_err(|e| format!("GitHub's answer is not JSON: {e}"))?;
+    if !value.is_array() {
+        return Err("GitHub's answer is not a list of releases".into());
+    }
+    Ok(value)
+}
+
+/// The PowerShell command Download update runs (`UpdateNowBtn`): the channel for get-kafka.ps1, and
+/// `KAFKA_KIT_PAUSE` so that after a stop its window waits for Enter and what went wrong can be read. The
+/// channel is one of two fixed words, so nothing from outside reaches the command.
+pub fn update_command(channel: Channel) -> String {
+    format!(
+        "$env:KAFKA_UPDATE_CHANNEL='{}'; $env:KAFKA_KIT_PAUSE='1'; irm {GET_KAFKA_URL} | iex",
+        channel.as_str()
+    )
+}
+
+/// The arguments for `powershell.exe` that run [`update_command`].
+pub fn update_args(channel: Channel) -> [String; 5] {
+    [
+        "-NoProfile".into(),
+        "-ExecutionPolicy".into(),
+        "Bypass".into(),
+        "-Command".into(),
+        update_command(channel),
+    ]
+}
+
+fn title_case(word: &str) -> String {
+    let mut chars = word.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// Reads GitHub's releases list over HTTPS (WinHTTP: the system's proxy and certificate store).
+#[cfg(windows)]
+pub fn fetch_releases() -> Result<Value, String> {
+    let answer = crate::win::http::get(
+        RELEASES_HOST,
+        RELEASES_PATH,
+        USER_AGENT,
+        CHECK_TIMEOUT,
+        MAX_RELEASES_BYTES,
+    )
+    .map_err(|e| format!("GitHub could not be reached: {e}"))?;
+    read_releases(answer.status, &answer.body)
+}
+
+#[cfg(not(windows))]
+pub fn fetch_releases() -> Result<Value, String> {
+    Err("the update check runs on Windows".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn releases() -> Value {
+        json!([
+            {"tag_name": "kit-v0.13.0", "draft": false, "prerelease": true, "published_at": "2026-12-20T00:00:00Z", "assets": [{"name": "kit.json"}]},
+            {"tag_name": "kit-v0.12.3", "draft": false, "prerelease": false, "published_at": "2026-12-01T00:00:00Z", "assets": [{"name": "kit.json"}]},
+            {"tag_name": "kit-v0.14.0", "draft": true, "prerelease": true, "assets": [{"name": "kit.json"}]}
+        ])
+    }
+
+    #[test]
+    fn the_channel_reads_as_the_powershell_does() {
+        assert_eq!(Channel::parse(None), Channel::Alpha);
+        assert_eq!(Channel::parse(Some("")), Channel::Alpha);
+        assert_eq!(Channel::parse(Some(" Stable ")), Channel::Stable);
+        assert_eq!(Channel::parse(Some("STABLE")), Channel::Stable);
+        assert_eq!(Channel::parse(Some("beta")), Channel::Alpha);
+        assert_eq!(Channel::Alpha.other(), Channel::Stable);
+        assert_eq!(Channel::Stable.other().as_str(), "alpha");
+        assert_eq!(
+            serde_json::to_value(Channel::Stable).unwrap(),
+            json!("stable")
+        );
+    }
+
+    #[test]
+    fn checking_says_the_channel() {
+        let b = checking_banner(Channel::Stable);
+        assert_eq!(b.state, "checking");
+        assert_eq!(b.title, "Checking for updates  \u{00B7}  Stable channel");
+        assert_eq!(b.desc, "Asking GitHub Releases for the newest kit...");
+        assert_eq!(
+            idle_tooltip(Channel::Alpha),
+            "Check for updates (alpha channel)"
+        );
+    }
+
+    #[test]
+    fn an_update_shows_ready_with_what_is_installed() {
+        let list = releases();
+        let v = complete_check(
+            Some(&list),
+            "kit-v0.12.2 (abc1234)",
+            Channel::Alpha,
+            false,
+            None,
+        );
+        assert_eq!(v.available.as_deref(), Some("kit-v0.13.0"));
+        assert_eq!(v.installed, "Alpha 0.12.2");
+        assert_eq!(v.tooltip, "Update ready: Alpha 0.13.0 (click to see it)");
+        let b = v.banner.unwrap();
+        assert_eq!(b.state, "ready");
+        assert_eq!(b.title, "Update ready  \u{00B7}  Alpha 0.13.0");
+        assert_eq!(
+            b.desc,
+            "You have Alpha 0.12.2. Your voice models and settings stay."
+        );
+        // Stable skips the pre-release.
+        let v = complete_check(Some(&list), "kit-v0.12.2", Channel::Stable, false, None);
+        assert_eq!(v.available.as_deref(), Some("kit-v0.12.3"));
+        assert_eq!(v.channel, Channel::Stable);
+        // Nothing installed says which: the banner leaves "You have" out.
+        let v = complete_check(Some(&list), "", Channel::Alpha, false, None);
+        assert_eq!(
+            v.banner.unwrap().desc,
+            "Your voice models and settings stay."
+        );
+    }
+
+    #[test]
+    fn a_dismissed_update_stays_dismissed_until_asked() {
+        let list = releases();
+        let on_its_own = complete_check(
+            Some(&list),
+            "kit-v0.12.2",
+            Channel::Alpha,
+            false,
+            Some("kit-v0.13.0"),
+        );
+        assert_eq!(on_its_own.banner, None);
+        assert_eq!(
+            on_its_own.available.as_deref(),
+            Some("kit-v0.13.0"),
+            "the top bar's dot stays"
+        );
+        let asked = complete_check(
+            Some(&list),
+            "kit-v0.12.2",
+            Channel::Alpha,
+            true,
+            Some("kit-v0.13.0"),
+        );
+        assert_eq!(asked.banner.unwrap().state, "ready");
+        // A newer one than the dismissed one shows.
+        let other = complete_check(
+            Some(&list),
+            "kit-v0.12.2",
+            Channel::Alpha,
+            false,
+            Some("kit-v0.12.3"),
+        );
+        assert_eq!(other.banner.unwrap().state, "ready");
+    }
+
+    #[test]
+    fn up_to_date_only_when_asked() {
+        let list = releases();
+        let v = complete_check(Some(&list), "kit-v0.13.0", Channel::Alpha, false, None);
+        assert_eq!((v.banner, v.available), (None, None));
+        assert_eq!(v.tooltip, "Check for updates (alpha channel)");
+        let v = complete_check(Some(&list), "kit-v0.13.0", Channel::Alpha, true, None);
+        let b = v.banner.unwrap();
+        assert_eq!(b.state, "current");
+        assert_eq!(b.title, "Up to date  \u{00B7}  Alpha 0.13.0");
+        assert_eq!(b.desc, "Nothing newer is ready on the alpha channel.");
+        let v = complete_check(Some(&json!([])), "", Channel::Stable, true, None);
+        assert_eq!(v.banner.unwrap().title, "Up to date  \u{00B7}  newest");
+    }
+
+    #[test]
+    fn a_failed_check_says_so_only_when_asked() {
+        assert_eq!(
+            complete_check(None, "kit-v0.12.2", Channel::Alpha, false, None).banner,
+            None
+        );
+        let b = complete_check(None, "kit-v0.12.2", Channel::Alpha, true, None)
+            .banner
+            .unwrap();
+        assert_eq!(b.state, "failed");
+        assert_eq!(b.title, "Update check failed");
+        // GitHub's "rate limited" object is not a list: a failure, not "up to date".
+        let limited = json!({"message": "API rate limit exceeded"});
+        assert_eq!(
+            complete_check(Some(&limited), "kit-v0.12.2", Channel::Alpha, true, None)
+                .banner
+                .unwrap()
+                .state,
+            "failed"
+        );
+    }
+
+    #[test]
+    fn githubs_answer_is_read_carefully() {
+        assert!(read_releases(200, br#"[{"tag_name": "kit-v0.13.0"}]"#).is_ok());
+        assert_eq!(
+            read_releases(403, b"{}").unwrap_err(),
+            "GitHub answered 403"
+        );
+        assert!(
+            read_releases(200, b"<html>")
+                .unwrap_err()
+                .contains("not JSON")
+        );
+        assert!(
+            read_releases(200, br#"{"message": "x"}"#)
+                .unwrap_err()
+                .contains("not a list")
+        );
+    }
+
+    #[test]
+    fn download_update_runs_the_one_liner_with_the_channel() {
+        assert_eq!(
+            update_command(Channel::Stable),
+            "$env:KAFKA_UPDATE_CHANNEL='stable'; $env:KAFKA_KIT_PAUSE='1'; \
+             irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex"
+        );
+        let args = update_args(Channel::Alpha);
+        assert_eq!(
+            &args[..4],
+            ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command"]
+        );
+        assert!(args[4].contains("KAFKA_UPDATE_CHANNEL='alpha'"));
+        // The same command as helper-ui.ps1's UpdateNowBtn.
+        let helper = include_str!("../../../install/helper-ui.ps1");
+        assert!(helper.contains(
+            "`$env:KAFKA_UPDATE_CHANNEL='$ch'; `$env:KAFKA_KIT_PAUSE='1'; irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex"
+        ));
+        assert!(
+            helper.contains(
+                "'https://api.github.com/repos/T-J-X/True-Kafka-TTS/releases?per_page=50'"
+            )
+        );
+    }
+}
