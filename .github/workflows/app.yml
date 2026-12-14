@@ -108,6 +108,9 @@ jobs:
       - name: Lints
         working-directory: app
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Live readout (the GPU counters read as the app reads them, and what a reading costs)
+        working-directory: app
+        run: cargo test -p kafka_app_core --locked --lib win::sysstats -- --nocapture --test-threads 1
       - name: The exe needs no Visual C++ runtime DLL
         shell: powershell
         run: |

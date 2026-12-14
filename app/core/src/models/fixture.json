@@ -1,0 +1,216 @@
+{
+ "_about": "GET /hf/search as server/kafkatts/models.py search_hf_models answers for five Hugging Face entries (made by install/tests/test_models_tab.py's real_search_results). Read by src/models/tests.rs.",
+ "search": {
+  "ok": true,
+  "query": "",
+  "hardware": {
+   "gpu": {
+    "name": "NVIDIA GeForce RTX 3070 Ti",
+    "vram_total_gb": 8.0,
+    "vram_free_gb": 6.0,
+    "cuda_available": true,
+    "driver": "1",
+    "count": 1
+   },
+   "cpu": {
+    "name": "Some CPU",
+    "physical_cores": 8,
+    "logical_threads": 16
+   },
+   "ram": {
+    "total_gb": 32.0,
+    "available_gb": 20.0
+   },
+   "disk_free_gb": 200.0
+  },
+  "results": [
+   {
+    "repo": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+    "author": "Qwen",
+    "name": "Qwen3-TTS-12Hz-0.6B-Base",
+    "downloads": 9,
+    "likes": 0,
+    "tags": [
+     "qwen3_tts",
+     "text-to-speech",
+     "license:apache-2.0"
+    ],
+    "gated": false,
+    "weights_gb": 1.8,
+    "est_vram_gb": 2.65,
+    "compat_level": "fits",
+    "compat_label": "FITS VRAM",
+    "compat_reason": "~2.6 GB VRAM (1.80 GB weights + CUDA context/KV cache) fits 8.0 GB GPU with WoW headroom",
+    "lightweight": false,
+    "zero_vram": false,
+    "runtime_support": "native_qwen",
+    "runtime_label": "1-Click Hot-Swap Supported",
+    "installed": false,
+    "active": false,
+    "downloading": false,
+    "download_pct": 0,
+    "local_id": "qwen-0.6b"
+   },
+   {
+    "repo": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+    "author": "Qwen",
+    "name": "Qwen3-TTS-12Hz-1.7B-CustomVoice",
+    "downloads": 8,
+    "likes": 0,
+    "tags": [
+     "qwen3_tts",
+     "license:apache-2.0"
+    ],
+    "gated": false,
+    "weights_gb": 3.9,
+    "est_vram_gb": 5.28,
+    "compat_level": "fits",
+    "compat_label": "FITS VRAM",
+    "compat_reason": "~5.3 GB VRAM (3.90 GB weights + CUDA context/KV cache) fits 8.0 GB GPU with WoW headroom",
+    "lightweight": false,
+    "zero_vram": false,
+    "runtime_support": "external_only",
+    "runtime_label": "Downloadable (preset/tokenizer Qwen, no cloning)",
+    "installed": false,
+    "active": false,
+    "downloading": false,
+    "download_pct": 0,
+    "local_id": "hf:Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
+   },
+   {
+    "repo": "someone/huge-tts",
+    "author": "someone",
+    "name": "huge-tts",
+    "downloads": 7,
+    "likes": 0,
+    "tags": [
+     "qwen3_tts"
+    ],
+    "gated": false,
+    "weights_gb": 60.0,
+    "est_vram_gb": 75.4,
+    "compat_level": "too_large",
+    "compat_label": "INSUFFICIENT RAM/VRAM",
+    "compat_reason": "Needs ~75.4 GB VRAM / ~90.5 GB RAM (exceeds available memory)",
+    "lightweight": false,
+    "zero_vram": false,
+    "runtime_support": "native_qwen",
+    "runtime_label": "1-Click Hot-Swap Supported",
+    "installed": false,
+    "active": false,
+    "downloading": false,
+    "download_pct": 0,
+    "local_id": "hf:someone/huge-tts"
+   },
+   {
+    "repo": "someone/locked-tts",
+    "author": "someone",
+    "name": "locked-tts",
+    "downloads": 6,
+    "likes": 0,
+    "tags": [
+     "qwen3_tts"
+    ],
+    "gated": true,
+    "weights_gb": null,
+    "est_vram_gb": null,
+    "compat_level": "too_large",
+    "compat_label": "GATED",
+    "compat_reason": "Requires Hugging Face access approval / token",
+    "lightweight": false,
+    "zero_vram": false,
+    "runtime_support": "native_qwen",
+    "runtime_label": "1-Click Hot-Swap Supported",
+    "installed": false,
+    "active": false,
+    "downloading": false,
+    "download_pct": 0,
+    "local_id": "hf:someone/locked-tts"
+   },
+   {
+    "repo": "YatharthS/LuxTTS",
+    "author": "YatharthS",
+    "name": "LuxTTS",
+    "downloads": 5,
+    "likes": 0,
+    "tags": [
+     "license:apache-2.0"
+    ],
+    "gated": false,
+    "weights_gb": 0.45,
+    "est_vram_gb": 0.96,
+    "compat_level": "fits",
+    "compat_label": "FITS VRAM",
+    "compat_reason": "~1.0 GB VRAM (0.45 GB weights + CUDA context/KV cache) fits 8.0 GB GPU with WoW headroom",
+    "lightweight": false,
+    "zero_vram": false,
+    "runtime_support": "native_luxtts",
+    "runtime_label": "1-Click Hot-Swap Supported",
+    "installed": true,
+    "active": true,
+    "downloading": false,
+    "download_pct": 100,
+    "local_id": "luxtts"
+   }
+  ]
+ },
+ "models": {
+  "models": [
+   {
+    "id": "qwen-1.7b",
+    "name": "Qwen3-TTS 1.7B",
+    "badge": "HERO QUALITY",
+    "tagline": "Richest Kafka likeness and emotional delivery (bundled default).",
+    "repo": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+    "backend": "qwen3-tts",
+    "size_gb": 4.5,
+    "vram_gb": 4.2,
+    "speed_hint": "1.7x RT",
+    "installed": true,
+    "active": true,
+    "downloading": false,
+    "download_pct": 100,
+    "download_status": "",
+    "download_error": "",
+    "can_delete": false
+   },
+   {
+    "id": "qwen-0.6b",
+    "name": "Qwen3-TTS 0.6B",
+    "badge": "HALF VRAM",
+    "tagline": "Same Qwen neural voice at half the GPU memory for 8 GB cards.",
+    "repo": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+    "backend": "qwen3-tts",
+    "size_gb": 2.4,
+    "vram_gb": 2.2,
+    "speed_hint": "1.7x RT",
+    "installed": false,
+    "active": false,
+    "downloading": true,
+    "download_pct": 42,
+    "download_status": "Downloading model.safetensors (1.0 of 2.4 GB)",
+    "download_error": "",
+    "can_delete": false
+   },
+   {
+    "id": "luxtts",
+    "name": "LuxTTS Turbo",
+    "badge": "ULTRA FAST",
+    "tagline": "Instant 4-step Kafka (~300 ms, tiny VRAM, zero WoW stutter).",
+    "repo": "YatharthS/LuxTTS",
+    "backend": "luxtts",
+    "size_gb": 0.6,
+    "vram_gb": 0.5,
+    "speed_hint": "6-9x RT",
+    "installed": true,
+    "active": false,
+    "downloading": false,
+    "download_pct": 100,
+    "download_status": "",
+    "download_error": "",
+    "can_delete": true
+   }
+  ],
+  "active_id": "qwen-1.7b"
+ }
+}
