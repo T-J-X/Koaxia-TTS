@@ -29,7 +29,7 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
 - Slow camera drift towards Focus, a glitch cross-fade on a scene change, threads calm at rest that follow
   her voice.
 - Motion stops when Windows animations are off, or the window is minimised or hidden.
-- Improve smoothness (GPU stage at 60 fps), the glass and the edges.
+- Improve smoothness (a GPU stage at the screen's refresh rate, per 2026-12-14), the glass and the edges.
 
 ### Art and threads
 
@@ -101,7 +101,7 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   Owner: C3 (frame and Voice tab) sets the controls in `kit.css`; C4 and C5 use them as they are.
 - **2026-12-11. Lightweight.** The app must stay light. Working targets until measured otherwise: no new UI
   framework or bundler; nothing moves or polls while the window is hidden or minimised; one WebGL context;
-  the stage may drop below 60 fps when nothing changes rather than burn GPU; idle CPU while hidden near zero.
+  the stage runs at the screen's refresh rate (2026-12-14) and stops entirely while hidden; idle CPU while hidden near zero.
   Every cluster; C8 measures it.
 - **2026-12-11. Threads intertwine with her.** The threads must weave round the character: passing behind and
   in front of her body and limbs along their length, not rings floating beside her. This makes "threads that
