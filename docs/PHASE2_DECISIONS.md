@@ -185,6 +185,17 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   again; nothing is pushed from the old history. C8 drops its own rewrite step. This replaces the timing in
   "rewritten once, in C8" (2026-12-11) and in "C8 starts early" (2026-12-14).
 
+- **2026-12-14. LuxTTS uses a 4 to 5 s reference clip.** Owner: "I've tried 4 - 5 and it's good." LuxTTS clones
+  Kafka from a 4 to 5 s clip with its own transcript, instead of the 9.5 s `refs/kafka_ref_clean.wav`, about
+  halving its CPU time (`docs/R4_LUXTTS_ONNX.md`). It applies to LuxTTS only, in both the Python worker and R4's
+  Rust engine; Qwen3-TTS keeps the 9.5 s clip. If the owner supplies their own 4 to 5 s recording, it replaces
+  the cut.
+- **2026-12-14. The owner adds SoVITS themselves, from the repo.** Owner: "you're building everything I need so I
+  can do Sovits from the repo myself." No cluster builds the SoVITS engine. Instead the repo gets everything
+  needed to add an engine by hand: one documented way to add an engine that the server lists as data
+  (`GET /models`) and runs in its own process, a worked example with a stand-in engine, and tests that a new
+  engine appears in the Models and Health tabs with no UI change. This replaces the plan for a SoVITS session.
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.
