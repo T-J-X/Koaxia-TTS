@@ -114,12 +114,26 @@ WoW and Health checks run when their tab opens or on F5 rather than at start (li
   (`kit.css:279`); the readout stops and closes its GPU query (`system_stats_pause`); a `--minimized` start makes
   no window and no WebView2 until opened. The lifecycle test (step 1b) asserts it on Windows: no frame requests and
   no host calls from the page while hidden or minimised, and WebView2 under 1% CPU.
-- **Measured on the Windows runner** (no GPU, so the stage stands still there; the live stage's cost is a live
-  check): hidden in the tray before the window is opened (C2's step), the exe 0.00% CPU, working set 14 MB,
-  private 3 MB, no WebView2; shown, WebView2 1.8% CPU over 10 s. Step 1b's numbers (opened, then hidden and
-  minimised) are added from its first run.
-- **The caret:** nothing blurs the composer on hide. Step 1b measures WebView2 hidden with the composer focused, then blurred; if focused
-  costs more, `wake(false)` blurs the box and `wake(true)` gives the focus back (C8 fixes it, as the carried item says).
+- **Measured on the Windows runner** (lifecycle step 1b, run `49300429716`; no GPU there, so the stage stands
+  still and the live stage's cost is a live check on the RTX PC):
+
+  | State | WebView2 CPU | WebView2 memory (6 processes) | The exe | Page |
+  | :-- | --: | :-- | :-- | :-- |
+  | Started `--minimized`, never opened (C2's step) | none running | none | 0.00% CPU, 14 MB working set, 3 MB private | - |
+  | Shown | 0.86% over 10 s | 470 MB working set, 201 MB private | 39 MB working set, 11 MB private | 2 MB JS heap, 1 canvas |
+  | Hidden to the tray, composer focused | 0.08% over 20 s | 479 MB working set, 200 MB private | - | 0 frame requests |
+  | Hidden to the tray, nothing focused | 0.10% over 20 s | - | - | - |
+  | Minimised | 0.06% over 20 s | 452 MB working set | - | 0 frame requests |
+
+  CPU is a share of the whole machine. Once opened, WebView2 keeps its memory while hidden: the page's
+  `document.visibilityState` stays "visible" when the window is hidden or minimised (the host does not tell
+  WebView2), so the page's own `wake(false)` is what stops the work, and Chromium neither throttles nor trims the
+  hidden page. Suggestion for C2 (not a gap against WPF, whose window also kept its memory): set the WebView2
+  controller invisible on hide (`put_IsVisible(false)`, then `TrySuspend`) to give memory back, and measure it.
+  The first run's host-call counter wrapped `__TAURI__.core.invoke`, a read-only module export, so it counted
+  nothing; it now wraps `__TAURI_INTERNALS__.invoke` and the step asserts it counts the status poll while shown.
+- **The caret:** nothing blurs the composer on hide, and it costs nothing measurable: hidden with the box focused
+  0.08% CPU, blurred 0.10% (noise). The carried item is closed with no change.
 
 ### Live checks for the owner (gathered for `docs/ALPHA_TODO.md` section 10)
 

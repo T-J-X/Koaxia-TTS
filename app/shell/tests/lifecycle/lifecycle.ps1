@@ -190,9 +190,12 @@ $pageReset = @'
     const c = window.__c8 = { frames: 0, calls: 0, names: {} };
     const raf = window.requestAnimationFrame.bind(window);
     window.requestAnimationFrame = (f) => { c.frames++; return raf(f); };
-    const core = window.__TAURI__.core;
-    const invoke = core.invoke.bind(core);
-    try { core.invoke = (cmd, args, opts) => { c.calls++; c.names[cmd] = 1; return invoke(cmd, args, opts); }; } catch (e) { c.calls = -1; }
+    // __TAURI__.core is a module namespace (read-only); its invoke calls __TAURI_INTERNALS__.invoke.
+    const inner = window.__TAURI_INTERNALS__;
+    const invoke = inner.invoke.bind(inner);
+    const counted = (cmd, args, opts) => { c.calls++; c.names[cmd] = 1; return invoke(cmd, args, opts); };
+    try { inner.invoke = counted; } catch (e) { /* checked below */ }
+    if (inner.invoke !== counted) c.calls = -1;
   }
   window.__c8.frames = 0;
   if (window.__c8.calls >= 0) window.__c8.calls = 0;
@@ -315,6 +318,7 @@ try {
     $m = Measure-WebViews 10
     $pg = Get-PageProbe
     Write-Host ("measure: shown, WebView2 {0:N2}% CPU over 10 s, {1} process(es), working set {2:N0} MB, private {3:N0} MB; page heap {4} MB, {5} canvas(es), {6} frame requests, {7} host calls ({8})" -f $m.Cpu, $m.Count, $m.WorkMB, $m.PrivMB, $pg.heapMB, $pg.canvases, $pg.frames, $pg.calls, $pg.callNames)
+    Assert-True ($pg.calls -gt 0) "shown: the page's status poll calls the host, so the counter counts ($($pg.calls): $($pg.callNames))"
     $p = Get-Process -Id $a.Id
     Write-Host ("measure: shown, the exe's working set {0:N0} MB, private {1:N0} MB" -f ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB))
 
@@ -328,7 +332,7 @@ try {
     $pg = Get-PageProbe
     Write-Host ("measure: hidden to the tray, composer focused ({0}), WebView2 {1:N2}% CPU over 20 s, working set {2:N0} MB, private {3:N0} MB; page {4}, {5} frame requests, {6} host calls ({7})" -f $pg.focus, $m.Cpu, $m.WorkMB, $m.PrivMB, $pg.visibility, $pg.frames, $pg.calls, $pg.callNames)
     Assert-True ($pg.frames -le 0) "hidden: the page asks for no frames ($($pg.frames))"
-    Assert-True ($pg.calls -le 0) "hidden: the page calls nothing on the host ($($pg.calls): $($pg.callNames))"
+    Assert-True ($pg.calls -eq 0) "hidden: the page calls nothing on the host ($($pg.calls): $($pg.callNames))"
     Assert-True ($m.Cpu -lt 1.0) "hidden: WebView2 is idle ($([math]::Round($m.Cpu, 2))% CPU)"
     $focusedCpu = $m.Cpu
 
@@ -349,7 +353,7 @@ try {
     $pg = Get-PageProbe
     Write-Host ("measure: minimised, WebView2 {0:N2}% CPU over 20 s, working set {1:N0} MB; page {2}, {3} frame requests, {4} host calls ({5})" -f $m.Cpu, $m.WorkMB, $pg.visibility, $pg.frames, $pg.calls, $pg.callNames)
     Assert-True ($pg.frames -le 0) "minimised: the page asks for no frames ($($pg.frames))"
-    Assert-True ($pg.calls -le 0) "minimised: the page calls nothing on the host ($($pg.calls): $($pg.callNames))"
+    Assert-True ($pg.calls -eq 0) "minimised: the page calls nothing on the host ($($pg.calls): $($pg.callNames))"
     Assert-True ($m.Cpu -lt 1.0) "minimised: WebView2 is idle ($([math]::Round($m.Cpu, 2))% CPU)"
     [void]$show.Set()
     $show.Dispose()
