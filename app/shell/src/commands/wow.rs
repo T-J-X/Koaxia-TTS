@@ -20,18 +20,23 @@ pub struct WowSetup {
     pick_text: String,
 }
 
-/// Looks for WoW and Spoken Players on this PC (the registry, then the usual folders). Reads the disk: the
-/// page asks when the tab opens and on F5, never on a timer.
-#[tauri::command(async)]
-fn wow_setup() -> WowSetup {
-    let found = wow::detect(&roots());
-    let voice_name = super::voice::voice_name();
-    WowSetup {
-        addon: wow::addon_step(&found),
-        found,
-        pick_text: wow::pick_step_text(&voice_name),
-        voice_name,
-    }
+/// Looks for WoW and Spoken Players on this PC (the registry, then the usual folders). Reads the disk (a
+/// sleeping drive can take seconds), so on a blocking thread; the page asks when the tab opens and on F5,
+/// never on a timer.
+#[tauri::command]
+async fn wow_setup() -> Result<WowSetup, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let found = wow::detect(&roots());
+        let voice_name = super::voice::voice_name();
+        WowSetup {
+            addon: wow::addon_step(&found),
+            found,
+            pick_text: wow::pick_step_text(&voice_name),
+            voice_name,
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Opens the lexicon in Notepad.

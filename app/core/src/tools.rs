@@ -48,14 +48,17 @@ impl Tool {
     }
 }
 
-/// What to start: a program, its arguments, the folder it starts in, and whether it gets a console window
-/// of its own (the console tools; Notepad and Explorer have their own windows).
+/// What to start: a program, its arguments, the folder it starts in, whether it gets a console window of
+/// its own (the console tools; Notepad and Explorer have their own windows), and whether each argument is
+/// passed in double quotes as it is (a path for Explorer or Notepad, which split an unquoted one at a comma;
+/// Windows paths hold no double quote).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Launch {
     pub program: PathBuf,
     pub args: Vec<String>,
     pub dir: Option<PathBuf>,
     pub console: bool,
+    pub quote_args: bool,
 }
 
 /// Where a kit file may be: the install folder (the installed kit), `install\` in it, then the same beside
@@ -102,6 +105,7 @@ pub fn tool_launch(
             args: vec![data_dir.to_string_lossy().into_owned()],
             dir: None,
             console: false,
+            quote_args: true,
         });
     }
     let name = tool.file().unwrap_or_default();
@@ -114,6 +118,7 @@ pub fn tool_launch(
             args: vec![],
             dir,
             console: true,
+            quote_args: false,
         },
         _ => Launch {
             program: system_program(
@@ -134,6 +139,7 @@ pub fn tool_launch(
             .to_vec(),
             dir,
             console: true,
+            quote_args: false,
         },
     })
 }
@@ -146,6 +152,7 @@ pub fn lexicon_launch(found: Option<PathBuf>, system_root: &Path) -> Result<Laun
         args: vec![file.to_string_lossy().into_owned()],
         dir: None,
         console: false,
+        quote_args: true,
     })
 }
 
@@ -223,7 +230,8 @@ mod tests {
                 program: file,
                 args: vec![],
                 dir: Some(PathBuf::from("kit")),
-                console: true
+                console: true,
+                quote_args: false,
             }
         );
         let missing =
@@ -274,6 +282,7 @@ mod tests {
         assert_eq!(launch.program, root().join("explorer.exe"));
         assert_eq!(launch.args, [data.to_string_lossy()]);
         assert!(!launch.console);
+        assert!(launch.quote_args);
     }
 
     #[test]

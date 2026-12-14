@@ -7,7 +7,7 @@
 
 /* ---- The three voices: each dot is that voice's ring colour (the key to the rings round Kafka) ---- */
 .tiers { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
-.tier { min-width: 0; padding: 14px 18px; transition: background-color var(--t-fast) var(--ease); }
+.tier { min-width: 0; padding: 14px 18px; }
 /* The voice that speaks now: raised glass (KGlassRaised) and its ACTIVE word in the brand ink. */
 .tier.is-active { background: linear-gradient(180deg, var(--glass-raised-a), var(--glass-raised-b)) padding-box; }
 .tier-top { display: flex; align-items: center; justify-content: space-between; height: 16px; }
@@ -36,14 +36,17 @@
   display: flex; align-items: center; gap: 8px; min-width: 0;
   border-top: 1px solid var(--hairline);
 }
-.checks[aria-busy="true"] .check { transition: opacity var(--t-fast) var(--ease); }
 .check-mark { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--faint); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .check[data-level="ok"] .check-mark { stroke: var(--green); }
 .check[data-level="problem"] .check-mark { stroke: var(--red); }
 .check-text { min-width: 0; }
 .check-label { color: var(--text); font: 400 12px/18px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* What was found, on one line (all of it in the row's hint). */
+/* What was found: one line when it passed, two when it did not (the reason matters then); all of it in the hint. */
 .check-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.check[data-level="problem"] .check-detail {
+  white-space: normal; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}
 .check-detail:empty { display: none; }
 .pipeline { flex: none; margin-top: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -54,5 +57,6 @@
 @media (forced-colors: active) {
   .check { border-top-color: CanvasText; }
   .check-mark { stroke: CanvasText !important; }
+  .tier-dot { background: CanvasText !important; }
   .tier.is-active { outline: 2px solid Highlight; }
 }

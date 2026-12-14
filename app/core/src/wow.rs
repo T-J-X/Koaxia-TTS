@@ -147,8 +147,8 @@ pub fn detect(roots: &[PathBuf]) -> Detection {
             let addons = dir.join("Interface").join("AddOns");
             let has_addon = std::fs::read_dir(&addons).is_ok_and(|entries| {
                 entries.flatten().any(|e| {
-                    e.file_type().is_ok_and(|t| t.is_dir())
-                        && is_spoken_players_dir(&e.file_name().to_string_lossy())
+                    // Through a link too (a junction shared between flavours), as Get-ChildItem -Directory.
+                    e.path().is_dir() && is_spoken_players_dir(&e.file_name().to_string_lossy())
                 })
             });
             if has_addon && !found.addon_flavours.contains(&label) {
@@ -422,6 +422,17 @@ mod tests {
             "Spoken Players is installed (retail, classic_era). Restart WoW, then pick Kafka in /sp. After you \
              install or update the Voicepack, re-run True Kafka TTS once."
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_addon_folder_reached_through_a_link() {
+        let pc = Scratch::new("link");
+        let shared = pc.mkdir(&["Shared", "SpokenPlayers"]);
+        let addons = pc.mkdir(&["World of Warcraft", "_ptr_", "Interface", "AddOns"]);
+        std::os::unix::fs::symlink(&shared, addons.join("SpokenPlayers")).unwrap();
+        let found = detect(&[pc.0.join("World of Warcraft")]);
+        assert_eq!(found.addon_flavours, ["ptr"]);
     }
 
     #[test]

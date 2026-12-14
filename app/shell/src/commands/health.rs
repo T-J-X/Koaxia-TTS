@@ -82,7 +82,7 @@ fn run_tool(host: State<'_, HostState>, tool: String) -> Result<(), String> {
 /// Starts what a [`Launch`] says, not waiting for it (a console tool gets a console window of its own).
 pub(super) fn start(launch: &Launch) -> std::io::Result<()> {
     let mut command = Command::new(&launch.program);
-    command.args(&launch.args);
+    add_args(&mut command, launch);
     if let Some(dir) = &launch.dir {
         command.current_dir(dir);
     }
@@ -90,6 +90,23 @@ pub(super) fn start(launch: &Launch) -> std::io::Result<()> {
         new_console(&mut command);
     }
     command.spawn().map(drop)
+}
+
+#[cfg(windows)]
+fn add_args(command: &mut Command, launch: &Launch) {
+    use std::os::windows::process::CommandExt;
+    for arg in &launch.args {
+        if launch.quote_args {
+            command.raw_arg(format!("\"{arg}\""));
+        } else {
+            command.arg(arg);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn add_args(command: &mut Command, launch: &Launch) {
+    command.args(&launch.args);
 }
 
 #[cfg(windows)]
@@ -101,3 +118,28 @@ fn new_console(command: &mut Command) {
 
 #[cfg(not(windows))]
 fn new_console(_command: &mut Command) {}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// A kit .cmd in a folder whose name has a space and an ampersand starts, in its own folder.
+    #[test]
+    fn a_cmd_tool_starts_from_an_awkward_folder() {
+        let dir = std::env::temp_dir().join(format!("kafka tools & co {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("Kafka Doctor.cmd");
+        std::fs::write(&script, "@echo off\r\necho ran> marker.txt\r\nexit\r\n").unwrap();
+        let launch = tools::tool_launch(Tool::Doctor, Some(script), &dir, "V", &tools::system_root()).unwrap();
+        start(&launch).unwrap();
+        let marker = dir.join("marker.txt");
+        let until = Instant::now() + Duration::from_secs(20);
+        while !marker.is_file() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(marker.is_file(), "the .cmd did not run in its folder");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -49,12 +49,12 @@ export function mount(panel, frameApi) {
   el.badge = make('span', { class: 'k-label wow-badge tone-muted', id: 'addon-badge', text: 'CHECKING' });
   el.addonTitle = make('h3', { class: 'wow-step-title', id: 'wow-step-1-title', text: 'Install the addon' });
   el.addonText = make('p', { class: 'wow-step-text', id: 'addon-text', text: 'Install Spoken Players - Chat TTS from CurseForge. If you use the Voicepack, install that first.' });
-  el.curse = make('button', { type: 'button', class: 'btn btn-primary btn-caps wow-step-action', id: 'btn-curse', title: 'Open the Spoken Players page on CurseForge', text: 'CURSEFORGE' });
+  el.curse = make('button', { type: 'button', class: 'btn btn-primary btn-caps', id: 'btn-curse', title: 'Open the Spoken Players page on CurseForge', text: 'CURSEFORGE' });
   el.pickText = make('p', { class: 'wow-step-text', id: 'pick-text', text: "Type /sp in WoW chat and select 'Spoken Players Kafka'. It is also under Esc > Options > Accessibility > TTS." });
   el.voice = make('span', { class: 'wow-voice', id: 'wow-voice', title: 'The voice to pick in WoW', text: 'Spoken Players Kafka' });
   el.lexicon = make('button', { type: 'button', class: 'btn btn-ghost btn-caps', id: 'btn-lexicon', title: 'Open lexicon.txt in Notepad', text: 'Edit lexicon' });
-  // What was found, for a screen reader: said once when the search ends (the badge alone is a word).
-  el.found = make('p', { class: 'sr-only', id: 'addon-found', role: 'status' });
+  // What was found and what Copy /sp did, for a screen reader: said once, politely.
+  el.found = make('p', { class: 'sr-only', id: 'wow-status', role: 'status' });
 
   panel.append(
     make('div', { class: 'wow-head' },
@@ -63,7 +63,7 @@ export function mount(panel, frameApi) {
         make('p', { class: 'k-meta', text: 'Three steps to hear Kafka inside Spoken Players.' })),
       el.copy),
     make('ol', { class: 'wow-steps', ariaLabel: 'Three steps' },
-      step(1, el.addonTitle, el.badge, el.addonText, el.curse),
+      step(1, el.addonTitle, el.badge, el.addonText, make('div', { class: 'wow-step-action' }, el.curse)),
       step(2, make('h3', { class: 'wow-step-title', id: 'wow-step-2-title', text: 'Restart WoW' }), null,
         make('p', { class: 'wow-step-text', text: 'Close World of Warcraft completely, then start it again. WoW only reads the list of Windows voices when it starts.' })),
       step(3, make('h3', { class: 'wow-step-title', id: 'wow-step-3-title', text: 'Pick Kafka' }), null,
@@ -112,6 +112,9 @@ async function look() {
       showVoice(setup.voice_name, setup.pick_text);
     } catch (err) {
       console.warn('wow_setup', err);
+      // The search did not run: say so rather than "checking" for ever.
+      showAddon({ badge: 'NOT CHECKED', tone: 'muted', title: 'Install the addon', button: 'CURSEFORGE',
+        text: `Install Spoken Players - Chat TTS from CurseForge. This PC was not searched (${errorText(err)}).` });
     } finally {
       looking = null;
     }
@@ -139,6 +142,7 @@ function showAddon(addon) {
 
 function showVoice(name, sentence) {
   setText(el.voice, name);
+  el.voice.title = `The voice to pick in WoW: ${name}`;
   setText(el.pickText, sentence || `Type /sp in WoW chat and select '${name}'. It is also under Esc > Options > Accessibility > TTS.`);
 }
 
@@ -159,6 +163,7 @@ async function copySp() {
   const label = document.getElementById('copy-sp-label');
   label.textContent = COPIED_LABEL;
   el.copy.classList.add('is-done');
+  el.found.textContent = '/sp copied: paste it into WoW chat.';
   clearTimeout(copiedTimer);
   copiedTimer = setTimeout(() => {
     label.textContent = COPY_LABEL;
