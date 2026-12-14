@@ -323,8 +323,15 @@ async function main() {
     if (state === 'piper') {
       await page.click('#hf-results button[data-kind="download"]');
       await waitText('#hf-status', /Another download is running/, 'a refused download');
-      await page.waitForTimeout(4000);   // a frame status and a redraw of the rows later, it is still there
-      check(/Another download is running/.test(await text('#hf-status')), 'the refused download\'s reason was replaced');
+      // The rows are drawn again without the player doing anything: the model in use changes (a frame status
+      // naming another one redraws them through hf_view). The reason must survive that redraw.
+      const views = (await calls()).filter((c) => c === 'hf_view').length;
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('kafka:status', {
+        detail: { status: {}, health: { state: 'ready', model_id: 'luxtts', model_name: 'LuxTTS Turbo' } } })));
+      await page.waitForFunction((n) => window.__kafkaMock.calls.filter((c) => c === 'hf_view').length > n, views,
+        { timeout: 8000 }).catch(() => problems.push(`[${label}] the rows were not drawn again`));
+      await page.waitForTimeout(300);
+      check(/Another download is running/.test(await text('#hf-status')), 'the refused download\'s reason was replaced by a redraw');
       const shot = path.join(opts.out, 'piper-models-refused.png');
       await page.screenshot({ path: shot, animations: 'disabled' });
       saved.push(shot);

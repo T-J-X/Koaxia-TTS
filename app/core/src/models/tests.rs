@@ -817,9 +817,24 @@ fn every_route_the_tab_calls_is_served() {
         );
     }
     assert!(hf_search_path("x").starts_with("/hf/search?"));
-    // The bodies the tab sends are the keys the server reads.
-    for key in ["id", "repo", "consistency", "idle_unload_minutes"] {
-        assert!(compact.contains(&format!("\"{key}\":")), "the tab sends no {key}");
+    // The bodies the tab sends: every key of every json!({...}) in the commands is one supervisor.py reads.
+    let mut keys: Vec<&str> = Vec::new();
+    for (i, _) in compact.match_indices("json!({") {
+        let body = &compact[i + 7..];
+        let body = &body[..body.find("})").unwrap()];
+        keys.extend(
+            body.split(',')
+                .filter_map(|kv| kv.strip_prefix('"')?.split_once("\":").map(|(k, _)| k)),
+        );
+    }
+    keys.sort_unstable();
+    keys.dedup();
+    assert_eq!(
+        keys,
+        ["consistency", "id", "idle_unload_minutes", "repo"],
+        "the keys the tab sends"
+    );
+    for key in keys {
         assert!(
             SUPERVISOR.contains(&format!("req.get(\"{key}\")")),
             "supervisor.py reads no {key}"
@@ -855,20 +870,35 @@ fn every_field_the_tab_reads_is_written_by_the_server() {
 
 #[test]
 fn the_fixture_is_the_servers_catalogue() {
-    // The fixture's three models are the server's CATALOG (server/kafkatts/models.py), field by field.
-    for m in fixture()["models"]["models"].as_array().unwrap() {
-        for key in ["id", "name", "badge", "tagline", "repo", "speed_hint"] {
+    // The fixture's models are the server's CATALOG (server/kafkatts/models.py): as many, and each one's fields
+    // in its own ModelSpec(...) block.
+    let catalog = &SERVER_MODELS[SERVER_MODELS.find("CATALOG: tuple").unwrap()..];
+    let catalog = &catalog[..catalog.find("\n)\n").unwrap()];
+    let specs: Vec<&str> = catalog.split("    ModelSpec(").skip(1).collect();
+    let fixture_models = fixture()["models"]["models"].as_array().unwrap().clone();
+    assert_eq!(
+        specs.len(),
+        fixture_models.len(),
+        "the fixture has another number of models than CATALOG"
+    );
+    for m in &fixture_models {
+        let id = m["id"].as_str().unwrap();
+        let spec = specs
+            .iter()
+            .find(|b| b.contains(&format!("id=\"{id}\",")))
+            .unwrap_or_else(|| panic!("{id} is not in CATALOG"));
+        for key in ["name", "badge", "tagline", "repo", "speed_hint"] {
             let v = m[key].as_str().unwrap();
             assert!(
-                SERVER_MODELS.contains(&format!("{key}=\"{v}\"")),
-                "{key}={v:?} is not in models.py's catalogue"
+                spec.contains(&format!("{key}=\"{v}\",")),
+                "{id}: {key}={v:?} is not its ModelSpec's"
             );
         }
         for key in ["size_gb", "vram_gb"] {
             let v = m[key].as_f64().unwrap();
             assert!(
-                SERVER_MODELS.contains(&format!("{key}={v},")),
-                "{key}={v} is not in models.py's catalogue"
+                spec.contains(&format!("{key}={v},")),
+                "{id}: {key}={v} is not its ModelSpec's"
             );
         }
         // And list_models writes every key the fixture has.
