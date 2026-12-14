@@ -95,6 +95,23 @@ public static class KafkaWindows {
 function Test-WindowShown([int]$AppId) { [KafkaWindows]::Shown([uint32]$AppId, 'True Kafka TTS by TJX') }
 function Close-Window([int]$AppId) { [KafkaWindows]::Close([uint32]$AppId, 'True Kafka TTS by TJX') }
 
+# What the app costs now: the exe's own working set and private bytes, and every WebView2 process's (the
+# runner runs no other WebView2), in MB.
+function Get-Footprint([int]$AppId) {
+    $p = Get-Process -Id $AppId
+    $views = @(Get-Process -Name msedgewebview2 -ErrorAction SilentlyContinue)
+    [pscustomobject]@{
+        ExeWs = [math]::Round($p.WorkingSet64 / 1MB)
+        ExePrivate = [math]::Round($p.PrivateMemorySize64 / 1MB)
+        ViewWs = [math]::Round((($views | Measure-Object -Property WorkingSet64 -Sum).Sum) / 1MB)
+        ViewPrivate = [math]::Round((($views | Measure-Object -Property PrivateMemorySize64 -Sum).Sum) / 1MB)
+        Views = $views.Count
+    }
+}
+function Format-Footprint($f) {
+    "exe {0} MB working set ({1} MB private); {2} WebView2 process(es), {3} MB working set ({4} MB private)" -f $f.ExeWs, $f.ExePrivate, $f.Views, $f.ViewWs, $f.ViewPrivate
+}
+
 # The app's speak mode processes (the exe started with --speak for one line).
 function Get-SpeakChildren([int]$AppId) {
     @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $AppId" | Where-Object { $_.CommandLine -match '--speak' })
@@ -209,6 +226,8 @@ $env:KAFKA_APP_TEST_SERVER_DIR = $here
 # The DevTools port, through the app's own WebView2 options (the WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS variable
 # is not applied over them). The hero stage runs live: the test also shows the shown window's cost.
 $env:KAFKA_APP_TEST_BROWSER_ARGS = "--remote-debugging-port=$cdpPort"
+# The window is closed after 30 s in the tray instead of 5 minutes (section 1b).
+$env:KAFKA_APP_TEST_RELEASE_SECS = '30'
 Write-Host "exe $Exe, stub port $port, DevTools port $cdpPort, data $dataDir"
 
 $failed = $false
@@ -293,6 +312,32 @@ try {
         # No sound device on the runner: the speak mode ends at once, so there is no line left to stop.
         Write-Host 'NOT TESTED: the --speak process had already ended before WM_CLOSE (no sound device?); the stop on hide was not shown'
     }
+
+    # ---- 1b. At rest: the hidden page is suspended; after its time in the tray the window is closed, no
+    # WebView2 is left, and the app lives on; a start shows it again ----
+    $shownCost = Get-Footprint $a.Id
+    Wait-Until { (Read-Log) -match "the hidden window's page (was|could not be) suspended" } 10 'the hidden page is suspended'
+    Assert-True ((Read-Log) -match "the hidden window's page was suspended") "app.log: the hidden window's page was suspended"
+    Start-Sleep -Seconds 5
+    $suspendedCost = Get-Footprint $a.Id
+    Write-Host "measure: hidden and suspended: $(Format-Footprint $suspendedCost) (shown a moment before: $(Format-Footprint $shownCost))"
+    Wait-Until { (Read-Log) -match 'the window was closed after its time in the tray' } 60 'the window is closed after its time in the tray'
+    Assert-True (@(Get-AppProcesses).Count -eq 1) 'the app lives on in the tray with no window'
+    Wait-Until { @(Get-WebViews $a.Id).Count -eq 0 } 30 'no WebView2 is left once the window is closed'
+    Start-Sleep -Seconds 5
+    $restCost = Get-Footprint $a.Id
+    Write-Host "measure: at rest (window closed): $(Format-Footprint $restCost)"
+    $pagesUp = ([regex]::Matches((Read-Log), "the window's page is up")).Count
+    $reopen = Get-Date
+    $b = Start-App
+    Assert-True ($b.WaitForExit(20000)) 'a second start ends (the window at rest)'
+    Wait-Until { Test-WindowShown $a.Id } 30 'the window is made again and on screen'
+    $onScreen = ((Get-Date) - $reopen).TotalSeconds
+    Wait-Until { ([regex]::Matches((Read-Log), "the window's page is up")).Count -gt $pagesUp } 30 "the new window's page is up"
+    $pageUp = ((Get-Date) - $reopen).TotalSeconds
+    Write-Host ("measure: reopened from rest: window on screen {0:N1} s, page up {1:N1} s after the start" -f $onScreen, $pageUp)
+    Wait-Until { (Invoke-Page 'index.html' "window.__TAURI__.core.invoke('app_visibility')") -eq 'shown' } 10 'the new page is told it is shown'
+    Write-Host 'ok: the window rests in the tray and comes back'
 
     # ---- 2. The installer's exit event: closes, no flag, the server left to the installer ----
     $exit = [Threading.EventWaitHandle]::OpenExisting('Local\KafkaTTS-App-Exit')

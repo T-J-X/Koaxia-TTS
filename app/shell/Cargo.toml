@@ -23,3 +23,8 @@ kafka_app_core = { path = "../core" }
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = ["image-png", "tray-icon"] }
+
+# The WebView2 controller Tauri hands out (suspend and resume the hidden window's page): the versions Tauri uses.
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows-core = "0.62"

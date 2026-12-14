@@ -5,6 +5,7 @@
 
 mod commands;
 mod host;
+mod rest;
 mod smoke;
 mod tray;
 
@@ -41,8 +42,19 @@ fn main() {
                 instance,
             )
         })
-        .run(tauri::generate_context!())
-        .expect("True Kafka TTS could not start its window");
+        .build(tauri::generate_context!())
+        .expect("True Kafka TTS could not start its window")
+        .run(|app, event| {
+            // The window closed at rest (and no tray menu open) is the last window, but the app lives on in the
+            // tray. Only Quit, the installer's close and the smoke test end it (they exit with a code).
+            if let tauri::RunEvent::ExitRequested {
+                api, code: None, ..
+            } = event
+                && host::stays_in_tray(app)
+            {
+                api.prevent_exit();
+            }
+        });
 }
 
 /// The window only ever shows the app's own pages: a link that would take it elsewhere is refused (links
