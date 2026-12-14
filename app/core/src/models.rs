@@ -155,54 +155,25 @@ pub fn clean_id(raw: &str) -> Option<String> {
     ok.then(|| id.to_string())
 }
 
-// ---- The three model cards (GET /models, POST /model, POST /model/delete) ----------------------------------
+// ---- The model cards (GET /models, POST /model, POST /model/delete) ----------------------------------------
 
-/// The catalog the cards show before the server answers: `$script:modelIds` and the XAML's card texts (the
-/// same as `CATALOG` in `server/kafkatts/models.py`).
-pub struct CatalogModel {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub badge: &'static str,
-    /// The badge's colour in the XAML: accent, muted, ok.
-    pub badge_tone: Tone,
-    pub tagline: &'static str,
-    pub vram_gb: &'static str,
-    pub speed_hint: &'static str,
-    pub size_gb: &'static str,
-}
+// The server's list is the data (owner, 2026-12-14: engines are data, never a fixed three): one card per model
+// it lists, in its order, with its own name, badge, tagline and sizes. A model the server adds shows up with no
+// change here.
 
-pub const CATALOG: [CatalogModel; 3] = [
-    CatalogModel {
-        id: "qwen-1.7b",
-        name: "Qwen3-TTS 1.7B",
-        badge: "HERO QUALITY",
-        badge_tone: Tone::Accent,
-        tagline: "Richest Kafka likeness and emotional delivery (bundled default).",
-        vram_gb: "4.2",
-        speed_hint: "1.7x RT",
-        size_gb: "4.5",
-    },
-    CatalogModel {
-        id: "qwen-0.6b",
-        name: "Qwen3-TTS 0.6B",
-        badge: "HALF VRAM",
-        badge_tone: Tone::Muted,
-        tagline: "Same Qwen neural voice at half the GPU memory for 8 GB cards.",
-        vram_gb: "2.2",
-        speed_hint: "1.7x RT",
-        size_gb: "2.4",
-    },
-    CatalogModel {
-        id: "luxtts",
-        name: "LuxTTS Turbo",
-        badge: "ULTRA FAST",
-        badge_tone: Tone::Ok,
-        tagline: "Instant 4-step Kafka (~300 ms, tiny VRAM, zero WoW stutter).",
-        vram_gb: "0.5",
-        speed_hint: "6-9x RT",
-        size_gb: "0.6",
-    },
+/// The badges' colours as the XAML set them for the models it knew; any other model's badge is muted.
+const BADGE_TONES: [(&str, Tone); 3] = [
+    ("qwen-1.7b", Tone::Accent),
+    ("qwen-0.6b", Tone::Muted),
+    ("luxtts", Tone::Ok),
 ];
+
+fn badge_tone(id: &str) -> Tone {
+    BADGE_TONES
+        .iter()
+        .find(|(i, _)| i.eq_ignore_ascii_case(id))
+        .map_or(Tone::Muted, |(_, t)| *t)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -215,7 +186,7 @@ pub enum CardState {
     Installed,
     /// Not downloaded (DOWNLOAD).
     Download,
-    /// No answer from the server: the catalog's texts, nothing to press.
+    /// The server does not answer now: the last list read, with nothing to press.
     Offline,
 }
 
@@ -253,6 +224,8 @@ pub struct ModelsPanel {
     /// The note top right ("Active: Qwen3-TTS 1.7B").
     pub note: Line,
     pub cards: Vec<Card>,
+    /// The memory card's line on what each model holds in VRAM ("VRAM in use: LuxTTS Turbo about 0.5 GB, ...").
+    pub vram_note: String,
 }
 
 const TIP_ACTIVE: &str = "Kafka speaks with this model now";
@@ -260,112 +233,110 @@ const TIP_USE: &str = "Switch to this model live";
 const TIP_DOWNLOAD: &str = "Download from Hugging Face and switch live";
 const TIP_DOWNLOADING: &str = "Downloading from Hugging Face";
 const TIP_OFFLINE: &str = "Start the server to swap models";
+const NO_VRAM: &str = "Piper and the bridge use none.";
 
-fn offline_card(c: &CatalogModel) -> Card {
-    Card {
-        id: c.id.into(),
-        name: c.name.into(),
-        badge: c.badge.into(),
-        badge_tone: c.badge_tone,
-        desc: c.tagline.into(),
-        spec: format!("{} GB VRAM  {DOT}  {}", c.vram_gb, c.speed_hint),
-        state: CardState::Offline,
-        button: "OFFLINE".into(),
-        enabled: false,
-        button_tone: Tone::Muted,
-        button_tip: TIP_OFFLINE.into(),
-        progress: None,
-        can_delete: false,
+/// One card from one entry of the server's list.
+fn card(m: &Value) -> Card {
+    let id = text(m.get("id"));
+    let name = text(m.get("name"));
+    let flag = |k: &str| m.get(k).is_some_and(truthy);
+    let mut spec = format!(
+        "{} GB VRAM  {DOT}  {}",
+        text(m.get("vram_gb")),
+        text(m.get("speed_hint"))
+    );
+    if !flag("installed") {
+        spec += &format!("  {DOT}  {} GB HF", text(m.get("size_gb")));
     }
+    let mut card = Card {
+        badge_tone: badge_tone(&id),
+        id,
+        badge: text(m.get("badge")),
+        desc: text(m.get("tagline")),
+        spec,
+        state: CardState::Download,
+        button: "DOWNLOAD".into(),
+        enabled: true,
+        button_tone: Tone::Accent,
+        button_tip: TIP_DOWNLOAD.into(),
+        progress: None,
+        can_delete: flag("can_delete"),
+        name: name.clone(),
+    };
+    if flag("active") {
+        card.state = CardState::Active;
+        card.button = "ACTIVE".into();
+        card.enabled = false;
+        card.button_tone = Tone::Ok;
+        card.button_tip = TIP_ACTIVE.into();
+    } else if flag("downloading") {
+        let pct = m.get("download_pct").and_then(number).unwrap_or(0.0).clamp(0.0, 100.0);
+        let status = text(m.get("download_status"));
+        card.state = CardState::Downloading;
+        card.button = format!("{}%", ps_number(pct));
+        card.enabled = false;
+        card.button_tip = TIP_DOWNLOADING.into();
+        card.progress = Some(Progress {
+            pct,
+            text: if status.is_empty() {
+                format!("Downloading {name}...")
+            } else {
+                status
+            },
+            tone: Tone::Accent,
+        });
+    } else if flag("installed") {
+        card.state = CardState::Installed;
+        card.button = "USE MODEL".into();
+        card.button_tone = Tone::Hi;
+        card.button_tip = TIP_USE.into();
+    } else {
+        let err = text(m.get("download_error"));
+        if !err.is_empty() {
+            card.progress = Some(Progress {
+                pct: 0.0,
+                text: format!("Download error: {err}"),
+                tone: Tone::Warn,
+            });
+        }
+    }
+    card
 }
 
-/// `Update-ModelsPanel`: the cards from `GET /models` (`models`: the server's list; `None` or empty: the
-/// server did not answer, and the cards show the catalog with nothing to press).
+/// "VRAM in use: LuxTTS Turbo about 0.5 GB, Qwen3-TTS 0.6B about 2.2 GB, ... Piper and the bridge use none.",
+/// smallest first (the XAML's line, from the list).
+fn vram_note(list: &[Value]) -> String {
+    let mut sized: Vec<(f64, String)> = list
+        .iter()
+        .filter_map(|m| Some((m.get("vram_gb").and_then(number)?, text(m.get("name")))))
+        .filter(|(_, n)| !n.is_empty())
+        .collect();
+    if sized.is_empty() {
+        return format!("VRAM in use: {NO_VRAM}");
+    }
+    sized.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let each: Vec<String> = sized
+        .iter()
+        .map(|(gb, n)| format!("{n} about {} GB", ps_number(*gb)))
+        .collect();
+    format!("VRAM in use: {}. {NO_VRAM}", each.join(", "))
+}
+
+/// `Update-ModelsPanel`: one card per model in `GET /models`'s `models`. `None` or an empty list: the server did
+/// not answer (see [`models_offline`]).
 pub fn models_panel(models: Option<&Value>) -> ModelsPanel {
     let list: &[Value] = models.and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
     if list.is_empty() {
-        return ModelsPanel {
-            online: false,
-            downloading: false,
-            note: Line::new("Start server to swap models", Tone::Accent),
-            cards: CATALOG.iter().map(offline_card).collect(),
-        };
+        return models_offline(None);
     }
-    let mut any_dl = false;
-    let cards = CATALOG
+    let cards: Vec<Card> = list
         .iter()
-        .map(|c| {
-            let Some(m) = list.iter().find(|m| text(m.get("id")) == c.id) else {
-                return offline_card(c);
-            };
-            let name = text(m.get("name"));
-            let mut spec = format!(
-                "{} GB VRAM  {DOT}  {}",
-                text(m.get("vram_gb")),
-                text(m.get("speed_hint"))
-            );
-            if !m.get("installed").is_some_and(truthy) {
-                spec += &format!("  {DOT}  {} GB HF", text(m.get("size_gb")));
-            }
-            let mut card = Card {
-                id: c.id.into(),
-                badge: text(m.get("badge")),
-                badge_tone: c.badge_tone,
-                desc: text(m.get("tagline")),
-                spec,
-                state: CardState::Download,
-                button: "DOWNLOAD".into(),
-                enabled: true,
-                button_tone: Tone::Accent,
-                button_tip: TIP_DOWNLOAD.into(),
-                progress: None,
-                can_delete: m.get("can_delete").is_some_and(truthy),
-                name: name.clone(),
-            };
-            let flag = |k: &str| m.get(k).is_some_and(truthy);
-            if flag("active") {
-                card.state = CardState::Active;
-                card.button = "ACTIVE".into();
-                card.enabled = false;
-                card.button_tone = Tone::Ok;
-                card.button_tip = TIP_ACTIVE.into();
-            } else if flag("downloading") {
-                any_dl = true;
-                let pct = m.get("download_pct").and_then(number).unwrap_or(0.0).clamp(0.0, 100.0);
-                let status = text(m.get("download_status"));
-                card.state = CardState::Downloading;
-                card.button = format!("{}%", ps_number(pct));
-                card.enabled = false;
-                card.button_tip = TIP_DOWNLOADING.into();
-                card.progress = Some(Progress {
-                    pct,
-                    text: if status.is_empty() {
-                        format!("Downloading {name}...")
-                    } else {
-                        status
-                    },
-                    tone: Tone::Accent,
-                });
-            } else if flag("installed") {
-                card.state = CardState::Installed;
-                card.button = "USE MODEL".into();
-                card.button_tone = Tone::Hi;
-                card.button_tip = TIP_USE.into();
-            } else {
-                let err = text(m.get("download_error"));
-                if !err.is_empty() {
-                    card.progress = Some(Progress {
-                        pct: 0.0,
-                        text: format!("Download error: {err}"),
-                        tone: Tone::Warn,
-                    });
-                }
-            }
-            card
-        })
+        .filter(|m| !text(m.get("id")).is_empty())
+        .map(card)
         .collect();
+    let downloading = cards.iter().any(|c| c.state == CardState::Downloading);
     let active = list.iter().find(|m| m.get("active").is_some_and(truthy));
-    let note = if any_dl {
+    let note = if downloading {
         "Downloading from Hugging Face...".to_string()
     } else if let Some(a) = active {
         format!("Active: {}", text(a.get("name")))
@@ -374,9 +345,37 @@ pub fn models_panel(models: Option<&Value>) -> ModelsPanel {
     };
     ModelsPanel {
         online: true,
-        downloading: any_dl,
+        downloading,
         note: Line::new(note, Tone::Accent),
         cards,
+        vram_note: vram_note(list),
+    }
+}
+
+/// The server does not answer: the cards of the last list read (`last`), with nothing to press, or none
+/// before any was read.
+pub fn models_offline(last: Option<&Value>) -> ModelsPanel {
+    let list: &[Value] = last.and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
+    let cards = list
+        .iter()
+        .filter(|m| !text(m.get("id")).is_empty())
+        .map(|m| Card {
+            state: CardState::Offline,
+            button: "OFFLINE".into(),
+            enabled: false,
+            button_tone: Tone::Muted,
+            button_tip: TIP_OFFLINE.into(),
+            progress: None,
+            can_delete: false,
+            ..card(m)
+        })
+        .collect();
+    ModelsPanel {
+        online: false,
+        downloading: false,
+        note: Line::new("Start server to swap models", Tone::Accent),
+        cards,
+        vram_note: vram_note(list),
     }
 }
 
@@ -817,6 +816,10 @@ pub fn hf_note(r: &Value) -> String {
     match text(r.get("runtime_support")).to_ascii_lowercase().as_str() {
         "native_qwen" => r"Qwen3-TTS Base: clones Kafka from refs\kafka_ref_clean.wav.".into(),
         "native_luxtts" => r"LuxTTS: clones Kafka from refs\kafka_ref_clean.wav.".into(),
+        // An engine the server gained later (engines are data): Kafka can speak with it all the same.
+        other if other.starts_with("native_") => {
+            r"Kafka can speak with it: it clones her from refs\kafka_ref_clean.wav.".into()
+        }
         _ => "Download only: it cannot clone Kafka from her reference clip.".into(),
     }
 }

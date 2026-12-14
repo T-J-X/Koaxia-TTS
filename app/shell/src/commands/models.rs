@@ -1,4 +1,4 @@
-//! The Models tab and the live readout (C5): the model cards (`GET /models`, `POST /model`,
+//! The Models tab and the live readout (C5): one card per model the server lists (`GET /models`, `POST /model`,
 //! `POST /model/delete`), voice stability and memory (`/voice-settings`, `POST /unload`), this PC
 //! (`GET /hardware`), Find more voices (`/hf/search`, `/hf/download`, `/hf/status`, `/hf/cancel`, Use), and
 //! the CPU, GPU and model readout (`system_stats`).
@@ -45,6 +45,7 @@ super::area_commands![
 #[derive(Default)]
 struct Tab {
     hf: HfSearch,
+    models: Option<Value>,
     settings: Option<Value>,
     hardware: Option<Value>,
 }
@@ -76,14 +77,23 @@ fn id_arg(raw: &str) -> Result<String, String> {
 
 // ---- The cards ----
 
-/// The three cards from `GET /models`.
+/// One card per model in `GET /models` (the last list read, with nothing to press, while the server is off).
 #[tauri::command]
 async fn models_panel(host: State<'_, HostState>) -> Result<ModelsPanel, String> {
     let client = host.client;
     blocking(move || {
         let a = get(client, "/models", timeouts::MODELS);
-        let list = if a.code == 200 { a.get("models").cloned() } else { None };
-        models::models_panel(list.as_ref())
+        let list = a
+            .get("models")
+            .filter(|l| a.code == 200 && l.as_array().is_some_and(|l| !l.is_empty()));
+        let mut tab = lock(&TAB);
+        match list {
+            Some(list) => {
+                tab.models = Some(list.clone());
+                models::models_panel(Some(list))
+            }
+            None => models::models_offline(tab.models.as_ref()),
+        }
     })
     .await
 }

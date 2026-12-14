@@ -198,32 +198,36 @@ fn the_stability_names_are_the_server_presets() {
 }
 
 #[test]
-fn the_catalog_is_the_servers() {
-    let models = include_str!("../../../../server/kafkatts/models.py");
-    for c in &CATALOG {
-        for field in [
-            ("id", c.id),
-            ("name", c.name),
-            ("badge", c.badge),
-            ("tagline", c.tagline),
-            ("speed_hint", c.speed_hint),
-        ] {
-            assert!(
-                models.contains(&format!("{}=\"{}\"", field.0, field.1)),
-                "{} {:?} is not the server's",
-                c.id,
-                field
-            );
-        }
-        for field in [("size_gb", c.size_gb), ("vram_gb", c.vram_gb)] {
-            assert!(
-                models.contains(&format!("{}={},", field.0, field.1)),
-                "{} {:?} is not the server's",
-                c.id,
-                field
-            );
-        }
-    }
+fn every_model_the_server_lists_gets_a_card() {
+    // Engines are data (owner, 2026-12-14): a model the server adds gets its own card, in the server's order.
+    let mut list = fixture()["models"]["models"].clone();
+    list.as_array_mut().unwrap().push(json!({"id": "sovits-v4", "name": "GPT-SoVITS v4", "badge": "NEW ENGINE",
+        "tagline": "Another engine.", "vram_gb": 3.1, "speed_hint": "2x RT", "size_gb": 1.2, "installed": false,
+        "active": false, "downloading": false, "download_pct": 0, "download_status": "", "download_error": "", "can_delete": false}));
+    let panel = models_panel(Some(&list));
+    let names: Vec<&str> = panel.cards.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["Qwen3-TTS 1.7B", "Qwen3-TTS 0.6B", "LuxTTS Turbo", "GPT-SoVITS v4"]
+    );
+    let new = &panel.cards[3];
+    assert_eq!(
+        (new.badge.as_str(), new.badge_tone, new.button.as_str()),
+        ("NEW ENGINE", Tone::Muted, "DOWNLOAD")
+    );
+    assert_eq!(new.spec, "3.1 GB VRAM  \u{b7}  2x RT  \u{b7}  1.2 GB HF");
+    assert_eq!(
+        panel.vram_note,
+        "VRAM in use: LuxTTS Turbo about 0.5 GB, Qwen3-TTS 0.6B about 2.2 GB, GPT-SoVITS v4 about 3.1 GB, \
+         Qwen3-TTS 1.7B about 4.2 GB. Piper and the bridge use none."
+    );
+    // An entry with no id is not a card.
+    list.as_array_mut().unwrap().push(json!({"name": "nameless"}));
+    assert_eq!(models_panel(Some(&list)).cards.len(), 4);
+    // A native engine the tab does not know by name can still say Use.
+    let r = json!({"runtime_support": "native_sovits", "installed": true, "local_id": "sovits-v4"});
+    assert_eq!(hf_action(&r, "").text, "USE");
+    assert!(hf_note(&r).contains(r"refs\kafka_ref_clean.wav"));
 }
 
 // ---- The cards (Update-ModelsPanel) ----------------------------------------------------------------------------
@@ -302,21 +306,22 @@ fn cards_follow_the_server_list() {
 }
 
 #[test]
-fn no_server_shows_the_catalog_with_nothing_to_press() {
-    for panel in [models_panel(None), models_panel(Some(&json!([])))] {
-        assert!(!panel.online);
+fn no_server_shows_the_last_list_with_nothing_to_press() {
+    for panel in [models_panel(None), models_panel(Some(&json!([]))), models_offline(None)] {
+        assert!(!panel.online && panel.cards.is_empty());
         assert_eq!(panel.note.text, "Start server to swap models");
-        assert_eq!(
-            panel.cards.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
-            ["Qwen3-TTS 1.7B", "Qwen3-TTS 0.6B", "LuxTTS Turbo"]
-        );
-        assert!(
-            panel
-                .cards
-                .iter()
-                .all(|c| !c.enabled && !c.can_delete && c.state == CardState::Offline)
-        );
+        assert_eq!(panel.vram_note, "VRAM in use: Piper and the bridge use none.");
     }
+    let last = fixture()["models"]["models"].clone();
+    let panel = models_offline(Some(&last));
+    assert!(!panel.online && !panel.downloading);
+    let names: Vec<&str> = panel.cards.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["Qwen3-TTS 1.7B", "Qwen3-TTS 0.6B", "LuxTTS Turbo"]);
+    assert!(panel.cards.iter().all(|c| !c.enabled
+        && !c.can_delete
+        && c.progress.is_none()
+        && c.state == CardState::Offline
+        && c.button == "OFFLINE"));
 }
 
 #[test]

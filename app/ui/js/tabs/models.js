@@ -1,5 +1,6 @@
 // The Models tab (the WPF app's "Voice Model Swapper", TAB 3): what this PC is doing now (CPU, GPU, VRAM and the
-// loaded model, from js/sysstats.js), the three model cards, voice stability and memory, and Find more voices
+// loaded model, from js/sysstats.js), a card per model the server lists (engines are data: GET /models decides how
+// many and which, owner 2026-12-14), voice stability and memory, and Find more voices
 // (a Hugging Face search, checked against this PC, one download at a time, Use for the models Kafka can speak
 // with). The host does every call to the server and writes every word from the server's answer
 // (kafka_app_core::models); this module draws what it gets, says what it is doing while a call is out, and asks
@@ -155,7 +156,7 @@ export function mount(panel, frameApi) {
     make('div', { class: 'meters' }, meter('cpu', 'CPU in use'), meter('gpu', 'GPU in use'), meter('vram', 'Dedicated GPU memory in use')),
     make('p', { class: 'k-meta live-model', id: 'live-model' }, el.modelDot, make('span', { class: 'k-label', text: 'Model' }), el.modelName, el.modelDetail));
 
-  el.cardList = make('ol', { class: 'model-cards', ariaLabel: 'Voice models' }, ...['qwen-1.7b', 'qwen-0.6b', 'luxtts'].map(card));
+  el.cardList = make('ol', { class: 'model-cards', ariaLabel: 'Voice models' });
 
   // Voice stability and memory.
   el.stabilityNow = make('p', { class: 'k-meta tone-accent', id: 'stability-now', role: 'status', text: 'Checking...' });
@@ -171,7 +172,7 @@ export function mount(panel, frameApi) {
     make('div', { class: 'card-head' }, make('h3', { class: 'k-label', text: 'Memory' }), el.memoryNote),
     make('div', { class: 'memory-row' }, el.freeVram,
       make('div', { class: 'idle-group' }, make('span', { class: 'k-meta idle-label', text: 'Unload when idle' }), el.idleRow)),
-    make('p', { class: 'k-meta tone-muted settings-hint', text: 'VRAM in use: LuxTTS about 0.5 GB, Qwen 0.6B about 2.2 GB, Qwen 1.7B about 4.2 GB. Piper and the bridge use none.' }));
+    el.vramNote = make('p', { class: 'k-meta tone-muted settings-hint', id: 'vram-note', text: 'VRAM in use: Piper and the bridge use none.' }));
 
   // Find more voices.
   el.hardware = make('p', { class: 'k-meta hf-hardware', id: 'hf-hardware', text: 'This PC: checking...' });
@@ -329,6 +330,15 @@ function drawLive() {
 function drawCards(panel) {
   cardsDownloading = panel.downloading;
   if (!inflight.has('card-act')) setLine(el.note, panel.note, 'k-meta models-note');
+  setText(el.vramNote, panel.vram_note);
+  // The list decides the cards: built again only when its models change (a remove keeps its confirm).
+  const ids = panel.cards.map((m) => m.id);
+  if (ids.join('\n') !== [...el.cards.keys()].join('\n')) {
+    for (const t of confirming.values()) clearTimeout(t);
+    confirming.clear();
+    el.cards.clear();
+    el.cardList.replaceChildren(...ids.map(card));
+  }
   for (const m of panel.cards) {
     const c = el.cards.get(m.id);
     if (!c) continue;
