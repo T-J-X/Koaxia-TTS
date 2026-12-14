@@ -175,6 +175,11 @@ Settled from the plan and this log, without the owner.
 - 2026-12-14. Carried to C8: the Voice tab's focused text box keeps its caret blinking while the window
   is hidden (about 60 ms of main thread a minute in Chromium; it may stop in WebView2). C8 measures it on
   Windows and blurs the box on hide if it costs anything.
+- 2026-12-14. Lightweight on PCs without a usable GPU: on a software WebGL renderer (WARP, SwiftShader,
+  Basic Render, llvmpipe) the hero stage draws one still frame and the glass falls back to the CSS blur. On any
+  renderer, frames averaging over 33 ms for 2 s drop to 30 fps, then to still. Found because the live stage
+  saturated WebView2 on a GPU-less CI runner. C7 fixes it in #30 with a test. C2's lifecycle test runs with
+  reduced motion only until then, and runs with the hero live again afterwards.
 
 ## Status
 
