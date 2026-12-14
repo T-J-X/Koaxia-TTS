@@ -303,7 +303,7 @@ exam, studio_models runway (download desk, install walk or balcony).
   merge orchestrator right after C3's #34 and C6's #36 merge. Every session stops pushing, each open branch
   is force-pushed once, the file is emptied, and every session hard-resets to its rewritten branch. No new
   session or branch starts until it is done.
-- 0.13.0 also waits on the follow-ups to C8's first audit (`docs/PHASE2_PARITY.md`): the hero's 60/30 fps cap,
+- 0.13.0 also waits on the follow-ups to C8's first audit (`docs/PHASE2_PARITY.md`): the hero's frame-rate cap,
   speech going on after Alt+F4, hiding with no tray icon, the update check lost after a minimised start,
   Ctrl+R reloading the page, and the rest each owning cluster fixes before or after its merge.
 - Carried items: the composer's text caret keeps blinking while the window is hidden (stop it with the
