@@ -9,6 +9,7 @@ pub mod paths;
 pub mod server_api;
 pub mod speech;
 pub mod supervise;
+pub mod tray;
 pub mod version;
 pub mod wow;
 
