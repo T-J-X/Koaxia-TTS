@@ -193,9 +193,22 @@ Settled from the plan and this log, without the owner.
   Windows and blurs the box on hide if it costs anything.
 - 2026-12-14. Lightweight on PCs without a usable GPU: on a software WebGL renderer (WARP, SwiftShader,
   Basic Render, llvmpipe) the hero stage draws one still frame and the glass falls back to the CSS blur. On any
-  renderer, frames averaging over 33 ms for 2 s drop to 30 fps, then to still. Found because the live stage
+  renderer, busy frames with a median over 25 ms across 40 frames cap the stage at 30 fps, and it then goes still if still too slow. Found because the live stage
   saturated WebView2 on a GPU-less CI runner. C7 fixes it in #30 with a test. C2's lifecycle test runs with
   reduced motion only until then, and runs with the hero live again afterwards.
+- 2026-12-14. Rulings on C8's first audit (#37):
+  - The player name keeps the HKLM fallback when HKCU is blank, but there is no built-in default name: with
+    none saved the app says "Hi there" and "You".
+  - Removing a model with an inline "Delete files?" confirm instead of a Yes/No box is accepted, if it takes a
+    second explicit click (nothing is deleted when it times out), works from the keyboard and is announced.
+  - The hero's rest glow 0.35 and rim light 0.30 stand with the owner-approved legibility change.
+  - The update banner keeps the WPF wording unless a change fixes a stated problem.
+  - Bugs go back to the cluster that wrote the code, as a small follow-up PR from its own session.
+- 2026-12-14. The clean reinstall keeps a working Python venv. It keeps one that is complete (`.kafka-ok`, base
+  interpreter present) and matches 0.13.0's pinned packages, so players avoid a 3 GB online rebuild that could
+  fail halfway. A stale or broken venv is removed, and that PC gets the full kit, not the fast update. Old
+  processes and triggers are still found and ended by command line and task name. This changes the plan's
+  "remove venv".
 
 ## Status
 
