@@ -43,6 +43,18 @@ const BRIDGE = {
   offline: { wow: 'WoW: waiting', last: 'Last: none yet' },
 };
 
+// The update channel as the preview has it (HKCU UpdateChannel).
+let updateChannel = 'alpha';
+function updateInfo() {
+  const title = updateChannel === 'stable' ? 'Stable' : 'Alpha';
+  return {
+    channel: updateChannel,
+    checking: { state: 'checking', title: `Checking for updates  ·  ${title} channel`, desc: 'Asking GitHub Releases for the newest kit...' },
+    tooltip: `Check for updates (${updateChannel} channel)`,
+    check_every_ms: 30 * 60 * 1000,
+  };
+}
+
 // The WoW tab (C4): what wow_setup finds on the PC in each state (core's addon_step words for each).
 const ADDON = {
   installed: {
@@ -257,6 +269,39 @@ const ANSWERS = {
     return was;
   },
   bridge_summary: () => BRIDGE[state],
+
+  // The update check (C6). index.html?update=ready shows an update on the check at start; a check by hand
+  // says "up to date" (or ready / failed with ?update=ready|failed). Words as kafka_app_core::update has them.
+  update_info: () => updateInfo(),
+  set_update_channel({ channel }) {
+    updateChannel = channel === 'stable' ? 'stable' : 'alpha';
+    return updateInfo();
+  },
+  check_updates({ manual, dismissed }) {
+    const mode = params.get('update') || 'current';
+    const ch = updateChannel;
+    const tooltip = `Check for updates (${ch} channel)`;
+    if (mode === 'failed') {
+      const banner = { state: 'failed', title: 'Update check failed', desc: 'Could not read GitHub Releases just now. Try again in a moment.' };
+      return { channel: ch, banner: manual ? banner : null, available: null, tooltip, installed: APP_INFO.kit_version, failed: true };
+    }
+    if (mode === 'ready') {
+      const tag = 'kit-v0.13.0';
+      const show = manual || dismissed !== tag;
+      const banner = {
+        state: 'ready',
+        title: 'Update ready  ·  Alpha 0.13.0',
+        desc: `You have ${APP_INFO.kit_version}. A fast update from the ${ch} channel keeps your voice model and settings.`,
+      };
+      return { channel: ch, banner: show ? banner : null, available: tag, tooltip: 'Update ready: Alpha 0.13.0 (click to see it)', installed: APP_INFO.kit_version, failed: false };
+    }
+    const banner = { state: 'current', title: `Up to date  ·  ${APP_INFO.kit_version}`, desc: `Nothing newer is ready on the ${ch} channel.` };
+    return { channel: ch, banner: manual ? banner : null, available: null, tooltip, installed: APP_INFO.kit_version, failed: false };
+  },
+  download_update() {
+    log.windowActions.push('download_update');
+    return null;
+  },
   open_guide: () => null,
 
   // The WoW and Health tabs (C4).

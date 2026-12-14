@@ -1,8 +1,9 @@
 //! Windows-only calls, each in its own file: the app's settings in the registry and the speak mode (C3); the
 //! mutex and events, the Job Object, processes and the tray balloon (C2); the voice checks (WinVerifyTrust, the
-//! certificate stores, SAPI's voice list) and where WoW is (C4).
+//! certificate stores, SAPI's voice list) and where WoW is (C4); the update check's HTTPS request (C6).
 
 pub mod checks;
+pub mod http;
 pub mod instance;
 pub mod job;
 pub mod notify;

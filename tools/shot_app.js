@@ -132,9 +132,12 @@ async function main() {
   const saved = [];
   const browser = await chromium.launch();
 
+  // mode: 'menu' or 'confirm' (the tray menu window), or 'update' (the window with an update ready, then the
+  // update banner driven through its buttons).
   async function shoot(state, tab, mode) {
-    const tray = Boolean(mode);
-    const label = tray ? (mode === 'confirm' ? 'tray-confirm' : `tray-${state}`) : `${state}-${tab}`;
+    const update = mode === 'update';
+    const tray = Boolean(mode) && !update;
+    const label = tray ? (mode === 'confirm' ? 'tray-confirm' : `tray-${state}`) : update ? `${state}-update` : `${state}-${tab}`;
     const context = await browser.newContext({
       viewport: tray ? { width: 460, height: 420 } : { width: WIDTH, height: HEIGHT },
       deviceScaleFactor: opts.scale,
@@ -180,7 +183,7 @@ async function main() {
         saved.push(file);
         return;
       }
-      await page.goto(`${ORIGIN}/index.html?state=${state}&tab=${tab}&shot=1`, { waitUntil: 'load' });
+      await page.goto(`${ORIGIN}/index.html?state=${state}&tab=${tab}&shot=1${update ? '&update=ready' : ''}`, { waitUntil: 'load' });
       await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
       await page.evaluate(() => document.fonts.ready);
       const report = await page.evaluate(() => window.__kafkaMock.ready);
@@ -258,14 +261,51 @@ async function main() {
       const file = path.join(opts.out, `${label}.png`);
       await page.screenshot({ path: file, animations: 'disabled', omitBackground: true });
       saved.push(file);
-      if (tab === 'voice') await voiceScenes(page, state, label);
-      if (tab === 'voice' && state === 'ready') await cornerSheet(label);
-      if (tab === 'models') await modelsScenes(page, state, label);
+      if (update) await updateScenes(page, label);
+      else {
+        if (tab === 'voice') await voiceScenes(page, state, label);
+        if (tab === 'voice' && state === 'ready') await cornerSheet(label);
+        if (tab === 'models') await modelsScenes(page, state, label);
+      }
     } catch (error) {
       problems.push(`[${label}] ${error.message.split('\n')[0]}`);
     } finally {
       await context.close();
     }
+  }
+
+  // The update banner (C6): an update found by the check at start shows it ready with Download update; Dismiss
+  // hides it; the top bar's button asks again by hand and it is back; the channel button switches to Stable.
+  async function updateScenes(page, label) {
+    const banner = () => page.evaluate(() => {
+      const el = document.getElementById('update-banner');
+      return { hidden: el.hidden, state: el.dataset.state, title: document.getElementById('update-title').textContent,
+        dot: !document.getElementById('update-ready-dot').hidden,
+        download: getComputedStyle(document.getElementById('update-download')).display !== 'none' };
+    });
+    let b = await banner();
+    if (b.hidden || b.state !== 'ready' || !b.download || !b.dot) {
+      problems.push(`[${label}] an update at start did not show ready with Download update: ${JSON.stringify(b)}`);
+    }
+    await page.click('#update-dismiss');
+    b = await banner();
+    if (!b.hidden || !b.dot) problems.push(`[${label}] Dismiss left the banner, or took the top bar's dot: ${JSON.stringify(b)}`);
+    await page.click('#btn-update');
+    await page.waitForFunction(() => !document.getElementById('update-banner').hidden);
+    await page.click('#update-channel');
+    await page.waitForFunction(() => /Stable/i.test(document.getElementById('update-channel').textContent));
+    await page.waitForFunction(() => window.__kafkaMock.calls.filter((c) => c === 'check_updates').length >= 3);
+    b = await banner();
+    if (b.state !== 'ready') problems.push(`[${label}] a check by hand on the stable channel: ${JSON.stringify(b)}`);
+    await page.click('#update-download');
+    const started = await page.waitForFunction(() => window.__kafkaMock.windowActions.includes('download_update') &&
+      document.getElementById('update-download').disabled, null, { timeout: 5000 }).then(() => true, () => false);
+    if (!started) problems.push(`[${label}] Download update did not call download_update and rest its button`);
+    b = await banner();
+    if (b.state !== 'ready' || !b.download) problems.push(`[${label}] after Download update the banner should stay ready: ${JSON.stringify(b)}`);
+    const file = path.join(opts.out, `${label}-started.png`);
+    await page.screenshot({ path: file, animations: 'disabled' });
+    saved.push(file);
   }
 
   // The rounded shell at 2x: its four corners over a dark and a light desktop, and checks on the alpha.
@@ -475,6 +515,7 @@ async function main() {
       for (const tab of opts.tabs) await shoot(state, tab);
       await shoot(state, null, 'menu');
     }
+    await shoot(opts.states[0], 'voice', 'update');
     await shoot(opts.states[0], null, 'confirm');
     await stillWithoutGpu();
   } finally {

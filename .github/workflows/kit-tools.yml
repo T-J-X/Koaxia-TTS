@@ -19,6 +19,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pytest "uv==0.13.13"
+      - name: make_kit.sh parses
+        run: bash -n tools/make_kit.sh
       - name: Tests (make_kit.sh and the checks, with stand-in inputs)
         run: python -m pytest -q -rs tools/tests
       - name: The pinned sources still match kit v3 (PyPI, the PyTorch index, Hugging Face, Python)

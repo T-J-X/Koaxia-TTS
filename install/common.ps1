@@ -17,6 +17,11 @@ $TorchProbe = 'import sys, torch; ok = torch.cuda.is_available(); print(sys.vers
 # (with commas in it) instead, while a card with a warning (a corrupted infoROM: exit code 14) still
 # prints its line.
 $GpuLinePattern = '^[^,]+,\s*\d+(\.\d+)+\s*,'
+# The installed version of each package named after the code (name=version;...; '' when it is not there).
+$VenvPinsProbe = 'import importlib.metadata as m, sys; d = {x.metadata[''Name''].lower().replace(''_'', ''-''): x.version for x in m.distributions() if x.metadata[''Name'']}; print('';''.join(p + ''='' + d.get(p, '''') for p in sys.argv[1:]))'
+# What a kept venv must have, exactly (Alpha 0.13.0's pins: tools/kit-inputs/requirements-lock.txt). get-kafka.ps1
+# keeps its own copy for choosing a fast update; install/tests/test_clean_reinstall.py checks the three agree.
+$VenvPins = [ordered]@{ 'torch' = '2.9.1+cu128'; 'torchaudio' = '2.9.1+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
 $PackagesProbe = 'import importlib.metadata as m; print('', ''.join(p + '' '' + m.version(p) for p in (''faster-qwen3-tts'', ''qwen-tts-hf'', ''transformers'', ''numpy'')))'
 
 $ProjectName = 'True Kafka TTS'
@@ -809,15 +814,27 @@ function Get-WineKey([string]$User) {
 }
 
 # ---- The tray icon & unified True Kafka TTS desktop process -------------------------------------
+# Processes are found by their program and a script's file name as a whole word in their command line (after
+# a slash, quote or space, before a quote, space or the end): never by a folder an earlier kit was put in.
+# The test scripts that name these scripts in their own command lines are left alone.
+
+# Windows PowerShell and pwsh themselves (not the ISE, where a script is only open for editing).
+$PowerShellImageNames = @('powershell.exe', 'pwsh.exe')
+
+function Test-CommandLineNames([string]$CommandLine, [string]$File) {
+    if (-not $CommandLine) { return $false }
+    if ($CommandLine -match '(?i)(ui_checks|installer_checks|reinstall_checks|sapi_smoke)\.ps1') { return $false }
+    return $CommandLine -match ('(?i)(^|[\\/"'' ])' + [regex]::Escape($File) + '(["'' ]|$)')
+}
 
 function Get-TrayProcesses {
+    # helper-ui.ps1 under Windows PowerShell or pwsh (the app of Alpha 0.12.x, kept in the kit as a fallback), the
+    # Python tray (kafka_tray.py under pythonw, before 0.12.3), and the Python processes they started.
     $procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
     $matched = @($procs | Where-Object {
-        $cmd = "$($_.CommandLine)"
-        if (-not $cmd) { return $false }
-        if ($cmd -like '*ui_checks.ps1*' -or $cmd -like '*installer_checks.ps1*' -or $cmd -like '*sapi_smoke.ps1*') { return $false }
-        (($_.Name -like 'powershell*' -or $_.Name -like 'pwsh*') -and $cmd -like '*helper-ui.ps1*') -or
-        ($_.Name -like 'python*' -and $cmd -like '*kafka_tray.py*')
+        $_.ProcessId -ne $PID -and (
+            (($PowerShellImageNames -contains "$($_.Name)") -and (Test-CommandLineNames "$($_.CommandLine)" 'helper-ui.ps1')) -or
+            ($_.Name -like 'python*' -and (Test-CommandLineNames "$($_.CommandLine)" 'kafka_tray.py')))
     })
     if ($matched.Count -eq 0) { return @() }
     $pids = @($matched | ForEach-Object { [uint32]$_.ProcessId })
@@ -825,9 +842,7 @@ function Get-TrayProcesses {
         ($_.Name -like 'python*') -and
         ($pids -contains [uint32]$_.ParentProcessId) -and
         ($pids -notcontains [uint32]$_.ProcessId) -and
-        ("$($_.CommandLine)" -notlike '*ui_checks.ps1*') -and
-        ("$($_.CommandLine)" -notlike '*installer_checks.ps1*') -and
-        ("$($_.CommandLine)" -notlike '*sapi_smoke.ps1*')
+        ("$($_.CommandLine)" -notmatch '(?i)(ui_checks|installer_checks|reinstall_checks|sapi_smoke)\.ps1')
     })
     return @($matched + $children)
 }
@@ -864,11 +879,10 @@ function Register-TrayTask([string]$Task, [string]$Pythonw, [string]$Script, [st
 }
 
 # True Kafka TTS at logon for the player: the app (helper-ui.ps1) starts hidden in the tray and starts the server.
-function Register-StudioTrayTask([string]$Task = 'KafkaTTS Tray', [string]$Script, [string]$User) {
-    $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $action = New-ScheduledTaskAction -Execute $psExe `
-        -Argument "-STA -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$Script`" -StartMinimized" `
-        -WorkingDirectory (Split-Path $Script)
+function Register-StudioTrayTask([string]$Task = 'KafkaTTS Tray', [string]$Exe, [string]$User) {
+    # True Kafka TTS at logon for the player: the app (True Kafka TTS.exe --minimized) starts hidden in the tray and
+    # starts the server. The one logon task of the kit; the server's task has no trigger.
+    $action = New-ScheduledTaskAction -Execute $Exe -Argument '--minimized' -WorkingDirectory (Split-Path $Exe)
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $User
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) `
         -MultipleInstances IgnoreNew -Priority 7
@@ -967,16 +981,32 @@ function Select-KitUpdate([string]$Json, [string]$InstalledTag, [string]$Channel
     return $null
 }
 
-# ---- Voice Studio (helper-ui.ps1) -----------------------------------------------------------------
-# An update replaces the files an open Voice Studio runs from, and a second Voice Studio only brings the
-# first to the front: the installer closes it first and opens it again once the update is in.
+# ---- The app: True Kafka TTS.exe (and helper-ui.ps1 before it) --------------------------------------------
+# An update replaces the files an open app runs from, and a second start only brings the first to the front:
+# the installer closes it first and opens it again once the update is in. The app is found by its program's
+# name (True Kafka TTS.exe, wherever it is) and, for the PowerShell app of earlier kits, by helper-ui.ps1 in a
+# Windows PowerShell command line.
+
+$AppExeName = 'True Kafka TTS.exe'
+$AppImageNames = @('True Kafka TTS.exe', 'true_kafka_tts.exe')   # the kit's name, and the name cargo builds
+$AppUserModelId = 'TJX.TrueKafkaTTS.VoiceStudio'                 # app/shell/src/host.rs APP_USER_MODEL_ID
+$AppShortcutName = 'True Kafka TTS.lnk'
+$StartMenuFolderName = 'Kafka voice'
+# Every Start menu and desktop shortcut any kit made, by name (kit-v1 to 0.13): removed before a clean install.
+$KitShortcutNames = @('True Kafka TTS.lnk', 'True Kafka Voice Studio.lnk', 'Kafka voice tray.lnk', 'Kafka voice guide.lnk',
+    'Test Kafka Voice.lnk', 'Kafka Doctor.lnk')
+# The Evergreen WebView2 Runtime, which the app's window needs (built into Windows 11; most Windows 10 PCs have it).
+$WebView2ClientId = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+$WebView2Bootstrapper = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'
 
 function Get-VoiceStudioProcesses {
-    return @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue |
+    # The app: True Kafka TTS.exe by its program's name (its speak mode too), and helper-ui.ps1 under Windows
+    # PowerShell or pwsh.
+    return @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
         Where-Object {
-            $cmd = "$($_.CommandLine)"
-            $_.ProcessId -ne $PID -and $cmd -like '*helper-ui.ps1*' -and
-            $cmd -notlike '*ui_checks.ps1*' -and $cmd -notlike '*installer_checks.ps1*' -and $cmd -notlike '*sapi_smoke.ps1*'
+            $_.ProcessId -ne $PID -and (
+                ($AppImageNames -contains "$($_.Name)") -or
+                (($PowerShellImageNames -contains "$($_.Name)") -and (Test-CommandLineNames "$($_.CommandLine)" 'helper-ui.ps1')))
         })
 }
 
@@ -1004,20 +1034,397 @@ function Stop-VoiceStudio {
 }
 
 function Start-VoiceStudio([string]$InstallDir) {
-    # Through Explorer and the Start menu entry when there is one, so that from an elevated installer it
-    # still opens as the signed-in user (not as administrator); else straight from the install folder.
-    $programs = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Kafka voice'
-    foreach ($name in 'True Kafka TTS.lnk', 'True Kafka Voice Studio.lnk') {
-        $lnk = Join-Path $programs $name
-        if (Test-Path -LiteralPath $lnk) {
-            try { Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList "`"$lnk`""; return } catch { }
+    # Through Explorer and the Start menu entry when there is one, so that from an elevated installer it still
+    # opens as the signed-in user (not as administrator); else the exe straight from the install folder.
+    $lnk = Join-Path (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) $StartMenuFolderName) $AppShortcutName
+    if (Test-Path -LiteralPath $lnk) {
+        try { Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList "`"$lnk`""; return } catch { }
+    }
+    $exe = Join-Path $InstallDir $AppExeName
+    if (Test-Path -LiteralPath $exe) { Start-Process -FilePath $exe -WorkingDirectory $InstallDir }
+}
+
+function Install-AppExe([string]$Kit, [string]$InstallDir) {
+    # The app from the kit's app\ folder into the install folder; its path, or $null for a kit without it (one
+    # made from the repository without --app): the voice works, and the install says there is no app.
+    $kitApp = Join-Path $Kit "app\$AppExeName"
+    $appExe = Join-Path $InstallDir $AppExeName
+    if (-not (Test-Path -LiteralPath $kitApp)) {
+        if (Test-Path -LiteralPath $appExe) {
+            Write-Warning "this kit has no app ($AppExeName in its app folder): keeping the installed one"
+            return $appExe
+        }
+        Write-Warning "this kit has no app ($AppExeName in its app folder): the voice works, but there is no True Kafka TTS window or tray icon"
+        return $null
+    }
+    try {
+        Copy-Item -LiteralPath $kitApp $appExe -Force
+    } catch {
+        throw "cannot replace $appExe (is True Kafka TTS still open? Quit it from its tray icon and run Install Kafka again): $_"
+    }
+    return $appExe
+}
+
+function New-AppShortcut([string]$InstallDir, [string]$AppExe) {
+    # Start menu > Kafka voice > True Kafka TTS: the exe (no arguments: it opens the window, or brings an open
+    # one to the front), with the app's AppUserModelID so Windows shows its window as this entry. Its path.
+    $programs = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) $StartMenuFolderName
+    New-Item -ItemType Directory -Force -Path $programs | Out-Null
+    $lnk = Join-Path $programs $AppShortcutName
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+    $shortcut.TargetPath = $AppExe
+    $shortcut.Arguments = ''
+    $shortcut.WorkingDirectory = $InstallDir
+    $shortcut.Description = 'True Kafka TTS: test lines live, WoW setup, voice health and models; lives in the tray'
+    $shortcut.IconLocation = "$AppExe,0"
+    $shortcut.Save()
+    try { Set-ShortcutAppId $lnk $AppUserModelId } catch { Write-Warning "the Start menu entry has no app id ($($_.Exception.Message)): the app works the same" }
+    return $lnk
+}
+
+function Test-WebView2Runtime {
+    # True when the Evergreen WebView2 Runtime is installed for the PC (64-bit or 32-bit registry view) or for
+    # this user: its client key has a version ('pv') that is not 0.0.0.0.
+    $keys = @("HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$WebView2ClientId",
+              "HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$WebView2ClientId",
+              "HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$WebView2ClientId")
+    foreach ($key in $keys) {
+        $pv = Get-RegValue $key 'pv'
+        if ($pv -and "$pv".Trim() -and "$pv".Trim() -ne '0.0.0.0') { return $true }
+    }
+    return $false
+}
+
+function Install-WebView2Runtime {
+    # Microsoft's Evergreen bootstrapper: downloaded, checked (signed by Microsoft, and the signature Valid), run
+    # silently. Returns '' when the runtime is there afterwards, else what went wrong.
+    $setup = Join-Path ([IO.Path]::GetTempPath()) "MicrosoftEdgeWebview2Setup_$PID.exe"
+    $hold = $null
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -Uri $WebView2Bootstrapper -OutFile $setup -UseBasicParsing -TimeoutSec 120
+        # Held open, readable but not writable, from the check until it has run: what runs is what was checked.
+        $hold = [IO.File]::Open($setup, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        $sig = Get-AuthenticodeSignature -LiteralPath $setup
+        if ($sig.Status -ne 'Valid' -or "$($sig.SignerCertificate.Subject)" -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
+            return "the downloaded setup is not signed by Microsoft ($($sig.Status))"
+        }
+        $run = Start-Process -FilePath $setup -ArgumentList '/silent', '/install' -Wait -PassThru
+        if (Test-WebView2Runtime) { return '' }
+        return "its setup ended with code $($run.ExitCode)"
+    } catch {
+        return $_.Exception.Message
+    } finally {
+        if ($hold) { $hold.Dispose() }
+        Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Set-ShortcutAppId([string]$Shortcut, [string]$AppId) {
+    # The shortcut's AppUserModelID (System.AppUserModel.ID), so that Windows groups the app's window, taskbar
+    # button and notifications under the Start menu entry. WScript.Shell cannot set it: IPropertyStore can.
+    if (-not ('KafkaKit.ShortcutAppId' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+namespace KafkaKit {
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    public struct PropertyKey { public Guid Fmtid; public uint Pid; }
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    public struct PropVariant { [FieldOffset(0)] public ushort Vt; [FieldOffset(8)] public IntPtr Pointer; }
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IPropertyStore {
+        [PreserveSig] int GetCount(out uint count);
+        [PreserveSig] int GetAt(uint index, out PropertyKey key);
+        [PreserveSig] int GetValue(ref PropertyKey key, out PropVariant value);
+        [PreserveSig] int SetValue(ref PropertyKey key, ref PropVariant value);
+        [PreserveSig] int Commit();
+    }
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+    class CShellLink { }
+    public static class ShortcutAppId {
+        [DllImport("ole32.dll")] static extern int PropVariantClear(ref PropVariant value);
+        static PropertyKey Key() { PropertyKey k; k.Fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"); k.Pid = 5; return k; }
+        public static void Set(string path, string id) {
+            object link = new CShellLink();
+            try {
+                ((IPersistFile)link).Load(path, 2);
+                PropertyKey key = Key();
+                PropVariant value = new PropVariant();
+                value.Vt = 31;
+                value.Pointer = Marshal.StringToCoTaskMemUni(id);
+                try {
+                    Marshal.ThrowExceptionForHR(((IPropertyStore)link).SetValue(ref key, ref value));
+                    Marshal.ThrowExceptionForHR(((IPropertyStore)link).Commit());
+                } finally { Marshal.FreeCoTaskMem(value.Pointer); }
+                ((IPersistFile)link).Save(path, true);
+            } finally { Marshal.ReleaseComObject(link); }
+        }
+        public static string Get(string path) {
+            object link = new CShellLink();
+            try {
+                ((IPersistFile)link).Load(path, 0);
+                PropertyKey key = Key();
+                PropVariant value;
+                Marshal.ThrowExceptionForHR(((IPropertyStore)link).GetValue(ref key, out value));
+                try { return value.Vt == 31 ? Marshal.PtrToStringUni(value.Pointer) : null; }
+                finally { PropVariantClear(ref value); }
+            } finally { Marshal.ReleaseComObject(link); }
         }
     }
-    $ps1 = Join-Path $InstallDir 'helper-ui.ps1'
-    if (Test-Path -LiteralPath $ps1) {
-        Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -WorkingDirectory $InstallDir `
-            -ArgumentList '-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$ps1`""
+}
+'@
     }
+    [KafkaKit.ShortcutAppId]::Set($Shortcut, $AppId)
+}
+
+function Get-ShortcutAppId([string]$Shortcut) {
+    if (-not ('KafkaKit.ShortcutAppId' -as [type])) { return $null }
+    return [KafkaKit.ShortcutAppId]::Get($Shortcut)
+}
+
+# ---- Clean reinstall (Alpha 0.13.0) ---------------------------------------------------------------------
+# An update does not build on what an earlier kit left: 0.12.2's tray kept coming back (its server task ran every
+# 5 minutes, and its tray was a pair of venv pythonw processes). Before installing, everything earlier kits
+# left is found by task name, process command line and shortcut name, never by a path an earlier kit wrote, and
+# removed. Kept: the voice models (wherever they are, whatever engine they belong to), the player's settings
+# (HKCU\SOFTWARE\KafkaTTS, and HKLM's player name and voice token key), server\lexicon.txt, the logs and the
+# server's own settings next to them (voice-settings.json, active-model.json).
+
+function Get-KitShortcutFolders([string]$User) {
+    # The Start menu and desktop folders a kit's shortcuts can be in: the PC's, this account's, and the player's.
+    $folders = @([Environment]::GetFolderPath('CommonPrograms'), [Environment]::GetFolderPath('CommonDesktopDirectory'),
+                 [Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('Desktop'))
+    $profileDir = if ($User) { Get-UserProfileDir $User } else { $null }
+    if ($profileDir) {
+        $folders += @((Join-Path $profileDir 'Desktop'), (Join-Path $profileDir 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs'))
+    }
+    $all = @()
+    foreach ($f in $folders) {
+        if (-not $f) { continue }
+        $all += $f
+        $all += Join-Path $f $StartMenuFolderName
+    }
+    return @($all | Select-Object -Unique)
+}
+
+function Get-ReparseTag([string]$Path) {
+    # The reparse tag of a file or folder (0 when it has none): FindFirstFile's dwReserved0.
+    if (-not ('KafkaKit.Reparse' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace KafkaKit {
+    public static class Reparse {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct FindData {
+            public uint Attributes; public uint Created0, Created1, Accessed0, Accessed1, Written0, Written1;   // FILETIMEs, 4-aligned
+            public uint SizeHigh; public uint SizeLow; public uint Reserved0; public uint Reserved1;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string ShortName;
+        }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern IntPtr FindFirstFileW(string name, out FindData data);
+        [DllImport("kernel32.dll")] static extern bool FindClose(IntPtr handle);
+        public static uint Tag(string path) {
+            FindData data;
+            IntPtr h = FindFirstFileW(path.TrimEnd('\\'), out data);
+            if (h == new IntPtr(-1)) return 0;
+            FindClose(h);
+            return (data.Attributes & 0x400) != 0 ? data.Reserved0 : 0;
+        }
+    }
+}
+'@
+    }
+    return [KafkaKit.Reparse]::Tag($Path)
+}
+
+function Test-LinkPath([string]$Path) {
+    # A junction, mount point or symbolic link (a name-surrogate reparse tag), not a OneDrive placeholder or another
+    # reparse point that is the file or folder itself.
+    return ((Get-ReparseTag $Path) -band 0x20000000) -ne 0
+}
+
+function Test-NoReparsePoint([string]$Path) {
+    # True when nothing on the way to $Path (from its drive's root) is a junction or link: the elevated installer
+    # then removes a file in a folder the player can write only where it really is, never through a link they made.
+    # (A OneDrive Desktop's folders are reparse points too, but not links: they are fine.)
+    $at = $Path
+    while ($at) {
+        if ((Test-Path -LiteralPath $at) -and (Test-LinkPath $at)) { return $false }
+        $up = Split-Path $at -Parent
+        if (-not $up -or $up -eq $at) { break }
+        $at = $up
+    }
+    return $true
+}
+
+function Remove-KitShortcuts([string]$User) {
+    # Every shortcut any kit made, by its name, in the Start menu and desktop folders; then the kit's Start menu
+    # folder if nothing else is in it. Returns how many went.
+    $removed = 0
+    foreach ($folder in @(Get-KitShortcutFolders $User)) {
+        foreach ($name in $KitShortcutNames) {
+            $lnk = Join-Path $folder $name
+            if ((Test-Path -LiteralPath $lnk -PathType Leaf) -and (Test-NoReparsePoint $lnk)) {
+                Remove-Item -LiteralPath $lnk -Force -ErrorAction SilentlyContinue
+                if (-not (Test-Path -LiteralPath $lnk)) { $removed++ }
+            }
+        }
+        if ((Split-Path $folder -Leaf) -eq $StartMenuFolderName -and (Test-Path -LiteralPath $folder -PathType Container) -and
+            (Test-NoReparsePoint $folder) -and
+            @(Get-ChildItem -LiteralPath $folder -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+            Remove-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue
+        }
+    }
+    return $removed
+}
+
+function Remove-KitTasks([string]$Note = ' (it is made again below)') {
+    # The kit's two scheduled tasks by name, whatever their triggers and actions: stopped, then removed (the
+    # install registers them again with today's definitions). Returns the folders their actions ran from.
+    $from = @()
+    foreach ($name in $TaskName, $TrayTaskName) {
+        $task = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+        if (-not $task) { continue }
+        foreach ($a in @($task.Actions)) {
+            if ($a.PSObject.Properties['WorkingDirectory'] -and $a.WorkingDirectory) { $from += "$($a.WorkingDirectory)".Trim('"') }
+        }
+        Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
+        Write-Host "  removed the scheduled task '$name'$Note"
+    }
+    return @($from | Select-Object -Unique)
+}
+
+function Remove-KitVoiceRegistration {
+    # The bridge's COM class and every voice token that names it, in both registry views: the token is made
+    # fresh. A voice this kit's token had taken over (the voicepack's Kafka) is put back meanwhile, as uninstall
+    # does, so the PC still has that voice if the install stops before it is made again.
+    $classKeys = @("HKLM:\SOFTWARE\Classes\CLSID\$Clsid", "HKLM:\SOFTWARE\Classes\WOW6432Node\CLSID\$Clsid")
+    foreach ($root in $VoicesTokens, 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Speech\Voices\Tokens') {
+        foreach ($token in @(Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue)) {
+            if ("$($token.GetValue('CLSID'))" -ne $Clsid) { continue }
+            $path = "$root\$($token.PSChildName)"
+            Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue
+            $backup = "$BackupRoot\Tokens\$($token.PSChildName)"
+            if ($root -eq $VoicesTokens -and (Test-Path -LiteralPath $backup)) { Copy-RegistryKey -From $backup -To $path }
+        }
+    }
+    foreach ($key in $classKeys) { Remove-Item -LiteralPath $key -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+function Test-KeptVenv([string]$Venv) {
+    # A Python environment is kept (owner, 2026-12-14) when it is whole (.kafka-ok: every package went in), the
+    # interpreter it was made from is still there (pyvenv.cfg's home), and its packages are this kit's pins
+    # ($VenvPins), whichever kit made it: a fast update then reuses it instead of a 3 GB online rebuild. Its
+    # processes were ended by command line already, so nothing of an earlier kit runs from it. A stale, half made
+    # or broken one goes (get-kafka.ps1 gives that PC the full kit).
+    if (-not (Test-Path -LiteralPath (Join-Path $Venv '.kafka-ok'))) { return $false }
+    $cfg = Join-Path $Venv 'pyvenv.cfg'
+    $python = Join-Path $Venv 'Scripts\python.exe'
+    if (-not (Test-Path -LiteralPath $cfg) -or -not (Test-Path -LiteralPath $python)) { return $false }
+    $line = @(Get-Content -LiteralPath $cfg -ErrorAction SilentlyContinue | Where-Object { "$_" -match '^\s*home\s*=' }) | Select-Object -First 1
+    $home_ = "$line" -replace '^\s*home\s*=\s*', ''
+    if (-not $home_ -or -not (Test-Path -LiteralPath (Join-Path $home_.Trim() 'python.exe'))) { return $false }
+    $names = @($VenvPins.Keys)
+    $said = "$(@(Invoke-Quiet { & $python -c $VenvPinsProbe @names }) | Select-Object -Last 1)"
+    $have = @{}
+    foreach ($pair in $said.Split(';')) {
+        $kv = $pair.Split('=', 2)
+        if ($kv.Count -eq 2) { $have[$kv[0].Trim()] = $kv[1].Trim() }
+    }
+    foreach ($name in $names) {
+        if ($have[$name] -ne $VenvPins[$name]) {
+            Write-Host "  the Python environment has $name $(if ($have[$name]) { $have[$name] } else { '(none)' }), this kit needs $($VenvPins[$name]): it is made again"
+            return $false
+        }
+    }
+    return $true
+}
+
+function Remove-KitTree([string]$Path) {
+    # A folder and what is in it, without following a junction or link inside it (rmdir /s removes a junction
+    # itself, never what it points at); a link in the folder's place is removed as a link.
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return }
+    if (Test-LinkPath $item.FullName) { [IO.Directory]::Delete($item.FullName, $false); return }
+    & (Join-Path $env:SystemRoot 'System32\cmd.exe') /d /c "rmdir /s /q `"$($item.FullName)`"" 2>&1 | Out-Null
+    if (Test-Path -LiteralPath $Path) { throw "could not remove $Path (a file in it is in use?): close what uses it and run Install Kafka again" }
+}
+
+function Remove-KitCode([string]$InstallDir) {
+    # The code of earlier kits in the folder this install goes into, each only when it is the kit's (its own
+    # files are in it): install\ (install.ps1 and common.ps1), server\ (kafka_server.py; all but lexicon.txt and
+    # lexicon.default.txt, so edits are kept), venv\ (pyvenv.cfg; only a half-made or broken one, see
+    # Test-KeptVenv), and start-server.cmd (written again). Not models\, piper\, refs\, python\ or anything else.
+    # Never a drive's root.
+    if (-not $InstallDir -or -not (Test-Path -LiteralPath $InstallDir -PathType Container)) { return }
+    $full = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
+    if ("$full\" -eq [IO.Path]::GetPathRoot("$full\")) { throw "$InstallDir is a drive's root: install Kafka into a folder of its own (for example $($full)\KafkaTTS)" }
+    $ours = @{
+        'install' = @('install.ps1', 'common.ps1')
+        'server'  = @('kafka_server.py')
+        'venv'    = @('pyvenv.cfg')
+    }
+    # A venv\ is the kit's only beside the kit's own files (or with the kit's marker): pyvenv.cfg alone is any venv.
+    $kitServer = Join-Path $full 'server'
+    $kitHere = (Test-Path -LiteralPath (Join-Path $full 'kafka_sapi.dll')) -or (Test-Path -LiteralPath (Join-Path $full 'kit-version.txt')) -or
+               ((Test-Path -LiteralPath (Join-Path $kitServer 'kafka_server.py')) -and (Test-NoReparsePoint $kitServer))
+    foreach ($dir in 'install', 'venv', 'server') {
+        $path = Join-Path $full $dir
+        if (-not (Test-Path -LiteralPath $path -PathType Container)) { continue }
+        if (-not (Test-NoReparsePoint $path)) { Write-Warning "leaving $($path): it is a link to another folder"; continue }
+        $marks = @($ours[$dir] | Where-Object { Test-Path -LiteralPath (Join-Path $path $_) -PathType Leaf })
+        if ($dir -eq 'venv' -and -not ($kitHere -or (Test-Path -LiteralPath (Join-Path $path '.kafka-ok')))) { $marks = @() }
+        if ($marks.Count -eq 0) { Write-Warning "leaving $($path): it does not look like the kit's"; continue }
+        if ($dir -eq 'venv' -and (Test-KeptVenv $path)) { Write-Host '  keeping the Python environment (complete; nothing runs from it now)'; continue }
+        if ($dir -eq 'server') {
+            foreach ($child in @(Get-ChildItem -LiteralPath $path -Force -ErrorAction SilentlyContinue)) {
+                if ($child.Name -in 'lexicon.txt', 'lexicon.default.txt') { continue }
+                if ($child.PSIsContainer) { Remove-KitTree $child.FullName } else { Remove-Item -LiteralPath $child.FullName -Force -ErrorAction Stop }
+            }
+        } else {
+            Remove-KitTree $path
+        }
+        Write-Host "  removed $path$(if ($dir -eq 'server') { ' (lexicon.txt kept)' })"
+    }
+    Remove-Item -LiteralPath (Join-Path $full 'start-server.cmd') -Force -ErrorAction SilentlyContinue
+}
+
+function Remove-EarlierKits([string]$InstallDir, [string]$User) {
+    # The clean reinstall's first half. Returns $true when the app was open (the installer opens it again at the
+    # end).
+    # 1. The app, asked to close (its exit event), then ended; the old tray and the server by command line.
+    $appWasOpen = $false
+    try { $appWasOpen = Stop-VoiceStudio } catch { }
+    # 2. The tasks by name: nothing may start the old app or server while files go.
+    $taskDirs = @(Remove-KitTasks)
+    Stop-KafkaTray
+    Stop-KafkaServer
+    $left = @(@(Get-VoiceStudioProcesses) + @(Get-TrayProcesses) + @(Get-KafkaServerProcesses))
+    if ($left.Count) {
+        throw ("an earlier True Kafka TTS is still running ($(@($left | ForEach-Object { "$($_.Name) $($_.ProcessId)" }) -join ', ')) " +
+               "and could not be ended: restart the PC, then run Install Kafka again.")
+    }
+    # 3. Shortcuts by name, the quit flag and the restarts record. (The voice's registration is made fresh in
+    # install.ps1 step 5, Remove-KitVoiceRegistration, just before it is written again.)
+    $shortcuts = Remove-KitShortcuts $User
+    if ($shortcuts) { Write-Host "  removed $shortcuts shortcut(s) of earlier kits" }
+    Clear-AppQuitFlag -User $User
+    Clear-LoadTries -User $User
+    # 4. Code in the install folder.
+    Remove-KitCode $InstallDir
+    $here = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
+    foreach ($d in $taskDirs) {
+        $top = try { [IO.Path]::GetFullPath($d).TrimEnd('\') } catch { '' }
+        if ($top -and $top -ne $here -and -not $top.StartsWith("$here\", 'OrdinalIgnoreCase')) {
+            Write-Warning "an earlier kit ran from $($top): nothing runs it now, and its voice models stay there. Delete that folder by hand if you no longer need it."
+        }
+    }
+    return $appWasOpen
 }
 
 # ---- One app: True Kafka TTS (helper-ui.ps1) with its tray icon --------------------------------------
