@@ -13,23 +13,46 @@ fn main() {
     // speak process never shows a window or takes the single instance.
     commands::voice::speak_mode();
     let smoke = smoke::SmokeTest::from_args(std::env::args_os());
+    let args = host::Args::parse(std::env::args_os());
+    // One app (not in a smoke test, which neither takes the name nor starts the server): a second start
+    // asks the first to show its window and ends.
+    #[cfg(windows)]
+    let instance = if smoke.active() {
+        None
+    } else {
+        match host::claim_instance(&args) {
+            host::Start::Run(instance) => instance,
+            host::Start::Exit => return,
+        }
+    };
     smoke.arm();
+    let owns_server = !smoke.active();
     tauri::Builder::default()
-        .manage(host::HostState::new())
+        .manage(host::HostState::new(&args, owns_server))
         .manage(smoke)
         .plugin(stay_on_the_app())
         .plugin(commands::voice::plugin())
         .invoke_handler(commands::handler())
+        .on_window_event(host::on_window_event)
+        .setup(move |app| {
+            host::setup(
+                app,
+                #[cfg(windows)]
+                instance,
+            )
+        })
         .run(context())
         .expect("True Kafka TTS could not start its window");
 }
 
-/// The app's context. The main window is transparent round its rounded shell (`tauri.conf.json`). With
-/// `KAFKA_TEST_OPAQUE_WINDOW=1` (only Windows CI sets it, to compare the idle cost) it starts opaque with the
-/// native shadow instead, as before the window was rounded.
+/// The app's context. The main window is transparent round its rounded shell (`tauri.conf.json`). A test
+/// build (the `test-hooks` feature, never the exe players get) starts it opaque with the native shadow, as
+/// before the window was rounded, when `KAFKA_APP_TEST_OPAQUE_WINDOW=1`: Windows CI compares the idle cost.
 fn context() -> tauri::Context<tauri::Wry> {
+    #[cfg_attr(not(feature = "test-hooks"), allow(unused_mut))] // only the test build changes it
     let mut context = tauri::generate_context!();
-    if std::env::var_os("KAFKA_TEST_OPAQUE_WINDOW").is_some_and(|v| v == "1") {
+    #[cfg(feature = "test-hooks")]
+    if std::env::var_os("KAFKA_APP_TEST_OPAQUE_WINDOW").is_some_and(|v| v == "1") {
         for window in &mut context.config_mut().app.windows {
             window.transparent = false;
             window.shadow = true;

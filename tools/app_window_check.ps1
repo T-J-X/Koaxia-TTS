@@ -4,8 +4,9 @@
   what that costs while the window sits idle.
 
 .DESCRIPTION
-  Starts the exe twice: as it ships (transparent round its rounded shell), then opaque with the native shadow
-  (KAFKA_TEST_OPAQUE_WINDOW=1, as before the window was rounded). Each time it captures the screen before the
+  Starts the exe twice: the one players get (transparent round its rounded shell), then the test build
+  (the test-hooks feature) opaque with the native shadow (KAFKA_APP_TEST_OPAQUE_WINDOW=1, as before the window
+  was rounded). Each time it captures the screen before the
   app starts and once its window has drawn, and saves a picture of the window. Behind the window it puts a
   bright magenta backdrop, so a margin that is not transparent (black, or the app's dark blue) cannot pass for
   the desktop: for the transparent window, the window's corners on screen must still show the magenta, and
@@ -15,6 +16,7 @@
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Exe,
+    [Parameter(Mandatory = $true)][string]$TestExe,
     [Parameter(Mandatory = $true)][string]$OutDir,
     [int]$IdleSeconds = 20
 )
@@ -99,12 +101,12 @@ function Wait-Pumping([double]$Seconds) {
     }
 }
 
-function Invoke-WindowRun([string]$Label, [bool]$Opaque) {
+function Invoke-WindowRun([string]$Label, [string]$Path, [bool]$Opaque) {
     $backdrop = Show-Backdrop
     $before = Get-Screen
-    if ($Opaque) { $env:KAFKA_TEST_OPAQUE_WINDOW = '1' } else { Remove-Item Env:KAFKA_TEST_OPAQUE_WINDOW -ErrorAction SilentlyContinue }
-    $proc = Start-Process -FilePath $Exe -PassThru
-    Remove-Item Env:KAFKA_TEST_OPAQUE_WINDOW -ErrorAction SilentlyContinue
+    if ($Opaque) { $env:KAFKA_APP_TEST_OPAQUE_WINDOW = '1' } else { Remove-Item Env:KAFKA_APP_TEST_OPAQUE_WINDOW -ErrorAction SilentlyContinue }
+    $proc = Start-Process -FilePath $Path -PassThru
+    Remove-Item Env:KAFKA_APP_TEST_OPAQUE_WINDOW -ErrorAction SilentlyContinue
     try {
         $deadline = (Get-Date).AddSeconds(90)
         while ($proc.MainWindowHandle -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline) {
@@ -173,8 +175,8 @@ function Invoke-WindowRun([string]$Label, [bool]$Opaque) {
     }
 }
 
-$rounded = Invoke-WindowRun 'transparent' $false
-$opaque = Invoke-WindowRun 'opaque' $true
+$rounded = Invoke-WindowRun 'transparent' $Exe $false
+$opaque = Invoke-WindowRun 'opaque' $TestExe $true
 "idle CPU: transparent {0:N1}%, opaque {1:N1}% of one core (no GPU on the runner: WebView2 draws in software here)" -f $rounded.Cpu, $opaque.Cpu
 $failures = @(@($rounded.Failures) + @($opaque.Failures) | Where-Object { $_ })
 if ($failures.Count -gt 0) {
