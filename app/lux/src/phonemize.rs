@@ -36,33 +36,32 @@ impl ProcessPhonemizer {
     /// Starts `program args...` with piped stdin and stdout (stderr goes to ours, for its log lines).
     pub fn spawn(program: &Path, args: &[String]) -> Result<Self> {
         let mut cmd = Command::new(program);
-        cmd.args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
+        cmd.args(args);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| Error::Phonemizer(format!("cannot start {}: {e}", program.display())))?;
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| Error::Phonemizer("no stdin".into()))?;
-        let stdout = BufReader::new(
-            child
-                .stdout
-                .take()
-                .ok_or_else(|| Error::Phonemizer("no stdout".into()))?,
-        );
+        Self::from_command(cmd)
+            .map_err(|e| Error::Phonemizer(format!("cannot start {}: {e}", program.display())))
+    }
+
+    /// Starts a command the caller prepared (the supervisor's own spawner: venv environment, working folder,
+    /// Job Object). Its stdin and stdout are replaced by pipes. The helper also ends by itself when the pipe
+    /// closes, so it does not outlive a host that crashed.
+    pub fn from_command(mut cmd: Command) -> Result<Self> {
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut child = cmd.spawn().map_err(|e| Error::Phonemizer(e.to_string()))?;
+        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::Phonemizer("no pipes to the process".into()));
+        };
         Ok(ProcessPhonemizer {
             child,
             stdin,
-            stdout,
+            stdout: BufReader::new(stdout),
         })
     }
 
