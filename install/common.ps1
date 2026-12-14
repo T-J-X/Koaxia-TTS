@@ -1370,8 +1370,9 @@ function Remove-KitCode([string]$InstallDir) {
         'venv'    = @('pyvenv.cfg')
     }
     # A venv\ is the kit's only beside the kit's own files (or with the kit's marker): pyvenv.cfg alone is any venv.
+    $kitServer = Join-Path $full 'server'
     $kitHere = (Test-Path -LiteralPath (Join-Path $full 'kafka_sapi.dll')) -or (Test-Path -LiteralPath (Join-Path $full 'kit-version.txt')) -or
-               (Test-Path -LiteralPath (Join-Path $full 'server\kafka_server.py'))
+               ((Test-Path -LiteralPath (Join-Path $kitServer 'kafka_server.py')) -and (Test-NoReparsePoint $kitServer))
     foreach ($dir in 'install', 'venv', 'server') {
         $path = Join-Path $full $dir
         if (-not (Test-Path -LiteralPath $path -PathType Container)) { continue }
