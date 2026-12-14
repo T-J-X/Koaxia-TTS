@@ -126,10 +126,11 @@ function Invoke-Page([string]$Page, [string]$Expression) {
     $target = $script:target
     $ws = [Net.WebSockets.ClientWebSocket]::new()
     $none = [Threading.CancellationToken]::None
-    $ws.ConnectAsync([Uri]$target.webSocketDebuggerUrl, $none).GetAwaiter().GetResult()
+    # [void]: in PowerShell 7 GetResult() returns a VoidTaskResult, which would join the function's output.
+    [void]$ws.ConnectAsync([Uri]$target.webSocketDebuggerUrl, $none).GetAwaiter().GetResult()
     $msg = @{ id = 1; method = 'Runtime.evaluate'; params = @{ expression = $Expression; awaitPromise = $true; returnByValue = $true } } | ConvertTo-Json -Compress -Depth 6
     $bytes = [Text.Encoding]::UTF8.GetBytes($msg)
-    $ws.SendAsync([ArraySegment[byte]]::new($bytes), [Net.WebSockets.WebSocketMessageType]::Text, $true, $none).GetAwaiter().GetResult()
+    [void]$ws.SendAsync([ArraySegment[byte]]::new($bytes), [Net.WebSockets.WebSocketMessageType]::Text, $true, $none).GetAwaiter().GetResult()
     $buf = [byte[]]::new(1MB)
     try {
         while ($true) {
