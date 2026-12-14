@@ -247,13 +247,10 @@ fn decode_lexicon(raw: &[u8]) -> Option<String> {
         if !bytes.len().is_multiple_of(2) {
             return None;
         }
-        let units = bytes.chunks_exact(2).map(|p| {
-            if be {
-                u16::from_be_bytes([p[0], p[1]])
-            } else {
-                u16::from_le_bytes([p[0], p[1]])
-            }
-        });
+        let (pairs, _) = bytes.as_chunks::<2>();
+        let units = pairs
+            .iter()
+            .map(|&p| if be { u16::from_be_bytes(p) } else { u16::from_le_bytes(p) });
         char::decode_utf16(units)
             .collect::<Result<String, _>>()
             .ok()
