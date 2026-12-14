@@ -15,8 +15,9 @@ export const title = 'Health';
 // The voices, each keyed to the state colour that means it speaks (Update-LiveStatus): the cards are also the key
 // to the rings round Kafka.
 const TIERS = [
-  // The GPU voice names the model the server has (engines are data: docs/PHASE2_DECISIONS.md, 14 Dec).
-  { key: 'qwen', colour: 'green', title: "Kafka's voice (GPU)", text: 'Qwen 1.7B on the NVIDIA GPU. Blue-violet ring.', model: true },
+  // The GPU voice names the model the server has (engines are data: docs/PHASE2_DECISIONS.md, 14 Dec) and the
+  // card the frame's readout reads (DXGI); while either is unknown it says so plainly.
+  { key: 'qwen', colour: 'green', title: "Kafka's voice (GPU)", text: "Kafka's neural voice on the GPU. Blue-violet ring.", model: true },
   { key: 'piper', colour: 'amber', title: 'Backup voice (CPU)', text: 'Piper speaks while Kafka warms up. Amber ring.' },
   { key: 'wake', colour: 'red', title: 'Auto-wake', text: 'Backup speech while the server wakes. Red ring.' },
 ];
@@ -50,6 +51,8 @@ let el = {};
 let open = false;
 let checking = null;     // the voice_checks call in flight
 let again = false;       // F5 came while it was in flight
+let model = '';          // the server's model (/health model_name), '' while it says none
+let gpuName = '';        // the card the frame's readout names
 
 function make(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -117,7 +120,14 @@ export function mount(panel, frameApi) {
   });
   window.addEventListener('kafka:status', (e) => {
     showTier(e.detail.status.colour);
-    showModel(e.detail.health);
+    model = modelName(e.detail.health);
+    showModel();
+  });
+  // The frame's live readout already reads the card's name; nothing more is polled for it.
+  window.addEventListener('kafka:sysstats', (e) => {
+    const gpu = e.detail && e.detail.stats && e.detail.stats.gpu;
+    gpuName = gpu && typeof gpu.name === 'string' ? gpu.name.trim() : '';
+    showModel();
   });
   window.addEventListener('kafka:refresh', () => { if (open) check(); });
   // The real port before the checks answer (the server's may not be the default).
@@ -157,12 +167,18 @@ function showTier(colour) {
   });
 }
 
-/** The GPU tier names the server's model ("Qwen 1.7B Neural", "LuxTTS"); the WPF words while none answers. */
-function showModel(health) {
-  const name = health && typeof health.model_name === 'string' ? health.model_name.trim() : '';
+function modelName(health) {
+  return health && typeof health.model_name === 'string' ? health.model_name.trim() : '';
+}
+
+/** The GPU tier: the server's model ("Qwen 1.7B Neural", "LuxTTS"; none while the server is off) on the card the
+ *  readout names ("NVIDIA GeForce RTX 3070 Ti"; "the GPU" until it does). */
+function showModel() {
   TIERS.forEach((tier, i) => {
     if (!tier.model) return;
-    setText(el.tiers[i].querySelector('.tier-text'), name ? `${name} on the NVIDIA GPU. Blue-violet ring.` : tier.text);
+    const voice = model || "Kafka's neural voice";
+    const card = gpuName || 'the GPU';
+    setText(el.tiers[i].querySelector('.tier-text'), `${voice} on ${card}. Blue-violet ring.`);
   });
 }
 
