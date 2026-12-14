@@ -129,6 +129,14 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   all as needed".) A cluster branch that a force-push cannot fix is replaced by a new branch and PR with the
   same tree, and the old PR is closed as superseded (C2, #16).
 
+- **2026-12-14. The window is nicely rounded.** As in today's app (`helper-ui.ps1`: a transparent window, the
+  shell `Border CornerRadius="20"` with a 1.1 px `#483EE6FF` hairline and a soft drop shadow inside a 12 px
+  margin), the Rust window has smooth, anti-aliased rounded corners, not a square frame. How: a transparent
+  Tauri window (`transparent: true`, native `shadow: false`), the shell drawn in CSS with a 20 px radius,
+  the hairline and the shadow, and everything inside it (hero stage, GPU canvas, glass column) clipped to
+  that radius. Clicks on the transparent margin pass through or do nothing; dragging and the window buttons
+  work as before; the tray menu window gets the same corners. Owner: C3 (frame), with C7 for the stage clip.
+  Measured: no visible cost while idle (transparency must not raise idle CPU or GPU).
 - **2026-12-14. SoVITS joins later.** The owner has SoVITS running on their PC, and it becomes a voice engine
   of True Kafka TTS later. The owner uploads the zip to the orchestrator; until then no cluster builds for it.
   When it arrives, the orchestrator reads it (which SoVITS, its licence, models, Python and GPU needs) and the
@@ -136,6 +144,12 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   from the server (`GET /models`), never a fixed three, so a new engine needs no UI rewrite. Like Piper, it
   runs in its own process behind the server, and nothing of it is linked into the exe until its licence is
   checked.
+  - 2026-12-14. The owner confirmed it is GPT-SoVITS v2Pro (the June 2025 v2Pro series; a text-to-speech
+    model, not voice conversion). The project's code is MIT-licensed; the licence of the pretrained weights
+    is checked separately when the zip arrives. v2Pro needs a little more VRAM than v2; exact figures come
+    from the owner's setup.
+  - Carried to the SoVITS cluster: the server reports its engines and fallback chain, so the Health tab's
+    voice tiers can be built from data (C4 now names the loaded engine from `/health`).
 
 ## Rulings between clusters
 
@@ -158,19 +172,27 @@ Settled from the plan and this log, without the owner.
   exists only in a session's container.
 - 2026-12-14. Merge order after C3: C7 (#17), C2 (#21), then C4 (#25) and C5 in whichever order is green
   first.
+- 2026-12-14. Carried to C8: the Voice tab's focused text box keeps its caret blinking while the window
+  is hidden (about 60 ms of main thread a minute in Chromium; it may stop in WebView2). C8 measures it on
+  Windows and blurs the box on hide if it costs anything.
+- 2026-12-14. Lightweight on PCs without a usable GPU: on a software WebGL renderer (WARP, SwiftShader,
+  Basic Render, llvmpipe) the hero stage draws one still frame and the glass falls back to the CSS blur. On any
+  renderer, frames averaging over 33 ms for 2 s drop to 30 fps, then to still. Found because the live stage
+  saturated WebView2 on a GPU-less CI runner. C7 fixes it in #30 with a test. C2's lifecycle test runs with
+  reduced motion only until then, and runs with the hero live again afterwards.
 
 ## Status
 
-Last check: 2026-12-14 11:55 UTC. The weekly limit has reset; all clusters woken. C5's work survived and is pushed.
+Last check: 2026-12-14 12:10 UTC.
 
 | Cluster | State | PR | Open issues |
 | :-- | :-- | :-- | :-- |
 | C1 Scaffold and CI | Done, merged | #13 (merged) | - |
-| C2 Host lifecycle | Registry and WoW lists folded into C3's modules (60c6f96) | #21 | `windows` job red again; merges after #17 |
+| C2 Host lifecycle | Windows test fixed (a hidden start's helper window); next to merge | #21 | - |
 | C3 Frame and Voice tab | Done, merged (e7e6678) | #14 | - |
-| C7 Hero stage | Green at dad3d53; shots approved | #17 | Merge next; limb-weave follow-up before C8 |
-| C4 WoW and Health | Drift check passed at 772f2c2; green | #25 | Own UI review findings to fix (button label, mouse-only failure text, stuck "checking"); merges after #21 |
-| C5 Models | Work in progress pushed (ce8e2fb) | - | Open a draft PR; owns the live CPU, GPU and model readout; engines as data (SoVITS later) |
+| C7 Hero stage | Merged (fd2718c); weave follow-up approved (shots checked) | #17, #30 | #30 merges when green |
+| C4 WoW and Health | Review findings fixed (c597a45); loaded engine named from `/health` | #25 | Merges after #21 |
+| C5 Models | Ready: engines as data (a fourth engine tested), readout about 0.75% of one core while visible, nothing while hidden | #26 | Merges after #21 |
 | C6 Updater and installer | Not started (needs C2) | - | - |
 | C8 Parity audit | Not started (needs C2 to C6) | - | - |
 | Phase branch | Draft into `main`, CI green at `d3babb6` | #12 | Goes to `main` only after ALPHA_TODO section 10 and the owner's OK |
