@@ -235,8 +235,11 @@ pair of venv `pythonw` processes).
   processes (`helper-ui.ps1` under PowerShell, `kafka_tray.py` under pythonw, the supervisor and its worker,
   an older exe), the scheduled tasks "KafkaTTS Server" and "KafkaTTS Tray" whatever their triggers, Start menu
   and desktop shortcuts of every older kit ("Kafka voice tray", "True Kafka Voice Studio", the current ones),
-  the old install folder's code (`install\`, `server\`, `venv\`), the bridge DLL registration (the SAPI voice
+  the old install folder's code (`install\`, `server\`), the bridge DLL registration (the SAPI voice
   token is made fresh), `app-quit.flag` and the restarts record.
+- The venv (owner's ruling, 2026-12-14): kept when it is complete and matches 0.13.0's pinned packages;
+  a stale or broken one is removed and that PC takes the full kit (no 3 GB online rebuild that could fail
+  halfway).
 - Keep: the downloaded voice models (reuse in place or move into the new layout), the player's registry
   settings (name, token key, idle unload, quiet mode), `server\lexicon.txt` edits, and the logs.
 - Then install 0.13.0 fresh. Reference: `install/uninstall.ps1` and the upgrade cleanup in
