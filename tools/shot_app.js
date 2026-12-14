@@ -237,6 +237,8 @@ async function main() {
           // one stall (a scene's upload while busy) does not cap a healthy renderer
           ['speaking, 60 Hz, one stall', { hz: 60, seconds: 4, voice: 0.8, stallMs: 400 }, (r) => !r.capped],
           ['speaking, capped', { hz: 60, seconds: 4, voice: 0.8, capped: true }, (r) => Math.abs(r.perSecond - 30) <= 2 && r.capped],
+          // the watchdog sets the cap itself: starts uncapped, ends capped, drawing every refresh (about 29/s)
+          ['speaking, refreshes 35 ms apart', { hz: 1000 / 35, seconds: 4, voice: 0.8 }, (r) => r.capped && !r.slow && Math.abs(r.perSecond - 1000 / 35) <= 1.5],
           ['speaking, refreshes 40 ms apart', { hz: 25, seconds: 4, voice: 0.8 }, (r) => r.capped && !r.slow],
         ];
         const seen = [];
