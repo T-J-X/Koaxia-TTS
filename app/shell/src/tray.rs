@@ -277,6 +277,7 @@ fn make_menu_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     .minimizable(false)
     .decorations(false)
     .transparent(true)
+    .background_color(tauri::window::Color(0, 0, 0, 0))
     .shadow(false)
     .always_on_top(true)
     .skip_taskbar(true)
