@@ -26,7 +26,7 @@ COMMON = text("install/common.ps1")
 INSTALL = text("install/install.ps1")
 UNINSTALL = text("install/uninstall.ps1")
 CLEAN_FUNCTIONS = ["Remove-EarlierKits", "Remove-KitTasks", "Remove-KitShortcuts", "Get-KitShortcutFolders",
-                   "Remove-KitVoiceRegistration", "Remove-KitCode", "Test-CurrentVenv"]
+                   "Remove-KitVoiceRegistration", "Remove-KitCode", "Test-KeptVenv", "Remove-KitTree"]
 CLEAN = "\n".join(function(COMMON, n) for n in CLEAN_FUNCTIONS)
 # The same without comments: what the code does, not what it says.
 CLEAN_CODE = "\n".join(line.split(" #", 1)[0] for line in CLEAN.splitlines() if not line.lstrip().startswith("#"))
@@ -82,7 +82,8 @@ def test_processes_are_matched_by_program_and_script_name_as_a_whole_word():
         assert bool(re.search(pattern, line)) == want, line
     # helper-ui.ps1 only under Windows PowerShell or pwsh, the Python scripts only under Python, the exe by name
     tray = function(COMMON, "Get-TrayProcesses")
-    assert "($_.Name -like 'powershell*' -or $_.Name -like 'pwsh*') -and (Test-CommandLineNames" in tray
+    assert "($PowerShellImageNames -contains \"$($_.Name)\") -and (Test-CommandLineNames" in tray
+    assert "$PowerShellImageNames = @('powershell.exe', 'pwsh.exe')" in COMMON  # not the ISE
     assert "$_.Name -like 'python*' -and (Test-CommandLineNames \"$($_.CommandLine)\" 'kafka_tray.py')" in tray
     app = function(COMMON, "Get-VoiceStudioProcesses")
     assert "$AppImageNames -contains \"$($_.Name)\"" in app and "$_.ProcessId -ne $PID" in app
@@ -92,7 +93,7 @@ def test_processes_are_matched_by_program_and_script_name_as_a_whole_word():
 def test_what_is_kept():
     code = function(COMMON, "Remove-KitCode")
     assert "foreach ($dir in 'install', 'venv', 'server')" in code
-    assert "$_.Name -notin 'lexicon.txt', 'lexicon.default.txt'" in code
+    assert "$child.Name -in 'lexicon.txt', 'lexicon.default.txt'" in code
     for kept in ("models", "piper", "refs", "python"):
         assert f"'{kept}'" not in code
     # the logs folder: only the quit flag and the restarts record go
@@ -101,8 +102,22 @@ def test_what_is_kept():
     assert "Get-LogDir" not in CLEAN and "KafkaTTS\\models" not in CLEAN
     # the player's settings: no registry key of the player's is removed
     assert "HKCU" not in CLEAN and "$SettingsKey" not in CLEAN
-    # a venv made by 0.13 or later stays (a fast update keeps it); an earlier kit's goes
-    assert "(Get-KitVersion $line) -ge (New-Object Version 0, 13, 0)" in function(COMMON, "Test-CurrentVenv")
+    # a whole venv stays (a fast update reuses it; its processes were ended by command line); a half-made one goes
+    kept = function(COMMON, "Test-KeptVenv")
+    assert "'.kafka-ok'" in kept and "pyvenv.cfg" in kept and "'python.exe'" in kept
+
+
+def test_code_is_removed_only_when_it_is_the_kits_and_never_through_a_junction():
+    code = function(COMMON, "Remove-KitCode")
+    assert "'install' = @('install.ps1', 'common.ps1')" in code and "'server'  = @('kafka_server.py')" in code
+    assert "'venv'    = @('pyvenv.cfg')" in code and "does not look like the kit's" in code
+    assert "GetPathRoot" in code  # never a drive's root
+    tree = function(COMMON, "Remove-KitTree")
+    assert "ReparsePoint" in tree and "rmdir /s /q" in tree
+    assert "Remove-Item -LiteralPath $path -Recurse" not in code
+    # install.ps1 refuses a drive's root, and a DLL in use, before anything changes
+    assert INSTALL.index("is a drive's root") < INSTALL.index("Remove-EarlierKits")
+    assert INSTALL.index("kafka_sapi.dll is in use") < INSTALL.index("Remove-EarlierKits -InstallDir")
 
 
 def test_no_fixed_set_of_engines():

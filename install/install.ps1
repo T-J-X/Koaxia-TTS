@@ -122,6 +122,9 @@ if ($fullKit) {
 # Windows marks what comes out of a downloaded zip as from the internet, and copies keep the mark:
 # the desktop icons would ask "Do you want to run this file?" every time.
 Get-ChildItem -LiteralPath $Kit -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
+if ("$InstallDir\" -eq [IO.Path]::GetPathRoot("$InstallDir\")) {
+    throw "The install folder $InstallDir is a drive's root: choose a folder of its own, such as $($InstallDir.TrimEnd('\'))\KafkaTTS."
+}
 if ($Kit -ieq $InstallDir -or $Kit.StartsWith("$InstallDir\", 'OrdinalIgnoreCase') -or $InstallDir.StartsWith("$Kit\", 'OrdinalIgnoreCase')) {
     throw "The kit was unzipped into $InstallDir. Unzip it somewhere else (Downloads is fine) and run Install Kafka from there."
 }
@@ -248,6 +251,14 @@ if ($dll -like '*\bridge\dist\kafka_sapi.dll' -and (Test-Path $dllSum)) {
     if ((Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash -ne $want) {
         throw ("kafka_sapi.dll in the kit has been changed or damaged (antivirus?). Open Windows Security > Protection history, " +
                "restore or allow kafka_sapi.dll if it is listed, or extract the zip again; then run Install Kafka again.")
+    }
+}
+# The bridge DLL in use (a program speaking with the voice) would stop the copy below after the clean reinstall
+# had begun: checked first, while nothing has changed.
+$dllTarget = Join-Path $InstallDir 'kafka_sapi.dll'
+if (Test-Path -LiteralPath $dllTarget) {
+    try { [IO.File]::Open($dllTarget, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None).Dispose() } catch {
+        throw "kafka_sapi.dll is in use (WoW, or another program speaking with the voice, is still running?): close it and run Install Kafka again. Nothing was changed."
     }
 }
 # A running True Kafka TTS would keep running (and showing) the old version: it is asked to close (its exit

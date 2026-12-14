@@ -62,10 +62,10 @@ The app checks GitHub Releases at start, every 30 minutes while its window is vi
 
 Every install and update first asks a running True Kafka TTS to close, then finds and removes what earlier kits left, by task name, process command line and shortcut name (never by paths an old kit wrote):
 
-- **Removed:** the old app (the PowerShell window) and the old Python tray, the server and its worker, both scheduled tasks whatever their triggers, every Start menu and desktop shortcut of earlier kits (the current ones are made again), the voice's registration (made fresh), `app-quit.flag` and the restarts record, and the old code in the install folder (`install\`, `server\`, and a Python environment an earlier kit made).
+- **Removed:** the old app (the PowerShell window) and the old Python tray, the server and its worker, both scheduled tasks whatever their triggers, every Start menu and desktop shortcut of earlier kits (the current ones are made again), the voice's registration (made fresh), `app-quit.flag` and the restarts record, and the old code in the install folder (`install\`, `server\`, and a half-made or broken Python environment), each only when the kit's own files are in it.
 - **Kept:** the downloaded voice models of every engine, your settings (name, voice token key, idle unload, voice stability), your edits to `server\lexicon.txt`, and the logs.
 
-The app is copied into the install folder and signed on the PC like the bridge DLL. An update from 0.12.x rebuilds the Python environment once (from the kit's wheels, or downloaded for a fast update); later updates keep it.
+The app is copied into the install folder and signed on the PC like the bridge DLL. A whole Python environment is kept (nothing runs from it once the old processes are ended), so a fast update stays a fast update.
 
 ### Models tab
 

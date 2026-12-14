@@ -105,6 +105,11 @@ try {
     Write-Stub (Join-Path $dir 'kafka_tray.py') $sleeper
     Write-Stub (Join-Path $dir 'helper-ui.ps1') 'Start-Sleep -Seconds 900'
     Write-Stub (Join-Path $dir 'start-server.cmd') '@echo off'
+    # A junction inside the old server folder: removing the folder must not follow it.
+    $outsideFile = Join-Path $root 'outside\precious.txt'
+    Write-Stub $outsideFile 'not the kit'
+    New-Item -ItemType Junction -Path (Join-Path $dir 'server\linked') -Target (Join-Path $root 'outside') | Out-Null
+    Write-Stub (Join-Path $dir 'notkit\server\keep.txt') 'someone else'
     Write-Stub (Join-Path $dir 'kit-version.txt') 'kit-v0.12.2 (fe8886b)'
     $models = @{}
     foreach ($m in 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors', 'models\Another-Engine--voice\weights.bin',
@@ -174,8 +179,10 @@ try {
                 @('Test Kafka Voice.lnk', 'Kafka Doctor.lnk' | ForEach-Object { Join-Path $desktop $_ })
     $leftLinks = @($oldNames | Where-Object { Test-Path -LiteralPath $_ })
     Check 'every older shortcut is gone' ($leftLinks.Count -eq 0) ($leftLinks -join ', ')
-    Check 'the old code is gone: install\, the 0.12.2 venv, start-server.cmd' (
-        -not (Test-Path (Join-Path $dir 'install')) -and -not (Test-Path (Join-Path $dir 'venv')) -and -not (Test-Path (Join-Path $dir 'start-server.cmd')))
+    Check 'the old code is gone: install\ and start-server.cmd' (-not (Test-Path (Join-Path $dir 'install')) -and -not (Test-Path (Join-Path $dir 'start-server.cmd')))
+    Check 'a whole Python environment is kept (a fast update reuses it; nothing runs from it now)' (Test-Path (Join-Path $dir 'venv\Scripts\python.exe'))
+    Check 'a junction inside the old code is removed as a link: what it points at stays' (Test-Path -LiteralPath $outsideFile)
+    Check 'a folder that only shares a name with the kit's is left alone' (Test-Path -LiteralPath (Join-Path $dir 'notkit\server\keep.txt'))
     $serverLeft = @(Get-ChildItem -LiteralPath (Join-Path $dir 'server') -Force | ForEach-Object { $_.Name } | Sort-Object)
     Check 'server\ keeps only the lexicon' (($serverLeft -join ',') -eq 'lexicon.default.txt,lexicon.txt') ($serverLeft -join ',')
     Check 'the lexicon edit is kept' ((Get-Content -LiteralPath (Join-Path $dir 'server\lexicon.txt') -Raw) -match 'Arthas AR-thus')
@@ -215,12 +222,18 @@ try {
     Check 'exactly two tasks' ($tasks.Count -eq 2) (@($tasks | ForEach-Object { $_.TaskName }) -join ', ')
     $server = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     $tray = Get-ScheduledTask -TaskName $TrayTaskName -ErrorAction SilentlyContinue
-    Check 'the server task has no trigger and runs the server' ($server -and @($server.Triggers).Count -eq 0 -and
-        "$(@($server.Actions)[0].Execute)" -eq $pythonw -and "$(@($server.Actions)[0].Arguments)" -like '*kafka_server.py*')
-    $trayTriggers = if ($tray) { @($tray.Triggers) } else { @() }
-    Check 'the tray task starts the exe --minimized at logon' ($tray -and $trayTriggers.Count -eq 1 -and
-        $trayTriggers[0].CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' -and
-        "$(@($tray.Actions)[0].Execute)" -eq $appExe -and "$(@($tray.Actions)[0].Arguments)" -eq '--minimized')
+    # A task with no trigger can hand back $null for its list: what is counted is the triggers that are there.
+    $serverTriggers = if ($server) { @($server.Triggers | Where-Object { $_ }) } else { @() }
+    $serverAction = if ($server) { @($server.Actions | Where-Object { $_ })[0] } else { $null }
+    Check 'the server task has no trigger and runs the server' ($serverTriggers.Count -eq 0 -and $serverAction -and
+        "$($serverAction.Execute)".Trim('"') -eq $pythonw -and "$($serverAction.Arguments)" -like '*kafka_server.py*') `
+        "(triggers $($serverTriggers.Count); runs '$(if ($serverAction) { $serverAction.Execute })' '$(if ($serverAction) { $serverAction.Arguments })')"
+    $trayTriggers = if ($tray) { @($tray.Triggers | Where-Object { $_ }) } else { @() }
+    $trayAction = if ($tray) { @($tray.Actions | Where-Object { $_ })[0] } else { $null }
+    Check 'the tray task starts the exe --minimized at logon' ($trayTriggers.Count -eq 1 -and
+        "$($trayTriggers[0].CimClass.CimClassName)" -eq 'MSFT_TaskLogonTrigger' -and $trayAction -and
+        "$($trayAction.Execute)".Trim('"') -eq $appExe -and "$($trayAction.Arguments)" -eq '--minimized') `
+        "(triggers: $(@($trayTriggers | ForEach-Object { $_.CimClass.CimClassName }) -join ', '); runs '$(if ($trayAction) { $trayAction.Execute })' '$(if ($trayAction) { $trayAction.Arguments })')"
     $repeats = @($tasks | ForEach-Object { @($_.Triggers) } | Where-Object { $_ -and $_.Repetition -and "$($_.Repetition.Interval)" })
     Check 'no trigger repeats (no 5-minute trigger)' ($repeats.Count -eq 0)
     $shell = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
@@ -230,20 +243,34 @@ try {
     Check 'the WebView2 Runtime is found on this runner' (Test-WebView2Runtime)
 
     # ---- A second reinstall (0.13 over 0.13): the exit event closes the app; the venv stays --------------------
-    Remove-Item -LiteralPath (Join-Path $data 'app.log') -Force -ErrorAction SilentlyContinue
+    # app.log is the app's own: the line the older exe wrote in the first pass must not count here.
+    Remove-Item -LiteralPath (Join-Path $data 'app.log') -Force
+    Check 'app.log starts empty for the second pass' (-not (Test-Path (Join-Path $data 'app.log')))
+    # Stop-VoiceStudio first (as Remove-EarlierKits starts): the exit event, and no quit flag left by it
     Set-StrictMode -Version 2
-    try { $wasOpen = Remove-EarlierKits -InstallDir $dir -User $user; $why = '' } catch { $wasOpen = $null; $why = "$_" }
+    try { $wasOpen = Stop-VoiceStudio; $why = '' } catch { $wasOpen = $null; $why = "$_" }
     Set-StrictMode -Off
-    Check 'a second reinstall closes the app' ($wasOpen -eq $true -and @(Get-AppProcesses).Count -eq 0) $why
     $log = Get-Content -LiteralPath (Join-Path $data 'app.log') -Raw -ErrorAction SilentlyContinue
-    Check 'the app closed through its exit event (polite: no quit flag)' ("$log" -match 'closing for the installer' -and
-        -not (Test-Path (Join-Path $data 'app-quit.flag'))) "app.log: $log"
-    Check 'a venv made by 0.13 is kept' (Test-Path (Join-Path $dir 'venv\Scripts\python.exe'))
-    Write-Stub (Join-Path $root 'old-venv\.kafka-ok') 'installed 2026-11-30T10:00:00, kit kit-v0.12.2 (fe8886b)'
-    Write-Stub (Join-Path $root 'dev-venv\.kafka-ok') 'installed 2026-11-30T10:00:00, kit from the repository'
-    Check 'Test-CurrentVenv: 0.13.0 yes; 0.12.2, a repository install and none no' ((Test-CurrentVenv (Join-Path $dir 'venv')) -and
-        -not (Test-CurrentVenv (Join-Path $root 'old-venv')) -and -not (Test-CurrentVenv (Join-Path $root 'dev-venv')) -and
-        -not (Test-CurrentVenv (Join-Path $root 'no-venv')))
+    Check 'the app closed through its exit event (polite: no quit flag)' ($wasOpen -eq $true -and "$log" -match 'closing for the installer' -and
+        -not (Test-Path (Join-Path $data 'app-quit.flag'))) "$why app.log: $log"
+    Set-StrictMode -Version 2
+    try { [void](Remove-EarlierKits -InstallDir $dir -User $user); $why = '' } catch { $why = "$_" }
+    Set-StrictMode -Off
+    Check 'a second reinstall leaves no app running' (-not $why -and @(Get-AppProcesses).Count -eq 0) $why
+    Check 'the venv is kept again' (Test-Path (Join-Path $dir 'venv\Scripts\python.exe'))
+    # Half made (no marker), or made from an interpreter that has gone: removed and made again by the install
+    Copy-Item -LiteralPath (Join-Path $dir 'venv') (Join-Path $root 'half-venv') -Recurse
+    Remove-Item -LiteralPath (Join-Path $root 'half-venv\.kafka-ok')
+    Copy-Item -LiteralPath (Join-Path $dir 'venv') (Join-Path $root 'orphan-venv') -Recurse
+    Set-Content -LiteralPath (Join-Path $root 'orphan-venv\pyvenv.cfg') -Value 'home = C:\no\such\python'
+    Check 'Test-KeptVenv: whole yes; half made, orphaned and missing no' ((Test-KeptVenv (Join-Path $dir 'venv')) -and
+        -not (Test-KeptVenv (Join-Path $root 'half-venv')) -and -not (Test-KeptVenv (Join-Path $root 'orphan-venv')) -and
+        -not (Test-KeptVenv (Join-Path $root 'no-venv')))
+    $half = Join-Path $root 'half'
+    New-Item -ItemType Directory -Force -Path $half | Out-Null
+    Copy-Item -LiteralPath (Join-Path $root 'half-venv') (Join-Path $half 'venv') -Recurse
+    Remove-KitCode $half
+    Check 'Remove-KitCode removes a half-made venv' (-not (Test-Path (Join-Path $half 'venv')))
 
     # ---- Uninstall: the exe, its shortcut and both tasks go ---------------------------------------------------
     $appExe = Install-AppExe -Kit $kit -InstallDir $dir
