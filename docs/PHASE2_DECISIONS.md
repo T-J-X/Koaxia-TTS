@@ -230,16 +230,20 @@ Settled from the plan and this log, without the owner.
 
 ## Status
 
-Last check: 2026-12-14 13:30 UTC.
+Last check: 2026-12-14 21:55 UTC. The four API merges are rewritten as TJX on main's signed history (phase
+branch `30d9520`, merge base with `main` `d56e55d`); `tools/hygiene-known-commits.txt` is empty.
 
 | Cluster | State | PR | Open issues |
 | :-- | :-- | :-- | :-- |
-| C1 Scaffold and CI | Done, merged | #13 (merged) | - |
-| C2 Host lifecycle | Done, merged (21f3278); 0.02% CPU and 14 MB in the tray, 1.0% shown | #21 | - |
-| C3 Frame and Voice tab | Merged (e7e6678); rounded window ready, transparency costs nothing measured | #14, #34 | #34 merges after #25 |
-| C7 Hero stage | Done, merged (fd2718c, 04d074a) | #17, #30 | Live check: smoothness on the RTX PC |
-| C4 WoW and Health | Review findings fixed (c597a45); loaded engine named from `/health` | #25 | Merges after #21 |
-| C5 Models | Done, merged (802c5ef) | #26 | Live check: GPU numbers against Task Manager on the RTX PC |
-| C6 Updater and installer | Started 14 Dec | - | - |
-| C8 Parity audit | Starting as a rolling audit | - | Final pass after C3 to C6 |
-| Phase branch | Draft into `main`, CI green at `d3babb6` | #12 | Goes to `main` only after ALPHA_TODO section 10 and the owner's OK |
+| C1 Scaffold and CI | Done, merged | #13 | - |
+| C2 Host lifecycle | Merged (#21, #40); the window rests in the tray: WebView2 suspended when hidden, closed after 5 minutes (0 WebView2 processes; exe 38 MB, reopens in 1.1 s) | #51 | #51 lands fifth |
+| C3 Frame and Voice tab | Merged (#14, #34 rounded window) | #50 | #50 (WPF parity) lands third |
+| C4 WoW and Health | Done, merged | #25 | - |
+| C5 Models | Merged (#26) | #44 | #44 lands second; live check: GPU numbers against Task Manager |
+| C6 Updater and installer | Done, merged (#36); the windows clean-reinstall check is green | #36 | `kit.yml` not run; owner's section 10 checks |
+| C7 Hero stage | Done, merged (#17, #30, #43); runs at the screen's refresh rate | - | Live check: smoothness and GPU at rest on the RTX PC |
+| C8 Parity audit | Rolling audit; window weight measured | #37, #42 | #42 fourth, #37 after #51; hygiene allowance for the test_guard.py placeholders |
+| R1 Supervisor in Rust | Behind `ServerEngine` (default python) | #45 | Lands last |
+| R4 LuxTTS on ONNX | Cleared; parity MCD 0.25 dB, licences Apache-2.0/MIT | #39 | Lands first; owner: reference clip length, GPU bench |
+| R2, R3, R5 | Start after the rewrite (R5 after R4) | - | - |
+| Phase branch | Draft into `main` | #12 | Goes to `main` only after ALPHA_TODO section 10 and the owner's OK |
