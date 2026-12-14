@@ -129,6 +129,14 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   all as needed".) A cluster branch that a force-push cannot fix is replaced by a new branch and PR with the
   same tree, and the old PR is closed as superseded (C2, #16).
 
+- **2026-12-14. The window is nicely rounded.** As in today's app (`helper-ui.ps1`: a transparent window, the
+  shell `Border CornerRadius="20"` with a 1.1 px `#483EE6FF` hairline and a soft drop shadow inside a 12 px
+  margin), the Rust window has smooth, anti-aliased rounded corners, not a square frame. How: a transparent
+  Tauri window (`transparent: true`, native `shadow: false`), the shell drawn in CSS with a 20 px radius,
+  the hairline and the shadow, and everything inside it (hero stage, GPU canvas, glass column) clipped to
+  that radius. Clicks on the transparent margin pass through or do nothing; dragging and the window buttons
+  work as before; the tray menu window gets the same corners. Owner: C3 (frame), with C7 for the stage clip.
+  Measured: no visible cost while idle (transparency must not raise idle CPU or GPU).
 - **2026-12-14. SoVITS joins later.** The owner has SoVITS running on their PC, and it becomes a voice engine
   of True Kafka TTS later. The owner uploads the zip to the orchestrator; until then no cluster builds for it.
   When it arrives, the orchestrator reads it (which SoVITS, its licence, models, Python and GPU needs) and the
