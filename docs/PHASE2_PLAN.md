@@ -40,6 +40,11 @@ not put at risk.
 | R4 | LuxTTS in-process | LuxTTS exported to ONNX, run with `ort` inside the host on GPU or CPU (`RUST_PLAN.md` phase 3, section 5) | Qwen3-TTS until a native or ONNX path matches the Python one's speed |
 | R5 | Piper-class voice | A Piper-class ONNX voice through `ort` | espeak-ng phonemizer (GPL-3.0) stays in its own process, or is replaced by a non-GPL phonemizer |
 
+- R4's live check (owner, RTX PC; for the R phase, not 0.13.0's section 10): GPU latency and VRAM of the ONNX
+  LuxTTS against PyTorch, `lux-say --provider directml --bench 10` against `tools/bench_luxtts.py --device
+  cuda:0`, as `docs/R4_LUXTTS_ONNX.md` says. CI runners have no GPU; audio parity with PyTorch is measured
+  there (MCD 0.25 dB). Open owner question: a 4 to 5 s reference clip instead of 9.5 s (about half the
+  start-up time).
 - R1's contract: the existing HTTP tests in `server/tests` (`test_httpd.py`, `test_supervisor.py`,
   `test_guard.py`, `test_memory.py`, `test_hardware_hf.py`) run against both supervisors, Python and Rust,
   and both must pass before the switch's default changes.
