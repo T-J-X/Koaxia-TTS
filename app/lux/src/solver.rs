@@ -8,7 +8,11 @@ pub fn time_steps(num_steps: usize, t_shift: f32) -> Vec<f32> {
     (0..=n)
         .map(|i| {
             // torch.linspace counts from the start for the first half and back from the end for the rest.
-            let t = if i < (n + 1) / 2 { step * i as f32 } else { 1.0 - step * (n - i) as f32 };
+            let t = if i < n.div_ceil(2) {
+                step * i as f32
+            } else {
+                1.0 - step * (n - i) as f32
+            };
             t_shift * t / (1.0 + (t_shift - 1.0) * t)
         })
         .collect()

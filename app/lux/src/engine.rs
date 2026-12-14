@@ -36,7 +36,9 @@ impl std::str::FromStr for Provider {
             "cpu" => Ok(Provider::Cpu),
             "cuda" | "gpu" => Ok(Provider::Cuda),
             "directml" | "dml" => Ok(Provider::DirectMl),
-            other => Err(format!("unknown provider {other:?} (auto, cpu, cuda, directml)")),
+            other => Err(format!(
+                "unknown provider {other:?} (auto, cpu, cuda, directml)"
+            )),
         }
     }
 }
@@ -79,7 +81,13 @@ pub struct EngineOptions {
 
 impl Default for EngineOptions {
     fn default() -> Self {
-        EngineOptions { provider: Provider::Auto, threads: 0, int8: false, seed: Some(1234), runtime: None }
+        EngineOptions {
+            provider: Provider::Auto,
+            threads: 0,
+            int8: false,
+            seed: Some(1234),
+            runtime: None,
+        }
     }
 }
 
@@ -125,7 +133,11 @@ pub fn default_runtime_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("ORT_DYLIB_PATH") {
         return Some(PathBuf::from(p));
     }
-    let name = if cfg!(windows) { "onnxruntime.dll" } else { "libonnxruntime.so" };
+    let name = if cfg!(windows) {
+        "onnxruntime.dll"
+    } else {
+        "libonnxruntime.so"
+    };
     let beside = std::env::current_exe().ok()?.parent()?.join(name);
     beside.is_file().then_some(beside)
 }
@@ -158,13 +170,17 @@ fn session(env: &Environment, path: &Path, device: Device, threads: usize) -> Re
     if !path.is_file() {
         return Err(Error::Format(format!("missing {}", path.display())));
     }
-    let mut b = Session::builder(env)?.with_optimization_level(GraphOptimizationLevel::All).map_err(rt)?;
+    let mut b = Session::builder(env)?
+        .with_optimization_level(GraphOptimizationLevel::All)
+        .map_err(rt)?;
     if threads > 0 {
         b = b.with_intra_threads(threads).map_err(rt)?;
     }
     b = match device {
         Device::Cpu => b,
-        Device::Cuda => b.with_execution_providers([ep::CUDA::default().build().error_on_failure()]).map_err(rt)?,
+        Device::Cuda => b
+            .with_execution_providers([ep::CUDA::default().build().error_on_failure()])
+            .map_err(rt)?,
         // DirectML needs the memory pattern off and sequential execution (the default).
         Device::DirectMl => b
             .with_memory_pattern(false)
@@ -172,7 +188,8 @@ fn session(env: &Environment, path: &Path, device: Device, threads: usize) -> Re
             .with_execution_providers([ep::DirectML::default().build().error_on_failure()])
             .map_err(rt)?,
     };
-    b.commit_from_file(path).map_err(|e| Error::Runtime(format!("{}: {e}", path.display())))
+    b.commit_from_file(path)
+        .map_err(|e| Error::Runtime(format!("{}: {e}", path.display())))
 }
 
 fn candidates(p: Provider) -> &'static [Device] {
@@ -206,17 +223,31 @@ pub struct LuxEngine {
 impl LuxEngine {
     /// Loads the graphs from `model_dir` (`text_encoder.onnx`, `fm_decoder.onnx`, `vocos.onnx`,
     /// `tokens.txt`, `luxtts-onnx.json`) and the reference clip with its transcript's phonemes.
-    pub fn load(model_dir: &Path, ref_wav: &Path, ref_phonemes: &str, opts: &EngineOptions) -> Result<Self> {
+    pub fn load(
+        model_dir: &Path,
+        ref_wav: &Path,
+        ref_phonemes: &str,
+        opts: &EngineOptions,
+    ) -> Result<Self> {
         let cfg = LuxConfig::load(model_dir)?;
         let tokens = TokenTable::load(&model_dir.join("tokens.txt"))?;
-        let prompt = dsp::prompt_features(&dsp::read_wav(ref_wav)?, cfg.target_rms, cfg.feat_scale)?;
+        let prompt =
+            dsp::prompt_features(&dsp::read_wav(ref_wav)?, cfg.target_rms, cfg.feat_scale)?;
         if prompt.frames >= cfg.max_frames / 2 {
-            return Err(Error::Format(format!("the reference clip is too long ({} frames)", prompt.frames)));
+            return Err(Error::Format(format!(
+                "the reference clip is too long ({} frames)",
+                prompt.frames
+            )));
         }
-        let prompt_ids = tokens.ids(if ref_phonemes.is_empty() { "həlˈoʊ." } else { ref_phonemes });
+        let prompt_ids = tokens.ids(if ref_phonemes.is_empty() {
+            "həlˈoʊ."
+        } else {
+            ref_phonemes
+        });
         let env = runtime(opts.runtime.as_deref())?;
         let sfx = if opts.int8 { "_int8" } else { "" };
-        let files = ["text_encoder", "fm_decoder", "vocos"].map(|n| model_dir.join(format!("{n}{sfx}.onnx")));
+        let files = ["text_encoder", "fm_decoder", "vocos"]
+            .map(|n| model_dir.join(format!("{n}{sfx}.onnx")));
         let mut last_err = None;
         for &device in candidates(opts.provider) {
             let built = (|| {
@@ -275,7 +306,11 @@ impl LuxEngine {
         let ids = self.tokens.ids(phonemes);
         let t0 = Instant::now();
         let trace = self.run(&ids, None)?;
-        Ok(Synthesis { frames: trace.features.len() / N_MELS, audio: trace.audio, elapsed: t0.elapsed() })
+        Ok(Synthesis {
+            frames: trace.features.len() / N_MELS,
+            audio: trace.audio,
+            elapsed: t0.elapsed(),
+        })
     }
 
     /// The whole line with every intermediate; `noise` replaces the seeded draw when given.
@@ -289,22 +324,35 @@ impl LuxEngine {
         ])?;
         let (shape, data) = outputs["text_condition"].try_extract_tensor::<f32>()?;
         if shape.len() != 3 || shape[0] != 1 || shape[2] != N_MELS as i64 {
-            return Err(Error::Runtime(format!("text_condition has shape {:?}", &shape[..])));
+            return Err(Error::Runtime(format!(
+                "text_condition has shape {:?}",
+                &shape[..]
+            )));
         }
         let total = shape[1] as usize;
         let text_condition = data.to_vec();
         drop(outputs);
         if total > self.cfg.max_frames {
-            return Err(Error::Format(format!("the line is too long ({total} frames, at most {})", self.cfg.max_frames)));
+            return Err(Error::Format(format!(
+                "the line is too long ({total} frames, at most {})",
+                self.cfg.max_frames
+            )));
         }
         if total <= p + 1 {
-            return Err(Error::Runtime(format!("no frames for the line ({total} with a {p}-frame prompt)")));
+            return Err(Error::Runtime(format!(
+                "no frames for the line ({total} with a {p}-frame prompt)"
+            )));
         }
 
         let n = total * N_MELS;
         let mut x = match noise {
             Some(v) if v.len() == n => v.to_vec(),
-            Some(v) => return Err(Error::Format(format!("noise has {} values, want {n}", v.len()))),
+            Some(v) => {
+                return Err(Error::Format(format!(
+                    "noise has {} values, want {n}",
+                    v.len()
+                )));
+            }
             None => {
                 let seed = self.seed.unwrap_or_else(|| {
                     let nanos = std::time::SystemTime::now()
@@ -320,7 +368,10 @@ impl LuxEngine {
 
         let shape3 = [1usize, total, N_MELS];
         let tc = Tensor::from_array((shape3, text_condition.clone()))?;
-        let sc = Tensor::from_array((shape3, solver::speech_condition(&self.prompt.features, total, N_MELS)))?;
+        let sc = Tensor::from_array((
+            shape3,
+            solver::speech_condition(&self.prompt.features, total, N_MELS),
+        ))?;
         let ts = solver::time_steps(self.cfg.num_steps, self.cfg.t_shift);
         for s in 0..self.cfg.num_steps {
             let outputs = self.fm.run(ort::inputs![
@@ -332,7 +383,10 @@ impl LuxEngine {
             ])?;
             let (_, v) = outputs["v"].try_extract_tensor::<f32>()?;
             if v.len() != n {
-                return Err(Error::Runtime(format!("v has {} values, want {n}", v.len())));
+                return Err(Error::Runtime(format!(
+                    "v has {} values, want {n}",
+                    v.len()
+                )));
             }
             solver::step(&mut x, v, ts[s], ts[s + 1], s + 1 == self.cfg.num_steps);
         }
@@ -345,13 +399,28 @@ impl LuxEngine {
         let (_, re) = outputs["spec_re"].try_extract_tensor::<f32>()?;
         let (_, im) = outputs["spec_im"].try_extract_tensor::<f32>()?;
         if re.len() != N_BINS * frames || im.len() != N_BINS * frames {
-            return Err(Error::Runtime("the vocoder's spectrum has the wrong size".into()));
+            return Err(Error::Runtime(
+                "the vocoder's spectrum has the wrong size".into(),
+            ));
         }
         let audio_raw = self.istft.run(re, im, frames);
         drop(outputs);
-        let gain = if self.prompt.rms < self.cfg.target_rms { self.prompt.rms / self.cfg.target_rms } else { 1.0 };
-        let audio = audio_raw.iter().map(|&s| s.clamp(-1.0, 1.0) * gain).collect();
-        Ok(Trace { text_condition, total_frames: total, features, audio_raw, audio })
+        let gain = if self.prompt.rms < self.cfg.target_rms {
+            self.prompt.rms / self.cfg.target_rms
+        } else {
+            1.0
+        };
+        let audio = audio_raw
+            .iter()
+            .map(|&s| s.clamp(-1.0, 1.0) * gain)
+            .collect();
+        Ok(Trace {
+            text_condition,
+            total_frames: total,
+            features,
+            audio_raw,
+            audio,
+        })
     }
 
     /// Two short lines, as `LuxTTSBackend.warm_up`, so the first real line does not pay for allocation.
@@ -378,7 +447,12 @@ mod tests {
 
     #[test]
     fn missing_model_folder_is_a_clear_error() {
-        let e = LuxEngine::load(Path::new("/nonexistent"), Path::new("/nonexistent.wav"), "", &EngineOptions::default());
+        let e = LuxEngine::load(
+            Path::new("/nonexistent"),
+            Path::new("/nonexistent.wav"),
+            "",
+            &EngineOptions::default(),
+        );
         assert!(matches!(e, Err(Error::Io(..))), "{:?}", e.err());
     }
 }

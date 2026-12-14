@@ -36,7 +36,10 @@ impl ProcessPhonemizer {
     /// Starts `program args...` with piped stdin and stdout (stderr goes to ours, for its log lines).
     pub fn spawn(program: &Path, args: &[String]) -> Result<Self> {
         let mut cmd = Command::new(program);
-        cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+        cmd.args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -46,9 +49,21 @@ impl ProcessPhonemizer {
         let mut child = cmd
             .spawn()
             .map_err(|e| Error::Phonemizer(format!("cannot start {}: {e}", program.display())))?;
-        let stdin = child.stdin.take().ok_or_else(|| Error::Phonemizer("no stdin".into()))?;
-        let stdout = BufReader::new(child.stdout.take().ok_or_else(|| Error::Phonemizer("no stdout".into()))?);
-        Ok(ProcessPhonemizer { child, stdin, stdout })
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| Error::Phonemizer("no stdin".into()))?;
+        let stdout = BufReader::new(
+            child
+                .stdout
+                .take()
+                .ok_or_else(|| Error::Phonemizer("no stdout".into()))?,
+        );
+        Ok(ProcessPhonemizer {
+            child,
+            stdin,
+            stdout,
+        })
     }
 
     /// The kit's helper on a given Python: `python -I <repo or kit>/server/kafkatts/phonemize_stdio.py`.

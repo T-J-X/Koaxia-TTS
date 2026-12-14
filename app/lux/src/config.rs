@@ -60,13 +60,28 @@ impl LuxConfig {
         let cfg: LuxConfig = serde_json::from_slice(&crate::read_file(&path)?)
             .map_err(|e| Error::Format(format!("{}: {e}", path.display())))?;
         if cfg.format != 1 {
-            return Err(Error::Format(format!("{}: unknown format {}", path.display(), cfg.format)));
+            return Err(Error::Format(format!(
+                "{}: unknown format {}",
+                path.display(),
+                cfg.format
+            )));
         }
-        if cfg.n_fft != 1024 || cfg.hop_length != 256 || cfg.n_mels != 100 || cfg.sample_rate != 24_000 {
-            return Err(Error::Format(format!("{}: only the 24 kHz Vocos head is supported", path.display())));
+        if cfg.n_fft != 1024
+            || cfg.hop_length != 256
+            || cfg.n_mels != 100
+            || cfg.sample_rate != 24_000
+        {
+            return Err(Error::Format(format!(
+                "{}: only the 24 kHz Vocos head is supported",
+                path.display()
+            )));
         }
         if cfg.num_steps == 0 || cfg.num_steps > 64 {
-            return Err(Error::Format(format!("{}: num_steps {} is out of range", path.display(), cfg.num_steps)));
+            return Err(Error::Format(format!(
+                "{}: num_steps {} is out of range",
+                path.display(),
+                cfg.num_steps
+            )));
         }
         Ok(cfg)
     }
@@ -90,6 +105,9 @@ mod tests {
     #[test]
     fn missing_file_gives_the_backend_defaults() {
         let cfg = LuxConfig::load(Path::new("/nonexistent-lux-folder")).unwrap();
-        assert_eq!((cfg.num_steps, cfg.guidance_scale, cfg.t_shift, cfg.speed), (4, 3.0, 0.5, 1.15));
+        assert_eq!(
+            (cfg.num_steps, cfg.guidance_scale, cfg.t_shift, cfg.speed),
+            (4, 3.0, 0.5, 1.15)
+        );
     }
 }

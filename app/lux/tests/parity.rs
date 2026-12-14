@@ -23,7 +23,9 @@ fn setup() -> Option<(PathBuf, PathBuf)> {
     match (fx, onnx, std::env::var_os("ORT_DYLIB_PATH")) {
         (Some(f), Some(o), Some(_)) => Some((f, o)),
         _ => {
-            eprintln!("skipped: set KAFKA_LUX_FIXTURES, KAFKA_LUX_ONNX and ORT_DYLIB_PATH to run the parity test");
+            eprintln!(
+                "skipped: set KAFKA_LUX_FIXTURES, KAFKA_LUX_ONNX and ORT_DYLIB_PATH to run the parity test"
+            );
             None
         }
     }
@@ -35,22 +37,33 @@ fn repo() -> PathBuf {
 
 fn f32s(dir: &Path, name: &str) -> Vec<f32> {
     let bytes = std::fs::read(dir.join(format!("{name}.f32"))).unwrap();
-    bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+    bytes
+        .chunks_exact(4)
+        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect()
 }
 
 fn ids(v: &Value) -> Vec<i64> {
-    v.as_array().unwrap().iter().map(|x| x.as_i64().unwrap()).collect()
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_i64().unwrap())
+        .collect()
 }
 
 fn max_err(a: &[f32], b: &[f32]) -> f32 {
     assert_eq!(a.len(), b.len(), "lengths differ");
-    a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0, f32::max)
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0, f32::max)
 }
 
 #[test]
 fn matches_pytorch() {
     let Some((fx, onnx)) = setup() else { return };
-    let meta: Value = serde_json::from_slice(&std::fs::read(fx.join("fixture.json")).unwrap()).unwrap();
+    let meta: Value =
+        serde_json::from_slice(&std::fs::read(fx.join("fixture.json")).unwrap()).unwrap();
     let phonemes = meta["phonemes"].as_str().unwrap();
     let ref_phonemes = meta["ref_phonemes"].as_str().unwrap();
 
@@ -63,22 +76,40 @@ fn matches_pytorch() {
     let wav = dsp::read_wav(&repo().join("refs/kafka_ref_clean.wav")).unwrap();
     let prompt = dsp::prompt_features(&wav, 0.1, 0.1).unwrap();
     let want = f32s(&fx, "prompt_features");
-    assert_eq!(prompt.frames as i64, meta["prompt_features_len"].as_i64().unwrap());
+    assert_eq!(
+        prompt.frames as i64,
+        meta["prompt_features_len"].as_i64().unwrap()
+    );
     let mel_err = max_err(&prompt.features, &want);
     let rms_err = (prompt.rms - meta["prompt_rms"].as_f64().unwrap() as f32).abs();
 
     // The noise, against torch.randn after manual_seed.
     let noise = f32s(&fx, "noise");
-    let noise_err = max_err(&torch_randn(meta["seed"].as_u64().unwrap(), noise.len()), &noise);
+    let noise_err = max_err(
+        &torch_randn(meta["seed"].as_u64().unwrap(), noise.len()),
+        &noise,
+    );
 
     // The inverse STFT alone, on PyTorch's spectrum.
     let re = f32s(&fx, "spec_re");
     let frames = re.len() / dsp::N_BINS;
-    let istft_err = max_err(&dsp::Istft::new().run(&re, &f32s(&fx, "spec_im"), frames), &f32s(&fx, "audio_raw"));
+    let istft_err = max_err(
+        &dsp::Istft::new().run(&re, &f32s(&fx, "spec_im"), frames),
+        &f32s(&fx, "audio_raw"),
+    );
 
     // The whole line through ONNX Runtime with the seeded noise.
-    let opts = EngineOptions { provider: Provider::Cpu, ..EngineOptions::default() };
-    let mut engine = LuxEngine::load(&onnx, &repo().join("refs/kafka_ref_clean.wav"), ref_phonemes, &opts).unwrap();
+    let opts = EngineOptions {
+        provider: Provider::Cpu,
+        ..EngineOptions::default()
+    };
+    let mut engine = LuxEngine::load(
+        &onnx,
+        &repo().join("refs/kafka_ref_clean.wav"),
+        ref_phonemes,
+        &opts,
+    )
+    .unwrap();
     let trace = engine.run(&table.ids(phonemes), None).unwrap();
     let tc_err = max_err(&trace.text_condition, &f32s(&fx, "text_condition"));
     let feat_err = max_err(&trace.features, &f32s(&fx, "features"));
@@ -97,5 +128,8 @@ fn matches_pytorch() {
     assert!(istft_err < 1e-4, "istft differs by {istft_err}");
     assert!(tc_err < 1e-3, "text condition differs by {tc_err}");
     assert!(feat_err < 1e-2, "mel differs by {feat_err}");
-    assert!(audio_err < 1e-2 && audio_err2 < 1e-2, "audio differs by {audio_err} / {audio_err2}");
+    assert!(
+        audio_err < 1e-2 && audio_err2 < 1e-2,
+        "audio differs by {audio_err} / {audio_err2}"
+    );
 }

@@ -25,7 +25,8 @@ pub struct Wav {
 /// Reads a PCM (8, 16, 24 or 32 bit) or 32-bit float WAV; channels are averaged, as `soundfile` plus
 /// `mean(axis=1)` does.
 pub fn read_wav(path: &Path) -> Result<Wav> {
-    parse_wav(&crate::read_file(path)?).map_err(|m| Error::Format(format!("{}: {m}", path.display())))
+    parse_wav(&crate::read_file(path)?)
+        .map_err(|m| Error::Format(format!("{}: {m}", path.display())))
 }
 
 pub fn parse_wav(data: &[u8]) -> std::result::Result<Wav, String> {
@@ -40,7 +41,10 @@ pub fn parse_wav(data: &[u8]) -> std::result::Result<Wav, String> {
         let id = &data[pos..pos + 4];
         let size = u32_at(pos + 4) as usize;
         let body = pos + 8;
-        let end = body.checked_add(size).filter(|&e| e <= data.len()).unwrap_or(data.len());
+        let end = body
+            .checked_add(size)
+            .filter(|&e| e <= data.len())
+            .unwrap_or(data.len());
         if id == b"fmt " && end - body >= 16 {
             let mut format = u16_at(body);
             let bits = u16_at(body + 14);
@@ -56,7 +60,10 @@ pub fn parse_wav(data: &[u8]) -> std::result::Result<Wav, String> {
             let bytes = &data[body..end];
             let frame: Vec<f32> = match (format, bits) {
                 (1, 8) => bytes.iter().map(|&b| (b as f32 - 128.0) / 128.0).collect(),
-                (1, 16) => bytes.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect(),
+                (1, 16) => bytes
+                    .chunks_exact(2)
+                    .map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0)
+                    .collect(),
                 (1, 24) => bytes
                     .chunks_exact(3)
                     .map(|c| (i32::from_le_bytes([0, c[0], c[1], c[2]]) >> 8) as f32 / 8_388_608.0)
@@ -65,12 +72,25 @@ pub fn parse_wav(data: &[u8]) -> std::result::Result<Wav, String> {
                     .chunks_exact(4)
                     .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]) as f32 / 2_147_483_648.0)
                     .collect(),
-                (3, 32) => bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect(),
-                _ => return Err(format!("unsupported sample format {format} with {bits} bits")),
+                (3, 32) => bytes
+                    .chunks_exact(4)
+                    .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                    .collect(),
+                _ => {
+                    return Err(format!(
+                        "unsupported sample format {format} with {bits} bits"
+                    ));
+                }
             };
             let ch = channels as usize;
-            let samples = frame.chunks_exact(ch).map(|f| f.iter().sum::<f32>() / ch as f32).collect();
-            return Ok(Wav { sample_rate: rate, samples });
+            let samples = frame
+                .chunks_exact(ch)
+                .map(|f| f.iter().sum::<f32>() / ch as f32)
+                .collect();
+            return Ok(Wav {
+                sample_rate: rate,
+                samples,
+            });
         }
         pos = body + size + (size & 1);
     }
@@ -140,7 +160,11 @@ pub fn mel_filterbank() -> Vec<[f32; N_MELS]> {
 /// Python's `round` (half to even), for `int(round(len / 256.0))`.
 fn round_half_even(x: f64) -> usize {
     let r = x.round();
-    let r = if (x - x.trunc()).abs() == 0.5 && r % 2.0 != 0.0 { r - 1.0 } else { r };
+    let r = if (x - x.trunc()).abs() == 0.5 && r % 2.0 != 0.0 {
+        r - 1.0
+    } else {
+        r
+    };
     r.max(0.0) as usize
 }
 
@@ -164,7 +188,11 @@ pub fn prompt_features(wav: &Wav, target_rms: f32, feat_scale: f32) -> Result<Pr
         return Err(Error::Format("the reference clip is too short".into()));
     }
     let clip_rms = rms(&wav.samples);
-    let lift = if clip_rms > 0.0 && clip_rms < target_rms { target_rms / clip_rms } else { 1.0 };
+    let lift = if clip_rms > 0.0 && clip_rms < target_rms {
+        target_rms / clip_rms
+    } else {
+        1.0
+    };
     let x: Vec<f32> = wav.samples.iter().map(|&s| s * lift).collect();
 
     // STFT, centre=True with reflect padding, |X|.
@@ -173,7 +201,13 @@ pub fn prompt_features(wav: &Wav, target_rms: f32, feat_scale: f32) -> Result<Pr
     let padded: Vec<f32> = (0..n + 2 * half)
         .map(|i| {
             let j = i as isize - half as isize;
-            let j = if j < 0 { -j } else if j >= n as isize { 2 * (n as isize - 1) - j } else { j };
+            let j = if j < 0 {
+                -j
+            } else if j >= n as isize {
+                2 * (n as isize - 1) - j
+            } else {
+                j
+            };
             x[j as usize]
         })
         .collect();
@@ -200,7 +234,11 @@ pub fn prompt_features(wav: &Wav, target_rms: f32, feat_scale: f32) -> Result<Pr
             *v = v.max(1e-7).ln() * feat_scale;
         }
     }
-    Ok(Prompt { features, frames: keep, rms: if clip_rms > 0.0 { clip_rms } else { target_rms } })
+    Ok(Prompt {
+        features,
+        frames: keep,
+        rms: if clip_rms > 0.0 { clip_rms } else { target_rms },
+    })
 }
 
 /// `torch.istft(n_fft=1024, hop_length=256, win_length=1024, hann, center=True)` of one spectrum given as
@@ -218,7 +256,10 @@ impl Default for Istft {
 
 impl Istft {
     pub fn new() -> Self {
-        Istft { ifft: FftPlanner::<f32>::new().plan_fft_inverse(N_FFT), window: hann() }
+        Istft {
+            ifft: FftPlanner::<f32>::new().plan_fft_inverse(N_FFT),
+            window: hann(),
+        }
     }
 
     pub fn run(&self, re: &[f32], im: &[f32], frames: usize) -> Vec<f32> {
@@ -304,12 +345,20 @@ mod tests {
     fn istft_inverts_a_known_tone() {
         // A 1 kHz cosine through a forward STFT (centre, reflect) and back.
         let n = 24_000;
-        let x: Vec<f32> = (0..n).map(|i| (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 24_000.0).cos() * 0.3).collect();
+        let x: Vec<f32> = (0..n)
+            .map(|i| (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 24_000.0).cos() * 0.3)
+            .collect();
         let half = N_FFT / 2;
         let padded: Vec<f32> = (0..n + N_FFT)
             .map(|i| {
                 let j = i as isize - half as isize;
-                let j = if j < 0 { -j } else if j >= n as isize { 2 * (n as isize - 1) - j } else { j };
+                let j = if j < 0 {
+                    -j
+                } else if j >= n as isize {
+                    2 * (n as isize - 1) - j
+                } else {
+                    j
+                };
                 x[j as usize]
             })
             .collect();
@@ -330,22 +379,42 @@ mod tests {
         }
         let y = Istft::new().run(&re, &im, frames);
         assert_eq!(y.len(), HOP * (frames - 1));
-        let err = x.iter().zip(&y).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+        let err = x
+            .iter()
+            .zip(&y)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0f32, f32::max);
         assert!(err < 1e-4, "round trip error {err}");
     }
 
     #[test]
     fn prompt_needs_24k() {
-        let wav = Wav { sample_rate: 16_000, samples: vec![0.1; 4096] };
+        let wav = Wav {
+            sample_rate: 16_000,
+            samples: vec![0.1; 4096],
+        };
         assert!(prompt_features(&wav, 0.1, 0.1).is_err());
-        let wav = Wav { sample_rate: 24_000, samples: vec![0.1; 10] };
+        let wav = Wav {
+            sample_rate: 24_000,
+            samples: vec![0.1; 10],
+        };
         assert!(prompt_features(&wav, 0.1, 0.1).is_err());
     }
 
     #[test]
     fn prompt_shape_and_lift() {
-        let samples: Vec<f32> = (0..24_000).map(|i| ((i as f32) * 0.05).sin() * 0.01).collect();
-        let p = prompt_features(&Wav { sample_rate: 24_000, samples }, 0.1, 0.1).unwrap();
+        let samples: Vec<f32> = (0..24_000)
+            .map(|i| ((i as f32) * 0.05).sin() * 0.01)
+            .collect();
+        let p = prompt_features(
+            &Wav {
+                sample_rate: 24_000,
+                samples,
+            },
+            0.1,
+            0.1,
+        )
+        .unwrap();
         assert_eq!(p.frames, 94); // round(24000 / 256) = round(93.75)
         assert_eq!(p.features.len(), 94 * N_MELS);
         assert!((p.rms - 0.00707).abs() < 1e-4);

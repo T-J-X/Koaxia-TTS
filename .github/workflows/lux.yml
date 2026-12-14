@@ -1,0 +1,157 @@
+name: lux
+
+# The Rust LuxTTS engine (app/lux, cluster R4) against the kit's Python LuxTTS. Linux: the ONNX export
+# checked against PyTorch on random weights; then the real weights from Hugging Face exported, checked,
+# run through Rust and Python side by side, with the numbers in the job summary and both takes uploaded
+# for listening. Windows (MSVC): the same graphs through the same parity test and benchmark, phonemes from
+# piper's espeak-ng in its own process, and a try at the DirectML provider.
+
+on:
+  push:
+    branches: [main]
+    paths: ["app/lux/**", "app/Cargo.lock", "tools/export_luxtts_onnx.py", "tools/bench_luxtts.py", "tools/compare_wavs.py", "tools/tests/test_export_luxtts_onnx.py", "server/kafkatts/luxtts.py", "server/kafkatts/zipvoice_arch/**", "server/kafkatts/phonemize_stdio.py", "refs/**", ".github/workflows/lux.yml"]
+  pull_request:
+    paths: ["app/lux/**", "app/Cargo.lock", "tools/export_luxtts_onnx.py", "tools/bench_luxtts.py", "tools/compare_wavs.py", "tools/tests/test_export_luxtts_onnx.py", "server/kafkatts/luxtts.py", "server/kafkatts/zipvoice_arch/**", "server/kafkatts/phonemize_stdio.py", "refs/**", ".github/workflows/lux.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: lux-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  NUMBA_CACHE_DIR: ${{ github.workspace }}/../numba-cache
+  LINE: "Hello there, Trailblazer. Shall we take a little walk?"
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/target
+          key: lux-linux-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: lux-linux-
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install (CPU PyTorch, ONNX, onnxruntime, piper's espeak-ng)
+        run: |
+          pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          pip install onnx onnxruntime soundfile numpy "piper-tts==1.9.0" huggingface_hub pytest
+          echo "ORT_DYLIB_PATH=$(python -c "import glob, os, onnxruntime as o; print(sorted(glob.glob(os.path.join(os.path.dirname(o.__file__), 'capi', 'libonnxruntime.so*')))[0])")" >> "$GITHUB_ENV"
+      - name: Export matches PyTorch (tiny random weights, three line lengths)
+        run: python -m pytest -q -rs tools/tests/test_export_luxtts_onnx.py
+      - name: Rust tests and lints
+        working-directory: app
+        run: |
+          rustup component add clippy
+          cargo test -p kafka_lux --locked
+          cargo clippy -p kafka_lux --all-targets --locked -- -D warnings
+      - uses: actions/cache@v4
+        with:
+          path: ~/lux-weights
+          key: luxtts-weights-527f245a
+      - name: Real weights exported and checked against PyTorch
+        run: |
+          python tools/export_luxtts_onnx.py --checkpoint ~/lux-weights --download --out "$RUNNER_TEMP/lux-onnx" \
+            --int8 --verify --text "$LINE" --fixtures "$RUNNER_TEMP/lux-fixtures" | tee "$RUNNER_TEMP/export.txt"
+      - name: Rust parity on the real weights
+        working-directory: app
+        env:
+          KAFKA_LUX_FIXTURES: ${{ runner.temp }}/lux-fixtures
+          KAFKA_LUX_ONNX: ${{ runner.temp }}/lux-onnx
+        run: cargo test --release -p kafka_lux --locked --test parity -- --nocapture | tee "$RUNNER_TEMP/parity.txt"
+      - name: Speed and samples (Rust and Python, CPU, same seed)
+        run: |
+          S="$RUNNER_TEMP/lux-samples"; mkdir -p "$S"
+          (cd app && cargo build --release -p kafka_lux --locked)
+          app/target/release/lux-say --model "$RUNNER_TEMP/lux-onnx" --python python --provider cpu --bench 5 "$LINE" "$S/rust-linux.wav" | tee "$S/rust-linux.json"
+          app/target/release/lux-say --model "$RUNNER_TEMP/lux-onnx" --python python --provider cpu --int8 --bench 5 "$LINE" "$S/rust-linux-int8.wav" | tee "$S/rust-linux-int8.json"
+          python tools/bench_luxtts.py --checkpoint ~/lux-weights --runs 5 "$LINE" "$S/python-linux.wav" | tee "$S/python-linux.json"
+          python tools/compare_wavs.py "$S/python-linux.wav" "$S/rust-linux.wav" --json | tee "$S/compare-rust.json"
+          python tools/compare_wavs.py "$S/python-linux.wav" "$S/rust-linux-int8.wav" --json | tee "$S/compare-int8.json"
+          {
+            echo "### LuxTTS: Rust (ort) against Python (PyTorch), CPU, $(nproc) vCPUs"
+            echo '```'; cat "$RUNNER_TEMP/export.txt" "$RUNNER_TEMP/parity.txt" | grep -E '_err|parity:' ; echo '```'
+            for f in rust-linux rust-linux-int8 python-linux compare-rust compare-int8; do echo "- $f: \`$(cat "$S/$f.json")\`"; done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lux-samples-linux
+          path: ${{ runner.temp }}/lux-samples
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lux-onnx
+          retention-days: 1
+          path: |
+            ${{ runner.temp }}/lux-onnx/*.onnx
+            ${{ runner.temp }}/lux-onnx/tokens.txt
+            ${{ runner.temp }}/lux-onnx/luxtts-onnx.json
+            ${{ runner.temp }}/lux-fixtures
+
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/target
+          key: lux-windows-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: lux-windows-
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install (onnxruntime for its DLL, piper's espeak-ng for phonemes)
+        run: |
+          pip install onnxruntime numpy soundfile "piper-tts==1.9.0"
+          $dll = python -c "import os, onnxruntime as o; print(os.path.join(os.path.dirname(o.__file__), 'capi', 'onnxruntime.dll'))"
+          "ORT_DYLIB_PATH=$dll" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - uses: actions/download-artifact@v7
+        with:
+          name: lux-onnx
+          path: ${{ runner.temp }}/lux
+      - name: Rust parity on the real weights (MSVC)
+        working-directory: app
+        env:
+          KAFKA_LUX_FIXTURES: ${{ runner.temp }}/lux/lux-fixtures
+          KAFKA_LUX_ONNX: ${{ runner.temp }}/lux/lux-onnx
+        run: cargo test --release -p kafka_lux --locked --test parity -- --nocapture
+      - name: Speed and a sample (CPU; phonemes from the piper process)
+        run: |
+          $S = "$env:RUNNER_TEMP/lux-samples"; New-Item -ItemType Directory -Force $S | Out-Null
+          Push-Location app; cargo build --release -p kafka_lux --locked; Pop-Location
+          app/target/release/lux-say.exe --model "$env:RUNNER_TEMP/lux/lux-onnx" --python python --provider cpu --bench 5 "$env:LINE" "$S/rust-windows.wav" | Tee-Object "$S/rust-windows.json"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "- rust-windows (CPU, $env:NUMBER_OF_PROCESSORS logical): ``$(Get-Content "$S/rust-windows.json")``" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+      - name: DirectML provider (the runner has no GPU; DirectML may still run on its basic display adapter)
+        continue-on-error: true
+        run: |
+          $S = "$env:RUNNER_TEMP/lux-samples"; $D = "$env:RUNNER_TEMP/ort-dml"
+          pip download onnxruntime-directml --no-deps --only-binary=:all: -d $D
+          Expand-Archive (Get-ChildItem $D/*.whl)[0].FullName -DestinationPath "$D/x" -Force
+          $dll = (Get-ChildItem -Recurse "$D/x" -Filter onnxruntime.dll)[0].FullName
+          $env:PATH = "$(Split-Path $dll);$env:PATH"  # DirectML.dll sits beside it
+          app/target/release/lux-say.exe --model "$env:RUNNER_TEMP/lux/lux-onnx" --python python --provider directml --runtime $dll --bench 3 "$env:LINE" "$S/rust-windows-directml.wav" | Tee-Object "$S/rust-windows-directml.json"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "- rust-windows-directml: ``$(Get-Content "$S/rust-windows-directml.json")``" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lux-samples-windows
+          path: ${{ runner.temp }}/lux-samples

@@ -16,7 +16,9 @@ impl Mt19937 {
         state[0] = seed as u32;
         for i in 1..624 {
             let prev = state[i - 1];
-            state[i] = 1_812_433_253u32.wrapping_mul(prev ^ (prev >> 30)).wrapping_add(i as u32);
+            state[i] = 1_812_433_253u32
+                .wrapping_mul(prev ^ (prev >> 30))
+                .wrapping_add(i as u32);
         }
         Mt19937 { state, index: 624 }
     }
@@ -66,7 +68,7 @@ pub fn torch_randn(seed: u64, n: usize) -> Vec<f32> {
     for i in (0..n - 15).step_by(16) {
         normal_fill_16(&mut data[i..i + 16]);
     }
-    if n % 16 != 0 {
+    if !n.is_multiple_of(16) {
         // The tail: the last 16 values are drawn again and turned into normals together.
         let tail = &mut data[n - 16..];
         for v in tail.iter_mut() {
@@ -96,8 +98,8 @@ mod tests {
     fn torch_randn_reference_values() {
         // python -c "import torch; torch.manual_seed(1234); print(torch.randn(20))" (CPU)
         let want = [
-            -0.1117, -0.4966, 0.1631, -0.8817, 0.2891, 0.4899, -0.3853, -0.7120, 0.6369, -0.7141, -1.0831,
-            -0.5547, -1.3248, 0.6970, -0.6631, 1.2158, -2.5273, 1.4778, -0.1696, -0.9919,
+            -0.1117, -0.4966, 0.1631, -0.8817, 0.2891, 0.4899, -0.3853, -0.7120, 0.6369, -0.7141,
+            -1.0831, -0.5547, -1.3248, 0.6970, -0.6631, 1.2158, -2.5273, 1.4778, -0.1696, -0.9919,
         ];
         let got = torch_randn(1234, 20);
         for (g, w) in got.iter().zip(want) {
@@ -111,6 +113,9 @@ mod tests {
         assert_eq!(a, torch_randn(7, 100_000));
         let mean = a.iter().sum::<f32>() / a.len() as f32;
         let var = a.iter().map(|x| (x - mean) * (x - mean)).sum::<f32>() / a.len() as f32;
-        assert!(mean.abs() < 0.02 && (var - 1.0).abs() < 0.02, "{mean} {var}");
+        assert!(
+            mean.abs() < 0.02 && (var - 1.0).abs() < 0.02,
+            "{mean} {var}"
+        );
     }
 }

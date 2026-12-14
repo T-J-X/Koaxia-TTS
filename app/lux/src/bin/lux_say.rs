@@ -4,7 +4,7 @@
 //! lux-say --model <onnx folder> [--ref refs/kafka_ref_clean.wav] [--ref-text refs/kafka_ref_clean.txt]
 //!         [--python <python>] [--phonemizer-script server/kafkatts/phonemize_stdio.py]
 //!         [--phonemes "<ipa>"] [--provider auto|cpu|cuda|directml] [--threads N] [--int8]
-//!         [--runtime <onnxruntime library>] [--bench N] "<text>" [out.wav]
+//!         [--runtime <onnxruntime library>] [--seed N] [--bench N] "<text>" [out.wav]
 //! ```
 //!
 //! Phonemes come from the helper process (piper's espeak-ng on the given Python) unless `--phonemes` is
@@ -32,7 +32,7 @@ struct Args {
 
 fn usage() -> String {
     "usage: lux-say --model <folder> [--ref wav] [--ref-text txt] [--python exe] [--phonemizer-script py] \
-     [--phonemes ipa] [--provider auto|cpu|cuda|directml] [--threads N] [--int8] [--runtime lib] [--bench N] \
+     [--phonemes ipa] [--provider auto|cpu|cuda|directml] [--threads N] [--int8] [--runtime lib] [--seed N] [--bench N] \
      \"text\" [out.wav]"
         .into()
 }
@@ -42,7 +42,11 @@ fn parse() -> Result<Args, String> {
         model: PathBuf::new(),
         reference: PathBuf::from("refs/kafka_ref_clean.wav"),
         ref_text: PathBuf::from("refs/kafka_ref_clean.txt"),
-        python: PathBuf::from(if cfg!(windows) { "python.exe" } else { "python3" }),
+        python: PathBuf::from(if cfg!(windows) {
+            "python.exe"
+        } else {
+            "python3"
+        }),
         script: PathBuf::from("server/kafkatts/phonemize_stdio.py"),
         phonemes: None,
         opts: EngineOptions::default(),
@@ -62,9 +66,12 @@ fn parse() -> Result<Args, String> {
             "--phonemizer-script" => a.script = value()?.into(),
             "--phonemes" => a.phonemes = Some(value()?),
             "--provider" => a.opts.provider = value()?.parse()?,
-            "--threads" => a.opts.threads = value()?.parse().map_err(|_| "--threads takes a number")?,
+            "--threads" => {
+                a.opts.threads = value()?.parse().map_err(|_| "--threads takes a number")?
+            }
             "--int8" => a.opts.int8 = true,
             "--runtime" => a.opts.runtime = Some(value()?.into()),
+            "--seed" => a.opts.seed = Some(value()?.parse().map_err(|_| "--seed takes a number")?),
             "--bench" => a.bench = value()?.parse().map_err(|_| "--bench takes a number")?,
             "-h" | "--help" => return Err(usage()),
             s if s.starts_with("--") => return Err(format!("unknown option {s}\n{}", usage())),
@@ -81,7 +88,9 @@ fn parse() -> Result<Args, String> {
 
 fn run(a: Args) -> Result<(), String> {
     let e = |e: kafka_lux::Error| e.to_string();
-    let ref_text = std::fs::read_to_string(&a.ref_text).map(|t| t.trim().to_string()).unwrap_or_default();
+    let ref_text = std::fs::read_to_string(&a.ref_text)
+        .map(|t| t.trim().to_string())
+        .unwrap_or_default();
     let mut phonemizer = match a.phonemes {
         Some(_) => None,
         None => Some(ProcessPhonemizer::kit_python(&a.python, &a.script).map_err(e)?),
@@ -121,7 +130,14 @@ fn run(a: Args) -> Result<(), String> {
     if a.bench > 0 {
         let mut ms: Vec<f64> = Vec::with_capacity(a.bench);
         for _ in 0..a.bench {
-            ms.push(engine.speak_phonemes(&phonemes).map_err(e)?.elapsed.as_secs_f64() * 1000.0);
+            ms.push(
+                engine
+                    .speak_phonemes(&phonemes)
+                    .map_err(e)?
+                    .elapsed
+                    .as_secs_f64()
+                    * 1000.0,
+            );
         }
         ms.sort_by(f64::total_cmp);
         let median = ms[ms.len() / 2];
