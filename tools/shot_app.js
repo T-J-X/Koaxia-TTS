@@ -18,7 +18,8 @@
  * Prints every console error, page error, failed or
  * missing file and any request that would leave the page, and exits 1 if there were any. A screenshot run
  * opens the page with ?shot=1, so the hero stage draws one still frame; the stage must be drawn on the GPU and
- * not be blank (window.__kafkaHero.probe()).
+ * not be blank (window.__kafkaHero.probe()), and in the ready state every thread round her body must show for at
+ * least half its length at rest (window.__kafkaHero.threads()).
  * Needs only the playwright package (and its Chromium).
  */
 
@@ -173,6 +174,19 @@ async function main() {
       else if (!(stage.lit > 0.3 && stage.spread > 0.03)) {
         problems.push(`[${label}] the hero canvas is blank (lit ${stage.lit}, spread ${stage.spread})`);
       } else if (stage.motion) problems.push(`[${label}] the hero stage moves in a screenshot run`);
+      // The threads round her must show at rest (owner: they visibly intertwine with her): each lights at least
+      // half the pixels it would light drawn over her for its whole length (what she and her props hide, it
+      // does not light). A layout with both WoW rings behind the chair back scored 36%; now every ring is 63%
+      // or more. Measured once per scene, in the ready state.
+      if (state === 'ready') {
+        const threads = await page.evaluate(() => window.__kafkaHero.threads());
+        for (const t of threads) {
+          if (t.body && t.visible < 0.5) {
+            problems.push(`[${label}] thread ${t.id} shows for only ${Math.round(t.visible * 100)}% at rest`);
+          }
+        }
+        console.log(`${label}: ${threads.map((t) => `${t.id} ${Math.round(t.visible * 100)}%`).join(', ')}`);
+      }
       const file = path.join(opts.out, `${label}.png`);
       await page.screenshot({ path: file, animations: 'disabled' });
       saved.push(file);

@@ -39,9 +39,10 @@ tilt):
 
 Every thread also has "front": [[u0, u1], ...], where along it (in share of its angle from its start, 0..1)
 it is drawn over her; the rest is drawn under her. Its brightness still follows its near and far halves.
-A scene may have "occluders": [{"name", "points": [[x, y], ...]}], outlines (drawn by hand, roughly) of what
-lies in front of her body: an arm, a hand, a prop. A thread round her body passes under them on its near
-side, changing layer on the art's own edge nearby. The stage does not read them; they explain "front".
+A scene may have "occluders": [{"name", "points": [[x, y], ...], "round": [thread ids]}], outlines (drawn by
+hand, roughly) of what lies in front of her body: an arm, a hand, a prop. A thread round her body passes under
+them on its near side, changing layer on the art's own edge nearby, except the threads named in "round", which
+go round that occluder too (in front of it). The stage does not read them; they explain "front".
 
 A point at angle t (radians) of a ring: (cx, cy) + rotate(tilt) * (p(t) * rx * cos t, p(t) * ry * sin t).
 A helix at s in 0..1: the station ring at s, at angle t = 2 * pi * turns * s. sin t > 0 is the near half.
@@ -101,6 +102,9 @@ SCENES: dict[str, dict] = {
             "chair back": [1395, 395, 1470, 365, 1560, 390, 1640, 470, 1650, 900, 1350, 900, 1330, 560, 1360, 470],
             "raised arm": [1030, 190, 1100, 180, 1150, 330, 1140, 520, 1110, 640, 1060, 640, 1040, 500, 1020, 330],
         },
+        # The lower ring goes round her and the chair back together (in front of the chair), the chest ring
+        # between her and the chair (under it): in this pose the weave must still show (orchestrator, 14 Dec)
+        "round": {"chair back": ["studio_wow-1"]},
         "rings": "1410 700 390 64 -6 12 1 0.34 4.4; 1400 470 370 60 -2 15 -1 0.28 4.0; 1082 420 46 14 -5 7 1 0.5 2.8",
     },
     "studio_health": {
@@ -139,12 +143,14 @@ class Mask:
             self.size = alpha.size
             self.data = alpha.tobytes()
 
-    def with_scene(self, art: Path, occluders: dict[str, list[float]]) -> "Mask":
+    def with_scene(self, art: Path, occluders: dict[str, list[float]], round_: dict[str, list[str]] = None) -> "Mask":
         """Adds what lies in front of her body (polygons, art px) and the art's brightness, slightly blurred
         (where a thread passes under an arm it changes layer on the arm's drawn edge)."""
         from PIL import Image, ImageFilter
 
-        self.occluders = [[(pts[i], pts[i + 1]) for i in range(0, len(pts), 2)] for pts in occluders.values()]
+        # (outline, the threads that go round it too rather than under it)
+        self.occluders = [([(pts[i], pts[i + 1]) for i in range(0, len(pts), 2)], set((round_ or {}).get(name, [])))
+                          for name, pts in occluders.items()]
         with Image.open(art) as im:
             self.luma = im.convert("L").filter(ImageFilter.GaussianBlur(1.5)).tobytes()
         return self
@@ -186,9 +192,10 @@ class Mask:
         xi, yi = min(max(int(x), 0), w - 1), min(max(int(y), 0), h - 1)
         return self.luma[yi * w + xi]
 
-    def under(self, x: float, y: float) -> bool:
+    def under(self, x: float, y: float, thread: str = "") -> bool:
         """Whether (x, y) is her, covered by something in front of her body (an arm, a hand, a prop)."""
-        return self.her(x, y) and any(inside(poly, x, y) for poly in getattr(self, "occluders", []))
+        return self.her(x, y) and any(inside(poly, x, y) for poly, round_ in getattr(self, "occluders", [])
+                                      if thread not in round_)
 
     def her(self, x: float, y: float) -> bool:
         w, h = self.size
@@ -636,7 +643,7 @@ def weave_problems(thread: dict, front: list[list[float]], mask: Mask, lap: floa
             continue
         near = h % 2 == 0
         # (where something lies in front of her the thread passes under it, whichever side it is on)
-        own = [i for i in range(*best) if not mask.under(*point_at(thread, us[i])[:2])] or list(range(*best))
+        own = [i for i in range(*best) if not mask.under(*point_at(thread, us[i])[:2], thread["id"])] or list(range(*best))
         kept = sum(in_front(front, us[i]) == near for i in own) / len(own)
         if kept < 0.8:
             problems.append(f"half turn {h}: its main crossing keeps its side for only {kept:.0%}")
@@ -679,7 +686,7 @@ def occlude(thread: dict, front: list[list[float]], mask: Mask) -> tuple[list[li
     n = int(WEAVE_STEPS * turns_of(thread))
     pts = [point_at(thread, (i + 0.5) / n) for i in range(n)]
     layer = [in_front(front, (i + 0.5) / n) for i in range(n)]
-    hidden = [layer[i] and mask.under(*pts[i][:2]) for i in range(n)]
+    hidden = [layer[i] and mask.under(*pts[i][:2], thread["id"]) for i in range(n)]
     runs = runs_of(hidden)
     if not runs:
         return front, []
@@ -802,7 +809,7 @@ def make_scene(scene: str) -> dict:
     art = spec["art"]
     clean = art.replace(".jpg", "_clean.jpg")
     mask_name = art.replace(".jpg", "_mask.png")
-    mask = Mask(ASSETS / mask_name).with_scene(ASSETS / art, spec.get("occluders", {}))
+    mask = Mask(ASSETS / mask_name).with_scene(ASSETS / art, spec.get("occluders", {}), spec.get("round", {}))
     if mask.size != SIZE:
         raise ValueError(f"{mask_name}: {mask.size}, not {SIZE}")
     threads = [make_ring(r, i, scene, mask) for i, r in enumerate(s for s in spec["rings"].split(";") if s.strip())]
@@ -822,7 +829,8 @@ def make_scene(scene: str) -> dict:
         "size": list(SIZE), "focus": list(spec["focus"]), "threads": threads,
     }
     if spec.get("occluders"):
-        out["occluders"] = [{"name": name, "points": [pts[i:i + 2] for i in range(0, len(pts), 2)]}
+        out["occluders"] = [{"name": name, "points": [pts[i:i + 2] for i in range(0, len(pts), 2)],
+                             "round": spec.get("round", {}).get(name, [])}
                             for name, pts in spec["occluders"].items()]
     if "spot" in spec:
         head, *rest = spec["spot"].split(";")

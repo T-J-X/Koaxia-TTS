@@ -60,6 +60,8 @@ export function init(stageEl) {
       probe: () => (gpu ? gpu.probe() : { mode: 'image', scene: shown }),
       // A still frame of her speaking at this level (0..1), for the shots of the rest-to-voice range
       voice: (level) => gpu && gpu.showStillVoice(level),
+      // How much of each thread shows in the still frame (tools/shot_app.js checks the threads round her)
+      threads: () => (gpu ? gpu.threadVisibility() : []),
     };
   }
 }
