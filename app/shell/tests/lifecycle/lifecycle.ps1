@@ -185,8 +185,10 @@ $env:KAFKA_APP_TEST_PORT = "$port"
 $env:KAFKA_APP_TEST_SERVER_PYTHONW = $venvPythonw
 $env:KAFKA_APP_TEST_SERVER_ARGS = "`"$stub`" --port $port --info `"$info`""
 $env:KAFKA_APP_TEST_SERVER_DIR = $here
-# Reduced motion: the hero stage stands still (it renders WebGL in software on a runner without a GPU, which
-# kept the browser too busy to answer DevTools); this test is about the app's life, not the stage.
+# TEMPORARY (remove once PR #30 lands): reduced motion keeps the hero stage still. Live, it renders WebGL in
+# software on a runner without a GPU and kept the browser too busy to answer DevTools: a real problem for a
+# player without a usable GPU, fixed on the stage's side in #30. Without this flag the test then also proves
+# the exe stays responsive on a GPU-less machine.
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$cdpPort --force-prefers-reduced-motion"
 Write-Host "exe $Exe, stub port $port, DevTools port $cdpPort, data $dataDir"
 
