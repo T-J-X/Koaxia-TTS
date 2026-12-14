@@ -17,8 +17,11 @@ pub const SERVER_NAME: &str = "KafkaTTS/2.0";
 const MAX_LINE: usize = 65536;
 /// The most headers a request may carry (Python's `_MAXHEADERS`).
 const MAX_HEADERS: usize = 100;
-/// A client that sends nothing for this long while its request is read is dropped.
+/// A client whose request (head and body) has not come whole in this long is dropped.
 pub const READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// A client that takes nothing of an answer for this long is dropped (Python's `Writer.finish` gave up after
+/// 120 s; a socket write that blocks is the same client).
+pub const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Connections served at once; more are closed at once (nothing of ours opens more than a few).
 const MAX_CONNECTIONS: usize = 256;
 
@@ -44,6 +47,8 @@ impl Headers {
 pub struct Request {
     pub method: String,
     pub target: String,
+    /// `HTTP/1.1`, or `HTTP/0.9` for a request line without one.
+    pub version: String,
     pub headers: Headers,
 }
 
@@ -92,7 +97,7 @@ pub fn read_request(reader: &mut impl BufRead) -> Result<Request, BadRequest> {
         return Err(BadRequest(None));
     }
     let words: Vec<&str> = text.split_whitespace().collect();
-    let (method, target) = match words.as_slice() {
+    let (method, target, version) = match words.as_slice() {
         [method, target, version] => {
             let ok = version
                 .strip_prefix("HTTP/")
@@ -109,9 +114,9 @@ pub fn read_request(reader: &mut impl BufRead) -> Result<Request, BadRequest> {
                     format!("Bad request version ({version:?})"),
                 ))));
             }
-            (*method, *target)
+            (*method, *target, *version)
         }
-        [method, target] if *method == "GET" => (*method, *target),
+        [method, target] if *method == "GET" => (*method, *target, "HTTP/0.9"),
         _ => {
             return Err(BadRequest(Some((
                 400,
@@ -155,6 +160,7 @@ pub fn read_request(reader: &mut impl BufRead) -> Result<Request, BadRequest> {
     Ok(Request {
         method: method.to_string(),
         target: target.to_string(),
+        version: version.to_string(),
         headers,
     })
 }
@@ -335,8 +341,32 @@ fn html_escape(text: &str) -> String {
 /// One connection: the request's head, a reader for its body (the bytes after the head), and the socket.
 pub struct Conn {
     pub request: Request,
-    pub reader: BufReader<TcpStream>,
+    pub reader: BufReader<TimedRead>,
     pub stream: TcpStream,
+}
+
+/// Reads a request within one deadline: each read waits at most what is left of it. Once a read has timed out
+/// the connection is not used again for reading (on Windows a socket whose receive timed out is in an
+/// undefined state), and the answer that follows is the last thing written to it.
+pub struct TimedRead {
+    stream: TcpStream,
+    until: std::time::Instant,
+}
+
+impl Read for TimedRead {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let left = self
+            .until
+            .saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the request took too long",
+            ));
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        self.stream.read(buf)
+    }
 }
 
 impl Conn {
@@ -358,6 +388,11 @@ impl Conn {
     pub fn skip_body(&mut self, limit: usize) {
         let length = self.content_length().unwrap_or(0).clamp(0, limit as i64) as u64;
         let _ = io::copy(&mut self.reader.by_ref().take(length), &mut io::sink());
+    }
+
+    /// After the request is read: no more timed reads on this socket (the hang-up watch reads it plainly).
+    pub fn end_of_request(&self) {
+        let _ = self.stream.set_read_timeout(None);
     }
 
     pub fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -408,11 +443,24 @@ pub fn serve(
 
 fn serve_one(stream: TcpStream, handle: &(dyn Fn(Conn) + Send + Sync)) -> io::Result<()> {
     let _ = stream.set_nodelay(true);
-    stream.set_read_timeout(Some(READ_TIMEOUT))?;
-    let mut reader = BufReader::new(stream.try_clone()?);
+    stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
+    let timed = TimedRead {
+        stream: stream.try_clone()?,
+        until: std::time::Instant::now() + READ_TIMEOUT,
+    };
+    let mut reader = BufReader::new(timed);
     let mut writer = stream;
     match read_request(&mut reader) {
         Ok(request) => {
+            // `handle_expect_100` in Python's handler: a client that waits to be asked for its body is asked.
+            if request.version == "HTTP/1.1"
+                && request
+                    .headers
+                    .get("Expect")
+                    .is_some_and(|e| e.eq_ignore_ascii_case("100-continue"))
+            {
+                writer.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
+            }
             handle(Conn {
                 request,
                 reader,
@@ -516,5 +564,39 @@ mod tests {
         assert!(out.ends_with(
             "Content-Type: application/json\r\nContent-Length: 22\r\nConnection: close\r\n\r\n{\"error\": \"not found\"}"
         ));
+    }
+
+    #[test]
+    fn a_client_that_waits_for_100_continue_is_asked_for_its_body() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle: Arc<dyn Fn(Conn) + Send + Sync> = Arc::new(|mut conn: Conn| {
+            let body = conn.read_body(2);
+            let _ = conn.send(&json_response(
+                200,
+                &Json::Str(String::from_utf8_lossy(&body).into()),
+                false,
+            ));
+        });
+        std::thread::spawn(move || {
+            serve(
+                listener,
+                handle,
+                Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            )
+        });
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.write_all(b"POST /x HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 2\r\nExpect: 100-continue\r\n\r\n").unwrap();
+        let mut first = [0u8; 25];
+        s.read_exact(&mut first).unwrap();
+        assert_eq!(&first, b"HTTP/1.1 100 Continue\r\n\r\n");
+        s.write_all(b"ok").unwrap();
+        let mut rest = String::new();
+        s.read_to_string(&mut rest).unwrap();
+        assert!(
+            rest.starts_with("HTTP/1.1 200 OK") && rest.ends_with("\"ok\""),
+            "{rest}"
+        );
     }
 }

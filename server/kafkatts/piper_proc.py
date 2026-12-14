@@ -96,7 +96,8 @@ def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(asctime)s %(levelname)s %(message)s")
     out = os.fdopen(os.dup(1), "wb")
     inp = os.fdopen(os.dup(0), "rb")
-    # Nothing else may write to the frames: what libraries print goes to stderr.
+    # Nothing else may write to the frames: what Python code and native libraries print goes to stderr.
+    os.dup2(2, 1)
     sys.stdout = sys.stderr
     piper = PiperFallback(args.piper)
     piper.load()

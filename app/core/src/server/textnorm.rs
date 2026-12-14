@@ -50,8 +50,34 @@ static SPACES: LazyLock<Regex> = LazyLock::new(|| re(r"\s+"));
 static SPEAKER_CODE: LazyLock<Regex> = LazyLock::new(|| re(r"^\s*\{sp:\d+\}\s*"));
 static SAYABLE: LazyLock<Regex> = LazyLock::new(|| re(r"[A-Za-z0-9\x{C0}-\x{FFFF}]"));
 
+/// `re.sub`, or None when the pattern runs out of backtracking (fancy-regex's limit; its own `replace_all`
+/// would panic, which ends the process).
+pub(crate) fn try_sub(
+    re: &Regex,
+    text: &str,
+    with: impl Fn(&Captures) -> String,
+) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    for caps in re.captures_iter(text) {
+        let caps = caps.ok()?;
+        let m = caps.get(0)?;
+        out.push_str(&text[last..m.start()]);
+        out.push_str(&with(&caps));
+        last = m.end();
+    }
+    out.push_str(&text[last..]);
+    Some(out)
+}
+
+/// `re.sub`: a pattern that runs out of backtracking leaves the text as it was.
 fn sub(re: &Regex, text: &str, with: impl Fn(&Captures) -> String) -> String {
-    re.replace_all(text, |c: &Captures| with(c)).into_owned()
+    try_sub(re, text, with).unwrap_or_else(|| text.to_string())
+}
+
+/// A fixed replacement, as [`sub`].
+fn sub_str(re: &Regex, text: &str, with: &str) -> String {
+    sub(re, text, |_| with.to_string())
 }
 
 fn group<'t>(c: &Captures<'t>, i: usize) -> &'t str {
@@ -59,7 +85,7 @@ fn group<'t>(c: &Captures<'t>, i: usize) -> &'t str {
 }
 
 fn collapse_spaces(text: &str) -> String {
-    SPACES.replace_all(text, " ").into_owned()
+    sub_str(&SPACES, text, " ")
 }
 
 /// Python's `str.strip()`.
@@ -68,12 +94,13 @@ fn py_strip(s: &str) -> &str {
 }
 
 pub fn strip_wow_markup(text: &str) -> String {
-    let text = SPEAKER_CODE.replace(text, "").into_owned();
+    // Anchored at the start: one match at most
+    let text = sub_str(&SPEAKER_CODE, text, "");
     let text = sub(&LINK, &text, |c| group(c, 1).to_string());
-    let text = TEXTURE.replace_all(&text, " ").into_owned();
-    let text = COLOR.replace_all(&text, "").into_owned();
-    let text = COLOR_END.replace_all(&text, "").into_owned();
-    let text = OTHER_ESCAPE.replace_all(&text, " ").into_owned();
+    let text = sub_str(&TEXTURE, &text, " ");
+    let text = sub_str(&COLOR, &text, "");
+    let text = sub_str(&COLOR_END, &text, "");
+    let text = sub_str(&OTHER_ESCAPE, &text, " ");
     let text = text.replace("||", "|");
     sub(&BRACED, &text, |c| {
         let word = group(c, 1).to_lowercase();
@@ -91,8 +118,8 @@ pub fn strip_wow_markup(text: &str) -> String {
 }
 
 pub fn tidy(text: &str) -> String {
-    let text = URL.replace_all(text, " a link ").into_owned();
-    let text = EMOTICON.replace_all(&text, " ").into_owned();
+    let text = sub_str(&URL, text, " a link ");
+    let text = sub_str(&EMOTICON, &text, " ");
     let text = sub(&REPEAT_LETTER, &text, |c| {
         let letter = c.get(1).or_else(|| c.get(2)).map_or("", |m| m.as_str());
         letter.repeat(2)
@@ -248,9 +275,13 @@ fn decode_lexicon(raw: &[u8]) -> Option<String> {
             return None;
         }
         let (pairs, _) = bytes.as_chunks::<2>();
-        let units = pairs
-            .iter()
-            .map(|&p| if be { u16::from_be_bytes(p) } else { u16::from_le_bytes(p) });
+        let units = pairs.iter().map(|&p| {
+            if be {
+                u16::from_be_bytes(p)
+            } else {
+                u16::from_le_bytes(p)
+            }
+        });
         char::decode_utf16(units)
             .collect::<Result<String, _>>()
             .ok()

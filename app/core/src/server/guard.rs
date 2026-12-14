@@ -123,7 +123,9 @@ pub fn refusal(method: &str, route: &str, headers: &Headers) -> Option<(u16, &'s
 
 /// `text` with every file path replaced, so a page cannot read the Windows user name in it.
 pub fn without_paths(text: &str) -> String {
-    PATHS.replace_all(text, "<path>").into_owned()
+    // A pattern that runs out of backtracking leaves nothing a page may not read: the whole text goes.
+    super::textnorm::try_sub(&PATHS, text, |_| "<path>".to_string())
+        .unwrap_or_else(|| "<path>".to_string())
 }
 
 /// The once-a-minute note of refusals.

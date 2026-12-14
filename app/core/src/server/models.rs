@@ -24,6 +24,8 @@ use super::pyjson::{Json, py_round};
 /// The file name endings that count as model weights.
 pub const WEIGHT_EXTENSIONS: &[&str] = &[".safetensors", ".bin", ".pt", ".pth", ".onnx"];
 /// The safety buffer the disk must have free on top of a download.
+/// How far past its stated size a downloaded file may run.
+const SIZE_SLACK: u64 = 64 << 20;
 pub const DISK_HEADROOM_BYTES: u64 = 512 * 1024 * 1024;
 /// What `/hf/download` and `/hf/status` say (as "reason" and "error_kind") when a model needs a Hugging Face
 /// login.
@@ -292,7 +294,9 @@ pub fn validate_hf_repo(repo: &str) -> Result<String, String> {
             "invalid Hugging Face repo '{repo}' (expected <owner>/<repo>)"
         ));
     };
-    if owner.contains("..") || name.contains("..") || owner == "." || name == "." {
+    // A name ending in "." is another folder's name on Windows, which drops trailing dots (and Hugging Face
+    // allows none).
+    if owner.contains("..") || name.contains("..") || owner.ends_with('.') || name.ends_with('.') {
         return Err(format!("unsafe Hugging Face repo '{repo}'"));
     }
     Ok(clean.to_string())
@@ -1937,7 +1941,7 @@ impl ModelManager {
             part_name.push(".part");
             let tmp = target.with_file_name(part_name);
             self.set_progress(None, format!("Downloading {rel} ({idx}/{count})"));
-            let fetched = self.fetch_file(spec, rel, &url, &tmp, &target, &mut done, total);
+            let fetched = self.fetch_file(spec, rel, &url, &tmp, &target, &mut done, total, want);
             if fetched.is_err() {
                 let _ = fs::remove_file(&tmp);
             }
@@ -1956,6 +1960,7 @@ impl ModelManager {
         target: &Path,
         done: &mut i128,
         total: i128,
+        want: i64,
     ) -> Result<(), HfError> {
         let mut resp = hf_http::get(url, FILE_TIMEOUT).map_err(HfError::from_http)?;
         if matches!(resp.status(), 401 | 403) {
@@ -1971,6 +1976,7 @@ impl ModelManager {
         {
             let mut out = fs::File::create(tmp)?;
             let mut buf = vec![0u8; CHUNK];
+            let mut written: u64 = 0;
             loop {
                 if self.cancelled() {
                     return Err(HfError::Cancelled);
@@ -1985,6 +1991,14 @@ impl ModelManager {
                 }
                 if self.cancelled() {
                     return Err(HfError::Cancelled);
+                }
+                written += n as u64;
+                // A file far larger than Hugging Face said it is (a lying server) would get past the disk space
+                // check: a size off by a little is let through, as Python lets any through.
+                if want > 0 && written > want as u64 + SIZE_SLACK {
+                    return Err(HfError::Invalid(format!(
+                        "{rel} is larger than Hugging Face said ({want} bytes)"
+                    )));
                 }
                 out.write_all(&buf[..n])?;
                 *done += n as i128;

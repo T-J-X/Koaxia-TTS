@@ -180,10 +180,38 @@ impl Drop for Writer {
     }
 }
 
+/// Reads `sock` to its end on a thread of its own: each chunk as it comes, an empty one at the end, or the error.
+fn read_on_a_thread(mut sock: TcpStream) -> mpsc::Receiver<io::Result<Vec<u8>>> {
+    let (tx, rx) = mpsc::channel();
+    let _ = std::thread::Builder::new()
+        .name("kafkatts-relay".into())
+        .spawn(move || {
+            let mut buf = vec![0u8; 65536];
+            loop {
+                match sock.read(&mut buf) {
+                    Ok(n) => {
+                        if tx.send(Ok(buf[..n].to_vec())).is_err() || n == 0 {
+                            return;
+                        }
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) => {
+                        let _ = tx.send(Err(e));
+                        return;
+                    }
+                }
+            }
+        });
+    rx
+}
+
 /// Watches the client's side of the connection: the bridge sends nothing after its request, so input ending
 /// (or failing) means it hung up.
 fn watch_hangup(conn: &Conn) -> Arc<AtomicBool> {
     let gone = Arc::new(AtomicBool::new(false));
+    // Plain blocking reads, no timeout: on Windows a receive that times out leaves the socket undefined, and
+    // this one carries the audio. The read ends when the client closes or the line's end shuts the socket.
+    conn.end_of_request();
     if let Ok(mut s) = conn.stream.try_clone() {
         let g = gone.clone();
         let _ = std::thread::Builder::new()
@@ -306,7 +334,18 @@ impl Supervisor {
         } else if self.piper.state() == "ready" {
             "piper"
         } else {
+            self.restart_piper_if_needed();
             "none"
+        }
+    }
+
+    /// A Piper process that ended (between lines, or in one) is started again, one start at a time.
+    fn restart_piper_if_needed(&self) {
+        if self.piper.needs_restart() {
+            let piper = self.piper.clone();
+            let _ = std::thread::Builder::new()
+                .name("kafkatts-piper".into())
+                .spawn(move || piper.load());
         }
     }
 
@@ -1059,12 +1098,7 @@ impl Supervisor {
             Said::Failed(why) => {
                 self.log
                     .error(&format!("line {shown} failed in Piper: {why}"));
-                if self.piper.needs_restart() {
-                    let piper = self.piper.clone();
-                    let _ = std::thread::Builder::new()
-                        .name("kafkatts-piper".into())
-                        .spawn(move || piper.load());
-                }
+                self.restart_piper_if_needed();
             }
         }
         writer.finish();
@@ -1101,13 +1135,17 @@ impl Supervisor {
         if let Err(e) = sock.write_all(&request) {
             return (format!("no answer: {e}"), false);
         }
-        let _ = sock.set_read_timeout(Some(self.t.look.max(Duration::from_millis(1))));
+        // The worker's answer is read on a thread of its own with plain blocking reads (no socket timeouts, which
+        // leave a socket undefined on Windows); this loop waits on it at most `look` at a time.
+        let chunks = match sock.try_clone() {
+            Ok(r) => read_on_a_thread(r),
+            Err(e) => return (format!("no answer: {e}"), false),
+        };
         let mut writer: Option<Writer> = None;
         let mut head_done = false;
         let mut data: Vec<u8> = Vec::new();
         let mut end = FrameEnd::default();
         let mut last = Instant::now();
-        let mut buf = vec![0u8; 65536];
         let outcome = loop {
             let now = Instant::now();
             if writer.is_none() && now.duration_since(started) > self.t.first_audio {
@@ -1127,19 +1165,13 @@ impl Supervisor {
             if !alive {
                 break "stopped".into();
             }
-            let (chunk, why): (&[u8], String) = match sock.read(&mut buf) {
-                Ok(n) => (&buf[..n], "it closed the line".into()),
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        io::ErrorKind::WouldBlock
-                            | io::ErrorKind::TimedOut
-                            | io::ErrorKind::Interrupted
-                    ) =>
-                {
-                    continue;
+            let (chunk, why): (Vec<u8>, String) = match chunks.recv_timeout(self.t.look) {
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    (Vec::new(), "it closed the line".into())
                 }
-                Err(e) => (&[][..], e.to_string()),
+                Ok(Ok(c)) => (c, "it closed the line".into()),
+                Ok(Err(e)) => (Vec::new(), e.to_string()),
             };
             if chunk.is_empty() {
                 if writer.is_some() {
@@ -1151,9 +1183,9 @@ impl Supervisor {
             }
             last = Instant::now();
             let chunk: Vec<u8> = if head_done {
-                chunk.to_vec()
+                chunk
             } else {
-                data.extend_from_slice(chunk);
+                data.extend_from_slice(&chunk);
                 let Some(at) = data.windows(4).position(|w| w == b"\r\n\r\n") else {
                     continue;
                 };
@@ -1192,6 +1224,8 @@ impl Supervisor {
                 break "said".into();
             }
         };
+        // Ends the reading thread's blocked read.
+        let _ = sock.shutdown(Shutdown::Both);
         let headers_sent = writer.is_some();
         if let Some(mut w) = writer {
             w.finish();
