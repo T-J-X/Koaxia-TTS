@@ -1,0 +1,358 @@
+<#
+.SYNOPSIS
+  The clean reinstall of Alpha 0.13.0 over a simulated 0.12.2 install, on Windows PowerShell 5.1, with the real
+  True Kafka TTS.exe. Run by the windows job of .github/workflows/app.yml (it needs administrator rights, as CI
+  runners have, and makes and removes its own tasks, shortcuts and registry keys).
+
+.DESCRIPTION
+  The 0.12.2 install as it was left on players' PCs: its server task with a logon trigger and a 5-minute repeat, its
+  Python tray task, the tray as a pair of venv pythonw processes, helper-ui.ps1 running, an older exe running, the
+  server and its worker, every older shortcut, the voice registered, voice models of two engines, an edited
+  lexicon, the quit flag and the restarts record. Then the steps install.ps1 runs for the app (the same common.ps1
+  functions: Remove-EarlierKits, Install-AppExe, Register-ServerTask, New-AppShortcut, Register-StudioTrayTask).
+  Checked: exactly one app process, two tasks with the new definitions and no 5-minute trigger, the old
+  shortcuts gone and the new one pointing at the exe with the app's id, the models and the player's settings in
+  place, the old code gone; a second reinstall (0.13 over 0.13) closes the app through its exit event and keeps
+  the venv; uninstall.ps1 removes the exe, its shortcut and both tasks. Exits 1 on any failure.
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File install\tests\reinstall_checks.ps1 -Exe "C:\a\True Kafka TTS.exe"
+#>
+param(
+    [Parameter(Mandatory = $true)][string]$Exe,
+    [string]$Python = 'python'
+)
+$ErrorActionPreference = 'Stop'
+$install = Split-Path $PSScriptRoot -Parent
+$Exe = (Resolve-Path -LiteralPath $Exe).Path
+$failed = 0
+function Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
+    if ($Ok) { Write-Host "ok    $Name" } else { Write-Host "FAIL  $Name $Detail" -ForegroundColor Red; $script:failed++ }
+}
+
+. (Join-Path $install 'common.ps1')
+
+$root = if (Test-Path 'D:\') { 'D:\kafka_reinstall' } else { Join-Path ([IO.Path]::GetTempPath()) 'kafka_reinstall' }
+$dir = Join-Path $root 'KafkaTTS'
+$kit = Join-Path $root 'kit'
+$oldApp = Join-Path $root 'old\True Kafka TTS.exe'
+$user = "$env:USERDOMAIN\$env:USERNAME"
+$data = Join-Path $env:LOCALAPPDATA 'KafkaTTS'
+$programs = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) $StartMenuFolderName
+$desktop = [Environment]::GetFolderPath('CommonDesktopDirectory')
+$hkcu = 'HKCU:\SOFTWARE\KafkaTTS'
+$savedName = Get-RegValue $hkcu 'PlayerName'
+$tokenKey = 'KafkaTTS_ReinstallTest'
+$token = "$VoicesTokens\$tokenKey"
+$classKey = "HKLM:\SOFTWARE\Classes\CLSID\$Clsid"
+
+function Get-Ours {
+    # Every process this test started or the app started, by its folder (a test may end only its own)
+    @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+        "$($_.CommandLine)$($_.ExecutablePath)" -like "*$root*" -or
+        ($AppImageNames -contains "$($_.Name)")
+    })
+}
+function Stop-Ours {
+    foreach ($p in @(Get-Ours)) { try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch { } }
+    Start-Sleep -Milliseconds 500
+}
+function Remove-Tasks {
+    foreach ($t in $TaskName, $TrayTaskName) { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue }
+}
+function New-Lnk([string]$Path, [string]$Target, [string]$Arguments = '') {
+    New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
+    $l = (New-Object -ComObject WScript.Shell).CreateShortcut($Path)
+    $l.TargetPath = $Target
+    $l.Arguments = $Arguments
+    $l.Save()
+}
+function Get-AppProcesses {
+    # The app itself: True Kafka TTS.exe, not its speak mode
+    @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+        ($AppImageNames -contains "$($_.Name)") -and "$($_.CommandLine)" -notmatch '--speak' })
+}
+function Wait-Until([scriptblock]$Condition, [int]$Seconds) {
+    $until = (Get-Date).AddSeconds($Seconds)
+    while (-not (& $Condition) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 500 }
+    return [bool](& $Condition)
+}
+function Write-Stub([string]$Path, [string]$Text) {
+    New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
+    [IO.File]::WriteAllText($Path, $Text)
+}
+function New-Venv([string]$Kit) {
+    $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    & $Python -m venv (Join-Path $dir 'venv') 2>&1 | Out-Null
+    $ErrorActionPreference = $saved
+    Set-Content -LiteralPath (Join-Path $dir 'venv\.kafka-ok') -Value "installed 2026-12-01T10:00:00, kit $Kit"
+}
+
+Stop-Ours
+Remove-Tasks
+Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+try {
+    # ---- The 0.12.2 install, as players have it --------------------------------------------------------------
+    New-Item -ItemType Directory -Force -Path $dir, $kit, (Split-Path $oldApp), $data | Out-Null
+    New-Venv 'kit-v0.12.2 (fe8886b)'
+    $pythonw = Join-Path $dir 'venv\Scripts\pythonw.exe'
+    $sleeper = "import time`nwhile True:`n    time.sleep(1)`n"
+    Write-Stub (Join-Path $dir 'server\kafka_server.py') $sleeper
+    Write-Stub (Join-Path $dir 'server\kafkatts\httpd.py') '# old code'
+    Write-Stub (Join-Path $dir 'server\lexicon.default.txt') "Kafka KAHF-kah`n"
+    Write-Stub (Join-Path $dir 'server\lexicon.txt') "Kafka KAHF-kah`nArthas AR-thus`n"
+    Write-Stub (Join-Path $dir 'install\install.ps1') '# an older kit copied its install folder'
+    Write-Stub (Join-Path $dir 'kafka_tray.py') $sleeper
+    Write-Stub (Join-Path $dir 'helper-ui.ps1') 'Start-Sleep -Seconds 900'
+    Write-Stub (Join-Path $dir 'start-server.cmd') '@echo off'
+    # A junction inside the old server folder: removing the folder must not follow it.
+    $outsideFile = Join-Path $root 'outside\precious.txt'
+    Write-Stub $outsideFile 'not the kit'
+    New-Item -ItemType Junction -Path (Join-Path $dir 'server\linked') -Target (Join-Path $root 'outside') | Out-Null
+    Write-Stub (Join-Path $dir 'notkit\server\keep.txt') 'someone else'
+    Write-Stub (Join-Path $dir 'kit-version.txt') 'kit-v0.12.2 (fe8886b)'
+    $models = @{}
+    foreach ($m in 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors', 'models\Another-Engine--voice\weights.bin',
+                   'piper\en_US-kafka-medium.onnx', 'refs\kafka_ref_clean.wav') {
+        $bytes = New-Object byte[] 65536
+        (New-Object Random 7).NextBytes($bytes)
+        New-Item -ItemType Directory -Force -Path (Split-Path (Join-Path $dir $m)) | Out-Null
+        [IO.File]::WriteAllBytes((Join-Path $dir $m), $bytes)
+        $models[$m] = (Get-FileHash -LiteralPath (Join-Path $dir $m)).Hash
+    }
+    $downloaded = Join-Path $data 'models\reinstall-test--engine\weights.bin'
+    Write-Stub $downloaded 'a model the Models tab downloaded'
+    Write-Stub (Join-Path $data 'voice-settings.json') '{"idle_unload_minutes": 10}'
+    Write-Stub (Join-Path $data 'app-quit.flag') 'quit'
+    Write-Stub (Join-Path $data 'restarts.txt') '1'
+    Copy-Item -LiteralPath $Exe $oldApp
+    Confirm-Key $hkcu
+    Set-ItemProperty $hkcu -Name 'PlayerName' -Value 'Reinstall Test'
+    Confirm-Key "$classKey\InprocServer32"
+    Set-ItemProperty "$classKey\InprocServer32" -Name '(default)' -Value (Join-Path $dir 'kafka_sapi.dll')
+    Confirm-Key $token
+    Set-ItemProperty $token -Name 'CLSID' -Value $Clsid
+
+    # 0.12.2's tasks: the server at logon and every 5 minutes, the Python tray at logon
+    $serverAction = New-ScheduledTaskAction -Execute $pythonw -Argument "`"$(Join-Path $dir 'server\kafka_server.py')`"" -WorkingDirectory (Join-Path $dir 'server')
+    $triggers = @((New-ScheduledTaskTrigger -AtLogOn -User $user),
+                  (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(30) -RepetitionInterval (New-TimeSpan -Minutes 5)))
+    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+    Register-ScheduledTask -TaskName $TaskName -Action $serverAction -Trigger $triggers -Principal $principal -Force | Out-Null
+    $trayAction = New-ScheduledTaskAction -Execute $pythonw -Argument "`"$(Join-Path $dir 'kafka_tray.py')`"" -WorkingDirectory $dir
+    Register-ScheduledTask -TaskName $TrayTaskName -Action $trayAction -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $user) -Principal $principal -Force | Out-Null
+    $five = @((Get-ScheduledTask -TaskName $TaskName).Triggers | Where-Object { $_.Repetition -and "$($_.Repetition.Interval)" -eq 'PT5M' })
+    Check 'setup: the old server task repeats every 5 minutes' ($five.Count -eq 1)
+
+    # Every older shortcut
+    $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    New-Lnk (Join-Path $programs 'Kafka voice tray.lnk') $pythonw "`"$(Join-Path $dir 'kafka_tray.py')`""
+    New-Lnk (Join-Path $programs 'True Kafka Voice Studio.lnk') $psExe "-File `"$(Join-Path $dir 'helper-ui.ps1')`""
+    New-Lnk (Join-Path $programs 'True Kafka TTS.lnk') $psExe "-File `"$(Join-Path $dir 'helper-ui.ps1')`""
+    New-Lnk (Join-Path $programs 'Kafka voice guide.lnk') (Join-Path $dir 'tutorial.html')
+    New-Lnk (Join-Path $desktop 'Test Kafka Voice.lnk') (Join-Path $dir 'Test Kafka Voice.cmd')
+    New-Lnk (Join-Path $desktop 'Kafka Doctor.lnk') (Join-Path $dir 'Kafka Doctor.cmd')
+
+    # What runs: helper-ui.ps1, the tray pair (the venv's pythonw and the interpreter it starts), the server and
+    # its worker, and an older exe in another folder
+    Start-Process -FilePath $psExe -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $dir 'helper-ui.ps1')`""
+    Start-Process -FilePath $pythonw -ArgumentList "`"$(Join-Path $dir 'kafka_tray.py')`""
+    Start-Process -FilePath $pythonw -ArgumentList "`"$(Join-Path $dir 'server\kafka_server.py')`""
+    Start-Process -FilePath $pythonw -ArgumentList "`"$(Join-Path $dir 'server\kafka_server.py')`"", '--worker'
+    Start-Process -FilePath $oldApp -ArgumentList '--minimized'
+    $running = Wait-Until { @(Get-TrayProcesses).Count -ge 2 -and @(Get-KafkaServerProcesses).Count -ge 2 -and @(Get-VoiceStudioProcesses).Count -ge 2 } 30
+    Check 'setup: helper-ui.ps1, the tray pair, the server, its worker and an older exe run' $running `
+        "(app $(@(Get-VoiceStudioProcesses).Count), tray $(@(Get-TrayProcesses).Count), server $(@(Get-KafkaServerProcesses).Count))"
+    Start-Sleep -Seconds 3   # the older exe sets up its exit event
+
+    # The kit's pins name PyTorch and the voice packages, which a runner does not have: here the pins are what this
+    # venv has (pip's version), so it stands for a venv that matches; a stale pin is checked below.
+    $pipProbe = 'import importlib.metadata as m; print(m.version(''pip''))'
+    $pipSaid = @(& (Join-Path $dir 'venv\Scripts\python.exe') -c $pipProbe)
+    $pipVersion = ([string]($pipSaid | Select-Object -Last 1)).Trim()
+    $VenvPins = [ordered]@{ 'pip' = $pipVersion }
+
+    # ---- The clean reinstall: the steps install.ps1 runs ---------------------------------------------------
+    New-Item -ItemType Directory -Force -Path (Join-Path $kit 'app') | Out-Null
+    Copy-Item -LiteralPath $Exe (Join-Path $kit "app\$AppExeName")
+    Set-StrictMode -Version 2   # as install.ps1 runs
+    try { $wasOpen = Remove-EarlierKits -InstallDir $dir -User $user; $why = '' } catch { $wasOpen = $null; $why = "$_" }
+    Set-StrictMode -Off
+    Check 'Remove-EarlierKits runs in strict mode and says the app was open' ($wasOpen -eq $true) $why
+    Check 'no helper-ui.ps1, no Python tray, no server or worker, no older exe' (
+        @(Get-TrayProcesses).Count -eq 0 -and @(Get-KafkaServerProcesses).Count -eq 0 -and @(Get-VoiceStudioProcesses).Count -eq 0)
+    Check 'the old tasks are gone' (@(Get-ScheduledTask -TaskName 'KafkaTTS*' -ErrorAction SilentlyContinue).Count -eq 0)
+    $oldNames = @('Kafka voice tray.lnk', 'True Kafka Voice Studio.lnk', 'True Kafka TTS.lnk', 'Kafka voice guide.lnk' | ForEach-Object { Join-Path $programs $_ }) +
+                @('Test Kafka Voice.lnk', 'Kafka Doctor.lnk' | ForEach-Object { Join-Path $desktop $_ })
+    $leftLinks = @($oldNames | Where-Object { Test-Path -LiteralPath $_ })
+    Check 'every older shortcut is gone' ($leftLinks.Count -eq 0) ($leftLinks -join ', ')
+    Check 'the old code is gone: install\ and start-server.cmd' (-not (Test-Path (Join-Path $dir 'install')) -and -not (Test-Path (Join-Path $dir 'start-server.cmd')))
+    Check 'a whole Python environment with the pinned packages is kept (nothing runs from it now)' (Test-Path (Join-Path $dir 'venv\Scripts\python.exe'))
+    Check 'a junction inside the old code is removed as a link: what it points at stays' (Test-Path -LiteralPath $outsideFile)
+    Check "a folder that only shares a name with the kit's is left alone" (Test-Path -LiteralPath (Join-Path $dir 'notkit\server\keep.txt'))
+    $serverLeft = @(Get-ChildItem -LiteralPath (Join-Path $dir 'server') -Force | ForEach-Object { $_.Name } | Sort-Object)
+    Check 'server\ keeps only the lexicon' (($serverLeft -join ',') -eq 'lexicon.default.txt,lexicon.txt') ($serverLeft -join ',')
+    Check 'the lexicon edit is kept' ((Get-Content -LiteralPath (Join-Path $dir 'server\lexicon.txt') -Raw) -match 'Arthas AR-thus')
+    $changed = @($models.Keys | Where-Object { -not (Test-Path (Join-Path $dir $_)) -or (Get-FileHash -LiteralPath (Join-Path $dir $_)).Hash -ne $models[$_] })
+    Check 'the voice models of both engines, Piper and the reference clip are in place' ($changed.Count -eq 0) ($changed -join ', ')
+    Check 'the models the app downloaded and the server settings are kept' ((Test-Path $downloaded) -and (Test-Path (Join-Path $data 'voice-settings.json')))
+    Check 'the quit flag and the restarts record are gone' (-not (Test-Path (Join-Path $data 'app-quit.flag')) -and -not (Test-Path (Join-Path $data 'restarts.txt')))
+    Check "the player's name is kept" ((Get-RegValue $hkcu 'PlayerName') -eq 'Reinstall Test')
+    Check "the voice stays registered until install.ps1 step 5 makes it again (a stop before that leaves WoW a voice)" ((Test-Path $token) -and (Test-Path $classKey))
+    Remove-KitVoiceRegistration   # as install.ps1 step 5 does first
+    Check "the voice's registration is gone, made fresh by step 5" (-not (Test-Path $token) -and -not (Test-Path $classKey))
+
+    # Then install.ps1 copies the app, makes the venv and the server again, and registers the tasks
+    $appExe = Install-AppExe -Kit $kit -InstallDir $dir
+    Check 'Install-AppExe copies the app into the install folder' ($appExe -eq (Join-Path $dir $AppExeName) -and (Test-Path -LiteralPath $appExe))
+    New-Venv 'kit-v0.13.0 (abc1234)'
+    Write-Stub (Join-Path $dir 'server\kafka_server.py') $sleeper
+    Register-ServerTask -Task $TaskName -Pythonw $pythonw -ServerArgs @("`"$(Join-Path $dir 'server\kafka_server.py')`"") -WorkingDirectory (Join-Path $dir 'server') -User $user
+    $lnk = New-AppShortcut -InstallDir $dir -AppExe $appExe
+    Register-StudioTrayTask -Task $TrayTaskName -Exe $appExe -User $user
+    Start-ScheduledTask -TaskName $TrayTaskName
+    $byTask = Wait-Until { @(Get-AppProcesses).Count -ge 1 } 30
+    if (-not $byTask) {
+        Write-Host 'note: the logon task did not start the app here (no interactive session on this runner): starting it as the task would'
+        Start-Process -FilePath $appExe -ArgumentList '--minimized' -WorkingDirectory $dir
+        [void](Wait-Until { @(Get-AppProcesses).Count -ge 1 } 30)
+    }
+    Start-Sleep -Seconds 3
+    # A second start (the Start menu, or the installer opening it again) only shows the first
+    $second = Start-Process -FilePath $appExe -WorkingDirectory $dir -PassThru
+    [void]$second.WaitForExit(20000)
+    Start-Sleep -Seconds 2
+    $apps = @(Get-AppProcesses)
+    Check 'exactly one app process, the installed exe' ($apps.Count -eq 1 -and "$($apps[0].ExecutablePath)" -eq $appExe) `
+        (@($apps | ForEach-Object { "$($_.ProcessId) $($_.ExecutablePath) $($_.CommandLine)" }) -join '; ')
+    Check 'a second start ends at once' ($second.HasExited)
+
+    $tasks = @(Get-ScheduledTask -TaskName 'KafkaTTS*' -ErrorAction SilentlyContinue)
+    Check 'exactly two tasks' ($tasks.Count -eq 2) (@($tasks | ForEach-Object { $_.TaskName }) -join ', ')
+    $server = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    $tray = Get-ScheduledTask -TaskName $TrayTaskName -ErrorAction SilentlyContinue
+    # A task with no trigger can hand back $null for its list: what is counted is the triggers that are there.
+    # @() round the whole if: a single trigger would come back bare, and a CimInstance has no Count in PowerShell 5.1
+    $serverTriggers = @(if ($server) { $server.Triggers | Where-Object { $_ } })
+    $serverAction = if ($server) { @($server.Actions | Where-Object { $_ })[0] } else { $null }
+    $serverExe = if ($serverAction) { "$($serverAction.Execute)".Trim([char]34) } else { '' }
+    $serverArgs = if ($serverAction) { "$($serverAction.Arguments)" } else { '' }
+    $serverCount = $serverTriggers.Count
+    Check 'the server task has no trigger and runs the server' ($serverCount -eq 0 -and $serverExe -eq $pythonw -and $serverArgs -like '*kafka_server.py*') `
+        "(triggers $serverCount; runs [$serverExe] [$serverArgs])"
+    $trayTriggers = @(if ($tray) { $tray.Triggers | Where-Object { $_ } })
+    $trayAction = if ($tray) { @($tray.Actions | Where-Object { $_ })[0] } else { $null }
+    $trayExe = if ($trayAction) { "$($trayAction.Execute)".Trim([char]34) } else { '' }
+    $trayArgs = if ($trayAction) { "$($trayAction.Arguments)" } else { '' }
+    $trayKinds = @($trayTriggers | ForEach-Object { "$($_.CimClass.CimClassName)" }) -join ', '
+    Check 'the tray task starts the exe --minimized at logon' ($trayTriggers.Count -eq 1 -and $trayKinds -eq 'MSFT_TaskLogonTrigger' -and
+        $trayExe -eq $appExe -and $trayArgs -eq '--minimized') "(triggers: $trayKinds; runs [$trayExe] [$trayArgs])"
+    $repeats = @($tasks | ForEach-Object { @($_.Triggers) } | Where-Object { $_ -and $_.Repetition -and "$($_.Repetition.Interval)" })
+    Check 'no trigger repeats (no 5-minute trigger)' ($repeats.Count -eq 0)
+    $shell = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+    Check 'the Start menu entry opens the exe' ($shell.TargetPath -eq $appExe -and -not $shell.Arguments)
+    $appId = try { Get-ShortcutAppId $lnk } catch { "error: $_" }
+    Check "the Start menu entry carries the app's AppUserModelID" ($appId -eq $AppUserModelId) "got '$appId'"
+    Check 'the WebView2 Runtime is found on this runner' (Test-WebView2Runtime)
+
+    # ---- A second reinstall (0.13 over 0.13): the exit event closes the app; the venv stays --------------------
+    # app.log is the app's own: the line the older exe wrote in the first pass must not count here.
+    Remove-Item -LiteralPath (Join-Path $data 'app.log') -Force
+    Check 'app.log starts empty for the second pass' (-not (Test-Path (Join-Path $data 'app.log')))
+    # Stop-VoiceStudio first (as Remove-EarlierKits starts): the exit event, and no quit flag left by it
+    Set-StrictMode -Version 2
+    try { $wasOpen = Stop-VoiceStudio; $why = '' } catch { $wasOpen = $null; $why = "$_" }
+    Set-StrictMode -Off
+    $log = Get-Content -LiteralPath (Join-Path $data 'app.log') -Raw -ErrorAction SilentlyContinue
+    Check 'the app closed through its exit event (polite: no quit flag)' ($wasOpen -eq $true -and "$log" -match 'closing for the installer' -and
+        -not (Test-Path (Join-Path $data 'app-quit.flag'))) "$why app.log: $log"
+    Set-StrictMode -Version 2
+    try { [void](Remove-EarlierKits -InstallDir $dir -User $user); $why = '' } catch { $why = "$_" }
+    Set-StrictMode -Off
+    Check 'a second reinstall leaves no app running' (-not $why -and @(Get-AppProcesses).Count -eq 0) $why
+    Check 'the venv is kept again' (Test-Path (Join-Path $dir 'venv\Scripts\python.exe'))
+    # Half made (no marker), or made from an interpreter that has gone: removed and made again by the install
+    Copy-Item -LiteralPath (Join-Path $dir 'venv') (Join-Path $root 'half-venv') -Recurse
+    Remove-Item -LiteralPath (Join-Path $root 'half-venv\.kafka-ok')
+    Copy-Item -LiteralPath (Join-Path $dir 'venv') (Join-Path $root 'orphan-venv') -Recurse
+    Set-Content -LiteralPath (Join-Path $root 'orphan-venv\pyvenv.cfg') -Value 'home = C:\no\such\python'
+    $pinned = $VenvPins
+    $VenvPins = [ordered]@{ 'pip' = '0.0.1' }
+    $stale = Test-KeptVenv (Join-Path $dir 'venv')
+    $VenvPins = $pinned
+    Check 'Test-KeptVenv: a venv whose packages are not the pins is not kept' (-not $stale)
+    Check 'Test-KeptVenv: whole yes; half made, orphaned and missing no' ((Test-KeptVenv (Join-Path $dir 'venv')) -and
+        -not (Test-KeptVenv (Join-Path $root 'half-venv')) -and -not (Test-KeptVenv (Join-Path $root 'orphan-venv')) -and
+        -not (Test-KeptVenv (Join-Path $root 'no-venv')))
+    $half = Join-Path $root 'half'
+    New-Item -ItemType Directory -Force -Path $half | Out-Null
+    Write-Stub (Join-Path $half 'kit-version.txt') 'kit-v0.12.2'   # the kit's folder
+    Copy-Item -LiteralPath (Join-Path $root 'half-venv') (Join-Path $half 'venv') -Recurse
+    Remove-KitCode $half
+    Check 'Remove-KitCode removes a half-made venv' (-not (Test-Path (Join-Path $half 'venv')))
+    # A whole venv whose packages are not this kit's pins (an older kit's) is replaced, as get-kafka.ps1's full kit does
+    $staleDir = Join-Path $root 'stale'
+    New-Item -ItemType Directory -Force -Path $staleDir | Out-Null
+    Copy-Item -LiteralPath (Join-Path $dir 'venv') (Join-Path $staleDir 'venv') -Recurse
+    $pinned = $VenvPins
+    $VenvPins = [ordered]@{ 'pip' = '0.0.1' }
+    Remove-KitCode $staleDir
+    $VenvPins = $pinned
+    Check 'Remove-KitCode removes a whole venv whose packages are not the pins' (-not (Test-Path (Join-Path $staleDir 'venv')))
+    # A shortcut name reached through a junction in a Start menu folder is not followed
+    $trap = Join-Path $root 'trap'
+    Write-Stub (Join-Path $trap 'Kafka Doctor.lnk') 'not a shortcut of ours'
+    $linked = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'KafkaTTS-ReinstallTest'
+    New-Item -ItemType Junction -Path $linked -Target $trap | Out-Null
+    # A server\ that is a junction (to someone's own folder) and a venv\ of the player's own are left alone
+    $own = Join-Path $root 'own'
+    Write-Stub (Join-Path $root 'elsewhere\kafka_server.py') 'a developer checkout'
+    Write-Stub (Join-Path $root 'elsewhere\work.py') 'theirs'
+    New-Item -ItemType Directory -Force -Path $own | Out-Null
+    New-Item -ItemType Junction -Path (Join-Path $own 'server') -Target (Join-Path $root 'elsewhere') | Out-Null
+    Write-Stub (Join-Path $own 'venv\pyvenv.cfg') 'home = C:\Python312'
+    Remove-KitCode $own
+    Check 'Remove-KitCode leaves a server\ junction and what it points at' ((Test-Path (Join-Path $root 'elsewhere\work.py')) -and (Test-Path (Join-Path $own 'server')))
+    Check "Remove-KitCode leaves a venv that is not beside the kit's files" (Test-Path (Join-Path $own 'venv\pyvenv.cfg'))
+    [IO.Directory]::Delete((Join-Path $own 'server'), $false)
+    Check 'Test-LinkPath: a junction is a link, a folder is not' ((Test-LinkPath $linked) -and -not (Test-LinkPath $trap))
+    Check 'Test-NoReparsePoint: a path through a junction is refused' (-not (Test-NoReparsePoint (Join-Path $linked 'Kafka Doctor.lnk')) -and
+        (Test-NoReparsePoint (Join-Path $trap 'Kafka Doctor.lnk')))
+    [IO.Directory]::Delete($linked, $false)
+
+    # ---- Uninstall: the exe, its shortcut and both tasks go ---------------------------------------------------
+    $appExe = Install-AppExe -Kit $kit -InstallDir $dir
+    [void](New-AppShortcut -InstallDir $dir -AppExe $appExe)
+    Register-StudioTrayTask -Task $TrayTaskName -Exe $appExe -User $user
+    Register-ServerTask -Task $TaskName -Pythonw $pythonw -ServerArgs @("`"$(Join-Path $dir 'server\kafka_server.py')`"") -WorkingDirectory (Join-Path $dir 'server') -User $user
+    Start-Process -FilePath $appExe -ArgumentList '--minimized' -WorkingDirectory $dir
+    [void](Wait-Until { @(Get-AppProcesses).Count -ge 1 } 30)
+    Confirm-Key $SettingsKey
+    Set-ItemProperty $SettingsKey -Name 'InstallDir' -Value $dir
+    Set-ItemProperty $SettingsKey -Name 'TokenKey' -Value $tokenKey
+    $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $install 'uninstall.ps1') -KeepFiles 2>&1 | ForEach-Object { "$_" }) -join "`n"
+    $ErrorActionPreference = $saved
+    Write-Host ($out -split "`n" | Select-Object -Last 12 | Out-String)
+    Check 'uninstall: no app process' (@(Get-AppProcesses).Count -eq 0)
+    Check 'uninstall: the exe is gone (even with -KeepFiles)' (-not (Test-Path -LiteralPath $appExe))
+    Check 'uninstall: both tasks are gone' (@(Get-ScheduledTask -TaskName 'KafkaTTS*' -ErrorAction SilentlyContinue).Count -eq 0)
+    Check 'uninstall: the Start menu entry is gone' (-not (Test-Path -LiteralPath $lnk))
+    Check 'uninstall -KeepFiles: the models stay' (Test-Path (Join-Path $dir 'models\Another-Engine--voice\weights.bin'))
+} finally {
+    Set-StrictMode -Off
+    Stop-Ours
+    Remove-Tasks
+    foreach ($l in 'Kafka voice tray.lnk', 'True Kafka Voice Studio.lnk', 'True Kafka TTS.lnk', 'Kafka voice guide.lnk') {
+        Remove-Item -LiteralPath (Join-Path $programs $l) -Force -ErrorAction SilentlyContinue
+    }
+    Remove-Item -LiteralPath $programs -Recurse -Force -ErrorAction SilentlyContinue
+    foreach ($l in 'Test Kafka Voice.lnk', 'Kafka Doctor.lnk') { Remove-Item -LiteralPath (Join-Path $desktop $l) -Force -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath $token, $classKey, $SettingsKey -Recurse -Force -ErrorAction SilentlyContinue
+    if ($null -ne $savedName) { Set-ItemProperty $hkcu -Name 'PlayerName' -Value $savedName } else { Remove-ItemProperty $hkcu -Name 'PlayerName' -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath (Join-Path $data 'models\reinstall-test--engine') -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+}
+if ($failed) { Write-Host "$failed check(s) failed" -ForegroundColor Red; exit 1 }
+Write-Host 'all reinstall checks passed'
+exit 0

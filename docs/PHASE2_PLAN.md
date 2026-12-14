@@ -40,6 +40,11 @@ not put at risk.
 | R4 | LuxTTS in-process | LuxTTS exported to ONNX, run with `ort` inside the host on GPU or CPU (`RUST_PLAN.md` phase 3, section 5) | Qwen3-TTS until a native or ONNX path matches the Python one's speed |
 | R5 | Piper-class voice | A Piper-class ONNX voice through `ort` | espeak-ng phonemizer (GPL-3.0) stays in its own process, or is replaced by a non-GPL phonemizer |
 
+- R4's live check (owner, RTX PC; for the R phase, not 0.13.0's section 10): GPU latency and VRAM of the ONNX
+  LuxTTS against PyTorch, `lux-say --provider directml --bench 10` against `tools/bench_luxtts.py --device
+  cuda:0`, as `docs/R4_LUXTTS_ONNX.md` says. CI runners have no GPU; audio parity with PyTorch is measured
+  there (MCD 0.25 dB). Open owner question: a 4 to 5 s reference clip instead of 9.5 s (about half the
+  start-up time).
 - R1's contract: the existing HTTP tests in `server/tests` (`test_httpd.py`, `test_supervisor.py`,
   `test_guard.py`, `test_memory.py`, `test_hardware_hf.py`) run against both supervisors, Python and Rust,
   and both must pass before the switch's default changes.
@@ -273,7 +278,8 @@ The new rainy lace art is in `install/assets` (seven scenes, 1920x1080, each wit
 `_mask.png`; `plate*(1-a) + art*a == art`). Screens to scenes: studio mic, studio_wow finger, studio_health
 exam, studio_models runway (download desk, install walk or balcony).
 
-- A GPU stage (WebGL, 60 fps) with the WPF layer stack: clean plate, her soft shadow, the back half of the
+- A GPU stage (WebGL) running at the screen's refresh rate, at rest and while she speaks (owner, 2026-12-14:
+  120 fps on a 120 Hz screen), with the safety nets for slow and software renderers, and with the WPF layer stack: clean plate, her soft shadow, the back half of the
   threads, Kafka (art through the mask), a rim light in the threads' colour, the front half of the threads,
   near motes. Art fills and is right-aligned.
 - Mouse parallax by depth in art px (Plate 4, Shade 6, Dust 7, Aura/Back/Fig/Front 11, Near 20); nearer
@@ -302,12 +308,11 @@ exam, studio_models runway (download desk, install walk or balcony).
 - A feature-by-feature table of `helper-ui.ps1` against the exe, every gap closed or listed. It includes the window
   itself: rounded corners, hairline and shadow match.
 - Full review pass; `docs/ALPHA_TODO.md` section 10 gets the exe's live checks for the owner.
-- Once every cluster is merged and no cluster branch is open: rewrite the commits listed in
-  `tools/hygiene-known-commits.txt` (published merges that GitHub authored with a personal email) so they are
-  authored and committed as TJX, with `git filter-repo` limited to the phase branch's own commits, force-push
-  the phase branch once, empty that file, and check `python tools/hygiene.py origin/main HEAD` is clean of
-  known commits before PR #12 leaves draft.
-- 0.13.0 also waits on the follow-ups to C8's first audit (`docs/PHASE2_PARITY.md`): the hero's 60/30 fps cap,
+- The one-time rewrite of the commits in `tools/hygiene-known-commits.txt` (owner, 2026-12-14): done by the
+  merge orchestrator right after C3's #34 and C6's #36 merge. Every session stops pushing, each open branch
+  is force-pushed once, the file is emptied, and every session hard-resets to its rewritten branch. No new
+  session or branch starts until it is done.
+- 0.13.0 also waits on the follow-ups to C8's first audit (`docs/PHASE2_PARITY.md`): the hero's frame-rate cap,
   speech going on after Alt+F4, hiding with no tray icon, the update check lost after a minimised start,
   Ctrl+R reloading the page, and the rest each owning cluster fixes before or after its merge.
 - Carried items: the composer's text caret keeps blinking while the window is hidden (stop it with the

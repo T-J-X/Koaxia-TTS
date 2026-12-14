@@ -8,7 +8,8 @@
 // scene change cross-fades with two quick frames of torn tape. Her voice brightens, quickens and opens the
 // threads; the state colour tints them.
 //
-// Motion: up to 60 frames a second while she speaks, the mouse moves or a scene changes; 30 at rest. It
+// Motion: one frame per screen refresh (owner, 2026-12-14: 120 a second on a 120 Hz screen), at rest and
+// while she speaks; her voice shows in the look, not the rate. 30 a second once a slow renderer is caught. It
 // stops (one still frame) with prefers-reduced-motion, in a screenshot run, and while the window is hidden
 // or minimised (pause()).
 
@@ -22,7 +23,7 @@ const FADE_MS = 460;
 // under a second ago, so tabbing quickly never flashes more than twice a second (WCAG 2.3.1)
 const GLITCH = [[0, 0], [80, 0.6], [150, 0], [210, 0.45], [280, 0]];   // ms, opacity (held until the next)
 const GLITCH_GAP_MS = 1000;
-const CAP_FRAME_MS = 33;    // frames further apart than this on average: keep to the rest rate (30 a second)
+const CAP_FRAME_MS = 25;    // frames further apart than this (median; under 40 a second): keep to 30
 const SLOW_FRAME_MS = 45;   // frames further apart than this (under 22 a second) mean drawing is too costly
 const SLOW_COST_MS = 12;    // and so does a frame that really costs this much (a GPU draws one in under 2 ms)
 const SHADE = { offset: [26, 16], color: [8 / 255, 0, 15 / 255], opacity: 0.45 };
@@ -124,7 +125,10 @@ export class Stage {
     const renderer = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
     this.software = slowGpu || /swiftshader|basic render|llvmpipe|software|warp/i.test(renderer);
     this.slow = false;         // set by the watchdog when drawing is too costly here (see watchdog)
-    this.capped = false;       // set by the watchdog: 30 frames a second at most, busy or not
+    this.capped = false;       // set by the watchdog: 30 frames a second at most from then on
+    this.fastIntervals = [];
+    this.wasBusy = false;
+    this.due = 0;
     this.intervals = [];
     this.costs = [];
     this.drawn = 0;
@@ -500,7 +504,10 @@ export class Stage {
     if (this.motion) {
       if (!this.raf) {
         this.intervals = [];   // (the watchdog judges a run of frames, not the gap before it starts)
+        this.fastIntervals = [];
+        this.wasBusy = false;
         this.last = performance.now();
+        this.due = this.last;
         this.raf = requestAnimationFrame(this.tickBound);
       }
     } else if (changed && !this.raf) {
@@ -519,14 +526,16 @@ export class Stage {
   tick(now) {
     this.raf = 0;
     if (this.asleep || this.lost) return;
-    // Light (owner, 2026-12-11): at most 60 frames a second on any screen, and 30 while only the slow rest
-    // motion runs (no voice, no fade, the mouse still for a moment)
-    const busy = !this.capped && this.voice > 0.005 || this.voiceTarget > 0 || this.under
-      || now - this.pointerAt < 1500 || Math.abs(this.tilt[0] - this.tiltTarget[0]) > 0.003
-      || Math.abs(this.tilt[1] - this.tiltTarget[1]) > 0.003;
-    if (now - this.last >= (busy ? 1000 / 60 : 1000 / 30) - 2) {
-      const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
+    // Pace (owner, 2026-12-14): every screen refresh draws, at rest and while she speaks (60, 120 or 144 a
+    // second); once the watchdog has capped the rate, 30 a second, at even steps (a 144 Hz screen gets 30,
+    // not 29), never more than a step after the last frame drawn
+    const busy = !this.capped;
+    const budget = busy ? 0 : 1000 / 30;
+    const due = Math.min(this.due, this.last + budget);
+    if (busy || now >= due - 1) {
       const interval = now - this.last;
+      const dt = Math.min(0.1, Math.max(0, interval / 1000));
+      this.due = now - due < budget ? due + budget : now + budget;
       this.last = now;
       // What drawing really costs, on every 30th of the first 150 frames: the frame and the GPU's work on it
       // (reading one pixel back waits for that; gl.finish does not, in a browser)
@@ -540,33 +549,39 @@ export class Stage {
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         this.costs.push(performance.now() - t0);
       }
-      this.watchdog(interval);
+      this.watchdog(interval, busy && this.wasBusy);
+      this.wasBusy = busy;
     }
-    if (this.motion) this.raf = requestAnimationFrame(this.tickBound);
+    if (this.motion && !this.simulating) this.raf = requestAnimationFrame(this.tickBound);
   }
 
   /** The watchdog, for a GPU path that is really the CPU which the context flag and the renderer's name did
-   *  not give away. Over the last 60 frames drawn (about 2 s at the rest rate): if they come more than
-   *  CAP_FRAME_MS apart on average, the stage keeps to the rest rate (30 a second) from then on; if they
-   *  still come more than SLOW_FRAME_MS apart, or a frame really costs over SLOW_COST_MS (median of five of
-   *  the first 150 frames), it stands still from then on, one frame per change, and leaves the glass to
-   *  the CSS blur. */
-  watchdog(interval) {
+   *  not give away.
+   *  - The rate cap: over the last 40 frames drawn back to back at the screen's rate, if they come more than
+   *    CAP_FRAME_MS apart (the median, so one stall such as a scene's upload does not count; under 40 a
+   *    second), the stage keeps to 30 a second from then on. A healthy 60, 120 or 144 Hz screen never
+   *    comes near it.
+   *  - Standing still: if the last 60 frames drawn come more than SLOW_FRAME_MS apart (median), or a frame
+   *    really costs over SLOW_COST_MS (median of five of the first 150 frames), the stage stands still from
+   *    then on, one frame per change, and leaves the glass to the CSS blur. */
+  watchdog(interval, fast) {
     const median = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
     this.intervals.push(interval);
     if (this.intervals.length > 60) this.intervals.shift();
+    if (fast) {
+      this.fastIntervals.push(interval);
+      if (this.fastIntervals.length > 40) this.fastIntervals.shift();
+    }
     const cost = this.costs.length === 5 ? median(this.costs) : 0;
-    const full = this.intervals.length === 60;
-    const mean = full ? this.intervals.reduce((a, b) => a + b, 0) / 60 : 0;
-    if (cost > SLOW_COST_MS || (full && median(this.intervals) > SLOW_FRAME_MS)) {
+    const apart = this.intervals.length === 60 ? median(this.intervals) : 0;
+    if (cost > SLOW_COST_MS || apart > SLOW_FRAME_MS) {
       this.slow = true;
       console.warn('hero: drawing is too costly here (%d ms a frame, %d ms apart); the stage stands still',
-        Math.round(cost), Math.round(mean));
+        Math.round(cost), Math.round(apart));
       this.leaveGlass();
       this.kick(true);
-    } else if (full && mean > CAP_FRAME_MS && !this.capped) {
+    } else if (!this.capped && this.fastIntervals.length === 40 && median(this.fastIntervals) > CAP_FRAME_MS) {
       this.capped = true;
-      this.intervals = [];
     }
   }
 
@@ -761,6 +776,7 @@ export class Stage {
     this.drawThreads(scene, cam, look, 'near');
     if (scene.spot) this.drawSpot(scene, cam);
     this.drawMotes(scene, cam, true, 1);
+    this.drawThreads(scene, cam, look, 'top');
   }
 
   /** The layers behind the threads: the plate, her shadow, far dust, the halo round her. */
@@ -813,22 +829,26 @@ export class Stage {
   }
 
   drawThreads(scene, cam, look, half) {
+    const m = this.measuring;
+    // (measuring: 'top' draws the threads over everything, after the spot and the motes, so nothing of them
+    // is hidden; the other passes then draw none)
+    const allFront = Boolean(m && m.allFront);
+    if (allFront !== (half === 'top')) return;
     const gl = this.gl;
     const { u } = this.p.thread;
-    const depth = half === 'far' ? DEPTH.back : DEPTH.front;
-    this.threadUniforms(u, scene, cam, depth);
-    gl.uniform1f(u.u_mode, 0);
-    gl.uniform1f(u.u_threads, look.threads);
-    gl.uniform1f(u.u_glow, look.glow);
-    gl.uniform1f(u.u_swell, look.swell);
-    gl.uniform1f(u.u_front, half === 'near' ? 1 : 0);
-    const only = this.measuring ? this.measuring.only : null;
-    const allFront = Boolean(this.measuring && this.measuring.allFront);
-    scene.threads.forEach((th, index) => {
-      if (only !== null && only !== index) return;
-      // (measuring: the whole thread over her, so nothing of it is hidden)
-      const parts = allFront ? (half === 'near' ? [th.far, th.near] : []) : [th[half]];
-      parts.forEach((ib) => this.drawThread(u, th, ib, look));
+    const only = m && m.only !== undefined ? m.only : null;
+    const sources = (half === 'top' ? ['far', 'near'] : [half]).filter((source) => !(m && m.layer) || source === m.layer);
+    sources.forEach((source) => {
+      this.threadUniforms(u, scene, cam, source === 'far' ? DEPTH.back : DEPTH.front);
+      gl.uniform1f(u.u_mode, 0);
+      gl.uniform1f(u.u_threads, look.threads);
+      gl.uniform1f(u.u_glow, look.glow);
+      gl.uniform1f(u.u_swell, look.swell);
+      // the faint shadow under a thread over her; none while measuring, so both readings draw alike
+      gl.uniform1f(u.u_front, source === 'near' && !m ? 1 : 0);
+      scene.threads.forEach((th, index) => {
+        if (only === null || only === index) this.drawThread(u, th, th[source], look);
+      });
     });
   }
 
@@ -1016,41 +1036,131 @@ export class Stage {
     if (!this.motion) this.frame(0);
   }
 
+  /** For the screenshot tool: draws a still frame drawn as `measuring` says and reads the stage back. */
+  readStill(measuring) {
+    const gl = this.gl;
+    this.measuring = measuring;
+    this.frame(0);
+    this.measuring = null;
+    const t = this.targets.stage;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
+    const px = new Uint8Array(t.width * t.height * 4);
+    gl.readPixels(0, 0, t.width, t.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return px;
+  }
+
+  /** How many pixels are at least 10 levels brighter in one reading than in another. */
+  static litPixels(with_, without) {
+    let n = 0;
+    for (let i = 0; i < with_.length; i += 4) {
+      const a = 0.2126 * with_[i] + 0.7152 * with_[i + 1] + 0.0722 * with_[i + 2];
+      const b = 0.2126 * without[i] + 0.7152 * without[i + 1] + 0.0722 * without[i + 2];
+      if (a - b >= 10) n++;
+    }
+    return n;
+  }
+
   /** For the screenshot tool: how much of each thread shows in the still frame, as the share of the pixels it
    *  lights drawn over her for its whole length that it lights as it is drawn (what she hides, it does not
    *  light): [{id, body (a thread round her body), visible (0..1)}]. */
   threadVisibility() {
     const scene = this.top;
     if (!scene || !scene.tex || this.lost) return [];
-    const gl = this.gl;
-    const read = (measuring) => {
-      this.measuring = measuring;
-      this.frame(0);
-      this.measuring = null;
-      const t = this.targets.stage;
-      gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
-      const px = new Uint8Array(t.width * t.height * 4);
-      gl.readPixels(0, 0, t.width, t.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      return px;
-    };
-    const lit = (with_, without) => {
-      let n = 0;
-      for (let i = 0; i < with_.length; i += 4) {
-        const a = 0.2126 * with_[i] + 0.7152 * with_[i + 1] + 0.0722 * with_[i + 2];
-        const b = 0.2126 * without[i] + 0.7152 * without[i + 1] + 0.0722 * without[i + 2];
-        if (a - b >= 10) n++;
-      }
-      return n;
-    };
-    const scene0 = read({ only: -1 });
+    const scene0 = this.readStill({ only: -1 });
     const out = scene.threads.map((th, index) => {
-      const shown = lit(read({ only: index }), scene0);
-      const whole = lit(read({ only: index, allFront: true }), scene0);
+      const shown = Stage.litPixels(this.readStill({ only: index }), scene0);
+      const whole = Stage.litPixels(this.readStill({ only: index, allFront: true }), scene0);
       return { id: th.t.id, body: th.t.kind === 'helix' || th.t.rx >= 150, visible: whole ? shown / whole : 0 };
     });
     this.frame(0);
     return out;
+  }
+
+  /** How many pixels differ by at least 10 levels in any colour between two readings (a thread over white
+   *  barely brightens it, but tints it). */
+  static changedPixels(with_, without) {
+    let n = 0;
+    for (let i = 0; i < with_.length; i += 4) {
+      if (Math.abs(with_[i] - without[i]) >= 10 || Math.abs(with_[i + 1] - without[i + 1]) >= 10
+        || Math.abs(with_[i + 2] - without[i + 2]) >= 10) n++;
+    }
+    return n;
+  }
+
+  /** For the screenshot tool, the depth order: for the threads round her body, the share of the pixels the
+   *  stretches drawn under her ("far") and over her ("near") light as drawn, against drawn over everything.
+   *  Under her they light fewer (she hides them); over her, all. */
+  depthOrder() {
+    const scene = this.top;
+    if (!scene || !scene.tex || this.lost) return null;
+    const scene0 = this.readStill({ only: -1 });
+    const share = (layer) => {
+      let shown = 0;
+      let whole = 0;
+      scene.threads.forEach((th, index) => {
+        if (!(th.t.kind === 'helix' || th.t.rx >= 150)) return;
+        shown += Stage.changedPixels(this.readStill({ only: index, layer }), scene0);
+        whole += Stage.changedPixels(this.readStill({ only: index, layer, allFront: true }), scene0);
+      });
+      return whole ? shown / whole : null;
+    };
+    const out = { far: share('far'), near: share('near') };
+    this.frame(0);
+    return out;
+  }
+
+  /** For the screenshot tool: how many pixels the threads light in a still frame at this voice level. */
+  threadLight(level) {
+    if (!this.top || !this.top.tex || this.lost) return 0;
+    const before = this.stillVoice;
+    this.stillVoice = clamp(Number(level) || 0, 0, 1);
+    const lit = Stage.litPixels(this.readStill({ only: null }), this.readStill({ only: -1 }));
+    this.stillVoice = before;
+    this.frame(0);
+    return lit;
+  }
+
+  /** For the screenshot tool, the frame pacing: runs the real scheduler (tick) against a screen refreshing
+   *  `hz` times a second for `seconds`, at a voice level, without drawing, and says how many frames it drew
+   *  a second and whether it ended capped. `slowMs`: each refresh arrives this late (a slow renderer);
+   *  `stallMs`: one refresh a second in arrives this late (a stall).
+   *  Leaves the stage as it was. */
+  pacing({ hz = 60, seconds = 2, voice = 0, capped = false, slowMs = 0, stallMs = 0 } = {}) {
+    const keep = {};
+    for (const key of ['voice', 'voiceTarget', 'capped', 'slow', 'intervals', 'fastIntervals', 'costs', 'drawn',
+      'last', 'due', 'wasBusy', 'pointerAt', 'under', 'tilt', 'tiltTarget', 'shot', 'raf'])
+      keep[key] = this[key];
+    const frame = this.frame;
+    const watch = this.leaveGlass;
+    let frames = 0;
+    this.frame = () => { frames++; };
+    this.leaveGlass = () => {};
+    Object.assign(this, {
+      voice, voiceTarget: voice, capped, slow: false, intervals: [], fastIntervals: [], costs: [0, 0, 0, 0, 0],
+      drawn: 0, wasBusy: false, pointerAt: -Infinity, under: null, tilt: [0, 0], tiltTarget: [0, 0], shot: false,
+      simulating: true, last: 0, due: 0,
+    });
+    try {
+      let now = 0;
+      const step = 1000 / hz + slowMs;
+      let stalled = !stallMs;
+      while (now < seconds * 1000) {
+        now += step;
+        if (!stalled && now > 1000) {   // one refresh a second in comes stallMs late
+          now += stallMs;
+          stalled = true;
+        }
+        this.tick(now);
+      }
+      return { perSecond: frames / seconds, capped: this.capped, slow: this.slow };
+    } finally {
+      this.frame = frame;
+      this.leaveGlass = watch;
+      this.simulating = false;
+      if (this.raf && this.raf !== keep.raf) cancelAnimationFrame(this.raf);   // one the slow path asked for
+      Object.assign(this, keep);
+    }
   }
 
   /** For the screenshot tool: draws a frame now and says what is on the canvas (read back in the same

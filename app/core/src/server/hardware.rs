@@ -658,3 +658,16 @@ mod tests {
         assert_eq!(existing_ancestor(&tmp), tmp);
     }
 }
+
+#[cfg(test)]
+mod meminfo_parity {
+    use super::*;
+
+    // server/tests/test_hardware_hf.py: test_ram_from_proc_meminfo_without_psutil
+    #[test]
+    fn ram_from_proc_meminfo_as_python() {
+        let text = "MemTotal:       16384000 kB\nMemFree:         1000000 kB\nMemAvailable:    8192000 kB\n";
+        let (total, available) = parse_meminfo(text).unwrap();
+        assert_eq!(ram_json(total, available).dumps(), r#"{"total_gb": 15.62, "available_gb": 7.81}"#);
+    }
+}
