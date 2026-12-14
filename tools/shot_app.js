@@ -228,7 +228,7 @@ async function main() {
   }
 
   // The Models tab's lower half: voice stability and memory, then a Hugging Face search through the real
-  // controls, and (when the server answers) a download started from a result row.
+  // controls with every row shown.
   async function modelsScenes(page, state, label) {
     const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
     const strip = await page.textContent('#sys-stats');

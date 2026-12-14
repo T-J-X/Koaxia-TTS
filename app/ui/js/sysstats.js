@@ -38,8 +38,9 @@ function stat(key) {
 export function init() {
   strip = document.getElementById('sys-stats');
   if (!strip) return;
+  strip.setAttribute('data-tauri-drag-region', '');   // the gaps and the empty part still move the window
   parts = { cpu: stat('CPU'), gpu: stat('GPU'), model: span('stat stat-model') };
-  parts.model.append(span('model-dot'), span('stat-v'));
+  parts.model.append(span('stat-k', 'Model'), span('model-dot'), span('stat-v'));
 
   window.addEventListener('kafka:status', (e) => {
     health = e.detail.health;
