@@ -1,7 +1,7 @@
 //! The engine: three ONNX Runtime sessions and the steps between them, as `LuxTTSBackend.say`.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use ort::environment::Environment;
@@ -96,8 +96,9 @@ impl Default for EngineOptions {
 pub struct Synthesis {
     /// 24 kHz mono, -1..1.
     pub audio: Vec<f32>,
-    /// Mel frames of the line (without the prompt).
-    pub frames: usize,
+    /// Mel frames of the line, without the prompt (93.75 a second: 256 samples each). Not the server's
+    /// 12.5-a-second frames of `pacing.py`: those are `audio.len() / 1920`.
+    pub mel_frames: usize,
     /// Time from phoneme ids to audio (phonemizing not included).
     pub elapsed: Duration,
 }
@@ -126,7 +127,9 @@ pub struct Trace {
     pub audio: Vec<f32>,
 }
 
-static RUNTIME: OnceLock<std::result::Result<Environment, String>> = OnceLock::new();
+/// The ONNX Runtime library this process loaded, and its environment. Only a success is kept: a load that
+/// failed (the library not there yet) is tried again on the next call.
+static RUNTIME: Mutex<Option<(PathBuf, Environment)>> = Mutex::new(None);
 
 /// Where ONNX Runtime is looked for when no path is given.
 pub fn default_runtime_path() -> Option<PathBuf> {
@@ -142,24 +145,82 @@ pub fn default_runtime_path() -> Option<PathBuf> {
     beside.is_file().then_some(beside)
 }
 
-/// Loads ONNX Runtime once per process. The first caller's library wins.
+/// Loads ONNX Runtime once per process. A later call for another library is refused (a process can hold
+/// one ONNX Runtime): switching builds, CPU to DirectML say, takes a restart of the process.
 fn runtime(path: Option<&Path>) -> Result<Environment> {
-    RUNTIME
-        .get_or_init(|| {
-            let lib = path.map(Path::to_path_buf).or_else(default_runtime_path).ok_or_else(|| {
-                "ONNX Runtime was not found: put onnxruntime.dll beside the exe or set ORT_DYLIB_PATH".to_string()
-            })?;
-            if !lib.is_file() {
-                return Err(format!("ONNX Runtime was not found at {}", lib.display()));
-            }
-            ort::init_from(&lib)
-                .map_err(|e| format!("cannot load {}: {e}", lib.display()))?
-                .with_name("kafka-lux")
-                .build()
-                .map_err(|e| format!("cannot start ONNX Runtime from {}: {e}", lib.display()))
-        })
-        .clone()
-        .map_err(Error::Runtime)
+    let mut slot = RUNTIME.lock().unwrap_or_else(|p| p.into_inner());
+    let wanted = path
+        .map(Path::to_path_buf)
+        .or_else(default_runtime_path)
+        .map(|p| std::path::absolute(&p).unwrap_or(p));
+    if let Some((loaded, env)) = slot.as_ref() {
+        return match wanted {
+            Some(w) if &w != loaded => Err(Error::Runtime(format!(
+                "ONNX Runtime is already loaded from {}; using {} takes a restart",
+                loaded.display(),
+                w.display()
+            ))),
+            _ => Ok(env.clone()),
+        };
+    }
+    let lib = wanted.ok_or_else(|| {
+        Error::Runtime(
+            "ONNX Runtime was not found: put onnxruntime.dll beside the exe or set ORT_DYLIB_PATH"
+                .into(),
+        )
+    })?;
+    if !lib.is_file() {
+        return Err(Error::Runtime(format!(
+            "ONNX Runtime was not found at {}",
+            lib.display()
+        )));
+    }
+    #[cfg(windows)]
+    preload_beside(&lib)?;
+    let env = ort::init_from(&lib)
+        .map_err(|e| Error::Runtime(format!("cannot load {}: {e}", lib.display())))?
+        .with_name("kafka-lux")
+        .build()
+        .map_err(|e| {
+            Error::Runtime(format!(
+                "cannot start ONNX Runtime from {}: {e}",
+                lib.display()
+            ))
+        })?;
+    *slot = Some((lib, env.clone()));
+    Ok(env)
+}
+
+/// Windows looks for a DLL's own dependencies beside the exe, in System32 and on PATH, not beside the DLL.
+/// A DirectML build of ONNX Runtime in another folder would then pick up System32's older DirectML.dll, or
+/// fail. Loading the DirectML.dll that sits beside it first makes that copy the one in use.
+#[cfg(windows)]
+fn preload_beside(lib: &Path) -> Result<()> {
+    let Some(dir) = lib.parent() else {
+        return Ok(());
+    };
+    let dml = dir.join("DirectML.dll");
+    if dml.is_file() {
+        // SAFETY: loading a DLL runs its initialisation. DirectML.dll is Microsoft's library, shipped with
+        // the ONNX Runtime build beside it, which ort loads the same way next.
+        let library = unsafe { libloading::Library::new(&dml) }
+            .map_err(|e| Error::Runtime(format!("cannot load {}: {e}", dml.display())))?;
+        // Kept for the life of the process, as ONNX Runtime itself is.
+        std::mem::forget(library);
+    }
+    Ok(())
+}
+
+/// One named f32 output, or an error naming it (a graph from another export may name its outputs otherwise).
+fn output<'a>(
+    outputs: &'a ort::session::SessionOutputs<'_>,
+    name: &str,
+) -> Result<(&'a [i64], &'a [f32])> {
+    let value = outputs
+        .get(name)
+        .ok_or_else(|| Error::Format(format!("the graph has no output named {name:?}")))?;
+    let (shape, data) = value.try_extract_tensor::<f32>()?;
+    Ok((&shape[..], data))
 }
 
 fn rt(e: impl std::fmt::Display) -> Error {
@@ -307,7 +368,7 @@ impl LuxEngine {
         let t0 = Instant::now();
         let trace = self.run(&ids, None)?;
         Ok(Synthesis {
-            frames: trace.features.len() / N_MELS,
+            mel_frames: trace.features.len() / N_MELS,
             audio: trace.audio,
             elapsed: t0.elapsed(),
         })
@@ -322,11 +383,10 @@ impl LuxEngine {
             "prompt_features_len" => Tensor::from_array(((), vec![p as i64]))?,
             "speed" => scalar_f32(self.cfg.speed)?,
         ])?;
-        let (shape, data) = outputs["text_condition"].try_extract_tensor::<f32>()?;
+        let (shape, data) = output(&outputs, "text_condition")?;
         if shape.len() != 3 || shape[0] != 1 || shape[2] != N_MELS as i64 {
             return Err(Error::Runtime(format!(
-                "text_condition has shape {:?}",
-                &shape[..]
+                "text_condition has shape {shape:?}"
             )));
         }
         let total = shape[1] as usize;
@@ -381,7 +441,7 @@ impl LuxEngine {
                 "speech_condition" => &sc,
                 "guidance_scale" => scalar_f32(self.cfg.guidance_scale)?,
             ])?;
-            let (_, v) = outputs["v"].try_extract_tensor::<f32>()?;
+            let (_, v) = output(&outputs, "v")?;
             if v.len() != n {
                 return Err(Error::Runtime(format!(
                     "v has {} values, want {n}",
@@ -396,8 +456,8 @@ impl LuxEngine {
         let outputs = self.voc.run(ort::inputs![
             "features" => Tensor::from_array(([1usize, frames, N_MELS], features.clone()))?,
         ])?;
-        let (_, re) = outputs["spec_re"].try_extract_tensor::<f32>()?;
-        let (_, im) = outputs["spec_im"].try_extract_tensor::<f32>()?;
+        let (_, re) = output(&outputs, "spec_re")?;
+        let (_, im) = output(&outputs, "spec_im")?;
         if re.len() != N_BINS * frames || im.len() != N_BINS * frames {
             return Err(Error::Runtime(
                 "the vocoder's spectrum has the wrong size".into(),

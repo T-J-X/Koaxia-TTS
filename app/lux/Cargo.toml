@@ -14,6 +14,10 @@ rustfft = "6.4"
 serde = { workspace = true }
 serde_json = { workspace = true }
 
+# Already in the build through ort: to load the DirectML.dll beside onnxruntime.dll first (engine.rs).
+[target.'cfg(windows)'.dependencies]
+libloading = "0.9"
+
 [[bin]]
 name = "lux-say"
 path = "src/bin/lux_say.rs"

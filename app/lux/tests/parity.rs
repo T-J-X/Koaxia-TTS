@@ -105,6 +105,13 @@ fn matches_pytorch() {
         provider: Provider::Cpu,
         ..EngineOptions::default()
     };
+    // A runtime that is not there fails, and the failure is not kept: the real one loads next.
+    let missing = EngineOptions {
+        runtime: Some("/nonexistent/onnxruntime-lib".into()),
+        ..opts.clone()
+    };
+    let ref_wav = repo().join("refs/kafka_ref_clean.wav");
+    assert!(LuxEngine::load(&onnx, &ref_wav, ref_phonemes, &missing).is_err());
     let mut engine = LuxEngine::load(
         &onnx,
         &repo().join("refs/kafka_ref_clean.wav"),
@@ -112,6 +119,15 @@ fn matches_pytorch() {
         &opts,
     )
     .unwrap();
+    // Once one library is loaded, another is refused rather than silently ignored.
+    let other = EngineOptions {
+        runtime: Some(onnx.join("tokens.txt")),
+        ..opts.clone()
+    };
+    let refused = LuxEngine::load(&onnx, &ref_wav, ref_phonemes, &other)
+        .err()
+        .unwrap();
+    assert!(refused.to_string().contains("already loaded"), "{refused}");
     let trace = engine.run(&table.ids(phonemes), None).unwrap();
     let tc_err = max_err(&trace.text_condition, &f32s(&fx, "text_condition"));
     let feat_err = max_err(&trace.features, &f32s(&fx, "features"));

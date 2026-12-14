@@ -6,13 +6,15 @@ espeak-ng is GPL-3.0 and must never be linked into the exe, so the engine starts
 it line by line. It uses piper's bundled espeak-ng exactly as `LuxTTSBackend._text_to_ids` does: en-us, each
 clause's phonemes plus its punctuation, decomposed to NFD code points, sentences joined with nothing between.
 
-One JSON object per line each way: {"text": "..."} in, {"phonemes": "..."} or {"error": "..."} out.
-It ends when stdin closes. Standalone on purpose: it imports nothing of the server.
+One JSON object per line each way: {"id": n, "text": "..."} in, {"id": n, "phonemes": "..."} or
+{"id": n, "error": "..."} out. Only answers go to stdout: anything else that prints (a library, a warning)
+goes to stderr. It ends when stdin closes. Standalone on purpose: it imports nothing of the server.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sys
 
 
@@ -30,7 +32,12 @@ def phonemes(phonemizer, text: str) -> str:
 
 def main() -> int:
     stdin = open(sys.stdin.fileno(), "r", encoding="utf-8", newline="\n", closefd=False)
-    stdout = open(sys.stdout.fileno(), "w", encoding="utf-8", newline="\n", closefd=False)
+    # The protocol keeps the real stdout; fd 1 and sys.stdout then point at stderr, so nothing else can
+    # write a line into the answers.
+    stdout = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8", newline="\n")
+    sys.stdout.flush()
+    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+    sys.stdout = sys.stderr
     try:
         phonemizer = _phonemizer()
         failure = ""
@@ -40,13 +47,15 @@ def main() -> int:
         line = line.strip()
         if not line:
             continue
+        request_id = None
         try:
+            request = json.loads(line)
+            request_id = request.get("id") if isinstance(request, dict) else None
             if phonemizer is None:
                 raise RuntimeError(failure)
-            text = json.loads(line)["text"]
-            answer = {"phonemes": phonemes(phonemizer, str(text))}
+            answer = {"id": request_id, "phonemes": phonemes(phonemizer, str(request["text"]))}
         except Exception as exc:  # noqa: BLE001
-            answer = {"error": str(exc) or type(exc).__name__}
+            answer = {"id": request_id, "error": str(exc) or type(exc).__name__}
         stdout.write(json.dumps(answer, ensure_ascii=False) + "\n")
         stdout.flush()
     return 0

@@ -45,13 +45,37 @@ def ask(requests: list[str]) -> list[dict]:
 def test_same_phonemes_as_the_backend():
     p = EspeakPhonemizer()
     want = ["".join("".join(s) for s in p.phonemize("en-us", text)) for text in LINES]
-    got = ask([json.dumps({"text": t}) for t in LINES])
+    got = ask([json.dumps({"id": i, "text": t}) for i, t in enumerate(LINES)])
     assert [g.get("phonemes") for g in got] == want
+    assert [g["id"] for g in got] == list(range(len(LINES)))
     assert "ð" in got[0]["phonemes"] and "," in got[0]["phonemes"]
 
 
 def test_bad_requests_answer_and_go_on():
-    got = ask(["not json", json.dumps({"no": "text"}), "", json.dumps({"text": "Hi."})])
+    got = ask(["not json", json.dumps({"id": 7, "no": "text"}), "", json.dumps({"id": 8, "text": "Hi."})])
     assert len(got) == 3  # the blank line is skipped
-    assert "error" in got[0] and "error" in got[1]
-    assert got[2]["phonemes"].endswith(".")
+    assert "error" in got[0] and got[0]["id"] is None
+    assert "error" in got[1] and got[1]["id"] == 7
+    assert got[2]["id"] == 8 and got[2]["phonemes"].endswith(".")
+
+
+def test_only_answers_reach_stdout():
+    """A phonemizer that prints to stdout (as a library might) must not put a line among the answers."""
+    code = "\n".join([
+        "import os, runpy, sys",
+        f"g = runpy.run_path({str(SCRIPT)!r}, run_name='helper')",
+        "class Noisy:",
+        "    def phonemize(self, voice, text):",
+        "        print('stray print', flush=True)",
+        "        os.write(1, b'stray write\\n')",
+        "        return [['h', 'i']]",
+        "g['main'].__globals__['_phonemizer'] = Noisy",
+        "sys.exit(g['main']())",
+    ])
+    requests = "".join(json.dumps({"id": i, "text": "x"}) + "\n" for i in (1, 2))
+    proc = subprocess.run([sys.executable, "-I", "-c", code], input=requests, capture_output=True, text=True,
+                          encoding="utf-8", timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    assert [json.loads(x) for x in proc.stdout.splitlines()] == [{"id": 1, "phonemes": "hi"},
+                                                                 {"id": 2, "phonemes": "hi"}]
+    assert "stray print" in proc.stderr and "stray write" in proc.stderr

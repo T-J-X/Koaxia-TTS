@@ -3,12 +3,13 @@
 //! ```text
 //! lux-say --model <onnx folder> [--ref refs/kafka_ref_clean.wav] [--ref-text refs/kafka_ref_clean.txt]
 //!         [--python <python>] [--phonemizer-script server/kafkatts/phonemize_stdio.py]
-//!         [--phonemes "<ipa>"] [--provider auto|cpu|cuda|directml] [--threads N] [--int8]
+//!         [--phonemes "<ipa>"] [--ref-phonemes "<ipa>"] [--provider auto|cpu|cuda|directml] [--threads N] [--int8]
 //!         [--runtime <onnxruntime library>] [--seed N] [--bench N] "<text>" [out.wav]
 //! ```
 //!
-//! Phonemes come from the helper process (piper's espeak-ng on the given Python) unless `--phonemes` is
-//! given. `--bench N` says the line N times after a warm-up and prints the latency and real-time factor.
+//! Phonemes, the line's and the reference transcript's, come from the helper process (piper's espeak-ng on
+//! the given Python) unless `--phonemes` and `--ref-phonemes` give them. `--bench N` says the line N times
+//! after a warm-up and prints the latency and real-time factor.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -24,6 +25,7 @@ struct Args {
     python: PathBuf,
     script: PathBuf,
     phonemes: Option<String>,
+    ref_phonemes: Option<String>,
     opts: EngineOptions,
     bench: usize,
     text: String,
@@ -32,7 +34,7 @@ struct Args {
 
 fn usage() -> String {
     "usage: lux-say --model <folder> [--ref wav] [--ref-text txt] [--python exe] [--phonemizer-script py] \
-     [--phonemes ipa] [--provider auto|cpu|cuda|directml] [--threads N] [--int8] [--runtime lib] [--seed N] [--bench N] \
+     [--phonemes ipa] [--ref-phonemes ipa] [--provider auto|cpu|cuda|directml] [--threads N] [--int8] [--runtime lib] [--seed N] [--bench N] \
      \"text\" [out.wav]"
         .into()
 }
@@ -49,6 +51,7 @@ fn parse() -> Result<Args, String> {
         }),
         script: PathBuf::from("server/kafkatts/phonemize_stdio.py"),
         phonemes: None,
+        ref_phonemes: None,
         opts: EngineOptions::default(),
         bench: 0,
         text: String::new(),
@@ -65,6 +68,7 @@ fn parse() -> Result<Args, String> {
             "--python" => a.python = value()?.into(),
             "--phonemizer-script" => a.script = value()?.into(),
             "--phonemes" => a.phonemes = Some(value()?),
+            "--ref-phonemes" => a.ref_phonemes = Some(value()?),
             "--provider" => a.opts.provider = value()?.parse()?,
             "--threads" => {
                 a.opts.threads = value()?.parse().map_err(|_| "--threads takes a number")?
@@ -88,17 +92,24 @@ fn parse() -> Result<Args, String> {
 
 fn run(a: Args) -> Result<(), String> {
     let e = |e: kafka_lux::Error| e.to_string();
-    let ref_text = std::fs::read_to_string(&a.ref_text)
-        .map(|t| t.trim().to_string())
-        .unwrap_or_default();
-    let mut phonemizer = match a.phonemes {
-        Some(_) => None,
-        None => Some(ProcessPhonemizer::kit_python(&a.python, &a.script).map_err(e)?),
+    // The reference clip's transcript must match the clip: the model times the line from the clip's frames
+    // per phoneme. So a missing transcript is an error, never a silent stand-in.
+    let mut phonemizer = match (&a.phonemes, &a.ref_phonemes) {
+        (Some(_), Some(_)) => None,
+        _ => Some(ProcessPhonemizer::kit_python(&a.python, &a.script).map_err(e)?),
     };
     let t = Instant::now();
-    let ref_phonemes = match phonemizer.as_mut() {
-        Some(p) if !ref_text.is_empty() => p.phonemize(&ref_text).map_err(e)?,
-        _ => String::new(),
+    let ref_phonemes = match (&a.ref_phonemes, phonemizer.as_mut()) {
+        (Some(p), _) => p.clone(),
+        (None, Some(p)) => {
+            let ref_text = std::fs::read_to_string(&a.ref_text)
+                .map_err(|err| format!("cannot read {}: {err}", a.ref_text.display()))?;
+            if ref_text.trim().is_empty() {
+                return Err(format!("{} is empty", a.ref_text.display()));
+            }
+            p.phonemize(ref_text.trim()).map_err(e)?
+        }
+        (None, None) => unreachable!(),
     };
     let phonemize_ref = t.elapsed();
     let t = Instant::now();
@@ -121,10 +132,10 @@ fn run(a: Args) -> Result<(), String> {
     );
     let first = engine.speak_phonemes(&phonemes).map_err(e)?;
     eprintln!(
-        "first line: {} ms for {:.2} s of speech ({} frames), speed {:.2}x real time",
+        "first line: {} ms for {:.2} s of speech ({} mel frames), speed {:.2}x real time",
         first.elapsed.as_millis(),
         first.seconds(),
-        first.frames,
+        first.mel_frames,
         first.speed()
     );
     if a.bench > 0 {

@@ -94,7 +94,8 @@ What the numbers say:
 
 Phonemes stay with espeak-ng in its own process: `server/kafkatts/phonemize_stdio.py` on the kit's Python, using
 piper's bundled espeak-ng exactly as `LuxTTSBackend._text_to_ids` does (the test checks the strings are
-identical). The engine starts it once and asks it per line (`ProcessPhonemizer`); one line costs well under a
+identical). The engine starts it once and asks it per line (`ProcessPhonemizer`; JSON lines with ids, and the helper
+keeps its stdout for answers only); one line costs well under a
 millisecond of the line's time, the reference transcript about 0.1 to 0.2 s once at load. R1 already runs Piper in
 a process of its own (`server/kafkatts/piper_proc.py`); that process could answer phoneme requests too, so there
 is one GPL process, not two.
@@ -117,20 +118,25 @@ R1 calls, behind its own switch (the ServerEngine switch, default `python`; an `
 1. Engine data for `GET /models`: for the LuxTTS model, `kafka_lux::onnx_status(<LuxTTS folder>/onnx)`, which
    serialises to `{"engine": "onnx", "ready": bool, "int8": bool, "missing": [...], "error": null}`. Put it beside
    the model's `backend` ("luxtts") as `engines: {"python": {...}, "onnx": {...}}`, so the app shows it as data.
-2. Load (on activate or first line): `LuxEngine::load(folder, ref_wav, ref_phonemes, &EngineOptions { provider:
+2. Phonemes: `ProcessPhonemizer::from_command(<the supervisor's own Command for the helper>)`, so the venv
+   environment, working folder and Job Object are the supervisor's. Requests carry ids, stray stdout lines are
+   skipped, and a helper that does not answer in 10 s is ended and reported (the line then goes to Piper).
+3. Load (on activate or first line): `LuxEngine::load(folder, ref_wav, ref_phonemes, &EngineOptions { provider:
    Provider::Auto, .. })`, with `ref_phonemes` from the phonemizer process for `refs/kafka_ref_clean.txt`. Its
    `device()` says CPU, CUDA or DirectML for `/health`.
-3. A line: `engine.say(text, &mut phonemizer)` returns 24 kHz mono samples, `elapsed` and `speed()`, the same
-   fields the Python worker reports (`frames`, `first_audio_ms`, `speed`). Cut the samples into the server's
-   frames as the Piper relay does. A line needs `&mut` access (ONNX Runtime sessions run one call at a time): keep the
+4. A line: `engine.say(text, &mut phonemizer)` returns 24 kHz mono samples, `elapsed` and `speed()`. The
+   Python worker's `frames` are `pacing.py`'s 12.5-a-second frames (1920 samples), so report
+   `audio.len() / 1920`, not `mel_frames` (93.75 a second). Cut the samples into the server's frames as the Piper
+   relay does. A line needs `&mut` access (ONNX Runtime sessions run one call at a time): keep the
    engine behind the worker's lock, as the Python backend's `lock`.
-4. Unload: drop the engine. That frees its sessions and their GPU memory; ONNX Runtime's library stays loaded.
-5. Failure: any `Err` falls back to Piper exactly as a dead Python worker does today.
+5. Unload: drop the engine. That frees its sessions and their GPU memory; ONNX Runtime's library stays loaded.
+6. Failure: any `Err` falls back to Piper exactly as a dead Python worker does today.
 
 Where the files come from (to decide with R1): the kit already has PyTorch, so the installer or the first switch
 to `onnx` can run `tools/export_luxtts_onnx.py --checkpoint <LuxTTS folder> --out <LuxTTS folder>/onnx` once (about
 10 s plus loading). ONNX Runtime: the DirectML build (`onnxruntime.dll` and `DirectML.dll`, MIT, about 20 MB) beside
-the exe covers any DirectX 12 GPU and the CPU; the kit's Python already carries the CPU build (piper depends on
+the exe covers any DirectX 12 GPU and the CPU (the engine loads the `DirectML.dll` beside `onnxruntime.dll` first,
+so a copy in System32 is not picked up instead; one ONNX Runtime per process, so switching builds takes a restart); the kit's Python already carries the CPU build (piper depends on
 `onnxruntime`), which `ORT_DYLIB_PATH` can point at.
 
 ## What is left (owner, on the RTX PC)

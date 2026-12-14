@@ -1713,6 +1713,7 @@ dependencies = [
 name = "kafka_lux"
 version = "0.1.0"
 dependencies = [
+ "libloading",
  "ort",
  "rustfft",
  "serde",
