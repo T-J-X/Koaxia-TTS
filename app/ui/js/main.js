@@ -10,7 +10,7 @@
 // saved, Guide, Restart) goes to the open tab's notice() when it has one (the Voice tab's feedback line), or
 // to a toast over the footer.
 
-import { call, errorText, listen, windowAction } from './api.js';
+import { call, errorText, inApp, listen, windowAction } from './api.js';
 import * as hero from './hero.js';
 import * as sysstats from './sysstats.js';
 import * as updates from './update.js';
@@ -36,6 +36,7 @@ let current = -1;
 let lastStatus = null;
 let pollTimer = 0;
 let awake = true;
+let serverBusy = false;   // between app://server begin and done
 let playerName = '';
 let kitVersion = '';
 let savedTimer = 0;
@@ -138,9 +139,11 @@ function wireTabs() {
     selectTab(to < 0 ? last : to > last ? 0 : to, 'keys');
   });
   document.addEventListener('keydown', (e) => {
-    if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.key >= '1' && e.key <= String(TABS.length)) {
+    // By the key's place, not its letter: AZERTY's 1 is the & key (WPF's Key.D1 is the same physical key).
+    const digit = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
+    if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && digit && Number(digit[1]) <= TABS.length) {
       e.preventDefault();
-      selectTab(Number(e.key) - 1, 'shortcut');
+      selectTab(Number(digit[1]) - 1, 'shortcut');
     } else if (e.key === 'F5') {
       e.preventDefault();
       refreshAll();
@@ -172,9 +175,14 @@ function wireWindow() {
   // Nothing that moves only for show runs while nobody can see it, and the page stops polling: the page's
   // visibility, or the host saying the window was hidden to the tray or minimised.
   document.addEventListener('visibilitychange', () => wake(document.visibilityState === 'visible'));
-  listen('app://visibility', (v) => wake(v === 'shown'));
-  // Started hidden in the tray (--minimized): the host said so before this page listened.
-  call('app_visibility').then((v) => { if (v === 'hidden') wake(false); }).catch(() => {});
+  listen('app://server', onServerEvent);
+  // The host knows whether the window is shown; WebView2 fires no visibilitychange when the host shows it,
+  // and the page may start before the window is shown (--minimized, then the tray) or after an
+  // app://visibility it could not hear yet. So: listen first, then ask, and go by the answer either way.
+  return listen('app://visibility', (v) => wake(v === 'shown'))
+    .then(() => call('app_visibility'))
+    .then((v) => wake(v === 'shown'))
+    .catch((err) => console.warn('app_visibility', err));
 }
 
 function wake(on) {
@@ -242,6 +250,15 @@ function setState(colour) {
 function applyStatus(answer) {
   const { status } = answer;
   lastStatus = status;
+  if (!serverBusy) document.body.classList.remove('is-starting-server');
+  // While the host starts the server (app://server, begin to done) the state line says so; the next answer
+  // after it takes over.
+  if (serverBusy) {
+    setState(status.colour);
+    setText('stats-line', status.stats_line);
+    fire('kafka:status', answer);
+    return;
+  }
   setState(status.colour);
   setText('state-line', status.state_line);
   setText('stats-line', status.stats_line);
@@ -315,17 +332,33 @@ function wireUtilities() {
     call('open_guide').catch((err) => notify(errorText(err), 'warn'));
   });
 
+  // Start or Restart (here or in the tray menu): the host sends app://server, which onServerEvent shows.
   $('btn-server').addEventListener('click', async () => {
     const action = lastStatus && lastStatus.online ? 'Restart' : 'Start';
-    setState('amber');
-    setText('state-line', `${action}ing Kafka server...`);
     try {
       await call('restart_server');
     } catch (err) {
+      serverBusy = false;
       notify(`The server did not ${action.toLowerCase()}: ${errorText(err)}`, 'bad');
     }
-    schedulePoll(1500);
   });
+}
+
+/** app://server: Start or Restart began ("Restarting Kafka server..." in the state's words and dot only, as the
+ *  WPF Restart button did; the rings and the stage keep the last state) or ended (`how` empty: nothing could
+ *  start it), from the Restart button or the tray menu. */
+function onServerEvent({ action, phase, how }) {
+  if (phase === 'begin') {
+    serverBusy = true;
+    document.body.classList.add('is-starting-server');
+    setText('state-line', `${action}ing Kafka server...`);
+    return;
+  }
+  serverBusy = false;
+  if (how === '') {
+    notify(`Nothing could ${action.toLowerCase()} the Kafka server: neither its start command nor its scheduled task is there. Kafka Doctor (Health tab) can find out why.`, 'bad');
+  }
+  schedulePoll(1500);
 }
 
 // ---- Her voice: the equaliser, the portrait's glow and the hero ----
@@ -421,7 +454,7 @@ async function boot() {
   hero.init($('stage'));
   sysstats.init();
   wireTabs();
-  wireWindow();
+  const visibility = wireWindow();
   wireUtilities();
   wireVoiceMeter();
   wireTooltips();
@@ -440,8 +473,10 @@ async function boot() {
 
   const wanted = tabIndex(new URLSearchParams(location.search).get('tab') || 'voice');
   selectTab(wanted < 0 ? 0 : wanted);
-  if (document.visibilityState !== 'visible') wake(false);
+  // In a preview the page's own visibility decides; in the app the host's answer does (wireWindow).
+  if (!inApp && document.visibilityState !== 'visible') wake(false);
   else startPulses();
+  if (inApp) await visibility;
 
   const info = await voiceInfo;
   playerName = info.player_name || '';
