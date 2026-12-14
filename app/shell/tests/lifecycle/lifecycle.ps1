@@ -97,13 +97,25 @@ function Test-Health {
 # the app ended before it answered, as Quit does).
 function Invoke-Page([string]$Page, [string]$Expression) {
     $target = $null
-    Wait-Until {
-        try {
-            $script:targets = @(Invoke-RestMethod -Uri "http://127.0.0.1:$cdpPort/json/list" -TimeoutSec 2)
-            $script:target = $script:targets | Where-Object { $_.type -eq 'page' -and $_.url -like "*$Page*" } | Select-Object -First 1
-            [bool]$script:target
-        } catch { $false }
-    } 60 "the DevTools target $Page"
+    $script:targets = @()
+    $script:listError = ''
+    try {
+        Wait-Until {
+            try {
+                $script:targets = @(Invoke-RestMethod -Uri "http://127.0.0.1:$cdpPort/json/list" -TimeoutSec 2)
+                $script:target = $script:targets | Where-Object { $_.type -eq 'page' -and $_.url -like "*$Page*" } | Select-Object -First 1
+                [bool]$script:target
+            } catch { $script:listError = $_.Exception.Message; $false }
+        } 60 "the DevTools target $Page"
+    } catch {
+        # What there was instead: the targets, the last error, and the app's WebView2 processes.
+        Write-Host "DevTools targets: $($script:targets | ConvertTo-Json -Compress -Depth 3)"
+        Write-Host "last DevTools error: $script:listError"
+        foreach ($app in @(Get-AppProcesses)) {
+            Write-Host "WebView2 processes of $($app.Id): $(@(Get-WebViews $app.Id).Count)"
+        }
+        throw
+    }
     $target = $script:target
     $ws = [Net.WebSockets.ClientWebSocket]::new()
     $none = [Threading.CancellationToken]::None

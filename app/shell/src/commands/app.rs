@@ -66,6 +66,7 @@ fn app_info(host: State<'_, HostState>) -> AppInfo {
 /// out and the app exits.
 #[tauri::command(async)]
 fn ui_ready<R: Runtime>(app: AppHandle<R>, smoke: State<'_, SmokeTest>, report: Value) {
+    crate::host::log("the window's page is up");
     smoke.finish(&app, report);
 }
 
