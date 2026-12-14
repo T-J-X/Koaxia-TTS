@@ -45,6 +45,9 @@ not put at risk.
   cuda:0`, as `docs/R4_LUXTTS_ONNX.md` says. CI runners have no GPU; audio parity with PyTorch is measured
   there (MCD 0.25 dB). Open owner question: a 4 to 5 s reference clip instead of 9.5 s (about half the
   start-up time).
+- R2 design note (from a first read of R1, PR #45): R1's `http::Conn` and the supervisor's writer and hang-up
+  watch are tied to `TcpStream`; the pipe server needs a stream trait (or a pipe `Conn`) so `/speak` is served
+  over the pipe as well as TCP. R2, R3 and R5 are paused (owner, 2026-12-14, to save usage) until a leaner plan.
 - R1's contract: the existing HTTP tests in `server/tests` (`test_httpd.py`, `test_supervisor.py`,
   `test_guard.py`, `test_memory.py`, `test_hardware_hf.py`) run against both supervisors, Python and Rust,
   and both must pass before the switch's default changes.
