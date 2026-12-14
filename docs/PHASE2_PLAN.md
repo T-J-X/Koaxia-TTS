@@ -18,6 +18,10 @@ goes to `main` only after `docs/ALPHA_TODO.md` section 10 passes, live checks in
 
 Not in phase 2 (later, on purpose):
 
+- A SoVITS voice engine (owner, 2026-12-14): a later cluster, started only once the owner's SoVITS zip has
+  been read (which SoVITS, licence, model size, Python and GPU needs). Until then nothing assumes a fixed set
+  of engines: the app reads them from `GET /models`, the installer and the clean reinstall keep whatever
+  engines and models are there, and a new engine runs in its own process until its licence is checked.
 - The named pipe (`RUST_PLAN.md` section 3). Its point is closing the loopback TCP port, and the port stays
   open while `supervisor.py` serves HTTP. It goes in with the step that moves `/speak` into the host.
 - Porting supervisor routes to Rust, and ONNX models in-process (phase 3).
@@ -216,6 +220,8 @@ pair of venv `pythonw` processes).
   settings (name, token key, idle unload, quiet mode), `server\lexicon.txt` edits, and the logs.
 - Then install 0.13.0 fresh. Reference: `install/uninstall.ps1` and the upgrade cleanup in
   `install/install.ps1`.
+- No fixed set of engines (owner, 2026-12-14): the installer and the clean reinstall keep whatever engines and
+  models are installed, and read them rather than listing Qwen, LuxTTS and Piper by name.
 - Test: an install over a simulated 0.12.2 layout leaves exactly one app process, two tasks with the new
   definitions, no 5-minute trigger, and the models in place.
 
