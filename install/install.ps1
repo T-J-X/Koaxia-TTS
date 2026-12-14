@@ -122,20 +122,28 @@ if ($fullKit) {
 # Windows marks what comes out of a downloaded zip as from the internet, and copies keep the mark:
 # the desktop icons would ask "Do you want to run this file?" every time.
 Get-ChildItem -LiteralPath $Kit -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
-if ("$InstallDir\" -eq [IO.Path]::GetPathRoot("$InstallDir\")) {
-    throw "The install folder $InstallDir is a drive's root: choose a folder of its own, such as $($InstallDir.TrimEnd('\'))\KafkaTTS."
+# The install folder: not a drive's root, not the kit's own folder (or inside it, or around it), and room on its
+# disk. Checked now and again after the setup menu (which can change the folder), before anything is removed.
+$checkInstallDir = {
+    if ("$InstallDir\" -eq [IO.Path]::GetPathRoot("$InstallDir\")) {
+        throw "The install folder $InstallDir is a drive's root: choose a folder of its own, such as $($InstallDir.TrimEnd('\'))\KafkaTTS."
+    }
+    if ($Kit -ieq $InstallDir -or $Kit.StartsWith("$InstallDir\", 'OrdinalIgnoreCase') -or $InstallDir.StartsWith("$Kit\", 'OrdinalIgnoreCase')) {
+        throw "The kit was unzipped into $InstallDir. Unzip it somewhere else (Downloads is fine) and run Install Kafka from there."
+    }
+    $drive = [IO.Path]::GetPathRoot($InstallDir)
+    $freeGB = [Math]::Floor((New-Object IO.DriveInfo $drive).AvailableFreeSpace / 1GB)
+    $needGB = if (Test-Path (Join-Path $InstallDir 'models')) { 7 } else { 13 }
+    if ($freeGB -lt $needGB) {
+        throw ("Kafka needs about $needGB GB free on $drive and there is $freeGB GB. Empty the Recycle Bin and delete the " +
+               "downloaded zip (the unzipped folder is enough), then run Install Kafka again.")
+    }
+    Write-Host "  disk: $freeGB GB free on $drive"
+    return [string]$drive
 }
-if ($Kit -ieq $InstallDir -or $Kit.StartsWith("$InstallDir\", 'OrdinalIgnoreCase') -or $InstallDir.StartsWith("$Kit\", 'OrdinalIgnoreCase')) {
-    throw "The kit was unzipped into $InstallDir. Unzip it somewhere else (Downloads is fine) and run Install Kafka from there."
-}
-$drive = [IO.Path]::GetPathRoot($InstallDir)
+$defaultInstallDir = $InstallDir
+$drive = & $checkInstallDir
 $freeGB = [Math]::Floor((New-Object IO.DriveInfo $drive).AvailableFreeSpace / 1GB)
-$needGB = if (Test-Path (Join-Path $InstallDir 'models')) { 7 } else { 13 }
-if ($freeGB -lt $needGB) {
-    throw ("Kafka needs about $needGB GB free on $drive and there is $freeGB GB. Empty the Recycle Bin and delete the " +
-           "downloaded zip (the unzipped folder is enough), then run Install Kafka again.")
-}
-Write-Host "  disk: $freeGB GB free on $drive"
 $gpus = @(Get-NvidiaGpus)
 if ($gpus.Count -eq 0) {
     $cards = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
@@ -202,6 +210,11 @@ if ($interactiveInstall) {
             $newDir = Read-Host "  Install directory [$InstallDir]"
             if ($newDir -and $newDir.Trim()) {
                 $InstallDir = [IO.Path]::GetFullPath($newDir.Trim()).TrimEnd('\')
+                try { [void](& $checkInstallDir) } catch {
+                    Write-Host "  $($_.Exception.Message)" -ForegroundColor Red
+                    $InstallDir = $defaultInstallDir
+                    Write-Host "  keeping $InstallDir" -ForegroundColor Yellow
+                }
             }
             $taskDefault = if ($NoTask) { 'N' } else { 'Y' }
             $taskPick = Read-GlitchChoice 'Start automatically when Windows boots? (Y/N)' @('Y', 'N') $taskDefault
@@ -209,6 +222,8 @@ if ($interactiveInstall) {
         }
     }
 }
+
+[void](& $checkInstallDir)   # the folder as chosen (the menu may have changed it), before anything is removed
 
 # ---- 1. The voice model ----------------------------------------------------------------------
 $BaseModel = 'Qwen/Qwen3-TTS-12Hz-1.7B-Base'
@@ -263,6 +278,8 @@ Stop-KafkaTray
 $dllTarget = Join-Path $InstallDir 'kafka_sapi.dll'
 if (Test-Path -LiteralPath $dllTarget) {
     try { [IO.File]::Open($dllTarget, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None).Dispose() } catch {
+        # Nothing was removed: the app it closed opens again
+        if ($studioWasOpen) { try { Start-VoiceStudio $InstallDir } catch { } }
         throw "kafka_sapi.dll is in use (WoW, or another program speaking with the voice, is still running?): close it and run Install Kafka again. Nothing was removed."
     }
 }

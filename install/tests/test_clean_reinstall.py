@@ -26,7 +26,7 @@ COMMON = text("install/common.ps1")
 INSTALL = text("install/install.ps1")
 UNINSTALL = text("install/uninstall.ps1")
 CLEAN_FUNCTIONS = ["Remove-EarlierKits", "Remove-KitTasks", "Remove-KitShortcuts", "Get-KitShortcutFolders",
-                   "Remove-KitVoiceRegistration", "Remove-KitCode", "Test-KeptVenv", "Remove-KitTree", "Test-NoReparsePoint"]
+                   "Remove-KitVoiceRegistration", "Remove-KitCode", "Test-KeptVenv", "Remove-KitTree", "Test-NoReparsePoint", "Test-LinkPath", "Get-ReparseTag"]
 CLEAN = "\n".join(function(COMMON, n) for n in CLEAN_FUNCTIONS)
 # The same without comments: what the code does, not what it says.
 CLEAN_CODE = "\n".join(line.split(" #", 1)[0] for line in CLEAN.splitlines() if not line.lstrip().startswith("#"))
@@ -134,7 +134,10 @@ def test_code_is_removed_only_when_it_is_the_kits_and_never_through_a_junction()
     assert "'venv'    = @('pyvenv.cfg')" in code and "does not look like the kit's" in code
     assert "GetPathRoot" in code  # never a drive's root
     tree = function(COMMON, "Remove-KitTree")
-    assert "ReparsePoint" in tree and "rmdir /s /q" in tree
+    assert "Test-LinkPath $item.FullName" in tree and "rmdir /s /q" in tree
+    # a link standing in for a code folder is left alone; a venv counts only beside the kit's files
+    assert "if (-not (Test-NoReparsePoint $path)) { Write-Warning" in code
+    assert "$kitHere" in code and "'.kafka-ok'" in code
     assert "Remove-Item -LiteralPath $path -Recurse" not in code
     # install.ps1 refuses a drive's root, and a DLL in use, before anything changes
     assert INSTALL.index("is a drive's root") < INSTALL.index("Remove-EarlierKits")
@@ -231,4 +234,20 @@ def test_shortcuts_in_the_players_folders_are_never_removed_through_a_link():
     # the installer runs elevated; the player's Desktop and Start menu are theirs to write
     shortcuts = function(COMMON, "Remove-KitShortcuts")
     assert "(Test-NoReparsePoint $lnk)" in shortcuts and "(Test-NoReparsePoint $folder)" in shortcuts
-    assert "ReparsePoint" in function(COMMON, "Test-NoReparsePoint")
+    assert "Test-LinkPath $at" in function(COMMON, "Test-NoReparsePoint")
+    # junctions, mount points and symbolic links (name surrogates), not OneDrive's placeholders
+    assert "-band 0x20000000" in function(COMMON, "Test-LinkPath")
+
+
+def test_the_install_folder_is_checked_again_after_the_setup_menu():
+    # the menu can change $InstallDir: the drive root, kit folder and disk checks run again before anything goes
+    menu = INSTALL[INSTALL.index("$newDir = Read-Host"):INSTALL.index("# ---- 1. The voice model")]
+    assert "& $checkInstallDir" in menu
+    assert INSTALL.index("[void](& $checkInstallDir)   # the folder as chosen") < INSTALL.index("Remove-EarlierKits -InstallDir")
+    check = INSTALL[INSTALL.index("$checkInstallDir = {"):INSTALL.index("$drive = & $checkInstallDir")]
+    assert "drive's root" in check and "The kit was unzipped into" in check and "GB free" in check
+
+
+def test_a_dll_in_use_opens_the_closed_app_again():
+    stop = INSTALL[INSTALL.index("[IO.FileShare]::None"):INSTALL.index("Nothing was removed.")]
+    assert "if ($studioWasOpen) { try { Start-VoiceStudio $InstallDir }" in stop
