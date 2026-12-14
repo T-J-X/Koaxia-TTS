@@ -77,6 +77,10 @@ function setLine(node, line, base) {
   if (node.className !== cls) node.className = cls;
 }
 
+function setClass(node, cls) {
+  if (node.className !== cls) node.className = cls;
+}
+
 function setTip(node, text) {
   if (node.dataset.tip !== text && node.getAttribute('title') !== text) node.title = text;
 }
@@ -310,6 +314,7 @@ function scheduleFast() {
 
 function drawMeter(key, pct, text) {
   const m = el.meters[key];
+  if (m.value.textContent === text && m.row.classList.contains('is-unknown') === (pct == null)) return;
   setText(m.value, text);
   const p = pct == null ? 0 : Math.max(0, Math.min(100, pct));
   m.fill.style.transform = `scaleX(${(p / 100).toFixed(3)})`;
@@ -326,7 +331,7 @@ function drawLive() {
   drawMeter('vram', g ? g.vram_pct : null, g && g.vram_text ? g.vram_text : '--');
   setText(el.gpuName, g ? g.name : 'No GPU counters');
   if (stats.gpu_error) setTip(el.gpuName, stats.gpu_error);
-  else { el.gpuName.removeAttribute('title'); delete el.gpuName.dataset.tip; }
+  else if (el.gpuName.title || el.gpuName.dataset.tip) { el.gpuName.removeAttribute('title'); delete el.gpuName.dataset.tip; }
   const m = known ? stats.model : { state: 'checking', text: 'checking', detail: 'Checking the server...' };
   el.modelDot.dataset.state = m.state;
   setText(el.modelName, m.text);
@@ -358,13 +363,13 @@ function drawCards(panel) {
     c.root.dataset.state = m.state;
     setText(c.name, m.name);
     setText(c.badge, m.badge);
-    c.badge.className = `k-label model-badge tone-${m.badge_tone}`;
+    setClass(c.badge, `k-label model-badge tone-${m.badge_tone}`);
     setText(c.spec, m.spec);
     setText(c.desc, m.desc);
     setTip(c.desc, m.desc);
     setText(c.act, m.button);
     c.act.disabled = !m.enabled;
-    c.act.className = `btn btn-ghost btn-caps model-act tone-${m.button_tone}`;
+    setClass(c.act, `btn btn-ghost btn-caps model-act tone-${m.button_tone}`);
     setTip(c.act, m.button_tip);
     c.remove.hidden = !m.can_delete;
     if (!m.can_delete && confirming.has(m.id)) resetRemove(m.id, c.remove);
