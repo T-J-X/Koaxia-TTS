@@ -182,8 +182,9 @@ fn guide_candidates(install_dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Ends the line being spoken; it is reported as stopped. True when one was.
-fn stop_current() -> bool {
+/// Ends the line being spoken; it is reported as stopped. True when one was. The host calls it too, when
+/// the window is hidden, quit or closed (`Stop-ActiveSpeech` in `Hide-AppWindow`).
+pub(crate) fn stop_current() -> bool {
     lock(&CURRENT).take().is_some_and(|line| stop(&line))
 }
 
@@ -312,13 +313,13 @@ fn saved_player_name() -> Option<String> {
 
 /// The Kafka voice's name: its token's (`TokenKey`) default value.
 #[cfg(windows)]
-fn voice_name() -> String {
+pub(super) fn voice_name() -> String {
     use kafka_app_core::win::settings;
     settings::voice_name(&settings::token_key())
 }
 
 #[cfg(not(windows))]
-fn voice_name() -> String {
+pub(super) fn voice_name() -> String {
     speech::DEFAULT_VOICE_NAME.into()
 }
 

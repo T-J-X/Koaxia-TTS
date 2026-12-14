@@ -260,6 +260,11 @@ body.is-starting-server .state-dot { background: var(--state-amber); box-shadow:
   padding-right: 4px;
 }
 .panel:focus-visible { outline-offset: -2px; border-radius: var(--r-3); }
+/* More below (main.js sets .has-more): the panel's foot fades, so the next card shows there is more. */
+.panel.has-more {
+  -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 32px), transparent);
+  mask-image: linear-gradient(180deg, #000 calc(100% - 32px), transparent);
+}
 /* A tab comes in with a short fade and a 7px rise (Start-ViewEntrance). */
 .panel.is-entering { animation: panel-in 0.2s cubic-bezier(0.2, 0.7, 0.2, 1); }
 @keyframes panel-in { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: none; } }
