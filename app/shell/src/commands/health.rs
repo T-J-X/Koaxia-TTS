@@ -80,7 +80,7 @@ fn run_tool(host: State<'_, HostState>, tool: String) -> Result<(), String> {
 }
 
 /// Starts what a [`Launch`] says, not waiting for it (a console tool gets a console window of its own).
-pub(super) fn start(launch: &Launch) -> std::io::Result<()> {
+pub(crate) fn start(launch: &Launch) -> std::io::Result<()> {
     let mut command = Command::new(&launch.program);
     add_args(&mut command, launch);
     if let Some(dir) = &launch.dir {
@@ -127,7 +127,7 @@ mod tests {
     /// A kit .cmd in a folder whose name has a space and an ampersand starts, in its own folder.
     #[test]
     fn a_cmd_tool_starts_from_an_awkward_folder() {
-        let dir = std::env::temp_dir().join(format!("kafka tools & co {}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kafka tools & co (2) {}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("Kafka Doctor.cmd");
