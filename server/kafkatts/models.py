@@ -21,6 +21,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from . import engines
+
 log = logging.getLogger("kafkatts")
 
 HF_REPO_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
@@ -72,6 +74,7 @@ class ModelSpec:
     speed_hint: str
     files: tuple[str, ...]          # empty tuple = download whole HuggingFace repo
     required_files: tuple[str, ...] # files that prove the local folder is complete
+    engine: Optional[str] = None    # an engine added by hand (server/engines/<folder>, kafkatts/engines.py)
 
 
 CATALOG: tuple[ModelSpec, ...] = (
@@ -123,8 +126,24 @@ CATALOG_BY_ID: dict[str, ModelSpec] = {m.id: m for m in CATALOG}
 CATALOG_BY_REPO: dict[str, ModelSpec] = {m.repo.lower(): m for m in CATALOG}
 
 
+def engine_specs() -> tuple[ModelSpec, ...]:
+    """The enabled engines added by hand (docs/ADD_AN_ENGINE.md), as models; read again on every call."""
+    return tuple(
+        ModelSpec(id=e.id, name=e.name, badge=e.badge, tagline=e.tagline, repo=f"engines/{e.folder.name}",
+                  backend=e.id, folder_name=f"engines--{e.folder.name}", size_gb=e.size_gb, vram_gb=e.vram_gb,
+                  speed_hint=e.speed_hint, files=(), required_files=e.required_files, engine=e.id)
+        for e in engines.enabled_engines()
+    )
+
+
+def catalog() -> tuple[ModelSpec, ...]:
+    """What GET /models lists, in order: the curated models, then the enabled engines added by hand."""
+    return CATALOG + engine_specs()
+
+
 def get_spec(model_id: str) -> Optional[ModelSpec]:
-    return CATALOG_BY_ID.get(str(model_id or "").strip().lower())
+    raw = str(model_id or "").strip().lower()
+    return CATALOG_BY_ID.get(raw) or next((m for m in engine_specs() if m.id == raw), None)
 
 
 def validate_hf_repo(repo: str) -> str:
@@ -595,6 +614,8 @@ class ModelManager:
         return self.models_dir / spec.folder_name
 
     def _folder_complete(self, folder: Path, spec: ModelSpec) -> bool:
+        if spec.engine:
+            return False  # an engine's model sits in its own folder (resolve_path), never in a models folder
         if spec.id.startswith("hf:"):
             if spec.backend == "luxtts":
                 return is_complete(folder, CATALOG_BY_ID["luxtts"])
@@ -603,6 +624,9 @@ class ModelManager:
 
     def resolve_path(self, spec: ModelSpec) -> Optional[Path]:
         """Return the local directory for `spec` if completely installed, else None."""
+        if spec.engine:
+            engine = engines.find_engine(spec.engine)
+            return engine.weights if engine is not None and engines.is_installed(engine) else None
         # 1. Exact bundled checkpoint if this is the default 1.7B model
         if spec.id == "qwen-1.7b" and self.bundled_checkpoint is not None:
             if self._folder_complete(self.bundled_checkpoint, spec):
@@ -623,7 +647,7 @@ class ModelManager:
         local = self.resolve_path(spec)
         if local is None:
             return False, f"model {spec.id} is not installed yet"
-        if spec.backend == "luxtts":
+        if spec.backend == "luxtts" or spec.engine:
             return True, ""
         cfg = _read_config_json(local)
         if cfg is None:
@@ -748,7 +772,7 @@ class ModelManager:
             dl_err = self._download_error
             active = self.active_id
         out = []
-        for spec in CATALOG:
+        for spec in catalog():
             local = self.resolve_path(spec)
             is_dl = dl_id == spec.id
             out.append({
@@ -767,7 +791,7 @@ class ModelManager:
                 "download_pct": dl_pct if is_dl else (100 if local is not None else 0),
                 "download_status": dl_status if is_dl else "",
                 "download_error": dl_err if (not is_dl and dl_err and not local) else "",
-                "can_delete": (spec.id != active) and self.user_folder(spec).is_dir(),
+                "can_delete": (spec.id != active) and not spec.engine and self.user_folder(spec).is_dir(),
             })
         return out
 
@@ -775,6 +799,8 @@ class ModelManager:
         spec = self.resolve_spec_by_id(model_id)
         if spec is None:
             return False, f"unknown model '{model_id}'"
+        if spec.engine:
+            return False, f"{spec.name} is an engine added by hand: remove its folder (server/engines) yourself"
         with self.lock:
             if self.active_id.lower() == spec.id.lower():
                 return False, f"switch away from {spec.name} before deleting it"
@@ -843,6 +869,9 @@ class ModelManager:
             )
 
     def start_download(self, spec: ModelSpec, on_ready: Optional[Callable[[ModelSpec], None]] = None) -> tuple[bool, str]:
+        if spec.engine:
+            return False, (f"{spec.name} is an engine added by hand: put its model files in its folder "
+                           "(docs/ADD_AN_ENGINE.md); nothing is downloaded")
         with self.lock:
             if self._downloading_id is not None:
                 if self._downloading_id.lower() == spec.id.lower():
