@@ -424,7 +424,7 @@ pub fn setup<R: Runtime>(
     rest::start(&handle);
 
     if life.minimized_start && has_tray {
-        set_visibility(&handle, false);
+        set_visibility(&handle, false, "started in the tray");
     } else {
         // Setup runs on the main thread before the event loop, where a window may be made directly.
         make_main(&handle)?;
@@ -552,8 +552,8 @@ fn start_poll<R: Runtime>(app: &AppHandle<R>) {
 
 // ---- The window -------------------------------------------------------------------------------------------
 
-/// Tells the page whether it can be seen, once per change.
-pub fn set_visibility<R: Runtime>(app: &AppHandle<R>, shown: bool) {
+/// Tells the page whether it can be seen, once per change; `app.log` says what changed it.
+pub fn set_visibility<R: Runtime>(app: &AppHandle<R>, shown: bool, why: &str) {
     let state = app.state::<HostState>();
     {
         let mut last = lock(&state.life.visible);
@@ -562,6 +562,10 @@ pub fn set_visibility<R: Runtime>(app: &AppHandle<R>, shown: bool) {
         }
         *last = Some(shown);
     }
+    log(&format!(
+        "the window is {} ({why})",
+        if shown { "shown" } else { "out of sight" }
+    ));
     let _ = app.emit_to(
         MAIN,
         VISIBILITY_EVENT,
@@ -609,7 +613,7 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
     let _ = w.set_focus();
     let _ = w.set_always_on_top(true);
     let _ = w.set_always_on_top(false);
-    set_visibility(app, true);
+    set_visibility(app, true, "shown");
 }
 
 /// `Hide-AppWindow`: the window hidden to the tray; the first time ever, a balloon says the app still runs.
@@ -621,7 +625,7 @@ pub fn hide_main<R: Runtime>(app: &AppHandle<R>) {
     if let Some(w) = app.get_webview_window(MAIN) {
         let _ = w.hide();
     }
-    set_visibility(app, false);
+    set_visibility(app, false, "hidden to the tray");
     let hint = &app.state::<HostState>().life.hint_shown;
     if !tray::exists(app) || hint.swap(true, Ordering::SeqCst) {
         return;
@@ -660,7 +664,11 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
         (MAIN, WindowEvent::Resized(_)) => {
             let minimised = window.is_minimized().unwrap_or(false);
             let visible = window.is_visible().unwrap_or(false);
-            set_visibility(app, visible && !minimised);
+            set_visibility(
+                app,
+                visible && !minimised,
+                &format!("resized: visible {visible}, minimised {minimised}"),
+            );
         }
         (tray::MENU, WindowEvent::CloseRequested { api, .. }) => {
             api.prevent_close();
@@ -899,7 +907,7 @@ fn quit_now<R: Runtime>(app: &AppHandle<R>) {
             let _ = w.hide();
         }
     }
-    set_visibility(app, false);
+    set_visibility(app, false, "quitting");
     // The flag under the server lock: a start or restart that is under way finishes first, and none starts
     // after it (start_locked checks), so nothing clears the flag once it is written.
     let left = {
