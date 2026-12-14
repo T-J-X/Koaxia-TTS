@@ -129,6 +129,14 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   all as needed".) A cluster branch that a force-push cannot fix is replaced by a new branch and PR with the
   same tree, and the old PR is closed as superseded (C2, #16).
 
+- **2026-12-14. SoVITS joins later.** The owner has SoVITS running on their PC, and it becomes a voice engine
+  of True Kafka TTS later. The owner uploads the zip to the orchestrator; until then no cluster builds for it.
+  When it arrives, the orchestrator reads it (which SoVITS, its licence, models, Python and GPU needs) and the
+  work gets its own new session. Meanwhile: the Models tab and `core` treat the list of engines as data
+  from the server (`GET /models`), never a fixed three, so a new engine needs no UI rewrite. Like Piper, it
+  runs in its own process behind the server, and nothing of it is linked into the exe until its licence is
+  checked.
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.
@@ -153,7 +161,7 @@ Settled from the plan and this log, without the owner.
 
 ## Status
 
-Last check: 2026-12-14 11:45 UTC. Every session stopped on the weekly usage limit on 11 Dec (17:30-18:40 UTC); it reset on 13 Dec at 04:00 and the clusters were woken at 11:45 on 14 Dec.
+Last check: 2026-12-14 11:55 UTC. The weekly limit has reset; all clusters woken. C5's work survived and is pushed.
 
 | Cluster | State | PR | Open issues |
 | :-- | :-- | :-- | :-- |
@@ -162,7 +170,7 @@ Last check: 2026-12-14 11:45 UTC. Every session stopped on the weekly usage limi
 | C3 Frame and Voice tab | Done, merged (e7e6678) | #14 | - |
 | C7 Hero stage | Green at dad3d53; shots approved | #17 | Merge next; limb-weave follow-up before C8 |
 | C4 WoW and Health | Drift check passed at 772f2c2; green | #25 | Own UI review findings to fix (button label, mouse-only failure text, stuck "checking"); merges after #21 |
-| C5 Models | Started 11 Dec; no branch pushed | - | Work may be lost with its container; owns the live CPU, GPU and model readout |
+| C5 Models | Work in progress pushed (ce8e2fb) | - | Open a draft PR; owns the live CPU, GPU and model readout; engines as data (SoVITS later) |
 | C6 Updater and installer | Not started (needs C2) | - | - |
 | C8 Parity audit | Not started (needs C2 to C6) | - | - |
 | Phase branch | Draft into `main`, CI green at `d3babb6` | #12 | Goes to `main` only after ALPHA_TODO section 10 and the owner's OK |
