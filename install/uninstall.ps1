@@ -21,17 +21,13 @@ $tokenKey = if ($settings -and $settings.PSObject.Properties['TokenKey']) { $set
 
 Write-Step 'Stopping True Kafka TTS and the server'
 Suspend-ServerTask | Out-Null
-try { [void](Stop-VoiceStudio) } catch { }   # asked first, so its tray icon goes too
+try { [void](Stop-VoiceStudio) } catch { }   # True Kafka TTS.exe, asked first (its exit event), so its tray icon goes too
+[void](Remove-KitTasks)                        # its logon task and the server's task, by name
 Stop-KafkaTray
 Stop-KafkaServer
 Clear-AppQuitFlag
-foreach ($task in $TaskName, $TrayTaskName) {
-    if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) {
-        Unregister-ScheduledTask -TaskName $task -Confirm:$false
-        Write-Host "  task '$task' removed"
-    }
-}
-Remove-Item (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Kafka voice') -Recurse -Force -ErrorAction SilentlyContinue
+[void](Remove-KitShortcuts)                    # the Start menu entry, the guide and the desktop icons, by name
+Remove-Item (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) $StartMenuFolderName) -Recurse -Force -ErrorAction SilentlyContinue
 
 Write-Step 'Removing the voice'
 $token = "$VoicesTokens\$tokenKey"
@@ -49,8 +45,14 @@ Remove-Item "HKLM:\SOFTWARE\Classes\CLSID\$Clsid" -Recurse -Force -ErrorAction S
 Remove-BridgeCertificates
 Write-Host '  removed the certificate the voice was signed with'
 Remove-Item $SettingsKey -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Test Kafka Voice.lnk') -Force -ErrorAction SilentlyContinue
-Remove-Item (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Kafka Doctor.lnk') -Force -ErrorAction SilentlyContinue
+
+# The app goes even with -KeepFiles (that keeps the voice's files, not the program).
+if ($installDir) {
+    $app = Join-Path $installDir $AppExeName
+    try {
+        if (Test-Path -LiteralPath $app) { Remove-Item -LiteralPath $app -Force; Write-Host "  removed $AppExeName" }
+    } catch { Write-Warning "$AppExeName is in use: quit True Kafka TTS from its tray icon and delete $app by hand" }
+}
 
 if (-not $KeepFiles -and $installDir -and (Test-Path $installDir)) {
     Write-Step "Removing $installDir"
