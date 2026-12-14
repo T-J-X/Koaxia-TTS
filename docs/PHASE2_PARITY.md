@@ -51,8 +51,8 @@ Withdrawn after checking: "the installer's exit leaves a `--speak` child running
   after up to 15 s for the server; Windows tests missing for the WoW quit question and `QuitWithoutAsking`,
   restarting a killed server, a real WM_CLOSE (Alt+F4), the menu hiding on blur and Esc, Free VRAM and the balloon.
 - **C3:** the rounded window (#34, below); no intro Kafka bubble at start ("Type a sentence below...",
-  `helper-ui.ps1:5400`); no `Louie` default name and no fallback to the HKLM `PlayerName` when HKCU is blank (the
-  greeting says "Hi there"); Restart turns the rings and hero amber too (WPF only the words and dot), and says
+  `helper-ui.ps1:5400`); no fallback to the HKLM `PlayerName` when HKCU is blank (no `Louie` default is an
+  accepted change); Restart turns the rings and hero amber too (WPF only the words and dot), and says
   nothing when no way could start the server; the feedback line is grey, not accent, when the server has no voice;
   Play greeting before the first status poll says nothing.
 - **C3, PR #34 (rounded window):** it meets the decision (transparent window, 20 px shell, hairline, everything
@@ -68,16 +68,34 @@ Withdrawn after checking: "the installer's exit leaves a `--speak` child running
   reading; no Rust test checks the tab's routes against `supervisor.py`, the fields it reads against what the server
   writes, or `fixture.json` against `server/kafkatts/models.py`; the shots never click Download, Cancel, Use,
   Remove, Free VRAM or the chips (bug 2 hid there); `sysstats.js` does not ask `app_visibility` at start.
-- **C6 (in progress):** the update check (button, tray item, 30-minute timer, channel, banner states, dismiss,
-  Download update) is not on the phase branch; `Stop-VoiceStudio` and `Get-VoiceStudioProcesses` in `common.ps1`
-  match only PowerShell running `helper-ui.ps1`, so an install over a running exe never sets the exit event; the
-  logon task, Start menu shortcut and `Start-VoiceStudio` still start `helper-ui.ps1`. On C6's branch: after
-  Download update the button stays hidden for good; the ready banner's sentence changed without a decision.
-- **C7:** at rest the threads' glow is 0.35 (WPF 0.28) and her rim light 0.30 (WPF 0.45), not logged with the 0.75
-  thread ruling; no exe test equals `test_the_threads_are_calm_at_rest_and_follow_her_voice` or
+- **C6 (in progress, #36):** the update check (button, tray item, 30-minute timer, channel, banner states, dismiss,
+  Download update) is not on the phase branch yet. The installer side is done on C6's branch (`bdad6cb`, re-read
+  after C6's reply): `Get-VoiceStudioProcesses` matches the exe by image name, `Stop-VoiceStudio` sets the exit
+  event first, and the logon task, shortcut and `Start-VoiceStudio` start the exe (`install/tests/reinstall_checks.ps1`).
+  After Download update the banner moves to "starting" on purpose (no second get-kafka); a later check shows
+  Download again. The ready banner keeps the WPF wording (ruling below).
+- **C7:** no exe test equals `test_the_threads_are_calm_at_rest_and_follow_her_voice` or
   `test_the_scene_has_depth`.
 - **None (C8):** the lifecycle test now asserts the weight of the opened window (below); the caret item is measured
   there.
+
+### Routing and rulings (Rust orchestrator, 2026-12-14)
+
+Each fix is re-checked here when it lands.
+
+| Item | Routed to | Ruling |
+| :-- | :-- | :-- |
+| Bug 1 (hero cap) | C7 | fix |
+| Bug 2 (download error) | C5 | fix |
+| Bugs 3, 5, 6; the taskbar icon colour | C2 | fix (5 with C6: the host keeps a pending check, `update_info` hands it to the page) |
+| Bugs 4, 7, 8, 9; the intro bubble; Restart's amber | C3, follow-up PR | fix |
+| #34's shadow, corner check, idle check, conflict | C3, in #34 | fix |
+| #25's items | C4, before merge | fix |
+| C6's items | C6, in #36 | fix |
+| `PlayerName` default `Louie` | C3 | accepted change: no default ("Hi there", "You"); the HKLM fallback when HKCU is blank stays a gap to fix |
+| Remove's inline "Delete files?" | C5 | accepted if it is an explicit second click, reachable by keyboard and announced |
+| Rest glow 0.35 and rim light 0.30 | C7 | accepted, with the owner's legibility change (threads 0.75 at rest) |
+| C6's ready banner sentence | C6 | keeps the WPF wording |
 
 ### Accepted changes (decided, not gaps)
 
