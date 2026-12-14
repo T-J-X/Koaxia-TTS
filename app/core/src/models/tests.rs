@@ -737,3 +737,154 @@ fn call_reads_the_servers_refusals() {
         0
     );
 }
+
+// ---- The tab against the server's own code (as install/tests/test_models_tab.py checks the WPF tab) ----------
+
+const SUPERVISOR: &str = include_str!("../../../../server/kafkatts/supervisor.py");
+const SERVER_MODELS: &str = include_str!("../../../../server/kafkatts/models.py");
+const COMMANDS: &str = include_str!("../../../shell/src/commands/models.rs");
+
+/// Every server source file, for "does the server write this field".
+fn server_text() -> String {
+    [
+        SUPERVISOR,
+        SERVER_MODELS,
+        include_str!("../../../../server/kafkatts/hardware.py"),
+        include_str!("../../../../server/kafkatts/backends.py"),
+    ]
+    .join("\n")
+}
+
+/// The string literals that follow `prefix` in `src` (`get(client, "/models"` gives `/models`).
+fn literals_after<'a>(src: &'a str, prefix: &str) -> Vec<&'a str> {
+    src.match_indices(prefix)
+        .filter_map(|(i, _)| {
+            let rest = &src[i + prefix.len()..];
+            let rest = rest.strip_prefix('"')?;
+            Some(&rest[..rest.find('"')?])
+        })
+        .collect()
+}
+
+/// The body of `def do_<method>` in supervisor.py.
+fn handler(method: &str) -> &'static str {
+    let start = SUPERVISOR.find(&format!("def do_{method}")).unwrap();
+    let rest = &SUPERVISOR[start..];
+    &rest[..rest[10..].find("\n    def ").map_or(rest.len(), |e| e + 10)]
+}
+
+#[test]
+fn every_route_the_tab_calls_is_served() {
+    // The commands' source without whitespace: a call split over lines reads the same.
+    let compact: String = COMMANDS.split_whitespace().collect();
+    let mut calls: Vec<(&str, &str)> = Vec::new();
+    calls.extend(literals_after(&compact, "get(client,").into_iter().map(|r| ("GET", r)));
+    calls.extend(
+        literals_after(&compact, "post(client,")
+            .into_iter()
+            .map(|r| ("POST", r)),
+    );
+    calls.push(("GET", "/hf/search"));
+    let have: Vec<String> = calls.iter().map(|(m, r)| format!("{m} {r}")).collect();
+    for want in [
+        "GET /models",
+        "GET /hardware",
+        "GET /voice-settings",
+        "GET /hf/status",
+        "GET /hf/search",
+        "POST /model",
+        "POST /model/delete",
+        "POST /voice-settings",
+        "POST /unload",
+        "POST /hf/download",
+        "POST /hf/cancel",
+    ] {
+        assert!(have.iter().any(|h| h == want), "the tab does not call {want}: {have:?}");
+    }
+    for (method, route) in calls {
+        assert!(
+            handler(method).contains(&format!("\"{route}\"")),
+            "supervisor.py do_{method} does not serve {route}"
+        );
+        let m = if method == "GET" {
+            crate::server_api::Method::Get
+        } else {
+            crate::server_api::Method::Post
+        };
+        assert!(
+            crate::server_api::route_allowed(m, route),
+            "{method} {route} is not in server_api's allowlist"
+        );
+    }
+    assert!(hf_search_path("x").starts_with("/hf/search?"));
+    // The bodies the tab sends are the keys the server reads.
+    for key in ["id", "repo", "consistency", "idle_unload_minutes"] {
+        assert!(compact.contains(&format!("\"{key}\":")), "the tab sends no {key}");
+        assert!(
+            SUPERVISOR.contains(&format!("req.get(\"{key}\")")),
+            "supervisor.py reads no {key}"
+        );
+    }
+}
+
+#[test]
+fn every_field_the_tab_reads_is_written_by_the_server() {
+    let ours = [include_str!("../models.rs"), include_str!("../sysstats.rs")].join("\n");
+    let mut fields: Vec<&str> = literals_after(&ours, ".get(");
+    fields.sort_unstable();
+    fields.dedup();
+    for f in [
+        "compat_level",
+        "runtime_support",
+        "gated",
+        "local_id",
+        "est_vram_gb",
+        "weights_gb",
+        "model_id",
+        "installed_hf",
+    ] {
+        assert!(fields.contains(&f), "{f} is not read: {fields:?}");
+    }
+    let server = server_text();
+    let missing: Vec<&&str> = fields
+        .iter()
+        .filter(|f| !server.contains(&format!("\"{f}\"")))
+        .collect();
+    assert!(missing.is_empty(), "fields the server never writes: {missing:?}");
+}
+
+#[test]
+fn the_fixture_is_the_servers_catalogue() {
+    // The fixture's three models are the server's CATALOG (server/kafkatts/models.py), field by field.
+    for m in fixture()["models"]["models"].as_array().unwrap() {
+        for key in ["id", "name", "badge", "tagline", "repo", "speed_hint"] {
+            let v = m[key].as_str().unwrap();
+            assert!(
+                SERVER_MODELS.contains(&format!("{key}=\"{v}\"")),
+                "{key}={v:?} is not in models.py's catalogue"
+            );
+        }
+        for key in ["size_gb", "vram_gb"] {
+            let v = m[key].as_f64().unwrap();
+            assert!(
+                SERVER_MODELS.contains(&format!("{key}={v},")),
+                "{key}={v} is not in models.py's catalogue"
+            );
+        }
+        // And list_models writes every key the fixture has.
+        let list = &SERVER_MODELS[SERVER_MODELS.find("def list_models").unwrap()..];
+        for key in m.as_object().unwrap().keys() {
+            assert!(list.contains(&format!("\"{key}\"")), "list_models writes no {key}");
+        }
+    }
+    // The search rows have the keys search_hf_models writes, no more.
+    let search = &SERVER_MODELS[SERVER_MODELS.find("def search_hf_models").unwrap()..];
+    for r in fixture()["search"]["results"].as_array().unwrap() {
+        for key in r.as_object().unwrap().keys() {
+            assert!(
+                search.contains(&format!("\"{key}\"")),
+                "search_hf_models writes no {key}"
+            );
+        }
+    }
+}

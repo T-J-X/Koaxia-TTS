@@ -48,7 +48,7 @@ const BRIDGE = {
 const modelsData = fetch(new URL('./models.json', import.meta.url)).then((r) => r.json());
 const models = async () => (await modelsData).answers[state];
 const pick = (map, key) => (key in map ? map[key] : Object.values(map)[0]);
-const hfMock = { repo: null, cancelled: false };   // the download a preview started
+const hfMock = { repo: null, cancelled: false, reads: 0 };   // the download a preview started
 
 // Server routes: 'METHOD /path' -> (body, query) => body. Missing: the call throws.
 const ROUTES = {};
@@ -213,12 +213,14 @@ const ANSWERS = {
   async hf_download({ repo }) {
     const a = await models();
     const answer = pick(a.hf_download, repo);
-    if (answer.downloading) Object.assign(hfMock, { repo: Object.keys(a.hf_done)[0], cancelled: false });
+    if (answer.downloading) Object.assign(hfMock, { repo: Object.keys(a.hf_done)[0], cancelled: false, reads: 0 });
     return answer;
   },
+  // A download a preview started runs for three reads (Cancel can be pressed), then finishes or is cancelled.
   async hf_status() {
     const a = await models();
     if (!hfMock.repo) return a.hf_status;
+    if (!hfMock.cancelled && hfMock.reads++ < 3) return pick(a.hf_running, hfMock.repo);
     const ended = pick(hfMock.cancelled ? a.hf_cancelled : a.hf_done, hfMock.repo);
     hfMock.repo = null;
     return ended;

@@ -128,7 +128,7 @@ fn answers(server: &Value, health: Option<&Value>, last_list: &Value) -> Value {
     );
 
     // Find more voices: the search, a download of the first row that can be downloaded (the mock answers it for
-    // any row), its end or its cancel, and Use.
+    // any row), while it runs, its end or its cancel, and Use.
     let mut hf = HfSearch::default();
     out.insert(
         "hf_search".into(),
@@ -136,7 +136,7 @@ fn answers(server: &Value, health: Option<&Value>, last_list: &Value) -> Value {
     );
     let status = answer(&server["hf_status"]);
     out.insert("hf_status".into(), to(hf.clone().status(&status, &active_id)));
-    let (mut started, mut done, mut cancelled) = (Map::new(), Map::new(), Map::new());
+    let (mut started, mut running, mut done, mut cancelled) = (Map::new(), Map::new(), Map::new(), Map::new());
     let repos: Vec<String> = server["hf_search"]["results"]
         .as_array()
         .into_iter()
@@ -158,6 +158,12 @@ fn answers(server: &Value, health: Option<&Value>, last_list: &Value) -> Value {
             }
             body
         };
+        let mut body = server["hf_status"].clone();
+        body["downloading"] = json!(true);
+        body["repo"] = json!(repo);
+        body["pct"] = json!(37);
+        body["status"] = json!("Downloading model.safetensors");
+        running.insert(repo.clone(), to(h.clone().status(&answer(&body), &active_id)));
         done.insert(repo.clone(), to(h.clone().status(&answer(&ended("")), &active_id)));
         cancelled.insert(repo.clone(), to(h.status(&answer(&ended("cancelled")), &active_id)));
     }
@@ -168,6 +174,7 @@ fn answers(server: &Value, health: Option<&Value>, last_list: &Value) -> Value {
         );
     }
     out.insert("hf_download".into(), Value::Object(started));
+    out.insert("hf_running".into(), Value::Object(running));
     out.insert("hf_done".into(), Value::Object(done));
     out.insert("hf_cancelled".into(), Value::Object(cancelled));
     let mut uses = Map::new();
