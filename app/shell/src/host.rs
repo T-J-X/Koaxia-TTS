@@ -81,7 +81,11 @@ impl ServerSource {
         match self {
             ServerSource::Installed => {
                 let (settings, start_command) = sys::installed_settings();
-                launch::plan(
+                // The ServerEngine switch (R1): `rust` starts this exe with --server first.
+                let app_exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+                launch::plan_with_engine(
+                    sys::server_engine(),
+                    &app_exe,
                     &settings,
                     start_command.as_deref(),
                     false,
@@ -236,6 +240,11 @@ mod sys {
         settings::user_flag(name)
     }
 
+    /// Which supervisor the server is (`ServerEngine`).
+    pub fn server_engine() -> launch::Engine {
+        settings::server_engine()
+    }
+
     /// Sets one of the player's values to 1.
     pub fn set_user_flag(name: &str) {
         if let Err(e) = settings::set_user_flag(name) {
@@ -292,6 +301,9 @@ mod sys {
     }
     pub fn user_flag(_name: &str) -> bool {
         false
+    }
+    pub fn server_engine() -> kafka_app_core::launch::Engine {
+        kafka_app_core::launch::Engine::Python
     }
     pub fn set_user_flag(_name: &str) {}
     pub fn wow_running() -> bool {

@@ -191,12 +191,12 @@ pub fn parse(args: &[String], env_port: Option<&str>) -> Result<Args, String> {
     let seed = int("--seed")?;
     let idle = float("--idle-unload-minutes")?;
     if let Some(v) = idle
-        && !(v >= 0.0)
+        && (v.is_nan() || v < 0.0)
     {
         return Err(format!("argument --idle-unload-minutes: {v} is negative"));
     }
     if let Some(t) = float("--temperature")?
-        && !(t > 0.0)
+        && (t.is_nan() || t <= 0.0)
     {
         return Err("--temperature must be positive".into());
     }
@@ -211,7 +211,7 @@ pub fn parse(args: &[String], env_port: Option<&str>) -> Result<Args, String> {
         return Err("--top-p must be in (0, 1]".into());
     }
     if let Some(r) = float("--repetition-penalty")?
-        && !(r > 0.0)
+        && (r.is_nan() || r <= 0.0)
     {
         return Err("--repetition-penalty must be positive".into());
     }

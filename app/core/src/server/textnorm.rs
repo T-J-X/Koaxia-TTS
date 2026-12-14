@@ -78,10 +78,10 @@ pub fn strip_wow_markup(text: &str) -> String {
     sub(&BRACED, &text, |c| {
         let word = group(c, 1).to_lowercase();
         let number = group(c, 2);
-        if word == "rt" || word == "icon" {
-            if let Some((_, name)) = RAID_MARKERS.iter().find(|(n, _)| *n == number) {
-                return format!(" {name} ");
-            }
+        if (word == "rt" || word == "icon")
+            && let Some((_, name)) = RAID_MARKERS.iter().find(|(n, _)| *n == number)
+        {
+            return format!(" {name} ");
         }
         if MARKER_NAMES.contains(&word.as_str()) && number.is_empty() {
             return format!(" {} ", if word == "x" { "cross" } else { &word });
@@ -108,7 +108,7 @@ pub fn tidy(text: &str) -> String {
             p.to_string()
         }
     });
-    let text = text.replace('_', " ").replace('|', " ");
+    let text = text.replace(['_', '|'], " ");
     py_strip(&collapse_spaces(&text)).to_string()
 }
 
@@ -244,7 +244,7 @@ impl LexiconFile {
 /// UTF-16 with a byte-order mark (Notepad's "Unicode"), else UTF-8 (a BOM dropped); None when neither.
 fn decode_lexicon(raw: &[u8]) -> Option<String> {
     let utf16 = |bytes: &[u8], be: bool| -> Option<String> {
-        if bytes.len() % 2 != 0 {
+        if !bytes.len().is_multiple_of(2) {
             return None;
         }
         let units = bytes.chunks_exact(2).map(|p| {

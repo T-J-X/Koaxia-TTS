@@ -347,14 +347,14 @@ impl Worker {
             st.next_start = None;
             (st.proc.take(), was_ready, st.tries_before.clone())
         };
-        if let Some(mut child) = child {
-            if running(&mut child) {
-                self.log.info(&format!(
-                    "offloading previous worker (pid {}) for model switch",
-                    child.id()
-                ));
-                self.end_on_purpose(child, was_ready, tries);
-            }
+        if let Some(mut child) = child
+            && running(&mut child)
+        {
+            self.log.info(&format!(
+                "offloading previous worker (pid {}) for model switch",
+                child.id()
+            ));
+            self.end_on_purpose(child, was_ready, tries);
         }
         self.wake_up();
     }

@@ -86,6 +86,15 @@ pub fn installed_server() -> (ServerSettings, Option<String>) {
     (settings, start)
 }
 
+/// Which supervisor runs (`ServerEngine` under `HKCU`, then `HKLM\SOFTWARE\KafkaTTS`; the Python one unless it
+/// says `rust`).
+pub fn server_engine() -> launch::Engine {
+    launch::engine(
+        read_string(HKEY_CURRENT_USER, SETTINGS_KEY, launch::SERVER_ENGINE_VALUE).as_deref(),
+        read_string(HKEY_LOCAL_MACHINE, SETTINGS_KEY, launch::SERVER_ENGINE_VALUE).as_deref(),
+    )
+}
+
 /// One of the player's values under `HKCU\SOFTWARE\KafkaTTS` (`QuitWithoutAsking`, `TrayHintShown`), read
 /// as `if (Get-RegValue ...)` reads it: a DWORD that is not 0, or a string that is not empty.
 pub fn user_flag(name: &str) -> bool {
