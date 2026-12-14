@@ -4,6 +4,7 @@
 pub mod checks;
 pub mod health;
 pub mod launch;
+pub mod mailbox;
 pub mod models;
 pub mod paths;
 pub mod server_api;
