@@ -27,7 +27,8 @@
         "visible": false,
         "focus": true,
         "backgroundColor": "#070A14",
-        "dragDropEnabled": false
+        "dragDropEnabled": false,
+        "browserAcceleratorKeys": false
       }
     ],
     "security": {

@@ -225,7 +225,8 @@ pub fn balloon<R: Runtime>(app: &AppHandle<R>, title: &str, text: &str) -> bool 
 // ---- The menu window ----------------------------------------------------------------------------------------
 
 /// The menu window: frameless, transparent round its glass card, on top, not in the taskbar, hidden until
-/// the page has drawn itself and asked for its size (`tray_layout`).
+/// the page has drawn itself and asked for its size (`tray_layout`). No browser keys (Ctrl+R, Ctrl+P, Ctrl+F),
+/// as the main window.
 fn make_menu_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     host::with_test_args(WebviewWindowBuilder::new(
         app,
@@ -244,6 +245,7 @@ fn make_menu_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     .skip_taskbar(true)
     .visible(false)
     .focused(true)
+    .browser_accelerator_keys(false)
     .build()
     .map(drop)
 }

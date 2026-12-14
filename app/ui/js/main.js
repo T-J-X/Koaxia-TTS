@@ -130,6 +130,11 @@ function wireTabs() {
 }
 
 function wireWindow() {
+  // An app, not a browser: no Back, Reload, Save as or Print menu (the host turns off Ctrl+R, Ctrl+P and the
+  // other browser keys); a text field keeps its Cut, Copy and Paste.
+  document.addEventListener('contextmenu', (e) => {
+    if (!e.target.closest('input, textarea')) e.preventDefault();
+  });
   $('btn-minimize').addEventListener('click', () => windowAction('minimize'));
   // Close hides to the tray (the host keeps running); a line being spoken stops, as in the WPF app.
   $('btn-close').addEventListener('click', async () => {
