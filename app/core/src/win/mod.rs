@@ -9,6 +9,7 @@ pub mod notify;
 pub mod process;
 pub mod settings;
 pub mod speech;
+pub mod sysstats;
 pub mod time;
 pub mod wow;
 
