@@ -226,6 +226,7 @@ fn every_model_the_server_lists_gets_a_card() {
     let mut switched = list.clone();
     for m in switched.as_array_mut().unwrap() {
         m["active"] = json!(m["id"] == "sovits-v4");
+        m["downloading"] = json!(false);
     }
     let r = model_switched(&Answer::reply(200, json!({"ok": true, "action": "switched", "models": switched})));
     let p = r.panel.unwrap();
