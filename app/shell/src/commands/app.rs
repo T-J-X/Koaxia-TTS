@@ -67,6 +67,7 @@ fn app_info(host: State<'_, HostState>) -> AppInfo {
 #[tauri::command(async)]
 fn ui_ready<R: Runtime>(app: AppHandle<R>, smoke: State<'_, SmokeTest>, report: Value) {
     crate::host::log("the window's page is up");
+    host::page_up(&app);
     smoke.finish(&app, report);
 }
 
@@ -151,10 +152,10 @@ fn quit_app<R: Runtime>(app: AppHandle<R>, confirmed: Option<bool>, dont_ask_aga
     host::request_quit(&app, confirmed.unwrap_or(false), dont_ask_again.unwrap_or(false))
 }
 
-/// The window to the tray (as X does).
+/// The window to the tray (as X does); with no tray icon, the app closes and leaves the server running.
 #[tauri::command(async)]
 fn hide_to_tray<R: Runtime>(app: AppHandle<R>) {
-    host::hide_main(&app);
+    host::close_main(&app);
 }
 
 /// Whether the window is shown now (`"shown"` / `"hidden"`), for a page that starts before the first

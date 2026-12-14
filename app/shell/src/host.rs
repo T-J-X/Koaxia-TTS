@@ -33,7 +33,8 @@ pub const MAIN: &str = "main";
 /// The app's identity in the taskbar (decision 6).
 pub const APP_USER_MODEL_ID: &str = "TJX.TrueKafkaTTS.VoiceStudio";
 /// What the page hears when the window is shown or hidden (to the tray, or minimised): `"shown"` or
-/// `"hidden"`. The frame pauses the hero and stops speaking on `"hidden"`.
+/// `"hidden"`. The frame pauses the hero on `"hidden"`; the host itself stops a line being spoken when the
+/// window is hidden to the tray, quit or closed.
 pub const VISIBILITY_EVENT: &str = "app://visibility";
 /// Check for updates in the tray menu: the window is shown and the page checks (the update banner).
 pub const CHECK_UPDATES_EVENT: &str = "app://check-updates";
@@ -106,6 +107,10 @@ pub struct HostState {
     pub install_dir: PathBuf,
     pub life: Lifecycle,
     kit_version: OnceLock<String>,
+    /// The page has said it is up (`ui_ready`); until then events for it are kept.
+    page_up: AtomicBool,
+    /// Check for updates was asked before the page was up: delivered when it is.
+    pending_update_check: AtomicBool,
 }
 
 impl HostState {
@@ -127,6 +132,8 @@ impl HostState {
             client: Client::new(port),
             install_dir,
             kit_version: OnceLock::new(),
+            page_up: AtomicBool::new(false),
+            pending_update_check: AtomicBool::new(false),
             life: Lifecycle {
                 minimized_start: args.minimized,
                 owns_server,
@@ -433,9 +440,12 @@ fn make_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .find(|w| w.label == MAIN)
         .cloned();
     match config {
-        Some(config) => with_test_args(WebviewWindowBuilder::from_config(app, &config)?)
-            .build()
-            .map(drop),
+        Some(config) => {
+            with_test_args(WebviewWindowBuilder::from_config(app, &config)?).build()?;
+            // Made after the first answer (started in the tray): the ring of the state now.
+            tray::set_window_icon(app, app.state::<HostState>().life.status().colour);
+            Ok(())
+        }
         None => Err(tauri::Error::WindowNotFound),
     }
 }
@@ -504,6 +514,7 @@ fn start_poll<R: Runtime>(app: &AppHandle<R>) {
                 if shown_colour != Some(status.colour) {
                     shown_colour = Some(status.colour);
                     tray::set_colour(&app, status.colour);
+                    tray::set_window_icon(&app, status.colour);
                 }
                 if shown_tip != status.tray_tip {
                     shown_tip.clone_from(&status.tray_tip);
@@ -581,6 +592,8 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
 
 /// `Hide-AppWindow`: the window hidden to the tray; the first time ever, a balloon says the app still runs.
 pub fn hide_main<R: Runtime>(app: &AppHandle<R>) {
+    // Nobody hears a line from a hidden window: it stops, as Hide-AppWindow stopped it.
+    crate::commands::voice::stop_current();
     if let Some(w) = app.get_webview_window(MAIN) {
         let _ = w.hide();
     }
@@ -597,6 +610,17 @@ pub fn hide_main<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// X, Alt+F4, the taskbar's Close and the page's own close: the window hides to the tray. With no tray icon to
+/// come back from, the app closes instead and leaves the server running for WoW (the WPF window's Closing
+/// handler let the window close when it had no tray icon).
+pub fn close_main<R: Runtime>(app: &AppHandle<R>) {
+    if tray::exists(app) {
+        hide_main(app);
+    } else {
+        close_leaving_server(app, "closing (no tray icon)");
+    }
+}
+
 /// The builder's window events: X and Alt+F4 on the main window hide it to the tray (only Quit, the
 /// installer or a smoke test end the app); the tray menu hides when it loses the focus or is closed; a
 /// minimised window counts as hidden for the page.
@@ -607,13 +631,7 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
             if app.state::<HostState>().life.owns_server =>
         {
             api.prevent_close();
-            if tray::exists(app) {
-                hide_main(app);
-            } else {
-                // No tray to come back from: the app closes, and leaves the server running for WoW (as the WPF
-                // app did without its tray icon).
-                close_leaving_server(app, "closing (no tray icon)");
-            }
+            close_main(app);
         }
         (MAIN, WindowEvent::Resized(_)) => {
             let minimised = window.is_minimized().unwrap_or(false);
@@ -850,6 +868,7 @@ fn quit_now<R: Runtime>(app: &AppHandle<R>) {
         return;
     }
     log("quit: stopping the server, the model worker and Piper");
+    crate::commands::voice::stop_current();
     tray::remove(app);
     for label in [MAIN, tray::MENU] {
         if let Some(w) = app.get_webview_window(label) {
@@ -878,6 +897,7 @@ fn close_leaving_server<R: Runtime>(app: &AppHandle<R>, why: &str) {
         return;
     }
     log(why);
+    crate::commands::voice::stop_current();
     #[cfg(windows)]
     if let Some(job) = &state.life.job
         && let Err(e) = job.release()
@@ -940,9 +960,32 @@ pub fn open_logs_folder() {
 }
 
 /// Check for updates: the window shown, and the page asked to check.
+/// Started in the tray, the window and its page are made by this: the check is kept until the page is up.
 pub fn check_updates<R: Runtime>(app: &AppHandle<R>) {
+    let state = app.state::<HostState>();
+    state.pending_update_check.store(true, Ordering::SeqCst);
     show_main(app);
-    let _ = app.emit_to(MAIN, CHECK_UPDATES_EVENT, ());
+    if state.page_up.load(Ordering::SeqCst) {
+        deliver_update_check(app);
+    }
+}
+
+/// The page is up (`ui_ready`): what was kept for it is delivered.
+pub fn page_up<R: Runtime>(app: &AppHandle<R>) {
+    app.state::<HostState>()
+        .page_up
+        .store(true, Ordering::SeqCst);
+    deliver_update_check(app);
+}
+
+fn deliver_update_check<R: Runtime>(app: &AppHandle<R>) {
+    if app
+        .state::<HostState>()
+        .pending_update_check
+        .swap(false, Ordering::SeqCst)
+    {
+        let _ = app.emit_to(MAIN, CHECK_UPDATES_EVENT, ());
+    }
 }
 
 #[cfg(test)]

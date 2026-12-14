@@ -92,6 +92,24 @@ fn ring(colour: StateColour) -> Option<Image<'static>> {
     Some(Image::new_owned(rgba, px, px))
 }
 
+/// The window's taskbar and Alt+Tab icon: the ring of the state at full size (`Set-RingStateTheme`). Grey
+/// (before the first answer) keeps the icon the window has, as the WPF app did.
+pub fn set_window_icon<R: Runtime>(app: &AppHandle<R>, colour: StateColour) {
+    if colour == StateColour::Grey {
+        return;
+    }
+    let Some(w) = app.get_webview_window(host::MAIN) else {
+        return;
+    };
+    let image = RINGS
+        .iter()
+        .find(|(c, _)| *c == colour)
+        .and_then(|(_, bytes)| Image::from_bytes(bytes).ok());
+    if let Some(image) = image {
+        let _ = w.set_icon(image);
+    }
+}
+
 fn cached_ring<R: Runtime>(app: &AppHandle<R>, colour: StateColour) -> Option<Image<'static>> {
     let state = app.state::<TrayState>();
     let mut rings = lock(&state.rings);
