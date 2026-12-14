@@ -615,8 +615,22 @@ class Handler(BaseHTTPRequestHandler):
         if held is not None:
             log.warning("refused %s %s (Host %r, Origin %r): %s%s", method, route, self.headers.get("Host"),
                         self.headers.get("Origin"), reason, f" ({held} more refused since the last note)" if held else "")
+        self._skip_body()
         self._json(status, {"ok": False, "error": reason})
         return True
+
+    def _skip_body(self, limit: int = 64 * 1024) -> None:
+        # Read what the refused request sent before answering it: closing a socket with unread data makes
+        # Windows reset the connection, and the caller then never sees the refusal.
+        try:
+            length = min(max(int(self.headers.get("Content-Length", "0")), 0), limit)
+            while length > 0:
+                chunk = self.rfile.read(min(length, 8192))
+                if not chunk:
+                    break
+                length -= len(chunk)
+        except (ValueError, OSError):
+            pass
 
     def do_GET(self):
         route = self.path.split("?")[0]
