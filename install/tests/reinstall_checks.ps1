@@ -167,7 +167,9 @@ try {
 
     # The kit's pins name PyTorch and the voice packages, which a runner does not have: here the pins are what this
     # venv has (pip's version), so it stands for a venv that matches; a stale pin is checked below.
-    $pipVersion = "$(@(& (Join-Path $dir 'venv\Scripts\python.exe') -c 'import importlib.metadata as m; print(m.version(''pip''))') | Select-Object -Last 1)".Trim()
+    $pipProbe = 'import importlib.metadata as m; print(m.version(''pip''))'
+    $pipSaid = @(& (Join-Path $dir 'venv\Scripts\python.exe') -c $pipProbe)
+    $pipVersion = ([string]($pipSaid | Select-Object -Last 1)).Trim()
     $VenvPins = [ordered]@{ 'pip' = $pipVersion }
 
     # ---- The clean reinstall: the steps install.ps1 runs ---------------------------------------------------
@@ -232,15 +234,18 @@ try {
     # A task with no trigger can hand back $null for its list: what is counted is the triggers that are there.
     $serverTriggers = if ($server) { @($server.Triggers | Where-Object { $_ }) } else { @() }
     $serverAction = if ($server) { @($server.Actions | Where-Object { $_ })[0] } else { $null }
-    Check 'the server task has no trigger and runs the server' ($serverTriggers.Count -eq 0 -and $serverAction -and
-        "$($serverAction.Execute)".Trim('"') -eq $pythonw -and "$($serverAction.Arguments)" -like '*kafka_server.py*') `
-        "(triggers $($serverTriggers.Count); runs '$(if ($serverAction) { $serverAction.Execute })' '$(if ($serverAction) { $serverAction.Arguments })')"
+    $serverExe = if ($serverAction) { "$($serverAction.Execute)".Trim([char]34) } else { '' }
+    $serverArgs = if ($serverAction) { "$($serverAction.Arguments)" } else { '' }
+    $serverCount = $serverTriggers.Count
+    Check 'the server task has no trigger and runs the server' ($serverCount -eq 0 -and $serverExe -eq $pythonw -and $serverArgs -like '*kafka_server.py*') `
+        "(triggers $serverCount; runs [$serverExe] [$serverArgs])"
     $trayTriggers = if ($tray) { @($tray.Triggers | Where-Object { $_ }) } else { @() }
     $trayAction = if ($tray) { @($tray.Actions | Where-Object { $_ })[0] } else { $null }
-    Check 'the tray task starts the exe --minimized at logon' ($trayTriggers.Count -eq 1 -and
-        "$($trayTriggers[0].CimClass.CimClassName)" -eq 'MSFT_TaskLogonTrigger' -and $trayAction -and
-        "$($trayAction.Execute)".Trim('"') -eq $appExe -and "$($trayAction.Arguments)" -eq '--minimized') `
-        "(triggers: $(@($trayTriggers | ForEach-Object { $_.CimClass.CimClassName }) -join ', '); runs '$(if ($trayAction) { $trayAction.Execute })' '$(if ($trayAction) { $trayAction.Arguments })')"
+    $trayExe = if ($trayAction) { "$($trayAction.Execute)".Trim([char]34) } else { '' }
+    $trayArgs = if ($trayAction) { "$($trayAction.Arguments)" } else { '' }
+    $trayKinds = @($trayTriggers | ForEach-Object { "$($_.CimClass.CimClassName)" }) -join ', '
+    Check 'the tray task starts the exe --minimized at logon' ($trayTriggers.Count -eq 1 -and $trayKinds -eq 'MSFT_TaskLogonTrigger' -and
+        $trayExe -eq $appExe -and $trayArgs -eq '--minimized') "(triggers: $trayKinds; runs [$trayExe] [$trayArgs])"
     $repeats = @($tasks | ForEach-Object { @($_.Triggers) } | Where-Object { $_ -and $_.Repetition -and "$($_.Repetition.Interval)" })
     Check 'no trigger repeats (no 5-minute trigger)' ($repeats.Count -eq 0)
     $shell = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
