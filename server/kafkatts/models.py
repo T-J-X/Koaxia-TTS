@@ -134,8 +134,7 @@ def validate_hf_repo(repo: str) -> str:
     if not HF_REPO_RE.match(clean):
         raise ValueError(f"invalid Hugging Face repo '{repo}' (expected <owner>/<repo>)")
     owner, name = clean.split("/", 1)
-    # A name ending in "." is another folder's name on Windows, which drops trailing dots (Hugging Face allows none).
-    if owner.endswith(".") or name.endswith(".") or ".." in owner or ".." in name:
+    if owner in (".", "..") or name in (".", "..") or ".." in owner or ".." in name:
         raise ValueError(f"unsafe Hugging Face repo '{repo}'")
     return clean
 

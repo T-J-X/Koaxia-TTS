@@ -456,3 +456,19 @@ def test_ram_from_proc_meminfo_without_psutil(tmp_path):
     ram = hardware._ram_via_proc_meminfo(str(meminfo))
     assert ram == {"total_gb": 15.62, "available_gb": 7.81}
     assert hardware._ram_via_proc_meminfo(str(tmp_path / "missing")) is None
+
+
+def test_a_repo_name_ending_in_a_dot_is_still_taken(supervisors):
+    """The repo rule is the 0.12 one in both supervisors: names that end in "." pass validation (only ".", ".." and
+    ".." inside a part are refused), so such a download goes on to Hugging Face instead of a 400."""
+    hf = FakeHF(lambda path: (404, b"{}"))
+    sup = supervisors(models=True, hf_endpoint=hf.endpoint, disk_free=500 * 1024 ** 3, fake_worker="pass",
+                      start_worker=False)
+    for repo in ("foo./bar", "foo/bar."):
+        status, payload = _post(sup.port, "/hf/download", {"repo": repo})
+        assert status != 400, (repo, payload)
+        assert "invalid" not in payload.get("error", "") and "unsafe" not in payload.get("error", ""), payload
+    for bad in ("./bar", "foo/..", "a..b/c"):
+        status, payload = _post(sup.port, "/hf/download", {"repo": bad})
+        assert status == 400 and payload["ok"] is False, (bad, payload)
+    hf.close()

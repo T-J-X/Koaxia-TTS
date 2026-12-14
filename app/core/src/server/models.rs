@@ -294,9 +294,7 @@ pub fn validate_hf_repo(repo: &str) -> Result<String, String> {
             "invalid Hugging Face repo '{repo}' (expected <owner>/<repo>)"
         ));
     };
-    // A name ending in "." is another folder's name on Windows, which drops trailing dots (and Hugging Face
-    // allows none).
-    if owner.contains("..") || name.contains("..") || owner.ends_with('.') || name.ends_with('.') {
+    if owner.contains("..") || name.contains("..") || owner == "." || name == "." {
         return Err(format!("unsafe Hugging Face repo '{repo}'"));
     }
     Ok(clean.to_string())
@@ -2020,3 +2018,16 @@ impl ModelManager {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod repo_rule_parity {
+    // The 0.12 rule (models.py validate_hf_repo): only ".", ".." and ".." inside a part are refused.
+    #[test]
+    fn names_ending_in_a_dot_pass_as_in_python() {
+        assert!(super::validate_hf_repo("foo./bar").is_ok());
+        assert!(super::validate_hf_repo("foo/bar.").is_ok());
+        for bad in ["./bar", "foo/..", "a..b/c", "foo/.", "badrepo"] {
+            assert!(super::validate_hf_repo(bad).is_err(), "{bad}");
+        }
+    }
+}
