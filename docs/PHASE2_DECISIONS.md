@@ -206,6 +206,12 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   orchestrator checks in every 3 hours. Role briefs reach new sessions through their start-up instructions and
   are not committed.
 
+- **2026-12-15. The server is called the "TTS server"; heroes are voices that drop in.** Owner: "TTS server as the
+  future is any voice can drop in but will have pre defined like 10 with custom Heroes like Kafka". Every user-facing
+  string names the server "TTS server" (not "Kafka server" or "voice server"). Direction for after 0.13.0: any voice
+  can be added as an engine, and the kit ships about ten predefined voices, each with its own custom hero like Kafka.
+  Kafka stays the default hero.
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.
@@ -251,20 +257,22 @@ Settled from the plan and this log, without the owner.
 
 ## Status
 
-Last check: 2026-12-14 21:55 UTC. The four API merges are rewritten as TJX on main's signed history (phase
-branch `30d9520`, merge base with `main` `d56e55d`); `tools/hygiene-known-commits.txt` is empty.
+Last check: 2026-12-15 03:05 UTC. Phase branch `cb0142a`; `main` is its ancestor; every `main..phase` commit is
+TJX. Landing order is kept by the merge orchestrator: #56, #57, #59, #63, #61, then C8's wording and `cargo fmt` PR.
 
 | Cluster | State | PR | Open issues |
 | :-- | :-- | :-- | :-- |
 | C1 Scaffold and CI | Done, merged | #13 | - |
-| C2 Host lifecycle | Merged (#21, #40); the window rests in the tray: WebView2 suspended when hidden, closed after 5 minutes (0 WebView2 processes; exe 38 MB, reopens in 1.1 s) | #51 | #51 lands fifth |
-| C3 Frame and Voice tab | Merged (#14, #34 rounded window) | #50 | #50 (WPF parity) lands third |
-| C4 WoW and Health | Done, merged | #25 | - |
-| C5 Models | Merged (#26) | #44 | #44 lands second; live check: GPU numbers against Task Manager |
-| C6 Updater and installer | Done, merged (#36); the windows clean-reinstall check is green | #36 | `kit.yml` not run; owner's section 10 checks |
-| C7 Hero stage | Done, merged (#17, #30, #43); runs at the screen's refresh rate | - | Live check: smoothness and GPU at rest on the RTX PC |
-| C8 Parity audit | Rolling audit; window weight measured | #37, #42 | #42 fourth, #37 after #51; hygiene allowance for the test_guard.py placeholders |
-| R1 Supervisor in Rust | Behind `ServerEngine` (default python) | #45 | Lands last |
-| R4 LuxTTS on ONNX | Cleared; parity MCD 0.25 dB, licences Apache-2.0/MIT | #39 | Lands first; owner: reference clip length, GPU bench |
-| R2, R3, R5 | Start after the rewrite (R5 after R4) | - | - |
+| C2 Host lifecycle | Merged (#21, #40, #51) | #59, #63 | #63 (no-WebView2 message box) blocks 0.13.0 |
+| C3 Frame and Voice tab | Done, merged (#14, #34, #50, #62) | - | Live checks |
+| C4 WoW and Health | Done, merged (#25, #58) | - | Live checks |
+| C5 Models | Merged (#26, #44) | #61 | Live check: GPU numbers against Task Manager |
+| C6 Updater and installer | Merged (#36, #53) | #57 | #57 (installer security) blocks 0.13.0; checked by the Manager |
+| C7 Hero stage | Done, merged (#17, #30, #43, #64) | - | Live check: smoothness and GPU at rest |
+| C8 Parity audit | Merged (#37, #42) | final PR | Wording fixes, SAFETY notes, whole-tree `cargo fmt`; lands last |
+| Release 0.13.0 | Merged (#60): polish pass, owner's checklist | - | Section 10 live checks |
+| Extras | LuxTTS 4.75 s clip, add-an-engine guide | #56 | Windows window check failed once; phase-tip run decides |
+| R1 Supervisor in Rust | Merged (#45) behind `ServerEngine` (default python) | - | Live check with `ServerEngine=rust` (optional) |
+| R4 LuxTTS on ONNX | Merged (#39) | - | Owner: GPU bench |
+| R2, R3, R5 | After 0.13.0, one at a time | - | - |
 | Phase branch | Draft into `main` | #12 | Goes to `main` only after ALPHA_TODO section 10 and the owner's OK |
