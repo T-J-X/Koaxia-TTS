@@ -88,6 +88,8 @@
 }
 .btn-chip[aria-pressed="true"]:focus-visible { box-shadow: var(--ring), inset 0 1px 0 rgba(255, 255, 255, 0.16); }
 .settings-hint { margin-top: 6px; }
+/* A button whose call is out (aria-disabled, so it keeps focus): it looks as a disabled one does. */
+#panel-models .btn[aria-disabled="true"] { opacity: 0.45; cursor: default; pointer-events: none; }
 .hairline { height: 1px; margin: 12px 0; border: 0; background: var(--hairline); }
 .memory-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; flex-wrap: wrap; }
 .idle-group { display: flex; align-items: center; gap: 8px; }

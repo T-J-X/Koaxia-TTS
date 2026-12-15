@@ -517,7 +517,7 @@ async function main() {
 
     await page.fill('#hf-query', 'qwen');
     await page.press('#hf-query', 'Enter');
-    await page.waitForFunction(() => !document.querySelector('#btn-hf-search').disabled
+    await page.waitForFunction(() => !document.querySelector('#btn-hf-search').hasAttribute('aria-disabled')
       && !/Searching/.test(document.querySelector('#hf-status').textContent));
     const rows = await page.$$eval('.hf-row', (els) => els.length);
     check(state === 'offline' ? rows === 0 : rows > 0, `the search shows ${rows} rows`);
@@ -568,8 +568,12 @@ async function main() {
     check(await page.getAttribute('button[data-value="deterministic"]', 'aria-pressed') === 'true', 'Steady is not pressed');
     await page.click('#panel-models button[data-kind="idle"][data-value="30"]');
     await waitText('#memory-note', /Unloads after 30 idle min/, 'the 30 min chip');
-    await page.click('#btn-free-vram');
+    // By keyboard: the button reads as busy while its call is out, and the keyboard stays on it after.
+    const focusedId = () => page.evaluate(() => document.activeElement && document.activeElement.id);
+    await page.focus('#btn-free-vram');
+    await page.keyboard.press('Enter');
     await waitText('#memory-note', /VRAM freed/, 'Free VRAM');
+    check(await focusedId() === 'btn-free-vram', `Free VRAM dropped the keyboard to ${await focusedId()}`);
 
     // Remove asks; the time running out deletes nothing; a second press deletes.
     const remove = '.model-card[data-id="luxtts"] .model-remove';
@@ -589,8 +593,13 @@ async function main() {
     await page.click('.model-card[data-id="qwen-0.6b"] .model-act');
     await waitText('.model-card[data-id="qwen-0.6b"] .model-act', /ACTIVE/, 'Use on a card');
 
-    // The search: a download, cancelled; again, to the end; then Use on its row.
+    // The search: Search by keyboard keeps the keyboard; a download, cancelled; again, to the end; then Use.
     await page.evaluate(() => document.querySelector('.hf-card').scrollIntoView({ block: 'start' }));
+    await page.focus('#btn-hf-search');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => !document.querySelector('#btn-hf-search').hasAttribute('aria-disabled')
+      && !/Searching/.test(document.querySelector('#hf-status').textContent));
+    check(await focusedId() === 'btn-hf-search', `Search dropped the keyboard to ${await focusedId()}`);
     const download = '#hf-results button[data-kind="download"]';
     await page.click(download);
     await page.waitForSelector('#btn-hf-cancel:not([hidden])');

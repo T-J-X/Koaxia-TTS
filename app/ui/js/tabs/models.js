@@ -46,6 +46,7 @@ let searched = false;
 let cardsDownloading = false;
 let hfDownloading = false;
 let settingsAt = 0;
+let saveGen = 0;           // counts stability and idle saves: a settings read from before one is dropped
 let hardwareAt = 0;
 let fastTimer = 0;
 let lastStats = null;
@@ -83,6 +84,13 @@ function setClass(node, cls) {
 
 function setTip(node, text) {
   if (node.dataset.tip !== text && node.getAttribute('title') !== text) node.title = text;
+}
+
+/** A button whose call is out: it reads as unavailable but keeps the keyboard (a disabled one drops it to the
+ *  page); a second press does nothing, as once() already ignores it. */
+function setBusy(button, busy) {
+  if (busy) button.setAttribute('aria-disabled', 'true');
+  else button.removeAttribute('aria-disabled');
 }
 
 /** One call of a kind at a time (Start-StudioCall's key): a second press while the first is out does nothing. */
@@ -278,7 +286,11 @@ function readExtras(force) {
   }
   if (online && (force || now - settingsAt > SETTINGS_EVERY_MS)) {
     settingsAt = now;
-    once('settings', async () => drawSettings(await call('voice_settings'))).catch((err) => console.warn('voice_settings', err));
+    const gen = saveGen;   // a chip pressed while this read is out wins over its answer
+    once('settings', async () => {
+      const view = await call('voice_settings');
+      if (gen === saveGen) drawSettings(view);
+    }).catch((err) => console.warn('voice_settings', err));
   } else if (health !== undefined && !online) {
     settingsAt = 0;
     drawSettings(null);
@@ -477,6 +489,7 @@ async function setStability(preset, name) {
     setText(el.stabilityNow, 'Still saving...');
     return;
   }
+  saveGen += 1;
   await once('stability', async () => {
     setLine(el.stabilityNow, { text: `Setting ${name}...`, tone: 'accent' }, 'k-meta');
     try {
@@ -493,6 +506,7 @@ async function setStability(preset, name) {
 }
 
 async function setIdle(minutes) {
+  saveGen += 1;
   await once('idle', async () => {
     setLine(el.memoryNote, { text: 'Saving...', tone: 'accent' }, 'k-meta');
     try {
@@ -509,7 +523,7 @@ async function setIdle(minutes) {
 
 async function freeVram() {
   await once('unload', async () => {
-    el.freeVram.disabled = true;
+    setBusy(el.freeVram, true);
     setLine(el.memoryNote, { text: 'Freeing VRAM...', tone: 'accent' }, 'k-meta');
     try {
       setLine(el.memoryNote, await call('free_vram'), 'k-meta');
@@ -517,7 +531,7 @@ async function freeVram() {
     } catch (err) {
       setLine(el.memoryNote, { text: errorText(err), tone: 'bad' }, 'k-meta');
     } finally {
-      el.freeVram.disabled = false;
+      setBusy(el.freeVram, false);
     }
   });
   api.refresh();
@@ -584,7 +598,7 @@ function row(r) {
 
 async function search() {
   await once('hf-search', async () => {
-    el.search.disabled = true;
+    setBusy(el.search, true);
     newAction();
     say({ text: 'Searching Hugging Face...', tone: 'accent' });
     try {
@@ -601,7 +615,7 @@ async function search() {
     } catch (err) {
       say({ text: errorText(err), tone: 'bad' });
     } finally {
-      el.search.disabled = false;
+      setBusy(el.search, false);
     }
   });
 }
