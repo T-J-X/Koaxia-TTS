@@ -98,7 +98,9 @@ def load_models(weights: Path, gpt: Path, sovits: Path):
     vq.eval()
 
     cnhubert.cnhubert_base_path = str(weights / "chinese-hubert-base")
-    ssl = cnhubert.get_model()
+    # chinese-hubert-base is stored in float16 and transformers 5 keeps that dtype: run it in float32 on the CPU,
+    # as upstream does with is_half off.
+    ssl = cnhubert.get_model().float()
     ssl.eval()
 
     sv = ERes2NetV2(baseWidth=24, scale=4, expansion=4)

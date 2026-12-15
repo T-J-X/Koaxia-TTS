@@ -126,7 +126,7 @@ def build_modules(weights: Path, gpt: Path, sovits: Path):
     vq_onnx.dec.remove_weight_norm()
 
     hubert = HubertModel.from_pretrained(str(weights / "chinese-hubert-base"), local_files_only=True,
-                                         attn_implementation="eager").eval()
+                                         attn_implementation="eager").float().eval()
     sv = ERes2NetV2(baseWidth=24, scale=4, expansion=4)
     sv.load_state_dict(torch.load(weights / "sv" / "pretrained_eres2netv2w24s4ep4.ckpt", map_location="cpu",
                                   weights_only=True))
