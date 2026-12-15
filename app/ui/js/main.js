@@ -355,7 +355,7 @@ function wireUtilities() {
       // The host may have ended without its done event: nothing is starting the server any more.
       serverOps = 0;
       endServerBusy();
-      notify(`The server did not ${action.toLowerCase()}: ${errorText(err)}`, 'bad');
+      notify(`The TTS server did not ${action.toLowerCase()}: ${errorText(err)}`, 'bad');
     } finally {
       serverClick = false;
       syncServerButton();

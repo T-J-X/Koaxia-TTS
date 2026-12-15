@@ -67,16 +67,16 @@ INSTALL
    - installs the voice "Spoken Players Kafka" (it replaces the voicepack's
      Kafka and keeps that one as a backup voice),
    - adds the True Kafka TTS app, which starts hidden in the tray when you
-     log in (bottom right of the taskbar, a round "K") and starts the voice
+     log in (bottom right of the taskbar, a round "K") and starts the TTS
      server (it loads Kafka's voice before you start WoW),
    - checks that WoW can use the voice: signed, trusted, registered where
      WoW looks, and listed by Windows. If not, it stops in red and says what
      to do,
-   - and at the end starts the server and Kafka speaks a live status message
-     for Louie (while warming up, her Piper voice says "Hi Louie, take your
-     time, relax, and the TTS server will be on in ..."; once warm, her real
-     voice says she is online and ready; if the server is down, the backup
-     voice says "Hi Louie, the TTS server is not running yet..."). A short
+   - and at the end starts the TTS server and Kafka speaks a live status
+     message for you (while warming up, her Piper voice says "Hi there, take
+     your time, relax, and the TTS server will be on in ..."; once warm, her
+     real voice says she is online and ready; if the server is down, the
+     backup voice says "Hi there, the TTS server is not running yet..."). A short
      report follows: installed right, server running, how long until it is
      fully started, which voice spoke (KAFKA, her PIPER fallback, or the
      WINDOWS backup voice) and how fast.
@@ -102,7 +102,7 @@ hidden):
    blue-violet  Kafka is ready, and WoW can use the voice;
    amber        her model is loading (1 to 8 minutes after you log in) or failed,
                 and her Piper backup voice speaks meanwhile;
-   red          the server is not running, or WoW could not use the voice:
+   red          the TTS server is not running, or WoW could not use the voice:
                 hover over it or right-click it to see why.
 Right-click it for the menu: Open, Test voice, Start or Restart server, Free
 VRAM now, Check for updates, Run Kafka Doctor, Open logs folder, Quit True
@@ -198,7 +198,7 @@ and app.log is True Kafka TTS's own.
   trusted: Valid". If not, run "Install Kafka" again.
 - Piper voice instead of the real one: her model is loading or failed. The
   tray icon says which; wait for it to turn blue-violet, or run Kafka Doctor.
-- Windows backup voice instead of Kafka: the server is not running (or you
+- Windows backup voice instead of Kafka: the TTS server is not running (or you
   quit True Kafka TTS). Open True Kafka TTS from the Start menu, or
   right-click the tray icon > Start server. server.log says why.
 - Voice missing in WoW even after restarting it: run Kafka Doctor. It also

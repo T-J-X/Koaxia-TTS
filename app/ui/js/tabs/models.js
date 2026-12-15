@@ -175,7 +175,7 @@ export function mount(panel, frameApi) {
 
   // Voice stability and memory.
   el.stabilityNow = make('p', { class: 'k-meta tone-accent', id: 'stability-now', role: 'status', text: 'Checking...' });
-  el.stabilityHint = make('p', { class: 'k-meta tone-muted settings-hint', id: 'stability-hint', role: 'status', text: 'Qwen models only. A change reloads the voice; Piper speaks until it is back.' });
+  el.stabilityHint = make('p', { class: 'k-meta tone-muted settings-hint', id: 'stability-hint', role: 'status', text: 'Qwen3-TTS models only. A change reloads the voice; Piper speaks until it is back.' });
   el.memoryNote = make('p', { class: 'k-meta tone-accent', id: 'memory-note', role: 'status', text: 'Checking...' });
   el.freeVram = make('button', { type: 'button', class: 'btn btn-sm btn-ghost btn-caps', id: 'btn-free-vram', text: 'Free VRAM now', title: 'Unload the voice model now. The next line loads it again.' });
   el.stabilityRow = chipRow(STABILITY, 'Voice stability', 'stability');
@@ -279,7 +279,7 @@ function readExtras(force) {
   const now = Date.now();
   if (health !== undefined && !online) {
     hardwareAt = 0;   // read the PC as soon as the server answers (Request-Hardware runs only while online)
-    setText(el.hardware, 'This PC: start the server to check it');
+    setText(el.hardware, 'This PC: start the TTS server to check it');
   } else if (online && (force || now - hardwareAt > HARDWARE_EVERY_MS)) {
     hardwareAt = now;
     once('hardware', async () => setText(el.hardware, await call('hardware_line').catch((err) => errorText(err))));
@@ -344,7 +344,7 @@ function drawLive() {
   setText(el.gpuName, g ? g.name : 'No GPU counters');
   if (stats.gpu_error) setTip(el.gpuName, stats.gpu_error);
   else if (el.gpuName.title || el.gpuName.dataset.tip) { el.gpuName.removeAttribute('title'); delete el.gpuName.dataset.tip; }
-  const m = known ? stats.model : { state: 'checking', text: 'checking', detail: 'Checking the server...' };
+  const m = known ? stats.model : { state: 'checking', text: 'checking', detail: 'Checking the TTS server...' };
   el.modelDot.dataset.state = m.state;
   setText(el.modelName, m.text);
   setText(el.modelDetail, m.detail);
@@ -466,8 +466,8 @@ function drawSettings(view) {
     setPressed(el.stabilityRow, null);
     setPressed(el.idleRow, null);
     if (!online) {
-      setLine(el.stabilityNow, { text: 'Server offline', tone: 'muted' }, 'k-meta');
-      setLine(el.memoryNote, { text: 'Server offline', tone: 'muted' }, 'k-meta');
+      setLine(el.stabilityNow, { text: 'TTS server offline', tone: 'muted' }, 'k-meta');
+      setLine(el.memoryNote, { text: 'TTS server offline', tone: 'muted' }, 'k-meta');
     }
     return;
   }
