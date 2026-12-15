@@ -16,7 +16,8 @@
  * and the corners are cut round.
  * The tray menu window (tray.html) is shot too, at the size it asks the host for: DIR/tray-<state>.png,
  * and the quit question as DIR/tray-confirm.png.
- * The Models tab also gets DIR/<state>-models-settings.png and DIR/<state>-models-search.png (a search, all rows).
+ * The Models tab also gets DIR/<state>-models-settings.png and DIR/<state>-models-search.png (a search, all rows),
+ * and its buttons are pressed: DIR/ready-models-actions.png and DIR/piper-models-refused.png.
  *
  * The page is served the way the exe serves it: from http://tauri.localhost/, with app/ui at the root and the
  * art listed in app/shell/ui-assets.txt from install/assets under assets/ (as app/shell/build.rs stages it).
@@ -265,7 +266,11 @@ async function main() {
       else {
         if (tab === 'voice') await voiceScenes(page, state, label);
         if (tab === 'voice' && state === 'ready') await cornerSheet(label);
-        if (tab === 'models') await modelsScenes(page, state, label);
+        if (tab === 'voice' && state === 'ready') await hiddenStart(label);
+        if (tab === 'models') {
+          await modelsScenes(page, state, label);
+          if (state === 'ready' || state === 'piper') await modelsActions(page, state, label);
+        }
       }
     } catch (error) {
       problems.push(`[${label}] ${error.message.split('\n')[0]}`);
@@ -302,10 +307,24 @@ async function main() {
       document.getElementById('update-download').disabled, null, { timeout: 5000 }).then(() => true, () => false);
     if (!started) problems.push(`[${label}] Download update did not call download_update and rest its button`);
     b = await banner();
-    if (b.state !== 'ready' || !b.download) problems.push(`[${label}] after Download update the banner should stay ready: ${JSON.stringify(b)}`);
+    const said = await page.evaluate(() => ({ title: document.getElementById('update-title').textContent,
+      desc: document.getElementById('update-desc').textContent,
+      tip: document.getElementById('update-desc').title || document.getElementById('update-desc').dataset.tip || '' }));
+    if (b.state !== 'ready' || !b.download || said.title !== 'Update starting' || said.tip !== said.desc) {
+      problems.push(`[${label}] after Download update: the ready banner titled 'Update starting', its tooltip the new line: ${JSON.stringify({ ...b, ...said })}`);
+    }
     const file = path.join(opts.out, `${label}-started.png`);
-    await page.screenshot({ path: file, animations: 'disabled' });
+    await page.screenshot({ path: file, animations: 'disabled', omitBackground: true });
     saved.push(file);
+    // The button rests (no second installer) until a check by hand shows the banner again
+    await page.waitForTimeout(300);
+    if (!(await page.evaluate(() => document.getElementById('update-download').disabled))) {
+      problems.push(`[${label}] Download update can start a second installer`);
+    }
+    await page.click('#btn-update');
+    const back = await page.waitForFunction(() => !document.getElementById('update-download').disabled &&
+      /ready/i.test(document.getElementById('update-title').textContent), null, { timeout: 5000 }).then(() => true, () => false);
+    if (!back) problems.push(`[${label}] a check by hand did not offer Download update again`);
   }
 
   // The rounded shell at 2x: its four corners over a dark and a light desktop, and checks on the alpha.
@@ -375,14 +394,41 @@ async function main() {
     }
   }
 
+  // Started hidden (--minimized): the page sleeps by the host's answer, and wakes when the host shows it,
+  // whatever the page's own visibility says (WebView2 fires no visibilitychange for that).
+  async function hiddenStart(label) {
+    const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT } });
+    try {
+      const page = await context.newPage();
+      await page.route('**/*', (route) => {
+        const file = fileFor(route.request().url(), patterns);
+        if (!file || !fs.existsSync(file)) return route.fulfill({ status: 404, body: '' });
+        const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+        return route.fulfill({ status: 200, contentType: type, body: fs.readFileSync(file) });
+      });
+      await page.goto(`${ORIGIN}/index.html?state=ready&tab=voice&shot=1&visible=hidden`, { waitUntil: 'load' });
+      await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
+      if (!(await page.evaluate(() => document.body.classList.contains('is-asleep')))) {
+        problems.push(`[${label}] started hidden, the page is awake`);
+      }
+      await page.evaluate(async () => (await import('/dev/mock.js')).emit('app://visibility', 'shown'));
+      if (await page.evaluate(() => document.body.classList.contains('is-asleep'))) {
+        problems.push(`[${label}] shown by the host, the page stays asleep`);
+      }
+    } finally {
+      await context.close();
+    }
+  }
+
   // The Voice tab driven through its own controls: a conversation, then (ready) a line while she speaks.
   async function voiceScenes(page, state, label) {
     const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
     const name = await page.inputValue('#player-name');
     check(name === 'Arthas', `the name field shows "${name}", not the saved name`);
     check((await page.textContent('#greeting-text')).startsWith('Hi Arthas,'), 'the greeting does not say the saved name');
-    check(await page.isVisible('#chat-empty'), 'an empty chat shows no hint');
-    check(await page.isDisabled('#btn-clear'), 'Clear is enabled with nothing to clear');
+    // The chat opens with Kafka's first line, as the WPF app does.
+    check((await page.$$('.bubble.is-intro')).length === 1, 'the chat does not open with Kafka\'s first line');
+    check(!(await page.isVisible('#chat-empty')), 'the empty hint shows over Kafka\'s first line');
 
     await page.evaluate(() => { window.__kafkaMock.speech = 'instant'; });
     const input = page.locator('#speak-input');
@@ -392,11 +438,11 @@ async function main() {
       await page.waitForFunction(() => !document.querySelector('.bubble.is-live'));
     }
     await page.click('.quick-row [data-quick="1"]');
-    await page.waitForFunction(() => document.querySelectorAll('.bubble').length === 6 && !document.querySelector('.bubble.is-live'));
+    await page.waitForFunction(() => document.querySelectorAll('.bubble').length === 7 && !document.querySelector('.bubble.is-live'));
     const spoken = await page.evaluate(() => window.__kafkaMock.spoken);
     check(spoken[2] === 'Did someone say [Thunderfury, Blessed Blade of the Windseeker]?', `the Thunderfury test said ${JSON.stringify(spoken[2])}`);
     const voiceWord = { ready: 'Qwen 1.7B Neural', loading: 'Piper CPU', piper: 'Piper CPU', offline: 'Backup voice' }[state];
-    const heads = await page.$$eval('.bubble.is-kafka .bubble-head', (els) => els.map((e) => e.textContent));
+    const heads = await page.$$eval('.bubble.is-kafka:not(.is-intro) .bubble-head', (els) => els.map((e) => e.textContent));
     check(heads.every((h) => h.includes(voiceWord) && /spoken in \d/.test(h)), `Kafka's bubbles say ${JSON.stringify(heads)}`);
     await input.press('ArrowUp');
     check(await input.inputValue() === 'Did someone say [Thunderfury, Blessed Blade of the Windseeker]?', 'Up does not bring back the last line');
@@ -433,6 +479,28 @@ async function main() {
     await page.waitForFunction(() => !document.body.classList.contains('is-speaking'));
     check(await page.isDisabled('#btn-stop'), 'Stop is still enabled after Clear and Esc');
     check((await page.textContent('#speak-feedback')) === 'Speech stopped', 'the feedback does not say the speech stopped');
+    // Esc at once after Enter, before 'speak' has answered: the line is still stopped.
+    await input.fill('Stop me straight away.');
+    await input.press('Enter');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.body.classList.contains('is-speaking'), null, { timeout: 5000 });
+    const quick = await page.$$eval('.bubble.is-kafka .bubble-head', (els) => els[els.length - 1].textContent);
+    check(quick.endsWith('stopped'), `Esc straight after Enter left the reply saying ${JSON.stringify(quick)}`);
+
+    // Ctrl+2 and Ctrl+1 by the keys' places (e.code), so AZERTY's & and é keys work too.
+    await page.keyboard.press('Control+Digit2');
+    check(await page.getAttribute('#tab-wow', 'aria-selected') === 'true', 'Ctrl+2 does not open the WoW tab');
+    await page.keyboard.press('Control+Digit1');
+    check(await page.getAttribute('#tab-voice', 'aria-selected') === 'true', 'Ctrl+1 does not open the Voice tab');
+
+    // Restart: the words and dot say so (the rings keep the state), and a start nothing could make is told.
+    await page.evaluate(() => { window.__kafkaMock.startHow = ''; });
+    const rings = await page.evaluate(() => document.body.dataset.state);
+    await page.click('#btn-server');
+    await page.waitForFunction(() => /Kafka server\.\.\.$/.test(document.getElementById('state-line').textContent));
+    check(await page.evaluate(() => document.body.dataset.state) === rings, 'Restart changed the rings\' state colour');
+    await page.waitForFunction(() => /^Nothing could restart/.test(document.getElementById('speak-feedback').textContent));
+    await page.evaluate(() => { delete window.__kafkaMock.startHow; });
   }
 
   // The Models tab's lower half: voice stability and memory, then a Hugging Face search through the real
@@ -463,6 +531,80 @@ async function main() {
     const found = path.join(opts.out, `${state}-models-search.png`);
     await page.screenshot({ path: found, animations: 'disabled', omitBackground: true });
     saved.push(found);
+  }
+
+  // The Models tab's buttons pressed through the page, as a player would: the chips, Free VRAM, Remove (its
+  // two-step confirm, and no delete when the time runs out), Use on a card, and on the search a download
+  // that is cancelled, one that finishes and Use. 'piper' has a server that refuses downloads: the reason
+  // must stay on the status line (C8 audit).
+  async function modelsActions(page, state, label) {
+    const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
+    const calls = () => page.evaluate(() => window.__kafkaMock.calls.slice());
+    const text = (sel) => page.textContent(sel);
+    const waitText = (sel, re, what) => page.waitForFunction(([s, r]) => new RegExp(r).test(document.querySelector(s).textContent),
+      [sel, re.source], { timeout: 8000 }).catch(() => problems.push(`[${label}] ${what}: ${sel} never matched ${re}`));
+
+    if (state === 'piper') {
+      await page.click('#hf-results button[data-kind="download"]');
+      await waitText('#hf-status', /Another download is running/, 'a refused download');
+      // The rows are drawn again without the player doing anything: the model in use changes (a frame status
+      // naming another one redraws them through hf_view). The reason must survive that redraw.
+      const views = (await calls()).filter((c) => c === 'hf_view').length;
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('kafka:status', {
+        detail: { status: {}, health: { state: 'ready', model_id: 'luxtts', model_name: 'LuxTTS Turbo' } } })));
+      await page.waitForFunction((n) => window.__kafkaMock.calls.filter((c) => c === 'hf_view').length > n, views,
+        { timeout: 8000 }).catch(() => problems.push(`[${label}] the rows were not drawn again`));
+      await page.waitForTimeout(300);
+      check(/Another download is running/.test(await text('#hf-status')), 'the refused download\'s reason was replaced by a redraw');
+      const shot = path.join(opts.out, 'piper-models-refused.png');
+      await page.screenshot({ path: shot, animations: 'disabled', omitBackground: true });
+      saved.push(shot);
+      return;
+    }
+
+    // The chips and Free VRAM.
+    await page.click('#panel-models button[data-kind="stability"][data-value="deterministic"]');
+    await waitText('#stability-hint', /Reloading the voice as Steady/, 'Steady');
+    check(await page.getAttribute('button[data-value="deterministic"]', 'aria-pressed') === 'true', 'Steady is not pressed');
+    await page.click('#panel-models button[data-kind="idle"][data-value="30"]');
+    await waitText('#memory-note', /Unloads after 30 idle min/, 'the 30 min chip');
+    await page.click('#btn-free-vram');
+    await waitText('#memory-note', /VRAM freed/, 'Free VRAM');
+
+    // Remove asks; the time running out deletes nothing; a second press deletes.
+    const remove = '.model-card[data-id="luxtts"] .model-remove';
+    await page.focus(remove);
+    await page.keyboard.press('Enter');
+    check((await text(remove)) === 'Delete files?', 'Remove does not ask first');
+    check(/Press again to delete/.test(await text('#models-note')), 'the confirm is not on the status note');
+    await page.waitForTimeout(4600);
+    check((await text(remove)) === 'Remove', 'the confirm did not go back to Remove');
+    check(!(await calls()).includes('model_remove'), 'the time running out deleted the model');
+    await page.click(remove);
+    await page.click(remove);
+    await page.waitForFunction(() => window.__kafkaMock.calls.includes('model_remove'));
+    await page.waitForFunction((s) => document.querySelector(s).hidden, remove).catch(() => problems.push(`[${label}] Remove still shows after deleting`));
+
+    // Use on a card.
+    await page.click('.model-card[data-id="qwen-0.6b"] .model-act');
+    await waitText('.model-card[data-id="qwen-0.6b"] .model-act', /ACTIVE/, 'Use on a card');
+
+    // The search: a download, cancelled; again, to the end; then Use on its row.
+    await page.evaluate(() => document.querySelector('.hf-card').scrollIntoView({ block: 'start' }));
+    const download = '#hf-results button[data-kind="download"]';
+    await page.click(download);
+    await page.waitForSelector('#btn-hf-cancel:not([hidden])');
+    await page.click('#btn-hf-cancel');
+    await waitText('#hf-progress-text', /Download cancelled/, 'Cancel');
+    await page.click(download);
+    await waitText('#hf-progress-text', /Download finished/, 'a finished download');
+    const use = '#hf-results button[data-kind="use"]';
+    check(await page.$(use) !== null, 'no row says USE after the download');
+    const shot = path.join(opts.out, 'ready-models-actions.png');
+    await page.screenshot({ path: shot, animations: 'disabled', omitBackground: true });
+    saved.push(shot);
+    await page.click(use);
+    await waitText('#hf-status', /Switching models/, 'Use on a row');
   }
 
   // The page as the app runs it (not a screenshot run) where WebGL is really the CPU (headless Chromium's

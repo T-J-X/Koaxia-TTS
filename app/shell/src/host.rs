@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use kafka_app_core::health::{self, LiveStatus};
 use kafka_app_core::launch::{self, Launch, ServerSettings};
 use kafka_app_core::mailbox::Mailbox;
+use kafka_app_core::rest::Rest;
 use kafka_app_core::server_api::{self, Client};
 use kafka_app_core::supervise::Supervision;
 use kafka_app_core::{paths, tray as tray_core, version};
@@ -27,7 +28,7 @@ use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewWindowBuilder, Window, WindowEvent};
 
-use crate::tray;
+use crate::{rest, tray};
 
 /// The main window's label (`tauri.conf.json`).
 pub const MAIN: &str = "main";
@@ -114,6 +115,8 @@ pub struct HostState {
     kit_version: OnceLock<String>,
     /// The tray's Check for updates, kept until the page is up (`kafka_app_core::mailbox`).
     update_check: Mailbox,
+    /// Which hide a release of the window belongs to (`crate::rest`).
+    pub rest: Rest,
 }
 
 impl HostState {
@@ -136,6 +139,7 @@ impl HostState {
             install_dir,
             kit_version: OnceLock::new(),
             update_check: Mailbox::new(),
+            rest: Rest::new(),
             life: Lifecycle {
                 minimized_start: args.minimized,
                 owns_server,
@@ -429,9 +433,10 @@ pub fn setup<R: Runtime>(
         ));
     }
     start_poll(&handle);
+    rest::start(&handle);
 
     if life.minimized_start && has_tray {
-        set_visibility(&handle, false);
+        set_visibility(&handle, false, "started in the tray");
     } else {
         // Setup runs on the main thread before the event loop, where a window may be made directly.
         make_main(&handle)?;
@@ -479,6 +484,11 @@ mod test_hooks {
         (ServerSettings::from_test_env(env), launch::test_port(env))
     }
 
+    /// The test's shorter wait before the hidden window is closed.
+    pub fn release_after() -> Option<std::time::Duration> {
+        kafka_app_core::rest::test_release_after(env)
+    }
+
     /// A window with the test's WebView2 arguments, when a test gives some.
     pub fn with_test_args<'a, R: Runtime, M: Manager<R>>(
         builder: WebviewWindowBuilder<'a, R, M>,
@@ -497,6 +507,10 @@ mod test_hooks {
 
     pub fn server() -> (Option<ServerSettings>, Option<u16>) {
         (None, None)
+    }
+
+    pub fn release_after() -> Option<std::time::Duration> {
+        None
     }
 
     pub fn with_test_args<'a, R: Runtime, M: Manager<R>>(
@@ -550,17 +564,29 @@ fn start_poll<R: Runtime>(app: &AppHandle<R>) {
 
 // ---- The window -------------------------------------------------------------------------------------------
 
-/// Tells the page whether it can be seen, once per change.
-pub fn set_visibility<R: Runtime>(app: &AppHandle<R>, shown: bool) {
+/// Tells the page whether it can be seen, once per change; `app.log` says what changed it.
+pub fn set_visibility<R: Runtime>(app: &AppHandle<R>, shown: bool, why: &str) {
     let state = app.state::<HostState>();
-    let mut last = lock(&state.life.visible);
-    if *last != Some(shown) {
+    {
+        let mut last = lock(&state.life.visible);
+        if *last == Some(shown) {
+            return;
+        }
         *last = Some(shown);
-        let _ = app.emit_to(
-            MAIN,
-            VISIBILITY_EVENT,
-            if shown { "shown" } else { "hidden" },
-        );
+    }
+    log(&format!(
+        "the window is {} ({why})",
+        if shown { "shown" } else { "out of sight" }
+    ));
+    let _ = app.emit_to(
+        MAIN,
+        VISIBILITY_EVENT,
+        if shown { "shown" } else { "hidden" },
+    );
+    if shown {
+        rest::on_shown(app);
+    } else {
+        rest::on_hidden(app);
     }
 }
 
@@ -599,7 +625,7 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
     let _ = w.set_focus();
     let _ = w.set_always_on_top(true);
     let _ = w.set_always_on_top(false);
-    set_visibility(app, true);
+    set_visibility(app, true, "shown");
 }
 
 /// `Hide-AppWindow`: the window hidden to the tray; the first time ever, a balloon says the app still runs.
@@ -611,7 +637,7 @@ pub fn hide_main<R: Runtime>(app: &AppHandle<R>) {
     if let Some(w) = app.get_webview_window(MAIN) {
         let _ = w.hide();
     }
-    set_visibility(app, false);
+    set_visibility(app, false, "hidden to the tray");
     let hint = &app.state::<HostState>().life.hint_shown;
     if !tray::exists(app) || hint.swap(true, Ordering::SeqCst) {
         return;
@@ -650,7 +676,11 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
         (MAIN, WindowEvent::Resized(_)) => {
             let minimised = window.is_minimized().unwrap_or(false);
             let visible = window.is_visible().unwrap_or(false);
-            set_visibility(app, visible && !minimised);
+            set_visibility(
+                app,
+                visible && !minimised,
+                &format!("resized: visible {visible}, minimised {minimised}"),
+            );
         }
         (tray::MENU, WindowEvent::CloseRequested { api, .. }) => {
             api.prevent_close();
@@ -889,7 +919,7 @@ fn quit_now<R: Runtime>(app: &AppHandle<R>) {
             let _ = w.hide();
         }
     }
-    set_visibility(app, false);
+    set_visibility(app, false, "quitting");
     // The flag under the server lock: a start or restart that is under way finishes first, and none starts
     // after it (start_locked checks), so nothing clears the flag once it is written.
     let left = {
@@ -968,6 +998,23 @@ pub fn check_updates<R: Runtime>(app: &AppHandle<R>) {
     if app.state::<HostState>().update_check.ask() {
         let _ = app.emit_to(MAIN, CHECK_UPDATES_EVENT, ());
     }
+}
+
+/// Whether the app lives on with no window: always, however its server started (started here or adopted),
+/// except in a smoke test (`owns_server` is false only there) or once it is ending.
+pub fn stays_in_tray<R: Runtime>(app: &AppHandle<R>) -> bool {
+    let life = &app.state::<HostState>().life;
+    life.owns_server && !life.ending()
+}
+
+/// The window's page is gone (closed at rest): what is asked for from now on waits for the next page.
+pub fn page_gone<R: Runtime>(app: &AppHandle<R>) {
+    app.state::<HostState>().update_check.page_gone();
+}
+
+/// How long the window stays in the tray before it is closed (`kafka_app_core::rest`).
+pub fn release_after() -> Duration {
+    test_hooks::release_after().unwrap_or(kafka_app_core::rest::RELEASE_AFTER)
 }
 
 /// The page is up (`ui_ready`): what was kept for it is delivered.

@@ -10,11 +10,14 @@ on:
 jobs:
   commits:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -22,10 +25,16 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          GH_TOKEN: ${{ github.token }}
         # The rules come from the base: a branch made before they existed still gets checked, and a pull
         # request cannot loosen the rules it is checked against.
         run: |
+          # A manual run (workflow_dispatch) has no pull request in its event: use the open one for this branch.
+          if [ -z "$BASE_REF" ]; then
+            BASE_REF=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME" --jq '.[0].base.ref // empty')
+            if [ -z "$BASE_REF" ]; then echo "::error::No open pull request for $GITHUB_REF_NAME"; exit 1; fi
+          fi
           # The event's base SHA can be stale (from before the head was last pushed); the base branch's tip is not.
           if tip=$(git rev-parse -q --verify "origin/$BASE_REF^{commit}"); then BASE=$tip; fi
           # A base from before the rules existed (main, until the phase branch lands) has none: the head's apply.

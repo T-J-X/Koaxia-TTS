@@ -21,12 +21,14 @@ use crate::speech::{DEFAULT_TOKEN_KEY, DEFAULT_VOICE_NAME};
 /// `SOFTWARE\KafkaTTS` (under HKCU for the player's own settings, HKLM for the installer's).
 pub use crate::launch::SETTINGS_KEY;
 
-/// The saved name, trimmed: the player's own (HKCU, even when they emptied it), else the installer's HKLM
-/// value. `None` when neither is there.
+/// The saved name, trimmed: the player's own (HKCU), else, when that is missing or blank, the installer's HKLM
+/// value, as `helper-ui.ps1` reads it (owner's ruling, 2026-12-14). `None` when neither has one.
 pub fn player_name() -> Option<String> {
-    read_string(HKEY_CURRENT_USER, SETTINGS_KEY, "PlayerName")
-        .or_else(|| read_string(HKEY_LOCAL_MACHINE, SETTINGS_KEY, "PlayerName"))
+    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
+        .into_iter()
+        .filter_map(|hive| read_string(hive, SETTINGS_KEY, "PlayerName"))
         .map(|name| name.trim().to_string())
+        .find(|name| !name.is_empty())
 }
 
 /// Saves the name in `HKCU\SOFTWARE\KafkaTTS\PlayerName` (no elevation needed).

@@ -68,7 +68,7 @@ jobs:
       - name: Version vectors match the tray's and PowerShell's tables; the app's own name on screen
         run: |
           pip install pytest
-          python -m pytest -q -rs install/tests/test_version_rule.py tools/tests/test_app_ui_text.py
+          python -m pytest -q -rs install/tests/test_version_rule.py tools/tests/test_app_ui_text.py tools/tests/test_app_browser.py
       - name: Hero thread layouts fit the masks and match tools/hero_threads.py
         run: |
           pip install pillow
