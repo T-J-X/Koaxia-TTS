@@ -466,7 +466,8 @@ REQUIRED = [
     "install/test-voice.ps1", "install/uninstall.ps1", "install/kafka_tray.py", "install/tray-helper.ps1", "install/tutorial.html",
     "install/assets/tjx_logo.png", "install/assets/kafka_hero.png", "install/assets/kafka_avatar.png",
     "bridge/dist/kafka_sapi.dll", "bridge/dist/kafka_sapi.dll.sha256",
-    "server/kafka_server.py", "server/kafkatts/httpd.py", "refs/kafka_ref_clean.wav",
+    "server/kafka_server.py", "server/kafkatts/httpd.py", "refs/kafka_ref_clean.wav", "refs/kafka_ref_clean.txt",
+    "refs/kafka_ref_short.wav", "refs/kafka_ref_short.txt",  # Qwen3-TTS clones from the first, LuxTTS the second
     "piper/en_US-kafka-medium.onnx", "piper/en_US-kafka-medium.onnx.json",
     "python/python.exe", "python/pythonw.exe", "python/python312.dll",
     "wheels/requirements-lock.txt", "vcredist/vc_redist.x64.exe", APP_EXE,

@@ -1,0 +1,15 @@
+{
+  "id": "tone",
+  "name": "Stand-in tone",
+  "badge": "STAND-IN",
+  "tagline": "The worked example of docs/ADD_AN_ENGINE.md: a hummed tone, no model, no GPU.",
+  "size_gb": 0,
+  "vram_gb": 0,
+  "speed_hint": "20x RT",
+  "module": "tone_backend",
+  "class": "ToneBackend",
+  "weights": ".",
+  "required_files": ["engine.json", "tone_backend.py"],
+  "paths": [],
+  "enabled": false
+}
