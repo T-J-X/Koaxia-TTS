@@ -357,9 +357,7 @@ pub fn summary(checks: &[Check]) -> Summary {
 
 /// The path a chat line takes from WoW to the server, with the server's port.
 pub fn pipeline_line(port: u16) -> String {
-    format!(
-        "Spoken Players \u{2192} Windows voice (SAPI 5) \u{2192} kafka_sapi.dll \u{2192} TTS server on port {port} (Qwen3-TTS or LuxTTS, Piper backup)"
-    )
+    format!("Spoken Players \u{2192} SAPI 5 \u{2192} kafka_sapi.dll \u{2192} TTS server on port {port} (GPU or Piper)")
 }
 
 #[cfg(test)]
@@ -671,7 +669,7 @@ mod tests {
     fn the_pipeline_names_the_port() {
         assert_eq!(
             pipeline_line(41729),
-            "Spoken Players \u{2192} Windows voice (SAPI 5) \u{2192} kafka_sapi.dll \u{2192} TTS server on port 41729 (Qwen3-TTS or LuxTTS, Piper backup)"
+            "Spoken Players \u{2192} SAPI 5 \u{2192} kafka_sapi.dll \u{2192} TTS server on port 41729 (GPU or Piper)"
         );
         assert!(pipeline_line(5000).contains("TTS server on port 5000 "));
     }
