@@ -2711,12 +2711,22 @@ $signFont = [Windows.Media.FontFamily]::new($SignFontSpec)
 $window.Resources['CodeFont'] = $codeFont
 $window.Resources['SignFont'] = $signFont
 
+function Test-ShowMotion($Target, $Property, $Animation) {
+    # A screenshot run stays still, but proves each show animation can run on its target: begun, then taken off at once
+    $Target.BeginAnimation($Property, $Animation)
+    $Target.BeginAnimation($Property, $null)
+}
+
 function Start-ShowMotion($Target, $Property, $Animation) {
     # An endless show animation (the holographic badge, the liquid fill): only with Windows' animations on (still under
-    # reduced motion and in the screenshot runs), and taken off while nobody can see the window (Add-HeroSpin)
-    if (-not $script:heroMotion -or $null -eq $Target) { return }
-    $Animation.RepeatBehavior = [Windows.Media.Animation.RepeatBehavior]::Forever
-    Add-HeroSpin $Target $Property $Animation
+    # reduced motion and in the screenshot runs), and taken off while nobody can see the window (Add-HeroSpin). Only
+    # for show: a failure here is noted and never stops the install or the download.
+    if ($null -eq $Target) { return }
+    try {
+        $Animation.RepeatBehavior = [Windows.Media.Animation.RepeatBehavior]::Forever
+        if ($script:heroMotion) { Add-HeroSpin $Target $Property $Animation }
+        elseif ($env:KAFKA_UI_SHOT) { Test-ShowMotion $Target $Property $Animation }
+    } catch { Write-HeroNote 'warn' "show motion: $($_.Exception.Message)" }
 }
 
 function Show-VersionBadge([string]$Version) {

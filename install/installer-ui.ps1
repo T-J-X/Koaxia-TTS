@@ -1711,7 +1711,8 @@ $xamlRaw = @'
             <StackPanel x:Name="SetupPanel" Visibility="Visible">
               <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                 <Image x:Name="AvatarImg" Width="30" Height="30" Margin="0,0,12,0" VerticalAlignment="Center"/>
-                <TextBlock Text="Starts with Kafka's voice. More voices come later." Style="{StaticResource KxBody}" VerticalAlignment="Center"/>
+                <TextBlock Text="Starts with Kafka's voice. More voices come later." Style="{StaticResource KxBody}" VerticalAlignment="Center"
+                           ToolTip="Includes the Qwen3-TTS 1.7B GPU voice, the instant Piper CPU backup, the per-PC signed 64-bit Rust SAPI 5 voice ('Spoken Players Kafka') and the Koaxia TTS app."/>
               </StackPanel>
 
               <!-- The probes, as quiet rows: a blue tick when all is well, an amber mark when something needs a look -->
@@ -2912,12 +2913,22 @@ if ($logoBmp) {
     (Find-El 'LogoMag').Source  = if ($logoMagBmp)  { $logoMagBmp }  else { $logoBmp }
 }
 
+function Test-ShowMotion($Target, $Property, $Animation) {
+    # A screenshot run stays still, but proves each show animation can run on its target: begun, then taken off at once
+    $Target.BeginAnimation($Property, $Animation)
+    $Target.BeginAnimation($Property, $null)
+}
+
 function Start-ShowMotion($Target, $Property, $Animation) {
     # An endless show animation (the holographic badge, the liquid fill): only with Windows' animations on (still under
-    # reduced motion and in the screenshot runs), and taken off while nobody can see the window (Add-HeroSpin)
-    if (-not $script:heroMotion -or $null -eq $Target) { return }
-    $Animation.RepeatBehavior = [Windows.Media.Animation.RepeatBehavior]::Forever
-    Add-HeroSpin $Target $Property $Animation
+    # reduced motion and in the screenshot runs), and taken off while nobody can see the window (Add-HeroSpin). Only
+    # for show: a failure here is noted and never stops the install or the download.
+    if ($null -eq $Target) { return }
+    try {
+        $Animation.RepeatBehavior = [Windows.Media.Animation.RepeatBehavior]::Forever
+        if ($script:heroMotion) { Add-HeroSpin $Target $Property $Animation }
+        elseif ($env:KAFKA_UI_SHOT) { Test-ShowMotion $Target $Property $Animation }
+    } catch { Write-HeroNote 'warn' "show motion: $($_.Exception.Message)" }
 }
 
 # The version badge: holographic foil drifting slowly, with a sheen that passes now and then
