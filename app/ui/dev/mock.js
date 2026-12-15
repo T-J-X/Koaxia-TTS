@@ -245,7 +245,7 @@ const ANSWERS = {
     const online = state !== 'offline';
     const items = [
       ['open', 'Open True Kafka TTS'], ['test_voice', 'Test voice'],
-      ['server', online ? 'Restart server' : 'Start server'], ['free_vram', 'Free VRAM now'],
+      ['server', online ? 'Restart TTS server' : 'Start TTS server'], ['free_vram', 'Free VRAM now'],
       ['check_updates', 'Check for updates'], ['doctor', 'Run Kafka Doctor'], ['logs', 'Open logs folder'],
       ['quit', 'Quit True Kafka TTS'],
     ].map(([id, label]) => ({ id, label, strong: id === 'open', rule_before: id === 'quit' }));

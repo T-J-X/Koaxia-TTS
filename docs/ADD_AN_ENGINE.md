@@ -132,7 +132,7 @@ Make `server/engines/<id>/engine.json`. Copy `server/engines/tone/engine.json` a
   variable `KAFKA_TTS_ENABLE_ENGINES=tone` instead.)
 
 A broken `engine.json` is skipped with a line in `server.log` (`engine ... skipped: <why>`); it never stops the
-server. Restart the server after adding or changing one (**Restart** at the top of the True Kafka TTS window, or **Restart server** in the tray menu).
+server. Restart the server after adding or changing one (**Restart** at the top of the True Kafka TTS window, or **Restart TTS server** in the tray menu).
 
 There is no list to edit anywhere else: `GET /models` lists every enabled engine after the curated models, and the
 Models and Health tabs draw whatever it lists.
