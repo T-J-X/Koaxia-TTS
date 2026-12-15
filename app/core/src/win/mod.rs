@@ -7,6 +7,7 @@
 pub mod checks;
 pub mod hardware;
 pub mod http;
+pub mod install;
 pub mod instance;
 pub mod job;
 pub mod notify;

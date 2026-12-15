@@ -108,7 +108,7 @@ pub struct UninstallOptions {
 /// What the command line asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    Install(InstallOptions),
+    Install(Box<InstallOptions>),
     Uninstall(UninstallOptions),
 }
 
@@ -185,7 +185,7 @@ where
     if o.kit.is_empty() {
         return Err("--install needs --kit <the unpacked kit's folder>".into());
     }
-    Ok(Some(Command::Install(o)))
+    Ok(Some(Command::Install(Box::new(o))))
 }
 
 #[cfg(test)]
@@ -222,7 +222,7 @@ mod tests {
         assert_eq!(o.voice_name, "NoTask");
         assert_eq!(o.port, 5000);
         let c = parse(["--install", "--kit", "k", "--player-name", ""]).unwrap();
-        assert!(matches!(c, Some(Command::Install(InstallOptions { player_name: Some(ref n), .. })) if n.is_empty()));
+        assert!(matches!(c, Some(Command::Install(ref o)) if o.player_name.as_deref() == Some("")));
     }
 
     #[test]
