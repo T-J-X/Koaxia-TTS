@@ -274,6 +274,22 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   choice, text rules and engine wiring are written as decisions in `docs/SOVITS_V2PRO.md`; the owner follows it for
   0.13.2 and R6 uses the same defaults.
 
+- **2026-12-15. Every chat uses the best Rust skills.** Owner, in R4's thread: "to all chats use the best rust skills
+  .md in you chats and agents.md". Rust work in every session, and in every agent a session starts, uses the project
+  Rust skills and the Rust CLI Skills plugin by kind of work, with rust-analyzer (`SKILLS.md`, "Rust skills";
+  `AGENTS.md`, Rules). The plugin and the language server load once the owner enables them on the account; until
+  then sessions follow the project skills and run the same reviews as agents.
+
+- **2026-12-15. A full UI redesign, design first; everything about the look is open.** After the 0.13.1 live checks
+  (28 of 29 steps passed) the owner wrote: "Overall look is bad but that's can be reworked heavily", "this ui needs big
+  research and dev", "get a much better design team for this job", the update banner "could look much better and
+  modern", the installer "looked like the old", the rounded window "needs to be way more modern and it feels ... dense",
+  the blue outline "looks stupid I think gradients to the edges would look better", and Health's scrolling "maybe
+  wider". Asked how to start, the owner chose "Design first, then build" and, on scope, "Everything is open". A design
+  team researches and presents three clickable directions for the window, tabs, update banner, tray and installer;
+  nothing changes in the app until the owner picks one. This replaces "Glass stays, controls modern" and the rule that
+  the WPF KIT/HERO blocks are the look reference, once a direction is chosen.
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.

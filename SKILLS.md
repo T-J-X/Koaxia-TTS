@@ -27,6 +27,29 @@ your session, copy them into your agent's personal skills folder at the start of
 | `design-critique`, `accessibility-review` | With `kafka-ui-review` on UI work. They come with the Design plugin. |
 | A Rust language server (`rust-analyzer`) | For go-to-definition and diagnostics while editing `app/` and `bridge/`. |
 
+## Rust skills (owner, 2026-12-15): every session and every agent that touches Rust
+
+The best Rust skills there are, used together on every Rust change in `app/` and `bridge/`, by the session itself and
+by any agent it starts (its brief names the ones to use). The plugin skills come from **Rust CLI Skills** and the
+language server from **rust-analyzer-lsp**, both in the plugin directory; they load once the owner has enabled
+them. Until a plugin skill is loaded in a session, follow the project skills and run that skill's review as an agent
+with the same focus, and say so in the PR body.
+
+| When | Skills |
+| :-- | :-- |
+| Before writing code | `kafka-rust-app`; `rust-design` and `rust-implement` for a new module or crate; `rust-idiomatic` throughout |
+| Errors, panics, `Result` across a boundary | `rust-errors` |
+| Tests (unit, integration, the parity and CI tests) | `rust-testing`, `rust-cli-testing` |
+| Threads, locks, channels, async, the UI thread | `rust-concurrency` |
+| Hot paths, allocation, startup, frame and poll cost | `rust-performance`, `rust-memory` (with a measuring agent: numbers, not guesses) |
+| Child processes, pipes, Job Objects, the worker and helpers | `rust-processes` |
+| Files, paths, the registry, the kit's folders | `rust-filesystem`, `rust-io` |
+| Command-line entries (`--server`, `--speak`, dev binaries) | `rust-cli-interface` |
+| Builds, features, cross-compiling, the release profile | `rust-build`, `rust-distribution`, `kafka-windows-ci` |
+| Something broken you cannot see | `rust-debugging` |
+| Go-to-definition and diagnostics while editing | `rust-analyzer` (rust-analyzer-lsp) |
+| Before the PR leaves draft | `kafka-rust-review`, then `code-review` and `simplify` on the whole diff, and a separate Rust review agent |
+
 ## By kind of work (owner, 2026-12-11; logged in `docs/PHASE2_DECISIONS.md`)
 
 Plugin skills load only once the owner enables their plugin. Until then, run the same review as a subagent
