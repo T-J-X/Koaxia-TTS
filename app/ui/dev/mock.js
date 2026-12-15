@@ -203,8 +203,14 @@ const ANSWERS = {
     return null;
   },
   // The host's life (C2): Restart, Quit, the tray, and the tray menu window (tray.html?mode=menu|confirm).
+  // As host::restart_server: app://server begin, then done with how it started ('' when nothing could).
   async restart_server() {
-    return { action: state === 'offline' ? 'Start' : 'Restart', how: 'direct' };
+    const action = state === 'offline' ? 'Start' : 'Restart';
+    const how = log.startHow === undefined ? 'direct' : log.startHow;
+    emit('app://server', { action, phase: 'begin' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    emit('app://server', { action, phase: 'done', how });
+    return { action, how };
   },
   quit_app({ confirmed }) {
     log.windowActions.push(confirmed ? 'quit-confirmed' : 'quit');
@@ -214,7 +220,8 @@ const ANSWERS = {
     log.windowActions.push('hide-to-tray');
     return null;
   },
-  app_visibility: () => 'shown',
+  // ?visible=hidden: as the exe started with --minimized, before the tray shows the window.
+  app_visibility: () => (params.get('visible') === 'hidden' ? 'hidden' : 'shown'),
   async tray_state() {
     const s = (await healthData).states[state];
     const online = state !== 'offline';
@@ -363,18 +370,6 @@ const ANSWERS = {
   hf_use: async ({ id }) => pick((await models()).hf_use, id),
   system_stats: async () => (await models()).system_stats,
   system_stats_pause: () => null,
-
-  // The host (C2): the page calls these by name; C2 implements them.
-  restart_server: () => null,
-  hide_to_tray() {
-    log.windowActions.push('hide_to_tray');
-    emit('app://visibility', 'hidden');
-    return null;
-  },
-  quit_app() {
-    log.windowActions.push('quit_app');
-    return null;
-  },
 };
 
 export async function answer(cmd, args) {

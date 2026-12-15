@@ -95,6 +95,45 @@ public static class KafkaWindows {
 function Test-WindowShown([int]$AppId) { [KafkaWindows]::Shown([uint32]$AppId, 'True Kafka TTS by TJX') }
 function Close-Window([int]$AppId) { [KafkaWindows]::Close([uint32]$AppId, 'True Kafka TTS by TJX') }
 
+# What the app costs now: the exe's own working set and private bytes, and every WebView2 process's (the
+# runner runs no other WebView2), in MB.
+function Get-Footprint([int]$AppId) {
+    $p = Get-Process -Id $AppId
+    $views = @(Get-Process -Name msedgewebview2 -ErrorAction SilentlyContinue)
+    [pscustomobject]@{
+        ExeWs = [math]::Round($p.WorkingSet64 / 1MB)
+        ExePrivate = [math]::Round($p.PrivateMemorySize64 / 1MB)
+        ViewWs = [math]::Round((($views | Measure-Object -Property WorkingSet64 -Sum).Sum) / 1MB)
+        ViewPrivate = [math]::Round((($views | Measure-Object -Property PrivateMemorySize64 -Sum).Sum) / 1MB)
+        Views = $views.Count
+    }
+}
+function Format-Footprint($f) {
+    "exe {0} MB working set ({1} MB private); {2} WebView2 process(es), {3} MB working set ({4} MB private)" -f $f.ExeWs, $f.ExePrivate, $f.Views, $f.ViewWs, $f.ViewPrivate
+}
+
+# Whether the shown page is awake and working: its document can be seen, it is not asleep, and it calls the host
+# (its status poll) within $Seconds. Every command is a request to ipc.localhost (Tauri's IPC on Windows), which
+# the page's resource timing lists.
+function Get-PageBusy([int]$Seconds) {
+    [void](Invoke-Page 'index.html' "(() => { performance.setResourceTimingBufferSize(10000); performance.clearResourceTimings(); return true; })()")
+    Start-Sleep -Seconds $Seconds
+    (Invoke-Page 'index.html' @'
+(() => JSON.stringify({
+  visibility: document.visibilityState,
+  asleep: document.body.classList.contains('is-asleep'),
+  calls: performance.getEntriesByType('resource').filter((e) => /^https?:\/\/ipc\.localhost\//.test(e.name)).length
+}))()
+'@) | ConvertFrom-Json
+}
+function Assert-PageBusy([string]$When) {
+    $busy = Get-PageBusy 10
+    Write-Host ("measure: {0}: the page's document is {1}, asleep {2}, {3} host calls in 10 s" -f $When, $busy.visibility, $busy.asleep, $busy.calls)
+    Assert-True ($busy.visibility -eq 'visible') "${When}: the shown page's document can be seen ($($busy.visibility))"
+    Assert-True (-not $busy.asleep) "${When}: the shown page is awake"
+    Assert-True ($busy.calls -gt 0) "${When}: the shown page calls the host within 10 s ($($busy.calls))"
+}
+
 # The app's speak mode processes (the exe started with --speak for one line).
 function Get-SpeakChildren([int]$AppId) {
     @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $AppId" | Where-Object { $_.CommandLine -match '--speak' })
@@ -209,6 +248,8 @@ $env:KAFKA_APP_TEST_SERVER_DIR = $here
 # The DevTools port, through the app's own WebView2 options (the WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS variable
 # is not applied over them). The hero stage runs live: the test also shows the shown window's cost.
 $env:KAFKA_APP_TEST_BROWSER_ARGS = "--remote-debugging-port=$cdpPort"
+# The window is closed after 30 s in the tray instead of 5 minutes (section 1b).
+$env:KAFKA_APP_TEST_RELEASE_SECS = '30'
 Write-Host "exe $Exe, stub port $port, DevTools port $cdpPort, data $dataDir"
 
 $failed = $false
@@ -263,6 +304,8 @@ try {
     Write-Host ("measure: shown, the WebView2 processes used {0:N1}% CPU over 10 s (the hero stage live)" -f $viewPct)
     Wait-Until { (Invoke-Page 'index.html' "window.__TAURI__.core.invoke('app_visibility')") -eq 'shown' } 10 'the page is told it is shown'
     Write-Host 'ok: a second start shows the first window'
+    # Made at its first show after a --minimized start, the page loads before it is shown: it must still wake.
+    Assert-PageBusy 'shown after a --minimized start'
     # The tray menu's words, from the host's last poll (every 3.5 s).
     Wait-Until {
         $raw = Invoke-Page 'index.html' "window.__TAURI__.core.invoke('tray_state').then(v => JSON.stringify(v), e => 'ERROR ' + String(e))"
@@ -293,6 +336,33 @@ try {
         # No sound device on the runner: the speak mode ends at once, so there is no line left to stop.
         Write-Host 'NOT TESTED: the --speak process had already ended before WM_CLOSE (no sound device?); the stop on hide was not shown'
     }
+
+    # ---- 1b. At rest: the hidden page is suspended; after its time in the tray the window is closed, no
+    # WebView2 is left, and the app lives on; a start shows it again ----
+    $shownCost = Get-Footprint $a.Id
+    Wait-Until { (Read-Log) -match "the hidden window's page (was|could not be) suspended" } 10 'the hidden page is suspended'
+    Assert-True ((Read-Log) -match "the hidden window's page was suspended") "app.log: the hidden window's page was suspended"
+    Start-Sleep -Seconds 5
+    $suspendedCost = Get-Footprint $a.Id
+    Write-Host "measure: hidden and suspended: $(Format-Footprint $suspendedCost) (shown a moment before: $(Format-Footprint $shownCost))"
+    Wait-Until { (Read-Log) -match 'the window was closed after its time in the tray' } 60 'the window is closed after its time in the tray'
+    Assert-True (@(Get-AppProcesses).Count -eq 1) 'the app lives on in the tray with no window'
+    Wait-Until { @(Get-WebViews $a.Id).Count -eq 0 } 30 'no WebView2 is left once the window is closed'
+    Start-Sleep -Seconds 5
+    $restCost = Get-Footprint $a.Id
+    Write-Host "measure: at rest (window closed): $(Format-Footprint $restCost)"
+    $pagesUp = ([regex]::Matches((Read-Log), "the window's page is up")).Count
+    $reopen = Get-Date
+    $b = Start-App
+    Assert-True ($b.WaitForExit(20000)) 'a second start ends (the window at rest)'
+    Wait-Until { Test-WindowShown $a.Id } 30 'the window is made again and on screen'
+    $onScreen = ((Get-Date) - $reopen).TotalSeconds
+    Wait-Until { ([regex]::Matches((Read-Log), "the window's page is up")).Count -gt $pagesUp } 30 "the new window's page is up"
+    $pageUp = ((Get-Date) - $reopen).TotalSeconds
+    Write-Host ("measure: reopened from rest: window on screen {0:N1} s, page up {1:N1} s after the start" -f $onScreen, $pageUp)
+    Wait-Until { (Invoke-Page 'index.html' "window.__TAURI__.core.invoke('app_visibility')") -eq 'shown' } 10 'the new page is told it is shown'
+    Assert-PageBusy 'reopened from rest'
+    Write-Host 'ok: the window rests in the tray and comes back'
 
     # ---- 2. The installer's exit event: closes, no flag, the server left to the installer ----
     $exit = [Threading.EventWaitHandle]::OpenExisting('Local\KafkaTTS-App-Exit')
@@ -338,6 +408,18 @@ try {
     Wait-Until { ([regex]::Matches((Read-Log), 'True Kafka TTS opened')).Count -gt $opens } 30 'the app opened'
     Start-Sleep -Seconds 8
     Assert-True (([regex]::Matches((Read-Log), 'starting the server')).Count -eq $starts) 'a running server is not started again (adopted)'
+    # At rest with an adopted server: the window closes after its time in the tray, the app (and its tray
+    # icon) lives on, and a start shows the window again.
+    Wait-Until { Test-WindowShown $a.Id } 30 'the window is on screen (adopted server)'
+    $rests = ([regex]::Matches((Read-Log), 'the window was closed after its time in the tray')).Count
+    Assert-True (Close-Window $a.Id) 'WM_CLOSE is sent to the window (adopted server)'
+    Wait-Until { ([regex]::Matches((Read-Log), 'the window was closed after its time in the tray')).Count -gt $rests } 60 'the window is closed at rest (adopted server)'
+    Start-Sleep -Seconds 3
+    Assert-True (Test-Alive $a.Id) 'the app lives on with no window (adopted server)'
+    $b = Start-App
+    Assert-True ($b.WaitForExit(20000)) 'a second start ends (adopted server, window at rest)'
+    Wait-Until { Test-WindowShown $a.Id } 30 'the window is made again (adopted server)'
+    Write-Host 'ok: with an adopted server the app also rests in the tray'
     $null = Invoke-Page 'index.html' "window.__TAURI__.core.invoke('quit_app').then(v => JSON.stringify(v))"
     Assert-True ($a.WaitForExit(30000)) 'Quit ends the app'
     Wait-Until { @(Get-ServerProcesses).Count -eq 0 } 15 'Quit ends the adopted server by its command line'
