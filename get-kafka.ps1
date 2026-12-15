@@ -303,7 +303,9 @@ try {
     }
     $updateAsset = $assets | Where-Object { $_.name -eq 'KafkaTTS_update.zip' } | Select-Object -First 1
     $updateShaAsset = $assets | Where-Object { $_.name -eq 'KafkaTTS_update.zip.sha256' } | Select-Object -First 1
-    $fastZipUrl = if ($updateAsset) { "$($updateAsset.browser_download_url)" } elseif ($release.zipball_url) { "$($release.zipball_url)" } else { '' }
+    # The fast update only from the release's own archive with its SHA-256 beside it: without both, the full
+    # kit (checked against kit.json) instead. Never the source zipball, which nothing checks.
+    $fastZipUrl = if ($updateAsset -and $updateShaAsset) { "$($updateAsset.browser_download_url)" } else { '' }
     $fastUpdateMode = $canFastUpdate -and (-not $haveKit) -and [bool]$fastZipUrl
 
     if ($fastUpdateMode) {
@@ -323,18 +325,19 @@ try {
         } else {
             Invoke-WebRequest -Uri $fastZipUrl -OutFile $updZip -UseBasicParsing -Headers @{ 'User-Agent' = 'kafka-kit-installer' } -TimeoutSec 120
         }
-        if ($updateShaAsset) {
-            Set-DownloadHud @{ stage = 4; pct = 82; title = "VERIFYING FAST UPDATE  $dot  SHA-256"; detail = 'Checking SHA-256 integrity of KafkaTTS_update.zip...' }
-            $shaText = [Text.Encoding]::UTF8.GetString((Invoke-WebRequest -Uri $updateShaAsset.browser_download_url -UseBasicParsing -Headers @{ 'User-Agent' = 'kafka-kit-installer' } -TimeoutSec 60).Content)
-            if ($shaText -match '^([0-9a-fA-F]{64})\b') {
-                $wantUpdSha = $Matches[1].ToUpper()
-                if ((Get-FileHash -LiteralPath $updZip -Algorithm SHA256).Hash -ne $wantUpdSha) {
-                    Remove-Item -LiteralPath $updZip -Force -ErrorAction SilentlyContinue
-                    Fail 'The fast update archive came down damaged (SHA-256 mismatch).' $Again
-                }
-                Say '  fast update archive verified (SHA-256 OK)' 'Green'
-            }
+        Set-DownloadHud @{ stage = 4; pct = 82; title = "VERIFYING FAST UPDATE  $dot  SHA-256"; detail = 'Checking SHA-256 integrity of KafkaTTS_update.zip...' }
+        $shaText = [Text.Encoding]::UTF8.GetString((Invoke-WebRequest -Uri $updateShaAsset.browser_download_url -UseBasicParsing -Headers @{ 'User-Agent' = 'kafka-kit-installer' } -TimeoutSec 60).Content)
+        # Fails closed: a checksum file that does not hold a SHA-256 stops the update like a wrong one.
+        $wantUpdSha = if ($shaText -match '^([0-9a-fA-F]{64})\b') { $Matches[1].ToUpper() } else { '' }
+        if (-not $wantUpdSha) {
+            Remove-Item -LiteralPath $updZip -Force -ErrorAction SilentlyContinue
+            Fail 'The fast update checksum (KafkaTTS_update.zip.sha256) could not be read.' $Again
         }
+        if ((Get-FileHash -LiteralPath $updZip -Algorithm SHA256).Hash -ne $wantUpdSha) {
+            Remove-Item -LiteralPath $updZip -Force -ErrorAction SilentlyContinue
+            Fail 'The fast update archive came down damaged (SHA-256 mismatch).' $Again
+        }
+        Say '  fast update archive verified (SHA-256 OK)' 'Green'
         Step 'Unpacking fast update'
         Set-DownloadHud @{ stage = 5; pct = 92; title = 'UNPACKING FAST UPDATE'; sub = 'Ready in seconds...'; detail = 'Extracting updated server, Voice Studio, tray and bridge files...' }
         $fresh = Join-Path $Root 'kit.new'
