@@ -56,6 +56,13 @@ export function mount(panel, frameApi) {
   el.clear = make('button', { type: 'button', class: 'btn btn-sm btn-quiet', id: 'btn-clear', title: 'Clear the chat', text: 'Clear', disabled: true });
   el.empty = make('p', { class: 'k-meta chat-empty', id: 'chat-empty', text: 'Nothing said yet. Type a line below and press Enter.' });
   el.list = make('ol', { class: 'chat-list', id: 'chat-list', ariaLabel: 'Voice chat', tabIndex: 0 });
+  // The newest line stays in view when the list gets shorter (the update banner comes in above it), unless the
+  // player scrolled up to read an older one.
+  let pinned = true;
+  el.list.addEventListener('scroll', () => {
+    pinned = el.list.scrollTop + el.list.clientHeight >= el.list.scrollHeight - 8;
+  }, { passive: true });
+  new ResizeObserver(() => { if (pinned) el.list.scrollTop = el.list.scrollHeight; }).observe(el.list);
   el.input = make('input', {
     class: 'composer-input', id: 'speak-input', type: 'text', maxLength: 2000, autocomplete: 'off', spellcheck: false,
     placeholder: 'Type a line for Kafka to say, then press Enter', ariaKeyshortcuts: 'Enter ArrowUp ArrowDown Escape',

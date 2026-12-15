@@ -245,15 +245,16 @@ body:not([data-tab="voice"]) .footer-keys { visibility: hidden; }
 .update-banner {
   --tone: var(--cyan);
   display: flex; align-items: center; gap: 10px;
-  margin-bottom: 10px; padding: 8px 8px 8px 14px;
+  margin-bottom: 12px; padding: 8px 8px 8px 14px;
 }
 .update-banner[data-state="ready"] { --tone: var(--green); border-color: rgba(79, 216, 160, 0.70); }
 .update-banner[data-state="failed"] { --tone: var(--amber); border-color: rgba(245, 181, 68, 0.70); }
 .update-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--tone); }
 .update-text { flex: 1; min-width: 0; }
 .update-title { color: var(--tone); }
-/* Two lines, so the WPF sentence ("You have ... keeps your voice model and settings.") is read whole. */
-.update-desc { color: var(--text); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+/* Up to three lines, so the WPF sentence ("You have ... keeps your voice model and settings.") is read whole
+   beside the two buttons. */
+.update-desc { color: var(--text); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .update-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 .update-banner:not([data-state="ready"]) #update-download { display: none; }
 
