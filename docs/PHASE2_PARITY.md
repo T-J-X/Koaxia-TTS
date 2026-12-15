@@ -98,7 +98,8 @@ Each fix is re-checked here when it lands.
 | Rest glow 0.35 and rim light 0.30 | C7 | accepted, with the owner's legibility change (threads 0.75 at rest) | - |
 | C6's ready banner sentence | C6 | keeps the WPF wording | Done in #36; #53 lets it wrap to two lines so it is read whole |
 | WebView2 memory while hidden (about 450 to 480 MB) | C2, follow-up | not a WPF gap: invisible and `TrySuspend` on hide, the window closed after about 5 minutes hidden, with numbers | Closed: #51 merged at `f120dfd` (0 WebView2 processes after 5 minutes in the tray; exe 38 MB, reopens in 1.1 s) |
-| `stop_servers` PID reuse (final-pass Rust review): servers listed by PID are re-opened by number to end them, so a PID freed in that moment could be an unrelated process (`app/core/src/win/process.rs:126-130`) | C2, after 0.13.0 | the same race as WPF's `Stop-KafkaServer`, so not a parity gap: open each once with query and terminate rights, check its command line and end it through that handle | after 0.13.0 |
+| `stop_servers` PID reuse (final-pass Rust review): servers listed by PID were re-opened by number to end them, so a PID freed in that moment could be an unrelated process (`app/core/src/win/process.rs`) | C2 | the same race as WPF's `Stop-KafkaServer`, ruled after 0.13.0 | Closed early: #63 merged at `ae7c14c` (each candidate opened once, checked and ended through that handle) |
+| A WebView2 Runtime that is present but broken can still hang window creation (#63 handles a missing one: the message box and the tray) | C2, after 0.13.0 | not a WPF gap | open: a watchdog on making the window |
 
 ### Accepted changes (decided, not gaps)
 
