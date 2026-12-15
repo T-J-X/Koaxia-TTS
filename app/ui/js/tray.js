@@ -89,7 +89,10 @@ function focusFirst() {
 
 /** Draws `view` (or what tray_state says) and hands the host its size (the rounded shell and its 12px margin). */
 async function open(view) {
-  render(view || (await call('tray_state')));
+  const next = view || (await call('tray_state'));
+  // The state line's breaks are measured, so the mono font must be in first (it loads with font-display: block).
+  await document.fonts.load('11px "JetBrains Mono"').catch(() => {});
+  render(next);
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const box = $('tray-shell').getBoundingClientRect();
   await call('tray_layout', { width: Math.ceil(box.width + 24), height: Math.ceil(box.height + 24) });

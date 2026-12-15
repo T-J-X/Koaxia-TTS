@@ -27,6 +27,8 @@ let downloading = false; // Download update was started: its button rests until 
 let timer = 0;
 let awake = document.visibilityState === 'visible';
 
+let pendingWrite = 0;    // the frame that writes a just-shown banner's words
+
 function showBanner(banner) {
   const el = $('update-banner');
   if (!banner) return;
@@ -39,7 +41,10 @@ function showBanner(banner) {
     $('update-desc').textContent = banner.desc;
     $('update-desc').title = banner.desc;
   };
-  if (wasHidden) requestAnimationFrame(write);
+  // Only the newest banner's words land: a later banner cancels an earlier one's frame.
+  cancelAnimationFrame(pendingWrite);
+  pendingWrite = 0;
+  if (wasHidden) pendingWrite = requestAnimationFrame(() => { pendingWrite = 0; write(); });
   else write();
 }
 
