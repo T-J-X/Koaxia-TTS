@@ -118,6 +118,11 @@ function render(s) {
   setTip(model, `Voice model: ${m.text}. ${m.detail}`);
 
   if (!strip.firstChild) strip.append(cpu, gpu, model);
+  // Words that would be cut ("Qwen 1.7B Neural, loading" beside the Models tab's caption) lose the MODEL key
+  // first: the dot and the words still say what it is, and the hint says it in full.
+  strip.classList.remove('is-tight');
+  const words = model.lastChild;
+  strip.classList.toggle('is-tight', words.scrollWidth > words.clientWidth);
 }
 
 /** Reads again now (the Models tab freed VRAM or switched models). */

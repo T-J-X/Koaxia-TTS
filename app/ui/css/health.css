@@ -2,10 +2,10 @@
    height that is left (two columns of three rows, each under a hairline), then the four tools (8 apart), as the
    WPF panel lays them out. Cards are the kit's KCard with padding 18,14. */
 
-/* The panel reaches 4px past its slot all round and pads it back (8px right, the frame's 4px scrollbar gutter
-   kept), so nothing moves and the focus ring of an edge control (Kafka Doctor, the tools' foot) is not cut by the
+/* The panel reaches 4px past its slot all round and pads it back, so its cards end where the Voice tab's and
+   the tab bar's do and the focus ring of an edge control (Kafka Doctor, the tools' foot) is not cut by the
    panel's scroll box. */
-#panel-health { display: flex; flex-direction: column; margin: -4px; padding: 4px 8px 4px 4px; }
+#panel-health { display: flex; flex-direction: column; margin: -4px; padding: 4px; }
 #panel-health[hidden] { display: none; }
 
 /* ---- The three voices: each dot is that voice's ring colour (the key to the rings round Kafka) ---- */
