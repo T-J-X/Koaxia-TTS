@@ -651,12 +651,19 @@ if (Test-Path -LiteralPath $wineKey) {
     # Blizzard's own fix (support article 354390): while this key exists, WoW shows no Windows voice.
     # Some game tools add it; Windows itself never uses it. Kept as a .reg file, then removed.
     # The backup goes where uninstalling Kafka does not delete it.
+    # C:\ProgramData lets any user make the folder first: only one Get-AdminDataFolder vouches for is written in,
+    # and an old backup (or a link left in its place) is removed, not written through.
     $wineBackup = Join-Path $env:ProgramData 'KafkaTTS\wine-key-backup.reg'
-    New-Item -ItemType Directory -Force -Path (Split-Path $wineBackup) | Out-Null
-    $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    & reg.exe export (($wineKey -replace '^Registry::', '') -replace '^HKCU:', 'HKCU') $wineBackup /y 2>&1 | Out-Null
-    $exported = $LASTEXITCODE -eq 0
-    $ErrorActionPreference = $saved
+    $exported = $false
+    if (Get-AdminDataFolder (Split-Path $wineBackup)) {
+        Remove-Item -LiteralPath $wineBackup -Force -ErrorAction SilentlyContinue
+        if (-not (Test-Path -LiteralPath $wineBackup) -and (Test-SafeUserPath $wineBackup)) {
+            $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+            & reg.exe export (($wineKey -replace '^Registry::', '') -replace '^HKCU:', 'HKCU') $wineBackup /y 2>&1 | Out-Null
+            $exported = $LASTEXITCODE -eq 0
+            $ErrorActionPreference = $saved
+        }
+    }
     if ($exported) {
         Remove-Item -LiteralPath $wineKey -Recurse -Force
         Write-Host "  removed $($wineKey -replace '^Registry::', '') (WoW hides Windows voices while it exists; saved to $wineBackup)" -ForegroundColor Yellow
