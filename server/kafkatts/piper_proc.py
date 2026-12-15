@@ -1,4 +1,4 @@
-"""Kafka's Piper voice in a process of its own, for the supervisor in Rust (True Kafka TTS.exe --server).
+"""Kafka's Piper voice in a process of its own, for the supervisor in Rust (Koaxia TTS.exe --server).
 
 Piper and espeak-ng are GPL-3.0: they are never linked into the exe, so the Rust supervisor runs them here and
 talks over this process's stdin and stdout. The voice is supervisor.PiperFallback, unchanged: the same load, the

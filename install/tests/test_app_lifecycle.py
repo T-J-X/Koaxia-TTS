@@ -1,4 +1,4 @@
-"""True Kafka TTS is one app: its window and its tray icon in one process (helper-ui.ps1), like any tray app.
+"""Koaxia TTS (True Kafka TTS before 0.14) is one app: its window and its tray icon in one process (helper-ui.ps1), like any tray app.
 
 X hides the window to the tray, the tray menu's Quit ends the app and stops the server it started, and a quit app
 keeps the voice down (app-quit.flag) until it is opened again. These read the scripts as text (no Windows needed);
@@ -46,7 +46,7 @@ def test_the_tray_icon_lives_in_the_app():
     # its menu is the app's own window of kit ghost buttons (hover shows), not a native popup menu
     assert "ContextMenu" not in app and "KBtnGhost" in app
     assert "Add_Deactivated" in app  # a click elsewhere closes it, as a menu does
-    for item in ("Open True Kafka TTS", "Quit True Kafka TTS", "Free VRAM now", "Run Kafka Doctor"):
+    for item in ("Open Koaxia TTS", "Quit Koaxia TTS", "Free VRAM now", "Run Kafka Doctor"):
         assert item in app
     # Windows refuses a tray tip over 63 characters (it throws)
     assert "-gt 63" in function(HELPER, "Get-TrayTip")
@@ -104,15 +104,15 @@ def test_one_logon_task_starts_the_app_hidden_and_the_server_task_has_no_trigger
     task = function(COMMON, "Register-ServerTask")
     assert "-Trigger" not in task and "New-ScheduledTaskTrigger" not in task
     studio = function(COMMON, "Register-StudioTrayTask")
-    # the Rust app (True Kafka TTS.exe), started hidden in the tray; helper-ui.ps1 stays in the kit, unregistered
+    # the Rust app (Koaxia TTS.exe), started hidden in the tray; helper-ui.ps1 stays in the kit, unregistered
     assert "-Execute $Exe -Argument '--minimized'" in studio and "-AtLogOn" in studio
     assert "Register-StudioTrayTask -Task $TrayTaskName -Exe $appExe -User $User" in INSTALL_PS1
     assert "Register-TrayTask -Task" not in INSTALL_PS1  # the Python tray program is no longer started
     # the Start menu has one entry for the app, pointing at the exe; every older entry goes by name first
-    assert "$AppShortcutName = 'True Kafka TTS.lnk'" in COMMON
+    assert "$AppShortcutName = 'Koaxia TTS.lnk'" in COMMON
     shortcut = function(COMMON, "New-AppShortcut")
     assert "$shortcut.TargetPath = $AppExe" in shortcut and "Set-ShortcutAppId $lnk $AppUserModelId" in shortcut
-    for old in ("Kafka voice tray.lnk", "True Kafka Voice Studio.lnk"):
+    for old in ("Kafka voice tray.lnk", "True Kafka Voice Studio.lnk", "True Kafka TTS.lnk"):
         assert f"'{old}'" in COMMON
 
 
@@ -124,8 +124,8 @@ def test_the_server_starts_on_the_base_interpreter():
     assert "__PYVENV_LAUNCHER__" in cmd
 
 
-def test_the_app_is_called_true_kafka_tts():
-    assert 'Title="True Kafka TTS by TJX"' in HELPER
+def test_the_app_is_called_koaxia_tts():
+    assert 'Title="Koaxia TTS by TJX"' in HELPER
     app = block(HELPER, "# APP:BEGIN", "# APP:END")
     assert "Voice Studio" not in app
 

@@ -1,4 +1,4 @@
-# True Kafka TTS by TJX: downloads the newest kit, checks it, unpacks it and installs it.
+# Koaxia TTS by TJX: downloads the newest kit, checks it, unpacks it and installs it.
 # In PowerShell (Start menu > type PowerShell > Enter), paste this line and press Enter:
 #
 #     irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex
@@ -9,6 +9,8 @@
 #                                $env:KAFKA_KIT_DIR = 'D:\KafkaKit'   where the kit goes (default: %LOCALAPPDATA%\KafkaKit)
 #                                $env:KAFKA_UPDATE_CHANNEL = 'stable'   skip Alpha pre-releases
 #                                $env:KAFKA_KIT_PAUSE = '1'   wait for Enter after a stop (the update buttons set it)
+# The installer that runs the kit: InstallerEngine in HKCU, then HKLM, SOFTWARE\KafkaTTS (the first one set) = 'rust'
+# runs the app's own installer (app\Koaxia TTS.exe --install); anything else, or nothing, the PowerShell one.
 # Keep this file plain ASCII with no byte-order mark: irm hands iex the text with the mark still at the front,
 # where it turns the first line into an unknown command (a red error at the top of every run).
 # Needs Windows 10 or 11 and Windows PowerShell 5.1 (built in); no git, no GitHub account.
@@ -26,6 +28,10 @@ $SettingsKey = if ($TestRun -and $env:KAFKA_KIT_SETTINGS_KEY) { $env:KAFKA_KIT_S
 $Root = if ($env:KAFKA_KIT_DIR) { $env:KAFKA_KIT_DIR } else { Join-Path $env:LOCALAPPDATA 'KafkaKit' }
 $Unattended = $env:KAFKA_KIT_NONINTERACTIVE -eq '1'   # tests: no questions, no pauses
 $Again = 'Then paste the same line into PowerShell again: it carries on where it stopped.'
+# The app's own installer in the kit (app\Koaxia TTS.exe --install --kit <folder>): exit code 0 installed, 3 cancelled
+# before it began, anything else failed (its log is %LOCALAPPDATA%\KafkaTTS\install-live.log)
+$RustInstallerExe = 'app\Koaxia TTS.exe'
+$RustInstallerCancelled = 3
 
 $script:Esc = [char]27
 function Cfg([int]$r, [int]$g, [int]$b) { return "$($script:Esc)[38;2;$r;$g;${b}m" }
@@ -75,6 +81,21 @@ function Get-KitName([string]$Tag) {
 }
 # What is installed (as common.ps1's Get-InstalledKitTag and the tray read it): the install folder's
 # kit-version.txt first, else this script's own note, which is written only after the installer closes.
+# Which installer runs the kit: 'rust' when InstallerEngine (HKCU, then HKLM SOFTWARE\KafkaTTS: the first one set) is
+# rust, trimmed, in any case; else 'ps' (the PowerShell installer, the default). A test run may set it with
+# KAFKA_INSTALLER_ENGINE instead.
+function Get-InstallerEngine {
+    $said = ''
+    if ($TestRun -and $env:KAFKA_INSTALLER_ENGINE) { $said = "$env:KAFKA_INSTALLER_ENGINE".Trim() }
+    if (-not $said) {
+        foreach ($key in 'HKCU:\SOFTWARE\KafkaTTS', $SettingsKey) {
+            $value = try { "$((Get-ItemProperty -LiteralPath $key -Name 'InstallerEngine' -ErrorAction Stop).InstallerEngine)".Trim() } catch { '' }
+            if ($value) { $said = $value; break }
+        }
+    }
+    if ($said -ieq 'rust') { return 'rust' }
+    return 'ps'
+}
 function Get-InstalledKitTag([string]$InstallDir, [string]$NoteFile) {
     foreach ($f in @($(if ($InstallDir) { Join-Path $InstallDir 'kit-version.txt' }), $NoteFile)) {
         if (-not $f -or -not (Test-Path -LiteralPath $f)) { continue }
@@ -141,7 +162,7 @@ function Show-BootstrapBanner {
     $interactive = (-not $Unattended)
     try { if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { $interactive = $false } } catch { $interactive = $false }
     if ($interactive) {
-        try { $Host.UI.RawUI.WindowTitle = 'True Kafka TTS by TJX // Downloader'; Clear-Host } catch { }
+        try { $Host.UI.RawUI.WindowTitle = 'Koaxia TTS by TJX // Downloader'; Clear-Host } catch { }
     }
     $cMag  = Cfg 200 46 134; $cCyn = Cfg 62 230 255; $cWht = Cfg 242 245 249
     $cMut  = Cfg 155 168 194; $cRust = Cfg 244 185 157; $cGrn = Cfg 50 230 124
@@ -150,8 +171,8 @@ function Show-BootstrapBanner {
     $hz = [string][char]0x2500; $vt = [char]0x2502; $ml = [char]0x251C; $mr = [char]0x2524
     $w = 72; $bar = $hz * $w
     $tc = (Get-Date).ToString('HH:mm:ss')
-    $l1 = ('  TRUE KAFKA TTS  //  SPOKEN PLAYERS SAPI-5  //  ONE-LINE INSTALLER').PadRight($w)
-    $l2 = ('  TRUE KAFKA TTS  //  BY TJX').PadRight($w)
+    $l1 = ('  KOAXIA TTS  //  SPOKEN PLAYERS SAPI-5  //  ONE-LINE INSTALLER').PadRight($w)
+    $l2 = ('  KOAXIA TTS  //  BY TJX').PadRight($w)
     $l3 = ('  Qwen3-TTS 1.7B GPU + Piper CPU Backup + Signed Rust SAPI-5 Bridge').PadRight($w)
     $l4 = ('  https://github.com/T-J-X/True-Kafka-TTS').PadRight($w)
     Write-Host ''
@@ -392,7 +413,7 @@ try {
         if (-not $Unattended -and -not $script:UiStateFile) {
             Write-Host ''
             Write-Host '  +======================================================================+' -ForegroundColor Magenta
-            Write-Host '  |  :: READY TO DOWNLOAD TRUE KAFKA TTS BY TJX                          |' -ForegroundColor Cyan
+            Write-Host '  |  :: READY TO DOWNLOAD KOAXIA TTS BY TJX                              |' -ForegroundColor Cyan
             Write-Host '  +----------------------------------------------------------------------+' -ForegroundColor DarkMagenta
             Write-Host ("  |  Release : $tag ($($parts.Count) parts, $(GB $zipSize) GB total)".PadRight(72) + '|') -ForegroundColor Gray
             Write-Host ('  |  Includes: Qwen3-TTS 1.7B, Piper ONNX, Python 3.12, PyTorch, Rust    |' ) -ForegroundColor Gray
@@ -537,7 +558,7 @@ try {
         if ($Unattended) { break }
         Read-Host '  World of Warcraft is running: close it completely, then press Enter here' | Out-Null
     }
-    Step 'Installing: click Yes when Windows asks to allow changes. The True Kafka TTS installer opens its own window.'
+    Step 'Installing: click Yes when Windows asks to allow changes. The Koaxia TTS installer opens its own window.'
     Set-DownloadHud @{ stage = 5; pct = 100; done = $true; title = 'Ready: opening the installer'; sub = 'Click Yes when Windows asks to allow changes'; detail = 'This window closes and the Koaxia TTS installer opens.' }
     Start-Sleep -Milliseconds 600
     Set-DownloadHud @{ close = $true; done = $true }   # still done: the app's update bar must not read it as a cancel
@@ -545,50 +566,75 @@ try {
     $instLogRoot = Join-Path $env:LOCALAPPDATA 'KafkaTTS'
     $instErrFile = Join-Path $instLogRoot 'installer-error.log'
     $instStatusFile = Join-Path $instLogRoot 'installer-status.txt'
+    $liveLog = Join-Path $instLogRoot 'install-live.log'
     Remove-Item -LiteralPath $instErrFile, $instStatusFile -Force -ErrorAction SilentlyContinue
-    if (-not $Unattended -and (Test-Path -LiteralPath $uiScript)) {
-        try {
-            $uiArgs = @('-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$uiScript`"")
-            if ($fastUpdateMode) { $uiArgs += '-FastUpdate' }
-            $run = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -WindowStyle Hidden -Wait -PassThru `
-                -ArgumentList $uiArgs
-        } catch {
-            Fail 'The installer needs administrator rights, and Windows did not give them (No was clicked?).' "$Again Click Yes when Windows asks (on an account that is not an administrator, the PC's owner types their password there)."
-        }
-    } else {
-        $script = (Join-Path $kitFolder 'install\install.ps1').Replace("'", "''")
-        $fastFlag = if ($fastUpdateMode) { ' -SkipPython -Yes' } else { '' }
-        $pause = if ($Unattended) { '' } else { "Write-Host ''; Read-Host 'Press Enter to close this window' | Out-Null; " }
-        # Encoded, so that no path (spaces, apostrophes) is broken on the way. A stop is shown, and kept.
-        $command = "`$Host.UI.RawUI.WindowTitle = 'True Kafka TTS by TJX - Installer'; `$code = 0; " +
-                   "try { & '$script'$fastFlag } catch { Write-Host ''; Write-Host `$_ -ForegroundColor Red; `$code = 1 }; " +
-                   "$pause exit `$code"
-        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
-        try {
-            $run = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -Wait -PassThru `
-                -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded
-        } catch {
-            Fail 'The installer needs administrator rights, and Windows did not give them (No was clicked?).' "$Again Click Yes when Windows asks (on an account that is not an administrator, the PC's owner types their password there)."
-        }
+    $rustExe = Join-Path $kitFolder $RustInstallerExe
+    $useRust = $false
+    if ((Get-InstallerEngine) -eq 'rust') {
+        if (Test-Path -LiteralPath $rustExe -PathType Leaf) { $useRust = $true }
+        else { Say "  InstallerEngine is rust, but this kit has no $($RustInstallerExe): the PowerShell installer installs it." 'Yellow' }
     }
-    if ($run.ExitCode -ne 0) {
-        $statusWord = if (Test-Path -LiteralPath $instStatusFile) { (Get-Content -LiteralPath $instStatusFile -Raw -ErrorAction SilentlyContinue).Trim() } else { '' }
-        if ($statusWord -eq 'cancelled') {
+    if ($useRust) {
+        # The app's own installer, elevated: --install --kit <the kit folder> [--fast-update] [--yes]
+        $rustArgs = @('--install', '--kit', "`"$kitFolder`"")
+        if ($fastUpdateMode) { $rustArgs += '--fast-update' }
+        if ($Unattended) { $rustArgs += '--yes' }
+        try {
+            $run = Start-Process -FilePath $rustExe -Verb RunAs -Wait -PassThru -ArgumentList $rustArgs
+        } catch {
+            Fail 'The installer needs administrator rights, and Windows did not give them (No was clicked?).' "$Again Click Yes when Windows asks (on an account that is not an administrator, the PC's owner types their password there)."
+        }
+        if ($run.ExitCode -eq $RustInstallerCancelled) {
             Say '  Installation was cancelled before starting.' 'Yellow'
             return
         }
-        $errDetail = if (Test-Path -LiteralPath $instErrFile) { (Get-Content -LiteralPath $instErrFile -Raw -ErrorAction SilentlyContinue).Trim() } else { '' }
-        if ($errDetail) {
-            Fail "The installer failed to start: $errDetail" "check $instErrFile and run the same PowerShell line again."
+        if ($run.ExitCode -ne 0) {
+            Fail "The installer stopped (exit code $($run.ExitCode))." "check the installer log ($liveLog). $Again"
         }
-        $liveLog = Join-Path $instLogRoot 'install-live.log'
-        $hint = if (Test-Path -LiteralPath $liveLog) { "check the installer log ($liveLog). $Again" } else { "re-run the same PowerShell line, or launch $kitFolder\Install Kafka.cmd directly." }
-        Fail "The installer stopped (exit code $($run.ExitCode))." $hint
+    } else {
+        if (-not $Unattended -and (Test-Path -LiteralPath $uiScript)) {
+            try {
+                $uiArgs = @('-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$uiScript`"")
+                if ($fastUpdateMode) { $uiArgs += '-FastUpdate' }
+                $run = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -WindowStyle Hidden -Wait -PassThru `
+                    -ArgumentList $uiArgs
+            } catch {
+                Fail 'The installer needs administrator rights, and Windows did not give them (No was clicked?).' "$Again Click Yes when Windows asks (on an account that is not an administrator, the PC's owner types their password there)."
+            }
+        } else {
+            $script = (Join-Path $kitFolder 'install\install.ps1').Replace("'", "''")
+            $fastFlag = if ($fastUpdateMode) { ' -SkipPython -Yes' } else { '' }
+            $pause = if ($Unattended) { '' } else { "Write-Host ''; Read-Host 'Press Enter to close this window' | Out-Null; " }
+            # Encoded, so that no path (spaces, apostrophes) is broken on the way. A stop is shown, and kept.
+            $command = "`$Host.UI.RawUI.WindowTitle = 'Koaxia TTS by TJX - Installer'; `$code = 0; " +
+                       "try { & '$script'$fastFlag } catch { Write-Host ''; Write-Host `$_ -ForegroundColor Red; `$code = 1 }; " +
+                       "$pause exit `$code"
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+            try {
+                $run = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -Wait -PassThru `
+                    -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded
+            } catch {
+                Fail 'The installer needs administrator rights, and Windows did not give them (No was clicked?).' "$Again Click Yes when Windows asks (on an account that is not an administrator, the PC's owner types their password there)."
+            }
+        }
+        if ($run.ExitCode -ne 0) {
+            $statusWord = if (Test-Path -LiteralPath $instStatusFile) { (Get-Content -LiteralPath $instStatusFile -Raw -ErrorAction SilentlyContinue).Trim() } else { '' }
+            if ($statusWord -eq 'cancelled') {
+                Say '  Installation was cancelled before starting.' 'Yellow'
+                return
+            }
+            $errDetail = if (Test-Path -LiteralPath $instErrFile) { (Get-Content -LiteralPath $instErrFile -Raw -ErrorAction SilentlyContinue).Trim() } else { '' }
+            if ($errDetail) {
+                Fail "The installer failed to start: $errDetail" "check $instErrFile and run the same PowerShell line again."
+            }
+            $hint = if (Test-Path -LiteralPath $liveLog) { "check the installer log ($liveLog). $Again" } else { "re-run the same PowerShell line, or launch $kitFolder\Install Kafka.cmd directly." }
+            Fail "The installer stopped (exit code $($run.ExitCode))." $hint
+        }
     }
     Set-Content -LiteralPath $installedFile -Value $tag
-    Step 'TRUE KAFKA TTS // DONE'
-    Say "  True Kafka TTS $kitName by TJX is installed. Start WoW, type /sp and pick 'Spoken Players Kafka'." 'Green'
-    Say "  Kafka's avatar icon by the clock shows live status (Red = offline, Amber = Piper backup, Green/Blue/Purple = full Kafka); click it to open the Helper."
+    Step 'KOAXIA TTS // DONE'
+    Say "  Koaxia TTS $kitName by TJX is installed. Start WoW, type /sp and pick 'Spoken Players Kafka'." 'Green'
+    Say "  Kafka's avatar icon by the clock shows live status (Red = offline, Amber = Piper backup, Green/Blue/Purple = full Kafka); click it to open Koaxia TTS."
     Say '  GitHub: https://github.com/T-J-X/True-Kafka-TTS' 'Cyan'
     if (-not $fastUpdateMode) {
         Say "  The kit stays in $kitFolder (about $(GB $unpacked) GB); you can delete that folder if you need the room."

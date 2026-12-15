@@ -72,10 +72,10 @@ try {
     Info "$($voices.Count) voices on this PC: $($voices -join ', ')"
 } catch { }
 $trays = @(Get-VoiceStudioProcesses)
-if ($trays.Count) { Good 'True Kafka TTS is running (its tray icon)' }
-elseif (Get-ScheduledTask -TaskName $TrayTaskName -ErrorAction SilentlyContinue) { Info "True Kafka TTS is not running: Start menu > Kafka voice > True Kafka TTS starts it" }
+if ($trays.Count) { Good 'Koaxia TTS is running (its tray icon)' }
+elseif (Get-ScheduledTask -TaskName $TrayTaskName -ErrorAction SilentlyContinue) { Info "Koaxia TTS is not running: Start menu > Koaxia TTS starts it" }
 if (Test-Path -LiteralPath (Get-AppQuitFlagPath)) {
-    Info 'True Kafka TTS was quit, which keeps the TTS server off until the app opens again: Kafka Doctor starts it now'
+    Info 'Koaxia TTS was quit, which keeps the TTS server off until the app opens again: Kafka Doctor starts it now'
 }
 
 # ---- GPU, Python, PyTorch ------------------------------------------------------------------------
@@ -132,7 +132,7 @@ $taskUser = if ($task) { "$($task.Principal.UserId)" } else { '' }
 if ($health -and $health.state -eq 'error') {
     # A failed server exits by itself a little later, or waits before trying again after earlier
     # failures: start afresh now, so that what follows tests the current state. The record of failed
-    # tries goes first, so that a server started meanwhile (by True Kafka TTS) loads at once too.
+    # tries goes first, so that a server started meanwhile (by Koaxia TTS) loads at once too.
     Info "the server had failed: $($health.error)"
     Info 'stopping it to start it again'
     Clear-LoadTries -User $taskUser
@@ -241,7 +241,7 @@ Section 'server_console.log (what libraries printed, and where a crash happened,
 Tail (Join-Path $logs 'server_console.log') 30
 Section "qwen_console.log (what the real voice's libraries printed, and where it crashed, last lines)"
 Tail (Join-Path $logs 'qwen_console.log') 30
-Section 'app.log (True Kafka TTS, last lines)'
+Section 'app.log (Koaxia TTS, last lines)'
 Tail (Join-Path $logs 'app.log') 20
 
 Section 'Result'
