@@ -1668,11 +1668,18 @@ function Remove-KitCode([string]$InstallDir) {
         Write-Host "  removed $path$(if ($dir -eq 'server') { ' (lexicon.txt kept)' })"
     }
     Remove-Item -LiteralPath (Join-Path $full 'start-server.cmd') -Force -ErrorAction SilentlyContinue
-    # The app under the names of earlier kits (True Kafka TTS.exe; true_kafka_tts.exe, cargo's): no second copy of it
+    # The app under the names of earlier kits (True Kafka TTS.exe; true_kafka_tts.exe, cargo's): no second copy of it.
+    # The first one takes today's name when that is not there (Install-AppExe replaces it with the kit's, or keeps it
+    # when a kit has no app); any other goes.
     if ($kitHere) {
+        $appHere = Join-Path $full $AppExeName
         foreach ($name in $LegacyAppExeNames) {
             $old = Join-Path $full $name
-            if (Test-Path -LiteralPath $old -PathType Leaf) {
+            if (-not (Test-Path -LiteralPath $old -PathType Leaf)) { continue }
+            if (-not (Test-Path -LiteralPath $appHere)) {
+                Move-Item -LiteralPath $old -Destination $appHere -ErrorAction Stop
+                Write-Host "  renamed $old to $AppExeName"
+            } else {
                 Remove-Item -LiteralPath $old -Force -ErrorAction Stop
                 Write-Host "  removed $old (the app is $AppExeName now)"
             }
@@ -1804,9 +1811,11 @@ function Test-KitItemLinked([string]$Path) {
 # What an update keeps from an earlier install folder, when the new folder has none of its own (models\ model by
 # model). The bridge DLL too: the voice keeps working if the install stops before it is copied again.
 $KitKeptItems = @('models', 'piper', 'refs', 'python', 'venv', 'kafka_sapi.dll', 'server\lexicon.txt', 'server\lexicon.default.txt')
-# The folders an install of the kit has: a folder of an earlier install that is none of these (a fine-tuned
-# checkpoint, the player's own files) keeps that install folder from being removed.
+# The folders and files an install of the kit has: anything else in an earlier install folder (a fine-tuned
+# checkpoint, the player's own files) keeps that folder from being removed.
 $KitFolderNames = @('models', 'piper', 'refs', 'python', 'venv', 'server', 'install', 'assets', 'app', 'wheels', '__pycache__')
+$KitFileNames = @('kafka_sapi.dll', 'kit-version.txt', 'start-server.cmd', 'tutorial.html', 'kafka_tray.py')
+$KitFileExtensions = @('.ps1', '.cmd', '.exe')   # the kit's scripts (every kit's), its app and its launchers
 
 function Move-EarlierKitFolder([string]$From, [string]$To) {
     # An earlier install folder ($From, the registered one or Program Files\KafkaTTS) into this install's ($To). Runs
@@ -1883,12 +1892,14 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
             }
             if ($moved.Count) { Write-Host "  moved $($moved -join ', ') from $src to $dst" }
             # What is left of the earlier install (its old code, the old exe, models the new folder has too) goes
-            $others = @(Get-ChildItem -LiteralPath $src -Force -Directory -ErrorAction SilentlyContinue |
-                Where-Object { $KitFolderNames -notcontains $_.Name } | ForEach-Object { $_.Name })
+            $others = @(Get-ChildItem -LiteralPath $src -Force -ErrorAction SilentlyContinue | Where-Object {
+                if ($_.PSIsContainer) { $KitFolderNames -notcontains $_.Name }
+                else { ($KitFileNames -notcontains $_.Name) -and ($KitFileExtensions -notcontains $_.Extension.ToLowerInvariant()) }
+            } | ForEach-Object { $_.Name })
             if ($notMoved.Count) {
                 Write-Warning "$src stays (not everything in it could move: $($notMoved -join ', ')). Delete it by hand once the install has finished, if you no longer need it."
             } elseif ($others.Count) {
-                Write-Warning "$src stays: it holds folders that are not the kit's ($($others -join ', ')). Delete it by hand if you no longer need it."
+                Write-Warning "$src stays: it holds things that are not the kit's ($($others -join ', ')). Delete it by hand if you no longer need it."
             } else {
                 try { Remove-KitTree $src; Write-Host "  removed what was left of $src" } catch {
                     Write-Warning "could not remove what is left of $($src): $($_.Exception.Message). Delete it by hand once the install has finished."

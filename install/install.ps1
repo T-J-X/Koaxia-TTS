@@ -312,6 +312,15 @@ foreach ($dllFolder in @($InstallDir) + $moveFrom) {
 }
 # Then whatever earlier kits left goes, and an earlier install folder moves into this one (common.ps1 Remove-EarlierKits).
 if (Remove-EarlierKits -InstallDir $InstallDir -User $User -MoveFrom $moveFrom) { $studioWasOpen = $true }
+# A -Checkpoint, -RefAudio or -RefText inside a folder that moved is in the new folder now
+foreach ($earlier in $moveFrom) {
+    foreach ($name in 'Checkpoint', 'RefAudio', 'RefText') {
+        $value = "$(Get-Variable -Name $name -ValueOnly)"
+        if (-not $value.StartsWith("$earlier\", 'OrdinalIgnoreCase') -or (Test-Path -LiteralPath $value)) { continue }
+        $there = $InstallDir + $value.Substring($earlier.Length)
+        if (Test-Path -LiteralPath $there) { Set-Variable -Name $name -Value $there }
+    }
+}
 # A folder of the player's choosing outside Program Files: only administrators may change what runs from it (made
 # with those permissions, or given them)
 $protected = Protect-InstallFolder $InstallDir

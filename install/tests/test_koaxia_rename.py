@@ -117,6 +117,9 @@ def test_the_earlier_folder_moves_before_its_code_is_removed():
     # a bridge DLL in use in the folder that moves stops the install before anything changes
     assert "foreach ($dllFolder in @($InstallDir) + $moveFrom)" in INSTALL
     assert INSTALL.index("foreach ($dllFolder in") < INSTALL.index("Remove-EarlierKits -InstallDir")
+    # a -Checkpoint (or reference clip) inside the folder that moved is found in the new folder
+    after = INSTALL[INSTALL.index("Remove-EarlierKits -InstallDir"):]
+    assert "foreach ($name in 'Checkpoint', 'RefAudio', 'RefText')" in after
 
 
 def test_which_folders_move():
@@ -146,6 +149,9 @@ def test_the_move_is_safe():
     # what is left goes only through Remove-KitTree (never following a link), and only when everything moved
     assert "Remove-KitTree $src" in code and "Remove-Item" not in code
     assert code.index("if ($notMoved.Count)") < code.index("Remove-KitTree $src")
+    # anything that is not the kit's, a folder or a file at its root, keeps the old folder
+    assert "$KitFolderNames -notcontains $_.Name" in code and "$KitFileNames -notcontains $_.Name" in code
+    assert code.index("elseif ($others.Count)") < code.index("Remove-KitTree $src")
     # it never throws: every step is caught and said
     assert move.count("Write-Warning") >= 5 and "throw" not in code
     # the venv and the voice follow; InstallDir is the new folder at once
@@ -190,6 +196,8 @@ def test_pyvenv_rewrite_pattern():
 def test_old_exes_shortcuts_and_start_menu_folders_go():
     code = function(COMMON, "Remove-KitCode")
     assert "foreach ($name in $LegacyAppExeNames)" in code and "if ($kitHere)" in code
+    # the first old exe takes today's name when that is missing (a kit without an app keeps the installed one)
+    assert "Move-Item -LiteralPath $old -Destination $appHere" in code and "Remove-Item -LiteralPath $old -Force" in code
     folders = function(COMMON, "Get-KitShortcutFolders")
     assert "foreach ($name in @($StartMenuFolderName) + $LegacyStartMenuFolderNames)" in folders
     shortcuts = function(COMMON, "Remove-KitShortcuts")

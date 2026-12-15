@@ -70,7 +70,10 @@ public static extern int SetCurrentProcessExplicitAppUserModelID(string AppID);
 
 # Resolve install folder (works both from C:\Program Files\Koaxia TTS and from a repo checkout)
 $Here = $PSScriptRoot
-$InstalledRoot = Join-Path $env:ProgramFiles 'KafkaTTS'
+# Program Files\Koaxia TTS, or Program Files\KafkaTTS of earlier kits
+$InstalledRoot = Join-Path $env:ProgramFiles 'Koaxia TTS'
+if (-not (Test-Path -LiteralPath (Join-Path $InstalledRoot 'server\kafka_server.py')) -and
+    (Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'KafkaTTS\server\kafka_server.py'))) { $InstalledRoot = Join-Path $env:ProgramFiles 'KafkaTTS' }
 $AppRoot = if (Test-Path -LiteralPath (Join-Path $Here 'server\kafka_server.py')) {
     $Here
 } elseif (Test-Path -LiteralPath (Join-Path $InstalledRoot 'server\kafka_server.py')) {
