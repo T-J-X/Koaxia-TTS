@@ -623,7 +623,7 @@ fn a_download_that_ends_badly_says_how() {
     assert_eq!(ended("gated repo", false).tone, Tone::Warn);
     assert_eq!(
         ended("401 unauthorized", true).text,
-        "That model needs a Hugging Face login, so True Kafka TTS cannot download it."
+        "That model needs a Hugging Face login, so Koaxia TTS cannot download it."
     );
     assert_eq!(
         ended("disk full", false),
@@ -641,7 +641,7 @@ fn a_download_that_cannot_start_says_why() {
     let status = |hf: &mut HfSearch, a: Answer| hf.download_started(&a, "").status.unwrap();
     assert_eq!(
         status(&mut hf, Answer::reply(403, json!({"ok": false, "gated": true}))).text,
-        "That model needs a Hugging Face login, so True Kafka TTS cannot download it."
+        "That model needs a Hugging Face login, so Koaxia TTS cannot download it."
     );
     assert_eq!(
         status(&mut hf, Answer::reply(409, json!({"ok": false, "error": "busy"}))).text,

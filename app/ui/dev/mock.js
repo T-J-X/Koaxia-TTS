@@ -35,7 +35,7 @@ async function hostRestart() {
 log.trayRestart = hostRestart;
 
 const APP_INFO = {
-  name: 'True Kafka TTS',
+  name: 'Koaxia TTS',
   author: 'TJX',
   github: 'https://github.com/T-J-X/True-Kafka-TTS',
   app_version: '0.1.0',
@@ -73,7 +73,7 @@ function updateInfo() {
 const ADDON = {
   installed: {
     badge: 'INSTALLED', tone: 'ok', title: 'Addon ready', button: 'ADDON PAGE',
-    text: 'Spoken Players is installed (retail, classic). Restart WoW, then pick Kafka in /sp. After you install or update the Voicepack, re-run the True Kafka TTS installer once.',
+    text: 'Spoken Players is installed (retail, classic). Restart WoW, then pick Kafka in /sp. After you install or update the Voicepack, re-run the Koaxia TTS installer once.',
   },
   wow: {
     badge: 'ADDON MISSING', tone: 'warn', title: 'Install the addon', button: 'INSTALL ADDON',
@@ -81,7 +81,7 @@ const ADDON = {
   },
   none: {
     badge: 'ADDON NEEDED', tone: 'muted', title: 'Install the addon', button: 'CURSEFORGE',
-    text: 'Install Spoken Players - Chat TTS from CurseForge. Already have it? Go to step 02, and re-run True Kafka TTS after you install or update the Voicepack.',
+    text: 'Install Spoken Players - Chat TTS from CurseForge. Already have it? Go to step 02, and re-run the Koaxia TTS installer once after you install or update the Voicepack.',
   },
 };
 const WOW_FOUND = {
@@ -245,14 +245,14 @@ const ANSWERS = {
     const s = (await healthData).states[state];
     const online = state !== 'offline';
     const items = [
-      ['open', 'Open True Kafka TTS'], ['test_voice', 'Test voice'],
+      ['open', 'Open Koaxia TTS'], ['test_voice', 'Test voice'],
       ['server', online ? 'Restart TTS server' : 'Start TTS server'], ['free_vram', 'Free VRAM now'],
       ['check_updates', 'Check for updates'], ['doctor', 'Run Kafka Doctor'], ['logs', 'Open logs folder'],
-      ['quit', 'Quit True Kafka TTS'],
+      ['quit', 'Quit Koaxia TTS'],
     ].map(([id, label]) => ({ id, label, strong: id === 'open', rule_before: id === 'quit' }));
     return {
       mode: params.get('mode') === 'confirm' ? 'confirm' : 'menu',
-      header: `TRUE KAFKA TTS  \u00B7  ${APP_INFO.kit_version.toUpperCase()}`,
+      header: `KOAXIA TTS  \u00B7  ${APP_INFO.kit_version.toUpperCase()}`,
       colour: s.status.colour,
       state_line: s.status.state_line,
       items,

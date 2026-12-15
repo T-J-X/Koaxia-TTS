@@ -94,7 +94,7 @@ function group(name) {
   return box;
 }
 
-// The version badge: the host's header is "TRUE KAFKA TTS  ·  ALPHA 0.13.2" (or the name alone); the badge
+// The version badge: the host's header is "KOAXIA TTS  ·  ALPHA 0.13.2" (or the name alone); the badge
 // shows "0.13.2", as the main window's logo does.
 function version(header) {
   const parts = String(header || '').split(SEP);
