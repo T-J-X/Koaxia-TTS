@@ -73,6 +73,9 @@ jobs:
         run: |
           cargo test
           cargo build --release
+      - name: Per-run transport overhead, TCP against the kept named pipe (R2)
+        working-directory: bridge
+        run: cargo test --release --lib pipe::tests::overhead -- --ignored --nocapture
       - name: SAPI end to end (stub server)
         shell: powershell
         run: ./bridge/tests/sapi_smoke.ps1 -Dll bridge/target/release/kafka_sapi.dll -Python python

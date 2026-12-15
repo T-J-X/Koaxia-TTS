@@ -1,17 +1,34 @@
 //! The bridge's side of the server protocol (server/kafkatts/httpd.py): one HTTP request per
 //! run of text, audio streamed back as length-prefixed 16-bit PCM frames, written to SAPI as it
-//! arrives. Plain std networking, so it builds and is tested anywhere.
+//! arrives. Over TCP (plain std networking, so it builds and is tested anywhere), a connection per
+//! run; or (R2, Windows) over the TTS server's named pipe, kept open between runs (`pipe.rs`).
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+/// How the bridge reaches the server: the `Transport` setting under `HKCU`, then `HKLM`
+/// `SOFTWARE\KafkaTTS`, `pipe` only with `ServerEngine` `rust` (the app reads them the same way).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transport {
+    /// HTTP on the port, as before R2; the pipe is used instead if one is there and is the server's.
+    Http,
+    /// The pipe only: without it the line goes to the fallback voice, never to the port.
+    Pipe,
+}
+
+/// The TTS server's named pipe.
+pub const PIPE_NAME: &str = r"\\.\pipe\KafkaTTS";
+
 /// Where the server is and how long to wait for it.
 #[derive(Clone, Debug)]
 pub struct ServerConfig {
     pub host: String,
     pub port: u16,
+    pub transport: Transport,
+    /// The pipe's name ([`PIPE_NAME`]; another in the tests).
+    pub pipe: String,
     /// Connecting to 127.0.0.1 is refused at once when nothing listens; this only bounds odd cases.
     pub connect_timeout: Duration,
     /// No audio by then: the line goes to the fallback voice instead.
@@ -27,6 +44,8 @@ impl Default for ServerConfig {
         ServerConfig {
             host: "127.0.0.1".into(),
             port: DEFAULT_PORT,
+            transport: Transport::Http,
+            pipe: PIPE_NAME.into(),
             connect_timeout: Duration::from_millis(500),
             first_audio_timeout: Duration::from_millis(6000),
             stall_timeout: Duration::from_millis(10000),
@@ -79,9 +98,14 @@ pub fn json_string(text: &str) -> String {
 }
 
 pub fn speak_request(cfg: &ServerConfig, text: &str, rate: i32) -> Vec<u8> {
+    request_with(cfg, text, rate, "close")
+}
+
+/// The request with its `Connection` header: `close` on TCP, `keep-alive` on the pipe.
+pub(crate) fn request_with(cfg: &ServerConfig, text: &str, rate: i32, connection: &str) -> Vec<u8> {
     let body = format!("{{\"text\":{},\"rate\":{}}}", json_string(text), rate.clamp(-10, 10));
     let mut request = format!(
-        "POST /speak HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "POST /speak HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {connection}\r\n\r\n",
         cfg.host, cfg.port, body.len()
     )
     .into_bytes();
@@ -146,16 +170,25 @@ impl FrameParser {
     }
 }
 
-/// The status line and headers: (status, sample rate if given, bytes after the headers).
-fn parse_head(head: &[u8]) -> Option<(u16, Option<u32>)> {
+/// The status line and headers: (status, sample rate if given, whether the server keeps the
+/// connection for the next run).
+fn parse_head(head: &[u8]) -> Option<(u16, Option<u32>, bool)> {
     let text = std::str::from_utf8(head).ok()?;
     let mut lines = text.split("\r\n");
     let status = lines.next()?.split_whitespace().nth(1)?.parse().ok()?;
-    let rate = lines
+    let headers: Vec<(&str, &str)> = lines
         .filter_map(|line| line.split_once(':'))
-        .find(|(name, _)| name.trim().eq_ignore_ascii_case("x-sample-rate"))
-        .and_then(|(_, value)| value.trim().parse().ok());
-    Some((status, rate))
+        .map(|(name, value)| (name.trim(), value.trim()))
+        .collect();
+    let get = |want: &str| {
+        headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(want))
+            .map(|(_, v)| *v)
+    };
+    let rate = get("x-sample-rate").and_then(|value| value.parse().ok());
+    let keep = get("connection").is_some_and(|v| v.eq_ignore_ascii_case("keep-alive"));
+    Some((status, rate, keep))
 }
 
 fn connect(cfg: &ServerConfig) -> std::io::Result<TcpStream> {
@@ -180,10 +213,12 @@ impl Drop for Hangup {
     }
 }
 
-enum Chunk {
+pub(crate) enum Chunk {
     Data(Vec<u8>),
     End,
     Error(std::io::Error),
+    /// Nothing within the wait.
+    Timeout,
 }
 
 /// Reads the reply on a thread of its own with plain blocking reads (Windows warns that a
@@ -219,6 +254,15 @@ fn spawn_reader(mut stream: TcpStream) -> std::io::Result<mpsc::Receiver<Chunk>>
 
 /// Asks the server to speak `text` at SAPI rate `rate` and writes the audio to `sink`.
 pub fn speak(cfg: &ServerConfig, text: &str, rate: i32, sink: &mut dyn AudioSink) -> Outcome {
+    #[cfg(windows)]
+    if let Some(outcome) = crate::pipe::speak(cfg, text, rate, sink) {
+        return outcome;
+    }
+    speak_tcp(cfg, text, rate, sink)
+}
+
+/// One run over a connection of its own on the port.
+fn speak_tcp(cfg: &ServerConfig, text: &str, rate: i32, sink: &mut dyn AudioSink) -> Outcome {
     let started = Instant::now();
     let mut stream = match connect(cfg) {
         Ok(stream) => stream,
@@ -234,9 +278,26 @@ pub fn speak(cfg: &ServerConfig, text: &str, rate: i32, sink: &mut dyn AudioSink
         Err(e) => return Outcome::Unavailable(format!("cannot read the reply: {e}")),
     };
     let _hangup = Hangup(stream);
+    let mut next = |wait: Duration| match receiver.recv_timeout(wait) {
+        Ok(chunk) => chunk,
+        Err(mpsc::RecvTimeoutError::Timeout) => Chunk::Timeout,
+        Err(mpsc::RecvTimeoutError::Disconnected) => Chunk::End,
+    };
+    play(cfg, started, &mut next, sink).0
+}
 
+/// Reads the reply from `next` (its chunks as they come, waiting at most the given time for each)
+/// and plays its audio. Returns the outcome, and whether the connection may take the next run (the
+/// line completed and the server said `keep-alive`).
+pub(crate) fn play(
+    cfg: &ServerConfig,
+    started: Instant,
+    next: &mut dyn FnMut(Duration) -> Chunk,
+    sink: &mut dyn AudioSink,
+) -> (Outcome, bool) {
     let mut head: Vec<u8> = Vec::new();
     let mut in_body = false;
+    let mut keep = false;
     let mut parser = FrameParser::default();
     let mut samples: Vec<i16> = Vec::new();
     let mut written = 0usize;
@@ -252,12 +313,12 @@ pub fn speak(cfg: &ServerConfig, text: &str, rate: i32, sink: &mut dyn AudioSink
 
     loop {
         if sink.aborted() {
-            return Outcome::Aborted;
+            return (Outcome::Aborted, false);
         }
-        let bytes = match receiver.recv_timeout(cfg.poll) {
-            Ok(Chunk::Data(bytes)) => bytes,
-            Ok(Chunk::End) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return if parser.ended {
+        let bytes = match next(cfg.poll) {
+            Chunk::Data(bytes) => bytes,
+            Chunk::End => {
+                let outcome = if parser.ended {
                     Outcome::Completed {
                         samples: written,
                         first_audio: first_audio.unwrap_or_default(),
@@ -267,14 +328,18 @@ pub fn speak(cfg: &ServerConfig, text: &str, rate: i32, sink: &mut dyn AudioSink
                 } else {
                     Outcome::Failed("the server ended the line part way".into())
                 };
+                return (outcome, false);
             }
-            Ok(Chunk::Error(e)) => return broken(written, format!("reading the reply: {e}")),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
+            Chunk::Error(e) => return (broken(written, format!("reading the reply: {e}")), false),
+            Chunk::Timeout => {
                 if written == 0 && started.elapsed() > cfg.first_audio_timeout {
-                    return Outcome::Unavailable(format!("no audio after {:?}", cfg.first_audio_timeout));
+                    return (
+                        Outcome::Unavailable(format!("no audio after {:?}", cfg.first_audio_timeout)),
+                        false,
+                    );
                 }
                 if written > 0 && last_data.elapsed() > cfg.stall_timeout {
-                    return Outcome::Failed(format!("no audio for {:?}", cfg.stall_timeout));
+                    return (Outcome::Failed(format!("no audio for {:?}", cfg.stall_timeout)), false);
                 }
                 continue;
             }
@@ -285,20 +350,24 @@ pub fn speak(cfg: &ServerConfig, text: &str, rate: i32, sink: &mut dyn AudioSink
             head.extend_from_slice(&bytes);
             let Some(end) = head.windows(4).position(|w| w == b"\r\n\r\n") else {
                 if head.len() > 16 * 1024 {
-                    return Outcome::Unavailable("reply headers too long".into());
+                    return (Outcome::Unavailable("reply headers too long".into()), false);
                 }
                 continue;
             };
-            let Some((status, rate)) = parse_head(&head[..end]) else {
-                return Outcome::Unavailable("unreadable reply".into());
+            let Some((status, rate, keep_alive)) = parse_head(&head[..end]) else {
+                return (Outcome::Unavailable("unreadable reply".into()), false);
             };
             if status != 200 {
-                return Outcome::Unavailable(format!("server answered {status}"));
+                return (Outcome::Unavailable(format!("server answered {status}")), false);
             }
             if rate.is_some_and(|r| r != SAMPLE_RATE) {
-                return Outcome::Unavailable(format!("server speaks at {} Hz, not {SAMPLE_RATE}", rate.unwrap_or(0)));
+                return (
+                    Outcome::Unavailable(format!("server speaks at {} Hz, not {SAMPLE_RATE}", rate.unwrap_or(0))),
+                    false,
+                );
             }
             in_body = true;
+            keep = keep_alive;
             let rest = head.split_off(end + 4);
             parser.feed(&rest, &mut samples);
             body = &[];
@@ -309,25 +378,30 @@ pub fn speak(cfg: &ServerConfig, text: &str, rate: i32, sink: &mut dyn AudioSink
                 first_audio = Some(started.elapsed());
             }
             if !sink.write(&samples) {
-                return Outcome::Aborted;
+                return (Outcome::Aborted, false);
             }
             written += samples.len();
             samples.clear();
         }
         if parser.corrupt {
-            return broken(written, "the reply's audio framing is corrupt".into());
+            return (broken(written, "the reply's audio framing is corrupt".into()), false);
         }
         if parser.ended {
-            return Outcome::Completed {
+            let outcome = Outcome::Completed {
                 samples: written,
                 first_audio: first_audio.unwrap_or_default(),
             };
+            return (outcome, keep);
         }
     }
 }
 
-/// Whether something answers on the server's port (for warm-up lines).
+/// Whether the server answers (for warm-up lines): its pipe, or its port when the pipe is not used.
 pub fn reachable(cfg: &ServerConfig) -> bool {
+    #[cfg(windows)]
+    if let Some(up) = crate::pipe::reachable(cfg) {
+        return up;
+    }
     connect(cfg).is_ok()
 }
 
@@ -455,10 +529,28 @@ mod tests {
         });
         let cfg = ServerConfig {
             port,
+            pipe: no_pipe(),
             first_audio_timeout: Duration::from_millis(800),
             ..ServerConfig::default()
         };
         (cfg, handle)
+    }
+
+    /// A pipe name nothing serves: the TCP tests never meet a real server's pipe.
+    fn no_pipe() -> String {
+        format!(r"\\.\pipe\KafkaTTS-none-{}", std::process::id())
+    }
+
+    #[test]
+    fn heads_say_whether_the_connection_is_kept() {
+        let head = b"HTTP/1.1 200 OK\r\nX-Sample-Rate: 24000\r\nConnection: Keep-Alive";
+        assert_eq!(parse_head(head), Some((200, Some(24000), true)));
+        assert_eq!(
+            parse_head(b"HTTP/1.1 503 X\r\nConnection: close"),
+            Some((503, None, false))
+        );
+        let request = String::from_utf8(request_with(&ServerConfig::default(), "hi", 0, "keep-alive")).unwrap();
+        assert!(request.contains("\r\nConnection: keep-alive\r\n"));
     }
 
     fn ok_head() -> Vec<u8> {
@@ -494,6 +586,7 @@ mod tests {
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let cfg = ServerConfig {
             port,
+            pipe: no_pipe(),
             ..ServerConfig::default()
         };
         let started = Instant::now();

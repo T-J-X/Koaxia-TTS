@@ -6,6 +6,8 @@
 //!   FirstAudioMs (DWORD, default 6000): no audio by then and the line goes to the fallback,
 //!   StartCommand: run (hidden) when the server is down, at most once every 30 s,
 //!   FallbackToken: the full registry id of the voice token that speaks when the server cannot.
+//! and, like the app, `Transport` under HKCU then HKLM `SOFTWARE\KafkaTTS` (R2): `pipe`, with
+//! `ServerEngine` `rust`, says every run goes over the TTS server's named pipe and never the port.
 //!
 //! WoW creates an engine and sets its token for every line, so SetObjectToken only reads those
 //! values; nothing touches the network until Speak.
@@ -23,7 +25,9 @@ use windows::Win32::System::Com::{CoTaskMemAlloc, CoTaskMemFree};
 use windows::Win32::System::Threading::{CREATE_NO_WINDOW, CreateProcessW, PROCESS_INFORMATION, STARTUPINFOW};
 use windows::core::{GUID, PCWSTR, PWSTR, Ref, Result, implement, w};
 
-use crate::client::{self, AudioSink, Outcome, SAMPLE_RATE, ServerConfig};
+use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+
+use crate::client::{self, AudioSink, Outcome, SAMPLE_RATE, ServerConfig, Transport};
 use crate::fallback;
 use crate::log;
 use crate::parts::{self, Frag, Group, Part, Plan};
@@ -70,12 +74,51 @@ fn settings(token: &ISpObjectToken) -> Settings {
     if let Some(ms) = token_dword(token, w!("FirstAudioMs")).filter(|ms| *ms >= 500) {
         server.first_audio_timeout = Duration::from_millis(ms as u64);
     }
+    server.transport = transport();
     Settings {
         name: token_string(token, PCWSTR::null()).unwrap_or_else(|| "Kafka".into()),
         server,
         start_command: token_string(token, w!("StartCommand")),
         fallback_token: token_string(token, w!("FallbackToken")),
     }
+}
+
+/// A string value under `SOFTWARE\KafkaTTS` in `root`.
+fn setting(root: HKEY, name: PCWSTR) -> Option<String> {
+    let mut buf = [0u16; 64];
+    let mut size = std::mem::size_of_val(&buf) as u32;
+    // SAFETY: reads at most `size` bytes into `buf`.
+    let status = unsafe {
+        RegGetValueW(
+            root,
+            w!("SOFTWARE\\KafkaTTS"),
+            name,
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    };
+    if status.is_err() {
+        return None;
+    }
+    let len = (size as usize / 2).min(buf.len());
+    let text = String::from_utf16_lossy(&buf[..len]);
+    Some(text.trim_end_matches('\0').trim().to_string())
+}
+
+/// The player's value (`HKCU`, which wins when not empty), else the machine's.
+fn chosen(name: PCWSTR) -> Option<String> {
+    setting(HKEY_CURRENT_USER, name)
+        .filter(|v| !v.is_empty())
+        .or_else(|| setting(HKEY_LOCAL_MACHINE, name))
+}
+
+/// `Transport` pipe with `ServerEngine` rust: the pipe only. Anything else: as before R2.
+fn transport() -> Transport {
+    let pipe = chosen(w!("Transport")).is_some_and(|v| v.eq_ignore_ascii_case("pipe"));
+    let rust = chosen(w!("ServerEngine")).is_some_and(|v| v.eq_ignore_ascii_case("rust"));
+    if pipe && rust { Transport::Pipe } else { Transport::Http }
 }
 
 /// The addon's group map, shared by every engine instance (one per line) in the process.
