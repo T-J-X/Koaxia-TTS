@@ -8,15 +8,23 @@ publish.workspace = true
 [lib]
 name = "kafka_app_core"
 
+[features]
+# Only for the server tests: shorter times and stand-ins for Hugging Face, the hardware and the disk, read from
+# KAFKA_TTS_TEST_* (never in the exe players get).
+test-hooks = []
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+fancy-regex = { version = "0.14", default-features = false, features = ["std", "unicode", "perf"] }
 
 # The Windows calls in core/src/win. `windows`: SAPI for the speak mode and the voice list, the audio peak
 # meter, the registry (settings.rs), the engine's signature and certificate (WinVerifyTrust, the certificate
 # stores), and the live readout's CPU times, GPU counters (PDH) and adapters (DXGI). `windows-sys`: the host's
 # mutex and events, the Job Object, processes and command lines, the tray balloon, the update check's HTTPS
-# request through WinHTTP (already in the build through the tray library, so it costs no new crate).
+# request through WinHTTP (already in the build through the tray library, so it costs no new crate). The
+# supervisor (server/): Hugging Face downloads (WinHTTP, `windows`), and the hardware readout's memory, cores
+# and free disk space.
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
     "Win32_Foundation",
@@ -24,6 +32,7 @@ windows = { version = "0.62", features = [
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
     "Win32_Media_Speech",
+    "Win32_Networking_WinHttp",
     "Win32_Security",
     "Win32_Security_Cryptography",
     "Win32_Security_Cryptography_Catalog",
@@ -36,11 +45,15 @@ windows = { version = "0.62", features = [
     "Win32_System_Threading",
     "Win32_System_Variant",
 ] }
+# The WebView2 controller Tauri hands out, to suspend and resume the hidden window's page (win/webview.rs): the
+# version Tauri itself uses.
+webview2-com = "0.39"
 windows-sys = { version = "0.61", features = [
     "Wdk_System_Threading",
     "Win32_Foundation",
     "Win32_Networking_WinHttp",
     "Win32_Security",
+    "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",
     "Win32_System_SystemInformation",

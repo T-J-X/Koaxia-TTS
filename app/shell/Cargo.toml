@@ -16,7 +16,7 @@ tauri-build = { version = "2", features = [] }
 [features]
 # Windows CI's lifecycle test only: read KAFKA_APP_TEST_* (a stub server, the DevTools port). Never in the exe
 # players get (the release build and kit.yml build without it; CI checks the release exe for the names).
-test-hooks = []
+test-hooks = ["kafka_app_core/test-hooks"]
 
 [dependencies]
 kafka_app_core = { path = "../core" }

@@ -48,6 +48,8 @@
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
 }
 .check-detail:empty { display: none; }
+/* With a failed check (two-line rows) the pipeline line gives way, so the tool buttons stay in view. */
+#panel-health:has(.check[data-level="problem"]) .pipeline { display: none; }
 .pipeline { flex: none; margin-top: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---- Tools: four equal buttons; Kafka Doctor is the tab's one primary action ---- */

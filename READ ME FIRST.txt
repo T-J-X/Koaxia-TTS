@@ -99,11 +99,11 @@ hides it to the tray.
 
 The tray icon shows whether the voice works (click the ^ arrow if it is
 hidden):
-   green  Kafka is ready, and WoW can use the voice;
-   amber  her model is loading (1 to 8 minutes after you log in) or failed,
-          and her Piper backup voice speaks meanwhile;
-   red    the server is not running, or WoW could not use the voice: hover
-          over it or right-click it to see why.
+   blue-violet  Kafka is ready, and WoW can use the voice;
+   amber        her model is loading (1 to 8 minutes after you log in) or failed,
+                and her Piper backup voice speaks meanwhile;
+   red          the server is not running, or WoW could not use the voice:
+                hover over it or right-click it to see why.
 Right-click it for the menu: Open, Test voice, Start or Restart server, Free
 VRAM now, Check for updates, Run Kafka Doctor, Open logs folder, Quit True
 Kafka TTS.
@@ -140,7 +140,8 @@ TRY IT WITHOUT THE GAME
    checks everything, starts the server if it is down, and saves
    KafkaDoctor.txt on the desktop: send that file if it still does not work.
 
-   For a full check of what WoW does with the voice, open PowerShell and paste:
+   For a full check of what WoW does with the voice, open True Kafka TTS,
+   Health tab, and click Simulate WoW. Or open PowerShell and paste:
 
    powershell -ExecutionPolicy Bypass -File "C:\Program Files\KafkaTTS\simulate-wow.ps1"
 
@@ -196,7 +197,7 @@ and app.log is True Kafka TTS's own.
 - Voice listed but silent in WoW: simulate-wow must say "engine signed and
   trusted: Valid". If not, run "Install Kafka" again.
 - Piper voice instead of the real one: her model is loading or failed. The
-  tray icon says which; wait for it to turn green, or run Kafka Doctor.
+  tray icon says which; wait for it to turn blue-violet, or run Kafka Doctor.
 - Windows backup voice instead of Kafka: the server is not running (or you
   quit True Kafka TTS). Open True Kafka TTS from the Start menu, or
   right-click the tray icon > Start server. server.log says why.

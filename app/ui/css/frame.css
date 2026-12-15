@@ -191,6 +191,11 @@ body[data-state="red"] {
   --ring-glow: rgba(255, 66, 101, 0.85); --ring-glow-2: rgba(225, 29, 72, 0.80);
 }
 
+/* Starting or restarting the server: the words and the dot turn amber, as the WPF Restart button did; the
+   portrait's rings and the stage keep the last state until the server answers. */
+body.is-starting-server .state-line { color: var(--state-amber); }
+body.is-starting-server .state-dot { background: var(--state-amber); box-shadow: 0 0 10px rgba(245, 181, 68, 0.85); }
+
 /* Row 1: the tab capsule left, the utility capsule (name, Guide, Restart) right. Both 36 high and hold 28-high
    parts: 1 border + 3 padding is a 4px inset all round. */
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
@@ -212,6 +217,8 @@ body[data-state="red"] {
 .name-saved.is-on { opacity: 1; }
 /* With no server the button starts one, and only then does it carry a colour (amber: this needs doing). */
 #btn-server.is-start { color: var(--amber); }
+/* Restart and Start take the same room, so the toolbar does not move when the server stops. */
+#btn-server { min-width: 76px; }
 .tab {
   height: 28px; padding: 0 14px;
   border: 1px solid transparent; border-radius: 14px;
@@ -219,6 +226,8 @@ body[data-state="red"] {
   color: var(--muted);
   font: 700 12px/1 var(--display); letter-spacing: 0.02em;
 }
+/* Up and Esc work in the Voice tab's composer only. */
+body:not([data-tab="voice"]) .footer-keys { visibility: hidden; }
 .tab:hover { color: var(--text); background-color: rgba(147, 160, 188, 0.12); }
 .tab:active { transform: translateY(1px); }
 .tab[aria-selected="true"] {
@@ -243,7 +252,8 @@ body[data-state="red"] {
 .update-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--tone); }
 .update-text { flex: 1; min-width: 0; }
 .update-title { color: var(--tone); }
-.update-desc { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Two lines, so the WPF sentence ("You have ... keeps your voice model and settings.") is read whole. */
+.update-desc { color: var(--text); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .update-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 .update-banner:not([data-state="ready"]) #update-download { display: none; }
 

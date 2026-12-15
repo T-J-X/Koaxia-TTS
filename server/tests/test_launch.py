@@ -92,3 +92,25 @@ def test_the_marker_name_is_the_same_in_every_script():
     for rel in ("install/common.ps1",):
         with open(os.path.join(root, rel), encoding="ascii") as f:
             assert QUIT_FLAG_NAME in f.read(), rel
+
+
+def test_the_server_engine_switch_chooses_the_supervisor():
+    """ServerEngine (HKCU, then HKLM): "rust" runs True Kafka TTS.exe --server instead of this supervisor; the
+    default, and anything else, keeps the Python one."""
+    def reader(values):
+        return lambda hive, name: values.get(hive) if name == "ServerEngine" else None
+
+    assert not kafka_server.rust_supervisor_wanted(reader({}))
+    assert kafka_server.rust_supervisor_wanted(reader({"HKEY_LOCAL_MACHINE": "rust"}))
+    assert kafka_server.rust_supervisor_wanted(reader({"HKEY_CURRENT_USER": " Rust "}))
+    assert not kafka_server.rust_supervisor_wanted(reader({"HKEY_CURRENT_USER": "python", "HKEY_LOCAL_MACHINE": "rust"}))
+    assert not kafka_server.rust_supervisor_wanted(reader({"HKEY_LOCAL_MACHINE": "rusty"}))
+
+
+def test_the_rust_supervisor_gets_this_servers_own_options(tmp_path):
+    script = tmp_path / "kit" / "server" / "kafka_server.py"
+    exe = tmp_path / "kit" / "True Kafka TTS.exe"
+    argv = ["--checkpoint", "C:\\m", "--piper", "p.onnx", "--port", "41729"]
+    assert kafka_server.rust_supervisor_command(argv, "pythonw.exe", script, exists=lambda p: False) is None
+    assert kafka_server.rust_supervisor_command(argv, "pythonw.exe", script, exists=lambda p: p == str(exe)) == [
+        str(exe), "--server", "--python", "pythonw.exe", str(script), *argv]

@@ -3,14 +3,16 @@ name: app
 # True Kafka TTS.exe (app/): the core crate's tests and lints, the Tauri shell cross-checked and built for
 # Windows from Linux (MinGW), screenshots of the UI, and on Windows the MSVC release build with its tests,
 # lints, a smoke start of the exe, its lifecycle against a stub server, and the installer's clean reinstall of it
-# over a simulated 0.12.2 install (install/tests/reinstall_checks.ps1).
+# over a simulated 0.12.2 install (install/tests/reinstall_checks.ps1). The server tests run against both
+# supervisors, Python and Rust (the Rust one is app/core/src/server: kafka_supervisor on Linux, the exe's --server
+# on Windows; server/tests/supervisors.py).
 
 on:
   push:
     branches: [main]
-    paths: ["app/**", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/test_version_rule.py", "server/kafkatts/supervisor.py", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   pull_request:
-    paths: ["app/**", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/test_version_rule.py", "server/kafkatts/supervisor.py", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -49,6 +51,9 @@ jobs:
         run: |
           cargo test -p kafka_app_core --locked
           cargo clippy -p kafka_app_core --all-targets --locked -- -D warnings
+          cargo test -p kafka_app_core --locked --features test-hooks
+          cargo clippy -p kafka_app_core --all-targets --locked --features test-hooks -- -D warnings
+          cargo build -p kafka_app_core --locked --features test-hooks --bin kafka_supervisor
       - name: Shell cross-check and lints for Windows (MinGW)
         working-directory: app
         run: cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu --locked -- -D warnings
@@ -63,11 +68,20 @@ jobs:
       - name: Version vectors match the tray's and PowerShell's tables; the app's own name on screen
         run: |
           pip install pytest
-          python -m pytest -q -rs install/tests/test_version_rule.py tools/tests/test_app_ui_text.py
+          python -m pytest -q -rs install/tests/test_version_rule.py tools/tests/test_app_ui_text.py tools/tests/test_app_browser.py
       - name: Hero thread layouts fit the masks and match tools/hero_threads.py
         run: |
           pip install pillow
           python -m pytest -q -rs tools/tests/test_hero_threads.py
+      - name: The server tests against both supervisors (Python, and Rust's kafka_supervisor)
+        working-directory: server
+        env:
+          KAFKA_TTS_REQUIRE_RUST: "1"
+          KAFKA_TTS_REQUIRE_PIPER: "1"
+          NUMBA_CACHE_DIR: ${{ runner.temp }}/numba
+        run: |
+          pip install numpy scipy psutil "piper-tts==1.9.0"
+          python -m pytest -q -rs tests/test_supervisor.py tests/test_guard.py tests/test_memory.py tests/test_hardware_hf.py tests/test_models.py tests/test_launch.py tests/test_httpd.py tests/test_textnorm.py
       - name: Playwright and Chromium
         run: |
           npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright@1.63.0
@@ -155,7 +169,7 @@ jobs:
         run: |
           $exe = 'app\target\release\true_kafka_tts.exe'
           $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path $exe)))
-          foreach ($name in 'KAFKA_APP_TEST_', 'remote-debugging') {
+          foreach ($name in 'KAFKA_APP_TEST_', 'KAFKA_TTS_TEST_', 'remote-debugging') {
             if ($text.IndexOf($name, [StringComparison]::Ordinal) -ge 0) { throw "the release exe contains $name" }
           }
           'no KAFKA_APP_TEST_ variables and no remote debugging in the release exe'
@@ -189,6 +203,18 @@ jobs:
           name: app-window
           path: ${{ runner.temp }}/app-window/*.png
           if-no-files-found: ignore
+      - name: The server tests against both supervisors (Python, and the test build's --server)
+        shell: pwsh
+        working-directory: server
+        env:
+          KAFKA_TTS_REQUIRE_RUST: "1"
+          KAFKA_TTS_REQUIRE_PIPER: "1"
+          NUMBA_CACHE_DIR: ${{ runner.temp }}\numba
+        run: |
+          pip install pytest numpy scipy psutil "piper-tts==1.9.0"
+          $env:KAFKA_TTS_RUST_SUPERVISOR = (Resolve-Path '..\app\target\release\true_kafka_tts.exe').Path
+          python -m pytest -q -rs tests/test_supervisor.py tests/test_guard.py tests/test_memory.py tests/test_hardware_hf.py tests/test_models.py tests/test_launch.py tests/test_httpd.py tests/test_textnorm.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v7
         with:
           name: true-kafka-tts-exe

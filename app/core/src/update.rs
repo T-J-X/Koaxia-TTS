@@ -228,17 +228,29 @@ fn title_case(word: &str) -> String {
     }
 }
 
-/// Reads GitHub's releases list over HTTPS (WinHTTP: the system's proxy and certificate store).
+/// Reads GitHub's releases list over HTTPS (WinHTTP: the system's proxy and certificate store), within
+/// [`CHECK_TIMEOUT`] in all: the request runs on a thread of its own, and a request still going then (a slow proxy
+/// discovery, a body that trickles) is left to end by itself while the check reports it took too long.
 #[cfg(windows)]
 pub fn fetch_releases() -> Result<Value, String> {
-    let answer = crate::win::http::get(
-        RELEASES_HOST,
-        RELEASES_PATH,
-        USER_AGENT,
-        CHECK_TIMEOUT,
-        MAX_RELEASES_BYTES,
-    )
-    .map_err(|e| format!("GitHub could not be reached: {e}"))?;
+    let (send, answer) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("update-check".into())
+        .spawn(move || {
+            let got = crate::win::http::get(
+                RELEASES_HOST,
+                RELEASES_PATH,
+                USER_AGENT,
+                CHECK_TIMEOUT,
+                MAX_RELEASES_BYTES,
+            );
+            let _ = send.send(got);
+        })
+        .map_err(|e| format!("the update check could not start: {e}"))?;
+    let got = answer
+        .recv_timeout(CHECK_TIMEOUT)
+        .map_err(|_| format!("GitHub did not answer within {} s", CHECK_TIMEOUT.as_secs()))?;
+    let answer = got.map_err(|e| format!("GitHub could not be reached: {e}"))?;
     read_releases(answer.status, &answer.body)
 }
 

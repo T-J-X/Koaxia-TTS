@@ -5,10 +5,20 @@
 
 mod commands;
 mod host;
+mod rest;
 mod smoke;
 mod tray;
 
 fn main() {
+    // `--server ...`: the voice server (the supervisor in Rust), headless: no window, no tray, no single-app
+    // claim. The port is the single instance (a second one cannot listen and exits).
+    if std::env::args_os().nth(1).is_some_and(|a| a == kafka_app_core::launch::SERVER_ARG) {
+        let rest = std::env::args_os()
+            .skip(2)
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        std::process::exit(kafka_app_core::server::run::main(rest));
+    }
     // `--speak ...`: speak one line through SAPI and exit (the Voice tab's test lines). First, so that a
     // speak process never shows a window or takes the single instance.
     commands::voice::speak_mode();
@@ -41,8 +51,19 @@ fn main() {
                 instance,
             )
         })
-        .run(context())
-        .expect("True Kafka TTS could not start its window");
+        .build(context())
+        .expect("True Kafka TTS could not start its window")
+        .run(|app, event| {
+            // The window closed at rest (and no tray menu open) is the last window, but the app lives on in the
+            // tray. Only Quit, the installer's close and the smoke test end it (they exit with a code).
+            if let tauri::RunEvent::ExitRequested {
+                api, code: None, ..
+            } = event
+                && host::stays_in_tray(app)
+            {
+                api.prevent_exit();
+            }
+        });
 }
 
 /// The app's context. The main window is transparent round its rounded shell (`tauri.conf.json`). A test
