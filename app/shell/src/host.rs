@@ -447,7 +447,7 @@ pub fn setup<R: Runtime>(
 /// The window could not be made (the WebView2 Runtime missing or broken, which the installer allows): logged,
 /// and the player told in a box of its own. With a tray icon the app stays there and the voice keeps working;
 /// without one it closes once the box is read and leaves the server running, as X with no tray icon does.
-fn window_failed<R: Runtime>(app: &AppHandle<R>, e: &tauri::Error) {
+fn window_failed<R: Runtime>(app: &AppHandle<R>, e: &WindowError) {
     log(&format!("the window could not be made: {e}"));
     let stays = tray::exists(app);
     if stays {
@@ -469,7 +469,7 @@ fn window_failed<R: Runtime>(app: &AppHandle<R>, e: &tauri::Error) {
 }
 
 /// The main window, from its entry in `tauri.conf.json` (`"create": false`).
-fn make_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+fn make_main<R: Runtime>(app: &AppHandle<R>) -> Result<(), WindowError> {
     let config = app
         .config()
         .app
@@ -478,6 +478,12 @@ fn make_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .find(|w| w.label == MAIN)
         .cloned();
     log("making the window");
+    // With no usable WebView2 Runtime, making the window can wait forever: asked first, as the installer does.
+    #[cfg(windows)]
+    match kafka_app_core::win::webview::runtime_version() {
+        Some(version) => log(&format!("WebView2 Runtime {version}")),
+        None => return Err(WindowError::NoWebView2),
+    }
     match config {
         Some(config) => {
             with_test_args(WebviewWindowBuilder::from_config(app, &config)?).build()?;
@@ -485,7 +491,31 @@ fn make_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
             tray::set_window_icon(app);
             Ok(())
         }
-        None => Err(tauri::Error::WindowNotFound),
+        None => Err(tauri::Error::WindowNotFound.into()),
+    }
+}
+
+/// Why the window could not be made.
+#[derive(Debug)]
+enum WindowError {
+    /// No WebView2 Runtime to make it with.
+    #[cfg_attr(not(windows), allow(dead_code))] // asked only on Windows
+    NoWebView2,
+    Tauri(tauri::Error),
+}
+
+impl From<tauri::Error> for WindowError {
+    fn from(e: tauri::Error) -> Self {
+        WindowError::Tauri(e)
+    }
+}
+
+impl std::fmt::Display for WindowError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WindowError::NoWebView2 => f.write_str("the Microsoft Edge WebView2 Runtime is not there"),
+            WindowError::Tauri(e) => e.fmt(f),
+        }
     }
 }
 
