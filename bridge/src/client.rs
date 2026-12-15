@@ -191,27 +191,29 @@ enum Chunk {
 /// channel the caller can wait on with a timeout.
 fn spawn_reader(mut stream: TcpStream) -> std::io::Result<mpsc::Receiver<Chunk>> {
     let (tx, rx) = mpsc::sync_channel::<Chunk>(256);
-    std::thread::Builder::new().name("kafka reply reader".into()).spawn(move || {
-        let mut buffer = vec![0u8; 32 * 1024];
-        loop {
-            match stream.read(&mut buffer) {
-                Ok(0) => {
-                    let _ = tx.send(Chunk::End);
-                    return;
-                }
-                Ok(n) => {
-                    if tx.send(Chunk::Data(buffer[..n].to_vec())).is_err() {
+    std::thread::Builder::new()
+        .name("kafka reply reader".into())
+        .spawn(move || {
+            let mut buffer = vec![0u8; 32 * 1024];
+            loop {
+                match stream.read(&mut buffer) {
+                    Ok(0) => {
+                        let _ = tx.send(Chunk::End);
+                        return;
+                    }
+                    Ok(n) => {
+                        if tx.send(Chunk::Data(buffer[..n].to_vec())).is_err() {
+                            return;
+                        }
+                    }
+                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                    Err(e) => {
+                        let _ = tx.send(Chunk::Error(e));
                         return;
                     }
                 }
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Err(e) => {
-                    let _ = tx.send(Chunk::Error(e));
-                    return;
-                }
             }
-        }
-    })?;
+        })?;
     Ok(rx)
 }
 
@@ -241,7 +243,11 @@ pub fn speak(cfg: &ServerConfig, text: &str, rate: i32, sink: &mut dyn AudioSink
     let mut first_audio: Option<Duration> = None;
     let mut last_data = Instant::now();
     let broken = |written: usize, why: String| {
-        if written == 0 { Outcome::Unavailable(why) } else { Outcome::Failed(why) }
+        if written == 0 {
+            Outcome::Unavailable(why)
+        } else {
+            Outcome::Failed(why)
+        }
     };
 
     loop {
@@ -252,7 +258,10 @@ pub fn speak(cfg: &ServerConfig, text: &str, rate: i32, sink: &mut dyn AudioSink
             Ok(Chunk::Data(bytes)) => bytes,
             Ok(Chunk::End) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return if parser.ended {
-                    Outcome::Completed { samples: written, first_audio: first_audio.unwrap_or_default() }
+                    Outcome::Completed {
+                        samples: written,
+                        first_audio: first_audio.unwrap_or_default(),
+                    }
                 } else if written == 0 {
                     Outcome::Unavailable("the server closed the line before any audio".into())
                 } else {
@@ -309,7 +318,10 @@ pub fn speak(cfg: &ServerConfig, text: &str, rate: i32, sink: &mut dyn AudioSink
             return broken(written, "the reply's audio framing is corrupt".into());
         }
         if parser.ended {
-            return Outcome::Completed { samples: written, first_audio: first_audio.unwrap_or_default() };
+            return Outcome::Completed {
+                samples: written,
+                first_audio: first_audio.unwrap_or_default(),
+            };
         }
     }
 }
@@ -341,7 +353,10 @@ mod tests {
     }
 
     fn sink() -> VecSink {
-        VecSink { samples: Vec::new(), abort_after: None }
+        VecSink {
+            samples: Vec::new(),
+            abort_after: None,
+        }
     }
 
     fn frames(chunks: &[&[i16]], end: bool) -> Vec<u8> {
@@ -438,12 +453,17 @@ mod tests {
             }
             String::from_utf8_lossy(&request).into_owned()
         });
-        let cfg = ServerConfig { port, first_audio_timeout: Duration::from_millis(800), ..ServerConfig::default() };
+        let cfg = ServerConfig {
+            port,
+            first_audio_timeout: Duration::from_millis(800),
+            ..ServerConfig::default()
+        };
         (cfg, handle)
     }
 
     fn ok_head() -> Vec<u8> {
-        b"HTTP/1.1 200 OK\r\nContent-Type: application/x-kafka-pcm\r\nX-Sample-Rate: 24000\r\nConnection: close\r\n\r\n".to_vec()
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/x-kafka-pcm\r\nX-Sample-Rate: 24000\r\nConnection: close\r\n\r\n"
+            .to_vec()
     }
 
     #[test]
@@ -472,7 +492,10 @@ mod tests {
     #[test]
     fn nobody_listening_is_unavailable_quickly() {
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let cfg = ServerConfig { port, ..ServerConfig::default() };
+        let cfg = ServerConfig {
+            port,
+            ..ServerConfig::default()
+        };
         let started = Instant::now();
         assert!(matches!(speak(&cfg, "hi", 0, &mut sink()), Outcome::Unavailable(_)));
         assert!(started.elapsed() < Duration::from_millis(600));
@@ -495,7 +518,10 @@ mod tests {
         let (cfg, handle) = server(ok_head(), 1000, 1500);
         let started = Instant::now();
         let outcome = speak(&cfg, "hi", 0, &mut sink());
-        assert!(matches!(outcome, Outcome::Unavailable(ref why) if why.starts_with("no audio")), "{outcome:?}");
+        assert!(
+            matches!(outcome, Outcome::Unavailable(ref why) if why.starts_with("no audio")),
+            "{outcome:?}"
+        );
         assert!(started.elapsed() < Duration::from_millis(1400));
         handle.join().unwrap();
     }
@@ -507,7 +533,10 @@ mod tests {
         let many: Vec<&[i16]> = (0..50).map(|_| chunk.as_slice()).collect();
         reply.extend(frames(&many, true));
         let (cfg, handle) = server(reply, 300, 5);
-        let mut out = VecSink { samples: Vec::new(), abort_after: Some(250) };
+        let mut out = VecSink {
+            samples: Vec::new(),
+            abort_after: Some(250),
+        };
         assert_eq!(speak(&cfg, "hi", 0, &mut out), Outcome::Aborted);
         assert!(out.samples.len() < 5000);
         handle.join().unwrap();

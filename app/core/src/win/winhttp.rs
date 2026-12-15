@@ -6,11 +6,10 @@ use std::io::{self, Read};
 use std::time::Duration;
 
 use windows::Win32::Networking::WinHttp::{
-    ERROR_WINHTTP_TIMEOUT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-    WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_QUERY_FLAG_NUMBER,
-    WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
-    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
-    WinHttpSetTimeouts,
+    ERROR_WINHTTP_TIMEOUT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE,
+    WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle,
+    WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
+    WinHttpSendRequest, WinHttpSetTimeouts,
 };
 use windows::core::{HRESULT, HSTRING, PCWSTR};
 
@@ -68,11 +67,12 @@ impl Read for Body {
         let len = u32::try_from(buf.len()).unwrap_or(u32::MAX);
         let mut read: u32 = 0;
         // SAFETY: WinHTTP writes at most `len` bytes into `buf`, which outlives the call.
-        unsafe { WinHttpReadData(self.request.0, buf.as_mut_ptr().cast(), len, &mut read) }
-            .map_err(|err| match win_error(&err) {
+        unsafe { WinHttpReadData(self.request.0, buf.as_mut_ptr().cast(), len, &mut read) }.map_err(|err| {
+            match win_error(&err) {
                 HttpError::Timeout => io::Error::new(io::ErrorKind::TimedOut, "timed out"),
                 other => io::Error::other(other.to_string()),
-            })?;
+            }
+        })?;
         Ok(read as usize)
     }
 }
@@ -102,12 +102,7 @@ pub fn get(url: &str, timeout: Duration) -> Result<Response, HttpError> {
         let session = Handle::new(session)?;
         let ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
         WinHttpSetTimeouts(session.0, ms, ms, ms, ms).map_err(|e| win_error(&e))?;
-        let connect = Handle::new(WinHttpConnect(
-            session.0,
-            &HSTRING::from(u.host.as_str()),
-            u.port,
-            0,
-        ))?;
+        let connect = Handle::new(WinHttpConnect(session.0, &HSTRING::from(u.host.as_str()), u.port, 0))?;
         let flags = if u.secure {
             WINHTTP_FLAG_SECURE
         } else {
@@ -135,8 +130,7 @@ pub fn get(url: &str, timeout: Duration) -> Result<Response, HttpError> {
             std::ptr::null_mut(),
         )
         .map_err(|e| win_error(&e))?;
-        let status = u16::try_from(status)
-            .map_err(|_| HttpError::Protocol(format!("bad status {status}")))?;
+        let status = u16::try_from(status).map_err(|_| HttpError::Protocol(format!("bad status {status}")))?;
         Ok(Response {
             status,
             reason: reason_phrase(status).to_string(),

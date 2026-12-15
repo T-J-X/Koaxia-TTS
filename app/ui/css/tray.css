@@ -35,6 +35,7 @@ body[data-mode="confirm"] #menu-card { display: none; }
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
 }
 .tray-sep { display: inline-block; white-space: pre; padding: 0 0.6em; }
+.tray-part.is-whole { white-space: nowrap; }
 body { --state-ink: var(--state-grey); --state-glow: rgba(147, 160, 188, 0.6); }
 body[data-state="green"] { --state-ink: var(--state-ready); --state-glow: rgba(62, 230, 255, 0.85); }
 body[data-state="amber"] { --state-ink: var(--state-amber); --state-glow: rgba(245, 181, 68, 0.85); }

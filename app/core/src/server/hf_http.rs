@@ -101,13 +101,9 @@ impl Response {
     /// [`MAX_TEXT_BYTES`]: an answer larger than that is an error, not a reason to run out of memory.
     pub fn text(&mut self) -> io::Result<String> {
         let mut bytes = Vec::new();
-        (&mut self.body)
-            .take(MAX_TEXT_BYTES + 1)
-            .read_to_end(&mut bytes)?;
+        (&mut self.body).take(MAX_TEXT_BYTES + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_TEXT_BYTES {
-            return Err(io::Error::other(
-                "the answer from Hugging Face is too large",
-            ));
+            return Err(io::Error::other("the answer from Hugging Face is too large"));
         }
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
@@ -378,10 +374,7 @@ mod tcp {
                 Err(err) => last = Some(err),
             }
         }
-        Err(last.map_or_else(
-            || HttpError::Connect(format!("no address for {host}")),
-            io_error,
-        ))
+        Err(last.map_or_else(|| HttpError::Connect(format!("no address for {host}")), io_error))
     }
 
     pub(super) struct Head {
@@ -406,9 +399,7 @@ mod tcp {
             .read_until(b'\n', &mut line)
             .map_err(io_error)?;
         if n > *budget {
-            return Err(HttpError::Protocol(
-                "the answer's headers are too long".into(),
-            ));
+            return Err(HttpError::Protocol("the answer's headers are too long".into()));
         }
         *budget -= n;
         if n == 0 {
@@ -431,9 +422,7 @@ mod tcp {
             let version = parts.next().unwrap_or("");
             let code = parts.next().unwrap_or("");
             if !version.starts_with("HTTP/") {
-                return Err(HttpError::Protocol(format!(
-                    "bad status line '{status_line}'"
-                )));
+                return Err(HttpError::Protocol(format!("bad status line '{status_line}'")));
             }
             let status: u16 = code
                 .parse()
@@ -471,9 +460,7 @@ mod tcp {
             if self.left == 0 || buf.is_empty() {
                 return Ok(0);
             }
-            let want = buf
-                .len()
-                .min(usize::try_from(self.left).unwrap_or(usize::MAX));
+            let want = buf.len().min(usize::try_from(self.left).unwrap_or(usize::MAX));
             let n = self.inner.read(&mut buf[..want])?;
             if n == 0 {
                 return Err(io::Error::new(
@@ -523,12 +510,8 @@ mod tcp {
             if self.left == 0 {
                 let line = self.line()?;
                 let size = line.split(';').next().unwrap_or("").trim();
-                self.left = u64::from_str_radix(size, 16).map_err(|_| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("bad chunk size '{size}'"),
-                    )
-                })?;
+                self.left = u64::from_str_radix(size, 16)
+                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, format!("bad chunk size '{size}'")))?;
                 if self.left == 0 {
                     // The trailers, up to the empty line.
                     while !self.line()?.is_empty() {}
@@ -536,9 +519,7 @@ mod tcp {
                     return Ok(0);
                 }
             }
-            let want = buf
-                .len()
-                .min(usize::try_from(self.left).unwrap_or(usize::MAX));
+            let want = buf.len().min(usize::try_from(self.left).unwrap_or(usize::MAX));
             let n = self.inner.read(&mut buf[..want])?;
             if n == 0 {
                 return Err(io::Error::new(
@@ -574,17 +555,11 @@ mod tests {
 
         let u = parse_url("http://127.0.0.1:8123").unwrap();
         assert!(!u.secure);
-        assert_eq!(
-            (u.host.as_str(), u.port, u.target.as_str()),
-            ("127.0.0.1", 8123, "/")
-        );
+        assert_eq!((u.host.as_str(), u.port, u.target.as_str()), ("127.0.0.1", 8123, "/"));
         assert_eq!(u.host_header(), "127.0.0.1:8123");
 
         let u = parse_url("HTTP://[::1]:81/x#frag").unwrap();
-        assert_eq!(
-            (u.host.as_str(), u.port, u.target.as_str()),
-            ("::1", 81, "/x")
-        );
+        assert_eq!((u.host.as_str(), u.port, u.target.as_str()), ("::1", 81, "/x"));
         assert_eq!(u.origin(), "http://[::1]:81");
 
         for bad in [
@@ -595,28 +570,16 @@ mod tests {
             "http://h:99999/",
             "http://h/a b",
         ] {
-            assert!(
-                matches!(parse_url(bad), Err(HttpError::InvalidUrl(_))),
-                "{bad}"
-            );
+            assert!(matches!(parse_url(bad), Err(HttpError::InvalidUrl(_))), "{bad}");
         }
     }
 
     #[test]
     fn joins_redirect_locations() {
         let base = parse_url("http://127.0.0.1:5000/o/r/resolve/main/a/b.bin?x=1").unwrap();
-        assert_eq!(
-            join_location(&base, "https://cdn.example/f"),
-            "https://cdn.example/f"
-        );
-        assert_eq!(
-            join_location(&base, "//cdn.example/f"),
-            "http://cdn.example/f"
-        );
-        assert_eq!(
-            join_location(&base, "/cdn/f"),
-            "http://127.0.0.1:5000/cdn/f"
-        );
+        assert_eq!(join_location(&base, "https://cdn.example/f"), "https://cdn.example/f");
+        assert_eq!(join_location(&base, "//cdn.example/f"), "http://cdn.example/f");
+        assert_eq!(join_location(&base, "/cdn/f"), "http://127.0.0.1:5000/cdn/f");
         assert_eq!(
             join_location(&base, "c.bin"),
             "http://127.0.0.1:5000/o/r/resolve/main/a/c.bin"
@@ -699,15 +662,10 @@ mod tests {
     fn gets_over_plain_http_with_a_redirect() {
         let (base, server) = serve(vec![
             b"HTTP/1.1 302 Found\r\nLocation: /cdn/file\r\nContent-Length: 0\r\n\r\n".to_vec(),
-            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
-                .to_vec(),
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n".to_vec(),
             b"HTTP/1.1 403 Forbidden\r\nContent-Length: 2\r\n\r\nno".to_vec(),
         ]);
-        let mut resp = get(
-            &format!("{base}/o/r/resolve/main/f"),
-            Duration::from_secs(5),
-        )
-        .unwrap();
+        let mut resp = get(&format!("{base}/o/r/resolve/main/f"), Duration::from_secs(5)).unwrap();
         assert_eq!(resp.status(), 200);
         assert!(resp.is_success());
         assert_eq!(resp.text().unwrap(), "hello");
@@ -736,9 +694,6 @@ mod tests {
             l.local_addr().unwrap().port()
         };
         let err = get(&format!("http://127.0.0.1:{port}/"), Duration::from_secs(2)).unwrap_err();
-        assert!(
-            matches!(err, HttpError::Connect(_) | HttpError::Timeout),
-            "{err:?}"
-        );
+        assert!(matches!(err, HttpError::Connect(_) | HttpError::Timeout), "{err:?}");
     }
 }

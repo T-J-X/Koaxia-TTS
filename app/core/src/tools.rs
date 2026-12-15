@@ -64,10 +64,7 @@ pub struct Launch {
 /// Where a kit file may be: the install folder (the installed kit), `install\` in it, then the same beside
 /// it (a checkout, where the exe is in `app\target\...` or the scripts are in `install\`).
 pub fn kit_file_candidates(install_dir: &Path, name: &str) -> Vec<PathBuf> {
-    let mut out = vec![
-        install_dir.join(name),
-        install_dir.join("install").join(name),
-    ];
+    let mut out = vec![install_dir.join(name), install_dir.join("install").join(name)];
     if let Some(parent) = install_dir.parent() {
         out.push(parent.join(name));
         out.push(parent.join("install").join(name));
@@ -86,8 +83,7 @@ pub fn lexicon_candidates(install_dir: &Path) -> Vec<PathBuf> {
 
 /// Windows' own programs, by full path under `%SystemRoot%` (never a `PATH` lookup).
 fn system_program(system_root: &Path, rel: &[&str]) -> PathBuf {
-    rel.iter()
-        .fold(system_root.to_path_buf(), |p, part| p.join(part))
+    rel.iter().fold(system_root.to_path_buf(), |p, part| p.join(part))
 }
 
 /// What a tool starts. `found` is the first of a file's candidates that exists (the shell checks the disk);
@@ -216,14 +212,7 @@ mod tests {
     #[test]
     fn the_cmd_tools_run_in_their_own_folder_with_a_console() {
         let file = Path::new("kit").join("Kafka Doctor.cmd");
-        let launch = tool_launch(
-            Tool::Doctor,
-            Some(file.clone()),
-            Path::new("data"),
-            "V",
-            &root(),
-        )
-        .unwrap();
+        let launch = tool_launch(Tool::Doctor, Some(file.clone()), Path::new("data"), "V", &root()).unwrap();
         assert_eq!(
             launch,
             Launch {
@@ -234,8 +223,7 @@ mod tests {
                 quote_args: false,
             }
         );
-        let missing =
-            tool_launch(Tool::Console, None, Path::new("data"), "V", &root()).unwrap_err();
+        let missing = tool_launch(Tool::Console, None, Path::new("data"), "V", &root()).unwrap_err();
         assert_eq!(missing, "Test Kafka Voice.cmd is not in the install folder");
     }
 

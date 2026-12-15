@@ -55,8 +55,7 @@ impl ProcessPhonemizer {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
-        Self::from_command(cmd)
-            .map_err(|e| Error::Phonemizer(format!("cannot start {}: {e}", program.display())))
+        Self::from_command(cmd).map_err(|e| Error::Phonemizer(format!("cannot start {}: {e}", program.display())))
     }
 
     /// Starts a command the caller prepared (the supervisor's own spawner: venv environment, working folder,
@@ -178,9 +177,7 @@ mod tests {
     fn a_line_that_is_not_the_answer_is_a_broken_protocol() {
         let script = format!(r#"echo 'a library printed this'; {ECHO}"#);
         let mut p = sh(&script).unwrap();
-        assert!(
-            matches!(p.phonemize("hello"), Err(Error::Phonemizer(m)) if m.contains("not an answer"))
-        );
+        assert!(matches!(p.phonemize("hello"), Err(Error::Phonemizer(m)) if m.contains("not an answer")));
         assert!(p.phonemize("hello").is_err());
     }
 
@@ -195,9 +192,7 @@ mod tests {
 
     #[test]
     fn a_stuck_process_times_out() {
-        let mut p = sh("sleep 30")
-            .unwrap()
-            .with_timeout(Duration::from_millis(200));
+        let mut p = sh("sleep 30").unwrap().with_timeout(Duration::from_millis(200));
         let t = Instant::now();
         assert!(p.phonemize("x").is_err());
         assert!(t.elapsed() < Duration::from_secs(5));

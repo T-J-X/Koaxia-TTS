@@ -92,7 +92,11 @@ struct ProxySite {
 
 static PROXY_VTABLE: ISpTTSEngineSite_Vtbl = ISpTTSEngineSite_Vtbl {
     base__: ISpEventSink_Vtbl {
-        base__: IUnknown_Vtbl { QueryInterface: proxy_query, AddRef: proxy_add_ref, Release: proxy_release },
+        base__: IUnknown_Vtbl {
+            QueryInterface: proxy_query,
+            AddRef: proxy_add_ref,
+            Release: proxy_release,
+        },
         AddEvents: proxy_add_events,
         GetEventInterest: proxy_event_interest,
     },
@@ -153,7 +157,12 @@ unsafe extern "system" fn proxy_actions(this: *mut c_void) -> u32 {
     unsafe { proxy(this).inner.GetActions() }
 }
 
-unsafe extern "system" fn proxy_write(this: *mut c_void, buffer: *const c_void, bytes: u32, written: *mut u32) -> HRESULT {
+unsafe extern "system" fn proxy_write(
+    this: *mut c_void,
+    buffer: *const c_void,
+    bytes: u32,
+    written: *mut u32,
+) -> HRESULT {
     if !written.is_null() {
         unsafe { *written = 0 };
     }
@@ -243,7 +252,9 @@ fn new_proxy(inner: &ISpTTSEngineSite, format: InputFormat) -> (ISpTTSEngineSite
 /// Speaks `parts` with the voice whose token id is `token_id`, into `site`.
 pub fn speak(token_id: &str, parts: &[Part], options: &Options, site: &ISpTTSEngineSite) -> Attempt {
     let mut written = 0u64;
-    let result = catch_unwind(AssertUnwindSafe(|| unsafe { speak_inner(token_id, parts, options, site, &mut written) }));
+    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
+        speak_inner(token_id, parts, options, site, &mut written)
+    }));
     let error = match result {
         Ok(Ok(())) => None,
         Ok(Err(e)) => Some(e.to_string()),
@@ -265,7 +276,11 @@ fn fragments(parts: &[Part], options: &Options) -> Fragments {
     let mut spans: Vec<(SPVSTATE, usize, usize)> = Vec::new();
     let mut prefix = options.prefix.clone();
     for part in parts {
-        let mut state = SPVSTATE { LangID: 0x409, Volume: 100, ..Default::default() };
+        let mut state = SPVSTATE {
+            LangID: 0x409,
+            Volume: 100,
+            ..Default::default()
+        };
         match part {
             Part::Say(run) if !run.text.trim().is_empty() => {
                 let words = match prefix.take() {
@@ -308,13 +323,23 @@ fn fragments(parts: &[Part], options: &Options) -> Fragments {
     Fragments { _text: text, list }
 }
 
-unsafe fn speak_inner(token_id: &str, parts: &[Part], options: &Options, site: &ISpTTSEngineSite, written: &mut u64) -> Result<()> {
+unsafe fn speak_inner(
+    token_id: &str,
+    parts: &[Part],
+    options: &Options,
+    site: &ISpTTSEngineSite,
+    written: &mut u64,
+) -> Result<()> {
     let token: ISpObjectToken = unsafe { CoCreateInstance(&SpObjectToken, None, CLSCTX_ALL)? };
     unsafe { token.SetId(PCWSTR::null(), &HSTRING::from(token_id), false)? };
-    let clsid_text = token_string(&token, w!("CLSID")).ok_or_else(|| windows::core::Error::new(E_FAIL, "the token has no CLSID"))?;
+    let clsid_text =
+        token_string(&token, w!("CLSID")).ok_or_else(|| windows::core::Error::new(E_FAIL, "the token has no CLSID"))?;
     let clsid: GUID = unsafe { CLSIDFromString(&HSTRING::from(clsid_text.as_str()))? };
     if clsid == CLSID_KAFKA_VOICE {
-        return Err(windows::core::Error::new(E_FAIL, "that voice is this engine (it would speak through itself)"));
+        return Err(windows::core::Error::new(
+            E_FAIL,
+            "that voice is this engine (it would speak through itself)",
+        ));
     }
     let engine: ISpTTSEngine = unsafe { CoCreateInstance(&clsid, None, CLSCTX_INPROC_SERVER)? };
     unsafe { engine.cast::<ISpObjectWithToken>()?.SetObjectToken(&token)? };
@@ -329,9 +354,16 @@ unsafe fn speak_inner(token_id: &str, parts: &[Part], options: &Options, site: &
     }
     let wave = unsafe { wave_ptr.read_unaligned() };
     unsafe { CoTaskMemFree(Some(wave_ptr as *const c_void)) };
-    let input = InputFormat { rate: wave.nSamplesPerSec, channels: wave.nChannels, bits: wave.wBitsPerSample };
+    let input = InputFormat {
+        rate: wave.nSamplesPerSec,
+        channels: wave.nChannels,
+        bits: wave.wBitsPerSample,
+    };
     if format_id != SPDFID_WAVEFORMATEX || wave.wFormatTag != WAVE_FORMAT_PCM as u16 || !input.supported() {
-        return Err(windows::core::Error::new(E_FAIL, format!("the voice writes a format this engine cannot convert ({input:?})")));
+        return Err(windows::core::Error::new(
+            E_FAIL,
+            format!("the voice writes a format this engine cannot convert ({input:?})"),
+        ));
     }
 
     let frags = fragments(parts, options);
