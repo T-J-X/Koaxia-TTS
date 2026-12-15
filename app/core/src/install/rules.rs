@@ -1,0 +1,698 @@
+//! The installer's rules that need no Windows: what `install/common.ps1` and `install/install.ps1` decide from
+//! text, names and numbers. Each function names the PowerShell it ports; the Windows side (`win::install`) reads
+//! the facts and does what these say.
+
+use std::collections::HashMap;
+
+use super::names::{DEFAULT_VOICE_NAME, VENV_PINS};
+
+/// `Get-TokenKeyName`: the voicepack's own key for "Spoken Players Kafka", else one made from the name.
+pub fn token_key_name(voice_name: &str) -> String {
+    if voice_name == DEFAULT_VOICE_NAME {
+        return "SpokenPlayers_kafka".to_string();
+    }
+    let mut key = String::new();
+    let mut gap = false;
+    for c in voice_name.chars() {
+        if c.is_ascii_alphanumeric() {
+            if gap && !key.is_empty() {
+                key.push('_');
+            }
+            gap = false;
+            key.push(c);
+        } else {
+            gap = true;
+        }
+    }
+    format!("KafkaTTS_{key}")
+}
+
+/// `New-InstallerStartInfo`'s clean: no double quote, and no space or dash at the start nor space or backslash
+/// at the end (a value can never end its argument or read as a switch).
+pub fn clean_arg(value: &str) -> String {
+    let v: String = value.chars().filter(|&c| c != '"').collect();
+    v.trim_start_matches(|c: char| c.is_whitespace() || c == '-')
+        .trim_end_matches(|c: char| c.is_whitespace() || c == '\\')
+        .to_string()
+}
+
+/// `Test-CommandLineNames`: `file` as a whole word in a command line (after a slash, quote or space or at the
+/// start; before a quote or space or at the end), any case. The test scripts that name the kit's scripts in
+/// their own command lines are never a match.
+pub fn command_line_names(command_line: &str, file: &str) -> bool {
+    let line = command_line.to_lowercase();
+    if ["ui_checks.ps1", "installer_checks.ps1", "reinstall_checks.ps1", "migration_checks.ps1", "sapi_smoke.ps1"]
+        .iter()
+        .any(|t| line.contains(t))
+    {
+        return false;
+    }
+    let file = file.to_lowercase();
+    if file.is_empty() {
+        return false;
+    }
+    let bytes = line.as_bytes();
+    let mut from = 0;
+    while let Some(at) = line[from..].find(&file) {
+        let start = from + at;
+        let end = start + file.len();
+        let before_ok = start == 0 || matches!(bytes[start - 1], b'\\' | b'/' | b'"' | b'\'' | b' ');
+        let after_ok = end == bytes.len() || matches!(bytes[end], b'"' | b'\'' | b' ');
+        if before_ok && after_ok {
+            return true;
+        }
+        from = start + 1;
+    }
+    false
+}
+
+/// A program's file name from its full path (`C:\a\b.exe` -> `b.exe`), lower case.
+pub fn image_name(path: &str) -> String {
+    path.rsplit(['\\', '/']).next().unwrap_or(path).to_lowercase()
+}
+
+/// `Get-StartCommand`: the voice token's `StartCommand` (the bridge runs it hidden with `CreateProcess`).
+pub fn start_command(system_root: &str, start_cmd: &str) -> String {
+    format!("\"{}\\System32\\cmd.exe\" /d /s /c \"\"{start_cmd}\"\"", system_root.trim_end_matches('\\'))
+}
+
+/// What the server is started with: `"<kafka_server.py>" --checkpoint "<dir>" --port N` and the voice's own
+/// options (install.ps1 step 4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerSpec {
+    pub server_py: String,
+    pub checkpoint: String,
+    pub port: u16,
+    /// A Base model clones a clip (`--ref-audio`, `--ref-text`); a fine-tuned one names its speaker.
+    pub voice: VoiceSpec,
+    pub piper: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VoiceSpec {
+    Clone { ref_audio: String, ref_text: Option<String> },
+    Speaker(String),
+}
+
+impl ServerSpec {
+    /// The arguments, each quoted path in quotes, as `$serverArgs`.
+    pub fn args(&self) -> Vec<String> {
+        let q = |s: &str| format!("\"{s}\"");
+        let mut a = vec![q(&self.server_py), "--checkpoint".into(), q(&self.checkpoint), "--port".into()];
+        a.push(self.port.to_string());
+        match &self.voice {
+            VoiceSpec::Clone { ref_audio, ref_text } => {
+                a.push("--ref-audio".into());
+                a.push(q(ref_audio));
+                if let Some(t) = ref_text {
+                    a.push("--ref-text".into());
+                    a.push(q(t));
+                }
+            }
+            VoiceSpec::Speaker(s) => {
+                a.push("--speaker".into());
+                a.push(s.clone());
+            }
+        }
+        if let Some(p) = &self.piper {
+            a.push("--piper".into());
+            a.push(q(p));
+        }
+        a
+    }
+
+    /// What the voice's settings record (`Voice`): "clone of <clip>" or "fine-tuned speaker <name>".
+    pub fn voice_label(&self) -> String {
+        match &self.voice {
+            VoiceSpec::Clone { ref_audio, .. } => format!("clone of {ref_audio}"),
+            VoiceSpec::Speaker(s) => format!("fine-tuned speaker {s}"),
+        }
+    }
+}
+
+/// `Write-StartServerCmd`: the lines of `start-server.cmd`, which the voice runs when a line finds the server
+/// down. It starts the server's task, waits for the port to listen, else starts the server itself; after Quit in
+/// the app (`app-quit.flag`) it starts nothing. `%` is doubled in every value (cmd expands it). Written in the
+/// console's OEM code page by the caller.
+pub fn start_server_cmd(task: &str, pythonw: &str, args: &[String], dir: &str, port: u16, base: Option<&str>) -> Vec<String> {
+    let q = |t: &str| t.replace('%', "%%");
+    let joined = q(&args.join(" "));
+    let mut lines: Vec<String> = [
+        "@echo off",
+        "rem Starts the Kafka TTS server (written by the installer). The voice runs this when a line finds it down.",
+        "setlocal",
+        r#"set "logdir=%LOCALAPPDATA%\KafkaTTS""#,
+        r#"if defined KAFKA_TTS_LOG_DIR set "logdir=%KAFKA_TTS_LOG_DIR%""#,
+        r#"if not exist "%logdir%" mkdir "%logdir%" >nul 2>&1"#,
+        r#"set "log=%logdir%\start.log""#,
+        r#"if exist "%LOCALAPPDATA%\KafkaTTS\app-quit.flag" goto quit"#,
+    ]
+    .iter()
+    .map(|s| (*s).to_string())
+    .collect();
+    lines.push(format!(r#"schtasks.exe /End /TN "{}" >nul 2>&1"#, q(task)));
+    lines.push(format!(r#"schtasks.exe /Run /TN "{}" >nul 2>&1 || goto direct"#, q(task)));
+    lines.extend(
+        [
+            r#">>"%log%" echo %date% %time% asked the scheduled task to start the server"#,
+            "set /a waited=0",
+            ":wait",
+            "call :listening && goto listens",
+            "if %waited% geq 20 goto direct",
+            "set /a waited+=1",
+            "ping -n 2 127.0.0.1 >nul",
+            "goto wait",
+            ":listens",
+            r#">>"%log%" echo %date% %time% the server listens"#,
+            "exit /b 0",
+            ":listening",
+        ]
+        .iter()
+        .map(|s| (*s).to_string()),
+    );
+    lines.push(format!(r#"netstat -an -p TCP | find "127.0.0.1:{port} " | find "0.0.0.0:0 " >nul"#));
+    lines.push("exit /b %errorlevel%".into());
+    lines.push(":direct".into());
+    lines.push(r#">>"%log%" echo %date% %time% starting the server directly"#.into());
+    match base {
+        Some(base) => {
+            lines.push(format!(r#"set "__PYVENV_LAUNCHER__={}""#, q(pythonw)));
+            lines.push(format!(r#"start "" /D "{}" "{}" {joined}"#, q(dir), q(base)));
+        }
+        None => lines.push(format!(r#"start "" /D "{}" "{}" {joined}"#, q(dir), q(pythonw))),
+    }
+    lines.extend(
+        [
+            "exit /b 0",
+            ":quit",
+            r#">>"%log%" echo %date% %time% not starting the server: Koaxia TTS was quit, opening the app starts it"#,
+            "exit /b 1",
+        ]
+        .iter()
+        .map(|s| (*s).to_string()),
+    );
+    lines
+}
+
+/// One of the kit's scheduled tasks, as Task Scheduler's XML (`Register-ServerTask`, `Register-StudioTrayTask`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskSpec {
+    pub description: String,
+    pub user: String,
+    pub command: String,
+    pub arguments: String,
+    pub working_dir: String,
+    /// Starts at the user's logon (the app's task); the server's task has no trigger.
+    pub at_logon: bool,
+    pub priority: u8,
+    /// The server's task: started late when missed, and again up to 3 times a minute apart when it fails.
+    pub restart_on_failure: bool,
+}
+
+impl TaskSpec {
+    /// The server's task: the server as the playing user, never stopped for running long, no trigger.
+    pub fn server(user: &str, pythonw: &str, args: &[String], dir: &str) -> TaskSpec {
+        TaskSpec {
+            description: "Koaxia TTS: the TTS server (Qwen3-TTS and the Piper backup), started on demand.".into(),
+            user: user.into(),
+            command: pythonw.into(),
+            arguments: args.join(" "),
+            working_dir: dir.into(),
+            at_logon: false,
+            priority: 4,
+            restart_on_failure: true,
+        }
+    }
+
+    /// The app at logon, hidden in the tray (`--minimized`): it starts the server.
+    pub fn tray(user: &str, exe: &str) -> TaskSpec {
+        let dir = exe.rsplit_once('\\').map_or("", |(d, _)| d);
+        TaskSpec {
+            description: "Koaxia TTS: the app and its tray icon, hidden in the tray at logon; it starts the TTS server."
+                .into(),
+            user: user.into(),
+            command: exe.into(),
+            arguments: "--minimized".into(),
+            working_dir: dir.into(),
+            at_logon: true,
+            priority: 7,
+            restart_on_failure: false,
+        }
+    }
+
+    /// Task Scheduler 2.0 XML for this task (registered with `ITaskFolder::RegisterTask`, never a file).
+    pub fn xml(&self) -> String {
+        let e = xml_escape;
+        let trigger = if self.at_logon {
+            format!(
+                "<Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{}</UserId></LogonTrigger></Triggers>",
+                e(&self.user)
+            )
+        } else {
+            "<Triggers />".to_string()
+        };
+        let restart = if self.restart_on_failure {
+            "<StartWhenAvailable>true</StartWhenAvailable>\
+             <RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure>"
+        } else {
+            ""
+        };
+        let args = if self.arguments.is_empty() {
+            String::new()
+        } else {
+            format!("<Arguments>{}</Arguments>", e(&self.arguments))
+        };
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\
+<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\
+<RegistrationInfo><Description>{desc}</Description></RegistrationInfo>\
+{trigger}\
+<Principals><Principal id=\"Author\"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType>\
+<RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\
+<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\
+<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\
+<ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>{prio}</Priority>{restart}<Enabled>true</Enabled></Settings>\
+<Actions Context=\"Author\"><Exec><Command>{cmd}</Command>{args}<WorkingDirectory>{dir}</WorkingDirectory></Exec></Actions>\
+</Task>",
+            desc = e(&self.description),
+            user = e(&self.user),
+            prio = self.priority,
+            cmd = e(&self.command),
+            dir = e(&self.working_dir),
+        )
+    }
+}
+
+/// Text as XML character data or an attribute value.
+pub fn xml_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c if (c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r') => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// `pyvenv.cfg`'s `home` (the folder of the interpreter the venv was made from), trimmed.
+pub fn venv_home(cfg: &str) -> Option<String> {
+    cfg_value(cfg, "home")
+}
+
+fn cfg_value(cfg: &str, key: &str) -> Option<String> {
+    cfg.lines().find_map(|line| {
+        let (k, v) = line.split_once('=')?;
+        (k.trim().eq_ignore_ascii_case(key)).then(|| v.trim().to_string())
+    })
+    .filter(|v| !v.is_empty())
+}
+
+/// After an install folder moves: `pyvenv.cfg` with every `home`, `executable` and `command` value that named
+/// the old folder naming the new one instead (a kit Python copied into `python\` moved with it), or `None`
+/// when nothing named it. Paths compare without regard to case, as Windows does.
+pub fn rewrite_venv_cfg(cfg: &str, old_dir: &str, new_dir: &str) -> Option<String> {
+    let old = old_dir.trim_end_matches('\\');
+    let new = new_dir.trim_end_matches('\\');
+    let mut changed = false;
+    let mut out = Vec::new();
+    for line in cfg.lines() {
+        let rewritten = line.split_once('=').and_then(|(k, v)| {
+            let key = k.trim().to_ascii_lowercase();
+            if !matches!(key.as_str(), "home" | "executable" | "command") {
+                return None;
+            }
+            let lower = v.to_lowercase();
+            let at = lower.find(&old.to_lowercase())?;
+            let end = at + old.len();
+            // Only the folder itself or a path inside it, never C:\KafkaTTS2 for C:\KafkaTTS
+            let tail = &v[end..];
+            if !(tail.is_empty() || tail.starts_with('\\') || tail.starts_with(' ') || tail.starts_with('"')) {
+                return None;
+            }
+            Some(format!("{k}={}{new}{tail}", &v[..at]))
+        });
+        match rewritten {
+            Some(l) => {
+                changed = true;
+                out.push(l);
+            }
+            None => out.push(line.to_string()),
+        }
+    }
+    changed.then(|| {
+        let mut text = out.join("\r\n");
+        if cfg.ends_with('\n') {
+            text.push_str("\r\n");
+        }
+        text
+    })
+}
+
+/// The Python that lists installed packages at their versions (`$VenvPinsProbe`), names given as arguments.
+pub const PINS_PROBE: &str = "import importlib.metadata as m, sys; d = {x.metadata['Name'].lower().replace('_', '-'): \
+x.version for x in m.distributions() if x.metadata['Name']}; print(';'.join(p + '=' + d.get(p, '') for p in sys.argv[1:]))";
+
+/// `Test-KeptVenv`'s reading of the probe: `name=version;...` -> a map.
+pub fn parse_pins(said: &str) -> HashMap<String, String> {
+    said.trim()
+        .split(';')
+        .filter_map(|pair| {
+            let (k, v) = pair.split_once('=')?;
+            Some((k.trim().to_string(), v.trim().to_string()))
+        })
+        .collect()
+}
+
+/// The first pin a venv does not have at its version: `(name, have, want)`; `None` when every pin matches.
+pub fn pin_mismatch<'a>(have: &HashMap<String, String>, pins: &'a [(&'a str, &'a str)]) -> Option<(&'a str, String, &'a str)> {
+    pins.iter().find_map(|(name, want)| {
+        let got = have.get(*name).cloned().unwrap_or_default();
+        (got != *want).then_some((*name, got, *want))
+    })
+}
+
+/// The kit's pins.
+pub fn kit_pins() -> &'static [(&'static str, &'static str)] {
+    &VENV_PINS
+}
+
+/// `Test-KitManifest`'s lines: `<size> <path>` with `/` separators.
+pub fn manifest_entries(text: &str) -> Vec<(u64, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim_end_matches('\r');
+            let (size, path) = line.split_once(' ')?;
+            if size.is_empty() || !size.bytes().all(|b| b.is_ascii_digit()) || path.is_empty() {
+                return None;
+            }
+            Some((size.parse().ok()?, path.to_string()))
+        })
+        .collect()
+}
+
+/// `Get-CheckpointKind`: `tts_model_type` from a checkpoint's `config.json`.
+pub fn checkpoint_kind(config_json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(config_json).ok()?;
+    v.get("tts_model_type")?.as_str().map(str::to_string)
+}
+
+/// `Test-Checkpoint`: why a folder is not a usable checkpoint, or `None` when it is.
+pub fn checkpoint_problem(config_json: Option<&str>, has_weights: bool, has_tokenizer: bool, speaker: &str) -> Option<String> {
+    let Some(text) = config_json else { return Some("no config.json".into()) };
+    if !has_weights {
+        return Some("no *.safetensors weights".into());
+    }
+    if !has_tokenizer {
+        return Some(r"no speech_tokenizer\ folder".into());
+    }
+    let json: serde_json::Value = match serde_json::from_str(text) {
+        Ok(v) => v,
+        Err(e) => return Some(format!("config.json does not parse: {e}")),
+    };
+    let kind = json.get("tts_model_type").and_then(|v| v.as_str()).unwrap_or("");
+    if kind == "base" {
+        return None;
+    }
+    if kind != "custom_voice" {
+        return Some(format!("it is a '{kind}' model, not base or custom_voice"));
+    }
+    let speakers: Vec<String> = json
+        .pointer("/talker_config/spk_id")
+        .and_then(|v| v.as_object())
+        .map(|o| o.keys().cloned().collect())
+        .unwrap_or_default();
+    if !speakers.iter().any(|s| *s == speaker.to_lowercase()) {
+        return Some(format!("no speaker '{speaker}' (it has: {})", speakers.join(", ")));
+    }
+    None
+}
+
+/// A Hugging Face repo id (`owner/name`) rather than a folder, as `$isRepoId` reads it.
+pub fn is_repo_id(text: &str) -> bool {
+    let ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'));
+    matches!(text.split_once('/'), Some((a, b)) if ok(a) && ok(b))
+}
+
+/// What happens to `server\lexicon.txt` (install.ps1 step 2): an unedited one (the same as the last kit's
+/// `lexicon.default.txt`) takes the new kit's; an edited one stays; none is copied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lexicon {
+    Update,
+    KeepEdited,
+    Copy,
+}
+
+pub fn lexicon_action(exists: bool, same_as_default: bool) -> Lexicon {
+    match (exists, same_as_default) {
+        (false, _) => Lexicon::Copy,
+        (true, true) => Lexicon::Update,
+        (true, false) => Lexicon::KeepEdited,
+    }
+}
+
+/// `Find-FallbackToken`'s choice among the voices Windows has (each: token key, CLSID, language): the kept
+/// voicepack voice when there is one, else Zira, Hazel or David, else any other engine's voice, English first.
+pub fn fallback_token(backup_kept: bool, backup_path: &str, voices: &[(String, String, String)], clsid: &str) -> Option<String> {
+    const TOKENS: &str = r"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech\Voices\Tokens";
+    if backup_kept {
+        return Some(backup_path.to_string());
+    }
+    for want in ["TTS_MS_EN-US_ZIRA_11.0", "TTS_MS_EN-GB_HAZEL_11.0", "TTS_MS_EN-US_DAVID_11.0"] {
+        if voices.iter().any(|(k, _, _)| k.eq_ignore_ascii_case(want)) {
+            return Some(format!(r"{TOKENS}\{want}"));
+        }
+    }
+    let others: Vec<_> = voices
+        .iter()
+        .filter(|(_, c, _)| !c.is_empty() && !c.eq_ignore_ascii_case(clsid))
+        .collect();
+    let english = others.iter().find(|(_, _, lang)| lang.starts_with("409") || lang.starts_with("809"));
+    english.or(others.first()).map(|(k, _, _)| format!(r"{TOKENS}\{k}"))
+}
+
+/// One NVIDIA card as `nvidia-smi --query-gpu=name,driver_version,memory.total` prints it (`$GpuLinePattern`):
+/// its name, driver and memory in MiB.
+pub fn parse_gpu_line(line: &str) -> Option<(String, String, f64)> {
+    let mut f = line.split(',').map(str::trim);
+    let name = f.next()?.to_string();
+    let driver = f.next()?.to_string();
+    let parts: Vec<&str> = driver.split('.').collect();
+    if name.is_empty() || parts.len() < 2 || !parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) {
+        return None;
+    }
+    let mib = f.next().and_then(|m| m.parse::<f64>().ok()).unwrap_or(0.0);
+    Some((name, driver, mib))
+}
+
+/// The torch probe's line (`<version> | <card or none>`), and whether its failure says the card is too old.
+pub fn torch_too_old(output: &str) -> bool {
+    let t = output.to_lowercase();
+    t.contains("no kernel image") || t.contains("not compatible with the current pytorch") || t.contains("cuda capability")
+}
+
+/// The PyTorch probe the installer runs in the venv (`$probe` in install.ps1 step 3).
+pub const TORCH_PROBE: &str = "import torch; ok = torch.cuda.is_available() and float((torch.ones(8, device='cuda') * 2).sum()) \
+== 16.0; print(torch.__version__, '|', torch.cuda.get_device_name(0) if ok else 'none')";
+
+/// The probe that finds a usable interpreter (`$PythonProbe`): its own path when it is 3.10 to 3.13.
+pub const PYTHON_PROBE: &str = "import sys; print(sys.executable if (3,10) <= sys.version_info[:2] <= (3,13) else '')";
+
+/// `kit-version.txt`'s first line, or "from the repository" for a kit without one.
+pub fn kit_version_label(text: Option<&str>) -> String {
+    text.and_then(|t| t.lines().next())
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map_or_else(|| "from the repository".to_string(), str::to_string)
+}
+
+/// A file's SHA-256 as the kit's `.sha256` files hold it (the first word), upper case; `None` when the text does
+/// not start with 64 hex digits (fails closed).
+pub fn sha256_from_text(text: &str) -> Option<String> {
+    let word = text.split_whitespace().next()?;
+    (word.len() == 64 && word.bytes().all(|b| b.is_ascii_hexdigit())).then(|| word.to_ascii_uppercase())
+}
+
+/// Bytes as upper-case hex.
+pub fn hex_upper(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02X}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_keys_as_common_ps1_makes_them() {
+        assert_eq!(token_key_name("Spoken Players Kafka"), "SpokenPlayers_kafka");
+        assert_eq!(token_key_name("My  Voice!"), "KafkaTTS_My_Voice");
+        assert_eq!(token_key_name("--Kafka 2--"), "KafkaTTS_Kafka_2");
+        assert_eq!(token_key_name("ReinstallTest"), "KafkaTTS_ReinstallTest");
+    }
+
+    #[test]
+    fn clean_arg_takes_quotes_dashes_and_trailing_backslashes() {
+        assert_eq!(clean_arg("- -NoTask"), "NoTask");
+        assert_eq!(clean_arg(r"a\ \"), "a");
+        assert_eq!(clean_arg(r#"x" & echo pwned"#), "x & echo pwned");
+        assert_eq!(clean_arg(r"C:\Program Files\Koaxia TTS\"), r"C:\Program Files\Koaxia TTS");
+    }
+
+    #[test]
+    fn command_lines_match_whole_file_names_only() {
+        let ps = r#""C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe" -File "C:\Program Files\KafkaTTS\helper-ui.ps1""#;
+        assert!(command_line_names(ps, "helper-ui.ps1"));
+        assert!(command_line_names("pythonw kafka_tray.py", "kafka_tray.py"));
+        assert!(command_line_names("pythonw.exe C:/k/kafka_tray.py --x", "KAFKA_TRAY.PY"));
+        assert!(!command_line_names("pythonw my_kafka_tray.py", "kafka_tray.py"));
+        assert!(!command_line_names("pythonw kafka_tray.pyc", "kafka_tray.py"));
+        assert!(!command_line_names(r"powershell -File reinstall_checks.ps1 helper-ui.ps1", "helper-ui.ps1"));
+        assert!(!command_line_names("", "helper-ui.ps1"));
+    }
+
+    #[test]
+    fn start_command_quotes_as_the_bridge_expects() {
+        assert_eq!(
+            start_command(r"C:\Windows", r"C:\Program Files\Koaxia TTS\start-server.cmd"),
+            r#""C:\Windows\System32\cmd.exe" /d /s /c ""C:\Program Files\Koaxia TTS\start-server.cmd"""#
+        );
+    }
+
+    fn spec() -> ServerSpec {
+        ServerSpec {
+            server_py: r"C:\K\server\kafka_server.py".into(),
+            checkpoint: r"C:\K\models\Qwen--Qwen3-TTS-12Hz-1.7B-Base".into(),
+            port: 41729,
+            voice: VoiceSpec::Clone { ref_audio: r"C:\K\refs\kafka_ref_clean.wav".into(), ref_text: Some(r"C:\K\refs\kafka_ref_clean.txt".into()) },
+            piper: Some(r"C:\K\piper\en_US-kafka-medium.onnx".into()),
+        }
+    }
+
+    #[test]
+    fn server_args_match_install_ps1() {
+        assert_eq!(
+            spec().args().join(" "),
+            r#""C:\K\server\kafka_server.py" --checkpoint "C:\K\models\Qwen--Qwen3-TTS-12Hz-1.7B-Base" --port 41729 --ref-audio "C:\K\refs\kafka_ref_clean.wav" --ref-text "C:\K\refs\kafka_ref_clean.txt" --piper "C:\K\piper\en_US-kafka-medium.onnx""#
+        );
+        let mut s = spec();
+        s.voice = VoiceSpec::Speaker("kafka".into());
+        s.piper = None;
+        assert!(s.args().join(" ").ends_with("--port 41729 --speaker kafka"));
+        assert_eq!(s.voice_label(), "fine-tuned speaker kafka");
+    }
+
+    #[test]
+    fn start_server_cmd_doubles_percent_and_uses_the_base_interpreter() {
+        let lines = start_server_cmd("KafkaTTS Server", r"C:\100%\venv\Scripts\pythonw.exe", &spec().args(), r"C:\K\server", 41729, Some(r"C:\Py\pythonw.exe"));
+        assert_eq!(lines[0], "@echo off");
+        assert!(lines.contains(&r#"schtasks.exe /Run /TN "KafkaTTS Server" >nul 2>&1 || goto direct"#.to_string()));
+        assert!(lines.contains(&r#"set "__PYVENV_LAUNCHER__=C:\100%%\venv\Scripts\pythonw.exe""#.to_string()));
+        assert!(lines.iter().any(|l| l.starts_with(r#"start "" /D "C:\K\server" "C:\Py\pythonw.exe" "C:\K\server\kafka_server.py""#)));
+        assert!(lines.contains(&r#"netstat -an -p TCP | find "127.0.0.1:41729 " | find "0.0.0.0:0 " >nul"#.to_string()));
+        assert_eq!(lines.last().unwrap(), "exit /b 1");
+        let direct = start_server_cmd("T", "p.exe", &[], "d", 1, None);
+        assert!(direct.contains(&r#"start "" /D "d" "p.exe" "#.to_string()));
+        assert!(!direct.iter().any(|l| l.contains("__PYVENV_LAUNCHER__")));
+    }
+
+    #[test]
+    fn task_xml_has_the_definitions_of_common_ps1() {
+        let server = TaskSpec::server(r"PC\Player", r"C:\K\venv\Scripts\pythonw.exe", &["\"a&b.py\"".into(), "--port".into(), "1".into()], r"C:\K\server");
+        let x = server.xml();
+        assert!(x.contains("<Triggers />"));
+        assert!(x.contains("<UserId>PC\\Player</UserId><LogonType>InteractiveToken</LogonType>"));
+        assert!(x.contains("<RunLevel>LeastPrivilege</RunLevel>"));
+        assert!(x.contains("<RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure>"));
+        assert!(x.contains("<Arguments>&quot;a&amp;b.py&quot; --port 1</Arguments>"));
+        assert!(x.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>4</Priority>"));
+        assert!(x.contains("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>"));
+        let tray = TaskSpec::tray(r"PC\Player", r"C:\Program Files\Koaxia TTS\Koaxia TTS.exe").xml();
+        assert!(tray.contains("<LogonTrigger><Enabled>true</Enabled><UserId>PC\\Player</UserId></LogonTrigger>"));
+        assert!(tray.contains("<Arguments>--minimized</Arguments><WorkingDirectory>C:\\Program Files\\Koaxia TTS</WorkingDirectory>"));
+        assert!(tray.contains("<Priority>7</Priority>"));
+        assert!(!tray.contains("RestartOnFailure"));
+    }
+
+    #[test]
+    fn venv_cfg_is_read_and_moved_with_its_folder() {
+        let cfg = "home = C:\\Program Files\\KafkaTTS\\python\r\ninclude-system-site-packages = false\r\nversion = 3.12.10\r\nexecutable = C:\\Program Files\\KafkaTTS\\python\\python.exe\r\ncommand = C:\\Program Files\\KafkaTTS\\python\\python.exe -m venv C:\\Program Files\\KafkaTTS\\venv\r\n";
+        assert_eq!(venv_home(cfg).as_deref(), Some(r"C:\Program Files\KafkaTTS\python"));
+        let moved = rewrite_venv_cfg(cfg, r"C:\Program Files\KafkaTTS", r"C:\Program Files\Koaxia TTS\").unwrap();
+        assert_eq!(venv_home(&moved).as_deref(), Some(r"C:\Program Files\Koaxia TTS\python"));
+        assert!(moved.contains(r"executable = C:\Program Files\Koaxia TTS\python\python.exe"));
+        assert!(moved.contains("version = 3.12.10"));
+        // A home outside the old folder (a Python installed for the PC) is left alone
+        assert_eq!(rewrite_venv_cfg("home = C:\\Python312\n", r"C:\Program Files\KafkaTTS", r"C:\X"), None);
+        // A folder that only starts with the old name is not it
+        assert_eq!(rewrite_venv_cfg("home = C:\\KafkaTTS2\\python\n", r"C:\KafkaTTS", r"C:\X"), None);
+        assert_eq!(rewrite_venv_cfg("home = c:\\kafkatts\\python\n", r"C:\KafkaTTS", r"C:\X").as_deref(), Some("home = C:\\X\\python\r\n"));
+    }
+
+    #[test]
+    fn pins_are_read_and_compared() {
+        let have = parse_pins("torch=2.9.1+cu128;torchaudio=2.9.1+cu128;faster-qwen3-tts=0.5.4;transformers=5.15.1;piper-tts=1.9.0\r\n");
+        assert_eq!(pin_mismatch(&have, kit_pins()), None);
+        let old = parse_pins("torch=2.8.0;torchaudio=;faster-qwen3-tts=0.5.4");
+        assert_eq!(pin_mismatch(&old, kit_pins()), Some(("torch", "2.8.0".into(), "2.9.1+cu128")));
+        assert_eq!(pin_mismatch(&HashMap::new(), &[("pip", "1")]), Some(("pip", String::new(), "1")));
+    }
+
+    #[test]
+    fn manifest_lines_are_size_and_path() {
+        let m = manifest_entries("12 install/install.ps1\r\nnot a line\n0 app/Koaxia TTS.exe\n x y\n");
+        assert_eq!(m, vec![(12, "install/install.ps1".into()), (0, "app/Koaxia TTS.exe".into())]);
+    }
+
+    #[test]
+    fn checkpoints_are_checked_as_test_checkpoint() {
+        let base = r#"{"tts_model_type":"base"}"#;
+        assert_eq!(checkpoint_problem(Some(base), true, true, "kafka"), None);
+        assert_eq!(checkpoint_kind(base).as_deref(), Some("base"));
+        assert_eq!(checkpoint_problem(None, true, true, "kafka").as_deref(), Some("no config.json"));
+        assert_eq!(checkpoint_problem(Some(base), false, true, "kafka").as_deref(), Some("no *.safetensors weights"));
+        assert_eq!(checkpoint_problem(Some(base), true, false, "kafka").as_deref(), Some(r"no speech_tokenizer\ folder"));
+        let custom = r#"{"tts_model_type":"custom_voice","talker_config":{"spk_id":{"kafka":1,"bob":2}}}"#;
+        assert_eq!(checkpoint_problem(Some(custom), true, true, "Kafka"), None);
+        assert!(checkpoint_problem(Some(custom), true, true, "eve").unwrap().starts_with("no speaker 'eve'"));
+        assert!(checkpoint_problem(Some(r#"{"tts_model_type":"x"}"#), true, true, "k").unwrap().contains("'x' model"));
+        assert!(is_repo_id("Qwen/Qwen3-TTS-12Hz-1.7B-Base"));
+        assert!(!is_repo_id(r"D:\models\run"));
+        assert!(!is_repo_id("a/b/c"));
+    }
+
+    #[test]
+    fn lexicon_and_fallback_rules() {
+        assert_eq!(lexicon_action(false, false), Lexicon::Copy);
+        assert_eq!(lexicon_action(true, true), Lexicon::Update);
+        assert_eq!(lexicon_action(true, false), Lexicon::KeepEdited);
+        let v = |k: &str, c: &str, l: &str| (k.to_string(), c.to_string(), l.to_string());
+        let voices = vec![v("Other", "{1}", "407"), v("TTS_MS_EN-GB_HAZEL_11.0", "{2}", "809"), v("Ours", CLSID_T, "409")];
+        assert_eq!(fallback_token(true, "HKEY_LOCAL_MACHINE\\SOFTWARE\\KafkaTTS\\Tokens\\k", &voices, CLSID_T).as_deref(), Some("HKEY_LOCAL_MACHINE\\SOFTWARE\\KafkaTTS\\Tokens\\k"));
+        assert!(fallback_token(false, "", &voices, CLSID_T).unwrap().ends_with("TTS_MS_EN-GB_HAZEL_11.0"));
+        let none_english = vec![v("Ours", CLSID_T, "409"), v("De", "{1}", "407"), v("Us", "{3}", "409")];
+        assert!(fallback_token(false, "", &none_english, CLSID_T).unwrap().ends_with("\\Us"));
+        assert_eq!(fallback_token(false, "", &[v("Ours", CLSID_T, "409")], CLSID_T), None);
+    }
+    const CLSID_T: &str = "{fb2427b7-6214-4ca4-8b52-aaf531bd0ae1}";
+
+    #[test]
+    fn small_parsers() {
+        assert_eq!(parse_gpu_line("NVIDIA GeForce RTX 4090, 566.36, 24564"), Some(("NVIDIA GeForce RTX 4090".into(), "566.36".into(), 24564.0)));
+        assert_eq!(parse_gpu_line("No devices were found"), None);
+        assert!(torch_too_old("RuntimeError: CUDA error: no kernel image is available"));
+        assert!(!torch_too_old("ImportError: DLL load failed"));
+        assert_eq!(kit_version_label(Some("kit-v0.13.3 (abc)\r\nmore")), "kit-v0.13.3 (abc)");
+        assert_eq!(kit_version_label(None), "from the repository");
+        let sha = "ab".repeat(32);
+        assert_eq!(sha256_from_text(&format!("{sha}  KafkaTTS_update.zip\n")), Some(sha.to_ascii_uppercase()));
+        assert_eq!(sha256_from_text("not a hash"), None);
+        assert_eq!(hex_upper(&[0, 255, 16]), "00FF10");
+        assert_eq!(image_name(r"C:\Program Files\Koaxia TTS\Koaxia TTS.exe"), "koaxia tts.exe");
+        assert_eq!(xml_escape("a<b>&\"'\u{1}"), "a&lt;b&gt;&amp;&quot;&apos;");
+    }
+}
