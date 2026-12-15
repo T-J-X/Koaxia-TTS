@@ -189,6 +189,7 @@ mod tests {
         let answers = [
             None,
             Some(json!({"state": "idle"})),
+            Some(json!({"state": "loading"})),
             Some(json!({"state": "error", "error": "x".repeat(400)})),
         ];
         for colour in [
