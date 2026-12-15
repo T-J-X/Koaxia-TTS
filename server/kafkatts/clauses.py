@@ -20,6 +20,7 @@ _MARK = re.compile(r"[,;:](?=\s)|\s(?:--?|–|—)(?=\s)|(?<=\w)[–—](?=\w)")
 _WORDY = re.compile(r"[^\W_]", re.UNICODE)
 
 MIN_CHARS = 8  # letters or digits on each side of a split
+_DIGITS = "0123456789"
 
 
 def _wordy(text: str) -> int:
@@ -36,8 +37,8 @@ def clause_splits(text: str, min_chars: int = MIN_CHARS) -> list[int]:
         before = text[:m.start()].rstrip()
         if mark in ",;:":
             prev = text[m.start() - 1] if m.start() else ""
-            nxt = text[end:end + 2].strip()[:1]
-            if prev.isdigit() and nxt.isdigit():
+            nxt = text[end:].lstrip()[:1]
+            if prev in _DIGITS and nxt in _DIGITS and prev and nxt:
                 continue  # "1, 000" written loosely, or "3: 30": keep numbers whole
             if prev == ".":
                 continue  # "e.g.,", "etc.;": the mark belongs to an abbreviation

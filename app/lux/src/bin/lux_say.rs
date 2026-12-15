@@ -82,6 +82,9 @@ fn parse() -> Result<Args, String> {
             _ => free.push(arg),
         }
     }
+    if a.stream.is_some() && a.phonemes.is_some() {
+        return Err("--stream phonemizes each clause itself: give the text, not --phonemes".into());
+    }
     if a.model.as_os_str().is_empty() || free.is_empty() || free.len() > 2 {
         return Err(usage());
     }

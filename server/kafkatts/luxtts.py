@@ -370,21 +370,24 @@ class LuxTTSBackend(Backend):
         p, pt = self._prompt_frames(), max(1, len(self.prompt_tokens[0]) if self.prompt_tokens else 1)
         return int(math.ceil(p / pt * n_tokens / self.speed_scale))
 
-    def plan_split(self, text: str, playback: float = 1.0, banked_s: float = 0.0):
-        """Where to split `text` for streaming, as (head, rest, head_ids, rest_ids), or None to make it whole.
-        The earliest clause split whose rest will be ready before the head (plus audio already queued) has
-        played, by the speed measured so far, with STREAM_MARGIN; a gap of up to STREAM_SLACK_S is let pass."""
+    def plan_pieces(self, text: str, playback: float = 1.0, banked_s: float = 0.0) -> list[list[int]]:
+        """The token ids to make, in order: the whole line, or (clause streaming) its first clause and then the
+        rest. Splits at the earliest clause whose rest will be ready before the head (plus audio already
+        queued) has played, by the speed measured so far, with STREAM_MARGIN; a gap of up to STREAM_SLACK_S is
+        let pass. The rest's length is estimated from the whole line's tokens, so a line that stays whole costs
+        one phonemizer call per candidate split and no more."""
+        whole = self._text_to_ids(text)
         if not self.stream or (self.frame_cost_s is None and not self.stream_always):
-            return None
+            return [whole]
         for i in clause_splits(text):
             head, rest = split_at(text, i)
-            head_ids, rest_ids = self._text_to_ids(head), self._text_to_ids(rest)
+            head_ids = self._text_to_ids(head)
             head_s = self._line_frames(len(head_ids)) * HOP / SAMPLE_RATE / max(playback, 1e-3)
-            cost = self.frame_cost_s or 0.0
-            rest_s = cost * (self._prompt_frames() + self._line_frames(len(rest_ids))) * STREAM_MARGIN
+            rest_tokens = max(1, len(whole) - len(head_ids))
+            rest_s = (self.frame_cost_s or 0.0) * (self._prompt_frames() + self._line_frames(rest_tokens)) * STREAM_MARGIN
             if self.stream_always or rest_s <= head_s + banked_s + STREAM_SLACK_S:
-                return head, rest, head_ids, rest_ids
-        return None
+                return [head_ids, self._text_to_ids(rest)]
+        return [whole]
 
     def say(self, text, emit, playback=1.0, banked_s=0.0, alive=None, max_wait_s=None):
         from .pacing import Cancelled
@@ -396,34 +399,38 @@ class LuxTTSBackend(Backend):
             return self._say(text, emit, playback, banked_s, alive, Cancelled)
 
     def _say(self, text, emit, playback, banked_s, alive, cancelled):
-        """The line, whole or as its first clause and then the rest (plan_split). Each piece is sent as soon as
-        it is made, in order; the stats are the Python worker's usual ones plus "clauses" (1 or 2)."""
+        """The line, whole or as its first clause and then the rest (plan_pieces). Each piece is sent as soon as
+        it is made, in order; the stats are the Python worker's usual ones (of the model's own audio and time,
+        so the speed is the model's, joins and sending aside) plus "clauses" (1 or 2)."""
         if alive is not None and not alive():
             raise cancelled()
         t0 = time.perf_counter()
-        plan = self.plan_split(text, playback, banked_s)
+        pieces = self.plan_pieces(text, playback, banked_s)
         self._seed()
         first_ms = None
-        total = 0
-        pieces = [plan[2], plan[3]] if plan else [self._text_to_ids(text)]
+        made = 0          # samples the model made
+        generating = 0.0  # seconds spent making them
         for index, ids in enumerate(pieces):
+            if index and alive is not None and not alive():
+                raise cancelled()  # hung up while the head played: the rest is not made
+            t = time.perf_counter()
             wav = self._generate(ids)
+            generating += time.perf_counter() - t
+            made += len(wav)
             if alive is not None and not alive():
                 raise cancelled()
-            if plan:
+            if len(pieces) > 1:
                 wav = join_head(wav) if index == 0 else join_rest(wav)
             if first_ms is None:
                 first_ms = int((time.perf_counter() - t0) * 1000)
             emit(wav)
-            total += len(wav)
-        elapsed = time.perf_counter() - t0
-        frames = max(1, int(round(total / SAMPLES_PER_FRAME)))
-        self.speed.add(frames, elapsed)
+        frames = max(1, int(round(made / SAMPLES_PER_FRAME)))
+        self.speed.add(frames, generating)
         return {
             "frames": frames,
             "first_audio_ms": first_ms,
             "first_frame_ms": first_ms,
             "stopped": True,
-            "speed": frames / FRAME_RATE / max(elapsed, 1e-6),
+            "speed": frames / FRAME_RATE / max(generating, 1e-6),
             "clauses": len(pieces),
         }

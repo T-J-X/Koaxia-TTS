@@ -64,7 +64,7 @@ pub fn clause_splits(text: &str, min_chars: usize) -> Vec<usize> {
         if matches!(mark, "," | ";" | ":") {
             let prev = text[..start].chars().next_back();
             let next = text[end..].trim_start().chars().next();
-            if prev.is_some_and(|c| c.is_numeric()) && next.is_some_and(|c| c.is_numeric()) {
+            if prev.is_some_and(|c| c.is_ascii_digit()) && next.is_some_and(|c| c.is_ascii_digit()) {
                 continue; // "1, 000" written loosely, or "3: 30": keep numbers whole
             }
             if prev == Some('.') {

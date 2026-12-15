@@ -175,6 +175,26 @@ def test_a_sentence_without_clauses_is_whole():
     assert run(b, text="Shall we take a little walk together?")[1]["clauses"] == 1
 
 
+def test_hanging_up_while_the_head_plays_skips_the_rest():
+    b = FakeLux()
+    run(b)
+    b.made.clear()
+    sent = []
+    calls = iter([True, True, False])  # alive at the start and after the head; gone before the rest is made
+    with pytest.raises(Cancelled):
+        b._say(LINE, sent.append, 1.0, 0.0, lambda: next(calls, False), Cancelled)
+    assert len(sent) == 1 and len(b.made) == 1  # the head was sent; the rest was never made
+
+
+def test_speed_is_the_models_own():
+    b = FakeLux(cost=0.0005)
+    run(b)
+    stats = run(b)[1]
+    assert stats["clauses"] == 2
+    made = sum(b._line_frames(n) for n in b.made[-2:]) * 256 + 2 * int(0.3 * SAMPLE_RATE)
+    assert stats["frames"] == max(1, round(made / 1920))  # the model's samples, without the join's pause
+
+
 def test_hanging_up_between_clauses_stops_before_the_rest():
     b = FakeLux()
     run(b)

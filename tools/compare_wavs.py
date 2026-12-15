@@ -76,7 +76,9 @@ def dtw_mcd(a: np.ndarray, b: np.ndarray) -> float:
     """Mel-cepstral distortion (dB, as compare's) averaged along the dynamic-time-warping path between a and b."""
     floor = max(float(mel(a).max()), 1e-9) * 1e-4
     ca, cb = _cepstra(a, floor), _cepstra(b, floor)
-    cost = np.sqrt(((ca[:, None, :] - cb[None, :, :]) ** 2).sum(axis=2))
+    # |a - b|^2 = |a|^2 + |b|^2 - 2 a.b: an n x m matrix, never n x m x coefficients.
+    sq = (ca ** 2).sum(axis=1)[:, None] + (cb ** 2).sum(axis=1)[None, :] - 2.0 * ca @ cb.T
+    cost = np.sqrt(np.maximum(sq, 0.0))
     n, m = cost.shape
     acc = np.full((n + 1, m + 1), np.inf)
     steps = np.zeros((n + 1, m + 1))

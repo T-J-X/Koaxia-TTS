@@ -520,34 +520,37 @@ impl LuxEngine {
         self.stream_always = on;
     }
 
-    /// Where to split `text`, as the token ids of the head and of the rest, or None to make it whole: the
-    /// earliest clause split whose rest will be ready before the head (plus `banked_s` of audio already queued)
-    /// has played at `playback` times real time, by the cost measured so far. `LuxTTSBackend.plan_split`.
-    fn plan_split(
+    /// The token ids to make, in order: the whole line, or (clause streaming) its first clause and then the
+    /// rest, split at the earliest clause whose rest will be ready before the head (plus `banked_s` of audio
+    /// already queued) has played at `playback` times real time, by the cost measured so far. The rest's
+    /// length is estimated from the whole line's tokens. `LuxTTSBackend.plan_pieces`.
+    fn plan_pieces(
         &self,
         text: &str,
         phonemizer: &mut dyn Phonemizer,
         playback: f32,
         banked_s: f32,
-    ) -> Result<Option<(Vec<i64>, Vec<i64>)>> {
+    ) -> Result<Vec<Vec<i64>>> {
+        let whole = self.tokens.ids(&phonemizer.phonemize(text)?);
         if !self.stream || (self.frame_cost.is_none() && !self.stream_always) {
-            return Ok(None);
+            return Ok(vec![whole]);
         }
         for i in clauses::clause_splits(text, clauses::MIN_CHARS) {
             let (head, rest) = clauses::split_at(text, i);
             let head_ids = self.tokens.ids(&phonemizer.phonemize(head)?);
-            let rest_ids = self.tokens.ids(&phonemizer.phonemize(rest)?);
             let head_s = (self.line_frames(head_ids.len()) * dsp::HOP) as f64
                 / dsp::SAMPLE_RATE as f64
                 / f64::from(playback.max(1e-3));
+            let rest_tokens = whole.len().saturating_sub(head_ids.len()).max(1);
             let rest_s = self.frame_cost.unwrap_or(0.0)
-                * (self.prompt.frames + self.line_frames(rest_ids.len())) as f64
+                * (self.prompt.frames + self.line_frames(rest_tokens)) as f64
                 * STREAM_MARGIN;
             if self.stream_always || rest_s <= head_s + f64::from(banked_s) + STREAM_SLACK_S {
-                return Ok(Some((head_ids, rest_ids)));
+                let rest_ids = self.tokens.ids(&phonemizer.phonemize(rest)?);
+                return Ok(vec![head_ids, rest_ids]);
             }
         }
-        Ok(None)
+        Ok(vec![whole])
     }
 
     /// Text to audio as the Python worker's `LuxTTSBackend.say` makes it: whole, or (clause streaming) its
@@ -563,19 +566,15 @@ impl LuxEngine {
         emit: &mut dyn FnMut(&[f32]),
     ) -> Result<Streamed> {
         let t0 = Instant::now();
-        let plan = self.plan_split(text, phonemizer, playback, banked_s)?;
-        let pieces = match &plan {
-            Some((head, rest)) => vec![head.clone(), rest.clone()],
-            None => vec![self.tokens.ids(&phonemizer.phonemize(text)?)],
-        };
+        let pieces = self.plan_pieces(text, phonemizer, playback, banked_s)?;
         let mut rng = TorchRng::new(self.line_seed());
         let (mut first_audio, mut samples) = (None, 0);
         for (index, ids) in pieces.iter().enumerate() {
             let trace = self.run_with(ids, &mut |n| Ok(rng.randn(n)))?;
-            let audio = match (&plan, index) {
-                (None, _) => trace.audio,
-                (Some(_), 0) => dsp::join_head(&trace.audio),
-                (Some(_), _) => dsp::join_rest(&trace.audio),
+            let audio = match (pieces.len(), index) {
+                (1, _) => trace.audio,
+                (_, 0) => dsp::join_head(&trace.audio),
+                _ => dsp::join_rest(&trace.audio),
             };
             first_audio.get_or_insert_with(|| t0.elapsed());
             emit(&audio);
