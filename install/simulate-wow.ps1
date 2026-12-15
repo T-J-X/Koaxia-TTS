@@ -157,7 +157,7 @@ $chat = if ($Lines) {
 } else {
     @(
         '{sp:0}Pull in three.',
-        '{sp:0}Kill {skull} first, then {cross}. Louis, you tank the adds.',
+        '{sp:0}Kill {skull} first, then {cross}. Tank, pick up the adds.',
         '{sp:0}|cffa335ee|Hitem:19019::::::::60:::::|h[Thunderfury, Blessed Blade of the Windseeker]|h|r, anyone need it?',
         '{sp:0}Does that hurt?',
         '{sp:0}brb, ty all',
