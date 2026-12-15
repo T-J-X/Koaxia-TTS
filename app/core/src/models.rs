@@ -175,9 +175,14 @@ pub const PACK_ONLY: bool = true;
 /// What a greyed-out control says.
 pub const PACK_ONLY_TIP: &str = "Coming later: only the voices in the kit for now";
 
-/// Whether a model of the server's list (`id`, `repo`) is one the kit ships.
+/// Whether a model of the server's list (`id`, `repo`) is one the kit ships, or an engine added by hand.
 pub fn in_kit(m: &Value) -> bool {
     let (id, repo) = (text(m.get("id")), text(m.get("repo")));
+    // An engine added by hand (`server/engines/<id>`, listed with the repo `engines/<id>`) is on this PC already,
+    // as the kit's server folder holds it: nothing of it comes from Hugging Face.
+    if repo.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("engines/")) {
+        return true;
+    }
     KIT_MODELS
         .iter()
         .any(|(i, r)| i.eq_ignore_ascii_case(&id) || (!repo.is_empty() && r.eq_ignore_ascii_case(&repo)))

@@ -1030,6 +1030,11 @@ fn only_the_kits_voices_can_be_used() {
     assert!(!may_use("luxtts", Some(&list)));
     assert!(!may_use("qwen-0.6b", None));
     assert!(!may_use("hf:Qwen/Qwen3-TTS-12Hz-0.6B-Base", Some(&list)));
+    // An engine added by hand (server/engines/<id>) is local, so it stays usable.
+    let tone = json!([{"id": "tone", "repo": "engines/tone", "installed": true, "active": false}]);
+    assert!(may_use("tone", Some(&tone)));
+    assert!(!models_panel(Some(&tone)).cards[0].locked);
+    assert!(!may_use("tone", None), "unknown without the list");
     let renamed = json!([{"id": "kafka-main", "repo": "Qwen/Qwen3-TTS-12Hz-1.7B-Base"}]);
     assert!(may_use("kafka-main", Some(&renamed)), "the kit's repo under another id");
 }
