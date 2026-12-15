@@ -118,10 +118,11 @@ async function look() {
     } finally {
       looking = null;
     }
-    if (again && open) {
-      again = false;
-      look();
-    }
+    // An F5 that came during the run is used up here, open or not: a hidden tab never queues a second run for
+    // when it opens again (opening runs one anyway).
+    const more = again && open;
+    again = false;
+    if (more) look();
   })();
   return looking;
 }
