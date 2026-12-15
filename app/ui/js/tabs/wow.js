@@ -50,7 +50,7 @@ export function mount(panel, frameApi) {
   el.addonTitle = make('h3', { class: 'wow-step-title', id: 'wow-step-1-title', text: 'Install the addon' });
   el.addonText = make('p', { class: 'wow-step-text', id: 'addon-text', text: 'Install Spoken Players - Chat TTS from CurseForge. If you use the Voicepack, install that first.' });
   el.curse = make('button', { type: 'button', class: 'btn btn-primary btn-caps', id: 'btn-curse', title: 'Open the Spoken Players page on CurseForge', text: 'CURSEFORGE' });
-  el.pickText = make('p', { class: 'wow-step-text', id: 'pick-text', text: "Type /sp in WoW chat and select 'Spoken Players Kafka'. It is also under Esc > Options > Accessibility > TTS." });
+  el.pickText = make('p', { class: 'wow-step-text', id: 'pick-text', text: "Type /sp in WoW chat and select 'Spoken Players Kafka'. It is also under Esc > Options > Accessibility > Text to Speech." });
   el.voice = make('span', { class: 'wow-voice', id: 'wow-voice', title: 'The voice to pick in WoW', text: 'Spoken Players Kafka' });
   el.lexicon = make('button', { type: 'button', class: 'btn btn-ghost btn-caps', id: 'btn-lexicon', title: 'Open lexicon.txt in Notepad', text: 'Edit lexicon' });
   // What was found and what Copy /sp did, for a screen reader: said once, politely.
@@ -144,7 +144,7 @@ function showAddon(addon) {
 function showVoice(name, sentence) {
   setText(el.voice, name);
   el.voice.title = `The voice to pick in WoW: ${name}`;
-  setText(el.pickText, sentence || `Type /sp in WoW chat and select '${name}'. It is also under Esc > Options > Accessibility > TTS.`);
+  setText(el.pickText, sentence || `Type /sp in WoW chat and select '${name}'. It is also under Esc > Options > Accessibility > Text to Speech.`);
 }
 
 // ---- Copy /sp ----

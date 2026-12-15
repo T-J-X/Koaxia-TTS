@@ -71,10 +71,7 @@ pub fn main(argv: Vec<String>) -> i32 {
             }
             None => {
                 eprintln!("kafka_server.py: error: no server command given and none installed");
-                log::note_startup_failure(
-                    &default_log_path(),
-                    "no server command given and none installed",
-                );
+                log::note_startup_failure(&default_log_path(), "no server command given and none installed");
                 return 2;
             }
         }
@@ -118,11 +115,7 @@ fn run(args: &Args, python: &str) -> i32 {
     let seed = args.seed.unwrap_or(saved.seed);
     // The supervisor loads no model: with nothing chosen, automatic, so the worker picks by its own model.
     let idle = args.idle_unload_minutes.or(saved.idle_unload_minutes);
-    let bundled = args
-        .checkpoint
-        .as_ref()
-        .map(PathBuf::from)
-        .filter(|p| p.is_dir());
+    let bundled = args.checkpoint.as_ref().map(PathBuf::from).filter(|p| p.is_dir());
     let models = Arc::new(
         ModelManager::new(&state_dir, bundled.as_deref(), None)
             .with_engines(&args.server_dir().join("engines"), log.clone()),
@@ -205,10 +198,7 @@ fn run(args: &Args, python: &str) -> i32 {
             } else {
                 "is the server already running?"
             };
-            log.error(&format!(
-                "cannot listen on {}:{} ({e}): {why}",
-                args.host, args.port
-            ));
+            log.error(&format!("cannot listen on {}:{} ({e}): {why}", args.host, args.port));
             return 2;
         }
     };
@@ -236,20 +226,18 @@ fn run(args: &Args, python: &str) -> i32 {
 /// Quit in the app leaves the marker and ends the server's processes; should this one be missed, it sees the
 /// marker and ends itself (its worker and Piper with it).
 fn watch_quit_flag(sup: Arc<Supervisor>, flag: PathBuf) {
-    let _ = std::thread::Builder::new()
-        .name("kafkatts-quit".into())
-        .spawn(move || {
-            loop {
-                std::thread::sleep(Duration::from_secs(1));
-                if flag.is_file() {
-                    sup.log.info(&format!(
-                        "True Kafka TTS was quit ({}): the server stops",
-                        flag.display()
-                    ));
-                    sup.worker.stop();
-                    sup.piper.stop();
-                    std::process::exit(0);
-                }
+    let _ = std::thread::Builder::new().name("kafkatts-quit".into()).spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            if flag.is_file() {
+                sup.log.info(&format!(
+                    "True Kafka TTS was quit ({}): the server stops",
+                    flag.display()
+                ));
+                sup.worker.stop();
+                sup.piper.stop();
+                std::process::exit(0);
             }
-        });
+        }
+    });
 }

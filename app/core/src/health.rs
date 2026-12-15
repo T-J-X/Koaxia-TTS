@@ -64,7 +64,7 @@ pub struct LiveStatus {
 /// state colour (`Invoke-SpeakLine`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Speaker {
-    /// "Qwen 1.7B" (or the loaded model's name), "Piper CPU", "Backup voice", or empty when it is not known.
+    /// "Qwen3-TTS 1.7B" (or the loaded model's name), "Piper CPU", "Backup voice", or empty when it is not known.
     pub engine: String,
     pub colour: StateColour,
 }
@@ -72,14 +72,14 @@ pub struct Speaker {
 const DOT: char = '\u{00B7}';
 
 /// The model's name when `/health` does not give one.
-pub const DEFAULT_MODEL_NAME: &str = "Qwen 1.7B Neural";
+pub const DEFAULT_MODEL_NAME: &str = "Qwen3-TTS 1.7B";
 
 /// The status before the first `/health` answer.
 pub fn checking(who: &str) -> LiveStatus {
     LiveStatus {
         colour: StateColour::Grey,
         state: "checking".into(),
-        state_line: "Checking Kafka server...".into(),
+        state_line: "Checking TTS server...".into(),
         stats_line: format!("Qwen 0  {DOT}  Piper 0"),
         qwen_lines: "0".into(),
         piper_lines: "0".into(),
@@ -88,7 +88,10 @@ pub fn checking(who: &str) -> LiveStatus {
         tray_tip: tray_tip(StateColour::Grey, None),
         server_button: "Restart".into(),
         online: false,
-        speaker: Speaker { engine: String::new(), colour: StateColour::Grey },
+        speaker: Speaker {
+            engine: String::new(),
+            colour: StateColour::Grey,
+        },
     }
 }
 
@@ -135,8 +138,7 @@ pub fn live_status(health: Option<&Value>, port: u16, who: &str) -> LiveStatus {
             colour = StateColour::Green;
             state_line = format!("{model} Ready{speed_text}");
             if let Some(dl) = h.get("downloading_model").filter(|v| !v.is_null()) {
-                state_line +=
-                    &format!("  {DOT}  DL {} {}%", text(dl.get("name")), text(dl.get("pct")));
+                state_line += &format!("  {DOT}  Downloading {} {}%", text(dl.get("name")), text(dl.get("pct")));
             }
         } else if st.eq_ignore_ascii_case("loading") {
             colour = StateColour::Amber;
@@ -188,20 +190,32 @@ pub fn live_status(health: Option<&Value>, port: u16, who: &str) -> LiveStatus {
 /// with no voice names none (grey; the WPF app showed its accent colour).
 pub fn speaker(health: Option<&Value>) -> Speaker {
     let Some(h) = health else {
-        return Speaker { engine: "Backup voice".into(), colour: StateColour::Red };
+        return Speaker {
+            engine: "Backup voice".into(),
+            colour: StateColour::Red,
+        };
     };
     if text(h.get("state")).eq_ignore_ascii_case("ready") {
         let engine = match h.get("model_name").filter(|v| truthy(v)) {
             Some(name) => text(Some(name)),
-            None => "Qwen 1.7B".into(),
+            None => "Qwen3-TTS 1.7B".into(),
         };
-        return Speaker { engine, colour: StateColour::Green };
+        return Speaker {
+            engine,
+            colour: StateColour::Green,
+        };
     }
     if text(h.get("voice")).eq_ignore_ascii_case("piper") {
-        return Speaker { engine: "Piper CPU".into(), colour: StateColour::Amber };
+        return Speaker {
+            engine: "Piper CPU".into(),
+            colour: StateColour::Amber,
+        };
     }
     // A server with a problem and no voice: the line still goes to the bridge, which names nothing yet.
-    Speaker { engine: String::new(), colour: StateColour::Grey }
+    Speaker {
+        engine: String::new(),
+        colour: StateColour::Grey,
+    }
 }
 
 /// The longest name the greeting says (`Get-CleanPlayerName`).
@@ -240,7 +254,10 @@ pub fn clean_player_name(raw: &str) -> String {
         }
     }
     // `[\x00-\x1F\x7F{}\[\]<>"]` goes, then runs of white space are one space.
-    let kept: String = spans.chars().filter(|&c| !(c <= '\u{1F}' || c == '\u{7F}' || "{}[]<>\"".contains(c))).collect();
+    let kept: String = spans
+        .chars()
+        .filter(|&c| !(c <= '\u{1F}' || c == '\u{7F}' || "{}[]<>\"".contains(c)))
+        .collect();
     let out = kept.split_whitespace().collect::<Vec<_>>().join(" ");
     truncate_chars(&out, PLAYER_NAME_MAX).trim_end().to_string()
 }
@@ -266,7 +283,11 @@ pub fn bridge_summary(lines: &[&str]) -> BridgeSummary {
         if last.is_none()
             && let Some(time) = said_at(line, &lower)
         {
-            let who = if lower.contains("fallback voice") { "Backup" } else { "Kafka" };
+            let who = if lower.contains("fallback voice") {
+                "Backup"
+            } else {
+                "Kafka"
+            };
             last = Some(format!("Last: {who} ({time})"));
         }
         wow = wow || loaded_into_wow(&lower);
@@ -308,8 +329,15 @@ pub fn read_bridge_summary(log: &std::path::Path) -> BridgeSummary {
 fn said_at<'a>(line: &'a str, lower: &str) -> Option<&'a str> {
     let b = line.as_bytes();
     let digit = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
-    let stamp = digit(0) && digit(1) && b.get(2) == Some(&b':') && digit(3) && digit(4) && b.get(5) == Some(&b':')
-        && digit(6) && digit(7) && matches!(b.get(8), Some(b'Z' | b'z'));
+    let stamp = digit(0)
+        && digit(1)
+        && b.get(2) == Some(&b':')
+        && digit(3)
+        && digit(4)
+        && b.get(5) == Some(&b':')
+        && digit(6)
+        && digit(7)
+        && matches!(b.get(8), Some(b'Z' | b'z'));
     if !stamp {
         return None;
     }
@@ -371,7 +399,10 @@ pub fn greeting(health: Option<&Value>, who: &str) -> String {
         );
     }
     if st.eq_ignore_ascii_case("loading") {
-        return format!("Hi {who}, take your time, relax, and the TTS server will be on in {}.", eta_text(health));
+        return format!(
+            "Hi {who}, take your time, relax, and the TTS server will be on in {}.",
+            eta_text(health)
+        );
     }
     if st.eq_ignore_ascii_case("idle") {
         return format!(
@@ -403,7 +434,7 @@ pub fn tray_tip(colour: StateColour, health: Option<&Value>) -> String {
         }
         StateColour::Red => {
             if health.is_none() {
-                "the voice server is off"
+                "the TTS server is off"
             } else {
                 "the voice has a problem"
             }
@@ -508,7 +539,7 @@ mod tests {
         assert_eq!(s.stats_line, "Qwen 0  \u{b7}  Piper 0");
         assert_eq!(s.server_button, "Start");
         assert!(!s.online);
-        assert_eq!(s.tray_tip, "True Kafka TTS: the voice server is off");
+        assert_eq!(s.tray_tip, "True Kafka TTS: the TTS server is off");
         assert_eq!(
             s.greeting,
             "Hi Player, the TTS server is not running yet. Click Start above or wait a moment for it to warm up."
@@ -518,11 +549,13 @@ mod tests {
     #[test]
     fn ready_with_speed_cache_and_counts() {
         // The WPF app's own preview answer for green ($PreviewState 'green').
-        let s = status(json!({"state": "ready", "backend": "faster-qwen3-tts", "speed": 1.7, "voice": "qwen",
-            "lines": 18, "cache_hits": 5, "lines_by_voice": {"qwen": 18, "piper": 1}}));
+        let s = status(
+            json!({"state": "ready", "backend": "faster-qwen3-tts", "speed": 1.7, "voice": "qwen",
+            "lines": 18, "cache_hits": 5, "lines_by_voice": {"qwen": 18, "piper": 1}}),
+        );
         assert_eq!(s.colour, StateColour::Green);
         assert_eq!(s.colour.theme_key(), "ThemeAccent");
-        assert_eq!(s.state_line, "Qwen 1.7B Neural Ready  \u{b7}  1.7x realtime");
+        assert_eq!(s.state_line, "Qwen3-TTS 1.7B Ready  \u{b7}  1.7x realtime");
         assert_eq!(s.stats_line, "Qwen 18  \u{b7}  Piper 1  \u{b7}  Cache 5");
         assert_eq!(s.server_button, "Restart");
         assert_eq!(s.tray_tip, "True Kafka TTS: Kafka is ready");
@@ -533,23 +566,43 @@ mod tests {
     fn ready_rounds_half_to_even_and_names_the_model_and_download() {
         let s = status(json!({"state": "READY", "speed": 2.25, "model_name": "LuxTTS Turbo",
             "downloading_model": {"id": "qwen-0.6b", "name": "Qwen3-TTS 0.6B", "pct": 42}}));
-        assert_eq!(s.state_line, "LuxTTS Turbo Ready  \u{b7}  2.2x realtime  \u{b7}  DL Qwen3-TTS 0.6B 42%");
-        assert_eq!(status(json!({"state": "ready", "speed": 2.0})).state_line, "Qwen 1.7B Neural Ready  \u{b7}  2x realtime");
-        assert_eq!(status(json!({"state": "ready", "speed": 2.41})).state_line, "Qwen 1.7B Neural Ready  \u{b7}  2.4x realtime");
+        assert_eq!(
+            s.state_line,
+            "LuxTTS Turbo Ready  \u{b7}  2.2x realtime  \u{b7}  Downloading Qwen3-TTS 0.6B 42%"
+        );
+        assert_eq!(
+            status(json!({"state": "ready", "speed": 2.0})).state_line,
+            "Qwen3-TTS 1.7B Ready  \u{b7}  2x realtime"
+        );
+        assert_eq!(
+            status(json!({"state": "ready", "speed": 2.41})).state_line,
+            "Qwen3-TTS 1.7B Ready  \u{b7}  2.4x realtime"
+        );
         // speed 0 (nothing spoken yet) shows no speed
-        assert_eq!(status(json!({"state": "ready", "speed": 0})).state_line, "Qwen 1.7B Neural Ready");
+        assert_eq!(
+            status(json!({"state": "ready", "speed": 0})).state_line,
+            "Qwen3-TTS 1.7B Ready"
+        );
     }
 
     #[test]
     fn loading_is_amber_with_an_eta() {
         // The WPF app's preview answer for amber.
-        let s = status(json!({"state": "loading", "voice": "piper", "loading_s": 12, "last_load_s": 28, "lines": 2,
-            "lines_by_voice": {"qwen": 0, "piper": 2}}));
+        let s = status(
+            json!({"state": "loading", "voice": "piper", "loading_s": 12, "last_load_s": 28, "lines": 2,
+            "lines_by_voice": {"qwen": 0, "piper": 2}}),
+        );
         assert_eq!(s.colour, StateColour::Amber);
-        assert_eq!(s.state_line, "Piper Backup Active  \u{b7}  Loading Qwen 1.7B Neural (less than a minute)");
+        assert_eq!(
+            s.state_line,
+            "Piper Backup Active  \u{b7}  Loading Qwen3-TTS 1.7B (less than a minute)"
+        );
         assert_eq!(s.stats_line, "Qwen 0  \u{b7}  Piper 2");
         assert_eq!(s.tray_tip, "True Kafka TTS: Kafka's Piper backup speaks");
-        assert_eq!(s.greeting, "Hi Player, take your time, relax, and the TTS server will be on in less than a minute.");
+        assert_eq!(
+            s.greeting,
+            "Hi Player, take your time, relax, and the TTS server will be on in less than a minute."
+        );
     }
 
     #[test]
@@ -563,7 +616,10 @@ mod tests {
         assert_eq!(eta(json!({"loading_s": 0, "last_load_s": 150})), "about 2 minutes"); // 2.5 -> 2
         assert_eq!(eta(json!({"loading_s": 0, "last_load_s": 210})), "about 4 minutes"); // 3.5 -> 4
         assert_eq!(eta(json!({"loading_s": 300, "last_load_s": 96})), "less than a minute");
-        assert_eq!(eta(json!({"loading_s": 120, "last_load_s": null})), "just a few more minutes");
+        assert_eq!(
+            eta(json!({"loading_s": 120, "last_load_s": null})),
+            "just a few more minutes"
+        );
         assert_eq!(eta(json!({"loading_s": 119})), "a few minutes");
     }
 
@@ -571,19 +627,27 @@ mod tests {
     fn idle_is_resting() {
         let s = status(json!({"state": "idle", "voice": "piper", "model_name": "Qwen3-TTS 1.7B"}));
         assert_eq!(s.colour, StateColour::Amber);
-        assert_eq!(s.state_line, "Qwen3-TTS 1.7B Resting  \u{b7}  VRAM free, the next line wakes it");
+        assert_eq!(
+            s.state_line,
+            "Qwen3-TTS 1.7B Resting  \u{b7}  VRAM free, the next line wakes it"
+        );
         assert_eq!(s.tray_tip, "True Kafka TTS: Kafka is resting, VRAM free");
         assert!(s.greeting.contains("my voice model is resting"));
     }
 
     #[test]
     fn error_with_piper_up_is_amber() {
-        let s = status(json!({"state": "error", "error": "CUDA out of memory while loading Qwen3-TTS; starting it again in 40 s",
-            "voice": "piper", "lines_by_voice": {"qwen": 0, "piper": 9}}));
+        let s = status(
+            json!({"state": "error", "error": "CUDA out of memory while loading Qwen3-TTS; starting it again in 40 s",
+            "voice": "piper", "lines_by_voice": {"qwen": 0, "piper": 9}}),
+        );
         assert_eq!(s.colour, StateColour::Amber);
         assert_eq!(s.state_line, "Kafka Piper CPU Backup Active");
         assert_eq!(s.stats_line, "Qwen 0  \u{b7}  Piper 9");
-        assert_eq!(s.greeting, "Hi Player, take your time, relax, and the TTS server will be on in about 1 minute.");
+        assert_eq!(
+            s.greeting,
+            "Hi Player, take your time, relax, and the TTS server will be on in about 1 minute."
+        );
     }
 
     #[test]
@@ -593,36 +657,62 @@ mod tests {
         assert_eq!(s.state_line, "Server issue: no GPU");
         assert_eq!(s.server_button, "Restart");
         assert_eq!(s.tray_tip, "True Kafka TTS: the voice has a problem");
-        assert_eq!(s.greeting, "Hi Player, the TTS server is not running yet. It needs attention (no GPU).");
+        assert_eq!(
+            s.greeting,
+            "Hi Player, the TTS server is not running yet. It needs attention (no GPU)."
+        );
 
         let s = status(json!({"state": "starting", "voice": "none"}));
         assert_eq!(s.state_line, "Server issue: Server error");
-        assert_eq!(s.greeting, "Hi Player, the TTS server is not running yet. It needs attention (warming up).");
+        assert_eq!(
+            s.greeting,
+            "Hi Player, the TTS server is not running yet. It needs attention (warming up)."
+        );
 
         let s = status(json!({"error": "Starting It Again In 125s"}));
-        assert_eq!(s.greeting, "Hi Player, take your time, relax, and the TTS server will be on in about 3 minutes.");
+        assert_eq!(
+            s.greeting,
+            "Hi Player, take your time, relax, and the TTS server will be on in about 3 minutes."
+        );
     }
 
     #[test]
     fn line_counts() {
         // lines_by_voice wins; without it, lines are Qwen's.
-        assert_eq!(status(json!({"state": "ready", "lines": 7})).stats_line, "Qwen 7  \u{b7}  Piper 0");
-        assert_eq!(status(json!({"state": "ready", "lines": 7, "lines_by_voice": {"piper": 3}})).stats_line, "Qwen 0  \u{b7}  Piper 3");
-        assert_eq!(status(json!({"state": "ready", "lines": 7, "lines_by_voice": null})).stats_line, "Qwen 7  \u{b7}  Piper 0");
-        assert_eq!(status(json!({"state": "ready", "cache_hits": 0})).stats_line, "Qwen 0  \u{b7}  Piper 0");
+        assert_eq!(
+            status(json!({"state": "ready", "lines": 7})).stats_line,
+            "Qwen 7  \u{b7}  Piper 0"
+        );
+        assert_eq!(
+            status(json!({"state": "ready", "lines": 7, "lines_by_voice": {"piper": 3}})).stats_line,
+            "Qwen 0  \u{b7}  Piper 3"
+        );
+        assert_eq!(
+            status(json!({"state": "ready", "lines": 7, "lines_by_voice": null})).stats_line,
+            "Qwen 7  \u{b7}  Piper 0"
+        );
+        assert_eq!(
+            status(json!({"state": "ready", "cache_hits": 0})).stats_line,
+            "Qwen 0  \u{b7}  Piper 0"
+        );
     }
 
     #[test]
     fn checking_is_grey() {
         let s = checking(WHO);
         assert_eq!(s.colour, StateColour::Grey);
-        assert_eq!(s.state_line, "Checking Kafka server...");
+        assert_eq!(s.state_line, "Checking TTS server...");
         assert_eq!(s.tray_tip, "True Kafka TTS: checking");
     }
 
     #[test]
     fn tray_tip_fits_windows() {
-        for colour in [StateColour::Green, StateColour::Amber, StateColour::Red, StateColour::Grey] {
+        for colour in [
+            StateColour::Green,
+            StateColour::Amber,
+            StateColour::Red,
+            StateColour::Grey,
+        ] {
             assert!(tray_tip(colour, Some(&json!({"state": "idle"}))).chars().count() <= 63);
         }
         assert_eq!(truncate_chars(&"x".repeat(80), 63).len(), 63);
@@ -631,18 +721,48 @@ mod tests {
     #[test]
     fn speaker_names_the_voice_that_answers() {
         let sp = |v: Value| speaker(Some(&v));
-        assert_eq!(speaker(None), Speaker { engine: "Backup voice".into(), colour: StateColour::Red });
-        assert_eq!(sp(json!({"state": "ready", "voice": "qwen"})), Speaker { engine: "Qwen 1.7B".into(), colour: StateColour::Green });
-        assert_eq!(sp(json!({"state": "Ready", "model_name": "LuxTTS Turbo"})).engine, "LuxTTS Turbo");
-        assert_eq!(sp(json!({"state": "ready", "model_name": ""})).engine, "Qwen 1.7B");
+        assert_eq!(
+            speaker(None),
+            Speaker {
+                engine: "Backup voice".into(),
+                colour: StateColour::Red
+            }
+        );
+        assert_eq!(
+            sp(json!({"state": "ready", "voice": "qwen"})),
+            Speaker {
+                engine: "Qwen3-TTS 1.7B".into(),
+                colour: StateColour::Green
+            }
+        );
+        assert_eq!(
+            sp(json!({"state": "Ready", "model_name": "LuxTTS Turbo"})).engine,
+            "LuxTTS Turbo"
+        );
+        assert_eq!(sp(json!({"state": "ready", "model_name": ""})).engine, "Qwen3-TTS 1.7B");
         for st in ["loading", "idle", "error"] {
-            assert_eq!(sp(json!({"state": st, "voice": "PIPER"})), Speaker { engine: "Piper CPU".into(), colour: StateColour::Amber });
+            assert_eq!(
+                sp(json!({"state": st, "voice": "PIPER"})),
+                Speaker {
+                    engine: "Piper CPU".into(),
+                    colour: StateColour::Amber
+                }
+            );
         }
         // A server with no voice: the line still goes to the bridge, which names nothing yet.
-        assert_eq!(sp(json!({"state": "error", "voice": "none"})), Speaker { engine: String::new(), colour: StateColour::Grey });
+        assert_eq!(
+            sp(json!({"state": "error", "voice": "none"})),
+            Speaker {
+                engine: String::new(),
+                colour: StateColour::Grey
+            }
+        );
         assert_eq!(live_status(None, 1, WHO).speaker.engine, "Backup voice");
         assert_eq!(checking(WHO).speaker.colour, StateColour::Grey);
-        assert_eq!(serde_json::to_value(speaker(None)).unwrap(), json!({"engine": "Backup voice", "colour": "red"}));
+        assert_eq!(
+            serde_json::to_value(speaker(None)).unwrap(),
+            json!({"engine": "Backup voice", "colour": "red"})
+        );
     }
 
     #[test]
@@ -665,8 +785,14 @@ mod tests {
         assert_eq!(clean_player_name("Uth\u{7}er\r\nthe\u{7F}Light"), "UthertheLight");
         assert_eq!(clean_player_name("Kel\nThuzad"), "KelThuzad");
         // At most 24 characters, cut without a trailing space or a split character.
-        assert_eq!(clean_player_name("Bolvar Fordragon the Lich King"), "Bolvar Fordragon the Lic");
-        assert_eq!(clean_player_name("aaaaaaaaaaaaaaaaaaaaaaa bcd"), "aaaaaaaaaaaaaaaaaaaaaaa");
+        assert_eq!(
+            clean_player_name("Bolvar Fordragon the Lich King"),
+            "Bolvar Fordragon the Lic"
+        );
+        assert_eq!(
+            clean_player_name("aaaaaaaaaaaaaaaaaaaaaaa bcd"),
+            "aaaaaaaaaaaaaaaaaaaaaaa"
+        );
         assert_eq!(clean_player_name(&"\u{00E9}".repeat(30)).chars().count(), 24);
         assert_eq!(clean_player_name(&"\u{1F600}".repeat(30)).chars().count(), 24);
         // Nothing left: empty (the greeting then says "there").
@@ -677,7 +803,13 @@ mod tests {
     #[test]
     fn bridge_summary_reads_the_newest_lines() {
         let none = bridge_summary(&[]);
-        assert_eq!(none, BridgeSummary { wow: "WoW: waiting".into(), last: "Last: none yet".into() });
+        assert_eq!(
+            none,
+            BridgeSummary {
+                wow: "WoW: waiting".into(),
+                last: "Last: none yet".into()
+            }
+        );
 
         let log = [
             "09:00:01Z [100] Kafka voice 0.12.2 loaded into C:\\Program Files\\World of Warcraft\\_retail_\\Wow.exe",
@@ -702,12 +834,21 @@ mod tests {
         ] {
             assert_eq!(bridge_summary(&[line]).last, "Last: none yet", "{line}");
         }
-        assert_eq!(bridge_summary(&["09:00:05Z [1] SAID   \"x\" ok"]).last, "Last: Kafka (09:00)");
+        assert_eq!(
+            bridge_summary(&["09:00:05Z [1] SAID   \"x\" ok"]).last,
+            "Last: Kafka (09:00)"
+        );
         // The app's own speak mode loading the voice is not WoW, even from a folder named WoW.
         let app = "09:00:01Z [7] Kafka voice 0.12.2 loaded into D:\\WoW\\KafkaTTS\\True Kafka TTS.exe";
         assert_eq!(bridge_summary(&[app]).wow, "WoW: waiting");
-        assert_eq!(bridge_summary(&["09:00:01Z [7] loaded into D:\\Games\\WoWClassic.EXE"]).wow, "WoW: voice loaded");
-        assert_eq!(bridge_summary(&["09:00:01Z [7] loaded into D:\\WoW\\WowLauncher.exe"]).wow, "WoW: waiting");
+        assert_eq!(
+            bridge_summary(&["09:00:01Z [7] loaded into D:\\Games\\WoWClassic.EXE"]).wow,
+            "WoW: voice loaded"
+        );
+        assert_eq!(
+            bridge_summary(&["09:00:01Z [7] loaded into D:\\WoW\\WowLauncher.exe"]).wow,
+            "WoW: waiting"
+        );
 
         // Only the last 80 lines count.
         let mut many = vec!["09:00:01Z [1] loaded into C:\\Games\\Wow.exe"];
@@ -729,7 +870,13 @@ mod tests {
         text.push_str("21:47:09Z [1] said \"Hi\" in 1s\r\n");
         std::fs::write(&log, text).unwrap();
         let s = read_bridge_summary(&log);
-        assert_eq!(s, BridgeSummary { wow: "WoW: waiting".into(), last: "Last: Kafka (21:47)".into() });
+        assert_eq!(
+            s,
+            BridgeSummary {
+                wow: "WoW: waiting".into(),
+                last: "Last: Kafka (21:47)".into()
+            }
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

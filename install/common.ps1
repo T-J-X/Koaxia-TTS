@@ -564,7 +564,7 @@ function Register-ServerTask([string]$Task, [string]$Pythonw, [string[]]$ServerA
         -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -StartWhenAvailable -Priority 4
     $principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited
     Register-ScheduledTask -TaskName $Task -Action $action -Settings $settings -Principal $principal `
-        -Description 'True Kafka TTS: the voice server (Qwen3-TTS and the Piper backup), started on demand.' -Force | Out-Null
+        -Description 'True Kafka TTS: the TTS server (Qwen3-TTS and the Piper backup), started on demand.' -Force | Out-Null
 }
 
 # Keeps the task from starting the server again (its 5-minute runs) while files are replaced or removed.
@@ -892,7 +892,7 @@ function Register-StudioTrayTask([string]$Task = 'KafkaTTS Tray', [string]$Exe, 
         -MultipleInstances IgnoreNew -Priority 7
     $principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited
     Register-ScheduledTask -TaskName $Task -Action $action -Trigger $trigger -Settings $settings -Principal $principal `
-        -Description 'True Kafka TTS: the app and its tray icon, hidden in the tray at logon; it starts the voice server.' -Force | Out-Null
+        -Description 'True Kafka TTS: the app and its tray icon, hidden in the tray at logon; it starts the TTS server.' -Force | Out-Null
 }
 
 # ---- Versions and updates -----------------------------------------------------------------------

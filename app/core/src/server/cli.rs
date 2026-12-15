@@ -49,13 +49,7 @@ const WITH_VALUE: &[&str] = &[
     // This one's own: the interpreter that runs kafka_server.py
     "--python",
 ];
-const FLAGS: &[&str] = &[
-    "--stub",
-    "--stub-fail",
-    "--worker",
-    "--no-stream",
-    "--verbose",
-];
+const FLAGS: &[&str] = &["--stub", "--stub-fail", "--worker", "--no-stream", "--verbose"];
 
 /// What the supervisor needs from its command line. `raw` is the server's own arguments (without
 /// `--python` and the script), from which the worker's are made.
@@ -148,13 +142,7 @@ pub fn parse(args: &[String], env_port: Option<&str>) -> Result<Args, String> {
         });
     };
     // The last one given wins, as argparse stores it.
-    let get = |name: &str| {
-        values
-            .iter()
-            .rev()
-            .find(|(n, _)| n == name)
-            .map(|(_, v)| v.clone())
-    };
+    let get = |name: &str| values.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v.clone());
     let flag = |name: &str| flags.iter().any(|f| f == name);
     let float = |name: &str| -> Result<Option<f64>, String> {
         get(name)
@@ -311,19 +299,9 @@ fn drop_options(argv: &[String], names: &[&str]) -> Vec<String> {
 /// `worker_command`: the worker's command line, this server's own options without those that are the
 /// supervisor's.
 pub fn worker_command(argv: &[String], script: &str, python: &str) -> Vec<String> {
-    let kept = drop_options(
-        argv,
-        &["--piper", "--port", "--log", "--parent-pid", "--host"],
-    );
-    let mut out = vec![
-        python.to_string(),
-        script.to_string(),
-        "--worker".to_string(),
-    ];
-    out.extend(
-        kept.into_iter()
-            .filter(|a| a.split('=').next() != Some("--worker")),
-    );
+    let kept = drop_options(argv, &["--piper", "--port", "--log", "--parent-pid", "--host"]);
+    let mut out = vec![python.to_string(), script.to_string(), "--worker".to_string()];
+    out.extend(kept.into_iter().filter(|a| a.split('=').next() != Some("--worker")));
     out
 }
 
@@ -353,12 +331,7 @@ pub fn replace_worker_voice_args(
         drop.push("--idle-unload-minutes");
     }
     if !preserve_sampling {
-        drop.extend([
-            "--temperature",
-            "--top-k",
-            "--top-p",
-            "--repetition-penalty",
-        ]);
+        drop.extend(["--temperature", "--top-k", "--top-p", "--repetition-penalty"]);
     }
     let mut out = drop_options(argv, &drop);
     out.extend([
@@ -489,9 +462,7 @@ mod tests {
             "0",
         ]);
         let out = replace_worker_model_args(&argv, "new_lux", "luxtts");
-        assert!(
-            !out.contains(&"old_dir".to_string()) && !out.contains(&"--backend=qwen".to_string())
-        );
+        assert!(!out.contains(&"old_dir".to_string()) && !out.contains(&"--backend=qwen".to_string()));
         assert_eq!(
             out[out.len() - 4..],
             s(&["--checkpoint", "new_lux", "--backend", "luxtts"])
@@ -562,38 +533,20 @@ mod tests {
         assert_eq!(a.raw, s(&["--stub", "--port", "0", "--seed", "9"]));
         assert_eq!((a.port, a.seed, a.stub), (0, Some(9), true));
         assert_eq!(a.lexicon, PathBuf::from("srv/lexicon.txt"));
-        assert_eq!(
-            parse(&s(&["k.py", "--stub"]), Some("5000")).unwrap().port,
-            5000
-        );
-        assert_eq!(
-            parse(&s(&["k.py", "--stub"]), None).unwrap().port,
-            DEFAULT_PORT
-        );
+        assert_eq!(parse(&s(&["k.py", "--stub"]), Some("5000")).unwrap().port, 5000);
+        assert_eq!(parse(&s(&["k.py", "--stub"]), None).unwrap().port, DEFAULT_PORT);
         for (bad, why) in [
             (vec!["k.py"], "--checkpoint is required"),
-            (
-                vec!["k.py", "--stub", "--host", "0.0.0.0"],
-                "only listens on this PC",
-            ),
+            (vec!["k.py", "--stub", "--host", "0.0.0.0"], "only listens on this PC"),
             (
                 vec!["k.py", "--stub", "--piper", "/no/such.onnx"],
                 "--piper: no such file",
             ),
             (vec!["k.py", "--stub", "--top-p", "1.5"], "--top-p"),
-            (
-                vec!["k.py", "--stub", "--temperature", "0"],
-                "--temperature",
-            ),
+            (vec!["k.py", "--stub", "--temperature", "0"], "--temperature"),
             (vec!["k.py", "--stub", "--seed", "x"], "invalid int value"),
-            (
-                vec!["k.py", "--stub", "--consistency", "wild"],
-                "invalid choice",
-            ),
-            (
-                vec!["k.py", "--stub", "--idle-unload-minutes", "-1"],
-                "negative",
-            ),
+            (vec!["k.py", "--stub", "--consistency", "wild"], "invalid choice"),
+            (vec!["k.py", "--stub", "--idle-unload-minutes", "-1"], "negative"),
             (vec!["k.py", "--stub", "--frobnicate"], "unrecognized"),
             (vec!["k.py", "--stub", "--port"], "expected one argument"),
             (
@@ -612,9 +565,7 @@ mod tests {
     #[test]
     fn command_lines_split_as_windows_splits_them() {
         assert_eq!(
-            split_command_line(
-                r#""C:\Kafka TTS\server\kafka_server.py" --checkpoint "C:\m x" --port 41729"#
-            ),
+            split_command_line(r#""C:\Kafka TTS\server\kafka_server.py" --checkpoint "C:\m x" --port 41729"#),
             s(&[
                 r"C:\Kafka TTS\server\kafka_server.py",
                 "--checkpoint",

@@ -27,11 +27,7 @@ impl Gate {
         let mut open = self.open.lock().unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         while !*open && Instant::now() < deadline {
-            open = self
-                .cv
-                .wait_timeout(open, Duration::from_millis(50))
-                .unwrap()
-                .0;
+            open = self.cv.wait_timeout(open, Duration::from_millis(50)).unwrap().0;
         }
     }
 }
@@ -61,8 +57,7 @@ impl FakeHf {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let seen: Arc<Mutex<Vec<String>>> = Arc::default();
-        let route: Arc<Mutex<Route>> =
-            Arc::new(Mutex::new(Arc::new(|_: &str| Answer::Status(404))));
+        let route: Arc<Mutex<Route>> = Arc::new(Mutex::new(Arc::new(|_: &str| Answer::Status(404))));
         let (seen2, route2) = (seen.clone(), route.clone());
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
@@ -116,9 +111,7 @@ fn answer(stream: TcpStream, seen: &Mutex<Vec<String>>, route: &Mutex<Route>) {
         Answer::Status(code) => out
             .write_all(head(code, 2, "").as_bytes())
             .and_then(|()| out.write_all(b"{}")),
-        Answer::Redirect(to) => {
-            out.write_all(head(302, 0, &format!("Location: {to}\r\n")).as_bytes())
-        }
+        Answer::Redirect(to) => out.write_all(head(302, 0, &format!("Location: {to}\r\n")).as_bytes()),
         Answer::Slow { first, rest, gate } => out
             .write_all(head(200, first.len() + rest.len(), "").as_bytes())
             .and_then(|()| out.write_all(&first))
@@ -135,10 +128,7 @@ fn ok_json(v: &Json) -> Answer {
 }
 
 fn siblings(files: &[(&str, i64)]) -> Json {
-    Json::obj().with(
-        "siblings",
-        Json::Array(files.iter().map(|(n, s)| sib(n, *s)).collect()),
-    )
+    Json::obj().with("siblings", Json::Array(files.iter().map(|(n, s)| sib(n, *s)).collect()))
 }
 
 /// Sets a test hook (the caller holds the hooks' lock).
@@ -205,11 +195,7 @@ fn hf_download_security_locking_progress_and_cancel() {
     hf.route(|_| ok_json(&siblings(&[("../../etc/passwd", 10)])));
     let (status, payload) = mm.start_hf_download("owner/traversal-test");
     assert_eq!(status, 400);
-    assert!(
-        str_of(&payload, "error")
-            .to_lowercase()
-            .contains("traversal")
-    );
+    assert!(str_of(&payload, "error").to_lowercase().contains("traversal"));
     assert_eq!(hf.seen(), ["/api/models/owner/traversal-test?blobs=true"]);
 
     // HTTP 403 for the details: gated.
@@ -249,10 +235,7 @@ fn hf_download_security_locking_progress_and_cancel() {
     let gate2 = gate.clone();
     hf.route(move |path| {
         if path.starts_with("/api/models/") {
-            ok_json(&siblings(&[
-                ("config.json", 10),
-                ("model.safetensors", 2 << 20),
-            ]))
+            ok_json(&siblings(&[("config.json", 10), ("model.safetensors", 2 << 20)]))
         } else if path.ends_with("config.json") {
             Answer::Ok(br#"{"tts_model_type":"base"}"#.to_vec())
         } else {
@@ -335,14 +318,10 @@ fn hf_download_security_locking_progress_and_cancel() {
     assert!(
         installed
             .iter()
-            .any(|x| str_of(x, "repo") == "owner/good-qwen"
-                && str_of(x, "runtime_support") == "native_qwen")
+            .any(|x| str_of(x, "repo") == "owner/good-qwen" && str_of(x, "runtime_support") == "native_qwen")
     );
     let good = mm.models_dir().join("owner--good-qwen");
-    assert_eq!(
-        fs::read(good.join("model.safetensors")).unwrap(),
-        b"modelweights"
-    );
+    assert_eq!(fs::read(good.join("model.safetensors")).unwrap(), b"modelweights");
     assert_eq!(part_files(&good), Vec::<PathBuf>::new());
     assert!(!good.join(".kafka_downloading").exists());
     assert!(!good.join("README.md").exists() && !good.join(".gitattributes").exists());
@@ -389,10 +368,7 @@ fn hf_download_of_a_gated_repo_says_it_needs_a_login() {
     let (status, body) = mm.start_hf_download("owner/gated-tts");
     assert_eq!(status, 403);
     assert_eq!(body, GatedModelError::new("owner/gated-tts", "").payload());
-    assert_eq!(
-        str_of(&body, "url"),
-        "https://huggingface.co/owner/gated-tts"
-    );
+    assert_eq!(str_of(&body, "url"), "https://huggingface.co/owner/gated-tts");
     assert!(str_of(&body, "error").contains("needs a Hugging Face login"));
     assert_eq!(hf.seen(), ["/api/models/owner/gated-tts?blobs=true"]);
     assert!(!mm.models_dir().join("owner--gated-tts").exists());
@@ -490,10 +466,7 @@ fn a_catalog_download_calls_on_ready() {
     wait_until("the download", || !downloading(&mm));
     let lux = mm.user_folder(&spec("luxtts"));
     assert_eq!(mm.resolve_path(&spec("luxtts")), Some(lux.clone()));
-    assert_eq!(
-        fs::read(lux.join("vocoder").join("vocos.bin")).unwrap(),
-        b"vocos.bin"
-    );
+    assert_eq!(fs::read(lux.join("vocoder").join("vocos.bin")).unwrap(), b"vocos.bin");
     assert!(!lux.join("extra.bin").exists());
     let row = mm
         .list_models()
@@ -544,9 +517,7 @@ fn search_scores_results_and_fails_offline() {
     .unwrap();
     assert_eq!(
         hf.seen(),
-        [
-            "/api/models?pipeline_tag=text-to-speech&sort=downloads&direction=-1&limit=10&search=qwen+tts&full=true"
-        ]
+        ["/api/models?pipeline_tag=text-to-speech&sort=downloads&direction=-1&limit=10&search=qwen+tts&full=true"]
     );
     assert_eq!(results.len(), 2);
     assert_eq!(
@@ -588,10 +559,7 @@ fn search_scores_results_and_fails_offline() {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         l.local_addr().unwrap().port()
     };
-    set_env(
-        "KAFKA_TTS_TEST_HF_ENDPOINT",
-        &format!("http://127.0.0.1:{closed}"),
-    );
+    set_env("KAFKA_TTS_TEST_HF_ENDPOINT", &format!("http://127.0.0.1:{closed}"));
     let err = search_hf_models("qwen", &hw, 5, &BTreeSet::new(), None, None, 0).unwrap_err();
     assert_eq!(err.type_name(), "URLError");
     assert!(err.to_string().starts_with("<urlopen error "), "{err}");

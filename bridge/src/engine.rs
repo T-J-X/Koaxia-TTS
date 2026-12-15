@@ -61,7 +61,10 @@ fn settings(token: &ISpObjectToken) -> Settings {
     if let Some(host) = token_string(token, w!("ServerHost")) {
         server.host = host;
     }
-    if let Some(port) = token_dword(token, w!("ServerPort")).and_then(|p| u16::try_from(p).ok()).filter(|p| *p > 0) {
+    if let Some(port) = token_dword(token, w!("ServerPort"))
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|p| *p > 0)
+    {
         server.port = port;
     }
     if let Some(ms) = token_dword(token, w!("FirstAudioMs")).filter(|ms| *ms >= 500) {
@@ -86,38 +89,58 @@ fn group() -> &'static Mutex<Group> {
 /// most once every 30 s. Returns at once; the check runs on a thread of its own.
 pub fn wake_server(settings: &Settings) {
     static LAST: AtomicU64 = AtomicU64::new(0);
-    let Some(command) = settings.start_command.clone() else { return };
+    let Some(command) = settings.start_command.clone() else {
+        return;
+    };
     let now = log::start().elapsed().as_millis() as u64 + 1;
     let last = LAST.load(Ordering::Relaxed);
     if last != 0 && now.saturating_sub(last) < 30_000 {
         return;
     }
-    if LAST.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+    if LAST
+        .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+        .is_err()
+    {
         return;
     }
     let server = settings.server.clone();
-    let _ = std::thread::Builder::new().name("kafka server start".into()).spawn(move || {
-        if client::reachable(&server) {
-            return;
-        }
-        let mut line: Vec<u16> = command.encode_utf16().chain(Some(0)).collect();
-        let startup = STARTUPINFOW { cb: size_of::<STARTUPINFOW>() as u32, ..Default::default() };
-        let mut info = PROCESS_INFORMATION::default();
-        let started = unsafe {
-            CreateProcessW(PCWSTR::null(), Some(PWSTR(line.as_mut_ptr())), None, None, false, CREATE_NO_WINDOW, None,
-                           PCWSTR::null(), &startup, &mut info)
-        };
-        match started {
-            Ok(()) => {
-                log::write(&format!("server not running: started it ({command})"));
-                unsafe {
-                    let _ = CloseHandle(info.hThread);
-                    let _ = CloseHandle(info.hProcess);
-                }
+    let _ = std::thread::Builder::new()
+        .name("kafka server start".into())
+        .spawn(move || {
+            if client::reachable(&server) {
+                return;
             }
-            Err(e) => log::write(&format!("server not running, and could not start it ({command}): {e}")),
-        }
-    });
+            let mut line: Vec<u16> = command.encode_utf16().chain(Some(0)).collect();
+            let startup = STARTUPINFOW {
+                cb: size_of::<STARTUPINFOW>() as u32,
+                ..Default::default()
+            };
+            let mut info = PROCESS_INFORMATION::default();
+            let started = unsafe {
+                CreateProcessW(
+                    PCWSTR::null(),
+                    Some(PWSTR(line.as_mut_ptr())),
+                    None,
+                    None,
+                    false,
+                    CREATE_NO_WINDOW,
+                    None,
+                    PCWSTR::null(),
+                    &startup,
+                    &mut info,
+                )
+            };
+            match started {
+                Ok(()) => {
+                    log::write(&format!("server not running: started it ({command})"));
+                    unsafe {
+                        let _ = CloseHandle(info.hThread);
+                        let _ = CloseHandle(info.hProcess);
+                    }
+                }
+                Err(e) => log::write(&format!("server not running, and could not start it ({command}): {e}")),
+            }
+        });
 }
 
 /// SAPI's site as the client's audio sink, with the line's volume applied.
@@ -153,7 +176,11 @@ impl AudioSink for SiteSink<'_> {
             return write_samples(self.site, samples);
         }
         self.scratch.clear();
-        self.scratch.extend(samples.iter().map(|&s| (s as f32 * self.gain).round().clamp(-32768.0, 32767.0) as i16));
+        self.scratch.extend(
+            samples
+                .iter()
+                .map(|&s| (s as f32 * self.gain).round().clamp(-32768.0, 32767.0) as i16),
+        );
         let scratch = std::mem::take(&mut self.scratch);
         let ok = write_samples(self.site, &scratch);
         self.scratch = scratch;
@@ -169,7 +196,10 @@ pub struct Engine {
 
 impl Engine {
     pub fn new() -> Self {
-        Engine { token: Mutex::new(None), settings: Mutex::new(None) }
+        Engine {
+            token: Mutex::new(None),
+            settings: Mutex::new(None),
+        }
     }
 }
 
@@ -187,7 +217,11 @@ impl ISpObjectWithToken_Impl for Engine_Impl {
     }
 
     fn GetObjectToken(&self) -> Result<ISpObjectToken> {
-        self.token.lock().map_err(|_| E_FAIL)?.clone().ok_or_else(|| E_POINTER.into())
+        self.token
+            .lock()
+            .map_err(|_| E_FAIL)?
+            .clone()
+            .ok_or_else(|| E_POINTER.into())
     }
 }
 
@@ -204,15 +238,22 @@ unsafe fn fragments(mut fragment: *const SPVTEXTFRAG) -> Vec<Frag> {
             String::from_utf16_lossy(units)
         };
         let action = state.eAction;
-        out.push(if action == SPVA_Speak || action == SPVA_SpellOut || action == SPVA_Pronounce {
-            Frag::Speak { text: text(), rate: state.RateAdj, volume: state.Volume.min(100), pitch: state.PitchAdj.MiddleAdj }
-        } else if action == SPVA_Silence {
-            Frag::Silence(state.SilenceMSecs)
-        } else if action == SPVA_Bookmark {
-            Frag::Bookmark(text())
-        } else {
-            Frag::Other
-        });
+        out.push(
+            if action == SPVA_Speak || action == SPVA_SpellOut || action == SPVA_Pronounce {
+                Frag::Speak {
+                    text: text(),
+                    rate: state.RateAdj,
+                    volume: state.Volume.min(100),
+                    pitch: state.PitchAdj.MiddleAdj,
+                }
+            } else if action == SPVA_Silence {
+                Frag::Silence(state.SilenceMSecs)
+            } else if action == SPVA_Bookmark {
+                Frag::Bookmark(text())
+            } else {
+                Frag::Other
+            },
+        );
         fragment = frag.pNext;
     }
     out
@@ -220,7 +261,11 @@ unsafe fn fragments(mut fragment: *const SPVTEXTFRAG) -> Vec<Frag> {
 
 fn preview(text: &str) -> String {
     let short: String = text.chars().take(60).collect();
-    if short.len() < text.len() { format!("{short:?}...") } else { format!("{short:?}") }
+    if short.len() < text.len() {
+        format!("{short:?}...")
+    } else {
+        format!("{short:?}")
+    }
 }
 
 impl Engine_Impl {
@@ -234,8 +279,18 @@ impl Engine_Impl {
                 wake_server(&settings);
                 Ok(())
             }
-            Plan::Delegate { voice, speaker, pitch, volume, parts } => {
-                let options = fallback::Options { prefix: Some(format!("{{sp:{speaker}}} ")), pitch, volume };
+            Plan::Delegate {
+                voice,
+                speaker,
+                pitch,
+                volume,
+                parts,
+            } => {
+                let options = fallback::Options {
+                    prefix: Some(format!("{{sp:{speaker}}} ")),
+                    pitch,
+                    volume,
+                };
                 match fallback::find_voice(&voice) {
                     Some(token_id) => {
                         let attempt = fallback::speak(&token_id, &parts, &options, site);
@@ -246,10 +301,14 @@ impl Engine_Impl {
                                 log::write(&format!("{voice:?} broke off a hidden line: {e}"));
                                 return Ok(());
                             }
-                            Some(e) => log::write(&format!("could not hand a line to {voice:?}: {e}; saying it as Kafka")),
+                            Some(e) => {
+                                log::write(&format!("could not hand a line to {voice:?}: {e}; saying it as Kafka"))
+                            }
                         }
                     }
-                    None => log::write(&format!("no voice named {voice:?} for a hidden line; saying it as Kafka")),
+                    None => log::write(&format!(
+                        "no voice named {voice:?} for a hidden line; saying it as Kafka"
+                    )),
                 }
                 self.say(&settings, &parts, volume, base_rate, base_volume, site);
                 Ok(())
@@ -263,7 +322,15 @@ impl Engine_Impl {
 
     /// Says the parts through the server; from the first run it cannot reach on, through the
     /// fallback voice.
-    fn say(&self, settings: &Settings, parts: &[Part], volume: u32, base_rate: i32, base_volume: u32, site: &ISpTTSEngineSite) {
+    fn say(
+        &self,
+        settings: &Settings,
+        parts: &[Part],
+        volume: u32,
+        base_rate: i32,
+        base_volume: u32,
+        site: &ISpTTSEngineSite,
+    ) {
         for (index, part) in parts.iter().enumerate() {
             if aborted(site) {
                 return;
@@ -280,13 +347,22 @@ impl Engine_Impl {
                     if run.text.trim().is_empty() {
                         continue;
                     }
-                    let gain = base_volume as f32 / 100.0 * run.volume.min(100) as f32 / 100.0 * volume.min(100) as f32 / 100.0;
-                    let mut sink = SiteSink { site, gain, scratch: Vec::new() };
+                    let gain = base_volume as f32 / 100.0 * run.volume.min(100) as f32 / 100.0 * volume.min(100) as f32
+                        / 100.0;
+                    let mut sink = SiteSink {
+                        site,
+                        gain,
+                        scratch: Vec::new(),
+                    };
                     let started = Instant::now();
                     match client::speak(&settings.server, &run.text, base_rate + run.rate, &mut sink) {
                         Outcome::Completed { samples, first_audio } => log::write(&format!(
                             "said {} in {:.0?} (first audio after {:.0?}, {:.1} s of speech)",
-                            preview(&run.text), started.elapsed(), first_audio, samples as f32 / SAMPLE_RATE as f32)),
+                            preview(&run.text),
+                            started.elapsed(),
+                            first_audio,
+                            samples as f32 / SAMPLE_RATE as f32
+                        )),
                         Outcome::Aborted => return,
                         Outcome::Failed(why) => {
                             log::write(&format!("{} broke off: {why}", preview(&run.text)));
@@ -296,14 +372,27 @@ impl Engine_Impl {
                             wake_server(settings);
                             let rest: Vec<Part> = parts[index..].to_vec();
                             let Some(token_id) = settings.fallback_token.as_deref() else {
-                                log::write(&format!("server unavailable ({why}); no fallback voice set: {} not said", preview(&run.text)));
+                                log::write(&format!(
+                                    "server unavailable ({why}); no fallback voice set: {} not said",
+                                    preview(&run.text)
+                                ));
                                 return;
                             };
-                            let options = fallback::Options { prefix: None, pitch: 0, volume };
+                            let options = fallback::Options {
+                                prefix: None,
+                                pitch: 0,
+                                volume,
+                            };
                             let attempt = fallback::speak(token_id, &rest, &options, site);
                             match attempt.error {
-                                None => log::write(&format!("server unavailable ({why}): said {} with the fallback voice", preview(&run.text))),
-                                Some(e) => log::write(&format!("server unavailable ({why}), and the fallback voice failed after {} bytes: {e}", attempt.written)),
+                                None => log::write(&format!(
+                                    "server unavailable ({why}): said {} with the fallback voice",
+                                    preview(&run.text)
+                                )),
+                                Some(e) => log::write(&format!(
+                                    "server unavailable ({why}), and the fallback voice failed after {} bytes: {e}",
+                                    attempt.written
+                                )),
                             }
                             return;
                         }
@@ -315,8 +404,14 @@ impl Engine_Impl {
 }
 
 impl ISpTTSEngine_Impl for Engine_Impl {
-    fn Speak(&self, _flags: u32, _format: *const GUID, _wave: *const WAVEFORMATEX, fragments_list: *const SPVTEXTFRAG,
-             site: Ref<ISpTTSEngineSite>) -> Result<()> {
+    fn Speak(
+        &self,
+        _flags: u32,
+        _format: *const GUID,
+        _wave: *const WAVEFORMATEX,
+        fragments_list: *const SPVTEXTFRAG,
+        site: Ref<ISpTTSEngineSite>,
+    ) -> Result<()> {
         let site = site.ok()?.clone();
         match catch_unwind(AssertUnwindSafe(|| {
             let frags = unsafe { fragments(fragments_list) };
@@ -330,8 +425,13 @@ impl ISpTTSEngine_Impl for Engine_Impl {
         }
     }
 
-    fn GetOutputFormat(&self, _target_format: *const GUID, _target_wave: *const WAVEFORMATEX, output_format: *mut GUID,
-                       output_wave: *mut *mut WAVEFORMATEX) -> Result<()> {
+    fn GetOutputFormat(
+        &self,
+        _target_format: *const GUID,
+        _target_wave: *const WAVEFORMATEX,
+        output_format: *mut GUID,
+        output_wave: *mut *mut WAVEFORMATEX,
+    ) -> Result<()> {
         if output_format.is_null() || output_wave.is_null() {
             return Err(E_POINTER.into());
         }

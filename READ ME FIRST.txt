@@ -94,7 +94,7 @@ tray icon next to the clock are the same program. Since Alpha 0.13.0 it is a
 native program (its window is drawn by Microsoft Edge WebView2) instead of
 the old PowerShell window; same tabs, same look. Left-click the tray icon
 (or Start menu > Kafka voice > True Kafka TTS) to open the window; that also
-starts the voice server if it is not running. Closing the window with X only
+starts the TTS server if it is not running. Closing the window with X only
 hides it to the tray.
 
 The tray icon shows whether the voice works (click the ^ arrow if it is
@@ -108,7 +108,7 @@ Right-click it for the menu: Open, Test voice, Start or Restart server, Free
 VRAM now, Check for updates, Run Kafka Doctor, Open logs folder, Quit True
 Kafka TTS.
 
-Quit closes True Kafka TTS AND stops the voice server and the model:
+Quit closes True Kafka TTS AND stops the TTS server and the model:
 nothing stays in Task Manager and the graphics memory is freed. Until you
 open True Kafka TTS again nothing starts the server, so WoW uses the backup
 voice. If WoW is running, it asks first (tick "Don't ask again" to skip that).
