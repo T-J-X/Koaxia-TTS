@@ -224,3 +224,77 @@ def test_the_worker_gives_an_engine_its_own_rules_on_top_of_the_shared_lexicon(t
     plain_engine = engines.Engine(**{**engines.all_engines(env={})[0].__dict__, "prosody": "plain"})
     assert kafka_server.startup_prosody(args, plain_engine).tempo == 1.0
     assert kafka_server.startup_prosody(args, engines.all_engines(env={})[0]).tempo == clone.tempo
+
+
+def test_the_gpt_sovits_worked_example_in_the_guide_runs(tmp_path):
+    """docs/ADD_AN_ENGINE.md's worked example, taken from the guide as it stands: its engine.json is a good one
+    with the owner's settings, and its sovits_backend.py says lines through a stand-in GPT-SoVITS api_v2 server
+    (POST /tts, a 32 kHz WAV back) at 24 kHz in whole frames, and fails to load when no server is there."""
+    import io
+    import re
+    import threading
+    import wave
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    import numpy as np
+    from kafkatts.httpd import Service
+    from kafkatts.pacing import SAMPLES_PER_FRAME
+    from kafkatts.textnorm import LexiconFile
+
+    guide = (ROOT / "docs" / "ADD_AN_ENGINE.md").read_text(encoding="utf-8")
+    example = guide.split("## Worked example: GPT-SoVITS v2 Pro", 1)[1].split("\n## ", 1)[0]
+    folder = tmp_path / "sovits"
+    folder.mkdir()
+    (folder / "engine.json").write_text(re.search(r"```json\n(.*?)```", example, re.S).group(1), encoding="utf-8")
+    (folder / "sovits_backend.py").write_text(re.search(r"```python\n(.*?)```", example, re.S).group(1),
+                                              encoding="utf-8")
+    (folder / "lexicon.txt").write_text("breakroom = break room\n", encoding="utf-8")
+    (engine,) = engines.all_engines(tmp_path, env={})
+    assert (engine.id, engine.prosody, engine.enabled, engines.is_installed(engine)) == ("sovits", "plain", True, True)
+    assert engine.text_rules == ("initials", "plain_punctuation", "split_at_periods")
+    cls = engines.backend_class(engine)
+    module = sys.modules[cls.__module__]
+    assert (module.HOST, module.PORT, module.SETTINGS["text_split_method"]) == ("127.0.0.1", 9880, "cut4")
+
+    asked = []
+
+    class Tts(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            asked.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as w:
+                w.setnchannels(1), w.setsampwidth(2), w.setframerate(32000)
+                w.writeframes((np.sin(np.arange(48000) / 10.0) * 8000).astype("<i2").tobytes())  # 1.5 s
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Content-Length", str(len(buf.getvalue())))
+            self.end_headers()
+            self.wfile.write(buf.getvalue())
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Tts)
+    module.PORT = server.server_address[1] + 1 if server.server_address[1] < 65535 else 1  # nothing there yet
+    backend = cls(str(engine.weights), ref_audio="refs/primary.wav", ref_text="Its transcript.")
+    with pytest.raises(RuntimeError, match="no GPT-SoVITS api_v2 server"):
+        backend.load()
+    module.PORT = server.server_address[1]
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    try:
+        backend.ensure_loaded(background=False)
+        assert backend.state == "ready"
+        shared = tmp_path / "lexicon.txt"
+        shared.write_text("ty = thank you\n", encoding="utf-8")
+        service = Service(backend, LexiconFile(shared), text_rules=engine.text_rules,
+                          engine_lexicon=LexiconFile(engine.lexicon))
+        out = []
+        info = service.speak("ty LGD: breakroom now! Go.", 0, out.append)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert [path for path, _ in asked] == ["/tts", "/tts"]
+    assert [body["text"] for _, body in asked] == ["thank you L G D, break room now.", "Go."]
+    assert (asked[0][1]["ref_audio_path"], asked[0][1]["prompt_text"]) == ("refs/primary.wav", "Its transcript.")
+    frames = 2 * -(-36000 // SAMPLES_PER_FRAME)  # 1.5 s at 24 kHz, padded to whole frames, twice
+    assert info["frames"] == frames and sum(len(b) for b in out) > frames * SAMPLES_PER_FRAME * 2

@@ -180,7 +180,9 @@ Measure on the PC Kafka runs on, with WoW running if you want the numbers you wi
 
 ## GPT-SoVITS v2 Pro: what goes where
 
-The owner has GPT-SoVITS v2 Pro running on their PC already. To bring it in:
+The owner has GPT-SoVITS v2 Pro running on their PC already. The quickest way in is the worked example below:
+GPT-SoVITS keeps running as its own server and the engine forwards each line to it. To run it inside Kafka's
+worker instead:
 
 | What | Where |
 |---|---|
@@ -204,6 +206,179 @@ What to check:
 5. Its licence (Step 5) and its weights' licence.
 6. VRAM and latency with WoW running (Step 6), and whether it unloads cleanly: press **Free VRAM now** in the Models
    tab and check the GPU memory comes back.
+
+## Worked example: GPT-SoVITS v2 Pro
+
+Here GPT-SoVITS keeps running on its own, as its `api_v2.py` server (`POST /tts`, by default on `127.0.0.1:9880`),
+with the model and its packages in its own install. The engine is three small files that forward each sentence to
+it. Nothing of GPT-SoVITS goes into the kit, and its Python and PyTorch can be whatever it needs.
+
+### The folder: `server/engines/sovits/`
+
+`engine.json`:
+
+```json
+{
+  "id": "sovits",
+  "name": "GPT-SoVITS v2 Pro",
+  "badge": "SOVITS",
+  "tagline": "Kafka through the GPT-SoVITS server on this PC (127.0.0.1:9880).",
+  "size_gb": 0,
+  "vram_gb": 0,
+  "speed_hint": "",
+  "module": "sovits_backend",
+  "class": "SovitsBackend",
+  "weights": ".",
+  "required_files": ["sovits_backend.py"],
+  "text_rules": ["initials", "plain_punctuation", "split_at_periods"],
+  "lexicon": "lexicon.txt",
+  "prosody": "plain",
+  "enabled": true
+}
+```
+
+- `"prosody": "plain"`: the voice is trained on Kafka, so the worker leaves its pacing and tone alone.
+- `"text_rules"`: from the owner's trial, GPT-SoVITS reads best with commas and periods only (colons and dashes
+  become commas), initials spaced out with a comma after them ("LGD" becomes "L G D,"), and each sentence said on
+  its own.
+- `"lexicon": "lexicon.txt"`: a lexicon of this engine's own, for the compound words it runs together, one per line:
+
+  ```
+  breakroom = break room
+  ```
+
+  The shared `server/lexicon.txt` (names, chat shorthand) applies first, as for every voice.
+- `"weights": "."` and `"required_files": ["sovits_backend.py"]`: the model is not in this folder, so the card says
+  **USE MODEL** once the backend file is there. `size_gb` and `vram_gb` stay 0: the GPT-SoVITS server holds both.
+
+`sovits_backend.py`:
+
+```python
+"""GPT-SoVITS v2 Pro as an engine: each sentence goes to the GPT-SoVITS api_v2 server on this PC, which holds
+the model; its audio comes back as a WAV file and goes on to Kafka's worker at 24 kHz."""
+
+from __future__ import annotations
+
+import io
+import json
+import socket
+import time
+import urllib.request
+import wave
+from typing import Optional
+
+import numpy as np
+
+from kafkatts.backends import Backend
+from kafkatts.pacing import FRAME_RATE, SAMPLES_PER_FRAME, Cancelled
+from kafkatts.supervisor import resample
+
+HOST, PORT = "127.0.0.1", 9880  # api_v2.py's defaults
+# The primary reference sets the pacing; PRIMARY_TEXT must be its exact transcript. A clip of about 6 s gives a
+# snappier cadence. None: the clip and transcript the worker gives every engine (Kafka's, in refs/).
+PRIMARY_REF: Optional[str] = None
+PRIMARY_TEXT: Optional[str] = None
+# Clips for the timbre. GPT-SoVITS uses their mean, so their order barely matters.
+AUX_REFS: list[str] = []
+SETTINGS = {
+    "text_lang": "en", "prompt_lang": "en",
+    "text_split_method": "cut4",  # cut4 splits at "."; cut3 splits only at the Chinese full stop
+    "speed_factor": 0.95, "fragment_interval": 0.3,
+    "top_k": 15, "top_p": 0.85, "temperature": 0.85, "repetition_penalty": 1.35,
+    "parallel_infer": False, "media_type": "wav", "streaming_mode": False,
+}
+CHUNK = 4 * SAMPLES_PER_FRAME  # emit a third of a second at a time
+
+
+class SovitsBackend(Backend):
+    name = "GPT-SoVITS v2 Pro"
+
+    def __init__(self, checkpoint: str, ref_audio: Optional[str] = None, ref_text: Optional[str] = None,
+                 device: str = "cuda:0", seed: Optional[int] = 1234) -> None:
+        super().__init__()
+        self.ref_audio = PRIMARY_REF or ref_audio
+        self.ref_text = PRIMARY_TEXT if PRIMARY_REF else (ref_text or "")
+        self.seed = seed
+
+    def load(self) -> None:
+        # The model lives in the GPT-SoVITS server. If it is not running, say so now: /health shows the error and
+        # Piper speaks until the worker tries again.
+        try:
+            socket.create_connection((HOST, PORT), timeout=2).close()
+        except OSError as exc:
+            raise RuntimeError(f"no GPT-SoVITS api_v2 server on {HOST}:{PORT} ({exc})") from exc
+
+    def say(self, text, emit, playback=1.0, banked_s=0.0, alive=None, max_wait_s=None) -> dict:
+        with self.lock:
+            t0 = time.perf_counter()
+            body = dict(SETTINGS, text=text, ref_audio_path=self.ref_audio, prompt_text=self.ref_text,
+                        aux_ref_audio_paths=AUX_REFS, seed=-1 if self.seed is None else self.seed)
+            request = urllib.request.Request(f"http://{HOST}:{PORT}/tts", data=json.dumps(body).encode("utf-8"),
+                                             headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(request, timeout=60) as reply:  # an error here: Piper says the line
+                data = reply.read()
+            with wave.open(io.BytesIO(data)) as w:  # 16-bit PCM, 32 kHz from v2 Pro
+                rate, channels = w.getframerate(), w.getnchannels()
+                pcm = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(np.float32) / 32768.0
+            if channels > 1:
+                pcm = pcm.reshape(-1, channels).mean(axis=1)
+            audio = resample(pcm, rate)  # to 24 kHz
+            audio = np.pad(audio, (0, -len(audio) % SAMPLES_PER_FRAME))  # whole 80 ms frames
+            first_audio_ms = int((time.perf_counter() - t0) * 1000)
+            for start in range(0, len(audio), CHUNK):
+                if alive is not None and not alive():
+                    raise Cancelled()
+                emit(audio[start:start + CHUNK])
+            frames = len(audio) // SAMPLES_PER_FRAME
+            elapsed = max(time.perf_counter() - t0, 1e-6)
+            self.speed.add(frames, elapsed)
+            return {"frames": frames, "first_audio_ms": first_audio_ms, "stopped": True,
+                    "speed": frames / FRAME_RATE / elapsed}
+
+    def release(self) -> None:
+        pass  # nothing held here: the GPT-SoVITS server keeps its model until you stop it
+```
+
+The `/tts` settings in it are the ones that worked in the owner's trial:
+
+| Setting | Value | Why |
+|---|---|---|
+| `ref_audio_path`, `prompt_text` | the primary reference and its exact transcript | It sets the pacing. A clip of about 6 s gives a snappier cadence than a long one. |
+| `aux_ref_audio_paths` | more clips of the voice | They set the timbre. Their mean is used, so their order barely matters. |
+| `text_lang`, `prompt_lang` | `"en"` | |
+| `text_split_method` | `"cut4"` | Splits at ".". Not `"cut3"`: upstream, cut3 splits only at the Chinese full stop, so English is never split. |
+| `speed_factor` | `0.95` | |
+| `fragment_interval` | `0.3` | The pause between the pieces it splits a sentence into. |
+| `top_k`, `top_p`, `temperature` | `15`, `0.85`, `0.85` | |
+| `repetition_penalty` | `1.35` | |
+| `parallel_infer` | `false` | |
+
+Another tip from the trial: a less-trained GPT checkpoint can sound less overfitted than the most-trained one.
+
+### What happens to a line
+
+1. The supervisor cleans the line with `server/lexicon.txt`, as for every voice, and sends it to the model worker.
+2. The worker applies the engine's own lexicon and `text_rules`, splits the line at its periods, and calls `say()`
+   once for each sentence.
+3. `say()` posts the sentence to `/tts` and gets a WAV file back: 16-bit, 32 kHz from v2 Pro. It resamples that to
+   24 kHz and pads it to whole 80 ms frames, then `emit()`s it. GPT-SoVITS returns the whole sentence at once, so
+   each sentence starts when it is done.
+4. The worker stretches the audio to the game's speech rate, adds no clone shaping (`"prosody": "plain"`), and sends
+   it to the bridge in frames of at most half a second.
+
+If the GPT-SoVITS server is not running, `load()` fails and says so in the Health tab, and Kafka's Piper voice
+speaks every line meanwhile; the worker tries to load again later. If `/tts` answers with an error (a wrong
+reference path, say), that line fails before any audio and Piper says it. `server.log` and `qwen.log` have the
+error in full.
+
+### Before you rely on it
+
+- **Free VRAM** in the Models tab ends Kafka's worker, but the model lives in the GPT-SoVITS server, so its VRAM
+  stays taken until you stop that server.
+- Port 9880 answers any program on this PC, as the TTS server's own port 41729 does. Run it on `127.0.0.1` only,
+  never on your network.
+- This proxy is the stopgap. R6 (PR #83) replaces it with an engine that runs inside the app, in Rust, with no
+  second server to start.
 
 ## What CI checks for you
 
