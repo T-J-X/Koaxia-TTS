@@ -176,9 +176,10 @@ const items = () => [...document.querySelectorAll('.tray-item')];
 // The menu itself takes the keyboard (arrows then move to an item), as a native menu opens with nothing
 // highlighted. The question takes it on the dialog, so a screen reader reads its title and words; Enter
 // there is Quit (its default, as in the WPF one) and Esc is Keep running.
+// No scrolling: the window may still be its first size (smaller than the menu) when the focus moves.
 function focusFirst() {
-  if (mode === 'confirm') $('confirm-card').focus();
-  else $('tray-items').focus();
+  if (mode === 'confirm') $('confirm-card').focus({ preventScroll: true });
+  else $('tray-items').focus({ preventScroll: true });
 }
 
 /** Draws `view` (or what tray_state says) and hands the host its size (the rounded shell and its 12px margin). */
