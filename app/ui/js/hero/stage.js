@@ -310,6 +310,9 @@ export class Stage {
         });
       })
       .catch((err) => {
+        // The context went while it loaded: when it is given back the stage loads the scene again (and if
+        // it is not, the still picture takes over after 3 s)
+        if (this.lost) return false;
         console.error('hero', id, err);
         this.fail(`scene ${id} did not load`);
         return false;

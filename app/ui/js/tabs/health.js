@@ -210,10 +210,11 @@ async function check() {
       el.list.setAttribute('aria-busy', 'false');
       checking = null;
     }
-    if (again && open) {
-      again = false;
-      check();
-    }
+    // An F5 that came during the run is used up here, open or not: a hidden tab never queues a second run for
+    // when it opens again (opening runs one anyway).
+    const more = again && open;
+    again = false;
+    if (more) check();
   })();
   return checking;
 }
