@@ -1,0 +1,86 @@
+{
+ "_comment": "Clause splits for LuxTTS clause streaming: each text and the heads it may split into, in order. Read by server/tests/test_lux_stream.py and app/lux/src/clauses.rs, so both splitters follow one set of rules.",
+ "cases": [
+  [
+   "Before you leave, take this map to the guard.",
+   [
+    "Before you leave,"
+   ]
+  ],
+  [
+   "The Horde will not forget this; the Alliance will pay for it.",
+   [
+    "The Horde will not forget this;"
+   ]
+  ],
+  [
+   "Listen carefully: the gate opens at dawn.",
+   [
+    "Listen carefully:"
+   ]
+  ],
+  [
+   "Kafka smiled - the plan was working perfectly.",
+   [
+    "Kafka smiled -"
+   ]
+  ],
+  [
+   "Kafka smiled -- the plan was working perfectly.",
+   [
+    "Kafka smiled --"
+   ]
+  ],
+  [
+   "Kafka smiled — the plan was working perfectly.",
+   [
+    "Kafka smiled —"
+   ]
+  ],
+  [
+   "Kafka smiled—the plan was working perfectly.",
+   [
+    "Kafka smiled—"
+   ]
+  ],
+  [
+   "First, second, and third of the many travellers.",
+   [
+    "First, second,"
+   ]
+  ],
+  [
+   "We need wood, stone, iron and patience here.",
+   [
+    "We need wood,",
+    "We need wood, stone,"
+   ]
+  ],
+  [
+   "Bring herbs, e.g., peacebloom and silverleaf to me.",
+   [
+    "Bring herbs,"
+   ]
+  ],
+  [
+   "It costs 1,000 gold and opens at 3:30 sharp today.",
+   []
+  ],
+  [
+   "Yes, of course.",
+   []
+  ],
+  [
+   "No clause marks in this sentence at all, really",
+   []
+  ],
+  [
+   "A well-known half-elf ranger walked in.",
+   []
+  ],
+  [
+   "",
+   []
+  ]
+ ]
+}

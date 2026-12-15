@@ -10,9 +10,10 @@ use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::{Tensor, TensorRef};
 
+use crate::clauses;
 use crate::config::{GRAPHS, LuxConfig};
 use crate::dsp::{self, Istft, N_BINS, N_MELS, Prompt};
-use crate::noise::torch_randn;
+use crate::noise::TorchRng;
 use crate::phonemize::Phonemizer;
 use crate::solver;
 use crate::tokens::TokenTable;
@@ -71,6 +72,8 @@ pub struct EngineOptions {
     /// The ONNX Runtime library (`onnxruntime.dll` / `libonnxruntime.so`). `None`: `ORT_DYLIB_PATH`, then
     /// the file beside the running exe.
     pub runtime: Option<PathBuf>,
+    /// Clause streaming in [`LuxEngine::say_streaming`] (`LuxStream`, as the Python worker): on by default.
+    pub stream: bool,
 }
 
 impl Default for EngineOptions {
@@ -81,6 +84,7 @@ impl Default for EngineOptions {
             int8: false,
             seed: Some(1234),
             runtime: None,
+            stream: true,
         }
     }
 }
@@ -106,6 +110,18 @@ impl Synthesis {
     pub fn speed(&self) -> f64 {
         self.seconds() / self.elapsed.as_secs_f64().max(1e-6)
     }
+}
+
+/// One line said by [`LuxEngine::say_streaming`].
+#[derive(Debug, Clone)]
+pub struct Streamed {
+    /// Samples sent, joins included.
+    pub samples: usize,
+    /// From the call to the first piece sent.
+    pub first_audio: Duration,
+    pub elapsed: Duration,
+    /// 1 when made whole, 2 when streamed as its first clause and the rest.
+    pub clauses: usize,
 }
 
 /// Every intermediate of one line, for the parity tests.
@@ -263,6 +279,11 @@ fn candidates(p: Provider) -> &'static [Device] {
     }
 }
 
+/// Safety factor on the predicted time to make the rest of a streamed sentence (`STREAM_MARGIN` in luxtts.py).
+const STREAM_MARGIN: f64 = 1.25;
+/// A gap this short reads as a slightly longer comma pause (`STREAM_SLACK_S`).
+const STREAM_SLACK_S: f64 = 0.15;
+
 fn scalar_f32(v: f32) -> Result<Tensor<f32>> {
     Ok(Tensor::from_array(((), vec![v]))?)
 }
@@ -279,6 +300,10 @@ pub struct LuxEngine {
     seed: Option<u64>,
     lines: u64,
     istft: Istft,
+    stream: bool,
+    stream_always: bool,
+    /// Seconds per mel frame processed (prompt plus line), from the lines made so far.
+    frame_cost: Option<f64>,
 }
 
 impl LuxEngine {
@@ -341,6 +366,9 @@ impl LuxEngine {
                         seed: opts.seed,
                         lines: 0,
                         istft: Istft::new(),
+                        stream: opts.stream,
+                        stream_always: false,
+                        frame_cost: None,
                     });
                 }
                 Err(e @ Error::Format(_)) => return Err(e),
@@ -377,6 +405,36 @@ impl LuxEngine {
 
     /// The whole line with every intermediate; `noise` replaces the seeded draw when given.
     pub fn run(&mut self, ids: &[i64], noise: Option<&[f32]>) -> Result<Trace> {
+        match noise {
+            Some(v) => self.run_with(ids, &mut |n| {
+                if v.len() == n {
+                    Ok(v.to_vec())
+                } else {
+                    Err(Error::Format(format!("noise has {} values, want {n}", v.len())))
+                }
+            }),
+            None => {
+                let mut rng = TorchRng::new(self.line_seed());
+                self.run_with(ids, &mut |n| Ok(rng.randn(n)))
+            }
+        }
+    }
+
+    /// The seed of a line: the configured one, or a new one each line.
+    fn line_seed(&mut self) -> u64 {
+        self.lines += 1;
+        self.seed.unwrap_or_else(|| {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(0);
+            nanos ^ self.lines.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        })
+    }
+
+    /// One piece of text through the graphs, its noise from `draw(n)`; notes the cost per frame.
+    fn run_with(&mut self, ids: &[i64], draw: &mut dyn FnMut(usize) -> Result<Vec<f32>>) -> Result<Trace> {
+        let t0 = Instant::now();
         let p = self.prompt.frames;
         let outputs = self.te.run(ort::inputs![
             "tokens" => TensorRef::from_array_view(([1usize, ids.len()], ids))?,
@@ -404,23 +462,7 @@ impl LuxEngine {
         }
 
         let n = total * N_MELS;
-        let mut x = match noise {
-            Some(v) if v.len() == n => v.to_vec(),
-            Some(v) => {
-                return Err(Error::Format(format!("noise has {} values, want {n}", v.len())));
-            }
-            None => {
-                let seed = self.seed.unwrap_or_else(|| {
-                    let nanos = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_nanos() as u64)
-                        .unwrap_or(0);
-                    nanos ^ self.lines.wrapping_mul(0x9e37_79b9_7f4a_7c15)
-                });
-                torch_randn(seed, n)
-            }
-        };
-        self.lines += 1;
+        let mut x = draw(n)?;
 
         let shape3 = [1usize, total, N_MELS];
         let speech = solver::speech_condition(&self.prompt.features, total, N_MELS);
@@ -458,10 +500,92 @@ impl LuxEngine {
             1.0
         };
         let audio = samples.iter().map(|&s| s.clamp(-1.0, 1.0) * gain).collect();
+        let cost = t0.elapsed().as_secs_f64() / total as f64;
+        self.frame_cost = Some(self.frame_cost.map_or(cost, |c| 0.7 * c + 0.3 * cost));
         Ok(Trace {
             text_condition,
             features: features.to_vec(),
             audio,
+        })
+    }
+
+    /// Mel frames the model makes for `n_tokens` (ZipVoice's duration rule: the prompt's frames per token).
+    fn line_frames(&self, n_tokens: usize) -> usize {
+        let per_token = self.prompt.frames as f64 / self.prompt_ids.len().max(1) as f64;
+        (per_token * n_tokens as f64 / self.cfg.speed as f64).ceil() as usize
+    }
+
+    /// Split at the first clause whatever the pacing says (for measuring).
+    pub fn force_streaming(&mut self, on: bool) {
+        self.stream_always = on;
+    }
+
+    /// Where to split `text`, as the token ids of the head and of the rest, or None to make it whole: the
+    /// earliest clause split whose rest will be ready before the head (plus `banked_s` of audio already queued)
+    /// has played at `playback` times real time, by the cost measured so far. `LuxTTSBackend.plan_split`.
+    fn plan_split(
+        &self,
+        text: &str,
+        phonemizer: &mut dyn Phonemizer,
+        playback: f32,
+        banked_s: f32,
+    ) -> Result<Option<(Vec<i64>, Vec<i64>)>> {
+        if !self.stream || (self.frame_cost.is_none() && !self.stream_always) {
+            return Ok(None);
+        }
+        for i in clauses::clause_splits(text, clauses::MIN_CHARS) {
+            let (head, rest) = clauses::split_at(text, i);
+            let head_ids = self.tokens.ids(&phonemizer.phonemize(head)?);
+            let rest_ids = self.tokens.ids(&phonemizer.phonemize(rest)?);
+            let head_s = (self.line_frames(head_ids.len()) * dsp::HOP) as f64
+                / dsp::SAMPLE_RATE as f64
+                / f64::from(playback.max(1e-3));
+            let rest_s = self.frame_cost.unwrap_or(0.0)
+                * (self.prompt.frames + self.line_frames(rest_ids.len())) as f64
+                * STREAM_MARGIN;
+            if self.stream_always || rest_s <= head_s + f64::from(banked_s) + STREAM_SLACK_S {
+                return Ok(Some((head_ids, rest_ids)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Text to audio as the Python worker's `LuxTTSBackend.say` makes it: whole, or (clause streaming) its
+    /// first clause sent as soon as it is made and then the rest, when the measured speed says the rest is
+    /// ready before the first clause has played. `emit` gets each piece in order; the noise continues from
+    /// one piece to the next as PyTorch's does, so the takes match the Python worker's.
+    pub fn say_streaming(
+        &mut self,
+        text: &str,
+        phonemizer: &mut dyn Phonemizer,
+        playback: f32,
+        banked_s: f32,
+        emit: &mut dyn FnMut(&[f32]),
+    ) -> Result<Streamed> {
+        let t0 = Instant::now();
+        let plan = self.plan_split(text, phonemizer, playback, banked_s)?;
+        let pieces = match &plan {
+            Some((head, rest)) => vec![head.clone(), rest.clone()],
+            None => vec![self.tokens.ids(&phonemizer.phonemize(text)?)],
+        };
+        let mut rng = TorchRng::new(self.line_seed());
+        let (mut first_audio, mut samples) = (None, 0);
+        for (index, ids) in pieces.iter().enumerate() {
+            let trace = self.run_with(ids, &mut |n| Ok(rng.randn(n)))?;
+            let audio = match (&plan, index) {
+                (None, _) => trace.audio,
+                (Some(_), 0) => dsp::join_head(&trace.audio),
+                (Some(_), _) => dsp::join_rest(&trace.audio),
+            };
+            first_audio.get_or_insert_with(|| t0.elapsed());
+            emit(&audio);
+            samples += audio.len();
+        }
+        Ok(Streamed {
+            samples,
+            first_audio: first_audio.unwrap_or_default(),
+            elapsed: t0.elapsed(),
+            clauses: pieces.len(),
         })
     }
 

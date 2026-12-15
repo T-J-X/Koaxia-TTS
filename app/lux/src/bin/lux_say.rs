@@ -4,7 +4,7 @@
 //! lux-say --model <onnx folder> [--ref refs/kafka_ref_short.wav] [--ref-text refs/kafka_ref_short.txt]
 //!         [--python <python>] [--phonemizer-script server/kafkatts/phonemize_stdio.py]
 //!         [--phonemes "<ipa>"] [--ref-phonemes "<ipa>"] [--provider auto|cpu|cuda|directml] [--threads N] [--int8]
-//!         [--runtime <onnxruntime library>] [--seed N] [--bench N] "<text>" [out.wav]
+//!         [--runtime <onnxruntime library>] [--seed N] [--bench N] [--stream on|always] "<text>" [out.wav]
 //! ```
 //!
 //! Phonemes, the line's and the reference transcript's, come from the helper process (piper's espeak-ng on
@@ -28,13 +28,14 @@ struct Args {
     ref_phonemes: Option<String>,
     opts: EngineOptions,
     bench: usize,
+    stream: Option<String>,
     text: String,
     out: Option<PathBuf>,
 }
 
 fn usage() -> String {
     "usage: lux-say --model <folder> [--ref wav] [--ref-text txt] [--python exe] [--phonemizer-script py] \
-     [--phonemes ipa] [--ref-phonemes ipa] [--provider auto|cpu|cuda|directml] [--threads N] [--int8] [--runtime lib] [--seed N] [--bench N] \
+     [--phonemes ipa] [--ref-phonemes ipa] [--provider auto|cpu|cuda|directml] [--threads N] [--int8] [--runtime lib] [--seed N] [--bench N] [--stream on|always] \
      \"text\" [out.wav]"
         .into()
 }
@@ -50,6 +51,7 @@ fn parse() -> Result<Args, String> {
         ref_phonemes: None,
         opts: EngineOptions::default(),
         bench: 0,
+        stream: None,
         text: String::new(),
         out: None,
     };
@@ -69,6 +71,10 @@ fn parse() -> Result<Args, String> {
             "--threads" => a.opts.threads = value()?.parse().map_err(|_| "--threads takes a number")?,
             "--int8" => a.opts.int8 = true,
             "--runtime" => a.opts.runtime = Some(value()?.into()),
+            "--stream" => match value()?.as_str() {
+                m @ ("on" | "always") => a.stream = Some(m.to_string()),
+                m => return Err(format!("--stream takes on or always, not {m}")),
+            },
             "--seed" => a.opts.seed = Some(value()?.parse().map_err(|_| "--seed takes a number")?),
             "--bench" => a.bench = value()?.parse().map_err(|_| "--bench takes a number")?,
             "-h" | "--help" => return Err(usage()),
@@ -151,6 +157,24 @@ fn run(a: Args) -> Result<(), String> {
             "audio_s": first.seconds(),
             "rtf": median / 1000.0 / first.seconds(),
             "load_ms": load.as_millis() as u64,
+        });
+        println!("{report}");
+    }
+    if let Some(mode) = &a.stream {
+        // Clause streaming (LuxStream): "on" splits when the pacing says it pays, "always" at the first clause.
+        engine.force_streaming(mode == "always");
+        let mut sent = Vec::new();
+        let mut helper = ProcessPhonemizer::kit_python(&a.python, &a.script).map_err(e)?;
+        let said = engine
+            .say_streaming(&a.text, &mut helper, 1.0, 0.0, &mut |w| sent.push(w.len()))
+            .map_err(e)?;
+        let report = serde_json::json!({
+            "stream": mode,
+            "clauses": said.clauses,
+            "pieces": sent,
+            "first_audio_ms": said.first_audio.as_secs_f64() * 1000.0,
+            "total_ms": said.elapsed.as_secs_f64() * 1000.0,
+            "audio_s": said.samples as f64 / dsp::SAMPLE_RATE as f64,
         });
         println!("{report}");
     }

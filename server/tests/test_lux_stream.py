@@ -3,6 +3,9 @@ of what LuxTTSBackend sends, with a stand-in for the model (no torch)."""
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -24,31 +27,13 @@ def heads(text: str) -> list[str]:
 # ------------------------------------------------------------------------------------------------ splitter
 
 
-@pytest.mark.parametrize("text, want", [
-    ("Before you leave, take this map to the guard.", ["Before you leave,"]),
-    ("The Horde will not forget this; the Alliance will pay for it.", ["The Horde will not forget this;"]),
-    ("Listen carefully: the gate opens at dawn.", ["Listen carefully:"]),
-    ("Kafka smiled - the plan was working perfectly.", ["Kafka smiled -"]),
-    ("Kafka smiled -- the plan was working perfectly.", ["Kafka smiled --"]),
-    ("Kafka smiled — the plan was working perfectly.", ["Kafka smiled —"]),
-    ("Kafka smiled—the plan was working perfectly.", ["Kafka smiled—"]),
-    ("First, second, and third of the many travellers.", ["First, second,"]),
-    ("We need wood, stone, iron and patience here.", ["We need wood,", "We need wood, stone,"]),
-    ("Bring herbs, e.g., peacebloom and silverleaf to me.", ["Bring herbs,"]),  # not after "e.g.,"
-])
-def test_splits_at_clause_marks(text, want):
+CASES = json.loads((Path(__file__).parent / "data" / "clause_splits.json").read_text(encoding="utf-8"))["cases"]
+
+
+@pytest.mark.parametrize("text, want", CASES)
+def test_splits_where_the_shared_cases_say(text, want):
+    """The cases the Rust splitter (app/lux/src/clauses.rs) is tested on too."""
     assert heads(text) == want
-
-
-@pytest.mark.parametrize("text", [
-    "It costs 1,000 gold and opens at 3:30 sharp today.",  # numbers stay whole
-    "Yes, of course.",                                      # too little on one side
-    "No clause marks in this sentence at all, really",       # too little after the mark
-    "A well-known half-elf ranger walked in.",               # hyphens inside words are not dashes
-    "",
-])
-def test_does_not_split(text):
-    assert heads(text) == []
 
 
 def test_split_at_strips_both_sides():

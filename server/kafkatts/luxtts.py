@@ -186,6 +186,8 @@ class LuxTTSBackend(Backend):
         # Wall seconds per mel frame the model processes (prompt plus line), from the lines made so far; the
         # warm-up gives the first. None until then: no streaming before the speed is known.
         self.frame_cost_s: Optional[float] = None
+        # Split at the first clause whatever the pacing says (tools/lux_stream_check.py measures with it).
+        self.stream_always = False
         self.checkpoint = str(checkpoint)
         self.ref_audio = ref_audio
         self.ref_text = ref_text or ""
@@ -372,14 +374,15 @@ class LuxTTSBackend(Backend):
         """Where to split `text` for streaming, as (head, rest, head_ids, rest_ids), or None to make it whole.
         The earliest clause split whose rest will be ready before the head (plus audio already queued) has
         played, by the speed measured so far, with STREAM_MARGIN; a gap of up to STREAM_SLACK_S is let pass."""
-        if not self.stream or self.frame_cost_s is None:
+        if not self.stream or (self.frame_cost_s is None and not self.stream_always):
             return None
         for i in clause_splits(text):
             head, rest = split_at(text, i)
             head_ids, rest_ids = self._text_to_ids(head), self._text_to_ids(rest)
             head_s = self._line_frames(len(head_ids)) * HOP / SAMPLE_RATE / max(playback, 1e-3)
-            rest_s = self.frame_cost_s * (self._prompt_frames() + self._line_frames(len(rest_ids))) * STREAM_MARGIN
-            if rest_s <= head_s + banked_s + STREAM_SLACK_S:
+            cost = self.frame_cost_s or 0.0
+            rest_s = cost * (self._prompt_frames() + self._line_frames(len(rest_ids))) * STREAM_MARGIN
+            if self.stream_always or rest_s <= head_s + banked_s + STREAM_SLACK_S:
                 return head, rest, head_ids, rest_ids
         return None
 

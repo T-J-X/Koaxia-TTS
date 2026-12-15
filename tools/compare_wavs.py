@@ -1,6 +1,6 @@
 """Objective distance between two takes of a line (for the Rust and Python LuxTTS, or fp32 and int8).
 
-    python tools/compare_wavs.py reference.wav candidate.wav [--json]
+    python tools/compare_wavs.py reference.wav candidate.wav [--json] [--dtw]
 
 Prints the durations, the largest sample difference, the mean absolute log-mel difference in dB (100 mels,
 the model's own STFT: 1024 / 256 at 24 kHz; both floored 80 dB under the reference's peak), a mel-cepstral
@@ -8,7 +8,9 @@ distortion (dB; 13 DCT coefficients of the log mels without c0, frame by frame) 
 two log-mel spectrograms. Identical takes give 0 dB and 1.0. Compare takes of the same seed: frames are not
 aligned, so two takes with different noise score far apart however alike they sound. Measured on the Kafka
 clip (docs/R4_LUXTTS_ONNX.md): Rust vs Python 0.25 dB and 0.99999; another seed 55 dB and 0.55.
-Needs numpy and soundfile only.
+With --dtw it also gives the mel-cepstral distortion along the best time alignment (dynamic time warping,
+`dtw_mcd`): the measure for two takes whose timing differs (a sentence made whole and one made clause by
+clause, or two seeds). Needs numpy and soundfile only.
 """
 
 from __future__ import annotations
@@ -66,6 +68,28 @@ def mfcc(log_mel: np.ndarray) -> np.ndarray:
     return (log_mel / 20.0 * np.log(10.0)) @ dct.T  # natural-log mel, DCT-II
 
 
+def _cepstra(wav: np.ndarray, floor: float) -> np.ndarray:
+    return mfcc(log_mel_db(mel(wav), floor))[:, 1:]
+
+
+def dtw_mcd(a: np.ndarray, b: np.ndarray) -> float:
+    """Mel-cepstral distortion (dB, as compare's) averaged along the dynamic-time-warping path between a and b."""
+    floor = max(float(mel(a).max()), 1e-9) * 1e-4
+    ca, cb = _cepstra(a, floor), _cepstra(b, floor)
+    cost = np.sqrt(((ca[:, None, :] - cb[None, :, :]) ** 2).sum(axis=2))
+    n, m = cost.shape
+    acc = np.full((n + 1, m + 1), np.inf)
+    steps = np.zeros((n + 1, m + 1))
+    acc[0, 0] = 0.0
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            k = min((acc[i - 1, j], 0), (acc[i - 1, j - 1], 1), (acc[i, j - 1], 2))
+            prev = (i - 1, j) if k[1] == 0 else (i - 1, j - 1) if k[1] == 1 else (i, j - 1)
+            acc[i, j] = cost[i - 1, j - 1] + k[0]
+            steps[i, j] = steps[prev] + 1
+    return float((10.0 / np.log(10.0)) * np.sqrt(2.0) * acc[n, m] / steps[n, m])
+
+
 def compare(a: np.ndarray, b: np.ndarray) -> dict:
     n = min(len(a), len(b))
     if n <= N_FFT // 2:
@@ -91,8 +115,12 @@ def main(argv=None) -> int:
     ap.add_argument("reference")
     ap.add_argument("candidate")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--dtw", action="store_true", help="also the time-aligned distortion (slower)")
     args = ap.parse_args(argv)
-    res = compare(read(args.reference), read(args.candidate))
+    a, b = read(args.reference), read(args.candidate)
+    res = compare(a, b)
+    if args.dtw:
+        res["dtw_mcd_db"] = round(dtw_mcd(a, b), 4)
     if args.json:
         print(json.dumps(res))
     else:
