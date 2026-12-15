@@ -189,8 +189,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--device", default="cuda:0")
     p.add_argument("--dtype", default="bfloat16", choices=["bfloat16", "float16", "float32"])
     p.add_argument("--attn", default="sdpa", help="attn_implementation (sdpa; flash_attention_2 if flash-attn is installed)")
-    p.add_argument("--backend", default="qwen", choices=["qwen", "luxtts"],
-                   help="neural backend: qwen (Qwen3-TTS 1.7B/0.6B) or luxtts (distilled ZipVoice)")
+    p.add_argument("--backend", default="qwen", type=str.lower,
+                   help="neural backend: qwen (Qwen3-TTS 1.7B/0.6B), luxtts (distilled ZipVoice) or the id of an "
+                        "engine in server/engines (docs/ADD_AN_ENGINE.md)")
     p.add_argument("--engine", default="auto", choices=["auto", "fast", "hf"],
                    help="fast: faster-qwen3-tts's CUDA-graph loop; hf: qwen_tts's own generate(); "
                         "auto: fast when faster-qwen3-tts is installed and there is a CUDA GPU")
@@ -208,6 +209,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     args = p.parse_args(argv)
     if not args.stub and not args.checkpoint:
         p.error("--checkpoint is required (or --stub)")
+    if args.backend not in ("qwen", "luxtts"):
+        from kafkatts.engines import find_engine
+        if find_engine(args.backend) is None:
+            p.error(f"--backend: {args.backend!r} is not qwen, luxtts or an engine in server/engines")
     if args.ref_text:
         path = Path(args.ref_text)
         if path.is_file():
@@ -444,10 +449,19 @@ def main(argv=None) -> int:
         backend.consistency = consistency
         backend.seed = seed
     elif args.backend == "luxtts":
-        from kafkatts.luxtts import LuxTTSBackend
+        from kafkatts.luxtts import LuxTTSBackend, short_reference
         boost_worker_priority()
-        backend = LuxTTSBackend(args.checkpoint, ref_audio=args.ref_audio, ref_text=args.ref_text,
+        lux_audio, lux_text = short_reference(args.ref_audio, args.ref_text)
+        backend = LuxTTSBackend(args.checkpoint, ref_audio=lux_audio, ref_text=lux_text,
                                 device=args.device, seed=seed)
+        backend.consistency = consistency
+    elif args.backend != "qwen":
+        # An engine added by hand (kafkatts/engines.py): its Backend gets what LuxTTS's gets.
+        from kafkatts.engines import backend_class, find_engine
+        boost_worker_priority()
+        engine_class = backend_class(find_engine(args.backend))
+        backend = engine_class(args.checkpoint, ref_audio=args.ref_audio, ref_text=args.ref_text,
+                               device=args.device, seed=seed)
         backend.consistency = consistency
     else:
         boost_worker_priority()
