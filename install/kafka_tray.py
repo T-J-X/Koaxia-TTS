@@ -252,9 +252,9 @@ def eta_minutes_text(health: Optional[dict]) -> str:
     return "a few minutes"
 
 
-def louie_status_message(health: Optional[dict], name: str = "Louie") -> str:
-    """Friendly status line for the player (default Louie) matching test-voice.ps1."""
-    who = (name or "Louie").strip() or "Louie"
+def louie_status_message(health: Optional[dict], name: str = "") -> str:
+    """Friendly status line for the player ("Hi there" with no name) matching test-voice.ps1."""
+    who = (name or "").strip() or "there"
     if health is None:
         return f"Hi {who}, the TTS server is not running yet. It needs a quick start from the Kafka tray icon or a check with Kafka Doctor."
     state = health.get("state")
@@ -372,7 +372,7 @@ class Notices:
 # ---- Windows: settings, the server, the checks ------------------------------------------------------
 
 def read_player_name() -> str:
-    """The player's greeting name (user-editable in HKCU, or installer default in HKLM, fallback Louie)."""
+    """The player's greeting name (user-editable in HKCU, or installer default in HKLM; empty when none is saved)."""
     try:
         import winreg
         for hive, flags in ((winreg.HKEY_CURRENT_USER, winreg.KEY_READ),
@@ -386,7 +386,7 @@ def read_player_name() -> str:
                 continue
     except ImportError:
         pass
-    return "Louie"
+    return ""
 
 
 def read_settings() -> tuple[str, int]:
@@ -471,7 +471,7 @@ APP_MUTEX = "Local\\KafkaTTS-App"   # common.ps1 $AppMutexName: True Kafka TTS (
 
 
 def app_running() -> bool:
-    """True Kafka TTS is one app with its tray icon built in (Alpha 0.13 on): this icon would be a second one."""
+    """True Kafka TTS is one app with its tray icon built in (Alpha 0.12.3 on): this icon would be a second one."""
     if sys.platform != "win32":
         return False
     import ctypes
@@ -1115,7 +1115,7 @@ def show_tutorial_window(port: int) -> int:
     tick_clock()
     root.after(1800, tick_glitch)
 
-    # Live Telemetry HUD Card (Avatar + Status + Louie Quote + Progress Bar)
+    # Live Telemetry HUD Card (Avatar + Status + Greeting + Progress Bar)
     hud = tk.Frame(root, bg=SLATE_CARD, padx=16, pady=12, highlightbackground=CYAN, highlightthickness=1)
     hud.pack(fill="x", padx=14, pady=(10, 8))
 
@@ -1226,7 +1226,7 @@ def show_tutorial_window(port: int) -> int:
              fg=CYAN, bg=SLATE, font=("Exo 2", 11, "bold"), anchor="w").pack(fill="x", pady=(0, 8))
     tools_text = (
         "• Fix any name pronunciation live (no restart): edit server\\lexicon.txt\n"
-        "  Example:  Louis = Louie   |   brb = be right back   |   ilvl = item level\n\n"
+        "  Example:  <YourName> = <how it sounds>   |   brb = be right back   |   ilvl = item level\n\n"
         "• Kafka Doctor checks SAPI registration, Authenticode trust, Wine key removal,\n"
         "  NVIDIA GPU/PyTorch, and saves KafkaDoctor.txt on your Desktop.\n\n"
         "• Logs live in %LOCALAPPDATA%\\KafkaTTS (server.log, qwen.log, bridge.log, tray.log)."

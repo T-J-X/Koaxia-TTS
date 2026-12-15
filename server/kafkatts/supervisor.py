@@ -50,7 +50,7 @@ from .backends import (
 )
 from .guard import from_browser, health_for_page, refusal, refusal_to_log
 from .hardware import detect_hardware
-from .httpd import END, MAX_BODY, Server, Writer, frame, to_pcm16
+from .httpd import END, MAX_BODY, Server, Writer, frames, to_pcm16
 from .launch import direct_python
 from .pacing import SAMPLE_RATE, Cancelled
 from .stretch import rate_to_speed
@@ -156,7 +156,7 @@ class PiperFallback:
                     raise Cancelled()
                 samples = resample(chunk.audio_float_array.astype(np.float32), chunk.sample_rate)
                 if len(samples):
-                    write(frame(to_pcm16(samples)))
+                    write(frames(to_pcm16(samples)))
                     sent += len(samples)
         return sent
 
@@ -932,6 +932,11 @@ class SupervisorHandler(BaseHTTPRequestHandler):
             self._json(400, {"error": "bad JSON"})
             return
         sup = self.sup
+        # One lexicon for every voice: the line is cleaned here, once (WoW markup, then lexicon.txt), and the same
+        # text goes to whichever voice says it: the worker (Qwen3-TTS, LuxTTS or an engine added by hand), which
+        # is told not to clean it again, or Piper.
+        clean = normalize(text, sup.lexicon.get())
+        said_as = f", said as {clean[:80]!r}" if clean != text else ""
         sup.wake_for_line()
         voice = sup.voice()
         if voice == "none":
@@ -940,9 +945,9 @@ class SupervisorHandler(BaseHTTPRequestHandler):
         started = time.perf_counter()
         headers_sent = False
         if voice == "qwen":
-            outcome, headers_sent = self._relay(body, time.monotonic(), lambda: sup.said("qwen", text))
+            outcome, headers_sent = self._relay(speak_body(clean, rate), time.monotonic(), lambda: sup.said("qwen", text))
             if outcome == "said":
-                log.info("line %r: qwen, %.0f ms", text[:80], (time.perf_counter() - started) * 1000)
+                log.info("line %r: qwen, %.0f ms%s", text[:80], (time.perf_counter() - started) * 1000, said_as)
                 return
             if outcome in ("stopped", "broken"):
                 # Nothing more will be written: close, so a caller still listening is never left waiting
@@ -957,15 +962,14 @@ class SupervisorHandler(BaseHTTPRequestHandler):
             self._audio_headers("piper")
         writer = Writer(self.wfile, self.connection)
         try:
-            clean = normalize(text, sup.lexicon.get())
             seconds = 0.0
             if clean:
                 seconds = sup.piper.say(clean, rate_to_speed(rate), writer.write, writer.alive) / SAMPLE_RATE
             # Counted before the end frame goes out: once the bridge has it, /health already names the line
             sup.said("piper", text)
             writer.write(END)
-            log.info("line %r: piper, %.1f s of speech in %.0f ms", text[:80], seconds,
-                     (time.perf_counter() - started) * 1000)
+            log.info("line %r: piper, %.1f s of speech in %.0f ms%s", text[:80], seconds,
+                     (time.perf_counter() - started) * 1000, said_as)
         except (Cancelled, BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             log.info("line %r stopped by the client", text[:80])
         except Exception:  # noqa: BLE001 - the client sees a line without its end frame
@@ -1094,6 +1098,11 @@ def watch_parent(pid: int, on_gone: Callable[[], None], interval: float = 2.0) -
                 return
 
     threading.Thread(target=loop, name="kafkatts-parent", daemon=True).start()
+
+
+def speak_body(clean: str, rate: int) -> bytes:
+    """The worker's /speak request for a line the supervisor has already cleaned with the lexicon."""
+    return json.dumps({"text": clean, "rate": rate, "clean": True}).encode()
 
 
 def worker_command(argv: list[str], script: str, python: str) -> list[str]:

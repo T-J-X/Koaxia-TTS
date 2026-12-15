@@ -158,7 +158,7 @@ fn hardware_line_and_settings_words() {
     let line = hardware_line(Some(hw));
     assert!(line.starts_with("This PC: RTX 3070 Ti 8 GB VRAM"), "{line}");
     assert!(line.contains("CPU 16 threads") && line.contains("32 GB RAM") && line.contains("200 GB free disk"));
-    assert!(hardware_line(None).contains("start the server"));
+    assert!(hardware_line(None).contains("start the TTS server"));
     let nogpu = json!({"gpu": {"name": "None / Unknown", "vram_total_gb": 0, "cuda_available": false}});
     assert!(hardware_line(Some(&nogpu)).contains("No GPU found"));
     let amd = json!({"gpu": {"name": "AMD Radeon RX 7800 XT", "vram_total_gb": 16, "cuda_available": false}, "ram": {"total_gb": 15.94}});
@@ -282,9 +282,10 @@ fn cards_follow_the_server_list() {
         (42.0, "Downloading model.safetensors (1.0 of 2.4 GB)", Tone::Accent)
     );
 
+    // LuxTTS is allowed (owner, 0.13.1): USE MODEL works, and Remove.
     assert_eq!(
-        (lux.state, lux.button.as_str(), lux.enabled, lux.button_tone),
-        (CardState::Installed, "USE MODEL", true, Tone::Hi)
+        (lux.state, lux.button.as_str(), lux.enabled, lux.locked, lux.button_tone),
+        (CardState::Installed, "USE MODEL", true, false, Tone::Hi)
     );
     assert!(lux.can_delete);
     assert_eq!((lux.badge.as_str(), lux.badge_tone), ("ULTRA FAST", Tone::Ok));
@@ -298,8 +299,8 @@ fn cards_follow_the_server_list() {
     assert_eq!(panel.note.text, "Active: Qwen3-TTS 1.7B");
     let half = &panel.cards[1];
     assert_eq!(
-        (half.state, half.button.as_str(), half.button_tone),
-        (CardState::Download, "DOWNLOAD", Tone::Accent)
+        (half.state, half.button.as_str(), half.enabled, half.locked),
+        (CardState::Download, "DOWNLOAD", true, false)
     );
     let p = half.progress.as_ref().unwrap();
     assert_eq!(
@@ -332,7 +333,7 @@ fn cards_follow_the_server_list() {
 fn no_server_shows_the_last_list_with_nothing_to_press() {
     for panel in [models_panel(None), models_panel(Some(&json!([]))), models_offline(None)] {
         assert!(!panel.online && panel.cards.is_empty());
-        assert_eq!(panel.note.text, "Start server to swap models");
+        assert_eq!(panel.note.text, "Start the TTS server to swap models");
         assert_eq!(panel.vram_note, "VRAM in use: Piper and the bridge use none.");
     }
     let last = fixture()["models"]["models"].clone();
@@ -356,7 +357,7 @@ fn a_card_switch_says_what_went_wrong() {
     ));
     assert!(ok.ok && ok.note.is_none() && ok.panel.is_some());
     let off = model_switched(&Answer::no_answer("connection refused"));
-    assert_eq!(off.note.unwrap().text, "Server offline - click Start above first");
+    assert_eq!(off.note.unwrap().text, "TTS server offline - click Start above first");
     let busy = model_switched(&Answer::reply(
         409,
         json!({"ok": false, "error": "another download is running"}),
@@ -399,7 +400,7 @@ fn settings_chips_and_notes() {
     );
     assert_eq!(
         voice_settings_offline().memory_note,
-        Line::new("Server offline", Tone::Muted)
+        Line::new("TTS server offline", Tone::Muted)
     );
 }
 
@@ -428,7 +429,7 @@ fn stability_change_says_how_it_went() {
     let r = stability_set(&Answer::no_answer("timed out"), Some(&prev));
     assert_eq!(
         r.line,
-        Line::new("The server did not answer. Click Start above first.", Tone::Bad)
+        Line::new("The TTS server did not answer. Click Start above first.", Tone::Bad)
     );
     assert_eq!(r.view, voice_settings_offline(), "no chip lights from an old reading");
     let r = stability_set(&Answer::reply(500, json!({"error": "boom"})), Some(&prev));
@@ -462,7 +463,7 @@ fn idle_and_free_vram_say_how_it_went() {
         (Some(30), "Unloads after 30 idle min")
     );
     let r = idle_set(&Answer::no_answer("refused"), None);
-    assert_eq!(r.line, Line::new("Server offline", Tone::Bad));
+    assert_eq!(r.line, Line::new("TTS server offline", Tone::Bad));
     let r = idle_set(&Answer::reply(500, json!({})), None);
     assert_eq!(r.view.memory_note, Line::new("Not saved", Tone::Bad));
     assert_eq!(
@@ -471,7 +472,7 @@ fn idle_and_free_vram_say_how_it_went() {
     );
     assert_eq!(
         vram_freed(&Answer::no_answer("x")),
-        Line::new("Server offline", Tone::Bad)
+        Line::new("TTS server offline", Tone::Bad)
     );
     assert_eq!(
         vram_freed(&Answer::reply(500, json!({"error": "boom"}))).text,
@@ -506,7 +507,7 @@ fn a_failed_search_says_why() {
     assert_eq!(
         off.failed.unwrap(),
         Line::new(
-            "The server did not answer. Click Start above first, then search again.",
+            "The TTS server did not answer. Click Start above first, then search again.",
             Tone::Bad
         )
     );
@@ -648,7 +649,7 @@ fn a_download_that_cannot_start_says_why() {
     );
     assert_eq!(
         status(&mut hf, Answer::no_answer("x")),
-        Line::new("The server did not answer. Click Start above first.", Tone::Bad)
+        Line::new("The TTS server did not answer. Click Start above first.", Tone::Bad)
     );
     assert_eq!(
         status(
@@ -966,4 +967,105 @@ fn the_note_says_selected_while_the_chosen_model_is_not_loaded() {
         models_panel_in(Some(&list), "idle").note.text,
         "Selected: Qwen3-TTS 1.7B"
     );
+}
+
+// ---- Only the kit's voices (owner, 2026-12-15, Alpha 0.13.1) ----------------------------------------------------
+
+#[test]
+fn the_allowed_models_are_the_ones_true_kafka_ships() {
+    // The kit's own model (tools/kit.py MODEL_REPO) first, then Qwen3-TTS 0.6B and LuxTTS (owner, 2026-12-15),
+    // each under the id models.py's CATALOG gives its repo: today, the whole catalogue.
+    let kit_py = include_str!("../../../../tools/kit.py").replace("\r\n", "\n");
+    let kit_repo = kit_py
+        .lines()
+        .find_map(|l| l.strip_prefix("MODEL_REPO = \""))
+        .unwrap()
+        .trim_end_matches('"');
+    let ids: Vec<&str> = ALLOWED_MODELS.iter().map(|(i, _)| *i).collect();
+    assert_eq!(ids, ["qwen-1.7b", "qwen-0.6b", "luxtts"]);
+    assert_eq!(ALLOWED_MODELS[0].1, kit_repo);
+    let models_py = SERVER_MODELS.replace("\r\n", "\n");
+    for (id, repo) in ALLOWED_MODELS {
+        let spec = models_py
+            .split("    ModelSpec(")
+            .find(|b| b.contains(&format!("id=\"{id}\",")))
+            .unwrap();
+        assert!(
+            spec.contains(&format!("repo=\"{repo}\",")),
+            "{id} is not {repo} in models.py"
+        );
+    }
+}
+
+#[test]
+fn only_the_allowed_voices_can_be_used() {
+    const { assert!(PACK_ONLY) };
+    let list = fixture()["models"]["models"].clone();
+    let panel = models_panel(Some(&list));
+    assert_eq!(panel.hf_locked, Some(PACK_ONLY_TIP), "Find more voices is greyed out");
+    assert_eq!(models_offline(None).hf_locked, Some(PACK_ONLY_TIP));
+    // The kit's model is never locked, in any state.
+    let mut kit = list[0].clone();
+    for (active, installed) in [(true, true), (false, true), (false, false)] {
+        kit["active"] = json!(active);
+        kit["installed"] = json!(installed);
+        let c = models_panel(Some(&json!([kit.clone()]))).cards.remove(0);
+        assert!(
+            !c.locked,
+            "the kit's model locked when active={active} installed={installed}"
+        );
+        assert_eq!(c.enabled, !active, "{}", c.button);
+    }
+    // LuxTTS too: downloaded, not downloaded (DOWNLOAD works), in use.
+    let mut lux = list[2].clone();
+    for (active, installed, button) in [
+        (false, true, "USE MODEL"),
+        (false, false, "DOWNLOAD"),
+        (true, true, "ACTIVE"),
+    ] {
+        lux["active"] = json!(active);
+        lux["installed"] = json!(installed);
+        let c = models_panel(Some(&json!([lux.clone()]))).cards.remove(0);
+        assert_eq!(
+            (c.button.as_str(), c.locked, c.enabled),
+            (button, false, !active),
+            "LuxTTS"
+        );
+    }
+    // Qwen3-TTS 0.6B too ("these are what we ship").
+    let mut half = list[1].clone();
+    half["downloading"] = json!(false);
+    let c = models_panel(Some(&json!([half]))).cards.remove(0);
+    assert_eq!((c.button.as_str(), c.locked, c.enabled), ("DOWNLOAD", false, true));
+    // A model from any other repo stays in view, greyed out with the hint; one in use keeps saying so.
+    let mut custom = json!({"id": "hf:Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", "name": "Qwen3-TTS-12Hz-1.7B-CustomVoice",
+        "repo": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", "installed": true, "active": false});
+    let c = models_panel(Some(&json!([custom.clone()]))).cards.remove(0);
+    assert_eq!(
+        (c.button.as_str(), c.locked, c.enabled, c.button_tip.as_str()),
+        ("USE MODEL", true, false, PACK_ONLY_TIP)
+    );
+    custom["active"] = json!(true);
+    let c = models_panel(Some(&json!([custom]))).cards.remove(0);
+    assert_eq!((c.button.as_str(), c.locked), ("ACTIVE", false));
+    // An engine the server adds later is greyed out too (it would come from Hugging Face).
+    let other = json!({"id": "sovits-v4", "name": "GPT-SoVITS v4", "repo": "someone/sovits", "installed": false});
+    let c = models_panel(Some(&json!([other]))).cards.remove(0);
+    assert!(c.locked && !c.enabled);
+
+    // What the commands allow: the allowed models by id, or by repo in the list; nothing else.
+    assert!(may_use("qwen-1.7b", None));
+    assert!(may_use("QWEN-1.7B", Some(&list)));
+    assert!(may_use("luxtts", Some(&list)));
+    assert!(may_use("luxtts", None));
+    assert!(may_use("qwen-0.6b", None));
+    assert!(!may_use("hf:Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", None));
+    assert!(!may_use("hf:Qwen/Qwen3-TTS-12Hz-0.6B-Base", Some(&list)));
+    // An engine added by hand (server/engines/<id>) is local, so it stays usable.
+    let tone = json!([{"id": "tone", "repo": "engines/tone", "installed": true, "active": false}]);
+    assert!(may_use("tone", Some(&tone)));
+    assert!(!models_panel(Some(&tone)).cards[0].locked);
+    assert!(!may_use("tone", None), "unknown without the list");
+    let renamed = json!([{"id": "kafka-main", "repo": "Qwen/Qwen3-TTS-12Hz-1.7B-Base"}]);
+    assert!(may_use("kafka-main", Some(&renamed)), "the kit's repo under another id");
 }

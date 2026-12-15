@@ -3,13 +3,13 @@
   True Kafka TTS by TJX - Graphical Installer (Windows 11 Dark Glass WPF).
   Shares the Kafka Glass kit with helper-ui.ps1 and download-ui.ps1: full-bleed 16:9
   Kafka artwork, animated orbital rings, frosted glass setup cards, live multi-source
-  install console (install, server, qwen, bridge and tray logs with in-place CR progress),
+  install console (install, server, qwen, bridge and app logs with in-place CR progress),
   confirm-on-close protection, and clear done/failed states.
 #>
 [CmdletBinding()]
 param(
     [string]$InstallDir = (Join-Path $env:ProgramFiles 'KafkaTTS'),
-    [string]$PlayerName = 'Louie',
+    [string]$PlayerName = '',
     [string]$VoiceName = 'Spoken Players Kafka',
     [switch]$FastUpdate,
     [switch]$PreviewOnly
@@ -921,8 +921,12 @@ $xamlRaw = @'
             <Border Grid.Row="1" Style="{StaticResource KCard}" Padding="18,15" Margin="0,0,0,14">
               <StackPanel>
                 <TextBlock Text="YOUR NAME (HOW KAFKA GREETS YOU)" Style="{StaticResource KTextLabel}" Margin="2,0,0,5"/>
-                <TextBox x:Name="PlayerNameBox" Style="{StaticResource KInput}" Text="Louie" Margin="0,0,0,4"/>
-                <TextBlock Text="Used in voice tests and greetings (e.g. Louis is spoken as Louie; editable anytime)." Style="{StaticResource KTextMeta}" FontSize="10" Margin="2,0,0,12"/>
+                <Grid Margin="0,0,0,4">
+                  <TextBox x:Name="PlayerNameBox" Style="{StaticResource KInput}" Text=""/>
+                  <TextBlock x:Name="PlayerNameHint" Text="Your name" Style="{StaticResource KTextMeta}" FontSize="12" Margin="14,0,0,0"
+                             VerticalAlignment="Center" IsHitTestVisible="False"/>
+                </Grid>
+                <TextBlock Text="Used in voice tests and greetings; leave it empty and Kafka says Hi there. You can change it any time in the app." Style="{StaticResource KTextMeta}" FontSize="10" Margin="2,0,0,12"/>
 
                 <TextBlock Text="INSTALL FOLDER" Style="{StaticResource KTextLabel}" Margin="2,0,0,5"/>
                 <Grid Margin="0,0,0,14">
@@ -935,7 +939,7 @@ $xamlRaw = @'
                 </Grid>
 
                 <CheckBox x:Name="ChkTasks" Style="{StaticResource KCheck}" IsChecked="True" Margin="2,0,0,12">
-                  <TextBlock Text="Start the TTS server and glowing tray icon when Windows boots (recommended)" TextWrapping="Wrap"/>
+                  <TextBlock Text="Start True Kafka TTS in the tray when Windows starts; it starts the TTS server (recommended)" TextWrapping="Wrap"/>
                 </CheckBox>
 
                 <Border Style="{StaticResource KWellCard}" Padding="13,10">
@@ -1082,7 +1086,7 @@ $xamlRaw = @'
                 <Grid Grid.Row="0" Margin="2,0,0,8">
                   <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="INSTALL CONSOLE" Style="{StaticResource KTextLabel}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                    <TextBlock x:Name="LogMetaLabel" Text="install, server, qwen, bridge and tray logs" Style="{StaticResource KTextMeta}" FontSize="10" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="LogMetaLabel" Text="install, server, qwen, bridge and app logs" Style="{StaticResource KTextMeta}" FontSize="10" VerticalAlignment="Center"/>
                   </StackPanel>
                   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <Button x:Name="CopyLogBtn" Content="Copy" Style="{StaticResource KBtnGhost}" Margin="0,0,2,0" ToolTip="Copy install console log to clipboard"/>
@@ -2072,6 +2076,10 @@ $dot = [char]0x00B7
 (Find-El 'DiskLabel').Text = "Disk $drive $freeGB GB free  $dot  User: $(Get-PlayingUser)"
 (Find-El 'WowHintLabel').Text = $wowAddonHint
 (Find-El 'PlayerNameBox').Text = $PlayerName
+# The empty name box shows "Your name" until something is typed (no built-in or example name, owner 15 Dec).
+$syncNameHint = { (Find-El 'PlayerNameHint').Visibility = if ((Find-El 'PlayerNameBox').Text) { 'Collapsed' } else { 'Visible' } }
+(Find-El 'PlayerNameBox').Add_TextChanged($syncNameHint)
+& $syncNameHint
 (Find-El 'InstallDirBox').Text = $InstallDir
 
 (Find-El 'DragBar').Add_MouseLeftButtonDown({ try { $window.DragMove() } catch { } })
@@ -2359,7 +2367,7 @@ function Read-CompanionLogs {
 function Process-InstallChunk([string]$rawChunk) {
     $cleanChunk = $script:ansiRx.Replace($rawChunk, '')
     $len = $cleanChunk.Length
-    $stepNames = @('', 'PRE-FLIGHT CHECK', 'RUST BRIDGE & SIGNING', 'PYTHON & PYTORCH', 'LOGON SERVER TASK', '64-BIT SAPI VOICE', 'WOW VERIFY & TRAY', 'LIVE VOICE TEST')
+    $stepNames = @('', 'PRE-FLIGHT CHECK', 'RUST BRIDGE & SIGNING', 'PYTHON & PYTORCH', 'TTS SERVER TASK', '64-BIT SAPI VOICE', 'WOW VERIFY & TRAY', 'LIVE VOICE TEST')
     for ($i = 0; $i -lt $len; $i++) {
         $ch = $cleanChunk[$i]
         if ($script:logPendingCr) {
@@ -2520,7 +2528,6 @@ $pollTimer.Add_Tick({
     $script:finalDir = (Find-El 'InstallDirBox').Text.Trim()
     $chosenName = Get-CleanPlayerName (Find-El 'PlayerNameBox').Text
     if (-not $script:finalDir) { $script:finalDir = Join-Path $env:ProgramFiles 'KafkaTTS' }
-    if (-not $chosenName) { $chosenName = 'Louie' }
     # A folder install.ps1 would refuse (a link, another account's, one with other things in it): said now
     $folderProblem = Get-InstallFolderProblem $script:finalDir
     if ($folderProblem) {
@@ -2536,7 +2543,7 @@ $pollTimer.Add_Tick({
     (Find-El 'RunningDock').Visibility = 'Visible'
     (Find-El 'DoneDock').Visibility = 'Collapsed'
     (Find-El 'FailedDock').Visibility = 'Collapsed'
-    (Find-El 'LogMetaLabel').Text = 'install, server, qwen, bridge and tray logs'
+    (Find-El 'LogMetaLabel').Text = 'install, server, qwen, bridge and app logs'
 
     $script:logLines.Clear()
     $script:curInstallLine = ''
@@ -2648,7 +2655,7 @@ function Apply-PreviewPanel([string]$panelName) {
             '  STEP 01/07 | Pre-flight checks passed (RTX 3070 Ti, 8 GB VRAM)'
             '  STEP 02/07 | Signed kafka_sapi.dll and trusted per-PC code-signing cert'
             '  STEP 03/07 | Python 3.12 venv + PyTorch 2.9.1 cu128 + faster-qwen3-tts ready'
-            '  STEP 04/07 | Registered logon task "KafkaTTS Server"'
+            '  STEP 04/07 | Registered the TTS server task "KafkaTTS Server"'
             '  STEP 05/07 | Registered 64-bit SAPI voice "Spoken Players Kafka"'
             '[server] Qwen3-TTS 1.7B warm on cuda:0 (2.1x realtime)'
             '[qwen]   CUDA graph capture complete (24 kHz streaming ready)'

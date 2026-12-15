@@ -1,10 +1,11 @@
-//! Turns a WoW chat line into text the Piper voice can say: a port of `normalize` and the lexicon in
-//! `server/kafkatts/textnorm.py` (the rules the supervisor applies before Piper; the model worker applies its
-//! own copy).
+//! Turns a WoW chat line into text a voice can say: a port of `normalize` and the lexicon in
+//! `server/kafkatts/textnorm.py`. The supervisor cleans each line with it once and gives the same text to
+//! whichever voice says it (the model worker, marked clean so it does not clean it again, or Piper), so every
+//! model hears the same words. `server/tests/textnorm_vectors.json` holds both ports to the same output.
 //!
 //! WoW hands chat to text to speech with its markup still in it: colour codes, item and spell links, texture
 //! icons, raid target markers. This strips or rewrites those, applies the pronunciation lexicon (`lexicon.txt`:
-//! "Louis = Louie" and chat shorthand) and tidies the punctuation the voice stumbles on. The patterns are
+//! names and chat shorthand) and tidies the punctuation the voice stumbles on. The patterns are
 //! textnorm.py's, character for character.
 
 use std::path::{Path, PathBuf};
@@ -129,7 +130,7 @@ pub fn tidy(text: &str) -> String {
     py_strip(&collapse_spaces(&text)).to_string()
 }
 
-/// Whole-word replacements, case-insensitive, longest phrase first. One rule per line: `Louis = Louie`
+/// Whole-word replacements, case-insensitive, longest phrase first. One rule per line: `<YourName> = how to say it`
 /// (`#` starts a comment); the left side may be several words, the right side may be empty to drop the word.
 #[derive(Default)]
 pub struct Lexicon {
@@ -317,7 +318,7 @@ mod tests {
     // server/tests/test_textnorm.py, the parts the supervisor uses.
     fn lex() -> Lexicon {
         Lexicon::parse(
-            "\n# comment\nLouis = Louie\nbrb = be right back\non my way = omw test     # several words on the left\nlol =\n",
+            "\n# comment\nYourname = Your Name\nbrb = be right back\non my way = omw test     # several words on the left\nlol =\n",
         )
     }
 
@@ -326,12 +327,15 @@ mod tests {
     }
 
     #[test]
-    fn louis_becomes_louie_whole_word_any_case() {
+    fn a_name_is_replaced_whole_word_any_case() {
         let l = lex();
-        assert_eq!(normalize("Hi Louis, how are you?", Some(&l)), "Hi Louie, how are you?");
-        assert_eq!(normalize("LOUIS!", Some(&l)), "Louie!");
-        assert_eq!(normalize("Louis's sword", Some(&l)), "Louie's sword");
-        assert_eq!(normalize("Louisiana is far", Some(&l)), "Louisiana is far");
+        assert_eq!(
+            normalize("Hi Yourname, how are you?", Some(&l)),
+            "Hi Your Name, how are you?"
+        );
+        assert_eq!(normalize("YOURNAME!", Some(&l)), "Your Name!");
+        assert_eq!(normalize("Yourname's sword", Some(&l)), "Your Name's sword");
+        assert_eq!(normalize("Yournameland is far", Some(&l)), "Yournameland is far");
     }
 
     #[test]
@@ -399,10 +403,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kafka-lex-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("lexicon.txt");
-        std::fs::write(&path, "Louis = Louie\n").unwrap();
+        std::fs::write(&path, "Yourname = Your Name\n").unwrap();
         let file = LexiconFile::new(Some(path.clone()), Box::new(|_| {}));
-        assert_eq!(file.get().apply("Louis"), "Louie");
-        std::fs::write(&path, "Louis = Lewis\n").unwrap();
+        assert_eq!(file.get().apply("Yourname"), "Your Name");
+        std::fs::write(&path, "Yourname = Player\n").unwrap();
         let later = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_900_000_000);
         std::fs::File::options()
             .write(true)
@@ -410,11 +414,11 @@ mod tests {
             .unwrap()
             .set_modified(later)
             .unwrap();
-        assert_eq!(file.get().apply("Louis"), "Lewis");
+        assert_eq!(file.get().apply("Yourname"), "Player");
         let missing = LexiconFile::new(Some(dir.join("missing.txt")), Box::new(|_| {}));
-        assert_eq!(missing.get().apply("Louis"), "Louis");
+        assert_eq!(missing.get().apply("Yourname"), "Yourname");
 
-        let zoe = "Zo\u{eb} = Zoey\nLouis = Louie\n";
+        let zoe = "Caf\u{e9} = Caffay\nYourname = Your Name\n";
         let ansi: Vec<u8> = zoe.chars().map(|c| c as u32 as u8).collect();
         let mut utf16 = vec![0xff, 0xfe];
         utf16.extend(zoe.encode_utf16().flat_map(u16::to_le_bytes));
@@ -422,16 +426,31 @@ mod tests {
             let p = dir.join(format!("lex{i}.txt"));
             std::fs::write(&p, bytes).unwrap();
             let lex = LexiconFile::new(Some(p), Box::new(|_| {})).get();
-            assert_eq!(lex.apply("Zo\u{eb} and Louis"), "Zoey and Louie");
+            assert_eq!(lex.apply("Caf\u{e9} and Yourname"), "Caffay and Your Name");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `server/tests/textnorm_vectors.json`, which test_textnorm.py checks against textnorm.py: every voice gets
+    /// the line as the supervisor cleaned it, so both supervisors must clean it the same way.
+    #[test]
+    fn the_shared_lines_are_cleaned_as_textnorm_py_cleans_them() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../server/tests/textnorm_vectors.json");
+        let data: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let lexicon = Lexicon::parse(data["lexicon"].as_str().unwrap());
+        let cases = data["cases"].as_array().unwrap();
+        assert!(cases.len() >= 20);
+        for case in cases {
+            let (text, said) = (case[0].as_str().unwrap(), case[1].as_str().unwrap());
+            assert_eq!(normalize(text, Some(&lexicon)), said, "{text:?}");
+        }
     }
 
     #[test]
     fn shipped_lexicon_parses() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../server/lexicon.txt");
         let lexicon = LexiconFile::new(Some(path), Box::new(|_| {})).get();
-        assert_eq!(lexicon.apply("Louis said brb"), "Louie said be right back");
+        assert_eq!(lexicon.apply("Yourname said brb"), "Yourname said be right back");
         assert_eq!(
             lexicon.apply("GG everyone, see you tomorrow."),
             "good game everyone, see you tomorrow."

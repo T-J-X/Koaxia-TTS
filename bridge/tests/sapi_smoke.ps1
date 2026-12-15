@@ -92,7 +92,7 @@ Copy-Item -LiteralPath (Join-Path $Root 'install\test-voice.ps1') -Destination $
 $thumbprint = Protect-BridgeDll -Path $signedDll -AdditionalPaths @($signedScript)
 $unsignedDll = $Dll
 Check 'signed and trusted (DLL + script)' ((Get-AuthenticodeSignature -LiteralPath $signedDll).Status -eq 'Valid' -and (Get-AuthenticodeSignature -LiteralPath $signedScript).Status -eq 'Valid') "certificate $thumbprint"
-$keyLeft = @(Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Thumbprint -eq $thumbprint }).Count
+$keyLeft = @(Get-ChildItem Cert:\CurrentUser\My, Cert:\LocalMachine\My | Where-Object { $_.Thumbprint -eq $thumbprint }).Count
 Check 'signing key deleted' ($keyLeft -eq 0) 'no private key left to sign anything else with'
 $Dll = $signedDll
 $installedDll = (Get-ItemProperty "$ClassKey\InprocServer32" -ErrorAction SilentlyContinue).'(default)'
@@ -131,8 +131,8 @@ try {
     Check "tray-helper.ps1 gives the tray the same checks" ($fromHelper.Count -eq $checks.Count -and @($fromHelper | Where-Object { $_.level -ne 'ok' }).Count -le 1) $json
 
     $server = Start-Stub
-    $text = 'Hello Louis, this is the Kafka voice through SAPI.'
-    $expected = ('Hello Louie, this is the Kafka voice through SAPI.').Length / 14.0
+    $text = 'Hello there, this is the Kafka voice through SAPI.'
+    $expected = ($text).Length / 14.0
 
     Try-Check 'speaks' {
         $s, $ms = Speak-ToFile $text
@@ -295,7 +295,7 @@ try {
     Try-Check 'Test Kafka Voice with the server up' {
         $ErrorActionPreference = 'Continue'
         $tv = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'install\test-voice.ps1') `
-            -Voice $VoiceName -NoPlay -Text 'Hello Louis, this is really Kafka.' 2>&1 | ForEach-Object { "$_" }) -join ' '
+            -Voice $VoiceName -NoPlay -Text 'Hello there, this is really Kafka.' 2>&1 | ForEach-Object { "$_" }) -join ' '
         Check 'Test Kafka Voice with the server up' ($tv -match 'RESULT: KAFKA spoke' -and $tv -match 'Installed\s+OK' -and $tv -match 'first audio after' -and $tv -notmatch 'BACKUP voice') $tv
     }
     & (Join-Path $Root 'install\simulate-wow.ps1') -Voice $VoiceName -Port $Port -NoPlay -OutDir (Join-Path $Work 'sim') `
@@ -340,11 +340,11 @@ try {
         Check 'Piper speaks while Qwen loads' ($s -gt 1.0 -and $h.voice -eq 'piper' -and $h.lines_by_voice.piper -ge 1) ("{0:N2} s in {1} ms; state {2}, voice {3}" -f $s, $ms, $h.state, $h.voice)
         $code, $out = Invoke-TestVoice @()
         Check 'Test Kafka Voice: the Piper fallback is named (exit 2)' ($code -eq 2 -and $out -match 'PIPER FALLBACK') "exit $code : $out"
-        # Without -Text: speaks Louie's dynamic loading message ("take your time, relax...").
+        # Without -Text and with no name saved: speaks the dynamic loading message to "there" ("take your time, relax...").
         $ErrorActionPreference = 'Continue'
         $dynOut = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'install\test-voice.ps1') -Voice $VoiceName -NoPlay 2>&1 | ForEach-Object { "$_" }) -join ' '
         $dynCode = $LASTEXITCODE
-        Check 'Test Kafka Voice default line while loading uses Louie relax message' ($dynCode -eq 2 -and $dynOut -match 'Hi Louie, take your time, relax, and the TTS server will be on in') "exit $dynCode : $dynOut"
+        Check 'Test Kafka Voice default line while loading greets Hi there (no built-in name)' ($dynCode -eq 2 -and $dynOut -match 'Hi there, take your time, relax, and the TTS server will be on in') "exit $dynCode : $dynOut"
         Stop-Process -Id $script:server.Id -Force; $script:server = $null; Stop-PortOwner
     }
     Try-Check 'a failed load: Piper speaks, the test says why' {

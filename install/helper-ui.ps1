@@ -95,7 +95,7 @@ if ($savedPort -and -not $PSBoundParameters.ContainsKey('Port')) {
 $UserSettingsKey = 'HKCU:\SOFTWARE\KafkaTTS'
 $savedName = Get-RegValue $UserSettingsKey 'PlayerName'
 if (-not $savedName -or -not "$savedName".Trim()) { $savedName = Get-RegValue $SettingsKey 'PlayerName' }
-if (-not $PlayerName) { $PlayerName = if ($savedName -and "$savedName".Trim()) { "$savedName".Trim() } else { 'Louie' } }
+if (-not $PlayerName) { $PlayerName = if ($savedName -and "$savedName".Trim()) { "$savedName".Trim() } else { '' } }
 $script:playerName = $PlayerName
 $savedToken = Get-RegValue $SettingsKey 'TokenKey'
 $TokenKey = if ($savedToken) { "$savedToken" } else { 'SpokenPlayers_kafka' }
@@ -1095,7 +1095,7 @@ $xamlRaw = @'
             <Border x:Name="NavCapsule" Grid.Column="0" Height="36" CornerRadius="18" Padding="3" BorderThickness="1"
                     Background="{DynamicResource ThemeChip}" BorderBrush="{DynamicResource ThemeHairline}">
               <StackPanel Orientation="Horizontal">
-                <Button x:Name="TabVoiceBtn" Content="Voice" Style="{StaticResource SegTabBtn}" ToolTip="Voice Studio (Ctrl+1)"/>
+                <Button x:Name="TabVoiceBtn" Content="Voice" Style="{StaticResource SegTabBtn}" ToolTip="Voice (Ctrl+1)"/>
                 <Button x:Name="TabWowBtn" Content="WoW" Style="{StaticResource SegTabBtn}" ToolTip="WoW Setup (Ctrl+2)"/>
                 <Button x:Name="TabToolsBtn" Content="Health" Style="{StaticResource SegTabBtn}" ToolTip="Bridge &amp; Health (Ctrl+3)"/>
                 <Button x:Name="TabModelsBtn" Content="Models" Style="{StaticResource SegTabBtn}" ToolTip="Voice Model Swapper (Ctrl+4)"/>
@@ -1111,7 +1111,7 @@ $xamlRaw = @'
                 <TextBox x:Name="PlayerEditBox" Style="{StaticResource KInput}" Width="88" Height="28" Padding="8,0"
                          Background="{DynamicResource ThemeWell}" Foreground="{DynamicResource ThemeInkHi}"
                          BorderBrush="{DynamicResource ThemeHairline}" CaretBrush="{DynamicResource ThemeAccent}"
-                         ToolTip="Your name as Kafka should say it (for Louis, type Louie). Press Enter to save."/>
+                         ToolTip="Your name as Kafka should say it (type it the way it sounds). Press Enter to save."/>
                 <Path x:Name="NameSavedBadge" Width="16" Height="16" Data="M3.5,8.5 L6.5,11.5 L12.5,4.5" Stroke="{DynamicResource ThemeOk}"
                       StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                       VerticalAlignment="Center" Margin="4,0,0,0" Visibility="Collapsed" ToolTip="Name saved"/>
@@ -1419,7 +1419,7 @@ $xamlRaw = @'
                   <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
                     <TextBlock Text="Custom pronunciations" Style="{StaticResource KTextHeading}" FontSize="13" Foreground="{DynamicResource ThemeInkHi}"/>
                     <TextBlock Style="{StaticResource KTextBody}" FontSize="11" LineHeight="16" Foreground="{DynamicResource ThemeInk}" Margin="0,4,0,0"
-                               Text="Teach Kafka how to say guild, raid and player names (Louis = Louie) in lexicon.txt. It applies from the next spoken line."/>
+                               Text="Teach Kafka how to say guild, raid and player names (&lt;YourName&gt; = &lt;how it sounds&gt;) in lexicon.txt. It applies from the next spoken line."/>
                   </StackPanel>
                   <Button x:Name="LexiconBtn" Grid.Column="1" Content="EDIT LEXICON" Style="{StaticResource KBtnGlass}" VerticalAlignment="Center"
                           Foreground="{DynamicResource ThemeInkHi}" Background="{DynamicResource ThemeGlassRaised}" BorderBrush="{DynamicResource ThemeEdge}"
@@ -2962,7 +2962,7 @@ function Format-EtaText($health) {
 }
 
 function Format-GreetingLine($health) {
-    $who = if ($script:playerName) { $script:playerName } else { 'Louie' }
+    $who = if ($script:playerName) { $script:playerName } else { 'there' }
     if ($null -eq $health) {
         return "Hi $who, the TTS server is not running yet. Click Start above or wait a moment for it to warm up."
     }
@@ -4316,14 +4316,13 @@ function Send-ChatInput {
 $script:savedBadgeTicks = 0
 # The name as Kafka will say it: one line of at most 24 characters. Curly quotes become a plain apostrophe (the
 # speech command quotes the line in single quotes), and the marks that mean something in a spoken line go:
-# {skull} raid icons, [item] links, <tags> and double quotes. An empty name falls back to Louie.
+# {skull} raid icons, [item] links, <tags> and double quotes. An empty name stays empty (Kafka then says "Hi there").
 function Get-CleanPlayerName([string]$Raw) {
     $val = "$Raw"
     foreach ($q in @(0x2018, 0x2019, 0x201A, 0x201B, 0x00B4, 0x0060)) { $val = $val.Replace([string][char]$q, "'") }
     $val = $val -replace '\{[^}]*\}|\[[^\]]*\]|<[^>]*>', ' ' -replace '[\x00-\x1F\x7F{}\[\]<>"]', '' -replace '\s+', ' '
     $val = $val.Trim()
     if ($val.Length -gt 24) { $val = $val.Substring(0, 24).Trim() }
-    if (-not $val) { $val = 'Louie' }
     return $val
 }
 
@@ -4349,7 +4348,7 @@ function Save-PlayerName {
 })
 (Find-El 'PlayerEditBox').Add_LostFocus({ Save-PlayerName })
 
-(Find-El 'PresetRaidBtn').Add_Click({ Invoke-SpeakLine "Kill {skull} first, then {cross}. $($script:playerName), you tank the adds." })
+(Find-El 'PresetRaidBtn').Add_Click({ Invoke-SpeakLine "Kill {skull} first, then {cross}. Tank, pick up the adds." })
 (Find-El 'PresetItemBtn').Add_Click({ Invoke-SpeakLine 'Did someone say [Thunderfury, Blessed Blade of the Windseeker]?' })
 (Find-El 'PresetPullBtn').Add_Click({ Invoke-SpeakLine 'Pulling in three, two, one. Pop lust on pull!' })
 (Find-El 'PresetWelcomeBtn').Add_Click({ Invoke-SpeakLine "Hey $($script:playerName), ready check is up. Drop a feast when you zone in." })

@@ -303,7 +303,9 @@ try {
     }
     $updateAsset = $assets | Where-Object { $_.name -eq 'KafkaTTS_update.zip' } | Select-Object -First 1
     $updateShaAsset = $assets | Where-Object { $_.name -eq 'KafkaTTS_update.zip.sha256' } | Select-Object -First 1
-    $fastZipUrl = if ($updateAsset) { "$($updateAsset.browser_download_url)" } elseif ($release.zipball_url) { "$($release.zipball_url)" } else { '' }
+    # The fast update only from the release's own archive with its SHA-256 beside it: without both, the full
+    # kit (checked against kit.json) instead. Never the source zipball, which nothing checks.
+    $fastZipUrl = if ($updateAsset -and $updateShaAsset) { "$($updateAsset.browser_download_url)" } else { '' }
     $fastUpdateMode = $canFastUpdate -and (-not $haveKit) -and [bool]$fastZipUrl
 
     if ($fastUpdateMode) {
@@ -313,7 +315,7 @@ try {
         New-Item -ItemType Directory -Force -Path $downloads | Out-Null
         $updZip = Join-Path $downloads 'KafkaTTS_update.zip'
         $updTotal = if ($updateAsset -and $updateAsset.size) { [int64]$updateAsset.size } else { [int64](15 * 1MB) }
-        Set-DownloadHud @{ stage = 2; doneBytes = 0; totalBytes = $updTotal; partialPath = $updZip; title = "FAST UPDATE  $dot  $($kitName.ToUpper()) ($sizeNote)"; sub = 'Keeping existing Qwen3-TTS 1.7B model, Piper voice and PyTorch venv'; detail = 'Downloading only the updated server, UI, bridge and guide files...' }
+        Set-DownloadHud @{ stage = 2; doneBytes = 0; totalBytes = $updTotal; partialPath = $updZip; title = "FAST UPDATE  $dot  $($kitName.ToUpper()) ($sizeNote)"; sub = 'Keeping your Qwen3-TTS 1.7B model, Piper voice and Python runtime'; detail = 'Downloading only the updated server, UI, bridge and guide files...' }
         $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
         if (Test-Path -LiteralPath $curl) {
             $curlArgs = @('-L', '--fail', '--retry', '5', '--retry-delay', '3', '--connect-timeout', '30', '-H', 'User-Agent: kafka-kit-installer', '-o', $updZip, $fastZipUrl)
@@ -323,20 +325,21 @@ try {
         } else {
             Invoke-WebRequest -Uri $fastZipUrl -OutFile $updZip -UseBasicParsing -Headers @{ 'User-Agent' = 'kafka-kit-installer' } -TimeoutSec 120
         }
-        if ($updateShaAsset) {
-            Set-DownloadHud @{ stage = 4; pct = 82; title = "VERIFYING FAST UPDATE  $dot  SHA-256"; detail = 'Checking SHA-256 integrity of KafkaTTS_update.zip...' }
-            $shaText = [Text.Encoding]::UTF8.GetString((Invoke-WebRequest -Uri $updateShaAsset.browser_download_url -UseBasicParsing -Headers @{ 'User-Agent' = 'kafka-kit-installer' } -TimeoutSec 60).Content)
-            if ($shaText -match '^([0-9a-fA-F]{64})\b') {
-                $wantUpdSha = $Matches[1].ToUpper()
-                if ((Get-FileHash -LiteralPath $updZip -Algorithm SHA256).Hash -ne $wantUpdSha) {
-                    Remove-Item -LiteralPath $updZip -Force -ErrorAction SilentlyContinue
-                    Fail 'The fast update archive came down damaged (SHA-256 mismatch).' $Again
-                }
-                Say '  fast update archive verified (SHA-256 OK)' 'Green'
-            }
+        Set-DownloadHud @{ stage = 4; pct = 82; title = "VERIFYING FAST UPDATE  $dot  SHA-256"; detail = 'Checking SHA-256 integrity of KafkaTTS_update.zip...' }
+        $shaText = [Text.Encoding]::UTF8.GetString((Invoke-WebRequest -Uri $updateShaAsset.browser_download_url -UseBasicParsing -Headers @{ 'User-Agent' = 'kafka-kit-installer' } -TimeoutSec 60).Content)
+        # Fails closed: a checksum file that does not hold a SHA-256 stops the update like a wrong one.
+        $wantUpdSha = if ($shaText -match '^([0-9a-fA-F]{64})\b') { $Matches[1].ToUpper() } else { '' }
+        if (-not $wantUpdSha) {
+            Remove-Item -LiteralPath $updZip -Force -ErrorAction SilentlyContinue
+            Fail 'The fast update checksum (KafkaTTS_update.zip.sha256) could not be read.' $Again
         }
+        if ((Get-FileHash -LiteralPath $updZip -Algorithm SHA256).Hash -ne $wantUpdSha) {
+            Remove-Item -LiteralPath $updZip -Force -ErrorAction SilentlyContinue
+            Fail 'The fast update archive came down damaged (SHA-256 mismatch).' $Again
+        }
+        Say '  fast update archive verified (SHA-256 OK)' 'Green'
         Step 'Unpacking fast update'
-        Set-DownloadHud @{ stage = 5; pct = 92; title = 'UNPACKING FAST UPDATE'; sub = 'Ready in seconds...'; detail = 'Extracting updated server, Voice Studio, tray and bridge files...' }
+        Set-DownloadHud @{ stage = 5; pct = 92; title = 'UNPACKING FAST UPDATE'; sub = 'Ready in seconds...'; detail = 'Extracting the updated TTS server, app and bridge files...' }
         $fresh = Join-Path $Root 'kit.new'
         if (Test-Path -LiteralPath $fresh) { Remove-Item -LiteralPath $fresh -Recurse -Force }
         New-Item -ItemType Directory -Force -Path $fresh | Out-Null
@@ -415,7 +418,7 @@ try {
             }
             for ($try = 1; $try -le 2; $try++) {
                 Step "Downloading part $i of $($parts.Count): $($p.name), $(GB $want) GB"
-                Set-DownloadHud @{ stage = 2; doneBytes = $doneBytes; totalBytes = $zipSize; partialPath = $partial; title = "DOWNLOADING PART $i OF $($parts.Count)  $dot  $($p.name)"; detail = 'Auto-resumes automatically if your connection drops. Every part is SHA-256 verified.' }
+                Set-DownloadHud @{ stage = 2; doneBytes = $doneBytes; totalBytes = $zipSize; partialPath = $partial; title = "DOWNLOADING PART $i OF $($parts.Count)  $dot  $($p.name)"; detail = 'Resumes by itself if your connection drops. Every part is checked (SHA-256).' }
                 if ((Test-Path -LiteralPath $partial) -and (Get-Item -LiteralPath $partial).Length -gt $want) { Remove-Item -LiteralPath $partial -Force }
                 $got = if (Test-Path -LiteralPath $partial) { (Get-Item -LiteralPath $partial).Length } else { 0 }
                 if ($got -gt 0 -and $got -lt $want) { Say "  carrying on from $(GB $got) GB" }

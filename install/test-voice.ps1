@@ -1,14 +1,14 @@
 <#
 .SYNOPSIS
-  Test voice: speaks a live status message for Louie through the installed Windows voice, the way
+  Test voice: speaks a live status message for the player through the installed Windows voice, the way
   WoW speaks (SAPI), and then prints a short report saying whether everything is installed right,
   whether the server runs, how long until it is fully started, which voice spoke and how fast.
   No administrator rights needed.
 
   When -Text is not given, the spoken line matches the server's live state:
-    - server down:      "Hi Louie, the TTS server is not running yet. It needs ..."
-    - model loading:    "Hi Louie, take your time, relax, and the TTS server will be on in ..."
-    - server ready:     "Hi Louie, I've been waiting for you. This is the real Kafka using a bridge and not Piper, ready to use with World of Warcraft."
+    - server down:      "Hi <name>, the TTS server is not running yet. It needs ..."
+    - model loading:    "Hi <name>, take your time, relax, and the TTS server will be on in ..."
+    - server ready:     "Hi <name>, I've been waiting for you. This is the real Kafka using a bridge and not Piper, ready to use with World of Warcraft."
 
   -StartServer starts the server if it is down (or failed). If Kafka's real voice is still loading,
   the loading message is said at once by her Piper voice, and the ready message is said in her real
@@ -25,7 +25,7 @@
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File test-voice.ps1 -StartServer
-  powershell -ExecutionPolicy Bypass -File test-voice.ps1 -Text "Hi Louis, pull in three." -Rate 2 -NoPlay
+  powershell -ExecutionPolicy Bypass -File test-voice.ps1 -Text "Pull in three." -Rate 2 -NoPlay
 #>
 [CmdletBinding()]
 param(
@@ -48,7 +48,7 @@ $player = Get-RegValue $SettingsKey 'User'
 if (-not $PlayerName) {
     $savedName = Get-RegValue 'HKCU:\SOFTWARE\KafkaTTS' 'PlayerName'
     if (-not $savedName) { $savedName = Get-RegValue $SettingsKey 'PlayerName' }
-    $PlayerName = if ($savedName) { "$savedName" } else { 'Louie' }
+    $PlayerName = if ($savedName) { "$savedName" } else { '' }
 }
 $playerDir = if ($player -and -not $env:KAFKA_TTS_LOG_DIR) { Get-UserProfileDir $player } else { $null }
 $playerLogDir = if ($playerDir) { Join-Path $playerDir 'AppData\Local\KafkaTTS' } else { $null }
@@ -132,9 +132,9 @@ function Get-Countdown($h) {
     return "$(Format-Duration $so) so far (the first start takes 1 to 8 minutes)"
 }
 
-# Dynamic spoken test line for the player (default Louie) based on the server's live /health state.
-function Get-LouieTestLine($h, [bool]$TriedStart = $false, [string]$Name = 'Louie') {
-    if (-not $Name) { $Name = 'Louie' }
+# Dynamic spoken test line for the player ("Hi there" with no name saved) based on the server's live /health state.
+function Get-StatusTestLine($h, [bool]$TriedStart = $false, [string]$Name = '') {
+    if (-not $Name) { $Name = 'there' }
     if (-not $h) {
         if ($TriedStart) {
             return "Hi $Name, the TTS server is not running yet. It needs a quick start from the Kafka tray icon or a check with Kafka Doctor."
@@ -368,7 +368,7 @@ if ($StartServer) {
     }
 }
 
-$lineToSay = if ($Text) { $Text } else { Get-LouieTestLine (Get-Health) ([bool]$StartServer) $PlayerName }
+$lineToSay = if ($Text) { $Text } else { Get-StatusTestLine (Get-Health) ([bool]$StartServer) $PlayerName }
 Write-Host ''
 Write-Host "Kafka says: `"$lineToSay`" (turn your speakers up)"
 $result = Say $lineToSay
@@ -380,7 +380,7 @@ if ($StartServer -and $result.Code -eq 2 -and $h -and ("$($h.state)" -in @('load
     Write-Host "  Kafka's real voice is still loading: this window will say the line again in her real voice once it is warm." -ForegroundColor Yellow
     $h = Wait-Until ${function:Test-QwenSettled} $WaitSeconds "loading Kafka's real voice"
     if ($h -and "$($h.state)" -eq 'ready') {
-        $readyLine = if ($Text) { $Text } else { Get-LouieTestLine $h $true $PlayerName }
+        $readyLine = if ($Text) { $Text } else { Get-StatusTestLine $h $true $PlayerName }
         Write-Host ''
         Write-Host "Kafka's real voice is warm. Kafka says: `"$readyLine`""
         $result = Say $readyLine
@@ -390,7 +390,7 @@ if ($StartServer -and $result.Code -eq 2 -and $h -and ("$($h.state)" -in @('load
 if ($Interactive) {
     Write-GlitchBox 'VOICE PLAYGROUND // TYPE A LINE OR PICK A PRESET' @(
         '[1] Speak live status line'
-        '[2] WoW raid callout  (Kill {skull} first, then {cross}. Louis, tank adds.)'
+        '[2] WoW raid callout  (Kill {skull} first, then {cross}. Tank, pick up the adds.)'
         '[3] WoW item link     ([Thunderfury, Blessed Blade of the Windseeker])'
         '[4] Open Setup Guide (tutorial.html)'
         '    Or type any custom line and press Enter (blank Enter to close)'
@@ -403,9 +403,9 @@ if ($Interactive) {
         if ($null -eq $line -or -not $line.Trim()) { break }
         $trimmed = $line.Trim()
         if ($trimmed -eq '1') {
-            $trimmed = Get-LouieTestLine (Get-Health) $false $PlayerName
+            $trimmed = Get-StatusTestLine (Get-Health) $false $PlayerName
         } elseif ($trimmed -eq '2') {
-            $trimmed = 'Kill {skull} first, then {cross}. Louis, you tank the adds.'
+            $trimmed = 'Kill {skull} first, then {cross}. Tank, pick up the adds.'
         } elseif ($trimmed -eq '3') {
             $trimmed = '|cffa335ee|Hitem:19019::::::::60:::::|h[Thunderfury, Blessed Blade of the Windseeker]|h|r, anyone need it?'
         } elseif ($trimmed -eq '4') {

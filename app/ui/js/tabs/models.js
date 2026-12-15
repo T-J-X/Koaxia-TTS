@@ -6,9 +6,10 @@
 // (kafka_app_core::models); this module draws what it gets, says what it is doing while a call is out, and asks
 // again when the frame's status says something changed.
 //
-// It reads the server only while the tab is open and the window can be seen: the cards on each frame status
-// (every 3.5 s), every 1.2 s while a model downloads; voice settings every 20 s, this PC every 60 s. F5 reads it
-// all again.
+// It reads the server only while the tab is open and the window can be seen: the cards when the frame's status
+// (every 3.5 s) says the server, the model in use or a download changed, else every 20 s (the server answers
+// GET /models with a fresh GPU check, nvidia-smi or a CIM query, so not on every status), and every 1.2 s while
+// a model downloads; voice settings every 20 s, this PC every 60 s. F5 reads it all again.
 
 import { call, errorText, listen } from '../api.js';
 import { poke as pokeStats } from '../sysstats.js';
@@ -18,6 +19,7 @@ export const title = 'Models';
 
 const DOT = '·';
 const DL_POLL_MS = 1200;
+const CARDS_EVERY_MS = 20000;
 const SETTINGS_EVERY_MS = 20000;
 const HARDWARE_EVERY_MS = 60000;
 const CONFIRM_MS = 4000;
@@ -49,6 +51,8 @@ let settingsAt = 0;
 let saveGen = 0;           // counts stability and idle saves: a settings read from before one is dropped
 let hardwareAt = 0;
 let fastTimer = 0;
+let cardsKey = null;       // cardsKeyOf the /health the cards were last read with
+let cardsAt = 0;
 let lastStats = null;
 const inflight = new Set();
 let cardSerial = 0;          // DOM ids for the cards' names (model ids may hold any character)
@@ -175,7 +179,7 @@ export function mount(panel, frameApi) {
 
   // Voice stability and memory.
   el.stabilityNow = make('p', { class: 'k-meta tone-accent', id: 'stability-now', role: 'status', text: 'Checking...' });
-  el.stabilityHint = make('p', { class: 'k-meta tone-muted settings-hint', id: 'stability-hint', role: 'status', text: 'Qwen models only. A change reloads the voice; Piper speaks until it is back.' });
+  el.stabilityHint = make('p', { class: 'k-meta tone-muted settings-hint', id: 'stability-hint', role: 'status', text: 'Qwen3-TTS models only. A change reloads the voice; Piper speaks until it is back.' });
   el.memoryNote = make('p', { class: 'k-meta tone-accent', id: 'memory-note', role: 'status', text: 'Checking...' });
   el.freeVram = make('button', { type: 'button', class: 'btn btn-sm btn-ghost btn-caps', id: 'btn-free-vram', text: 'Free VRAM now', title: 'Unload the voice model now. The next line loads it again.' });
   el.stabilityRow = chipRow(STABILITY, 'Voice stability', 'stability');
@@ -204,21 +208,30 @@ export function mount(panel, frameApi) {
   el.hfProgress = make('div', { class: 'hf-progress', hidden: true }, make('div', { class: 'progress' }, el.hfTrack, el.hfProgText), el.hfCancel);
   el.hfStatus = make('p', { class: 'k-meta tone-muted hf-status', id: 'hf-status', role: 'status', text: 'Search to see which models run well on this PC.' });
   el.results = make('ol', { class: 'hf-results', id: 'hf-results', ariaLabel: 'Hugging Face models' });
-  const hf = make('section', { class: 'card hf-card', ariaLabelledby: 'hf-title' },
+  el.showAllLabel = make('label', { class: 'k-meta hf-check', title: 'Models without voice cloning can be downloaded, but Kafka cannot speak with them' },
+    el.showAll, make('span', { text: 'Also show models Kafka cannot use' }));
+  el.hfCard = make('section', { class: 'card hf-card', ariaLabelledby: 'hf-title' },
     make('div', { class: 'card-head' },
       make('h3', { class: 'models-title', id: 'hf-title', text: 'Find more voices' }), make('span', { class: 'k-label', text: 'Hugging Face' })),
     el.hardware,
     make('div', { class: 'hf-search' }, make('label', { class: 'sr-only', for: 'hf-query', text: 'Search Hugging Face' }), el.query, el.search),
-    make('label', { class: 'k-meta hf-check', title: 'Models without voice cloning can be downloaded, but Kafka cannot speak with them' },
-      el.showAll, make('span', { text: 'Also show models Kafka cannot use' })),
+    el.showAllLabel,
     el.hfProgress, el.hfStatus, el.results,
     make('p', { class: 'k-meta tone-muted hf-foot', text: 'Kafka speaks with Qwen3-TTS Base and LuxTTS models, so those show Use. Other models can be downloaded, but Kafka cannot speak with them yet.' }));
 
   const reference = make('p', { class: 'card k-meta tone-muted reference-note', text: 'Every model Kafka can use clones her from a bundled voice clip: Qwen3-TTS from the 9.5 s clip, LuxTTS from its first 4.75 s. Only one model is loaded in VRAM at a time.' });
 
-  panel.append(make('h2', { class: 'sr-only', text: title }), head, live, el.cardList, settings, hf, reference);
+  panel.append(make('h2', { class: 'sr-only', text: title }), head, live, el.cardList, settings, el.hfCard, reference);
 
   el.cardList.addEventListener('click', onCardClick);
+  // Esc takes back "Delete files?" at once (as its few seconds running out would), and the note comes back.
+  el.cardList.addEventListener('keydown', (e) => {
+    const button = e.target.closest('.model-remove');
+    if (e.key !== 'Escape' || !button || !confirming.has(button.dataset.id)) return;
+    e.preventDefault();
+    resetRemove(button.dataset.id, button);
+    readCards();
+  });
   settings.addEventListener('click', onSettingsClick);
   el.freeVram.addEventListener('click', freeVram);
   el.search.addEventListener('click', search);
@@ -228,6 +241,7 @@ export function mount(panel, frameApi) {
       search();
     }
   });
+  for (const control of [el.query, el.search, el.showAllLabel]) control.dataset.openTip = control.title;
   el.showAll.addEventListener('change', () => { newAction(); drawRows(); });
   el.hfCancel.addEventListener('click', cancelDownload);
   el.results.addEventListener('click', onRowClick);
@@ -264,8 +278,14 @@ function onStatus(next) {
   online = Boolean(next);
   activeId = (next && next.model_id) || '';
   if (!shown || !awake) return;
-  readCards();
+  if (cardsKeyOf(next) !== cardsKey || Date.now() - cardsAt > CARDS_EVERY_MS) readCards();
   readExtras(false);
+}
+
+/** What in /health says the cards may have changed: the server up or down, the model in use, a download and
+ *  its progress. Anything else (a model folder added or removed by hand) waits for CARDS_EVERY_MS or F5. */
+function cardsKeyOf(h) {
+  return h ? `${h.model_id || ''}\n${JSON.stringify(h.downloading_model || null)}` : 'offline';
 }
 
 function refreshAll(force) {
@@ -279,7 +299,7 @@ function readExtras(force) {
   const now = Date.now();
   if (health !== undefined && !online) {
     hardwareAt = 0;   // read the PC as soon as the server answers (Request-Hardware runs only while online)
-    setText(el.hardware, 'This PC: start the server to check it');
+    setText(el.hardware, 'This PC: start the TTS server to check it');
   } else if (online && (force || now - hardwareAt > HARDWARE_EVERY_MS)) {
     hardwareAt = now;
     once('hardware', async () => setText(el.hardware, await call('hardware_line').catch((err) => errorText(err))));
@@ -303,6 +323,8 @@ function readExtras(force) {
 
 async function readCards() {
   await once('cards', async () => {
+    cardsKey = cardsKeyOf(health);   // (here: a read already out is from before this status)
+    cardsAt = Date.now();
     try {
       drawCards(await call('models_panel'));
     } catch (err) {
@@ -344,7 +366,7 @@ function drawLive() {
   setText(el.gpuName, g ? g.name : 'No GPU counters');
   if (stats.gpu_error) setTip(el.gpuName, stats.gpu_error);
   else if (el.gpuName.title || el.gpuName.dataset.tip) { el.gpuName.removeAttribute('title'); delete el.gpuName.dataset.tip; }
-  const m = known ? stats.model : { state: 'checking', text: 'checking', detail: 'Checking the server...' };
+  const m = known ? stats.model : { state: 'checking', text: 'checking', detail: 'Checking the TTS server...' };
   el.modelDot.dataset.state = m.state;
   setText(el.modelName, m.text);
   setText(el.modelDetail, m.detail);
@@ -354,6 +376,7 @@ function drawLive() {
 
 function drawCards(panel) {
   cardsDownloading = panel.downloading;
+  lockHf(panel.hf_locked);
   if (!inflight.has('card-act') && !confirming.size) setLine(el.note, panel.note, 'k-meta models-note');
   setText(el.vramNote, panel.vram_note);
   // The list decides the cards: built again only when its models change (a remove keeps its confirm).
@@ -366,12 +389,13 @@ function drawCards(panel) {
     el.cardList.replaceChildren(...ids.map(card));
     if (had != null) {
       const c = el.cards.get(had) || el.cards.values().next().value;
-      if (c) queueMicrotask(() => (c.act.disabled ? c.root.querySelector('button:not(:disabled):not([hidden])') || el.freeVram : c.act).focus());
+      if (c) queueMicrotask(() => (c.act.disabled ? nextFocus(c) : c.act).focus());
     }
   }
   for (const m of panel.cards) {
     const c = el.cards.get(m.id);
     if (!c) continue;
+    const keyed = document.activeElement === c.act;
     c.root.dataset.state = m.state;
     setText(c.name, m.name);
     setText(c.badge, m.badge);
@@ -380,8 +404,11 @@ function drawCards(panel) {
     setText(c.desc, m.desc);
     setTip(c.desc, m.desc);
     setText(c.act, m.button);
-    c.act.disabled = !m.enabled;
-    setClass(c.act, `btn btn-ghost btn-caps model-act tone-${m.button_tone}`);
+    // Not in the kit (0.13.1): greyed out but still in the tab order, so its hint can be read; it does nothing.
+    c.act.disabled = !m.enabled && !m.locked;
+    if (m.locked) c.act.setAttribute('aria-disabled', 'true');
+    else c.act.removeAttribute('aria-disabled');
+    setClass(c.act, `btn btn-ghost btn-caps model-act tone-${m.button_tone}${m.locked ? ' is-locked' : ''}`);
     setTip(c.act, m.button_tip);
     c.remove.hidden = !m.can_delete;
     if (!m.can_delete && confirming.has(m.id)) resetRemove(m.id, c.remove);
@@ -393,7 +420,14 @@ function drawCards(panel) {
       c.track.setAttribute('aria-label', `${m.name} download`);
       setLine(c.progText, m.progress, 'k-meta progress-text');
     }
+    // A button that turns off (Download done, now Active) would drop the keyboard to the page: move it on.
+    if (keyed && c.act.disabled) nextFocus(c).focus();
   }
+}
+
+/** Where the keyboard goes when a card's main button is off: the card's other button, or Free VRAM. */
+function nextFocus(c) {
+  return c.root.querySelector('button:not(:disabled):not([hidden])') || el.freeVram;
 }
 
 function cardName(id) {
@@ -403,7 +437,7 @@ function cardName(id) {
 
 async function onCardClick(e) {
   const button = e.target.closest('button[data-id]');
-  if (!button || button.disabled) return;
+  if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true') return;
   const id = button.dataset.id;
   if (button.classList.contains('model-remove')) {
     removeModel(id, button);
@@ -466,8 +500,8 @@ function drawSettings(view) {
     setPressed(el.stabilityRow, null);
     setPressed(el.idleRow, null);
     if (!online) {
-      setLine(el.stabilityNow, { text: 'Server offline', tone: 'muted' }, 'k-meta');
-      setLine(el.memoryNote, { text: 'Server offline', tone: 'muted' }, 'k-meta');
+      setLine(el.stabilityNow, { text: 'TTS server offline', tone: 'muted' }, 'k-meta');
+      setLine(el.memoryNote, { text: 'TTS server offline', tone: 'muted' }, 'k-meta');
     }
     return;
   }
@@ -545,6 +579,7 @@ let hfWasDownloading = false;
 // What the last action said (a download that could not start, a failed search, Use's answer): it stays on the
 // status line until the player's next action, however often the rows are drawn again (Start-HfDownload).
 let hfNotice = null;
+let hfLock = null;          // the hint while Find more voices is greyed out
 
 function drawView(view) {
   lastView = view;
@@ -596,7 +631,29 @@ function row(r) {
     button);
 }
 
+/** Only the kit's voices for now (owner, 2026-12-15): Find more voices stays in view, greyed out, with the hint
+ *  on each control and on the status line. The host refuses its calls as well. */
+function lockHf(tip) {
+  if (hfLock === (tip || null)) return;
+  hfLock = tip || null;
+  const lock = Boolean(hfLock);
+  el.hfCard.classList.toggle('is-locked', lock);
+  el.query.readOnly = lock;
+  for (const control of [el.query, el.search]) {
+    if (lock) control.setAttribute('aria-disabled', 'true');
+    else control.removeAttribute('aria-disabled');
+    control.title = lock ? hfLock : control.dataset.openTip;
+    delete control.dataset.tip;
+  }
+  el.showAll.disabled = lock;
+  el.showAllLabel.title = lock ? hfLock : el.showAllLabel.dataset.openTip;
+  delete el.showAllLabel.dataset.tip;
+  if (lock) say({ text: hfLock, tone: 'muted' });
+  else newAction();
+}
+
 async function search() {
+  if (hfLock) return;
   await once('hf-search', async () => {
     setBusy(el.search, true);
     newAction();

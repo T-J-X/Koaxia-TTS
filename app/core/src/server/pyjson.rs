@@ -25,15 +25,6 @@ impl Json {
         Json::Object(Vec::new())
     }
 
-    /// Builds an object from pairs, in order.
-    pub fn from_pairs<K: Into<String>>(pairs: impl IntoIterator<Item = (K, Json)>) -> Json {
-        let mut o = Json::obj();
-        for (k, v) in pairs {
-            o.set(k, v);
-        }
-        o
-    }
-
     /// Sets `key` (in its place when it is there, else at the end), as `d[key] = value` does.
     pub fn set(&mut self, key: impl Into<String>, value: Json) {
         if let Json::Object(pairs) = self {
