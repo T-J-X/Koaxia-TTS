@@ -99,6 +99,44 @@ fn peak_rss_mb() -> Option<f64> {
     Some(kb / 1024.0)
 }
 
+/// Length, loudness and pauses of a take, as the owner measures theirs: RMS and peak in dBFS, and the
+/// silent stretches of 0.2 s or more inside the speech (20 ms windows under -45 dBFS; the lead-in and the
+/// tail are not pauses).
+fn levels(audio: &[f32], sr: u32) -> serde_json::Value {
+    let db = |v: f64| 20.0 * v.max(1e-9).log10();
+    let rms = (audio.iter().map(|&s| (s as f64).powi(2)).sum::<f64>() / audio.len().max(1) as f64).sqrt();
+    let peak = audio.iter().fold(0f32, |m, &s| m.max(s.abs())) as f64;
+    let win = (sr as usize / 50).max(1);
+    let loud: Vec<bool> = audio
+        .chunks(win)
+        .map(|w| db((w.iter().map(|&s| (s as f64).powi(2)).sum::<f64>() / w.len() as f64).sqrt()) > -45.0)
+        .collect();
+    let (first, last) = (loud.iter().position(|&l| l), loud.iter().rposition(|&l| l));
+    let mut pauses = Vec::new();
+    if let (Some(a), Some(b)) = (first, last) {
+        let mut run_start = None;
+        for (i, &l) in loud.iter().enumerate().take(b + 1).skip(a) {
+            match (l, run_start) {
+                (false, None) => run_start = Some(i),
+                (true, Some(s)) => {
+                    let secs = (i - s) as f64 * win as f64 / sr as f64;
+                    if secs >= 0.2 {
+                        pauses.push(serde_json::json!({"at_s": s as f64 * win as f64 / sr as f64, "s": secs}));
+                    }
+                    run_start = None;
+                }
+                _ => {}
+            }
+        }
+    }
+    serde_json::json!({
+        "seconds": audio.len() as f64 / sr as f64,
+        "rms_dbfs": db(rms),
+        "peak_dbfs": db(peak),
+        "pauses": pauses,
+    })
+}
+
 fn median(mut v: Vec<f64>) -> f64 {
     v.sort_by(f64::total_cmp);
     let m = v.len() / 2;
@@ -170,6 +208,7 @@ fn run(a: Args) -> Result<(), String> {
             "decode_ms": ms(&|f| f.decode_time),
             "decode_ms_per_token": per_token * 1000.0,
             "vits_ms": ms(&|f| f.vits_time),
+            "levels": levels(&first.audio, first.sample_rate),
         });
         eprintln!(
             "line {i}: {} fragments, {} tokens, {:.2} s of audio; first audio {:.2} s, all {:.2} s (RTF {:.2}; prefill {:.0} ms, {:.1} ms a token, VITS {:.0} ms)",

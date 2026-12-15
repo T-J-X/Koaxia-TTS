@@ -38,6 +38,9 @@ DEFAULT_LINES = [
     "I found three hundred and twelve silver coins in the chest!",
     "Meet me at the inn in Stormwind after the raid, and bring the potions.",
     "Really? You think that will work?",
+    # The owner's listening line (their WebUI take: 14.3 s, -19.5 dBFS RMS, one pause of 0.2 s or more).
+    "Imagine getting accepted like L G D, celebrating with two liquor chocolates, and strolling into work in a "
+    "dress. After nearly getting hit by a Ficker, I'd say retiring is the only sensible thing left to do.",
 ]
 
 
