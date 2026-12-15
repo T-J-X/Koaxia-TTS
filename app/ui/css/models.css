@@ -83,6 +83,9 @@
 .model-desc { margin-top: 4px; color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-actions { flex: none; display: flex; align-items: center; gap: 6px; }
 .model-act { min-width: 104px; }
+/* The host's word in capitals, set in sentence case. */
+.act-word { display: inline-block; text-transform: lowercase; }
+.act-word::first-letter { text-transform: uppercase; }
 .model-act.tone-accent, .model-act.tone-hi { color: var(--white); }
 .model-act.tone-muted { color: var(--muted); }
 /* A disabled action is a status word (Active, Too big, Login needed), not a button: no glass, no lens. */

@@ -138,8 +138,10 @@ function card(id) {
     fill: make('i', { class: 'progress-fill' }),
     progText: make('p', { class: 'k-meta progress-text' }),
     remove: make('button', { type: 'button', class: 'btn btn-sm btn-quiet model-remove', text: 'Remove', hidden: true, title: 'Delete downloaded model files to free disk space', dataId: id }),
-    act: make('button', { type: 'button', class: 'btn btn-ghost btn-sm model-act', dataId: id }),
+    actText: make('span', { class: 'act-word' }),
   };
+  // The host's word stays as it is in the page (ACTIVE, DOWNLOAD); CSS sets it in sentence case.
+  c.act = make('button', { type: 'button', class: 'btn btn-ghost btn-sm model-act', dataId: id }, c.actText);
   c.remove.setAttribute('aria-describedby', c.name.id);
   c.act.setAttribute('aria-describedby', c.name.id);
   c.track = make('span', { class: 'progress-track', role: 'progressbar', ariaValuemin: '0', ariaValuemax: '100' }, c.fill);
@@ -412,7 +414,7 @@ function drawCards(panel) {
     setText(c.spec, m.spec);
     setText(c.desc, m.desc);
     setTip(c.desc, m.desc);
-    setText(c.act, sentence(m.button));
+    setText(c.actText, m.button);
     // Not in the kit (0.13.1): greyed out but still in the tab order, so its hint can be read; it does nothing.
     c.act.disabled = !m.enabled && !m.locked;
     if (m.locked) c.act.setAttribute('aria-disabled', 'true');
