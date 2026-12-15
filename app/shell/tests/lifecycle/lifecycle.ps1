@@ -525,7 +525,15 @@ try {
     $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = Join-Path $work 'no-webview2-here'
     $fails = ([regex]::Matches((Read-Log), 'the window could not be made')).Count
     $a = Start-App
-    Wait-Until { ([regex]::Matches((Read-Log), 'the window could not be made')).Count -gt $fails } 60 'app.log: the window could not be made'
+    $failed = { ([regex]::Matches((Read-Log), 'the window could not be made')).Count -gt $fails }
+    try {
+        Wait-Until { (& $failed) -or $a.HasExited } 60 'app.log: the window could not be made (or the app ended)'
+    } catch {
+        # Neither: say what the app is doing instead.
+        Write-Host ("no WebView2: after 60 s the app is alive {0}, a window on screen {1}, {2} WebView2 process(es)" -f (Test-Alive $a.Id), (Test-WindowShown $a.Id), @(Get-WebViews $a.Id).Count)
+        throw
+    }
+    if ($a.HasExited) { throw ("no WebView2: the app ended with exit code 0x{0:X8} instead of saying the window could not be made" -f $a.ExitCode) }
     Start-Sleep -Seconds 3
     Assert-True (Test-Alive $a.Id) 'with no window, the app lives on in the tray (it is not ended by the failure)'
     Assert-True (-not (Test-WindowShown $a.Id)) 'no window is on screen'

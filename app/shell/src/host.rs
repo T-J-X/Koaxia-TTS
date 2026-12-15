@@ -477,6 +477,7 @@ fn make_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .iter()
         .find(|w| w.label == MAIN)
         .cloned();
+    log("making the window");
     match config {
         Some(config) => {
             with_test_args(WebviewWindowBuilder::from_config(app, &config)?).build()?;
