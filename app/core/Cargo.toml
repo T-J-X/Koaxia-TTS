@@ -17,6 +17,9 @@ test-hooks = []
 serde.workspace = true
 serde_json.workspace = true
 fancy-regex = { version = "0.14", default-features = false, features = ["std", "unicode", "perf"] }
+# SHA-256 of a pinned model file (models.rs: a curated model from a repository the kit does not control). Already in
+# the build through Tauri (the same version), so it adds no crate to the exe.
+sha2 = { version = "0.11", default-features = false }
 
 # The Windows calls in core/src/win. `windows`: SAPI for the speak mode and the voice list, the audio peak
 # meter, the registry (settings.rs), the engine's signature and certificate (WinVerifyTrust, the certificate

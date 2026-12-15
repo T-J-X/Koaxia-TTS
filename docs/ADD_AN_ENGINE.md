@@ -209,6 +209,9 @@ What to check:
 
 ## Worked example: GPT-SoVITS v2 Pro
 
+Every decision for running it (settings, references, checkpoints, text, timing) is in one recipe:
+[SOVITS_V2PRO.md](SOVITS_V2PRO.md).
+
 Here GPT-SoVITS keeps running on its own, as its `api_v2.py` server (`POST /tts`, by default on `127.0.0.1:9880`),
 with the model and its packages in its own install. The engine is three small files that forward each sentence to
 it. Nothing of GPT-SoVITS goes into the kit, and its Python and PyTorch can be whatever it needs.

@@ -51,7 +51,7 @@ Withdrawn after checking: "the installer's exit leaves a `--speak` child running
   after up to 15 s for the server; Windows tests missing for the WoW quit question and `QuitWithoutAsking`,
   restarting a killed server, a real WM_CLOSE (Alt+F4), the menu hiding on blur and Esc, Free VRAM and the balloon.
 - **C3:** the rounded window (#34, below); no intro Kafka bubble at start ("Type a sentence below...",
-  `helper-ui.ps1:5400`); no fallback to the HKLM `PlayerName` when HKCU is blank (no `Louie` default is an
+  `helper-ui.ps1:5400`); no fallback to the HKLM `PlayerName` when HKCU is blank (no example-name default is an
   accepted change); Restart turns the rings and hero amber too (WPF only the words and dot), and says
   nothing when no way could start the server; the feedback line is grey, not accent, when the server has no voice;
   Play greeting before the first status poll says nothing.
@@ -93,7 +93,7 @@ Each fix is re-checked here when it lands.
 | #34's shadow, corner check, idle check, conflict | C3, in #34 | fix | Closed: #34 merged (`ced0ca7` after the rewrite). The hairline is WPF's `#483EE6FF` exactly; the shadow is as close to WPF's as the 12 px margin allows (accepted); the corner check samples along each visible corner's curve; idle CPU transparent at most opaque plus one point |
 | #25's items | C4, before merge | fix | 57fdb43: the GPU tier's words when offline, a failed re-check resets rows, one Kafka Doctor launcher, the real port. "NVIDIA GPU" stays (accepted: the GPU voice is CUDA-only, as in WPF) |
 | C6's items | C6, in #36 | fix | #36 merged (`ddb4db3`). The updater re-audit (C8) found the banner line cut to half its words, a stale tooltip after Download update, Download re-enabled after 30 s (a second installer could race the first), no `CREATE_NEW_CONSOLE` for the update shell, a 45 s budget per phase not overall, and a tray check stuck if the page fails to boot: all fixed in #53, code checked. Closed: #53 merged at `46dc69c` |
-| `PlayerName` default `Louie` | C3 | accepted change: no default ("Hi there", "You"); the HKLM fallback when HKCU is blank stays a gap to fix | Closed: #50 (`eb9fec7`), HKCU then HKLM, skipping blanks |
+| `PlayerName` default to an example name | C3 | accepted change: no default ("Hi there", "You"); the HKLM fallback when HKCU is blank stays a gap to fix | Closed: #50 (`eb9fec7`), HKCU then HKLM, skipping blanks |
 | Remove's inline "Delete files?" | C5 | accepted if it is an explicit second click, reachable by keyboard and announced | #44: met |
 | Rest glow 0.35 and rim light 0.30 | C7 | accepted, with the owner's legibility change (threads 0.75 at rest) | - |
 | C6's ready banner sentence | C6 | keeps the WPF wording | Done in #36; #53 lets it wrap to two lines so it is read whole |
@@ -272,10 +272,10 @@ Note: C4 (#25) and C6 are not merged on this branch: `ui/js/tabs/wow.js` and `he
 | # | Feature | WPF source | Exe | Status | Evidence / note |
 | --- | --- | --- | --- | --- | --- |
 | 54 | NAME label + 88x28 field | :1107-1114 | index.html:73-75; frame.css:209-211 | same | maxlength 40, then cleaned to 24 |
-| 55 | Field tooltip "...(for Louis, type Louie). Press Enter to save." | :1114 | index.html:75 "...(spell it the way it sounds). Press Enter to save." | different | no dated decision; follows the repo's "no real names" rule. Harmless |
-| 56 | Read PlayerName: HKCU, else HKLM if HKCU blank, else "Louie" | :93-96 | core/src/win/settings.rs:26-31; voice.rs:62-66 | different | HKLM only when the HKCU value is missing (an emptied HKCU name stays empty); no "Louie" default |
+| 55 | Field tooltip "...(for <YourName>, type it the way it sounds). Press Enter to save." | :1114 | index.html:75 "...(spell it the way it sounds). Press Enter to save." | different | no dated decision; follows the repo's "no real names" rule. Harmless |
+| 56 | Read PlayerName: HKCU, else HKLM if HKCU blank, else an example name | :93-96 | core/src/win/settings.rs:26-31; voice.rs:62-66 | different | HKLM only when the HKCU value is missing (an emptied HKCU name stays empty); no an example name default |
 | 57 | Get-CleanPlayerName (quotes, {icons}, [links], <tags>, 24 chars) | :4320-4328 | core/src/health.rs:215-250 | same | test player_names_are_cleaned_as_the_wpf_app_does |
-| 58 | Empty name saves as "Louie"; greeting "Hi Louie" | :4326, :2965 | health.rs:217-219 (stays empty); commands/health.rs:25 ("there"); main.js:272 "Greeting name cleared" | different | no decision; player sees "Hi there". Fine, but undocumented in PHASE2_DECISIONS |
+| 58 | Empty name saves as an example name; greeting "Hi <example name>" | :4326, :2965 | health.rs:217-219 (stays empty); commands/health.rs:25 ("there"); main.js:272 "Greeting name cleared" | different | no decision; player sees "Hi there". Fine, but undocumented in PHASE2_DECISIONS |
 | 59 | Save on Enter (then composer focus), on leaving the box, before Play greeting | :4346-4350, :4291 | main.js:262-293; frameApi.savePlayerName (main.js:412, tabs/voice.js:212) | same | |
 | 60 | Save writes HKCU\SOFTWARE\KafkaTTS\PlayerName | :4337-4340 | settings.rs:33-35; voice.rs:77-81 | same | error now reported (main.js:278-279): better |
 | 61 | Saved tick 30 ticks (1.95 s) + "Greeting name saved as 'X'" in ok ink | :4343-4345, :4701-4704 | main.js:272-276 (2 s); notify to Voice feedback or toast (main.js:46-57) | same/better | toast on other tabs is new |
@@ -336,7 +336,7 @@ Note: C4 (#25) and C6 are not merged on this branch: `ui/js/tabs/wow.js` and `he
 - #20, #67, #68: the update button, banner states and 30-minute check are not wired (nothing listens to `kafka:check-updates`). C6, not started.
 - #28: WebView2 browser behaviour is not turned off: the default right-click menu (Refresh, Save as, Print) and Ctrl+R / Ctrl+Shift+R (reload: the page boots again), Ctrl+P, Ctrl+F. WPF had none. Unverified on Windows but nothing in the code disables them. C3; fix: `contextmenu` preventDefault plus a keydown guard for reload/print/find in main.js and tray.js, or WebView2 settings (`AreDefaultContextMenusEnabled`, `AreBrowserAcceleratorKeysEnabled` false).
 - #49: F5 no longer re-runs the PC checks and addon detection (WoW and Health tabs are stubs on this branch). C4 (#25): listen to `kafka:refresh`.
-- #55, #56, #58: the name tooltip example, the "Louie" default and the HKCU-blank fallback to HKLM differ. Player-harmless, but no dated decision records them. C3: log one line in PHASE2_DECISIONS.md (or restore the HKLM fallback for a blank HKCU value).
+- #55, #56, #58: the name tooltip example, the example-name default and the HKCU-blank fallback to HKLM differ. Player-harmless, but no dated decision records them. C3: log one line in PHASE2_DECISIONS.md (or restore the HKLM fallback for a blank HKCU value).
 - #64: Restart's interim state recolours the rings and hero amber (WPF only the words and dot), and a start that found no way to run the server (`how: ""`) says nothing. C3; fix: keep the rings, and `notify('The server could not be started...', 'bad')` when `how` is empty.
 - #37: the glow breathes at half the WPF rate with a wider range. Cosmetic. C3 (optional).
 
@@ -367,7 +367,7 @@ Voice tab does not call `common.ps1`: `Invoke-SpeakLine` builds its own SAPI scr
 | 2 | Greeting refreshed on every status poll | 3277 | voice.js:101,119-122; main.js:232 | same | written only when changed (no live-region churn) |
 | 3 | Format-GreetingLine: offline / ready / loading / idle / restart-in-Ns / needs attention words | 2964-2989 | health.rs:361-391 | same | word for word; tests `offline`, `loading_is_amber_with_an_eta`, `idle_is_resting`, `error_with_piper_up_is_amber`, `error_with_no_voice_is_red` (health.rs:503-605); `mock_statuses_are_what_core_computes` (core/tests/mock_health.rs:11) |
 | 4 | Format-EtaText (<45 s, about N min half-even, >=120 s "just a few more minutes") | 2948-2962 | health.rs:339-358 | same | test `eta_words` (health.rs:556) |
-| 5 | Name in greeting: fallback "Louie" when none saved | 2965, 98 | commands/health.rs:25 ("there"); health.rs:213-215 | different | No saved name: exe says "Hi there", WPF "Hi Louie". No dated decision (only a code comment). Better for a new player. |
+| 5 | Name in greeting: fallback to an example name when none saved | 2965, 98 | commands/health.rs:25 ("there"); health.rs:213-215 | different | No saved name: exe says "Hi there", WPF "Hi <example name>". No dated decision (only a code comment). Better for a new player. |
 | 6 | Play greeting button "PLAY GREETING", play icon, tooltip "Hear this greeting in Kafka's voice" | 1178-1186 | voice.js:54 | different (decided) | words and tooltip same; style ghost button not KBtnGlass ("controls go modern", 2026-12-11) |
 | 7 | Play greeting saves a name still being typed first, then speaks the greeting | 4291 | voice.js:210-214; main.js:262-283 | same | exe re-polls /health after a save so the spoken greeting carries the new name. If no status has arrived yet, exe says nothing (WPF spoke the offline greeting); only before the first poll answer. |
 
@@ -383,7 +383,7 @@ Voice tab does not call `common.ps1`: `Invoke-SpeakLine` builds its own SAPI scr
 | 13 | Player bubble right, tint #33DB2F8C, header in body ink; Kafka bubble left raised glass; 80 px side margin, 8 px gap, padding 12,8 | 4141-4165 | voice.js:251-265; voice.css:45-59 | same | |
 | 14 | Bubble entrance: fade 170 ms + rise 6 px 185 ms, cubic ease-out | 4171-4180 | voice.css:48,56 | same | one 185 ms animation; off with reduced motion and paused while asleep (kit.css:278-280) |
 | 15 | Header "<sender>  HH:mm" | 4155 | voice.js:252-253 | same | 24 h, 2-digit (checked: midnight reads 00:xx) |
-| 16 | Player bubble sender = player name (always set, Louie fallback) | 4224 | voice.js:139 | different | "You" when no name saved (follows row 5) |
+| 16 | Player bubble sender = player name (always set, example-name fallback) | 4224 | voice.js:139 | different | "You" when no name saved (follows row 5) |
 | 17 | Reply header names the voice: "Qwen 1.7B" when ready, "Piper CPU" when Piper, "Backup voice" offline | 4211-4227 | health.rs:189-205; voice.js:138,254-259 | better | exe names the loaded model from /health (`model_name`, e.g. "Qwen 1.7B Neural", "LuxTTS Turbo") and colours it with a state dot. test `speaker_names_the_voice_that_answers` (health.rs:632); shot checks voice word per state |
 | 18 | Server up with no voice: no engine, feedback in accent colour | 4212-4214, 4233 | health.rs:203; voice.js:142 | different | exe muted grey instead of accent (documented in health.rs:185-188, no decision). Cosmetic. |
 | 19 | Reply states "speaking...", "spoken in Xs", "stopped" | 4229, 4711, 4193 | voice.js:141,177-185 | same | secs shown "2.0s" where WPF showed "2s" for whole seconds (trivial) |
@@ -495,7 +495,7 @@ Voice tab does not call `common.ps1`: `Invoke-SpeakLine` builds its own SAPI scr
 2. Row 12, no welcome bubble at start. Minor: the WPF intro line told a new player to press Enter or use Play
    greeting. Owner C3. Fix: add the same Kafka bubble in `mount()` (no voice, no state), or keep the empty hint and
    record it as a decision.
-3. Rows 5, 16, 28, 31, no "Louie" fallback. A player with no saved name hears "Hi there", sees "You" on bubbles,
+3. Rows 5, 16, 28, 31, no example-name fallback. A player with no saved name hears "Hi there", sees "You" on bubbles,
    and the raid/whisper tests drop the name. This is arguably better, but there is no dated decision. Owner C3.
    Fix: log a decision in PHASE2_DECISIONS.md (recommended), or restore a fallback.
 4. Row 18, server up with no voice: the feedback is grey, not accent. Cosmetic. Owner C3. Fix: none needed; it is
@@ -542,7 +542,7 @@ Paths: `host` = app/shell/src/host.rs, `tray` = app/shell/src/tray.rs, `ctray` =
 | 6 | AppUserModelID `TJX.TrueKafkaTTS.VoiceStudio` | helper-ui.ps1:61-68 | host:34, host:322, win/notify.rs:17-21 | same | Set before any window. Not set in a smoke run. No test (taskbar icon/grouping is a live check) |
 | 7 | AppRoot: repo checkout, else `%ProgramFiles%\KafkaTTS` | helper-ui.ps1:71-79 | host:114-117 (exe folder); host:895-901 (`<dir>` or `<dir>\install`) | different | Kit tools are found only if C6 installs the exe in the kit folder. No player effect if so |
 | 8 | `-Port` param, else `HKLM\...\KafkaTTS\Port` | helper-ui.ps1:13, 89-92 | host:123-125, win/settings.rs:59-69 | same | No CLI port (only tests passed `-Port`); DWORD or string. Test `settings::tests::the_hosts_flags_round_trip` (reads without failing) |
-| 9 | PlayerName HKCU, then HKLM, default `Louie` | helper-ui.ps1:93-98 | win/settings.rs:26-29, commands/voice.rs:62-67 | different | No default: an unnamed player gets "Hi there". C3 area; likely deliberate (no real names in code) but not in a decision |
+| 9 | PlayerName HKCU, then HKLM, default to an example name | helper-ui.ps1:93-98 | win/settings.rs:26-29, commands/voice.rs:62-67 | different | No default: an unnamed player gets "Hi there". C3 area; likely deliberate (no real names in code) but not in a decision |
 | 10 | TokenKey (HKLM, default `SpokenPlayers_kafka`), voice name from the token | helper-ui.ps1:99-104 | win/settings.rs:38-53 | same | `settings::tests::the_voice_has_a_name_and_a_key` |
 | 11 | `-VoiceName`, `-PlayerName`, `-PreviewState`, `-PreviewVoice` params | helper-ui.ps1:14-20 | app/ui/dev/mock.js, tools/shot_app.js `--state` | n/a | Preview/CI plumbing |
 | 12 | Window title `True Kafka TTS by TJX`, 1224x700, centred, minimise only | helper-ui.ps1:109-118 | tauri.conf.json `windows[0]` | same | Frame look (rounded, transparent) is C3; not audited here. LC finds the window by this title |
@@ -682,7 +682,7 @@ Paths: `host` = app/shell/src/host.rs, `tray` = app/shell/src/tray.rs, `ctray` =
 - G6 (different, C2/C3): tray Start/Restart shows no "Restarting Kafka server..." in the window. Fix: main.js listens to `app://server` and reuses the Restart button's begin/done handling.
 - G7 (different, C2): tray menu state line is the last poll's, not a transient restart line. Minor; fixed by G6 if the host also updates its last status.
 - G8 (different, C2): the quit question is centred on the monitor, not over the window, and is not modal. Minor; centre on the main window's rect when visible.
-- G9 (different, C3): no `Louie` default player name (greeting says "there"). Confirm it is intended (hygiene) and log a decision, or restore.
+- G9 (different, C3): no example default player name (greeting says "there"). Confirm it is intended (hygiene) and log a decision, or restore.
 - G10 (different, C2 or C6): exe finds kit tools only in its own folder or `install\`; fine if C6 installs the exe in the kit root.
 - G11 (test gaps, C2): no Windows test for the WoW quit question + `QuitWithoutAsking`, the 20 s / 5 min restart of a killed server, a real WM_CLOSE, the tray menu's blur/Esc hide, Free VRAM, or the balloon. The WoW case can run in CI with a renamed copy of any exe as `Wow.exe`; the restart case by killing the stub and waiting about 25 s with a shortened `NOT_STARTED_WITHIN` behind the test-hooks feature, or 5 minutes.
 
@@ -1054,7 +1054,7 @@ Where the exe code is (paths relative to `app/` unless they start with `install/
 | 11 | Step 03 "Pick Kafka" + "Type /sp in WoW chat and select '<voice>'. It is also under Esc > Options > Accessibility > TTS." | 1396-1400, 2844 | C4 wow.js:53, 143-147; core/src/wow.rs:228-232 | same | test `step_three_names_the_voice` |
 | 12 | Voice badge (exact voice name in a well), tooltip "The voice to pick in WoW" | 1402-1406, 2845 | C4 wow.js:54, 144-145; css/wow.css:94-99 | better | tooltip also names the voice |
 | 13 | Voice name: `$VoiceName` = HKLM token default value of `TokenKey`, else "Spoken Players Kafka" | 98-105 | PB core/src/win/settings.rs voice_name/token_key; C4 shell/src/commands/wow.rs:30 | same | test `the_voice_has_a_name_and_a_key` (win/settings.rs, Windows CI) |
-| 14 | Custom pronunciations card: "Custom pronunciations" + "Teach Kafka how to say guild, raid and player names (Louis = Louie) in lexicon.txt. It applies from the next spoken line." | 1411-1428 | C4 wow.js:71-75 | same | |
+| 14 | Custom pronunciations card: "Custom pronunciations" + "Teach Kafka how to say guild, raid and player names (<YourName> = <how it sounds>) in lexicon.txt. It applies from the next spoken line." | 1411-1428 | C4 wow.js:71-75 | same | |
 | 15 | EDIT LEXICON button, tooltip "Open lexicon.txt in Notepad" | 1424-1426 | C4 wow.js:55 | different (decided) | ghost style instead of raised glass: C3 kit controls ("Glass stays, controls go modern", 2026-12-11) |
 
 ##### WoW tab: detection (Find-WowSpokenPlayers, Update-WowAddonDetection)

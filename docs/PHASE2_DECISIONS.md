@@ -232,6 +232,64 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   The owner runs section 10's live checks on that release and reports back on the checklist page; anything they find
   ships in 0.13.1 with SoVITS v2 Pro. This replaces "section 10 passes before `kit.yml` runs and #12 merges" for 0.13.0.
 
+- **2026-12-15. For 0.13.1: plain names, a placeholder player name, one lexicon for every model, pack-only models.**
+  Owner, answering the review wave's naming questions: "Yeah purely clean ... the player name everywhere now becomes a
+  placeholder a unified lexicon to be implemented no matter what the model could be something to integrate now real
+  quick for now we're not allowing any hugging face models so just the ones in the pack for ease but these can just be
+  greyed out leave everything else there". Corrected by the owner: "I just meant a placeholder where you enter your
+  name": (1) no label renames (the review wave's plain-English names are not adopted); (2) no real or example player
+  name anywhere, and the Name field is empty with placeholder text: the installer, docs, test lines and lexicon use a
+  placeholder for the player's name; (3) one lexicon applied the same way to every engine (Qwen3-TTS, LuxTTS, Piper,
+  SoVITS and any engine added by hand), in both supervisors; (4) only the models shipped in the kit can be used: Hugging
+  Face search and downloads stay in the Models tab but are greyed out and not callable, with no API change.
+  Per-session briefs ("agents.md and skills.md for each chat") are not committed: in the cloud each session starts
+  from a fresh clone, so each gets its brief through its start-up instructions; AGENTS.md and SKILLS.md stay the
+  shared, committed rules.
+- **2026-12-15. Alpha 0.13.1 publishes as soon as it is ready.** Owner, asked whether to publish 0.13.1 or wait for
+  their SoVITS work: "publish 0.13.1 straight away". When every 0.13.1 PR has landed and CI is green on the phase tip
+  (Windows included), the Manager merges the phase branch into `main` locally as TJX (`--no-ff`) and starts `kit.yml`
+  (v0.13.1, alpha) from `main`. SoVITS v2 Pro follows in a later alpha.
+- **2026-12-15. SoVITS v2 Pro moves to 0.13.2; one combined checklist for 0.13.1.** Owner: "after I'll download this
+  and patch in Sovits myself to 0.13.2. Along with the checklist you provide I guess a collective as so many chats have
+  contributed". The owner adds SoVITS v2 Pro as 0.13.2 on top of the published 0.13.1. The Manager gives one combined
+  live checklist for 0.13.1 covering what every session changed. This replaces "SoVITS in 0.13.1" above.
+- **2026-12-15. R2 and LuxTTS clause streaming start now.** Owner: "yes start R2 and LuxTTS clause streaming now".
+  R2 (named pipe, `Transport` default `http`) and clause-by-clause LuxTTS (`LuxStream`) are built in parallel with the
+  0.13.1 merges and land after 0.13.1 is published, for a later alpha. The protocol is not where the time goes (3 to 6
+  ms a line); clause streaming is the speed work, the pipe is the security work.
+- **2026-12-15. R6: SoVITS v2 Pro in Rust.** Owner: "start a pipe for Sovits v2 pro as this is insanely fast if I can
+  get this in rust and not python the size and speed will be insane". A new track runs GPT-SoVITS v2 Pro on ONNX
+  through `ort` in-process (R4's path), English front end with no GPL phonemizer in the exe. Stage 1 measures quality,
+  first audio, speed, memory and size against the Python reference and reports a go/no-go to the owner; stage 2 makes it
+  an engine behind a switch with an export tool for the owner's own trained weights. The owner's Python SoVITS in 0.13.2
+  stands meanwhile.
+- **2026-12-15. LuxTTS counts as allowed.** Asked what "only the voices in the kit" covers, the owner chose "Allow
+  LuxTTS too": Qwen3-TTS 1.7B (in the kit), LuxTTS (downloaded on first use, pinned to a revision with a SHA-256 per
+  file) and engines added by hand stay usable. Then: "qwen 1.7b and 0.6 should not be greyed out as these are what we
+  ship": Qwen3-TTS 0.6B stays usable too (pinned the same way). Only Hugging Face search and any other repo are greyed
+  out.
+
+- **2026-12-15. The Manager decides the SoVITS v2 Pro recipe.** Owner: "you make these decisions and make sure to
+  include them all for Sovits v2 pro for me as it's better research". The recommended settings, references, checkpoint
+  choice, text rules and engine wiring are written as decisions in `docs/SOVITS_V2PRO.md`; the owner follows it for
+  0.13.2 and R6 uses the same defaults.
+
+- **2026-12-15. Every chat uses the best Rust skills.** Owner, in R4's thread: "to all chats use the best rust skills
+  .md in you chats and agents.md". Rust work in every session, and in every agent a session starts, uses the project
+  Rust skills and the Rust CLI Skills plugin by kind of work, with rust-analyzer (`SKILLS.md`, "Rust skills";
+  `AGENTS.md`, Rules). The plugin and the language server load once the owner enables them on the account; until
+  then sessions follow the project skills and run the same reviews as agents.
+
+- **2026-12-15. A full UI redesign, design first; everything about the look is open.** After the 0.13.1 live checks
+  (28 of 29 steps passed) the owner wrote: "Overall look is bad but that's can be reworked heavily", "this ui needs big
+  research and dev", "get a much better design team for this job", the update banner "could look much better and
+  modern", the installer "looked like the old", the rounded window "needs to be way more modern and it feels ... dense",
+  the blue outline "looks stupid I think gradients to the edges would look better", and Health's scrolling "maybe
+  wider". Asked how to start, the owner chose "Design first, then build" and, on scope, "Everything is open". A design
+  team researches and presents three clickable directions for the window, tabs, update banner, tray and installer;
+  nothing changes in the app until the owner picks one. This replaces "Glass stays, controls modern" and the rule that
+  the WPF KIT/HERO blocks are the look reference, once a direction is chosen.
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.

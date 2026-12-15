@@ -91,7 +91,7 @@ A bare CUDA context already takes 400–500 MB of the GPU figures.
 1. Install **[Spoken Players - Chat TTS](https://www.curseforge.com/wow/addons/spoken-players-chat-tts)** from CurseForge (and optionally the [Spoken Players Voicepack](https://spokenplayers.sahnet.ee) *before* installing True Kafka TTS).
 2. Close and restart WoW after installation (WoW scans Windows SAPI voices only at launch).
 3. Type `/sp` in chat and select **`Spoken Players Kafka`** (also available in `Esc → Options → Accessibility → Text to Speech`).
-4. Edit pronunciations live without restarting in `C:\Program Files\KafkaTTS\server\lexicon.txt` (e.g., `Louis = Louie`).
+4. Edit pronunciations live without restarting in `C:\Program Files\KafkaTTS\server\lexicon.txt` (lines like `<YourName> = <how it sounds>`, or `brb = be right back`).
 
 ### Testing without WoW
 ```powershell

@@ -225,6 +225,62 @@ pub fn resample(x: &[f32], orig: u32, new: u32) -> Vec<f32> {
     out
 }
 
+/// Silence between a streamed clause and the rest (`JOIN_GAP_MS` in luxtts.py).
+pub const JOIN_GAP_MS: usize = 140;
+/// Fades at the cut edges, so a join never clicks.
+pub const JOIN_FADE_MS: usize = 8;
+
+/// First and last sample of sound (10 ms frames above the PauseShaper's silence threshold), as luxtts.py.
+fn sound_edges(wav: &[f32]) -> (usize, usize) {
+    let hop = 240;
+    if wav.len() < hop {
+        return (0, wav.len());
+    }
+    let peak = wav.iter().fold(0f32, |m, &s| m.max(s.abs()));
+    let level = 0.003f32.max(peak * 10f32.powf(-40.0 / 20.0));
+    let loud: Vec<usize> = wav
+        .chunks_exact(hop)
+        .enumerate()
+        .filter(|(_, f)| (f.iter().map(|s| s * s).sum::<f32>() / hop as f32).sqrt() > level)
+        .map(|(i, _)| i)
+        .collect();
+    match (loud.first(), loud.last()) {
+        (Some(&a), Some(&b)) => (a * hop, ((b + 1) * hop).min(wav.len())),
+        _ => (0, wav.len()),
+    }
+}
+
+fn fade_len(n: usize) -> usize {
+    n.min(JOIN_FADE_MS * SAMPLE_RATE as usize / 1000)
+}
+
+/// A streamed first clause: its trailing silence cut to 20 ms with a fade out, then [`JOIN_GAP_MS`] of
+/// silence (`join_head` in luxtts.py).
+pub fn join_head(wav: &[f32]) -> Vec<f32> {
+    let (_, end) = sound_edges(wav);
+    let mut out = wav[..wav.len().min(end + SAMPLE_RATE as usize / 50)].to_vec();
+    let fade = fade_len(out.len());
+    let start = out.len() - fade;
+    for (k, s) in out[start..].iter_mut().enumerate() {
+        let a = (k as f32 / (fade.max(2) - 1) as f32) * std::f32::consts::FRAC_PI_2;
+        *s *= a.cos().powi(2);
+    }
+    out.resize(out.len() + JOIN_GAP_MS * SAMPLE_RATE as usize / 1000, 0.0);
+    out
+}
+
+/// The rest of a streamed sentence: its leading silence cut to 10 ms with a fade in (`join_rest`).
+pub fn join_rest(wav: &[f32]) -> Vec<f32> {
+    let (start, _) = sound_edges(wav);
+    let mut out = wav[start.saturating_sub(SAMPLE_RATE as usize / 100)..].to_vec();
+    let fade = fade_len(out.len());
+    for (k, s) in out[..fade].iter_mut().enumerate() {
+        let a = (k as f32 / (fade.max(2) - 1) as f32) * std::f32::consts::FRAC_PI_2;
+        *s *= a.sin().powi(2);
+    }
+    out
+}
+
 /// The reference clip as the model's prompt: `LuxTTSBackend.load` from the RMS lift to the `* 0.1`.
 pub struct Prompt {
     /// (frames, 100), row-major.
@@ -398,6 +454,35 @@ mod tests {
             let peak = fb.iter().map(|r| r[m]).fold(0f32, f32::max);
             assert!(peak > 0.3 && peak <= 1.0, "mel {m} peaks at {peak}");
         }
+    }
+
+    #[test]
+    fn joins_trim_fade_and_leave_a_pause() {
+        let sr = SAMPLE_RATE as usize;
+        let tone = |secs: f32, lead: f32, tail: f32| {
+            let mut v = vec![0f32; (lead * sr as f32) as usize];
+            v.extend(
+                (0..(secs * sr as f32) as usize)
+                    .map(|i| (2.0 * std::f32::consts::PI * 220.0 * i as f32 / sr as f32).sin() * 0.3),
+            );
+            v.resize(v.len() + (tail * sr as f32) as usize, 0.0);
+            v
+        };
+        let head = join_head(&tone(1.0, 0.05, 0.4));
+        let rest = join_rest(&tone(1.0, 0.3, 0.1));
+        let gap = JOIN_GAP_MS * sr / 1000;
+        assert!(head.len() <= ((0.05 + 1.0 + 0.02 + 0.01) * sr as f32) as usize + gap);
+        assert!(head[head.len() - gap..].iter().all(|&s| s == 0.0));
+        assert!(head[head.len() - gap - 1].abs() < 1e-3 && rest[0].abs() < 1e-3);
+        let joined: Vec<f32> = head.iter().chain(&rest).copied().collect();
+        let jump = joined.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0f32, f32::max);
+        let tone_jump = tone(1.0, 0.0, 0.0)
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0f32, f32::max);
+        assert!(jump <= tone_jump * 1.01, "{jump} > {tone_jump}");
+        assert!(join_head(&[0.0; 100]).len() >= gap);
+        assert_eq!(join_rest(&[0.0; 100]).len(), 100);
     }
 
     #[test]
