@@ -1,10 +1,11 @@
 <#
 .SYNOPSIS
-  True Kafka TTS by TJX - GitHub Kit Downloader HUD (Windows 11 Full-Bleed 2027 Glassy Anime WPF).
-  Shown automatically by get-kafka.ps1 while downloading, joining, SHA-256 verifying,
-  and unpacking the release kit from GitHub. Matches helper-ui.ps1, installer-ui.ps1,
-  and tutorial.html with uncropped full-body Kafka, glowing Blue & Purple orbital rings,
-  and signature bottom-right frosted-glass BY TJX lockup.
+  Koaxia TTS by TJX - the downloader window (Windows PowerShell 5.1, WPF).
+  Shown by get-kafka.ps1 while it downloads, joins, checks (SHA-256) and unpacks the release kit from GitHub, before
+  the kit exists. The Koaxia look (docs/REDESIGN.md, section 12): Kafka on the balcony full-bleed on the right, a
+  glass card on the left with the logo, round step markers, a liquid progress bar, the speed and the time left, and a
+  log of the steps folded until asked. Shares the Kafka Glass kit and the HERO block with helper-ui.ps1 and
+  installer-ui.ps1; get-kafka.ps1 fetches this script and every file it shows (test_ui_design.py checks the list).
 #>
 [CmdletBinding()]
 param(
@@ -28,16 +29,20 @@ $Here = $PSScriptRoot
 $Assets = Join-Path $Here 'assets'
 if (-not (Test-Path -LiteralPath $Assets)) { $Assets = $Here }
 
+# Sora 600 (the title), Geist (the text) and Geist Mono (numbers): TTF copies of the app's fonts (OFL), with Windows'
+# own fonts behind them. The "BY" of BY TJX keeps Exo 2 Black.
 $FontsDir = Join-Path $Assets 'fonts'
 $FontUri = if (Test-Path -LiteralPath $FontsDir) { (New-Object Uri(($FontsDir.TrimEnd('\') + '\'))).AbsoluteUri } else { '' }
-$DisplayFontSpec = if ($FontUri) { "$FontUri#Exo 2, Exo 2, Segoe UI Variable Display, Segoe UI" } else { 'Exo 2, Segoe UI Variable Display, Segoe UI' }
-$MonoFontSpec    = if ($FontUri) { "$FontUri#JetBrains Mono, JetBrains Mono, Cascadia Code, Consolas" } else { 'JetBrains Mono, Cascadia Code, Consolas' }
+$DisplayFontSpec = if ($FontUri) { "$FontUri#Sora, Segoe UI Variable Display, Segoe UI" } else { 'Segoe UI Variable Display, Segoe UI' }
+$UiFontSpec      = if ($FontUri) { "$FontUri#Geist, Segoe UI Variable Text, Segoe UI" } else { 'Segoe UI Variable Text, Segoe UI' }
+$CodeFontSpec    = if ($FontUri) { "$FontUri#Geist Mono, Cascadia Mono, Consolas" } else { 'Cascadia Mono, Consolas' }
+$SignFontSpec    = if ($FontUri) { "$FontUri#Exo 2, Segoe UI Black" } else { 'Segoe UI Black' }
 
 $xamlRaw = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="True Kafka TTS by TJX - Downloading Kit"
-        Width="1104" Height="634"
+        Title="Koaxia TTS download"
+        Width="1224" Height="700"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -707,246 +712,1109 @@ $xamlRaw = @'
       </Setter>
     </Style>
     <!-- KIT:END -->
+
+    <!-- KX:BEGIN  The Koaxia look of the installer and the downloader (docs/REDESIGN.md, sections 3, 5, 11 and 12). The
+         same in installer-ui.ps1 and download-ui.ps1. Violet-to-blue Liquid Glass is action, blue is information,
+         purple is air, and magenta belongs to the logo's K and to TJX. Anything clickable is a pill (icon buttons are
+         circles), containers are rounded rectangles, nothing is under 12 px, and text is in sentence case.
+         Fonts: DisplayFont is Sora 600, UiFont (and the kit's MonoFont) Geist; CodeFont (Geist Mono, for numbers and
+         paths) and SignFont (the "BY" of BY TJX) are set from the script once it knows where the fonts are. -->
+    <FontFamily x:Key="UiFont">__MONO_FONT__</FontFamily>
+    <FontFamily x:Key="CodeFont">Cascadia Mono, Consolas</FontFamily>
+    <FontFamily x:Key="SignFont">Segoe UI Black</FontFamily>
+    <SolidColorBrush x:Key="KxText" Color="#EEF0FF"/>
+    <SolidColorBrush x:Key="KxSoft" Color="#C9CCF2"/>
+    <SolidColorBrush x:Key="KxMuted" Color="#ADB3D9"/>
+    <SolidColorBrush x:Key="KxFaint" Color="#8C93C2"/>
+    <SolidColorBrush x:Key="KxBlue" Color="#4FB2FF"/>
+    <SolidColorBrush x:Key="KxAmber" Color="#FFB84D"/>
+    <SolidColorBrush x:Key="KxRed" Color="#FF5C77"/>
+
+    <!-- Glass panels: a dark tint, a 150-degree white sheen and a 1.2 px prismatic rim (stage.css .glass) -->
+    <SolidColorBrush x:Key="KxCardTint" Color="#DE0A0C1E"/>
+    <LinearGradientBrush x:Key="KxCardSheen" StartPoint="0.25,0" EndPoint="0.75,1">
+      <GradientStop Color="#1FFFFFFF" Offset="0"/>
+      <GradientStop Color="#09FFFFFF" Offset="0.38"/>
+      <GradientStop Color="#0F788CFF" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="KxCardRim" StartPoint="0.1,0" EndPoint="0.9,1">
+      <GradientStop Color="#D9FFFFFF" Offset="0"/>
+      <GradientStop Color="#99F0509F" Offset="0.22"/>
+      <GradientStop Color="#0FFFFFFF" Offset="0.48"/>
+      <GradientStop Color="#1F4FB2FF" Offset="0.62"/>
+      <GradientStop Color="#A64FB2FF" Offset="0.88"/>
+      <GradientStop Color="#73FFFFFF" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="KxPillFill" StartPoint="0.2,0" EndPoint="0.8,1">
+      <GradientStop Color="#24FFFFFF" Offset="0"/>
+      <GradientStop Color="#0AFFFFFF" Offset="0.4"/>
+      <GradientStop Color="#12788CFF" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="KxPillRim" StartPoint="0,0.2" EndPoint="1,0.8">
+      <GradientStop Color="#A6F0509F" Offset="0"/>
+      <GradientStop Color="#80FFFFFF" Offset="0.16"/>
+      <GradientStop Color="#14FFFFFF" Offset="0.45"/>
+      <GradientStop Color="#294FB2FF" Offset="0.7"/>
+      <GradientStop Color="#B34FB2FF" Offset="1"/>
+    </LinearGradientBrush>
+
+    <!-- Liquid fill (stage.css, liquid fill): a glossy surface line on a deep violet-blue body, its colours composed
+         over the dark track (opaque, so the body and its two moving wave edges never add up where they overlap) and
+         absolute, so all three share one gradient. Done turns it blue, a stop turns it red. -->
+    <LinearGradientBrush x:Key="KxLiquid" MappingMode="Absolute" StartPoint="0,0" EndPoint="0,60">
+      <GradientStop Color="#C0DEF6" Offset="0"/>
+      <GradientStop Color="#C0DEF6" Offset="0.025"/>
+      <GradientStop Color="#5C7CA2" Offset="0.045"/>
+      <GradientStop Color="#4462A8" Offset="0.4"/>
+      <GradientStop Color="#5348B4" Offset="0.75"/>
+      <GradientStop Color="#6D4BC2" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="KxLiquidDone" MappingMode="Absolute" StartPoint="0,0" EndPoint="0,60">
+      <GradientStop Color="#C0DEF6" Offset="0"/>
+      <GradientStop Color="#C0DEF6" Offset="0.025"/>
+      <GradientStop Color="#5C7CA2" Offset="0.045"/>
+      <GradientStop Color="#3A76AE" Offset="0.4"/>
+      <GradientStop Color="#315DC0" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="KxLiquidStop" MappingMode="Absolute" StartPoint="0,0" EndPoint="0,60">
+      <GradientStop Color="#EEC3CE" Offset="0"/>
+      <GradientStop Color="#EEC3CE" Offset="0.025"/>
+      <GradientStop Color="#93606F" Offset="0.045"/>
+      <GradientStop Color="#A24159" Offset="0.4"/>
+      <GradientStop Color="#872B45" Offset="1"/>
+    </LinearGradientBrush>
+    <!-- Step markers: done is blue, the current step violet-blue glass (never magenta), a stop red -->
+    <RadialGradientBrush x:Key="KxStepNow" GradientOrigin="0.35,0.3" Center="0.35,0.3" RadiusX="0.75" RadiusY="0.75">
+      <GradientStop Color="#FFFFFF" Offset="0"/>
+      <GradientStop Color="#C7B4FF" Offset="0.3"/>
+      <GradientStop Color="#8B6CF6" Offset="0.62"/>
+      <GradientStop Color="#4F6BF0" Offset="1"/>
+    </RadialGradientBrush>
+    <RadialGradientBrush x:Key="KxStepNowHalo">
+      <GradientStop Color="#CC6378FF" Offset="0.42"/>
+      <GradientStop Color="#478B5CF6" Offset="0.62"/>
+      <GradientStop Color="#008B5CF6" Offset="1"/>
+    </RadialGradientBrush>
+    <RadialGradientBrush x:Key="KxStepStop" GradientOrigin="0.35,0.3" Center="0.35,0.3" RadiusX="0.75" RadiusY="0.75">
+      <GradientStop Color="#FFFFFF" Offset="0"/>
+      <GradientStop Color="#FFB3C0" Offset="0.3"/>
+      <GradientStop Color="#FF5C77" Offset="0.62"/>
+      <GradientStop Color="#C2334F" Offset="1"/>
+    </RadialGradientBrush>
+    <RadialGradientBrush x:Key="KxStepStopHalo">
+      <GradientStop Color="#B3FF5C77" Offset="0.42"/>
+      <GradientStop Color="#40FF5C77" Offset="0.62"/>
+      <GradientStop Color="#00FF5C77" Offset="1"/>
+    </RadialGradientBrush>
+    <SolidColorBrush x:Key="KxStepTodo" Color="#333458"/>
+    <SolidColorBrush x:Key="KxStepLine" Color="#2A2A42"/>
+    <LinearGradientBrush x:Key="KxStepLineDone" StartPoint="0,0" EndPoint="1,0">
+      <GradientStop Color="#4FB2FF" Offset="0"/>
+      <GradientStop Color="#8E9FE0" Offset="1"/>
+    </LinearGradientBrush>
+
+    <!-- Type: Sora 600 for the title, Geist for the rest. Sizes 12, 13, 14, 15, 20 and 30 (the title). -->
+    <Style x:Key="KxCaption" TargetType="TextBlock">
+      <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Foreground" Value="{StaticResource KxMuted}"/>
+    </Style>
+    <Style x:Key="KxTitle" TargetType="TextBlock">
+      <Setter Property="FontFamily" Value="{StaticResource DisplayFont}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="FontSize" Value="30"/>
+      <Setter Property="Foreground" Value="{StaticResource KxText}"/>
+      <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
+    </Style>
+    <Style x:Key="KxBody" TargetType="TextBlock">
+      <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
+      <Setter Property="FontSize" Value="15"/>
+      <Setter Property="Foreground" Value="{StaticResource KxSoft}"/>
+    </Style>
+    <Style x:Key="KxLabel" TargetType="TextBlock">
+      <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="FontSize" Value="15"/>
+      <Setter Property="Foreground" Value="{StaticResource KxText}"/>
+    </Style>
+    <Style x:Key="KxHelp" TargetType="TextBlock">
+      <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="Foreground" Value="{StaticResource KxMuted}"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style x:Key="KxNote" TargetType="TextBlock">
+      <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
+      <Setter Property="FontSize" Value="15"/>
+      <Setter Property="Foreground" Value="{StaticResource KxMuted}"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style x:Key="KxStepLabel" TargetType="TextBlock">
+      <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="Foreground" Value="{StaticResource KxMuted}"/>
+      <Setter Property="HorizontalAlignment" Value="Center"/>
+      <Setter Property="Margin" Value="0,10,0,0"/>
+    </Style>
+
+    <!-- Keyboard focus (Tab only): a 2 px blue outline 3 px out, a pill for buttons, a rounded box for fields -->
+    <Style x:Key="KxFocusPill">
+      <Setter Property="Control.Template">
+        <Setter.Value>
+          <ControlTemplate>
+            <Grid Margin="-3">
+              <Grid.RowDefinitions>
+                <RowDefinition/>
+                <RowDefinition/>
+              </Grid.RowDefinitions>
+              <Border x:Name="half"/>
+              <Border Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" BorderBrush="#4FB2FF" BorderThickness="2" SnapsToDevicePixels="True"/>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="KxFocusBox">
+      <Setter Property="Control.Template">
+        <Setter.Value>
+          <ControlTemplate>
+            <Border Margin="-3" CornerRadius="9" BorderBrush="#4FB2FF" BorderThickness="2" SnapsToDevicePixels="True"/>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- Liquid Glass buttons (stage.css): KxBtnTint is the primary, tinted violet to blue on a dark base with a
+         two-tone specular rim and a soft light on its top left; KxBtnAction is the 56 px Install; KxBtnGlass is the
+         clear secondary. Hover brightens and lights the rim; press sinks to 96% and springs back. -->
+    <Style x:Key="KxBtnTint" TargetType="Button">
+      <Setter Property="Height" Value="44"/>
+      <Setter Property="Padding" Value="24,0"/>
+      <Setter Property="Foreground" Value="#FFFFFF"/>
+      <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="FontSize" Value="15"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="SnapsToDevicePixels" Value="True"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource KxFocusPill}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Grid x:Name="root" RenderTransformOrigin="0.5,0.5">
+              <Grid.RenderTransform>
+                <ScaleTransform ScaleX="1" ScaleY="1"/>
+              </Grid.RenderTransform>
+              <Grid.RowDefinitions>
+                <RowDefinition/>
+                <RowDefinition/>
+              </Grid.RowDefinitions>
+              <!-- Half the button's height: the pill's corner radius (a larger radius would make WPF draw an ellipse) -->
+              <Border x:Name="half" IsHitTestVisible="False"/>
+              <Border Margin="14,16,14,-6" Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" Background="#73000000" IsHitTestVisible="False">
+                <Border.Effect>
+                  <BlurEffect Radius="16" RenderingBias="Performance"/>
+                </Border.Effect>
+              </Border>
+              <Border Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" Background="#4D0A0C20"/>
+              <Border Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" Background="#0FFFFFFF"/>
+              <Border Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}">
+                <Border.Background>
+                  <LinearGradientBrush StartPoint="0,0.25" EndPoint="1,0.75">
+                    <GradientStop Color="#758C56F6" Offset="0"/>
+                    <GradientStop Color="#755270FA" Offset="1"/>
+                  </LinearGradientBrush>
+                </Border.Background>
+              </Border>
+              <Border Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" IsHitTestVisible="False">
+                <Border.Background>
+                  <RadialGradientBrush Center="0.3,-0.3" GradientOrigin="0.3,-0.3" RadiusX="1.1" RadiusY="1.6">
+                    <GradientStop Color="#38FFFFFF" Offset="0"/>
+                    <GradientStop Color="#00FFFFFF" Offset="0.55"/>
+                  </RadialGradientBrush>
+                </Border.Background>
+              </Border>
+              <Border Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" IsHitTestVisible="False">
+                <Border.Background>
+                  <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Color="#33FFFFFF" Offset="0"/>
+                    <GradientStop Color="#00FFFFFF" Offset="0.38"/>
+                    <GradientStop Color="#00FFFFFF" Offset="0.7"/>
+                    <GradientStop Color="#29FFFFFF" Offset="1"/>
+                  </LinearGradientBrush>
+                </Border.Background>
+              </Border>
+              <Border x:Name="hov" Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" Background="#FFFFFF" Opacity="0" IsHitTestVisible="False"/>
+              <Border x:Name="rim" Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" BorderThickness="1.2" Opacity="0.8" IsHitTestVisible="False">
+                <Border.BorderBrush>
+                  <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                    <GradientStop Color="#FFFFFFFF" Offset="0"/>
+                    <GradientStop Color="#40FFFFFF" Offset="0.18"/>
+                    <GradientStop Color="#0AFFFFFF" Offset="0.36"/>
+                    <GradientStop Color="#BFBED7FF" Offset="0.62"/>
+                    <GradientStop Color="#0FFFFFFF" Offset="0.8"/>
+                    <GradientStop Color="#E6FFFFFF" Offset="1"/>
+                  </LinearGradientBrush>
+                </Border.BorderBrush>
+              </Border>
+              <ContentPresenter Grid.RowSpan="2" Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <ContentPresenter.Effect>
+                  <DropShadowEffect Color="#04041A" BlurRadius="6" ShadowDepth="1" Direction="270" Opacity="0.7"/>
+                </ContentPresenter.Effect>
+              </ContentPresenter>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="hov" Property="Opacity" Value="0.07"/>
+                <Setter TargetName="rim" Property="Opacity" Value="1"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="hov" Property="Opacity" Value="0.12"/>
+                <Trigger.EnterActions>
+                  <BeginStoryboard>
+                    <Storyboard>
+                      <DoubleAnimation Storyboard.TargetName="root" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" To="0.96" Duration="0:0:0.09"/>
+                      <DoubleAnimation Storyboard.TargetName="root" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" To="0.96" Duration="0:0:0.09"/>
+                    </Storyboard>
+                  </BeginStoryboard>
+                </Trigger.EnterActions>
+                <Trigger.ExitActions>
+                  <BeginStoryboard>
+                    <Storyboard>
+                      <DoubleAnimation Storyboard.TargetName="root" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" To="1" Duration="0:0:0.6">
+                        <DoubleAnimation.EasingFunction>
+                          <ElasticEase Oscillations="1" Springiness="5" EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                      </DoubleAnimation>
+                      <DoubleAnimation Storyboard.TargetName="root" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" To="1" Duration="0:0:0.6">
+                        <DoubleAnimation.EasingFunction>
+                          <ElasticEase Oscillations="1" Springiness="5" EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                      </DoubleAnimation>
+                    </Storyboard>
+                  </BeginStoryboard>
+                </Trigger.ExitActions>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="root" Property="Opacity" Value="0.45"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="KxBtnAction" TargetType="Button" BasedOn="{StaticResource KxBtnTint}">
+      <Setter Property="Height" Value="56"/>
+      <Setter Property="MinWidth" Value="254"/>
+      <Setter Property="FontSize" Value="20"/>
+    </Style>
+
+    <Style x:Key="KxBtnGlass" TargetType="Button">
+      <Setter Property="Height" Value="40"/>
+      <Setter Property="Padding" Value="18,0"/>
+      <Setter Property="Foreground" Value="#FFFFFF"/>
+      <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="FontSize" Value="15"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="SnapsToDevicePixels" Value="True"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource KxFocusPill}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Grid x:Name="root" RenderTransformOrigin="0.5,0.5">
+              <Grid.RenderTransform>
+                <ScaleTransform ScaleX="1" ScaleY="1"/>
+              </Grid.RenderTransform>
+              <Grid.RowDefinitions>
+                <RowDefinition/>
+                <RowDefinition/>
+              </Grid.RowDefinitions>
+              <!-- Half the button's height: the pill's corner radius (a larger radius would make WPF draw an ellipse) -->
+              <Border x:Name="half" IsHitTestVisible="False"/>
+              <Border Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" Background="#700A0C20"/>
+              <Border Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}">
+                <Border.Background>
+                  <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Color="#1FFFFFFF" Offset="0"/>
+                    <GradientStop Color="#0AFFFFFF" Offset="0.5"/>
+                    <GradientStop Color="#14FFFFFF" Offset="1"/>
+                  </LinearGradientBrush>
+                </Border.Background>
+              </Border>
+              <Border x:Name="hov" Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" Background="#FFFFFF" Opacity="0" IsHitTestVisible="False"/>
+              <Border x:Name="rim" Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" BorderThickness="1.2" Opacity="0.6" IsHitTestVisible="False">
+                <Border.BorderBrush>
+                  <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                    <GradientStop Color="#FFFFFFFF" Offset="0"/>
+                    <GradientStop Color="#33FFFFFF" Offset="0.2"/>
+                    <GradientStop Color="#0AFFFFFF" Offset="0.4"/>
+                    <GradientStop Color="#BFBED7FF" Offset="0.65"/>
+                    <GradientStop Color="#1AFFFFFF" Offset="0.85"/>
+                    <GradientStop Color="#CCFFFFFF" Offset="1"/>
+                  </LinearGradientBrush>
+                </Border.BorderBrush>
+              </Border>
+              <ContentPresenter Grid.RowSpan="2" Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="hov" Property="Opacity" Value="0.08"/>
+                <Setter TargetName="rim" Property="Opacity" Value="1"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="hov" Property="Opacity" Value="0.12"/>
+                <Trigger.EnterActions>
+                  <BeginStoryboard>
+                    <Storyboard>
+                      <DoubleAnimation Storyboard.TargetName="root" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" To="0.96" Duration="0:0:0.09"/>
+                      <DoubleAnimation Storyboard.TargetName="root" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" To="0.96" Duration="0:0:0.09"/>
+                    </Storyboard>
+                  </BeginStoryboard>
+                </Trigger.EnterActions>
+                <Trigger.ExitActions>
+                  <BeginStoryboard>
+                    <Storyboard>
+                      <DoubleAnimation Storyboard.TargetName="root" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" To="1" Duration="0:0:0.6">
+                        <DoubleAnimation.EasingFunction>
+                          <ElasticEase Oscillations="1" Springiness="5" EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                      </DoubleAnimation>
+                      <DoubleAnimation Storyboard.TargetName="root" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" To="1" Duration="0:0:0.6">
+                        <DoubleAnimation.EasingFunction>
+                          <ElasticEase Oscillations="1" Springiness="5" EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                      </DoubleAnimation>
+                    </Storyboard>
+                  </BeginStoryboard>
+                </Trigger.ExitActions>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="root" Property="Opacity" Value="0.45"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- Quiet pill (Show log, Setup guide, Finish): text only until hovered, then a faint glass pill. KxBtnLink is
+         the same in blue for an action inside a line (Change). -->
+    <Style x:Key="KxBtnQuiet" TargetType="Button">
+      <Setter Property="Height" Value="36"/>
+      <Setter Property="Padding" Value="12,0"/>
+      <Setter Property="Foreground" Value="{StaticResource KxSoft}"/>
+      <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
+      <Setter Property="FontWeight" Value="Medium"/>
+      <Setter Property="FontSize" Value="15"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="SnapsToDevicePixels" Value="True"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource KxFocusPill}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Grid x:Name="root" Background="Transparent">
+              <Grid.RowDefinitions>
+                <RowDefinition/>
+                <RowDefinition/>
+              </Grid.RowDefinitions>
+              <!-- Half the button's height: the pill's corner radius (a larger radius would make WPF draw an ellipse) -->
+              <Border x:Name="half" IsHitTestVisible="False"/>
+              <Border x:Name="hov" Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" Background="#FFFFFF" Opacity="0"/>
+              <ContentPresenter Grid.RowSpan="2" Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="hov" Property="Opacity" Value="0.08"/>
+                <Setter Property="Foreground" Value="#FFFFFF"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="hov" Property="Opacity" Value="0.14"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="root" Property="Opacity" Value="0.45"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="KxBtnLink" TargetType="Button" BasedOn="{StaticResource KxBtnQuiet}">
+      <Setter Property="Height" Value="28"/>
+      <Setter Property="Padding" Value="8,0"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="{StaticResource KxBlue}"/>
+    </Style>
+
+    <!-- Window buttons: round, a glyph until hovered; close warms to red on hover -->
+    <Style x:Key="KxBtnWin" TargetType="Button">
+      <Setter Property="Width" Value="32"/>
+      <Setter Property="Height" Value="32"/>
+      <Setter Property="Foreground" Value="{StaticResource KxSoft}"/>
+      <Setter Property="Background" Value="#FFFFFF"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="SnapsToDevicePixels" Value="True"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource KxFocusPill}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Grid x:Name="root" Background="Transparent" RenderTransformOrigin="0.5,0.5">
+              <Ellipse x:Name="hov" Fill="{TemplateBinding Background}" Opacity="0"/>
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="hov" Property="Opacity" Value="0.1"/>
+                <Setter Property="Foreground" Value="#FFFFFF"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="hov" Property="Opacity" Value="0.16"/>
+                <Setter TargetName="root" Property="RenderTransform">
+                  <Setter.Value>
+                    <ScaleTransform ScaleX="0.94" ScaleY="0.94"/>
+                  </Setter.Value>
+                </Setter>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="KxBtnWinClose" TargetType="Button" BasedOn="{StaticResource KxBtnWin}">
+      <Setter Property="Background" Value="#FF5C77"/>
+    </Style>
+
+    <!-- Fields: a rounded well with a hairline that turns blue with focus; the folder is an inline field -->
+    <Style x:Key="KxInput" TargetType="TextBox">
+      <Setter Property="Height" Value="44"/>
+      <Setter Property="Padding" Value="16,0"/>
+      <Setter Property="Background" Value="#14A0A8FF"/>
+      <Setter Property="Foreground" Value="{StaticResource KxText}"/>
+      <Setter Property="BorderBrush" Value="#1FADB3D9"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CaretBrush" Value="#4FB2FF"/>
+      <Setter Property="SelectionBrush" Value="#804FB2FF"/>
+      <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
+      <Setter Property="FontSize" Value="15"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="SnapsToDevicePixels" Value="True"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TextBox">
+            <Grid>
+              <Border x:Name="bd" CornerRadius="12" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                      BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+                <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center" Margin="0"
+                              HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+              </Border>
+              <Border x:Name="ring" Margin="-3" CornerRadius="15" BorderBrush="#4FB2FF" BorderThickness="2" Opacity="0" IsHitTestVisible="False"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="bd" Property="BorderBrush" Value="#47ADB3D9"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="bd" Property="BorderBrush" Value="#804FB2FF"/>
+                <Setter TargetName="ring" Property="Opacity" Value="1"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="bd" Property="Opacity" Value="0.5"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="KxInlineInput" TargetType="TextBox">
+      <Setter Property="MinWidth" Value="40"/>
+      <Setter Property="Padding" Value="3,1"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{StaticResource KxSoft}"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="CaretBrush" Value="#4FB2FF"/>
+      <Setter Property="SelectionBrush" Value="#804FB2FF"/>
+      <Setter Property="FontFamily" Value="{DynamicResource CodeFont}"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="SnapsToDevicePixels" Value="True"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TextBox">
+            <Border x:Name="bd" CornerRadius="6" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" Padding="{TemplateBinding Padding}">
+              <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center" Margin="0"
+                            HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#14A0A8FF"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#14A0A8FF"/>
+                <Setter TargetName="bd" Property="BorderBrush" Value="#4FB2FF"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- Check box: a rounded square, blue with a dark tick when on -->
+    <Style x:Key="KxCheck" TargetType="CheckBox">
+      <Setter Property="Foreground" Value="{StaticResource KxText}"/>
+      <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
+      <Setter Property="FontSize" Value="15"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="SnapsToDevicePixels" Value="True"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource KxFocusBox}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <Grid Background="Transparent">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <Grid Grid.Column="0" Width="22" Height="22" Margin="0,0,12,0" VerticalAlignment="Center">
+                <Border x:Name="box" CornerRadius="6" Background="#14A0A8FF" BorderBrush="#66ADB3D9" BorderThickness="1"/>
+                <Border x:Name="fill" CornerRadius="6" Opacity="0">
+                  <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                      <GradientStop Color="#6CC0FF" Offset="0"/>
+                      <GradientStop Color="#4FA6F5" Offset="1"/>
+                    </LinearGradientBrush>
+                  </Border.Background>
+                </Border>
+                <Path x:Name="tick" Data="M5.6,11.4 L9.4,15 L16.4,7.4" Stroke="#0B1430" StrokeThickness="2.2"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Opacity="0"/>
+              </Grid>
+              <ContentPresenter Grid.Column="1" VerticalAlignment="Center"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="fill" Property="Opacity" Value="1"/>
+                <Setter TargetName="tick" Property="Opacity" Value="1"/>
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="box" Property="BorderBrush" Value="#4FB2FF"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.45"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <!-- KX:END -->
   </Window.Resources>
 
-  <!-- Outer Full-Bleed 16:9 Glass Shell (1080x610 inner matches kafka_hero.png 1:1) -->
-  <Border CornerRadius="20" Background="#0C111D" BorderBrush="#483EE6FF" BorderThickness="1.1" Margin="12">
-    <Border.Effect>
-      <DropShadowEffect Color="#000000" BlurRadius="28" ShadowDepth="6" Direction="270" Opacity="0.78"/>
-    </Border.Effect>
+  <!-- The window: one rounded layer in a 12 px clear margin, its shadow drawn once behind it -->
+  <Grid Margin="12">
+    <Border CornerRadius="16" Background="#080A1A" IsHitTestVisible="False">
+      <Border.Effect>
+        <DropShadowEffect Color="#000000" BlurRadius="28" ShadowDepth="6" Direction="270" Opacity="0.78"/>
+      </Border.Effect>
+      <Border.CacheMode>
+        <BitmapCache/>
+      </Border.CacheMode>
+    </Border>
 
-    <Border CornerRadius="19" ClipToBounds="True">
-      <Grid>
-        <!-- LAYER 0: FULL-BLEED BESPOKE KAFKA DOWNLOADER HERO + LEFT FROSTED BLUR LENS -->
-        <!-- Kafka in 3D: backdrop, threads behind her, Kafka, threads in front (built by the HERO block below) -->
-        <Grid x:Name="HeroStage" IsHitTestVisible="False" ClipToBounds="True"/>
+    <Grid>
+      <Grid.Clip>
+        <RectangleGeometry Rect="0,0,1200,676" RadiusX="16" RadiusY="16"/>
+      </Grid.Clip>
+      <!-- The base takes the clicks nothing else takes, so the window can be dragged from anywhere on the stage -->
+      <Rectangle x:Name="DragArea" Fill="#080A1A"/>
 
-        <Border HorizontalAlignment="Left" Width="612" Margin="12,12,0,12" CornerRadius="18" ClipToBounds="True" Opacity="0.78" IsHitTestVisible="False">
-          <!-- A live, blurred copy of the stage under the glass (the HERO block fills it); it reaches 30 px past
-               the glass on every side so the blur has no dark rim -->
-          <Rectangle x:Name="HeroLens" Margin="-30">
-            <Rectangle.Effect><BlurEffect Radius="26" RenderingBias="Performance"/></Rectangle.Effect>
-          </Rectangle>
-        </Border>
+      <!-- The stage: the balcony scene full-bleed, Kafka in 3D on the right (built by the HERO block below) -->
+      <Grid x:Name="HeroStage" IsHitTestVisible="False" ClipToBounds="True"/>
 
-        <Rectangle IsHitTestVisible="False">
+      <!-- The scrim: the scene's shadow colour at 90% under the card, easing off well before her (never over her) -->
+      <Rectangle IsHitTestVisible="False">
+        <Rectangle.Fill>
+          <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+            <GradientStop Color="#E6080A1A" Offset="0"/>
+            <GradientStop Color="#E6080A1A" Offset="0.42"/>
+            <GradientStop Color="#D9080A1A" Offset="0.46"/>
+            <GradientStop Color="#B8080A1A" Offset="0.5"/>
+            <GradientStop Color="#8C080A1A" Offset="0.54"/>
+            <GradientStop Color="#5C080A1A" Offset="0.58"/>
+            <GradientStop Color="#2E080A1A" Offset="0.62"/>
+            <GradientStop Color="#12080A1A" Offset="0.65"/>
+            <GradientStop Color="#00080A1A" Offset="0.68"/>
+          </LinearGradientBrush>
+        </Rectangle.Fill>
+      </Rectangle>
+
+      <!-- Neon edge light (static): magenta on the left, blue on the right, purple along the bottom, the richest light
+           in the corners, a dark inner vignette and a 1 px top highlight from magenta to blue. No outline. -->
+      <Grid IsHitTestVisible="False">
+        <Rectangle Width="340" Height="260" HorizontalAlignment="Left" VerticalAlignment="Top">
           <Rectangle.Fill>
-            <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
-              <GradientStop Color="#C20A1022" Offset="0.00"/>
-              <GradientStop Color="#A80E162E" Offset="0.46"/>
-              <GradientStop Color="#52121B36" Offset="0.56"/>
-              <GradientStop Color="#000C111D" Offset="0.65"/>
-              <GradientStop Color="#000C111D" Offset="1.00"/>
+            <RadialGradientBrush Center="0,0" GradientOrigin="0,0" RadiusX="1" RadiusY="1">
+              <GradientStop Color="#4DF0509F" Offset="0"/>
+              <GradientStop Color="#00F0509F" Offset="0.8"/>
+            </RadialGradientBrush>
+          </Rectangle.Fill>
+        </Rectangle>
+        <Rectangle Width="360" Height="300" HorizontalAlignment="Left" VerticalAlignment="Bottom">
+          <Rectangle.Fill>
+            <RadialGradientBrush Center="0,1" GradientOrigin="0,1" RadiusX="1" RadiusY="1">
+              <GradientStop Color="#47C846D2" Offset="0"/>
+              <GradientStop Color="#00C846D2" Offset="0.8"/>
+            </RadialGradientBrush>
+          </Rectangle.Fill>
+        </Rectangle>
+        <Rectangle Width="260" Height="170" HorizontalAlignment="Right" VerticalAlignment="Top">
+          <Rectangle.Fill>
+            <RadialGradientBrush Center="1,0" GradientOrigin="1,0" RadiusX="1" RadiusY="1">
+              <GradientStop Color="#334FB2FF" Offset="0"/>
+              <GradientStop Color="#004FB2FF" Offset="0.8"/>
+            </RadialGradientBrush>
+          </Rectangle.Fill>
+        </Rectangle>
+        <Rectangle Width="380" Height="300" HorizontalAlignment="Right" VerticalAlignment="Bottom">
+          <Rectangle.Fill>
+            <RadialGradientBrush Center="1,1" GradientOrigin="1,1" RadiusX="1" RadiusY="1">
+              <GradientStop Color="#4D6E64FF" Offset="0"/>
+              <GradientStop Color="#006E64FF" Offset="0.8"/>
+            </RadialGradientBrush>
+          </Rectangle.Fill>
+        </Rectangle>
+        <Rectangle Width="44" HorizontalAlignment="Left">
+          <Rectangle.Fill>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+              <GradientStop Color="#5904050E" Offset="0"/>
+              <GradientStop Color="#0004050E" Offset="1"/>
             </LinearGradientBrush>
           </Rectangle.Fill>
         </Rectangle>
+        <Rectangle Width="44" HorizontalAlignment="Right">
+          <Rectangle.Fill>
+            <LinearGradientBrush StartPoint="1,0" EndPoint="0,0">
+              <GradientStop Color="#5904050E" Offset="0"/>
+              <GradientStop Color="#0004050E" Offset="1"/>
+            </LinearGradientBrush>
+          </Rectangle.Fill>
+        </Rectangle>
+        <Rectangle Height="44" VerticalAlignment="Top">
+          <Rectangle.Fill>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+              <GradientStop Color="#5904050E" Offset="0"/>
+              <GradientStop Color="#0004050E" Offset="1"/>
+            </LinearGradientBrush>
+          </Rectangle.Fill>
+        </Rectangle>
+        <Rectangle Height="44" VerticalAlignment="Bottom">
+          <Rectangle.Fill>
+            <LinearGradientBrush StartPoint="0,1" EndPoint="0,0">
+              <GradientStop Color="#5904050E" Offset="0"/>
+              <GradientStop Color="#0004050E" Offset="1"/>
+            </LinearGradientBrush>
+          </Rectangle.Fill>
+        </Rectangle>
+        <Rectangle Height="96" VerticalAlignment="Top">
+          <Rectangle.Fill>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+              <GradientStop Color="#478B5CF6" Offset="0"/>
+              <GradientStop Color="#00A98BFF" Offset="1"/>
+            </LinearGradientBrush>
+          </Rectangle.Fill>
+        </Rectangle>
+        <Rectangle Height="170" VerticalAlignment="Bottom">
+          <Rectangle.Fill>
+            <LinearGradientBrush StartPoint="0,1" EndPoint="0,0">
+              <GradientStop Color="#618B5CF6" Offset="0"/>
+              <GradientStop Color="#248B5CF6" Offset="0.35"/>
+              <GradientStop Color="#0A8B5CF6" Offset="0.7"/>
+              <GradientStop Color="#008B5CF6" Offset="1"/>
+            </LinearGradientBrush>
+          </Rectangle.Fill>
+        </Rectangle>
+        <Rectangle Width="190" HorizontalAlignment="Right">
+          <Rectangle.Fill>
+            <LinearGradientBrush StartPoint="1,0" EndPoint="0,0">
+              <GradientStop Color="#739A7CF0" Offset="0"/>
+              <GradientStop Color="#2E7C86F8" Offset="0.35"/>
+              <GradientStop Color="#0D4FB2FF" Offset="0.7"/>
+              <GradientStop Color="#004FB2FF" Offset="1"/>
+            </LinearGradientBrush>
+          </Rectangle.Fill>
+        </Rectangle>
+        <Rectangle Width="190" HorizontalAlignment="Left">
+          <Rectangle.Fill>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+              <GradientStop Color="#61C85AD2" Offset="0"/>
+              <GradientStop Color="#2EA65FDC" Offset="0.35"/>
+              <GradientStop Color="#0D8B5CF6" Offset="0.7"/>
+              <GradientStop Color="#008B5CF6" Offset="1"/>
+            </LinearGradientBrush>
+          </Rectangle.Fill>
+        </Rectangle>
+        <Rectangle Height="1" VerticalAlignment="Top" Margin="72,0">
+          <Rectangle.Fill>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+              <GradientStop Color="#00F0509F" Offset="0"/>
+              <GradientStop Color="#BFF0509F" Offset="0.2"/>
+              <GradientStop Color="#99A98BFF" Offset="0.5"/>
+              <GradientStop Color="#BF4FB2FF" Offset="0.8"/>
+              <GradientStop Color="#004FB2FF" Offset="1"/>
+            </LinearGradientBrush>
+          </Rectangle.Fill>
+        </Rectangle>
+      </Grid>
 
-        <!-- LAYER 2: TOP BAR (plain KTextLabel caption left, window buttons right, matching Voice Studio) -->
-        <Border x:Name="DragBar" VerticalAlignment="Top" Height="44" Background="Transparent" Padding="24,10,16,0">
-          <Grid>
-            <TextBlock Text="KIT DOWNLOADER" Style="{StaticResource KTextLabel}" VerticalAlignment="Center"/>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-              <Button x:Name="MinBtn" Style="{StaticResource KBtnIcon}" ToolTip="Minimize" Margin="0,0,6,0">
-                <Path Width="10" Height="2" Stretch="Uniform" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Data="M0,0 H10 V1.5 H0 Z"/>
-              </Button>
-              <Button x:Name="CloseBtn" Style="{StaticResource KBtnIconClose}" ToolTip="Hide progress window (download continues in PowerShell)">
-                <Path Width="10" Height="10" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.7" Data="M1,1 L9,9 M9,1 L1,9"/>
-              </Button>
-            </StackPanel>
-          </Grid>
+      <!-- Title bar: a quiet caption, the drag area, minimise and close -->
+      <Border x:Name="DragBar" VerticalAlignment="Top" Height="46" Background="Transparent" Padding="26,0,14,0">
+        <Grid>
+          <TextBlock Text="Setup" Style="{StaticResource KxCaption}" VerticalAlignment="Center"/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <Button x:Name="MinBtn" Style="{StaticResource KxBtnWin}" ToolTip="Minimise" Margin="0,0,4,0">
+              <Path Width="12" Height="2" Stretch="Fill" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Data="M0,0 H12 V1.4 H0 Z"/>
+            </Button>
+            <Button x:Name="CloseBtn" Style="{StaticResource KxBtnWinClose}" ToolTip="Close">
+              <Path Width="12" Height="12" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4"
+                    StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M1,1 L11,11 M11,1 L1,11"/>
+            </Button>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- The glass card on the left, with its echo outlines (violet at 4 px, blue at 9 px) and dimension slices -->
+      <Grid x:Name="Card" HorizontalAlignment="Left" VerticalAlignment="Top" Width="652" Height="606" Margin="40,46,0,0">
+        <Border Margin="8,20,8,-12" CornerRadius="24" Background="#B3020310" IsHitTestVisible="False">
+          <Border.Effect>
+            <BlurEffect Radius="34" RenderingBias="Performance"/>
+          </Border.Effect>
+          <Border.CacheMode>
+            <BitmapCache/>
+          </Border.CacheMode>
         </Border>
+        <Border Margin="-9" CornerRadius="31" BorderBrush="#1F4FB2FF" BorderThickness="1" IsHitTestVisible="False"/>
+        <Border Margin="-4" CornerRadius="26" BorderBrush="#408B5CF6" BorderThickness="1" IsHitTestVisible="False"/>
+        <Grid IsHitTestVisible="False">
+          <Grid.Clip>
+            <RectangleGeometry Rect="0,0,652,606" RadiusX="22" RadiusY="22"/>
+          </Grid.Clip>
+          <!-- A live, blurred copy of the stage under the glass (the HERO block fills it); it reaches 30 px past the
+               card on every side so the blur has no dark rim -->
+          <Rectangle x:Name="HeroLens" Margin="-30" Opacity="0.45">
+            <Rectangle.Effect>
+              <BlurEffect Radius="26" RenderingBias="Performance"/>
+            </Rectangle.Effect>
+          </Rectangle>
+          <Rectangle Fill="{StaticResource KxCardTint}"/>
+          <Rectangle Fill="{StaticResource KxCardSheen}"/>
+          <!-- Fragmented dimensions: the glass in three slices at one seam angle (100 degrees), each faintly shifted
+               in hue, with 1 px white seams -->
+          <Canvas>
+            <Polygon Points="452,0 616,0 509,606 345,606" Fill="#0C9C86FF"/>
+            <Polygon Points="616,0 652,0 652,606 509,606" Fill="#104FB2FF"/>
+            <Line X1="452" Y1="0" X2="345" Y2="606" Stroke="#3DFFFFFF" StrokeThickness="1"/>
+            <Line X1="616" Y1="0" X2="509" Y2="606" Stroke="#33FFFFFF" StrokeThickness="1"/>
+          </Canvas>
+        </Grid>
+        <Border CornerRadius="22" BorderThickness="1.2" BorderBrush="{StaticResource KxCardRim}" IsHitTestVisible="False"/>
+        <Border CornerRadius="21" Margin="1.2" BorderThickness="0,1,0,0" BorderBrush="#2EFFFFFF" IsHitTestVisible="False"/>
 
-        <!-- LEFT FROSTED GLASS DOWNLOAD STUDIO (584px wide, leaving Kafka 100% open on right) -->
-        <Grid HorizontalAlignment="Left" Width="584" Margin="24,52,0,18">
+        <Grid Margin="32,26,32,24">
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
           </Grid.RowDefinitions>
 
-          <!-- HEADER: GLOWING BLUE-PURPLE AVATAR RINGS + TITLE -->
-          <Grid Grid.Row="0" Margin="0,4,0,22">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="Auto"/>
-              <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-            <Grid Grid.Column="0" Width="96" Height="96" Margin="0,0,16,0" VerticalAlignment="Center">
-              <Ellipse Width="94" Height="94" StrokeThickness="2.6" StrokeDashArray="18 5 4 5" RenderTransformOrigin="0.5,0.5">
-                <Ellipse.Stroke>
-                  <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                    <GradientStop Color="#3EE6FF" Offset="0"/>
-                    <GradientStop Color="#6378FF" Offset="0.45"/>
-                    <GradientStop Color="#A855F7" Offset="0.8"/>
-                    <GradientStop Color="#E03B9D" Offset="1"/>
-                  </LinearGradientBrush>
-                </Ellipse.Stroke>
-                <Ellipse.Effect><DropShadowEffect Color="#3EE6FF" BlurRadius="18" ShadowDepth="0" Opacity="0.85"/></Ellipse.Effect>
-                <Ellipse.RenderTransform><RotateTransform x:Name="AvOuterRot" Angle="0"/></Ellipse.RenderTransform>
-              </Ellipse>
-              <Ellipse Width="82" Height="82" StrokeThickness="1.8" StrokeDashArray="10 6" RenderTransformOrigin="0.5,0.5">
-                <Ellipse.Stroke>
-                  <LinearGradientBrush StartPoint="1,0" EndPoint="0,1">
-                    <GradientStop Color="#C084FC" Offset="0"/>
-                    <GradientStop Color="#3EE6FF" Offset="0.55"/>
-                    <GradientStop Color="#9A3CF5" Offset="1"/>
-                  </LinearGradientBrush>
-                </Ellipse.Stroke>
-                <Ellipse.RenderTransform><RotateTransform x:Name="AvInnerRot" Angle="90"/></Ellipse.RenderTransform>
-              </Ellipse>
-              <Grid Width="72" Height="72">
-                <Grid.Clip><EllipseGeometry Center="36,36" RadiusX="36" RadiusY="36"/></Grid.Clip>
-                <Image x:Name="AvatarImg" Width="88" Height="88" Margin="-8" Stretch="UniformToFill"/>
-              </Grid>
-            </Grid>
-
-            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-              <TextBlock x:Name="HeroTitle" Text="TRUE KAFKA TTS" Foreground="#F8FAFC"
-                         FontFamily="{StaticResource DisplayFont}" FontSize="26" FontWeight="Black">
-                <TextBlock.Effect><DropShadowEffect Color="#060912" BlurRadius="18" ShadowDepth="2" Direction="270" Opacity="0.95"/></TextBlock.Effect>
-              </TextBlock>
-              <TextBlock Text="Downloading All-in-One Neural Voice Kit" Foreground="#7CEBFF"
-                         FontFamily="{StaticResource DisplayFont}" FontSize="13" FontWeight="Bold" Margin="0,3,0,4"/>
-              <TextBlock Text="Qwen3-TTS 1.7B  &#x00B7;  Kafka Piper CPU  &#x00B7;  Signed Rust SAPI-5" Foreground="#8FA3C8" FontSize="10"/>
-            </StackPanel>
-          </Grid>
-
-          <!-- MAIN GLASS PROGRESS DECK (KCard + silk thread with diamond needle + 5-step rail) -->
-          <StackPanel Grid.Row="1" VerticalAlignment="Center">
-            <Border Style="{StaticResource KCard}" Padding="20,18" Margin="0,0,0,16">
-              <StackPanel>
-                <Grid Margin="0,0,0,12">
-                  <TextBlock x:Name="StageHeadline" Text="CONNECTING TO GITHUB RELEASES..." Style="{StaticResource KTextHeading}"
-                             VerticalAlignment="Center" Margin="0,0,74,0" TextTrimming="CharacterEllipsis"/>
-                  <TextBlock x:Name="PctLabel" Text="0%" Foreground="{StaticResource KAccent}"
-                             FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="Black" HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                </Grid>
-
-                <!-- Silk thread progress track with glowing diamond needle node -->
-                <Grid x:Name="BarTrack" Height="18" Margin="0,0,0,12">
-                  <Border Height="2" Background="#2EFFFFFF" CornerRadius="1" VerticalAlignment="Center"/>
-                  <Border x:Name="BarFill" Height="3" HorizontalAlignment="Left" Width="12" CornerRadius="1.5" VerticalAlignment="Center">
+          <!-- The Koaxia lockup in its 88 px glass pill, TTS, the holographic version badge, and the tagline -->
+          <StackPanel Grid.Row="0">
+            <Border Height="88" HorizontalAlignment="Left" CornerRadius="44" Padding="18,0,26,0"
+                    Background="{StaticResource KxPillFill}" BorderBrush="{StaticResource KxPillRim}" BorderThickness="1.2">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Image x:Name="LockupImg" Width="176" Height="72" Stretch="Uniform" VerticalAlignment="Center"/>
+                <TextBlock Text="T T S" FontFamily="{StaticResource UiFont}" FontWeight="SemiBold" FontSize="13" Foreground="#E6C9CCF2"
+                           VerticalAlignment="Center" Margin="6,9,0,0"/>
+                <Grid x:Name="VersionBadge" Height="26" Margin="18,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                  <Border CornerRadius="13">
+                    <Border.Effect>
+                      <DropShadowEffect Color="#A98BFF" BlurRadius="14" ShadowDepth="0" Opacity="0.5"/>
+                    </Border.Effect>
                     <Border.Background>
-                      <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                        <GradientStop Color="#DB2F8C" Offset="0"/>
-                        <GradientStop Color="#8B3FE8" Offset="0.55"/>
-                        <GradientStop Color="#5EE1FF" Offset="1"/>
+                      <LinearGradientBrush StartPoint="0,0.5" EndPoint="3,0.5" SpreadMethod="Repeat">
+                        <LinearGradientBrush.RelativeTransform>
+                          <TranslateTransform x:Name="HoloDriftTx" X="0"/>
+                        </LinearGradientBrush.RelativeTransform>
+                        <GradientStop Color="#FF8AD0" Offset="0"/>
+                        <GradientStop Color="#C7A6FF" Offset="0.14"/>
+                        <GradientStop Color="#7CC4FF" Offset="0.28"/>
+                        <GradientStop Color="#7FF5E4" Offset="0.42"/>
+                        <GradientStop Color="#FFE3A8" Offset="0.52"/>
+                        <GradientStop Color="#FF9AD6" Offset="0.64"/>
+                        <GradientStop Color="#A98BFF" Offset="0.78"/>
+                        <GradientStop Color="#7CC4FF" Offset="0.9"/>
+                        <GradientStop Color="#FF8AD0" Offset="1"/>
                       </LinearGradientBrush>
                     </Border.Background>
                   </Border>
-                  <Border x:Name="BarNode" Width="10" Height="10" CornerRadius="1.5" Background="#FFFFFF"
-                          HorizontalAlignment="Left" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
-                    <Border.Effect>
-                      <DropShadowEffect x:Name="BarNodeGlow" Color="#5EE1FF" BlurRadius="12" ShadowDepth="0" Opacity="0.95"/>
-                    </Border.Effect>
-                    <Border.RenderTransform>
-                      <TransformGroup>
-                        <RotateTransform Angle="45"/>
-                        <TranslateTransform x:Name="BarNodeTx" X="7" Y="0"/>
-                      </TransformGroup>
-                    </Border.RenderTransform>
+                  <Border CornerRadius="13" Opacity="0.55">
+                    <Border.Background>
+                      <LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="3.4,1.6" SpreadMethod="Repeat">
+                        <GradientStop Color="#00FFFFFF" Offset="0"/>
+                        <GradientStop Color="#00FFFFFF" Offset="0.5"/>
+                        <GradientStop Color="#8CFFFFFF" Offset="0.5"/>
+                        <GradientStop Color="#8CFFFFFF" Offset="0.75"/>
+                        <GradientStop Color="#403C1478" Offset="0.75"/>
+                        <GradientStop Color="#403C1478" Offset="1"/>
+                      </LinearGradientBrush>
+                    </Border.Background>
                   </Border>
+                  <Border CornerRadius="13">
+                    <Border.Background>
+                      <LinearGradientBrush StartPoint="0,0.3" EndPoint="1,0.7">
+                        <LinearGradientBrush.RelativeTransform>
+                          <TranslateTransform x:Name="HoloSheenTx" X="-1.5"/>
+                        </LinearGradientBrush.RelativeTransform>
+                        <GradientStop Color="#00FFFFFF" Offset="0.35"/>
+                        <GradientStop Color="#D9FFFFFF" Offset="0.48"/>
+                        <GradientStop Color="#99BEF0FF" Offset="0.52"/>
+                        <GradientStop Color="#00BEF0FF" Offset="0.65"/>
+                      </LinearGradientBrush>
+                    </Border.Background>
+                  </Border>
+                  <Border CornerRadius="13" BorderThickness="0,1,0,1">
+                    <Border.BorderBrush>
+                      <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#A6FFFFFF" Offset="0"/>
+                        <GradientStop Color="#A6FFFFFF" Offset="0.5"/>
+                        <GradientStop Color="#403C145A" Offset="0.5"/>
+                        <GradientStop Color="#403C145A" Offset="1"/>
+                      </LinearGradientBrush>
+                    </Border.BorderBrush>
+                  </Border>
+                  <TextBlock x:Name="VersionText" Text="0.0.0" FontFamily="{DynamicResource CodeFont}" FontWeight="Medium" FontSize="13"
+                             Foreground="#140A26" VerticalAlignment="Center" Margin="12,0"/>
                 </Grid>
-
-                <TextBlock x:Name="SpeedLine" Text="Probing latest release kit..." Foreground="{StaticResource KInkHi}" FontSize="12" FontWeight="Bold" Margin="0,0,0,5"/>
-                <TextBlock x:Name="DetailLine" Text="Resumable download - once verified, the True Kafka TTS Installer opens automatically." Style="{StaticResource KTextMeta}" LineHeight="16" TextWrapping="Wrap"/>
               </StackPanel>
             </Border>
-
-            <!-- 5-Step Rail (top rule per step: muted = to do, magenta = current, green + tick = done) -->
-            <UniformGrid Columns="5" Margin="2,0">
-              <StackPanel Margin="0,0,10,0">
-                <Border x:Name="StepRule1" Height="2" CornerRadius="1" Background="#2EFFFFFF" Margin="0,0,0,6"/>
-                <StackPanel Orientation="Horizontal">
-                  <Path x:Name="StepTick1" Width="9" Height="9" Data="M1,4.5 L3.8,7.5 L8,1.5" Stroke="#4FD8A0" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                  <TextBlock x:Name="StepNum1" Text="01" FontFamily="{StaticResource DisplayFont}" FontWeight="Bold" FontSize="10" Foreground="#64718F" Margin="0,0,5,0"/>
-                  <TextBlock x:Name="StepName1" Text="PROBE" FontFamily="{StaticResource DisplayFont}" FontWeight="Bold" FontSize="10" Foreground="#64718F"/>
-                </StackPanel>
-              </StackPanel>
-              <StackPanel Margin="0,0,10,0">
-                <Border x:Name="StepRule2" Height="2" CornerRadius="1" Background="#2EFFFFFF" Margin="0,0,0,6"/>
-                <StackPanel Orientation="Horizontal">
-                  <Path x:Name="StepTick2" Width="9" Height="9" Data="M1,4.5 L3.8,7.5 L8,1.5" Stroke="#4FD8A0" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                  <TextBlock x:Name="StepNum2" Text="02" FontFamily="{StaticResource DisplayFont}" FontWeight="Bold" FontSize="10" Foreground="#64718F" Margin="0,0,5,0"/>
-                  <TextBlock x:Name="StepName2" Text="DOWNLOAD" FontFamily="{StaticResource DisplayFont}" FontWeight="Bold" FontSize="10" Foreground="#64718F"/>
-                </StackPanel>
-              </StackPanel>
-              <StackPanel Margin="0,0,10,0">
-                <Border x:Name="StepRule3" Height="2" CornerRadius="1" Background="#2EFFFFFF" Margin="0,0,0,6"/>
-                <StackPanel Orientation="Horizontal">
-                  <Path x:Name="StepTick3" Width="9" Height="9" Data="M1,4.5 L3.8,7.5 L8,1.5" Stroke="#4FD8A0" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                  <TextBlock x:Name="StepNum3" Text="03" FontFamily="{StaticResource DisplayFont}" FontWeight="Bold" FontSize="10" Foreground="#64718F" Margin="0,0,5,0"/>
-                  <TextBlock x:Name="StepName3" Text="JOIN" FontFamily="{StaticResource DisplayFont}" FontWeight="Bold" FontSize="10" Foreground="#64718F"/>
-                </StackPanel>
-              </StackPanel>
-              <StackPanel Margin="0,0,10,0">
-                <Border x:Name="StepRule4" Height="2" CornerRadius="1" Background="#2EFFFFFF" Margin="0,0,0,6"/>
-                <StackPanel Orientation="Horizontal">
-                  <Path x:Name="StepTick4" Width="9" Height="9" Data="M1,4.5 L3.8,7.5 L8,1.5" Stroke="#4FD8A0" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                  <TextBlock x:Name="StepNum4" Text="04" FontFamily="{StaticResource DisplayFont}" FontWeight="Bold" FontSize="10" Foreground="#64718F" Margin="0,0,5,0"/>
-                  <TextBlock x:Name="StepName4" Text="SHA-256" FontFamily="{StaticResource DisplayFont}" FontWeight="Bold" FontSize="10" Foreground="#64718F"/>
-                </StackPanel>
-              </StackPanel>
-              <StackPanel>
-                <Border x:Name="StepRule5" Height="2" CornerRadius="1" Background="#2EFFFFFF" Margin="0,0,0,6"/>
-                <StackPanel Orientation="Horizontal">
-                  <Path x:Name="StepTick5" Width="9" Height="9" Data="M1,4.5 L3.8,7.5 L8,1.5" Stroke="#4FD8A0" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                  <TextBlock x:Name="StepNum5" Text="05" FontFamily="{StaticResource DisplayFont}" FontWeight="Bold" FontSize="10" Foreground="#64718F" Margin="0,0,5,0"/>
-                  <TextBlock x:Name="StepName5" Text="UNPACK" FontFamily="{StaticResource DisplayFont}" FontWeight="Bold" FontSize="10" Foreground="#64718F"/>
-                </StackPanel>
-              </StackPanel>
-            </UniformGrid>
+            <TextBlock Style="{StaticResource KxHelp}" Margin="9,10,0,0">
+              <Run Text="Voices for World of Warcraft &#x00B7; built by "/><Hyperlink x:Name="TaglineTjx" Foreground="#E6EEF0FF" TextDecorations="{x:Null}" Cursor="Hand"
+                ToolTip="TJX on GitHub"><Run Text="T J X" FontWeight="SemiBold"/></Hyperlink>
+            </TextBlock>
           </StackPanel>
 
-          <!-- FOOTER -->
-          <Grid Grid.Row="2" Margin="4,12,4,0">
-            <TextBlock Text="TRUE KAFKA TTS  &#x00B7;  SPOKEN PLAYERS SAPI-5" Foreground="#7387AD" FontSize="10"/>
-            <TextBlock x:Name="FooterGh" Text="github.com/T-J-X/True-Kafka-TTS" Foreground="#3EE6FF" FontSize="10" HorizontalAlignment="Right" Cursor="Hand"/>
+          <TextBlock x:Name="HeroTitle" Grid.Row="1" Text="Downloading Koaxia TTS" Style="{StaticResource KxTitle}" Margin="0,10,0,0"/>
+
+          <Grid Grid.Row="2" Margin="0,10,0,0">
+            <!-- ==================== Downloading: steps, the liquid bar, the speed and the time left ==================== -->
+            <Grid x:Name="ProgressPanel">
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+              </Grid.RowDefinitions>
+
+              <!-- Round step markers joined by a line: done is blue, the current step violet-blue glass -->
+              <UniformGrid Grid.Row="0" Columns="5" Margin="0,8,0,18">
+                <Grid>
+                  <Grid Height="20" VerticalAlignment="Top">
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <Border x:Name="StepLineL1" Grid.Column="0" Height="2" Background="{StaticResource KxStepLine}" Visibility="Hidden"/>
+                    <Border x:Name="StepLineR1" Grid.Column="1" Height="2" Background="{StaticResource KxStepLine}"/>
+                    <Ellipse x:Name="StepHalo1" Grid.ColumnSpan="2" Width="40" Height="40" Margin="-10" Fill="{StaticResource KxStepNowHalo}" Visibility="Collapsed"/>
+                    <Ellipse x:Name="StepDot1" Grid.ColumnSpan="2" Width="12" Height="12" Fill="{StaticResource KxStepTodo}"/>
+                  </Grid>
+                  <TextBlock x:Name="StepName1" Text="Probe" Style="{StaticResource KxStepLabel}" Margin="0,30,0,0"/>
+                </Grid>
+                <Grid>
+                  <Grid Height="20" VerticalAlignment="Top">
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <Border x:Name="StepLineL2" Grid.Column="0" Height="2" Background="{StaticResource KxStepLine}"/>
+                    <Border x:Name="StepLineR2" Grid.Column="1" Height="2" Background="{StaticResource KxStepLine}"/>
+                    <Ellipse x:Name="StepHalo2" Grid.ColumnSpan="2" Width="40" Height="40" Margin="-10" Fill="{StaticResource KxStepNowHalo}" Visibility="Collapsed"/>
+                    <Ellipse x:Name="StepDot2" Grid.ColumnSpan="2" Width="12" Height="12" Fill="{StaticResource KxStepTodo}"/>
+                  </Grid>
+                  <TextBlock x:Name="StepName2" Text="Download" Style="{StaticResource KxStepLabel}" Margin="0,30,0,0"/>
+                </Grid>
+                <Grid>
+                  <Grid Height="20" VerticalAlignment="Top">
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <Border x:Name="StepLineL3" Grid.Column="0" Height="2" Background="{StaticResource KxStepLine}"/>
+                    <Border x:Name="StepLineR3" Grid.Column="1" Height="2" Background="{StaticResource KxStepLine}"/>
+                    <Ellipse x:Name="StepHalo3" Grid.ColumnSpan="2" Width="40" Height="40" Margin="-10" Fill="{StaticResource KxStepNowHalo}" Visibility="Collapsed"/>
+                    <Ellipse x:Name="StepDot3" Grid.ColumnSpan="2" Width="12" Height="12" Fill="{StaticResource KxStepTodo}"/>
+                  </Grid>
+                  <TextBlock x:Name="StepName3" Text="Join" Style="{StaticResource KxStepLabel}" Margin="0,30,0,0"/>
+                </Grid>
+                <Grid>
+                  <Grid Height="20" VerticalAlignment="Top">
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <Border x:Name="StepLineL4" Grid.Column="0" Height="2" Background="{StaticResource KxStepLine}"/>
+                    <Border x:Name="StepLineR4" Grid.Column="1" Height="2" Background="{StaticResource KxStepLine}"/>
+                    <Ellipse x:Name="StepHalo4" Grid.ColumnSpan="2" Width="40" Height="40" Margin="-10" Fill="{StaticResource KxStepNowHalo}" Visibility="Collapsed"/>
+                    <Ellipse x:Name="StepDot4" Grid.ColumnSpan="2" Width="12" Height="12" Fill="{StaticResource KxStepTodo}"/>
+                  </Grid>
+                  <TextBlock x:Name="StepName4" Text="Verify (SHA-256)" Style="{StaticResource KxStepLabel}" Margin="0,30,0,0"/>
+                </Grid>
+                <Grid>
+                  <Grid Height="20" VerticalAlignment="Top">
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <Border x:Name="StepLineL5" Grid.Column="0" Height="2" Background="{StaticResource KxStepLine}"/>
+                    <Border x:Name="StepLineR5" Grid.Column="1" Height="2" Background="{StaticResource KxStepLine}" Visibility="Hidden"/>
+                    <Ellipse x:Name="StepHalo5" Grid.ColumnSpan="2" Width="40" Height="40" Margin="-10" Fill="{StaticResource KxStepNowHalo}" Visibility="Collapsed"/>
+                    <Ellipse x:Name="StepDot5" Grid.ColumnSpan="2" Width="12" Height="12" Fill="{StaticResource KxStepTodo}"/>
+                  </Grid>
+                  <TextBlock x:Name="StepName5" Text="Unpack" Style="{StaticResource KxStepLabel}" Margin="0,30,0,0"/>
+                </Grid>
+              </UniformGrid>
+
+              <!-- The progress bar: dark glass with a liquid fill (glossy surface line, violet-blue body, a slow shimmer,
+                   rising bubbles and a leading edge of two waves moving at different speeds) -->
+              <Grid x:Name="ProgTrack" Grid.Row="1" Height="60">
+                <Border CornerRadius="30" Background="#B3161A33" BorderBrush="#26ADB3D9" BorderThickness="1"/>
+                <Grid>
+                  <Grid.Clip>
+                    <RectangleGeometry Rect="0,0,588,60" RadiusX="30" RadiusY="30"/>
+                  </Grid.Clip>
+                  <Grid x:Name="LiquidHost" HorizontalAlignment="Left" Width="0" ClipToBounds="True">
+                    <Rectangle x:Name="LiquidBody" Fill="{StaticResource KxLiquid}" Margin="0,0,14,0"/>
+                    <Path x:Name="LiquidWaveA" Width="16" Height="60" HorizontalAlignment="Right" Fill="{StaticResource KxLiquid}">
+                      <Path.Data>
+                        <PathGeometry Figures="M0,0 H9 C15,5 15,15 9,20 C3,25 3,35 9,40 C15,45 15,55 9,60 C3,65 3,75 9,80 C15,85 15,95 9,100 C3,105 3,115 9,120 C15,125 15,135 9,140 C3,145 3,155 9,160 H0 Z">
+                          <PathGeometry.Transform>
+                            <TranslateTransform x:Name="LiquidWaveATx" Y="-80"/>
+                          </PathGeometry.Transform>
+                        </PathGeometry>
+                      </Path.Data>
+                    </Path>
+                    <Path x:Name="LiquidWaveB" Width="16" Height="60" HorizontalAlignment="Right" Fill="{StaticResource KxLiquid}">
+                      <Path.Data>
+                        <PathGeometry Figures="M0,0 H11 C16,3.5 16,10.5 11,14 C6,17.5 6,24.5 11,28 C16,31.5 16,38.5 11,42 C6,45.5 6,52.5 11,56 C16,59.5 16,66.5 11,70 C6,73.5 6,80.5 11,84 C16,87.5 16,94.5 11,98 C6,101.5 6,108.5 11,112 C16,115.5 16,122.5 11,126 C6,129.5 6,136.5 11,140 C16,143.5 16,150.5 11,154 C6,157.5 6,164.5 11,168 H0 Z">
+                          <PathGeometry.Transform>
+                            <TranslateTransform x:Name="LiquidWaveBTx" Y="0"/>
+                          </PathGeometry.Transform>
+                        </PathGeometry>
+                      </Path.Data>
+                    </Path>
+                    <Rectangle x:Name="LiquidShine" Margin="0,0,14,0">
+                      <Rectangle.Fill>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.3">
+                          <LinearGradientBrush.RelativeTransform>
+                            <TransformGroup>
+                              <ScaleTransform ScaleX="2.5"/>
+                              <TranslateTransform x:Name="LiquidShineTx" X="-0.9"/>
+                            </TransformGroup>
+                          </LinearGradientBrush.RelativeTransform>
+                          <GradientStop Color="#00FFFFFF" Offset="0.35"/>
+                          <GradientStop Color="#47FFFFFF" Offset="0.5"/>
+                          <GradientStop Color="#00FFFFFF" Offset="0.65"/>
+                        </LinearGradientBrush>
+                      </Rectangle.Fill>
+                    </Rectangle>
+                    <Canvas x:Name="LiquidBubbles" Opacity="0.85">
+                      <Canvas.RenderTransform>
+                        <TranslateTransform x:Name="LiquidBubblesTx" Y="0"/>
+                      </Canvas.RenderTransform>
+                      <Ellipse Canvas.Left="105" Canvas.Top="46" Width="4" Height="4" Fill="#B3FFFFFF"/>
+                      <Ellipse Canvas.Left="246" Canvas.Top="38" Width="3" Height="3" Fill="#99FFFFFF"/>
+                      <Ellipse Canvas.Left="387" Canvas.Top="50" Width="5" Height="5" Fill="#8CFFFFFF"/>
+                      <Ellipse Canvas.Left="493" Canvas.Top="41" Width="3" Height="3" Fill="#99FFFFFF"/>
+                    </Canvas>
+                  </Grid>
+                </Grid>
+                <Rectangle Height="6" VerticalAlignment="Bottom" Margin="30,0,30,1" IsHitTestVisible="False">
+                  <Rectangle.Fill>
+                    <LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="29,0" SpreadMethod="Repeat">
+                      <GradientStop Color="#40FFFFFF" Offset="0"/>
+                      <GradientStop Color="#40FFFFFF" Offset="0.04"/>
+                      <GradientStop Color="#00FFFFFF" Offset="0.04"/>
+                      <GradientStop Color="#00FFFFFF" Offset="1"/>
+                    </LinearGradientBrush>
+                  </Rectangle.Fill>
+                </Rectangle>
+                <Grid Margin="26,0,26,0" IsHitTestVisible="False">
+                  <Grid.Effect>
+                    <DropShadowEffect Color="#04041A" BlurRadius="6" ShadowDepth="1" Direction="270" Opacity="0.6"/>
+                  </Grid.Effect>
+                  <TextBlock x:Name="BarLabel" Text="Check: pre-flight checks" FontFamily="{StaticResource UiFont}" FontWeight="SemiBold" FontSize="15"
+                             Foreground="#F7F8FF" VerticalAlignment="Center" Margin="0,0,70,0" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock x:Name="StepPct" Text="0%" FontFamily="{StaticResource UiFont}" FontWeight="SemiBold" FontSize="15"
+                             Foreground="#F7F8FF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+              </Grid>
+
+              <TextBlock x:Name="SpeedLine" Grid.Row="2" Text="Finding the newest release" Style="{StaticResource KxNote}" Margin="0,12,0,0"/>
+              <TextBlock x:Name="DetailLine" Grid.Row="3" Text="" Style="{StaticResource KxHelp}" Foreground="{StaticResource KxFaint}" Margin="0,6,0,0" Visibility="Collapsed"/>
+
+              <!-- The log of the steps, folded until asked -->
+              <Grid Grid.Row="4" Margin="0,12,0,0">
+                <Button x:Name="ShowLogBtn" Style="{StaticResource KxBtnQuiet}" HorizontalAlignment="Left">
+                  <StackPanel Orientation="Horizontal">
+                    <Path Width="6" Height="10" Margin="0,1,12,0" VerticalAlignment="Center" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="M1,1 L5,5 L1,9" RenderTransformOrigin="0.5,0.5">
+                      <Path.RenderTransform>
+                        <RotateTransform x:Name="ShowLogTurn" Angle="0"/>
+                      </Path.RenderTransform>
+                    </Path>
+                    <TextBlock x:Name="ShowLogText" Text="Show log"/>
+                  </StackPanel>
+                </Button>
+              </Grid>
+              <Border x:Name="LogCard" Grid.Row="5" Visibility="Collapsed" Margin="0,6,0,0" CornerRadius="14" Background="#8C05060F"
+                      BorderBrush="#1FADB3D9" BorderThickness="1" Padding="14,10,6,10">
+                <TextBox x:Name="LogBox" Background="Transparent" Foreground="{StaticResource KxSoft}" BorderThickness="0"
+                         IsReadOnly="True" IsReadOnlyCaretVisible="False" TextWrapping="Wrap"
+                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                         FontFamily="{DynamicResource CodeFont}" FontSize="12"/>
+              </Border>
+            </Grid>
           </Grid>
         </Grid>
-
-        <!-- SIGNATURE BOTTOM-RIGHT FLOATING BY TJX LOCKUP (NO SLAB) -->
-        <Border x:Name="TjxBadge" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,22,16"
-                Background="Transparent" BorderBrush="Transparent" BorderThickness="0" Padding="4,2"
-                Cursor="Hand" ToolTip="Open https://github.com/T-J-X/True-Kafka-TTS">
-          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-            <TextBlock Text="BY" Foreground="#FFFFFF" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="Black" FontStyle="Italic"
-                       VerticalAlignment="Center" Margin="0,0,10,0" RenderTransformOrigin="0.5,0.5">
-              <TextBlock.RenderTransform><SkewTransform AngleX="-10"/></TextBlock.RenderTransform>
-              <TextBlock.Effect><DropShadowEffect Color="#000000" BlurRadius="14" ShadowDepth="2" Direction="270" Opacity="0.92"/></TextBlock.Effect>
-            </TextBlock>
-            <Grid Width="134" Height="54" ClipToBounds="False">
-              <Image x:Name="LogoCyan" Width="134" Height="54" Stretch="Uniform" Opacity="0">
-                <Image.RenderTransform>
-                  <TransformGroup><SkewTransform x:Name="LogoCyanSkew" AngleX="0"/><TranslateTransform x:Name="LogoCyanTx" X="0" Y="0"/></TransformGroup>
-                </Image.RenderTransform>
-              </Image>
-              <Image x:Name="LogoMag" Width="134" Height="54" Stretch="Uniform" Opacity="0">
-                <Image.RenderTransform>
-                  <TransformGroup><SkewTransform x:Name="LogoMagSkew" AngleX="0"/><TranslateTransform x:Name="LogoMagTx" X="0" Y="0"/></TransformGroup>
-                </Image.RenderTransform>
-              </Image>
-              <Image x:Name="LogoBase" Width="134" Height="54" Stretch="Uniform">
-                <Image.Effect><DropShadowEffect Color="#7C6BFF" BlurRadius="16" ShadowDepth="0" Opacity="0.72"/></Image.Effect>
-                <Image.RenderTransform>
-                  <TransformGroup><SkewTransform x:Name="LogoBaseSkew" AngleX="0"/><TranslateTransform x:Name="LogoBaseTx" X="0" Y="0"/></TransformGroup>
-                </Image.RenderTransform>
-              </Image>
-              <Image x:Name="LogoTear" Width="134" Height="54" Stretch="Uniform" Opacity="0">
-                <Image.RenderTransform><TranslateTransform x:Name="LogoTearTx" X="0" Y="0"/></Image.RenderTransform>
-              </Image>
-            </Grid>
-          </StackPanel>
-        </Border>
-        <!-- The kit's sheen over the whole screen (KSheenLayer): the hero, the glass cards and the buttons catch the same
-             light. The HERO block shows it only while the window can be seen and Windows' animations are on. -->
-        <ContentControl x:Name="SheenLayer" Style="{StaticResource KSheenLayer}" Visibility="Collapsed"/>
       </Grid>
-    </Border>
-  </Border>
+
+      <!-- BY TJX: the signature, bottom right, with its glitch burst (unchanged); it links to the GitHub repo -->
+      <Border x:Name="TjxBadge" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,22,16"
+              Background="Transparent" BorderBrush="Transparent" BorderThickness="0" Padding="4,2"
+              Cursor="Hand" ToolTip="Open https://github.com/T-J-X/True-Kafka-TTS">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <TextBlock Text="BY" Foreground="#FFFFFF" FontFamily="{DynamicResource SignFont}" FontSize="20" FontWeight="Black" FontStyle="Italic"
+                     VerticalAlignment="Center" Margin="0,0,10,0" RenderTransformOrigin="0.5,0.5">
+            <TextBlock.RenderTransform><SkewTransform AngleX="-10"/></TextBlock.RenderTransform>
+            <TextBlock.Effect><DropShadowEffect Color="#000000" BlurRadius="14" ShadowDepth="2" Direction="270" Opacity="0.92"/></TextBlock.Effect>
+          </TextBlock>
+          <Grid Width="134" Height="54" ClipToBounds="False">
+            <Image x:Name="LogoCyan" Width="134" Height="54" Stretch="Uniform" Opacity="0">
+              <Image.RenderTransform>
+                <TransformGroup><SkewTransform x:Name="LogoCyanSkew" AngleX="0"/><TranslateTransform x:Name="LogoCyanTx" X="0" Y="0"/></TransformGroup>
+              </Image.RenderTransform>
+            </Image>
+            <Image x:Name="LogoMag" Width="134" Height="54" Stretch="Uniform" Opacity="0">
+              <Image.RenderTransform>
+                <TransformGroup><SkewTransform x:Name="LogoMagSkew" AngleX="0"/><TranslateTransform x:Name="LogoMagTx" X="0" Y="0"/></TransformGroup>
+              </Image.RenderTransform>
+            </Image>
+            <Image x:Name="LogoBase" Width="134" Height="54" Stretch="Uniform">
+              <Image.Effect><DropShadowEffect Color="#7C6BFF" BlurRadius="16" ShadowDepth="0" Opacity="0.72"/></Image.Effect>
+              <Image.RenderTransform>
+                <TransformGroup><SkewTransform x:Name="LogoBaseSkew" AngleX="0"/><TranslateTransform x:Name="LogoBaseTx" X="0" Y="0"/></TransformGroup>
+              </Image.RenderTransform>
+            </Image>
+            <Image x:Name="LogoTear" Width="134" Height="54" Stretch="Uniform" Opacity="0">
+              <Image.RenderTransform><TranslateTransform x:Name="LogoTearTx" X="0" Y="0"/></Image.RenderTransform>
+            </Image>
+          </Grid>
+        </StackPanel>
+      </Border>
+      <!-- The kit's sheen over the whole screen (KSheenLayer): the hero, the glass card and its buttons catch the same
+           light. The HERO block shows it only while the window can be seen and Windows' animations are on. -->
+      <ContentControl x:Name="SheenLayer" Style="{StaticResource KSheenLayer}" Visibility="Collapsed"/>
+    </Grid>
+  </Grid>
 </Window>
 '@
 
-$xamlResolved = $xamlRaw.Replace('__DISPLAY_FONT__', $DisplayFontSpec).Replace('__MONO_FONT__', $MonoFontSpec)
+$xamlResolved = $xamlRaw.Replace('__DISPLAY_FONT__', $DisplayFontSpec).Replace('__MONO_FONT__', $UiFontSpec)
 $window = [Windows.Markup.XamlReader]::Parse($xamlResolved)
 
 function Find-El([string]$name) { return $window.FindName($name) }
@@ -983,10 +1851,11 @@ function Load-Bitmap([string]$path) {
 # path (e.g. a stethoscope's tubing) to the point, which glows twice a beat (lub-dub) and sends out a ripple.
 # A screen can have alternates, '<id>_alt1', '<id>_alt2', ...: each window picks one of them (or the main one) the
 # first time it shows that screen and keeps it, so the scene changes from one launch to the next (Get-HeroPick).
+# The installer shows the walk ('install'); the downloader the balcony ('download', the app's install_alt1),
+# anchored right so she stands beside the card.
 $script:HeroSpec = @{
-    'download'      = @{ Art = 'kafka_hero_lace_desk.jpg';    Focus = '0.79,0.22'; Rings = '1445 625 275 48 -6 13 1 0.32 4.4; 1465 455 260 45 8 17 -1 0.26 3.6; 1622 650 42 13 -6 10 1 0.45 2.8; 1275 418 42 13 -45 8 -1 0.45 2.8' }
+    'download'      = @{ Art = 'kafka_hero_lace_balcony.jpg'; Focus = '0.77,0.20'; Rings = '1565 540 220 38 -8 16 1 0.30 4.0; 1540 350 215 37 -10 20 -1 0.24 3.4' }
     'install'       = @{ Art = 'kafka_hero_lace_walk.jpg';    Focus = '0.70,0.15'; Rings = '1365 440 340 56 3 14 1 0.32 4.4; 1360 300 210 37 5 18 -1 0.26 3.6; 1478 292 38 11 -20 9 -1 0.45 2.6' }
-    'install_alt1'  = @{ Art = 'kafka_hero_lace_balcony.jpg'; Focus = '0.77,0.20'; Rings = '1565 540 220 38 -8 16 1 0.30 4.0; 1540 350 215 37 -10 20 -1 0.24 3.4' }
     'studio'        = @{ Art = 'kafka_hero_lace_mic.jpg';     Focus = '0.71,0.22'; Rings = '1340 570 320 52 8 13 1 0.32 4.4; 1320 420 260 45 -4 17 -1 0.26 3.6; 1605 445 70 20 -80 9 1 0.45 2.8; 1185 318 46 11 0 6 -1 0.5 2.6' }
     'studio_wow'    = @{ Art = 'kafka_hero_lace_finger.jpg';  Focus = '0.76,0.26'; Rings = '1410 700 390 64 -6 12 1 0.34 4.4; 1400 470 370 60 -2 15 -1 0.28 4.0; 1082 420 46 14 -5 7 1 0.5 2.8' }
     'studio_health' = @{ Art = 'kafka_hero_lace_exam.jpg';    Focus = '0.75,0.21'; Rings = '1450 655 285 50 4 14 1 0.32 4.4; 1455 480 270 46 5 18 -1 0.26 3.6; 1290 378 50 15 10 9 -1 0.45 2.8'; Spot = '1362 462 15; 1428,345 1416,370 1405,388 1394,404 1382,420 1372,438 1365,452' }
@@ -1769,6 +2638,17 @@ function Add-HeroSpin($Target, $Property, $Animation) {
     if ($script:heroAwake) { $Target.BeginAnimation($Property, $Animation) }
 }
 
+function Remove-HeroSpin($Target) {
+    # Takes a screen's endless animation off for good (a progress fill that has settled): stopped now, not begun again
+    if ($null -eq $Target) { return }
+    foreach ($spin in @($script:heroSpins)) {
+        if ([object]::ReferenceEquals($spin[0], $Target)) {
+            [void]$script:heroSpins.Remove($spin)
+            try { $Target.BeginAnimation($spin[1], $null) } catch { }
+        }
+    }
+}
+
 function Update-HeroSheen {
     # The kit's sheen (KSheenLayer) runs while its layer is visible: it shows only while the window can be seen and
     # Windows' animations are on (so the screenshot runs, which turn motion off, stay still)
@@ -1811,9 +2691,8 @@ function Resume-Hero {
 }
 # HERO:END
 Show-Hero 'download'
-$avBmp = Load-Bitmap (Join-Path $Assets 'kafka_avatar.png')
-if (-not $avBmp) { $avBmp = Load-Bitmap (Join-Path $Assets 'kafka_ring_green.png') }
-if ($avBmp) { (Find-El 'AvatarImg').Source = $avBmp }
+$lockupBmp = Load-Bitmap (Join-Path $Assets 'koaxia_lockup.png')
+if ($lockupBmp) { (Find-El 'LockupImg').Source = $lockupBmp }
 $icoBmp = Load-Bitmap (Join-Path $Assets 'kafka_app.ico')
 if (-not $icoBmp) { $icoBmp = Load-Bitmap (Join-Path $Assets 'kafka_ring_green.png') }
 if ($icoBmp) { $window.Icon = $icoBmp }
@@ -1826,93 +2705,184 @@ if ($logoBmp) {
     (Find-El 'LogoCyan').Source = if ($logoCyanBmp) { $logoCyanBmp } else { $logoBmp }
     (Find-El 'LogoMag').Source  = if ($logoMagBmp)  { $logoMagBmp }  else { $logoBmp }
 }
+# ::new, not New-Object: the resource indexer takes an object, and New-Object's PSObject wrapper would reach WPF as is
+$codeFont = [Windows.Media.FontFamily]::new($CodeFontSpec)
+$signFont = [Windows.Media.FontFamily]::new($SignFontSpec)
+$window.Resources['CodeFont'] = $codeFont
+$window.Resources['SignFont'] = $signFont
 
-function Start-RingSpin([string]$rotName, [double]$from, [double]$to, [double]$seconds) {
-    try {
-        $anim = New-Object Windows.Media.Animation.DoubleAnimation($from, $to, [TimeSpan]::FromSeconds($seconds))
-        $anim.RepeatBehavior = [Windows.Media.Animation.RepeatBehavior]::Forever
-        # Endless, so it stops while nobody can see the window (Add-HeroSpin in the HERO block)
-        Add-HeroSpin (Find-El $rotName) ([Windows.Media.RotateTransform]::AngleProperty) $anim
-    } catch { }
+function Test-ShowMotion($Target, $Property, $Animation) {
+    # A screenshot run stays still, but proves each show animation can run on its target: begun, then taken off at once
+    $Target.BeginAnimation($Property, $Animation)
+    $Target.BeginAnimation($Property, $null)
 }
-Start-RingSpin 'AvOuterRot'    0   360  16
-Start-RingSpin 'AvInnerRot'    360 0    11
 
-(Find-El 'DragBar').Add_MouseLeftButtonDown({ try { $window.DragMove() } catch { } })
+function Start-ShowMotion($Target, $Property, $Animation) {
+    # An endless show animation (the holographic badge, the liquid fill): only with Windows' animations on (still under
+    # reduced motion and in the screenshot runs), and taken off while nobody can see the window (Add-HeroSpin). Only
+    # for show: a failure here is noted and never stops the install or the download.
+    if ($null -eq $Target) { return }
+    try {
+        $Animation.RepeatBehavior = [Windows.Media.Animation.RepeatBehavior]::Forever
+        if ($script:heroMotion) { Add-HeroSpin $Target $Property $Animation }
+        elseif ($env:KAFKA_UI_SHOT) { Test-ShowMotion $Target $Property $Animation }
+    } catch { Write-HeroNote 'warn' "show motion: $($_.Exception.Message)" }
+}
+
+function Show-VersionBadge([string]$Version) {
+    # The holographic badge with the version being downloaded: foil drifting slowly, a sheen passing now and then
+    if (-not $Version -or $script:badgeShown) { return }
+    $script:badgeShown = $true
+    (Find-El 'VersionText').Text = $Version
+    (Find-El 'VersionBadge').Visibility = 'Visible'
+    $drift = New-Object Windows.Media.Animation.DoubleAnimation(0.0, -3.0, [TimeSpan]::FromSeconds(12))
+    Start-ShowMotion (Find-El 'HoloDriftTx') ([Windows.Media.TranslateTransform]::XProperty) $drift
+    $pass = New-Object Windows.Media.Animation.DoubleAnimationUsingKeyFrames
+    $pass.Duration = [TimeSpan]::FromSeconds(4.8)
+    [void]$pass.KeyFrames.Add((New-Object Windows.Media.Animation.DiscreteDoubleKeyFrame(-1.5, [Windows.Media.Animation.KeyTime]::FromTimeSpan([TimeSpan]::Zero))))
+    [void]$pass.KeyFrames.Add((New-Object Windows.Media.Animation.LinearDoubleKeyFrame(-1.5, [Windows.Media.Animation.KeyTime]::FromTimeSpan([TimeSpan]::FromSeconds(2.64)))))
+    $sweep = New-Object Windows.Media.Animation.EasingDoubleKeyFrame(1.5, [Windows.Media.Animation.KeyTime]::FromTimeSpan([TimeSpan]::FromSeconds(4.8)))
+    $sweep.EasingFunction = New-HeroEase 'Sine'
+    [void]$pass.KeyFrames.Add($sweep)
+    Start-ShowMotion (Find-El 'HoloSheenTx') ([Windows.Media.TranslateTransform]::XProperty) $pass
+}
+$script:badgeShown = $false
+if ($Preview) { Show-VersionBadge 'preview' }
+
+foreach ($dragName in 'DragBar', 'DragArea') {
+    (Find-El $dragName).Add_MouseLeftButtonDown({ try { $window.DragMove() } catch { } })
+}
 (Find-El 'MinBtn').Add_Click({ $window.WindowState = 'Minimized' })
 (Find-El 'CloseBtn').Add_Click({ $window.Close() })
 (Find-El 'TjxBadge').Add_MouseLeftButtonUp({ Start-Process $ProjectGitHub })
-(Find-El 'FooterGh').Add_MouseLeftButtonUp({ Start-Process $ProjectGitHub })
+(Find-El 'TaglineTjx').Add_Click({ Start-Process $ProjectGitHub })
 
-$dot = [char]0x00B7
 $bc = New-Object Windows.Media.BrushConverter
 function Brush([string]$h) { return $bc.ConvertFromString($h) }
 
-function Set-StageChips([int]$stage, [bool]$allDone = $false, [bool]$isErr = $false) {
+function Set-StepRail([int]$stage, [bool]$allDone = $false, [bool]$isErr = $false) {
+    # Round markers: done is blue, the current one violet-blue glass (red when the download stopped there), the rest
+    # wait in grey; the line between two markers turns blue once the second one is reached
     for ($i = 1; $i -le 5; $i++) {
-        $rule = Find-El "StepRule$i"
-        $tick = Find-El "StepTick$i"
-        $num  = Find-El "StepNum$i"
+        $dot  = Find-El "StepDot$i"
+        $halo = Find-El "StepHalo$i"
         $name = Find-El "StepName$i"
-        if ($allDone -or $i -lt $stage) {
-            $rule.Background = Brush '#4FD8A0'
-            $tick.Visibility = 'Visible'
-            $num.Visibility  = 'Collapsed'
-            $name.Foreground = Brush '#D5DCEB'
-        } elseif ($i -eq $stage) {
-            $tick.Visibility = 'Collapsed'
-            $num.Visibility  = 'Visible'
-            if ($isErr) {
-                $rule.Background = Brush '#FF6B81'
-                $num.Foreground  = Brush '#FF6B81'
-                $name.Foreground = Brush '#FF6B81'
-            } else {
-                $rule.Background = Brush '#EC5AA8'
-                $num.Foreground  = Brush '#EC5AA8'
-                $name.Foreground = Brush '#F5F7FC'
-            }
+        $reached = $allDone -or ($i -le $stage)
+        (Find-El "StepLineL$i").Background = if ($reached) { $window.Resources['KxStepLineDone'] } else { $window.Resources['KxStepLine'] }
+        (Find-El "StepLineR$i").Background = if ($allDone -or ($i + 1 -le $stage)) { $window.Resources['KxStepLineDone'] } else { $window.Resources['KxStepLine'] }
+        if (-not $allDone -and $i -eq $stage) {
+            $dot.Width = 20; $dot.Height = 20
+            $dot.Fill = if ($isErr) { $window.Resources['KxStepStop'] } else { $window.Resources['KxStepNow'] }
+            $halo.Fill = if ($isErr) { $window.Resources['KxStepStopHalo'] } else { $window.Resources['KxStepNowHalo'] }
+            $halo.Visibility = 'Visible'
+            $name.Foreground = Brush '#EEF0FF'
+            $name.FontWeight = [Windows.FontWeights]::SemiBold
         } else {
-            $rule.Background = Brush '#2EFFFFFF'
-            $tick.Visibility = 'Collapsed'
-            $num.Visibility  = 'Visible'
-            $num.Foreground  = Brush '#64718F'
-            $name.Foreground = Brush '#64718F'
+            $dot.Width = 12; $dot.Height = 12
+            $dot.Fill = if ($reached) { Brush '#4FB2FF' } else { $window.Resources['KxStepTodo'] }
+            $halo.Visibility = 'Collapsed'
+            $name.Foreground = if ($reached) { Brush '#C9CCF2' } else { Brush '#ADB3D9' }
+            $name.FontWeight = [Windows.FontWeights]::Normal
         }
     }
 }
 
-function Set-ProgressBar([double]$pct, [string]$mode = 'running') {
-    $clamped = [Math]::Max(0.0, [Math]::Min(100.0, $pct))
-    $trackW = (Find-El 'BarTrack').ActualWidth
-    if ($trackW -lt 100) { $trackW = 542.0 }
-    $fillW = [Math]::Max(10.0, $trackW * $clamped / 100.0)
-    $fillEl = Find-El 'BarFill'
-    $fillEl.Width = $fillW
-    $nodeX = [Math]::Max(0.0, [Math]::Min($trackW - 10.0, $fillW - 5.0))
-    (Find-El 'BarNodeTx').X = $nodeX
-    $nodeEl = Find-El 'BarNode'
-    $glowEl = Find-El 'BarNodeGlow'
-    if ($mode -eq 'done') {
-        $fillEl.Background = Brush '#4FD8A0'
-        $nodeEl.Background = Brush '#4FD8A0'
-        $glowEl.Color = [Windows.Media.ColorConverter]::ConvertFromString('#4FD8A0')
-    } elseif ($mode -eq 'error') {
-        $fillEl.Background = Brush '#FF6B81'
-        $nodeEl.Background = Brush '#FF6B81'
-        $glowEl.Color = [Windows.Media.ColorConverter]::ConvertFromString('#FF6B81')
+$script:liquidMoving = $false
+$script:lastPct = 0.0
+function Start-LiquidMotion {
+    # The liquid fill moves while it fills: its two wave edges at different speeds, the shimmer and the bubbles
+    # (Start-ShowMotion: still under reduced motion, off while nobody can see the window)
+    if ($script:liquidMoving) { return }
+    $script:liquidMoving = $true
+    Start-ShowMotion (Find-El 'LiquidWaveATx') ([Windows.Media.TranslateTransform]::YProperty) (New-Object Windows.Media.Animation.DoubleAnimation(-80.0, 0.0, [TimeSpan]::FromSeconds(2.4)))
+    Start-ShowMotion (Find-El 'LiquidWaveBTx') ([Windows.Media.TranslateTransform]::YProperty) (New-Object Windows.Media.Animation.DoubleAnimation(0.0, -84.0, [TimeSpan]::FromSeconds(2.4)))
+    $shine = New-Object Windows.Media.Animation.DoubleAnimation(-1.5, 0.0, [TimeSpan]::FromSeconds(1.9))
+    $shine.AutoReverse = $true
+    $shine.EasingFunction = New-HeroEase 'Sine'
+    Start-ShowMotion (Find-El 'LiquidShineTx') ([Windows.Media.TranslateTransform]::XProperty) $shine
+    Start-ShowMotion (Find-El 'LiquidBubblesTx') ([Windows.Media.TranslateTransform]::YProperty) (New-Object Windows.Media.Animation.DoubleAnimation(16.0, -30.0, [TimeSpan]::FromSeconds(3.2)))
+    $fade = New-Object Windows.Media.Animation.DoubleAnimationUsingKeyFrames
+    $fade.Duration = [TimeSpan]::FromSeconds(3.2)
+    foreach ($kf in @(@(0.0, 0.0), @(0.85, 0.64), @(0.0, 3.2))) {
+        [void]$fade.KeyFrames.Add((New-Object Windows.Media.Animation.LinearDoubleKeyFrame($kf[0], [Windows.Media.Animation.KeyTime]::FromTimeSpan([TimeSpan]::FromSeconds($kf[1])))))
     }
-    (Find-El 'PctLabel').Text = "$([int][Math]::Round($clamped))%"
+    Start-ShowMotion (Find-El 'LiquidBubbles') ([Windows.UIElement]::OpacityProperty) $fade
 }
 
-function Format-GB([double]$bytes) { return ('{0:N2} GB' -f ($bytes / 1GB)) }
+function Stop-LiquidMotion {
+    # Done or stopped: the liquid settles
+    $script:liquidMoving = $false
+    foreach ($partName in 'LiquidWaveATx', 'LiquidWaveBTx', 'LiquidShineTx', 'LiquidBubblesTx', 'LiquidBubbles') { Remove-HeroSpin (Find-El $partName) }
+}
+
+function Set-ProgressBar([double]$pct, [string]$mode = 'running') {
+    $clamped = [Math]::Max(0.0, [Math]::Min(100.0, $pct))
+    $trackW = (Find-El 'ProgTrack').ActualWidth
+    if ($trackW -lt 100) { $trackW = 588.0 }
+    $fillW = if ($clamped -le 0) { 0.0 } else { [Math]::Max(34.0, $trackW * $clamped / 100.0) }
+    (Find-El 'LiquidHost').Width = $fillW
+    $brushKey = switch ($mode) { 'done' { 'KxLiquidDone' } 'error' { 'KxLiquidStop' } default { 'KxLiquid' } }
+    $liquid = $window.Resources[$brushKey]
+    foreach ($partName in 'LiquidBody', 'LiquidWaveA', 'LiquidWaveB') { (Find-El $partName).Fill = $liquid }
+    $settled = ($mode -ne 'running') -or ($clamped -ge 100)
+    (Find-El 'LiquidBody').Margin = if ($settled) { New-Object Windows.Thickness(0) } else { New-Object Windows.Thickness(0, 0, 14, 0) }
+    foreach ($partName in 'LiquidWaveA', 'LiquidWaveB') { (Find-El $partName).Visibility = if ($settled) { 'Collapsed' } else { 'Visible' } }
+    if ($mode -eq 'running') { Start-LiquidMotion } else { Stop-LiquidMotion }
+    $script:lastPct = $clamped
+    (Find-El 'StepPct').Text = "$([int][Math]::Round($clamped))%"
+}
+
+function Format-Size([double]$bytes) {
+    # 1.8 GB, or 312 MB below a gigabyte (a fast update is a few megabytes)
+    if ($bytes -ge 1GB) { return ('{0:N1} GB' -f ($bytes / 1GB)) }
+    return ('{0:N0} MB' -f ($bytes / 1MB))
+}
+
+function Format-Speed([double]$bytesPerSecond, [double]$bytesLeft) {
+    # "24 MB/s, about 1 min left"
+    $mbps = $bytesPerSecond / 1MB
+    $speed = if ($mbps -ge 10) { '{0:N0} MB/s' -f $mbps } else { '{0:N1} MB/s' -f $mbps }
+    if ($bytesPerSecond -le 100KB) { return $speed }
+    $sec = [int][Math]::Ceiling($bytesLeft / $bytesPerSecond)
+    $left = if ($sec -lt 60) { "about $sec s left" } elseif ($sec -lt 3600) { "about $([int][Math]::Ceiling($sec / 60.0)) min left" } else {
+        "about $([int][Math]::Floor($sec / 3600)) h $([int][Math]::Ceiling(($sec % 3600) / 60.0)) min left" }
+    return "$speed, $left"
+}
+
+function Set-LogOpen([bool]$Open) {
+    (Find-El 'LogCard').Visibility = if ($Open) { 'Visible' } else { 'Collapsed' }
+    (Find-El 'ShowLogText').Text = if ($Open) { 'Hide log' } else { 'Show log' }
+    (Find-El 'ShowLogTurn').Angle = if ($Open) { 90 } else { 0 }
+    if ($Open) {
+        (Find-El 'LogBox').Text = [string]::Join("`r`n", $script:logLines)
+        # After the layout pass: a log that has just been unfolded has no height yet
+        [void]$window.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::Loaded, [Action]{ (Find-El 'LogBox').ScrollToEnd() })
+    }
+}
+(Find-El 'ShowLogBtn').Add_Click({ Set-LogOpen ((Find-El 'LogCard').Visibility -ne 'Visible') })
+
+$script:logLines = New-Object System.Collections.Generic.List[string]
+$script:lastLogged = ''
+function Add-StepLog([string]$Title, [string]$Detail) {
+    # The log keeps each step as it comes (the title and what it does), with the time
+    $line = if ($Detail) { "$Title. $Detail" } else { $Title }
+    if (-not $Title -or $line -eq $script:lastLogged) { return }
+    $script:lastLogged = $line
+    $script:logLines.Add("$((Get-Date).ToString('HH:mm:ss'))  $line")
+    if ((Find-El 'LogCard').Visibility -eq 'Visible') {
+        $box = Find-El 'LogBox'
+        $box.Text = [string]::Join("`r`n", $script:logLines)
+        $box.ScrollToEnd()
+    }
+}
 
 # ---- HUD Motion Timer ----
-$startUtc = Get-Date
 $script:tickCount = 0
 $script:lastBytes = 0.0
 $script:lastSample = Get-Date
 $script:smoothBps = 0.0
-$script:previewPct = 0.0
+# A preview starts part-way through the download, as the screenshots show it
+$script:previewPct = 36.0
 $logoCyanEl = Find-El 'LogoCyan'
 $logoMagEl  = Find-El 'LogoMag'
 $logoTearEl = Find-El 'LogoTear'
@@ -1952,14 +2922,25 @@ $pollTimer.Add_Tick({
     if ($Preview) {
         $script:previewPct = ($script:previewPct + 1.4) % 104
         $p = [Math]::Min(100.0, $script:previewPct)
-        $stage = if ($p -lt 10) { 1 } elseif ($p -lt 70) { 2 } elseif ($p -lt 82) { 3 } elseif ($p -lt 92) { 4 } else { 5 }
-        Set-StageChips $stage ($p -ge 100)
-        Set-ProgressBar $p
-        $doneGb = 7.79 * $p / 100.0
-        $partIdx = [Math]::Min(5, [Math]::Max(1, [int][Math]::Ceiling($p / 14.0)))
-        $heads = @('', 'FOUND RELEASE KIT (5 PARTS)', "DOWNLOADING PART $partIdx OF 5", 'JOINING 5 PARTS INTO KAFKATTS.ZIP', 'VERIFYING SHA-256 CHECKSUMS', 'UNPACKING TRUE KAFKA TTS KIT')
-        (Find-El 'StageHeadline').Text = if ($p -ge 100) { "KIT READY  $dot  LAUNCHING INSTALLER" } else { $heads[$stage] }
-        (Find-El 'SpeedLine').Text = ('{0:N2} GB / 7.79 GB  {1}  46.8 MB/s  {1}  PREVIEW MODE' -f $doneGb, $dot)
+        $stage = if ($p -lt 5) { 1 } elseif ($p -lt 75) { 2 } elseif ($p -lt 85) { 3 } elseif ($p -lt 92) { 4 } else { 5 }
+        Set-StepRail $stage ($p -ge 100)
+        $total = 3.1GB
+        $heads = @('', 'Found Alpha 0.13.1 (5 parts)', '', 'Joining 5 parts into KafkaTTS.zip', 'Checking the kit (SHA-256)', 'Unpacking the kit')
+        if ($p -ge 100) {
+            Set-ProgressBar 100 'done'
+            (Find-El 'BarLabel').Text = 'Ready: opening the installer'
+            (Find-El 'SpeedLine').Text = 'Click Yes when Windows asks to allow changes (preview)'
+        } elseif ($stage -eq 2) {
+            $got = $total * ($p - 5) / 70.0
+            Set-ProgressBar $p
+            (Find-El 'BarLabel').Text = "Downloading $(Format-Size $got) of $(Format-Size $total)"
+            (Find-El 'SpeedLine').Text = "$(Format-Speed (24 * 1MB) ($total - $got)) (preview)"
+        } else {
+            Set-ProgressBar $p
+            (Find-El 'BarLabel').Text = $heads[$stage]
+            (Find-El 'SpeedLine').Text = 'Preview'
+        }
+        Add-StepLog (Find-El 'BarLabel').Text ''
         return
     }
 
@@ -1979,22 +2960,33 @@ $pollTimer.Add_Tick({
         $window.Close()
         return
     }
+    if ($st.PSObject.Properties['version'] -and $st.version) { Show-VersionBadge ("$($st.version)" -replace '^Alpha\s+', '') }
 
     $stage = if ($st.PSObject.Properties['stage'] -and $st.stage) { [int]$st.stage } else { 1 }
     $isErr = ($st.PSObject.Properties['error'] -and $st.error)
     $isDone = ($st.PSObject.Properties['done'] -and $st.done)
-    Set-StageChips $stage $isDone $isErr
+    Set-StepRail $stage $isDone $isErr
+    $title = if ($st.PSObject.Properties['title'] -and $st.title) { "$($st.title)" } else { '' }
+    $detail = if ($st.PSObject.Properties['detail'] -and $st.detail) { "$($st.detail)" } else { '' }
 
-    if ($st.PSObject.Properties['title'] -and $st.title) { (Find-El 'StageHeadline').Text = "$($st.title)" }
-    if ($st.PSObject.Properties['detail'] -and $st.detail) { (Find-El 'DetailLine').Text = "$($st.detail)" }
     if ($isErr) {
-        (Find-El 'StageHeadline').Foreground = Brush '#FF6B81'
-        (Find-El 'PctLabel').Foreground = Brush '#FF6B81'
+        # The same state comes back on every poll: the log gets the error once (Add-StepLog skips a repeat)
+        $during = @('', 'the check', 'the download', 'the join', 'the SHA-256 check', 'unpacking')[[Math]::Max(1, [Math]::Min(5, $stage))]
+        (Find-El 'HeroTitle').Text = 'The download stopped'
+        (Find-El 'BarLabel').Text = "Stopped during $during"
         (Find-El 'SpeedLine').Text = "$($st.error)"
-        (Find-El 'SpeedLine').Foreground = Brush '#FF879E'
-        Set-ProgressBar 100 'error'
+        (Find-El 'SpeedLine').Foreground = Brush '#FF8A9E'
+        (Find-El 'DetailLine').Text = $detail
+        (Find-El 'DetailLine').Visibility = 'Visible'
+        Add-StepLog "Stopped: $($st.error)" ''
+        Set-ProgressBar ([Math]::Max(8.0, $script:lastPct)) 'error'
+        # Opened once on the error (the same state comes back every poll; the reader may be scrolling it)
+        if ((Find-El 'LogCard').Visibility -ne 'Visible') { Set-LogOpen $true }
         return
     }
+
+    if ($title) { (Find-El 'BarLabel').Text = $title }
+    Add-StepLog $title $detail
 
     $pct = if ($st.PSObject.Properties['pct'] -and $null -ne $st.pct) { [double]$st.pct } else { 0.0 }
     $speedText = if ($st.PSObject.Properties['sub'] -and $st.sub) { "$($st.sub)" } else { '' }
@@ -2020,29 +3012,23 @@ $pollTimer.Add_Tick({
         }
         $dlFrac = $curB / [double]$st.totalBytes
         $pct = 5.0 + $dlFrac * 70.0
-        $mbps = $script:smoothBps / 1MB
-        $etaStr = ''
-        if ($script:smoothBps -gt 100KB) {
-            $remSec = [int](([double]$st.totalBytes - $curB) / $script:smoothBps)
-            if ($remSec -ge 60) { $etaStr = "  $dot  ~$([int][Math]::Floor($remSec / 60))m $($remSec % 60)s left" }
-            else { $etaStr = "  $dot  ~${remSec}s left" }
-        }
-        $spdPart = if ($mbps -ge 0.1) { ('  {0}  {1:N1} MB/s' -f $dot, $mbps) } else { '' }
-        $speedText = "$(Format-GB $curB) / $(Format-GB ([double]$st.totalBytes))$spdPart$etaStr"
+        (Find-El 'BarLabel').Text = "Downloading $(Format-Size $curB) of $(Format-Size ([double]$st.totalBytes))"
+        if ($script:smoothBps -ge 0.1MB) { $speedText = Format-Speed $script:smoothBps ([double]$st.totalBytes - $curB) }
     } elseif ($stage -eq 3 -and $st.PSObject.Properties['watchFile'] -and $st.watchFile -and $st.PSObject.Properties['totalBytes'] -and [double]$st.totalBytes -gt 0) {
         $fi = Get-Item -LiteralPath "$($st.watchFile)" -ErrorAction SilentlyContinue
         if ($fi) {
             $frac = [Math]::Min(1.0, [double]$fi.Length / [double]$st.totalBytes)
             $pct = 75.0 + $frac * 10.0
-            $speedText = "$(Format-GB ([double]$fi.Length)) / $(Format-GB ([double]$st.totalBytes)) joined"
+            $speedText = "$(Format-Size ([double]$fi.Length)) of $(Format-Size ([double]$st.totalBytes)) joined"
         }
     }
 
     if ($speedText) { (Find-El 'SpeedLine').Text = $speedText }
     Set-ProgressBar $pct $(if ($isDone) { 'done' } else { 'running' })
     if ($isDone) {
-        (Find-El 'StageHeadline').Foreground = Brush '#4FD8A0'
-        (Find-El 'PctLabel').Foreground = Brush '#4FD8A0'
+        (Find-El 'HeroTitle').Text = 'Koaxia TTS is ready to install'
+        (Find-El 'DetailLine').Text = $detail
+        (Find-El 'DetailLine').Visibility = if ($detail) { 'Visible' } else { 'Collapsed' }
     }
 })
 $pollTimer.Start()
@@ -2052,7 +3038,8 @@ $window.Add_Closed({
     $pollTimer.Stop()
 })
 
-Set-StageChips 1 $false
+Set-StepRail 1 $false
+Set-ProgressBar 2
 # ---- Dev / CI screenshot hook (install/tests/ui_checks.ps1): KAFKA_UI_SHOT=<file.png> renders this window once, then closes ----
 if ($env:KAFKA_UI_SHOT) {
     $window.Add_ContentRendered({

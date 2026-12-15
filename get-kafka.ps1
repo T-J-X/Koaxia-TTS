@@ -102,22 +102,25 @@ function Start-DownloadHud {
         $fontsDir = Join-Path $assetsDir 'fonts'
         New-Item -ItemType Directory -Force -Path $fontsDir | Out-Null
         $rawBase = "https://raw.githubusercontent.com/$Repo/main/install"
+        # download-ui.ps1 and every file it shows (install/tests/test_ui_design.py checks the hero art against its HeroSpec)
         $files = @(
             @{ Url = "$rawBase/download-ui.ps1"; Dst = (Join-Path $uiDir 'download-ui.ps1'); Always = $true },
-            @{ Url = "$rawBase/assets/kafka_hero_lace_desk.jpg"; Dst = (Join-Path $assetsDir 'kafka_hero_lace_desk.jpg'); Always = $false },
-            @{ Url = "$rawBase/assets/kafka_hero_lace_desk_clean.jpg"; Dst = (Join-Path $assetsDir 'kafka_hero_lace_desk_clean.jpg'); Always = $false },
-            @{ Url = "$rawBase/assets/kafka_hero_lace_desk_mask.png"; Dst = (Join-Path $assetsDir 'kafka_hero_lace_desk_mask.png'); Always = $false },
-            @{ Url = "$rawBase/assets/kafka_avatar.png"; Dst = (Join-Path $assetsDir 'kafka_avatar.png'); Always = $false },
+            @{ Url = "$rawBase/assets/kafka_hero_lace_balcony.jpg"; Dst = (Join-Path $assetsDir 'kafka_hero_lace_balcony.jpg'); Always = $false },
+            @{ Url = "$rawBase/assets/kafka_hero_lace_balcony_clean.jpg"; Dst = (Join-Path $assetsDir 'kafka_hero_lace_balcony_clean.jpg'); Always = $false },
+            @{ Url = "$rawBase/assets/kafka_hero_lace_balcony_mask.png"; Dst = (Join-Path $assetsDir 'kafka_hero_lace_balcony_mask.png'); Always = $false },
+            @{ Url = "$rawBase/assets/koaxia_lockup.png"; Dst = (Join-Path $assetsDir 'koaxia_lockup.png'); Always = $false },
             @{ Url = "$rawBase/assets/kafka_app.ico"; Dst = (Join-Path $assetsDir 'kafka_app.ico'); Always = $false },
+            @{ Url = "$rawBase/assets/kafka_ring_green.png"; Dst = (Join-Path $assetsDir 'kafka_ring_green.png'); Always = $false },
             @{ Url = "$rawBase/assets/tjx_logo.png"; Dst = (Join-Path $assetsDir 'tjx_logo.png'); Always = $false },
             @{ Url = "$rawBase/assets/tjx_logo_cyan.png"; Dst = (Join-Path $assetsDir 'tjx_logo_cyan.png'); Always = $false },
             @{ Url = "$rawBase/assets/tjx_logo_mag.png"; Dst = (Join-Path $assetsDir 'tjx_logo_mag.png'); Always = $false },
-            @{ Url = "$rawBase/assets/kafka_ring_green.png"; Dst = (Join-Path $assetsDir 'kafka_ring_green.png'); Always = $false },
-            @{ Url = "$rawBase/assets/fonts/Exo2-Bold.ttf"; Dst = (Join-Path $fontsDir 'Exo2-Bold.ttf'); Always = $false },
-            @{ Url = "$rawBase/assets/fonts/Exo2-ExtraBold.ttf"; Dst = (Join-Path $fontsDir 'Exo2-ExtraBold.ttf'); Always = $false },
-            @{ Url = "$rawBase/assets/fonts/Exo2-Black.ttf"; Dst = (Join-Path $fontsDir 'Exo2-Black.ttf'); Always = $false },
-            @{ Url = "$rawBase/assets/fonts/JetBrainsMono-Regular.ttf"; Dst = (Join-Path $fontsDir 'JetBrainsMono-Regular.ttf'); Always = $false },
-            @{ Url = "$rawBase/assets/fonts/JetBrainsMono-Bold.ttf"; Dst = (Join-Path $fontsDir 'JetBrainsMono-Bold.ttf'); Always = $false }
+            @{ Url = "$rawBase/assets/fonts/Sora-SemiBold.ttf"; Dst = (Join-Path $fontsDir 'Sora-SemiBold.ttf'); Always = $false },
+            @{ Url = "$rawBase/assets/fonts/Geist-Regular.ttf"; Dst = (Join-Path $fontsDir 'Geist-Regular.ttf'); Always = $false },
+            @{ Url = "$rawBase/assets/fonts/Geist-Medium.ttf"; Dst = (Join-Path $fontsDir 'Geist-Medium.ttf'); Always = $false },
+            @{ Url = "$rawBase/assets/fonts/Geist-SemiBold.ttf"; Dst = (Join-Path $fontsDir 'Geist-SemiBold.ttf'); Always = $false },
+            @{ Url = "$rawBase/assets/fonts/GeistMono-Regular.ttf"; Dst = (Join-Path $fontsDir 'GeistMono-Regular.ttf'); Always = $false },
+            @{ Url = "$rawBase/assets/fonts/GeistMono-Medium.ttf"; Dst = (Join-Path $fontsDir 'GeistMono-Medium.ttf'); Always = $false },
+            @{ Url = "$rawBase/assets/fonts/Exo2-Black.ttf"; Dst = (Join-Path $fontsDir 'Exo2-Black.ttf'); Always = $false }
         )
         foreach ($item in $files) {
             if ($item.Always -or -not (Test-Path -LiteralPath $item.Dst)) {
@@ -125,7 +128,7 @@ function Start-DownloadHud {
             }
         }
         $script:UiStateFile = Join-Path $uiDir 'progress.json'
-        Set-DownloadHud @{ stage = 1; pct = 2; title = 'CONNECTING TO GITHUB...'; sub = "Repository: $Repo"; detail = 'Finding the newest True Kafka TTS release kit...' }
+        Set-DownloadHud @{ stage = 1; pct = 2; title = 'Connecting to GitHub'; sub = "Repository: $Repo"; detail = 'Finding the newest Koaxia TTS release' }
         Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden `
             -ArgumentList '-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $uiDir 'download-ui.ps1')`"", '-StateFile', "`"$($script:UiStateFile)`"", '-OwnerPid', "$PID"
     } catch {
@@ -225,9 +228,8 @@ try {
         }
     }
     if (-not $zipSha) { Fail "The kit $tag has no SHA-256 to check it against." 'ask whoever sent you this line to publish the kit again.' }
-    $dot = [char]0x00B7
     Say "  $($kitLabel): $($parts.Count) parts, $(GB $zipSize) GB in all"
-    Set-DownloadHud @{ stage = 1; pct = 5; title = "FOUND $($kitName.ToUpper()) ($($parts.Count) PARTS)"; sub = "$(GB $zipSize) GB total  $dot  Qwen3-TTS 1.7B + Piper CPU + Rust SAPI-5"; detail = 'Checking disk space and preparing download...' }
+    Set-DownloadHud @{ stage = 1; pct = 5; version = $kitName; title = "Found $kitName ($($parts.Count) parts)"; sub = "$(GB $zipSize) GB in all: Qwen3-TTS 1.7B, Piper (CPU) and the Rust SAPI 5 voice"; detail = 'Checking the free space and getting ready' }
 
     # ---- 2. Already there? -----------------------------------------------------------------------
     New-Item -ItemType Directory -Force -Path $Root | Out-Null
@@ -315,7 +317,7 @@ try {
         New-Item -ItemType Directory -Force -Path $downloads | Out-Null
         $updZip = Join-Path $downloads 'KafkaTTS_update.zip'
         $updTotal = if ($updateAsset -and $updateAsset.size) { [int64]$updateAsset.size } else { [int64](15 * 1MB) }
-        Set-DownloadHud @{ stage = 2; doneBytes = 0; totalBytes = $updTotal; partialPath = $updZip; title = "FAST UPDATE  $dot  $($kitName.ToUpper()) ($sizeNote)"; sub = 'Keeping your Qwen3-TTS 1.7B model, Piper voice and Python runtime'; detail = 'Downloading only the updated server, UI, bridge and guide files...' }
+        Set-DownloadHud @{ stage = 2; doneBytes = 0; totalBytes = $updTotal; partialPath = $updZip; title = "Fast update to $kitName ($sizeNote)"; sub = 'Keeping your Qwen3-TTS 1.7B model, Piper voice and Python runtime'; detail = 'Downloading only the updated server, app, bridge and guide files' }
         $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
         if (Test-Path -LiteralPath $curl) {
             $curlArgs = @('-L', '--fail', '--retry', '5', '--retry-delay', '3', '--connect-timeout', '30', '-H', 'User-Agent: kafka-kit-installer', '-o', $updZip, $fastZipUrl)
@@ -325,7 +327,7 @@ try {
         } else {
             Invoke-WebRequest -Uri $fastZipUrl -OutFile $updZip -UseBasicParsing -Headers @{ 'User-Agent' = 'kafka-kit-installer' } -TimeoutSec 120
         }
-        Set-DownloadHud @{ stage = 4; pct = 82; title = "VERIFYING FAST UPDATE  $dot  SHA-256"; detail = 'Checking SHA-256 integrity of KafkaTTS_update.zip...' }
+        Set-DownloadHud @{ stage = 4; pct = 82; title = 'Checking the fast update (SHA-256)'; detail = 'Checking KafkaTTS_update.zip against its SHA-256' }
         $shaText = [Text.Encoding]::UTF8.GetString((Invoke-WebRequest -Uri $updateShaAsset.browser_download_url -UseBasicParsing -Headers @{ 'User-Agent' = 'kafka-kit-installer' } -TimeoutSec 60).Content)
         # Fails closed: a checksum file that does not hold a SHA-256 stops the update like a wrong one.
         $wantUpdSha = if ($shaText -match '^([0-9a-fA-F]{64})\b') { $Matches[1].ToUpper() } else { '' }
@@ -339,7 +341,7 @@ try {
         }
         Say '  fast update archive verified (SHA-256 OK)' 'Green'
         Step 'Unpacking fast update'
-        Set-DownloadHud @{ stage = 5; pct = 92; title = 'UNPACKING FAST UPDATE'; sub = 'Ready in seconds...'; detail = 'Extracting the updated TTS server, app and bridge files...' }
+        Set-DownloadHud @{ stage = 5; pct = 92; title = 'Unpacking the fast update'; sub = 'Ready in seconds'; detail = 'Extracting the updated TTS server, app and bridge files' }
         $fresh = Join-Path $Root 'kit.new'
         if (Test-Path -LiteralPath $fresh) { Remove-Item -LiteralPath $fresh -Recurse -Force }
         New-Item -ItemType Directory -Force -Path $fresh | Out-Null
@@ -413,12 +415,12 @@ try {
             if ((Test-Path -LiteralPath $file) -and (Get-Item -LiteralPath $file).Length -eq $want) {
                 $doneBytes += $want
                 Say "  part $i of $($parts.Count) ($($p.name)): downloaded already"
-                Set-DownloadHud @{ stage = 2; doneBytes = $doneBytes; totalBytes = $zipSize; title = "PART $i OF $($parts.Count) ALREADY CACHED"; detail = "$($p.name) verified on disk, skipping ahead..." }
+                Set-DownloadHud @{ stage = 2; doneBytes = $doneBytes; totalBytes = $zipSize; title = "Part $i of $($parts.Count) is here already"; detail = "$($p.name) is on disk and checked, so it is skipped" }
                 continue
             }
             for ($try = 1; $try -le 2; $try++) {
                 Step "Downloading part $i of $($parts.Count): $($p.name), $(GB $want) GB"
-                Set-DownloadHud @{ stage = 2; doneBytes = $doneBytes; totalBytes = $zipSize; partialPath = $partial; title = "DOWNLOADING PART $i OF $($parts.Count)  $dot  $($p.name)"; detail = 'Resumes by itself if your connection drops. Every part is checked (SHA-256).' }
+                Set-DownloadHud @{ stage = 2; doneBytes = $doneBytes; totalBytes = $zipSize; partialPath = $partial; title = "Downloading part $i of $($parts.Count) ($($p.name))"; detail = 'It carries on by itself if the connection drops. Every part is checked (SHA-256).' }
                 if ((Test-Path -LiteralPath $partial) -and (Get-Item -LiteralPath $partial).Length -gt $want) { Remove-Item -LiteralPath $partial -Force }
                 $got = if (Test-Path -LiteralPath $partial) { (Get-Item -LiteralPath $partial).Length } else { 0 }
                 if ($got -gt 0 -and $got -lt $want) { Say "  carrying on from $(GB $got) GB" }
@@ -440,7 +442,7 @@ try {
                     if ($got -lt $want -and $got -le $before) { break }   # no further: the connection is down
                     if ($got -lt $want) {
                         Say "  the connection dropped at $(GB $got) GB: carrying on" 'Yellow'
-                        Set-DownloadHud @{ stage = 2; doneBytes = $doneBytes; totalBytes = $zipSize; partialPath = $partial; title = "RESUMING PART $i OF $($parts.Count)  $dot  $($p.name)"; detail = "Connection paused at $(GB $got) GB - resuming automatically..." }
+                        Set-DownloadHud @{ stage = 2; doneBytes = $doneBytes; totalBytes = $zipSize; partialPath = $partial; title = "Carrying on with part $i of $($parts.Count) ($($p.name))"; detail = "The connection dropped at $(GB $got) GB: carrying on by itself" }
                         Start-Sleep -Seconds 5
                     }
                 }
@@ -449,7 +451,7 @@ try {
                 }
                 if ($sha[$p.name]) {
                     Say '  checking it'
-                    Set-DownloadHud @{ stage = 2; doneBytes = ($doneBytes + $want); totalBytes = $zipSize; title = "VERIFYING PART $i OF $($parts.Count)  $dot  SHA-256"; detail = "Checking integrity of $($p.name)..." }
+                    Set-DownloadHud @{ stage = 2; doneBytes = ($doneBytes + $want); totalBytes = $zipSize; title = "Checking part $i of $($parts.Count) (SHA-256)"; detail = "Checking $($p.name) against its SHA-256" }
                     if ((Get-FileHash -LiteralPath $partial -Algorithm SHA256).Hash -ne $sha[$p.name].ToUpper()) {
                         Remove-Item -LiteralPath $partial -Force
                         if ($try -eq 1) { Say "  $($p.name) came down damaged: downloading it again" 'Yellow'; continue }
@@ -465,7 +467,7 @@ try {
         # ---- 5. Join and check -------------------------------------------------------------------
         if (-not ((Test-Path -LiteralPath $zip) -and (Get-Item -LiteralPath $zip).Length -eq $zipSize)) {
             Step "Joining the $($parts.Count) parts into $zipName"
-            Set-DownloadHud @{ stage = 3; pct = 76; watchFile = $zip; totalBytes = $zipSize; title = "JOINING $($parts.Count) PARTS INTO $zipName"; detail = 'Combining downloaded archive parts cleanly on disk...' }
+            Set-DownloadHud @{ stage = 3; pct = 76; watchFile = $zip; totalBytes = $zipSize; title = "Joining $($parts.Count) parts into $zipName"; detail = 'Putting the downloaded parts together on disk' }
             $out = [IO.File]::Open($zip, 'Create', 'Write', 'None')
             try {
                 $buffer = New-Object byte[] (4MB)
@@ -477,7 +479,7 @@ try {
             } finally { $out.Dispose() }
         }
         Step 'Checking the kit (a minute or two)'
-        Set-DownloadHud @{ stage = 4; pct = 86; title = 'VERIFYING FULL KIT SHA-256'; sub = "$(GB $zipSize) GB archive integrity check"; detail = "Verifying SHA-256 checksum for $zipName..." }
+        Set-DownloadHud @{ stage = 4; pct = 86; title = 'Checking the kit (SHA-256)'; sub = "Checking all $(GB $zipSize) GB (a minute or two)"; detail = "Checking $zipName against its SHA-256" }
         if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $zipSha.ToUpper()) {
             Remove-Item -LiteralPath $zip -Force
             foreach ($p in $parts) { Remove-Item -LiteralPath (Join-Path $downloads $p.name) -Force -ErrorAction SilentlyContinue }
@@ -488,7 +490,7 @@ try {
 
         # ---- 6. Unpack ---------------------------------------------------------------------------
         Step 'Unpacking the kit (a few minutes)'
-        Set-DownloadHud @{ stage = 5; pct = 92; title = 'UNPACKING TRUE KAFKA TTS KIT'; sub = 'Extracting models, runtime & signed Rust bridge...'; detail = 'Almost ready! Extracting kit files into local staging folder...' }
+        Set-DownloadHud @{ stage = 5; pct = 92; title = 'Unpacking the kit'; sub = 'Extracting the voice model, the runtime and the signed Rust bridge (a few minutes)'; detail = 'Unpacking into a staging folder next to the download' }
         $fresh = Join-Path $Root 'kit.new'
         if (Test-Path -LiteralPath $fresh) { Remove-Item -LiteralPath $fresh -Recurse -Force }
         New-Item -ItemType Directory -Force -Path $fresh | Out-Null
@@ -536,7 +538,7 @@ try {
         Read-Host '  World of Warcraft is running: close it completely, then press Enter here' | Out-Null
     }
     Step 'Installing: click Yes when Windows asks to allow changes. The True Kafka TTS installer opens its own window.'
-    Set-DownloadHud @{ stage = 5; pct = 100; done = $true; title = "KIT READY  $dot  LAUNCHING INSTALLER"; sub = 'Click Yes when Windows asks to allow changes'; detail = 'Closing downloader window and opening the True Kafka TTS installer.' }
+    Set-DownloadHud @{ stage = 5; pct = 100; done = $true; title = 'Ready: opening the installer'; sub = 'Click Yes when Windows asks to allow changes'; detail = 'This window closes and the Koaxia TTS installer opens.' }
     Start-Sleep -Milliseconds 600
     Set-DownloadHud @{ close = $true }
     $uiScript = Join-Path $kitFolder 'install\installer-ui.ps1'
@@ -592,7 +594,7 @@ try {
         Say "  The kit stays in $kitFolder (about $(GB $unpacked) GB); you can delete that folder if you need the room."
     }
 } catch {
-    Set-DownloadHud @{ stage = 2; error = "$($_.Exception.Message)"; title = 'DOWNLOAD STOPPED'; detail = 'You can close this window and re-run the same PowerShell line to resume right where it stopped.' }
+    Set-DownloadHud @{ stage = 2; error = "$($_.Exception.Message)"; title = 'Download stopped'; detail = 'You can close this window and run the same PowerShell line again: it carries on where it stopped.' }
     Say ''
     Say "  STOPPED: $($_.Exception.Message)" 'Red'
     Say ''
