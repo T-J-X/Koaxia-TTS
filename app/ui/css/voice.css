@@ -2,7 +2,9 @@
    takes the height that is left and scrolls on its own; the tab itself never scrolls. Cards are the kit's
    KCard with padding 18,14 and 12 between them (as the WPF panel). */
 
-#panel-voice { display: flex; flex-direction: column; overflow: hidden; padding-right: 0; }
+/* 4px of room past the cards on each side and below, so the composer's focus ring (4px out) is not cut by the
+   tab's edge; the cards still line up with the frame. */
+#panel-voice { display: flex; flex-direction: column; overflow: hidden; inset: 0 -4px -4px; padding: 0 4px 4px; }
 #panel-voice[hidden] { display: none; }
 
 
