@@ -6,7 +6,8 @@
        1c. Once opened, the window's weight shown (WebView2 CPU and memory, the page's host calls, one canvas),
        then hidden to the tray and minimised (WebView2 idle while suspended) (C8 measures it).
     2. The installer's exit event closes the app without leaving the flag (the server is left running).
-    3. Quit (from the page, through quit_app) leaves the flag and no server process, nor the server's child.
+    3. Two Restarts at once restart the server once. Quit (from the page, through quit_app) leaves the flag
+       and no server process, nor the server's child.
     4. Ending the exe however it ends (killed) ends the server it started and that server's child (the job,
        nested with the supervisor's own KillWithMe job).
     5. A server the app did not start is adopted: Quit ends it by its command line.
@@ -473,9 +474,20 @@ try {
     Assert-True ((Test-Alive $s.pid) -and (Test-Health)) 'the server is left running (and answering) for the installer'
     Stop-Leftovers
 
-    # ---- 3. Quit: the flag, and no server nor its child ----
+    # ---- 3. Two quick Restarts restart once; then Quit: the flag, and no server nor its child ----
     $a = Start-App
     $s = Wait-Stub
+    Remove-Item -LiteralPath $info -Force
+    $both = Invoke-Page 'index.html' "Promise.all([0, 1].map(() => window.__TAURI__.core.invoke('restart_server'))).then(v => JSON.stringify(v), e => 'ERROR ' + String(e))"
+    Write-Host "two Restarts answered: $both"
+    Assert-True ($both -notlike 'ERROR*') 'both Restarts answer'
+    $s = Wait-Stub
+    Start-Sleep -Seconds 3
+    $servers = @(Get-ServerProcesses)
+    Assert-True ($servers.Count -eq 1) "two quick Restarts leave one server process ($($servers.Count))"
+    Assert-True ((Test-Alive $s.pid) -and (Test-Health)) 'the restarted server runs and answers'
+    Assert-True ((Read-Log) -match 'the server was started while this Restart waited') 'app.log: the second Restart left the first one''s server running'
+    Write-Host 'ok: two quick Restarts restart the server once'
     $answer = Invoke-Page 'index.html' "window.__TAURI__.core.invoke('quit_app').then(v => JSON.stringify(v))"
     if ($answer) { Assert-True (($answer | ConvertFrom-Json).asked -eq $false) 'no WoW: Quit does not ask' }
     Assert-True ($a.WaitForExit(30000)) 'Quit ends the app'
