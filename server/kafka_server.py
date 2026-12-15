@@ -335,7 +335,9 @@ def listen_error(log: logging.Logger, args: argparse.Namespace, exc: OSError) ->
 
 
 SERVER_ENGINE_VALUE = "ServerEngine"
-RUST_SUPERVISOR_EXE = "True Kafka TTS.exe"
+RUST_SUPERVISOR_EXE = "Koaxia TTS.exe"
+# The app's name in the kit first, then the name earlier kits gave it (an install from before the rename still works)
+RUST_SUPERVISOR_EXES = (RUST_SUPERVISOR_EXE, "True Kafka TTS.exe")
 
 
 def _registry_value(hive_name: str, name: str) -> Optional[str]:
@@ -351,7 +353,7 @@ def _registry_value(hive_name: str, name: str) -> Optional[str]:
 
 def rust_supervisor_wanted(read=_registry_value) -> bool:
     """The ServerEngine switch (HKCU, then HKLM SOFTWARE\\KafkaTTS): "rust" runs the supervisor in Rust
-    (True Kafka TTS.exe --server) instead of this one. Anything else, or nothing, keeps this one (the default)."""
+    (Koaxia TTS.exe --server) instead of this one. Anything else, or nothing, keeps this one (the default)."""
     for hive in ("HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE"):
         value = (read(hive, SERVER_ENGINE_VALUE) or "").strip()
         if value:
@@ -361,11 +363,13 @@ def rust_supervisor_wanted(read=_registry_value) -> bool:
 
 def rust_supervisor_command(argv: list[str], python: str, script: Path, exists=os.path.isfile) -> Optional[list[str]]:
     """The Rust supervisor's command line for this server's own `argv`, when its exe is in the kit (the folder
-    above server/), else None."""
-    exe = script.resolve().parent.parent / RUST_SUPERVISOR_EXE
-    if not exists(str(exe)):
-        return None
-    return [str(exe), "--server", "--python", python, str(script), *argv]
+    above server/: Koaxia TTS.exe, or True Kafka TTS.exe of an earlier kit), else None."""
+    folder = script.resolve().parent.parent
+    for name in RUST_SUPERVISOR_EXES:
+        exe = folder / name
+        if exists(str(exe)):
+            return [str(exe), "--server", "--python", python, str(script), *argv]
+    return None
 
 
 def hand_over_to_rust(log: logging.Logger, argv: list[str]) -> Optional[int]:
@@ -404,7 +408,7 @@ def run_supervisor(args: argparse.Namespace, argv: list[str]) -> int:
     from kafkatts.launch import app_quit_requested, quit_flag_path
     if app_quit_requested(state_dir):
         # Quit in the app: nothing starts the voice again until the app is opened (it removes the marker)
-        log.info("not starting: True Kafka TTS was quit (%s); opening the app starts the server", quit_flag_path(state_dir))
+        log.info("not starting: Koaxia TTS was quit (%s); opening the app starts the server", quit_flag_path(state_dir))
         return 0
     handed = hand_over_to_rust(log, argv)
     if handed is not None:

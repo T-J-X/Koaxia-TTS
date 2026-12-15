@@ -1,11 +1,11 @@
-# GPT-SoVITS v2 Pro in True Kafka TTS: the recipe
+# GPT-SoVITS v2 Pro in Koaxia TTS: the recipe
 
 The owner asked on 2026-12-15 for one place with every decision for bringing GPT-SoVITS v2 Pro into the kit. This
 is it. Each item is a decision with a one-line reason. How engines work in general is in
 [ADD_AN_ENGINE.md](ADD_AN_ENGINE.md); the code and the `engine.json` this recipe uses are its worked example
 ([Worked example: GPT-SoVITS v2 Pro](ADD_AN_ENGINE.md#worked-example-gpt-sovits-v2-pro)), which CI runs as written.
 
-Paths below are placeholders: `<GPT-SoVITS>` is your GPT-SoVITS install, `<kit>` is the True Kafka TTS folder.
+Paths below are placeholders: `<GPT-SoVITS>` is your GPT-SoVITS install, `<kit>` is the Koaxia TTS folder.
 
 ## 1. How it runs
 

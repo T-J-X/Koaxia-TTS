@@ -1143,18 +1143,18 @@
     <div class="grid-2">
       <div class="card glass">
         <h3>Per-PC Authenticode Signing</h3>
-        <p>WoW silently mutes unsigned SAPI engines. During install, Koaxia TTS creates a unique RSA-3072 SHA-256 certificate for <em>this PC only</em>, trusts it in <strong>Trusted Root</strong> and <strong>Trusted Publishers</strong>, signs <code>kafka_sapi.dll</code>, the app (<code>True Kafka TTS.exe</code>) and the PowerShell helper scripts, then <strong>deletes the private key immediately</strong>.</p>
+        <p>WoW silently mutes unsigned SAPI engines. During install, Koaxia TTS creates a unique RSA-3072 SHA-256 certificate for <em>this PC only</em>, trusts it in <strong>Trusted Root</strong> and <strong>Trusted Publishers</strong>, signs <code>kafka_sapi.dll</code>, the app (<code>Koaxia TTS.exe</code>) and the PowerShell helper scripts, then <strong>deletes the private key immediately</strong>.</p>
       </div>
       <div class="card glass">
         <h3>Starts at Logon, Waits in the Tray</h3>
-        <p>When you sign in to Windows, <strong>Koaxia TTS</strong> starts hidden in the tray and makes sure the TTS server is running (Piper is ready in &lt;1 s while the GPU model warms up). Kafka's avatar icon sits by your clock: <strong>Red</strong> when offline, <strong>Amber</strong> for Piper fallback, and <strong>Blue-violet</strong> when the full neural voice is live. The scheduled task <strong>KafkaTTS Tray</strong> runs <code>True Kafka TTS.exe --minimized</code>; the server's task (<strong>KafkaTTS Server</strong>) has no trigger and only runs on demand.</p>
+        <p>When you sign in to Windows, <strong>Koaxia TTS</strong> starts hidden in the tray and makes sure the TTS server is running (Piper is ready in &lt;1 s while the GPU model warms up). Kafka's avatar icon sits by your clock: <strong>Red</strong> when offline, <strong>Amber</strong> for Piper fallback, and <strong>Blue-violet</strong> when the full neural voice is live. The scheduled task <strong>KafkaTTS Tray</strong> runs <code>Koaxia TTS.exe --minimized</code>; the server's task (<strong>KafkaTTS Server</strong>) has no trigger and only runs on demand.</p>
       </div>
     </div>
 
     <div class="card glass stack">
       <h3>One App: Koaxia TTS Is the Window and the Tray Icon</h3>
-      <p>Koaxia TTS is the new name of <strong>True Kafka TTS</strong>. Its program file (<code>True Kafka TTS.exe</code>), Start menu entry, install folder, settings and the voice <strong>Spoken Players Kafka</strong> keep their old names, so WoW and updates keep working.</p>
-      <p><strong>Koaxia TTS</strong> is <strong>one app</strong>: its main window and its tray icon by the clock are the same program (there is no separate tray program). Since <strong>Alpha 0.13.0</strong> it is <code>True Kafka TTS.exe</code>, a native Rust program (Tauri 2) whose window is drawn by Microsoft Edge WebView2; it replaces the old PowerShell window with the same four tabs (<strong>Voice</strong>, <strong>WoW</strong>, <strong>Health</strong>, <strong>Models</strong>) and the same look. Left-click the tray icon or the <strong>True Kafka TTS</strong> Start menu entry (<strong>Kafka voice</strong> folder) to open it; opening it also starts the TTS server if it is not running. In its window you can test any sentence live through the real Rust SAPI bridge (<code>Enter</code> to speak, <code>Up</code> arrow to recall your last line, <code>Esc</code> to stop), change your greeting name without admin prompts, copy <code>/sp</code> in one click, pick and download voice models, and inspect all 6 live Windows SAPI &amp; certificate trust checks.</p>
+      <p>Koaxia TTS is the new name of <strong>True Kafka TTS</strong>. Its program file is <code>Koaxia TTS.exe</code>, its Start menu folder <strong>Koaxia TTS</strong> and its install folder <code>C:\Program Files\Koaxia TTS</code>: an update moves an install in <code>C:\Program Files\KafkaTTS</code> there, with its voice models, Python and lexicon. Your settings and the voice <strong>Spoken Players Kafka</strong> keep their names, so WoW keeps working.</p>
+      <p><strong>Koaxia TTS</strong> is <strong>one app</strong>: its main window and its tray icon by the clock are the same program (there is no separate tray program). Since <strong>Alpha 0.13.0</strong> it is <code>Koaxia TTS.exe</code>, a native Rust program (Tauri 2) whose window is drawn by Microsoft Edge WebView2; it replaces the old PowerShell window with the same four tabs (<strong>Voice</strong>, <strong>WoW</strong>, <strong>Health</strong>, <strong>Models</strong>) and the same look. Left-click the tray icon or the <strong>Koaxia TTS</strong> Start menu entry (<strong>Koaxia TTS</strong> folder) to open it; opening it also starts the TTS server if it is not running. In its window you can test any sentence live through the real Rust SAPI bridge (<code>Enter</code> to speak, <code>Up</code> arrow to recall your last line, <code>Esc</code> to stop), change your greeting name without admin prompts, copy <code>/sp</code> in one click, pick and download voice models, and inspect all 6 live Windows SAPI &amp; certificate trust checks.</p>
       <p>Closing the window with <strong>X</strong> only hides it to the tray; Kafka keeps talking. Right-click the tray icon for the menu: <strong>Open Koaxia TTS</strong>, <strong>Test voice</strong>, <strong>Start TTS server</strong> (<strong>Restart TTS server</strong> while it runs), <strong>Free VRAM now</strong>, <strong>Check for updates</strong>, <strong>Run Kafka Doctor</strong>, <strong>Open logs folder</strong> and <strong>Quit Koaxia TTS</strong>. Quit exits the app <em>and</em> stops the TTS server and the model worker: nothing is left in Task Manager and the VRAM is freed. Until you open Koaxia TTS again nothing starts the TTS server, so WoW uses the backup voice. If WoW is running, the app asks before quitting (tick <strong>Don't ask again</strong> to skip that question next time).</p>
     </div>
 
@@ -1208,8 +1208,8 @@
         <h3>Live Pronunciation Lexicon</h3>
         <p>Edit <code>lexicon.txt</code> (Notepad as admin) to fix guild names or shorthand (<code>&lt;YourName&gt; = &lt;how it sounds&gt;</code>, <code>gg = good game</code>, <code>brb = be right back</code>). Re-reads automatically on the very next chat line.</p>
         <div class="cmd">
-          <code class="cmd-text">C:\Program Files\KafkaTTS\server\lexicon.txt</code>
-          <button class="btn btn-accent" type="button" data-copy="C:\Program Files\KafkaTTS\server\lexicon.txt" aria-label="Copy the lexicon file path">COPY</button>
+          <code class="cmd-text">C:\Program Files\Koaxia TTS\server\lexicon.txt</code>
+          <button class="btn btn-accent" type="button" data-copy="C:\Program Files\Koaxia TTS\server\lexicon.txt" aria-label="Copy the lexicon file path">COPY</button>
         </div>
       </div>
       <div class="card glass">
@@ -1224,8 +1224,8 @@
     <p>To check what WoW does with the voice without the game, open Koaxia TTS &rarr; <strong>Health</strong> &rarr; <strong>Simulate WoW</strong>. Or paste this into PowerShell:</p>
     <div class="cmd glass">
       <span class="cmd-label">WoW simulator</span>
-      <code class="cmd-text">powershell -ExecutionPolicy Bypass -File "C:\Program Files\KafkaTTS\simulate-wow.ps1"</code>
-      <button class="btn btn-accent" type="button" data-copy="powershell -ExecutionPolicy Bypass -File &quot;C:\Program Files\KafkaTTS\simulate-wow.ps1&quot;">COPY SIMULATOR CMD</button>
+      <code class="cmd-text">powershell -ExecutionPolicy Bypass -File "C:\Program Files\Koaxia TTS\simulate-wow.ps1"</code>
+      <button class="btn btn-accent" type="button" data-copy="powershell -ExecutionPolicy Bypass -File &quot;C:\Program Files\Koaxia TTS\simulate-wow.ps1&quot;">COPY SIMULATOR CMD</button>
     </div>
   </section>
 
