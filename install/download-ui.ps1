@@ -731,7 +731,7 @@ $xamlRaw = @'
     <SolidColorBrush x:Key="KxRed" Color="#FF5C77"/>
 
     <!-- Glass panels: a dark tint, a 150-degree white sheen and a 1.2 px prismatic rim (stage.css .glass) -->
-    <SolidColorBrush x:Key="KxCardTint" Color="#C40B0D22"/>
+    <SolidColorBrush x:Key="KxCardTint" Color="#DE0A0C1E"/>
     <LinearGradientBrush x:Key="KxCardSheen" StartPoint="0.25,0" EndPoint="0.75,1">
       <GradientStop Color="#1FFFFFFF" Offset="0"/>
       <GradientStop Color="#09FFFFFF" Offset="0.38"/>
@@ -758,29 +758,30 @@ $xamlRaw = @'
       <GradientStop Color="#B34FB2FF" Offset="1"/>
     </LinearGradientBrush>
 
-    <!-- Liquid fill (stage.css, liquid fill): a glossy surface line on a deep violet-blue body. Absolute, so the
-         body and its two moving wave edges share one gradient. Done turns it blue, a stop turns it red. -->
+    <!-- Liquid fill (stage.css, liquid fill): a glossy surface line on a deep violet-blue body, its colours composed
+         over the dark track (opaque, so the body and its two moving wave edges never add up where they overlap) and
+         absolute, so all three share one gradient. Done turns it blue, a stop turns it red. -->
     <LinearGradientBrush x:Key="KxLiquid" MappingMode="Absolute" StartPoint="0,0" EndPoint="0,60">
-      <GradientStop Color="#F2C8E8FF" Offset="0"/>
-      <GradientStop Color="#F2C8E8FF" Offset="0.025"/>
-      <GradientStop Color="#8C96CDFF" Offset="0.045"/>
-      <GradientStop Color="#946096FF" Offset="0.4"/>
-      <GradientStop Color="#A87060FA" Offset="0.75"/>
-      <GradientStop Color="#BD8B5CF6" Offset="1"/>
+      <GradientStop Color="#C0DEF6" Offset="0"/>
+      <GradientStop Color="#C0DEF6" Offset="0.025"/>
+      <GradientStop Color="#5C7CA2" Offset="0.045"/>
+      <GradientStop Color="#4462A8" Offset="0.4"/>
+      <GradientStop Color="#5348B4" Offset="0.75"/>
+      <GradientStop Color="#6D4BC2" Offset="1"/>
     </LinearGradientBrush>
     <LinearGradientBrush x:Key="KxLiquidDone" MappingMode="Absolute" StartPoint="0,0" EndPoint="0,60">
-      <GradientStop Color="#F2C8E8FF" Offset="0"/>
-      <GradientStop Color="#F2C8E8FF" Offset="0.025"/>
-      <GradientStop Color="#8C96CDFF" Offset="0.045"/>
-      <GradientStop Color="#9C4FB2FF" Offset="0.4"/>
-      <GradientStop Color="#B33D7BFF" Offset="1"/>
+      <GradientStop Color="#C0DEF6" Offset="0"/>
+      <GradientStop Color="#C0DEF6" Offset="0.025"/>
+      <GradientStop Color="#5C7CA2" Offset="0.045"/>
+      <GradientStop Color="#3A76AE" Offset="0.4"/>
+      <GradientStop Color="#315DC0" Offset="1"/>
     </LinearGradientBrush>
     <LinearGradientBrush x:Key="KxLiquidStop" MappingMode="Absolute" StartPoint="0,0" EndPoint="0,60">
-      <GradientStop Color="#E6FFD0DA" Offset="0"/>
-      <GradientStop Color="#E6FFD0DA" Offset="0.025"/>
-      <GradientStop Color="#80FF9FB0" Offset="0.045"/>
-      <GradientStop Color="#99FF5C77" Offset="0.4"/>
-      <GradientStop Color="#B3B8324F" Offset="1"/>
+      <GradientStop Color="#EEC3CE" Offset="0"/>
+      <GradientStop Color="#EEC3CE" Offset="0.025"/>
+      <GradientStop Color="#93606F" Offset="0.045"/>
+      <GradientStop Color="#A24159" Offset="0.4"/>
+      <GradientStop Color="#872B45" Offset="1"/>
     </LinearGradientBrush>
     <!-- Step markers: done is blue, the current step violet-blue glass (never magenta), a stop red -->
     <RadialGradientBrush x:Key="KxStepNow" GradientOrigin="0.35,0.3" Center="0.35,0.3" RadiusX="0.75" RadiusY="0.75">
@@ -812,7 +813,7 @@ $xamlRaw = @'
       <GradientStop Color="#8E9FE0" Offset="1"/>
     </LinearGradientBrush>
 
-    <!-- Type: Sora 600 for the title, Geist for the rest. Sizes 12, 13, 15, 20 and 34 (the title). -->
+    <!-- Type: Sora 600 for the title, Geist for the rest. Sizes 12, 13, 14, 15, 20 and 30 (the title). -->
     <Style x:Key="KxCaption" TargetType="TextBlock">
       <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
       <Setter Property="FontSize" Value="12"/>
@@ -821,7 +822,7 @@ $xamlRaw = @'
     <Style x:Key="KxTitle" TargetType="TextBlock">
       <Setter Property="FontFamily" Value="{StaticResource DisplayFont}"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
-      <Setter Property="FontSize" Value="34"/>
+      <Setter Property="FontSize" Value="30"/>
       <Setter Property="Foreground" Value="{StaticResource KxText}"/>
       <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
     </Style>
@@ -838,7 +839,7 @@ $xamlRaw = @'
     </Style>
     <Style x:Key="KxHelp" TargetType="TextBlock">
       <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
-      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="FontSize" Value="14"/>
       <Setter Property="Foreground" Value="{StaticResource KxMuted}"/>
       <Setter Property="TextWrapping" Value="Wrap"/>
     </Style>
@@ -896,7 +897,7 @@ $xamlRaw = @'
               <Grid.RenderTransform>
                 <ScaleTransform ScaleX="1" ScaleY="1"/>
               </Grid.RenderTransform>
-              <Border Margin="12,14,12,-9" CornerRadius="999" Background="#A6000000" IsHitTestVisible="False">
+              <Border Margin="14,16,14,-6" CornerRadius="999" Background="#73000000" IsHitTestVisible="False">
                 <Border.Effect>
                   <BlurEffect Radius="16" RenderingBias="Performance"/>
                 </Border.Effect>
@@ -1359,7 +1360,7 @@ $xamlRaw = @'
         <Rectangle Width="44" HorizontalAlignment="Left">
           <Rectangle.Fill>
             <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-              <GradientStop Color="#8C04050E" Offset="0"/>
+              <GradientStop Color="#5904050E" Offset="0"/>
               <GradientStop Color="#0004050E" Offset="1"/>
             </LinearGradientBrush>
           </Rectangle.Fill>
@@ -1367,7 +1368,7 @@ $xamlRaw = @'
         <Rectangle Width="44" HorizontalAlignment="Right">
           <Rectangle.Fill>
             <LinearGradientBrush StartPoint="1,0" EndPoint="0,0">
-              <GradientStop Color="#8C04050E" Offset="0"/>
+              <GradientStop Color="#5904050E" Offset="0"/>
               <GradientStop Color="#0004050E" Offset="1"/>
             </LinearGradientBrush>
           </Rectangle.Fill>
@@ -1375,7 +1376,7 @@ $xamlRaw = @'
         <Rectangle Height="44" VerticalAlignment="Top">
           <Rectangle.Fill>
             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-              <GradientStop Color="#8C04050E" Offset="0"/>
+              <GradientStop Color="#5904050E" Offset="0"/>
               <GradientStop Color="#0004050E" Offset="1"/>
             </LinearGradientBrush>
           </Rectangle.Fill>
@@ -1383,7 +1384,7 @@ $xamlRaw = @'
         <Rectangle Height="44" VerticalAlignment="Bottom">
           <Rectangle.Fill>
             <LinearGradientBrush StartPoint="0,1" EndPoint="0,0">
-              <GradientStop Color="#8C04050E" Offset="0"/>
+              <GradientStop Color="#5904050E" Offset="0"/>
               <GradientStop Color="#0004050E" Offset="1"/>
             </LinearGradientBrush>
           </Rectangle.Fill>
@@ -1391,7 +1392,7 @@ $xamlRaw = @'
         <Rectangle Height="96" VerticalAlignment="Top">
           <Rectangle.Fill>
             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-              <GradientStop Color="#26A98BFF" Offset="0"/>
+              <GradientStop Color="#478B5CF6" Offset="0"/>
               <GradientStop Color="#00A98BFF" Offset="1"/>
             </LinearGradientBrush>
           </Rectangle.Fill>
@@ -1409,9 +1410,9 @@ $xamlRaw = @'
         <Rectangle Width="190" HorizontalAlignment="Right">
           <Rectangle.Fill>
             <LinearGradientBrush StartPoint="1,0" EndPoint="0,0">
-              <GradientStop Color="#614FB2FF" Offset="0"/>
-              <GradientStop Color="#244FB2FF" Offset="0.35"/>
-              <GradientStop Color="#0A4FB2FF" Offset="0.7"/>
+              <GradientStop Color="#739A7CF0" Offset="0"/>
+              <GradientStop Color="#2E7C86F8" Offset="0.35"/>
+              <GradientStop Color="#0D4FB2FF" Offset="0.7"/>
               <GradientStop Color="#004FB2FF" Offset="1"/>
             </LinearGradientBrush>
           </Rectangle.Fill>
@@ -1419,10 +1420,10 @@ $xamlRaw = @'
         <Rectangle Width="190" HorizontalAlignment="Left">
           <Rectangle.Fill>
             <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-              <GradientStop Color="#66F0509F" Offset="0"/>
-              <GradientStop Color="#29D45AC8" Offset="0.35"/>
-              <GradientStop Color="#0AA06AE6" Offset="0.7"/>
-              <GradientStop Color="#00A06AE6" Offset="1"/>
+              <GradientStop Color="#61C85AD2" Offset="0"/>
+              <GradientStop Color="#2EA65FDC" Offset="0.35"/>
+              <GradientStop Color="#0D8B5CF6" Offset="0.7"/>
+              <GradientStop Color="#008B5CF6" Offset="1"/>
             </LinearGradientBrush>
           </Rectangle.Fill>
         </Rectangle>
@@ -1473,7 +1474,7 @@ $xamlRaw = @'
           </Grid.Clip>
           <!-- A live, blurred copy of the stage under the glass (the HERO block fills it); it reaches 30 px past the
                card on every side so the blur has no dark rim -->
-          <Rectangle x:Name="HeroLens" Margin="-30" Opacity="0.6">
+          <Rectangle x:Name="HeroLens" Margin="-30" Opacity="0.45">
             <Rectangle.Effect>
               <BlurEffect Radius="26" RenderingBias="Performance"/>
             </Rectangle.Effect>
@@ -2819,7 +2820,8 @@ function Set-LogOpen([bool]$Open) {
     (Find-El 'ShowLogTurn').Angle = if ($Open) { 90 } else { 0 }
     if ($Open) {
         (Find-El 'LogBox').Text = [string]::Join("`r`n", $script:logLines)
-        (Find-El 'LogBox').ScrollToEnd()
+        # After the layout pass: a log that has just been unfolded has no height yet
+        [void]$window.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::Loaded, [Action]{ (Find-El 'LogBox').ScrollToEnd() })
     }
 }
 (Find-El 'ShowLogBtn').Add_Click({ Set-LogOpen ((Find-El 'LogCard').Visibility -ne 'Visible') })

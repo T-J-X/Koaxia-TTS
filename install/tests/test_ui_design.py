@@ -19,8 +19,8 @@ SCREENS = ["helper-ui.ps1", "installer-ui.ps1", "download-ui.ps1"]
 X = "{http://schemas.microsoft.com/winfx/2006/xaml}"
 WPF = "{http://schemas.microsoft.com/winfx/2006/xaml/presentation}"
 
-# 34: the Koaxia display heading (Sora 600, docs/REDESIGN.md section 3) on the installer and the downloader
-FONT_SCALE = {10, 11, 12, 13, 15, 20, 26, 34}
+# 14 and 30: the Koaxia details and display heading (docs/REDESIGN.md section 3, measured on the installer renders)
+FONT_SCALE = {10, 11, 12, 13, 14, 15, 20, 26, 30}
 # Styles the kit replaced: a screen that still names one was only half moved over.
 RETIRED = [
     "LuminousPrimaryPill", "GlassPillBtn", "GlowBluePurplePill", "StopGlassPill", "PromptChip",
