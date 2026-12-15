@@ -39,6 +39,8 @@ let lastStatus = null;
 let pollTimer = 0;
 let awake = true;
 let serverBusy = false;   // between app://server begin and done
+let serverOps = 0;        // app://server begins not yet done (the button and the tray can each start one)
+let serverClick = false;  // our restart_server call has not answered yet
 let playerName = '';
 let kitVersion = '';
 let savedTimer = 0;
@@ -339,32 +341,72 @@ function wireUtilities() {
     call('open_guide').catch((err) => notify(errorText(err), 'warn'));
   });
 
-  // Start or Restart (here or in the tray menu): the host sends app://server, which onServerEvent shows.
+  // Start or Restart (here or in the tray menu): the host sends app://server, which onServerEvent shows. The
+  // button stays off from the click until the host is done, so a second click can't restart the server the
+  // first one is starting.
   $('btn-server').addEventListener('click', async () => {
+    if (serverClick || serverOps > 0) return;
     const action = lastStatus && lastStatus.online ? 'Restart' : 'Start';
+    serverClick = true;
+    syncServerButton();
     try {
       await call('restart_server');
     } catch (err) {
-      serverBusy = false;
+      // The host may have ended without its done event: nothing is starting the server any more.
+      serverOps = 0;
+      endServerBusy();
       notify(`The server did not ${action.toLowerCase()}: ${errorText(err)}`, 'bad');
+    } finally {
+      serverClick = false;
+      syncServerButton();
     }
   });
 }
 
+/** Off while a Start or Restart runs (ours or the tray's). A button that had the focus gets it back after, if
+ *  nothing else took it meanwhile (a disabled button drops it to the page). */
+let serverRefocus = false;
+function syncServerButton() {
+  const button = $('btn-server');
+  const off = serverClick || serverOps > 0;
+  if (off === button.disabled) return;
+  if (off) {
+    serverRefocus = document.activeElement === button;
+    button.disabled = true;
+    return;
+  }
+  button.disabled = false;
+  const now = document.activeElement;
+  if (serverRefocus && (!now || now === document.body)) button.focus();
+  serverRefocus = false;
+}
+
+function endServerBusy() {
+  serverBusy = false;
+  document.body.classList.remove('is-starting-server');
+  if (lastStatus) setText('state-line', lastStatus.state_line);
+}
+
 /** app://server: Start or Restart began ("Restarting Kafka server..." in the state's words and dot only, as the
  *  WPF Restart button did; the rings and the stage keep the last state) or ended (`how` empty: nothing could
- *  start it), from the Restart button or the tray menu. */
+ *  start it), from the Restart button or the tray menu. Begins and dones are counted, so the words stay until
+ *  the last one is done. */
 function onServerEvent({ action, phase, how }) {
   if (phase === 'begin') {
+    serverOps += 1;
     serverBusy = true;
+    syncServerButton();
     document.body.classList.add('is-starting-server');
     setText('state-line', `${action}ing Kafka server...`);
     return;
   }
-  serverBusy = false;
+  serverOps = Math.max(0, serverOps - 1);
+  syncServerButton();
   if (how === '') {
     notify(`Nothing could ${action.toLowerCase()} the Kafka server: neither its start command nor its scheduled task is there. Kafka Doctor (Health tab) can find out why.`, 'bad');
   }
+  if (serverOps > 0) return;
+  serverBusy = false;
   schedulePoll(1500);
 }
 

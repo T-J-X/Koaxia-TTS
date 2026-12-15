@@ -8,6 +8,7 @@ pub mod mailbox;
 pub mod models;
 pub mod paths;
 pub mod rest;
+pub mod server;
 pub mod server_api;
 pub mod speech;
 pub mod supervise;
