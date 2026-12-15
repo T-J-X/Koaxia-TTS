@@ -286,6 +286,31 @@ pub fn plan_with_engine(
     ways
 }
 
+/// How the bridge and the app reach the server (R2): `Transport` under `HKCU` or `HKLM\SOFTWARE\KafkaTTS`.
+pub const TRANSPORT_VALUE: &str = "Transport";
+/// The named pipe the Rust supervisor serves with `Transport` pipe; only the signed-in user may open it.
+pub const PIPE_NAME: &str = r"\\.\pipe\KafkaTTS";
+
+/// How the bridge and the app reach the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transport {
+    /// HTTP on 127.0.0.1:41729, a connection per line: the default, as every install before R2.
+    Http,
+    /// HTTP/1.1 over [`PIPE_NAME`], kept open between lines; TCP then answers only `GET /health`.
+    Pipe,
+}
+
+/// The transport from the player's value (`HKCU`, which wins) and the machine's (`HKLM`), as [`engine`] reads
+/// them: `pipe` (any case) chooses the pipe, but only with the Rust supervisor, the one that serves it; anything
+/// else, or nothing, HTTP. The bridge reads the same values by the same rule.
+pub fn transport(user: Option<&str>, machine: Option<&str>, engine: Engine) -> Transport {
+    let chosen = user.map(str::trim).filter(|v| !v.is_empty()).or(machine.map(str::trim));
+    match chosen {
+        Some(v) if v.eq_ignore_ascii_case("pipe") && engine == Engine::Rust => Transport::Pipe,
+        _ => Transport::Http,
+    }
+}
+
 /// The voice token's registry key under `HKLM`.
 pub fn voice_token_key(token_key: &str) -> String {
     format!(r"SOFTWARE\Microsoft\Speech\Voices\Tokens\{token_key}")
@@ -570,6 +595,14 @@ mod tests {
         assert_eq!(engine(Some("python"), Some("rust")), Engine::Python);
         assert_eq!(engine(Some(""), Some("RUST")), Engine::Rust);
         assert_eq!(engine(Some("rusty"), None), Engine::Python);
+        // R2: the pipe only when asked for and with the Rust supervisor, which serves it
+        assert_eq!(transport(None, None, Engine::Rust), Transport::Http);
+        assert_eq!(transport(Some(" Pipe "), None, Engine::Rust), Transport::Pipe);
+        assert_eq!(transport(None, Some("pipe"), Engine::Rust), Transport::Pipe);
+        assert_eq!(transport(Some("http"), Some("pipe"), Engine::Rust), Transport::Http);
+        assert_eq!(transport(Some("pipe"), None, Engine::Python), Transport::Http);
+        assert_eq!(transport(Some("pipes"), None, Engine::Rust), Transport::Http);
+        assert_eq!(PIPE_NAME, r"\\.\pipe\KafkaTTS");
     }
 
     #[test]

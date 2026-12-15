@@ -16,3 +16,5 @@ mod engine;
 mod exports;
 #[cfg(windows)]
 mod fallback;
+#[cfg(windows)]
+mod pipe;
