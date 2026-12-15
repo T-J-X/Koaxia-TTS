@@ -268,8 +268,23 @@ def test_the_elevated_installer_treats_what_a_user_can_write_as_data():
     assert "Test-NoReparsePoint $Path" in function(COMMON, "Test-SafeUserPath")
     for rel in ("install/installer-ui.ps1", "install/test-voice.ps1"):
         assert "[IO.File]::WriteAllText((Join-Path" not in text(rel), rel
-    assert INSTALL.index("New-Item -ItemType Directory -Force -Path $InstallDir") < INSTALL.index("Protect-InstallFolder $InstallDir")
-    assert "S-1-5-32-545', 'ReadAndExecute'" in function(COMMON, "Protect-InstallFolder")
+    # The folder: refused before anything is removed when it is a link, another account's or not empty and not the
+    # kit's; made admin-only from the start (or given that, and then its venv made again); icacls never follows a link
+    assert INSTALL.index("Get-InstallFolderProblem $InstallDir") < INSTALL.index("Remove-EarlierKits -InstallDir")
+    assert INSTALL.index("Protect-InstallFolder $InstallDir") < INSTALL.index("New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'server')")
+    assert "$protected -eq 'changed'" in INSTALL and "Remove-KitTree (Join-Path $InstallDir 'venv')" in INSTALL
+    protect = function(COMMON, "Protect-InstallFolder")
+    assert "S-1-5-32-545', 'ReadAndExecute'" in protect and "CreateDirectory($full, $acl)" in protect
+    assert "Get-InstallFolderProblem $full" in protect and protect.count("/T /C /L") == 2 and "/setowner" in protect
+    problem = function(COMMON, "Get-InstallFolderProblem")
+    assert "Test-NoReparsePoint $full" in problem and "Test-AdminOwned $full" in problem
+    assert "Get-InstallFolderProblem $script:finalDir" in ui
+    # The link check fails closed and needs no right to list the player's folder
+    tag = function(COMMON, "Get-ReparseTag")
+    assert "FindFirstFile" not in tag and "CreateFileW" in tag and "0x02200000" in tag and "Unknown" in tag
+    assert "Test-Path" not in function(COMMON, "Test-NoReparsePoint")
+    assert "CreateNew" in function(COMMON, "Write-UserFile")
+    assert "Start-Process $ProjectGitHub" not in ui and "Start-Process $script:logFile" not in ui and "Start-Process $dir" not in ui
     get_kafka = text("get-kafka.ps1")
     assert "$TestRun -and $env:KAFKA_KIT_API" in get_kafka and "$TestRun -and $env:KAFKA_KIT_SETTINGS_KEY" in get_kafka
     assert "KAFKA_KIT_TEST = '1'" in text("tools/tests/get_kafka_test.ps1")

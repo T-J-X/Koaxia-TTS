@@ -108,6 +108,10 @@ Show-GlitchBanner 'INTERACTIVE INSTALLER // WOW SPOKEN PLAYERS CHAT TTS' -NoAnim
 Write-Host "  kit:          $Kit (version $kitVersion)" -ForegroundColor Gray
 Write-Host "  install into: $InstallDir" -ForegroundColor Gray
 Write-Host "  for user:     $User" -ForegroundColor Gray
+# A folder the installer must not install into (a link, another account's, or one with other things in it) is
+# refused before anything is removed or changed (common.ps1 Get-InstallFolderProblem)
+$folderProblem = Get-InstallFolderProblem $InstallDir
+if ($folderProblem) { throw "$InstallDir $folderProblem" }
 Write-Host "  github:       $ProjectGitHub" -ForegroundColor Cyan
 Write-Host "  Do not click inside this window while it works: on Windows 10 that can pause it." -ForegroundColor Yellow
 
@@ -287,9 +291,16 @@ if (Test-Path -LiteralPath $dllTarget) {
 }
 # Then whatever earlier kits left goes (common.ps1 Remove-EarlierKits).
 if (Remove-EarlierKits -InstallDir $InstallDir -User $User) { $studioWasOpen = $true }
-New-Item -ItemType Directory -Force -Path $InstallDir, (Join-Path $InstallDir 'server') | Out-Null
-# A folder of the player's choosing outside Program Files: only administrators may change what runs from it
-if (Protect-InstallFolder $InstallDir) { Write-Host "  $InstallDir now has Program Files' permissions (administrators change it, users read and run it)" }
+# A folder of the player's choosing outside Program Files: only administrators may change what runs from it (made
+# with those permissions, or given them)
+$protected = Protect-InstallFolder $InstallDir
+if ($protected -in 'made', 'changed') { Write-Host "  $InstallDir now has Program Files' permissions (administrators change it, users read and run it)" }
+if ($protected -eq 'changed' -and (Test-Path -LiteralPath (Join-Path $InstallDir 'venv'))) {
+    # Anyone could change the venv before: it is made again, from the kit's packages
+    Write-Host '  making the Python environment again (users could change it before)'
+    Remove-KitTree (Join-Path $InstallDir 'venv')
+}
+New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'server') | Out-Null
 # What Voice Studio and the tray show as the installed version (Alpha 0.x.y): this kit's, or none
 if (Test-Path -LiteralPath $versionFile) { Copy-Item -LiteralPath $versionFile (Join-Path $InstallDir 'kit-version.txt') -Force }
 else { Remove-Item -LiteralPath (Join-Path $InstallDir 'kit-version.txt') -Force -ErrorAction SilentlyContinue }

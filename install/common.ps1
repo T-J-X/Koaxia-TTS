@@ -1214,35 +1214,54 @@ function Get-KitShortcutFolders([string]$User) {
 }
 
 function Get-ReparseTag([string]$Path) {
-    # The reparse tag of a file or folder (0 when it has none): FindFirstFile's dwReserved0.
-    if (-not ('KafkaKit.Reparse' -as [type])) {
+    # The reparse tag of a file or folder itself (0 when it has none or is not there), read from a handle to it, not
+    # to what it points at (FILE_FLAG_OPEN_REPARSE_POINT). Opening it needs no right on its parent folder (listing
+    # does), so a player cannot hide a link by denying the installer the list of their folder. Fails closed: when it
+    # cannot be opened for another reason (access denied, an odd name), 0xFFFFFFFF, which every check reads as a
+    # link (its name-surrogate bit is set).
+    if (-not ('KafkaKit.ReparseInfo' -as [type])) {
         Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 namespace KafkaKit {
-    public static class Reparse {
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-        struct FindData {
-            public uint Attributes; public uint Created0, Created1, Accessed0, Accessed1, Written0, Written1;   // FILETIMEs, 4-aligned
-            public uint SizeHigh; public uint SizeLow; public uint Reserved0; public uint Reserved1;
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string ShortName;
-        }
+    public static class ReparseInfo {
+        [StructLayout(LayoutKind.Sequential)]
+        struct TagInfo { public uint Attributes; public uint ReparseTag; }
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        static extern IntPtr FindFirstFileW(string name, out FindData data);
-        [DllImport("kernel32.dll")] static extern bool FindClose(IntPtr handle);
+        static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetFileInformationByHandleEx(IntPtr handle, int infoClass, out TagInfo info, uint size);
+        [StructLayout(LayoutKind.Sequential)]
+        struct HandleInfo {
+            public uint Attributes; public uint Created0, Created1, Accessed0, Accessed1, Written0, Written1;
+            public uint VolumeSerial; public uint SizeHigh; public uint SizeLow; public uint Links; public uint IndexHigh; public uint IndexLow;
+        }
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetFileInformationByHandle(IntPtr handle, out HandleInfo info);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+        public const uint Unknown = 0xFFFFFFFF;
         public static uint Tag(string path) {
-            FindData data;
-            IntPtr h = FindFirstFileW(path.TrimEnd('\\'), out data);
-            if (h == new IntPtr(-1)) return 0;
-            FindClose(h);
-            return (data.Attributes & 0x400) != 0 ? data.Reserved0 : 0;
+            string p = path.Length > 3 ? path.TrimEnd('\\') : path;   // C:\ stays the drive's root
+            // FILE_READ_ATTRIBUTES, any sharing, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS
+            IntPtr h = CreateFileW(p, 0x80, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+            if (h == new IntPtr(-1)) {
+                int error = Marshal.GetLastWin32Error();
+                return (error == 2 || error == 3) ? 0u : Unknown;   // not found (file, or a folder on the way): no link
+            }
+            try {
+                TagInfo info;
+                if (GetFileInformationByHandleEx(h, 9, out info, 8)) return (info.Attributes & 0x400) != 0 ? info.ReparseTag : 0u;   // FileAttributeTagInfo
+                // A drive that has no tags to give (FAT, exFAT) has no reparse points either: its attributes say so
+                HandleInfo plain;
+                if (GetFileInformationByHandle(h, out plain) && (plain.Attributes & 0x400) == 0) return 0u;
+                return Unknown;
+            } finally { CloseHandle(h); }
         }
     }
 }
 '@
     }
-    return [KafkaKit.Reparse]::Tag($Path)
+    return [KafkaKit.ReparseInfo]::Tag($Path)
 }
 
 function Test-LinkPath([string]$Path) {
@@ -1257,7 +1276,7 @@ function Test-NoReparsePoint([string]$Path) {
     # (A OneDrive Desktop's folders are reparse points too, but not links: they are fine.)
     $at = $Path
     while ($at) {
-        if ((Test-Path -LiteralPath $at) -and (Test-LinkPath $at)) { return $false }
+        if (Test-LinkPath $at) { return $false }   # a part not there yet is no link; one that cannot be read is one
         $up = Split-Path $at -Parent
         if (-not $up -or $up -eq $at) { break }
         $at = $up
@@ -1277,14 +1296,22 @@ function Write-UserFile([string]$Path, [string]$Text) {
     if (-not (Test-SafeUserPath $Path)) { Write-Warning "not writing $($Path): a folder on the way to it is a link to somewhere else"; return $false }
     New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
     if (-not (Test-SafeUserPath $Path)) { return $false }
-    [IO.File]::WriteAllText($Path, $Text)
+    # Removed and made new (CreateNew), never opened where it is: a hard link the player left in its place would
+    # otherwise have its target rewritten
+    try {
+        if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Force }
+        $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes($Text)
+        $fs = New-Object IO.FileStream($Path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::Read)
+        try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Dispose() }
+    } catch { Write-Warning "not writing $($Path): $($_.Exception.Message)"; return $false }
     return $true
 }
 
 function Open-AsUser([string]$Path) {
-    # A page or file opened as the signed-in user, not as administrator: through Explorer, which hands it to the
-    # running desktop (as Start-VoiceStudio opens the app).
-    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return }
+    # A page, file, folder or https address opened as the signed-in user, not as administrator: through Explorer,
+    # which hands it to the running desktop (as Start-VoiceStudio opens the app).
+    if (-not $Path) { return }
+    if ($Path -notmatch '^https://[^"\s]+$' -and -not (Test-Path -LiteralPath $Path)) { return }
     Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList "`"$Path`""
 }
 
@@ -1310,8 +1337,9 @@ function New-InstallerStartInfo([string]$PsExe, [string]$Script, [string]$Instal
     # its argument, nor a backslash at its end (powershell.exe reads \" as a quote inside the argument, which would
     # join the next ones to it). $Switches are the script's fixed switches (-Yes, -NoTask, -SkipPython).
     # Nor a dash at its start: powershell -File reads an argument that starts with one as a parameter's name, so a
-    # name such as -NoTask would set that switch.
-    $clean = { param($v) ("$v" -replace '"', '').Trim().TrimEnd('\').Trim().TrimStart('-').Trim() }
+    # name such as -NoTask would set that switch. One pass takes every space, dash and backslash at the ends
+    # (- -NoTask and a\ \ come out as NoTask and a).
+    $clean = { param($v) ("$v" -replace '"', '') -replace '^[\s-]+|[\s\\]+$', '' }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = Join-Path $env:SystemRoot 'System32\cmd.exe'
     $psi.EnvironmentVariables['KTTS_PS'] = & $clean $PsExe
@@ -1328,15 +1356,72 @@ function New-InstallerStartInfo([string]$PsExe, [string]$Script, [string]$Instal
     return $psi
 }
 
+function Test-AdminOwned([string]$Path) {
+    # True when $Path's owner is the administrators group, SYSTEM, TrustedInstaller or the account running the
+    # installer: not another account (a player who is not an administrator), which could change its permissions.
+    try {
+        $owner = (Get-Acl -LiteralPath $Path).GetOwner([Security.Principal.SecurityIdentifier]).Value
+    } catch { return $false }
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    return $owner -in @('S-1-5-32-544', 'S-1-5-18', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464', $me)
+}
+
+function Test-InProgramFiles([string]$Full) {
+    foreach ($pf in @($env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ }) {
+        $root = [IO.Path]::GetFullPath($pf).TrimEnd('\')
+        if ($Full -ieq $root -or $Full.StartsWith("$root\", 'OrdinalIgnoreCase')) { return $true }
+    }
+    return $false
+}
+
+function Get-InstallFolderProblem([string]$Folder) {
+    # Why the installer must not install into $Folder ('' when it may): it is, or is inside, a link to another folder
+    # (Protect-InstallFolder would then lock that folder's tree); or, outside Program Files, it is there already and
+    # another account made it (its owner could change it again), or it holds things that are not the kit's (its
+    # whole tree would become read-only for users, a game folder's updater included).
+    try { $full = [IO.Path]::GetFullPath($Folder).TrimEnd('\') } catch { return 'is not a folder path' }
+    if ("$full\" -eq [IO.Path]::GetPathRoot("$full\")) { return "is a drive's root: install Kafka into a folder of its own (for example $($full)\KafkaTTS)" }
+    if (-not (Test-NoReparsePoint $full)) { return 'is, or is inside, a link to another folder: choose another folder' }
+    if (Test-InProgramFiles $full) { return '' }
+    if (Test-Path -LiteralPath $full -PathType Leaf) { return 'is a file: choose a folder' }
+    if (-not (Test-Path -LiteralPath $full -PathType Container)) { return '' }
+    if (-not (Test-AdminOwned $full)) { return 'was made by another account, which could change what runs from it: choose a new folder (Program Files is best)' }
+    $kit = (Test-Path -LiteralPath (Join-Path $full 'kafka_sapi.dll')) -or (Test-Path -LiteralPath (Join-Path $full 'kit-version.txt')) -or
+           (Test-Path -LiteralPath (Join-Path $full 'server\kafka_server.py')) -or (Test-Path -LiteralPath (Join-Path $full 'install\install.ps1'))
+    if (-not $kit -and @(Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue).Count -gt 0) {
+        return "has other things in it: choose a new or empty folder (for example $($full)\KafkaTTS)"
+    }
+    return ''
+}
+
+function Test-AdminOnlyAcl([string]$Path) {
+    # True when $Path already has the permissions Protect-InstallFolder gives: not inherited, owned by
+    # administrators, and nobody but administrators and SYSTEM may change anything in it.
+    try { $acl = Get-Acl -LiteralPath $Path } catch { return $false }
+    if (-not $acl.AreAccessRulesProtected) { return $false }
+    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544') { return $false }
+    $writes = [Security.AccessControl.FileSystemRights]'CreateFiles, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes, Delete, ChangePermissions, TakeOwnership'
+    foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $writes) -and
+            $rule.IdentityReference.Value -notin @('S-1-5-18', 'S-1-5-32-544')) { return $false }
+    }
+    return $true
+}
+
 function Protect-InstallFolder([string]$Folder) {
     # A folder of the user's choosing outside Program Files gets Program Files' kind of permissions: administrators
     # and SYSTEM may change it, users may only read and run it. Elsewhere a new folder inherits its drive's
     # permissions (often anyone may write a folder on D:\), and code planted there would run when the elevated
-    # installer runs pip or the server. Program Files already has them. Returns $true when it changed them.
+    # installer runs pip or the server. Program Files already has them. Makes the folder when it is not there, with
+    # those permissions from the start. Returns '' (Program Files: left as it is), 'made', 'already' (it had them)
+    # or 'changed' (it had not: what is in it may have been changed by anyone, so the venv is made again).
+    # Throws for a folder Get-InstallFolderProblem refuses.
     $full = [IO.Path]::GetFullPath($Folder).TrimEnd('\')
-    foreach ($pf in @($env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ }) {
-        $root = [IO.Path]::GetFullPath($pf).TrimEnd('\')
-        if ($full -ieq $root -or $full.StartsWith("$root\", 'OrdinalIgnoreCase')) { return $false }
+    $problem = Get-InstallFolderProblem $full
+    if ($problem) { throw "$full $problem" }
+    if (Test-InProgramFiles $full) {
+        New-Item -ItemType Directory -Force -Path $full | Out-Null
+        return ''
     }
     $acl = New-Object Security.AccessControl.DirectorySecurity
     $acl.SetAccessRuleProtection($true, $false)
@@ -1347,10 +1432,24 @@ function Protect-InstallFolder([string]$Folder) {
         $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, $rule[1], $inherit, $none, 'Allow')))
     }
     $acl.SetOwner((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'))
+    if (-not (Test-Path -LiteralPath $full)) {
+        $parent = Split-Path $full -Parent
+        if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+        [void][IO.Directory]::CreateDirectory($full, $acl)
+        # Made by someone else in the meantime (CreateDirectory then leaves it as it is), or a link: refused
+        if (-not (Test-AdminOwned $full) -or -not (Test-NoReparsePoint $full)) { throw "$full was made by another account while the installer ran: choose a new folder" }
+        if (Test-AdminOnlyAcl $full) { return 'made' }
+    }
+    if (Test-AdminOnlyAcl $full) { return 'already' }
     Set-Acl -LiteralPath $full -AclObject $acl
-    # What is in it already takes the folder's permissions (an earlier install's files kept their own)
-    Invoke-Quiet { & (Join-Path $env:SystemRoot 'System32\icacls.exe') $full /reset /T /C /Q } | Out-Null
-    return $true
+    # What is in it already: owned by administrators (an owner may always change a file's permissions), then the
+    # folder's permissions (an earlier install's files kept their own). /L: a link in it is changed, not followed.
+    $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+    Invoke-Quiet { & $icacls $full /setowner '*S-1-5-32-544' /T /C /L /Q } | Out-Null
+    if (@(Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue).Count -gt 0) {
+        Invoke-Quiet { & $icacls (Join-Path $full '*') /reset /T /C /L /Q } | Out-Null
+    }
+    return 'changed'
 }
 
 function Remove-KitShortcuts([string]$User) {

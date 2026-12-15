@@ -2081,8 +2081,9 @@ $dot = [char]0x00B7
 (Find-El 'AbortInstallBtn').Add_Click({ $window.Close() })
 (Find-El 'DoneCloseBtn').Add_Click({ $window.Close() })
 (Find-El 'FailCloseBtn').Add_Click({ $window.Close() })
-(Find-El 'TjxBadge').Add_MouseLeftButtonUp({ Start-Process $ProjectGitHub })
-(Find-El 'FooterGh').Add_MouseLeftButtonUp({ Start-Process $ProjectGitHub })
+# This window runs as administrator: pages, files and folders open as the signed-in user (common.ps1 Open-AsUser)
+(Find-El 'TjxBadge').Add_MouseLeftButtonUp({ Open-AsUser $ProjectGitHub })
+(Find-El 'FooterGh').Add_MouseLeftButtonUp({ Open-AsUser $ProjectGitHub })
 
 function Update-DirTelemetry([string]$dirPath) {
     if (-not $dirPath -or -not $dirPath.Trim()) { return }
@@ -2469,10 +2470,9 @@ function Copy-ConsoleToClipboard {
 function Open-LiveLogFile {
     try {
         if ($script:logFile -and (Test-Path -LiteralPath $script:logFile)) {
-            Start-Process $script:logFile
+            Open-AsUser $script:logFile
         } else {
-            $dir = Join-Path $env:LOCALAPPDATA 'KafkaTTS'
-            if (Test-Path -LiteralPath $dir) { Start-Process $dir }
+            Open-AsUser (Join-Path $env:LOCALAPPDATA 'KafkaTTS')
         }
     } catch { }
 }
@@ -2482,8 +2482,8 @@ function Open-LiveLogFile {
 (Find-El 'OpenLogBtn').Add_Click({ Open-LiveLogFile })
 (Find-El 'FailOpenLogsBtn').Add_Click({
     $dir = Join-Path $env:LOCALAPPDATA 'KafkaTTS'
-    New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    Start-Process $dir
+    if (Test-SafeUserPath $dir) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    Open-AsUser $dir
 })
 (Find-El 'RetryInstallBtn').Add_Click({
     (Find-El 'ProgressPanel').Visibility = 'Collapsed'
@@ -2521,6 +2521,12 @@ $pollTimer.Add_Tick({
     $chosenName = Get-CleanPlayerName (Find-El 'PlayerNameBox').Text
     if (-not $script:finalDir) { $script:finalDir = Join-Path $env:ProgramFiles 'KafkaTTS' }
     if (-not $chosenName) { $chosenName = 'Louie' }
+    # A folder install.ps1 would refuse (a link, another account's, one with other things in it): said now
+    $folderProblem = Get-InstallFolderProblem $script:finalDir
+    if ($folderProblem) {
+        [Windows.MessageBox]::Show("$($script:finalDir) $folderProblem.", 'True Kafka TTS by TJX') | Out-Null
+        return
+    }
     $script:finalVoice = $VoiceName
     $script:installStarted = $true
     $script:installSucceeded = $false

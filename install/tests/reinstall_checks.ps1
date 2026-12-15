@@ -318,6 +318,10 @@ try {
     Check 'Test-LinkPath: a junction is a link, a folder is not' ((Test-LinkPath $linked) -and -not (Test-LinkPath $trap))
     Check 'Test-NoReparsePoint: a path through a junction is refused' (-not (Test-NoReparsePoint (Join-Path $linked 'Kafka Doctor.lnk')) -and
         (Test-NoReparsePoint (Join-Path $trap 'Kafka Doctor.lnk')))
+    # Fails closed: what is not there is no link, what cannot be opened (here an invalid name) counts as one
+    Check 'Get-ReparseTag: nothing there is no link' ((Get-ReparseTag (Join-Path $root 'not-there\at-all.txt')) -eq 0)
+    $badName = "$root\bad|name"
+    Check 'Get-ReparseTag: a path it cannot open counts as a link' (((Get-ReparseTag $badName) -eq [uint32]::MaxValue) -and (Test-LinkPath $badName))
     [IO.Directory]::Delete($linked, $false)
 
     # ---- The elevated installer and what a user (or a program they run) can write --------------------------
@@ -342,7 +346,7 @@ try {
     $run = [Diagnostics.Process]::Start($psi)
     [void]$run.WaitForExit(60000)
     $said = Get-Content -LiteralPath $startLog -Raw -ErrorAction SilentlyContinue
-    $wantName = (Get-CleanPlayerName $hostileName).TrimEnd('\').Trim()
+    $wantName = (Get-CleanPlayerName $hostileName) -replace '^[\s-]+|[\s\\]+$', ''
     # A name that is a switch's name does not set the switch
     $dashLog = Join-Path $root 'dash.txt'
     $dashRun = [Diagnostics.Process]::Start((New-InstallerStartInfo -PsExe $psExe -Script $stub -InstallDir $oddDir -VoiceName 'Spoken Players Kafka' `
@@ -350,6 +354,13 @@ try {
     [void]$dashRun.WaitForExit(60000)
     $dashSaid = "$(Get-Content -LiteralPath $dashLog -Raw -ErrorAction SilentlyContinue)".Trim()
     Check 'the installer start: a name like -NoTask sets no switch' ($dashSaid -eq "dir=$oddDir|voice=Spoken Players Kafka|name=NoTask|yes=True|notask=False") "got [$dashSaid]"
+    # Ends cleaned whole, not one character at a time: - -NoTask sets no switch, a\ \ does not take the switches in
+    $endsLog = Join-Path $root 'ends.txt'
+    $endsRun = [Diagnostics.Process]::Start((New-InstallerStartInfo -PsExe $psExe -Script $stub -InstallDir $oddDir -VoiceName '- -NoTask' `
+        -PlayerName 'a\ \' -Switches @('-Yes', '-NoTask') -LogFile $endsLog))
+    [void]$endsRun.WaitForExit(60000)
+    $endsSaid = "$(Get-Content -LiteralPath $endsLog -Raw -ErrorAction SilentlyContinue)".Trim()
+    Check 'the installer start: dashes, spaces and backslashes at the ends all go' ($endsSaid -eq "dir=$oddDir|voice=NoTask|name=a|yes=True|notask=True") "got [$endsSaid]"
     Check 'the installer start: the hostile name runs nothing' (-not (Test-Path -LiteralPath $pwned)) "$said"
     Check 'the installer start: each value arrives whole, as text' ("$said".Trim() -eq "dir=$oddDir|voice=Spoken Players Kafka|name=$wantName|yes=True|notask=True") `
         "got [$("$said".Trim())] want [dir=$oddDir|voice=Spoken Players Kafka|name=$wantName|yes=True|notask=True]"
@@ -385,9 +396,18 @@ try {
     [IO.Directory]::Delete((Join-Path $fakeLocal 'KafkaTTS'), $false)
     [IO.Directory]::Delete($userDir, $false)
     Check 'Write-UserFile writes where no link leads elsewhere' ((Write-UserFile (Join-Path $root 'plain\last-test.json') '{}') -and (Test-Path (Join-Path $root 'plain\last-test.json')))
+    [void](Write-UserFile (Join-Path $root 'plain\last-test.json') '{"again":1}')
+    Check 'Write-UserFile writes a file that is there again' ((Get-Content -LiteralPath (Join-Path $root 'plain\last-test.json') -Raw) -eq '{"again":1}')
+    # A hard link left in the file's place: the link goes, what it points at is not written
+    Write-Stub (Join-Path $elsewhere 'hard-target.txt') 'not to be written'
+    New-Item -ItemType HardLink -Path (Join-Path $root 'plain\hard.json') -Target (Join-Path $elsewhere 'hard-target.txt') | Out-Null
+    [void](Write-UserFile (Join-Path $root 'plain\hard.json') '{}')
+    Check 'Write-UserFile does not write through a hard link' (((Get-Content -LiteralPath (Join-Path $elsewhere 'hard-target.txt') -Raw) -eq 'not to be written') -and
+        ((Get-Content -LiteralPath (Join-Path $root 'plain\hard.json') -Raw) -eq '{}'))
 
     # A folder of the user's choosing gets Program Files' permissions; Program Files itself is left as it is
     $chosen = Join-Path $root 'custom-install'
+    Write-Stub (Join-Path $chosen 'kit-version.txt') 'kit-v0.12.2'
     Write-Stub (Join-Path $chosen 'old\file.txt') 'from before'
     $changed = Protect-InstallFolder $chosen
     $unsafe = @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545')
@@ -398,8 +418,30 @@ try {
             $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band $writes) -and
             ($unsafe -contains $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value) } |
             ForEach-Object { "$p $($_.IdentityReference) $($_.FileSystemRights)" } })
-    Check 'Protect-InstallFolder: users can no longer write the folder or what is in it' ($changed -and $open.Count -eq 0) ($open -join '; ')
+    Check 'Protect-InstallFolder: users can no longer write the folder or what is in it' ($changed -eq 'changed' -and $open.Count -eq 0) "[$changed] $($open -join '; ')"
+    $fileOwner = (Get-Acl -LiteralPath (Join-Path $chosen 'old\file.txt')).GetOwner([Security.Principal.SecurityIdentifier]).Value
+    Check 'Protect-InstallFolder: what was in it is owned by administrators' ($fileOwner -eq 'S-1-5-32-544') "owner $fileOwner"
+    Check 'Protect-InstallFolder: the folder keeps them, and a second run sees it' ((Test-AdminOnlyAcl $chosen) -and (Protect-InstallFolder $chosen) -eq 'already')
+    $fresh = Join-Path $root 'new-parent\KafkaTTS'
+    Check 'Protect-InstallFolder: a new folder is made with them' (((Protect-InstallFolder $fresh) -eq 'made') -and (Test-AdminOnlyAcl $fresh) -and
+        -not (Test-AdminOnlyAcl (Split-Path $fresh -Parent)))
     Check 'Protect-InstallFolder: Program Files is left as it is' (-not (Protect-InstallFolder (Join-Path $env:ProgramFiles 'KafkaTTS-NotMade')))
+    Remove-Item -LiteralPath (Join-Path $env:ProgramFiles 'KafkaTTS-NotMade') -Force -ErrorAction SilentlyContinue
+    # Refused, before anything changes: a link (its target's permissions stay), a folder with other things in it, a
+    # drive's root
+    $someone = Join-Path $root 'someones-folder'
+    Write-Stub (Join-Path $someone 'game.exe') 'a game'
+    $before = (Get-Acl -LiteralPath $someone).Sddl
+    $viaLink = Join-Path $root 'KafkaTTS-link'
+    New-Item -ItemType Junction -Path $viaLink -Target $someone | Out-Null
+    $threw = $false
+    try { [void](Protect-InstallFolder $viaLink) } catch { $threw = $true }
+    Check 'Protect-InstallFolder: a junction is refused and its target left as it was' ($threw -and (Get-InstallFolderProblem $viaLink) -and
+        (Get-InstallFolderProblem (Join-Path $viaLink 'KafkaTTS')) -and (Get-Acl -LiteralPath $someone).Sddl -eq $before)
+    [IO.Directory]::Delete($viaLink, $false)
+    Check 'Get-InstallFolderProblem: a folder with other things in it, or a drive root, is refused; a new one is not' (
+        (Get-InstallFolderProblem $someone) -and (Get-InstallFolderProblem "$env:SystemDrive\") -and -not (Get-InstallFolderProblem (Join-Path $someone 'KafkaTTS')) -and
+        -not (Get-InstallFolderProblem $chosen))
 
     # ---- Uninstall: the exe, its shortcut and both tasks go ---------------------------------------------------
     $appExe = Install-AppExe -Kit $kit -InstallDir $dir
