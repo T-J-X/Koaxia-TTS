@@ -98,8 +98,7 @@ mod tests {
 
     #[test]
     fn a_test_can_shorten_them() {
-        let t =
-            Timings::default().with("poll=0.2, restart_again=0.5,restart_first=x,bogus=1,stall=-1");
+        let t = Timings::default().with("poll=0.2, restart_again=0.5,restart_first=x,bogus=1,stall=-1");
         assert_eq!(t.poll, Duration::from_millis(200));
         assert_eq!(t.restart_again, Duration::from_millis(500));
         assert_eq!(t.restart_first, Duration::from_secs(10));

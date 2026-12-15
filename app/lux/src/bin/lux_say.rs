@@ -44,11 +44,7 @@ fn parse() -> Result<Args, String> {
         model: PathBuf::new(),
         reference: PathBuf::from("refs/kafka_ref_short.wav"),
         ref_text: PathBuf::from("refs/kafka_ref_short.txt"),
-        python: PathBuf::from(if cfg!(windows) {
-            "python.exe"
-        } else {
-            "python3"
-        }),
+        python: PathBuf::from(if cfg!(windows) { "python.exe" } else { "python3" }),
         script: PathBuf::from("server/kafkatts/phonemize_stdio.py"),
         phonemes: None,
         ref_phonemes: None,
@@ -70,9 +66,7 @@ fn parse() -> Result<Args, String> {
             "--phonemes" => a.phonemes = Some(value()?),
             "--ref-phonemes" => a.ref_phonemes = Some(value()?),
             "--provider" => a.opts.provider = value()?.parse()?,
-            "--threads" => {
-                a.opts.threads = value()?.parse().map_err(|_| "--threads takes a number")?
-            }
+            "--threads" => a.opts.threads = value()?.parse().map_err(|_| "--threads takes a number")?,
             "--int8" => a.opts.int8 = true,
             "--runtime" => a.opts.runtime = Some(value()?.into()),
             "--seed" => a.opts.seed = Some(value()?.parse().map_err(|_| "--seed takes a number")?),
@@ -139,14 +133,7 @@ fn run(a: Args) -> Result<(), String> {
     if a.bench > 0 {
         let mut ms: Vec<f64> = Vec::with_capacity(a.bench);
         for _ in 0..a.bench {
-            ms.push(
-                engine
-                    .speak_phonemes(&phonemes)
-                    .map_err(e)?
-                    .elapsed
-                    .as_secs_f64()
-                    * 1000.0,
-            );
+            ms.push(engine.speak_phonemes(&phonemes).map_err(e)?.elapsed.as_secs_f64() * 1000.0);
         }
         ms.sort_by(f64::total_cmp);
         let mid = ms.len() / 2;

@@ -15,12 +15,7 @@ use tauri::State;
 
 use crate::host::{self, HostState, lock};
 
-super::area_commands![
-    update_info,
-    set_update_channel,
-    check_updates,
-    download_update
-];
+super::area_commands![update_info, set_update_channel, check_updates, download_update];
 
 /// A check this recent is answered from its result: a manual check right after one on its own (or two
 /// windows of the page asking at once) makes one request to GitHub, not two.

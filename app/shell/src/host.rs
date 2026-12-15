@@ -41,7 +41,7 @@ pub const VISIBILITY_EVENT: &str = "app://visibility";
 /// Check for updates in the tray menu: the window is shown and the page checks (the update banner).
 pub const CHECK_UPDATES_EVENT: &str = "app://check-updates";
 /// Start or Restart from the tray menu: `{ action: "Start" | "Restart", phase: "begin" | "done", how }`, so
-/// the page can say "Restarting Kafka server..." as its own Restart button does.
+/// the page can say "Restarting TTS server..." as its own Restart button does.
 pub const SERVER_EVENT: &str = "app://server";
 /// How often the host reads `/health` for the tray and the supervision (the WPF app's poll).
 const POLL: Duration = Duration::from_millis(3500);
@@ -85,7 +85,9 @@ impl ServerSource {
             ServerSource::Installed => {
                 let (settings, start_command) = sys::installed_settings();
                 // The ServerEngine switch (R1): `rust` starts this exe with --server first.
-                let app_exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+                let app_exe = std::env::current_exe()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default();
                 launch::plan_with_engine(
                     sys::server_engine(),
                     &app_exe,
@@ -211,9 +213,7 @@ impl Lifecycle {
 
     /// The last status (before the first poll: checking).
     pub fn status(&self) -> LiveStatus {
-        lock(&self.last)
-            .clone()
-            .unwrap_or_else(|| health::checking("there"))
+        lock(&self.last).clone().unwrap_or_else(|| health::checking("there"))
     }
 }
 
@@ -225,11 +225,7 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// `Write-AppLog`: a line in `%LOCALAPPDATA%\KafkaTTS\app.log` (moved to `app.log.1` past 200 KB). A log
 /// that cannot be written is not an error.
 pub fn log(text: &str) {
-    let _ = paths::append_log(
-        &paths::app_log(&paths::data_dir()),
-        &paths::log_stamp(),
-        text,
-    );
+    let _ = paths::append_log(&paths::app_log(&paths::data_dir()), &paths::log_stamp(), text);
 }
 
 /// What the host reads and writes on Windows: the registry, WoW, the job, and the programs it runs. Off
@@ -377,10 +373,7 @@ pub fn claim_instance(args: &Args) -> Start {
 
 /// Listens for a second start (show) and the installer (exit) for the life of the app.
 #[cfg(windows)]
-fn watch_instance<R: Runtime>(
-    app: &AppHandle<R>,
-    instance: kafka_app_core::win::instance::AppInstance,
-) {
+fn watch_instance<R: Runtime>(app: &AppHandle<R>, instance: kafka_app_core::win::instance::AppInstance) {
     use kafka_app_core::win::instance::AppSignal;
     let app = app.clone();
     std::thread::Builder::new()
@@ -436,15 +429,8 @@ pub fn setup<R: Runtime>(
         if let Err(e) = paths::clear_quit_flag(&paths::data_dir()) {
             log(&format!("the quit flag could not be removed: {e}"));
         }
-        let where_ = if life.minimized_start {
-            " in the tray"
-        } else {
-            ""
-        };
-        log(&format!(
-            "True Kafka TTS opened{where_} (pid {})",
-            std::process::id()
-        ));
+        let where_ = if life.minimized_start { " in the tray" } else { "" };
+        log(&format!("True Kafka TTS opened{where_} (pid {})", std::process::id()));
     }
     start_poll(&handle);
     rest::start(&handle);
@@ -478,14 +464,12 @@ fn window_failed<R: Runtime>(app: &AppHandle<R>, e: &WindowError) {
     }
     let text = launch::window_failed_text(stays);
     let app = app.clone();
-    let spawned = std::thread::Builder::new()
-        .name("window-failed".into())
-        .spawn(move || {
-            sys::warn_box(kafka_app_core::PRODUCT_NAME, &text);
-            if !stays {
-                close_leaving_server(&app, "closing: no window and no tray icon");
-            }
-        });
+    let spawned = std::thread::Builder::new().name("window-failed".into()).spawn(move || {
+        sys::warn_box(kafka_app_core::PRODUCT_NAME, &text);
+        if !stays {
+            close_leaving_server(&app, "closing: no window and no tray icon");
+        }
+    });
     if let Err(e) = spawned {
         log(&format!("the window's failure could not be shown: {e}"));
     }
@@ -493,13 +477,7 @@ fn window_failed<R: Runtime>(app: &AppHandle<R>, e: &WindowError) {
 
 /// The main window, from its entry in `tauri.conf.json` (`"create": false`).
 fn make_main<R: Runtime>(app: &AppHandle<R>) -> Result<(), WindowError> {
-    let config = app
-        .config()
-        .app
-        .windows
-        .iter()
-        .find(|w| w.label == MAIN)
-        .cloned();
+    let config = app.config().app.windows.iter().find(|w| w.label == MAIN).cloned();
     log("making the window");
     // With no usable WebView2 Runtime, making the window can wait forever: asked first, as the installer does.
     #[cfg(windows)]
@@ -655,11 +633,7 @@ pub fn set_visibility<R: Runtime>(app: &AppHandle<R>, shown: bool, why: &str) {
         "the window is {} ({why})",
         if shown { "shown" } else { "out of sight" }
     ));
-    let _ = app.emit_to(
-        MAIN,
-        VISIBILITY_EVENT,
-        if shown { "shown" } else { "hidden" },
-    );
+    let _ = app.emit_to(MAIN, VISIBILITY_EVENT, if shown { "shown" } else { "hidden" });
     if shown {
         rest::on_shown(app);
     } else {
@@ -753,9 +727,7 @@ pub fn close_main<R: Runtime>(app: &AppHandle<R>) {
 pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     let app = window.app_handle();
     match (window.label(), event) {
-        (MAIN, WindowEvent::CloseRequested { api, .. })
-            if app.state::<HostState>().life.owns_server =>
-        {
+        (MAIN, WindowEvent::CloseRequested { api, .. }) if app.state::<HostState>().life.owns_server => {
             api.prevent_close();
             close_main(app);
         }
@@ -809,15 +781,10 @@ fn start_locked(state: &HostState, why: &str) -> How {
                 log(&format!("starting the server ({why}): {}", way.how()));
                 return way.how();
             }
-            Err(e) => log(&format!(
-                "starting the server ({why}) {} failed: {e}",
-                way.how()
-            )),
+            Err(e) => log(&format!("starting the server ({why}) {} failed: {e}", way.how())),
         }
     }
-    log(&format!(
-        "starting the server ({why}): nothing could start it"
-    ));
+    log(&format!("starting the server ({why}): nothing could start it"));
     ""
 }
 
@@ -826,12 +793,7 @@ fn spawn(state: &HostState, way: &Launch) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     let mut cmd = match way {
-        Launch::Direct {
-            exe,
-            args,
-            dir,
-            venv,
-        } => {
+        Launch::Direct { exe, args, dir, venv } => {
             let mut cmd = Command::new(exe);
             cmd.raw_arg(args).current_dir(dir);
             match venv {
@@ -854,9 +816,7 @@ fn spawn(state: &HostState, way: &Launch) -> std::io::Result<()> {
             };
         }
     };
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     // In the app's job from its first instruction, so that the server and all it starts end with the app
     // however the app ends.
     match &state.life.job {
@@ -875,9 +835,7 @@ fn spawn(state: &HostState, way: &Launch) -> std::io::Result<()> {
 
 #[cfg(not(windows))]
 fn spawn(_state: &HostState, _way: &Launch) -> std::io::Result<()> {
-    Err(std::io::Error::other(
-        "the server is started on Windows only",
-    ))
+    Err(std::io::Error::other("the server is started on Windows only"))
 }
 
 /// `Stop-KafkaServer`: the scheduled task's instance ended, the app's job ended, and every server process
@@ -940,15 +898,10 @@ pub fn restart_server<R: Runtime>(app: &AppHandle<R>) -> RestartAnswer {
     let _ = app.emit(SERVER_EVENT, json!({ "action": action, "phase": "begin" }));
     if online {
         let left = stop_locked(&state);
-        log(&format!(
-            "restart: the server stopped ({left} processes left)"
-        ));
+        log(&format!("restart: the server stopped ({left} processes left)"));
     }
     let how = start_locked(&state, if online { "restart" } else { "start" });
-    let _ = app.emit(
-        SERVER_EVENT,
-        json!({ "action": action, "phase": "done", "how": how }),
-    );
+    let _ = app.emit(SERVER_EVENT, json!({ "action": action, "phase": "done", "how": how }));
     RestartAnswer { action, how }
 }
 
@@ -957,12 +910,8 @@ pub fn free_vram<R: Runtime>(app: &AppHandle<R>) {
     let client = app.state::<HostState>().client;
     // The server waits up to 10 s for the model's process to end.
     match client.post_json("/unload", &json!({}), Duration::from_secs(15)) {
-        Ok((status, _)) if (200..300).contains(&status) => {
-            log("freed the model from VRAM (tray menu)")
-        }
-        Ok((status, _)) => log(&format!(
-            "freeing VRAM failed: the server answered {status}"
-        )),
+        Ok((status, _)) if (200..300).contains(&status) => log("freed the model from VRAM (tray menu)"),
+        Ok((status, _)) => log(&format!("freeing VRAM failed: the server answered {status}")),
         Err(e) => log(&format!("freeing VRAM failed: {e}")),
     }
 }
@@ -977,11 +926,7 @@ pub struct QuitAnswer {
 
 /// Quit (`Invoke-AppQuit`). While WoW runs it asks first, unless told not to (`QuitWithoutAsking`) or the
 /// question was answered (`confirmed`); `dont_ask_again` with a confirmed quit sets `QuitWithoutAsking`.
-pub fn request_quit<R: Runtime>(
-    app: &AppHandle<R>,
-    confirmed: bool,
-    dont_ask_again: bool,
-) -> QuitAnswer {
+pub fn request_quit<R: Runtime>(app: &AppHandle<R>, confirmed: bool, dont_ask_again: bool) -> QuitAnswer {
     if app.state::<HostState>().life.ending() {
         return QuitAnswer { asked: false };
     }
@@ -1054,7 +999,9 @@ fn close_leaving_server<R: Runtime>(app: &AppHandle<R>, why: &str) {
 pub fn run_kit_cmd(install_dir: &Path, name: &str) {
     // One launcher with the Health tab's tools: the same folders, the same way of starting a .cmd.
     use kafka_app_core::tools;
-    let found = tools::kit_file_candidates(install_dir, name).into_iter().find(|p| p.is_file());
+    let found = tools::kit_file_candidates(install_dir, name)
+        .into_iter()
+        .find(|p| p.is_file());
     let Some(cmd) = found else {
         log(&format!("{name} is not in {}", install_dir.display()));
         return;

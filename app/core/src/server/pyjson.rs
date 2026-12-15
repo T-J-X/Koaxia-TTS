@@ -203,9 +203,7 @@ impl From<u32> for Json {
 }
 impl From<u64> for Json {
     fn from(v: u64) -> Json {
-        i64::try_from(v)
-            .map(Json::Int)
-            .unwrap_or(Json::Float(v as f64))
+        i64::try_from(v).map(Json::Int).unwrap_or(Json::Float(v as f64))
     }
 }
 impl From<usize> for Json {
@@ -270,11 +268,7 @@ pub fn float_repr(f: f64) -> String {
         return "NaN".into();
     }
     if f.is_infinite() {
-        return if f > 0.0 {
-            "Infinity".into()
-        } else {
-            "-Infinity".into()
-        };
+        return if f > 0.0 { "Infinity".into() } else { "-Infinity".into() };
     }
     if f == 0.0 {
         return if f.is_sign_negative() {
@@ -516,9 +510,7 @@ impl Parser<'_> {
         }
         let _ = int_start;
         let mut float = false;
-        if self.s.get(self.at) == Some(&b'.')
-            && self.s.get(self.at + 1).is_some_and(u8::is_ascii_digit)
-        {
+        if self.s.get(self.at) == Some(&b'.') && self.s.get(self.at + 1).is_some_and(u8::is_ascii_digit) {
             float = true;
             self.at += 1;
             while self.s.get(self.at).is_some_and(u8::is_ascii_digit) {
@@ -544,16 +536,11 @@ impl Parser<'_> {
         if !float && let Ok(i) = text.parse::<i64>() {
             return Ok(Json::Int(i));
         }
-        text.parse::<f64>()
-            .map(Json::Float)
-            .map_err(|e| e.to_string())
+        text.parse::<f64>().map(Json::Float).map_err(|e| e.to_string())
     }
 
     fn hex4(&mut self) -> Result<u32, String> {
-        let h = self
-            .text
-            .get(self.at..self.at + 4)
-            .ok_or("Invalid \\uXXXX escape")?;
+        let h = self.text.get(self.at..self.at + 4).ok_or("Invalid \\uXXXX escape")?;
         let v = u32::from_str_radix(h, 16).map_err(|_| "Invalid \\uXXXX escape".to_string())?;
         if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("Invalid \\uXXXX escape".into());
@@ -567,10 +554,7 @@ impl Parser<'_> {
         let mut out = String::new();
         loop {
             let start = self.at;
-            while self.at < self.s.len()
-                && !matches!(self.s[self.at], b'"' | b'\\')
-                && self.s[self.at] >= 0x20
-            {
+            while self.at < self.s.len() && !matches!(self.s[self.at], b'"' | b'\\') && self.s[self.at] >= 0x20 {
                 self.at += 1;
             }
             out.push_str(&self.text[start..self.at]);
@@ -597,9 +581,7 @@ impl Parser<'_> {
                         b't' => out.push('\t'),
                         b'u' => {
                             let mut c = self.hex4()?;
-                            if (0xd800..0xdc00).contains(&c)
-                                && self.s[self.at..].starts_with(b"\\u")
-                            {
+                            if (0xd800..0xdc00).contains(&c) && self.s[self.at..].starts_with(b"\\u") {
                                 let save = self.at;
                                 self.at += 2;
                                 let lo = self.hex4()?;

@@ -453,7 +453,7 @@ async function main() {
     await page.waitForFunction(() => document.querySelectorAll('.bubble').length === 7 && !document.querySelector('.bubble.is-live'));
     const spoken = await page.evaluate(() => window.__kafkaMock.spoken);
     check(spoken[2] === 'Did someone say [Thunderfury, Blessed Blade of the Windseeker]?', `the Thunderfury test said ${JSON.stringify(spoken[2])}`);
-    const voiceWord = { ready: 'Qwen 1.7B Neural', loading: 'Piper CPU', piper: 'Piper CPU', offline: 'Backup voice' }[state];
+    const voiceWord = { ready: 'Qwen3-TTS 1.7B', loading: 'Piper CPU', piper: 'Piper CPU', offline: 'Backup voice' }[state];
     const heads = await page.$$eval('.bubble.is-kafka:not(.is-intro) .bubble-head', (els) => els.map((e) => e.textContent));
     check(heads.every((h) => h.includes(voiceWord) && /spoken in \d/.test(h)), `Kafka's bubbles say ${JSON.stringify(heads)}`);
     await input.press('ArrowUp');
@@ -509,7 +509,7 @@ async function main() {
     await page.evaluate(() => { window.__kafkaMock.startHow = ''; });
     const rings = await page.evaluate(() => document.body.dataset.state);
     await page.click('#btn-server');
-    await page.waitForFunction(() => /Kafka server\.\.\.$/.test(document.getElementById('state-line').textContent));
+    await page.waitForFunction(() => /TTS server\.\.\.$/.test(document.getElementById('state-line').textContent));
     check(await page.evaluate(() => document.body.dataset.state) === rings, 'Restart changed the rings\' state colour');
     await page.waitForFunction(() => /^Nothing could restart/.test(document.getElementById('speak-feedback').textContent));
     await page.evaluate(() => { delete window.__kafkaMock.startHow; });
@@ -529,11 +529,11 @@ async function main() {
     await page.evaluate(() => { window.__kafkaMock.trayRestart(); });
     await page.waitForTimeout(650);   // ours is done, the tray's is not
     check(await page.isDisabled('#btn-server'), 'the server button came back while the tray\'s restart runs');
-    check(/Kafka server\.\.\.$/.test(await page.textContent('#state-line')),
+    check(/TTS server\.\.\.$/.test(await page.textContent('#state-line')),
       'the restart words went while the tray\'s restart runs');
     await page.waitForFunction(() => !document.getElementById('btn-server').disabled, null, { timeout: 3000 })
       .catch(() => problems.push(`[${label}] the server button never came back`));
-    await page.waitForFunction(() => !/Kafka server\.\.\.$/.test(document.getElementById('state-line').textContent),
+    await page.waitForFunction(() => !/TTS server\.\.\.$/.test(document.getElementById('state-line').textContent),
       null, { timeout: 5000 }).catch(() => problems.push(`[${label}] the restart words never went`));
     check(await page.evaluate(() => document.activeElement && document.activeElement.id) === 'btn-server',
       'the server button lost its focus to the restart');

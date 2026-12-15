@@ -23,9 +23,7 @@ fn setup() -> Option<(PathBuf, PathBuf)> {
     match (fx, onnx, std::env::var_os("ORT_DYLIB_PATH")) {
         (Some(f), Some(o), Some(_)) => Some((f, o)),
         _ => {
-            eprintln!(
-                "skipped: set KAFKA_LUX_FIXTURES, KAFKA_LUX_ONNX and ORT_DYLIB_PATH to run the parity test"
-            );
+            eprintln!("skipped: set KAFKA_LUX_FIXTURES, KAFKA_LUX_ONNX and ORT_DYLIB_PATH to run the parity test");
             None
         }
     }
@@ -46,26 +44,18 @@ fn f32s(dir: &Path, name: &str) -> Vec<f32> {
 }
 
 fn ids(v: &Value) -> Vec<i64> {
-    v.as_array()
-        .unwrap()
-        .iter()
-        .map(|x| x.as_i64().unwrap())
-        .collect()
+    v.as_array().unwrap().iter().map(|x| x.as_i64().unwrap()).collect()
 }
 
 fn max_err(a: &[f32], b: &[f32]) -> f32 {
     assert_eq!(a.len(), b.len(), "lengths differ");
-    a.iter()
-        .zip(b)
-        .map(|(x, y)| (x - y).abs())
-        .fold(0.0, f32::max)
+    a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0, f32::max)
 }
 
 #[test]
 fn matches_pytorch() {
     let Some((fx, onnx)) = setup() else { return };
-    let meta: Value =
-        serde_json::from_slice(&std::fs::read(fx.join("fixture.json")).unwrap()).unwrap();
+    let meta: Value = serde_json::from_slice(&std::fs::read(fx.join("fixture.json")).unwrap()).unwrap();
     let phonemes = meta["phonemes"].as_str().unwrap();
     let ref_phonemes = meta["ref_phonemes"].as_str().unwrap();
 
@@ -79,10 +69,7 @@ fn matches_pytorch() {
     let wav = dsp::read_wav(&ref_wav).unwrap();
     let prompt = dsp::prompt_features(&wav, 0.1, 0.1).unwrap();
     let want = f32s(&fx, "prompt_features");
-    assert_eq!(
-        prompt.frames as i64,
-        meta["prompt_features_len"].as_i64().unwrap()
-    );
+    assert_eq!(prompt.frames as i64, meta["prompt_features_len"].as_i64().unwrap());
     let mel_err = max_err(&prompt.features, &want);
     // The same clip at 44.1 kHz: Rust's resampler against torchaudio's, through the backend's own load.
     let clip_44k = dsp::read_wav(&fx.join("ref_44k.wav")).unwrap();
@@ -97,10 +84,7 @@ fn matches_pytorch() {
 
     // The noise, against torch.randn after manual_seed.
     let noise = f32s(&fx, "noise");
-    let noise_err = max_err(
-        &torch_randn(meta["seed"].as_u64().unwrap(), noise.len()),
-        &noise,
-    );
+    let noise_err = max_err(&torch_randn(meta["seed"].as_u64().unwrap(), noise.len()), &noise);
 
     // The inverse STFT alone, on PyTorch's spectrum.
     let re = f32s(&fx, "spec_re");
@@ -127,9 +111,7 @@ fn matches_pytorch() {
         runtime: Some(onnx.join("tokens.txt")),
         ..opts.clone()
     };
-    let refused = LuxEngine::load(&onnx, &ref_wav, ref_phonemes, &other)
-        .err()
-        .unwrap();
+    let refused = LuxEngine::load(&onnx, &ref_wav, ref_phonemes, &other).err().unwrap();
     assert!(refused.to_string().contains("already loaded"), "{refused}");
     let trace = engine.run(&table.ids(phonemes), None).unwrap();
     let tc_err = max_err(&trace.text_condition, &f32s(&fx, "text_condition"));

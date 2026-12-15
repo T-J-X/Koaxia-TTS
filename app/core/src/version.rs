@@ -27,7 +27,9 @@ pub fn parse_kit_version(tag: &str) -> KitVersion {
         if i > 0 && bytes[i - 1].is_ascii_alphanumeric() {
             continue;
         }
-        let Some((first, mut at)) = digits(bytes, i + 1) else { continue };
+        let Some((first, mut at)) = digits(bytes, i + 1) else {
+            continue;
+        };
         let mut more = Vec::with_capacity(2);
         while more.len() < 2 && bytes.get(at) == Some(&b'.') {
             match digits(bytes, at + 1) {
@@ -75,7 +77,10 @@ pub fn format_kit_version(tag: &str) -> String {
 /// window closes, so it lags behind an update). The first line, trimmed, without a byte-order mark;
 /// "" when neither says anything.
 pub fn installed_kit_tag(install_dir: &Path, local_appdata: &Path) -> String {
-    for candidate in [install_dir.join("kit-version.txt"), local_appdata.join("KafkaKit").join("installed.txt")] {
+    for candidate in [
+        install_dir.join("kit-version.txt"),
+        local_appdata.join("KafkaKit").join("installed.txt"),
+    ] {
         let Ok(raw) = fs::read(&candidate) else { continue };
         let text = String::from_utf8_lossy(&raw);
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
@@ -112,15 +117,20 @@ pub fn select_kit_update(releases: &Value, installed: &str, channel: &str) -> Op
         if stable && rel.get("prerelease").is_some_and(crate::health::truthy) {
             continue;
         }
-        let ready = rel
-            .get("assets")
-            .and_then(Value::as_array)
-            .is_some_and(|assets| assets.iter().any(|a| a.get("name").and_then(Value::as_str) == Some("kit.json")));
+        let ready = rel.get("assets").and_then(Value::as_array).is_some_and(|assets| {
+            assets
+                .iter()
+                .any(|a| a.get("name").and_then(Value::as_str) == Some("kit.json"))
+        });
         if !ready {
             continue;
         }
         let ver = parse_kit_version(&tag);
-        let published = rel.get("published_at").and_then(Value::as_str).and_then(parse_iso8601).unwrap_or(f64::NEG_INFINITY);
+        let published = rel
+            .get("published_at")
+            .and_then(Value::as_str)
+            .and_then(parse_iso8601)
+            .unwrap_or(f64::NEG_INFINITY);
         let better = match &best {
             None => true,
             Some((_, best_ver, best_pub)) => ver > *best_ver || (ver == *best_ver && published > *best_pub),
@@ -145,7 +155,9 @@ pub fn parse_iso8601(text: &str) -> Option<f64> {
     let t = text.trim();
     // Fixed-width digits only.
     let num = |s: &str, width: usize| -> Option<i64> {
-        (s.len() == width && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse().ok()).flatten()
+        (s.len() == width && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse().ok())
+            .flatten()
     };
     let (date, time) = t.split_once(['T', 't', ' '])?;
     let mut d = date.split('-');
@@ -241,9 +253,15 @@ mod tests {
             {"tag_name": "kit-v0.12.2", "draft": false, "prerelease": true, "published_at": "2026-04-01T00:00:00Z", "assets": [{"name": "kit.json"}]},
             {"tag_name": "kit-v0.12.3", "draft": false, "prerelease": false, "published_at": "2026-06-01T00:00:00Z", "assets": []}
         ]);
-        assert_eq!(select_kit_update(&releases, "kit-v9", "alpha").as_deref(), Some("kit-v0.12.2"));
+        assert_eq!(
+            select_kit_update(&releases, "kit-v9", "alpha").as_deref(),
+            Some("kit-v0.12.2")
+        );
         assert_eq!(select_kit_update(&releases, "kit-v0.12.2", "alpha"), None);
-        assert_eq!(select_kit_update(&releases, "kit-v9", "stable").as_deref(), Some("kit-v11"));
+        assert_eq!(
+            select_kit_update(&releases, "kit-v9", "stable").as_deref(),
+            Some("kit-v11")
+        );
     }
 
     #[test]
@@ -280,7 +298,10 @@ mod tests {
 
     #[test]
     fn a_non_list_has_no_update() {
-        assert_eq!(select_kit_update(&json!({"message": "rate limited"}), "kit-v9", "alpha"), None);
+        assert_eq!(
+            select_kit_update(&json!({"message": "rate limited"}), "kit-v9", "alpha"),
+            None
+        );
         assert_eq!(select_kit_update(&json!([1, null, "x"]), "kit-v9", "alpha"), None);
     }
 

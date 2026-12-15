@@ -90,15 +90,26 @@ async fn server_call(
 ) -> Result<ServerAnswer, String> {
     let method = Method::parse(&method).ok_or_else(|| format!("unknown method {method}"))?;
     let client = host.client;
-    let timeout = timeout_ms.map(Duration::from_millis).unwrap_or(server_api::DEFAULT_TIMEOUT);
+    let timeout = timeout_ms
+        .map(Duration::from_millis)
+        .unwrap_or(server_api::DEFAULT_TIMEOUT);
     tauri::async_runtime::spawn_blocking(move || {
         let raw = match (method, body) {
             (Method::Post, Some(b)) => Some(serde_json::to_vec(&b).map_err(|e| e.to_string())?),
             _ => None,
         };
-        let resp = client.request(method, &path, raw.as_deref(), timeout).map_err(|e| e.to_string())?;
-        let body = if resp.body.is_empty() { Value::Null } else { resp.json().map_err(|e| e.to_string())? };
-        Ok(ServerAnswer { status: resp.status, body })
+        let resp = client
+            .request(method, &path, raw.as_deref(), timeout)
+            .map_err(|e| e.to_string())?;
+        let body = if resp.body.is_empty() {
+            Value::Null
+        } else {
+            resp.json().map_err(|e| e.to_string())?
+        };
+        Ok(ServerAnswer {
+            status: resp.status,
+            body,
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -117,9 +128,11 @@ fn open_link(url: String) -> Result<(), String> {
 #[cfg(windows)]
 pub(super) fn open_in_browser(url: &str) -> std::io::Result<()> {
     let windows = kafka_app_core::tools::system_root();
-    hidden(std::process::Command::new(windows.join(r"System32\rundll32.exe")).args(["url.dll,FileProtocolHandler", url]))
-        .spawn()
-        .map(drop)
+    hidden(
+        std::process::Command::new(windows.join(r"System32\rundll32.exe")).args(["url.dll,FileProtocolHandler", url]),
+    )
+    .spawn()
+    .map(drop)
 }
 
 /// A process started with no console window of its own.
@@ -144,7 +157,9 @@ pub(super) fn open_in_browser(url: &str) -> std::io::Result<()> {
 /// `direct`, `command`, `task`, or `""` when nothing could start it.
 #[tauri::command]
 async fn restart_server<R: Runtime>(app: AppHandle<R>) -> Result<RestartAnswer, String> {
-    tauri::async_runtime::spawn_blocking(move || host::restart_server(&app)).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || host::restart_server(&app))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Quit True Kafka TTS: the app and the server it runs. While WoW runs it asks first (`{ asked: true }`: the

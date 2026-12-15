@@ -72,10 +72,7 @@ pub struct BadRequest(pub Option<(u16, String)>);
 /// Reads one line, CRLF or LF ended, of at most [`MAX_LINE`] bytes. `Ok(None)` at a clean end of input.
 fn read_line(reader: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
     let mut line = Vec::new();
-    let n = reader
-        .by_ref()
-        .take(MAX_LINE as u64 + 1)
-        .read_until(b'\n', &mut line)?;
+    let n = reader.by_ref().take(MAX_LINE as u64 + 1).read_until(b'\n', &mut line)?;
     if n == 0 {
         return Ok(None);
     }
@@ -109,19 +106,13 @@ pub fn read_request(reader: &mut impl BufRead) -> Result<Request, BadRequest> {
                         && b.bytes().all(|c| c.is_ascii_digit())
                 });
             if !ok {
-                return Err(BadRequest(Some((
-                    400,
-                    format!("Bad request version ({version:?})"),
-                ))));
+                return Err(BadRequest(Some((400, format!("Bad request version ({version:?})")))));
             }
             (*method, *target, *version)
         }
         [method, target] if *method == "GET" => (*method, *target, "HTTP/0.9"),
         _ => {
-            return Err(BadRequest(Some((
-                400,
-                format!("Bad request syntax ({text:?})"),
-            ))));
+            return Err(BadRequest(Some((400, format!("Bad request syntax ({text:?})")))));
         }
     };
     let mut headers = Headers::default();
@@ -247,9 +238,7 @@ pub fn reason(status: u16) -> &'static str {
 
 /// `Date:` as `email.utils.formatdate(usegmt=True)` writes it.
 pub fn http_date(now: SystemTime) -> String {
-    let secs = now
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
+    let secs = now.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let days = (secs / 86_400) as i64;
     let rem = secs % 86_400;
     let weekday = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][days.rem_euclid(7) as usize];
@@ -355,14 +344,9 @@ pub struct TimedRead {
 
 impl Read for TimedRead {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let left = self
-            .until
-            .saturating_duration_since(std::time::Instant::now());
+        let left = self.until.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "the request took too long",
-            ));
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "the request took too long"));
         }
         self.stream.set_read_timeout(Some(left))?;
         self.stream.read(buf)
@@ -407,11 +391,7 @@ impl Conn {
 
 /// Serves `listener` until `stop` says so: each connection's request is read on a thread of its own and
 /// handed to `handle`. A request that cannot be read is answered as Python's handler answers it.
-pub fn serve(
-    listener: TcpListener,
-    handle: Arc<dyn Fn(Conn) + Send + Sync>,
-    stop: Arc<std::sync::atomic::AtomicBool>,
-) {
+pub fn serve(listener: TcpListener, handle: Arc<dyn Fn(Conn) + Send + Sync>, stop: Arc<std::sync::atomic::AtomicBool>) {
     let active = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
         if stop.load(Ordering::SeqCst) {
@@ -429,12 +409,10 @@ pub fn serve(
         active.fetch_add(1, Ordering::SeqCst);
         let handle = handle.clone();
         let active_c = active.clone();
-        let spawned = std::thread::Builder::new()
-            .name("kafkatts-conn".into())
-            .spawn(move || {
-                let _ = serve_one(stream, &*handle);
-                active_c.fetch_sub(1, Ordering::SeqCst);
-            });
+        let spawned = std::thread::Builder::new().name("kafkatts-conn".into()).spawn(move || {
+            let _ = serve_one(stream, &*handle);
+            active_c.fetch_sub(1, Ordering::SeqCst);
+        });
         if spawned.is_err() {
             active.fetch_sub(1, Ordering::SeqCst);
         }
@@ -492,10 +470,7 @@ mod tests {
         assert_eq!(r.headers.get("HOST"), Some("127.0.0.1:41729"));
         assert_eq!(r.headers.get("Content-Type"), Some("application/json"));
         assert!(parse("GET /x HTTP/1.1\nHost: a\n\n").is_ok());
-        assert_eq!(
-            parse("GET / FTP/1.0\r\n\r\n").unwrap_err().0.unwrap().0,
-            400
-        );
+        assert_eq!(parse("GET / FTP/1.0\r\n\r\n").unwrap_err().0.unwrap().0, 400);
         assert_eq!(parse("BAD\r\n\r\n").unwrap_err().0.unwrap().0, 400);
         assert!(parse("").unwrap_err().0.is_none());
         let many: String = (0..101).map(|i| format!("X-{i}: y\r\n")).collect();
@@ -546,20 +521,12 @@ mod tests {
     fn dates_are_http_dates() {
         let t = SystemTime::UNIX_EPOCH + Duration::from_secs(1_765_000_000);
         assert_eq!(http_date(t), "Sat, 06 Dec 2025 05:46:40 GMT");
-        assert_eq!(
-            http_date(SystemTime::UNIX_EPOCH),
-            "Thu, 01 Jan 1970 00:00:00 GMT"
-        );
+        assert_eq!(http_date(SystemTime::UNIX_EPOCH), "Thu, 01 Jan 1970 00:00:00 GMT");
     }
 
     #[test]
     fn json_answers_close() {
-        let out = String::from_utf8(json_response(
-            404,
-            &Json::obj().with("error", "not found"),
-            false,
-        ))
-        .unwrap();
+        let out = String::from_utf8(json_response(404, &Json::obj().with("error", "not found"), false)).unwrap();
         assert!(out.starts_with("HTTP/1.1 404 Not Found\r\nServer: KafkaTTS/2.0\r\nDate: "));
         assert!(out.ends_with(
             "Content-Type: application/json\r\nContent-Length: 22\r\nConnection: close\r\n\r\n{\"error\": \"not found\"}"
@@ -579,15 +546,10 @@ mod tests {
                 false,
             ));
         });
-        std::thread::spawn(move || {
-            serve(
-                listener,
-                handle,
-                Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            )
-        });
+        std::thread::spawn(move || serve(listener, handle, Arc::new(std::sync::atomic::AtomicBool::new(false))));
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        s.write_all(b"POST /x HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 2\r\nExpect: 100-continue\r\n\r\n").unwrap();
+        s.write_all(b"POST /x HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 2\r\nExpect: 100-continue\r\n\r\n")
+            .unwrap();
         let mut first = [0u8; 25];
         s.read_exact(&mut first).unwrap();
         assert_eq!(&first, b"HTTP/1.1 100 Continue\r\n\r\n");

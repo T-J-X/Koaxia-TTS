@@ -56,9 +56,23 @@ impl Method {
 /// The routes the app may call, as the supervisor serves them (`do_GET` and `do_POST` in
 /// `server/kafkatts/supervisor.py`). `/speak` is not one: a test line is spoken through SAPI by the exe's
 /// own speak mode, the way WoW speaks.
-pub const GET_ROUTES: &[&str] = &["/health", "/hardware", "/models", "/hf/search", "/hf/status", "/voice-settings"];
-pub const POST_ROUTES: &[&str] =
-    &["/model", "/model/delete", "/hf/download", "/hf/cancel", "/voice-settings", "/unload", "/wake"];
+pub const GET_ROUTES: &[&str] = &[
+    "/health",
+    "/hardware",
+    "/models",
+    "/hf/search",
+    "/hf/status",
+    "/voice-settings",
+];
+pub const POST_ROUTES: &[&str] = &[
+    "/model",
+    "/model/delete",
+    "/hf/download",
+    "/hf/cancel",
+    "/voice-settings",
+    "/unload",
+    "/wake",
+];
 
 #[derive(Debug)]
 pub enum ApiError {
@@ -122,9 +136,7 @@ pub fn route_allowed(method: Method, path: &str) -> bool {
 /// A request target that cannot break out of the request line: starts with `/`, printable ASCII, no
 /// spaces, no `#`, at most 2 KB.
 fn path_is_clean(path: &str) -> bool {
-    path.starts_with('/')
-        && path.len() <= 2048
-        && path.bytes().all(|b| b.is_ascii_graphic() && b != b'#')
+    path.starts_with('/') && path.len() <= 2048 && path.bytes().all(|b| b.is_ascii_graphic() && b != b'#')
 }
 
 /// The client for one port.
@@ -182,7 +194,10 @@ impl Client {
         timeout: Duration,
     ) -> Result<Response, ApiError> {
         if !route_allowed(method, path) {
-            return Err(ApiError::Refused(format!("{} {path} is not a route the app calls", method.as_str())));
+            return Err(ApiError::Refused(format!(
+                "{} {path} is not a route the app calls",
+                method.as_str()
+            )));
         }
         let timeout = timeout.clamp(Duration::from_millis(50), MAX_TIMEOUT);
         let deadline = Instant::now() + timeout;
@@ -222,7 +237,9 @@ impl Client {
         }
         match parse_response(&raw, true) {
             Some(result) => result,
-            None => Err(ApiError::BadResponse("the connection closed before a full answer".into())),
+            None => Err(ApiError::BadResponse(
+                "the connection closed before a full answer".into(),
+            )),
         }
     }
 }
@@ -290,13 +307,17 @@ fn parse_response(mut raw: &[u8], closed: bool) -> Option<Result<Response, ApiEr
     let version = parts.next().unwrap_or("");
     let status = parts.next().and_then(|s| s.parse::<u16>().ok());
     let Some(status) = status.filter(|_| version.starts_with("HTTP/1.")) else {
-        return Some(Err(ApiError::BadResponse(format!("not an HTTP answer: {status_line:.60}"))));
+        return Some(Err(ApiError::BadResponse(format!(
+            "not an HTTP answer: {status_line:.60}"
+        ))));
     };
 
     let mut length: Option<usize> = None;
     let mut chunked = false;
     for line in lines {
-        let Some((name, value)) = line.split_once(':') else { continue };
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
         let value = value.trim();
         if name.eq_ignore_ascii_case("content-length") {
             match value.parse::<usize>() {
@@ -318,12 +339,16 @@ fn parse_response(mut raw: &[u8], closed: bool) -> Option<Result<Response, ApiEr
         };
     }
     match length {
-        Some(n) if rest.len() >= n => Some(Ok(Response { status, body: rest[..n].to_vec() })),
+        Some(n) if rest.len() >= n => Some(Ok(Response {
+            status,
+            body: rest[..n].to_vec(),
+        })),
         Some(_) if closed => Some(Err(ApiError::BadResponse("body cut short".into()))),
         Some(_) => None,
-        None if closed || status == 204 || status == 304 => {
-            Some(Ok(Response { status, body: if closed { rest.to_vec() } else { Vec::new() } }))
-        }
+        None if closed || status == 204 || status == 304 => Some(Ok(Response {
+            status,
+            body: if closed { rest.to_vec() } else { Vec::new() },
+        })),
         None => None,
     }
 }
@@ -415,7 +440,8 @@ mod tests {
 
     #[test]
     fn post_sends_exactly_the_guard_safe_request() {
-        let (port, rx) = one_shot(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{\"ok\":true}");
+        let (port, rx) =
+            one_shot(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{\"ok\":true}");
         let client = Client::new(port);
         let (status, answer) = client
             .post_json("/model", &serde_json::json!({"id": "luxtts"}), Duration::from_secs(5))
@@ -437,7 +463,10 @@ mod tests {
              {\"id\":\"luxtts\"}"
         );
         for name in header_names(&request) {
-            assert!(name != "origin" && !name.starts_with("sec-fetch"), "browser header {name}");
+            assert!(
+                name != "origin" && !name.starts_with("sec-fetch"),
+                "browser header {name}"
+            );
         }
     }
 
@@ -455,13 +484,19 @@ mod tests {
             "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nUser-Agent: True-Kafka-TTS-App\r\nAccept: application/json\r\nConnection: close\r\n\r\n"
         );
         let names = header_names(&request);
-        assert!(!names.iter().any(|n| n == "origin" || n.starts_with("sec-fetch") || n == "content-type"));
+        assert!(
+            !names
+                .iter()
+                .any(|n| n == "origin" || n.starts_with("sec-fetch") || n == "content-type")
+        );
     }
 
     #[test]
     fn post_without_a_body_sends_an_empty_json_object() {
         let (port, rx) = one_shot(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
-        let resp = Client::new(port).request(Method::Post, "/unload", None, Duration::from_secs(5)).unwrap();
+        let resp = Client::new(port)
+            .request(Method::Post, "/unload", None, Duration::from_secs(5))
+            .unwrap();
         assert_eq!(resp.status, 200);
         let request = String::from_utf8(rx.recv().unwrap()).unwrap();
         assert!(request.contains("\r\nContent-Type: application/json\r\n"));
@@ -482,11 +517,15 @@ mod tests {
     fn chunked_and_close_delimited_bodies_are_read() {
         let (port, _rx) =
             one_shot(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n{\"a\":\r\n3\r\n12}\r\n0\r\n\r\n");
-        let (_, v) = Client::new(port).get_json("/hf/status", Duration::from_secs(5)).unwrap();
+        let (_, v) = Client::new(port)
+            .get_json("/hf/status", Duration::from_secs(5))
+            .unwrap();
         assert_eq!(v, serde_json::json!({"a": 12}));
 
         let (port, _rx) = one_shot(b"HTTP/1.0 200 OK\r\n\r\n{\"b\":1}");
-        let (_, v) = Client::new(port).get_json("/voice-settings", Duration::from_secs(5)).unwrap();
+        let (_, v) = Client::new(port)
+            .get_json("/voice-settings", Duration::from_secs(5))
+            .unwrap();
         assert_eq!(v, serde_json::json!({"b": 1}));
     }
 
@@ -541,7 +580,8 @@ mod tests {
 
     #[test]
     fn health_is_offline_unless_2xx() {
-        let (port, _rx) = one_shot(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 30\r\n\r\n{\"ok\":false,\"error\":\"refused\"}");
+        let (port, _rx) =
+            one_shot(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 30\r\n\r\n{\"ok\":false,\"error\":\"refused\"}");
         assert!(Client::new(port).health().is_none());
         let (port, _rx) = one_shot(b"HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\n\r\n{}");
         assert!(Client::new(port).health().is_none());
@@ -558,14 +598,24 @@ mod tests {
             b"HTTP/1.1 200 OK\r\nContent-Length: +2\r\n\r\n{}",
             b"HTTP/1.1 200 OK\r\nContent-Length: 99999999999\r\n\r\n{}",
         ] {
-            assert!(matches!(parse_response(raw, false), Some(Err(ApiError::BadResponse(_)))), "{}", String::from_utf8_lossy(raw));
+            assert!(
+                matches!(parse_response(raw, false), Some(Err(ApiError::BadResponse(_)))),
+                "{}",
+                String::from_utf8_lossy(raw)
+            );
         }
     }
 
     #[test]
     fn an_interim_answer_is_skipped() {
         let raw = b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}";
-        assert_eq!(parse_response(raw, false).unwrap().unwrap(), Response { status: 200, body: b"{}".to_vec() });
+        assert_eq!(
+            parse_response(raw, false).unwrap().unwrap(),
+            Response {
+                status: 200,
+                body: b"{}".to_vec()
+            }
+        );
         assert!(parse_response(b"HTTP/1.1 100 Continue\r\n\r\n", false).is_none());
     }
 
@@ -577,6 +627,9 @@ mod tests {
             parse_response(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n{}", true),
             Some(Err(ApiError::BadResponse(_)))
         ));
-        assert!(matches!(parse_response(b"SSH-2.0-x\r\n\r\n", true), Some(Err(ApiError::BadResponse(_)))));
+        assert!(matches!(
+            parse_response(b"SSH-2.0-x\r\n\r\n", true),
+            Some(Err(ApiError::BadResponse(_)))
+        ));
     }
 }

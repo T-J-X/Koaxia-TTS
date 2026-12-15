@@ -11,14 +11,14 @@
   bright magenta backdrop, so a margin that is not transparent (black, or the app's dark blue) cannot pass for
   the desktop: for the transparent window, the window's corners on screen must still show the magenta, and
   the app must have drawn inside. For both it measures the CPU time of the app and its WebView2
-  processes over a stretch of idle time and prints it as a share of one core.
+  processes over three stretches of idle time and prints the median as a share of one core.
   Windows PowerShell 5.1. Exits 1 when a check fails.
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$TestExe,
     [Parameter(Mandatory = $true)][string]$OutDir,
-    [int]$IdleSeconds = 20
+    [int]$IdleSeconds = 10
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
@@ -177,12 +177,21 @@ function Invoke-WindowRun([string]$Label, [string]$Path, [bool]$Opaque) {
             if ($seen -lt 2) { $failures += "$Label`: fewer than two of the window's corners are on screen" }
         }
 
-        $ids = Get-ProcessTree $proc.Id
-        $t0 = Get-CpuSeconds $ids
-        Wait-Pumping $IdleSeconds
-        $t1 = Get-CpuSeconds $ids
-        $share = ($t1 - $t0) / $IdleSeconds * 100
-        Write-Host ("{0}: {1} processes, idle CPU {2:N1}% of one core over {3} s" -f $Label, $ids.Count, $share, $IdleSeconds)
+        # Idle CPU: after 5 s to settle, three samples of $IdleSeconds each (the process tree read again before
+        # each, as WebView2 may start a process late), and their median: one busy moment on a shared runner
+        # does not decide it.
+        Wait-Pumping 5
+        $samples = @()
+        $ids = @()
+        for ($i = 0; $i -lt 3; $i++) {
+            $ids = Get-ProcessTree $proc.Id
+            $t0 = Get-CpuSeconds $ids
+            Wait-Pumping $IdleSeconds
+            $t1 = Get-CpuSeconds $ids
+            $samples += ($t1 - $t0) / $IdleSeconds * 100
+        }
+        $share = @($samples | Sort-Object)[1]
+        Write-Host ("{0}: {1} processes, idle CPU {2:N1}% of one core (median of {3}; {4} s each)" -f $Label, $ids.Count, $share, (($samples | ForEach-Object { '{0:N1}%' -f $_ }) -join ', '), $IdleSeconds)
         $before.Bitmap.Dispose()
         $after.Bitmap.Dispose()
         return @{ Failures = @($failures); Cpu = $share }
