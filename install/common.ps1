@@ -1309,7 +1309,9 @@ function New-InstallerStartInfo([string]$PsExe, [string]$Script, [string]$Instal
     # commands. They also lose any double quote (none is valid in a path, a voice or a clean name), so none ends
     # its argument, nor a backslash at its end (powershell.exe reads \" as a quote inside the argument, which would
     # join the next ones to it). $Switches are the script's fixed switches (-Yes, -NoTask, -SkipPython).
-    $clean = { param($v) ("$v" -replace '"', '').Trim().TrimEnd('\').Trim() }
+    # Nor a dash at its start: powershell -File reads an argument that starts with one as a parameter's name, so a
+    # name such as -NoTask would set that switch.
+    $clean = { param($v) ("$v" -replace '"', '').Trim().TrimEnd('\').Trim().TrimStart('-').Trim() }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = Join-Path $env:SystemRoot 'System32\cmd.exe'
     $psi.EnvironmentVariables['KTTS_PS'] = & $clean $PsExe

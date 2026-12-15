@@ -343,6 +343,13 @@ try {
     [void]$run.WaitForExit(60000)
     $said = Get-Content -LiteralPath $startLog -Raw -ErrorAction SilentlyContinue
     $wantName = (Get-CleanPlayerName $hostileName).TrimEnd('\').Trim()
+    # A name that is a switch's name does not set the switch
+    $dashLog = Join-Path $root 'dash.txt'
+    $dashRun = [Diagnostics.Process]::Start((New-InstallerStartInfo -PsExe $psExe -Script $stub -InstallDir $oddDir -VoiceName 'Spoken Players Kafka' `
+        -PlayerName '-NoTask' -Switches @('-Yes') -LogFile $dashLog))
+    [void]$dashRun.WaitForExit(60000)
+    $dashSaid = "$(Get-Content -LiteralPath $dashLog -Raw -ErrorAction SilentlyContinue)".Trim()
+    Check 'the installer start: a name like -NoTask sets no switch' ($dashSaid -eq "dir=$oddDir|voice=Spoken Players Kafka|name=NoTask|yes=True|notask=False") "got [$dashSaid]"
     Check 'the installer start: the hostile name runs nothing' (-not (Test-Path -LiteralPath $pwned)) "$said"
     Check 'the installer start: each value arrives whole, as text' ("$said".Trim() -eq "dir=$oddDir|voice=Spoken Players Kafka|name=$wantName|yes=True|notask=True") `
         "got [$("$said".Trim())] want [dir=$oddDir|voice=Spoken Players Kafka|name=$wantName|yes=True|notask=True]"
