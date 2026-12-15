@@ -19,7 +19,8 @@ SCREENS = ["helper-ui.ps1", "installer-ui.ps1", "download-ui.ps1"]
 X = "{http://schemas.microsoft.com/winfx/2006/xaml}"
 WPF = "{http://schemas.microsoft.com/winfx/2006/xaml/presentation}"
 
-FONT_SCALE = {10, 11, 12, 13, 15, 20, 26}
+# 14 and 30: the Koaxia details and display heading (docs/REDESIGN.md section 3, measured on the installer renders)
+FONT_SCALE = {10, 11, 12, 13, 14, 15, 20, 26, 30}
 # Styles the kit replaced: a screen that still names one was only half moved over.
 RETIRED = [
     "LuminousPrimaryPill", "GlassPillBtn", "GlowBluePurplePill", "StopGlassPill", "PromptChip",
@@ -72,6 +73,14 @@ def test_the_kit_is_the_same_in_all_three_screens():
     assert len(kits[SCREENS[0]]) > 5000
     for name in SCREENS[1:]:
         assert kits[name] == kits[SCREENS[0]], f"{name}: its kit differs from {SCREENS[0]}'s"
+
+
+def test_the_koaxia_look_is_the_same_in_the_installer_and_the_downloader():
+    """The installer and the downloader share the Koaxia styles (KX:BEGIN ... KX:END, outside the kit)."""
+    blocks = {name: re.findall(r"    <!-- KX:BEGIN.*?<!-- KX:END -->", xaml_of(name), re.S) for name in SCREENS[1:]}
+    for name, found in blocks.items():
+        assert len(found) == 1, f"{name}: expected one KX:BEGIN ... KX:END block"
+    assert blocks["download-ui.ps1"] == blocks["installer-ui.ps1"], "download-ui.ps1: its Koaxia block differs from the installer's"
 
 
 @pytest.mark.parametrize("name", SCREENS)

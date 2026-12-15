@@ -1,108 +1,160 @@
-/* The Models tab (TAB 3 of the WPF app, made with kit.css's controls): the header, what this PC is doing now,
-   the three model cards, voice stability and memory, Find more voices and the reference note, top to bottom.
-   The tab scrolls. Cards are the kit's KCard with padding 16,12 and 10 between them (as the XAML). And the
-   frame's live strip (#sys-stats in the drag bar), which js/sysstats.js fills. */
+/* The Models tab (docs/REDESIGN.md, section 7): the heading with the active model's word, This PC now (CPU, GPU
+   and VRAM as segmented meters in blue), the model rows (the active one a clear glass tile with an even hairline
+   rim and its "Active" word, no stripe), voice stability and memory as segmented pills, then Find more voices
+   (greyed out for now) and the reference note. No cards: sections sit on the sheet. The tab may scroll.
+   And the frame's live strip (#sys-stats), which js/sysstats.js fills. */
 
 #panel-models { padding-right: 10px; }
-#panel-models > * + * { margin-top: 10px; }
-#panel-models .card { padding: 12px 16px; }
+#panel-models > * + * { margin-top: 18px; }
 
 /* The host's lines keep their two spaces round a dot ("4.2 GB VRAM  ·  1.7x RT"), as the WPF app shows them. */
 
 /* A word in a colour the kit has no tone class for (ThemeInkHi). */
 .tone-hi { color: var(--white); }
 
-.models-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 0 2px 2px; }
-.models-head-text { flex: 0 1 430px; min-width: 0; }
-.models-head-text .k-meta { margin-top: 3px; }
-.models-title { color: var(--white); font: 700 13px/1.3 var(--display); letter-spacing: 0.02em; }
-.models-head > .models-title, .models-head .models-title { font-size: 15px; }
-.models-note { flex: none; max-width: 40%; margin-top: 2px; text-align: right; white-space: pre-wrap; }
+/* ---- Heading ---- */
+.models-head-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; }
+.models-heading { min-width: 0; }
+.models-sub { margin-top: 8px; color: var(--muted); font: 400 14px/1.45 var(--sans); }
+/* The active model (or what a swap is doing) as a pill beside the heading. */
+.models-note {
+  flex: 0 1 auto; min-width: 0; max-width: 46%;
+  padding: 6px 12px; border-radius: var(--r-pill);
+  background: rgba(79, 178, 255, 0.1); box-shadow: inset 0 0 0 1px rgba(79, 178, 255, 0.32);
+  font-size: 12.5px; line-height: 1.3; text-align: center;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.models-note.tone-warn { background: rgba(255, 184, 77, 0.1); box-shadow: inset 0 0 0 1px rgba(255, 184, 77, 0.4); }
+.models-note.tone-bad { background: rgba(255, 92, 119, 0.1); box-shadow: inset 0 0 0 1px rgba(255, 92, 119, 0.42); }
+.models-note.tone-muted, .models-note.tone-ok { background: rgba(150, 160, 255, 0.08); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.2); }
 
-.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 18px; }
+.models-title { color: var(--white); font: 600 16px/1.3 var(--display); letter-spacing: -0.01em; }
+.card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-height: 20px; }
 .card-head > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
 
-/* ---- This PC now: three meters and the loaded model ---- */
-.meters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 10px; }
-.meter { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; align-items: center; gap: 6px 8px; min-width: 0; }
-.meter-key { grid-row: 1; grid-column: 1; }
-.meter-value { grid-row: 1; grid-column: 2; justify-self: end; color: var(--white); font: 400 12px/1.2 var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-.meter-bar { grid-row: 2; grid-column: 1 / -1; position: relative; height: 4px; border-radius: 2px; background: rgba(36, 49, 74, 0.9); overflow: hidden; }
+/* ---- This PC now: three segmented meters and the loaded model ---- */
+.live-gpu { color: var(--muted); }
+.meters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; margin-top: 12px; }
+.meter { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; align-items: center; gap: 8px; min-width: 0; }
+.meter-key { grid-row: 1; grid-column: 1; color: var(--muted); font: 500 13px/1 var(--sans); }
+.meter-value { grid-row: 1; grid-column: 2; justify-self: end; color: var(--white); font: 500 12.5px/1.2 var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+/* Ticks: the bar is cut into short segments, so the track and its fill both read as a row of ticks. */
+.meter-bar {
+  grid-row: 2; grid-column: 1 / -1; position: relative; height: 6px; overflow: hidden;
+  background: rgba(173, 179, 217, 0.16);
+  -webkit-mask-image: repeating-linear-gradient(90deg, #000 0 11px, transparent 11px 14px);
+  mask-image: repeating-linear-gradient(90deg, #000 0 11px, transparent 11px 14px);
+}
 .meter-fill, .progress-fill {
   position: absolute; inset: 0; transform-origin: 0 50%; transform: scaleX(0);
-  border-radius: inherit; background: var(--cyan);
+  border-radius: inherit; background: var(--blue);
   transition: transform 0.4s var(--ease);
 }
+.meter-fill { background: linear-gradient(90deg, var(--blue), var(--cyan)); }
 .meter.is-unknown .meter-value { color: var(--muted); }
 .live-model { display: flex; align-items: baseline; gap: 8px; margin-top: 12px; min-width: 0; white-space: nowrap; }
 .live-model .k-label { flex: none; }
-.live-model-name { flex: none; font: 400 12px/1.2 var(--mono); }
+.live-model-name { flex: none; font: 500 12.5px/1.2 var(--mono); }
 .live-model-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
-.live-gpu { color: var(--text); }
 
-/* The model's state as a dot beside its words (never the colour alone): green loaded, amber loading,
+/* The model's state as a dot beside its words (never the colour alone): blue loaded, amber loading,
    grey none or checking, red offline. */
 .model-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); align-self: center; }
-.model-dot[data-state="loaded"], [data-state="loaded"] > .model-dot { background: var(--green); box-shadow: 0 0 6px rgba(79, 216, 160, 0.7); }
+.model-dot[data-state="loaded"], [data-state="loaded"] > .model-dot { background: var(--cyan); box-shadow: 0 0 6px rgba(79, 178, 255, 0.7); }
 .model-dot[data-state="loading"], [data-state="loading"] > .model-dot { background: var(--amber); }
 .model-dot[data-state="offline"], [data-state="offline"] > .model-dot { background: var(--red); }
 
-/* ---- The three model cards ---- */
-.model-cards { display: flex; flex-direction: column; gap: 10px; }
-.model-card { display: flex; align-items: center; gap: 12px; }
-.model-card[data-state="active"] { background: linear-gradient(180deg, var(--glass-raised-a), var(--glass-raised-b)) padding-box; border-color: rgba(79, 216, 160, 0.70); }
-.model-card[data-state="downloading"] { background: linear-gradient(180deg, var(--glass-raised-a), var(--glass-raised-b)) padding-box; border-color: rgba(94, 225, 255, 0.60); }
-.model-card[data-state="active"]::before, .model-card[data-state="downloading"]::before { opacity: 0.5; }
+/* ---- The model rows ---- */
+.model-cards { display: flex; flex-direction: column; gap: 4px; margin-left: -12px; margin-right: -12px; }
+.model-card {
+  display: flex; align-items: center; gap: 12px; min-width: 0;
+  padding: 10px 12px; border-radius: 14px;
+}
+/* The model in use: a clear glass tile, an even hairline rim and a light top edge (no stripe). */
+.model-card[data-state="active"], .model-card[data-state="downloading"] {
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02) 45%), rgba(150, 160, 255, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
 .model-main { flex: 1; min-width: 0; }
-.model-top { display: flex; align-items: baseline; gap: 10px; min-width: 0; white-space: nowrap; }
-.model-name { flex: none; margin: 0; color: var(--white); font: 700 13px/1.3 var(--display); letter-spacing: 0.02em; }
-.model-badge { flex: none; }
-.model-spec { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
-.model-desc { margin-top: 4px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-top { display: flex; align-items: center; gap: 10px; min-width: 0; white-space: nowrap; }
+.model-name { flex: none; margin: 0; color: var(--white); font: 600 15px/1.3 var(--display); letter-spacing: -0.01em; }
+.model-badge { flex: none; color: var(--violet-hi); background: rgba(169, 139, 255, 0.12); box-shadow: inset 0 0 0 1px rgba(169, 139, 255, 0.3); }
+.model-spec { min-width: 0; margin-left: auto; color: var(--faint); font: 400 12.5px/1.2 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-desc { margin-top: 4px; color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-actions { flex: none; display: flex; align-items: center; gap: 6px; }
-.model-act { min-width: 112px; height: 32px; }
-.model-act.tone-ok { color: var(--green); }
-.model-act.tone-accent { color: var(--cyan); }
+.model-act { min-width: 104px; }
+/* The host's word in capitals, set in sentence case. */
+.act-word { display: inline-block; text-transform: lowercase; }
+.act-word::first-letter { text-transform: uppercase; }
+.model-act.tone-accent, .model-act.tone-hi { color: var(--white); }
 .model-act.tone-muted { color: var(--muted); }
-/* A disabled action is a status word (ACTIVE, TOO BIG, LOGIN NEEDED), not a button. */
-.model-act:disabled { opacity: 1; cursor: default; border-color: transparent; background: transparent; box-shadow: none; }
+/* A disabled action is a status word (Active, Too big, Login needed), not a button: no glass, no lens. */
+.model-act:disabled {
+  opacity: 1; cursor: default; background: transparent; box-shadow: none; text-shadow: none;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+  justify-content: flex-end; padding-right: 4px;
+}
+.model-act:disabled::before { display: none; }
+.model-act:disabled.tone-ok { color: var(--cyan); }
+.model-act:disabled.tone-ok::after {
+  content: ""; order: -1; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--cyan); box-shadow: 0 0 6px rgba(79, 178, 255, 0.7);
+}
 .model-act:disabled.tone-muted { opacity: 0.85; }
+.model-remove { color: var(--muted); }
 .model-remove.is-confirming { color: var(--red-soft); background-color: rgba(255, 107, 129, 0.12); }
 
 /* A download's bar and the line under it (also under the search). */
 .progress { margin-top: 6px; min-width: 0; }
-.progress-track { position: relative; display: block; height: 4px; border-radius: 2px; background: rgba(36, 49, 74, 0.9); overflow: hidden; }
+.progress-track { position: relative; display: block; height: 4px; border-radius: 2px; background: rgba(173, 179, 217, 0.16); overflow: hidden; }
 .progress-text { margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fill-ok { background: var(--green); }
+.fill-ok { background: var(--cyan); }
+.fill-accent { background: var(--blue); }
 .fill-warn { background: var(--amber); }
 .fill-bad { background: var(--red); }
 .fill-muted { background: var(--muted); }
 
-/* ---- Voice stability and memory ---- */
-.chip-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-/* The chip in use (Set-ChipRow): raised fill, accent edge, bright text. */
-.btn-chip[aria-pressed="true"] {
-  color: var(--white);
-  background: linear-gradient(180deg, var(--glass-raised-a), var(--glass-raised-b));
-  border-color: rgba(94, 225, 255, 0.70);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+/* ---- Voice stability and memory: a name, a segmented pill track, and its word ---- */
+.set-line { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.set-line + .settings-hint + .set-line, .settings-hint + .set-line { margin-top: 12px; }
+.set-key { flex: none; width: 128px; color: var(--muted); font: 500 14px/1.3 var(--sans); }
+.set-line > .k-meta { min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-line > .btn { flex: none; margin-left: auto; }
+/* The track is a pill; each option is a pill in it; the one in use is clear glass (never pink). */
+.seg-track {
+  flex: none; display: inline-flex; align-items: center; gap: 2px;
+  padding: 3px; border-radius: var(--r-pill);
+  background: rgba(5, 6, 15, 0.45);
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.14);
 }
-.btn-chip[aria-pressed="true"]:focus-visible { box-shadow: var(--ring), inset 0 1px 0 rgba(255, 255, 255, 0.16); }
-.settings-hint { margin-top: 6px; }
+.seg-track .btn-chip {
+  height: 30px; padding: 0 14px;
+  background-color: transparent; box-shadow: none; color: var(--muted);
+  font: 500 13.5px/1 var(--sans);
+}
+.seg-track .btn-chip:hover:not(:disabled) { color: var(--white); background-color: rgba(150, 160, 255, 0.08); box-shadow: none; }
+.seg-track .btn-chip[aria-pressed="true"] {
+  color: var(--white); font-weight: 600;
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.02) 50%), rgba(150, 160, 255, 0.13);
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+.seg-track .btn-chip[aria-pressed="true"]:focus-visible, .seg-track .btn-chip:focus-visible {
+  box-shadow: var(--ring), inset 0 0 0 1px rgba(173, 179, 217, 0.3);
+}
+.settings-hint { margin-top: 6px; font-size: 12.5px; }
+.memory-head { display: flex; align-items: baseline; gap: 14px; margin-top: 12px; min-width: 0; }
+.memory-head > .k-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A button whose call is out, or one greyed out as not in the kit (aria-disabled, so it keeps focus and its
    hint still shows on hover): it looks as a disabled one does; its handler does nothing. */
 #panel-models .btn[aria-disabled="true"] { opacity: 0.45; cursor: default; }
 #panel-models .btn.is-locked, .hf-card.is-locked .hf-query, .hf-card.is-locked .hf-check { cursor: not-allowed; }
-.hf-card.is-locked .hf-query { opacity: 0.5; }
+.hf-card.is-locked .hf-query, #panel-models .hf-card.is-locked .hf-search .btn { opacity: 0.45; }
 .hf-card.is-locked .hf-check { opacity: 0.55; }
-.hairline { height: 1px; margin: 12px 0; border: 0; background: var(--hairline); }
-.memory-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; flex-wrap: wrap; }
-.idle-group { display: flex; align-items: center; gap: 8px; }
-.idle-group .chip-row { margin-top: 0; gap: 6px; }
-.idle-label { color: var(--text); }
+.hf-card.is-locked .models-title, .hf-card.is-locked .hf-where, .hf-card.is-locked .hf-hardware { opacity: 0.6; }
 
 /* ---- Find more voices ---- */
-.hf-hardware { margin-top: 4px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.hf-where { color: var(--faint); }
+.hf-hardware { margin-top: 4px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .hf-search { display: flex; gap: 8px; margin-top: 10px; }
 .hf-query { flex: 1; min-width: 0; }
 .hf-query::-webkit-search-cancel-button { filter: grayscale(1) brightness(1.6); cursor: pointer; }
@@ -117,37 +169,46 @@
 .hf-results { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .hf-results:empty { display: none; }
 .hf-row { display: flex; align-items: center; gap: 12px; padding: 8px 12px; }
-.hf-row.is-active { border-color: rgba(79, 216, 160, 0.70); }
+.hf-row.is-active {
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02) 45%), rgba(150, 160, 255, 0.08);
+  border-color: rgba(173, 179, 217, 0.26);
+}
 .hf-main { flex: 1; min-width: 0; }
-.hf-top { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
-.hf-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--white); font: 700 13px/1.3 var(--display); letter-spacing: 0.02em; }
+.hf-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.hf-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--white); font: 600 14px/1.3 var(--display); }
 .hf-fit { flex: none; }
-.hf-meta { margin-top: 3px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.hf-fit.tone-ok, .hf-fit.tone-accent { color: var(--cyan); }
+.hf-fit.tone-warn { color: var(--amber); }
+.hf-fit.tone-bad { color: var(--red-soft); }
+.hf-fit.tone-muted { color: var(--muted); }
+.hf-meta { margin-top: 3px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .hf-note { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hf-act { flex: none; min-width: 104px; height: 32px; }
-.hf-act.tone-ok { color: var(--green); }
-.hf-act.tone-accent { color: var(--cyan); }
+.hf-act { flex: none; min-width: 104px; }
+.hf-act.tone-ok { color: var(--cyan); }
+.hf-act.tone-accent { color: var(--white); }
 .hf-act.tone-warn { color: var(--amber); }
 .hf-act.tone-muted { color: var(--muted); }
-.hf-act:disabled { opacity: 1; cursor: default; border-color: transparent; background: transparent; box-shadow: none; }
-.hf-foot { margin-top: 4px; line-height: 16px; }
-.reference-note { line-height: 16px; }
+.hf-act:disabled { opacity: 1; cursor: default; background: transparent; box-shadow: none; text-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.hf-act:disabled::before { display: none; }
+.hf-foot { margin-top: 6px; line-height: 1.45; }
+.reference-note { line-height: 1.45; }
 
-/* ---- The frame's live strip: CPU, GPU and the loaded model, one line, on every tab ---- */
+/* ---- The frame's live strip: CPU, GPU and the loaded model, one line of plain muted mono (no capitals) ---- */
 .sys-stats .stat { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; flex: none; }
-.sys-stats .stat-k { color: var(--muted); font: 700 10px/1 var(--display); letter-spacing: 0.14em; text-transform: uppercase; }
-.sys-stats .stat-v { color: var(--text); font: 400 11px/1 var(--mono); white-space: pre; }
+.sys-stats .stat-k { color: var(--muted); font: 400 12.5px/1 var(--mono); letter-spacing: 0; text-transform: none; }
+.sys-stats .stat-v { color: var(--muted); font: 400 12.5px/1 var(--mono); white-space: pre; }
 .sys-stats .stat-model { flex: 0 1 auto; align-items: center; gap: 6px; overflow: hidden; }
 .sys-stats .stat-model .stat-v { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sys-stats .stat-model[data-state="none"] .stat-v, .sys-stats .stat-model[data-state="checking"] .stat-v { color: var(--muted); }
+.sys-stats .stat-model[data-state="none"] .stat-v, .sys-stats .stat-model[data-state="checking"] .stat-v { color: var(--faint); }
 .sys-stats .stat-model[data-state="offline"] .stat-v { color: var(--red-soft); }
 .sys-stats .model-dot { width: 6px; height: 6px; }
 @media (prefers-reduced-motion: reduce) { .meter-fill, .progress-fill { transition: none; } }
 
-/* High contrast: the bars keep a fill, and the chip in use reads as selected (as the tabs do). */
+/* High contrast: the bars keep a fill, and the option in use reads as selected. */
 @media (forced-colors: active) {
   .meter-fill, .progress-fill { forced-color-adjust: none; background: Highlight; }
   .meter-bar, .progress-track { border: 1px solid CanvasText; }
-  .btn-chip[aria-pressed="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; border-color: SelectedItem; }
+  .seg-track .btn-chip[aria-pressed="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; }
+  .model-card[data-state="active"] { outline: 1px solid CanvasText; }
   .model-dot { forced-color-adjust: none; border: 1px solid CanvasText; }
 }

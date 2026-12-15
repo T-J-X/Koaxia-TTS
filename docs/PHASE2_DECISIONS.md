@@ -301,6 +301,17 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   owner picks. The rename (app, exe, tray, installer, docs) is built with the redesign; the SAPI voice and settings keep
   working across the rename.
 
+- **2026-12-15. Alpha 0.13.2 ships now; SoVITS later.** Owner: "Yes do this Sovits is a two day away thing the
+  redesign will include all of 0.13.2 happening now". 0.13.2 (LuxTTS clause streaming, R2 pipe off by default, the tray
+  says TTS server, tab headers) was published from `main` 02eb861 (phase d12fff1). The owner's SoVITS v2 Pro comes in a
+  later alpha; the redesign builds on 0.13.2.
+
+- **2026-12-15. Redesign direction A "Stage", brand Koaxia TTS, update progress bar.** The owner chose direction A
+  "Stage" with the design team (final mock-up and spec in `docs/REDESIGN.md`) and said "I just want the full redesign
+  finished to perfection". Then: "The progress bar you made looked good , Koaxia TTS is final". The name players see is
+  Koaxia TTS (the exe file, folders, registry, tasks and SAPI voice keep their names so updates are safe); the update
+  banner shows real download progress. Mature hero art never goes in the repo or the public kit.
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.

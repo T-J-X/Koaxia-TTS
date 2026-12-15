@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>True Kafka TTS by TJX - Setup Guide</title>
+<title>Koaxia TTS by TJX - Setup Guide</title>
 <link rel="icon" href="assets/kafka_app.ico">
 <script>document.documentElement.className = 'js';</script>
 <style>
@@ -799,7 +799,7 @@
 
       <div class="pane-main">
         <p class="kicker">POWERED BY QWEN3-TTS 1.7B &middot; CUSTOM RUST SAPI-5 BRIDGE</p>
-        <h1 class="title">TRUE KAFKA TTS</h1>
+        <h1 class="title">KOAXIA TTS</h1>
         <div class="wave-rule" aria-hidden="true">
           <div class="bar-line"></div>
           <svg viewBox="0 0 150 22" xmlns="http://www.w3.org/2000/svg" focusable="false">
@@ -875,7 +875,7 @@
         <div class="name-row">
           <label for="guideNameInput">YOUR NAME:</label>
           <input id="guideNameInput" class="name-input" type="text" value="" placeholder="Your name" autocomplete="off" spellcheck="false">
-          <span class="name-hint">(updates preview &mdash; edit permanently inside True Kafka TTS)</span>
+          <span class="name-hint">(updates preview &mdash; edit permanently inside Koaxia TTS)</span>
         </div>
       </div>
     </section>
@@ -930,7 +930,7 @@
   <!-- 01: WOW SETUP -->
   <section class="panel is-active" id="panel-wow" role="tabpanel" aria-labelledby="tab-wow" tabindex="0">
     <div class="sec-head">
-      <h2>Using True Kafka TTS with Spoken Players - Chat TTS</h2>
+      <h2>Using Koaxia TTS with Spoken Players - Chat TTS</h2>
       <span class="sec-tag">WORLD OF WARCRAFT QUICKSTART</span>
     </div>
     <ol class="grid-4">
@@ -942,7 +942,7 @@
       <li class="card glass">
         <div class="step-num" aria-hidden="true">02</div>
         <h3>Voicepack &amp; New Installs</h3>
-        <p>Using the <a href="https://spokenplayers.sahnet.ee" target="_blank" rel="noopener">Spoken Players Voicepack</a> for other races? Install it <em>before</em> True Kafka TTS &mdash; and if you ever do a fresh install or update of the Voicepack later, simply re-run the <strong>True Kafka TTS</strong> installer once after so Kafka stays registered.</p>
+        <p>Using the <a href="https://spokenplayers.sahnet.ee" target="_blank" rel="noopener">Spoken Players Voicepack</a> for other races? Install it <em>before</em> Koaxia TTS &mdash; and if you ever do a fresh install or update of the Voicepack later, simply re-run the <strong>Koaxia TTS</strong> installer once after so Kafka stays registered.</p>
       </li>
       <li class="card glass">
         <div class="step-num" aria-hidden="true">03</div>
@@ -977,7 +977,7 @@
     <div class="diagram glass" id="diagram">
       <!-- wide layout -->
       <svg class="dg dg-wide" viewBox="0 0 940 272" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="dgTitleW dgDescW">
-        <title id="dgTitleW">True Kafka TTS architecture diagram</title>
+        <title id="dgTitleW">Koaxia TTS architecture diagram</title>
         <desc id="dgDescW">World of Warcraft with the Spoken Players addon speaks through 64-bit SAPI 5 into kafka_sapi.dll, the Rust bridge. The bridge streams over HTTP on port 41729 to the TTS server, which runs tier 1, Qwen3-TTS 1.7B on the NVIDIA GPU, and tier 2, Kafka Piper ONNX on the CPU. If the server is down for more than 6 seconds the bridge speaks with tier 3, the Windows or Voicepack backup voice, and wakes the server.</desc>
         <defs>
           <linearGradient id="dgBridgeW" x1="0" y1="0" x2="1" y2="1">
@@ -1052,7 +1052,7 @@
 
       <!-- tall layout for narrow windows -->
       <svg class="dg dg-tall" viewBox="0 0 360 644" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="dgTitleT dgDescT">
-        <title id="dgTitleT">True Kafka TTS architecture diagram</title>
+        <title id="dgTitleT">Koaxia TTS architecture diagram</title>
         <desc id="dgDescT">World of Warcraft with the Spoken Players addon speaks through 64-bit SAPI 5 into kafka_sapi.dll, the Rust bridge. The bridge streams over HTTP on port 41729 to the TTS server, which runs tier 1, Qwen3-TTS 1.7B on the NVIDIA GPU, and tier 2, Kafka Piper ONNX on the CPU. If the server is down for more than 6 seconds the bridge speaks with tier 3, the Windows or Voicepack backup voice, and wakes the server.</desc>
         <defs>
           <linearGradient id="dgBridgeT" x1="0" y1="0" x2="1" y2="1">
@@ -1143,18 +1143,19 @@
     <div class="grid-2">
       <div class="card glass">
         <h3>Per-PC Authenticode Signing</h3>
-        <p>WoW silently mutes unsigned SAPI engines. During install, True Kafka TTS creates a unique RSA-3072 SHA-256 certificate for <em>this PC only</em>, trusts it in <strong>Trusted Root</strong> and <strong>Trusted Publishers</strong>, signs <code>kafka_sapi.dll</code>, the app (<code>True Kafka TTS.exe</code>) and the PowerShell helper scripts, then <strong>deletes the private key immediately</strong>.</p>
+        <p>WoW silently mutes unsigned SAPI engines. During install, Koaxia TTS creates a unique RSA-3072 SHA-256 certificate for <em>this PC only</em>, trusts it in <strong>Trusted Root</strong> and <strong>Trusted Publishers</strong>, signs <code>kafka_sapi.dll</code>, the app (<code>True Kafka TTS.exe</code>) and the PowerShell helper scripts, then <strong>deletes the private key immediately</strong>.</p>
       </div>
       <div class="card glass">
         <h3>Starts at Logon, Waits in the Tray</h3>
-        <p>When you sign in to Windows, <strong>True Kafka TTS</strong> starts hidden in the tray and makes sure the TTS server is running (Piper is ready in &lt;1 s while the GPU model warms up). Kafka's avatar icon sits by your clock: <strong>Red</strong> when offline, <strong>Amber</strong> for Piper fallback, and <strong>Blue-violet</strong> when the full neural voice is live. The scheduled task <strong>KafkaTTS Tray</strong> runs <code>True Kafka TTS.exe --minimized</code>; the server's task (<strong>KafkaTTS Server</strong>) has no trigger and only runs on demand.</p>
+        <p>When you sign in to Windows, <strong>Koaxia TTS</strong> starts hidden in the tray and makes sure the TTS server is running (Piper is ready in &lt;1 s while the GPU model warms up). Kafka's avatar icon sits by your clock: <strong>Red</strong> when offline, <strong>Amber</strong> for Piper fallback, and <strong>Blue-violet</strong> when the full neural voice is live. The scheduled task <strong>KafkaTTS Tray</strong> runs <code>True Kafka TTS.exe --minimized</code>; the server's task (<strong>KafkaTTS Server</strong>) has no trigger and only runs on demand.</p>
       </div>
     </div>
 
     <div class="card glass stack">
-      <h3>One App: True Kafka TTS Is the Window and the Tray Icon</h3>
-      <p><strong>True Kafka TTS</strong> is <strong>one app</strong>: its main window and its tray icon by the clock are the same program (there is no separate tray program). Since <strong>Alpha 0.13.0</strong> it is <code>True Kafka TTS.exe</code>, a native Rust program (Tauri 2) whose window is drawn by Microsoft Edge WebView2; it replaces the old PowerShell window with the same four tabs (<strong>Voice</strong>, <strong>WoW</strong>, <strong>Health</strong>, <strong>Models</strong>) and the same look. Left-click the tray icon or the <strong>True Kafka TTS</strong> Start menu entry (<strong>Kafka voice</strong> folder) to open it; opening it also starts the TTS server if it is not running. In its window you can test any sentence live through the real Rust SAPI bridge (<code>Enter</code> to speak, <code>Up</code> arrow to recall your last line, <code>Esc</code> to stop), change your greeting name without admin prompts, copy <code>/sp</code> in one click, pick and download voice models, and inspect all 6 live Windows SAPI &amp; certificate trust checks.</p>
-      <p>Closing the window with <strong>X</strong> only hides it to the tray; Kafka keeps talking. Right-click the tray icon for the menu: <strong>Open True Kafka TTS</strong>, <strong>Test voice</strong>, <strong>Start TTS server</strong> (<strong>Restart TTS server</strong> while it runs), <strong>Free VRAM now</strong>, <strong>Check for updates</strong>, <strong>Run Kafka Doctor</strong>, <strong>Open logs folder</strong> and <strong>Quit True Kafka TTS</strong>. Quit exits the app <em>and</em> stops the TTS server and the model worker: nothing is left in Task Manager and the VRAM is freed. Until you open True Kafka TTS again nothing starts the TTS server, so WoW uses the backup voice. If WoW is running, the app asks before quitting (tick <strong>Don't ask again</strong> to skip that question next time).</p>
+      <h3>One App: Koaxia TTS Is the Window and the Tray Icon</h3>
+      <p>Koaxia TTS is the new name of <strong>True Kafka TTS</strong>. Its program file (<code>True Kafka TTS.exe</code>), Start menu entry, install folder, settings and the voice <strong>Spoken Players Kafka</strong> keep their old names, so WoW and updates keep working.</p>
+      <p><strong>Koaxia TTS</strong> is <strong>one app</strong>: its main window and its tray icon by the clock are the same program (there is no separate tray program). Since <strong>Alpha 0.13.0</strong> it is <code>True Kafka TTS.exe</code>, a native Rust program (Tauri 2) whose window is drawn by Microsoft Edge WebView2; it replaces the old PowerShell window with the same four tabs (<strong>Voice</strong>, <strong>WoW</strong>, <strong>Health</strong>, <strong>Models</strong>) and the same look. Left-click the tray icon or the <strong>True Kafka TTS</strong> Start menu entry (<strong>Kafka voice</strong> folder) to open it; opening it also starts the TTS server if it is not running. In its window you can test any sentence live through the real Rust SAPI bridge (<code>Enter</code> to speak, <code>Up</code> arrow to recall your last line, <code>Esc</code> to stop), change your greeting name without admin prompts, copy <code>/sp</code> in one click, pick and download voice models, and inspect all 6 live Windows SAPI &amp; certificate trust checks.</p>
+      <p>Closing the window with <strong>X</strong> only hides it to the tray; Kafka keeps talking. Right-click the tray icon for the menu: <strong>Open Koaxia TTS</strong>, <strong>Test voice</strong>, <strong>Start TTS server</strong> (<strong>Restart TTS server</strong> while it runs), <strong>Free VRAM now</strong>, <strong>Check for updates</strong>, <strong>Run Kafka Doctor</strong>, <strong>Open logs folder</strong> and <strong>Quit Koaxia TTS</strong>. Quit exits the app <em>and</em> stops the TTS server and the model worker: nothing is left in Task Manager and the VRAM is freed. Until you open Koaxia TTS again nothing starts the TTS server, so WoW uses the backup voice. If WoW is running, the app asks before quitting (tick <strong>Don't ask again</strong> to skip that question next time).</p>
     </div>
 
     <div class="grid-2 stack">
@@ -1164,7 +1165,7 @@
       </div>
       <div class="card glass">
         <h3>Clean Reinstall &amp; WebView2</h3>
-        <p>Every install and update first closes True Kafka TTS, then removes what earlier kits left (found by task name, process and shortcut name): the old PowerShell window and Python tray, the server, both scheduled tasks, old shortcuts, the voice's registration (made fresh) and the old code. It <strong>keeps</strong> your downloaded voice models, your name and settings, your <code>lexicon.txt</code> edits and the logs. The window needs the <strong>Microsoft Edge WebView2 Runtime</strong> (built into Windows 11 and most Windows 10 PCs); if it is missing the installer offers it. The voice in WoW works without it; <a href="https://go.microsoft.com/fwlink/p/?LinkId=2124703" target="_blank" rel="noopener">install the runtime</a> and open True Kafka TTS again.</p>
+        <p>Every install and update first closes Koaxia TTS, then removes what earlier kits left (found by task name, process and shortcut name): the old PowerShell window and Python tray, the server, both scheduled tasks, old shortcuts, the voice's registration (made fresh) and the old code. It <strong>keeps</strong> your downloaded voice models, your name and settings, your <code>lexicon.txt</code> edits and the logs. The window needs the <strong>Microsoft Edge WebView2 Runtime</strong> (built into Windows 11 and most Windows 10 PCs); if it is missing the installer offers it. The voice in WoW works without it; <a href="https://go.microsoft.com/fwlink/p/?LinkId=2124703" target="_blank" rel="noopener">install the runtime</a> and open Koaxia TTS again.</p>
       </div>
     </div>
 
@@ -1220,7 +1221,7 @@
         </div>
       </div>
     </div>
-    <p>To check what WoW does with the voice without the game, open True Kafka TTS &rarr; <strong>Health</strong> &rarr; <strong>Simulate WoW</strong>. Or paste this into PowerShell:</p>
+    <p>To check what WoW does with the voice without the game, open Koaxia TTS &rarr; <strong>Health</strong> &rarr; <strong>Simulate WoW</strong>. Or paste this into PowerShell:</p>
     <div class="cmd glass">
       <span class="cmd-label">WoW simulator</span>
       <code class="cmd-text">powershell -ExecutionPolicy Bypass -File "C:\Program Files\KafkaTTS\simulate-wow.ps1"</code>
@@ -1237,7 +1238,7 @@
     <div class="grid-2">
       <div class="card glass">
         <h3>Find More Voices (Hugging Face)</h3>
-        <p>Open True Kafka TTS &rarr; <strong>Models</strong> &rarr; <strong>Find more voices</strong> to search Hugging Face for text-to-speech models. The panel shows your GPU, VRAM, CPU and RAM, and gives every result a fit badge: <strong>Runs great</strong>, <strong>Runs</strong>, <strong>Too big</strong> or <strong>Needs login</strong>. Downloads show their progress and can be cancelled at any time.</p>
+        <p>Open Koaxia TTS &rarr; <strong>Models</strong> &rarr; <strong>Find more voices</strong> to search Hugging Face for text-to-speech models. The panel shows your GPU, VRAM, CPU and RAM, and gives every result a fit badge: <strong>Runs great</strong>, <strong>Runs</strong>, <strong>Too big</strong> or <strong>Needs login</strong>. Downloads show their progress and can be cancelled at any time.</p>
       </div>
       <div class="card glass">
         <h3>What Can Be Used</h3>
@@ -1265,7 +1266,7 @@
   </section>
 
   <footer>
-    <span>TRUE KAFKA TTS &middot; ALPHA &middot; BY TJX &middot; QWEN3-TTS + PIPER CPU FALLBACK</span>
+    <span>KOAXIA TTS &middot; ALPHA &middot; BY TJX &middot; QWEN3-TTS + PIPER CPU FALLBACK</span>
     <span><a href="https://github.com/T-J-X/True-Kafka-TTS" target="_blank" rel="noopener">https://github.com/T-J-X/True-Kafka-TTS</a></span>
   </footer>
 
@@ -1619,7 +1620,7 @@
   function renderOffline() {
     var who = guidePlayerName || 'there';
     setState('red', 'OFFLINE', false, 'backup');
-    setText(statusTitle, 'TTS server not running yet (open True Kafka TTS, or right-click its tray icon -> Start TTS server)');
+    setText(statusTitle, 'TTS server not running yet (open Koaxia TTS, or right-click its tray icon -> Start TTS server)');
     setText(statusQuote, '"Hi ' + who + ', the TTS server is not running yet. It needs a quick start from the Kafka tray icon or a check with Kafka Doctor."');
     hideEta();
     setText($('mVoice'), 'BACKUP');

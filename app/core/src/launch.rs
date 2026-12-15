@@ -31,19 +31,24 @@ pub const PYVENV_LAUNCHER: &str = "__PYVENV_LAUNCHER__";
 /// Microsoft's Evergreen WebView2 setup (`$WebView2Bootstrapper` in `common.ps1`): the window needs the runtime.
 pub const WEBVIEW2_BOOTSTRAPPER: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 
+/// The Start menu folder the installer puts the app's shortcut in (`$StartMenuFolderName` in `common.ps1`).
+pub const START_MENU_FOLDER: &str = "Kafka voice";
+
 /// What the player is told when the window cannot be made (the WebView2 Runtime missing or broken), in the
-/// installer's words. With a tray icon the app stays there; without one it closes.
+/// installer's words. With a tray icon the app stays there; without one it closes. It names the Start menu
+/// folder, not the shortcut: the installer names the shortcut, and kept its old name through the rename.
 pub fn window_failed_text(stays_in_tray: bool) -> String {
+    let name = crate::PRODUCT_NAME;
     let then = if stays_in_tray {
-        "True Kafka TTS stays in the tray"
+        "stays in the tray"
     } else {
-        "True Kafka TTS closes now"
+        "closes now"
     };
     format!(
-        "True Kafka TTS cannot open its window: the Microsoft Edge WebView2 Runtime is missing or broken. \
-         The voice in WoW works without it, and {then}.\n\n\
-         Install the runtime from {WEBVIEW2_BOOTSTRAPPER} (Microsoft's Evergreen setup), then open True Kafka \
-         TTS again from the Start menu."
+        "{name} cannot open its window: the Microsoft Edge WebView2 Runtime is missing or broken. \
+         The voice in WoW works without it, and {name} {then}.\n\n\
+         Install the runtime from {WEBVIEW2_BOOTSTRAPPER} (Microsoft's Evergreen setup), then open {name} again \
+         from the Start menu ({START_MENU_FOLDER})."
     )
 }
 
@@ -346,9 +351,14 @@ mod tests {
             assert!(text.contains("WebView2 Runtime"));
             assert!(text.contains(WEBVIEW2_BOOTSTRAPPER));
             assert!(text.contains("The voice in WoW works without it"));
+            assert!(text.starts_with("Koaxia TTS cannot open its window"), "{text}");
+            assert!(
+                text.ends_with("then open Koaxia TTS again from the Start menu (Kafka voice)."),
+                "{text}"
+            );
         }
-        assert!(window_failed_text(true).contains("stays in the tray"));
-        assert!(window_failed_text(false).contains("closes now"));
+        assert!(window_failed_text(true).contains("and Koaxia TTS stays in the tray"));
+        assert!(window_failed_text(false).contains("and Koaxia TTS closes now"));
     }
     use std::collections::BTreeMap;
 

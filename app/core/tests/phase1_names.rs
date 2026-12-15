@@ -22,6 +22,7 @@ fn the_names_match_common_ps1() {
         format!("$TaskName = '{}'", launch::SERVER_TASK),
         format!("$SettingsKey = 'HKLM:\\{}'", launch::SETTINGS_KEY),
         format!("$WebView2Bootstrapper = '{}'", launch::WEBVIEW2_BOOTSTRAPPER),
+        format!("$StartMenuFolderName = '{}'", launch::START_MENU_FOLDER),
     ] {
         assert!(common.contains(&line), "install/common.ps1 has no line `{line}`");
     }
