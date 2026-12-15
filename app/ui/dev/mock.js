@@ -97,10 +97,10 @@ const THUMB = '3F9A1C27B04E58D6A2C19E7F40B35D8C6E21A09B';
 function voiceChecks(broken) {
   const name = registry.voiceName;
   const rows = [
-    ['Voice registered for WoW (64-bit)', `'${name}' (${registry.tokenKey})`],
-    ['Kafka voice engine (kafka_sapi.dll)', 'C:\\Program Files\\KafkaTTS\\kafka_sapi.dll'],
-    ['Voice engine signature valid', 'Valid, CN=Kafka TTS Local Signing'],
-    ['This PC trusts the voice's signature', `certificate ${THUMB} in Trusted Root and Trusted Publishers`],
+    ['64-bit SAPI registered (WoW)', `'${name}' (${registry.tokenKey})`],
+    ['Rust COM engine (kafka_sapi.dll)', 'C:\\Program Files\\KafkaTTS\\kafka_sapi.dll'],
+    ['Authenticode signature valid', 'Valid, CN=Kafka TTS Local Signing'],
+    ['Per-PC signing cert trusted', `certificate ${THUMB} in Trusted Root and Trusted Publishers`],
     [`Windows lists '${name}'`, `as '${name}', one of 4 voices`],
     ['WoW allowed to list voices', 'no Wine key'],
   ];
@@ -112,7 +112,7 @@ function voiceChecks(broken) {
     ? { text: 'All 6 checks passed', tone: 'ok', passed }
     : { text: `${passed} of 6 checks passed. Run Kafka Doctor.`, tone: 'warn', passed };
   const arrow = '→';
-  const pipeline = `Spoken Players ${arrow} Windows voice (SAPI 5) ${arrow} kafka_sapi.dll ${arrow} TTS server on port ${APP_INFO.port} (Qwen3-TTS or LuxTTS, Piper backup)`;
+  const pipeline = `Spoken Players ${arrow} 64-bit SAPI 5 ${arrow} signed kafka_sapi.dll ${arrow} 127.0.0.1:${APP_INFO.port} (Qwen / Piper)`;
   return { checks, summary, pipeline };
 }
 const CHECKS = {
@@ -233,7 +233,7 @@ const ANSWERS = {
     const online = state !== 'offline';
     const items = [
       ['open', 'Open True Kafka TTS'], ['test_voice', 'Test voice'],
-      ['server', online ? 'Restart TTS server' : 'Start TTS server'], ['free_vram', 'Free VRAM now'],
+      ['server', online ? 'Restart server' : 'Start server'], ['free_vram', 'Free VRAM now'],
       ['check_updates', 'Check for updates'], ['doctor', 'Run Kafka Doctor'], ['logs', 'Open logs folder'],
       ['quit', 'Quit True Kafka TTS'],
     ].map(([id, label]) => ({ id, label, strong: id === 'open', rule_before: id === 'quit' }));

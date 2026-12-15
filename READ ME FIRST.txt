@@ -104,9 +104,9 @@ hidden):
                 and her Piper backup voice speaks meanwhile;
    red          the TTS server is not running, or WoW could not use the voice:
                 hover over it or right-click it to see why.
-Right-click it for the menu: Open True Kafka TTS, Test voice, Start (or
-Restart) TTS server, Free VRAM now, Check for updates, Run Kafka Doctor,
-Open logs folder, Quit True Kafka TTS.
+Right-click it for the menu: Open, Test voice, Start or Restart server, Free
+VRAM now, Check for updates, Run Kafka Doctor, Open logs folder, Quit True
+Kafka TTS.
 
 Quit closes True Kafka TTS AND stops the TTS server and the model:
 nothing stays in Task Manager and the graphics memory is freed. Until you
@@ -200,7 +200,7 @@ and app.log is True Kafka TTS's own.
   tray icon says which; wait for it to turn blue-violet, or run Kafka Doctor.
 - Windows backup voice instead of Kafka: the TTS server is not running (or you
   quit True Kafka TTS). Open True Kafka TTS from the Start menu, or
-  right-click the tray icon > Start TTS server. server.log says why.
+  right-click the tray icon > Start server. server.log says why.
 - Voice missing in WoW even after restarting it: run Kafka Doctor. It also
   finds the registry key some game tools add (HKEY_CURRENT_USER\Software\Wine)
   that makes WoW hide every Windows voice, and offers to remove it.

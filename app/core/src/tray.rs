@@ -60,13 +60,13 @@ impl TrayItem {
         TrayItem::Quit,
     ];
 
-    /// The item's words; the TTS server item says Start while no server answers.
+    /// The item's words; the server item says Start while no server answers.
     pub fn label(self, server_online: bool) -> &'static str {
         match self {
             TrayItem::Open => "Open True Kafka TTS",
             TrayItem::TestVoice => "Test voice",
-            TrayItem::Server if server_online => "Restart TTS server",
-            TrayItem::Server => "Start TTS server",
+            TrayItem::Server if server_online => "Restart server",
+            TrayItem::Server => "Start server",
             TrayItem::FreeVram => "Free VRAM now",
             TrayItem::CheckUpdates => "Check for updates",
             TrayItem::Doctor => "Run Kafka Doctor",
@@ -237,7 +237,7 @@ mod tests {
             [
                 "Open True Kafka TTS",
                 "Test voice",
-                "Restart TTS server",
+                "Restart server",
                 "Free VRAM now",
                 "Check for updates",
                 "Run Kafka Doctor",
@@ -245,7 +245,7 @@ mod tests {
                 "Quit True Kafka TTS"
             ]
         );
-        assert_eq!(menu_items(false)[2].label, "Start TTS server");
+        assert_eq!(menu_items(false)[2].label, "Start server");
         let items = menu_items(true);
         assert!(items[0].strong && items.iter().filter(|i| i.strong).count() == 1);
         let ruled: Vec<_> = items.iter().filter(|i| i.rule_before).map(|i| i.id).collect();

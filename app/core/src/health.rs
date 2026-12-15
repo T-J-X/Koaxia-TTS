@@ -46,7 +46,7 @@ pub struct LiveStatus {
     /// `checking` before the first answer.
     pub state: String,
     pub state_line: String,
-    /// "GPU 37  ·  Piper 4", with "  ·  Cache 5" when there were cache hits.
+    /// "Qwen 37  ·  Piper 4", with "  ·  Cache 5" when there were cache hits.
     pub stats_line: String,
     pub qwen_lines: String,
     pub piper_lines: String,
@@ -80,7 +80,7 @@ pub fn checking(who: &str) -> LiveStatus {
         colour: StateColour::Grey,
         state: "checking".into(),
         state_line: "Checking TTS server...".into(),
-        stats_line: format!("GPU 0  {DOT}  Piper 0"),
+        stats_line: format!("Qwen 0  {DOT}  Piper 0"),
         qwen_lines: "0".into(),
         piper_lines: "0".into(),
         cache_hits: 0,
@@ -148,7 +148,7 @@ pub fn live_status(health: Option<&Value>, port: u16, who: &str) -> LiveStatus {
             state_line = format!("{model} Resting  {DOT}  VRAM free, the next line wakes it");
         } else if text(h.get("voice")).eq_ignore_ascii_case("piper") {
             colour = StateColour::Amber;
-            state_line = "Piper Backup Active".into();
+            state_line = "Kafka Piper CPU Backup Active".into();
         } else {
             let err = match h.get("error").filter(|v| truthy(v)) {
                 Some(e) => text(Some(e)),
@@ -163,7 +163,7 @@ pub fn live_status(health: Option<&Value>, port: u16, who: &str) -> LiveStatus {
         .and_then(number)
         .map(|n| n.round_ties_even() as i64)
         .unwrap_or(0);
-    let mut stats_line = format!("GPU {qwen_lines}  {DOT}  Piper {piper_lines}");
+    let mut stats_line = format!("Qwen {qwen_lines}  {DOT}  Piper {piper_lines}");
     if cache_hits > 0 {
         stats_line += &format!("  {DOT}  Cache {cache_hits}");
     }
@@ -185,7 +185,7 @@ pub fn live_status(health: Option<&Value>, port: u16, who: &str) -> LiveStatus {
 }
 
 /// `Invoke-SpeakLine`: the voice that will say a test line. With no server the bridge's backup voice speaks
-/// (red); a ready server speaks with its model (the WPF app always said "GPU 1.7B"; here the loaded model
+/// (red); a ready server speaks with its model (the WPF app always said "Qwen 1.7B"; here the loaded model
 /// is named when `/health` names it); Piper speaks while the model loads, rests or failed (amber). A server
 /// with no voice names none (grey; the WPF app showed its accent colour).
 pub fn speaker(health: Option<&Value>) -> Speaker {
@@ -536,7 +536,7 @@ mod tests {
         assert_eq!(s.colour, StateColour::Red);
         assert_eq!(s.state, "offline");
         assert_eq!(s.state_line, "TTS server offline (port 41729)");
-        assert_eq!(s.stats_line, "GPU 0  \u{b7}  Piper 0");
+        assert_eq!(s.stats_line, "Qwen 0  \u{b7}  Piper 0");
         assert_eq!(s.server_button, "Start");
         assert!(!s.online);
         assert_eq!(s.tray_tip, "True Kafka TTS: the TTS server is off");
@@ -556,7 +556,7 @@ mod tests {
         assert_eq!(s.colour, StateColour::Green);
         assert_eq!(s.colour.theme_key(), "ThemeAccent");
         assert_eq!(s.state_line, "Qwen3-TTS 1.7B Ready  \u{b7}  1.7x realtime");
-        assert_eq!(s.stats_line, "GPU 18  \u{b7}  Piper 1  \u{b7}  Cache 5");
+        assert_eq!(s.stats_line, "Qwen 18  \u{b7}  Piper 1  \u{b7}  Cache 5");
         assert_eq!(s.server_button, "Restart");
         assert_eq!(s.tray_tip, "True Kafka TTS: Kafka is ready");
         assert!(s.greeting.starts_with("Hi Player, I've been waiting for you."));
@@ -597,7 +597,7 @@ mod tests {
             s.state_line,
             "Piper Backup Active  \u{b7}  Loading Qwen3-TTS 1.7B (less than a minute)"
         );
-        assert_eq!(s.stats_line, "GPU 0  \u{b7}  Piper 2");
+        assert_eq!(s.stats_line, "Qwen 0  \u{b7}  Piper 2");
         assert_eq!(s.tray_tip, "True Kafka TTS: Kafka's Piper backup speaks");
         assert_eq!(
             s.greeting,
@@ -642,8 +642,8 @@ mod tests {
             "voice": "piper", "lines_by_voice": {"qwen": 0, "piper": 9}}),
         );
         assert_eq!(s.colour, StateColour::Amber);
-        assert_eq!(s.state_line, "Piper Backup Active");
-        assert_eq!(s.stats_line, "GPU 0  \u{b7}  Piper 9");
+        assert_eq!(s.state_line, "Kafka Piper CPU Backup Active");
+        assert_eq!(s.stats_line, "Qwen 0  \u{b7}  Piper 9");
         assert_eq!(
             s.greeting,
             "Hi Player, take your time, relax, and the TTS server will be on in about 1 minute."
@@ -681,19 +681,19 @@ mod tests {
         // lines_by_voice wins; without it, lines are Qwen's.
         assert_eq!(
             status(json!({"state": "ready", "lines": 7})).stats_line,
-            "GPU 7  \u{b7}  Piper 0"
+            "Qwen 7  \u{b7}  Piper 0"
         );
         assert_eq!(
             status(json!({"state": "ready", "lines": 7, "lines_by_voice": {"piper": 3}})).stats_line,
-            "GPU 0  \u{b7}  Piper 3"
+            "Qwen 0  \u{b7}  Piper 3"
         );
         assert_eq!(
             status(json!({"state": "ready", "lines": 7, "lines_by_voice": null})).stats_line,
-            "GPU 7  \u{b7}  Piper 0"
+            "Qwen 7  \u{b7}  Piper 0"
         );
         assert_eq!(
             status(json!({"state": "ready", "cache_hits": 0})).stats_line,
-            "GPU 0  \u{b7}  Piper 0"
+            "Qwen 0  \u{b7}  Piper 0"
         );
     }
 
