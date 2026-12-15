@@ -471,7 +471,7 @@ APP_MUTEX = "Local\\KafkaTTS-App"   # common.ps1 $AppMutexName: True Kafka TTS (
 
 
 def app_running() -> bool:
-    """True Kafka TTS is one app with its tray icon built in (Alpha 0.13 on): this icon would be a second one."""
+    """True Kafka TTS is one app with its tray icon built in (Alpha 0.12.3 on): this icon would be a second one."""
     if sys.platform != "win32":
         return False
     import ctypes

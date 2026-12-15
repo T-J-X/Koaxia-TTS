@@ -64,7 +64,7 @@ param(
     [string]$InstallDir,
     [string]$Speaker = 'kafka',
     [string]$VoiceName = 'Spoken Players Kafka',
-    [string]$PlayerName = 'Louie',
+    [string]$PlayerName = '',
     [int]$Port = 41729,
     [string]$Python,
     [string]$TorchIndex = 'https://download.pytorch.org/whl/cu128',
@@ -85,8 +85,14 @@ $Kit = Split-Path $PSScriptRoot -Parent
 if (-not $InstallDir) { $InstallDir = Join-Path $env:ProgramFiles 'KafkaTTS' }
 $InstallDir = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
 if (-not $User) { $User = Get-PlayingUser }
+if (-not $PSBoundParameters.ContainsKey('PlayerName')) {
+    # Run without a name (an update from get-kafka.ps1, Install.cmd in a console): keep the saved one.
+    # With none saved it stays empty and Kafka says "Hi there" (no built-in name, owner 14 Dec).
+    $savedName = Get-RegValue 'HKCU:\SOFTWARE\KafkaTTS' 'PlayerName'
+    if (-not $savedName) { $savedName = Get-RegValue $SettingsKey 'PlayerName' }
+    $PlayerName = "$savedName"
+}
 $PlayerName = Get-CleanPlayerName $PlayerName   # as the app keeps it (no quotes, no markup)
-if (-not $PlayerName) { $PlayerName = 'Louie' }
 
 Disable-QuickEdit
 try { $Host.UI.RawUI.WindowTitle = 'True Kafka TTS by TJX - working, do not close this window' } catch { }
@@ -179,20 +185,20 @@ if ($interactiveInstall) {
     $hasKitOffline = Test-Path (Join-Path $Kit 'wheels\torch-*.whl')
     while ($true) {
         $modeLabel = if ($existingInstall) { 'CLEAN REINSTALL (voice models, name and lexicon kept)' } else { 'FRESH install' }
-        $sourceLabel = if ($hasKitOffline) { 'Offline kit (bundled Python, PyTorch, Qwen3-TTS 1.7B, Piper ONNX)' } else { 'Auto-setup (downloads model & runtime automatically if needed; Piper bundled)' }
+        $sourceLabel = if ($hasKitOffline) { 'Offline kit (bundled Python, PyTorch, Qwen3-TTS 1.7B, Piper)' } else { 'Auto-setup (downloads model & runtime automatically if needed; Piper bundled)' }
         Write-GlitchBox 'TRUE KAFKA TTS // INTERACTIVE SETUP' @(
             "Mode         : $modeLabel"
             "Source       : $sourceLabel"
-            "Your Name    : $PlayerName (used in voice tests & warmup alerts)"
+            "Your Name    : $(if ($PlayerName) { $PlayerName } else { '(none: Kafka says Hi there)' }) (used in voice tests and greetings)"
             "Install Dir  : $InstallDir"
             "WoW Voice    : $VoiceName (signed on this PC)"
             "GPU Detected : $gpuSummary"
             "Disk Free    : $freeGB GB free on $drive"
-            "Auto-Start   : $(if ($NoTask) { 'OFF (-NoTask)' } else { 'ON (Starts Server + Kafka Avatar Tray at Windows boot)' })"
+            "Auto-Start   : $(if ($NoTask) { 'OFF (-NoTask)' } else { 'ON (True Kafka TTS starts in the tray at sign-in and wakes the TTS server)' })"
             ''
             '[1] EXPRESS INSTALL (Recommended) - Start installing now'
             '[2] CUSTOMIZE OPTIONS             - Your name, install folder, auto-start'
-            '[3] HOW IT WORKS                  - Rust SAPI Bridge + Qwen GPU + Piper backup'
+            '[3] HOW IT WORKS                  - Rust SAPI Bridge + Qwen3-TTS GPU + Piper backup'
             '[Q] CANCEL'
         ) 'Magenta'
         $pick = Read-GlitchChoice 'Select option (1/2/3/Q)' @('1', '2', '3', 'Q') '1'
@@ -645,12 +651,19 @@ if (Test-Path -LiteralPath $wineKey) {
     # Blizzard's own fix (support article 354390): while this key exists, WoW shows no Windows voice.
     # Some game tools add it; Windows itself never uses it. Kept as a .reg file, then removed.
     # The backup goes where uninstalling Kafka does not delete it.
+    # C:\ProgramData lets any user make the folder first: only one Get-AdminDataFolder vouches for is written in,
+    # and an old backup (or a link left in its place) is removed, not written through.
     $wineBackup = Join-Path $env:ProgramData 'KafkaTTS\wine-key-backup.reg'
-    New-Item -ItemType Directory -Force -Path (Split-Path $wineBackup) | Out-Null
-    $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    & reg.exe export (($wineKey -replace '^Registry::', '') -replace '^HKCU:', 'HKCU') $wineBackup /y 2>&1 | Out-Null
-    $exported = $LASTEXITCODE -eq 0
-    $ErrorActionPreference = $saved
+    $exported = $false
+    if (Get-AdminDataFolder (Split-Path $wineBackup)) {
+        Remove-Item -LiteralPath $wineBackup -Force -ErrorAction SilentlyContinue
+        if (-not (Test-Path -LiteralPath $wineBackup) -and (Test-SafeUserPath $wineBackup)) {
+            $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+            & reg.exe export (($wineKey -replace '^Registry::', '') -replace '^HKCU:', 'HKCU') $wineBackup /y 2>&1 | Out-Null
+            $exported = $LASTEXITCODE -eq 0
+            $ErrorActionPreference = $saved
+        }
+    }
     if ($exported) {
         Remove-Item -LiteralPath $wineKey -Recurse -Force
         Write-Host "  removed $($wineKey -replace '^Registry::', '') (WoW hides Windows voices while it exists; saved to $wineBackup)" -ForegroundColor Yellow
@@ -732,7 +745,7 @@ if ($interactiveInstall) {
         Write-GlitchBox 'NEXT ACTIONS // TRY TRUE KAFKA TTS RIGHT NOW' @(
             '[1] Open Setup Guide in browser (tutorial.html)'
             '[2] Open True Kafka TTS (live status, WoW setup, models)'
-            '[3] Open Interactive Voice Playground (type custom lines)'
+            '[3] Test Kafka Voice (type lines for her to say)'
             '[4] Run WoW Spoken Players Simulator (simulate-wow.ps1)'
             '[Enter] Finish'
         ) 'Cyan'

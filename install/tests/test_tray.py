@@ -93,7 +93,7 @@ def test_tutorial_guide_is_present():
     assert "Spoken Players Kafka" in html
     assert "/sp" in html
     assert "kafka_sapi.dll" in html
-    assert "Hi Louie, take your time, relax" in html
+    assert "Hi there, take your time, relax" in html
     assert tray.PROJECT_NAME == "True Kafka TTS"
     assert tray.PROJECT_AUTHOR == "TJX"
     assert tray.PROJECT_GITHUB == "https://github.com/T-J-X/True-Kafka-TTS"
