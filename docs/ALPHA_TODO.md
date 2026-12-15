@@ -210,5 +210,31 @@ Automated (CI on Linux and Windows; must be green on the phase branch):
 - [ ] 7. Free VRAM, and swap 1.7B -> 0.6B -> LuxTTS: only one worker PID, and VRAM drops to that model's size.
 - [ ] 8. Right-click the tray: the menu shows its hover highlight in dark and light Windows mode.
 - [ ] 9. Uninstall removes the exe, the Start menu entry and both tasks.
+- [ ] 10. The window: rounded corners, the thin cyan hairline and a soft shadow, beside a screenshot of the 0.12 window; clicks on
+  the transparent margin do nothing; dragging and the window buttons work; the tray menu is rounded too.
+- [ ] 11. Voice tab: a test line speaks in the Kafka voice; Stop and Esc stop it mid-line; the meter, the equaliser and the threads
+  move with her voice. Alt+F4 (and X) while she speaks hides the window and stops the line.
+- [ ] 12. The hero runs smoothly at the monitor's refresh rate (120 or 144 fps on a fast screen), at rest and while she speaks, with the
+  GPU near idle when nothing moves; minimised or in the tray, Task Manager shows no GPU or CPU use from the app.
+- [ ] 13. The live readout's CPU and GPU numbers match Task Manager's within a few points; after Free VRAM it says no model is
+  loaded.
+- [ ] 14. The taskbar and Alt+Tab icon takes the state's ring colour (blue-violet ready, amber loading or backup, red offline).
+- [ ] 15. Started at logon (in the tray), the tray's Check for updates opens the window with the update banner checking.
+- [ ] 16. In the app, Ctrl+R, Ctrl+P and Ctrl+F do nothing and F5 still refreshes; a right-click shows no browser menu, but in the name,
+  message and search fields it still offers Cut, Copy and Paste.
+- [ ] 17. WoW tab, with WoW and Spoken Players installed: step 01 says INSTALLED and names the game versions with the addon. Rename
+  `Interface\AddOns\SpokenPlayers` and press F5: WOW FOUND (amber); rename it back and press F5: INSTALLED. Step 03's voice
+  tag matches the name WoW lists in `/sp`.
+- [ ] 18. WoW tab: Copy /sp then paste in WoW chat gives `/sp` (the button reads COPIED /sp for about 2 s); ADDON PAGE / CURSEFORGE
+  opens the Spoken Players page in the default browser; Edit lexicon opens `server\lexicon.txt` in Notepad, and a saved edit
+  applies to the next spoken line.
+- [ ] 19. Health tab after the install: "All 6 checks passed". Create `HKCU\Software\Wine` and press F5: row 6 fails with its reason
+  and "5 of 6 checks passed. Run Kafka Doctor."; delete the key, F5: all pass. The pipeline line shows the installed port.
+- [ ] 20. Health tab tools: Kafka Doctor and Voice console open their consoles and run; Open logs opens Explorer on
+  `%LOCALAPPDATA%\KafkaTTS`; Simulate WoW speaks in the Kafka voice. The tray's Run Kafka Doctor and Test voice open the same.
+- [ ] 21. Health tab: the ACTIVE tag follows the server (the GPU card, naming the loaded model, while Qwen is ready; Backup while it
+  loads or Piper speaks; Auto-wake when it is stopped). Hidden in the tray with the Health tab open, no checks run until the
+  window is shown and the tab opened again or F5 pressed.
+- [ ] 22. Start an update while a line is being spoken: the line stops and the install is not held up by the app.
 
 When all of these pass and the owner says so: `gh workflow run kit.yml -f version=v0.13.0 -f channel=alpha` (the owner runs it).

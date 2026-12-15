@@ -46,6 +46,16 @@ def test_personal_paths_fail_but_generic_ones_pass():
     assert hygiene.line_problems("x.md", r"grep -E '(co-authored|C:\\Users\\)'") == []
 
 
+def test_only_the_two_placeholder_names_of_the_guard_tests_pass():
+    # server/tests/test_guard.py checks that a page never reads a path, with these two made-up users.
+    users = "C:" + "\\Users\\"   # built here, so this file does not add one itself
+    assert hygiene.line_problems("test_guard.py", rf"ValueError: {users}First Last\AppData\Local\x") == []
+    assert hygiene.line_problems("test_guard.py", rf"cannot open '{users}someone\ref.wav'") == []
+    # A real-looking name still fails, and so does anything that only starts like a placeholder.
+    for name in ("alice", "Jane Doe", "First Lastname", "First Last Jr", "someone2", "someone else", "someones"):
+        assert hygiene.line_problems("x.ps1", rf"$p = '{users}{name}\AppData'"), name
+
+
 def test_this_tool_does_not_name_them_in_plain_text():
     text = (ROOT / "tools" / "hygiene.py").read_text(encoding="utf-8")
     assert not hygiene.AI_RE.search(text)

@@ -30,7 +30,14 @@ IDENTITY = ("TJX", "TJX@Ngage.com")
 _NAMES_ROT13 = ("pynhqr", "nagucebcvp", "pbcvybg", "pungtcg", "bcranv", "trzvav", "pbqrk")
 AI_NAMES = tuple(codecs.decode(n, "rot13") for n in _NAMES_ROT13)
 AI_RE = re.compile(r"(?<![a-z])(" + "|".join(AI_NAMES) + r")(?![a-z])", re.I)
-USERS_RE = re.compile(r"[A-Za-z]:\\+Users\\+(?!(Public|Default|All Users)\b)[A-Za-z0-9][^\\\s\"'`<>)]*", re.I)
+# Placeholder user names the server's tests use to check that paths are hidden from pages
+# (server/tests/test_guard.py): only these two, as whole names.
+PLACEHOLDER_USERS = ("First Last", "someone")
+USERS_RE = re.compile(
+    r"[A-Za-z]:\\+Users\\+(?!(Public|Default|All Users|" + "|".join(map(re.escape, PLACEHOLDER_USERS))
+    + r")(?![A-Za-z0-9_ ]*[A-Za-z0-9_]))[A-Za-z0-9][^\\\s\"'`<>)]*",
+    re.I,
+)
 TRAILER_RE = re.compile(r"^(co-authored-by|signed-off-by|generated[- ]with|generated[- ]by)\b", re.I | re.M)
 
 SEP = "\x1e"

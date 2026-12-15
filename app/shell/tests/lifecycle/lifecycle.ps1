@@ -3,6 +3,8 @@
   The app's lifecycle on Windows CI, against a stub server (kafka_server.py here), with no kit installed:
     1. Opening the app clears the quit flag and starts the server on the base interpreter as the venv, in one
        process; a second start sets the show event and ends; a second start with --minimized shows nothing.
+       1c. Once opened, the window's weight shown (WebView2 CPU and memory, the page's host calls, one canvas),
+       then hidden to the tray and minimised (WebView2 idle while suspended) (C8 measures it).
     2. The installer's exit event closes the app without leaving the flag (the server is left running).
     3. Quit (from the page, through quit_app) leaves the flag and no server process, nor the server's child.
     4. Ending the exe however it ends (killed) ends the server it started and that server's child (the job,
@@ -205,6 +207,59 @@ function Invoke-Page([string]$Page, [string]$Expression) {
     }
 }
 
+# Every WebView2 process's CPU (percent of the machine) over $Seconds, and their memory at the end (the runner
+# runs no other WebView2).
+function Measure-WebViews([int]$Seconds) {
+    $sum = { (@(Get-Process -Name msedgewebview2 -ErrorAction SilentlyContinue) | ForEach-Object { $_.TotalProcessorTime.TotalSeconds } | Measure-Object -Sum).Sum }
+    $before = & $sum
+    Start-Sleep -Seconds $Seconds
+    $views = @(Get-Process -Name msedgewebview2 -ErrorAction SilentlyContinue)
+    return [pscustomobject]@{
+        Cpu     = 100.0 * ((& $sum) - $before) / $Seconds / [Environment]::ProcessorCount
+        Count   = $views.Count
+        WorkMB  = ($views | Measure-Object -Property WorkingSet64 -Sum).Sum / 1MB
+        PrivMB  = ($views | Measure-Object -Property PrivateMemorySize64 -Sum).Sum / 1MB
+    }
+}
+
+# What the page says about itself, and how often it asked for a frame or called the host since the counters
+# were last reset (Reset-PageCounters wraps requestAnimationFrame and the Tauri invoke once).
+$pageProbe = @'
+(() => {
+  const ipc = performance.getEntriesByType('resource').filter((e) => /^https?:\/\/ipc\.localhost\//.test(e.name));
+  const names = [...new Set(ipc.map((e) => decodeURIComponent(e.name.replace(/^https?:\/\/ipc\.localhost\//, '').split('?')[0])))];
+  return JSON.stringify({
+    visibility: document.visibilityState,
+    asleep: document.body.classList.contains('is-asleep'),
+    focus: document.activeElement ? (document.activeElement.id || document.activeElement.tagName) : '',
+    canvases: document.querySelectorAll('canvas').length,
+    heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : -1,
+    counting: Boolean(window.__c8 && window.requestAnimationFrame === window.__c8.raf),
+    frames: window.__c8 ? window.__c8.frames : -1,
+    calls: ipc.length,
+    callNames: names.join(',')
+  });
+})()
+'@
+# Frame requests: requestAnimationFrame wrapped once. Host calls: every command is a request to ipc.localhost
+# (Tauri's IPC on Windows), which the page's resource timing lists; nothing of Tauri's needs wrapping (its
+# globals are read-only).
+$pageReset = @'
+(() => {
+  if (!window.__c8) {
+    const c = window.__c8 = { frames: 0 };
+    const raf = window.requestAnimationFrame.bind(window);
+    c.raf = (f) => { c.frames++; return raf(f); };
+    window.requestAnimationFrame = c.raf;
+    performance.setResourceTimingBufferSize(10000);
+  }
+  window.__c8.frames = 0;
+  performance.clearResourceTimings();
+  return true;
+})()
+'@
+function Get-PageProbe { (Invoke-Page 'index.html' $pageProbe) | ConvertFrom-Json }
+
 function Start-App([string[]]$Arguments = @()) {
     if (Test-Path -LiteralPath $info) { Remove-Item -LiteralPath $info -Force }
     if ($Arguments.Count) { $p = Start-Process -FilePath $Exe -ArgumentList $Arguments -PassThru } else { $p = Start-Process -FilePath $Exe -PassThru }
@@ -363,6 +418,45 @@ try {
     Wait-Until { (Invoke-Page 'index.html' "window.__TAURI__.core.invoke('app_visibility')") -eq 'shown' } 10 'the new page is told it is shown'
     Assert-PageBusy 'reopened from rest'
     Write-Host 'ok: the window rests in the tray and comes back'
+
+    # ---- 1c. The weight of the opened window (C8): shown, then hidden to the tray and minimised ----
+    # Owner, lightweight: nothing moves or polls while the window cannot be seen, one WebGL context. Since #51 the
+    # hidden or minimised page is suspended (1b), so those two are measured from the processes alone, within the
+    # window's time in the tray; the page is probed only while shown.
+    Wait-Until { (Invoke-Page 'index.html' "window.__TAURI__.core.invoke('app_visibility')") -eq 'shown' } 10 'the host says it is shown'
+    $before = Get-PageProbe
+    Assert-True (-not $before.asleep) "shown: the page is awake (the document says $($before.visibility))"
+    [void](Invoke-Page 'index.html' $pageReset)
+    $m = Measure-WebViews 10
+    $pg = Get-PageProbe
+    Write-Host ("measure: shown, WebView2 {0:N2}% CPU over 10 s, {1} process(es), working set {2:N0} MB, private {3:N0} MB; page heap {4} MB, {5} canvas(es), {6} frame requests, {7} host calls ({8})" -f $m.Cpu, $m.Count, $m.WorkMB, $m.PrivMB, $pg.heapMB, $pg.canvases, $pg.frames, $pg.calls, $pg.callNames)
+    Assert-True ($pg.counting) 'the frame counter is in place'
+    Assert-True ($pg.canvases -le 1) "one canvas at most, so one WebGL context ($($pg.canvases))"
+    Assert-True ($pg.calls -gt 0) "shown: the page's status poll calls the host, so the counter counts ($($pg.calls): $($pg.callNames))"
+    $p = Get-Process -Id $a.Id
+    Write-Host ("measure: shown, the exe's working set {0:N0} MB, private {1:N0} MB" -f ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB))
+
+    # (WM_CLOSE, not a call from the page: the page is suspended as it hides and would not answer a script.)
+    Assert-True (Close-Window $a.Id) 'WM_CLOSE is sent to the window (1c)'
+    Wait-Until { -not (Test-WindowShown $a.Id) } 10 'X hides the window to the tray'
+    Start-Sleep -Seconds 3
+    $m = Measure-WebViews 10
+    Write-Host ("measure: hidden to the tray (suspended), WebView2 {0:N2}% CPU over 10 s, {1} process(es), working set {2:N0} MB, private {3:N0} MB" -f $m.Cpu, $m.Count, $m.WorkMB, $m.PrivMB)
+    Assert-True ($m.Cpu -lt 1.0) "hidden: WebView2 is idle ($([math]::Round($m.Cpu, 2))% CPU)"
+
+    $show = [Threading.EventWaitHandle]::OpenExisting('Local\KafkaTTS-App-Show')
+    [void]$show.Set()
+    Wait-Until { Test-WindowShown $a.Id } 15 'the show event shows the window again'
+    Wait-Until { -not (Get-PageProbe).asleep } 10 'the page wakes when shown'
+    # (Not awaited: the page is suspended as it minimises.)
+    [void](Invoke-Page 'index.html' "(() => { window.__TAURI__.window.getCurrentWindow().minimize(); return true; })()")
+    Start-Sleep -Seconds 5
+    $m = Measure-WebViews 10
+    Write-Host ("measure: minimised (suspended), WebView2 {0:N2}% CPU over 10 s, working set {1:N0} MB" -f $m.Cpu, $m.WorkMB)
+    Assert-True ($m.Cpu -lt 1.0) "minimised: WebView2 is idle ($([math]::Round($m.Cpu, 2))% CPU)"
+    [void]$show.Set()
+    $show.Dispose()
+    Wait-Until { Test-WindowShown $a.Id } 15 'the show event restores the minimised window'
 
     # ---- 2. The installer's exit event: closes, no flag, the server left to the installer ----
     $exit = [Threading.EventWaitHandle]::OpenExisting('Local\KafkaTTS-App-Exit')
