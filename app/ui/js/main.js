@@ -24,12 +24,12 @@ const POLL_MS = 3500;
 const TEXT_FIELDS = 'textarea, input[type="text"], input[type="search"], input:not([type])';
 const DOT = '·';
 
-// Tab order is the tab bar's; the caption and hero scene follow the WPF app.
+// Tab order is the tab bar's; the caption and hero scene follow the WPF app (the caption in sentence case, shown in capitals by .k-label like every top-bar label; headings in sentence case).
 const TABS = [
   { module: voice, caption: 'Voice', scene: 'studio' },
-  { module: wow, caption: 'WoW Setup', scene: 'studio_wow' },
-  { module: health, caption: 'Bridge & Health', scene: 'studio_health' },
-  { module: models, caption: 'Voice Model Swapper', scene: 'studio_models' },
+  { module: wow, caption: 'WoW setup', scene: 'studio_wow' },
+  { module: health, caption: 'Bridge & health', scene: 'studio_health' },
+  { module: models, caption: 'Voice model swapper', scene: 'studio_models' },
 ];
 
 const $ = (id) => document.getElementById(id);
