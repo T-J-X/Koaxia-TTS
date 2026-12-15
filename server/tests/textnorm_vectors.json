@@ -1,0 +1,94 @@
+{
+ "about": "normalize(text, lexicon) in server/kafkatts/textnorm.py and app/core/src/server/textnorm.rs must give the same text for every line here (server/tests/test_textnorm.py and the Rust test read this file). Every voice gets the line as the supervisor cleaned it, so a difference means a voice hears other words.",
+ "lexicon": "# a placeholder name, as lexicon.txt shows it\nYourname = your name\nbrb = be right back\nty = thank you\non my way = omw test   # several words on the left\nlol =\nGG = good game\n",
+ "cases": [
+  [
+   "Yourname, brb!",
+   "your name, be right back!"
+  ],
+  [
+   "YOURNAME's pet, yourname.",
+   "your name's pet, your name."
+  ],
+  [
+   "on   my\tway, lol",
+   "omw test,"
+  ],
+  [
+   "lol",
+   ""
+  ],
+  [
+   "|cff1eff00|Hitem:19019::::::::60:::::|h[Thunderfury, Blessed Blade of the Windseeker]|h|r ty",
+   "Thunderfury, Blessed Blade of the Windseeker thank you"
+  ],
+  [
+   "|cffffd000|Hspell:2061|h[Flash Heal]|h|r on me {rt8} {skull} {x} {rt9}",
+   "Flash Heal on me skull skull cross"
+  ],
+  [
+   "|TInterface\\\\Icons\\\\INV_Misc_Coin_01:16|t 50 gold",
+   "50 gold"
+  ],
+  [
+   "{sp:3} Hello there",
+   "Hello there"
+  ],
+  [
+   "check www.example.com/page or https://x.y/z now",
+   "check a link or a link now"
+  ],
+  [
+   "nooooo way!!! really?!?! ok...... sure..",
+   "noo way! really? ok... sure..."
+  ],
+  [
+   "XP x3 83 :) ;-) xD <3 ^^ o_O",
+   "XP x3 83"
+  ],
+  [
+   "AAA and VIII stay, NOOOOO goes",
+   "AAA and VIII stay, NOO goes"
+  ],
+  [
+   "under_score and pipe|here",
+   "under score and pipe here"
+  ],
+  [
+   "It's 3:30, 1,000 gold, 2.5 stars",
+   "It's 3:30, 1,000 gold, 2.5 stars"
+  ],
+  [
+   "Café crème, señor, naïve",
+   "Café crème, señor, naïve"
+  ],
+  [
+   "...!?",
+   ""
+  ],
+  [
+   "   ",
+   ""
+  ],
+  [
+   "",
+   ""
+  ],
+  [
+   "gg GG gG",
+   "good game good game good game"
+  ],
+  [
+   "|Kq123|k says hi|nnew line",
+   "says hi new line"
+  ],
+  [
+   "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word ",
+   "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word"
+  ],
+  [
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "xx"
+  ]
+ ]
+}
