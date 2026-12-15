@@ -301,6 +301,11 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   owner picks. The rename (app, exe, tray, installer, docs) is built with the redesign; the SAPI voice and settings keep
   working across the rename.
 
+- **2026-12-15. Alpha 0.13.2 ships now; SoVITS later.** Owner: "Yes do this Sovits is a two day away thing the
+  redesign will include all of 0.13.2 happening now". 0.13.2 (LuxTTS clause streaming, R2 pipe off by default, the tray
+  says TTS server, tab headers) was published from `main` 02eb861 (phase d12fff1). The owner's SoVITS v2 Pro comes in a
+  later alpha; the redesign builds on 0.13.2.
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.
