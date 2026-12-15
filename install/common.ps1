@@ -669,14 +669,19 @@ function Remove-BridgeCertificates {
 # trust the signature. Returns the certificate's thumbprint.
 function Protect-BridgeDll([string]$Path, [string[]]$AdditionalPaths = @()) {
     Remove-BridgeCertificates  # one certificate at a time: the last install's goes
-    $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $CertSubject -CertStoreLocation 'Cert:\CurrentUser\My' `
+    # The key is made in the machine's store, where only administrators reach it: in the player's own store any
+    # program of theirs could use it (or copy its file) while signing runs, and sign code this PC trusts.
+    $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $CertSubject -CertStoreLocation 'Cert:\LocalMachine\My' `
         -KeyExportPolicy NonExportable -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(30)
-    $public = Join-Path ([IO.Path]::GetTempPath()) "kafka_tts_$($cert.Thumbprint).cer"
     $targets = @($Path) + @($AdditionalPaths | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
     try {
-        Export-Certificate -Cert $cert -FilePath $public | Out-Null
-        foreach ($store in 'Cert:\LocalMachine\Root', 'Cert:\LocalMachine\TrustedPublisher') {
-            Import-Certificate -FilePath $public -CertStoreLocation $store | Out-Null
+        # Trusted from its bytes in memory, never through a .cer in %TEMP%: a file there could be swapped for one
+        # that carries another certificate too, and Import-Certificate would trust that one machine-wide.
+        $public = New-Object Security.Cryptography.X509Certificates.X509Certificate2 (, $cert.RawData)
+        foreach ($name in 'Root', 'TrustedPublisher') {
+            $store = New-Object Security.Cryptography.X509Certificates.X509Store($name, [Security.Cryptography.X509Certificates.StoreLocation]::LocalMachine)
+            $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+            try { $store.Add($public) } finally { $store.Close() }
         }
         foreach ($target in $targets) {
             $signature = Set-AuthenticodeSignature -LiteralPath $target -Certificate $cert -HashAlgorithm SHA256
@@ -684,8 +689,7 @@ function Protect-BridgeDll([string]$Path, [string[]]$AdditionalPaths = @()) {
         }
     } finally {
         # The private key goes whatever happened: the trusted certificate can sign nothing else.
-        Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath $public -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath "Cert:\LocalMachine\My\$($cert.Thumbprint)" -DeleteKey -ErrorAction SilentlyContinue
     }
     foreach ($target in $targets) {
         $check = Get-AuthenticodeSignature -LiteralPath $target

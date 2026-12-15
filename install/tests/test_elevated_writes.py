@@ -27,3 +27,15 @@ def test_the_folder_check_refuses_links_and_other_owners():
     for needed in ("Test-NoReparsePoint", "Test-AdminOwned", "Test-AdminOnlyAcl", "New-AdminOnlyAcl"):
         assert needed in body, needed
     assert re.search(r"CreateDirectory\(\$full, \(New-AdminOnlyAcl\)\)", body)
+
+
+def test_the_signing_key_and_its_trust_never_pass_through_the_players_files():
+    """The key in Cert:\\CurrentUser\\My sits in the player's profile (any program of theirs can use it while signing
+    runs); a .cer in %TEMP% can be swapped for a PKCS7 file that carries another certificate, which
+    Import-Certificate would then trust machine-wide. bridge/tests/sapi_smoke.ps1 runs it on Windows."""
+    sign = COMMON[COMMON.index("function Protect-BridgeDll"):COMMON.index("# ---- Does Windows offer the voice")]
+    sign = "\n".join(line.split("#", 1)[0] for line in sign.splitlines())
+    assert "-CertStoreLocation 'Cert:\\LocalMachine\\My'" in sign
+    assert "CurrentUser" not in sign and "GetTempPath" not in sign
+    assert "Export-Certificate" not in sign and "Import-Certificate" not in sign
+    assert "$store.Add($public)" in sign
