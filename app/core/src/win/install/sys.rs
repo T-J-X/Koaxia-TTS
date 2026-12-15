@@ -125,13 +125,26 @@ pub fn copy_tree(hive: HKEY, from: &str, to: &str) -> io::Result<()> {
 
 /// The names of a key's subkeys (none when it is not there).
 pub fn subkeys(hive: HKEY, path: &str) -> Vec<String> {
-    let Ok(key) = open(hive, path, KEY_READ) else { return Vec::new() };
+    let Ok(key) = open(hive, path, KEY_READ) else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
     for i in 0.. {
         let mut buf = [0u16; 256];
         let mut len = buf.len() as u32;
         // SAFETY: the buffer and its length go together; the key is open.
-        let r = unsafe { RegEnumKeyExW(key.0, i, Some(PWSTR(buf.as_mut_ptr())), &mut len, None, None, None, None) };
+        let r = unsafe {
+            RegEnumKeyExW(
+                key.0,
+                i,
+                Some(PWSTR(buf.as_mut_ptr())),
+                &mut len,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
         if r != ERROR_SUCCESS {
             break;
         }
@@ -152,7 +165,9 @@ pub const HKLM: HKEY = HKEY_LOCAL_MACHINE;
 /// from a handle to it and not to what it points at. Fails closed: when it cannot be opened for another reason,
 /// `u32::MAX`, which every check reads as a link.
 pub fn reparse_tag(path: &Path) -> u32 {
-    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, GetLastError, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Foundation::{
+        ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, GetLastError, INVALID_HANDLE_VALUE,
+    };
     use windows_sys::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
@@ -160,7 +175,11 @@ pub fn reparse_tag(path: &Path) -> u32 {
         GetFileInformationByHandleEx, OPEN_EXISTING,
     };
     let text = path.to_string_lossy();
-    let trimmed = if text.len() > 3 { text.trim_end_matches('\\') } else { &text };
+    let trimmed = if text.len() > 3 {
+        text.trim_end_matches('\\')
+    } else {
+        &text
+    };
     let wide = crate::win::wide(trimmed);
     // SAFETY: a handle opened for attributes only, closed by OwnedHandle; the structures are sized correctly.
     unsafe {
@@ -175,9 +194,15 @@ pub fn reparse_tag(path: &Path) -> u32 {
         );
         if h == INVALID_HANDLE_VALUE {
             let e = GetLastError();
-            return if e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND { 0 } else { u32::MAX };
+            return if e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND {
+                0
+            } else {
+                u32::MAX
+            };
         }
-        let Some(h) = crate::win::OwnedHandle::new(h) else { return u32::MAX };
+        let Some(h) = crate::win::OwnedHandle::new(h) else {
+            return u32::MAX;
+        };
         let mut info: FILE_ATTRIBUTE_TAG_INFO = std::mem::zeroed();
         if GetFileInformationByHandleEx(
             h.raw(),
@@ -186,11 +211,17 @@ pub fn reparse_tag(path: &Path) -> u32 {
             size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
         ) != 0
         {
-            return if info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 { info.ReparseTag } else { 0 };
+            return if info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                info.ReparseTag
+            } else {
+                0
+            };
         }
         // A drive that has no tags to give (FAT, exFAT) has no reparse points either: its attributes say so.
         let mut plain: BY_HANDLE_FILE_INFORMATION = std::mem::zeroed();
-        if GetFileInformationByHandle(h.raw(), &mut plain) != 0 && plain.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+        if GetFileInformationByHandle(h.raw(), &mut plain) != 0
+            && plain.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT == 0
+        {
             return 0;
         }
         u32::MAX
@@ -221,20 +252,30 @@ pub fn no_link_on_way(path: &Path) -> bool {
 /// as a new file (a hard link left in its place goes, its target is never written).
 pub fn write_user_file(path: &Path, text: &[u8]) -> io::Result<()> {
     if !no_link_on_way(path) {
-        return Err(io::Error::other(format!("not writing {}: a folder on the way to it is a link", path.display())));
+        return Err(io::Error::other(format!(
+            "not writing {}: a folder on the way to it is a link",
+            path.display()
+        )));
     }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     if !no_link_on_way(path) {
-        return Err(io::Error::other(format!("not writing {}: a link was made on the way", path.display())));
+        return Err(io::Error::other(format!(
+            "not writing {}: a link was made on the way",
+            path.display()
+        )));
     }
     match std::fs::remove_file(path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
     use std::io::Write as _;
-    std::fs::OpenOptions::new().write(true).create_new(true).open(path)?.write_all(text)
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?
+        .write_all(text)
 }
 
 /// Deletes a file in a folder a user can write, only when no link is on the way (`Test-SafeUserPath`).
@@ -247,9 +288,15 @@ pub fn remove_user_file(path: &Path) {
 /// `Remove-KitTree`: a folder and what is in it, without following a junction or link inside it (each is
 /// removed as a link); a link in the folder's place is removed as a link.
 pub fn remove_tree(path: &Path) -> io::Result<()> {
-    let Ok(meta) = std::fs::symlink_metadata(path) else { return Ok(()) };
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return Ok(());
+    };
     if is_link(path) {
-        return if meta.is_dir() { std::fs::remove_dir(path) } else { std::fs::remove_file(path) };
+        return if meta.is_dir() {
+            std::fs::remove_dir(path)
+        } else {
+            std::fs::remove_file(path)
+        };
     }
     if !meta.is_dir() {
         return std::fs::remove_file(path);
@@ -271,7 +318,10 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
         }
     }
     std::fs::remove_dir(path).map_err(|e| {
-        io::Error::new(e.kind(), format!("could not remove {} (a file in it is in use?): {e}", path.display()))
+        io::Error::new(
+            e.kind(),
+            format!("could not remove {} (a file in it is in use?): {e}", path.display()),
+        )
     })
 }
 
@@ -298,7 +348,11 @@ pub fn links_inside(folder: &Path, skip: &[&str]) -> Vec<String> {
         };
         for entry in rd.flatten() {
             let p = entry.path();
-            if dir == folder && skip.iter().any(|s| entry.file_name().to_string_lossy().eq_ignore_ascii_case(s)) {
+            if dir == folder
+                && skip
+                    .iter()
+                    .any(|s| entry.file_name().to_string_lossy().eq_ignore_ascii_case(s))
+            {
                 continue;
             }
             let tag = reparse_tag(&p);
@@ -417,7 +471,11 @@ pub fn security(path: &Path) -> io::Result<(String, bool, Vec<Ace>)> {
             }
         } else {
             // A null DACL lets everyone do anything
-            aces.push(Ace { sid: "S-1-1-0".into(), mask: 0x1000_0000, applies_here: true });
+            aces.push(Ace {
+                sid: "S-1-1-0".into(),
+                mask: 0x1000_0000,
+                applies_here: true,
+            });
         }
         Ok((owner_sid, protected, aces))
     }
@@ -445,7 +503,9 @@ pub fn current_user_sid() -> Option<String> {
 
 /// `Test-AdminOwned`: owned by Administrators, SYSTEM, TrustedInstaller or the account running the installer.
 pub fn admin_owned(path: &Path) -> bool {
-    let Ok((owner, _, _)) = security(path) else { return false };
+    let Ok((owner, _, _)) = security(path) else {
+        return false;
+    };
     folder::TRUSTED_SIDS.contains(&owner.as_str()) || current_user_sid().is_some_and(|me| me == owner)
 }
 

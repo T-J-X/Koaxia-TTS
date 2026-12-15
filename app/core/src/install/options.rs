@@ -165,7 +165,11 @@ where
             "--speaker" => o.speaker = value(&mut i, "--speaker")?,
             "--port" => {
                 let v = value(&mut i, "--port")?;
-                o.port = v.parse().ok().filter(|p| *p > 0).ok_or_else(|| format!("--port {v} is not a port"))?;
+                o.port = v
+                    .parse()
+                    .ok()
+                    .filter(|p| *p > 0)
+                    .ok_or_else(|| format!("--port {v} is not a port"))?;
             }
             "--python" => o.python = Some(value(&mut i, "--python")?),
             "--fast-update" => {
@@ -204,7 +208,13 @@ mod tests {
 
     #[test]
     fn install_options_as_get_kafka_passes_them() {
-        let c = parse(["--install", "--kit", r"C:\Users\x\AppData\Local\KafkaKit\kit\KafkaTTS_0.14.0", "--fast-update"]).unwrap();
+        let c = parse([
+            "--install",
+            "--kit",
+            r"C:\Users\x\AppData\Local\KafkaKit\kit\KafkaTTS_0.14.0",
+            "--fast-update",
+        ])
+        .unwrap();
         let Some(Command::Install(o)) = c else { panic!("{c:?}") };
         assert_eq!(o.kit, r"C:\Users\x\AppData\Local\KafkaKit\kit\KafkaTTS_0.14.0");
         assert!(o.skip_python && o.yes && !o.no_task);
@@ -215,7 +225,18 @@ mod tests {
 
     #[test]
     fn values_are_cleaned_and_names_too() {
-        let c = parse(["--install", "--kit", "k\\", "--player-name", "\"{skull}Thrall\"", "--voice-name", "- -NoTask", "--port", "5000"]).unwrap();
+        let c = parse([
+            "--install",
+            "--kit",
+            "k\\",
+            "--player-name",
+            "\"{skull}Thrall\"",
+            "--voice-name",
+            "- -NoTask",
+            "--port",
+            "5000",
+        ])
+        .unwrap();
         let Some(Command::Install(o)) = c else { panic!() };
         assert_eq!(o.kit, "k");
         assert_eq!(o.player_name.as_deref(), Some("Thrall"));
@@ -229,10 +250,24 @@ mod tests {
     fn mistakes_are_named() {
         assert!(parse(["--install"]).unwrap_err().contains("--kit"));
         assert!(parse(["--install", "--kit"]).unwrap_err().contains("needs a value"));
-        assert!(parse(["--install", "--kit", "k", "--port", "x"]).unwrap_err().contains("not a port"));
-        assert!(parse(["--install", "--kit", "k", "--calc"]).unwrap_err().contains("--calc"));
+        assert!(
+            parse(["--install", "--kit", "k", "--port", "x"])
+                .unwrap_err()
+                .contains("not a port")
+        );
+        assert!(
+            parse(["--install", "--kit", "k", "--calc"])
+                .unwrap_err()
+                .contains("--calc")
+        );
         assert!(parse(["--uninstall", "--x"]).is_err());
-        assert_eq!(parse(["--uninstall", "--keep-files"]).unwrap(), Some(Command::Uninstall(UninstallOptions { keep_files: true, yes: false })));
+        assert_eq!(
+            parse(["--uninstall", "--keep-files"]).unwrap(),
+            Some(Command::Uninstall(UninstallOptions {
+                keep_files: true,
+                yes: false
+            }))
+        );
         assert_eq!(parse(["--minimized"]).unwrap(), None);
         assert_eq!(parse(Vec::<String>::new()).unwrap(), None);
     }

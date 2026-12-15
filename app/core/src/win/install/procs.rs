@@ -28,13 +28,19 @@ fn snapshot() -> Vec<Proc> {
     let mut out = Vec::new();
     // SAFETY: a process snapshot read with a correctly sized entry; the handle is owned.
     unsafe {
-        let Some(snap) = OwnedHandle::new(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)) else { return out };
+        let Some(snap) = OwnedHandle::new(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)) else {
+            return out;
+        };
         let mut e: PROCESSENTRY32W = std::mem::zeroed();
         e.dwSize = size_of::<PROCESSENTRY32W>() as u32;
         let mut more = Process32FirstW(snap.raw(), &mut e) != 0;
         while more {
             let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
-            out.push(Proc { pid: e.th32ProcessID, parent: e.th32ParentProcessID, name: String::from_utf16_lossy(&e.szExeFile[..len]) });
+            out.push(Proc {
+                pid: e.th32ProcessID,
+                parent: e.th32ParentProcessID,
+                name: String::from_utf16_lossy(&e.szExeFile[..len]),
+            });
             more = Process32NextW(snap.raw(), &mut e) != 0;
         }
     }
@@ -56,7 +62,9 @@ pub fn app_processes() -> Vec<Proc> {
             let lower = p.name.to_ascii_lowercase();
             if APP_IMAGES_LOWER.contains(&lower.as_str()) {
                 let cmd = command_line(p.pid).unwrap_or_default();
-                return !cmd.split_whitespace().any(|a| a == "--install" || a == "--uninstall" || a == "--install-step");
+                return !cmd
+                    .split_whitespace()
+                    .any(|a| a == "--install" || a == "--uninstall" || a == "--install-step");
             }
             is_powershell(&p.name) && command_line(p.pid).is_some_and(|c| command_line_names(&c, "helper-ui.ps1"))
         })
@@ -74,14 +82,17 @@ pub fn tray_processes() -> Vec<Proc> {
         .filter(|p| {
             let n = p.name.to_ascii_lowercase();
             (is_powershell(&n) && command_line(p.pid).is_some_and(|c| command_line_names(&c, "helper-ui.ps1")))
-                || (n.starts_with("python") && command_line(p.pid).is_some_and(|c| command_line_names(&c, "kafka_tray.py")))
+                || (n.starts_with("python")
+                    && command_line(p.pid).is_some_and(|c| command_line_names(&c, "kafka_tray.py")))
         })
         .cloned()
         .collect();
     let pids: Vec<u32> = matched.iter().map(|p| p.pid).collect();
     let children: Vec<Proc> = all
         .iter()
-        .filter(|p| p.name.to_ascii_lowercase().starts_with("python") && pids.contains(&p.parent) && !pids.contains(&p.pid))
+        .filter(|p| {
+            p.name.to_ascii_lowercase().starts_with("python") && pids.contains(&p.parent) && !pids.contains(&p.pid)
+        })
         .cloned()
         .collect();
     matched.into_iter().chain(children).collect()
@@ -192,7 +203,11 @@ pub fn wow_running() -> bool {
 
 /// What is still running of an earlier kit, for the message when it cannot be ended.
 pub fn leftovers() -> Vec<String> {
-    let mut v: Vec<String> = app_processes().into_iter().chain(tray_processes()).map(|p| format!("{} {}", p.name, p.pid)).collect();
+    let mut v: Vec<String> = app_processes()
+        .into_iter()
+        .chain(tray_processes())
+        .map(|p| format!("{} {}", p.name, p.pid))
+        .collect();
     v.extend(server_processes().into_iter().map(|p| format!("server {p}")));
     v
 }

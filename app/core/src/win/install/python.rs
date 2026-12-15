@@ -20,8 +20,17 @@ use crate::win::CREATE_NO_WINDOW;
 
 /// Runs a program and returns its exit code and what it printed (stderr dropped), without a window.
 pub fn capture(exe: &Path, args: &[&str]) -> (i32, String) {
-    match Command::new(exe).args(args).stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW).output() {
-        Ok(o) => (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into_owned()),
+    match Command::new(exe)
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    {
+        Ok(o) => (
+            o.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+        ),
         Err(_) => (-1, String::new()),
     }
 }
@@ -33,7 +42,10 @@ pub fn run_shown(exe: &Path, args: &[&str], what: &str) -> io::Result<()> {
     if status.success() {
         Ok(())
     } else {
-        Err(io::Error::other(format!("{what} failed (exit code {})", status.code().unwrap_or(-1))))
+        Err(io::Error::other(format!(
+            "{what} failed (exit code {})",
+            status.code().unwrap_or(-1)
+        )))
     }
 }
 
@@ -47,7 +59,9 @@ pub fn trusted_interpreter(exe: &Path) -> bool {
     }
     let file_ok = sys::security(exe).is_ok_and(|(owner, _, aces)| {
         TRUSTED_SIDS.contains(&owner.as_str())
-            && !aces.iter().any(|a| a.applies_here && a.mask & WRITE_RIGHTS != 0 && !TRUSTED_SIDS.contains(&a.sid.as_str()))
+            && !aces
+                .iter()
+                .any(|a| a.applies_here && a.mask & WRITE_RIGHTS != 0 && !TRUSTED_SIDS.contains(&a.sid.as_str()))
     });
     let dir_ok = sys::security(dir).is_ok_and(|(owner, _, aces)| parent_is_safe(&owner, &aces, false));
     file_ok && dir_ok && sys::open_parent(&dir.display().to_string()).is_none()
@@ -114,9 +128,16 @@ pub fn find_python(allow_install: bool) -> io::Result<PathBuf> {
     let manual = "Install Python 3.12 for all users: python.org/downloads/windows, 'Python 3.12.10 Windows installer (64-bit)', \
                   Customize installation > Install Python 3.12 for all users; then run the install again.";
     if !allow_install {
-        return Err(io::Error::other(format!("No Python 3.10-3.13 found that only administrators can change. {manual}")));
+        return Err(io::Error::other(format!(
+            "No Python 3.10-3.13 found that only administrators can change. {manual}"
+        )));
     }
-    if console::ask("No Python 3.10-3.13 found. Install Python 3.12 for this PC now? (Y/N)", &["Y", "N"], "Y") != "Y" {
+    if console::ask(
+        "No Python 3.10-3.13 found. Install Python 3.12 for this PC now? (Y/N)",
+        &["Y", "N"],
+        "Y",
+    ) != "Y"
+    {
         return Err(io::Error::other(format!("Python is needed for the server. {manual}")));
     }
     let setup = download_signed(
@@ -124,17 +145,32 @@ pub fn find_python(allow_install: bool) -> io::Result<PathBuf> {
         "python-3.12.10-amd64.exe",
         "O=Python Software Foundation",
     )?;
-    let code = run_held(&setup, &["/quiet", "InstallAllUsers=1", "PrependPath=1", "Include_launcher=1", "Include_test=0"])?;
+    let code = run_held(
+        &setup,
+        &[
+            "/quiet",
+            "InstallAllUsers=1",
+            "PrependPath=1",
+            "Include_launcher=1",
+            "Include_test=0",
+        ],
+    )?;
     if code != 0 && code != 3010 {
-        return Err(io::Error::other(format!("Python's installer failed (exit code {code}). {manual}")));
+        return Err(io::Error::other(format!(
+            "Python's installer failed (exit code {code}). {manual}"
+        )));
     }
     probe(&PathBuf::from(&pf).join("Python312").join("python.exe")).ok_or_else(|| io::Error::other(manual))
 }
 
 /// `Test-VenvBase`: the venv was made from this Python (`home` is its folder) and still runs.
 pub fn venv_base_ok(venv: &Path, python: &Path) -> bool {
-    let Ok(cfg) = std::fs::read_to_string(venv.join("pyvenv.cfg")) else { return false };
-    let Some(home) = rules::venv_home(&cfg) else { return false };
+    let Ok(cfg) = std::fs::read_to_string(venv.join("pyvenv.cfg")) else {
+        return false;
+    };
+    let Some(home) = rules::venv_home(&cfg) else {
+        return false;
+    };
     let want = python.parent().map(|p| p.display().to_string()).unwrap_or_default();
     if !crate::install::folder::same_dir(&home, &want) {
         return false;
@@ -149,11 +185,15 @@ pub fn kept_venv(venv: &Path, pins: &[(&str, &str)]) -> bool {
         return false;
     }
     let python = venv.join(r"Scripts\python.exe");
-    let Ok(cfg) = std::fs::read_to_string(venv.join("pyvenv.cfg")) else { return false };
+    let Ok(cfg) = std::fs::read_to_string(venv.join("pyvenv.cfg")) else {
+        return false;
+    };
     if !python.is_file() {
         return false;
     }
-    let Some(home) = rules::venv_home(&cfg) else { return false };
+    let Some(home) = rules::venv_home(&cfg) else {
+        return false;
+    };
     if !Path::new(&home).join("python.exe").is_file() {
         return false;
     }
@@ -186,7 +226,10 @@ pub fn base_pythonw(venv_pythonw: &Path) -> Option<PathBuf> {
 fn setup_dir() -> io::Result<PathBuf> {
     let base = PathBuf::from(sys::program_data()).join("KafkaTTS");
     if !sys::admin_data_folder(&base) {
-        return Err(io::Error::other(format!("{} is not a folder only administrators can change", base.display())));
+        return Err(io::Error::other(format!(
+            "{} is not a folder only administrators can change",
+            base.display()
+        )));
     }
     let dir = base.join(format!("setup-{}", std::process::id()));
     if dir.exists() {
@@ -205,7 +248,18 @@ pub fn download_signed(url: &str, name: &str, publisher: &str) -> io::Result<Pat
     let file_text = file.display().to_string();
     run_shown(
         &sys::system32("curl.exe"),
-        &["-L", "--fail", "-sS", "--retry", "3", "--connect-timeout", "30", "-o", &file_text, url],
+        &[
+            "-L",
+            "--fail",
+            "-sS",
+            "--retry",
+            "3",
+            "--connect-timeout",
+            "30",
+            "-o",
+            &file_text,
+            url,
+        ],
         &format!("downloading {url}"),
     )?;
     check_publisher(&file, publisher)?;
@@ -230,7 +284,10 @@ fn check_publisher(file: &Path, publisher: &str) -> io::Result<()> {
 /// Runs a checked setup while holding it open against writes (what runs is what was checked); its exit code.
 pub fn run_held(setup: &Path, args: &[&str]) -> io::Result<i32> {
     const FILE_SHARE_READ: u32 = 1;
-    let _hold = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(setup)?;
+    let _hold = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(setup)?;
     let status = Command::new(setup).args(args).status()?;
     Ok(status.code().unwrap_or(-1))
 }
@@ -259,7 +316,11 @@ pub fn install_vc_runtime(kit: &Path) -> bool {
         if sys32.join("msvcp140.dll").exists() && sys32.join("vcruntime140_1.dll").exists() {
             return false;
         }
-        match download_signed("https://aka.ms/vs/17/release/vc_redist.x64.exe", "vc_redist.x64.exe", "O=Microsoft Corporation") {
+        match download_signed(
+            "https://aka.ms/vs/17/release/vc_redist.x64.exe",
+            "vc_redist.x64.exe",
+            "O=Microsoft Corporation",
+        ) {
             Ok(p) => p,
             Err(e) => {
                 console::warn(&format!(
@@ -286,7 +347,10 @@ pub fn install_vc_runtime(kit: &Path) -> bool {
         3010 | 1641 => true,
         0 | 1638 => false,
         other => {
-            console::say(Tone::Yellow, &format!("  the Visual C++ runtime installer returned {other}"));
+            console::say(
+                Tone::Yellow,
+                &format!("  the Visual C++ runtime installer returned {other}"),
+            );
             false
         }
     }

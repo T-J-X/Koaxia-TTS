@@ -44,7 +44,10 @@ pub fn path_root(path: &str) -> String {
 /// The path is a drive's root (`C:\`, `D:`).
 pub fn is_drive_root(path: &str) -> bool {
     let root = path_root(path);
-    !root.is_empty() && trim_dir(path).trim_end_matches('\\').eq_ignore_ascii_case(root.trim_end_matches('\\'))
+    !root.is_empty()
+        && trim_dir(path)
+            .trim_end_matches('\\')
+            .eq_ignore_ascii_case(root.trim_end_matches('\\'))
 }
 
 /// Every folder above `path`, nearest first, up to and including its drive's root.
@@ -53,7 +56,11 @@ pub fn ancestors(path: &str) -> Vec<String> {
     let root = path_root(path);
     let mut at = trim_dir(path);
     while let Some((up, _)) = at.rsplit_once('\\') {
-        let up = if up.len() == 2 && up.ends_with(':') { format!("{up}\\") } else { up.to_string() };
+        let up = if up.len() == 2 && up.ends_with(':') {
+            format!("{up}\\")
+        } else {
+            up.to_string()
+        };
         if up.is_empty() || same_dir(&up, &at) {
             break;
         }
@@ -87,7 +94,12 @@ pub fn resolve_install_dir(requested: Option<&str>, registered: Option<&str>, pr
 pub fn earlier_folders(target: &str, registered: Option<&str>, program_files: &str) -> Vec<String> {
     let legacy_default = format!(r"{}\{LEGACY_INSTALL_DIR_NAME}", trim_dir(program_files));
     let mut out: Vec<String> = Vec::new();
-    for f in registered.into_iter().map(str::trim).filter(|f| !f.is_empty()).chain([legacy_default.as_str()]) {
+    for f in registered
+        .into_iter()
+        .map(str::trim)
+        .filter(|f| !f.is_empty())
+        .chain([legacy_default.as_str()])
+    {
         if is_within(f, target) || is_within(target, f) || out.iter().any(|o| same_dir(o, f)) {
             continue;
         }
@@ -125,7 +137,9 @@ pub struct FolderFacts {
 pub fn install_folder_problem(full: &str, f: &FolderFacts) -> Option<String> {
     let full = trim_dir(full);
     if is_drive_root(&full) {
-        return Some(format!(r"is a drive's root: install Kafka into a folder of its own (for example {full}\{INSTALL_DIR_NAME})"));
+        return Some(format!(
+            r"is a drive's root: install Kafka into a folder of its own (for example {full}\{INSTALL_DIR_NAME})"
+        ));
     }
     if f.link_on_way {
         return Some("is, or is inside, a link to another folder: choose another folder".into());
@@ -156,7 +170,9 @@ pub fn install_folder_problem(full: &str, f: &FolderFacts) -> Option<String> {
         return Some("was made by another account, which could change what runs from it: choose a new folder (Program Files is best)".into());
     }
     if !f.kit_marks && f.has_entries {
-        return Some(format!(r"has other things in it: choose a new or empty folder (for example {full}\{INSTALL_DIR_NAME})"));
+        return Some(format!(
+            r"has other things in it: choose a new or empty folder (for example {full}\{INSTALL_DIR_NAME})"
+        ));
     }
     if !f.admin_only_acl && !f.links_inside.is_empty() {
         let first: Vec<&str> = f.links_inside.iter().take(3).map(String::as_str).collect();
@@ -171,12 +187,17 @@ pub fn install_folder_problem(full: &str, f: &FolderFacts) -> Option<String> {
 /// The rights in an access mask that let someone change a folder or what is in it (`Test-AdminOnlyAcl`'s
 /// `$writes`): create files and folders, write attributes, delete, delete a child, change permissions or the
 /// owner, and generic write or all.
-pub const WRITE_RIGHTS: u32 = 0x0002 | 0x0004 | 0x0010 | 0x0040 | 0x0100 | 0x0001_0000 | 0x0004_0000 | 0x0008_0000 | 0x4000_0000 | 0x1000_0000;
+pub const WRITE_RIGHTS: u32 =
+    0x0002 | 0x0004 | 0x0010 | 0x0040 | 0x0100 | 0x0001_0000 | 0x0004_0000 | 0x0008_0000 | 0x4000_0000 | 0x1000_0000;
 /// The rights on a folder above the install folder that would let a user rename or replace what is below it:
 /// delete it, delete a child, change its permissions or owner, generic write or all.
 pub const RENAME_RIGHTS: u32 = 0x0040 | 0x0001_0000 | 0x0004_0000 | 0x0008_0000 | 0x4000_0000 | 0x1000_0000;
 /// SIDs that may hold those rights: SYSTEM, Administrators, TrustedInstaller.
-pub const TRUSTED_SIDS: [&str; 3] = ["S-1-5-18", "S-1-5-32-544", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"];
+pub const TRUSTED_SIDS: [&str; 3] = [
+    "S-1-5-18",
+    "S-1-5-32-544",
+    "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+];
 /// Inherit-only templates that apply to what is made inside, never to the folder itself: CREATOR OWNER and
 /// CREATOR GROUP.
 pub const TEMPLATE_SIDS: [&str; 2] = ["S-1-3-0", "S-1-3-1"];
@@ -198,10 +219,17 @@ pub fn parent_is_safe(owner_sid: &str, aces: &[Ace], is_root: bool) -> bool {
     if !is_root && !TRUSTED_SIDS.contains(&owner_sid) {
         return false;
     }
-    let mask = if is_root { 0x0040 | 0x4000_0000 | 0x1000_0000 } else { RENAME_RIGHTS };
-    !aces
-        .iter()
-        .any(|a| a.applies_here && a.mask & mask != 0 && !TRUSTED_SIDS.contains(&a.sid.as_str()) && !TEMPLATE_SIDS.contains(&a.sid.as_str()))
+    let mask = if is_root {
+        0x0040 | 0x4000_0000 | 0x1000_0000
+    } else {
+        RENAME_RIGHTS
+    };
+    !aces.iter().any(|a| {
+        a.applies_here
+            && a.mask & mask != 0
+            && !TRUSTED_SIDS.contains(&a.sid.as_str())
+            && !TEMPLATE_SIDS.contains(&a.sid.as_str())
+    })
 }
 
 /// `Test-AdminOnlyAcl` from facts: protected from inheritance, owned by Administrators, and nobody but
@@ -209,7 +237,9 @@ pub fn parent_is_safe(owner_sid: &str, aces: &[Ace], is_root: bool) -> bool {
 pub fn admin_only(protected: bool, owner_sid: &str, aces: &[Ace]) -> bool {
     protected
         && owner_sid == "S-1-5-32-544"
-        && !aces.iter().any(|a| a.mask & WRITE_RIGHTS != 0 && !matches!(a.sid.as_str(), "S-1-5-18" | "S-1-5-32-544"))
+        && !aces
+            .iter()
+            .any(|a| a.mask & WRITE_RIGHTS != 0 && !matches!(a.sid.as_str(), "S-1-5-18" | "S-1-5-32-544"))
 }
 
 /// The permissions `New-AdminOnlyAcl` gives, as SDDL: owner Administrators, not inherited, SYSTEM and
@@ -291,80 +321,194 @@ mod tests {
         assert!(is_drive_root(r"D:\"));
         assert!(is_drive_root("D:"));
         assert!(!is_drive_root(r"D:\K"));
-        assert_eq!(ancestors(r"D:\Games\Koaxia TTS"), vec![r"D:\Games".to_string(), r"D:\".to_string()]);
+        assert_eq!(
+            ancestors(r"D:\Games\Koaxia TTS"),
+            vec![r"D:\Games".to_string(), r"D:\".to_string()]
+        );
         assert_eq!(ancestors(r"D:\K"), vec![r"D:\".to_string()]);
     }
 
     #[test]
     fn the_install_folder_moves_to_the_koaxia_name_unless_one_was_chosen() {
         assert_eq!(resolve_install_dir(None, None, PF), r"C:\Program Files\Koaxia TTS");
-        assert_eq!(resolve_install_dir(None, Some(r"C:\Program Files\KafkaTTS\"), PF), r"C:\Program Files\Koaxia TTS");
-        assert_eq!(resolve_install_dir(None, Some(r"c:\program files\kafkatts"), PF), r"C:\Program Files\Koaxia TTS");
-        assert_eq!(resolve_install_dir(None, Some(r"D:\Games\KafkaTTS"), PF), r"D:\Games\KafkaTTS");
-        assert_eq!(resolve_install_dir(Some(r"E:\K\"), Some(r"D:\Games\KafkaTTS"), PF), r"E:\K");
-        assert_eq!(resolve_install_dir(Some("  "), None, PF), r"C:\Program Files\Koaxia TTS");
+        assert_eq!(
+            resolve_install_dir(None, Some(r"C:\Program Files\KafkaTTS\"), PF),
+            r"C:\Program Files\Koaxia TTS"
+        );
+        assert_eq!(
+            resolve_install_dir(None, Some(r"c:\program files\kafkatts"), PF),
+            r"C:\Program Files\Koaxia TTS"
+        );
+        assert_eq!(
+            resolve_install_dir(None, Some(r"D:\Games\KafkaTTS"), PF),
+            r"D:\Games\KafkaTTS"
+        );
+        assert_eq!(
+            resolve_install_dir(Some(r"E:\K\"), Some(r"D:\Games\KafkaTTS"), PF),
+            r"E:\K"
+        );
+        assert_eq!(
+            resolve_install_dir(Some("  "), None, PF),
+            r"C:\Program Files\Koaxia TTS"
+        );
     }
 
     #[test]
     fn earlier_folders_are_the_registered_and_the_old_default() {
         let to = r"C:\Program Files\Koaxia TTS";
-        assert_eq!(earlier_folders(to, Some(r"C:\Program Files\KafkaTTS"), PF), vec![r"C:\Program Files\KafkaTTS".to_string()]);
+        assert_eq!(
+            earlier_folders(to, Some(r"C:\Program Files\KafkaTTS"), PF),
+            vec![r"C:\Program Files\KafkaTTS".to_string()]
+        );
         assert_eq!(
             earlier_folders(to, Some(r"D:\K"), PF),
             vec![r"D:\K".to_string(), r"C:\Program Files\KafkaTTS".to_string()]
         );
-        assert_eq!(earlier_folders(to, Some(to), PF), vec![r"C:\Program Files\KafkaTTS".to_string()]);
+        assert_eq!(
+            earlier_folders(to, Some(to), PF),
+            vec![r"C:\Program Files\KafkaTTS".to_string()]
+        );
         assert!(earlier_folders(r"C:\Program Files\KafkaTTS", None, PF).is_empty());
         assert!(earlier_folders(r"C:\Program Files\KafkaTTS\sub", None, PF).is_empty());
     }
 
     #[test]
     fn folder_problems_as_get_install_folder_problem() {
-        let ok = FolderFacts { drive_format: "NTFS".into(), ..Default::default() };
+        let ok = FolderFacts {
+            drive_format: "NTFS".into(),
+            ..Default::default()
+        };
         assert_eq!(install_folder_problem(r"D:\New", &ok), None);
         assert!(install_folder_problem(r"D:\", &ok).unwrap().contains("drive's root"));
-        let link = FolderFacts { link_on_way: true, in_program_files: true, ..Default::default() };
-        assert!(install_folder_problem(r"C:\Program Files\K", &link).unwrap().contains("link"));
-        let pf = FolderFacts { in_program_files: true, exists: true, has_entries: true, ..Default::default() };
+        let link = FolderFacts {
+            link_on_way: true,
+            in_program_files: true,
+            ..Default::default()
+        };
+        assert!(
+            install_folder_problem(r"C:\Program Files\K", &link)
+                .unwrap()
+                .contains("link")
+        );
+        let pf = FolderFacts {
+            in_program_files: true,
+            exists: true,
+            has_entries: true,
+            ..Default::default()
+        };
         assert_eq!(install_folder_problem(r"C:\Program Files\K", &pf), None);
-        let fat = FolderFacts { drive_format: "exFAT".into(), ..Default::default() };
+        let fat = FolderFacts {
+            drive_format: "exFAT".into(),
+            ..Default::default()
+        };
         assert!(install_folder_problem(r"E:\K", &fat).unwrap().contains("exFAT"));
-        let open = FolderFacts { open_parent: Some(r"D:\Users\me".into()), ..ok.clone() };
-        assert!(install_folder_problem(r"D:\Users\me\K", &open).unwrap().contains("rename or replace"));
-        let file = FolderFacts { is_file: true, ..ok.clone() };
+        let open = FolderFacts {
+            open_parent: Some(r"D:\Users\me".into()),
+            ..ok.clone()
+        };
+        assert!(
+            install_folder_problem(r"D:\Users\me\K", &open)
+                .unwrap()
+                .contains("rename or replace")
+        );
+        let file = FolderFacts {
+            is_file: true,
+            ..ok.clone()
+        };
         assert!(install_folder_problem(r"D:\K", &file).unwrap().contains("is a file"));
-        let theirs = FolderFacts { exists: true, admin_owned: false, ..ok.clone() };
-        assert!(install_folder_problem(r"D:\K", &theirs).unwrap().contains("another account"));
-        let full = FolderFacts { exists: true, admin_owned: true, has_entries: true, ..ok.clone() };
-        assert!(install_folder_problem(r"D:\Games", &full).unwrap().contains("other things"));
-        let kit = FolderFacts { kit_marks: true, ..full.clone() };
+        let theirs = FolderFacts {
+            exists: true,
+            admin_owned: false,
+            ..ok.clone()
+        };
+        assert!(
+            install_folder_problem(r"D:\K", &theirs)
+                .unwrap()
+                .contains("another account")
+        );
+        let full = FolderFacts {
+            exists: true,
+            admin_owned: true,
+            has_entries: true,
+            ..ok.clone()
+        };
+        assert!(
+            install_folder_problem(r"D:\Games", &full)
+                .unwrap()
+                .contains("other things")
+        );
+        let kit = FolderFacts {
+            kit_marks: true,
+            ..full.clone()
+        };
         assert_eq!(install_folder_problem(r"D:\K", &kit), None);
-        let links = FolderFacts { links_inside: vec!["a".into(), "b".into(), "c".into(), "d".into()], ..kit.clone() };
+        let links = FolderFacts {
+            links_inside: vec!["a".into(), "b".into(), "c".into(), "d".into()],
+            ..kit.clone()
+        };
         assert!(install_folder_problem(r"D:\K", &links).unwrap().ends_with("a, b, c"));
-        let locked = FolderFacts { admin_only_acl: true, ..links };
+        let locked = FolderFacts {
+            admin_only_acl: true,
+            ..links
+        };
         assert_eq!(install_folder_problem(r"D:\K", &locked), None);
     }
 
     #[test]
     fn parents_a_user_could_rename_are_refused() {
-        let ace = |sid: &str, mask: u32| Ace { sid: sid.into(), mask, applies_here: true };
+        let ace = |sid: &str, mask: u32| Ace {
+            sid: sid.into(),
+            mask,
+            applies_here: true,
+        };
         // Program Files style: only trusted SIDs may change it; users read
-        assert!(parent_is_safe("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", &[ace("S-1-5-18", 0x1f01ff), ace("S-1-5-32-545", 0x1200a9)], false));
+        assert!(parent_is_safe(
+            "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+            &[ace("S-1-5-18", 0x1f01ff), ace("S-1-5-32-545", 0x1200a9)],
+            false
+        ));
         // The player's own folder: their SID owns it
-        assert!(!parent_is_safe("S-1-5-21-1-2-3-1001", &[ace("S-1-5-32-544", 0x1f01ff)], false));
+        assert!(!parent_is_safe(
+            "S-1-5-21-1-2-3-1001",
+            &[ace("S-1-5-32-544", 0x1f01ff)],
+            false
+        ));
         // Authenticated Users may modify (delete) it
         assert!(!parent_is_safe("S-1-5-32-544", &[ace("S-1-5-11", 0x1301bf)], false));
         // CREATOR OWNER's template does not count; an inherit-only entry does not either
-        assert!(parent_is_safe("S-1-5-32-544", &[ace("S-1-3-0", 0x1f01ff), Ace { sid: "S-1-5-11".into(), mask: 0x1301bf, applies_here: false }], false));
+        assert!(parent_is_safe(
+            "S-1-5-32-544",
+            &[
+                ace("S-1-3-0", 0x1f01ff),
+                Ace {
+                    sid: "S-1-5-11".into(),
+                    mask: 0x1301bf,
+                    applies_here: false
+                }
+            ],
+            false
+        ));
         // A drive's root (D:\ default): users may make folders there (not delete others'): safe, whoever owns it
-        assert!(parent_is_safe("S-1-5-21-9", &[ace("S-1-5-11", 0x0004 | 0x0020 | 0x0001), ace("S-1-5-32-545", 0x1200a9)], true));
+        assert!(parent_is_safe(
+            "S-1-5-21-9",
+            &[ace("S-1-5-11", 0x0004 | 0x0020 | 0x0001), ace("S-1-5-32-545", 0x1200a9)],
+            true
+        ));
         assert!(!parent_is_safe("S-1-5-32-544", &[ace("S-1-1-0", 0x1f01ff)], true));
     }
 
     #[test]
     fn admin_only_acl_as_test_admin_only_acl() {
-        let ace = |sid: &str, mask: u32| Ace { sid: sid.into(), mask, applies_here: true };
-        let good = [ace("S-1-5-18", 0x1f01ff), ace("S-1-5-32-544", 0x1f01ff), ace("S-1-5-32-545", 0x1200a9)];
+        let ace = |sid: &str, mask: u32| Ace {
+            sid: sid.into(),
+            mask,
+            applies_here: true,
+        };
+        let good = [
+            ace("S-1-5-18", 0x1f01ff),
+            ace("S-1-5-32-544", 0x1f01ff),
+            ace("S-1-5-32-545", 0x1200a9),
+        ];
         assert!(admin_only(true, "S-1-5-32-544", &good));
         assert!(!admin_only(false, "S-1-5-32-544", &good));
         assert!(!admin_only(true, "S-1-5-18", &good));
@@ -376,15 +520,60 @@ mod tests {
     fn moving_an_earlier_folder() {
         let from = r"C:\Program Files\KafkaTTS";
         let to = r"C:\Program Files\Koaxia TTS";
-        let base = MoveFacts { from_exists: true, from_kit: true, from_items: vec!["models".into(), "venv".into(), r"server\lexicon.txt".into()], ..Default::default() };
+        let base = MoveFacts {
+            from_exists: true,
+            from_kit: true,
+            from_items: vec!["models".into(), "venv".into(), r"server\lexicon.txt".into()],
+            ..Default::default()
+        };
         assert_eq!(plan_move(from, to, &base), Move::Rename);
-        assert!(matches!(plan_move(from, to, &MoveFacts { from_kit: false, ..base.clone() }), Move::Nothing(_)));
-        assert!(matches!(plan_move(from, to, &MoveFacts { from_link_on_way: true, ..base.clone() }), Move::Nothing(_)));
-        assert!(matches!(plan_move(from, to, &MoveFacts { from_exists: false, ..base.clone() }), Move::Nothing(_)));
-        let both = MoveFacts { to_exists: true, to_items: vec!["MODELS".into()], ..base.clone() };
-        assert_eq!(plan_move(from, to, &both), Move::Items(vec!["venv".into(), r"server\lexicon.txt".into()]));
+        assert!(matches!(
+            plan_move(
+                from,
+                to,
+                &MoveFacts {
+                    from_kit: false,
+                    ..base.clone()
+                }
+            ),
+            Move::Nothing(_)
+        ));
+        assert!(matches!(
+            plan_move(
+                from,
+                to,
+                &MoveFacts {
+                    from_link_on_way: true,
+                    ..base.clone()
+                }
+            ),
+            Move::Nothing(_)
+        ));
+        assert!(matches!(
+            plan_move(
+                from,
+                to,
+                &MoveFacts {
+                    from_exists: false,
+                    ..base.clone()
+                }
+            ),
+            Move::Nothing(_)
+        ));
+        let both = MoveFacts {
+            to_exists: true,
+            to_items: vec!["MODELS".into()],
+            ..base.clone()
+        };
+        assert_eq!(
+            plan_move(from, to, &both),
+            Move::Items(vec!["venv".into(), r"server\lexicon.txt".into()])
+        );
         // Another drive: item by item
-        assert_eq!(plan_move(r"D:\KafkaTTS", to, &base), Move::Items(base.from_items.clone()));
+        assert_eq!(
+            plan_move(r"D:\KafkaTTS", to, &base),
+            Move::Items(base.from_items.clone())
+        );
         assert!(kept_items().contains(&r"server\lexicon.txt"));
     }
 }

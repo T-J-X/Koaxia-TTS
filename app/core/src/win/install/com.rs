@@ -13,13 +13,13 @@ use windows::Win32::System::Com::{
     STGM_READ,
 };
 use windows::Win32::System::TaskScheduler::{
-    IRegisteredTask, ITaskFolder, ITaskService, TASK_CREATE_OR_UPDATE, TASK_LOGON_INTERACTIVE_TOKEN, TASK_STATE_RUNNING,
-    TaskScheduler,
+    IRegisteredTask, ITaskFolder, ITaskService, TASK_CREATE_OR_UPDATE, TASK_LOGON_INTERACTIVE_TOKEN,
+    TASK_STATE_RUNNING, TaskScheduler,
 };
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
-use windows::core::{BSTR, HSTRING, Interface, PCWSTR};
+use windows::core::{BSTR, HSTRING, Interface};
 
 fn err(e: windows::core::Error) -> io::Error {
     io::Error::other(e.message())
@@ -197,7 +197,9 @@ pub fn save_shortcut(lnk: &Path, s: &Shortcut<'_>) -> io::Result<()> {
         }
         if let Some(id) = s.app_id {
             let store: IPropertyStore = link.cast().map_err(err)?;
-            store.SetValue(&PKEY_APP_USER_MODEL_ID, &PROPVARIANT::from(id)).map_err(err)?;
+            store
+                .SetValue(&PKEY_APP_USER_MODEL_ID, &PROPVARIANT::from(id))
+                .map_err(err)?;
             store.Commit().map_err(err)?;
         }
         let file: IPersistFile = link.cast().map_err(err)?;
@@ -235,8 +237,6 @@ pub fn open_as_user(target: &str) -> io::Result<()> {
     std::process::Command::new(explorer).arg(target).spawn().map(|_| ())
 }
 
-#[allow(dead_code)]
-fn _pcwstr_unused(_: PCWSTR) {}
 
 #[cfg(test)]
 mod tests {
@@ -247,7 +247,10 @@ mod tests {
         let x = "<Exec><Command>C:\\a&amp;b\\p.exe</Command><WorkingDirectory>&quot;C:\\K&quot;</WorkingDirectory></Exec>\
                  <Exec><WorkingDirectory>D:\\</WorkingDirectory></Exec>";
         assert_eq!(xml_values(x, "Command"), vec!["C:\\a&b\\p.exe".to_string()]);
-        assert_eq!(xml_values(x, "WorkingDirectory"), vec!["\"C:\\K\"".to_string(), "D:\\".to_string()]);
+        assert_eq!(
+            xml_values(x, "WorkingDirectory"),
+            vec!["\"C:\\K\"".to_string(), "D:\\".to_string()]
+        );
     }
 
     #[test]
@@ -288,7 +291,13 @@ mod tests {
         let target = r"C:\Windows\System32\notepad.exe";
         save_shortcut(
             &lnk,
-            &Shortcut { target, working_dir: r"C:\Windows", description: "test", app_id: Some("TJX.TrueKafkaTTS.VoiceStudio"), ..Default::default() },
+            &Shortcut {
+                target,
+                working_dir: r"C:\Windows",
+                description: "test",
+                app_id: Some("TJX.TrueKafkaTTS.VoiceStudio"),
+                ..Default::default()
+            },
         )
         .unwrap();
         let (t, a, id) = read_shortcut(&lnk).unwrap();

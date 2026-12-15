@@ -7,7 +7,9 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use windows::Win32::UI::Shell::{FOLDERID_CommonPrograms, FOLDERID_Desktop, FOLDERID_LocalAppData, FOLDERID_Programs, FOLDERID_PublicDesktop};
+use windows::Win32::UI::Shell::{
+    FOLDERID_CommonPrograms, FOLDERID_Desktop, FOLDERID_LocalAppData, FOLDERID_Programs, FOLDERID_PublicDesktop,
+};
 
 use super::console::{self, Tone};
 use super::{com, procs, python, sys};
@@ -20,8 +22,8 @@ use crate::install::rules::{self, TaskSpec};
 /// `Get-PlayingUser`: the user at the console (who plays), even when this runs elevated as another account.
 pub fn playing_user() -> String {
     use windows::Win32::System::RemoteDesktop::{
-        WTS_CURRENT_SERVER_HANDLE, WTSDomainName, WTSFreeMemory, WTSGetActiveConsoleSessionId, WTSQuerySessionInformationW,
-        WTSUserName,
+        WTS_CURRENT_SERVER_HANDLE, WTSDomainName, WTSFreeMemory, WTSGetActiveConsoleSessionId,
+        WTSQuerySessionInformationW, WTSUserName,
     };
     let query = |session: u32, class| -> Option<String> {
         let mut buf = windows::core::PWSTR::null();
@@ -88,7 +90,9 @@ pub fn profile_dir(user: &str) -> Option<PathBuf> {
         "ProfileImagePath",
     )?;
     let drive = folder::path_root(&sys::windows_dir());
-    Some(PathBuf::from(raw.replace("%SystemDrive%", drive.trim_end_matches('\\'))))
+    Some(PathBuf::from(
+        raw.replace("%SystemDrive%", drive.trim_end_matches('\\')),
+    ))
 }
 
 /// The server's state folders the installer may clean: this account's and the player's `%LOCALAPPDATA%\KafkaTTS`.
@@ -99,7 +103,10 @@ fn data_dirs(user: &str) -> Vec<PathBuf> {
     }
     if let Some(p) = profile_dir(user) {
         let theirs = p.join(r"AppData\Local\KafkaTTS");
-        if !v.iter().any(|d| folder::same_dir(&d.display().to_string(), &theirs.display().to_string())) {
+        if !v
+            .iter()
+            .any(|d| folder::same_dir(&d.display().to_string(), &theirs.display().to_string()))
+        {
             v.push(theirs);
         }
     }
@@ -120,10 +127,15 @@ pub fn clear_quit_flag_and_tries(user: &str) {
 /// `Get-KitShortcutFolders`: the Start menu and desktop folders a kit's shortcuts can be in (the PC's, this
 /// account's and the player's), each also with the kit's Start menu folder, new and old names.
 pub fn shortcut_folders(user: &str) -> Vec<PathBuf> {
-    let mut base: Vec<PathBuf> = [FOLDERID_CommonPrograms, FOLDERID_PublicDesktop, FOLDERID_Programs, FOLDERID_Desktop]
-        .iter()
-        .filter_map(|id| sys::known_folder(id).ok().map(PathBuf::from))
-        .collect();
+    let mut base: Vec<PathBuf> = [
+        FOLDERID_CommonPrograms,
+        FOLDERID_PublicDesktop,
+        FOLDERID_Programs,
+        FOLDERID_Desktop,
+    ]
+    .iter()
+    .filter_map(|id| sys::known_folder(id).ok().map(PathBuf::from))
+    .collect();
     if let Some(p) = profile_dir(user) {
         base.push(p.join("Desktop"));
         base.push(p.join(r"AppData\Roaming\Microsoft\Windows\Start Menu\Programs"));
@@ -138,7 +150,10 @@ pub fn shortcut_folders(user: &str) -> Vec<PathBuf> {
     }
     let mut out: Vec<PathBuf> = Vec::new();
     for f in all {
-        if !out.iter().any(|o| folder::same_dir(&o.display().to_string(), &f.display().to_string())) {
+        if !out
+            .iter()
+            .any(|o| folder::same_dir(&o.display().to_string(), &f.display().to_string()))
+        {
             out.push(f);
         }
     }
@@ -156,9 +171,17 @@ pub fn remove_kit_shortcuts(user: &str) -> usize {
                 removed += 1;
             }
         }
-        let leaf = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let kit_folder = leaf.eq_ignore_ascii_case(START_MENU_FOLDER) || LEGACY_START_MENU_FOLDERS.iter().any(|l| l.eq_ignore_ascii_case(&leaf));
-        if kit_folder && f.is_dir() && sys::no_link_on_way(&f) && std::fs::read_dir(&f).is_ok_and(|mut d| d.next().is_none()) {
+        let leaf = f
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let kit_folder = leaf.eq_ignore_ascii_case(START_MENU_FOLDER)
+            || LEGACY_START_MENU_FOLDERS.iter().any(|l| l.eq_ignore_ascii_case(&leaf));
+        if kit_folder
+            && f.is_dir()
+            && sys::no_link_on_way(&f)
+            && std::fs::read_dir(&f).is_ok_and(|mut d| d.next().is_none())
+        {
             let _ = std::fs::remove_dir(&f);
         }
     }
@@ -240,22 +263,34 @@ pub fn remove_kit_voice_registration() {
             }
         }
     }
-    for key in [format!(r"SOFTWARE\Classes\CLSID\{CLSID}"), format!(r"SOFTWARE\Classes\WOW6432Node\CLSID\{CLSID}")] {
+    for key in [
+        format!(r"SOFTWARE\Classes\CLSID\{CLSID}"),
+        format!(r"SOFTWARE\Classes\WOW6432Node\CLSID\{CLSID}"),
+    ] {
         let _ = sys::delete_tree(sys::HKLM, &key);
     }
 }
 
 /// The DLL the bridge's COM class points at, when registered.
 pub fn registered_dll() -> Option<String> {
-    crate::win::settings::read_string(sys::HKLM, &format!(r"SOFTWARE\Classes\CLSID\{CLSID}\InprocServer32"), "")
+    crate::win::settings::read_string(
+        sys::HKLM,
+        &format!(r"SOFTWARE\Classes\CLSID\{CLSID}\InprocServer32"),
+        "",
+    )
 }
 
 // ---- The install folder ------------------------------------------------------------------------------
 
 fn kit_marks(dir: &Path) -> bool {
-    ["kafka_sapi.dll", "kit-version.txt", r"server\kafka_server.py", r"install\install.ps1"]
-        .iter()
-        .any(|m| dir.join(m).is_file())
+    [
+        "kafka_sapi.dll",
+        "kit-version.txt",
+        r"server\kafka_server.py",
+        r"install\install.ps1",
+    ]
+    .iter()
+    .any(|m| dir.join(m).is_file())
 }
 
 /// The facts `Get-InstallFolderProblem` decides from.
@@ -322,7 +357,9 @@ pub fn protect_install_folder(full: &str) -> io::Result<Protected> {
         }
         sys::create_admin_only_dir(p)?;
         if !sys::admin_owned(p) || !sys::no_link_on_way(p) {
-            return Err(io::Error::other(format!("{full} was made by another account while the installer ran: choose a new folder")));
+            return Err(io::Error::other(format!(
+                "{full} was made by another account while the installer ran: choose a new folder"
+            )));
         }
         if sys::admin_only_acl(p) {
             return Ok(Protected::Made);
@@ -339,7 +376,9 @@ pub fn protect_install_folder(full: &str) -> io::Result<Protected> {
         }
     }
     for link in sys::links_inside(p, &[]) {
-        console::warn(&format!("removing {link}: a link made while anyone could change the folder"));
+        console::warn(&format!(
+            "removing {link}: a link made while anyone could change the folder"
+        ));
         let l = Path::new(&link);
         if std::fs::remove_dir(l).is_err() {
             let _ = std::fs::remove_file(l);
@@ -365,13 +404,19 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)]) -> io::Result<(
         return Ok(());
     }
     if folder::is_drive_root(&full) {
-        return Err(io::Error::other(format!(r"{full} is a drive's root: install Kafka into a folder of its own (for example {full}\{INSTALL_DIR_NAME})")));
+        return Err(io::Error::other(format!(
+            r"{full} is a drive's root: install Kafka into a folder of its own (for example {full}\{INSTALL_DIR_NAME})"
+        )));
     }
     let server = p.join("server");
     let kit_here = p.join("kafka_sapi.dll").is_file()
         || p.join("kit-version.txt").is_file()
         || (server.join("kafka_server.py").is_file() && sys::no_link_on_way(&server));
-    for (dir, marks) in [("install", &["install.ps1", "common.ps1"][..]), ("venv", &["pyvenv.cfg"][..]), ("server", &["kafka_server.py"][..])] {
+    for (dir, marks) in [
+        ("install", &["install.ps1", "common.ps1"][..]),
+        ("venv", &["pyvenv.cfg"][..]),
+        ("server", &["kafka_server.py"][..]),
+    ] {
         let path = p.join(dir);
         if !path.is_dir() {
             continue;
@@ -410,7 +455,12 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)]) -> io::Result<(
     for old in LEGACY_APP_EXES {
         let exe = p.join(old);
         if exe.is_file() {
-            std::fs::remove_file(&exe).map_err(|e| io::Error::new(e.kind(), format!("cannot remove {} (still running?): {e}", exe.display())))?;
+            std::fs::remove_file(&exe).map_err(|e| {
+                io::Error::new(
+                    e.kind(),
+                    format!("cannot remove {} (still running?): {e}", exe.display()),
+                )
+            })?;
             console::line(&format!("removed the earlier app {old}"));
         }
     }
@@ -419,7 +469,11 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)]) -> io::Result<(
 
 /// The kept items present in a folder (relative names).
 fn present_items(dir: &Path) -> Vec<String> {
-    folder::kept_items().into_iter().filter(|i| dir.join(i).exists()).map(str::to_string).collect()
+    folder::kept_items()
+        .into_iter()
+        .filter(|i| dir.join(i).exists())
+        .map(str::to_string)
+        .collect()
 }
 
 /// The Koaxia rename's migration: an earlier kit's folder (`C:\Program Files\KafkaTTS`, or the folder it was
@@ -449,11 +503,15 @@ pub fn move_earlier_folder(from: &str, to: &str) -> Move {
         }
         Move::Rename => match std::fs::rename(fp, tp) {
             Ok(()) => {
-                console::line(&format!("moved {from} to {to} (the voice models, Python and lexicon come along)"));
+                console::line(&format!(
+                    "moved {from} to {to} (the voice models, Python and lexicon come along)"
+                ));
                 after_move(from, to);
             }
             Err(e) => {
-                console::warn(&format!("could not move {from} to {to} ({e}): moving what is kept, item by item"));
+                console::warn(&format!(
+                    "could not move {from} to {to} ({e}): moving what is kept, item by item"
+                ));
                 return move_items(from, to, &present_items(fp));
             }
         },
@@ -485,7 +543,9 @@ fn move_items(from: &str, to: &str, items: &[String]) -> Move {
     if kit_marks(fp) && sys::no_link_on_way(fp) {
         match sys::remove_tree(fp) {
             Ok(()) => console::line(&format!("removed the earlier kit's folder {from}")),
-            Err(e) => console::warn(&format!("could not remove {from} ({e}): delete it by hand once nothing uses it")),
+            Err(e) => console::warn(&format!(
+                "could not remove {from} ({e}): delete it by hand once nothing uses it"
+            )),
         }
     }
     Move::Items(moved)
@@ -499,7 +559,10 @@ fn after_move(from: &str, to: &str) {
     {
         match std::fs::write(&cfg, new) {
             Ok(()) => console::line("the Python environment now points at the new folder"),
-            Err(e) => console::warn(&format!("could not update {} ({e}): the environment is made again", cfg.display())),
+            Err(e) => console::warn(&format!(
+                "could not update {} ({e}): the environment is made again",
+                cfg.display()
+            )),
         }
     }
     if let Some(dll) = registered_dll()
@@ -517,7 +580,12 @@ fn after_move(from: &str, to: &str) {
 /// tray and the server are ended; an earlier kit's folder moves into `install_dir`; every kit shortcut, the quit
 /// flag and the restarts record go; then the earlier kits' code in the install folder. Returns whether the app
 /// was open (the installer opens it again at the end).
-pub fn remove_earlier_kits(install_dir: &str, user: &str, earlier: &[String], pins: &[(&str, &str)]) -> io::Result<bool> {
+pub fn remove_earlier_kits(
+    install_dir: &str,
+    user: &str,
+    earlier: &[String],
+    pins: &[(&str, &str)],
+) -> io::Result<bool> {
     let app_was_open = procs::stop_app();
     let task_dirs = remove_kit_tasks(" (it is made again below)");
     procs::stop_tray();
@@ -557,10 +625,14 @@ pub fn install_app_exe(kit: &Path, install_dir: &Path) -> io::Result<Option<Path
     let to = install_dir.join(APP_EXE);
     if !from.is_file() {
         if to.is_file() {
-            console::warn(&format!("this kit has no app ({APP_EXE} in its app folder): keeping the installed one"));
+            console::warn(&format!(
+                "this kit has no app ({APP_EXE} in its app folder): keeping the installed one"
+            ));
             return Ok(Some(to));
         }
-        console::warn(&format!("this kit has no app ({APP_EXE} in its app folder): the voice works, but there is no Koaxia TTS window or tray icon"));
+        console::warn(&format!(
+            "this kit has no app ({APP_EXE} in its app folder): the voice works, but there is no Koaxia TTS window or tray icon"
+        ));
         return Ok(None);
     }
     // The exe running this install may be the kit's own: never copied onto itself

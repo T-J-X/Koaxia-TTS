@@ -16,17 +16,18 @@ use windows::Win32::Security::Cryptography::{
     CERT_HASH_PROP_ID, CERT_KEY_PROV_INFO_PROP_ID, CERT_KEY_SPEC, CERT_OPEN_STORE_FLAGS, CERT_QUERY_ENCODING_TYPE,
     CERT_STORE_ADD_REPLACE_EXISTING, CERT_STORE_PROV_SYSTEM_W, CERT_STRING_TYPE, CERT_SYSTEM_STORE_CURRENT_USER,
     CERT_SYSTEM_STORE_LOCAL_MACHINE, CERT_X500_NAME_STR, CRYPT_ALGORITHM_IDENTIFIER, CRYPT_BIT_BLOB,
-    CRYPT_ENCODE_OBJECT_FLAGS, CRYPT_INTEGER_BLOB, CRYPT_KEY_FLAGS, CRYPT_KEY_PROV_INFO, CTL_USAGE, CertAddEncodedCertificateToStore,
-    CertCloseStore, CertCreateSelfSignCertificate, CertDeleteCertificateFromStore, CertDuplicateCertificateContext,
-    CertEnumCertificatesInStore, CertFreeCertificateContext, CertGetCertificateContextProperty, CertNameToStrW,
-    CertOpenStore, CertStrToNameW, CryptEncodeObjectEx, HCERTSTORE, HCRYPTPROV_OR_NCRYPT_KEY_HANDLE, MS_KEY_STORAGE_PROVIDER,
-    NCRYPT_EXPORT_POLICY_PROPERTY, NCRYPT_FLAGS, NCRYPT_HANDLE, NCRYPT_KEY_HANDLE, NCRYPT_LENGTH_PROPERTY,
-    NCRYPT_MACHINE_KEY_FLAG, NCRYPT_PROV_HANDLE, NCryptCreatePersistedKey, NCryptDeleteKey, NCryptFinalizeKey,
-    NCryptFreeObject, NCryptOpenKey, NCryptOpenStorageProvider, NCryptSetProperty, SIGNER_ATTR_AUTHCODE,
-    SIGNER_AUTHCODE_ATTR, SIGNER_CERT, SIGNER_CERT_0, SIGNER_CERT_POLICY_CHAIN, SIGNER_CERT_STORE, SIGNER_CERT_STORE_INFO,
-    SIGNER_FILE_INFO, SIGNER_SIGN_FLAGS, SIGNER_SIGNATURE_INFO, SIGNER_SIGNATURE_INFO_0, SIGNER_SUBJECT_FILE,
-    SIGNER_SUBJECT_INFO, SIGNER_SUBJECT_INFO_0, SignerFreeSignerContext, SignerSignEx, X509_ASN_ENCODING,
-    X509_ENHANCED_KEY_USAGE, X509_KEY_USAGE,
+    CRYPT_ENCODE_OBJECT_FLAGS, CRYPT_INTEGER_BLOB, CRYPT_KEY_FLAGS, CRYPT_KEY_PROV_INFO, CTL_USAGE,
+    CertAddEncodedCertificateToStore, CertCloseStore, CertCreateSelfSignCertificate, CertDeleteCertificateFromStore,
+    CertDuplicateCertificateContext, CertEnumCertificatesInStore, CertFreeCertificateContext,
+    CertGetCertificateContextProperty, CertNameToStrW, CertOpenStore, CertStrToNameW, CryptEncodeObjectEx, HCERTSTORE,
+    HCRYPTPROV_OR_NCRYPT_KEY_HANDLE, MS_KEY_STORAGE_PROVIDER, NCRYPT_EXPORT_POLICY_PROPERTY, NCRYPT_FLAGS,
+    NCRYPT_HANDLE, NCRYPT_KEY_HANDLE, NCRYPT_LENGTH_PROPERTY, NCRYPT_MACHINE_KEY_FLAG, NCRYPT_PROV_HANDLE,
+    NCryptCreatePersistedKey, NCryptDeleteKey, NCryptFinalizeKey, NCryptFreeObject, NCryptOpenKey,
+    NCryptOpenStorageProvider, NCryptSetProperty, SIGNER_ATTR_AUTHCODE, SIGNER_AUTHCODE_ATTR, SIGNER_CERT,
+    SIGNER_CERT_0, SIGNER_CERT_POLICY_CHAIN, SIGNER_CERT_STORE, SIGNER_CERT_STORE_INFO, SIGNER_FILE_INFO,
+    SIGNER_SIGN_FLAGS, SIGNER_SIGNATURE_INFO, SIGNER_SIGNATURE_INFO_0, SIGNER_SUBJECT_FILE, SIGNER_SUBJECT_INFO,
+    SIGNER_SUBJECT_INFO_0, SignerFreeSignerContext, SignerSignEx, X509_ASN_ENCODING, X509_ENHANCED_KEY_USAGE,
+    X509_KEY_USAGE,
 };
 use windows::Win32::System::SystemInformation::GetSystemTime;
 use windows::core::{HSTRING, PCSTR, PCWSTR, PSTR, PWSTR};
@@ -54,10 +55,20 @@ impl Drop for Store {
 
 fn open_store(name: &str, machine: bool) -> io::Result<Store> {
     let n = HSTRING::from(name);
-    let location = if machine { CERT_SYSTEM_STORE_LOCAL_MACHINE } else { CERT_SYSTEM_STORE_CURRENT_USER };
+    let location = if machine {
+        CERT_SYSTEM_STORE_LOCAL_MACHINE
+    } else {
+        CERT_SYSTEM_STORE_CURRENT_USER
+    };
     // SAFETY: the name outlives the call; the store is owned by the returned value.
     let store = unsafe {
-        CertOpenStore(CERT_STORE_PROV_SYSTEM_W, ENCODING, None, CERT_OPEN_STORE_FLAGS(location), Some(n.as_ptr().cast()))
+        CertOpenStore(
+            CERT_STORE_PROV_SYSTEM_W,
+            ENCODING,
+            None,
+            CERT_OPEN_STORE_FLAGS(location),
+            Some(n.as_ptr().cast()),
+        )
     }
     .map_err(|e| err(&format!("opening the certificate store {name}"), e))?;
     Ok(Store(store))
@@ -90,7 +101,9 @@ fn thumbprint(cert: *const CERT_CONTEXT) -> String {
     let mut hash = [0u8; 20];
     let mut len = hash.len() as u32;
     // SAFETY: the buffer and its length go together.
-    match unsafe { CertGetCertificateContextProperty(cert, CERT_HASH_PROP_ID, Some(hash.as_mut_ptr().cast()), &mut len) } {
+    match unsafe {
+        CertGetCertificateContextProperty(cert, CERT_HASH_PROP_ID, Some(hash.as_mut_ptr().cast()), &mut len)
+    } {
         Ok(()) => hex_upper(&hash[..len as usize]),
         Err(_) => String::new(),
     }
@@ -110,18 +123,37 @@ fn delete_key_of(cert: *const CERT_CONTEXT) {
             return;
         }
         let mut buf = vec![0u8; len as usize];
-        if CertGetCertificateContextProperty(cert, CERT_KEY_PROV_INFO_PROP_ID, Some(buf.as_mut_ptr().cast()), &mut len).is_err() {
+        if CertGetCertificateContextProperty(
+            cert,
+            CERT_KEY_PROV_INFO_PROP_ID,
+            Some(buf.as_mut_ptr().cast()),
+            &mut len,
+        )
+        .is_err()
+        {
             return;
         }
         let info = &*(buf.as_ptr() as *const CRYPT_KEY_PROV_INFO);
         let mut prov = NCRYPT_PROV_HANDLE::default();
-        let provider = if info.pwszProvName.is_null() { MS_KEY_STORAGE_PROVIDER } else { PCWSTR(info.pwszProvName.0) };
+        let provider = if info.pwszProvName.is_null() {
+            MS_KEY_STORAGE_PROVIDER
+        } else {
+            PCWSTR(info.pwszProvName.0)
+        };
         if NCryptOpenStorageProvider(&mut prov, provider, 0).is_err() {
             return;
         }
         let mut key = NCRYPT_KEY_HANDLE::default();
         let flags = NCRYPT_FLAGS(info.dwFlags.0 & NCRYPT_MACHINE_KEY_FLAG.0);
-        if NCryptOpenKey(prov, &mut key, PCWSTR(info.pwszContainerName.0), CERT_KEY_SPEC(0), flags).is_ok() {
+        if NCryptOpenKey(
+            prov,
+            &mut key,
+            PCWSTR(info.pwszContainerName.0),
+            CERT_KEY_SPEC(0),
+            flags,
+        )
+        .is_ok()
+        {
             let _ = NCryptDeleteKey(key, 0);
         }
         let _ = NCryptFreeObject(NCRYPT_HANDLE(prov.0));
@@ -189,8 +221,16 @@ fn encode(kind: PCSTR, info: *const std::ffi::c_void) -> io::Result<Vec<u8>> {
         CryptEncodeObjectEx(ENCODING, kind, info, CRYPT_ENCODE_OBJECT_FLAGS(0), None, None, &mut len)
             .map_err(|e| err("encoding a certificate extension", e))?;
         let mut buf = vec![0u8; len as usize];
-        CryptEncodeObjectEx(ENCODING, kind, info, CRYPT_ENCODE_OBJECT_FLAGS(0), None, Some(buf.as_mut_ptr().cast()), &mut len)
-            .map_err(|e| err("encoding a certificate extension", e))?;
+        CryptEncodeObjectEx(
+            ENCODING,
+            kind,
+            info,
+            CRYPT_ENCODE_OBJECT_FLAGS(0),
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            &mut len,
+        )
+        .map_err(|e| err("encoding a certificate extension", e))?;
         buf.truncate(len as usize);
         Ok(buf)
     }
@@ -201,19 +241,46 @@ fn encode(kind: PCSTR, info: *const std::ffi::c_void) -> io::Result<Vec<u8>> {
 /// certificate's thumbprint.
 pub fn sign_and_trust(targets: &[&Path]) -> io::Result<String> {
     remove_certificates(); // one certificate at a time: the last install's goes
-    let container = format!("KafkaTTS-sign-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()));
+    let container = format!(
+        "KafkaTTS-sign-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis())
+    );
     let container_w = HSTRING::from(container.as_str());
-    let mut key = Key { prov: NCRYPT_PROV_HANDLE::default(), key: NCRYPT_KEY_HANDLE::default() };
+    let mut key = Key {
+        prov: NCRYPT_PROV_HANDLE::default(),
+        key: NCRYPT_KEY_HANDLE::default(),
+    };
     // SAFETY: the handles are owned by `key`; every buffer outlives the call that reads it.
     unsafe {
-        NCryptOpenStorageProvider(&mut key.prov, MS_KEY_STORAGE_PROVIDER, 0).map_err(|e| err("opening the key store", e))?;
-        NCryptCreatePersistedKey(key.prov, &mut key.key, BCRYPT_RSA_ALGORITHM, &container_w, CERT_KEY_SPEC(0), NCRYPT_MACHINE_KEY_FLAG)
-            .map_err(|e| err("making the signing key", e))?;
-        NCryptSetProperty(NCRYPT_HANDLE(key.key.0), NCRYPT_LENGTH_PROPERTY, &3072u32.to_le_bytes(), NCRYPT_FLAGS(0))
-            .map_err(|e| err("setting the key's length", e))?;
+        NCryptOpenStorageProvider(&mut key.prov, MS_KEY_STORAGE_PROVIDER, 0)
+            .map_err(|e| err("opening the key store", e))?;
+        NCryptCreatePersistedKey(
+            key.prov,
+            &mut key.key,
+            BCRYPT_RSA_ALGORITHM,
+            &container_w,
+            CERT_KEY_SPEC(0),
+            NCRYPT_MACHINE_KEY_FLAG,
+        )
+        .map_err(|e| err("making the signing key", e))?;
+        NCryptSetProperty(
+            NCRYPT_HANDLE(key.key.0),
+            NCRYPT_LENGTH_PROPERTY,
+            &3072u32.to_le_bytes(),
+            NCRYPT_FLAGS(0),
+        )
+        .map_err(|e| err("setting the key's length", e))?;
         // Not exportable: the key never leaves the machine's store
-        NCryptSetProperty(NCRYPT_HANDLE(key.key.0), NCRYPT_EXPORT_POLICY_PROPERTY, &0u32.to_le_bytes(), NCRYPT_FLAGS(0))
-            .map_err(|e| err("setting the key's export policy", e))?;
+        NCryptSetProperty(
+            NCRYPT_HANDLE(key.key.0),
+            NCRYPT_EXPORT_POLICY_PROPERTY,
+            &0u32.to_le_bytes(),
+            NCRYPT_FLAGS(0),
+        )
+        .map_err(|e| err("setting the key's export policy", e))?;
         NCryptFinalizeKey(key.key, NCRYPT_FLAGS(0)).map_err(|e| err("finishing the signing key", e))?;
     }
     let cert = self_signed(&key, &container)?;
@@ -224,7 +291,10 @@ pub fn sign_and_trust(targets: &[&Path]) -> io::Result<String> {
         let facts = crate::win::checks::signature(t);
         if !facts.trust.valid() {
             let (status, msg) = facts.trust.status();
-            return Err(io::Error::other(format!("{} is signed but not trusted here: {status} {msg}", t.display())));
+            return Err(io::Error::other(format!(
+                "{} is signed but not trusted here: {status} {msg}",
+                t.display()
+            )));
         }
     }
     Ok(thumb)
@@ -236,21 +306,44 @@ fn self_signed(key: &Key, container: &str) -> io::Result<Cert> {
     let mut len = 0u32;
     // SAFETY: the string outlives the calls; the buffer is sized by the first.
     let subject = unsafe {
-        CertStrToNameW(ENCODING, &subject_w, CERT_STRING_TYPE(CERT_X500_NAME_STR.0), None, None, &mut len, None)
-            .map_err(|e| err("encoding the certificate's name", e))?;
+        CertStrToNameW(
+            ENCODING,
+            &subject_w,
+            CERT_STRING_TYPE(CERT_X500_NAME_STR.0),
+            None,
+            None,
+            &mut len,
+            None,
+        )
+        .map_err(|e| err("encoding the certificate's name", e))?;
         let mut buf = vec![0u8; len as usize];
-        CertStrToNameW(ENCODING, &subject_w, CERT_STRING_TYPE(CERT_X500_NAME_STR.0), None, Some(buf.as_mut_ptr()), &mut len, None)
-            .map_err(|e| err("encoding the certificate's name", e))?;
+        CertStrToNameW(
+            ENCODING,
+            &subject_w,
+            CERT_STRING_TYPE(CERT_X500_NAME_STR.0),
+            None,
+            Some(buf.as_mut_ptr()),
+            &mut len,
+            None,
+        )
+        .map_err(|e| err("encoding the certificate's name", e))?;
         buf.truncate(len as usize);
         buf
     };
     // Code signing only (EKU 1.3.6.1.5.5.7.3.3), digital signature (key usage)
     let mut code_signing = *b"1.3.6.1.5.5.7.3.3\0";
     let mut usages = [PSTR(code_signing.as_mut_ptr())];
-    let eku = CTL_USAGE { cUsageIdentifier: 1, rgpszUsageIdentifier: usages.as_mut_ptr() };
+    let eku = CTL_USAGE {
+        cUsageIdentifier: 1,
+        rgpszUsageIdentifier: usages.as_mut_ptr(),
+    };
     let eku_bytes = encode(X509_ENHANCED_KEY_USAGE, (&raw const eku).cast())?;
     let mut ku_bits = [0x80u8];
-    let ku = CRYPT_BIT_BLOB { cbData: 1, pbData: ku_bits.as_mut_ptr(), cUnusedBits: 7 };
+    let ku = CRYPT_BIT_BLOB {
+        cbData: 1,
+        pbData: ku_bits.as_mut_ptr(),
+        cUnusedBits: 7,
+    };
     let ku_bytes = encode(X509_KEY_USAGE, (&raw const ku).cast())?;
     let mut eku_oid = *b"2.5.29.37\0";
     let mut ku_oid = *b"2.5.29.15\0";
@@ -258,19 +351,34 @@ fn self_signed(key: &Key, container: &str) -> io::Result<Cert> {
         CERT_EXTENSION {
             pszObjId: PSTR(eku_oid.as_mut_ptr()),
             fCritical: false.into(),
-            Value: CRYPT_INTEGER_BLOB { cbData: eku_bytes.len() as u32, pbData: eku_bytes.as_ptr().cast_mut() },
+            Value: CRYPT_INTEGER_BLOB {
+                cbData: eku_bytes.len() as u32,
+                pbData: eku_bytes.as_ptr().cast_mut(),
+            },
         },
         CERT_EXTENSION {
             pszObjId: PSTR(ku_oid.as_mut_ptr()),
             fCritical: true.into(),
-            Value: CRYPT_INTEGER_BLOB { cbData: ku_bytes.len() as u32, pbData: ku_bytes.as_ptr().cast_mut() },
+            Value: CRYPT_INTEGER_BLOB {
+                cbData: ku_bytes.len() as u32,
+                pbData: ku_bytes.as_ptr().cast_mut(),
+            },
         },
     ];
-    let extensions = CERT_EXTENSIONS { cExtension: exts.len() as u32, rgExtension: exts.as_mut_ptr() };
+    let extensions = CERT_EXTENSIONS {
+        cExtension: exts.len() as u32,
+        rgExtension: exts.as_mut_ptr(),
+    };
     let mut sha256_rsa = *b"1.2.840.113549.1.1.11\0";
-    let alg = CRYPT_ALGORITHM_IDENTIFIER { pszObjId: PSTR(sha256_rsa.as_mut_ptr()), Parameters: CRYPT_INTEGER_BLOB::default() };
+    let alg = CRYPT_ALGORITHM_IDENTIFIER {
+        pszObjId: PSTR(sha256_rsa.as_mut_ptr()),
+        Parameters: CRYPT_INTEGER_BLOB::default(),
+    };
     let mut container_w: Vec<u16> = container.encode_utf16().chain([0]).collect();
-    let mut provider_w: Vec<u16> = "Microsoft Software Key Storage Provider".encode_utf16().chain([0]).collect();
+    let mut provider_w: Vec<u16> = "Microsoft Software Key Storage Provider"
+        .encode_utf16()
+        .chain([0])
+        .collect();
     let prov_info = CRYPT_KEY_PROV_INFO {
         pwszContainerName: PWSTR(container_w.as_mut_ptr()),
         pwszProvName: PWSTR(provider_w.as_mut_ptr()),
@@ -286,7 +394,10 @@ fn self_signed(key: &Key, container: &str) -> io::Result<Cert> {
     end.wYear += 30;
     // A day back, so a clock a little behind does not make it "not yet valid"
     start = day_before(start);
-    let blob = CRYPT_INTEGER_BLOB { cbData: subject.len() as u32, pbData: subject.as_ptr().cast_mut() };
+    let blob = CRYPT_INTEGER_BLOB {
+        cbData: subject.len() as u32,
+        pbData: subject.as_ptr().cast_mut(),
+    };
     // SAFETY: every pointer refers to a value that outlives the call; the context returned is owned by `Cert`.
     let ctx = unsafe {
         CertCreateSelfSignCertificate(
@@ -303,7 +414,9 @@ fn self_signed(key: &Key, container: &str) -> io::Result<Cert> {
     if ctx.is_null() {
         // SAFETY: reads this thread's last error.
         let e = unsafe { GetLastError() };
-        return Err(io::Error::other(format!("making the signing certificate failed ({e:?})")));
+        return Err(io::Error::other(format!(
+            "making the signing certificate failed ({e:?})"
+        )));
     }
     Ok(Cert(ctx))
 }
@@ -325,8 +438,10 @@ fn trust_and_sign(cert: &Cert, targets: &[&Path]) -> io::Result<String> {
         let store = open_store(name, true)?;
         // Trusted from its bytes in memory: the public certificate only, never a file another program could swap
         // SAFETY: the bytes outlive the call.
-        unsafe { CertAddEncodedCertificateToStore(Some(store.0), ENCODING, encoded, CERT_STORE_ADD_REPLACE_EXISTING, None) }
-            .map_err(|e| err(&format!("trusting the certificate in LocalMachine\\{name}"), e))?;
+        unsafe {
+            CertAddEncodedCertificateToStore(Some(store.0), ENCODING, encoded, CERT_STORE_ADD_REPLACE_EXISTING, None)
+        }
+        .map_err(|e| err(&format!("trusting the certificate in LocalMachine\\{name}"), e))?;
     }
     for t in targets {
         sign_file(cert, t)?;
@@ -336,13 +451,19 @@ fn trust_and_sign(cert: &Cert, targets: &[&Path]) -> io::Result<String> {
 
 fn sign_file(cert: &Cert, path: &Path) -> io::Result<()> {
     let name = HSTRING::from(path.as_os_str());
-    let mut file = SIGNER_FILE_INFO { cbSize: size_of::<SIGNER_FILE_INFO>() as u32, pwszFileName: PCWSTR(name.as_ptr()), ..Default::default() };
+    let mut file = SIGNER_FILE_INFO {
+        cbSize: size_of::<SIGNER_FILE_INFO>() as u32,
+        pwszFileName: PCWSTR(name.as_ptr()),
+        ..Default::default()
+    };
     let mut index = 0u32;
     let subject = SIGNER_SUBJECT_INFO {
         cbSize: size_of::<SIGNER_SUBJECT_INFO>() as u32,
         pdwIndex: &mut index,
         dwSubjectChoice: SIGNER_SUBJECT_FILE,
-        Anonymous: SIGNER_SUBJECT_INFO_0 { pSignerFileInfo: &mut file },
+        Anonymous: SIGNER_SUBJECT_INFO_0 {
+            pSignerFileInfo: &mut file,
+        },
     };
     let mut store_info = SIGNER_CERT_STORE_INFO {
         cbSize: size_of::<SIGNER_CERT_STORE_INFO>() as u32,
@@ -353,7 +474,9 @@ fn sign_file(cert: &Cert, path: &Path) -> io::Result<()> {
     let signer = SIGNER_CERT {
         cbSize: size_of::<SIGNER_CERT>() as u32,
         dwCertChoice: SIGNER_CERT_STORE,
-        Anonymous: SIGNER_CERT_0 { pCertStoreInfo: &mut store_info },
+        Anonymous: SIGNER_CERT_0 {
+            pCertStoreInfo: &mut store_info,
+        },
         hwnd: Default::default(),
     };
     let mut authcode = SIGNER_ATTR_AUTHCODE {
@@ -367,14 +490,25 @@ fn sign_file(cert: &Cert, path: &Path) -> io::Result<()> {
         cbSize: size_of::<SIGNER_SIGNATURE_INFO>() as u32,
         algidHash: CALG_SHA_256,
         dwAttrChoice: SIGNER_AUTHCODE_ATTR,
-        Anonymous: SIGNER_SIGNATURE_INFO_0 { pAttrAuthcode: &mut authcode },
+        Anonymous: SIGNER_SIGNATURE_INFO_0 {
+            pAttrAuthcode: &mut authcode,
+        },
         psAuthenticated: std::ptr::null_mut(),
         psUnauthenticated: std::ptr::null_mut(),
     };
     // SAFETY: every structure points at values that outlive the call; the context returned is freed.
     unsafe {
-        let ctx = SignerSignEx(SIGNER_SIGN_FLAGS(0), &subject, &signer, &info, None, PCWSTR::null(), None, None)
-            .map_err(|e| err(&format!("signing {}", path.display()), e))?;
+        let ctx = SignerSignEx(
+            SIGNER_SIGN_FLAGS(0),
+            &subject,
+            &signer,
+            &info,
+            None,
+            PCWSTR::null(),
+            None,
+            None,
+        )
+        .map_err(|e| err(&format!("signing {}", path.display()), e))?;
         if !ctx.is_null() {
             let _ = SignerFreeSignerContext(ctx);
         }

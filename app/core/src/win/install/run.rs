@@ -13,10 +13,10 @@ use windows::core::HSTRING;
 use super::console::{self, Tone};
 use super::steps::{self, note};
 use super::{com, procs, python, sign, sys};
+use crate::install::folder;
 use crate::install::names::*;
 use crate::install::options::{EXIT_CANCELLED, EXIT_FAILED, EXIT_OK, InstallOptions, UninstallOptions};
 use crate::install::rules::{self, Lexicon, ServerSpec, VoiceSpec};
-use crate::install::folder;
 
 type R<T> = Result<T, String>;
 
@@ -81,7 +81,10 @@ pub fn install(o: &InstallOptions) -> i32 {
             console::title("Koaxia TTS by TJX - stopped (read the red text), you can close this window");
             console::say(Tone::Red, "");
             console::say(Tone::Red, &format!("  STOPPED: {why}"));
-            console::say(Tone::Gray, &format!("  The installer's log: {}", console::log_path().display()));
+            console::say(
+                Tone::Gray,
+                &format!("  The installer's log: {}", console::log_path().display()),
+            );
             console::pause("Press Enter to close this window");
             EXIT_FAILED
         }
@@ -138,7 +141,12 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
     check_install_dir(&install_dir, &kit_s)?;
     check_gpu()?;
     while procs::wow_running() {
-        if console::ask("World of Warcraft is running: close it completely, then press Enter (or Q to stop)", &["", "Q"], "") == "Q" {
+        if console::ask(
+            "World of Warcraft is running: close it completely, then press Enter (or Q to stop)",
+            &["", "Q"],
+            "",
+        ) == "Q"
+        {
             return Ok(EXIT_CANCELLED);
         }
     }
@@ -154,18 +162,32 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
     let checkpoint_in = o.checkpoint.clone().unwrap_or_else(|| BASE_MODEL.to_string());
     let is_repo = rules::is_repo_id(&checkpoint_in) && !Path::new(&checkpoint_in).exists();
     let (kind, mut checkpoint) = if is_repo {
-        (if checkpoint_in.ends_with("-Base") { "base".to_string() } else { "custom_voice".to_string() }, checkpoint_in.clone())
+        (
+            if checkpoint_in.ends_with("-Base") {
+                "base".to_string()
+            } else {
+                "custom_voice".to_string()
+            },
+            checkpoint_in.clone(),
+        )
     } else {
         let c = folder::trim_dir(&checkpoint_in);
         let why = checkpoint_problem(Path::new(&c), &o.speaker);
         if let Some(w) = why {
             return Err(format!("{c} is not a usable checkpoint: {w}"));
         }
-        let kind = std::fs::read_to_string(Path::new(&c).join("config.json")).ok().and_then(|t| rules::checkpoint_kind(&t)).unwrap_or_default();
+        let kind = std::fs::read_to_string(Path::new(&c).join("config.json"))
+            .ok()
+            .and_then(|t| rules::checkpoint_kind(&t))
+            .unwrap_or_default();
         (kind, c)
     };
     let clone = kind == "base";
-    let mut ref_audio = o.ref_audio.clone().map(PathBuf::from).unwrap_or_else(|| kit.join(r"refs\kafka_ref_clean.wav"));
+    let mut ref_audio = o
+        .ref_audio
+        .clone()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| kit.join(r"refs\kafka_ref_clean.wav"));
     let mut ref_text: Option<PathBuf> = None;
     if clone {
         if !ref_audio.is_file() {
@@ -174,22 +196,39 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
             if o.ref_audio.is_none() && kept.is_file() {
                 ref_audio = kept;
             } else {
-                return Err(format!("no reference clip at {} (pass --ref-audio)", ref_audio.display()));
+                return Err(format!(
+                    "no reference clip at {} (pass --ref-audio)",
+                    ref_audio.display()
+                ));
             }
         }
-        let t = o.ref_text.clone().map(PathBuf::from).unwrap_or_else(|| ref_audio.with_extension("txt"));
+        let t = o
+            .ref_text
+            .clone()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| ref_audio.with_extension("txt"));
         if t.is_file() {
             ref_text = Some(t);
         } else {
-            console::warn(&format!("no transcript for the reference clip ({}): only the voice is cloned, not the delivery", t.display()));
+            console::warn(&format!(
+                "no transcript for the reference clip ({}): only the voice is cloned, not the delivery",
+                t.display()
+            ));
         }
         console::line(&format!("voice:        {checkpoint} cloning {}", ref_audio.display()));
     } else {
-        console::line(&format!("voice:        {checkpoint} (fine-tuned speaker '{}')", o.speaker));
+        console::line(&format!(
+            "voice:        {checkpoint} (fine-tuned speaker '{}')",
+            o.speaker
+        ));
     }
 
     // ---- 2. Files -------------------------------------------------------------------------------------
-    console::step(2, 7, "CLEAN REINSTALL // REMOVING EARLIER KITS, DEPLOYING THE APP, BRIDGE & PIPER");
+    console::step(
+        2,
+        7,
+        "CLEAN REINSTALL // REMOVING EARLIER KITS, DEPLOYING THE APP, BRIDGE & PIPER",
+    );
     let dll = kit.join(r"bridge\dist\kafka_sapi.dll");
     if !dll.is_file() {
         return Err(format!(r"no kafka_sapi.dll in {kit_s}\bridge\dist"));
@@ -204,7 +243,9 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
     let mut studio_was_open = procs::stop_app();
     procs::stop_tray();
     // The DLL still in use (WoW or another program speaking with the voice): checked while nothing has been removed
-    for candidate in std::iter::once(dir.join("kafka_sapi.dll")).chain(earlier.iter().map(|f| Path::new(f).join("kafka_sapi.dll"))) {
+    for candidate in
+        std::iter::once(dir.join("kafka_sapi.dll")).chain(earlier.iter().map(|f| Path::new(f).join("kafka_sapi.dll")))
+    {
         if candidate.is_file() && dll_in_use(&candidate) {
             if studio_was_open {
                 reopen_app(&dir);
@@ -212,13 +253,20 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
             return Err("kafka_sapi.dll is in use (WoW, or another program speaking with the voice, is still running?): close it and run the install again. Nothing was removed.".into());
         }
     }
-    let pins = test_pins().unwrap_or_else(|| rules::kit_pins().iter().map(|(a, b)| ((*a).to_string(), (*b).to_string())).collect());
+    let pins = test_pins().unwrap_or_else(|| {
+        rules::kit_pins()
+            .iter()
+            .map(|(a, b)| ((*a).to_string(), (*b).to_string()))
+            .collect()
+    });
     let pin_refs: Vec<(&str, &str)> = pins.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
     if e(steps::remove_earlier_kits(&install_dir, &user, &earlier, &pin_refs))? {
         studio_was_open = true;
     }
     match e(steps::protect_install_folder(&install_dir))? {
-        steps::Protected::Made => console::line(&format!("{install_dir} now has Program Files' permissions (administrators change it, users read and run it)")),
+        steps::Protected::Made => console::line(&format!(
+            "{install_dir} now has Program Files' permissions (administrators change it, users read and run it)"
+        )),
         steps::Protected::Changed => console::line(&format!(
             "{install_dir} now has Program Files' permissions; the Python environment is made again (users could change it before)"
         )),
@@ -226,7 +274,10 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
     }
     e(std::fs::create_dir_all(dir.join("server")))?;
     match version_text {
-        Some(_) => e(sys::copy_file(&kit.join("kit-version.txt"), &dir.join("kit-version.txt")))?,
+        Some(_) => e(sys::copy_file(
+            &kit.join("kit-version.txt"),
+            &dir.join("kit-version.txt"),
+        ))?,
         None => {
             let _ = std::fs::remove_file(dir.join("kit-version.txt"));
         }
@@ -238,12 +289,17 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
     for f in ["kafka_server.py", "requirements.txt", "requirements-fast.txt"] {
         e(sys::copy_file(&kit.join("server").join(f), &dir.join("server").join(f)))?;
     }
-    e(sys::copy_tree_files(&kit.join(r"server\kafkatts"), &dir.join(r"server\kafkatts")))?;
+    e(sys::copy_tree_files(
+        &kit.join(r"server\kafkatts"),
+        &dir.join(r"server\kafkatts"),
+    ))?;
     remove_pycache(&dir.join("server"));
     let lexicon = dir.join(r"server\lexicon.txt");
     let lexicon_default = dir.join(r"server\lexicon.default.txt");
     let kit_lexicon = kit.join(r"server\lexicon.txt");
-    let same = lexicon.is_file() && lexicon_default.is_file() && file_sha256(&lexicon).ok() == file_sha256(&lexicon_default).ok();
+    let same = lexicon.is_file()
+        && lexicon_default.is_file()
+        && file_sha256(&lexicon).ok() == file_sha256(&lexicon_default).ok();
     match rules::lexicon_action(lexicon.is_file(), same) {
         Lexicon::Update => {
             e(sys::copy_file(&kit_lexicon, &lexicon))?;
@@ -278,7 +334,9 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
     } else if piper_voice.as_ref().is_some_and(|p| p.is_file()) {
         console::line("keeping the existing Piper voice");
     } else {
-        console::warn("the kit has no Piper voice (piper\\): while Kafka's model loads, lines go to the Windows backup voice");
+        console::warn(
+            "the kit has no Piper voice (piper\\): while Kafka's model loads, lines go to the Windows backup voice",
+        );
         piper_voice = None;
     }
     if clone {
@@ -326,7 +384,15 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
     let marker = venv.join(".kafka-ok");
     let mut restart_needed = false;
     if !o.skip_python || !venv_python.is_file() {
-        console::step(3, 7, if offline { "PYTHON & PYTORCH RUNTIME (OFFLINE KIT, NO DOWNLOAD)" } else { "PYTHON & PYTORCH CUDA 12.8 RUNTIME (~3 GB DOWNLOAD FIRST TIME)" });
+        console::step(
+            3,
+            7,
+            if offline {
+                "PYTHON & PYTORCH RUNTIME (OFFLINE KIT, NO DOWNLOAD)"
+            } else {
+                "PYTHON & PYTORCH CUDA 12.8 RUNTIME (~3 GB DOWNLOAD FIRST TIME)"
+            },
+        );
         restart_needed = python::install_vc_runtime(&kit);
         let mut py: Option<PathBuf> = o.python.clone().map(PathBuf::from);
         if py.is_none() && kit_python.is_file() {
@@ -338,7 +404,10 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
             e(sys::copy_tree_files(&kit.join("python"), &private))?;
             py = Some(private.join("python.exe"));
         } else if py.is_none() && full_kit {
-            return Err("the kit's Python (python\\python.exe) is missing: extract the zip again and run the install again".into());
+            return Err(
+                "the kit's Python (python\\python.exe) is missing: extract the zip again and run the install again"
+                    .into(),
+            );
         }
         let kept_python = dir.join(r"python\python.exe");
         if py.is_none() && kept_python.is_file() {
@@ -349,19 +418,28 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
             None => e(python::find_python(!o.yes))?,
         };
         if !python::trusted_interpreter(&py) {
-            return Err(format!("{} is a Python a program you run could change; the installer runs as administrator and will not run it", py.display()));
+            return Err(format!(
+                "{} is a Python a program you run could change; the installer runs as administrator and will not run it",
+                py.display()
+            ));
         }
         console::line(&format!("python: {}", py.display()));
         if venv_python.is_file() && !python::venv_base_ok(&venv, &py) {
             console::line("the old virtual environment was made with another Python: making it again");
             e(sys::remove_tree(&venv))?;
         } else if venv_python.is_file() && !marker.is_file() {
-            console::line("an earlier install stopped part way (or was an older version): making the virtual environment again");
+            console::line(
+                "an earlier install stopped part way (or was an older version): making the virtual environment again",
+            );
             e(sys::remove_tree(&venv))?;
         }
         let venv_s = venv.display().to_string();
         if !venv_python.is_file() {
-            e(python::run_shown(&py, &["-m", "venv", &venv_s], "creating the virtual environment"))?;
+            e(python::run_shown(
+                &py,
+                &["-m", "venv", &venv_s],
+                "creating the virtual environment",
+            ))?;
         }
         let wheels_s = kit_wheels.display().to_string();
         let mut from: Vec<&str> = Vec::new();
@@ -379,7 +457,9 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
         let lock = kit_wheels.join("requirements-lock.txt");
         let lock_s = lock.display().to_string();
         if offline && lock.is_file() {
-            console::line("installing PyTorch and the voice's packages from the kit (5 to 10 minutes; the window may look still)");
+            console::line(
+                "installing PyTorch and the voice's packages from the kit (5 to 10 minutes; the window may look still)",
+            );
             let _ = python::capture(&venv_python, &["-m", "pip", "uninstall", "-y", "qwen-tts"]);
             let mut a = vec!["install"];
             a.extend(&from);
@@ -395,7 +475,13 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
                 pip(&a, "installing PyTorch from the kit")?;
             } else {
                 pip(
-                    &["install", torch, torchaudio, "--index-url", "https://download.pytorch.org/whl/cu128"],
+                    &[
+                        "install",
+                        torch,
+                        torchaudio,
+                        "--index-url",
+                        "https://download.pytorch.org/whl/cu128",
+                    ],
                     "installing PyTorch (check the internet connection and run the install again)",
                 )?;
             }
@@ -408,7 +494,10 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
                 a.extend(["-r", &fast]);
                 pip(&a, "installing faster-qwen3-tts")?;
             } else {
-                let _ = python::capture(&venv_python, &["-m", "pip", "uninstall", "-y", "faster-qwen3-tts", "qwen-tts-hf"]);
+                let _ = python::capture(
+                    &venv_python,
+                    &["-m", "pip", "uninstall", "-y", "faster-qwen3-tts", "qwen-tts-hf"],
+                );
                 pip(&["install", "-r", &standard], "installing qwen-tts")?;
             }
             let mut a = vec!["install"];
@@ -416,7 +505,10 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
             a.extend(["piper-tts==1.9.0", "pystray==0.19.5"]);
             pip(&a, "installing piper-tts and pystray")?;
         }
-        e(std::fs::write(&marker, format!("installed {}, kit {kit_version}\r\n", crate::paths::log_stamp())))?;
+        e(std::fs::write(
+            &marker,
+            format!("installed {}, kit {kit_version}\r\n", crate::paths::log_stamp()),
+        ))?;
     }
     if !skip_torch_probe() {
         let (code, out) = python::capture(&venv_python, &["-c", rules::TORCH_PROBE]);
@@ -425,11 +517,16 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
             if rules::torch_too_old(&out) {
                 return Err("this graphics card is too old for the voice's PyTorch: it needs an NVIDIA RTX 20-series / GTX 16-series or newer".into());
             }
-            return Err("PyTorch does not load. Run the install again; if it stops here again, send a photo of this window.".into());
+            return Err(
+                "PyTorch does not load. Run the install again; if it stops here again, send a photo of this window."
+                    .into(),
+            );
         }
         let gpu = out.lines().rfind(|l| l.contains(" | ")).unwrap_or("").to_string();
         if gpu.ends_with("| none") {
-            console::warn(&format!("PyTorch ({gpu}) sees no CUDA GPU: the voice would run on the CPU, far too slowly for chat. Update the NVIDIA driver (nvidia.com/drivers) and restart the PC."));
+            console::warn(&format!(
+                "PyTorch ({gpu}) sees no CUDA GPU: the voice would run on the CPU, far too slowly for chat. Update the NVIDIA driver (nvidia.com/drivers) and restart the PC."
+            ));
         } else {
             console::line(&format!("PyTorch {gpu}"));
         }
@@ -441,7 +538,9 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
             if checkpoint_problem(&model_dir, &o.speaker).is_none() && tree_sizes(&model_dir) == tree_sizes(&bundled) {
                 console::line("The voice model is already installed");
             } else {
-                console::line("Copying the model that came with the kit (4.5 GB, a few minutes; the window may look still)");
+                console::line(
+                    "Copying the model that came with the kit (4.5 GB, a few minutes; the window may look still)",
+                );
                 e(sys::copy_tree_files(&bundled, &model_dir))?;
                 if let Some(why) = checkpoint_problem(&model_dir, &o.speaker) {
                     return Err(format!("copying the model to {} failed: {why}", model_dir.display()));
@@ -454,7 +553,12 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
             let md = model_dir.display().to_string();
             e(python::run_shown(
                 &venv_python,
-                &["-c", "import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2])", &checkpoint, &md],
+                &[
+                    "-c",
+                    "import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2])",
+                    &checkpoint,
+                    &md,
+                ],
                 &format!("downloading {checkpoint}"),
             ))?;
         }
@@ -468,7 +572,10 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
         checkpoint: checkpoint.clone(),
         port: o.port,
         voice: if clone {
-            VoiceSpec::Clone { ref_audio: ref_audio.display().to_string(), ref_text: ref_text.as_ref().map(|t| t.display().to_string()) }
+            VoiceSpec::Clone {
+                ref_audio: ref_audio.display().to_string(),
+                ref_text: ref_text.as_ref().map(|t| t.display().to_string()),
+            }
         } else {
             VoiceSpec::Speaker(o.speaker.clone())
         },
@@ -478,15 +585,29 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
     let start_cmd = dir.join("start-server.cmd");
     let pythonw_s = venv_pythonw.display().to_string();
     let base = python::base_pythonw(&venv_pythonw).map(|b| b.display().to_string());
-    let lines = rules::start_server_cmd(SERVER_TASK, &pythonw_s, &args, &server_dir.display().to_string(), o.port, base.as_deref());
+    let lines = rules::start_server_cmd(
+        SERVER_TASK,
+        &pythonw_s,
+        &args,
+        &server_dir.display().to_string(),
+        o.port,
+        base.as_deref(),
+    );
     e(write_oem(&start_cmd, &lines))?;
-    let w = |name: &str, value: &str| crate::win::settings::write_string(sys::HKLM, SETTINGS_KEY, name, value).map_err(|e| e.to_string());
+    let w = |name: &str, value: &str| {
+        crate::win::settings::write_string(sys::HKLM, SETTINGS_KEY, name, value).map_err(|e| e.to_string())
+    };
     w("ServerPythonw", &pythonw_s)?;
     w("ServerArgs", &args.join(" "))?;
     w("ServerDir", &server_dir.display().to_string())?;
     steps::clear_quit_flag_and_tries(&user);
     console::step(4, 7, "REGISTERING THE TTS SERVER TASK");
-    e(steps::register_server_task(&user, &pythonw_s, &args, &server_dir.display().to_string()))?;
+    e(steps::register_server_task(
+        &user,
+        &pythonw_s,
+        &args,
+        &server_dir.display().to_string(),
+    ))?;
     if !o.no_task {
         let _ = com::run_task(SERVER_TASK);
         console::line(&format!("task '{SERVER_TASK}' registered and started"));
@@ -498,9 +619,15 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
     console::step(5, 7, &format!("REGISTERING 64-BIT SAPI VOICE '{}'", o.voice_name));
     steps::remove_kit_voice_registration();
     let class_key = format!(r"SOFTWARE\Classes\CLSID\{CLSID}");
-    let ws = |key: &str, name: &str, value: &str| crate::win::settings::write_string(sys::HKLM, key, name, value).map_err(|e| e.to_string());
+    let ws = |key: &str, name: &str, value: &str| {
+        crate::win::settings::write_string(sys::HKLM, key, name, value).map_err(|e| e.to_string())
+    };
     ws(&class_key, "", "Kafka TTS SAPI bridge")?;
-    ws(&format!(r"{class_key}\InprocServer32"), "", &dll_target.display().to_string())?;
+    ws(
+        &format!(r"{class_key}\InprocServer32"),
+        "",
+        &dll_target.display().to_string(),
+    )?;
     ws(&format!(r"{class_key}\InprocServer32"), "ThreadingModel", "Both")?;
     let token_key = rules::token_key_name(&o.voice_name);
     let token = format!(r"{VOICE_TOKENS}\{token_key}");
@@ -511,21 +638,39 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
         && !sys::key_exists(sys::HKLM, &backup)
     {
         e(sys::copy_tree(sys::HKLM, &token, &backup))?;
-        console::line(&format!("kept the previous '{}' ({c}) as the fallback voice", o.voice_name));
+        console::line(&format!(
+            "kept the previous '{}' ({c}) as the fallback voice",
+            o.voice_name
+        ));
     }
     ws(&token, "", &o.voice_name)?;
     ws(&token, "409", &o.voice_name)?;
     ws(&token, "CLSID", CLSID)?;
     ws(&token, "ServerHost", "127.0.0.1")?;
-    e(crate::win::settings::write_dword(sys::HKLM, &token, "ServerPort", u32::from(o.port)))?;
-    e(crate::win::settings::write_dword(sys::HKLM, &token, "FirstAudioMs", 6000))?;
-    ws(&token, "StartCommand", &rules::start_command(&sys::windows_dir(), &start_cmd.display().to_string()))?;
+    e(crate::win::settings::write_dword(
+        sys::HKLM,
+        &token,
+        "ServerPort",
+        u32::from(o.port),
+    ))?;
+    e(crate::win::settings::write_dword(
+        sys::HKLM,
+        &token,
+        "FirstAudioMs",
+        6000,
+    ))?;
+    ws(
+        &token,
+        "StartCommand",
+        &rules::start_command(&sys::windows_dir(), &start_cmd.display().to_string()),
+    )?;
     let voices: Vec<(String, String, String)> = sys::subkeys(sys::HKLM, VOICE_TOKENS)
         .into_iter()
         .map(|k| {
             let p = format!(r"{VOICE_TOKENS}\{k}");
             let c = crate::win::settings::read_string(sys::HKLM, &p, "CLSID").unwrap_or_default();
-            let l = crate::win::settings::read_string(sys::HKLM, &format!(r"{p}\Attributes"), "Language").unwrap_or_default();
+            let l = crate::win::settings::read_string(sys::HKLM, &format!(r"{p}\Attributes"), "Language")
+                .unwrap_or_default();
             (k, c, l)
         })
         .collect();
@@ -540,7 +685,13 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
             console::warn("no fallback voice found: lines are silent while the server is down");
         }
     }
-    for (k, v) in [("Name", o.voice_name.as_str()), ("Gender", "Female"), ("Age", "Adult"), ("Language", "409"), ("Vendor", "Spoken Players")] {
+    for (k, v) in [
+        ("Name", o.voice_name.as_str()),
+        ("Gender", "Female"),
+        ("Age", "Adult"),
+        ("Language", "409"),
+        ("Vendor", "Spoken Players"),
+    ] {
         ws(&format!(r"{token}\Attributes"), k, v)?;
     }
     w("InstallDir", &install_dir)?;
@@ -569,7 +720,9 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
                 },
             );
             if let Err(err) = r {
-                console::warn(&format!("could not put '{name}' on the desktop ({err}): it is in {install_dir}"));
+                console::warn(&format!(
+                    "could not put '{name}' on the desktop ({err}): it is in {install_dir}"
+                ));
             }
         }
     }
@@ -608,7 +761,11 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
             "installed".into()
         } else {
             let get = o.yes
-                || console::ask("Koaxia TTS needs the Microsoft Edge WebView2 Runtime (a free Microsoft download). Install it now? (Y/N)", &["Y", "N"], "Y") == "Y";
+                || console::ask(
+                    "Koaxia TTS needs the Microsoft Edge WebView2 Runtime (a free Microsoft download). Install it now? (Y/N)",
+                    &["Y", "N"],
+                    "Y",
+                ) == "Y";
             let why = if get { install_webview2() } else { Err("skipped".into()) };
             match why {
                 Ok(()) => "installed now".into(),
@@ -664,7 +821,9 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
         }
         std::thread::sleep(Duration::from_secs(3));
         tray_state = if procs::app_processes().is_empty() {
-            console::warn("Koaxia TTS did not start in the tray (the voice works without it): see app.log in %LOCALAPPDATA%\\KafkaTTS");
+            console::warn(
+                "Koaxia TTS did not start in the tray (the voice works without it): see app.log in %LOCALAPPDATA%\\KafkaTTS",
+            );
             "did not start".into()
         } else {
             studio_was_open = false; // it is open now
@@ -677,8 +836,17 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
     let mut tested = None;
     if !o.no_voice_test {
         console::step(7, 7, "LIVE VOICE TEST // WARMING MODEL & SPEAKING PERSONAL STATUS LINE");
-        console::say(Tone::Cyan, "  The server loads Kafka's model (1 to 8 minutes the first time), then she speaks (turn your speakers up).");
-        tested = Some(voice_test(&user, app_exe.as_deref(), &o.voice_name, &player_name, o.port));
+        console::say(
+            Tone::Cyan,
+            "  The server loads Kafka's model (1 to 8 minutes the first time), then she speaks (turn your speakers up).",
+        );
+        tested = Some(voice_test(
+            &user,
+            app_exe.as_deref(),
+            &o.voice_name,
+            &player_name,
+            o.port,
+        ));
     }
 
     console::boxed(
@@ -694,16 +862,37 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
         Tone::Green,
     );
     if restart_needed {
-        console::say(Tone::Yellow, "  Restart the PC once to finish installing the Visual C++ runtime.");
+        console::say(
+            Tone::Yellow,
+            "  Restart the PC once to finish installing the Visual C++ runtime.",
+        );
     }
-    note(true, &format!("Checked: the voice engine is signed (Valid) and trusted, '{}' is registered where WoW looks, and Windows lists it.", o.voice_name));
+    note(
+        true,
+        &format!(
+            "Checked: the voice engine is signed (Valid) and trusted, '{}' is registered where WoW looks, and Windows lists it.",
+            o.voice_name
+        ),
+    );
     match tested {
-        Some(VoiceTest::Real(how)) => note(true, &format!("Test: KAFKA spoke the test line through the real Windows voice ({how}). Everything works.")),
-        Some(VoiceTest::NotReady(why)) => note(false, &format!("Test: her real voice was not ready in time ({why}); she speaks once the model has loaded.")),
-        Some(VoiceTest::Failed(why)) => console::say(Tone::Red, &format!("  Test: Kafka did not speak the test line ({why}). Run 'Kafka Doctor' from the desktop.")),
+        Some(VoiceTest::Real(how)) => note(
+            true,
+            &format!("Test: KAFKA spoke the test line through the real Windows voice ({how}). Everything works."),
+        ),
+        Some(VoiceTest::NotReady(why)) => note(
+            false,
+            &format!("Test: her real voice was not ready in time ({why}); she speaks once the model has loaded."),
+        ),
+        Some(VoiceTest::Failed(why)) => console::say(
+            Tone::Red,
+            &format!("  Test: Kafka did not speak the test line ({why}). Run 'Kafka Doctor' from the desktop."),
+        ),
         None => {}
     }
-    console::line(&format!("In WoW: start the game AFTER this install (it reads the voice list when it starts), type /sp and pick '{}'.", o.voice_name));
+    console::line(&format!(
+        "In WoW: start the game AFTER this install (it reads the voice list when it starts), type /sp and pick '{}'.",
+        o.voice_name
+    ));
     if studio_was_open && !o.no_launch {
         console::line("Opening Koaxia TTS again (it was open when the update started).");
         reopen_app(&dir);
@@ -714,7 +903,9 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
 
 /// `Test-KitManifest`: what is missing or cut short.
 fn kit_manifest_missing(kit: &Path) -> Vec<String> {
-    let Ok(text) = std::fs::read_to_string(kit.join("kit-manifest.txt")) else { return vec!["kit-manifest.txt".into()] };
+    let Ok(text) = std::fs::read_to_string(kit.join("kit-manifest.txt")) else {
+        return vec!["kit-manifest.txt".into()];
+    };
     rules::manifest_entries(&text)
         .into_iter()
         .filter_map(|(size, path)| {
@@ -734,11 +925,19 @@ fn check_install_dir(install_dir: &str, kit: &str) -> R<()> {
         return Err(format!("The install folder {install_dir} {problem}"));
     }
     if folder::is_within(kit, install_dir) || folder::is_within(install_dir, kit) {
-        return Err(format!("The kit was unzipped into {install_dir}. Unzip it somewhere else (Downloads is fine) and run the install from there."));
+        return Err(format!(
+            "The kit was unzipped into {install_dir}. Unzip it somewhere else (Downloads is fine) and run the install from there."
+        ));
     }
     let root = folder::path_root(install_dir);
-    let free_gb = crate::win::hardware::disk_free(Path::new(&root)).map(|b| b / (1 << 30)).unwrap_or(u64::MAX);
-    let need_gb = if Path::new(install_dir).join("models").exists() { 7 } else { 13 };
+    let free_gb = crate::win::hardware::disk_free(Path::new(&root))
+        .map(|b| b / (1 << 30))
+        .unwrap_or(u64::MAX);
+    let need_gb = if Path::new(install_dir).join("models").exists() {
+        7
+    } else {
+        13
+    };
     if free_gb < need_gb {
         return Err(format!(
             "Kafka needs about {need_gb} GB free on {root} and there is {free_gb} GB. Empty the Recycle Bin and delete the downloaded zip (the unzipped folder is enough), then run the install again."
@@ -750,19 +949,32 @@ fn check_install_dir(install_dir: &str, kit: &str) -> R<()> {
 
 /// `Get-NvidiaGpus` and the card checks.
 fn check_gpu() -> R<()> {
-    let smi = [sys::system32("nvidia-smi.exe"), PathBuf::from(sys::program_files()).join(r"NVIDIA Corporation\NVSMI\nvidia-smi.exe")]
-        .into_iter()
-        .find(|p| p.is_file());
+    let smi = [
+        sys::system32("nvidia-smi.exe"),
+        PathBuf::from(sys::program_files()).join(r"NVIDIA Corporation\NVSMI\nvidia-smi.exe"),
+    ]
+    .into_iter()
+    .find(|p| p.is_file());
     let Some(smi) = smi else {
-        console::warn("the NVIDIA driver's nvidia-smi was not found: if the voice stays silent, install the latest driver from nvidia.com/drivers");
+        console::warn(
+            "the NVIDIA driver's nvidia-smi was not found: if the voice stays silent, install the latest driver from nvidia.com/drivers",
+        );
         return Ok(());
     };
-    let (_, out) = python::capture(&smi, &["--query-gpu=name,driver_version,memory.total", "--format=csv,noheader,nounits"]);
+    let (_, out) = python::capture(
+        &smi,
+        &[
+            "--query-gpu=name,driver_version,memory.total",
+            "--format=csv,noheader,nounits",
+        ],
+    );
     for (name, driver, mib) in out.lines().filter_map(rules::parse_gpu_line) {
         let gb = (mib / 1024.0 * 10.0).round() / 10.0;
         console::line(&format!("GPU: {name}, driver {driver}, {gb} GB"));
         if mib > 0.0 && mib < 6000.0 {
-            console::warn(&format!("{name} has {gb} GB of memory: the voice needs about 5 GB next to WoW, so it may not fit"));
+            console::warn(&format!(
+                "{name} has {gb} GB of memory: the voice needs about 5 GB next to WoW, so it may not fit"
+            ));
         }
     }
     Ok(())
@@ -770,8 +982,19 @@ fn check_gpu() -> R<()> {
 
 fn checkpoint_problem(folder: &Path, speaker: &str) -> Option<String> {
     let config = std::fs::read_to_string(folder.join("config.json")).ok();
-    let weights = std::fs::read_dir(folder).is_ok_and(|d| d.flatten().any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("safetensors"))));
-    rules::checkpoint_problem(config.as_deref(), weights, folder.join(r"speech_tokenizer\config.json").is_file(), speaker)
+    let weights = std::fs::read_dir(folder).is_ok_and(|d| {
+        d.flatten().any(|e| {
+            e.path()
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("safetensors"))
+        })
+    });
+    rules::checkpoint_problem(
+        config.as_deref(),
+        weights,
+        folder.join(r"speech_tokenizer\config.json").is_file(),
+        speaker,
+    )
 }
 
 fn tree_sizes(dir: &Path) -> Vec<(String, u64)> {
@@ -783,7 +1006,10 @@ fn tree_sizes(dir: &Path) -> Vec<(String, u64)> {
             if p.is_dir() {
                 todo.push(p);
             } else if let Ok(m) = e.metadata() {
-                v.push((p.strip_prefix(dir).map(|r| r.display().to_string()).unwrap_or_default(), m.len()));
+                v.push((
+                    p.strip_prefix(dir).map(|r| r.display().to_string()).unwrap_or_default(),
+                    m.len(),
+                ));
             }
         }
     }
@@ -832,7 +1058,12 @@ pub fn file_sha256(path: &Path) -> io::Result<String> {
 /// Whether a DLL is loaded by a program (it cannot be opened for writing with no sharing).
 fn dll_in_use(path: &Path) -> bool {
     use std::os::windows::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(path).is_err()
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(0)
+        .open(path)
+        .is_err()
 }
 
 /// `start-server.cmd` in the console's OEM code page (cmd reads it so).
@@ -857,12 +1088,20 @@ fn webview2_installed() -> bool {
 /// (signed by Microsoft, Valid), held against writes while it runs silently.
 fn install_webview2() -> R<()> {
     console::line("Installing the Microsoft Edge WebView2 Runtime (the app window needs it)");
-    let setup = e(python::download_signed(WEBVIEW2_BOOTSTRAPPER, "MicrosoftEdgeWebview2Setup.exe", "O=Microsoft Corporation"))?;
+    let setup = e(python::download_signed(
+        WEBVIEW2_BOOTSTRAPPER,
+        "MicrosoftEdgeWebview2Setup.exe",
+        "O=Microsoft Corporation",
+    ))?;
     let code = e(python::run_held(&setup, &["/silent", "/install"]))?;
     if let Some(d) = setup.parent() {
         let _ = sys::remove_tree(d);
     }
-    if webview2_installed() { Ok(()) } else { Err(format!("its setup ended with code {code}")) }
+    if webview2_installed() {
+        Ok(())
+    } else {
+        Err(format!("its setup ended with code {code}"))
+    }
 }
 
 fn wine_key_exists(path_under_users: &str) -> bool {
@@ -880,15 +1119,28 @@ fn backup_and_remove_wine_key(path_under_users: &str) {
         if !backup.exists() && sys::no_link_on_way(&backup) {
             let (code, _) = python::capture(
                 &sys::system32("reg.exe"),
-                &["export", &format!(r"HKU\{path_under_users}"), &backup.display().to_string(), "/y"],
+                &[
+                    "export",
+                    &format!(r"HKU\{path_under_users}"),
+                    &backup.display().to_string(),
+                    "/y",
+                ],
             );
             exported = code == 0;
         }
     }
     if exported && sys::delete_tree(windows::Win32::System::Registry::HKEY_USERS, path_under_users).is_ok() {
-        console::say(Tone::Yellow, &format!("  removed HKEY_USERS\\{path_under_users} (WoW hides Windows voices while it exists; saved to {})", backup.display()));
+        console::say(
+            Tone::Yellow,
+            &format!(
+                "  removed HKEY_USERS\\{path_under_users} (WoW hides Windows voices while it exists; saved to {})",
+                backup.display()
+            ),
+        );
     } else {
-        console::warn(&format!("could not save a copy of HKEY_USERS\\{path_under_users}, so it was left in place (the check below names it)"));
+        console::warn(&format!(
+            "could not save a copy of HKEY_USERS\\{path_under_users}, so it was left in place (the check below names it)"
+        ));
     }
 }
 
@@ -923,7 +1175,10 @@ fn voice_test(user: &str, exe: Option<&Path>, voice: &str, player: &str, port: u
                 break;
             }
             if state == "error" {
-                return VoiceTest::Failed(format!("the server says: {}", h.get("error").and_then(|e| e.as_str()).unwrap_or("error")));
+                return VoiceTest::Failed(format!(
+                    "the server says: {}",
+                    h.get("error").and_then(|e| e.as_str()).unwrap_or("error")
+                ));
             }
         }
         std::thread::sleep(Duration::from_secs(2));
@@ -932,8 +1187,16 @@ fn voice_test(user: &str, exe: Option<&Path>, voice: &str, player: &str, port: u
         return VoiceTest::NotReady(format!("{state} after 600 s"));
     }
     let Some(exe) = exe else { return VoiceTest::Real(how) };
-    let line = if player.is_empty() { "Hi there. Kafka is ready.".to_string() } else { format!("Hi {player}. Kafka is ready.") };
-    let args = format!("--speak --voice \"{}\" --text \"{}\"", voice.replace('"', ""), line.replace('"', ""));
+    let line = if player.is_empty() {
+        "Hi there. Kafka is ready.".to_string()
+    } else {
+        format!("Hi {player}. Kafka is ready.")
+    };
+    let args = format!(
+        "--speak --voice \"{}\" --text \"{}\"",
+        voice.replace('"', ""),
+        line.replace('"', "")
+    );
     let spec = crate::install::rules::TaskSpec {
         description: "Koaxia TTS: the install's voice test (removed after it runs).".into(),
         user: user.into(),
@@ -965,13 +1228,18 @@ fn voice_test(user: &str, exe: Option<&Path>, voice: &str, player: &str, port: u
 /// `Start-VoiceStudio`: through Explorer and the Start menu entry, so from an elevated installer it still opens as
 /// the signed-in user.
 fn reopen_app(dir: &Path) {
-    let lnk = steps::start_menu_dir().map(|d| d.join(APP_SHORTCUT)).ok().filter(|l| l.is_file());
+    let lnk = steps::start_menu_dir()
+        .map(|d| d.join(APP_SHORTCUT))
+        .ok()
+        .filter(|l| l.is_file());
     let target = match lnk {
         Some(l) => l.display().to_string(),
         None => dir.join(APP_EXE).display().to_string(),
     };
     if let Err(err) = com::open_as_user(&target) {
-        console::warn(&format!("could not open Koaxia TTS again ({err}): it is in the Start menu"));
+        console::warn(&format!(
+            "could not open Koaxia TTS again ({err}): it is in the Start menu"
+        ));
     }
 }
 
@@ -1050,7 +1318,8 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
     console::line("Removing the voice");
     let token = format!(r"{VOICE_TOKENS}\{token_key}");
     let backup = format!(r"{BACKUP_TOKENS}\{token_key}");
-    let ours = crate::win::settings::read_string(sys::HKLM, &token, "CLSID").is_some_and(|c| c.eq_ignore_ascii_case(CLSID));
+    let ours =
+        crate::win::settings::read_string(sys::HKLM, &token, "CLSID").is_some_and(|c| c.eq_ignore_ascii_case(CLSID));
     if sys::key_exists(sys::HKLM, &backup) {
         if ours {
             let _ = sys::delete_tree(sys::HKLM, &token);
@@ -1075,10 +1344,17 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
         let dp = Path::new(d);
         for name in std::iter::once(APP_EXE).chain(LEGACY_APP_EXES) {
             let exe = dp.join(name);
-            if exe.is_file() && me.as_ref().is_none_or(|m| !folder::same_dir(&m.display().to_string(), &exe.display().to_string())) {
+            if exe.is_file()
+                && me
+                    .as_ref()
+                    .is_none_or(|m| !folder::same_dir(&m.display().to_string(), &exe.display().to_string()))
+            {
                 match std::fs::remove_file(&exe) {
                     Ok(()) => console::line(&format!("removed {name}")),
-                    Err(_) => console::warn(&format!("{name} is in use: quit Koaxia TTS from its tray icon and delete {} by hand", exe.display())),
+                    Err(_) => console::warn(&format!(
+                        "{name} is in use: quit Koaxia TTS from its tray icon and delete {} by hand",
+                        exe.display()
+                    )),
                 }
             }
         }
@@ -1089,13 +1365,19 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
         if let Err(err) = std::fs::remove_file(dp.join("kafka_sapi.dll"))
             && dp.join("kafka_sapi.dll").exists()
         {
-            console::warn(&format!("kafka_sapi.dll is in use (WoW still running?): close it and delete {d} by hand ({err})"));
+            console::warn(&format!(
+                "kafka_sapi.dll is in use (WoW still running?): close it and delete {d} by hand ({err})"
+            ));
         }
-        let running_inside = me.as_ref().is_some_and(|m| folder::is_within(&m.display().to_string(), d));
+        let running_inside = me
+            .as_ref()
+            .is_some_and(|m| folder::is_within(&m.display().to_string(), d));
         if running_inside {
             // This exe is inside: the rest goes a moment after it exits
             let cmd = sys::system32("cmd.exe");
-            let _ = std::process::Command::new(cmd).raw_arg(format!("/d /c timeout /t 3 >nul & rmdir /s /q \"{d}\"")).spawn();
+            let _ = std::process::Command::new(cmd)
+                .raw_arg(format!("/d /c timeout /t 3 >nul & rmdir /s /q \"{d}\""))
+                .spawn();
         } else {
             let _ = sys::remove_tree(dp);
         }

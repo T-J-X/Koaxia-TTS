@@ -27,8 +27,14 @@ pub const APP_SHORTCUT: &str = "Koaxia TTS.lnk";
 pub const GUIDE_SHORTCUT: &str = "Koaxia TTS guide.lnk";
 /// Desktop icons for everyone on the PC (they name the Kafka voice, so they keep their names).
 pub const DESKTOP_ICONS: [(&str, &str); 2] = [
-    ("Test Kafka Voice", "Hear the Kafka voice, and type lines for her to say"),
-    ("Kafka Doctor", "Check the Kafka voice, start its server, and write KafkaDoctor.txt"),
+    (
+        "Test Kafka Voice",
+        "Hear the Kafka voice, and type lines for her to say",
+    ),
+    (
+        "Kafka Doctor",
+        "Check the Kafka voice, start its server, and write KafkaDoctor.txt",
+    ),
 ];
 /// Every Start menu and desktop shortcut any kit made (kit-v1 to now), by name: removed before an install.
 pub const KIT_SHORTCUTS: [&str; 8] = [

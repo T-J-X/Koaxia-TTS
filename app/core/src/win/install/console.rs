@@ -10,7 +10,8 @@ use std::sync::Mutex;
 
 use windows::Win32::System::Console::{
     ATTACH_PARENT_PROCESS, AllocConsole, AttachConsole, CONSOLE_MODE, ENABLE_PROCESSED_OUTPUT,
-    ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, GetStdHandle, STD_OUTPUT_HANDLE, SetConsoleMode, SetConsoleTitleW,
+    ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, GetStdHandle, STD_OUTPUT_HANDLE, SetConsoleMode,
+    SetConsoleTitleW,
 };
 use windows::core::HSTRING;
 
@@ -20,7 +21,9 @@ static LOG: Mutex<Option<File>> = Mutex::new(None);
 
 /// The installer's log file (made admin-only first).
 pub fn log_path() -> PathBuf {
-    PathBuf::from(super::sys::program_data()).join("KafkaTTS").join(INSTALL_LOG)
+    PathBuf::from(super::sys::program_data())
+        .join("KafkaTTS")
+        .join(INSTALL_LOG)
 }
 
 /// A console for this process: its parent's when it was started from one, else a new window. Colours on.
@@ -88,7 +91,11 @@ impl Tone {
 /// One line on the console and in the log.
 pub fn say(tone: Tone, text: &str) {
     let mut out = std::io::stdout();
-    let _ = if tone == Tone::Plain { writeln!(out, "{text}") } else { writeln!(out, "{}{text}\x1b[0m", tone.ansi()) };
+    let _ = if tone == Tone::Plain {
+        writeln!(out, "{text}")
+    } else {
+        writeln!(out, "{}{text}\x1b[0m", tone.ansi())
+    };
     let _ = out.flush();
     if let Ok(mut log) = LOG.lock()
         && let Some(f) = log.as_mut()
