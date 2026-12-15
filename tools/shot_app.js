@@ -131,7 +131,9 @@ async function main() {
   const policy = contentPolicy();
   const problems = [];
   const saved = [];
-  const browser = await chromium.launch();
+  // Scrollbars show, as in the app (Playwright hides them by default): a panel's bar and the room it takes are
+  // part of the look.
+  const browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
 
   // mode: 'menu' or 'confirm' (the tray menu window), or 'update' (the window with an update ready, then the
   // update banner driven through its buttons).

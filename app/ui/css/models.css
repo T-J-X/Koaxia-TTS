@@ -138,7 +138,6 @@
 .sys-stats .stat-model[data-state="none"] .stat-v, .sys-stats .stat-model[data-state="checking"] .stat-v { color: var(--muted); }
 .sys-stats .stat-model[data-state="offline"] .stat-v { color: var(--red-soft); }
 .sys-stats .model-dot { width: 6px; height: 6px; }
-.sys-stats.is-tight .stat-model .stat-k { display: none; }
 @media (prefers-reduced-motion: reduce) { .meter-fill, .progress-fill { transition: none; } }
 
 /* High contrast: the bars keep a fill, and the chip in use reads as selected (as the tabs do). */
