@@ -98,7 +98,10 @@ function toPicture(reason) {
   pending = (shown ? showPicture(shown) : Promise.resolve()).then(() => dead.destroy());
 }
 
+let pictureTurn = 0;   // only the newest picture asked for takes over the stage
+
 function showPicture(id) {
+  const turn = ++pictureTurn;
   const img = new Image();
   img.className = 'stage-art';
   img.alt = '';
@@ -107,7 +110,8 @@ function showPicture(id) {
   img.src = SCENES[id];
   stage.appendChild(img);
   return img.decode().catch(() => {}).then(() => {
-    if (shown !== id) { img.remove(); return; }
+    // (a picture asked for earlier, even of the same scene, goes: two of them would each remove the other)
+    if (shown !== id || turn !== pictureTurn) { img.remove(); return; }
     img.classList.add('is-on');
     for (const old of stage.querySelectorAll('img.stage-art')) {
       if (old !== img) setTimeout(() => old.remove(), 700);
