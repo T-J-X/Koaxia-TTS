@@ -257,6 +257,12 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   R2 (named pipe, `Transport` default `http`) and clause-by-clause LuxTTS (`LuxStream`) are built in parallel with the
   0.13.1 merges and land after 0.13.1 is published, for a later alpha. The protocol is not where the time goes (3 to 6
   ms a line); clause streaming is the speed work, the pipe is the security work.
+- **2026-12-15. R6: SoVITS v2 Pro in Rust.** Owner: "start a pipe for Sovits v2 pro as this is insanely fast if I can
+  get this in rust and not python the size and speed will be insane". A new track runs GPT-SoVITS v2 Pro on ONNX
+  through `ort` in-process (R4's path), English front end with no GPL phonemizer in the exe. Stage 1 measures quality,
+  first audio, speed, memory and size against the Python reference and reports a go/no-go to the owner; stage 2 makes it
+  an engine behind a switch with an export tool for the owner's own trained weights. The owner's Python SoVITS in 0.13.2
+  stands meanwhile.
 
 ## Rulings between clusters
 
