@@ -1732,6 +1732,7 @@ dependencies = [
  "fancy-regex",
  "serde",
  "serde_json",
+ "sha2",
  "webview2-com",
  "windows",
  "windows-sys 0.61.2",
