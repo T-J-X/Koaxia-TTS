@@ -1749,6 +1749,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kafka_sovits"
+version = "0.1.0"
+dependencies = [
+ "kafka_lux",
+ "ort",
+ "regex",
+ "rustfft",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "keyboard-types"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
