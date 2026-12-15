@@ -155,8 +155,8 @@ Phosphor (MIT). Navigation uses the duotone style at 26 px in the rail. Inline a
 See `window-ready-voice.webp` and `stage.css` (`.edge`).
 
 - The window is already transparent, with no decorations and no shadow (`tauri.conf.json`).
-  - Content: one layer with a 14 px radius, no stroke and no inner panel, inside a 24 px clear margin that
-    carries the drop shadow `0 30px 80px -10px rgba(0,0,0,.75)`.
+  - Content: one layer with today's 20 px radius (`tools/app_window_check.ps1` checks the cut on Windows), no stroke
+    and no inner panel, inside today's 12 px clear margin.
 - **Neon edge light.** It is static and never animated.
   - Inset glows with a 120 to 160 px falloff: magenta on the left, blue on the right, purple along the bottom.
   - Four corner pools hold the richest light.

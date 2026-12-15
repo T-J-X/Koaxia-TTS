@@ -47,18 +47,26 @@ body[data-tab="health"] .scrim, body[data-tab="models"] .scrim {
 .edge {
   position: absolute; inset: 0; z-index: 3; border-radius: inherit; pointer-events: none;
   box-shadow:
-    inset 6px 0 150px -46px rgba(240, 80, 159, 0.8), inset -6px 0 150px -46px rgba(79, 178, 255, 0.75),
-    inset 0 -6px 130px -50px rgba(139, 92, 246, 0.75), inset 0 6px 90px -60px rgba(169, 139, 255, 0.3),
+    inset 6px 0 150px -46px rgba(240, 80, 159, 0.66), inset -6px 0 150px -46px rgba(79, 178, 255, 0.75),
+    inset 0 -6px 130px -50px rgba(120, 100, 250, 0.66), inset 0 6px 90px -60px rgba(169, 139, 255, 0.3),
     inset 0 0 60px 8px rgba(4, 5, 14, 0.55);
   background:
     radial-gradient(260px 200px at 0 0, rgba(240, 80, 159, 0.2), transparent 70%),
-    radial-gradient(300px 260px at 0 100%, rgba(200, 70, 210, 0.2), transparent 70%),
+    radial-gradient(300px 260px at 0 100%, rgba(110, 100, 255, 0.16), transparent 70%),
     radial-gradient(200px 130px at 100% 0, rgba(79, 178, 255, 0.14), transparent 70%),
     radial-gradient(320px 260px at 100% 100%, rgba(110, 100, 255, 0.22), transparent 70%);
 }
 .edge::before {
   content: ""; position: absolute; left: 6%; right: 6%; top: 0; height: 1px;
   background: linear-gradient(90deg, transparent, rgba(240, 80, 159, 0.75) 20%, rgba(169, 139, 255, 0.6) 50%, rgba(79, 178, 255, 0.75) 80%, transparent);
+}
+/* A touch of shade in the two left corners (the magenta side), so each corner reads as the window's own
+   dark glass and never as the magenta of a desktop behind it (tools/app_window_check.ps1 checks it). */
+.edge::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background:
+    radial-gradient(110px 110px at 0 100%, rgba(4, 5, 14, 0.42), transparent 72%),
+    radial-gradient(90px 90px at 0 0, rgba(4, 5, 14, 0.3), transparent 72%);
 }
 @media (forced-colors: active) { .edge, .scrim { display: none; } }
 

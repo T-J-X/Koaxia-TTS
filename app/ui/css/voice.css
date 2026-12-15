@@ -136,3 +136,20 @@
   .composer-input:focus-visible { outline: 2px solid Highlight; }
   .bubble { border: 1px solid CanvasText; }
 }
+
+/* The name she greets, beside Play greeting: bare words with a pencil; it opens Settings. */
+.name-link { height: 40px; gap: 8px; color: var(--muted); font-weight: 500; }
+.name-link svg { width: 14px; height: 14px; flex: none; }
+.name-link:hover:not(:disabled) { color: var(--white); }
+
+/* Her voice as a live line along the dock's lower edge (voice.js drawWave): magenta for Kafka, amber while
+   Piper speaks, red for auto-wake. Faint and flat at rest; nothing animates by itself. */
+.dock-wave {
+  position: absolute; left: 34px; right: 34px; bottom: 2px; height: 10px;
+  overflow: visible; pointer-events: none; opacity: 0.28;
+}
+.dock-wave path { fill: none; stroke: var(--magenta); stroke-width: 1.5; stroke-linecap: round; vector-effect: non-scaling-stroke; filter: drop-shadow(0 0 3px rgba(240, 80, 159, 0.7)); }
+body[data-state="amber"] .dock-wave path { stroke: var(--amber); filter: drop-shadow(0 0 3px rgba(255, 184, 77, 0.7)); }
+body[data-state="red"] .dock-wave path { stroke: var(--red); filter: drop-shadow(0 0 3px rgba(255, 92, 119, 0.7)); }
+.dock.is-speaking .dock-wave { opacity: 1; }
+@media (forced-colors: active) { .dock-wave { display: none; } }

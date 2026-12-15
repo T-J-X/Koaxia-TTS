@@ -112,7 +112,7 @@ img { -webkit-user-drag: none; user-select: none; }
 /* ---- The window's shell: a rounded glass pane inside a transparent margin (the WPF window's Border:
    Margin 12, CornerRadius 20, a #483EE6FF hairline, a soft drop shadow). Everything in it is clipped to its
    corners. The native window is transparent and has no shadow of its own (tauri.conf.json). ---- */
-:root { --shell-margin: 12px; --shell-radius: 14px; }
+:root { --shell-margin: 12px; --shell-radius: 20px; }
 .shell {
   position: absolute; inset: var(--shell-margin);
   overflow: hidden; isolation: isolate;

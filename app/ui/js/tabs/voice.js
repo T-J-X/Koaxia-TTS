@@ -57,6 +57,11 @@ export function mount(panel, frameApi) {
   api = frameApi;
   el.greeting = make('p', { class: 'greeting', id: 'greeting-text', text: 'Checking Kafka TTS status...' });
   el.greet = make('button', { type: 'button', class: 'btn btn-ghost', id: 'btn-greet', title: "Hear this greeting in Kafka's voice", html: `${PLAY_ICON}<span>Play greeting</span>` });
+  // Beside Play greeting: the name she greets, which opens Settings at the name box (the frame's #btn-settings).
+  el.nameLink = make('button', {
+    type: 'button', class: 'btn btn-quiet name-link', id: 'btn-name', title: 'How Kafka greets you: opens Settings at your name',
+    html: '<svg viewBox="0 0 256 256" aria-hidden="true"><path fill="currentColor" d="M227.31,73.37,182.63,28.68a16,16,0,0,0-22.63,0L36.69,152A15.86,15.86,0,0,0,32,163.31V208a16,16,0,0,0,16,16H92.69A15.86,15.86,0,0,0,104,219.31L227.31,96a16,16,0,0,0,0-22.63ZM92.69,208H48V163.31l88-88L180.69,120ZM192,108.68,147.31,64l24-24L216,84.68Z"/></svg><span class="name-text">Your name</span>',
+  });
   el.feedback = make('p', { class: 'k-meta feedback', id: 'speak-feedback', role: 'status', text: 'Ready' });
   el.clear = make('button', { type: 'button', class: 'btn btn-sm btn-quiet', id: 'btn-clear', title: 'Clear the chat', text: 'Clear', disabled: true });
   el.empty = make('p', { class: 'k-meta chat-empty', id: 'chat-empty', text: 'Nothing said yet. Type a line below and press Enter.' });
@@ -106,7 +111,7 @@ export function mount(panel, frameApi) {
   panel.append(
     make('h2', { class: 'k-title voice-title', text: title }),
     el.greeting,
-    make('div', { class: 'greet-row' }, el.greet),
+    make('div', { class: 'greet-row' }, el.greet, el.nameLink),
     make('section', { class: 'chat', ariaLabelledby: 'chat-label' },
       make('div', { class: 'chat-head' },
         make('h3', { class: 'sr-only', id: 'chat-label', text: 'Voice chat' }), el.feedback, el.counts, el.clear),
@@ -116,6 +121,17 @@ export function mount(panel, frameApi) {
       make('label', { class: 'sr-only', for: 'speak-input', text: 'A line for Kafka to say' }),
       make('div', { class: 'dock-field' }, el.input, keys), el.stop, el.speak),
   );
+  // Her voice as a live line along the dock's lower edge: drawn from the voice level the page already gets
+  // (about 15 a second, 'kafka:voice'), only while she speaks; flat and faint at rest.
+  el.wave = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  el.wave.setAttribute('class', 'dock-wave');
+  el.wave.setAttribute('viewBox', '0 0 240 12');
+  el.wave.setAttribute('preserveAspectRatio', 'none');
+  el.wave.setAttribute('aria-hidden', 'true');
+  el.wavePath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  el.wavePath.setAttribute('d', 'M0 6H240');
+  el.wave.append(el.wavePath);
+  el.dock.append(el.wave);
 
   el.greet.addEventListener('click', playGreeting);
   el.speak.addEventListener('click', sendInput);
@@ -137,7 +153,15 @@ export function mount(panel, frameApi) {
   });
 
   window.addEventListener('kafka:status', (e) => applyStatus(e.detail.status));
-  window.addEventListener('kafka:name', (e) => { playerName = e.detail.name; });
+  window.addEventListener('kafka:name', (e) => {
+    playerName = e.detail.name;
+    el.nameLink.querySelector('.name-text').textContent = playerName || 'Your name';
+  });
+  el.nameLink.addEventListener('click', () => {
+    const settings = document.getElementById('btn-settings');
+    if (settings) settings.click();
+  });
+  window.addEventListener('kafka:voice', (e) => drawWave(e.detail));
   listen('voice://level', onLevel);
   listen('voice://done', onDone);
   // Kafka's first line, as the WPF app opens (helper-ui.ps1, after the window's start).
@@ -245,6 +269,31 @@ function stop() {
   if (!current) return;
   if (current.id === null) current.stopWanted = true;
   api.call('stop_speaking').catch((err) => console.warn('stop_speaking', err));
+}
+
+// The live line: the last 24 levels, newest on the right, as a soft wave around the middle.
+const waveLevels = [];
+let wavePhase = 0;
+function drawWave({ speaking, level }) {
+  if (!speaking) {
+    waveLevels.length = 0;
+    el.wavePath.setAttribute('d', 'M0 6H240');
+    el.dock.classList.remove('is-speaking');
+    return;
+  }
+  el.dock.classList.add('is-speaking');
+  waveLevels.push(Math.max(0, Math.min(1, Number(level) || 0)));
+  if (waveLevels.length > 24) waveLevels.shift();
+  wavePhase += 0.9;
+  const n = 48;
+  let d = 'M0 6';
+  for (let i = 1; i <= n; i++) {
+    const x = (i / n) * 240;
+    const k = waveLevels[Math.floor((i / n) * (waveLevels.length - 1))] || 0;
+    const y = 6 + Math.sin(i * 0.75 + wavePhase) * 5 * k;
+    d += `L${x.toFixed(1)} ${y.toFixed(2)}`;
+  }
+  el.wavePath.setAttribute('d', d);
 }
 
 function tellFrame(speaking, level) {
