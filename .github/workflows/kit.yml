@@ -10,8 +10,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version as 0.MINOR.PATCH, e.g. 0.12.0 (every 0.x.y reads as Alpha 0.x.y): the release is kit-v0.12.0, the kit folder KafkaTTS_v0.12.0. The first kits, kit-v1 to kit-v11, count as 0.1.0 to 0.11.0"
-        default: "0.12.0"
+        description: "Version as 0.MINOR.PATCH, e.g. 0.13.1 (every 0.x.y reads as Alpha 0.x.y): the release is kit-v0.13.1, the kit folder KafkaTTS_v0.13.1. The first kits, kit-v1 to kit-v11, count as 0.1.0 to 0.11.0"
+        default: "0.13.1"
         required: true
       channel:
         description: "Release channel (alpha publishes as a GitHub pre-release; stable publishes as Latest)"
@@ -149,7 +149,7 @@ jobs:
       - name: Cut it into parts
         run: |
           python tools/kit.py split "$WORK/KafkaTTS_${VERSION}.zip" --out "$WORK/release" --version "$VERSION" --remove-zip
-          # Lightweight fast-update archive (~10 MB plus the app) for PCs that already have Python, PyTorch, Piper & Qwen 1.7B installed.
+          # Lightweight fast-update archive (~10 MB plus the app) for PCs that already have Python, PyTorch, Piper & Qwen3-TTS 1.7B installed.
           UPD="$WORK/upd/KafkaTTS_update"
           mkdir -p "$UPD/bridge/dist" "$UPD/app"
           cp -r install server refs "$UPD/"
