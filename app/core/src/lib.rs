@@ -22,8 +22,10 @@ pub mod wow;
 #[cfg(windows)]
 pub mod win;
 
-/// The app's name as Windows and the window show it.
-pub const PRODUCT_NAME: &str = "True Kafka TTS";
+/// The app's name as the player sees it: the tray menu, its balloon and message boxes. The brand is Koaxia TTS
+/// (owner, 2026-12-15); the exe (`True Kafka TTS.exe`), its file details (`productName` in `tauri.conf.json`),
+/// the install folder, settings, tasks and the SAPI voice keep their names, so updates and WoW keep working.
+pub const PRODUCT_NAME: &str = "Koaxia TTS";
 /// The author, as the window's footer and About show it.
 pub const AUTHOR: &str = "TJX";
 pub const GITHUB_URL: &str = "https://github.com/T-J-X/True-Kafka-TTS";

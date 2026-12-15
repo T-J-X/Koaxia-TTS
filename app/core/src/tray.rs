@@ -10,7 +10,7 @@ use crate::health::StateColour;
 pub const MAX_TIP_CHARS: usize = 63;
 
 /// The balloon shown the first time the window is hidden to the tray (then `TrayHintShown` is set).
-pub const BALLOON_TITLE: &str = "True Kafka TTS is still running";
+pub const BALLOON_TITLE: &str = "Koaxia TTS is still running";
 pub const BALLOON_TEXT: &str =
     "Kafka's voice keeps working in WoW. Click the tray icon to open the app; right-click it to quit.";
 
@@ -24,7 +24,7 @@ pub fn ring_name(colour: StateColour) -> &'static str {
     }
 }
 
-/// The menu's header: `TRUE KAFKA TTS  ·  ALPHA 0.12.2`, or the name alone when the kit's version is not
+/// The menu's header: `KOAXIA TTS  ·  ALPHA 0.12.2`, or the name alone when the kit's version is not
 /// known.
 pub fn menu_header(kit_version: &str) -> String {
     let name = crate::PRODUCT_NAME.to_uppercase();
@@ -63,7 +63,7 @@ impl TrayItem {
     /// The item's words; the server item says Start while no server answers.
     pub fn label(self, server_online: bool) -> &'static str {
         match self {
-            TrayItem::Open => "Open True Kafka TTS",
+            TrayItem::Open => "Open Koaxia TTS",
             TrayItem::TestVoice => "Test voice",
             TrayItem::Server if server_online => "Restart TTS server",
             TrayItem::Server => "Start TTS server",
@@ -71,7 +71,7 @@ impl TrayItem {
             TrayItem::CheckUpdates => "Check for updates",
             TrayItem::Doctor => "Run Kafka Doctor",
             TrayItem::Logs => "Open logs folder",
-            TrayItem::Quit => "Quit True Kafka TTS",
+            TrayItem::Quit => "Quit Koaxia TTS",
         }
     }
 
@@ -233,20 +233,20 @@ mod tests {
 
     #[test]
     fn the_menu_reads_as_the_wpf_one() {
-        assert_eq!(menu_header("Alpha 0.12.2"), "TRUE KAFKA TTS  \u{00B7}  ALPHA 0.12.2");
-        assert_eq!(menu_header(""), "TRUE KAFKA TTS");
+        assert_eq!(menu_header("Alpha 0.12.2"), "KOAXIA TTS  \u{00B7}  ALPHA 0.12.2");
+        assert_eq!(menu_header(""), "KOAXIA TTS");
         let labels: Vec<_> = menu_items(true).iter().map(|i| i.label).collect();
         assert_eq!(
             labels,
             [
-                "Open True Kafka TTS",
+                "Open Koaxia TTS",
                 "Test voice",
                 "Restart TTS server",
                 "Free VRAM now",
                 "Check for updates",
                 "Run Kafka Doctor",
                 "Open logs folder",
-                "Quit True Kafka TTS"
+                "Quit Koaxia TTS"
             ]
         );
         assert_eq!(menu_items(false)[2].label, "Start TTS server");
@@ -276,6 +276,22 @@ mod tests {
             );
         }
         assert!(serde_json::from_str::<TrayItem>("\"format_c\"").is_err());
+    }
+
+    #[test]
+    fn the_tray_calls_the_app_by_its_product_name() {
+        // Koaxia TTS since the rename (owner, 2026-12-15); the server items and Kafka Doctor keep their names.
+        assert_eq!(crate::PRODUCT_NAME, "Koaxia TTS");
+        let name = crate::PRODUCT_NAME;
+        for online in [true, false] {
+            assert_eq!(TrayItem::Open.label(online), format!("Open {name}"));
+            assert_eq!(TrayItem::Quit.label(online), format!("Quit {name}"));
+        }
+        assert_eq!(BALLOON_TITLE, format!("{name} is still running"));
+        assert_eq!(TrayItem::Doctor.label(true), "Run Kafka Doctor");
+        for item in TrayItem::ALL {
+            assert!(!item.label(true).contains("True Kafka"), "{item:?}");
+        }
     }
 
     #[test]
