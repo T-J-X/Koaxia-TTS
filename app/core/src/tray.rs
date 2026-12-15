@@ -65,8 +65,8 @@ impl TrayItem {
         match self {
             TrayItem::Open => "Open True Kafka TTS",
             TrayItem::TestVoice => "Test voice",
-            TrayItem::Server if server_online => "Restart server",
-            TrayItem::Server => "Start server",
+            TrayItem::Server if server_online => "Restart TTS server",
+            TrayItem::Server => "Start TTS server",
             TrayItem::FreeVram => "Free VRAM now",
             TrayItem::CheckUpdates => "Check for updates",
             TrayItem::Doctor => "Run Kafka Doctor",
@@ -189,6 +189,7 @@ mod tests {
         let answers = [
             None,
             Some(json!({"state": "idle"})),
+            Some(json!({"state": "loading"})),
             Some(json!({"state": "error", "error": "x".repeat(400)})),
         ];
         for colour in [
@@ -200,7 +201,10 @@ mod tests {
             for answer in &answers {
                 let tip = health::tray_tip(colour, answer.as_ref());
                 assert!(tip.chars().count() <= MAX_TIP_CHARS, "{tip}");
-                assert!(tip.starts_with("True Kafka TTS: "), "{tip}");
+                assert!(
+                    tip.starts_with("TTS server") || tip.starts_with("Checking the TTS server"),
+                    "{tip}"
+                );
             }
         }
         // And from any /health answer, however long its words.
@@ -237,7 +241,7 @@ mod tests {
             [
                 "Open True Kafka TTS",
                 "Test voice",
-                "Restart server",
+                "Restart TTS server",
                 "Free VRAM now",
                 "Check for updates",
                 "Run Kafka Doctor",
@@ -245,7 +249,7 @@ mod tests {
                 "Quit True Kafka TTS"
             ]
         );
-        assert_eq!(menu_items(false)[2].label, "Start server");
+        assert_eq!(menu_items(false)[2].label, "Start TTS server");
         let items = menu_items(true);
         assert!(items[0].strong && items.iter().filter(|i| i.strong).count() == 1);
         let ruled: Vec<_> = items.iter().filter(|i| i.rule_before).map(|i| i.id).collect();

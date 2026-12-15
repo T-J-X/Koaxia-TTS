@@ -110,7 +110,7 @@ These are the `SETTINGS` in the worked example's `sovits_backend.py`.
 1. Start `api_v2.py` on `127.0.0.1:9880` with `-c` your config (FP16, your GPT and SoVITS epochs).
 2. Copy the worked example's three files into `<kit>\server\engines\sovits\`; set `PRIMARY_REF`, `PRIMARY_TEXT`
    and `AUX_REFS`.
-3. Restart the TTS server (**Restart** at the top of the window, or **Restart server** in the tray menu).
+3. Restart the TTS server (**Restart** at the top of the window, or **Restart TTS server** in the tray menu).
 4. Models tab: **USE MODEL** on GPT-SoVITS v2 Pro. Health tab: it names the engine once loaded.
 5. Say a few lines (**Test Kafka Voice**, or the Voice tab); read `first_audio_ms` in `qwen.log`.
 6. Stop the GPT-SoVITS server and say a line: Piper says it. Start it again and press **Restart**: GPT-SoVITS is

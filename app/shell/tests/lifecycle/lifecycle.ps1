@@ -368,8 +368,8 @@ try {
     Wait-Until {
         $raw = Invoke-Page 'index.html' "window.__TAURI__.core.invoke('tray_state').then(v => JSON.stringify(v), e => 'ERROR ' + String(e))"
         try { $tray = $raw | ConvertFrom-Json } catch { Write-Host "tray_state answered: $raw"; throw }
-        @($tray.items).Count -eq 8 -and $tray.items[2].label -eq 'Restart server' -and $tray.header -like 'TRUE KAFKA TTS*'
-    } 15 'the tray menu has its 8 items and says Restart server'
+        @($tray.items).Count -eq 8 -and $tray.items[2].label -eq 'Restart TTS server' -and $tray.header -like 'TRUE KAFKA TTS*'
+    } 15 'the tray menu has its 8 items and says Restart TTS server'
     Write-Host 'ok: the tray menu reads as the WPF one'
     Assert-True (@(Get-AppProcesses).Count -eq 1) 'one app process'
     # The taskbar icon follows the server's state: the stub is ready, so the made window wears the green ring.
