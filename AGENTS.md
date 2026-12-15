@@ -12,7 +12,8 @@ A Windows text-to-speech kit for World of Warcraft.
   (Qwen3-TTS, LuxTTS) and the Piper fallback. `kafkatts/guard.py` refuses browsers except `GET /health`.
 - `install/`: the installer and the phase 1 WPF app, Windows PowerShell 5.1 (`helper-ui.ps1` is the app window
   that phase 2 replaces; `tutorial.html` is the Setup Guide).
-- `app/`: phase 2, `True Kafka TTS.exe`. Tauri 2 with a WebView2 UI. `app/core` (logic, builds and tests on
+- `app/`: phase 2, `Koaxia TTS.exe` (was `True Kafka TTS.exe`; cargo builds `true_kafka_tts.exe`), also the installer
+  (`--install`, `--uninstall`, R3: `docs/R3_INSTALLER.md`). Tauri 2 with a WebView2 UI. `app/core` (logic, builds and tests on
   Linux), `app/shell` (the Tauri binary), `app/ui` (static HTML, CSS and ES modules; no framework, no bundler).
 - `tools/`: kit building, screenshots (`shot_app.js`, `shot_tutorial.js`, `ui_shots.py`).
 

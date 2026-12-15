@@ -24,7 +24,7 @@ $VenvPinsProbe = 'import importlib.metadata as m, sys; d = {x.metadata[''Name'']
 $VenvPins = [ordered]@{ 'torch' = '2.9.1+cu128'; 'torchaudio' = '2.9.1+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
 $PackagesProbe = 'import importlib.metadata as m; print('', ''.join(p + '' '' + m.version(p) for p in (''faster-qwen3-tts'', ''qwen-tts-hf'', ''transformers'', ''numpy'')))'
 
-$ProjectName = 'True Kafka TTS'
+$ProjectName = 'Koaxia TTS'
 $ProjectAuthor = 'TJX'
 $ProjectGitHub = 'https://github.com/T-J-X/True-Kafka-TTS'
 
@@ -200,11 +200,11 @@ function Show-GlitchBanner([string]$Subtitle = 'QWEN3-TTS 1.7B GPU + KAFKA PIPER
 
     Write-Host ''
     Write-Host "  $cCyn$tl$bar$tr$rst"
-    $osd = ("  TRUE KAFKA TTS  //  SPOKEN PLAYERS SAPI-5  //  $tc").PadRight($inner)
+    $osd = ("  KOAXIA TTS  //  SPOKEN PLAYERS SAPI-5  //  $tc").PadRight($inner)
     if ($osd.Length -gt $inner) { $osd = $osd.Substring(0, $inner) }
     Write-Host "  $cCyn$vt$bgHdr$cGrn$osd$rst$cCyn$vt$rst"
     Write-Host "  $cCyn$ml$bar$mr$rst"
-    $titleLine = ('  TRUE KAFKA TTS  //  BY TJX  //  ' + $ProjectGitHub).PadRight($inner)
+    $titleLine = ('  KOAXIA TTS  //  BY TJX  //  ' + $ProjectGitHub).PadRight($inner)
     if ($titleLine.Length -gt $inner) { $titleLine = $titleLine.Substring(0, $inner) }
     $subLine = ("  $([char]0x25B8) $Subtitle").PadRight($inner)
     if ($subLine.Length -gt $inner) { $subLine = $subLine.Substring(0, $inner) }
@@ -215,7 +215,7 @@ function Show-GlitchBanner([string]$Subtitle = 'QWEN3-TTS 1.7B GPU + KAFKA PIPER
 }
 
 function Show-ArchitecturePreview {
-    Write-GlitchBox 'ARCHITECTURE :: HOW TRUE KAFKA TTS WORKS IN WOW' @(
+    Write-GlitchBox 'ARCHITECTURE :: HOW KOAXIA TTS WORKS IN WOW' @(
         'World of Warcraft + Spoken Players Chat TTS Addon'
         '  |'
         '  +--> Windows SAPI 5 (64-bit) :: "Spoken Players Kafka"'
@@ -541,7 +541,7 @@ function Write-StartServerCmd([string]$Path, [string]$Task, [string]$Pythonw, [s
     $lines += @(
         'exit /b 0',
         ':quit',
-        '>>"%log%" echo %date% %time% not starting the server: True Kafka TTS was quit, opening the app starts it',
+        '>>"%log%" echo %date% %time% not starting the server: Koaxia TTS was quit, opening the app starts it',
         'exit /b 1'
     )
     $oem = [Text.Encoding]::GetEncoding([Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage)
@@ -554,7 +554,7 @@ function Get-StartCommand([string]$StartCmd) {
 }
 
 # The server's scheduled task: runs the server as the playing user, never stopped for running long. It has
-# no trigger of its own: True Kafka TTS (the app, started hidden in the tray at logon by $TrayTaskName) starts
+# no trigger of its own: Koaxia TTS (the app, started hidden in the tray at logon by $TrayTaskName) starts
 # the server and starts it again when it stops, and Quit in the app keeps it down until the app is opened
 # again (app-quit.flag). The task is what start-server.cmd runs when a line from WoW finds the server down,
 # and what the installer and Kafka Doctor start.
@@ -564,7 +564,7 @@ function Register-ServerTask([string]$Task, [string]$Pythonw, [string[]]$ServerA
         -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -StartWhenAvailable -Priority 4
     $principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited
     Register-ScheduledTask -TaskName $Task -Action $action -Settings $settings -Principal $principal `
-        -Description 'True Kafka TTS: the TTS server (Qwen3-TTS and the Piper backup), started on demand.' -Force | Out-Null
+        -Description 'Koaxia TTS: the TTS server (Qwen3-TTS and the Piper backup), started on demand.' -Force | Out-Null
 }
 
 # Keeps the task from starting the server again (its 5-minute runs) while files are replaced or removed.
@@ -821,7 +821,7 @@ function Get-WineKey([string]$User) {
     return "Registry::HKEY_USERS\$sid\Software\Wine"
 }
 
-# ---- The tray icon & unified True Kafka TTS desktop process -------------------------------------
+# ---- The tray icon & unified Koaxia TTS desktop process -------------------------------------
 # Processes are found by their program and a script's file name as a whole word in their command line (after
 # a slash, quote or space, before a quote, space or the end): never by a folder an earlier kit was put in.
 # The test scripts that name these scripts in their own command lines are left alone.
@@ -883,12 +883,12 @@ function Register-TrayTask([string]$Task, [string]$Pythonw, [string]$Script, [st
         -MultipleInstances IgnoreNew -Priority 7
     $principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited
     Register-ScheduledTask -TaskName $Task -Action $action -Trigger $trigger -Settings $settings -Principal $principal `
-        -Description 'Kafka TTS: the tray icon that shows whether the Kafka voice works.' -Force | Out-Null
+        -Description 'Koaxia TTS: the tray icon that shows whether the Kafka voice works.' -Force | Out-Null
 }
 
-# True Kafka TTS at logon for the player: the app (helper-ui.ps1) starts hidden in the tray and starts the server.
+# Koaxia TTS at logon for the player: the app (helper-ui.ps1) starts hidden in the tray and starts the server.
 function Register-StudioTrayTask([string]$Task = 'KafkaTTS Tray', [string]$Exe, [string]$User) {
-    # True Kafka TTS at logon for the player: the app (True Kafka TTS.exe --minimized) starts hidden in the tray and
+    # Koaxia TTS at logon for the player: the app (Koaxia TTS.exe --minimized) starts hidden in the tray and
     # starts the server. The one logon task of the kit; the server's task has no trigger.
     $action = New-ScheduledTaskAction -Execute $Exe -Argument '--minimized' -WorkingDirectory (Split-Path $Exe)
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $User
@@ -896,7 +896,7 @@ function Register-StudioTrayTask([string]$Task = 'KafkaTTS Tray', [string]$Exe, 
         -MultipleInstances IgnoreNew -Priority 7
     $principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited
     Register-ScheduledTask -TaskName $Task -Action $action -Trigger $trigger -Settings $settings -Principal $principal `
-        -Description 'True Kafka TTS: the app and its tray icon, hidden in the tray at logon; it starts the TTS server.' -Force | Out-Null
+        -Description 'Koaxia TTS: the app and its tray icon, hidden in the tray at logon; it starts the TTS server.' -Force | Out-Null
 }
 
 # ---- Versions and updates -----------------------------------------------------------------------
@@ -989,26 +989,37 @@ function Select-KitUpdate([string]$Json, [string]$InstalledTag, [string]$Channel
     return $null
 }
 
-# ---- The app: True Kafka TTS.exe (and helper-ui.ps1 before it) --------------------------------------------
+# ---- The app: Koaxia TTS.exe (and helper-ui.ps1 before it) --------------------------------------------
 # An update replaces the files an open app runs from, and a second start only brings the first to the front:
 # the installer closes it first and opens it again once the update is in. The app is found by its program's
-# name (True Kafka TTS.exe, wherever it is) and, for the PowerShell app of earlier kits, by helper-ui.ps1 in a
-# Windows PowerShell command line.
+# name (Koaxia TTS.exe, or True Kafka TTS.exe of earlier kits, wherever it is) and, for the PowerShell app of
+# earlier kits, by helper-ui.ps1 in a Windows PowerShell command line.
+# Koaxia TTS is the name players see (owner, 2026-12-15). What players do not see keeps its name, so settings and
+# WoW keep working: the registry keys (SOFTWARE\KafkaTTS), the task names, the AppUserModelID, %LOCALAPPDATA%\KafkaTTS,
+# the mutex and event names, and the voice "Spoken Players Kafka" with its CLSID and token.
 
-$AppExeName = 'True Kafka TTS.exe'
-$AppImageNames = @('True Kafka TTS.exe', 'true_kafka_tts.exe')   # the kit's name, and the name cargo builds
+$AppExeName = 'Koaxia TTS.exe'
+# The kit's name, the name of earlier kits (0.13 and before) and the name cargo builds: an earlier kit's app is found
+# and ended by its name too
+$AppImageNames = @('Koaxia TTS.exe', 'True Kafka TTS.exe', 'true_kafka_tts.exe')
+$LegacyAppExeNames = @('True Kafka TTS.exe', 'true_kafka_tts.exe')   # removed from the install folder (Remove-KitCode)
 $AppUserModelId = 'TJX.TrueKafkaTTS.VoiceStudio'                 # app/shell/src/host.rs APP_USER_MODEL_ID
-$AppShortcutName = 'True Kafka TTS.lnk'
-$StartMenuFolderName = 'Kafka voice'
-# Every Start menu and desktop shortcut any kit made, by name (kit-v1 to 0.13): removed before a clean install.
-$KitShortcutNames = @('True Kafka TTS.lnk', 'True Kafka Voice Studio.lnk', 'Kafka voice tray.lnk', 'Kafka voice guide.lnk',
-    'Test Kafka Voice.lnk', 'Kafka Doctor.lnk')
+$AppShortcutName = 'Koaxia TTS.lnk'
+$GuideShortcutName = 'Koaxia TTS guide.lnk'
+$StartMenuFolderName = 'Koaxia TTS'
+$LegacyStartMenuFolderNames = @('Kafka voice')                   # the Start menu folder of earlier kits
+# The install folder's name in Program Files, and the one earlier kits used (an update moves it: Move-EarlierKitFolder)
+$DefaultInstallDirName = 'Koaxia TTS'
+$LegacyInstallDirName = 'KafkaTTS'
+# Every Start menu and desktop shortcut any kit made, by name (kit-v1 to today): removed before a clean install.
+$KitShortcutNames = @('Koaxia TTS.lnk', 'Koaxia TTS guide.lnk', 'True Kafka TTS.lnk', 'True Kafka Voice Studio.lnk',
+    'Kafka voice tray.lnk', 'Kafka voice guide.lnk', 'Test Kafka Voice.lnk', 'Kafka Doctor.lnk')
 # The Evergreen WebView2 Runtime, which the app's window needs (built into Windows 11; most Windows 10 PCs have it).
 $WebView2ClientId = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
 $WebView2Bootstrapper = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'
 
 function Get-VoiceStudioProcesses {
-    # The app: True Kafka TTS.exe by its program's name (its speak mode too), and helper-ui.ps1 under Windows
+    # The app: Koaxia TTS.exe by its program's name (its speak mode too), and helper-ui.ps1 under Windows
     # PowerShell or pwsh.
     return @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
         Where-Object {
@@ -1041,15 +1052,20 @@ function Stop-VoiceStudio {
     return $true
 }
 
-function Start-VoiceStudio([string]$InstallDir) {
+function Start-VoiceStudio([string[]]$InstallDir) {
     # Through Explorer and the Start menu entry when there is one, so that from an elevated installer it still
-    # opens as the signed-in user (not as administrator); else the exe straight from the install folder.
+    # opens as the signed-in user (not as administrator); else the exe straight from the install folder: the first
+    # of the folders given that has it, by today's name or an earlier kit's (an install that stopped before it moved).
     $lnk = Join-Path (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) $StartMenuFolderName) $AppShortcutName
     if (Test-Path -LiteralPath $lnk) {
         try { Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList "`"$lnk`""; return } catch { }
     }
-    $exe = Join-Path $InstallDir $AppExeName
-    if (Test-Path -LiteralPath $exe) { Start-Process -FilePath $exe -WorkingDirectory $InstallDir }
+    foreach ($dir in @($InstallDir | Where-Object { $_ })) {
+        foreach ($name in @($AppExeName) + $LegacyAppExeNames) {
+            $exe = Join-Path $dir $name
+            if (Test-Path -LiteralPath $exe) { Start-Process -FilePath $exe -WorkingDirectory $dir; return }
+        }
+    }
 }
 
 function Install-AppExe([string]$Kit, [string]$InstallDir) {
@@ -1062,19 +1078,19 @@ function Install-AppExe([string]$Kit, [string]$InstallDir) {
             Write-Warning "this kit has no app ($AppExeName in its app folder): keeping the installed one"
             return $appExe
         }
-        Write-Warning "this kit has no app ($AppExeName in its app folder): the voice works, but there is no True Kafka TTS window or tray icon"
+        Write-Warning "this kit has no app ($AppExeName in its app folder): the voice works, but there is no Koaxia TTS window or tray icon"
         return $null
     }
     try {
         Copy-Item -LiteralPath $kitApp $appExe -Force
     } catch {
-        throw "cannot replace $appExe (is True Kafka TTS still open? Quit it from its tray icon and run Install Kafka again): $_"
+        throw "cannot replace $appExe (is Koaxia TTS still open? Quit it from its tray icon and run Install Kafka again): $_"
     }
     return $appExe
 }
 
 function New-AppShortcut([string]$InstallDir, [string]$AppExe) {
-    # Start menu > Kafka voice > True Kafka TTS: the exe (no arguments: it opens the window, or brings an open
+    # Start menu > Koaxia TTS > Koaxia TTS: the exe (no arguments: it opens the window, or brings an open
     # one to the front), with the app's AppUserModelID so Windows shows its window as this entry. Its path.
     $programs = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) $StartMenuFolderName
     New-Item -ItemType Directory -Force -Path $programs | Out-Null
@@ -1083,7 +1099,7 @@ function New-AppShortcut([string]$InstallDir, [string]$AppExe) {
     $shortcut.TargetPath = $AppExe
     $shortcut.Arguments = ''
     $shortcut.WorkingDirectory = $InstallDir
-    $shortcut.Description = 'True Kafka TTS: test lines live, WoW setup, voice health and models; lives in the tray'
+    $shortcut.Description = 'Koaxia TTS: test lines live, WoW setup, voice health and models; lives in the tray'
     $shortcut.IconLocation = "$AppExe,0"
     $shortcut.Save()
     try { Set-ShortcutAppId $lnk $AppUserModelId } catch { Write-Warning "the Start menu entry has no app id ($($_.Exception.Message)): the app works the same" }
@@ -1208,11 +1224,12 @@ function Get-KitShortcutFolders([string]$User) {
     if ($profileDir) {
         $folders += @((Join-Path $profileDir 'Desktop'), (Join-Path $profileDir 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs'))
     }
+    # The kit's Start menu folder by today's name and by earlier kits' names (Kafka voice)
     $all = @()
     foreach ($f in $folders) {
         if (-not $f) { continue }
         $all += $f
-        $all += Join-Path $f $StartMenuFolderName
+        foreach ($name in @($StartMenuFolderName) + $LegacyStartMenuFolderNames) { $all += Join-Path $f $name }
     }
     return @($all | Select-Object -Unique)
 }
@@ -1407,7 +1424,7 @@ function Get-InstallFolderProblem([string]$Folder) {
     # another account made it (its owner could change it again), or it holds things that are not the kit's (its
     # whole tree would become read-only for users, a game folder's updater included).
     try { $full = [IO.Path]::GetFullPath($Folder).TrimEnd('\') } catch { return 'is not a folder path' }
-    if ("$full\" -eq [IO.Path]::GetPathRoot("$full\")) { return "is a drive's root: install Kafka into a folder of its own (for example $($full)\KafkaTTS)" }
+    if ("$full\" -eq [IO.Path]::GetPathRoot("$full\")) { return "is a drive's root: install Koaxia TTS into a folder of its own (for example $($full)\$DefaultInstallDirName)" }
     if (-not (Test-NoReparsePoint $full)) { return 'is, or is inside, a link to another folder: choose another folder' }
     if (Test-InProgramFiles $full) { return '' }
     # FAT and exFAT keep no permissions: the folder could not be made admin-only
@@ -1419,7 +1436,7 @@ function Get-InstallFolderProblem([string]$Folder) {
     $kit = (Test-Path -LiteralPath (Join-Path $full 'kafka_sapi.dll')) -or (Test-Path -LiteralPath (Join-Path $full 'kit-version.txt')) -or
            (Test-Path -LiteralPath (Join-Path $full 'server\kafka_server.py')) -or (Test-Path -LiteralPath (Join-Path $full 'install\install.ps1'))
     if (-not $kit -and @(Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue).Count -gt 0) {
-        return "has other things in it: choose a new or empty folder (for example $($full)\KafkaTTS)"
+        return "has other things in it: choose a new or empty folder (for example $($full)\$DefaultInstallDirName)"
     }
     # A folder anyone could change may have links in it, made then: the installer (and icacls) would follow them.
     # Said, not removed (a player may have moved their models with one). venv\ is made again, never looked into.
@@ -1523,7 +1540,7 @@ function Protect-InstallFolder([string]$Folder) {
 
 function Remove-KitShortcuts([string]$User) {
     # Every shortcut any kit made, by its name, in the Start menu and desktop folders; then the kit's Start menu
-    # folder if nothing else is in it. Returns how many went.
+    # folder (Koaxia TTS, or Kafka voice of earlier kits) if nothing else is in it. Returns how many went.
     $removed = 0
     foreach ($folder in @(Get-KitShortcutFolders $User)) {
         foreach ($name in $KitShortcutNames) {
@@ -1533,7 +1550,8 @@ function Remove-KitShortcuts([string]$User) {
                 if (-not (Test-Path -LiteralPath $lnk)) { $removed++ }
             }
         }
-        if ((Split-Path $folder -Leaf) -eq $StartMenuFolderName -and (Test-Path -LiteralPath $folder -PathType Container) -and
+        if ((@($StartMenuFolderName) + $LegacyStartMenuFolderNames) -contains (Split-Path $folder -Leaf) -and
+            (Test-Path -LiteralPath $folder -PathType Container) -and
             (Test-NoReparsePoint $folder) -and
             @(Get-ChildItem -LiteralPath $folder -Force -ErrorAction SilentlyContinue).Count -eq 0) {
             Remove-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue
@@ -1623,16 +1641,14 @@ function Remove-KitCode([string]$InstallDir) {
     # Never a drive's root.
     if (-not $InstallDir -or -not (Test-Path -LiteralPath $InstallDir -PathType Container)) { return }
     $full = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
-    if ("$full\" -eq [IO.Path]::GetPathRoot("$full\")) { throw "$InstallDir is a drive's root: install Kafka into a folder of its own (for example $($full)\KafkaTTS)" }
+    if ("$full\" -eq [IO.Path]::GetPathRoot("$full\")) { throw "$InstallDir is a drive's root: install Koaxia TTS into a folder of its own (for example $($full)\$DefaultInstallDirName)" }
     $ours = @{
         'install' = @('install.ps1', 'common.ps1')
         'server'  = @('kafka_server.py')
         'venv'    = @('pyvenv.cfg')
     }
     # A venv\ is the kit's only beside the kit's own files (or with the kit's marker): pyvenv.cfg alone is any venv.
-    $kitServer = Join-Path $full 'server'
-    $kitHere = (Test-Path -LiteralPath (Join-Path $full 'kafka_sapi.dll')) -or (Test-Path -LiteralPath (Join-Path $full 'kit-version.txt')) -or
-               ((Test-Path -LiteralPath (Join-Path $kitServer 'kafka_server.py')) -and (Test-NoReparsePoint $kitServer))
+    $kitHere = Test-KitFolder $full
     foreach ($dir in 'install', 'venv', 'server') {
         $path = Join-Path $full $dir
         if (-not (Test-Path -LiteralPath $path -PathType Container)) { continue }
@@ -1652,11 +1668,284 @@ function Remove-KitCode([string]$InstallDir) {
         Write-Host "  removed $path$(if ($dir -eq 'server') { ' (lexicon.txt kept)' })"
     }
     Remove-Item -LiteralPath (Join-Path $full 'start-server.cmd') -Force -ErrorAction SilentlyContinue
+    # The app under the names of earlier kits (True Kafka TTS.exe; true_kafka_tts.exe, cargo's): no second copy of it.
+    # The first one takes today's name when that is not there (Install-AppExe replaces it with the kit's, or keeps it
+    # when a kit has no app); any other goes.
+    if ($kitHere) {
+        $appHere = Join-Path $full $AppExeName
+        foreach ($name in $LegacyAppExeNames) {
+            $old = Join-Path $full $name
+            if (-not (Test-Path -LiteralPath $old -PathType Leaf)) { continue }
+            if (-not (Test-Path -LiteralPath $appHere)) {
+                Move-Item -LiteralPath $old -Destination $appHere -ErrorAction Stop
+                Write-Host "  renamed $old to $AppExeName"
+            } else {
+                Remove-Item -LiteralPath $old -Force -ErrorAction Stop
+                Write-Host "  removed $old (the app is $AppExeName now)"
+            }
+        }
+    }
 }
 
-function Remove-EarlierKits([string]$InstallDir, [string]$User) {
+# ---- Koaxia TTS: the install folder moves (the rename, after Alpha 0.13.3) ------------------------------------------
+# Earlier kits installed into Program Files\KafkaTTS; this one into Program Files\Koaxia TTS. An update moves the
+# earlier install folder there, so that it keeps the voice models (every engine's), Piper, the reference clips, the
+# kit's Python and a whole Python environment (no 3 GB rebuild) and server\lexicon.txt edits, and leaves no second
+# copy. A folder the player chose (D:\Games\KafkaTTS) stays where it is. The registry keys, the tasks' names, the
+# SAPI voice and %LOCALAPPDATA%\KafkaTTS keep their names.
+
+function Get-DefaultInstallDir { return (Join-Path $env:ProgramFiles $DefaultInstallDirName) }
+function Get-LegacyDefaultInstallDir { return (Join-Path $env:ProgramFiles $LegacyInstallDirName) }
+
+function Test-KitFolder([string]$Folder) {
+    # True when $Folder is an install of the kit: the bridge DLL, the installed version, or the server (in a server\
+    # that is no link) is in it. Remove-KitCode and Move-EarlierKitFolder touch only such a folder.
+    if (-not $Folder -or -not (Test-Path -LiteralPath $Folder -PathType Container)) { return $false }
+    $kitServer = Join-Path $Folder 'server'
+    return [bool]((Test-Path -LiteralPath (Join-Path $Folder 'kafka_sapi.dll')) -or (Test-Path -LiteralPath (Join-Path $Folder 'kit-version.txt')) -or
+                  ((Test-Path -LiteralPath (Join-Path $kitServer 'kafka_server.py')) -and (Test-NoReparsePoint $kitServer)))
+}
+
+function Resolve-KitInstallDir([string]$Requested) {
+    # The folder this install goes into, full and without a trailing backslash. -InstallDir always wins. Without
+    # it: the folder the kit is installed in (HKLM InstallDir) when the player chose it; with none, or earlier kits'
+    # default (Program Files\KafkaTTS, whatever its case), Program Files\Koaxia TTS.
+    if ($Requested -and $Requested.Trim()) { return [IO.Path]::GetFullPath($Requested.Trim()).TrimEnd('\') }
+    $new = Get-DefaultInstallDir
+    $registered = "$(Get-RegValue $SettingsKey 'InstallDir')".Trim()
+    if (-not $registered) { return $new }
+    try { $full = [IO.Path]::GetFullPath($registered).TrimEnd('\') } catch { return $new }
+    if ($full -ieq (Get-LegacyDefaultInstallDir).TrimEnd('\')) { return $new }
+    return $full
+}
+
+function Get-EarlierKitFolders([string]$InstallDir) {
+    # The folders an earlier install of the kit is in that this install moves into $InstallDir: the registered one
+    # (HKLM InstallDir) and earlier kits' default (Program Files\KafkaTTS), each when it is there, is the kit's,
+    # is not $InstallDir (nor inside it, nor around it) and is not a drive's root.
+    $to = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
+    $found = @()
+    foreach ($candidate in @("$(Get-RegValue $SettingsKey 'InstallDir')".Trim(), (Get-LegacyDefaultInstallDir))) {
+        if (-not $candidate) { continue }
+        try { $full = [IO.Path]::GetFullPath($candidate).TrimEnd('\') } catch { continue }
+        if ("$full\" -eq [IO.Path]::GetPathRoot("$full\")) { continue }
+        if ($full -ieq $to -or $to.StartsWith("$full\", 'OrdinalIgnoreCase') -or $full.StartsWith("$to\", 'OrdinalIgnoreCase')) { continue }
+        if ($found -contains $full) { continue }
+        if (-not (Test-KitFolder $full)) { continue }
+        $found += $full
+    }
+    return $found   # callers take it with @()
+}
+
+function Update-MovedVenv([string]$Venv, [string]$From, [string]$To) {
+    # A Python environment moved from $From to $To: pyvenv.cfg's home, executable and command lines that start with
+    # $From (any case) are made to start with $To, so the kit's Python moved into python\ is found again and
+    # Test-KeptVenv keeps the venv. A home outside $From (a Python installed on the PC) stays as it is.
+    $cfg = Join-Path $Venv 'pyvenv.cfg'
+    if (-not (Test-Path -LiteralPath $cfg -PathType Leaf)) { return $false }
+    # A path that is $From or inside it: at the start of the value or after a space, then a backslash, a space or the end
+    $inside = New-Object Text.RegularExpressions.Regex(('(?:^|(?<=\s))' + [regex]::Escape($From.TrimEnd('\')) + '(?=\\|\s|$)'),
+        [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    $newPrefix = $To.TrimEnd('\').Replace('$', '$$')   # a replacement pattern: $ is doubled
+    $changed = $false
+    $lines = @()
+    foreach ($line in @(Get-Content -LiteralPath $cfg -ErrorAction Stop)) {
+        $text = "$line"
+        if ($text -match '^(\s*(?:home|executable|command)\s*=\s*)(.*)$') {
+            $head = $Matches[1]; $value = $Matches[2]
+            $first = $inside.Match($value)
+            if ($first.Success -and $first.Index -eq 0) {
+                # Every path in it inside $From (command names the venv's folder too)
+                $text = $head + $inside.Replace($value, $newPrefix)
+                $changed = $true
+            }
+        }
+        $lines += $text
+    }
+    if (-not $changed) { return $false }
+    [IO.File]::WriteAllText($cfg, (($lines -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding($false)))
+    return $true
+}
+
+function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
+    # One file or folder of an earlier install into this one: renamed on the same drive (a link is moved as a link,
+    # never followed), else copied with robocopy (links left out) and removed. $ResetAcl: what moved takes the new
+    # folder's permissions. $true when it moved; never throws.
+    try {
+        $parent = Split-Path $Target -Parent
+        if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+        $isDir = Test-Path -LiteralPath $Item -PathType Container
+        if ([IO.Path]::GetPathRoot($Item) -ieq [IO.Path]::GetPathRoot($Target)) {
+            if ($isDir) { [IO.Directory]::Move($Item, $Target) } else { [IO.File]::Move($Item, $Target) }
+        } elseif (Test-LinkPath $Item) {
+            Write-Warning "not moving $($Item): it is a link to another folder, which cannot go to another drive (what it points at stays)"
+            return $false
+        } elseif ($isDir) {
+            # /MOVE removes what it copied; /XJ leaves junctions out; robocopy's exit codes under 8 mean it copied
+            $robocopy = Join-Path $env:SystemRoot 'System32\robocopy.exe'
+            Invoke-Quiet { & $robocopy $Item $Target /E /MOVE /XJ /COPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP } | Out-Null
+            if ($LASTEXITCODE -ge 8) { throw "robocopy stopped (exit code $LASTEXITCODE): is the disk full?" }
+            # robocopy may leave the emptied folder itself: that goes; anything still in it did not move
+            if ((Test-Path -LiteralPath $Item) -and @(Get-ChildItem -LiteralPath $Item -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+                [IO.Directory]::Delete($Item, $false)
+            }
+            if (Test-Path -LiteralPath $Item) { throw "some of it could not be moved" }
+        } else {
+            Copy-Item -LiteralPath $Item -Destination $Target -Force
+            Remove-Item -LiteralPath $Item -Force
+        }
+        if ($ResetAcl) {
+            # From a folder users can change: a link made there while it moved goes as a link (never followed)
+            $links = @()
+            if (Test-LinkPath $Target) { $links += $Target } elseif ($isDir) { $links += @(Get-LinksInside $Target) }
+            foreach ($link in @($links | Where-Object { $_ -and (Test-LinkPath $_) })) {
+                Write-Warning "removing $($link): a link made while it moved"
+                if (Test-Path -LiteralPath $link -PathType Container) { [IO.Directory]::Delete($link, $false) } else { Remove-Item -LiteralPath $link -Force }
+            }
+            Invoke-Quiet { & (Join-Path $env:SystemRoot 'System32\icacls.exe') $Target /reset /T /C /L /Q } | Out-Null
+        }
+        return $true
+    } catch {
+        Write-Warning "could not move $Item to $($Target): $($_.Exception.Message) (it stays where it is; the install carries on)"
+        return $false
+    }
+}
+
+function Test-KitItemLinked([string]$Path) {
+    # True when $Path is a junction or link, or a folder with one inside (Get-LinksInside): moved out of a folder users
+    # can change into the install folder, it would let a later copy as administrator write where it points.
+    if (Test-LinkPath $Path) { return $true }
+    if (-not (Test-Path -LiteralPath $Path -PathType Container)) { return $false }
+    return (@(Get-LinksInside $Path).Count -gt 0)
+}
+
+# What an update keeps from an earlier install folder, when the new folder has none of its own (models\ model by
+# model). The bridge DLL too: the voice keeps working if the install stops before it is copied again.
+$KitKeptItems = @('models', 'piper', 'refs', 'python', 'venv', 'kafka_sapi.dll', 'server\lexicon.txt', 'server\lexicon.default.txt')
+# The folders and files an install of the kit has: anything else in an earlier install folder (a fine-tuned
+# checkpoint, the player's own files) keeps that folder from being removed.
+$KitFolderNames = @('models', 'piper', 'refs', 'python', 'venv', 'server', 'install', 'assets', 'app', 'wheels', '__pycache__')
+$KitFileNames = @('kafka_sapi.dll', 'kit-version.txt', 'start-server.cmd', 'tutorial.html', 'kafka_tray.py')
+$KitFileExtensions = @('.ps1', '.cmd', '.exe')   # the kit's scripts (every kit's), its app and its launchers
+
+function Move-EarlierKitFolder([string]$From, [string]$To) {
+    # An earlier install folder ($From, the registered one or Program Files\KafkaTTS) into this install's ($To). Runs
+    # in Remove-EarlierKits once nothing of an earlier kit runs, before Remove-KitCode. Only a folder that is the
+    # kit's (Test-KitFolder) with no link on the way to it, into a folder the installer may install into.
+    #  - $To not there: the whole folder is renamed (Program Files to Program Files on one drive; else as below).
+    #  - $To there: what it lacks of $KitKeptItems moves, then what is left of $From goes (Remove-KitTree, never
+    #    following a link), unless something could not move or $From holds folders that are not the kit's.
+    # The venv's pyvenv.cfg then names the new folder, and the voice's COM class points at the bridge DLL there, so
+    # WoW's voice keeps working even if the install stops before step 5. Code (venv\, python\) moves only from a
+    # folder users cannot change, and from any other folder nothing that is or holds a link moves (Test-KitItemLinked).
+    # Says what moved, and never throws: what cannot move stays, and the install carries on into $To (the models are
+    # copied or downloaded again). $true when something moved.
+    try {
+        $src = [IO.Path]::GetFullPath($From).TrimEnd('\')
+        $dst = [IO.Path]::GetFullPath($To).TrimEnd('\')
+    } catch { Write-Warning "not moving $From to $($To): $($_.Exception.Message)"; return $false }
+    try {
+        if (-not (Test-Path -LiteralPath $src -PathType Container)) { return $false }
+        if ($src -ieq $dst -or $dst.StartsWith("$src\", 'OrdinalIgnoreCase') -or $src.StartsWith("$dst\", 'OrdinalIgnoreCase')) { return $false }
+        if (-not (Test-KitFolder $src)) { Write-Warning "leaving $($src): it does not look like the kit's"; return $false }
+        if (-not (Test-NoReparsePoint $src)) { Write-Warning "leaving $($src): it is, or is inside, a link to another folder"; return $false }
+        $problem = Get-InstallFolderProblem $dst
+        if ($problem) { Write-Warning "leaving $($src): the new folder $dst $problem"; return $false }
+        # Program Files, or a folder with its permissions: nobody but administrators could change what runs from it
+        $trusted = ((Test-InProgramFiles $src) -and (Test-AdminOwned $src)) -or (Test-AdminOnlyAcl $src)
+        Write-Host "  moving the earlier install $src to $dst (voice models, Python and lexicon kept)"
+        $whole = $false
+        if (-not (Test-Path -LiteralPath $dst) -and $trusted -and (Test-InProgramFiles $src) -and (Test-InProgramFiles $dst) -and
+            ([IO.Path]::GetPathRoot($src) -ieq [IO.Path]::GetPathRoot($dst))) {
+            $parent = Split-Path $dst -Parent
+            if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+            # A process just ended (the app's WebView2 helpers) can hold the folder for a moment: tried a few times
+            $why = ''
+            for ($try = 1; $try -le 5 -and -not $whole; $try++) {
+                try { [IO.Directory]::Move($src, $dst); $whole = $true } catch { $why = $_.Exception.Message; Start-Sleep -Seconds 1 }
+            }
+            if ($whole) { Write-Host "  moved $src to $dst in one go" }
+            else { Write-Host "  $src cannot move in one go ($why): moving what is kept, one by one" }
+        }
+        $moved = @()
+        $notMoved = @()
+        if (-not $whole) {
+            # Made with Program Files' kind of permissions when it is not there (Protect-InstallFolder), as install.ps1 would
+            if (-not (Test-Path -LiteralPath $dst)) { [void](Protect-InstallFolder $dst) }
+            foreach ($rel in $KitKeptItems) {
+                $item = Join-Path $src $rel
+                $target = Join-Path $dst $rel
+                if (-not (Test-Path -LiteralPath $item)) { continue }
+                if (($rel -eq 'venv' -or $rel -eq 'python') -and -not $trusted) {
+                    Write-Host "  not moving $item (users could change it there): it is made again"
+                    continue
+                }
+                if ($rel -eq 'models' -and (Test-Path -LiteralPath $target -PathType Container) -and -not (Test-LinkPath $item)) {
+                    foreach ($model in @(Get-ChildItem -LiteralPath $item -Force -ErrorAction SilentlyContinue)) {
+                        $modelTarget = Join-Path $target $model.Name
+                        if (Test-Path -LiteralPath $modelTarget) { continue }   # the new folder has this one
+                        if (-not $trusted -and (Test-KitItemLinked $model.FullName)) {
+                            Write-Warning "not moving $($model.FullName): it is, or holds, a link to another folder"
+                            $notMoved += $model.FullName
+                            continue
+                        }
+                        if (Move-KitItem $model.FullName $modelTarget -ResetAcl:(-not $trusted)) { $moved += "models\$($model.Name)" } else { $notMoved += $model.FullName }
+                    }
+                    continue
+                }
+                if (Test-Path -LiteralPath $target) { continue }   # the new folder has its own
+                if (-not $trusted -and (Test-KitItemLinked $item)) {
+                    Write-Warning "not moving $($item): it is, or holds, a link to another folder"
+                    $notMoved += $item
+                    continue
+                }
+                if (Move-KitItem $item $target -ResetAcl:(-not $trusted)) { $moved += $rel } else { $notMoved += $item }
+            }
+            if ($moved.Count) { Write-Host "  moved $($moved -join ', ') from $src to $dst" }
+            # What is left of the earlier install (its old code, the old exe, models the new folder has too) goes
+            $others = @(Get-ChildItem -LiteralPath $src -Force -ErrorAction SilentlyContinue | Where-Object {
+                if ($_.PSIsContainer) { $KitFolderNames -notcontains $_.Name }
+                else { ($KitFileNames -notcontains $_.Name) -and ($KitFileExtensions -notcontains $_.Extension.ToLowerInvariant()) }
+            } | ForEach-Object { $_.Name })
+            if ($notMoved.Count) {
+                Write-Warning "$src stays (not everything in it could move: $($notMoved -join ', ')). Delete it by hand once the install has finished, if you no longer need it."
+            } elseif ($others.Count) {
+                Write-Warning "$src stays: it holds things that are not the kit's ($($others -join ', ')). Delete it by hand if you no longer need it."
+            } else {
+                try { Remove-KitTree $src; Write-Host "  removed what was left of $src" } catch {
+                    Write-Warning "could not remove what is left of $($src): $($_.Exception.Message). Delete it by hand once the install has finished."
+                }
+            }
+        }
+        if (-not $whole -and $moved.Count -eq 0) { return $false }
+        # The venv names the folder it was made in, and the kit's Python it was made from (only a venv that moved)
+        $venv = Join-Path $dst 'venv'
+        try {
+            if (($whole -or $moved -contains 'venv') -and (Update-MovedVenv $venv $src $dst)) { Write-Host "  the Python environment now names $dst (it is kept, not made again)" }
+        } catch { Write-Warning "could not update $(Join-Path $venv 'pyvenv.cfg') ($($_.Exception.Message)): the Python environment may be made again" }
+        # The voice's COM class at the bridge DLL in the new folder, now (install.ps1 step 5 writes it again)
+        $inproc = "HKLM:\SOFTWARE\Classes\CLSID\$Clsid\InprocServer32"
+        $dll = "$(Get-RegValue $inproc '')"
+        if ($dll -and $dll.StartsWith("$src\", 'OrdinalIgnoreCase')) {
+            $newDll = $dst + $dll.Substring($src.Length)
+            if ((Test-Path -LiteralPath $newDll) -or -not (Test-Path -LiteralPath $dll)) {
+                Set-ItemProperty -LiteralPath $inproc -Name '(default)' -Value $newDll
+                Write-Host "  the voice's engine is now $newDll"
+            }
+        }
+        # Where the kit is installed, now (install.ps1 step 5 writes it again)
+        if (Test-Path -LiteralPath $SettingsKey) { Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $dst }
+        return $true
+    } catch {
+        Write-Warning "moving $src to $dst stopped: $($_.Exception.Message) (what did not move stays there; the install carries on)"
+        return $false
+    }
+}
+
+function Remove-EarlierKits([string]$InstallDir, [string]$User, [string[]]$MoveFrom = @()) {
     # The clean reinstall's first half. Returns $true when the app was open (the installer opens it again at the
-    # end).
+    # end). $MoveFrom: earlier install folders that move into $InstallDir (Get-EarlierKitFolders), once nothing of an
+    # earlier kit runs.
     # 1. The app, asked to close (its exit event), then ended; the old tray and the server by command line.
     $appWasOpen = $false
     try { $appWasOpen = Stop-VoiceStudio } catch { }
@@ -1666,7 +1955,7 @@ function Remove-EarlierKits([string]$InstallDir, [string]$User) {
     Stop-KafkaServer
     $left = @(@(Get-VoiceStudioProcesses) + @(Get-TrayProcesses) + @(Get-KafkaServerProcesses))
     if ($left.Count) {
-        throw ("an earlier True Kafka TTS is still running ($(@($left | ForEach-Object { "$($_.Name) $($_.ProcessId)" }) -join ', ')) " +
+        throw ("an earlier Koaxia TTS is still running ($(@($left | ForEach-Object { "$($_.Name) $($_.ProcessId)" }) -join ', ')) " +
                "and could not be ended: restart the PC, then run Install Kafka again.")
     }
     # 3. Shortcuts by name, the quit flag and the restarts record. (The voice's registration is made fresh in
@@ -1675,19 +1964,22 @@ function Remove-EarlierKits([string]$InstallDir, [string]$User) {
     if ($shortcuts) { Write-Host "  removed $shortcuts shortcut(s) of earlier kits" }
     Clear-AppQuitFlag -User $User
     Clear-LoadTries -User $User
-    # 4. Code in the install folder.
+    # 4. Earlier install folders move into this one (Program Files\KafkaTTS to Program Files\Koaxia TTS), before
+    # anything in it is removed: the voice models, the Python environment and lexicon edits come along.
+    foreach ($from in @($MoveFrom | Where-Object { $_ })) { [void](Move-EarlierKitFolder -From $from -To $InstallDir) }
+    # 5. Code in the install folder.
     Remove-KitCode $InstallDir
     $here = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
     foreach ($d in $taskDirs) {
         $top = try { [IO.Path]::GetFullPath($d).TrimEnd('\') } catch { '' }
-        if ($top -and $top -ne $here -and -not $top.StartsWith("$here\", 'OrdinalIgnoreCase')) {
+        if ($top -and (Test-Path -LiteralPath $top) -and $top -ne $here -and -not $top.StartsWith("$here\", 'OrdinalIgnoreCase')) {
             Write-Warning "an earlier kit ran from $($top): nothing runs it now, and its voice models stay there. Delete that folder by hand if you no longer need it."
         }
     }
     return $appWasOpen
 }
 
-# ---- One app: True Kafka TTS (helper-ui.ps1) with its tray icon --------------------------------------
+# ---- One app: Koaxia TTS (helper-ui.ps1) with its tray icon --------------------------------------
 # X hides the window to the tray; Quit in the tray menu ends the app and stops the server it started. Quit
 # leaves app-quit.flag next to the logs: until the app is opened again (it removes the flag), a server started
 # any other way exits at once (server/kafkatts/launch.py) and start-server.cmd does not try.
@@ -1716,7 +2008,7 @@ function Set-AppQuitFlag {
     $path = Get-AppQuitFlagPath
     try {
         New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
-        [IO.File]::WriteAllText($path, "True Kafka TTS was quit at $((Get-Date).ToString('o')); opening it starts the voice again`r`n")
+        [IO.File]::WriteAllText($path, "Koaxia TTS was quit at $((Get-Date).ToString('o')); opening it starts the voice again`r`n")
     } catch { }
 }
 

@@ -30,7 +30,7 @@ def test_a_server_started_after_quit_exits_at_once_without_taking_the_port(tmp_p
     code = kafka_server.main(["--stub", "--piper", str(tmp_path / "voice.onnx"), "--port", str(port),
                               "--log", str(tmp_path / "server.log")])
     assert code == 0 and time.monotonic() - started < 10
-    assert "True Kafka TTS was quit" in caplog.text
+    assert "Koaxia TTS was quit" in caplog.text
     with socket.socket() as s:  # it never listened
         s.bind(("127.0.0.1", port))
 
@@ -95,7 +95,7 @@ def test_the_marker_name_is_the_same_in_every_script():
 
 
 def test_the_server_engine_switch_chooses_the_supervisor():
-    """ServerEngine (HKCU, then HKLM): "rust" runs True Kafka TTS.exe --server instead of this supervisor; the
+    """ServerEngine (HKCU, then HKLM): "rust" runs Koaxia TTS.exe --server instead of this supervisor; the
     default, and anything else, keeps the Python one."""
     def reader(values):
         return lambda hive, name: values.get(hive) if name == "ServerEngine" else None
@@ -109,8 +109,14 @@ def test_the_server_engine_switch_chooses_the_supervisor():
 
 def test_the_rust_supervisor_gets_this_servers_own_options(tmp_path):
     script = tmp_path / "kit" / "server" / "kafka_server.py"
-    exe = tmp_path / "kit" / "True Kafka TTS.exe"
+    exe = tmp_path / "kit" / "Koaxia TTS.exe"
+    old = tmp_path / "kit" / "True Kafka TTS.exe"
     argv = ["--checkpoint", "C:\\m", "--piper", "p.onnx", "--port", "41729"]
     assert kafka_server.rust_supervisor_command(argv, "pythonw.exe", script, exists=lambda p: False) is None
     assert kafka_server.rust_supervisor_command(argv, "pythonw.exe", script, exists=lambda p: p == str(exe)) == [
         str(exe), "--server", "--python", "pythonw.exe", str(script), *argv]
+    # An install from before the rename (Koaxia TTS) has the app as True Kafka TTS.exe
+    assert kafka_server.rust_supervisor_command(argv, "pythonw.exe", script, exists=lambda p: p == str(old)) == [
+        str(old), "--server", "--python", "pythonw.exe", str(script), *argv]
+    # Both there: the new name
+    assert kafka_server.rust_supervisor_command(argv, "pythonw.exe", script, exists=lambda p: True)[0] == str(exe)

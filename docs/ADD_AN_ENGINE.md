@@ -1,6 +1,6 @@
 # Add a voice engine yourself
 
-This is how to add a new voice engine (for example GPT-SoVITS v2 Pro) to True Kafka TTS by hand, from the repo,
+This is how to add a new voice engine (for example GPT-SoVITS v2 Pro) to Koaxia TTS by hand, from the repo,
 with no change to the app's window. The owner decided on 2026-12-14 that SoVITS joins this way
 (`docs/PHASE2_DECISIONS.md`).
 
@@ -76,7 +76,7 @@ An engine usually needs Python packages that Qwen3-TTS or LuxTTS must not see (a
 them in the engine's own folder, never in the kit's Python:
 
 ```
-cd "C:\Program Files\KafkaTTS\server\engines\sovits"      (or wherever your server folder is)
+cd "C:\Program Files\Koaxia TTS\server\engines\sovits"      (or wherever your server folder is)
 ..\..\..\python\python.exe -m pip install --target deps <its packages>
 ```
 
@@ -132,14 +132,14 @@ Make `server/engines/<id>/engine.json`. Copy `server/engines/tone/engine.json` a
   variable `KAFKA_TTS_ENABLE_ENGINES=tone` instead.)
 
 A broken `engine.json` is skipped with a line in `server.log` (`engine ... skipped: <why>`); it never stops the
-server. Restart the server after adding or changing one (**Restart** at the top of the True Kafka TTS window, or **Restart TTS server** in the tray menu).
+server. Restart the server after adding or changing one (**Restart** at the top of the Koaxia TTS window, or **Restart TTS server** in the tray menu).
 
 There is no list to edit anywhere else: `GET /models` lists every enabled engine after the curated models, and the
 Models and Health tabs draw whatever it lists.
 
 ## Step 4. Pick it and listen
 
-1. Open True Kafka TTS, go to **Models**. Your engine has a card. If it says DOWNLOAD instead of USE MODEL, a file
+1. Open Koaxia TTS, go to **Models**. Your engine has a card. If it says DOWNLOAD instead of USE MODEL, a file
    in `required_files` is missing from `weights`.
 2. Press **USE MODEL**. The worker restarts on your engine; Piper speaks meanwhile.
 3. Choose **Test voice** in the tray menu (or run `Test Kafka Voice.cmd` in the kit), or type a line in the **Voice**
@@ -159,7 +159,7 @@ python\python.exe server\kafka_server.py --worker --backend sovits --checkpoint 
 Read the engine's `LICENSE` file and the licences of the packages it installs into `deps` and of its weights.
 
 - MIT, BSD or Apache-2.0: fine as an engine folder.
-- GPL (any version): it may run only in its own process, never linked into `True Kafka TTS.exe`. An engine
+- GPL (any version): it may run only in its own process, never linked into `Koaxia TTS.exe`. An engine
   always runs in the model worker, a Python process of its own, so that already holds, as it does for Piper and
   espeak-ng. Do not port GPL code into `app/`.
 - Weights often have a licence of their own (non-commercial, or no licence at all): note it on the card's tagline

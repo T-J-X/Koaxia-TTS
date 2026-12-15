@@ -274,7 +274,7 @@ function Say([string]$Line) {
 function Show-Report($r) {
     $h = Get-Health
     Write-Host ''
-    Write-Host '  //==[ TRUE KAFKA TTS :: VOICE TELEMETRY // BY TJX ]====================//' -ForegroundColor Magenta
+    Write-Host '  //==[ KOAXIA TTS :: VOICE TELEMETRY // BY TJX ]========================//' -ForegroundColor Magenta
     # Installed: the voice where WoW looks (common.ps1's checks, as the installer and Doctor run them),
     # the server's scheduled task, and the files.
     $problems = @(Get-VoiceChecks -TokenKey $tokenKey | Where-Object { $_.Level -eq 'problem' })
@@ -344,7 +344,7 @@ function Show-Report($r) {
 }
 
 if ($Interactive) {
-    try { $Host.UI.RawUI.WindowTitle = 'True Kafka TTS by TJX - Voice Test Console' } catch { }
+    try { $Host.UI.RawUI.WindowTitle = 'Koaxia TTS by TJX - Voice Test Console' } catch { }
     Show-GlitchBanner 'VOICE TEST CONSOLE // SPOKEN PLAYERS SAPI-5'
 }
 
@@ -362,7 +362,7 @@ if ($StartServer) {
     }
     if (-not $health) {
         Clear-LoadTries -User $player   # it loads at once, without waiting after earlier failed tries
-        Clear-AppQuitFlag -User $player # testing the voice asks for it, even after Quit in True Kafka TTS
+        Clear-AppQuitFlag -User $player # testing the voice asks for it, even after Quit in Koaxia TTS
         Start-VoiceServer
         [void](Wait-Until ${function:Test-Answers} 90 'starting the server')
     }

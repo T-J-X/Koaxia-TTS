@@ -9,8 +9,8 @@
 # python-build-standalone's install_only build), <folder>/wheels (every package as win_amd64
 # wheels, PyTorch for CUDA included) and <folder>/vc_redist.x64.exe (the Visual C++ runtime), and
 # <folder>/locked.txt if there is one (the exact versions, installed as wheels/requirements-lock.txt).
-# With --app it carries the app, True Kafka TTS.exe (built from app/ on Windows, see kit.yml), as
-# app\True Kafka TTS.exe, where the installer copies it from. Without it the kit has no app (tests and
+# With --app it carries the app, Koaxia TTS.exe (built from app/ on Windows, see kit.yml), as
+# app\Koaxia TTS.exe, where the installer copies it from. Without it the kit has no app (tests and
 # builds from the repository may leave it out): a warning says so, and tools/kit.py verify fails it.
 # KIT_NAME names the top folder (default KafkaTTS; give each release its own, e.g. KafkaTTS_v2, so an
 # old unzipped kit is never mistaken for it) and KIT_VERSION is printed by the installer.
@@ -30,11 +30,11 @@ while [ $# -gt 0 ]; do
         && [ -f "$OFFLINE/vc_redist.x64.exe" ] \
         || { echo "--offline needs python/python.exe (3.12), wheels/torch-*-cp312-*.whl and vc_redist.x64.exe in $OFFLINE" >&2; exit 1; } ;;
     --app) APP="$(realpath "$2")"; shift 2
-      [ -f "$APP" ] || { echo "--app needs the built exe (True Kafka TTS.exe): $APP is not a file" >&2; exit 1; } ;;
+      [ -f "$APP" ] || { echo "--app needs the built exe (Koaxia TTS.exe): $APP is not a file" >&2; exit 1; } ;;
     *) break ;;
   esac
 done
-[ -n "$APP" ] || echo "warning: no --app: the kit has no app/True Kafka TTS.exe" >&2
+[ -n "$APP" ] || echo "warning: no --app: the kit has no app/Koaxia TTS.exe" >&2
 cd "$(dirname "$0")/.."
 OUT="$(realpath -m "${1:-KafkaTTS_kit.zip}")"
 STAGE="$(mktemp -d)"
@@ -84,7 +84,7 @@ if [ -n "$OFFLINE" ]; then
 fi
 if [ -n "$APP" ]; then
   mkdir -p "$STAGE/KafkaTTS/app"
-  ln -s "$APP" "$STAGE/KafkaTTS/app/True Kafka TTS.exe"
+  ln -s "$APP" "$STAGE/KafkaTTS/app/Koaxia TTS.exe"
 fi
 find "$STAGE" \( -name '__pycache__' -o -name '.pytest_cache' \) -type d -prune -exec rm -rf {} +
 echo "$VERSION" > "$STAGE/KafkaTTS/kit-version.txt"

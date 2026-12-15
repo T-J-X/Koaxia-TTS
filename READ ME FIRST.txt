@@ -1,10 +1,12 @@
 KOAXIA TTS BY TJX - FOR WORLD OF WARCRAFT - READ ME FIRST
 =========================================================
 GitHub: https://github.com/T-J-X/True-Kafka-TTS
-Koaxia TTS is the new name of True Kafka TTS. Its program file
-(True Kafka TTS.exe), Start menu entry, install folder, settings and the
-voice "Spoken Players Kafka" keep their old names, so WoW and updates keep
-working.
+Koaxia TTS is the new name of True Kafka TTS. Its program file is
+Koaxia TTS.exe, its Start menu folder Koaxia TTS and its install folder
+C:\Program Files\Koaxia TTS: an update moves an install in
+C:\Program Files\KafkaTTS there, with its voice models, Python and lexicon.
+Your settings and the voice "Spoken Players Kafka" keep their names, so WoW
+keeps working.
 Release channel: Alpha. Versions are 0.x.y and show as "Alpha 0.x.y"; this
 kit's exact version is in kit-version.txt (release tag kit-v0.x.y).
 
@@ -85,7 +87,7 @@ INSTALL
      fully started, which voice spoke (KAFKA, her PIPER fallback, or the
      WINDOWS backup voice) and how fast.
    It takes 10 to 20 minutes, and some steps look still for minutes: that is
-   normal. Wait until it says "Done". It installs into C:\Program Files\KafkaTTS.
+   normal. Wait until it says "Done". It installs into C:\Program Files\Koaxia TTS.
    You can delete the zip and the unzipped folder afterwards.
    If it stops with red text, it says what to do. Do what it says and run
    Install Kafka again: that is always safe.
@@ -93,11 +95,11 @@ INSTALL
 
 KOAXIA TTS AND ITS TRAY ICON
 ----------------------------
-Koaxia TTS (True Kafka TTS.exe) is one app: its window and the round "K"
+Koaxia TTS (Koaxia TTS.exe) is one app: its window and the round "K"
 tray icon next to the clock are the same program. Since Alpha 0.13.0 it is a
 native program (its window is drawn by Microsoft Edge WebView2) instead of
 the old PowerShell window; same tabs, same look. Left-click the tray icon
-(or Start menu > Kafka voice > True Kafka TTS) to open the window; that also
+(or Start menu > Koaxia TTS > Koaxia TTS) to open the window; that also
 starts the TTS server if it is not running. Closing the window with X only
 hides it to the tray.
 
@@ -147,7 +149,7 @@ TRY IT WITHOUT THE GAME
    For a full check of what WoW does with the voice, open Koaxia TTS,
    Health tab, and click Simulate WoW. Or open PowerShell and paste:
 
-   powershell -ExecutionPolicy Bypass -File "C:\Program Files\KafkaTTS\simulate-wow.ps1"
+   powershell -ExecutionPolicy Bypass -File "C:\Program Files\Koaxia TTS\simulate-wow.ps1"
 
 
 IN THE GAME
@@ -178,7 +180,7 @@ quick; an older set is replaced from the full kit).
 
 UNINSTALL
 ---------
-Double-click Uninstall.cmd in C:\Program Files\KafkaTTS (click Yes when
+Double-click Uninstall.cmd in C:\Program Files\Koaxia TTS (click Yes when
 Windows asks).
 It removes everything (the app, its Start menu entry, both scheduled tasks
 and the voice model) and puts the voicepack's own Kafka back.
@@ -203,8 +205,8 @@ and app.log is Koaxia TTS's own.
 - Piper voice instead of the real one: her model is loading or failed. The
   tray icon says which; wait for it to turn blue-violet, or run Kafka Doctor.
 - Windows backup voice instead of Kafka: the TTS server is not running (or you
-  quit Koaxia TTS). Open it from the Start menu (Kafka voice > True Kafka
-  TTS), or right-click the tray icon > Start TTS server. server.log says why.
+  quit Koaxia TTS). Open it from the Start menu (Koaxia TTS > Koaxia TTS),
+  or right-click the tray icon > Start TTS server. server.log says why.
 - Voice missing in WoW even after restarting it: run Kafka Doctor. It also
   finds the registry key some game tools add (HKEY_CURRENT_USER\Software\Wine)
   that makes WoW hide every Windows voice, and offers to remove it.
@@ -216,5 +218,5 @@ and app.log is Koaxia TTS's own.
   which RTX 50-series cards need).
 - "Install Kafka" says a file is in use: close WoW and run it again.
 - Names said wrong: open Notepad as administrator and edit
-  C:\Program Files\KafkaTTS\server\lexicon.txt (lines like "<YourName> = <how it sounds>").
+  C:\Program Files\Koaxia TTS\server\lexicon.txt (lines like "<YourName> = <how it sounds>").
   Changes apply to the next chat line.

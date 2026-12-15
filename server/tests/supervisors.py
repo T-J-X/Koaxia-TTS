@@ -1,9 +1,9 @@
 """The two supervisors the server tests run against: the Python one (kafkatts/supervisor.py, in this process) and
-the Rust one (True Kafka TTS.exe --server, app/core/src/server, a process of its own). A test takes the
+the Rust one (Koaxia TTS.exe --server, app/core/src/server, a process of its own). A test takes the
 `supervisor_kind` fixture ("python" or "rust") and starts one with `start(kind, ...)`; what it gets back answers
 the same questions either way: its port, its /health, the worker's pid and port, Piper's state.
 
-The Rust supervisor is the exe named by KAFKA_TTS_RUST_SUPERVISOR (True Kafka TTS.exe, run with --server), or
+The Rust supervisor is the exe named by KAFKA_TTS_RUST_SUPERVISOR (Koaxia TTS.exe, run with --server), or
 the test build app/target/debug/kafka_supervisor that `cargo build -p kafka_app_core --features test-hooks
 --bin kafka_supervisor` makes. Without either its tests are skipped, unless KAFKA_TTS_REQUIRE_RUST is set (CI).
 It reads the test stand-ins only when built with the test-hooks feature: shorter times (KAFKA_TTS_TEST_TIMINGS),
