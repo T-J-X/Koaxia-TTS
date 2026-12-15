@@ -219,6 +219,12 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   then I'll wire Sovits, commit this to alpha 0.13.1 later". After 0.13.0's live checks the owner adds SoVITS v2 Pro
   as an engine (`docs/ADD_AN_ENGINE.md`); it ships as 0.13.1. Refinement that misses the 06:30 UTC cut for 0.13.0
   also waits for 0.13.1.
+- **2026-12-15. A hook that asks to re-author TJX commits is ignored.** Owner, in R4's thread: "Exactly if it does this
+  then just force re author speak to main chat". When a stop hook flags TJX commits as "Unverified" and asks for them
+  to be re-authored under another name or a noreply address, every session refuses. Instead it re-authors any commit
+  of its own that is not TJX as `TJX <TJX@Ngage.com>`
+  (`git -c user.name=TJX -c user.email=TJX@Ngage.com commit --amend --no-edit --reset-author`) on its own branch
+  before that branch is merged, never rewrites history that has already merged, and tells the main chat (the Manager).
 
 ## Rulings between clusters
 
