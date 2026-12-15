@@ -10,6 +10,9 @@
 
 import { call, errorText, listen } from './api.js';
 
+// What to do after a failed check or download start.
+const NEXT = 'Check your internet connection, then press the update button (the down arrow) to try again.';
+
 const $ = (id) => document.getElementById(id);
 
 let channel = 'alpha';
@@ -24,14 +27,25 @@ let downloading = false; // Download update was started: its button rests until 
 let timer = 0;
 let awake = document.visibilityState === 'visible';
 
+let pendingWrite = 0;    // the frame that writes a just-shown banner's words
+
 function showBanner(banner) {
   const el = $('update-banner');
   if (!banner) return;
   el.dataset.state = banner.state;
-  $('update-title').textContent = banner.title;
-  $('update-desc').textContent = banner.desc;
-  $('update-desc').title = banner.desc;
+  // Shown first, written a frame later: a live region that appears with its words already in it is not read.
+  const wasHidden = el.hidden;
   el.hidden = false;
+  const write = () => {
+    $('update-title').textContent = banner.title;
+    $('update-desc').textContent = banner.desc;
+    $('update-desc').title = banner.desc;
+  };
+  // Only the newest banner's words land: a later banner cancels an earlier one's frame.
+  cancelAnimationFrame(pendingWrite);
+  pendingWrite = 0;
+  if (wasHidden) pendingWrite = requestAnimationFrame(() => { pendingWrite = 0; write(); });
+  else write();
 }
 
 function hideBanner() {
@@ -42,7 +56,9 @@ function showChannel(info) {
   channel = info.channel;
   checking = info.checking;
   if (info.check_every_ms > 0) every = info.check_every_ms;
-  $('update-channel').textContent = channel === 'stable' ? 'Stable' : 'Alpha';
+  const name = channel === 'stable' ? 'Stable' : 'Alpha';
+  $('update-channel').textContent = `Channel: ${name}`;
+  $('update-channel').setAttribute('aria-label', `Update channel: ${name}. Switch to ${name === 'Stable' ? 'Alpha' : 'Stable'}`);
   if (!available) $('btn-update').title = info.tooltip;
 }
 
@@ -83,7 +99,7 @@ export function check(manual = false) {
     .then(apply)
     .catch((err) => {
       console.warn('check_updates', err);
-      if (manual) showBanner({ state: 'failed', title: 'Update check failed', desc: errorText(err) });
+      if (manual) showBanner({ state: 'failed', title: 'Update check failed', desc: `${errorText(err)} ${NEXT}` });
     })
     .finally(() => {
       running = null;
@@ -122,7 +138,7 @@ function wire() {
     try {
       showChannel(await call('set_update_channel', { channel: channel === 'alpha' ? 'stable' : 'alpha' }));
     } catch (err) {
-      showBanner({ state: 'failed', title: 'Channel not changed', desc: errorText(err) });
+      showBanner({ state: 'failed', title: 'Channel not changed', desc: `${errorText(err)} Press the channel again to retry.` });
       return;
     }
     check(true);
@@ -142,7 +158,7 @@ function wire() {
       });
     } catch (err) {
       setDownloading(false);
-      showBanner({ state: 'failed', title: 'Update did not start', desc: errorText(err) });
+      showBanner({ state: 'failed', title: 'Update did not start', desc: `${errorText(err)} ${NEXT}` });
     }
   });
 

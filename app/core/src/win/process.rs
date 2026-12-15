@@ -115,7 +115,7 @@ pub fn terminate(pid: u32) -> bool {
 pub fn server_processes() -> Vec<u32> {
     list()
         .into_iter()
-        .filter(|p| p.name.to_ascii_lowercase().starts_with("python"))
+        .filter(|p| launch::may_be_server(&p.name))
         .filter(|p| command_line(p.pid).is_some_and(|cmd| launch::is_server_process(&p.name, &cmd)))
         .map(|p| p.pid)
         .collect()

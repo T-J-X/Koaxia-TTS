@@ -205,10 +205,69 @@ pub fn parse_start_command(command: &str) -> Option<(String, String)> {
 }
 
 /// `Get-KafkaServerProcesses`: a Python process (`python%`) whose command line names `kafka_server.py`,
-/// both without regard to case as WMI and `-like` compare.
+/// both without regard to case as WMI and `-like` compare; or the app's exe run as the server
+/// (`True Kafka TTS.exe --server`, the supervisor in Rust).
 pub fn is_server_process(image_name: &str, command_line: &str) -> bool {
-    image_name.to_ascii_lowercase().starts_with("python")
-        && command_line.to_ascii_lowercase().contains(SERVER_SCRIPT)
+    let image = image_name.to_ascii_lowercase();
+    (image.starts_with("python") && command_line.to_ascii_lowercase().contains(SERVER_SCRIPT))
+        || (APP_IMAGES.contains(&image.as_str())
+            && command_line.split_whitespace().any(|arg| arg == SERVER_ARG))
+}
+
+/// Whether a process by this image name could be a server (before its command line is read).
+pub fn may_be_server(image_name: &str) -> bool {
+    let image = image_name.to_ascii_lowercase();
+    image.starts_with("python") || APP_IMAGES.contains(&image.as_str())
+}
+
+/// The app's exe, as installed and as built.
+pub const APP_IMAGES: [&str; 2] = ["true kafka tts.exe", "true_kafka_tts.exe"];
+/// The argument that runs the app's exe as the server (the supervisor in Rust), headless.
+pub const SERVER_ARG: &str = "--server";
+/// Which supervisor runs: `ServerEngine` under `HKCU` or `HKLM\SOFTWARE\KafkaTTS`, `python` (the default) or `rust`.
+pub const SERVER_ENGINE_VALUE: &str = "ServerEngine";
+
+/// The supervisor the install runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Engine {
+    /// `kafka_server.py --piper ...` (server/kafkatts/supervisor.py): the default until the owner's live checks.
+    Python,
+    /// `True Kafka TTS.exe --server` (app/core/src/server).
+    Rust,
+}
+
+/// The engine from the player's value (`HKCU`, which wins) and the machine's (`HKLM`): `rust` (any case, spaces
+/// around allowed) chooses the Rust supervisor; anything else, or nothing, the Python one.
+pub fn engine(user: Option<&str>, machine: Option<&str>) -> Engine {
+    let chosen = user.map(str::trim).filter(|v| !v.is_empty()).or(machine.map(str::trim));
+    match chosen {
+        Some(v) if v.eq_ignore_ascii_case("rust") => Engine::Rust,
+        _ => Engine::Python,
+    }
+}
+
+/// [`plan`], with the Rust supervisor first when the switch chooses it: the app's own exe, `--server`, which
+/// then runs the install's command (`ServerPythonw` and `ServerArgs`) itself. Should that fail to start, the
+/// Python ways follow (the voice's `start-server.cmd` and the task hand over to the Rust one themselves).
+pub fn plan_with_engine(
+    engine: Engine,
+    app_exe: &str,
+    settings: &ServerSettings,
+    start_command: Option<&str>,
+    test_only: bool,
+    fs: &impl Files,
+) -> Vec<Launch> {
+    let mut ways = plan(settings, start_command, test_only, fs);
+    if engine == Engine::Rust
+        && let (Some(pythonw), Some(_), Some(dir)) = (&settings.pythonw, &settings.args, &settings.dir)
+        && fs.exists(pythonw)
+    {
+        ways.insert(
+            0,
+            Launch::Direct { exe: app_exe.to_string(), args: SERVER_ARG.to_string(), dir: dir.clone(), venv: None },
+        );
+    }
+    ways
 }
 
 /// The voice token's registry key under `HKLM`.
@@ -498,5 +557,43 @@ mod tests {
             voice_token_key(DEFAULT_TOKEN_KEY),
             r"SOFTWARE\Microsoft\Speech\Voices\Tokens\SpokenPlayers_kafka"
         );
+        // The supervisor in Rust: the app's exe with --server, not the app itself
+        assert!(is_server_process("True Kafka TTS.exe", r#""C:\Kafka\True Kafka TTS.exe" --server"#));
+        assert!(is_server_process("true_kafka_tts.exe", r"true_kafka_tts.exe --server --python x k.py"));
+        assert!(!is_server_process("True Kafka TTS.exe", r#""C:\Kafka\True Kafka TTS.exe" --minimized"#));
+        assert!(!is_server_process("True Kafka TTS.exe", r#""C:\Kafka\True Kafka TTS.exe" --speak --server-x"#));
+        assert!(!is_server_process("other.exe", "other.exe --server"));
+        assert!(may_be_server("pythonw.exe") && may_be_server("True Kafka TTS.exe") && !may_be_server("Wow.exe"));
+    }
+
+    #[test]
+    fn the_switch_chooses_the_supervisor() {
+        assert_eq!(engine(None, None), Engine::Python);
+        assert_eq!(engine(None, Some("rust")), Engine::Rust);
+        assert_eq!(engine(Some(" Rust "), None), Engine::Rust);
+        assert_eq!(engine(Some("python"), Some("rust")), Engine::Python);
+        assert_eq!(engine(Some(""), Some("RUST")), Engine::Rust);
+        assert_eq!(engine(Some("rusty"), None), Engine::Python);
+    }
+
+    #[test]
+    fn the_rust_supervisor_is_started_first_when_chosen() {
+        let fs = FakeFiles(BTreeMap::from([(r"C:\K\venv\Scripts\pythonw.exe".to_string(), String::new())]));
+        let settings = ServerSettings {
+            pythonw: Some(r"C:\K\venv\Scripts\pythonw.exe".into()),
+            args: Some(r#""C:\K\server\kafka_server.py" --piper p.onnx"#.into()),
+            dir: Some(r"C:\K\server".into()),
+        };
+        let app = r"C:\K\True Kafka TTS.exe";
+        let rust = plan_with_engine(Engine::Rust, app, &settings, None, false, &fs);
+        assert_eq!(
+            rust[0],
+            Launch::Direct { exe: app.into(), args: "--server".into(), dir: r"C:\K\server".into(), venv: None }
+        );
+        assert_eq!(rust[1..], plan(&settings, None, false, &fs)[..]);
+        assert_eq!(plan_with_engine(Engine::Python, app, &settings, None, false, &fs), plan(&settings, None, false, &fs));
+        // Without the install's command there is nothing for --server to run: the Python ways only
+        let none = ServerSettings::default();
+        assert_eq!(plan_with_engine(Engine::Rust, app, &none, None, false, &fs), plan(&none, None, false, &fs));
     }
 }
