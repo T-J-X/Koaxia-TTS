@@ -10,9 +10,9 @@ name: app
 on:
   push:
     branches: [main]
-    paths: ["app/**", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   pull_request:
-    paths: ["app/**", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -40,12 +40,15 @@ jobs:
           restore-keys: app-linux-
       - name: Toolchain (clippy, the Windows GNU target, MinGW)
         run: |
-          rustup component add clippy
+          rustup component add clippy rustfmt
           rustup target add x86_64-pc-windows-gnu
           # Some runner images ship without Ubuntu's universe source, where the cross compiler lives: add it and retry
           sudo add-apt-repository -y universe
           for i in 1 2 3; do sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 && break; sleep 15; done
           command -v x86_64-w64-mingw32-gcc
+      - name: Format (one style for the whole tree, rustfmt.toml at the root)
+        working-directory: app
+        run: cargo fmt --all -- --check
       - name: Core tests and lints
         working-directory: app
         run: |

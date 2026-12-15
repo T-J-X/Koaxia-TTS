@@ -28,10 +28,12 @@ function rule() {
   return hr;
 }
 
-// The state line's parts ("Qwen 1.7B Neural Ready", "2.4x realtime", ...) are joined by " · ". Each "·" is
-// one unbreakable piece, so a wrap falls only between parts; after layout, a "·" that would end or start a
-// line becomes the line break itself, so no line ends or starts with a stray separator.
+// The state line's parts ("Qwen3-TTS 1.7B Ready", "2.4x realtime", ...) are joined by " · ". A short part is
+// kept whole (a long one, such as an error sentence, still wraps) and each "·" is one unbreakable piece, so a
+// wrap falls between parts; after layout, a "·" that would end or start a line becomes the line break itself,
+// so no line ends or starts with a stray separator.
 const SEP = /\s+\u00B7\s+/;
+const WHOLE_PART = 28;   // characters: a part this short never breaks inside (the line holds about 30)
 const top = (node, end) => {
   const range = document.createRange();
   range.setStart(node, end ? node.length - 1 : 0);
@@ -50,11 +52,14 @@ function stateLine(text) {
       sep.textContent = '\u00B7';
       line.append(sep);
     }
-    line.append(document.createTextNode(part));
+    const piece = document.createElement('span');
+    piece.className = part.length <= WHOLE_PART ? 'tray-part is-whole' : 'tray-part';
+    piece.textContent = part;
+    line.append(piece);
   });
   for (const sep of [...line.querySelectorAll('.tray-sep')]) {
-    const before = sep.previousSibling;
-    const after = sep.nextSibling;
+    const before = sep.previousSibling.firstChild;
+    const after = sep.nextSibling.firstChild;
     const y = sep.getBoundingClientRect().top;
     if (Math.abs(top(before, true) - y) > 2 || Math.abs(top(after, false) - y) > 2) sep.replaceWith(document.createElement('br'));
   }

@@ -81,9 +81,7 @@ pub fn load(state_dir: &Path) -> VoiceSettings {
 /// given now. A folder that cannot be written is not an error.
 pub fn save(state_dir: &Path, consistency: &str, seed: i64, idle_unload_minutes: Option<f64>) {
     let idle = idle_unload_minutes.or_else(|| load(state_dir).idle_unload_minutes);
-    let mut payload = Json::obj()
-        .with("consistency", consistency)
-        .with("seed", seed);
+    let mut payload = Json::obj().with("consistency", consistency).with("seed", seed);
     if let Some(v) = idle {
         payload.set("idle_unload_minutes", Json::Float(v));
     }
@@ -113,10 +111,7 @@ mod tests {
         );
         save(&dir, "expressive", 7, None);
         let text = std::fs::read_to_string(dir.join(FILE_NAME)).unwrap();
-        assert_eq!(
-            text,
-            "{\n  \"consistency\": \"expressive\",\n  \"seed\": 7\n}"
-        );
+        assert_eq!(text, "{\n  \"consistency\": \"expressive\",\n  \"seed\": 7\n}");
         save(&dir, "expressive", 7, Some(3.0));
         save(&dir, "deterministic", 8, None); // an earlier idle choice is kept
         assert_eq!(
@@ -137,11 +132,7 @@ mod tests {
             (v.consistency.as_str(), v.seed, v.idle_unload_minutes),
             ("expressive", 1234, None)
         );
-        std::fs::write(
-            dir.join(FILE_NAME),
-            r#"{"seed": 5, "idle_unload_minutes": -1}"#,
-        )
-        .unwrap();
+        std::fs::write(dir.join(FILE_NAME), r#"{"seed": 5, "idle_unload_minutes": -1}"#).unwrap();
         assert_eq!(load(&dir).idle_unload_minutes, None);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(default_idle_unload_minutes(" Qwen "), 10.0);

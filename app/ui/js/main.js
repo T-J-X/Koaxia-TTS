@@ -387,7 +387,7 @@ function endServerBusy() {
   if (lastStatus) setText('state-line', lastStatus.state_line);
 }
 
-/** app://server: Start or Restart began ("Restarting the TTS server..." in the state's words and dot only, as the
+/** app://server: Start or Restart began ("Restarting TTS server..." in the state's words and dot only, as the
  *  WPF Restart button did; the rings and the stage keep the last state) or ended (`how` empty: nothing could
  *  start it), from the Restart button or the tray menu. Begins and dones are counted, so the words stay until
  *  the last one is done. */
@@ -397,7 +397,7 @@ function onServerEvent({ action, phase, how }) {
     serverBusy = true;
     syncServerButton();
     document.body.classList.add('is-starting-server');
-    setText('state-line', `${action}ing the TTS server...`);
+    setText('state-line', `${action}ing TTS server...`);
     return;
   }
   serverOps = Math.max(0, serverOps - 1);

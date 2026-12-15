@@ -5,8 +5,8 @@ use std::process::Command;
 
 use kafka_app_core::checks::{self, Check, Summary};
 use kafka_app_core::health::{self, LiveStatus};
-use kafka_app_core::tools::{self, Launch, Tool};
 use kafka_app_core::paths;
+use kafka_app_core::tools::{self, Launch, Tool};
 use serde::Serialize;
 use serde_json::Value;
 use tauri::State;
@@ -27,10 +27,15 @@ pub struct HealthAnswer {
 #[tauri::command]
 async fn health(host: State<'_, HostState>, who: Option<String>) -> Result<HealthAnswer, String> {
     let client = host.client;
-    let answer = tauri::async_runtime::spawn_blocking(move || client.health()).await.map_err(|e| e.to_string())?;
+    let answer = tauri::async_runtime::spawn_blocking(move || client.health())
+        .await
+        .map_err(|e| e.to_string())?;
     let who = who.filter(|w| !w.trim().is_empty()).unwrap_or_else(|| "there".into());
     let status = health::live_status(answer.as_ref(), client.port(), who.trim());
-    Ok(HealthAnswer { status, health: answer.unwrap_or(Value::Null) })
+    Ok(HealthAnswer {
+        status,
+        health: answer.unwrap_or(Value::Null),
+    })
 }
 
 #[derive(Serialize)]
@@ -48,8 +53,14 @@ pub struct VoiceChecks {
 #[tauri::command]
 async fn voice_checks(host: State<'_, HostState>) -> Result<VoiceChecks, String> {
     let port = host.client.port();
-    let checks = tauri::async_runtime::spawn_blocking(read_checks).await.map_err(|e| e.to_string())??;
-    Ok(VoiceChecks { summary: checks::summary(&checks), checks, pipeline: checks::pipeline_line(port) })
+    let checks = tauri::async_runtime::spawn_blocking(read_checks)
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(VoiceChecks {
+        summary: checks::summary(&checks),
+        checks,
+        pipeline: checks::pipeline_line(port),
+    })
 }
 
 #[cfg(windows)]
@@ -69,7 +80,9 @@ fn run_tool(host: State<'_, HostState>, tool: String) -> Result<(), String> {
     let tool = Tool::parse(&tool).ok_or_else(|| format!("unknown tool {tool:.40}"))?;
     let data_dir = paths::data_dir();
     let found = tool.file().and_then(|name| {
-        tools::kit_file_candidates(&host.install_dir, name).into_iter().find(|p| p.is_file())
+        tools::kit_file_candidates(&host.install_dir, name)
+            .into_iter()
+            .find(|p| p.is_file())
     });
     if tool == Tool::Logs {
         std::fs::create_dir_all(&data_dir).map_err(|e| format!("the logs folder was not made: {e}"))?;

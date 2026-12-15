@@ -2,9 +2,9 @@ name: bridge and server
 
 on:
   push:
-    paths: ["bridge/**", "server/**", "install/**", "piper/**", ".github/workflows/bridge.yml"]
+    paths: ["bridge/**", "rustfmt.toml", "server/**", "install/**", "piper/**", ".github/workflows/bridge.yml"]
   pull_request:
-    paths: ["bridge/**", "server/**", "install/**", "piper/**", ".github/workflows/bridge.yml"]
+    paths: ["bridge/**", "rustfmt.toml", "server/**", "install/**", "piper/**", ".github/workflows/bridge.yml"]
   workflow_dispatch:
 
 jobs:
@@ -43,7 +43,8 @@ jobs:
         env:
           KAFKA_TTS_REQUIRE_STUB: "1"
         run: |
-          rustup component add clippy
+          rustup component add clippy rustfmt
+          cargo fmt --all -- --check
           cargo test
           cargo clippy --all-targets -- -D warnings
       - name: Cross-compile the DLL (MinGW)
