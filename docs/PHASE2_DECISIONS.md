@@ -269,6 +269,11 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   ship": Qwen3-TTS 0.6B stays usable too (pinned the same way). Only Hugging Face search and any other repo are greyed
   out.
 
+- **2026-12-15. The Manager decides the SoVITS v2 Pro recipe.** Owner: "you make these decisions and make sure to
+  include them all for Sovits v2 pro for me as it's better research". The recommended settings, references, checkpoint
+  choice, text rules and engine wiring are written as decisions in `docs/SOVITS_V2PRO.md`; the owner follows it for
+  0.13.2 and R6 uses the same defaults.
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.
