@@ -208,19 +208,20 @@ export function mount(panel, frameApi) {
   el.hfProgress = make('div', { class: 'hf-progress', hidden: true }, make('div', { class: 'progress' }, el.hfTrack, el.hfProgText), el.hfCancel);
   el.hfStatus = make('p', { class: 'k-meta tone-muted hf-status', id: 'hf-status', role: 'status', text: 'Search to see which models run well on this PC.' });
   el.results = make('ol', { class: 'hf-results', id: 'hf-results', ariaLabel: 'Hugging Face models' });
-  const hf = make('section', { class: 'card hf-card', ariaLabelledby: 'hf-title' },
+  el.showAllLabel = make('label', { class: 'k-meta hf-check', title: 'Models without voice cloning can be downloaded, but Kafka cannot speak with them' },
+    el.showAll, make('span', { text: 'Also show models Kafka cannot use' }));
+  el.hfCard = make('section', { class: 'card hf-card', ariaLabelledby: 'hf-title' },
     make('div', { class: 'card-head' },
       make('h3', { class: 'models-title', id: 'hf-title', text: 'Find more voices' }), make('span', { class: 'k-label', text: 'Hugging Face' })),
     el.hardware,
     make('div', { class: 'hf-search' }, make('label', { class: 'sr-only', for: 'hf-query', text: 'Search Hugging Face' }), el.query, el.search),
-    make('label', { class: 'k-meta hf-check', title: 'Models without voice cloning can be downloaded, but Kafka cannot speak with them' },
-      el.showAll, make('span', { text: 'Also show models Kafka cannot use' })),
+    el.showAllLabel,
     el.hfProgress, el.hfStatus, el.results,
     make('p', { class: 'k-meta tone-muted hf-foot', text: 'Kafka speaks with Qwen3-TTS Base and LuxTTS models, so those show Use. Other models can be downloaded, but Kafka cannot speak with them yet.' }));
 
   const reference = make('p', { class: 'card k-meta tone-muted reference-note', text: 'Every model Kafka can use clones her from a bundled voice clip: Qwen3-TTS from the 9.5 s clip, LuxTTS from its first 4.75 s. Only one model is loaded in VRAM at a time.' });
 
-  panel.append(make('h2', { class: 'sr-only', text: title }), head, live, el.cardList, settings, hf, reference);
+  panel.append(make('h2', { class: 'sr-only', text: title }), head, live, el.cardList, settings, el.hfCard, reference);
 
   el.cardList.addEventListener('click', onCardClick);
   // Esc takes back "Delete files?" at once (as its few seconds running out would), and the note comes back.
@@ -240,6 +241,7 @@ export function mount(panel, frameApi) {
       search();
     }
   });
+  for (const control of [el.query, el.search, el.showAllLabel]) control.dataset.openTip = control.title;
   el.showAll.addEventListener('change', () => { newAction(); drawRows(); });
   el.hfCancel.addEventListener('click', cancelDownload);
   el.results.addEventListener('click', onRowClick);
@@ -374,6 +376,7 @@ function drawLive() {
 
 function drawCards(panel) {
   cardsDownloading = panel.downloading;
+  lockHf(panel.hf_locked);
   if (!inflight.has('card-act') && !confirming.size) setLine(el.note, panel.note, 'k-meta models-note');
   setText(el.vramNote, panel.vram_note);
   // The list decides the cards: built again only when its models change (a remove keeps its confirm).
@@ -401,8 +404,11 @@ function drawCards(panel) {
     setText(c.desc, m.desc);
     setTip(c.desc, m.desc);
     setText(c.act, m.button);
-    c.act.disabled = !m.enabled;
-    setClass(c.act, `btn btn-ghost btn-caps model-act tone-${m.button_tone}`);
+    // Not in the kit (0.13.1): greyed out but still in the tab order, so its hint can be read; it does nothing.
+    c.act.disabled = !m.enabled && !m.locked;
+    if (m.locked) c.act.setAttribute('aria-disabled', 'true');
+    else c.act.removeAttribute('aria-disabled');
+    setClass(c.act, `btn btn-ghost btn-caps model-act tone-${m.button_tone}${m.locked ? ' is-locked' : ''}`);
     setTip(c.act, m.button_tip);
     c.remove.hidden = !m.can_delete;
     if (!m.can_delete && confirming.has(m.id)) resetRemove(m.id, c.remove);
@@ -431,7 +437,7 @@ function cardName(id) {
 
 async function onCardClick(e) {
   const button = e.target.closest('button[data-id]');
-  if (!button || button.disabled) return;
+  if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true') return;
   const id = button.dataset.id;
   if (button.classList.contains('model-remove')) {
     removeModel(id, button);
@@ -573,6 +579,7 @@ let hfWasDownloading = false;
 // What the last action said (a download that could not start, a failed search, Use's answer): it stays on the
 // status line until the player's next action, however often the rows are drawn again (Start-HfDownload).
 let hfNotice = null;
+let hfLock = null;          // the hint while Find more voices is greyed out
 
 function drawView(view) {
   lastView = view;
@@ -624,7 +631,29 @@ function row(r) {
     button);
 }
 
+/** Only the kit's voices for now (owner, 2026-12-15): Find more voices stays in view, greyed out, with the hint
+ *  on each control and on the status line. The host refuses its calls as well. */
+function lockHf(tip) {
+  if (hfLock === (tip || null)) return;
+  hfLock = tip || null;
+  const lock = Boolean(hfLock);
+  el.hfCard.classList.toggle('is-locked', lock);
+  el.query.readOnly = lock;
+  for (const control of [el.query, el.search]) {
+    if (lock) control.setAttribute('aria-disabled', 'true');
+    else control.removeAttribute('aria-disabled');
+    control.title = lock ? hfLock : control.dataset.openTip;
+    delete control.dataset.tip;
+  }
+  el.showAll.disabled = lock;
+  el.showAllLabel.title = lock ? hfLock : el.showAllLabel.dataset.openTip;
+  delete el.showAllLabel.dataset.tip;
+  if (lock) say({ text: hfLock, tone: 'muted' });
+  else newAction();
+}
+
 async function search() {
+  if (hfLock) return;
   await once('hf-search', async () => {
     setBusy(el.search, true);
     newAction();
