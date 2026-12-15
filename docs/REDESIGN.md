@@ -48,6 +48,9 @@ lists them in section 1 for the builders.
 **Owner corrections that stand**
 - No chamfers or clipped corners anywhere.
 - No pink buttons. The active and hover states are glass, not pink.
+- No accent stripes. A coloured bar down the left (or along the top) of a card, row or callout reads as stock
+  generated UI. Selected items are glass with an even rim all round, and a label such as "Active" carries the
+  state.
 - The rail tabs do not animate.
 - Orbits belong to the logo only.
 - Kafka is never restyled, tinted or circled by an orbit. Her portrait keeps her own frame, recoloured
@@ -188,11 +191,16 @@ See `window-ready-voice.webp` and `stage.css` (`.edge`).
     - a white icon with two depth echoes: 2 px magenta and 4 px blue.
   - Hover is the same glass, fainter and without echoes.
   - Every state switches instantly. The rail has no transitions at all.
-- **Footer.** One line:
-  - on the left, the WoW status ("WoW: voice loaded · Last: Kafka (21:47)");
-  - CPU, GPU and VRAM as mono chips;
-  - the repo chip;
-  - the "BY TJX" signature at the bottom right, 100 px wide.
+- **Footer.** One quiet line on one baseline, aligned with the middle of the "BY TJX" mark (owner: the old
+  row of stacked chips looked messy):
+  - a small blue state dot, then the WoW status ("WoW: voice loaded · Last: Kafka (21:47)");
+  - a 1 px hairline, then CPU, GPU and VRAM as plain muted mono text with no boxes (left out on Models, which
+    shows them as meters);
+  - it starts at the content column (left 118 px), sits 26 px from the bottom, and keeps at least 18 px clear of
+    the content above it;
+  - the "BY TJX" signature at the bottom right, 100 px wide. It links to the GitHub repo, which replaces the old
+    repo chip.
+  - Nothing else goes in the footer. The line counts and the key hints live in the Voice tab (section 7).
 
 ## 5. Liquid Glass
 
@@ -330,11 +338,13 @@ The renders are `window-ready-<tab>.webp`. Each tab keeps today's features and c
 - **Voice**
   - The heading, then the greeting line: "Hi there" when the Name is empty, or "Hi <name>".
   - "Play greeting" (secondary), then a "Your name" pencil link.
-  - The chat log, with a Clear button.
+  - The chat log. Its header line holds "Ready through 'Spoken Players Kafka'" on the left, and on the right
+    the line counts in faint mono ("Qwen 37 · Piper 4 · Cache 5", today's `stats_line`), then Clear.
   - Quick-test chips: Raid callout, Thunderfury, Pull timer, Guild whisper.
   - The 66 px dock: the input ("Type a line for Kafka to say, then press Enter"), the waveform line, Stop,
     and the 50 px Speak button.
-  - Under the dock: a hint ("Up: history · Esc: stop") and the counters ("Qwen 37 · Piper 4 · Cache 5").
+  - The key hints sit inside the input, at its right end, only while it is focused and empty: "↑ History"
+    and "Esc Stop" as small keycaps. Nothing sits under the dock.
 - **WoW**
   - Three steps, round markers joined by a line:
     1. Addon ready, with an Installed tag and a link to the addon page.
@@ -353,7 +363,8 @@ The renders are `window-ready-<tab>.webp`. Each tab keeps today's features and c
 - **Models**
   - "This PC now": segmented meters for CPU, GPU and VRAM, the GPU name and the loaded model.
   - The model list: Qwen3-TTS 1.7B, Qwen3-TTS 0.6B and LuxTTS Turbo, each with a tag, VRAM, speed, and an
-    action (Download, Use model or Remove).
+    action (Download, Use model or Remove). The active model's row is a clear glass tile with an even hairline
+    rim and an "Active" label, with no side stripe.
   - "Voice stability" (Steady, Balanced, Expressive) and "Unload when idle" (Never, 5, 10, 30 min), plus
     "Free VRAM now".
   - "Find more voices on Hugging Face" is greyed out and not callable (2026-12-15).
@@ -371,6 +382,7 @@ The renders are `window-ready-<tab>.webp`. Each tab keeps today's features and c
   - **Hide hero art when sharing my screen or streaming.** It shows the clean plate without her. See section 15
     for how to detect it.
   - **Server engine.** "Server engine: Python", with a "Change in Health" link.
+  - **About.** "Koaxia TTS · Alpha 0.13.x", with a "Source on GitHub" link.
 - **The voice picker** opens from the rail portrait.
   - Kafka is the only voice today. Locked slots stand for the voices to come.
   - The brand is the app; each hero is a swappable pack. For the pack format, see section 13.

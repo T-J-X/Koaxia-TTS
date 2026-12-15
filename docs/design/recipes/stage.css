@@ -92,3 +92,31 @@ html.kx-paused .upill .fill,html.kx-paused .t-bar i,html.kx-paused .pbar i,html.
 /* ---------- Installer step markers ---------- */
 /* Installer step markers: the current step is violet-blue glass, not magenta (magenta is Kafka's alone) */
 .dots li.c:before{background:radial-gradient(circle at 35% 30%,#fff,#C7B4FF 30%,#8B6CF6 60%,#4F6BF0)!important;box-shadow:0 0 0 4px rgba(139,92,246,.22),0 0 14px rgba(99,120,255,.85),inset 0 1px 1px rgba(255,255,255,.8)!important}
+
+/* ---------- Footer, key hints and line counts ---------- */
+/* Footer: one quiet line on one baseline along the dark lower edge, aligned with the BY TJX mark: the WoW state, a hairline, the
+   live CPU/GPU/VRAM (not on Models, which shows them as meters). No boxed chips. Line counts live on Health's voice
+   header line, key hints inside the message box, the GitHub link on the BY TJX mark and in Settings. */
+.foot{left:118px!important;right:auto!important;bottom:26px!important;justify-content:flex-start!important;gap:0!important;max-width:600px;white-space:nowrap;line-height:16px}
+.foot .fw{display:inline-flex;align-items:center}
+.foot .fdot{width:6px;height:6px;border-radius:50%;background:var(--blue);box-shadow:0 0 6px rgba(79,178,255,.8);margin-right:9px;flex:none}
+.foot .r{gap:0!important;display:inline-flex;align-items:center}
+.foot .r:before{content:"";width:1px;height:12px;background:rgba(173,179,217,.32);margin:0 14px;flex:none}
+.foot #fmeters{display:inline!important;background:none!important;padding:0!important;border-radius:0!important;color:var(--muted)!important;text-shadow:0 1px 2px rgba(0,0,0,.8)!important;font-size:12.5px;letter-spacing:0}
+.win[data-tab=models] .foot .r{display:none}
+.tjx:not(.lgs){bottom:14px!important}
+/* Key hints sit inside the message box while it is focused and empty */
+.dock .kh{flex:none;display:inline-flex;align-items:center;gap:6px;margin-left:-178px;width:168px;justify-content:flex-end;padding-right:16px;font-size:12px;color:var(--faint);pointer-events:none;opacity:0}
+.dock .kh kbd{font:500 12px/1 var(--mono);color:var(--muted);border:1px solid rgba(173,179,217,.28);border-radius:5px;padding:2px 5px;margin-left:6px}
+.dock .inp:focus:placeholder-shown+.kh{opacity:1}
+.dock .inp:focus:placeholder-shown{padding-right:180px}
+/* Line counts sit in the chat log's header line, beside Clear */
+.chead .ccount{margin-left:auto;margin-right:6px;font:500 12.5px/1 var(--mono);color:var(--faint)}
+/* Health, WoW and Models keep a clear gap above the footer line */
+.win[data-tab=health] .content,.win[data-tab=models] .content,.win[data-tab=wow] .content{bottom:60px!important}
+.win[data-tab=wow] .steps li{padding-bottom:14px}
+
+/* ---------- Selected rows ---------- */
+/* Selected rows are glass, never an accent stripe: the active model is a clear glass tile with an even hairline rim
+   all round; the "Active" label carries the state. No coloured left (or top) bars on any card, row or callout. */
+.md.on{background:linear-gradient(150deg,rgba(255,255,255,.07),rgba(255,255,255,.02) 45%),rgba(150,160,255,.06)!important;box-shadow:inset 0 0 0 1px rgba(173,179,217,.16),inset 0 1px 0 rgba(255,255,255,.1)!important}
