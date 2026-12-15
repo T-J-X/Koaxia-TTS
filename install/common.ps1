@@ -1307,15 +1307,16 @@ function New-InstallerStartInfo([string]$PsExe, [string]$Script, [string]$Instal
     # player's name from the registry or the box) reaches cmd only as an environment variable read with delayed
     # expansion (!KTTS_*!), which cmd expands after it has parsed the line: & | < > ^ in them are text, never
     # commands. They also lose any double quote (none is valid in a path, a voice or a clean name), so none ends
-    # its argument. $Switches are the script's fixed switches (-Yes, -NoTask, -SkipPython).
-    $clean = { param($v) ("$v" -replace '"', '').Trim() }
+    # its argument, nor a backslash at its end (powershell.exe reads \" as a quote inside the argument, which would
+    # join the next ones to it). $Switches are the script's fixed switches (-Yes, -NoTask, -SkipPython).
+    $clean = { param($v) ("$v" -replace '"', '').Trim().TrimEnd('\').Trim() }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = Join-Path $env:SystemRoot 'System32\cmd.exe'
     $psi.EnvironmentVariables['KTTS_PS'] = & $clean $PsExe
     $psi.EnvironmentVariables['KTTS_SCRIPT'] = & $clean $Script
-    $psi.EnvironmentVariables['KTTS_DIR'] = (& $clean $InstallDir).TrimEnd('\')
+    $psi.EnvironmentVariables['KTTS_DIR'] = & $clean $InstallDir
     $psi.EnvironmentVariables['KTTS_VOICE'] = & $clean $VoiceName
-    $psi.EnvironmentVariables['KTTS_NAME'] = Get-CleanPlayerName $PlayerName
+    $psi.EnvironmentVariables['KTTS_NAME'] = & $clean (Get-CleanPlayerName $PlayerName)
     $psi.EnvironmentVariables['KTTS_LOG'] = & $clean $LogFile
     $flags = @($Switches | Where-Object { $_ -match '^-[A-Za-z]+$' }) -join ' '
     $psi.Arguments = "/v:on /d /c `"`"!KTTS_PS!`" -NoProfile -ExecutionPolicy Bypass -File `"!KTTS_SCRIPT!`" -InstallDir `"!KTTS_DIR!`" " +

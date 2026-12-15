@@ -333,7 +333,8 @@ try {
     Write-Stub $stub "param([string]`$InstallDir, [string]`$VoiceName, [string]`$PlayerName, [switch]`$Yes, [switch]`$NoTask)`nWrite-Output ('dir=' + `$InstallDir + '|voice=' + `$VoiceName + '|name=' + `$PlayerName + '|yes=' + `$Yes + '|notask=' + `$NoTask)`n"
     $pwned = Join-Path $root 'pwned.txt'
     # cmd's & and quotes, and %VAR% (expanded only in what cmd parses, never in a delayed variable's value)
-    $hostileName = "x`" & echo pwned> `"$pwned`" & `" %TEMP% 100%"
+    # and a backslash at the end (powershell.exe would read \" as a quote and join the switches to the name)
+    $hostileName = "x`" & echo pwned> `"$pwned`" & `" %TEMP% 100%\"
     $oddDir = Join-Path $root 'a&b (c)!d'
     $startLog = Join-Path $root 'start log!.txt'
     $psi = New-InstallerStartInfo -PsExe $psExe -Script $stub -InstallDir $oddDir -VoiceName 'Spoken Players Kafka' -PlayerName $hostileName `
@@ -341,7 +342,7 @@ try {
     $run = [Diagnostics.Process]::Start($psi)
     [void]$run.WaitForExit(60000)
     $said = Get-Content -LiteralPath $startLog -Raw -ErrorAction SilentlyContinue
-    $wantName = Get-CleanPlayerName $hostileName
+    $wantName = (Get-CleanPlayerName $hostileName).TrimEnd('\').Trim()
     Check 'the installer start: the hostile name runs nothing' (-not (Test-Path -LiteralPath $pwned)) "$said"
     Check 'the installer start: each value arrives whole, as text' ("$said".Trim() -eq "dir=$oddDir|voice=Spoken Players Kafka|name=$wantName|yes=True|notask=True") `
         "got [$("$said".Trim())] want [dir=$oddDir|voice=Spoken Players Kafka|name=$wantName|yes=True|notask=True]"
