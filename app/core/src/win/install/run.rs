@@ -191,10 +191,13 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
     let mut ref_text: Option<PathBuf> = None;
     if clone {
         if !ref_audio.is_file() {
-            // A fast update has no refs\: the clip an earlier install copied is used
-            let kept = dir.join(r"refs\kafka_ref_clean.wav");
-            if o.ref_audio.is_none() && kept.is_file() {
-                ref_audio = kept;
+            // A fast update has no refs\: the clip an earlier install copied is used, where it is after the move
+            let rel = r"refs\kafka_ref_clean.wav";
+            let kept = std::iter::once(dir.clone())
+                .chain(earlier.iter().map(PathBuf::from))
+                .any(|d| d.join(rel).is_file());
+            if o.ref_audio.is_none() && kept {
+                ref_audio = dir.join(rel);
             } else {
                 return Err(format!(
                     "no reference clip at {} (pass --ref-audio)",
@@ -207,7 +210,12 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
             .clone()
             .map(PathBuf::from)
             .unwrap_or_else(|| ref_audio.with_extension("txt"));
-        if t.is_file() {
+        // A file in the install folder may still be in the earlier folder that moves into it
+        let moving = |p: &Path| {
+            p.strip_prefix(&dir)
+                .is_ok_and(|rel| earlier.iter().any(|e| Path::new(e).join(rel).is_file()))
+        };
+        if t.is_file() || moving(&t) {
             ref_text = Some(t);
         } else {
             console::warn(&format!(

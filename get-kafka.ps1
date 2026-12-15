@@ -29,7 +29,7 @@ $Root = if ($env:KAFKA_KIT_DIR) { $env:KAFKA_KIT_DIR } else { Join-Path $env:LOC
 $Unattended = $env:KAFKA_KIT_NONINTERACTIVE -eq '1'   # tests: no questions, no pauses
 $Again = 'Then paste the same line into PowerShell again: it carries on where it stopped.'
 # The app's own installer in the kit (app\Koaxia TTS.exe --install --kit <folder>): exit code 0 installed, 3 cancelled
-# before it began, anything else failed (its log is %LOCALAPPDATA%\KafkaTTS\install-live.log)
+# before it began, anything else failed (its log is %ProgramData%\KafkaTTS\install-live.log)
 $RustInstallerExe = 'app\Koaxia TTS.exe'
 $RustInstallerCancelled = 3
 
@@ -589,7 +589,9 @@ try {
             return
         }
         if ($run.ExitCode -ne 0) {
-            Fail "The installer stopped (exit code $($run.ExitCode))." "check the installer log ($liveLog). $Again"
+            # The exe's installer logs where only administrators write (it never writes as administrator in a folder the player can)
+            $rustLog = Join-Path $env:ProgramData 'KafkaTTS\install-live.log'
+            Fail "The installer stopped (exit code $($run.ExitCode))." "check the installer log ($rustLog). $Again"
         }
     } else {
         if (-not $Unattended -and (Test-Path -LiteralPath $uiScript)) {

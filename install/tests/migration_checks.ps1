@@ -11,7 +11,13 @@
   -Engine ps runs the PowerShell installer's steps, the same common.ps1 functions install.ps1 runs, in its order:
   Resolve-KitInstallDir, Get-EarlierKitFolders, Remove-EarlierKits -MoveFrom (the move), Protect-InstallFolder,
   Install-AppExe, Register-ServerTask, New-AppShortcut and the guide's shortcut, Register-StudioTrayTask.
-  -Engine rust is for the Rust installer (Koaxia TTS.exe --install); its session fills it in.
+  -Engine rust runs the Rust installer whole: the test build (-StepExe, with the test-hooks feature) runs
+  `--install --kit <a stand-in kit> --yes --skip-python --no-voice-test --no-launch` over the same 0.13.3 install,
+  in the real Program Files (the exe reads the shell's known folders, never %ProgramFiles%), so it runs only on a CI
+  runner ($env:CI) or with -RealProgramFiles. The stand-in kit carries the real bridge DLL (-BridgeDll, built in
+  CI), the exe players get (-Exe), the repository's install scripts and server files; the test build skips the
+  PyTorch probe and takes pip as the venv's pin. It signs, registers the voice and the tasks for real, then
+  `--uninstall` takes it all away again.
 
   What is simulated, and how:
   - Program Files is <root>\Program Files: $env:ProgramFiles points there for this run (put back at the end), so
@@ -32,17 +38,21 @@
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File install\tests\migration_checks.ps1 -Engine ps -Exe "C:\a\Koaxia TTS.exe"
+  powershell -ExecutionPolicy Bypass -File install\tests\migration_checks.ps1 -Engine rust -Exe "C:\a\Koaxia TTS.exe" -StepExe C:\t\true_kafka_tts.exe -BridgeDll bridge\target\release\kafka_sapi.dll
 #>
 param(
     [ValidateSet('ps', 'rust')][string]$Engine = 'ps',
     [Parameter(Mandatory = $true)][string]$Exe,
-    [string]$Python = 'python'
+    [string]$Python = 'python',
+    [string]$StepExe,
+    [string]$BridgeDll,
+    [switch]$RealProgramFiles
 )
 
 $ErrorActionPreference = 'Stop'
 if ($Engine -eq 'rust') {
-    Write-Host 'rust engine: run by the Rust session'
-    exit 0
+    & (Join-Path $PSScriptRoot 'migration_checks_rust.ps1') -Exe $Exe -Python $Python -StepExe $StepExe -BridgeDll $BridgeDll -RealProgramFiles:$RealProgramFiles
+    exit $LASTEXITCODE
 }
 $install = Split-Path $PSScriptRoot -Parent
 $Exe = (Resolve-Path -LiteralPath $Exe).Path

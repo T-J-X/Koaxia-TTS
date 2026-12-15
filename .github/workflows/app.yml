@@ -10,9 +10,9 @@ name: app
 on:
   push:
     branches: [main]
-    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/migration_checks.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   pull_request:
-    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/migration_checks.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -200,6 +200,15 @@ jobs:
       - name: The same clean reinstall checks against the installer in the exe (R3, InstallerEngine rust; the test build's --install-step)
         shell: powershell
         run: ./install/tests/reinstall_checks.ps1 -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -Python python -Engine rust -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path
+      - name: The update over a simulated 0.13.3 install moves it to Koaxia TTS (PowerShell installer)
+        shell: powershell
+        run: ./install/tests/migration_checks.ps1 -Engine ps -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -Python python
+      - name: The bridge DLL for the Rust installer's whole run (signed and registered for real)
+        working-directory: bridge
+        run: cargo build --release --locked
+      - name: The update over a simulated 0.13.3 install by the installer in the exe (--install whole, then --uninstall)
+        shell: powershell
+        run: ./install/tests/migration_checks.ps1 -Engine rust -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -Python python -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -BridgeDll (Resolve-Path 'bridge\target\release\kafka_sapi.dll').Path
       - name: Rounded transparent window (the desktop shows in its corners) and its idle cost against the old opaque one
         shell: powershell
         run: ./tools/app_window_check.ps1 -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -TestExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -OutDir "$env:RUNNER_TEMP\app-window"
