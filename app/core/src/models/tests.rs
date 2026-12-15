@@ -158,7 +158,7 @@ fn hardware_line_and_settings_words() {
     let line = hardware_line(Some(hw));
     assert!(line.starts_with("This PC: RTX 3070 Ti 8 GB VRAM"), "{line}");
     assert!(line.contains("CPU 16 threads") && line.contains("32 GB RAM") && line.contains("200 GB free disk"));
-    assert!(hardware_line(None).contains("start the server"));
+    assert!(hardware_line(None).contains("start the TTS server"));
     let nogpu = json!({"gpu": {"name": "None / Unknown", "vram_total_gb": 0, "cuda_available": false}});
     assert!(hardware_line(Some(&nogpu)).contains("No GPU found"));
     let amd = json!({"gpu": {"name": "AMD Radeon RX 7800 XT", "vram_total_gb": 16, "cuda_available": false}, "ram": {"total_gb": 15.94}});
@@ -332,7 +332,7 @@ fn cards_follow_the_server_list() {
 fn no_server_shows_the_last_list_with_nothing_to_press() {
     for panel in [models_panel(None), models_panel(Some(&json!([]))), models_offline(None)] {
         assert!(!panel.online && panel.cards.is_empty());
-        assert_eq!(panel.note.text, "Start server to swap models");
+        assert_eq!(panel.note.text, "Start the TTS server to swap models");
         assert_eq!(panel.vram_note, "VRAM in use: Piper and the bridge use none.");
     }
     let last = fixture()["models"]["models"].clone();
@@ -356,7 +356,7 @@ fn a_card_switch_says_what_went_wrong() {
     ));
     assert!(ok.ok && ok.note.is_none() && ok.panel.is_some());
     let off = model_switched(&Answer::no_answer("connection refused"));
-    assert_eq!(off.note.unwrap().text, "Server offline - click Start above first");
+    assert_eq!(off.note.unwrap().text, "TTS server offline - click Start above first");
     let busy = model_switched(&Answer::reply(
         409,
         json!({"ok": false, "error": "another download is running"}),
@@ -399,7 +399,7 @@ fn settings_chips_and_notes() {
     );
     assert_eq!(
         voice_settings_offline().memory_note,
-        Line::new("Server offline", Tone::Muted)
+        Line::new("TTS server offline", Tone::Muted)
     );
 }
 
@@ -428,7 +428,7 @@ fn stability_change_says_how_it_went() {
     let r = stability_set(&Answer::no_answer("timed out"), Some(&prev));
     assert_eq!(
         r.line,
-        Line::new("The server did not answer. Click Start above first.", Tone::Bad)
+        Line::new("The TTS server did not answer. Click Start above first.", Tone::Bad)
     );
     assert_eq!(r.view, voice_settings_offline(), "no chip lights from an old reading");
     let r = stability_set(&Answer::reply(500, json!({"error": "boom"})), Some(&prev));
@@ -462,7 +462,7 @@ fn idle_and_free_vram_say_how_it_went() {
         (Some(30), "Unloads after 30 idle min")
     );
     let r = idle_set(&Answer::no_answer("refused"), None);
-    assert_eq!(r.line, Line::new("Server offline", Tone::Bad));
+    assert_eq!(r.line, Line::new("TTS server offline", Tone::Bad));
     let r = idle_set(&Answer::reply(500, json!({})), None);
     assert_eq!(r.view.memory_note, Line::new("Not saved", Tone::Bad));
     assert_eq!(
@@ -471,7 +471,7 @@ fn idle_and_free_vram_say_how_it_went() {
     );
     assert_eq!(
         vram_freed(&Answer::no_answer("x")),
-        Line::new("Server offline", Tone::Bad)
+        Line::new("TTS server offline", Tone::Bad)
     );
     assert_eq!(
         vram_freed(&Answer::reply(500, json!({"error": "boom"}))).text,
@@ -506,7 +506,7 @@ fn a_failed_search_says_why() {
     assert_eq!(
         off.failed.unwrap(),
         Line::new(
-            "The server did not answer. Click Start above first, then search again.",
+            "The TTS server did not answer. Click Start above first, then search again.",
             Tone::Bad
         )
     );
@@ -648,7 +648,7 @@ fn a_download_that_cannot_start_says_why() {
     );
     assert_eq!(
         status(&mut hf, Answer::no_answer("x")),
-        Line::new("The server did not answer. Click Start above first.", Tone::Bad)
+        Line::new("The TTS server did not answer. Click Start above first.", Tone::Bad)
     );
     assert_eq!(
         status(

@@ -72,3 +72,22 @@ def test_count_is_read_only_from_an_array():
                 if c.group(1).lower() in arrays or re.match(MANY, c.group(1)):
                     bad.append(f"{name}:{i + 1}: ({c.group(1)} ...).Count: write @({c.group(1)} ...).Count")
     assert not bad, "\n".join(bad)
+
+
+SHOWN = [ROOT / "get-kafka.ps1"] + sorted((ROOT / "install").glob("*.ps1"))
+
+
+@pytest.mark.parametrize("path", SHOWN, ids=lambda p: str(p.relative_to(ROOT)))
+def test_what_the_player_sees_never_says_voice_studio(path):
+    """The app is True Kafka TTS. "Voice Studio" may stay in comments, function names and the names of old
+    shortcuts the installer removes, but never in a string or a XAML value a player can see."""
+    found = []
+    for n, line in enumerate(path.read_text(encoding="ascii").splitlines(), 1):
+        code = line.split("#", 1)[0] if not line.lstrip().startswith("<") else line
+        if line.lstrip().startswith(("#", "<!--")):
+            continue
+        for text in re.findall(r"""'([^']*)'|"([^"]*)\"""", code):
+            shown = "".join(text)
+            if "Voice Studio" in shown and not shown.endswith(".lnk"):
+                found.append(f"line {n}: {shown.strip()[:80]}")
+    assert not found, "\n".join(found)
