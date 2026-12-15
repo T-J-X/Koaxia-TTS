@@ -274,6 +274,12 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   choice, text rules and engine wiring are written as decisions in `docs/SOVITS_V2PRO.md`; the owner follows it for
   0.13.2 and R6 uses the same defaults.
 
+- **2026-12-15. Every chat uses the best Rust skills.** Owner, in R4's thread: "to all chats use the best rust skills
+  .md in you chats and agents.md". Rust work in every session, and in every agent a session starts, uses the project
+  Rust skills and the Rust CLI Skills plugin by kind of work, with rust-analyzer (`SKILLS.md`, "Rust skills";
+  `AGENTS.md`, Rules). The plugin and the language server load once the owner enables them on the account; until
+  then sessions follow the project skills and run the same reviews as agents.
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.
