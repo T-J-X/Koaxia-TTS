@@ -16,6 +16,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
+use sha2::{Digest, Sha256};
+
 use super::hardware::{disk_free_bytes, existing_ancestor};
 use super::hf_http::{self, HttpError};
 use super::hooks::{self, HF_SITE};
@@ -173,6 +175,21 @@ pub struct ModelSpec {
     pub required_files: Vec<String>,
     /// An engine added by hand (`server/engines/<folder>`, [`super::engines`]): its weights folder.
     pub engine: Option<PathBuf>,
+    /// The commit downloaded (`main`: the repository's head). A curated model from a repository the kit does not
+    /// control is fetched at one commit, and each of its files must have its SHA-256 ([`ModelSpec::sha256`]).
+    pub revision: String,
+    /// (file, SHA-256 in lowercase hex): checked before the file takes its place; a file not listed is not pinned.
+    pub sha256: Vec<(String, String)>,
+}
+
+impl ModelSpec {
+    /// The SHA-256 `rel` must have, or `None` when it is not pinned (`pinned_sha256` in models.py).
+    pub fn pinned_sha256(&self, rel: &str) -> Option<&str> {
+        self.sha256
+            .iter()
+            .find(|(name, _)| name == rel)
+            .map(|(_, h)| h.as_str())
+    }
 }
 
 /// One row of [`CATALOG_TABLE`].
@@ -189,6 +206,8 @@ pub struct CatalogEntry {
     pub speed_hint: &'static str,
     pub files: &'static [&'static str],
     pub required_files: &'static [&'static str],
+    pub revision: &'static str,
+    pub sha256: &'static [(&'static str, &'static str)],
 }
 
 /// The curated catalog, in the order the Models tab lists it (`CATALOG` in models.py).
@@ -206,6 +225,8 @@ pub const CATALOG_TABLE: &[CatalogEntry] = &[
         speed_hint: "1.7x RT",
         files: &[],
         required_files: &["config.json", "model.safetensors"],
+        revision: "main",
+        sha256: &[],
     },
     CatalogEntry {
         id: "qwen-0.6b",
@@ -220,6 +241,8 @@ pub const CATALOG_TABLE: &[CatalogEntry] = &[
         speed_hint: "1.7x RT",
         files: &[],
         required_files: &["config.json", "model.safetensors"],
+        revision: "main",
+        sha256: &[],
     },
     CatalogEntry {
         id: "luxtts",
@@ -234,6 +257,27 @@ pub const CATALOG_TABLE: &[CatalogEntry] = &[
         speed_hint: "6-9x RT",
         files: &["config.json", "tokens.txt", "model.pt", "vocoder/vocos.bin"],
         required_files: &["config.json", "tokens.txt", "model.pt", "vocoder/vocos.bin"],
+        // The repository's head on 23 Jan 2026; the hashes are those Hugging Face lists for its LFS files and
+        // those of config.json and tokens.txt as downloaded at that commit (the same in models.py).
+        revision: "527f245a276a0eb42ea103a7a512bcfd771eb9b6",
+        sha256: &[
+            (
+                "config.json",
+                "6aa1712ffa270a6f01885bdb51b2f466cf758e9489f62146faeb4113fc27dfaf",
+            ),
+            (
+                "tokens.txt",
+                "ce98c1afc5f7a20c2484dffdd68a1fff0a4a2cc707328833750c4476c37cdbda",
+            ),
+            (
+                "model.pt",
+                "745855037478eb888cfa7a3603c1aa9f663f22a72d94cc1c37787228ff422095",
+            ),
+            (
+                "vocoder/vocos.bin",
+                "116b9875a0369d6a0156d752b4548121fe75fdc81d39943e81c46ac9bfa72d11",
+            ),
+        ],
     },
 ];
 
@@ -261,6 +305,8 @@ pub fn catalog() -> &'static [ModelSpec] {
                 files: strings(e.files),
                 required_files: strings(e.required_files),
                 engine: None,
+                revision: e.revision.into(),
+                sha256: e.sha256.iter().map(|(f, h)| (f.to_string(), h.to_string())).collect(),
             })
             .collect()
     })
@@ -351,6 +397,40 @@ fn strip_verbatim(path: PathBuf) -> PathBuf {
         }
     }
     path
+}
+
+/// The model-details API's path for the spec's commit: "" for the repository's head (`revision_path` in models.py).
+fn revision_path(spec: &ModelSpec) -> String {
+    if spec.revision == "main" {
+        String::new()
+    } else {
+        format!("/revision/{}", spec.revision)
+    }
+}
+
+/// Lowercase hex of a digest.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
+}
+
+/// The SHA-256 of a file on disk (lowercase hex), read 1 MB at a time (`file_sha256` in models.py).
+fn file_sha256(path: &Path) -> io::Result<String> {
+    let mut file = fs::File::open(path)?;
+    let mut digest = Sha256::new();
+    let mut buf = vec![0u8; CHUNK];
+    loop {
+        let n = match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        };
+        digest.update(&buf[..n]);
+    }
+    Ok(hex(&digest.finalize()))
 }
 
 /// `dest_dir / rfilename` for a file named by Hugging Face, refused when it is absolute, names a drive, or
@@ -1153,6 +1233,8 @@ impl ModelManager {
                     files: Vec::new(),
                     required_files: e.required_files,
                     engine: Some(e.weights),
+                    revision: "main".into(),
+                    sha256: Vec::new(),
                 }
             })
             .collect()
@@ -1226,6 +1308,8 @@ impl ModelManager {
             files: lux.map(|l| l.files.clone()).unwrap_or_default(),
             required_files: lux.map_or_else(|| vec!["config.json".into()], |l| l.required_files.clone()),
             engine: None,
+            revision: lux.map_or_else(|| "main".into(), |l| l.revision.clone()),
+            sha256: lux.map(|l| l.sha256.clone()).unwrap_or_default(),
         })
     }
 
@@ -1703,7 +1787,12 @@ impl ModelManager {
     /// The model's details from Hugging Face: which files to fetch (the spec's own, else every file but dot
     /// files and README.md) and their sizes. Refuses gated repositories and unsafe file paths.
     fn fetch_repo_plan(&self, spec: &ModelSpec) -> Result<Plan, HfError> {
-        let url = format!("{}/api/models/{}?blobs=true", hooks::hf_base(), spec.repo);
+        let url = format!(
+            "{}/api/models/{}{}?blobs=true",
+            hooks::hf_base(),
+            spec.repo,
+            revision_path(spec)
+        );
         let mut resp = hf_http::get(&url, API_TIMEOUT).map_err(HfError::from_http)?;
         if matches!(resp.status(), 401 | 403) {
             return Err(HfError::Gated(GatedModelError::new(
@@ -1915,13 +2004,23 @@ impl ModelManager {
                 fs::create_dir_all(parent)?;
             }
             let want = plan.size(rel);
-            if want > 0 && file_size(&target) == Some(want as u64) {
+            let pinned = spec.pinned_sha256(rel);
+            if want > 0
+                && file_size(&target) == Some(want as u64)
+                && pinned.is_none_or(|h| file_sha256(&target).is_ok_and(|have| have == h))
+            {
                 done += i128::from(want);
                 self.set_progress(Some(pct_of(done, total)), format!("Verified {rel} ({idx}/{count})"));
                 continue;
             }
 
-            let url = format!("{}/{}/resolve/main/{}", hooks::hf_base(), spec.repo, quote(rel, "/"));
+            let url = format!(
+                "{}/{}/resolve/{}/{}",
+                hooks::hf_base(),
+                spec.repo,
+                spec.revision,
+                quote(rel, "/")
+            );
             let mut part_name = target.file_name().unwrap_or_default().to_os_string();
             part_name.push(".part");
             let tmp = target.with_file_name(part_name);
@@ -1958,6 +2057,7 @@ impl ModelManager {
             return Err(HfError::status(&resp));
         }
         let mb_tot = total as f64 / (1024.0 * 1024.0);
+        let mut digest = Sha256::new();
         {
             let mut out = fs::File::create(tmp)?;
             let mut buf = vec![0u8; CHUNK];
@@ -1986,6 +2086,7 @@ impl ModelManager {
                     )));
                 }
                 out.write_all(&buf[..n])?;
+                digest.update(&buf[..n]);
                 *done += n as i128;
                 let mb_done = *done as f64 / (1024.0 * 1024.0);
                 self.set_progress(
@@ -1997,6 +2098,13 @@ impl ModelManager {
         }
         if self.cancelled() {
             return Err(HfError::Cancelled);
+        }
+        if let Some(want_hash) = spec.pinned_sha256(rel)
+            && hex(&digest.finalize()) != want_hash
+        {
+            return Err(HfError::Invalid(format!(
+                "{rel} from Hugging Face is not the file this kit was made for (SHA-256 mismatch): not used"
+            )));
         }
         fs::rename(tmp, target)?;
         Ok(())

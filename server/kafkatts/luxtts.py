@@ -185,13 +185,15 @@ class LuxTTSBackend(Backend):
 
         cfg = json.loads((root / "config.json").read_text(encoding="utf-8"))
         model = ZipVoiceDistill(**cfg["model"], vocab_size=len(token2id), pad_id=token2id["_"])
-        ckpt = torch.load(str(root / "model.pt"), map_location="cpu", weights_only=False)
+        # weights_only: tensors and plain containers only, so a changed file cannot run code when it is read. Both
+        # files at the pinned commit (models.py CATALOG) hold just an OrderedDict of float tensors.
+        ckpt = torch.load(str(root / "model.pt"), map_location="cpu", weights_only=True)
         sd_m = ckpt["model"] if isinstance(ckpt, dict) and "model" in ckpt else ckpt
         model.load_state_dict(sd_m, strict=True)
         model = model.to(dev).eval()
 
         vocos = _build_vocos_24k()
-        sd_v = torch.load(str(root / "vocoder" / "vocos.bin"), map_location="cpu", weights_only=False)
+        sd_v = torch.load(str(root / "vocoder" / "vocos.bin"), map_location="cpu", weights_only=True)
         if isinstance(sd_v, dict) and "state_dict" in sd_v:
             sd_v = sd_v["state_dict"]
         vocos.load_state_dict(
