@@ -506,8 +506,12 @@ try {
     Check 'Protect-InstallFolder: what was in it is owned by administrators' ($fileOwner -eq 'S-1-5-32-544') "owner $fileOwner"
     Check 'Protect-InstallFolder: the folder keeps them, and a second run sees it' ((Test-AdminOnlyAcl $chosen) -and (Protect-InstallFolder $chosen) -eq 'already')
     $fresh = Join-Path $root 'new-parent\KafkaTTS'
-    Check 'Protect-InstallFolder: a new folder is made with them' (((Protect-InstallFolder $fresh) -eq 'made') -and (Test-AdminOnlyAcl $fresh) -and
-        -not (Test-AdminOnlyAcl (Split-Path $fresh -Parent)))
+    # A folder above it that is not there yet: install.ps1 makes it with inherited permissions; the Rust installer makes
+    # it admin-only too (a folder any user could rename would let them swap the install folder; R3 security review)
+    $madeFresh = Protect-InstallFolder $fresh
+    $parentLocked = Test-AdminOnlyAcl (Split-Path $fresh -Parent)
+    Check 'Protect-InstallFolder: a new folder is made with them' (($madeFresh -eq 'made') -and (Test-AdminOnlyAcl $fresh) -and
+        ($parentLocked -eq ($Engine -eq 'rust'))) "[$madeFresh] parent admin-only: $parentLocked"
     Check 'Protect-InstallFolder: Program Files is left as it is' (-not (Protect-InstallFolder (Join-Path $env:ProgramFiles 'KafkaTTS-NotMade')))
     Remove-Item -LiteralPath (Join-Path $env:ProgramFiles 'KafkaTTS-NotMade') -Force -ErrorAction SilentlyContinue
     # Refused, before anything changes: a link (its target's permissions stay), a folder with other things in it, a
