@@ -1,7 +1,9 @@
 /* The WoW tab: the heading with Copy /sp, three equal step cards (12 apart) that take the height that is left, and
    the lexicon card at the bottom, as the WPF panel lays them out. Cards are the kit's KCard with padding 18,14. */
 
-#panel-wow { display: flex; flex-direction: column; }
+/* The panel reaches 4px past its slot all round and pads it back (8px right, the frame's 4px scrollbar gutter
+   kept), so nothing moves and the focus ring of an edge control (Copy /sp) is not cut by the panel's scroll box. */
+#panel-wow { display: flex; flex-direction: column; margin: -4px; padding: 4px 8px 4px 4px; }
 #panel-wow[hidden] { display: none; }
 
 /* ---- Heading row ---- */
