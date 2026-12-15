@@ -1443,6 +1443,36 @@ function Test-AdminOnlyAcl([string]$Path) {
     return $true
 }
 
+function New-AdminOnlyAcl {
+    # Program Files' kind of permissions for a folder: not inherited, owned by administrators, changed only by
+    # administrators and SYSTEM, read and run by users (what Test-AdminOnlyAcl checks).
+    $acl = New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    $inherit = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+    $none = [Security.AccessControl.PropagationFlags]::None
+    foreach ($rule in @(@('S-1-5-18', 'FullControl'), @('S-1-5-32-544', 'FullControl'), @('S-1-5-32-545', 'ReadAndExecute'))) {
+        $sid = New-Object Security.Principal.SecurityIdentifier $rule[0]
+        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, $rule[1], $inherit, $none, 'Allow')))
+    }
+    $acl.SetOwner((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'))
+    return $acl
+}
+
+function Get-AdminDataFolder([string]$Folder) {
+    # $true when the elevated installer may write a file in $Folder, a folder outside the install folder such as
+    # C:\ProgramData\KafkaTTS: any user may make a folder in C:\ProgramData first, as a junction or link that turns
+    # the write into one anywhere on the PC. Made with New-AdminOnlyAcl when it is not there; one already there
+    # must have no link on the way and be owned by administrators or this account, and is then given those
+    # permissions (any file in it the installer writes is removed first by the caller).
+    $full = [IO.Path]::GetFullPath($Folder).TrimEnd('\')
+    try {
+        if (-not (Test-Path -LiteralPath $full)) { [void][IO.Directory]::CreateDirectory($full, (New-AdminOnlyAcl)) }
+        if (-not (Test-NoReparsePoint $full) -or -not (Test-AdminOwned $full)) { return $false }
+        if (-not (Test-AdminOnlyAcl $full)) { Set-Acl -LiteralPath $full -AclObject (New-AdminOnlyAcl) }
+    } catch { return $false }
+    return [bool]((Test-NoReparsePoint $full) -and (Test-AdminOnlyAcl $full))
+}
+
 function Protect-InstallFolder([string]$Folder) {
     # A folder of the user's choosing outside Program Files gets Program Files' kind of permissions: administrators
     # and SYSTEM may change it, users may only read and run it. Elsewhere a new folder inherits its drive's
@@ -1458,15 +1488,7 @@ function Protect-InstallFolder([string]$Folder) {
         New-Item -ItemType Directory -Force -Path $full | Out-Null
         return ''
     }
-    $acl = New-Object Security.AccessControl.DirectorySecurity
-    $acl.SetAccessRuleProtection($true, $false)
-    $inherit = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
-    $none = [Security.AccessControl.PropagationFlags]::None
-    foreach ($rule in @(@('S-1-5-18', 'FullControl'), @('S-1-5-32-544', 'FullControl'), @('S-1-5-32-545', 'ReadAndExecute'))) {
-        $sid = New-Object Security.Principal.SecurityIdentifier $rule[0]
-        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, $rule[1], $inherit, $none, 'Allow')))
-    }
-    $acl.SetOwner((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'))
+    $acl = New-AdminOnlyAcl
     if (-not (Test-Path -LiteralPath $full)) {
         $parent = Split-Path $full -Parent
         if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
