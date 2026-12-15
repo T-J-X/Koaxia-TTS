@@ -265,7 +265,9 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   stands meanwhile.
 - **2026-12-15. LuxTTS counts as allowed.** Asked what "only the voices in the kit" covers, the owner chose "Allow
   LuxTTS too": Qwen3-TTS 1.7B (in the kit), LuxTTS (downloaded on first use, pinned to a revision with a SHA-256 per
-  file) and engines added by hand stay usable; Qwen3-TTS 0.6B and Hugging Face search are greyed out.
+  file) and engines added by hand stay usable. Then: "qwen 1.7b and 0.6 should not be greyed out as these are what we
+  ship": Qwen3-TTS 0.6B stays usable too (pinned the same way). Only Hugging Face search and any other repo are greyed
+  out.
 
 ## Rulings between clusters
 
