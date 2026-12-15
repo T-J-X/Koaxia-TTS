@@ -129,9 +129,10 @@ fn chosen(name: PCWSTR) -> Option<String> {
 
 /// `Transport` pipe with `ServerEngine` rust: the pipe only. Anything else: as before R2.
 fn transport() -> Transport {
-    let pipe = chosen(w!("Transport")).is_some_and(|v| v.eq_ignore_ascii_case("pipe"));
-    let rust = chosen(w!("ServerEngine")).is_some_and(|v| v.eq_ignore_ascii_case("rust"));
-    if pipe && rust { Transport::Pipe } else { Transport::Http }
+    client::transport_for(
+        chosen(w!("Transport")).as_deref(),
+        chosen(w!("ServerEngine")).as_deref(),
+    )
 }
 
 /// The addon's group map, shared by every engine instance (one per line) in the process.

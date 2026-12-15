@@ -18,6 +18,15 @@ pub enum Transport {
     Pipe,
 }
 
+/// The rule `transport()` in engine.rs applies to the chosen `Transport` and `ServerEngine` values
+/// (as `launch::transport` in the app): the pipe only for `pipe` with `rust`, any case, spaces
+/// around allowed; anything else, or nothing, HTTP.
+pub fn transport_for(transport: Option<&str>, engine: Option<&str>) -> Transport {
+    let pipe = transport.is_some_and(|v| v.trim().eq_ignore_ascii_case("pipe"));
+    let rust = engine.is_some_and(|v| v.trim().eq_ignore_ascii_case("rust"));
+    if pipe && rust { Transport::Pipe } else { Transport::Http }
+}
+
 /// The TTS server's named pipe.
 pub const PIPE_NAME: &str = r"\\.\pipe\KafkaTTS";
 
@@ -539,6 +548,17 @@ mod tests {
     /// A pipe name nothing serves: the TCP tests never meet a real server's pipe.
     fn no_pipe() -> String {
         format!(r"\\.\pipe\KafkaTTS-none-{}", std::process::id())
+    }
+
+    #[test]
+    fn the_pipe_only_with_pipe_and_the_rust_server() {
+        assert_eq!(transport_for(Some(" Pipe "), Some("RUST")), Transport::Pipe);
+        assert_eq!(transport_for(Some("pipe"), Some("python")), Transport::Http);
+        assert_eq!(transport_for(Some("pipe"), None), Transport::Http);
+        assert_eq!(transport_for(Some("http"), Some("rust")), Transport::Http);
+        assert_eq!(transport_for(Some("pipes"), Some("rust")), Transport::Http);
+        assert_eq!(transport_for(None, None), Transport::Http);
+        assert_eq!(ServerConfig::default().transport, Transport::Http);
     }
 
     #[test]

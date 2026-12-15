@@ -186,12 +186,12 @@ impl Read for Pipe {
         let len = buf.len().min(1 << 20) as u32;
         let ptr = buf.as_mut_ptr();
         let handle = self.raw();
-        // SAFETY: `buf` outlives the operation (`overlapped` waits for it to end).
         let inner = &self.inner;
         let result = overlapped(
             handle,
             inner.read_ms.load(Ordering::SeqCst),
             &|| inner.closed.load(Ordering::SeqCst),
+            // SAFETY: `buf` outlives the operation (`overlapped` waits for it to end).
             |ov| unsafe { ReadFile(handle, ptr, len, null_mut(), ov) },
         );
         match result {
@@ -215,12 +215,12 @@ impl Write for Pipe {
         let len = buf.len().min(1 << 20) as u32;
         let ptr = buf.as_ptr();
         let handle = self.raw();
-        // SAFETY: `buf` outlives the operation (`overlapped` waits for it to end).
         let inner = &self.inner;
         let result = overlapped(
             handle,
             inner.write_ms.load(Ordering::SeqCst),
             &|| inner.closed.load(Ordering::SeqCst),
+            // SAFETY: `buf` outlives the operation (`overlapped` waits for it to end).
             |ov| unsafe { WriteFile(handle, ptr, len, null_mut(), ov) },
         );
         match result {
