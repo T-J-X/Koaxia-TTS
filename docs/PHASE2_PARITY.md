@@ -98,6 +98,8 @@ Each fix is re-checked here when it lands.
 | Rest glow 0.35 and rim light 0.30 | C7 | accepted, with the owner's legibility change (threads 0.75 at rest) | - |
 | C6's ready banner sentence | C6 | keeps the WPF wording | Done in #36; #53 lets it wrap to two lines so it is read whole |
 | WebView2 memory while hidden (about 450 to 480 MB) | C2, follow-up | not a WPF gap: invisible and `TrySuspend` on hide, the window closed after about 5 minutes hidden, with numbers | Closed: #51 merged at `f120dfd` (0 WebView2 processes after 5 minutes in the tray; exe 38 MB, reopens in 1.1 s) |
+| `stop_servers` PID reuse (final-pass Rust review): servers listed by PID were re-opened by number to end them, so a PID freed in that moment could be an unrelated process (`app/core/src/win/process.rs`) | C2 | the same race as WPF's `Stop-KafkaServer`, ruled after 0.13.0 | Closed early: #63 merged at `ae7c14c` (each candidate opened once, checked and ended through that handle) |
+| A WebView2 Runtime that is present but broken can still hang window creation (#63 handles a missing one: the message box and the tray) | C2, after 0.13.0 | not a WPF gap | open: a watchdog on making the window |
 
 ### Accepted changes (decided, not gaps)
 
@@ -162,6 +164,19 @@ menu, C4's WoW and Health checks, an update started mid-line).
   window in the tray) and is withdrawn; step 1b now shows the window first. Still real and with C2 (#51): WebView2's
   document stays "visible" while the window is hidden, so only the page's own `wake(false)` stops it; #51 tells WebView2
   and suspends it.
+- 2026-12-15: C6's #53 (the updater re-audit's fixes) merged at `46dc69c`, C2's #51 (the hidden page suspended, the
+  window closed after its time in the tray) at `f120dfd`, C8's #42 at `3e73427` and #37 at `0157bc2`. Measured after
+  #51 (lifecycle steps 1b and 1c): shown, WebView2 0.82% CPU, 462 MB working set, 11 host calls in 10 s, one canvas;
+  hidden to the tray (suspended) 0.12% CPU, 429 MB; minimised (suspended) 0.00%, 308 MB; at rest once the window is
+  closed after its time in the tray, no WebView2 at all and the exe at 44 MB; reopened from rest, the window is on
+  screen in 0.5 s and the page up in 1.0 s.
+- 2026-12-15: the final pass's four reviews (Rust, security, the page's JavaScript, UI and accessibility) ran on the
+  merged phase branch. Security: the app clean; the installer's two medium findings fixed in C6's #57. JavaScript:
+  seven, with their owners (Restart twice at once in C2's #59 and C3; Download re-enabled by an automatic check, C6;
+  the hero after a lost context and in picture mode, C7; a stale settings read, C5; the WoW and Health double search,
+  C4's #58). UI and accessibility: with the Release session. Rust: a normal start that cannot make its window aborts
+  silently (C2, #59, blocks 0.13.0); a non-ASCII release date can panic the update check (C6); the PID-reuse race
+  above (after 0.13.0); four unsafe items without their safety text (written in C8's last PR).
 
 ## Detail by area
 

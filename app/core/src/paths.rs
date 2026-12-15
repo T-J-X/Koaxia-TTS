@@ -59,7 +59,10 @@ pub fn quit_flag(data_dir: &Path) -> PathBuf {
 /// `stamp` is when, as text.
 pub fn set_quit_flag(data_dir: &Path, stamp: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(data_dir)?;
-    std::fs::write(quit_flag(data_dir), format!("True Kafka TTS was quit at {stamp}; {QUIT_FLAG_TEXT}\r\n"))
+    std::fs::write(
+        quit_flag(data_dir),
+        format!("True Kafka TTS was quit at {stamp}; {QUIT_FLAG_TEXT}\r\n"),
+    )
 }
 
 /// `Clear-AppQuitFlag`: opening the app asks for the voice again. No flag is not an error.
@@ -109,7 +112,10 @@ pub fn log_stamp() -> String {
     }
     #[cfg(not(windows))]
     {
-        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
         utc_stamp(secs)
     }
 }
@@ -128,7 +134,12 @@ pub fn utc_stamp(secs: u64) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}", rem / 3600, rem / 60 % 60, rem % 60)
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}",
+        rem / 3600,
+        rem / 60 % 60,
+        rem % 60
+    )
 }
 
 pub fn bridge_log(data_dir: &Path) -> PathBuf {
@@ -184,7 +195,10 @@ mod tests {
         let dir = scratch("log");
         let log = app_log(&dir);
         append_log(&log, "2026-12-11 10:00:00", "first\r\nline").unwrap();
-        assert_eq!(std::fs::read_to_string(&log).unwrap(), "2026-12-11 10:00:00 first  line\r\n");
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "2026-12-11 10:00:00 first  line\r\n"
+        );
         std::fs::write(&log, vec![b'x'; APP_LOG_LIMIT as usize]).unwrap();
         append_log(&log, "s", "still one file").unwrap(); // at the limit, not past it
         assert!(!dir.join("app.log.1").exists());
@@ -205,7 +219,10 @@ mod tests {
     fn falls_back_to_home() {
         let home = PathBuf::from("home");
         assert_eq!(data_dir_from(None, Some(home.clone())), home.join("KafkaTTS"));
-        assert_eq!(data_dir_from(Some(OsString::new()), Some(home.clone())), home.join("KafkaTTS"));
+        assert_eq!(
+            data_dir_from(Some(OsString::new()), Some(home.clone())),
+            home.join("KafkaTTS")
+        );
         assert_eq!(data_dir_from(None, None), PathBuf::from(".").join("KafkaTTS"));
     }
 }

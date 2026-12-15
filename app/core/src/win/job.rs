@@ -11,15 +11,12 @@ use std::process::{Child, Command};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
 };
-use windows_sys::Win32::System::Threading::{
-    CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
-};
+use windows_sys::Win32::System::Threading::{CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
 
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
-    QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation,
+    JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
 };
 
 use super::OwnedHandle;
@@ -30,11 +27,10 @@ pub struct Job(OwnedHandle);
 impl Job {
     pub fn kill_on_close() -> io::Result<Job> {
         // SAFETY: an unnamed job with default security; the handle is owned below and not inheritable.
-        let job =
-            Job(
-                OwnedHandle::new(unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) })
-                    .ok_or_else(io::Error::last_os_error)?,
-            );
+        let job = Job(
+            OwnedHandle::new(unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) })
+                .ok_or_else(io::Error::last_os_error)?,
+        );
         job.set_limits(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)?;
         Ok(job)
     }
@@ -122,16 +118,15 @@ impl Job {
 fn resume(pid: u32) -> io::Result<()> {
     // SAFETY: a thread snapshot read with a correctly sized entry; every handle opened here is owned and closed.
     unsafe {
-        let snap = OwnedHandle::new(CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0))
-            .ok_or_else(io::Error::last_os_error)?;
+        let snap =
+            OwnedHandle::new(CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)).ok_or_else(io::Error::last_os_error)?;
         let mut entry: THREADENTRY32 = std::mem::zeroed();
         entry.dwSize = size_of::<THREADENTRY32>() as u32;
         let mut resumed = 0;
         let mut more = Thread32First(snap.raw(), &mut entry) != 0;
         while more {
             if entry.th32OwnerProcessID == pid
-                && let Some(thread) =
-                    OwnedHandle::new(OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID))
+                && let Some(thread) = OwnedHandle::new(OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID))
                 && ResumeThread(thread.raw()) != u32::MAX
             {
                 resumed += 1;
@@ -139,9 +134,7 @@ fn resume(pid: u32) -> io::Result<()> {
             more = Thread32Next(snap.raw(), &mut entry) != 0;
         }
         if resumed == 0 {
-            Err(io::Error::other(format!(
-                "no thread of process {pid} could be resumed"
-            )))
+            Err(io::Error::other(format!("no thread of process {pid} could be resumed")))
         } else {
             Ok(())
         }
@@ -185,15 +178,9 @@ mod tests {
         while job.active_processes().unwrap() < 2 && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(50));
         }
-        assert!(
-            job.active_processes().unwrap() >= 2,
-            "cmd and its child are in the job"
-        );
+        assert!(job.active_processes().unwrap() >= 2, "cmd and its child are in the job");
         drop(job);
-        assert!(
-            wait_gone(&mut child),
-            "closing the job must end the process"
-        );
+        assert!(wait_gone(&mut child), "closing the job must end the process");
     }
 
     #[test]

@@ -67,7 +67,12 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { scrollbar-color: rgba(139, 168, 224, 0.42) transparent; scrollbar-width: thin; }
+/* The kit's 8px bar (the WPF ScrollBar, Width 8). Chromium, and so WebView2, ignores ::-webkit-scrollbar on any
+   element where scrollbar-color (inherited) or scrollbar-width is set, and drew a wide default bar instead: the
+   standard properties are only for an engine without the pseudo-elements. */
+@supports not selector(::-webkit-scrollbar) {
+  html { scrollbar-color: rgba(139, 168, 224, 0.42) transparent; scrollbar-width: thin; }
+}
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: rgba(139, 168, 224, 0.36); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }

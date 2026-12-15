@@ -36,9 +36,7 @@ impl std::str::FromStr for Provider {
             "cpu" => Ok(Provider::Cpu),
             "cuda" | "gpu" => Ok(Provider::Cuda),
             "directml" | "dml" => Ok(Provider::DirectMl),
-            other => Err(format!(
-                "unknown provider {other:?} (auto, cpu, cuda, directml)"
-            )),
+            other => Err(format!("unknown provider {other:?} (auto, cpu, cuda, directml)")),
         }
     }
 }
@@ -127,10 +125,7 @@ struct Runtime {
     env: Option<Environment>,
 }
 
-static RUNTIME: Mutex<Runtime> = Mutex::new(Runtime {
-    lib: None,
-    env: None,
-});
+static RUNTIME: Mutex<Runtime> = Mutex::new(Runtime { lib: None, env: None });
 
 /// Where ONNX Runtime is looked for when no path is given.
 pub fn default_runtime_path() -> Option<PathBuf> {
@@ -193,15 +188,12 @@ fn runtime(path: Option<&Path>) -> Result<Environment> {
         }
     };
     // Once this succeeds ort holds the library for the life of the process, whatever happens next.
-    let builder = ort::init_from(&lib)
-        .map_err(|e| Error::Runtime(format!("cannot load {}: {e}", lib.display())))?;
+    let builder = ort::init_from(&lib).map_err(|e| Error::Runtime(format!("cannot load {}: {e}", lib.display())))?;
     rt.lib = Some(lib.clone());
-    let env = builder.with_name("kafka-lux").build().map_err(|e| {
-        Error::Runtime(format!(
-            "cannot start ONNX Runtime from {}: {e}",
-            lib.display()
-        ))
-    })?;
+    let env = builder
+        .with_name("kafka-lux")
+        .build()
+        .map_err(|e| Error::Runtime(format!("cannot start ONNX Runtime from {}: {e}", lib.display())))?;
     rt.env = Some(env.clone());
     Ok(env)
 }
@@ -223,10 +215,7 @@ fn load_with_its_folder(lib: &Path) -> Result<()> {
 }
 
 /// One named f32 output, or an error naming it (a graph from another export may name its outputs otherwise).
-fn output<'a>(
-    outputs: &'a ort::session::SessionOutputs<'_>,
-    name: &str,
-) -> Result<(&'a [i64], &'a [f32])> {
+fn output<'a>(outputs: &'a ort::session::SessionOutputs<'_>, name: &str) -> Result<(&'a [i64], &'a [f32])> {
     let value = outputs
         .get(name)
         .ok_or_else(|| Error::Format(format!("the graph has no output named {name:?}")))?;
@@ -302,9 +291,7 @@ impl LuxEngine {
         opts: &EngineOptions,
     ) -> Result<Self> {
         if ref_text.trim().is_empty() {
-            return Err(Error::Format(
-                "the reference clip's transcript is empty".into(),
-            ));
+            return Err(Error::Format("the reference clip's transcript is empty".into()));
         }
         let ref_phonemes = phonemizer.phonemize(ref_text.trim())?;
         Self::load(model_dir, ref_wav, &ref_phonemes, opts)
@@ -314,16 +301,10 @@ impl LuxEngine {
     /// `tokens.txt`, `luxtts-onnx.json`) and the reference clip with its transcript's phonemes. The
     /// transcript must be the clip's: the model times every line from the clip's frames per phoneme, so a
     /// missing one is an error, not a stand-in (Python's backend falls back to "Hello.", which mistimes).
-    pub fn load(
-        model_dir: &Path,
-        ref_wav: &Path,
-        ref_phonemes: &str,
-        opts: &EngineOptions,
-    ) -> Result<Self> {
+    pub fn load(model_dir: &Path, ref_wav: &Path, ref_phonemes: &str, opts: &EngineOptions) -> Result<Self> {
         let cfg = LuxConfig::load(model_dir)?;
         let tokens = TokenTable::load(&model_dir.join("tokens.txt"))?;
-        let prompt =
-            dsp::prompt_features(&dsp::read_wav(ref_wav)?, cfg.target_rms, cfg.feat_scale)?;
+        let prompt = dsp::prompt_features(&dsp::read_wav(ref_wav)?, cfg.target_rms, cfg.feat_scale)?;
         if prompt.frames >= cfg.max_frames / 2 {
             return Err(Error::Format(format!(
                 "the reference clip is too long ({} frames)",
@@ -331,9 +312,7 @@ impl LuxEngine {
             )));
         }
         if ref_phonemes.trim().is_empty() {
-            return Err(Error::Format(
-                "the reference clip's transcript has no phonemes".into(),
-            ));
+            return Err(Error::Format("the reference clip's transcript has no phonemes".into()));
         }
         let prompt_ids = tokens.ids(ref_phonemes);
         let env = runtime(opts.runtime.as_deref())?;
@@ -407,9 +386,7 @@ impl LuxEngine {
         ])?;
         let (shape, data) = output(&outputs, "text_condition")?;
         if shape.len() != 3 || shape[0] != 1 || shape[2] != N_MELS as i64 {
-            return Err(Error::Runtime(format!(
-                "text_condition has shape {shape:?}"
-            )));
+            return Err(Error::Runtime(format!("text_condition has shape {shape:?}")));
         }
         let total = shape[1] as usize;
         let text_condition = data.to_vec();
@@ -430,10 +407,7 @@ impl LuxEngine {
         let mut x = match noise {
             Some(v) if v.len() == n => v.to_vec(),
             Some(v) => {
-                return Err(Error::Format(format!(
-                    "noise has {} values, want {n}",
-                    v.len()
-                )));
+                return Err(Error::Format(format!("noise has {} values, want {n}", v.len())));
             }
             None => {
                 let seed = self.seed.unwrap_or_else(|| {
@@ -461,10 +435,7 @@ impl LuxEngine {
             ])?;
             let (_, v) = output(&outputs, "v")?;
             if v.len() != n {
-                return Err(Error::Runtime(format!(
-                    "v has {} values, want {n}",
-                    v.len()
-                )));
+                return Err(Error::Runtime(format!("v has {} values, want {n}", v.len())));
             }
             solver::step(&mut x, v, ts[s], ts[s + 1], s + 1 == self.cfg.num_steps);
         }
@@ -477,9 +448,7 @@ impl LuxEngine {
         let (_, re) = output(&outputs, "spec_re")?;
         let (_, im) = output(&outputs, "spec_im")?;
         if re.len() != N_BINS * frames || im.len() != N_BINS * frames {
-            return Err(Error::Runtime(
-                "the vocoder's spectrum has the wrong size".into(),
-            ));
+            return Err(Error::Runtime("the vocoder's spectrum has the wrong size".into()));
         }
         let samples = self.istft.run(re, im, frames);
         drop(outputs);

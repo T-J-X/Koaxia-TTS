@@ -75,8 +75,7 @@ pub const TRAY_ICON_0_27_CALLBACK_MESSAGE: u32 = 6002;
 pub fn on_balloon_click(hwnd: isize, on_click: Callback) -> bool {
     let data = Box::into_raw(Box::new((TRAY_ICON_0_27_CALLBACK_MESSAGE, on_click)));
     // SAFETY: `data` stays valid for the process's life (never freed); the window belongs to this thread.
-    let ok =
-        unsafe { SetWindowSubclass(hwnd as HWND, Some(subclass), 0x4B41_464B, data as usize) != 0 };
+    let ok = unsafe { SetWindowSubclass(hwnd as HWND, Some(subclass), 0x4B41_464B, data as usize) != 0 };
     if !ok {
         // SAFETY: not handed to Windows, so still ours.
         drop(unsafe { Box::from_raw(data) });
@@ -93,8 +92,7 @@ unsafe extern "system" fn subclass(
     data: usize,
 ) -> LRESULT {
     // SAFETY: `data` is the pointer `on_balloon_click` leaked for this subclass.
-    let (callback_message, on_click) =
-        unsafe { &*(data as *const c_void as *const (u32, Callback)) };
+    let (callback_message, on_click) = unsafe { &*(data as *const c_void as *const (u32, Callback)) };
     // The icon's messages carry the event in the low word of lParam.
     if msg == *callback_message && (lparam as u32 & 0xFFFF) == NIN_BALLOONUSERCLICK {
         on_click();

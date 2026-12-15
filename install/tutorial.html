@@ -798,7 +798,7 @@
       </div>
 
       <div class="pane-main">
-        <p class="kicker">POWERED BY QWEN 1.7B TTS &middot; CUSTOM RUST SAPI-5 BRIDGE</p>
+        <p class="kicker">POWERED BY QWEN3-TTS 1.7B &middot; CUSTOM RUST SAPI-5 BRIDGE</p>
         <h1 class="title">TRUE KAFKA TTS</h1>
         <div class="wave-rule" aria-hidden="true">
           <div class="bar-line"></div>
@@ -859,9 +859,9 @@
       <div class="status-main">
         <div class="status-top" aria-live="polite" aria-atomic="true">
           <span class="status-pill" id="statusPill">SCANNING</span>
-          <span class="status-title" id="statusTitle">Probing local server (127.0.0.1:41729)...</span>
+          <span class="status-title" id="statusTitle">Checking the TTS server (127.0.0.1:41729)...</span>
         </div>
-        <p class="status-quote" id="statusQuote">"Hi Louie, checking True Kafka TTS server status..."</p>
+        <p class="status-quote" id="statusQuote">"Hi there, checking the TTS server..."</p>
         <div class="eta-track" id="etaTrack" role="progressbar" aria-label="GPU model loading" aria-valuemin="0" aria-valuemax="100" hidden><div class="eta-fill" id="etaFill"></div></div>
         <div class="status-meta">
           <div class="eq" id="eqBars" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
@@ -874,7 +874,7 @@
         </div>
         <div class="name-row">
           <label for="guideNameInput">YOUR NAME:</label>
-          <input id="guideNameInput" class="name-input" type="text" value="Louie" autocomplete="off" spellcheck="false">
+          <input id="guideNameInput" class="name-input" type="text" value="" placeholder="Your name" autocomplete="off" spellcheck="false">
           <span class="name-hint">(updates preview &mdash; edit permanently inside True Kafka TTS)</span>
         </div>
       </div>
@@ -937,7 +937,7 @@
       <li class="card glass">
         <div class="step-num" aria-hidden="true">01</div>
         <h3>Install Spoken Players</h3>
-        <p>Install <a href="https://www.curseforge.com/wow/addons/spoken-players-chat-tts" target="_blank" rel="noopener">Spoken Players - Chat TTS</a> on CurseForge (or search <code>Spoken Players Chat TTS</code> in the CurseForge app). <strong>Already installed?</strong> You are right next to WoW &mdash; jump straight to Step 03 and restart WoW.</p>
+        <p>Install <a href="https://www.curseforge.com/wow/addons/spoken-players-chat-tts" target="_blank" rel="noopener">Spoken Players - Chat TTS</a> on CurseForge (or search <code>Spoken Players Chat TTS</code> in the CurseForge app). <strong>Already installed?</strong> Skip to Step 03 and restart WoW.</p>
       </li>
       <li class="card glass">
         <div class="step-num" aria-hidden="true">02</div>
@@ -971,14 +971,14 @@
   <!-- 02: RUST SAPI BRIDGE -->
   <section class="panel" id="panel-bridge" role="tabpanel" aria-labelledby="tab-bridge" tabindex="0">
     <div class="sec-head">
-      <h2>Rust SAPI 5 Bridge &amp; 3-Tier Neural Fallback</h2>
+      <h2>Rust SAPI 5 Bridge &amp; 3-Tier Voice Fallback</h2>
       <span class="sec-tag">LIVE SIGNAL ARCHITECTURE</span>
     </div>
     <div class="diagram glass" id="diagram">
       <!-- wide layout -->
       <svg class="dg dg-wide" viewBox="0 0 940 272" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="dgTitleW dgDescW">
         <title id="dgTitleW">True Kafka TTS architecture diagram</title>
-        <desc id="dgDescW">World of Warcraft with the Spoken Players addon speaks through 64-bit SAPI 5 into kafka_sapi.dll, the Rust bridge. The bridge streams over HTTP on port 41729 to the local supervisor, which runs tier 1, Qwen3-TTS 1.7B on the NVIDIA GPU, and tier 2, Kafka Piper ONNX on the CPU. If the server is down for more than 6 seconds the bridge speaks with tier 3, the Windows or Voicepack backup voice, and wakes the server.</desc>
+        <desc id="dgDescW">World of Warcraft with the Spoken Players addon speaks through 64-bit SAPI 5 into kafka_sapi.dll, the Rust bridge. The bridge streams over HTTP on port 41729 to the TTS server, which runs tier 1, Qwen3-TTS 1.7B on the NVIDIA GPU, and tier 2, Kafka Piper ONNX on the CPU. If the server is down for more than 6 seconds the bridge speaks with tier 3, the Windows or Voicepack backup voice, and wakes the server.</desc>
         <defs>
           <linearGradient id="dgBridgeW" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0" stop-color="#E03B9D"/><stop offset="1" stop-color="#3EE6FF"/>
@@ -1017,14 +1017,14 @@
         <!-- Local supervisor -->
         <rect class="node node-frame" x="520" y="16" width="408" height="162" rx="14"/>
         <path class="shine" d="M534 17.5 H914"/>
-        <text class="t-white" x="724" y="39" font-size="10.5" font-weight="700" text-anchor="middle">LOCAL SUPERVISOR (127.0.0.1:41729, LOGON AUTO-START)</text>
+        <text class="t-white" x="724" y="39" font-size="10.5" font-weight="700" text-anchor="middle">TTS SERVER (127.0.0.1:41729, STARTED BY THE APP)</text>
 
         <g class="tier" data-tier="qwen">
           <rect class="node" x="534" y="58" width="184" height="106" rx="12"/>
           <text class="t-title t-cyan" x="626" y="84" font-size="12.5" text-anchor="middle">1. QWEN3-TTS 1.7B</text>
           <text x="626" y="105" font-size="10" text-anchor="middle">NVIDIA GPU (CUDA Graphs)</text>
           <text class="t-muted" x="626" y="124" font-size="10" text-anchor="middle">True Kafka voice (~150 ms)</text>
-          <text class="t-green" x="626" y="147" font-size="10" font-weight="700" text-anchor="middle">TRAY: READY</text>
+          <text class="t-green" x="626" y="147" font-size="10" font-weight="700" text-anchor="middle">TRAY: BLUE-VIOLET</text>
           <g class="badge"><rect x="660" y="49" width="52" height="18" rx="9" fill="#1B2350" stroke="#9BA8FF"/><text x="686" y="61.5" font-size="8.5" text-anchor="middle" fill="#DDE3FF">ACTIVE</text></g>
         </g>
         <g class="tier" data-tier="piper">
@@ -1053,7 +1053,7 @@
       <!-- tall layout for narrow windows -->
       <svg class="dg dg-tall" viewBox="0 0 360 644" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="dgTitleT dgDescT">
         <title id="dgTitleT">True Kafka TTS architecture diagram</title>
-        <desc id="dgDescT">World of Warcraft with the Spoken Players addon speaks through 64-bit SAPI 5 into kafka_sapi.dll, the Rust bridge. The bridge streams over HTTP on port 41729 to the local supervisor, which runs tier 1, Qwen3-TTS 1.7B on the NVIDIA GPU, and tier 2, Kafka Piper ONNX on the CPU. If the server is down for more than 6 seconds the bridge speaks with tier 3, the Windows or Voicepack backup voice, and wakes the server.</desc>
+        <desc id="dgDescT">World of Warcraft with the Spoken Players addon speaks through 64-bit SAPI 5 into kafka_sapi.dll, the Rust bridge. The bridge streams over HTTP on port 41729 to the TTS server, which runs tier 1, Qwen3-TTS 1.7B on the NVIDIA GPU, and tier 2, Kafka Piper ONNX on the CPU. If the server is down for more than 6 seconds the bridge speaks with tier 3, the Windows or Voicepack backup voice, and wakes the server.</desc>
         <defs>
           <linearGradient id="dgBridgeT" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0" stop-color="#E03B9D"/><stop offset="1" stop-color="#3EE6FF"/>
@@ -1084,7 +1084,7 @@
 
         <rect class="node node-frame" x="34" y="286" width="316" height="238" rx="14"/>
         <path class="shine" d="M48 287.5 H336"/>
-        <text class="t-white" x="192" y="308" font-size="11" font-weight="700" text-anchor="middle">LOCAL SUPERVISOR</text>
+        <text class="t-white" x="192" y="308" font-size="11" font-weight="700" text-anchor="middle">TTS SERVER</text>
         <text class="t-muted" x="192" y="324" font-size="10.5" text-anchor="middle">(127.0.0.1:41729, LOGON AUTO-START)</text>
 
         <g class="tier" data-tier="qwen">
@@ -1092,7 +1092,7 @@
           <text class="t-title t-cyan" x="192" y="361" font-size="13" text-anchor="middle">1. QWEN3-TTS 1.7B</text>
           <text x="192" y="380" font-size="10.5" text-anchor="middle">NVIDIA GPU (CUDA Graphs)</text>
           <text class="t-muted" x="192" y="397" font-size="10.5" text-anchor="middle">True Kafka voice (~150 ms)</text>
-          <text class="t-green" x="192" y="414" font-size="10.5" font-weight="700" text-anchor="middle">TRAY: READY</text>
+          <text class="t-green" x="192" y="414" font-size="10.5" font-weight="700" text-anchor="middle">TRAY: BLUE-VIOLET</text>
           <g class="badge"><rect x="278" y="329" width="54" height="18" rx="9" fill="#1B2350" stroke="#9BA8FF"/><text x="305" y="341.5" font-size="9" text-anchor="middle" fill="#DDE3FF">ACTIVE</text></g>
         </g>
         <g class="tier" data-tier="piper">
@@ -1147,20 +1147,20 @@
       </div>
       <div class="card glass">
         <h3>Starts at Logon, Waits in the Tray</h3>
-        <p>When you sign in to Windows, <strong>True Kafka TTS</strong> starts hidden in the tray and makes sure the voice server is running (Piper is ready in &lt;1 s while the GPU model warms up). Kafka's avatar icon sits by your clock: <strong>Red</strong> when offline, <strong>Amber</strong> for Piper fallback, and <strong>Blue-violet</strong> when the full neural voice is live. The scheduled task <strong>KafkaTTS Tray</strong> runs <code>True Kafka TTS.exe --minimized</code>; the server's task (<strong>KafkaTTS Server</strong>) has no trigger and only runs on demand.</p>
+        <p>When you sign in to Windows, <strong>True Kafka TTS</strong> starts hidden in the tray and makes sure the TTS server is running (Piper is ready in &lt;1 s while the GPU model warms up). Kafka's avatar icon sits by your clock: <strong>Red</strong> when offline, <strong>Amber</strong> for Piper fallback, and <strong>Blue-violet</strong> when the full neural voice is live. The scheduled task <strong>KafkaTTS Tray</strong> runs <code>True Kafka TTS.exe --minimized</code>; the server's task (<strong>KafkaTTS Server</strong>) has no trigger and only runs on demand.</p>
       </div>
     </div>
 
     <div class="card glass stack">
       <h3>One App: True Kafka TTS Is the Window and the Tray Icon</h3>
-      <p><strong>True Kafka TTS</strong> is <strong>one app</strong>: its main window and its tray icon by the clock are the same program (there is no separate tray program). Since <strong>Alpha 0.13.0</strong> it is <code>True Kafka TTS.exe</code>, a native Rust program (Tauri 2) whose window is drawn by Microsoft Edge WebView2; it replaces the old PowerShell window with the same four tabs (<strong>Voice</strong>, <strong>WoW</strong>, <strong>Health</strong>, <strong>Models</strong>) and the same look. Left-click the tray icon or the <strong>True Kafka TTS</strong> Start menu entry (<strong>Kafka voice</strong> folder) to open it; opening it also starts the voice server if it is not running. In its window you can test any sentence live through the real Rust SAPI bridge (<code>Enter</code> to speak, <code>Up</code> arrow to recall your last line, <code>Esc</code> to stop), change your greeting name without admin prompts, copy <code>/sp</code> in one click, pick and download voice models, and inspect all 6 live Windows SAPI &amp; certificate trust checks.</p>
-      <p>Closing the window with <strong>X</strong> only hides it to the tray; Kafka keeps talking. Right-click the tray icon for the menu: <strong>Open</strong>, <strong>Test voice</strong>, <strong>Start/Restart server</strong>, <strong>Free VRAM now</strong>, <strong>Check for updates</strong>, <strong>Run Kafka Doctor</strong>, <strong>Open logs folder</strong> and <strong>Quit True Kafka TTS</strong>. Quit exits the app <em>and</em> stops the voice server and the model worker: nothing is left in Task Manager and the VRAM is freed. Until you open True Kafka TTS again nothing starts the voice server, so WoW uses the backup voice. If WoW is running, the app asks before quitting (tick <strong>Don't ask again</strong> to skip that question next time).</p>
+      <p><strong>True Kafka TTS</strong> is <strong>one app</strong>: its main window and its tray icon by the clock are the same program (there is no separate tray program). Since <strong>Alpha 0.13.0</strong> it is <code>True Kafka TTS.exe</code>, a native Rust program (Tauri 2) whose window is drawn by Microsoft Edge WebView2; it replaces the old PowerShell window with the same four tabs (<strong>Voice</strong>, <strong>WoW</strong>, <strong>Health</strong>, <strong>Models</strong>) and the same look. Left-click the tray icon or the <strong>True Kafka TTS</strong> Start menu entry (<strong>Kafka voice</strong> folder) to open it; opening it also starts the TTS server if it is not running. In its window you can test any sentence live through the real Rust SAPI bridge (<code>Enter</code> to speak, <code>Up</code> arrow to recall your last line, <code>Esc</code> to stop), change your greeting name without admin prompts, copy <code>/sp</code> in one click, pick and download voice models, and inspect all 6 live Windows SAPI &amp; certificate trust checks.</p>
+      <p>Closing the window with <strong>X</strong> only hides it to the tray; Kafka keeps talking. Right-click the tray icon for the menu: <strong>Open True Kafka TTS</strong>, <strong>Test voice</strong>, <strong>Start server</strong> (<strong>Restart server</strong> while it runs), <strong>Free VRAM now</strong>, <strong>Check for updates</strong>, <strong>Run Kafka Doctor</strong>, <strong>Open logs folder</strong> and <strong>Quit True Kafka TTS</strong>. Quit exits the app <em>and</em> stops the TTS server and the model worker: nothing is left in Task Manager and the VRAM is freed. Until you open True Kafka TTS again nothing starts the TTS server, so WoW uses the backup voice. If WoW is running, the app asks before quitting (tick <strong>Don't ask again</strong> to skip that question next time).</p>
     </div>
 
     <div class="grid-2 stack">
       <div class="card glass">
         <h3>Updates, Built In</h3>
-        <p>The app checks GitHub Releases at start, every 30 minutes while its window is visible, and when you ask (the download-arrow button at the top right, or <strong>Check for updates</strong> in the tray menu). A banner says <strong>Update ready</strong>, <strong>Up to date</strong> or <strong>Update check failed</strong>. The <strong>ALPHA / STABLE</strong> button switches the channel (Alpha includes pre-releases). <strong>Download update</strong> runs the one-line installer in its own window, and its installer closes the app first. <strong>&times;</strong> hides an update banner until you next check by hand.</p>
+        <p>The app checks GitHub Releases at start, every 30 minutes while its window is visible, and when you ask (the download-arrow button at the top right, or <strong>Check for updates</strong> in the tray menu). A banner says <strong>Update ready</strong>, <strong>Up to date</strong> or <strong>Update check failed</strong>. The <strong>Channel: Alpha</strong> button in the update banner switches to Stable and back (Alpha includes pre-releases). <strong>Download update</strong> runs the one-line installer in its own window, and its installer closes the app first. <strong>&times;</strong> hides an update banner until you next check by hand.</p>
       </div>
       <div class="card glass">
         <h3>Clean Reinstall &amp; WebView2</h3>
@@ -1170,18 +1170,18 @@
 
     <div class="tier-list">
       <div class="tier-row glass" data-tier="qwen">
-        <span class="status-pill glow">BLUE &middot; PURPLE GLOW</span>
+        <span class="status-pill glow">BLUE-VIOLET GLOW</span>
         <div class="tier-body">
           <strong>Full Qwen3-TTS 1.7B warm &amp; online on GPU</strong>
-          <p class="tier-quote" id="tierQuoteGreen">"Hi Louie, I've been waiting for you. This is the real Kafka using a bridge and not Piper, ready to use with World of Warcraft."</p>
+          <p class="tier-quote" id="tierQuoteGreen">"Hi there, I've been waiting for you. This is the real Kafka using a bridge and not Piper, ready to use with World of Warcraft."</p>
         </div>
         <span class="now-chip">LIVE NOW</span>
       </div>
       <div class="tier-row glass" data-tier="piper">
         <span class="status-pill amber">AMBER</span>
         <div class="tier-body">
-          <strong>Kafka Piper CPU fallback active (warming GPU ~30 s to 2 min after boot)</strong>
-          <p class="tier-quote" id="tierQuoteAmber">"Hi Louie, take your time, relax, and the TTS server will be on in about X minutes."</p>
+          <strong>Kafka Piper CPU fallback active (the GPU voice warms up for 1 to 8 minutes after you log in)</strong>
+          <p class="tier-quote" id="tierQuoteAmber">"Hi there, take your time, relax, and the TTS server will be on in about 2 minutes."</p>
         </div>
         <span class="now-chip">LIVE NOW</span>
       </div>
@@ -1189,7 +1189,7 @@
         <span class="status-pill red">RED</span>
         <div class="tier-body">
           <strong>Not working / server offline, or a WoW voice check failed</strong>
-          <p class="tier-quote" id="tierQuoteRed">"Hi Louie, the TTS server is not running yet. It needs ..."</p>
+          <p class="tier-quote" id="tierQuoteRed">"Hi there, the TTS server is not running yet. It needs a quick start from the Kafka tray icon."</p>
         </div>
         <span class="now-chip">LIVE NOW</span>
       </div>
@@ -1213,7 +1213,7 @@
       </div>
       <div class="card glass">
         <h3>Kafka Doctor &amp; Logs</h3>
-        <p>Right-click Kafka's tray icon &rarr; <strong>Run Kafka Doctor</strong> to verify SAPI registration, Authenticode trust, Wine key removal, GPU/PyTorch, and write <code>KafkaDoctor.txt</code> on Desktop. The logs (<code>app.log</code>, <code>server.log</code>, <code>qwen.log</code>, <code>bridge.log</code>, <code>start.log</code>) are in:</p>
+        <p>Right-click Kafka's tray icon &rarr; <strong>Run Kafka Doctor</strong> to verify SAPI registration, Authenticode trust, the leftover Wine registry key that hides every Windows voice from WoW, GPU/PyTorch, and write <code>KafkaDoctor.txt</code> on Desktop. The logs (<code>app.log</code>, <code>server.log</code>, <code>qwen.log</code>, <code>bridge.log</code>, <code>start.log</code>) are in:</p>
         <div class="cmd">
           <code class="cmd-text">%LOCALAPPDATA%\KafkaTTS</code>
           <button class="btn btn-accent" type="button" data-copy="%LOCALAPPDATA%\KafkaTTS" aria-label="Copy the KafkaTTS folder path">COPY</button>
@@ -1248,7 +1248,7 @@
     <div class="grid-2 stack">
       <div class="card glass">
         <h3>Memory: One Model at a Time</h3>
-        <p>Only one voice model is loaded at a time; switching models frees the old one completely. <strong>Free VRAM now</strong> ends the model&rsquo;s process at once (handy before a raid), so its VRAM and RAM go back to zero, and <strong>Unload after N idle minutes</strong> does the same for you (default <strong>10 minutes</strong> for Qwen on a GPU, <strong>off</strong> for LuxTTS). While a model reloads, Kafka's Piper voice says the line, so nothing goes silent.</p>
+        <p>Only one voice model is loaded at a time; switching models frees the old one completely. <strong>Free VRAM now</strong> ends the model&rsquo;s process at once (handy before a raid), so its VRAM and RAM go back to zero, and <strong>Unload when idle</strong> (Never, 5, 10 or 30 min) does the same for you (default <strong>10 min</strong> for Qwen3-TTS on a GPU, <strong>Never</strong> for LuxTTS). While a model reloads, Kafka's Piper voice says the line, so nothing goes silent.</p>
       </div>
       <div class="card glass">
         <h3>Voice Stability</h3>
@@ -1523,16 +1523,16 @@
 
   /* ---- greeting name (shared with the Helper through localStorage) ---- */
   var NAME_KEY = 'kafka_player_name';
-  var guidePlayerName = (store.get(NAME_KEY) || 'Louie').trim() || 'Louie';
+  var guidePlayerName = (store.get(NAME_KEY) || '').trim();
   var nameInput = $('guideNameInput');
   function syncTierQuotes() {
-    var who = guidePlayerName || 'Louie';
+    var who = guidePlayerName || 'there';
     setText($('tierQuoteGreen'), '"Hi ' + who + ', I\'ve been waiting for you. This is the real Kafka using a bridge and not Piper, ready to use with World of Warcraft."');
-    setText($('tierQuoteAmber'), '"Hi ' + who + ', take your time, relax, and the TTS server will be on in about X minutes."');
-    setText($('tierQuoteRed'), '"Hi ' + who + ', the TTS server is not running yet. It needs ..."');
+    setText($('tierQuoteAmber'), '"Hi ' + who + ', take your time, relax, and the TTS server will be on in about 2 minutes."');
+    setText($('tierQuoteRed'), '"Hi ' + who + ', the TTS server is not running yet. It needs a quick start from the Kafka tray icon."');
   }
   function setGuideName(value) {
-    guidePlayerName = (value || '').trim() || 'Louie';
+    guidePlayerName = (value || '').trim();
     store.set(NAME_KEY, guidePlayerName);
     syncTierQuotes();
     renderLast();
@@ -1577,7 +1577,7 @@
   function hideEta() { etaTrack.hidden = true; }
 
   function renderHealth(h) {
-    var who = guidePlayerName || 'Louie';
+    var who = guidePlayerName || 'there';
     var counts = h.lines_by_voice || {};
     setText($('mQwen'), counts.qwen != null ? counts.qwen : (h.lines || 0));
     setText($('mPiper'), counts.piper != null ? counts.piper : 0);
@@ -1617,7 +1617,7 @@
     }
   }
   function renderOffline() {
-    var who = guidePlayerName || 'Louie';
+    var who = guidePlayerName || 'there';
     setState('red', 'OFFLINE', false, 'backup');
     setText(statusTitle, 'TTS server not running yet (open True Kafka TTS, or right-click its tray icon -> Start server)');
     setText(statusQuote, '"Hi ' + who + ', the TTS server is not running yet. It needs a quick start from the Kafka tray icon or a check with Kafka Doctor."');
@@ -1627,7 +1627,7 @@
   }
   function renderLast() {
     if (lastHealth === undefined) {
-      setText(statusQuote, '"Hi ' + (guidePlayerName || 'Louie') + ', checking True Kafka TTS server status..."');
+      setText(statusQuote, '"Hi ' + (guidePlayerName || 'there') + ', checking the TTS server..."');
       return;
     }
     if (lastHealth === null) { renderOffline(); return; }

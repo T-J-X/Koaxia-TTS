@@ -7,11 +7,10 @@ use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Networking::WinHttp::{
-    INTERNET_DEFAULT_HTTPS_PORT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-    WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_FLAG_SECURE,
-    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders,
-    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
-    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+    INTERNET_DEFAULT_HTTPS_PORT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+    WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+    WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
+    WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
     WinHttpSetTimeouts,
 };
 
@@ -47,40 +46,20 @@ impl Drop for Handle {
 
 /// `GET https://<host><path>` with `user_agent` and `Accept: application/vnd.github+json`. Fails when the
 /// whole exchange takes longer than `timeout` or the body is larger than `max_bytes`.
-pub fn get(
-    host: &str,
-    path: &str,
-    user_agent: &str,
-    timeout: Duration,
-    max_bytes: usize,
-) -> io::Result<Answer> {
+pub fn get(host: &str, path: &str, user_agent: &str, timeout: Duration, max_bytes: usize) -> io::Result<Answer> {
     let started = Instant::now();
     // Each of WinHTTP's phases (resolve, connect, send, receive) gets a quarter, so together they stay within
     // `timeout`; the body's reads are checked against it as well.
-    let ms = i32::try_from(timeout.as_millis() / 4)
-        .unwrap_or(i32::MAX)
-        .max(1000);
+    let ms = i32::try_from(timeout.as_millis() / 4).unwrap_or(i32::MAX).max(1000);
     let (agent, host_w, path_w, verb) = (wide(user_agent), wide(host), wide(path), wide("GET"));
     let accept = wide("Accept: application/vnd.github+json");
     // SAFETY: every string outlives the calls that read it; each handle is closed by its `Handle`; buffers are
     // passed with their true lengths.
     unsafe {
         // The system's proxy settings (Windows 8.1 and later), else WinHTTP's own (netsh winhttp).
-        let mut raw = WinHttpOpen(
-            agent.as_ptr(),
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-            null(),
-            null(),
-            0,
-        );
+        let mut raw = WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0);
         if raw.is_null() {
-            raw = WinHttpOpen(
-                agent.as_ptr(),
-                WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                null(),
-                null(),
-                0,
-            );
+            raw = WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, null(), null(), 0);
         }
         let session = Handle::new(raw, "opening WinHTTP")?;
         if WinHttpSetTimeouts(session.0, ms, ms, ms, ms) == 0 {
@@ -102,13 +81,7 @@ pub fn get(
             ),
             "opening the request",
         )?;
-        if WinHttpAddRequestHeaders(
-            request.0,
-            accept.as_ptr(),
-            u32::MAX,
-            WINHTTP_ADDREQ_FLAG_ADD,
-        ) == 0
-        {
+        if WinHttpAddRequestHeaders(request.0, accept.as_ptr(), u32::MAX, WINHTTP_ADDREQ_FLAG_ADD) == 0 {
             return Err(last_error("adding a header"));
         }
         if WinHttpSendRequest(request.0, null(), 0, null(), 0, 0, 0) == 0 {
@@ -133,10 +106,7 @@ pub fn get(
         let mut body = Vec::new();
         loop {
             if started.elapsed() > timeout {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "the answer took too long",
-                ));
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "the answer took too long"));
             }
             let mut available: u32 = 0;
             if WinHttpQueryDataAvailable(request.0, &mut available) == 0 {
@@ -146,21 +116,12 @@ pub fn get(
                 break;
             }
             if body.len() + available as usize > max_bytes {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "the answer is too long",
-                ));
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "the answer is too long"));
             }
             let at = body.len();
             body.resize(at + available as usize, 0);
             let mut read: u32 = 0;
-            if WinHttpReadData(
-                request.0,
-                body[at..].as_mut_ptr().cast(),
-                available,
-                &mut read,
-            ) == 0
-            {
+            if WinHttpReadData(request.0, body[at..].as_mut_ptr().cast(), available, &mut read) == 0 {
                 return Err(last_error("reading the answer"));
             }
             body.truncate(at + read as usize);
@@ -214,17 +175,10 @@ mod tests {
             crate::update::MAX_RELEASES_BYTES,
         )
         .expect("api.github.com answers");
-        assert!(
-            matches!(answer.status, 200 | 403 | 429),
-            "status {}",
-            answer.status
-        );
+        assert!(matches!(answer.status, 200 | 403 | 429), "status {}", answer.status);
         if answer.status == 200 {
             let list = crate::update::read_releases(answer.status, &answer.body).unwrap();
-            assert!(
-                list.as_array().is_some_and(|l| !l.is_empty()),
-                "no releases"
-            );
+            assert!(list.as_array().is_some_and(|l| !l.is_empty()), "no releases");
         }
     }
 

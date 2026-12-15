@@ -64,11 +64,7 @@ impl LuxConfig {
                 cfg.format
             )));
         }
-        if cfg.n_fft != 1024
-            || cfg.hop_length != 256
-            || cfg.n_mels != 100
-            || cfg.sample_rate != 24_000
-        {
+        if cfg.n_fft != 1024 || cfg.hop_length != 256 || cfg.n_mels != 100 || cfg.sample_rate != 24_000 {
             return Err(Error::Format(format!(
                 "{}: only the 24 kHz Vocos head is supported",
                 path.display()
@@ -112,9 +108,7 @@ pub fn onnx_status(folder: &Path) -> OnnxStatus {
         .filter(|f| !folder.join(f).is_file())
         .collect();
     missing.sort();
-    let int8 = GRAPHS
-        .iter()
-        .all(|g| folder.join(format!("{g}_int8.onnx")).is_file());
+    let int8 = GRAPHS.iter().all(|g| folder.join(format!("{g}_int8.onnx")).is_file());
     let error = if folder.is_dir() {
         LuxConfig::load(folder).err().map(|e| e.to_string())
     } else {
@@ -152,19 +146,9 @@ mod tests {
         assert!(!s.ready && !s.int8 && s.error.is_none());
         assert_eq!(
             s.missing,
-            [
-                "fm_decoder.onnx",
-                "text_encoder.onnx",
-                "tokens.txt",
-                "vocos.onnx"
-            ]
+            ["fm_decoder.onnx", "text_encoder.onnx", "tokens.txt", "vocos.onnx"]
         );
-        for f in [
-            "text_encoder.onnx",
-            "fm_decoder.onnx",
-            "vocos.onnx",
-            "tokens.txt",
-        ] {
+        for f in ["text_encoder.onnx", "fm_decoder.onnx", "vocos.onnx", "tokens.txt"] {
             std::fs::write(dir.join(f), b"x").unwrap();
         }
         assert!(onnx_status(&dir).ready);
