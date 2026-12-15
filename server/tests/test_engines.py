@@ -6,17 +6,13 @@ import json
 import socket
 import struct
 import sys
-import threading
 import time
-import http.client
 from pathlib import Path
 
 import pytest
 
-from kafkatts import engines, supervisor
+from kafkatts import engines
 from kafkatts.models import ModelManager, catalog
-from kafkatts.supervisor import PiperFallback, Supervisor, Worker, make_supervisor_server
-from kafkatts.textnorm import LexiconFile
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVER_DIR = ROOT / "server"
@@ -115,46 +111,42 @@ def speak(port: int, text: str) -> tuple[int, str, float]:
     return int(lines[0].split()[1]), voice, samples / 24000
 
 
-def get(port: int, path: str) -> dict:
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-    conn.request("GET", path)
-    out = json.loads(conn.getresponse().read())
-    conn.close()
-    return out
-
-
-def test_the_supervisor_lists_picks_and_speaks_with_the_stand_in(tmp_path, monkeypatch):
-    """The Python supervisor, its HTTP port, and a real model worker started on the stand-in exactly as the
-    supervisor starts one after POST /model (--backend tone --checkpoint <its folder>)."""
+def test_both_supervisors_list_pick_and_speak_with_the_stand_in(supervisors, supervisor_kind, tmp_path, monkeypatch):
+    """The Python supervisor and the Rust one (ServerEngine = rust) read the same server/engines: the stand-in is
+    in GET /models, the worker each starts on it (--backend tone --checkpoint <its folder>) loads it and names it
+    in /health, a line is spoken with it, and the server never removes or downloads it."""
     monkeypatch.setenv(engines.ENABLE_ENV, "tone")
-    monkeypatch.setattr(supervisor, "POLL_S", 0.2)
-    models = ModelManager(state_dir=tmp_path)
-    models.save_active_id("tone")
-    command = [sys.executable, str(SERVER), "--worker", "--backend", "tone", "--checkpoint", str(TONE),
-               "--ref-audio", str(ROOT / "refs" / "kafka_ref_clean.wav"), "--log", str(tmp_path / "w.log")]
-    sup = Supervisor(Worker(command, cwd=str(SERVER_DIR)), PiperFallback(None), LexiconFile(SERVER_DIR / "lexicon.txt"),
-                     models=models, state_dir=tmp_path, idle_unload_minutes=None)
-    server = make_supervisor_server(sup, "127.0.0.1", 0)
-    port = server.server_address[1]
-    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
-    sup.start()
-    try:
-        listed = get(port, "/models")
-        rows = listed["models"] if isinstance(listed, dict) else listed
-        tone = next(m for m in rows if m["id"] == "tone")
-        assert tone["active"] is True and tone["installed"] is True
-        until = time.monotonic() + 60
-        while not (sup.worker.ready and (sup.worker.snapshot or {}).get("state") == "ready"):
-            assert time.monotonic() < until, (tmp_path / "w.log").read_text(errors="replace")[-2000:]
-            time.sleep(0.1)
-        assert (sup.worker.snapshot or {}).get("backend") == "stand-in tone"
-        status, voice, seconds = speak(port, "Hello there, Trailblazer.")
-        assert status == 200 and seconds > 0.5, (status, voice, (tmp_path / "w.log").read_text(errors="replace")[-3000:])
-        assert voice != "piper"
-    finally:
-        sup.worker.stop()
-        server.shutdown()
-        server.server_close()
+    state = tmp_path / "s0" / "state"
+    state.mkdir(parents=True)
+    (state / "active-model.json").write_text(json.dumps({"model_id": "tone"}), encoding="utf-8")
+    sup = supervisors(worker=("--checkpoint", str(TONE)), models=True)  # the active model (tone) replaces it
+    status, listed = sup.get("/models")
+    assert status == 200
+    rows = listed["models"] if isinstance(listed, dict) else listed
+    tone = next(m for m in rows if m["id"] == "tone")
+    assert (tone["name"], tone["backend"], tone["installed"], tone["active"], tone["can_delete"]) == (
+        "Stand-in tone", "tone", True, True, False)
+    assert sorted(tone) == sorted(next(m for m in rows if m["id"] == "luxtts"))
+    until = time.monotonic() + 90
+    while (sup.health() or {}).get("state") != "ready":
+        assert time.monotonic() < until, (sup.health(), (state / "qwen.log").read_text(errors="replace")[-2000:])
+        time.sleep(0.2)
+    assert sup.health()["backend"] == "stand-in tone"
+    status, voice, seconds = speak(sup.port, "Hello there, Trailblazer.")
+    assert status == 200 and seconds > 0.5, (status, voice, (state / "qwen.log").read_text(errors="replace")[-3000:])
+    assert voice != "piper"
+    status, body = sup.post("/model", {"id": "tone"})
+    assert status == 200 and body["action"] == "already_active", body
+    status, body = sup.post("/model/delete", {"id": "tone"})
+    assert status == 400 and "engine added by hand" in body["message"], body
+
+
+def test_a_disabled_engine_is_not_listed(supervisors, monkeypatch):
+    monkeypatch.delenv(engines.ENABLE_ENV, raising=False)
+    sup = supervisors(models=True)
+    status, listed = sup.get("/models")
+    rows = listed["models"] if isinstance(listed, dict) else listed
+    assert status == 200 and "tone" not in [m["id"] for m in rows]
 
 
 def test_the_worker_refuses_a_backend_that_is_no_engine(tmp_path):

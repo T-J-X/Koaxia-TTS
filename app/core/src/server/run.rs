@@ -123,7 +123,10 @@ fn run(args: &Args, python: &str) -> i32 {
         .as_ref()
         .map(PathBuf::from)
         .filter(|p| p.is_dir());
-    let models = Arc::new(ModelManager::new(&state_dir, bundled.as_deref(), None));
+    let models = Arc::new(
+        ModelManager::new(&state_dir, bundled.as_deref(), None)
+            .with_engines(&args.server_dir().join("engines"), log.clone()),
+    );
     let worker_log = log_path.with_file_name("qwen.log");
     let mut command = cli::worker_command(&args.raw, &args.script.display().to_string(), python);
     command.extend(["--log".into(), worker_log.display().to_string()]);

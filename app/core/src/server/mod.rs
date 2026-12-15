@@ -4,6 +4,7 @@
 //! that it starts again when it stops. The HTTP API is the Python supervisor's, byte for byte where it can be.
 
 pub mod cli;
+pub mod engines;
 pub mod guard;
 pub mod hardware;
 pub mod hf_http;
