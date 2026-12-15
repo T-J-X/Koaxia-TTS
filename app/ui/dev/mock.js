@@ -1,0 +1,392 @@
+// Answers for every command in a preview (not staged into the exe). The state comes from the page's URL:
+// index.html?state=ready|loading|piper|offline&tab=voice|wow|health|models. tools/shot_app.js opens the page
+// this way. A command with no answer here throws, so a new command must get its preview answer with it.
+// Each cluster adds its commands' answers to ANSWERS (and server routes to ROUTES).
+//
+// Events the host emits (voice://level, voice://done, app://visibility) go through emit(); listen() hears them.
+// How a spoken line plays is set on window.__kafkaMock.speech (tools/shot_app.js sets it):
+//   'auto'    she speaks for about 1.5 s, then it is spoken (the default)
+//   'instant' spoken at once
+//   'hold'    she keeps speaking until Stop (for a screenshot while she speaks)
+
+const params = new URLSearchParams(location.search);
+export const STATES = ['ready', 'loading', 'piper', 'offline'];
+export const state = STATES.includes(params.get('state')) ? params.get('state') : 'ready';
+
+// What the health command answers in each state, checked against the Rust status logic by
+// app/core/tests/mock_health.rs (with the greeting's name as "there").
+const healthData = fetch(new URL('./health.json', import.meta.url)).then((r) => r.json());
+
+/** What the page told the host (for tools/shot_app.js to wait on and read). */
+export const log = { ready: null, links: [], windowActions: [], calls: [], speech: 'auto', spoken: [], tools: [] };
+window.__kafkaMock = log;
+
+// host::restart_server, from the page's button or the tray menu (window.__kafkaMock.trayRestart()):
+// app://server begin, then done after window.__kafkaMock.serverMs (50 ms unless set) with how it started
+// ('' when nothing could, from window.__kafkaMock.startHow).
+async function hostRestart() {
+  const action = state === 'offline' ? 'Start' : 'Restart';
+  const how = log.startHow === undefined ? 'direct' : log.startHow;
+  emit('app://server', { action, phase: 'begin' });
+  await new Promise((resolve) => setTimeout(resolve, log.serverMs === undefined ? 50 : log.serverMs));
+  emit('app://server', { action, phase: 'done', how });
+  return { action, how };
+}
+log.trayRestart = hostRestart;
+
+const APP_INFO = {
+  name: 'True Kafka TTS',
+  author: 'TJX',
+  github: 'https://github.com/T-J-X/True-Kafka-TTS',
+  app_version: '0.1.0',
+  kit_tag: 'kit-v0.13.0',
+  kit_version: 'Alpha 0.13.0',
+  port: 41729,
+  data_dir: '%LOCALAPPDATA%\\KafkaTTS',
+};
+
+// The registry as the preview has it.
+const registry = { playerName: 'Arthas', voiceName: 'Spoken Players Kafka', tokenKey: 'SpokenPlayers_kafka' };
+
+// What the footer says in each state (what core's bridge_summary reads from bridge.log).
+const BRIDGE = {
+  ready: { wow: 'WoW: voice loaded', last: 'Last: Kafka (21:47)' },
+  loading: { wow: 'WoW: voice loaded', last: 'Last: Kafka (21:12)' },
+  piper: { wow: 'WoW: voice loaded', last: 'Last: Backup (20:58)' },
+  offline: { wow: 'WoW: waiting', last: 'Last: none yet' },
+};
+
+// The update channel as the preview has it (HKCU UpdateChannel).
+let updateChannel = 'alpha';
+function updateInfo() {
+  const title = updateChannel === 'stable' ? 'Stable' : 'Alpha';
+  return {
+    channel: updateChannel,
+    checking: { state: 'checking', title: `Checking for updates  ·  ${title} channel`, desc: 'Asking GitHub Releases for the newest kit...' },
+    tooltip: `Check for updates (${updateChannel} channel)`,
+    check_every_ms: 30 * 60 * 1000,
+  };
+}
+
+// The WoW tab (C4): what wow_setup finds on the PC in each state (core's addon_step words for each).
+const ADDON = {
+  installed: {
+    badge: 'INSTALLED', tone: 'ok', title: 'Addon ready', button: 'ADDON PAGE',
+    text: 'Spoken Players is installed (retail, classic). Restart WoW, then pick Kafka in /sp. After you install or update the Voicepack, re-run the True Kafka TTS installer once.',
+  },
+  wow: {
+    badge: 'ADDON MISSING', tone: 'warn', title: 'Install the addon', button: 'INSTALL ADDON',
+    text: 'WoW (retail) is here, but Spoken Players is not in Interface\\AddOns yet. Install it from CurseForge (Voicepack first if you use it), then restart WoW.',
+  },
+  none: {
+    badge: 'ADDON NEEDED', tone: 'muted', title: 'Install the addon', button: 'CURSEFORGE',
+    text: 'Install Spoken Players - Chat TTS from CurseForge. Already have it? Go to step 02, and re-run True Kafka TTS after you install or update the Voicepack.',
+  },
+};
+const WOW_FOUND = {
+  ready: { addon: ADDON.installed, found: { wow_flavours: ['retail', 'classic'], addon_flavours: ['retail', 'classic'] } },
+  loading: { addon: ADDON.wow, found: { wow_flavours: ['retail'], addon_flavours: [] } },
+  piper: { addon: ADDON.installed, found: { wow_flavours: ['retail', 'classic'], addon_flavours: ['retail', 'classic'] } },
+  offline: { addon: ADDON.none, found: { wow_flavours: [], addon_flavours: [] } },
+};
+
+// The Health tab (C4): the six checks as core's evaluate() words them, passing on a healthy PC; each state
+// breaks some, so every look of a row is in the shots.
+const AGAIN = "run 'Install Kafka' from the kit again: it signs and registers the voice again";
+const THUMB = '3F9A1C27B04E58D6A2C19E7F40B35D8C6E21A09B';
+function voiceChecks(broken) {
+  const name = registry.voiceName;
+  const rows = [
+    ['64-bit SAPI registered (WoW)', `'${name}' (${registry.tokenKey})`],
+    ['Rust COM engine (kafka_sapi.dll)', 'C:\\Program Files\\KafkaTTS\\kafka_sapi.dll'],
+    ['Authenticode signature valid', 'Valid, CN=Kafka TTS Local Signing'],
+    ['Per-PC signing cert trusted', `certificate ${THUMB} in Trusted Root and Trusted Publishers`],
+    [`Windows lists '${name}'`, `as '${name}', one of 4 voices`],
+    ['WoW allowed to list voices', 'no Wine key'],
+  ];
+  const checks = rows.map(([label, detail], i) => (broken[i]
+    ? { label, level: 'problem', detail: broken[i][0], fix: broken[i][1] }
+    : { label, level: 'ok', detail, fix: '' }));
+  const passed = checks.filter((c) => c.level === 'ok').length;
+  const summary = passed === 6
+    ? { text: 'All 6 checks passed', tone: 'ok', passed }
+    : { text: `${passed} of 6 checks passed. Run Kafka Doctor.`, tone: 'warn', passed };
+  const arrow = '→';
+  const pipeline = `Spoken Players ${arrow} 64-bit SAPI 5 ${arrow} signed kafka_sapi.dll ${arrow} 127.0.0.1:${APP_INFO.port} (Qwen / Piper)`;
+  return { checks, summary, pipeline };
+}
+const CHECKS = {
+  ready: {},
+  loading: {},
+  piper: {
+    5: ["the registry key HKEY_CURRENT_USER\\Software\\Wine exists (some game tools add it): WoW then shows only 'enUS Male/Female'",
+      'delete that key (Kafka Doctor offers to), then restart WoW'],
+  },
+  offline: {
+    2: ['UnknownError: The certificate chain ends in a root certificate this PC does not trust. WoW keeps the voice silent', AGAIN],
+    3: [`not in LocalMachine\\Root or LocalMachine\\TrustedPublisher: certificate ${THUMB}`, AGAIN],
+  },
+};
+
+// The Models tab's and the live readout's answers in each state, made by the app's own code from what the server
+// would say (checked by app/core/tests/mock_models.rs). Answers for one model or repo fall back to the first.
+const modelsData = fetch(new URL('./models.json', import.meta.url)).then((r) => r.json());
+const models = async () => (await modelsData).answers[state];
+const pick = (map, key) => (key in map ? map[key] : Object.values(map)[0]);
+const hfMock = { repo: null, cancelled: false, reads: 0, panel: null };   // what a preview's clicks changed
+
+// Server routes: 'METHOD /path' -> (body, query) => body. Missing: the call throws.
+const ROUTES = {};
+
+// ---- Events ----
+
+const listeners = new Map();
+
+/** Sends an event to the page as the host would. */
+export function emit(event, payload) {
+  for (const handler of listeners.get(event) || []) handler(payload);
+}
+
+export function listen(event, handler) {
+  if (!listeners.has(event)) listeners.set(event, new Set());
+  listeners.get(event).add(handler);
+  return () => listeners.get(event).delete(handler);
+}
+
+// ---- The speak mode ----
+
+let nextSpeakId = 1;
+let speaking = null;   // { id, timer, ticks, started }
+
+function endSpeech(outcome) {
+  if (!speaking) return;
+  const { id, timer, started } = speaking;
+  clearInterval(timer);
+  speaking = null;
+  emit('voice://done', { id, secs: Math.round((performance.now() - started) / 100) / 10, outcome });
+}
+
+function startSpeech(text) {
+  endSpeech('stopped');
+  const id = nextSpeakId++;
+  log.spoken.push(text);
+  const mode = log.speech;
+  const me = { id, ticks: 0, started: performance.now(), timer: 0 };
+  speaking = me;
+  // After 'speak' has answered, as the host's thread does.
+  setTimeout(() => {
+    if (speaking !== me) return;
+    if (mode === 'instant') {
+      endSpeech('spoken');
+      return;
+    }
+    me.timer = setInterval(() => {
+      me.ticks += 1;
+      const level = mode === 'hold' ? 0.62 : 0.3 + 0.6 * Math.abs(Math.sin(me.ticks * 0.7));
+      emit('voice://level', { id, level });
+      if (mode !== 'hold' && me.ticks >= 23) endSpeech('spoken');
+    }, 65);
+  }, 10);
+  return { id };
+}
+
+// The name as core's clean_player_name leaves it, near enough for a preview.
+function cleanName(raw) {
+  return String(raw).replace(/[‘’‚‛´`]/g, "'")
+    .replace(/\{[^}]*\}|\[[^\]]*\]|<[^>]*>/g, ' ')
+    .replace(/[\x00-\x1F\x7F{}[\]<>"]/g, '') // eslint-disable-line no-control-regex
+    .replace(/\s+/g, ' ').trim().slice(0, 24).trim();
+}
+
+const ANSWERS = {
+  app_info: () => APP_INFO,
+  async health({ who }) {
+    const data = await healthData;
+    const s = data.states[state];
+    const name = String(who || '').trim() || data.who;
+    const status = { ...s.status, greeting: s.status.greeting.replace(`Hi ${data.who},`, `Hi ${name},`) };
+    return { status, health: s.health };
+  },
+  ui_ready({ report }) {
+    log.ready = report;
+    return null;
+  },
+  open_link({ url }) {
+    log.links.push(url);
+    return null;
+  },
+  // The host's life (C2): Restart, Quit, the tray, and the tray menu window (tray.html?mode=menu|confirm).
+  // As host::restart_server: app://server begin, then done with how it started ('' when nothing could).
+  restart_server: () => hostRestart(),
+  quit_app({ confirmed }) {
+    log.windowActions.push(confirmed ? 'quit-confirmed' : 'quit');
+    return { asked: false };
+  },
+  hide_to_tray() {
+    log.windowActions.push('hide-to-tray');
+    return null;
+  },
+  // ?visible=hidden: as the exe started with --minimized, before the tray shows the window.
+  app_visibility: () => (params.get('visible') === 'hidden' ? 'hidden' : 'shown'),
+  async tray_state() {
+    const s = (await healthData).states[state];
+    const online = state !== 'offline';
+    const items = [
+      ['open', 'Open True Kafka TTS'], ['test_voice', 'Test voice'],
+      ['server', online ? 'Restart server' : 'Start server'], ['free_vram', 'Free VRAM now'],
+      ['check_updates', 'Check for updates'], ['doctor', 'Run Kafka Doctor'], ['logs', 'Open logs folder'],
+      ['quit', 'Quit True Kafka TTS'],
+    ].map(([id, label]) => ({ id, label, strong: id === 'open', rule_before: id === 'quit' }));
+    return {
+      mode: params.get('mode') === 'confirm' ? 'confirm' : 'menu',
+      header: `TRUE KAFKA TTS  \u00B7  ${APP_INFO.kit_version.toUpperCase()}`,
+      colour: s.status.colour,
+      state_line: s.status.state_line,
+      items,
+    };
+  },
+  tray_layout({ width, height }) {
+    log.tray = { width, height };
+    return null;
+  },
+  tray_action({ id }) {
+    log.windowActions.push(`tray:${id}`);
+    return null;
+  },
+  tray_hide() {
+    log.windowActions.push('tray-hide');
+    return null;
+  },
+  server_call({ method, path, body }) {
+    if (state === 'offline') throw new Error('the server is not reachable: connection refused');
+    const [route, query = ''] = String(path).split('?');
+    const handler = ROUTES[`${String(method).toUpperCase()} ${route}`];
+    if (!handler) throw new Error(`mock: no answer for server_call ${method} ${path}`);
+    return { status: 200, body: handler(body, new URLSearchParams(query)) };
+  },
+
+  // The Voice tab and the frame (C3).
+  voice_info: () => ({ player_name: registry.playerName, voice_name: registry.voiceName, token_key: registry.tokenKey }),
+  set_player_name({ name }) {
+    registry.playerName = cleanName(name);
+    return { name: registry.playerName };
+  },
+  speak({ text }) {
+    const line = String(text || '').trim();
+    if (!line) throw new Error('there is nothing to say');
+    return startSpeech(line);
+  },
+  stop_speaking() {
+    const was = Boolean(speaking);
+    endSpeech('stopped');
+    return was;
+  },
+  bridge_summary: () => BRIDGE[state],
+
+  // The update check (C6). index.html?update=ready shows an update on the check at start; a check by hand
+  // says "up to date" (or ready / failed with ?update=ready|failed). Words as kafka_app_core::update has them.
+  update_info: () => updateInfo(),
+  set_update_channel({ channel }) {
+    updateChannel = channel === 'stable' ? 'stable' : 'alpha';
+    return updateInfo();
+  },
+  check_updates({ manual, dismissed }) {
+    const mode = params.get('update') || 'current';
+    const ch = updateChannel;
+    const tooltip = `Check for updates (${ch} channel)`;
+    if (mode === 'failed') {
+      const banner = { state: 'failed', title: 'Update check failed', desc: 'Could not read GitHub Releases just now. Try again in a moment.' };
+      return { channel: ch, banner: manual ? banner : null, available: null, tooltip, installed: APP_INFO.kit_version, failed: true };
+    }
+    if (mode === 'ready') {
+      const tag = 'kit-v0.13.1';
+      const show = manual || dismissed !== tag;
+      const banner = {
+        state: 'ready',
+        title: 'Update ready  ·  Alpha 0.13.1',
+        desc: `You have ${APP_INFO.kit_version}. A fast update from the ${ch} channel keeps your voice model and settings.`,
+      };
+      return { channel: ch, banner: show ? banner : null, available: tag, tooltip: 'Update ready: Alpha 0.13.1 (click to see it)', installed: APP_INFO.kit_version, failed: false };
+    }
+    const banner = { state: 'current', title: `Up to date  ·  ${APP_INFO.kit_version}`, desc: `Nothing newer is ready on the ${ch} channel.` };
+    return { channel: ch, banner: manual ? banner : null, available: null, tooltip, installed: APP_INFO.kit_version, failed: false };
+  },
+  download_update() {
+    log.windowActions.push('download_update');
+    return null;
+  },
+  open_guide: () => null,
+
+  // The WoW and Health tabs (C4).
+  wow_setup: () => ({
+    ...WOW_FOUND[state],
+    voice_name: registry.voiceName,
+    pick_text: `Type /sp in WoW chat and select '${registry.voiceName}'. It is also under Esc > Options > Accessibility > Text to Speech.`,
+  }),
+  edit_lexicon() {
+    log.tools.push('lexicon');
+    return null;
+  },
+  voice_checks: () => voiceChecks(CHECKS[state]),
+  run_tool({ tool }) {
+    if (!['doctor', 'console', 'logs', 'simulate'].includes(tool)) throw new Error(`unknown tool ${tool}`);
+    log.tools.push(tool);
+    return null;
+  },
+
+  // The Models tab and the live readout (C5).
+  // The cards stay as a Use or a Remove left them (the server's list after it), as the server's would.
+  models_panel: async () => hfMock.panel || (await models()).models_panel,
+  async model_use({ id }) {
+    const answer = pick((await models()).model_use, id);
+    if (answer.panel) hfMock.panel = answer.panel;
+    return answer;
+  },
+  async model_remove({ id }) {
+    const answer = pick((await models()).model_remove, id);
+    if (answer.panel) hfMock.panel = answer.panel;
+    return answer;
+  },
+  voice_settings: async () => (await models()).voice_settings,
+  set_stability: async ({ preset }) => pick((await models()).set_stability, preset),
+  set_idle_unload: async ({ minutes }) => pick((await models()).set_idle_unload, String(minutes)),
+  free_vram: async () => (await models()).free_vram,
+  hardware_line: async () => (await models()).hardware_line,
+  hf_search: async () => (await models()).hf_search,
+  hf_view: async () => (await models()).hf_search.view,
+  async hf_download({ repo }) {
+    const a = await models();
+    const answer = pick(a.hf_download, repo);
+    if (answer.downloading) Object.assign(hfMock, { repo: Object.keys(a.hf_done)[0], cancelled: false, reads: 0 });
+    return answer;
+  },
+  // A download a preview started runs for three reads (Cancel can be pressed), then finishes or is cancelled.
+  async hf_status() {
+    const a = await models();
+    if (!hfMock.repo) return a.hf_status;
+    if (!hfMock.cancelled && hfMock.reads++ < 3) return pick(a.hf_running, hfMock.repo);
+    const ended = pick(hfMock.cancelled ? a.hf_cancelled : a.hf_done, hfMock.repo);
+    hfMock.repo = null;
+    return ended;
+  },
+  hf_cancel() {
+    hfMock.cancelled = Boolean(hfMock.repo);
+    return { cancelled: hfMock.cancelled };
+  },
+  hf_use: async ({ id }) => pick((await models()).hf_use, id),
+  system_stats: async () => (await models()).system_stats,
+  system_stats_pause: () => null,
+};
+
+export async function answer(cmd, args) {
+  const handler = ANSWERS[cmd];
+  if (!handler) throw new Error(`mock: no answer for command ${cmd}`);
+  log.calls.push(cmd);
+  // Commands answer asynchronously in the app too.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  return handler(args || {});
+}
+
+export function windowAction(action) {
+  log.windowActions.push(action);
+}

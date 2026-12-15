@@ -6,7 +6,6 @@ POST, and could read the last chat line from /health.
 """
 import http.client
 import json
-import sys
 import threading
 from pathlib import Path
 
@@ -17,8 +16,8 @@ from kafkatts.backends import StubBackend
 from kafkatts import guard
 from kafkatts.guard import from_browser, health_for_page, is_loopback_host, refusal, refusal_to_log, without_paths
 from kafkatts.httpd import Service, make_server
-from kafkatts.supervisor import PiperFallback, Supervisor, Worker, make_supervisor_server
 from kafkatts.textnorm import LexiconFile
+from supervisors import wait_for
 
 LEXICON = Path(__file__).resolve().parents[1] / "lexicon.txt"
 JSON = {"Content-Type": "application/json"}
@@ -90,15 +89,19 @@ def call(port, method, path, body=None, headers=None):
 
 
 @pytest.fixture()
-def supervisor_port(tmp_path):
-    worker = Worker([sys.executable, "-c", "pass"])  # never started: /health reports it is not up yet
-    sup = Supervisor(worker, PiperFallback(None), LexiconFile(tmp_path / "lexicon.txt"))
-    sup.last_line = {"voice": "piper", "at": 0, "text": "whisper: meet me at the bank"}
-    server = make_supervisor_server(sup, "127.0.0.1", 0)
-    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
-    yield server.server_address[1]
-    server.shutdown()
-    server.server_close()
+def supervisor_port(supervisors, supervisor_kind):
+    """A supervisor (Python or Rust) with no voice up, whose last line was a whisper."""
+    if supervisor_kind == "python":
+        sup = supervisors(start_worker=False)  # never started: /health reports it is not up yet
+        sup.sup.last_line = {"voice": "piper", "at": 0, "text": "whisper: meet me at the bank"}
+        return sup.port
+    # The Rust one starts its worker: one that says a single line and exits, not started again for minutes
+    sup = supervisors(fake_worker="one-line", timings={"poll": 0.2, "restart_again": 600, "restart_first": 600})
+    wait_for(lambda: (sup.health() or {}).get("voice") == "qwen", 30, "the worker ready")
+    status, _, _ = call(sup.port, "POST", "/speak", json.dumps({"text": "whisper: meet me at the bank"}).encode(), JSON)
+    assert status == 200
+    wait_for(lambda: (sup.health() or {}).get("voice") == "none", 30, "the worker gone")
+    return sup.port
 
 
 def test_the_supervisor_turns_pages_away(supervisor_port):

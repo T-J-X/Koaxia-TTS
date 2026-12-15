@@ -1,0 +1,270 @@
+//! The previews' answers for the Models tab and the live readout (`app/ui/dev/models.json`, used by
+//! `dev/mock.js` and `tools/shot_app.js`) must be what the app itself makes of the same server answers.
+//! `KAFKA_UPDATE_MOCK=1 cargo test -p kafka_app_core --test mock_models` writes them.
+
+use std::fs;
+use std::path::Path;
+
+use kafka_app_core::models::{self, Answer, HfSearch, IDLE_CHIPS, STABILITY_PRESETS};
+use kafka_app_core::sysstats::{self, GpuReading};
+use serde_json::{Map, Value, json};
+
+const STATES: [&str; 4] = ["ready", "loading", "piper", "offline"];
+
+fn answer(v: &Value) -> Answer {
+    if v.is_null() {
+        Answer::no_answer("connection refused")
+    } else {
+        Answer::reply(200, v.clone())
+    }
+}
+
+fn to(v: impl serde::Serialize) -> Value {
+    serde_json::to_value(v).unwrap()
+}
+
+/// What each command answers in one state, from what the server says in it.
+fn answers(server: &Value, health: Option<&Value>, last_list: &Value) -> Value {
+    let online = !server["models"].is_null();
+    let active_id = models::active_id(health);
+    let list = &server["models"]["models"];
+    let mut out = Map::new();
+
+    // Offline, the tab shows the last list it read: the previews' ready list.
+    let panel = if online {
+        let state = health
+            .and_then(|h| h.get("state"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        models::models_panel_in(Some(list), state)
+    } else {
+        models::models_offline(Some(last_list))
+    };
+    out.insert("models_panel".into(), to(panel));
+
+    // A card's button: the server switches (its list then has that model active), or Remove deletes it.
+    let (mut uses, mut removes) = (Map::new(), Map::new());
+    let ids: Vec<String> = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| m["id"].as_str().unwrap().to_string())
+        .collect();
+    for id in &ids {
+        let id = id.as_str();
+        let reply = |f: &dyn Fn(&mut Value)| {
+            if !online {
+                return Answer::no_answer("connection refused");
+            }
+            let mut l = list.clone();
+            for m in l.as_array_mut().unwrap() {
+                f(m);
+            }
+            Answer::reply(200, json!({"ok": true, "action": "switched", "model": id, "models": l}))
+        };
+        let switched = reply(&|m| {
+            let me = m["id"] == id;
+            m["active"] = json!(me);
+            if me {
+                m["installed"] = json!(true);
+                m["can_delete"] = json!(false);
+            }
+        });
+        uses.insert(id.into(), to(models::model_switched(&switched)));
+        let removed = reply(&|m| {
+            if m["id"] == id {
+                m["installed"] = json!(false);
+                m["can_delete"] = json!(false);
+            }
+        });
+        removes.insert(id.into(), to(models::model_removed(&removed)));
+    }
+    out.insert("model_use".into(), Value::Object(uses));
+    out.insert("model_remove".into(), Value::Object(removes));
+
+    let vs = &server["voice_settings"];
+    out.insert(
+        "voice_settings".into(),
+        to(if online {
+            models::voice_settings_view(Some(vs))
+        } else {
+            models::voice_settings_offline()
+        }),
+    );
+    let set = |change: &Value| {
+        let mut body = vs.clone();
+        if !online {
+            return Answer::no_answer("connection refused");
+        }
+        for (k, v) in change.as_object().unwrap() {
+            body[k] = v.clone();
+        }
+        body["ok"] = json!(true);
+        body["restarting"] = json!(change.get("consistency").is_some());
+        body["resting"] = json!(false);
+        Answer::reply(200, body)
+    };
+    let mut stab = Map::new();
+    for (p, _, _) in STABILITY_PRESETS {
+        stab.insert(
+            p.into(),
+            to(models::stability_set(&set(&json!({"consistency": p})), Some(vs))),
+        );
+    }
+    out.insert("set_stability".into(), Value::Object(stab));
+    let mut idle = Map::new();
+    for (m, _, _) in IDLE_CHIPS {
+        idle.insert(
+            m.to_string(),
+            to(models::idle_set(&set(&json!({"idle_unload_minutes": m})), Some(vs))),
+        );
+    }
+    out.insert("set_idle_unload".into(), Value::Object(idle));
+    let unloaded = if online {
+        json!({"ok": true, "state": "unloaded", "ended_pid": 4242})
+    } else {
+        Value::Null
+    };
+    out.insert("free_vram".into(), to(models::vram_freed(&answer(&unloaded))));
+    out.insert(
+        "hardware_line".into(),
+        to(models::hardware_line(online.then_some(&server["hardware"]))),
+    );
+
+    // Find more voices: the search, a download of the first row that can be downloaded (the mock answers it for
+    // any row), while it runs, its end or its cancel, and Use.
+    let mut hf = HfSearch::default();
+    out.insert(
+        "hf_search".into(),
+        to(hf.searched(&answer(&server["hf_search"]), &active_id)),
+    );
+    let status = answer(&server["hf_status"]);
+    out.insert("hf_status".into(), to(hf.clone().status(&status, &active_id)));
+    let (mut started, mut running, mut done, mut cancelled) = (Map::new(), Map::new(), Map::new(), Map::new());
+    let repos: Vec<String> = server["hf_search"]["results"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| models::hf_action(r, &active_id).kind == models::ActionKind::Download)
+        .map(|r| r["repo"].as_str().unwrap().to_string())
+        .take(1)
+        .collect();
+    for repo in &repos {
+        let mut h = hf.clone();
+        // A server may refuse (`server.<state>.hf_download`: its code and body), as one busy with a download.
+        if let Some(refusal) = server.get("hf_download") {
+            let code = refusal["code"].as_u64().unwrap() as u16;
+            started.insert(
+                repo.clone(),
+                to(h.download_started(&Answer::reply(code, refusal["body"].clone()), &active_id)),
+            );
+            continue;
+        }
+        let ok = json!({"ok": true, "repo": repo, "status": format!("Downloading {repo}...")});
+        started.insert(repo.clone(), to(h.download_started(&answer(&ok), &active_id)));
+        let ended = |error: &str| {
+            let mut body = server["hf_status"].clone();
+            body["downloading"] = json!(false);
+            body["error"] = json!(error);
+            if error.is_empty() {
+                body["installed_hf"].as_array_mut().unwrap().push(json!({"repo": repo}));
+            }
+            body
+        };
+        let mut body = server["hf_status"].clone();
+        body["downloading"] = json!(true);
+        body["repo"] = json!(repo);
+        body["pct"] = json!(37);
+        body["status"] = json!("Downloading model.safetensors");
+        running.insert(repo.clone(), to(h.clone().status(&answer(&body), &active_id)));
+        done.insert(repo.clone(), to(h.clone().status(&answer(&ended("")), &active_id)));
+        cancelled.insert(repo.clone(), to(h.status(&answer(&ended("cancelled")), &active_id)));
+    }
+    if !online {
+        started.insert(
+            "*".into(),
+            to(hf.clone().download_started(&Answer::no_answer("refused"), &active_id)),
+        );
+    }
+    out.insert("hf_download".into(), Value::Object(started));
+    out.insert("hf_running".into(), Value::Object(running));
+    out.insert("hf_done".into(), Value::Object(done));
+    out.insert("hf_cancelled".into(), Value::Object(cancelled));
+    let mut uses = Map::new();
+    for r in server["hf_search"]["results"].as_array().into_iter().flatten() {
+        let id = r["local_id"].as_str().unwrap();
+        let ok = json!({"ok": true, "action": "switched", "model": id});
+        uses.insert(id.into(), to(models::hf_used(&answer(&ok))));
+    }
+    out.insert("hf_use".into(), Value::Object(uses));
+
+    // The readout, from the PC's numbers and the frame's /health.
+    let s = &server["stats"];
+    let gpu = GpuReading {
+        name: s["gpu"]["name"].as_str().unwrap().into(),
+        busy_pct: s["gpu"]["busy_pct"].as_f64(),
+        used_bytes: s["gpu"]["used_bytes"].as_u64(),
+        total_bytes: s["gpu"]["total_bytes"].as_u64(),
+    };
+    out.insert(
+        "system_stats".into(),
+        to(sysstats::system_stats(s["cpu_pct"].as_f64(), Some(&gpu), health)),
+    );
+    Value::Object(out)
+}
+
+#[test]
+fn mock_models_answers_are_what_core_computes() {
+    let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui/dev");
+    let path = dev.join("models.json");
+    let mut data: Value = serde_json::from_str(&fs::read_to_string(&path).expect("ui/dev/models.json")).expect("JSON");
+    let health: Value = serde_json::from_str(&fs::read_to_string(dev.join("health.json")).unwrap()).unwrap();
+    let mut want = Map::new();
+    for state in STATES {
+        let h = &health["states"][state]["health"];
+        let last = &data["server"]["ready"]["models"]["models"];
+        want.insert(
+            state.into(),
+            answers(&data["server"][state], (!h.is_null()).then_some(h), last),
+        );
+    }
+    let want = Value::Object(want);
+    if std::env::var_os("KAFKA_UPDATE_MOCK").is_some() {
+        data["answers"] = want;
+        fs::write(&path, write(&data)).unwrap();
+        return;
+    }
+    for state in STATES {
+        assert!(
+            data["answers"][state] == want[state],
+            "ui/dev/models.json's {state} answers are not what core computes: \
+             run KAFKA_UPDATE_MOCK=1 cargo test -p kafka_app_core --test mock_models"
+        );
+    }
+}
+
+/// The file as it is kept: the server's answers indented, each command's answer on one line.
+fn write(data: &Value) -> String {
+    let line = |v: &Value| serde_json::to_string(v).unwrap();
+    let mut out = format!("{{\n \"_about\": {},\n \"server\": {{\n", line(&data["_about"]));
+    let server: Vec<String> = STATES
+        .iter()
+        .map(|s| format!("  \"{s}\": {}", line(&data["server"][s])))
+        .collect();
+    out += &server.join(",\n");
+    out += "\n },\n \"answers\": {\n";
+    let answers: Vec<String> = STATES
+        .iter()
+        .map(|s| {
+            let cmds: Vec<String> = data["answers"][s]
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(k, v)| format!("   \"{k}\": {}", line(v)))
+                .collect();
+            format!("  \"{s}\": {{\n{}\n  }}", cmds.join(",\n"))
+        })
+        .collect();
+    out += &answers.join(",\n");
+    out + "\n }\n}\n"
+}

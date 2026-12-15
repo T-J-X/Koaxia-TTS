@@ -798,7 +798,7 @@
       </div>
 
       <div class="pane-main">
-        <p class="kicker">POWERED BY QWEN 1.7B TTS &middot; CUSTOM RUST SAPI-5 BRIDGE</p>
+        <p class="kicker">POWERED BY QWEN3-TTS 1.7B &middot; CUSTOM RUST SAPI-5 BRIDGE</p>
         <h1 class="title">TRUE KAFKA TTS</h1>
         <div class="wave-rule" aria-hidden="true">
           <div class="bar-line"></div>
@@ -942,7 +942,7 @@
       <li class="card glass">
         <div class="step-num" aria-hidden="true">02</div>
         <h3>Voicepack &amp; New Installs</h3>
-        <p>Using the <a href="https://spokenplayers.sahnet.ee" target="_blank" rel="noopener">Spoken Players Voicepack</a> for other races? Install it <em>before</em> True Kafka TTS &mdash; and if you ever do a fresh install or update of the Voicepack later, simply re-run <strong>True Kafka TTS</strong> once after so Kafka stays registered.</p>
+        <p>Using the <a href="https://spokenplayers.sahnet.ee" target="_blank" rel="noopener">Spoken Players Voicepack</a> for other races? Install it <em>before</em> True Kafka TTS &mdash; and if you ever do a fresh install or update of the Voicepack later, simply re-run the <strong>True Kafka TTS</strong> installer once after so Kafka stays registered.</p>
       </li>
       <li class="card glass">
         <div class="step-num" aria-hidden="true">03</div>
@@ -1024,7 +1024,7 @@
           <text class="t-title t-cyan" x="626" y="84" font-size="12.5" text-anchor="middle">1. QWEN3-TTS 1.7B</text>
           <text x="626" y="105" font-size="10" text-anchor="middle">NVIDIA GPU (CUDA Graphs)</text>
           <text class="t-muted" x="626" y="124" font-size="10" text-anchor="middle">True Kafka voice (~150 ms)</text>
-          <text class="t-green" x="626" y="147" font-size="10" font-weight="700" text-anchor="middle">TRAY: GREEN</text>
+          <text class="t-green" x="626" y="147" font-size="10" font-weight="700" text-anchor="middle">TRAY: READY</text>
           <g class="badge"><rect x="660" y="49" width="52" height="18" rx="9" fill="#1B2350" stroke="#9BA8FF"/><text x="686" y="61.5" font-size="8.5" text-anchor="middle" fill="#DDE3FF">ACTIVE</text></g>
         </g>
         <g class="tier" data-tier="piper">
@@ -1092,7 +1092,7 @@
           <text class="t-title t-cyan" x="192" y="361" font-size="13" text-anchor="middle">1. QWEN3-TTS 1.7B</text>
           <text x="192" y="380" font-size="10.5" text-anchor="middle">NVIDIA GPU (CUDA Graphs)</text>
           <text class="t-muted" x="192" y="397" font-size="10.5" text-anchor="middle">True Kafka voice (~150 ms)</text>
-          <text class="t-green" x="192" y="414" font-size="10.5" font-weight="700" text-anchor="middle">TRAY: GREEN</text>
+          <text class="t-green" x="192" y="414" font-size="10.5" font-weight="700" text-anchor="middle">TRAY: READY</text>
           <g class="badge"><rect x="278" y="329" width="54" height="18" rx="9" fill="#1B2350" stroke="#9BA8FF"/><text x="305" y="341.5" font-size="9" text-anchor="middle" fill="#DDE3FF">ACTIVE</text></g>
         </g>
         <g class="tier" data-tier="piper">
@@ -1143,18 +1143,29 @@
     <div class="grid-2">
       <div class="card glass">
         <h3>Per-PC Authenticode Signing</h3>
-        <p>WoW silently mutes unsigned SAPI engines. During install, True Kafka TTS creates a unique RSA-3072 SHA-256 certificate for <em>this PC only</em>, trusts it in <strong>Trusted Root</strong> and <strong>Trusted Publishers</strong>, signs <code>kafka_sapi.dll</code> and all 6 PowerShell helper scripts, then <strong>deletes the private key immediately</strong>.</p>
+        <p>WoW silently mutes unsigned SAPI engines. During install, True Kafka TTS creates a unique RSA-3072 SHA-256 certificate for <em>this PC only</em>, trusts it in <strong>Trusted Root</strong> and <strong>Trusted Publishers</strong>, signs <code>kafka_sapi.dll</code>, the app (<code>True Kafka TTS.exe</code>) and the PowerShell helper scripts, then <strong>deletes the private key immediately</strong>.</p>
       </div>
       <div class="card glass">
         <h3>Starts at Logon, Waits in the Tray</h3>
-        <p>When you sign in to Windows, <strong>True Kafka TTS</strong> starts hidden in the tray and makes sure the voice server is running (Piper is ready in &lt;1 s while the GPU model warms up). Kafka's avatar icon sits by your clock: <strong>Red</strong> when offline, <strong>Amber</strong> for Piper fallback, and <strong>Green-Blue-Purple</strong> when the full neural voice is live. <strong>Quiet mode</strong> is on by default so Windows never spams popups (toggle anytime from the right-click menu).</p>
+        <p>When you sign in to Windows, <strong>True Kafka TTS</strong> starts hidden in the tray and makes sure the TTS server is running (Piper is ready in &lt;1 s while the GPU model warms up). Kafka's avatar icon sits by your clock: <strong>Red</strong> when offline, <strong>Amber</strong> for Piper fallback, and <strong>Blue-violet</strong> when the full neural voice is live. The scheduled task <strong>KafkaTTS Tray</strong> runs <code>True Kafka TTS.exe --minimized</code>; the server's task (<strong>KafkaTTS Server</strong>) has no trigger and only runs on demand.</p>
       </div>
     </div>
 
     <div class="card glass stack">
       <h3>One App: True Kafka TTS Is the Window and the Tray Icon</h3>
-      <p><strong>True Kafka TTS</strong> is <strong>one app</strong>: its main window and its tray icon by the clock are the same program (there is no separate tray program). Click the tray icon or the <strong>True Kafka TTS</strong> Start menu entry to open it; opening it also starts the voice server if it is not running. In its window you can test any sentence live through the real Rust SAPI bridge (<code>Enter</code> to speak, <code>Up</code> arrow to recall your last line, <code>Esc</code> to stop), change your greeting name without admin prompts, copy <code>/sp</code> in one click, pick and download voice models, and inspect all 6 live Windows SAPI &amp; certificate trust checks.</p>
-      <p>Closing the window with <strong>X</strong> only hides it to the tray; Kafka keeps talking. Right-click the tray icon for the menu. <strong>Quit True Kafka TTS</strong> exits the app <em>and</em> stops the voice server, the model worker and Piper: nothing is left in Task Manager and the VRAM is freed. WoW then uses the backup voice until you open True Kafka TTS again. If WoW is running, the app asks once before quitting (tick <strong>Don't ask again</strong> to skip that question next time).</p>
+      <p><strong>True Kafka TTS</strong> is <strong>one app</strong>: its main window and its tray icon by the clock are the same program (there is no separate tray program). Since <strong>Alpha 0.13.0</strong> it is <code>True Kafka TTS.exe</code>, a native Rust program (Tauri 2) whose window is drawn by Microsoft Edge WebView2; it replaces the old PowerShell window with the same four tabs (<strong>Voice</strong>, <strong>WoW</strong>, <strong>Health</strong>, <strong>Models</strong>) and the same look. Left-click the tray icon or the <strong>True Kafka TTS</strong> Start menu entry (<strong>Kafka voice</strong> folder) to open it; opening it also starts the TTS server if it is not running. In its window you can test any sentence live through the real Rust SAPI bridge (<code>Enter</code> to speak, <code>Up</code> arrow to recall your last line, <code>Esc</code> to stop), change your greeting name without admin prompts, copy <code>/sp</code> in one click, pick and download voice models, and inspect all 6 live Windows SAPI &amp; certificate trust checks.</p>
+      <p>Closing the window with <strong>X</strong> only hides it to the tray; Kafka keeps talking. Right-click the tray icon for the menu: <strong>Open</strong>, <strong>Test voice</strong>, <strong>Start/Restart server</strong>, <strong>Free VRAM now</strong>, <strong>Check for updates</strong>, <strong>Run Kafka Doctor</strong>, <strong>Open logs folder</strong> and <strong>Quit True Kafka TTS</strong>. Quit exits the app <em>and</em> stops the TTS server and the model worker: nothing is left in Task Manager and the VRAM is freed. Until you open True Kafka TTS again nothing starts the TTS server, so WoW uses the backup voice. If WoW is running, the app asks before quitting (tick <strong>Don't ask again</strong> to skip that question next time).</p>
+    </div>
+
+    <div class="grid-2 stack">
+      <div class="card glass">
+        <h3>Updates, Built In</h3>
+        <p>The app checks GitHub Releases at start, every 30 minutes while its window is visible, and when you ask (the download-arrow button at the top right, or <strong>Check for updates</strong> in the tray menu). A banner says <strong>Update ready</strong>, <strong>Up to date</strong> or <strong>Update check failed</strong>. The <strong>ALPHA / STABLE</strong> button switches the channel (Alpha includes pre-releases). <strong>Download update</strong> runs the one-line installer in its own window, and its installer closes the app first. <strong>&times;</strong> hides an update banner until you next check by hand.</p>
+      </div>
+      <div class="card glass">
+        <h3>Clean Reinstall &amp; WebView2</h3>
+        <p>Every install and update first closes True Kafka TTS, then removes what earlier kits left (found by task name, process and shortcut name): the old PowerShell window and Python tray, the server, both scheduled tasks, old shortcuts, the voice's registration (made fresh) and the old code. It <strong>keeps</strong> your downloaded voice models, your name and settings, your <code>lexicon.txt</code> edits and the logs. The window needs the <strong>Microsoft Edge WebView2 Runtime</strong> (built into Windows 11 and most Windows 10 PCs); if it is missing the installer offers it. The voice in WoW works without it; <a href="https://go.microsoft.com/fwlink/p/?LinkId=2124703" target="_blank" rel="noopener">install the runtime</a> and open True Kafka TTS again.</p>
+      </div>
     </div>
 
     <div class="tier-list">
@@ -1202,13 +1213,14 @@
       </div>
       <div class="card glass">
         <h3>Kafka Doctor &amp; Logs</h3>
-        <p>Right-click Kafka's tray icon &rarr; <strong>Run Kafka Doctor</strong> to verify SAPI registration, Authenticode trust, Wine key removal, GPU/PyTorch, and write <code>KafkaDoctor.txt</code> on Desktop.</p>
+        <p>Right-click Kafka's tray icon &rarr; <strong>Run Kafka Doctor</strong> to verify SAPI registration, Authenticode trust, Wine key removal, GPU/PyTorch, and write <code>KafkaDoctor.txt</code> on Desktop. The logs (<code>app.log</code>, <code>server.log</code>, <code>qwen.log</code>, <code>bridge.log</code>, <code>start.log</code>) are in:</p>
         <div class="cmd">
           <code class="cmd-text">%LOCALAPPDATA%\KafkaTTS</code>
           <button class="btn btn-accent" type="button" data-copy="%LOCALAPPDATA%\KafkaTTS" aria-label="Copy the KafkaTTS folder path">COPY</button>
         </div>
       </div>
     </div>
+    <p>To check what WoW does with the voice without the game, open True Kafka TTS &rarr; <strong>Health</strong> &rarr; <strong>Simulate WoW</strong>. Or paste this into PowerShell:</p>
     <div class="cmd glass">
       <span class="cmd-label">WoW simulator</span>
       <code class="cmd-text">powershell -ExecutionPolicy Bypass -File "C:\Program Files\KafkaTTS\simulate-wow.ps1"</code>
@@ -1225,7 +1237,7 @@
     <div class="grid-2">
       <div class="card glass">
         <h3>Find More Voices (Hugging Face)</h3>
-        <p>Open True Kafka TTS &rarr; <strong>Models</strong> &rarr; <strong>Find more voices</strong> to search Hugging Face for text-to-speech models. The panel shows your GPU, VRAM, CPU and RAM, and gives every result a fit badge: <strong>Runs great</strong>, <strong>Runs</strong> or <strong>Too big</strong>. Downloads show their progress and can be cancelled at any time.</p>
+        <p>Open True Kafka TTS &rarr; <strong>Models</strong> &rarr; <strong>Find more voices</strong> to search Hugging Face for text-to-speech models. The panel shows your GPU, VRAM, CPU and RAM, and gives every result a fit badge: <strong>Runs great</strong>, <strong>Runs</strong>, <strong>Too big</strong> or <strong>Needs login</strong>. Downloads show their progress and can be cancelled at any time.</p>
       </div>
       <div class="card glass">
         <h3>What Can Be Used</h3>

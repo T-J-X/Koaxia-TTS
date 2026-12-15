@@ -26,13 +26,21 @@
   signing only, trusted here, its private key deleted at once (as the Spoken Players voicepack
   does). Uninstall removes it.
 
-  The server: a scheduled task "KafkaTTS Server" starts it at logon, hidden, for the user who
-  plays, and it loads and warms the model before WoW starts. The voice also starts that task itself
-  if a line finds the server down. While Kafka's real voice (Qwen3-TTS on the GPU) cannot answer (it
+  The server: the app starts it (hidden, for the user who plays) and keeps it running. A scheduled
+  task "KafkaTTS Server" with no trigger of its own is what the voice starts when a line finds the
+  server down, and what the installer and Kafka Doctor start. While Kafka's real voice (Qwen3-TTS on the GPU) cannot answer (it
   loads, or failed), the server speaks with Kafka's Piper voice on the CPU (piper\).
 
-  The tray icon: a scheduled task "KafkaTTS Tray" starts kafka_tray.py at logon (pythonw: no
-  window). It shows whether the server is ready, who spoke WoW's last line, and the voice checks.
+  The app: True Kafka TTS.exe (Rust, with a WebView2 window), copied and signed like the DLL. A
+  scheduled task "KafkaTTS Tray" starts it at logon, hidden in the tray (--minimized); it starts the
+  server and keeps it running. It needs the Evergreen WebView2 Runtime: when the PC lacks it, the
+  install offers Microsoft's setup for it.
+
+  A clean reinstall: before anything is copied, everything earlier kits left is found by task name,
+  process command line and shortcut name (never by a path an earlier kit wrote) and removed: the app
+  (asked to close first), the server and its worker, the old tray, both tasks, every kit shortcut, the
+  voice's registration, the quit flag, and the old code in the install folder. The voice models, the
+  player's settings, server\lexicon.txt edits and the logs stay.
 
   At the end the install proves itself: the voice checks (signed and Valid, the certificate trusted,
   the voice registered where 64-bit WoW reads it and listed by Windows) stop it with the fix if one
@@ -77,6 +85,8 @@ $Kit = Split-Path $PSScriptRoot -Parent
 if (-not $InstallDir) { $InstallDir = Join-Path $env:ProgramFiles 'KafkaTTS' }
 $InstallDir = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
 if (-not $User) { $User = Get-PlayingUser }
+$PlayerName = Get-CleanPlayerName $PlayerName   # as the app keeps it (no quotes, no markup)
+if (-not $PlayerName) { $PlayerName = 'Louie' }
 
 Disable-QuickEdit
 try { $Host.UI.RawUI.WindowTitle = 'True Kafka TTS by TJX - working, do not close this window' } catch { }
@@ -88,7 +98,6 @@ if (-not $owned) { throw 'The Kafka installer is already running in another wind
 # Install.cmd keeps this window open after the end (-NoExit), so the mutex must be let go however the
 # script ends, or a second run after a failure would stop with "already running in another window".
 $finished = $false
-$taskWasOn = $false
 try {
 $versionFile = Join-Path $Kit 'kit-version.txt'
 $kitVersion = if (Test-Path $versionFile) { (Get-Content $versionFile -TotalCount 1).Trim() } else { 'from the repository' }
@@ -115,17 +124,32 @@ if ($fullKit) {
 # Windows marks what comes out of a downloaded zip as from the internet, and copies keep the mark:
 # the desktop icons would ask "Do you want to run this file?" every time.
 Get-ChildItem -LiteralPath $Kit -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
-if ($Kit -ieq $InstallDir -or $Kit.StartsWith("$InstallDir\", 'OrdinalIgnoreCase') -or $InstallDir.StartsWith("$Kit\", 'OrdinalIgnoreCase')) {
-    throw "The kit was unzipped into $InstallDir. Unzip it somewhere else (Downloads is fine) and run Install Kafka from there."
+# The install folder: not a drive's root, not the kit's own folder (or inside it, or around it), and room on its
+# disk. Checked now and again after the setup menu (which can change the folder), before anything is removed.
+$checkInstallDir = {
+    if ("$InstallDir\" -eq [IO.Path]::GetPathRoot("$InstallDir\")) {
+        throw "The install folder $InstallDir is a drive's root: choose a folder of its own, such as $($InstallDir.TrimEnd('\'))\KafkaTTS."
+    }
+    # A folder the installer must not install into (a link, another account's, one with other things in it, a
+    # drive without permissions) is refused before anything is removed or changed (common.ps1)
+    $folderProblem = Get-InstallFolderProblem $InstallDir
+    if ($folderProblem) { throw "The install folder $InstallDir $folderProblem" }
+    if ($Kit -ieq $InstallDir -or $Kit.StartsWith("$InstallDir\", 'OrdinalIgnoreCase') -or $InstallDir.StartsWith("$Kit\", 'OrdinalIgnoreCase')) {
+        throw "The kit was unzipped into $InstallDir. Unzip it somewhere else (Downloads is fine) and run Install Kafka from there."
+    }
+    $drive = [IO.Path]::GetPathRoot($InstallDir)
+    $freeGB = [Math]::Floor((New-Object IO.DriveInfo $drive).AvailableFreeSpace / 1GB)
+    $needGB = if (Test-Path (Join-Path $InstallDir 'models')) { 7 } else { 13 }
+    if ($freeGB -lt $needGB) {
+        throw ("Kafka needs about $needGB GB free on $drive and there is $freeGB GB. Empty the Recycle Bin and delete the " +
+               "downloaded zip (the unzipped folder is enough), then run Install Kafka again.")
+    }
+    Write-Host "  disk: $freeGB GB free on $drive"
+    return [string]$drive
 }
-$drive = [IO.Path]::GetPathRoot($InstallDir)
+$defaultInstallDir = $InstallDir
+$drive = & $checkInstallDir
 $freeGB = [Math]::Floor((New-Object IO.DriveInfo $drive).AvailableFreeSpace / 1GB)
-$needGB = if (Test-Path (Join-Path $InstallDir 'models')) { 7 } else { 13 }
-if ($freeGB -lt $needGB) {
-    throw ("Kafka needs about $needGB GB free on $drive and there is $freeGB GB. Empty the Recycle Bin and delete the " +
-           "downloaded zip (the unzipped folder is enough), then run Install Kafka again.")
-}
-Write-Host "  disk: $freeGB GB free on $drive"
 $gpus = @(Get-NvidiaGpus)
 if ($gpus.Count -eq 0) {
     $cards = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
@@ -154,8 +178,8 @@ if ($interactiveInstall) {
     $existingVenv = Test-Path (Join-Path $InstallDir 'venv\Scripts\python.exe')
     $hasKitOffline = Test-Path (Join-Path $Kit 'wheels\torch-*.whl')
     while ($true) {
-        $modeLabel = if ($existingInstall) { 'UPGRADE existing install in place' } else { 'FRESH install' }
-        $sourceLabel = if ($hasKitOffline) { 'Offline kit (bundled Python, PyTorch, Qwen 1.7B, Piper ONNX)' } else { 'Auto-setup (downloads model & runtime automatically if needed; Piper bundled)' }
+        $modeLabel = if ($existingInstall) { 'CLEAN REINSTALL (voice models, name and lexicon kept)' } else { 'FRESH install' }
+        $sourceLabel = if ($hasKitOffline) { 'Offline kit (bundled Python, PyTorch, Qwen3-TTS 1.7B, Piper ONNX)' } else { 'Auto-setup (downloads model & runtime automatically if needed; Piper bundled)' }
         Write-GlitchBox 'TRUE KAFKA TTS // INTERACTIVE SETUP' @(
             "Mode         : $modeLabel"
             "Source       : $sourceLabel"
@@ -188,10 +212,15 @@ if ($interactiveInstall) {
             Write-Host ''
             Write-Host '  -- Customize True Kafka TTS options (press Enter to keep current) --' -ForegroundColor Cyan
             $newName = Read-Host "  Your name (how Kafka greets you) [$PlayerName]"
-            if ($newName -and $newName.Trim()) { $PlayerName = $newName.Trim() }
+            if ($newName -and (Get-CleanPlayerName $newName)) { $PlayerName = Get-CleanPlayerName $newName }
             $newDir = Read-Host "  Install directory [$InstallDir]"
             if ($newDir -and $newDir.Trim()) {
                 $InstallDir = [IO.Path]::GetFullPath($newDir.Trim()).TrimEnd('\')
+                try { [void](& $checkInstallDir) } catch {
+                    Write-Host "  $($_.Exception.Message)" -ForegroundColor Red
+                    $InstallDir = $defaultInstallDir
+                    Write-Host "  keeping $InstallDir" -ForegroundColor Yellow
+                }
             }
             $taskDefault = if ($NoTask) { 'N' } else { 'Y' }
             $taskPick = Read-GlitchChoice 'Start automatically when Windows boots? (Y/N)' @('Y', 'N') $taskDefault
@@ -199,6 +228,8 @@ if ($interactiveInstall) {
         }
     }
 }
+
+[void](& $checkInstallDir)   # the folder as chosen (the menu may have changed it), before anything is removed
 
 # ---- 1. The voice model ----------------------------------------------------------------------
 $BaseModel = 'Qwen/Qwen3-TTS-12Hz-1.7B-Base'
@@ -233,14 +264,7 @@ if ($clone) {
 }
 
 # ---- 2. Files --------------------------------------------------------------------------------
-Write-GlitchStep 2 7 'DEPLOYING RUST BRIDGE, PIPER FALLBACK & SIGNING CERTIFICATES'
-$taskWasOn = Suspend-ServerTask  # re-registered (enabled) below; enabled again if the install stops
-# A running True Kafka TTS would keep running (and showing) the old version, and opening it again would only bring
-# that one to the front: close it now (asked first, so its tray icon goes too), open it again at the end.
-$studioWasOpen = $false
-try { $studioWasOpen = Stop-VoiceStudio } catch { }
-Stop-KafkaTray    # the app's logon task, and the tray icon of kits before Alpha 0.13 (it ran from the venv)
-Stop-KafkaServer  # a running server holds files in the venv and the server folder
+Write-GlitchStep 2 7 'CLEAN REINSTALL // REMOVING EARLIER KITS, DEPLOYING THE APP, BRIDGE & PIPER'
 $dll = Find-BridgeDll -Kit $Kit
 $dllSum = Join-Path $Kit 'bridge\dist\kafka_sapi.dll.sha256'
 if ($dll -like '*\bridge\dist\kafka_sapi.dll' -and (Test-Path $dllSum)) {
@@ -250,7 +274,30 @@ if ($dll -like '*\bridge\dist\kafka_sapi.dll' -and (Test-Path $dllSum)) {
                "restore or allow kafka_sapi.dll if it is listed, or extract the zip again; then run Install Kafka again.")
     }
 }
-New-Item -ItemType Directory -Force -Path $InstallDir, (Join-Path $InstallDir 'server') | Out-Null
+# A running True Kafka TTS would keep running (and showing) the old version: it is asked to close (its exit
+# event), and opened again at the end; the old tray goes too (their speak lines hold the bridge DLL).
+$studioWasOpen = $false
+try { $studioWasOpen = Stop-VoiceStudio } catch { }
+Stop-KafkaTray
+# The bridge DLL still in use (WoW or another program speaking with the voice) would stop the copy below after the
+# clean reinstall had begun: checked now, while nothing has been removed.
+$dllTarget = Join-Path $InstallDir 'kafka_sapi.dll'
+if (Test-Path -LiteralPath $dllTarget) {
+    try { [IO.File]::Open($dllTarget, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None).Dispose() } catch {
+        # Nothing was removed: the app it closed opens again
+        if ($studioWasOpen) { try { Start-VoiceStudio $InstallDir } catch { } }
+        throw "kafka_sapi.dll is in use (WoW, or another program speaking with the voice, is still running?): close it and run Install Kafka again. Nothing was removed."
+    }
+}
+# Then whatever earlier kits left goes (common.ps1 Remove-EarlierKits).
+if (Remove-EarlierKits -InstallDir $InstallDir -User $User) { $studioWasOpen = $true }
+# A folder of the player's choosing outside Program Files: only administrators may change what runs from it (made
+# with those permissions, or given them)
+$protected = Protect-InstallFolder $InstallDir
+if ($protected -in 'made', 'changed') { Write-Host "  $InstallDir now has Program Files' permissions (administrators change it, users read and run it)" }
+# Anyone could change the venv before: Protect-InstallFolder removed it, and it is made again from the kit's packages
+if ($protected -eq 'changed') { Write-Host '  the Python environment is made again (users could change it before)' }
+New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'server') | Out-Null
 # What Voice Studio and the tray show as the installed version (Alpha 0.x.y): this kit's, or none
 if (Test-Path -LiteralPath $versionFile) { Copy-Item -LiteralPath $versionFile (Join-Path $InstallDir 'kit-version.txt') -Force }
 else { Remove-Item -LiteralPath (Join-Path $InstallDir 'kit-version.txt') -Force -ErrorAction SilentlyContinue }
@@ -277,6 +324,9 @@ if (Test-Path $lexicon) {
     Copy-Item (Join-Path $Kit 'server\lexicon.txt') $lexicon
 }
 Copy-Item (Join-Path $Kit 'server\lexicon.txt') $lexiconDefault -Force
+# The app (True Kafka TTS.exe): from the kit's app\ folder. A kit without it (one made from the repository
+# without --app) installs the voice and says so.
+$appExe = Install-AppExe -Kit $Kit -InstallDir $InstallDir
 Copy-Item -Path @('common.ps1', 'uninstall.ps1', 'test-voice.ps1', 'simulate-wow.ps1', 'Test Kafka Voice.cmd', 'doctor.ps1',
                   'Kafka Doctor.cmd', 'Uninstall.cmd', 'kafka_tray.py', 'tray-helper.ps1', 'helper-ui.ps1', 'tutorial.html' | ForEach-Object { Join-Path $PSScriptRoot $_ }) `
           -Destination $InstallDir -Force
@@ -309,12 +359,21 @@ if ($clone) {
         if ($RefText -ne $refTextTarget) { Copy-Item -LiteralPath $RefText -Destination $refTextTarget -Force }
         $RefText = $refTextTarget
     }
+    # LuxTTS clones from the kit's 4.75 s clip beside the 9.5 s one (kafkatts/luxtts.py short_reference).
+    $kitRefs = Join-Path $Kit 'refs'
+    foreach ($name in @('kafka_ref_short.wav', 'kafka_ref_short.txt')) {
+        $src = Join-Path $kitRefs $name
+        $dst = Join-Path $refsDir $name
+        if ((Test-Path -LiteralPath $src) -and ($src -ne $dst)) { Copy-Item -LiteralPath $src -Destination $dst -Force }
+    }
 }
 Write-Host "  bridge: $dll -> $dllTarget"
-$scriptsToSign = @('common.ps1', 'uninstall.ps1', 'test-voice.ps1', 'simulate-wow.ps1', 'doctor.ps1', 'tray-helper.ps1', 'helper-ui.ps1') |
-    ForEach-Object { Join-Path $InstallDir $_ }
+# The app is signed with the same certificate (Windows and antivirus see a publisher this PC trusts).
+$scriptsToSign = @(@('common.ps1', 'uninstall.ps1', 'test-voice.ps1', 'simulate-wow.ps1', 'doctor.ps1', 'tray-helper.ps1', 'helper-ui.ps1') |
+    ForEach-Object { Join-Path $InstallDir $_ })
+if ($appExe) { $scriptsToSign += $appExe }
 $thumbprint = Protect-BridgeDll -Path $dllTarget -AdditionalPaths $scriptsToSign
-Write-Host "  signed kafka_sapi.dll and $($scriptsToSign.Count) scripts, and trusted the signature on this PC only (certificate $thumbprint, private key deleted)"
+Write-Host "  signed kafka_sapi.dll and $($scriptsToSign.Count) more files (the app and the scripts), and trusted the signature on this PC only (certificate $thumbprint, private key deleted)"
 
 # ---- 3. Python, PyTorch and qwen-tts ------------------------------------------------------------
 $venv = Join-Path $InstallDir 'venv'
@@ -338,6 +397,12 @@ if (-not $SkipPython -or -not (Test-Path $venvPython)) {
         $Python = Join-Path $privatePython 'python.exe'
     } elseif (-not $Python -and $fullKit) {
         throw "the kit's Python (python\python.exe) is missing: extract the zip again and run Install Kafka again"
+    }
+    $keptPython = Join-Path $InstallDir 'python\python.exe'
+    if (-not $Python -and (Test-Path -LiteralPath $keptPython)) {
+        # A fast update (no Python in it) after the clean reinstall removed an earlier kit's venv: the kit's own
+        # Python an earlier full install copied here makes it again.
+        $Python = $keptPython
     }
     if (-not $Python) { $Python = Find-Python -AllowInstall:(-not $Yes) }
     Write-Host "  python: $Python"
@@ -448,18 +513,24 @@ Set-ItemProperty $SettingsKey -Name 'ServerPythonw' -Value $venvPythonw
 Set-ItemProperty $SettingsKey -Name 'ServerArgs' -Value ($serverArgs -join ' ')
 Set-ItemProperty $SettingsKey -Name 'ServerDir' -Value $serverDir
 Clear-AppQuitFlag -User $User   # installing is asking for the voice: a Quit before it no longer keeps it down
+# The server's task has no trigger (it starts nothing by itself), so it is registered with -NoTask too: it is
+# what start-server.cmd runs when a line finds the server down. -NoTask leaves out only the app's logon task.
+Write-GlitchStep 4 7 'REGISTERING THE TTS SERVER TASK'
+Register-ServerTask -Task $TaskName -Pythonw $venvPythonw -ServerArgs $serverArgs -WorkingDirectory $serverDir -User $User
+Clear-LoadTries -User $User   # earlier failed tries would make the new server wait before loading
 if (-not $NoTask) {
-    Write-GlitchStep 4 7 'REGISTERING THE VOICE SERVER TASK'
-    Register-ServerTask -Task $TaskName -Pythonw $venvPythonw -ServerArgs $serverArgs -WorkingDirectory $serverDir -User $User
-    Clear-LoadTries -User $User   # earlier failed tries would make the new server wait before loading
     Start-ScheduledTask -TaskName $TaskName
     Write-Host "  task '$TaskName' registered and started"
-} elseif (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
-    Enable-ScheduledTask -TaskName $TaskName | Out-Null
+} else {
+    Write-Host "  task '$TaskName' registered (on demand only)"
 }
 
 # ---- 5. The COM class and the voice token ------------------------------------------------------------
 Write-GlitchStep 5 7 "REGISTERING 64-BIT SAPI VOICE '$VoiceName'"
+# Made fresh: every earlier registration of the bridge goes first (by its CLSID). Done here, not with the rest of
+# the clean reinstall, so that an install stopped before this point leaves WoW a voice (the bridge speaks with
+# its fallback voice while the server is down).
+Remove-KitVoiceRegistration
 $classKey = "HKLM:\SOFTWARE\Classes\CLSID\$Clsid"
 Confirm-Key "$classKey\InprocServer32"
 Set-ItemProperty $classKey -Name '(default)' -Value 'Kafka TTS SAPI bridge'
@@ -526,24 +597,12 @@ foreach ($icon in @(@('Test Kafka Voice', 'Hear the Kafka voice, and type lines 
 }
 
 # True Kafka TTS in the Start menu: one app, its window and its tray icon (hidden in the tray at logon, the task
-# registered in step 6; this opens it, or brings an open one to the front). Kits before Alpha 0.13 had a separate
-# tray program and a "Voice Studio" entry: their shortcuts go.
-$studioPs1 = Join-Path $InstallDir 'helper-ui.ps1'
+# registered in step 6; this opens it, or brings an open one to the front). The shortcuts of earlier kits went in
+# step 2 (Remove-EarlierKits), by name.
 try {
-    $programs = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Kafka voice'
+    $programs = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) $StartMenuFolderName
     New-Item -ItemType Directory -Force -Path $programs | Out-Null
-    foreach ($old in 'Kafka voice tray.lnk', 'True Kafka Voice Studio.lnk') {
-        Remove-Item -LiteralPath (Join-Path $programs $old) -Force -ErrorAction SilentlyContinue
-    }
-    if (Test-Path -LiteralPath $studioPs1) {
-        $slnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $programs 'True Kafka TTS.lnk'))
-        $slnk.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $slnk.Arguments = "-STA -WindowStyle Hidden -NoProfile -ExecutionPolicy Bypass -File `"$studioPs1`""
-        $slnk.WorkingDirectory = $InstallDir
-        $slnk.Description = 'True Kafka TTS: test lines live, WoW setup, voice health and models; lives in the tray'
-        if (Test-Path -LiteralPath $appIco) { $slnk.IconLocation = "$appIco,0" }
-        $slnk.Save()
-    }
+    if ($appExe) { [void](New-AppShortcut -InstallDir $InstallDir -AppExe $appExe) }
     $guide = Join-Path $InstallDir 'tutorial.html'
     if (Test-Path -LiteralPath $guide) {
         $glnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $programs 'Kafka voice guide.lnk'))
@@ -554,6 +613,30 @@ try {
         $glnk.Save()
     }
 } catch { Write-Warning "could not add 'True Kafka TTS' to the Start menu: $($_.Exception.Message)" }
+
+# The app's window is WebView2 (built into Windows 11; most Windows 10 PCs have it from Edge). Without it the
+# app cannot show its window: the voice still works, and the install says so rather than leaving it to fail.
+$webView2 = 'not needed (no app)'
+if ($appExe) {
+    if (Test-WebView2Runtime) {
+        $webView2 = 'installed'
+    } else {
+        $getIt = $true
+        if ($interactiveInstall) {
+            Write-Host '  True Kafka TTS needs the Microsoft Edge WebView2 Runtime, which this PC does not have (a free Microsoft download, about 2 MB, then it installs itself).' -ForegroundColor Yellow
+            $getIt = (Read-GlitchChoice 'Download and install it now? (Y/N)' @('Y', 'N') 'Y') -eq 'Y'
+        }
+        $why = if ($getIt) { Write-Step 'Installing the Microsoft Edge WebView2 Runtime (the app window needs it)'; Install-WebView2Runtime } else { 'skipped' }
+        if (-not $why) {
+            $webView2 = 'installed now'
+        } else {
+            $webView2 = 'MISSING'
+            Write-Warning ("True Kafka TTS cannot open its window without the Microsoft Edge WebView2 Runtime ($why). The voice in WoW works without it. " +
+                           "Install it from $WebView2Bootstrapper (Microsoft's Evergreen setup), then open True Kafka TTS from the Start menu.")
+        }
+    }
+    Write-Host "  WebView2 Runtime: $webView2"
+}
 
 # ---- 6. Prove it: what WoW needs, checked where WoW looks ------------------------------------------------
 Write-GlitchStep 6 7 'VERIFYING WOW SAPI REGISTRATION, SIGNATURE & LAUNCHING THE APP'
@@ -583,15 +666,17 @@ if ($problems.Count) {
 }
 
 $trayState = 'not set up (-NoTask)'
-if (-not $NoTask) {
+if (-not $appExe) {
+    $trayState = 'not in this kit'
+} elseif (-not $NoTask) {
     Write-Step "Starting True Kafka TTS in the tray"
-    # The app at logon, hidden in the tray (it starts the server); the same task name the tray program had
-    Register-StudioTrayTask -Task $TrayTaskName -Script $studioPs1 -User $User
+    # The app at logon, hidden in the tray (it starts the server): True Kafka TTS.exe --minimized, the one logon task
+    Register-StudioTrayTask -Task $TrayTaskName -Exe $appExe -User $User
     Start-ScheduledTask -TaskName $TrayTaskName
     $until = (Get-Date).AddSeconds(30)
-    while (@(Get-TrayProcesses).Count -eq 0 -and (Get-Date) -lt $until) { Start-Sleep -Seconds 1 }
+    while (@(Get-VoiceStudioProcesses).Count -eq 0 -and (Get-Date) -lt $until) { Start-Sleep -Seconds 1 }
     Start-Sleep -Seconds 3   # one that fails at once exits in this time
-    if (@(Get-TrayProcesses).Count) {
+    if (@(Get-VoiceStudioProcesses).Count) {
         $trayState = 'running in the tray (bottom right of the taskbar; click ^ if it is hidden)'
     } else {
         $trayState = 'did not start'
@@ -618,7 +703,7 @@ Write-GlitchBox 'TRUE KAFKA TTS // INSTALLATION COMPLETE' @(
     "Project    : $ProjectName by $ProjectAuthor"
     "GitHub     : $ProjectGitHub"
     "Voice      : $VoiceName (64-bit SAPI 5, signed & trusted Valid)"
-    "App        : True Kafka TTS, $trayState"
+    "App        : True Kafka TTS, $trayState (WebView2 Runtime $webView2)"
     "WoW Setup  : Close & restart WoW, type /sp, pick '$VoiceName'"
     "Logs       : %LOCALAPPDATA%\KafkaTTS (server.log, qwen.log, bridge.log, app.log)"
     "Lexicon    : $lexicon (live reload on next line)"
@@ -655,13 +740,9 @@ if ($interactiveInstall) {
         if ($next -eq 'D') { break }
         if ($next -eq '1') {
             $guide = Join-Path $InstallDir 'tutorial.html'
-            if (Test-Path -LiteralPath $guide) { Start-Process $guide }
+            Open-AsUser $guide   # as the signed-in user, not in an administrator's browser
         } elseif ($next -eq '2') {
-            $ui = Join-Path $InstallDir 'helper-ui.ps1'
-            if (Test-Path -LiteralPath $ui) {
-                Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden `
-                    -ArgumentList '-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$ui`"" -WorkingDirectory $InstallDir
-            }
+            Start-VoiceStudio $InstallDir
         } elseif ($next -eq '3') {
             & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $InstallDir 'test-voice.ps1') -Interactive -Voice $VoiceName
         } elseif ($next -eq '4') {
@@ -670,14 +751,8 @@ if ($interactiveInstall) {
     }
 }
 } finally {
-    if (-not $finished -and $taskWasOn) {
-        # Stopped after disabling the old install's task: give it back (its files may be untouched).
-        try {
-            $old = Enable-ScheduledTask -TaskName $TaskName -ErrorAction Stop
-            Clear-LoadTries -User $(if ($old -and $old.Principal) { "$($old.Principal.UserId)" } else { $User })
-            Start-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-        } catch { }
-    }
+    # A stop after the clean reinstall began leaves no old tasks to give back (they are made again by the next
+    # run): the red text says what to do, and running Install Kafka again finishes it.
     if ($owned) { try { $mutex.ReleaseMutex() } catch { } }
     $mutex.Dispose()
     $title = if ($finished) { 'True Kafka TTS by TJX - finished, you can close this window' } else { 'True Kafka TTS by TJX - stopped (read the red text), you can close this window' }

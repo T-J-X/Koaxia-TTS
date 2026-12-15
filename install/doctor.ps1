@@ -71,11 +71,11 @@ try {
     $voices = @((New-Object -ComObject SAPI.SpVoice).GetVoices() | ForEach-Object { $_.GetDescription() })
     Info "$($voices.Count) voices on this PC: $($voices -join ', ')"
 } catch { }
-$trays = @(Get-TrayProcesses)
+$trays = @(Get-VoiceStudioProcesses)
 if ($trays.Count) { Good 'True Kafka TTS is running (its tray icon)' }
 elseif (Get-ScheduledTask -TaskName $TrayTaskName -ErrorAction SilentlyContinue) { Info "True Kafka TTS is not running: Start menu > Kafka voice > True Kafka TTS starts it" }
 if (Test-Path -LiteralPath (Get-AppQuitFlagPath)) {
-    Info 'True Kafka TTS was quit, which keeps the voice server off until the app opens again: Kafka Doctor starts it now'
+    Info 'True Kafka TTS was quit, which keeps the TTS server off until the app opens again: Kafka Doctor starts it now'
 }
 
 # ---- GPU, Python, PyTorch ------------------------------------------------------------------------
@@ -223,7 +223,7 @@ $said | Where-Object { "$_".Trim() -and "$_" -notmatch '^\s*=+\s*$' } | ForEach-
 switch ($spoke) {
     0 { Good 'Kafka spoke through Windows, as WoW will hear her' }
     2 { Bad "her Piper fallback spoke, not the real voice$(if ($health -and $health.error) { ": $($health.error)" })" 'send KafkaDoctor.txt' }
-    3 { Bad 'the Windows backup voice spoke: the Kafka server is not running' 'send KafkaDoctor.txt' }
+    3 { Bad 'the Windows backup voice spoke: the TTS server is not running' 'send KafkaDoctor.txt' }
     default { Bad 'the voice did not speak through Windows' 'send KafkaDoctor.txt' }
 }
 

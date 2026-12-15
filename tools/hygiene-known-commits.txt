@@ -1,0 +1,2 @@
+# Published merge commits made through GitHub's merge API were rewritten as TJX once (owner's call, 2026-12-14).
+# This file is empty: every commit must be authored and committed as TJX <TJX@Ngage.com> (AGENTS.md).

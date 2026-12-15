@@ -1,0 +1,809 @@
+#!/usr/bin/env node
+'use strict';
+/*
+ * Screenshots of the app's window (app/ui) with the preview answers of app/ui/dev/mock.js, for looking at the
+ * UI without Windows, WebView2 or a running server.
+ *
+ *   node tools/shot_app.js [--state ready|loading|piper|offline|all] [--tab voice|wow|health|models|all]
+ *                          [--out DIR] [--scale N]
+ *
+ * Defaults: every state and every tab, 1224x700 (the window), scale 1, DIR .ui-shots/app under the repo root
+ * (git-ignored). Each picture is DIR/<state>-<tab>.png. The Voice tab also gets DIR/<state>-voice-chat.png (a
+ * conversation, typed and clicked through the real composer) and, when ready, DIR/ready-voice-speaking.png
+ * (while she speaks); each scene checks what the tab did (the bubbles, the voice they name, Stop and Esc).
+ * The window is transparent round its rounded shell, so every PNG keeps its alpha; DIR/corners@2x.png shows
+ * the shell's four corners at 2x over a dark and a light desktop, and the run checks that the margin is clear
+ * and the corners are cut round.
+ * The tray menu window (tray.html) is shot too, at the size it asks the host for: DIR/tray-<state>.png,
+ * and the quit question as DIR/tray-confirm.png.
+ * The Models tab also gets DIR/<state>-models-settings.png and DIR/<state>-models-search.png (a search, all rows),
+ * and its buttons are pressed: DIR/ready-models-actions.png and DIR/piper-models-refused.png.
+ *
+ * The page is served the way the exe serves it: from http://tauri.localhost/, with app/ui at the root and the
+ * art listed in app/shell/ui-assets.txt from install/assets under assets/ (as app/shell/build.rs stages it).
+ * Nothing is copied: every request is answered from disk, the page under the exe's content security policy.
+ * Prints every console error, page error, failed or
+ * missing file and any request that would leave the page, and exits 1 if there were any. A screenshot run
+ * opens the page with ?shot=1, so the hero stage draws one still frame; the stage must be drawn on the GPU and
+ * not be blank (window.__kafkaHero.probe()), and in the ready state every thread round her body must show for at
+ * least half its length at rest (window.__kafkaHero.threads()), the threads drawn under her must be partly
+ * hidden by her and the ones over her not at all (depth()), and on the Voice tab her voice must brighten the
+ * threads and the frame pacing must hold (light(), pacing()). Last, the page as the app runs it, on
+ * headless Chromium's software WebGL: the hero stage must stand still with the main thread idle.
+ * Needs only the playwright package (and its Chromium).
+ */
+
+const fs = require('fs');
+const path = require('path');
+const { chromium } = require('playwright');
+
+const ROOT = path.resolve(__dirname, '..');
+const UI = path.join(ROOT, 'app', 'ui');
+const ASSETS = path.join(ROOT, 'install', 'assets');
+const ASSET_LIST = path.join(ROOT, 'app', 'shell', 'ui-assets.txt');
+const TAURI_CONF = path.join(ROOT, 'app', 'shell', 'tauri.conf.json');
+const ORIGIN = 'http://tauri.localhost';
+const STATES = ['ready', 'loading', 'piper', 'offline'];
+const TABS = ['voice', 'wow', 'health', 'models'];
+const WIDTH = 1224;
+const HEIGHT = 700;
+
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.ico': 'image/x-icon',
+  '.svg': 'image/svg+xml',
+  '.ttf': 'font/ttf',
+  '.wav': 'audio/wav',
+};
+
+function usage(code) {
+  const text = 'usage: node tools/shot_app.js [--state ready|loading|piper|offline|all] ' +
+    '[--tab voice|wow|health|models|all] [--out DIR] [--scale N]';
+  (code ? console.error : console.log)(text);
+  process.exit(code);
+}
+
+function parseArgs(argv) {
+  const opts = { states: STATES, tabs: TABS, out: path.join(ROOT, '.ui-shots', 'app'), scale: 1 };
+  for (let i = 0; i < argv.length; i++) {
+    let [arg, value] = argv[i].split(/=(.*)/s);
+    const next = () => (value !== undefined ? value : argv[++i]);
+    if (arg === '--state') {
+      const v = next();
+      if (v !== 'all' && !STATES.includes(v)) usage(2);
+      opts.states = v === 'all' ? STATES : [v];
+    } else if (arg === '--tab') {
+      const v = next();
+      if (v !== 'all' && !TABS.includes(v)) usage(2);
+      opts.tabs = v === 'all' ? TABS : [v];
+    } else if (arg === '--out') {
+      const v = next();
+      if (!v) usage(2);
+      opts.out = path.resolve(v);
+    } else if (arg === '--scale') {
+      opts.scale = Number(next());
+      if (!(opts.scale >= 1 && opts.scale <= 3)) usage(2);
+    } else if (arg === '-h' || arg === '--help') {
+      usage(0);
+    } else {
+      console.error(`unknown argument: ${argv[i]}`);
+      usage(2);
+    }
+  }
+  return opts;
+}
+
+// The patterns of app/shell/ui-assets.txt as regular expressions over paths relative to install/assets.
+function assetPatterns() {
+  return fs.readFileSync(ASSET_LIST, 'utf8').split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('#'))
+    .map((glob) => new RegExp(`^${glob.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*')}$`));
+}
+
+// The exe's content security policy (tauri.conf.json), so a page that would break in the app breaks here too.
+function contentPolicy() {
+  const csp = JSON.parse(fs.readFileSync(TAURI_CONF, 'utf8')).app.security.csp;
+  return Object.entries(csp).map(([key, value]) => `${key} ${value}`).join('; ');
+}
+
+// The file a request maps to, or null: app/ui for the page, install/assets for listed art.
+function fileFor(url, patterns) {
+  let rel = decodeURIComponent(new URL(url).pathname).replace(/^\/+/, '');
+  if (rel === '') rel = 'index.html';
+  if (rel.split('/').some((part) => part === '..' || part === '')) return null;
+  if (rel.startsWith('assets/')) {
+    const art = rel.slice('assets/'.length);
+    return patterns.some((re) => re.test(art)) ? path.join(ASSETS, art) : null;
+  }
+  return path.join(UI, rel);
+}
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  fs.mkdirSync(opts.out, { recursive: true });
+  const patterns = assetPatterns();
+  const policy = contentPolicy();
+  const problems = [];
+  const saved = [];
+  const browser = await chromium.launch();
+
+  // mode: 'menu' or 'confirm' (the tray menu window), or 'update' (the window with an update ready, then the
+  // update banner driven through its buttons).
+  async function shoot(state, tab, mode) {
+    const update = mode === 'update';
+    const tray = Boolean(mode) && !update;
+    const label = tray ? (mode === 'confirm' ? 'tray-confirm' : `tray-${state}`) : update ? `${state}-update` : `${state}-${tab}`;
+    const context = await browser.newContext({
+      viewport: tray ? { width: 460, height: 420 } : { width: WIDTH, height: HEIGHT },
+      deviceScaleFactor: opts.scale,
+    });
+    const page = await context.newPage();
+    await page.route('**/*', async (route) => {
+      const url = route.request().url();
+      if (!url.startsWith(`${ORIGIN}/`)) {
+        problems.push(`[${label}] request leaves the page: ${route.request().method()} ${url}`);
+        return route.abort('blockedbyclient');
+      }
+      const file = fileFor(url, patterns);
+      if (!file || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+        problems.push(`[${label}] no such file: ${url}`);
+        return route.fulfill({ status: 404, body: 'not found' });
+      }
+      const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+      return route.fulfill({
+        status: 200,
+        headers: type.startsWith('text/html') ? { 'Content-Security-Policy': policy } : {},
+        contentType: type,
+        body: fs.readFileSync(file),
+      });
+    });
+    page.on('console', (message) => {
+      if (message.type() === 'error') problems.push(`[${label}] console error: ${message.text()}`);
+    });
+    page.on('pageerror', (error) => problems.push(`[${label}] page error: ${error.message}`));
+    page.on('requestfailed', (request) => {
+      const why = request.failure() ? request.failure().errorText : '';
+      if (why !== 'net::ERR_BLOCKED_BY_CLIENT') problems.push(`[${label}] request failed: ${request.url()} ${why}`);
+    });
+
+    try {
+      if (tray) {
+        // The window is transparent round its card: so is the picture (the exe's CSP allows no added style).
+        await page.goto(`${ORIGIN}/tray.html?state=${state}&mode=${mode}`, { waitUntil: 'load' });
+        await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.tray, null, { timeout: 15000 });
+        await page.evaluate(() => document.fonts.ready);
+        const size = await page.evaluate(() => window.__kafkaMock.tray);
+        const file = path.join(opts.out, `${label}.png`);
+        await page.screenshot({ path: file, animations: 'disabled', omitBackground: true, clip: { x: 0, y: 0, width: size.width, height: size.height } });
+        saved.push(file);
+        return;
+      }
+      await page.goto(`${ORIGIN}/index.html?state=${state}&tab=${tab}&shot=1${update ? '&update=ready' : ''}`, { waitUntil: 'load' });
+      await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
+      await page.evaluate(() => document.fonts.ready);
+      const report = await page.evaluate(() => window.__kafkaMock.ready);
+      if (report.open_tab !== tab) problems.push(`[${label}] opened tab ${report.open_tab}, not ${tab}`);
+      if (!report.fonts) problems.push(`[${label}] the fonts did not load`);
+      if (!report.hero) problems.push(`[${label}] the hero art did not load`);
+      if (report.panels !== TABS.length) problems.push(`[${label}] ${report.panels} panels, not ${TABS.length}`);
+      await page.waitForTimeout(800);   // the hero's crossfade
+      const stage = await page.evaluate(() => (window.__kafkaHero ? window.__kafkaHero.probe() : null));
+      if (!stage) problems.push(`[${label}] no hero stage`);
+      else if (stage.mode !== 'webgl') problems.push(`[${label}] the hero stage is a still picture, not drawn on the GPU`);
+      else if (!(stage.lit > 0.3 && stage.spread > 0.03)) {
+        problems.push(`[${label}] the hero canvas is blank (lit ${stage.lit}, spread ${stage.spread})`);
+      } else if (stage.motion) problems.push(`[${label}] the hero stage moves in a screenshot run`);
+      // The threads round her must show at rest (owner: they visibly intertwine with her): each lights at least
+      // half the pixels it would light drawn over her for its whole length (what she and her props hide, it
+      // does not light). A layout with both WoW rings behind the chair back scored 36%; now every ring is 63%
+      // or more. Measured once per scene, in the ready state.
+      if (state === 'ready') {
+        const threads = await page.evaluate(() => window.__kafkaHero.threads());
+        for (const t of threads) {
+          if (t.body && t.visible < 0.5) {
+            problems.push(`[${label}] thread ${t.id} shows for only ${Math.round(t.visible * 100)}% at rest`);
+          }
+        }
+        console.log(`${label}: ${threads.map((t) => `${t.id} ${Math.round(t.visible * 100)}%`).join(', ')}`);
+      }
+
+      // The depth order: the stretches of the threads round her drawn under her are partly hidden by her, the
+      // ones drawn over her not at all (each against the same stretches drawn over everything)
+      if (state === 'ready') {
+        const depth = await page.evaluate(() => window.__kafkaHero.depth());
+        if (!depth || depth.near === null || depth.far === null) problems.push(`[${label}] no thread round her to measure the depth order on`);
+        else if (!(depth.near >= 0.9)) problems.push(`[${label}] threads drawn over her are hidden (${JSON.stringify(depth)})`);
+        else if (!(depth.far <= 0.5)) problems.push(`[${label}] threads drawn under her are not hidden by her (${JSON.stringify(depth)})`);
+        else console.log(`${label}: depth: under her ${Math.round(depth.far * 100)}% shows, over her ${Math.round(depth.near * 100)}%`);
+      }
+
+      // Calm at rest, following her voice (the Voice tab, ready): speaking at 0.8 the threads light clearly
+      // more of the stage than at rest. The frame pacing (the real scheduler against made-up refreshes,
+      // owner 2026-12-14): one frame per refresh at 60, 75, 120 and 144 Hz, at rest and speaking, never
+      // capped; 30 a second once capped; a renderer that cannot keep up (frames 35 or 40 ms apart) caps.
+      if (state === 'ready' && tab === 'voice') {
+        const rest = await page.evaluate(() => window.__kafkaHero.light(0));
+        const loud = await page.evaluate(() => window.__kafkaHero.light(0.8));
+        if (!(rest > 0)) problems.push(`[${label}] the threads light nothing to measure`);
+        else if (!(loud >= rest * 1.15)) problems.push(`[${label}] her voice does not brighten the threads (${rest} -> ${loud} px)`);
+        const pace = (o) => page.evaluate((opts) => window.__kafkaHero.pacing(opts), o);
+        const cases = [
+          ['rest, 60 Hz', { hz: 60, seconds: 4 }, (r) => Math.abs(r.perSecond - 60) <= 1 && !r.capped],
+          ['speaking, 60 Hz', { hz: 60, seconds: 4, voice: 0.8 }, (r) => Math.abs(r.perSecond - 60) <= 1 && !r.capped],
+          ['rest, 75 Hz', { hz: 75, seconds: 4 }, (r) => Math.abs(r.perSecond - 75) <= 1 && !r.capped],
+          ['speaking, 75 Hz', { hz: 75, seconds: 4, voice: 0.8 }, (r) => Math.abs(r.perSecond - 75) <= 1 && !r.capped],
+          ['rest, 120 Hz', { hz: 120, seconds: 4 }, (r) => Math.abs(r.perSecond - 120) <= 1 && !r.capped],
+          ['speaking, 120 Hz', { hz: 120, seconds: 4, voice: 0.8 }, (r) => Math.abs(r.perSecond - 120) <= 1 && !r.capped],
+          ['rest, 144 Hz', { hz: 144, seconds: 4 }, (r) => Math.abs(r.perSecond - 144) <= 1 && !r.capped],
+          ['speaking, 144 Hz', { hz: 144, seconds: 4, voice: 0.8 }, (r) => Math.abs(r.perSecond - 144) <= 1 && !r.capped],
+          // one stall (a scene's upload) does not cap a healthy renderer
+          ['speaking, 60 Hz, one stall', { hz: 60, seconds: 4, voice: 0.8, stallMs: 400 }, (r) => !r.capped],
+          ['speaking, 144 Hz, capped', { hz: 144, seconds: 4, voice: 0.8, capped: true }, (r) => Math.abs(r.perSecond - 30) <= 1 && r.capped],
+          ['rest, 60 Hz, capped', { hz: 60, seconds: 4, capped: true }, (r) => Math.abs(r.perSecond - 30) <= 1 && r.capped],
+          // the watchdog sets the cap itself: starts uncapped, ends capped, drawing every refresh (about 29/s)
+          ['speaking, refreshes 35 ms apart', { hz: 1000 / 35, seconds: 4, voice: 0.8 }, (r) => r.capped && !r.slow && Math.abs(r.perSecond - 1000 / 35) <= 1.5],
+          ['rest, refreshes 35 ms apart', { hz: 1000 / 35, seconds: 4 }, (r) => r.capped && !r.slow],
+          ['speaking, refreshes 40 ms apart', { hz: 25, seconds: 4, voice: 0.8 }, (r) => r.capped && !r.slow],
+        ];
+        const seen = [];
+        for (const [name, options, ok] of cases) {
+          const r = await pace(options);
+          seen.push(`${name} ${r ? r.perSecond.toFixed(1) : '?'}/s${r && r.capped ? ' capped' : ''}`);
+          if (!r || !ok(r)) problems.push(`[${label}] frame pacing, ${name}: ${JSON.stringify(r)}`);
+        }
+        console.log(`${label}: threads light ${rest} px at rest, ${loud} px speaking; ${seen.join('; ')}`);
+      }
+      const file = path.join(opts.out, `${label}.png`);
+      await page.screenshot({ path: file, animations: 'disabled', omitBackground: true });
+      saved.push(file);
+      if (update) await updateScenes(page, label);
+      else {
+        if (tab === 'voice') await voiceScenes(page, state, label);
+        if (tab === 'voice' && state === 'ready') await cornerSheet(label);
+        if (tab === 'voice' && state === 'ready') await hiddenStart(label);
+        if (tab === 'models') {
+          await modelsScenes(page, state, label);
+          if (state === 'ready' || state === 'piper') await modelsActions(page, state, label);
+        }
+      }
+    } catch (error) {
+      problems.push(`[${label}] ${error.message.split('\n')[0]}`);
+    } finally {
+      await context.close();
+    }
+  }
+
+  // The update banner (C6): an update found by the check at start shows it ready with Download update; Dismiss
+  // hides it; the top bar's button asks again by hand and it is back; the channel button switches to Stable.
+  async function updateScenes(page, label) {
+    const banner = () => page.evaluate(() => {
+      const el = document.getElementById('update-banner');
+      return { hidden: el.hidden, state: el.dataset.state, title: document.getElementById('update-title').textContent,
+        dot: !document.getElementById('update-ready-dot').hidden,
+        download: getComputedStyle(document.getElementById('update-download')).display !== 'none' };
+    });
+    let b = await banner();
+    if (b.hidden || b.state !== 'ready' || !b.download || !b.dot) {
+      problems.push(`[${label}] an update at start did not show ready with Download update: ${JSON.stringify(b)}`);
+    }
+    await page.click('#update-dismiss');
+    b = await banner();
+    if (!b.hidden || !b.dot) problems.push(`[${label}] Dismiss left the banner, or took the top bar's dot: ${JSON.stringify(b)}`);
+    await page.click('#btn-update');
+    await page.waitForFunction(() => !document.getElementById('update-banner').hidden);
+    await page.click('#update-channel');
+    await page.waitForFunction(() => /Stable/i.test(document.getElementById('update-channel').textContent));
+    await page.waitForFunction(() => window.__kafkaMock.calls.filter((c) => c === 'check_updates').length >= 3);
+    b = await banner();
+    if (b.state !== 'ready') problems.push(`[${label}] a check by hand on the stable channel: ${JSON.stringify(b)}`);
+    // By keyboard: the button disables itself, and the keyboard stays in the banner (not on <body>)
+    await page.focus('#update-download');
+    await page.keyboard.press('Enter');
+    const started = await page.waitForFunction(() => window.__kafkaMock.windowActions.includes('download_update') &&
+      document.getElementById('update-download').disabled, null, { timeout: 5000 }).then(() => true, () => false);
+    if (!started) problems.push(`[${label}] Download update did not call download_update and rest its button`);
+    const focused = await page.evaluate(() => document.activeElement && document.activeElement.id);
+    if (focused !== 'update-channel') problems.push(`[${label}] after Download update the keyboard went to ${focused || 'the page'}`);
+    b = await banner();
+    const said = await page.evaluate(() => ({ title: document.getElementById('update-title').textContent,
+      desc: document.getElementById('update-desc').textContent,
+      tip: document.getElementById('update-desc').title || document.getElementById('update-desc').dataset.tip || '' }));
+    if (b.state !== 'ready' || !b.download || said.title !== 'Update starting' || said.tip !== said.desc) {
+      problems.push(`[${label}] after Download update: the ready banner titled 'Update starting', its tooltip the new line: ${JSON.stringify({ ...b, ...said })}`);
+    }
+    const file = path.join(opts.out, `${label}-started.png`);
+    await page.screenshot({ path: file, animations: 'disabled', omitBackground: true });
+    saved.push(file);
+    // The button rests (no second installer) until a check by hand shows the banner again
+    await page.waitForTimeout(300);
+    if (!(await page.evaluate(() => document.getElementById('update-download').disabled))) {
+      problems.push(`[${label}] Download update can start a second installer`);
+    }
+    // A check on its own (the 30-minute timer) does not offer Download again while the update starts
+    await page.evaluate(() => window.__kafkaUpdateCheck(false));
+    await page.waitForTimeout(200);
+    const still = await page.evaluate(() => ({ disabled: document.getElementById('update-download').disabled,
+      title: document.getElementById('update-title').textContent }));
+    if (!still.disabled || still.title !== 'Update starting') {
+      problems.push(`[${label}] a check on its own offered Download again while the update starts: ${JSON.stringify(still)}`);
+    }
+    await page.click('#btn-update');
+    const back = await page.waitForFunction(() => !document.getElementById('update-download').disabled &&
+      /ready/i.test(document.getElementById('update-title').textContent), null, { timeout: 5000 }).then(() => true, () => false);
+    if (!back) problems.push(`[${label}] a check by hand did not offer Download update again`);
+  }
+
+  // The rounded shell at 2x: its four corners over a dark and a light desktop, and checks on the alpha.
+  async function cornerSheet(label) {
+    const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: 2 });
+    try {
+      const page = await context.newPage();
+      await page.route('**/*', (route) => {
+        const file = fileFor(route.request().url(), patterns);
+        if (!file || !fs.existsSync(file)) return route.fulfill({ status: 404, body: '' });
+        const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+        return route.fulfill({ status: 200, contentType: type, body: fs.readFileSync(file) });
+      });
+      await page.goto(`${ORIGIN}/index.html?state=ready&tab=voice&shot=1`, { waitUntil: 'load' });
+      await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
+      await page.waitForTimeout(800);
+      const png = (await page.screenshot({ animations: 'disabled', omitBackground: true })).toString('base64');
+      const sheet = await context.newPage();
+      const result = await sheet.evaluate(async ({ png, w, h }) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${png}`;
+        await img.decode();
+        const full = document.createElement('canvas');
+        full.width = img.width; full.height = img.height;
+        const fx = full.getContext('2d');
+        fx.drawImage(img, 0, 0);
+        const scale = img.width / w;
+        const alpha = (x, y) => fx.getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1).data[3];
+        const checks = {
+          // The window's corners: past the shell and its shadow.
+          margin: [alpha(1, 1), alpha(w - 2, 1), alpha(1, h - 2), alpha(w - 2, h - 2)],
+          // Just inside the shell's box but outside its curve: only the soft shadow, never the shell.
+          // (16, 16) is outside a 20px curve but inside one under about 13px: the radius is the kit's.
+          cut: [alpha(14, 14), alpha(w - 15, 14), alpha(14, h - 15), alpha(w - 15, h - 15), alpha(16, 16), alpha(w - 17, 16)],
+          inside: [alpha(40, 40), alpha(w - 41, h - 41), alpha(w / 2, h / 2)],
+        };
+        // The sheet: each corner (64px square) over a dark and a light desktop, drawn twice as large again.
+        const tile = 64 * scale;
+        const corners = [[0, 0], [img.width - tile, 0], [0, img.height - tile], [img.width - tile, img.height - tile]];
+        // Columns: top left, top right, bottom left, bottom right; rows: a dark and a light desktop.
+        const size = tile * 2;
+        const gap = 16;
+        const out = document.createElement('canvas');
+        out.width = size * 4 + gap * 5; out.height = size * 2 + gap * 3;
+        const ox = out.getContext('2d');
+        ox.imageSmoothingEnabled = false;
+        ox.fillStyle = '#7A7F8C';
+        ox.fillRect(0, 0, out.width, out.height);
+        ['#1E2230', '#E9EBEF'].forEach((desk, row) => corners.forEach(([cx, cy], col) => {
+          const x = gap + col * (size + gap);
+          const y = gap + row * (size + gap);
+          ox.fillStyle = desk;
+          ox.fillRect(x, y, size, size);
+          ox.drawImage(full, cx, cy, tile, tile, x, y, size, size);
+        }));
+        return { checks, sheet: out.toDataURL('image/png').split(',')[1] };
+      }, { png, w: WIDTH, h: HEIGHT });
+      const file = path.join(opts.out, 'corners@2x.png');
+      fs.writeFileSync(file, Buffer.from(result.sheet, 'base64'));
+      saved.push(file);
+      const { margin, cut, inside } = result.checks;
+      if (margin.some((a) => a > 2)) problems.push(`[${label}] the window's corners are not clear: alpha ${margin}`);
+      if (cut.some((a) => a > 96)) problems.push(`[${label}] the shell's corners are not cut round: alpha ${cut}`);
+      if (inside.some((a) => a !== 255)) problems.push(`[${label}] the shell is not opaque inside: alpha ${inside}`);
+    } finally {
+      await context.close();
+    }
+  }
+
+  // Started hidden (--minimized): the page sleeps by the host's answer, and wakes when the host shows it,
+  // whatever the page's own visibility says (WebView2 fires no visibilitychange for that).
+  async function hiddenStart(label) {
+    const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT } });
+    try {
+      const page = await context.newPage();
+      await page.route('**/*', (route) => {
+        const file = fileFor(route.request().url(), patterns);
+        if (!file || !fs.existsSync(file)) return route.fulfill({ status: 404, body: '' });
+        const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+        return route.fulfill({ status: 200, contentType: type, body: fs.readFileSync(file) });
+      });
+      await page.goto(`${ORIGIN}/index.html?state=ready&tab=voice&shot=1&visible=hidden`, { waitUntil: 'load' });
+      await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
+      if (!(await page.evaluate(() => document.body.classList.contains('is-asleep')))) {
+        problems.push(`[${label}] started hidden, the page is awake`);
+      }
+      await page.evaluate(async () => (await import('/dev/mock.js')).emit('app://visibility', 'shown'));
+      if (await page.evaluate(() => document.body.classList.contains('is-asleep'))) {
+        problems.push(`[${label}] shown by the host, the page stays asleep`);
+      }
+    } finally {
+      await context.close();
+    }
+  }
+
+  // The Voice tab driven through its own controls: a conversation, then (ready) a line while she speaks.
+  async function voiceScenes(page, state, label) {
+    const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
+    const name = await page.inputValue('#player-name');
+    check(name === 'Arthas', `the name field shows "${name}", not the saved name`);
+    check((await page.textContent('#greeting-text')).startsWith('Hi Arthas,'), 'the greeting does not say the saved name');
+    // The chat opens with Kafka's first line, as the WPF app does.
+    check((await page.$$('.bubble.is-intro')).length === 1, 'the chat does not open with Kafka\'s first line');
+    check(!(await page.isVisible('#chat-empty')), 'the empty hint shows over Kafka\'s first line');
+
+    await page.evaluate(() => { window.__kafkaMock.speech = 'instant'; });
+    const input = page.locator('#speak-input');
+    for (const line of ['For the Horde!', 'Is the raid ready?']) {
+      await input.fill(line);
+      await input.press('Enter');
+      await page.waitForFunction(() => !document.querySelector('.bubble.is-live'));
+    }
+    await page.click('.quick-row [data-quick="1"]');
+    await page.waitForFunction(() => document.querySelectorAll('.bubble').length === 7 && !document.querySelector('.bubble.is-live'));
+    const spoken = await page.evaluate(() => window.__kafkaMock.spoken);
+    check(spoken[2] === 'Did someone say [Thunderfury, Blessed Blade of the Windseeker]?', `the Thunderfury test said ${JSON.stringify(spoken[2])}`);
+    const voiceWord = { ready: 'Qwen3-TTS 1.7B', loading: 'Piper CPU', piper: 'Piper CPU', offline: 'Backup voice' }[state];
+    const heads = await page.$$eval('.bubble.is-kafka:not(.is-intro) .bubble-head', (els) => els.map((e) => e.textContent));
+    check(heads.every((h) => h.includes(voiceWord) && /spoken in \d/.test(h)), `Kafka's bubbles say ${JSON.stringify(heads)}`);
+    await input.press('ArrowUp');
+    check(await input.inputValue() === 'Did someone say [Thunderfury, Blessed Blade of the Windseeker]?', 'Up does not bring back the last line');
+    await input.press('ArrowDown');
+    check(await input.inputValue() === '', 'Down past the newest line does not clear the box');
+    await page.waitForTimeout(300);   // the bubbles' entrance
+    const chat = path.join(opts.out, `${state}-voice-chat.png`);
+    await page.screenshot({ path: chat, animations: 'disabled', omitBackground: true });
+    saved.push(chat);
+
+    if (state !== 'ready') return;
+    await page.evaluate(() => { window.__kafkaMock.speech = 'hold'; });
+    await input.fill('Stay a while and listen.');
+    await page.click('#btn-speak');
+    await page.waitForFunction(() => document.body.classList.contains('is-speaking'));
+    check(!(await page.isDisabled('#btn-stop')), 'Stop is not enabled while she speaks');
+    await page.waitForTimeout(400);
+    const speakingShot = path.join(opts.out, 'ready-voice-speaking.png');
+    await page.screenshot({ path: speakingShot, animations: 'disabled', omitBackground: true });
+    saved.push(speakingShot);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.body.classList.contains('is-speaking'));
+    const last = await page.$$eval('.bubble.is-kafka .bubble-head', (els) => els[els.length - 1].textContent);
+    check(last.endsWith('stopped'), `Esc left the reply saying ${JSON.stringify(last)}`);
+    check(await page.isDisabled('#btn-stop'), 'Stop is still enabled after Esc');
+    await page.click('#btn-clear');
+    check(await page.isVisible('#chat-empty'), 'Clear does not bring the empty hint back');
+    // Clear while she speaks: the line can still be stopped, and the tab leaves the speaking state after.
+    await input.fill('One more thing.');
+    await input.press('Enter');
+    await page.waitForFunction(() => document.body.classList.contains('is-speaking'));
+    await page.click('#btn-clear');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.body.classList.contains('is-speaking'));
+    check(await page.isDisabled('#btn-stop'), 'Stop is still enabled after Clear and Esc');
+    check((await page.textContent('#speak-feedback')) === 'Speech stopped', 'the feedback does not say the speech stopped');
+    // Esc at once after Enter, before 'speak' has answered: the line is still stopped.
+    await input.fill('Stop me straight away.');
+    await input.press('Enter');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.body.classList.contains('is-speaking'), null, { timeout: 5000 });
+    const quick = await page.$$eval('.bubble.is-kafka .bubble-head', (els) => els[els.length - 1].textContent);
+    check(quick.endsWith('stopped'), `Esc straight after Enter left the reply saying ${JSON.stringify(quick)}`);
+
+    // Ctrl+2 and Ctrl+1 by the keys' places (e.code), so AZERTY's & and é keys work too.
+    await page.keyboard.press('Control+Digit2');
+    check(await page.getAttribute('#tab-wow', 'aria-selected') === 'true', 'Ctrl+2 does not open the WoW tab');
+    await page.keyboard.press('Control+Digit1');
+    check(await page.getAttribute('#tab-voice', 'aria-selected') === 'true', 'Ctrl+1 does not open the Voice tab');
+
+    // Restart: the words and dot say so (the rings keep the state), and a start nothing could make is told.
+    await page.evaluate(() => { window.__kafkaMock.startHow = ''; });
+    const rings = await page.evaluate(() => document.body.dataset.state);
+    await page.click('#btn-server');
+    await page.waitForFunction(() => /TTS server\.\.\.$/.test(document.getElementById('state-line').textContent));
+    check(await page.evaluate(() => document.body.dataset.state) === rings, 'Restart changed the rings\' state colour');
+    await page.waitForFunction(() => /^Nothing could restart/.test(document.getElementById('speak-feedback').textContent));
+    await page.evaluate(() => { delete window.__kafkaMock.startHow; });
+
+    // One restart at a time (C8 review): a double click calls restart_server once, the button stays off until
+    // the host is done, and with the tray's restart overlapping, the words stay until the last one is done.
+    await page.waitForFunction(() => !document.getElementById('btn-server').disabled);
+    const restarts = async () => (await page.evaluate(() => window.__kafkaMock.calls.slice()))
+      .filter((c) => c === 'restart_server').length;
+    const before = await restarts();
+    await page.evaluate(() => { window.__kafkaMock.serverMs = 800; });
+    await page.focus('#btn-server');
+    await page.evaluate(() => { const b = document.getElementById('btn-server'); b.click(); b.click(); });
+    check(await restarts() === before + 1, `a double click called restart_server ${await restarts() - before} times`);
+    check(await page.isDisabled('#btn-server'), 'the server button is on while a restart runs');
+    await page.waitForTimeout(300);
+    await page.evaluate(() => { window.__kafkaMock.trayRestart(); });
+    await page.waitForTimeout(650);   // ours is done, the tray's is not
+    check(await page.isDisabled('#btn-server'), 'the server button came back while the tray\'s restart runs');
+    check(/TTS server\.\.\.$/.test(await page.textContent('#state-line')),
+      'the restart words went while the tray\'s restart runs');
+    await page.waitForFunction(() => !document.getElementById('btn-server').disabled, null, { timeout: 3000 })
+      .catch(() => problems.push(`[${label}] the server button never came back`));
+    await page.waitForFunction(() => !/TTS server\.\.\.$/.test(document.getElementById('state-line').textContent),
+      null, { timeout: 5000 }).catch(() => problems.push(`[${label}] the restart words never went`));
+    check(await page.evaluate(() => document.activeElement && document.activeElement.id) === 'btn-server',
+      'the server button lost its focus to the restart');
+    await page.evaluate(() => { delete window.__kafkaMock.serverMs; });
+  }
+
+  // The Models tab's lower half: voice stability and memory, then a Hugging Face search through the real
+  // controls with every row shown.
+  async function modelsScenes(page, state, label) {
+    const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
+    const strip = await page.textContent('#sys-stats');
+    check(/CPU/.test(strip) && /GPU/.test(strip), `the live strip says ${JSON.stringify(strip)}`);
+    await page.evaluate(() => document.querySelector('.settings-card').scrollIntoView({ block: 'start' }));
+    await page.waitForTimeout(200);
+    const settings = path.join(opts.out, `${state}-models-settings.png`);
+    await page.screenshot({ path: settings, animations: 'disabled', omitBackground: true });
+    saved.push(settings);
+
+    await page.fill('#hf-query', 'qwen');
+    await page.press('#hf-query', 'Enter');
+    await page.waitForFunction(() => !document.querySelector('#btn-hf-search').hasAttribute('aria-disabled')
+      && !/Searching/.test(document.querySelector('#hf-status').textContent));
+    const rows = await page.$$eval('.hf-row', (els) => els.length);
+    check(state === 'offline' ? rows === 0 : rows > 0, `the search shows ${rows} rows`);
+    if (state !== 'offline') {
+      await page.check('#hf-show-all');
+      const all = await page.$$eval('.hf-row', (els) => els.length);
+      check(all > rows, 'ticking the box shows no more rows');
+    }
+    await page.evaluate(() => document.querySelector('.hf-card').scrollIntoView({ block: 'start' }));
+    await page.waitForTimeout(200);
+    const found = path.join(opts.out, `${state}-models-search.png`);
+    await page.screenshot({ path: found, animations: 'disabled', omitBackground: true });
+    saved.push(found);
+  }
+
+  // The Models tab's buttons pressed through the page, as a player would: the chips, Free VRAM, Remove (its
+  // two-step confirm, and no delete when the time runs out), Use on a card, and on the search a download
+  // that is cancelled, one that finishes and Use. 'piper' has a server that refuses downloads: the reason
+  // must stay on the status line (C8 audit).
+  async function modelsActions(page, state, label) {
+    const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
+    const calls = () => page.evaluate(() => window.__kafkaMock.calls.slice());
+    const text = (sel) => page.textContent(sel);
+    const waitText = (sel, re, what) => page.waitForFunction(([s, r]) => new RegExp(r).test(document.querySelector(s).textContent),
+      [sel, re.source], { timeout: 8000 }).catch(() => problems.push(`[${label}] ${what}: ${sel} never matched ${re}`));
+
+    if (state === 'piper') {
+      await page.click('#hf-results button[data-kind="download"]');
+      await waitText('#hf-status', /Another download is running/, 'a refused download');
+      // The rows are drawn again without the player doing anything: the model in use changes (a frame status
+      // naming another one redraws them through hf_view). The reason must survive that redraw.
+      const views = (await calls()).filter((c) => c === 'hf_view').length;
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('kafka:status', {
+        detail: { status: {}, health: { state: 'ready', model_id: 'luxtts', model_name: 'LuxTTS Turbo' } } })));
+      await page.waitForFunction((n) => window.__kafkaMock.calls.filter((c) => c === 'hf_view').length > n, views,
+        { timeout: 8000 }).catch(() => problems.push(`[${label}] the rows were not drawn again`));
+      await page.waitForTimeout(300);
+      check(/Another download is running/.test(await text('#hf-status')), 'the refused download\'s reason was replaced by a redraw');
+      const shot = path.join(opts.out, 'piper-models-refused.png');
+      await page.screenshot({ path: shot, animations: 'disabled', omitBackground: true });
+      saved.push(shot);
+      return;
+    }
+
+    // The chips and Free VRAM.
+    await page.click('#panel-models button[data-kind="stability"][data-value="deterministic"]');
+    await waitText('#stability-hint', /Reloading the voice as Steady/, 'Steady');
+    check(await page.getAttribute('button[data-value="deterministic"]', 'aria-pressed') === 'true', 'Steady is not pressed');
+    await page.click('#panel-models button[data-kind="idle"][data-value="30"]');
+    await waitText('#memory-note', /Unloads after 30 idle min/, 'the 30 min chip');
+    // By keyboard: the button reads as busy while its call is out, and the keyboard stays on it after.
+    const focusedId = () => page.evaluate(() => document.activeElement && document.activeElement.id);
+    await page.focus('#btn-free-vram');
+    await page.keyboard.press('Enter');
+    await waitText('#memory-note', /VRAM freed/, 'Free VRAM');
+    check(await focusedId() === 'btn-free-vram', `Free VRAM dropped the keyboard to ${await focusedId()}`);
+
+    // Remove asks; the time running out deletes nothing; a second press deletes.
+    const remove = '.model-card[data-id="luxtts"] .model-remove';
+    await page.focus(remove);
+    await page.keyboard.press('Enter');
+    check((await text(remove)) === 'Delete files?', 'Remove does not ask first');
+    check(/Press again to delete/.test(await text('#models-note')), 'the confirm is not on the status note');
+    await page.waitForTimeout(4600);
+    check((await text(remove)) === 'Remove', 'the confirm did not go back to Remove');
+    check(!(await calls()).includes('model_remove'), 'the time running out deleted the model');
+    await page.click(remove);
+    await page.click(remove);
+    await page.waitForFunction(() => window.__kafkaMock.calls.includes('model_remove'));
+    await page.waitForFunction((s) => document.querySelector(s).hidden, remove).catch(() => problems.push(`[${label}] Remove still shows after deleting`));
+
+    // Use on a card.
+    await page.click('.model-card[data-id="qwen-0.6b"] .model-act');
+    await waitText('.model-card[data-id="qwen-0.6b"] .model-act', /ACTIVE/, 'Use on a card');
+
+    // The search: Search by keyboard keeps the keyboard; a download, cancelled; again, to the end; then Use.
+    await page.evaluate(() => document.querySelector('.hf-card').scrollIntoView({ block: 'start' }));
+    await page.focus('#btn-hf-search');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => !document.querySelector('#btn-hf-search').hasAttribute('aria-disabled')
+      && !/Searching/.test(document.querySelector('#hf-status').textContent));
+    check(await focusedId() === 'btn-hf-search', `Search dropped the keyboard to ${await focusedId()}`);
+    const download = '#hf-results button[data-kind="download"]';
+    await page.click(download);
+    await page.waitForSelector('#btn-hf-cancel:not([hidden])');
+    await page.click('#btn-hf-cancel');
+    await waitText('#hf-progress-text', /Download cancelled/, 'Cancel');
+    await page.click(download);
+    await waitText('#hf-progress-text', /Download finished/, 'a finished download');
+    const use = '#hf-results button[data-kind="use"]';
+    check(await page.$(use) !== null, 'no row says USE after the download');
+    const shot = path.join(opts.out, 'ready-models-actions.png');
+    await page.screenshot({ path: shot, animations: 'disabled', omitBackground: true });
+    saved.push(shot);
+    await page.click(use);
+    await waitText('#hf-status', /Switching models/, 'Use on a row');
+  }
+
+  // The page as the app runs it (not a screenshot run) where WebGL is really the CPU (headless Chromium's
+  // SwiftShader): the hero stage must stand still, leave the glass to the CSS blur, and leave the main
+  // thread idle (no task over 50 ms, no frame drawn for 2 s once the page is up).
+  async function stillWithoutGpu() {
+    const label = 'no-gpu';
+    const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT } });
+    const page = await context.newPage();
+    await page.route('**/*', async (route) => {
+      const file = fileFor(route.request().url(), patterns);
+      if (!file || !fs.existsSync(file)) return route.fulfill({ status: 404, body: 'not found' });
+      const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+      return route.fulfill({ status: 200, contentType: type, body: fs.readFileSync(file),
+        headers: type.startsWith('text/html') ? { 'Content-Security-Policy': policy } : {} });
+    });
+    page.on('pageerror', (error) => problems.push(`[${label}] page error: ${error.message}`));
+    try {
+      await page.goto(`${ORIGIN}/index.html?state=ready&tab=voice`, { waitUntil: 'load' });
+      await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
+      await page.waitForTimeout(1500);
+      const r = await page.evaluate(() => new Promise((resolve) => {
+        const canvas = document.querySelector('canvas.hero-canvas');
+        if (!canvas) { resolve(null); return; }
+        let longTasks = 0;
+        const watch = new PerformanceObserver((list) => { longTasks += list.getEntries().length; });
+        watch.observe({ type: 'longtask' });
+        const seen = canvas.dataset.motion;
+        setTimeout(() => {
+          watch.disconnect();
+          resolve({ motion: seen, lens: document.querySelector('.lens').dataset.hero, longTasks });
+        }, 2000);
+      }));
+      if (!r) problems.push(`[${label}] no hero canvas`);
+      else {
+        if (r.motion !== 'still') problems.push(`[${label}] the hero stage moves on a software renderer`);
+        if (r.lens !== 'picture') problems.push(`[${label}] the GPU draws the glass on a software renderer`);
+        if (r.longTasks) problems.push(`[${label}] ${r.longTasks} long task(s) on the main thread in 2 s`);
+        console.log(`${label}: stage ${r.motion}, glass ${r.lens}, ${r.longTasks} long tasks in 2 s`);
+      }
+    } catch (error) {
+      problems.push(`[${label}] ${error.message.split('\n')[0]}`);
+    } finally {
+      await context.close();
+    }
+  }
+
+  // The hero stage recovers (C8's final pass):
+  // - the GPU context lost while a scene loads (its images held until then) and given back: the GPU stage
+  //   draws that scene again, not a still picture for good;
+  // - picture mode (no WebGL2), pictures slow to decode, scenes changed three times at once: the newest
+  //   picture is on the stage, alone.
+  async function heroRecovers() {
+    const label = 'hero-recovers';
+    const serve = async (page, hold) => page.route('**/*', async (route) => {
+      const url = route.request().url();
+      if (hold && url.includes(hold.match)) {
+        hold.seen += 1;
+        await hold.gate;
+      }
+      const file = fileFor(url, patterns);
+      if (!file || !fs.existsSync(file)) return route.fulfill({ status: 404, body: 'not found' });
+      const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+      return route.fulfill({ status: 200, contentType: type, body: fs.readFileSync(file),
+        headers: type.startsWith('text/html') ? { 'Content-Security-Policy': policy } : {} });
+    });
+    const up = async (page, query) => {
+      page.on('pageerror', (error) => problems.push(`[${label}] page error: ${error.message}`));
+      await page.goto(`${ORIGIN}/index.html?state=ready&tab=voice${query}`, { waitUntil: 'load' });
+      await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
+    };
+    let context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT } });
+    try {
+      let page = await context.newPage();
+      const hold = { match: 'kafka_hero_lace_finger', seen: 0 };
+      hold.gate = new Promise((release) => { hold.release = release; });
+      await serve(page, hold);
+      await up(page, '&shot=1');
+      await page.evaluate(() => { import('/js/hero.js').then((hero) => hero.setScene('studio_wow')); });
+      for (let i = 0; i < 50 && hold.seen < 3; i++) await page.waitForTimeout(50);
+      await page.evaluate(() => {
+        window.__lose = document.querySelector('canvas.hero-canvas').getContext('webgl2').getExtension('WEBGL_lose_context');
+        window.__lose.loseContext();
+      });
+      await page.waitForTimeout(100);
+      hold.release();
+      await page.waitForTimeout(300);
+      await page.evaluate(() => window.__lose.restoreContext());
+      await page.waitForTimeout(1500);
+      const lost = await page.evaluate(() => ({ canvas: Boolean(document.querySelector('canvas.hero-canvas')),
+        probe: window.__kafkaHero && window.__kafkaHero.probe() }));
+      if (hold.seen < 3) problems.push(`[${label}] the WoW scene's images were never asked for`);
+      else if (!lost.canvas || !lost.probe || lost.probe.mode !== 'webgl' || lost.probe.scene !== 'studio_wow') {
+        problems.push(`[${label}] the GPU context lost while a scene loaded leaves no GPU stage (${JSON.stringify(lost)})`);
+      }
+      await context.close();
+
+      context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT } });
+      page = await context.newPage();
+      await page.addInitScript(() => {
+        const get = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function getContext(kind, options) {
+          return kind === 'webgl2' ? null : get.call(this, kind, options);
+        };
+        const decode = HTMLImageElement.prototype.decode;
+        HTMLImageElement.prototype.decode = function slowDecode() {
+          return decode.call(this).then(() => new Promise((done) => setTimeout(done, 150)));
+        };
+      });
+      await serve(page, null);
+      await up(page, '');
+      await page.evaluate(() => import('/js/hero.js').then((hero) => {
+        hero.setScene('studio_wow');
+        hero.setScene('studio');
+        hero.setScene('studio_wow');
+      }));
+      await page.waitForTimeout(1500);
+      const pictures = await page.evaluate(() => [...document.querySelectorAll('img.stage-art')]
+        .map((img) => `${img.dataset.scene}${img.classList.contains('is-on') ? ' (on)' : ''}`));
+      if (pictures.length !== 1 || pictures[0] !== 'studio_wow (on)') {
+        problems.push(`[${label}] fast scene changes in picture mode leave ${JSON.stringify(pictures)}`);
+      }
+      console.log(`${label}: context lost while loading -> ${lost.probe ? `${lost.probe.mode} ${lost.probe.scene}` : 'none'}; picture mode after three fast changes -> ${pictures.join(', ') || 'blank'}`);
+    } catch (error) {
+      problems.push(`[${label}] ${error.message.split('\n')[0]}`);
+    } finally {
+      await context.close();
+    }
+  }
+
+  try {
+    for (const state of opts.states) {
+      for (const tab of opts.tabs) await shoot(state, tab);
+      await shoot(state, null, 'menu');
+    }
+    await shoot(opts.states[0], 'voice', 'update');
+    await shoot(opts.states[0], null, 'confirm');
+    await stillWithoutGpu();
+    await heroRecovers();
+  } finally {
+    await browser.close();
+  }
+
+  for (const file of saved) console.log(path.relative(process.cwd(), file));
+  if (problems.length) {
+    console.error(`\n${problems.length} problem(s):`);
+    for (const problem of problems) console.error(`  ${problem}`);
+    process.exit(1);
+  }
+  console.log(`\n${saved.length} screenshots, no console or page errors.`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

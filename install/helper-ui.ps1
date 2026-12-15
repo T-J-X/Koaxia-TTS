@@ -1058,7 +1058,7 @@ $xamlRaw = @'
                     <DropShadowEffect x:Name="StateDotGlow" Color="#3EE6FF" BlurRadius="10" ShadowDepth="0" Opacity="0.95"/>
                   </Ellipse.Effect>
                 </Ellipse>
-                <TextBlock x:Name="StateLineText" Text="Checking Kafka server..." Foreground="{DynamicResource ThemeInkMuted}"
+                <TextBlock x:Name="StateLineText" Text="Checking TTS server..." Foreground="{DynamicResource ThemeInkMuted}"
                            FontFamily="{StaticResource DisplayFont}" FontSize="13" FontWeight="Bold"/>
               </StackPanel>
 
@@ -1118,7 +1118,7 @@ $xamlRaw = @'
                 <Button x:Name="OpenGuideBtn" Content="Guide" Style="{StaticResource KBtnGhost}" Foreground="{DynamicResource ThemeInk}"
                         Margin="4,0,0,0" ToolTip="Open the Setup Guide"/>
                 <Button x:Name="RestartSrvBtn" Content="Restart" Style="{StaticResource KBtnGhost}" Foreground="{DynamicResource ThemeInk}"
-                        ToolTip="Start or restart the Kafka server"/>
+                        ToolTip="Start or restart the TTS server"/>
               </StackPanel>
             </Border>
           </Grid>
@@ -1466,7 +1466,7 @@ $xamlRaw = @'
                     </Grid>
                     <TextBlock Text="Kafka's voice (GPU)" Style="{StaticResource KTextHeading}" FontSize="13"
                                Foreground="{DynamicResource ThemeInkHi}" Margin="0,8,0,0"/>
-                    <TextBlock Text="Qwen 1.7B on the NVIDIA GPU. Blue-violet ring." Style="{StaticResource KTextMeta}" TextWrapping="Wrap" LineHeight="16"
+                    <TextBlock Text="Qwen3-TTS 1.7B on the NVIDIA GPU. Blue-violet ring." Style="{StaticResource KTextMeta}" TextWrapping="Wrap" LineHeight="16"
                                Foreground="{DynamicResource ThemeInkMuted}" Margin="0,4,0,0"/>
                   </StackPanel>
                 </Border>
@@ -1778,7 +1778,7 @@ $xamlRaw = @'
                       <Button x:Name="Idle30Btn" Content="30 min" Style="{StaticResource KBtnChip}" ToolTip="Unload after 30 idle minutes"/>
                     </StackPanel>
                   </Grid>
-                  <TextBlock Text="VRAM in use: LuxTTS about 0.5 GB, Qwen 0.6B about 2.2 GB, Qwen 1.7B about 4.2 GB. Piper and the bridge use none."
+                  <TextBlock Text="VRAM in use: LuxTTS about 0.5 GB, Qwen3-TTS 0.6B about 2.2 GB, Qwen3-TTS 1.7B about 4.2 GB. Piper and the bridge use none."
                              Style="{StaticResource KTextMeta}" Foreground="{DynamicResource ThemeInkMuted}" TextWrapping="Wrap" Margin="0,6,0,0"/>
                 </StackPanel>
               </Border>
@@ -1836,7 +1836,7 @@ $xamlRaw = @'
               <!-- Reference & offload note -->
               <Border Style="{StaticResource KCard}" Padding="16,12"
                       Background="{DynamicResource ThemeGlass}" BorderBrush="{DynamicResource ThemeHairline}">
-                <TextBlock Text="Every model clones Kafka from the bundled clip (refs\kafka_ref_clean.wav). Only one model is loaded in VRAM at a time."
+                <TextBlock Text="Qwen3-TTS clones Kafka from the bundled clip (refs\kafka_ref_clean.wav), LuxTTS from its first 4.75 s (refs\kafka_ref_short.wav). Only one model is loaded in VRAM at a time."
                            Style="{StaticResource KTextMeta}" Foreground="{DynamicResource ThemeInkMuted}" TextWrapping="Wrap" LineHeight="16"/>
               </Border>
              </StackPanel>
@@ -3228,7 +3228,7 @@ function Update-LiveStatus {
             $qwenLines = "$($h.lines)"
         }
         $spdTxt = if ($h.PSObject.Properties['speed'] -and $h.speed) { "  $dot  $([Math]::Round([double]$h.speed, 1))x realtime" } else { '' }
-        $activeModelName = if ($h.PSObject.Properties['model_name'] -and $h.model_name) { "$($h.model_name)" } else { 'Qwen 1.7B Neural' }
+        $activeModelName = if ($h.PSObject.Properties['model_name'] -and $h.model_name) { "$($h.model_name)" } else { 'Qwen3-TTS 1.7B' }
         $dlModel = if ($h.PSObject.Properties['downloading_model']) { $h.downloading_model } else { $null }
 
         if ($st -eq 'ready') {
@@ -3832,7 +3832,7 @@ function Format-HfNote($R) {
     if (Get-JsonProp $R 'gated') { return 'Needs a Hugging Face login, so True Kafka TTS cannot download it.' }
     switch ("$(Get-JsonProp $R 'runtime_support')") {
         'native_qwen'   { return 'Qwen3-TTS Base: clones Kafka from refs\kafka_ref_clean.wav.' }
-        'native_luxtts' { return 'LuxTTS: clones Kafka from refs\kafka_ref_clean.wav.' }
+        'native_luxtts' { return 'LuxTTS: clones Kafka from refs\kafka_ref_short.wav (4.75 s).' }
     }
     return 'Download only: it cannot clone Kafka from her reference clip.'
 }
@@ -4216,7 +4216,7 @@ function Invoke-SpeakLine([string]$line) {
     $stateKey = 'ThemeAccent'
     if ($null -ne $script:lastHealth) {
         if ("$($script:lastHealth.state)" -eq 'ready') {
-            $engine = 'Qwen 1.7B'
+            $engine = 'Qwen3-TTS 1.7B'
         } elseif ("$($script:lastHealth.voice)" -eq 'piper') {
             $engine = 'Piper CPU'; $stateKey = 'ThemeWarn'
         }
@@ -4371,7 +4371,7 @@ $script:copySpTicks = 0
     if (-not (Test-Path -LiteralPath $helper)) { $helper = Join-Path $Here 'tray-helper.ps1' }
     if (Test-Path -LiteralPath $helper) {
         $action = if ($null -ne $script:lastHealth) { 'Restart' } else { 'Start' }
-        (Find-El 'StateLineText').Text = ($action + 'ing Kafka server...')
+        (Find-El 'StateLineText').Text = ($action + 'ing TTS server...')
         Set-ThemeBrush (Find-El 'StateLineText') 'Ink' 'ThemeWarn'
         Set-ThemeBrush (Find-El 'StateDot') 'Dot' 'ThemeWarn'
         Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden `
@@ -5033,7 +5033,7 @@ function Get-TrayTip {
     $state = switch ($script:currentColour) {
         'green' { 'Kafka is ready' }
         'amber' { if ("$($script:lastHealth.state)" -eq 'idle') { 'Kafka is resting, VRAM free' } else { "Kafka's Piper backup speaks" } }
-        'red'   { if ($null -eq $script:lastHealth) { 'the voice server is off' } else { 'the voice has a problem' } }
+        'red'   { if ($null -eq $script:lastHealth) { 'the TTS server is off' } else { 'the voice has a problem' } }
         default { 'checking' }
     }
     $tip = "True Kafka TTS: $state"
