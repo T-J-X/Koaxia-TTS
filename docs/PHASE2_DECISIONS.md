@@ -232,6 +232,20 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   The owner runs section 10's live checks on that release and reports back on the checklist page; anything they find
   ships in 0.13.1 with SoVITS v2 Pro. This replaces "section 10 passes before `kit.yml` runs and #12 merges" for 0.13.0.
 
+- **2026-12-15. For 0.13.1: plain names, a placeholder player name, one lexicon for every model, pack-only models.**
+  Owner, answering the review wave's naming questions: "Yeah purely clean ... the player name everywhere now becomes a
+  placeholder a unified lexicon to be implemented no matter what the model could be something to integrate now real
+  quick for now we're not allowing any hugging face models so just the ones in the pack for ease but these can just be
+  greyed out leave everything else there". So: (1) the plain-English names proposed by the review wave (Health rows
+  such as "Kafka voice engine", the stats line counts "GPU", the tray says "TTS server", one name for the Piper
+  backup state); (2) no real or example player name anywhere: the installer, docs, test lines and lexicon use a
+  placeholder for the player's name; (3) one lexicon applied the same way to every engine (Qwen3-TTS, LuxTTS, Piper,
+  SoVITS and any engine added by hand), in both supervisors; (4) only the models shipped in the kit can be used: Hugging
+  Face search and downloads stay in the Models tab but are greyed out and not callable, with no API change.
+  Per-session briefs ("agents.md and skills.md for each chat") are not committed: in the cloud each session starts
+  from a fresh clone, so each gets its brief through its start-up instructions; AGENTS.md and SKILLS.md stay the
+  shared, committed rules.
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.
