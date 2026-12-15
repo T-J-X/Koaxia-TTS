@@ -330,12 +330,12 @@ mod tests {
 
     #[test]
     fn speaker_code_is_removed() {
-        let mut p = parts(&[say("{sp:3} Hi Louis")]);
+        let mut p = parts(&[say("{sp:3} Hi there")]);
         assert_eq!(take_speaker_code(&mut p), Some(3));
         assert_eq!(
             p,
             vec![Part::Say(Run {
-                text: "Hi Louis".into(),
+                text: "Hi there".into(),
                 rate: 0,
                 volume: 100,
                 pitch: 0

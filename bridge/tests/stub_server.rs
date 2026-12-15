@@ -103,12 +103,12 @@ fn speaks_through_the_stub_server() {
     };
     // The stub loads at once, but give it a moment to report ready.
     let mut outcome = Outcome::Aborted;
-    let text = "Hi Louis, this is the stub voice speaking.";
+    let text = "Hi there, this is the stub voice speaking.";
     for _ in 0..20 {
         let mut sink = Collect(Vec::new(), None);
         outcome = client::speak(&cfg, text, 0, &mut sink);
         if let Outcome::Completed { samples, first_audio } = outcome {
-            let expected = 24000.0 * "Hi Louie, this is the stub voice speaking.".len() as f64 / 14.0;
+            let expected = 24000.0 * text.len() as f64 / 14.0;
             assert!(
                 (samples as f64 - expected).abs() < expected * 0.2,
                 "{samples} samples, expected ~{expected}"
