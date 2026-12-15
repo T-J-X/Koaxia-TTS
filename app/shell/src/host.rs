@@ -136,8 +136,13 @@ impl HostState {
         let port = test_port
             .or_else(sys::installed_port)
             .unwrap_or(server_api::DEFAULT_PORT);
+        // R2: with `Transport` pipe every call goes over the pipe (TCP then answers only GET /health)
+        let mut client = Client::new(port);
+        if test_port.is_none() && sys::transport() == kafka_app_core::launch::Transport::Pipe {
+            client = client.with_pipe(kafka_app_core::launch::PIPE_NAME);
+        }
         HostState {
-            client: Client::new(port),
+            client,
             install_dir,
             kit_version: OnceLock::new(),
             update_check: Mailbox::new(),
@@ -250,6 +255,11 @@ mod sys {
         settings::server_engine()
     }
 
+    /// How the app reaches the server (`Transport`, R2).
+    pub fn transport() -> launch::Transport {
+        settings::transport()
+    }
+
     /// Sets one of the player's values to 1.
     pub fn set_user_flag(name: &str) {
         if let Err(e) = settings::set_user_flag(name) {
@@ -314,6 +324,9 @@ mod sys {
     }
     pub fn server_engine() -> kafka_app_core::launch::Engine {
         kafka_app_core::launch::Engine::Python
+    }
+    pub fn transport() -> kafka_app_core::launch::Transport {
+        kafka_app_core::launch::Transport::Http
     }
     pub fn set_user_flag(_name: &str) {}
     pub fn warn_box(title: &str, text: &str) {

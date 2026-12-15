@@ -139,10 +139,12 @@ fn path_is_clean(path: &str) -> bool {
     path.starts_with('/') && path.len() <= 2048 && path.bytes().all(|b| b.is_ascii_graphic() && b != b'#')
 }
 
-/// The client for one port.
+/// The client for one port, or (R2, `Transport` pipe) the server's named pipe.
 #[derive(Debug, Clone, Copy)]
 pub struct Client {
     port: u16,
+    /// The pipe every request goes over instead of the port (TCP then answers only `GET /health`).
+    pipe: Option<&'static str>,
 }
 
 impl Default for Client {
@@ -153,7 +155,19 @@ impl Default for Client {
 
 impl Client {
     pub fn new(port: u16) -> Self {
-        Client { port }
+        Client { port, pipe: None }
+    }
+
+    /// Every request over the pipe `name` (Windows), which only the signed-in user's processes can open.
+    pub fn with_pipe(self, name: &'static str) -> Self {
+        Client {
+            pipe: Some(name),
+            ..self
+        }
+    }
+
+    pub fn pipe(&self) -> Option<&'static str> {
+        self.pipe
     }
 
     pub fn port(&self) -> u16 {
@@ -203,44 +217,57 @@ impl Client {
         let deadline = Instant::now() + timeout;
         let request = build_request(method, path, body);
 
+        #[cfg(windows)]
+        if let Some(name) = self.pipe {
+            use crate::win::pipe::{self, OpenError};
+            let pipe = pipe::connect(name, timeout).map_err(|e| match e {
+                OpenError::Failed(e) => io_error(e),
+                other => ApiError::Connect(io::Error::new(io::ErrorKind::ConnectionRefused, other.to_string())),
+            })?;
+            return exchange(pipe, &request, deadline);
+        }
         let addr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, self.port));
-        let mut stream = TcpStream::connect_timeout(&addr, timeout).map_err(|e| match e.kind() {
+        let stream = TcpStream::connect_timeout(&addr, timeout).map_err(|e| match e.kind() {
             io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => ApiError::Timeout,
             _ => ApiError::Connect(e),
         })?;
         let _ = stream.set_nodelay(true);
-        set_timeouts(&stream, deadline)?;
-        stream.write_all(&request).map_err(io_error)?;
+        exchange(stream, &request, deadline)
+    }
+}
 
-        let mut raw = Vec::with_capacity(4096);
-        let mut buf = [0u8; 16 * 1024];
-        loop {
-            set_timeouts(&stream, deadline)?;
-            let n = match stream.read(&mut buf) {
-                Ok(n) => n,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                // A server that closes right after its answer can reset the socket on Windows.
-                Err(e) if e.kind() == io::ErrorKind::ConnectionReset && !raw.is_empty() => 0,
-                Err(e) => return Err(io_error(e)),
-            };
-            if n == 0 {
-                break;
-            }
-            raw.extend_from_slice(&buf[..n]);
-            if raw.len() > MAX_RESPONSE_BYTES {
-                return Err(ApiError::BadResponse("answer too long".into()));
-            }
-            // Done as soon as the whole body is in (or the answer is bad), without waiting for a close.
-            if let Some(result) = parse_response(&raw, false) {
-                return result;
-            }
+/// Sends `request` and reads the answer, every read and write within `deadline`.
+fn exchange(mut stream: impl Read + Write + Timed, request: &[u8], deadline: Instant) -> Result<Response, ApiError> {
+    set_timeouts(&stream, deadline)?;
+    stream.write_all(request).map_err(io_error)?;
+    let mut raw = Vec::with_capacity(4096);
+    let mut buf = [0u8; 16 * 1024];
+    loop {
+        set_timeouts(&stream, deadline)?;
+        let n = match stream.read(&mut buf) {
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            // A server that closes right after its answer can reset the socket on Windows.
+            Err(e) if e.kind() == io::ErrorKind::ConnectionReset && !raw.is_empty() => 0,
+            Err(e) => return Err(io_error(e)),
+        };
+        if n == 0 {
+            break;
         }
-        match parse_response(&raw, true) {
-            Some(result) => result,
-            None => Err(ApiError::BadResponse(
-                "the connection closed before a full answer".into(),
-            )),
+        raw.extend_from_slice(&buf[..n]);
+        if raw.len() > MAX_RESPONSE_BYTES {
+            return Err(ApiError::BadResponse("answer too long".into()));
         }
+        // Done as soon as the whole body is in (or the answer is bad), without waiting for a close.
+        if let Some(result) = parse_response(&raw, false) {
+            return result;
+        }
+    }
+    match parse_response(&raw, true) {
+        Some(result) => result,
+        None => Err(ApiError::BadResponse(
+            "the connection closed before a full answer".into(),
+        )),
     }
 }
 
@@ -267,7 +294,32 @@ pub fn build_request(method: Method, path: &str, body: Option<&[u8]>) -> Vec<u8>
     out
 }
 
-fn set_timeouts(stream: &TcpStream, deadline: Instant) -> Result<(), ApiError> {
+/// A connection whose reads and writes can be given a deadline.
+trait Timed {
+    fn set_read_timeout(&self, t: Option<Duration>) -> io::Result<()>;
+    fn set_write_timeout(&self, t: Option<Duration>) -> io::Result<()>;
+}
+
+impl Timed for TcpStream {
+    fn set_read_timeout(&self, t: Option<Duration>) -> io::Result<()> {
+        TcpStream::set_read_timeout(self, t)
+    }
+    fn set_write_timeout(&self, t: Option<Duration>) -> io::Result<()> {
+        TcpStream::set_write_timeout(self, t)
+    }
+}
+
+#[cfg(windows)]
+impl Timed for crate::win::pipe::Pipe {
+    fn set_read_timeout(&self, t: Option<Duration>) -> io::Result<()> {
+        crate::server::http::Duplex::set_read_timeout(self, t)
+    }
+    fn set_write_timeout(&self, t: Option<Duration>) -> io::Result<()> {
+        crate::server::http::Duplex::set_write_timeout(self, t)
+    }
+}
+
+fn set_timeouts(stream: &impl Timed, deadline: Instant) -> Result<(), ApiError> {
     let left = deadline.saturating_duration_since(Instant::now());
     if left.is_zero() {
         return Err(ApiError::Timeout);

@@ -17,6 +17,25 @@ use super::textnorm::LexiconFile;
 use super::timings::Timings;
 use super::{settings, worker::Worker};
 
+/// The transport the server is to serve (R2): the `Transport` setting (the pipe only with `ServerEngine` rust),
+/// or in a test build `KAFKA_TTS_TEST_TRANSPORT`; and the pipe's name, `KAFKA_TTS_TEST_PIPE` in a test build.
+fn transport() -> (crate::launch::Transport, String) {
+    use crate::launch::{PIPE_NAME, Transport};
+    let name = super::hooks::test_env("KAFKA_TTS_TEST_PIPE").unwrap_or_else(|| PIPE_NAME.to_string());
+    if let Some(chosen) = super::hooks::test_env("KAFKA_TTS_TEST_TRANSPORT") {
+        let pipe = chosen.trim().eq_ignore_ascii_case("pipe");
+        return (if pipe { Transport::Pipe } else { Transport::Http }, name);
+    }
+    #[cfg(windows)]
+    {
+        (crate::win::settings::transport(), name)
+    }
+    #[cfg(not(windows))]
+    {
+        (Transport::Http, name)
+    }
+}
+
 /// The marker Quit in the app leaves (`launch.py`'s `QUIT_FLAG_NAME`).
 pub const QUIT_FLAG_NAME: &str = "app-quit.flag";
 
@@ -202,6 +221,28 @@ fn run(args: &Args, python: &str) -> i32 {
             return 2;
         }
     };
+    let (transport, pipe_name) = transport();
+    #[cfg(windows)]
+    let pipe = if transport == crate::launch::Transport::Pipe {
+        match crate::win::pipe::Listener::bind(&pipe_name) {
+            Ok(p) => Some(p),
+            Err(e) => {
+                log.error(&format!(
+                    "cannot serve the pipe {pipe_name} ({e}): is the server already running, or has another program taken the name?"
+                ));
+                return 2;
+            }
+        }
+    } else {
+        None
+    };
+    #[cfg(not(windows))]
+    if transport == crate::launch::Transport::Pipe {
+        log.error(&format!(
+            "cannot serve the pipe {pipe_name}: named pipes are Windows only"
+        ));
+        return 2;
+    }
     let port = listener.local_addr().map_or(args.port, |a| a.port());
     log.info(&format!(
         "listening on http://{}:{port} (Piper fallback {}; active model {active_id} in a child process, log {}; supervisor in Rust, pid {})",
@@ -210,14 +251,23 @@ fn run(args: &Args, python: &str) -> i32 {
         worker_log.display(),
         std::process::id()
     ));
+    let handler = sup.clone();
+    let handle: super::http::Handler = Arc::new(move |conn: &mut super::http::Conn| handler.handle(conn));
+    #[cfg(windows)]
+    if let Some(pipe) = pipe {
+        // R2: every route over the pipe, only GET /health over TCP (the Setup Guide's)
+        sup.set_pipe_only(true);
+        log.info(&format!(
+            "serving {pipe_name} for this user; TCP answers only GET /health"
+        ));
+        let h = handle.clone();
+        let _ = std::thread::Builder::new()
+            .name("kafkatts-pipe".into())
+            .spawn(move || crate::win::pipe::serve(pipe, h));
+    }
     sup.start();
     watch_quit_flag(sup.clone(), flag);
-    let handler = sup.clone();
-    super::http::serve(
-        listener,
-        Arc::new(move |conn| handler.handle(conn)),
-        Arc::new(AtomicBool::new(false)),
-    );
+    super::http::serve(listener, handle, Arc::new(AtomicBool::new(false)));
     sup.worker.stop();
     sup.piper.stop();
     0

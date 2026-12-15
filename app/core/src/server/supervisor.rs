@@ -88,7 +88,8 @@ pub struct FrameEnd {
 }
 
 impl FrameEnd {
-    pub fn feed(&mut self, data: &[u8]) {
+    /// Follows `data`; returns how many of its bytes belong to the reply (all, or up to the end frame's last).
+    pub fn feed(&mut self, data: &[u8]) -> usize {
         let mut i = 0;
         while i < data.len() && !self.done {
             if self.left > 0 {
@@ -110,6 +111,7 @@ impl FrameEnd {
                 self.left = u64::from(length);
             }
         }
+        i
     }
 }
 
@@ -122,7 +124,7 @@ struct Writer {
 }
 
 impl Writer {
-    fn new(stream: &TcpStream, gone: Arc<AtomicBool>) -> io::Result<Writer> {
+    fn new(stream: &dyn http::Duplex, gone: Arc<AtomicBool>) -> io::Result<Writer> {
         let mut out = stream.try_clone()?;
         let failed = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel::<Vec<u8>>();
@@ -202,33 +204,10 @@ fn read_on_a_thread(mut sock: TcpStream) -> mpsc::Receiver<io::Result<Vec<u8>>> 
 }
 
 /// Watches the client's side of the connection: the bridge sends nothing after its request, so input ending
-/// (or failing) means it hung up.
-fn watch_hangup(conn: &Conn) -> Arc<AtomicBool> {
-    let gone = Arc::new(AtomicBool::new(false));
-    // Plain blocking reads, no timeout: on Windows a receive that times out leaves the socket undefined, and
-    // this one carries the audio. The read ends when the client closes or the line's end shuts the socket.
+/// (or failing) means it hung up. The watch ends when the line does.
+fn watch_hangup(conn: &Conn) -> http::Watch {
     conn.end_of_request();
-    if let Ok(mut s) = conn.stream.try_clone() {
-        let g = gone.clone();
-        let _ = std::thread::Builder::new()
-            .name("kafkatts-hangup".into())
-            .spawn(move || {
-                let mut buf = [0u8; 512];
-                loop {
-                    match s.read(&mut buf) {
-                        Ok(0) => break,
-                        Ok(_) => continue,
-                        Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
-                            continue;
-                        }
-                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                        Err(_) => break,
-                    }
-                }
-                g.store(true, Ordering::SeqCst);
-            });
-    }
-    gone
+    conn.stream.watch_hangup()
 }
 
 struct Lines {
@@ -253,6 +232,8 @@ pub struct Supervisor {
     started: SystemTime,
     said: Mutex<Lines>,
     refusals: RefusalLog,
+    /// R2, `Transport` pipe: TCP answers only `GET /health`, everything else comes over the pipe.
+    pipe_only: AtomicBool,
     pub log: Arc<Log>,
     t: Timings,
 }
@@ -298,6 +279,7 @@ impl Supervisor {
                 last_line: Json::Null,
             }),
             refusals: RefusalLog::default(),
+            pipe_only: AtomicBool::new(false),
             log,
             t,
         }
@@ -711,8 +693,14 @@ impl Supervisor {
 
     // ---- the HTTP side ----
 
-    /// One connection's request.
-    pub fn handle(self: &Arc<Self>, mut conn: Conn) {
+    /// R2: the pipe serves every route and TCP only `GET /health` (what the Setup Guide reads).
+    pub fn set_pipe_only(&self, on: bool) {
+        self.pipe_only.store(on, Ordering::SeqCst);
+    }
+
+    /// One connection's request. `conn.keep` comes back set when the connection may take the next one.
+    pub fn handle(self: &Arc<Self>, conn: &mut Conn) {
+        conn.keep = false;
         let method = conn.request.method.clone();
         let route = conn.request.route();
         match method.as_str() {
@@ -726,13 +714,42 @@ impl Supervisor {
                 return;
             }
         }
-        if self.refused(&mut conn, &method, &route) {
+        if self.refused(conn, &method, &route) || self.pipe_only_refused(conn, &method, &route) {
         } else if method == "GET" {
-            self.get(&mut conn, &route);
+            self.get(conn, &route);
         } else {
-            self.post(&mut conn, &route);
+            self.post(conn, &route);
         }
-        let _ = conn.stream.shutdown(Shutdown::Both);
+        if !conn.keep {
+            let _ = conn.stream.shutdown(Shutdown::Both);
+        }
+    }
+
+    /// With `Transport` pipe, a TCP request for anything but `GET /health` is refused (403): port 41729 is open
+    /// to every account on the PC, the pipe only to the signed-in user.
+    fn pipe_only_refused(&self, conn: &mut Conn, method: &str, route: &str) -> bool {
+        if !self.pipe_only.load(Ordering::SeqCst) || conn.stream.is_pipe() || (method == "GET" && route == "/health") {
+            return false;
+        }
+        if let Some(held) = self.refusals.to_log(Instant::now()) {
+            let more = if held > 0 {
+                format!(" ({held} more refused since the last note)")
+            } else {
+                String::new()
+            };
+            self.log.warning(&format!(
+                "refused {method} {route} over TCP: the TTS server takes it over its pipe{more}"
+            ));
+        }
+        conn.skip_body(64 * 1024);
+        conn.send_json(
+            403,
+            &Json::obj().with("ok", false).with(
+                "error",
+                "over TCP only GET /health is served; the rest goes over the TTS server's pipe",
+            ),
+        );
+        true
     }
 
     fn refused(&self, conn: &mut Conn, method: &str, route: &str) -> bool {
@@ -943,6 +960,8 @@ impl Supervisor {
 
     fn audio_headers(conn: &mut Conn, voice: &str) -> io::Result<()> {
         let rate = SAMPLE_RATE.to_string();
+        // The pipe stays open after a clean line, for the bridge's next one.
+        let connection = if conn.stream.is_pipe() { "keep-alive" } else { "close" };
         conn.send(&http::head(
             200,
             &[
@@ -950,7 +969,7 @@ impl Supervisor {
                 ("X-Sample-Rate", &rate),
                 ("X-Kafka-Voice", voice),
                 ("Cache-Control", "no-store"),
-                ("Connection", "close"),
+                ("Connection", connection),
             ],
         ))
     }
@@ -984,7 +1003,8 @@ impl Supervisor {
             return;
         }
         let started = Instant::now();
-        let gone = watch_hangup(conn);
+        let watch = watch_hangup(conn);
+        let gone = watch.gone.clone();
         let mut headers_sent = false;
         if voice == "qwen" {
             let (outcome, sent) = self.relay(conn, &gone, &body, &text);
@@ -1019,7 +1039,7 @@ impl Supervisor {
         if !headers_sent && Self::audio_headers(conn, "piper").is_err() {
             return;
         }
-        let Ok(mut writer) = Writer::new(&conn.stream, gone) else {
+        let Ok(mut writer) = Writer::new(&*conn.stream, gone.clone()) else {
             return;
         };
         let clean = textnorm::normalize(&text, Some(&self.lexicon.get()));
@@ -1036,6 +1056,7 @@ impl Supervisor {
                 // Counted before the end frame goes out: once the bridge has it, /health already names the line
                 self.said("piper", &text);
                 let _ = writer.write(&END);
+                conn.keep = conn.stream.is_pipe();
                 self.log.info(&format!(
                     "line {shown}: piper, {:.1} s of speech in {:.0} ms",
                     n as f64 / f64::from(SAMPLE_RATE),
@@ -1049,6 +1070,9 @@ impl Supervisor {
             }
         }
         writer.finish();
+        // Only a line whose every byte went out leaves the pipe fit for the next.
+        conn.keep &= writer.alive();
+        drop(watch);
     }
 
     /// Passes the line to the worker and its audio back as it comes. Our reply's headers go out with the first
@@ -1142,18 +1166,19 @@ impl Supervisor {
                 if Self::audio_headers(conn, "qwen").is_err() {
                     break "stopped".into();
                 }
-                match Writer::new(&conn.stream, gone.clone()) {
+                match Writer::new(&*conn.stream, gone.clone()) {
                     Ok(w) => writer = Some(w),
                     Err(_) => break "stopped".into(),
                 }
                 self.worker.line_was_slow(false);
             }
-            end.feed(&chunk);
+            // Nothing after the end frame goes on: on a kept pipe it would read as the start of the next answer.
+            let used = end.feed(&chunk);
             if end.done {
                 self.said("qwen", text);
             }
             if let Some(w) = &writer
-                && w.write(&chunk).is_err()
+                && w.write(&chunk[..used]).is_err()
             {
                 break "stopped".into();
             }
@@ -1166,6 +1191,8 @@ impl Supervisor {
         let headers_sent = writer.is_some();
         if let Some(mut w) = writer {
             w.finish();
+            // Only a line whose every byte went out leaves the pipe fit for the next.
+            conn.keep = outcome == "said" && conn.stream.is_pipe() && w.alive();
         }
         (outcome, headers_sent)
     }
