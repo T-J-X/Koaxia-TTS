@@ -87,7 +87,8 @@ def test_tutorial_guide_is_present():
         assert (assets / name).is_file(), f"missing asset {name}"
     assert (guide.parent / "helper-ui.ps1").is_file()
     html = guide.read_text(encoding="utf-8")
-    assert "TRUE KAFKA TTS" in html
+    assert "KOAXIA TTS" in html and "TRUE KAFKA TTS" not in html  # the app's new name (owner, 2026-12-15)
+    assert "Koaxia TTS is the new name of <strong>True Kafka TTS</strong>" in html
     assert "TJX" in html
     assert "https://github.com/T-J-X/True-Kafka-TTS" in html
     assert "Spoken Players Kafka" in html

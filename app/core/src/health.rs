@@ -422,7 +422,7 @@ pub fn greeting(health: Option<&Value>, who: &str) -> String {
 }
 
 /// `Get-TrayTip`: the tray icon's tip (Windows takes at most 63 characters). It names the TTS server's state, not
-/// the app (owner, 2026-12-15: "the tray says TTS server"); the window and taskbar keep "True Kafka TTS".
+/// the app (owner, 2026-12-15: "the tray says TTS server"); the window and taskbar keep the app's name.
 pub fn tray_tip(colour: StateColour, health: Option<&Value>) -> String {
     let state_is = |want: &str| health.is_some_and(|h| text(h.get("state")).eq_ignore_ascii_case(want));
     let tip = match colour {

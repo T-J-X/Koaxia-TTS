@@ -97,8 +97,10 @@ public static class KafkaWindows {
     }
 }
 '@
-function Test-WindowShown([int]$AppId) { [KafkaWindows]::Shown([uint32]$AppId, 'True Kafka TTS by TJX') }
-function Close-Window([int]$AppId) { [KafkaWindows]::Close([uint32]$AppId, 'True Kafka TTS by TJX') }
+# The main window's title: "title" in app/shell/tauri.conf.json (tools/tests/test_app_ui_text.py keeps them equal).
+$AppWindowTitle = 'Koaxia TTS by TJX'
+function Test-WindowShown([int]$AppId) { [KafkaWindows]::Shown([uint32]$AppId, $AppWindowTitle) }
+function Close-Window([int]$AppId) { [KafkaWindows]::Close([uint32]$AppId, $AppWindowTitle) }
 
 # What the app costs now: the exe's own working set and private bytes, and every WebView2 process's (the
 # runner runs no other WebView2), in MB.
@@ -368,7 +370,7 @@ try {
     Wait-Until {
         $raw = Invoke-Page 'index.html' "window.__TAURI__.core.invoke('tray_state').then(v => JSON.stringify(v), e => 'ERROR ' + String(e))"
         try { $tray = $raw | ConvertFrom-Json } catch { Write-Host "tray_state answered: $raw"; throw }
-        @($tray.items).Count -eq 8 -and $tray.items[2].label -eq 'Restart TTS server' -and $tray.header -like 'TRUE KAFKA TTS*'
+        @($tray.items).Count -eq 8 -and $tray.items[2].label -eq 'Restart TTS server' -and $tray.header -like 'KOAXIA TTS*'
     } 15 'the tray menu has its 8 items and says Restart TTS server'
     Write-Host 'ok: the tray menu reads as the WPF one'
     Assert-True (@(Get-AppProcesses).Count -eq 1) 'one app process'

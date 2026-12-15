@@ -8,14 +8,20 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use kafka_app_core::update::{self, Banner, Channel, UpdateView};
-use kafka_app_core::{paths, version};
+use kafka_app_core::{kit_progress, paths, version};
 use serde::Serialize;
 use serde_json::Value;
 use tauri::State;
 
 use crate::host::{self, HostState, lock};
 
-super::area_commands![update_info, set_update_channel, check_updates, download_update];
+super::area_commands![
+    update_info,
+    set_update_channel,
+    check_updates,
+    download_update,
+    update_progress
+];
 
 /// A check this recent is answered from its result: a manual check right after one on its own (or two
 /// windows of the page asking at once) makes one request to GitHub, not two.
@@ -120,6 +126,18 @@ fn download_update() -> Result<(), String> {
         channel.as_str()
     ));
     sys::run_update(channel).map_err(|e| format!("the update did not start: {e}"))
+}
+
+/// How far the update download is, for the banner's liquid bar: get-kafka.ps1's own progress file for its
+/// download screen (`<kit dir>\ui\progress.json`), read-only (`kafka_app_core::kit_progress`). None until a
+/// download has written one. The page asks only while a download it started runs and the window can be seen.
+#[tauri::command(async)]
+fn update_progress() -> Option<kit_progress::KitProgress> {
+    let path = kit_progress::progress_file(
+        std::env::var_os("KAFKA_KIT_DIR").as_deref(),
+        std::env::var_os("LOCALAPPDATA").as_deref(),
+    )?;
+    kit_progress::read_progress(&path)
 }
 
 #[cfg(windows)]

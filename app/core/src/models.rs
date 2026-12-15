@@ -924,7 +924,7 @@ pub fn hf_meta(r: &Value) -> String {
 /// `Format-HfNote`: whether Kafka can speak with it, and why not.
 pub fn hf_note(r: &Value) -> String {
     if r.get("gated").is_some_and(truthy) {
-        return "Needs a Hugging Face login, so True Kafka TTS cannot download it.".into();
+        return "Needs a Hugging Face login, so Koaxia TTS cannot download it.".into();
     }
     match text(r.get("runtime_support")).to_ascii_lowercase().as_str() {
         "native_qwen" => r"Qwen3-TTS Base: clones Kafka from refs\kafka_ref_clean.wav.".into(),
@@ -1201,7 +1201,7 @@ impl HfSearch {
         }
         let status = if answer.get("gated").is_some_and(truthy) {
             Line::new(
-                "That model needs a Hugging Face login, so True Kafka TTS cannot download it.",
+                "That model needs a Hugging Face login, so Koaxia TTS cannot download it.",
                 Tone::Warn,
             )
         } else if answer.code == 409 {
@@ -1269,7 +1269,7 @@ impl HfSearch {
         {
             Progress {
                 pct: 0.0,
-                text: "That model needs a Hugging Face login, so True Kafka TTS cannot download it.".into(),
+                text: "That model needs a Hugging Face login, so Koaxia TTS cannot download it.".into(),
                 tone: Tone::Warn,
             }
         } else if err.eq_ignore_ascii_case("cancelled") {

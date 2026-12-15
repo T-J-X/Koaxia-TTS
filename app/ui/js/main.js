@@ -12,6 +12,7 @@
 
 import { call, errorText, inApp, listen, windowAction } from './api.js';
 import * as hero from './hero.js';
+import * as lens from './lens.js';
 import * as sysstats from './sysstats.js';
 import * as updates from './update.js';
 import * as voice from './tabs/voice.js';
@@ -108,6 +109,39 @@ function enter(panel) {
 function showCaption() {
   const { caption } = TABS[current];
   $('studio-caption').textContent = kitVersion ? `${caption}  ${DOT}  ${kitVersion}` : caption;
+  // The version shows as the logo's holographic badge and in Settings (docs/REDESIGN.md, section 11).
+  const version = kitVersion.replace(/^Alpha\s+/i, '');
+  $('logo-version').textContent = version;
+  $('logo-version').hidden = !version;
+  $('settings-version').textContent = kitVersion ? `${DOT} ${kitVersion}` : '';
+}
+
+// ---- Settings: a glass popover from the rail's foot (the name, hero art, links) ----
+
+function wireSettings() {
+  const button = $('btn-settings');
+  const pop = $('settings');
+  const open = (on, focus = true) => {
+    pop.hidden = !on;
+    button.setAttribute('aria-expanded', String(on));
+    button.classList.toggle('is-open', on);
+    if (on && focus) $('player-name').focus();
+    else if (!on && focus && pop.contains(document.activeElement)) button.focus();
+  };
+  button.addEventListener('click', () => open(pop.hidden));
+  pop.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      open(false);
+    }
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!pop.hidden && !pop.contains(e.target) && !button.contains(e.target)) open(false, false);
+  });
+  $('settings-health').addEventListener('click', () => {
+    open(false, false);
+    selectTab(tabIndex('health'), 'click');
+  });
 }
 
 /** Marks each scrollable panel that has more below (.has-more fades its foot), on scroll and on resize. */
@@ -137,7 +171,8 @@ function wireTabs() {
   // Arrow keys, Home and End move along the tab bar (the ARIA tabs pattern, selection follows focus).
   bar.addEventListener('keydown', (e) => {
     const last = TABS.length - 1;
-    const to = { ArrowRight: current + 1, ArrowLeft: current - 1, Home: 0, End: last }[e.key];
+    // The rail is vertical (Up and Down); Left and Right still work as they did on the old tab bar.
+    const to = { ArrowDown: current + 1, ArrowUp: current - 1, ArrowRight: current + 1, ArrowLeft: current - 1, Home: 0, End: last }[e.key];
     if (to === undefined) return;
     e.preventDefault();
     selectTab(to < 0 ? last : to > last ? 0 : to, 'keys');
@@ -503,6 +538,8 @@ async function boot() {
   hero.init($('stage'));
   sysstats.init();
   wireTabs();
+  wireSettings();
+  lens.start();
   const visibility = wireWindow();
   wireUtilities();
   wireVoiceMeter();
@@ -548,7 +585,7 @@ async function boot() {
       panels: document.querySelectorAll('.panel[role="tabpanel"]').length,
       open_tab: TABS[current].module.id,
       state: lastStatus ? lastStatus.state : null,
-      fonts: document.fonts.check('900 26px "Exo 2"') && document.fonts.check('13px "JetBrains Mono"'),
+      fonts: document.fonts.check('600 34px "Sora"') && document.fonts.check('14px "Geist"') && document.fonts.check('12.5px "Geist Mono"'),
       hero: Boolean(document.querySelector('.stage-art.is-on')),
     },
   });

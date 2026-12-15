@@ -35,7 +35,7 @@ async function hostRestart() {
 log.trayRestart = hostRestart;
 
 const APP_INFO = {
-  name: 'True Kafka TTS',
+  name: 'Koaxia TTS',
   author: 'TJX',
   github: 'https://github.com/T-J-X/True-Kafka-TTS',
   app_version: '0.1.0',
@@ -58,6 +58,7 @@ const BRIDGE = {
 
 // The update channel as the preview has it (HKCU UpdateChannel).
 let updateChannel = 'alpha';
+let downloadStarted = 0;   // when the preview's Download update was pressed (update_progress)
 function updateInfo() {
   const title = updateChannel === 'stable' ? 'Stable' : 'Alpha';
   return {
@@ -72,7 +73,7 @@ function updateInfo() {
 const ADDON = {
   installed: {
     badge: 'INSTALLED', tone: 'ok', title: 'Addon ready', button: 'ADDON PAGE',
-    text: 'Spoken Players is installed (retail, classic). Restart WoW, then pick Kafka in /sp. After you install or update the Voicepack, re-run the True Kafka TTS installer once.',
+    text: 'Spoken Players is installed (retail, classic). Restart WoW, then pick Kafka in /sp. After you install or update the Voicepack, re-run the Koaxia TTS installer once.',
   },
   wow: {
     badge: 'ADDON MISSING', tone: 'warn', title: 'Install the addon', button: 'INSTALL ADDON',
@@ -80,7 +81,7 @@ const ADDON = {
   },
   none: {
     badge: 'ADDON NEEDED', tone: 'muted', title: 'Install the addon', button: 'CURSEFORGE',
-    text: 'Install Spoken Players - Chat TTS from CurseForge. Already have it? Go to step 02, and re-run True Kafka TTS after you install or update the Voicepack.',
+    text: 'Install Spoken Players - Chat TTS from CurseForge. Already have it? Go to step 02, and re-run the Koaxia TTS installer once after you install or update the Voicepack.',
   },
 };
 const WOW_FOUND = {
@@ -244,14 +245,14 @@ const ANSWERS = {
     const s = (await healthData).states[state];
     const online = state !== 'offline';
     const items = [
-      ['open', 'Open True Kafka TTS'], ['test_voice', 'Test voice'],
+      ['open', 'Open Koaxia TTS'], ['test_voice', 'Test voice'],
       ['server', online ? 'Restart TTS server' : 'Start TTS server'], ['free_vram', 'Free VRAM now'],
       ['check_updates', 'Check for updates'], ['doctor', 'Run Kafka Doctor'], ['logs', 'Open logs folder'],
-      ['quit', 'Quit True Kafka TTS'],
+      ['quit', 'Quit Koaxia TTS'],
     ].map(([id, label]) => ({ id, label, strong: id === 'open', rule_before: id === 'quit' }));
     return {
       mode: params.get('mode') === 'confirm' ? 'confirm' : 'menu',
-      header: `TRUE KAFKA TTS  \u00B7  ${APP_INFO.kit_version.toUpperCase()}`,
+      header: `KOAXIA TTS  \u00B7  ${APP_INFO.kit_version.toUpperCase()}`,
       colour: s.status.colour,
       state_line: s.status.state_line,
       items,
@@ -325,7 +326,28 @@ const ANSWERS = {
   },
   download_update() {
     log.windowActions.push('download_update');
+    downloadStarted = Date.now();
     return null;
+  },
+  // get-kafka.ps1's progress file as kafka_app_core::kit_progress reads it: none until Download update, then
+  // a kit download that runs through its stages over about 30 seconds (the same in every server state: the
+  // download does not need the TTS server).
+  update_progress() {
+    if (!downloadStarted) return null;
+    const t = (Date.now() - downloadStarted) / 1000;
+    const total = 3_330_000_000;
+    const at = (stage, label, percent, extra = {}) => ({
+      percent, stage, label, bytes: null, done: false, failed: false, closed: false, current: false, updated_ms: Date.now(), ...extra,
+    });
+    if (t < 2) return at(1, 'Connecting', 2);
+    if (t < 22) {
+      const done = Math.round(total * Math.min(1, (t - 2) / 20));
+      return at(2, 'Downloading', 5 + 70 * (done / total), { bytes: [done, total] });
+    }
+    if (t < 25) return at(3, 'Joining the parts', 76);
+    if (t < 28) return at(4, 'Verifying', 86);
+    if (t < 30) return at(5, 'Unpacking', 92);
+    return at(5, 'Ready to install', 100, { done: true });
   },
   open_guide: () => null,
 

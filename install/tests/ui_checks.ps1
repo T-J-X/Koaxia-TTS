@@ -111,6 +111,11 @@ if (-not $NoShots) {
         if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) { Set-DisplayResolution -Width 1920 -Height 1080 -Force | Out-Null }
     } catch { }
     Write-Host "screen: $([Windows.SystemParameters]::PrimaryScreenWidth) x $([Windows.SystemParameters]::PrimaryScreenHeight)"
+    # The downloader read as get-kafka.ps1 writes its state, here a download that stopped (not the preview loop)
+    $stoppedState = Join-Path $OutDir 'download-stopped.json'
+    [IO.File]::WriteAllText($stoppedState, ('{"stage": 2, "version": "Alpha 0.13.1", "title": "Download stopped",' +
+        ' "error": "Downloading KafkaTTS.zip.003 stopped at 0.4 of 0.6 GB (curl exit code 28).",' +
+        ' "detail": "You can close this window and run the same PowerShell line again: it carries on where it stopped."}'))
     $shots = @(
         # Each Kafka is cut out and wrapped in her threads ("3d"); "flat" means a cut-out file failed to load
         @{ Name = 'helper-voice-green';  Script = 'helper-ui.ps1';    Args = @('-PreviewState', 'green'); Tab = '0'; Theme = 'dark';  Panel = '';
@@ -129,16 +134,16 @@ if (-not $NoShots) {
         # The update check on GitHub's releases list as Windows PowerShell 5.1 reads it (a JSON file stands in)
         @{ Name = 'helper-update-ready'; Script = 'helper-ui.ps1';    Args = @('-PreviewState', 'green'); Tab = '0'; Theme = 'dark';  Panel = '';
            Releases = $true; Expect = 'ui-info: update ready kit-v0.12.0' },
+        # The installer shows the walk scene; the balcony is the downloader's (no alternate scenes at present: a screen
+        # that gets one again needs a shot here with Hero = '<id>_altN', install/tests/test_ui_design.py)
         @{ Name = 'installer';           Script = 'installer-ui.ps1'; Args = @('-PreviewOnly');           Tab = '';  Theme = '';      Panel = '';
            Expect = 'ui-info: hero install 3d' },
-        # The install screen's second scene: a window picks one scene per launch, so name it to check it renders
-        @{ Name = 'installer-balcony';   Script = 'installer-ui.ps1'; Args = @('-PreviewOnly');           Tab = '';  Theme = '';      Panel = '';
-           Hero = 'install_alt1'; Expect = 'ui-info: hero install 3d (install_alt1)' },
         @{ Name = 'installer-progress';  Script = 'installer-ui.ps1'; Args = @('-PreviewOnly');           Tab = '';  Theme = '';      Panel = 'progress' },
         @{ Name = 'installer-done';      Script = 'installer-ui.ps1'; Args = @('-PreviewOnly');           Tab = '';  Theme = '';      Panel = 'done' },
         @{ Name = 'installer-failed';    Script = 'installer-ui.ps1'; Args = @('-PreviewOnly');           Tab = '';  Theme = '';      Panel = 'failed' },
         @{ Name = 'downloader';          Script = 'download-ui.ps1';  Args = @('-Preview');               Tab = '';  Theme = '';      Panel = '';
-           Expect = 'ui-info: hero download 3d' }
+           Expect = 'ui-info: hero download 3d' },
+        @{ Name = 'downloader-stopped';  Script = 'download-ui.ps1';  Args = @('-StateFile', "`"$stoppedState`""); Tab = ''; Theme = ''; Panel = '' }
     )
     $releasesFile = Join-Path $OutDir 'releases.json'
     [IO.File]::WriteAllText($releasesFile, (@(

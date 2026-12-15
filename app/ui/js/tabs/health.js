@@ -80,11 +80,11 @@ function mark() {
 export function mount(panel, frameApi) {
   api = frameApi;
 
-  el.tiers = TIERS.map((tier) => make('li', { class: 'card tier', dataTier: tier.key, ariaLabelledby: `tier-${tier.key}-title` },
+  el.tiers = TIERS.map((tier) => make('li', { class: 'tier', dataTier: tier.key, ariaLabelledby: `tier-${tier.key}-title` },
     make('div', { class: 'tier-top' },
       make('span', { class: 'tier-dot', ariaHidden: 'true' }),
-      make('span', { class: 'k-label tier-tag', text: 'ACTIVE', hidden: true })),
-    make('h3', { class: 'tier-title', id: `tier-${tier.key}-title`, text: tier.title }),
+      make('h3', { class: 'tier-title', id: `tier-${tier.key}-title`, text: tier.title }),
+      make('span', { class: 'tier-tag', text: 'Active', hidden: true })),
     make('p', { class: 'k-meta tier-text', text: tier.text })));
 
   el.summary = make('p', { class: 'k-meta health-summary tone-muted', id: 'health-summary', role: 'status', text: 'Checking this PC...' });
@@ -100,12 +100,12 @@ export function mount(panel, frameApi) {
   el.list = make('ul', { class: 'checks', ariaLabelledby: 'health-title', ariaBusy: 'true' }, ...el.rows);
   el.pipeline = make('p', { class: 'k-meta pipeline', id: 'pipeline', text: pipeline(41729) });
 
-  el.tools = TOOLS.map((t) => make('button', { type: 'button', class: `btn ${t.kind} btn-caps tool-btn`, dataTool: t.tool, title: t.tip, text: t.label }));
+  el.tools = TOOLS.map((t) => make('button', { type: 'button', class: `btn ${t.kind} tool-btn`, dataTool: t.tool, title: t.tip, text: t.label }));
 
   panel.append(
-    make('h2', { class: 'sr-only', text: 'Bridge and health' }),
+    make('h2', { class: 'k-title health-title', text: 'Bridge and health' }),
     make('ul', { class: 'tiers', ariaLabel: 'The three voices' }, ...el.tiers),
-    make('section', { class: 'card health-card', ariaLabelledby: 'health-title' },
+    make('section', { class: 'health-card', ariaLabelledby: 'health-title' },
       make('div', { class: 'health-head' },
         make('h3', { class: 'tier-title', id: 'health-title', text: 'Windows voice health' }),
         el.summary),

@@ -1,48 +1,80 @@
-/* The WoW tab: the heading with Copy /sp, three equal step cards (12 apart) that take the height that is left, and
-   the lexicon card at the bottom, as the WPF panel lays them out. Cards are the kit's KCard with padding 18,14. */
+/* The WoW tab (docs/REDESIGN.md, section 7): the heading with its line and Copy /sp, three steps with round
+   markers joined by a line, then Custom pronunciations. No cards: the text sits on the column's scrim. */
 
-/* The panel reaches 4px past its slot all round and pads it back, so its cards end where the Voice tab's and
-   the tab bar's do and the focus ring of an edge control (Copy /sp) is not cut by the panel's scroll box. */
+/* The panel reaches 4px past its slot all round and pads it back, so the focus ring of an edge control is not
+   cut by the panel's scroll box. */
 #panel-wow { display: flex; flex-direction: column; margin: -4px; padding: 4px; }
 #panel-wow[hidden] { display: none; }
 
-/* ---- Heading row ---- */
-.wow-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
-.wow-head-text { min-width: 0; }
-.wow-heading { color: var(--white); font: 800 15px/1.3 var(--display); letter-spacing: 0.01em; }
-.wow-head .k-meta { margin-top: 4px; }
-.wow-copy { flex: none; min-width: 112px; }
-/* Copied: the word changes and the edge takes the ready green for a moment (a word as well as a colour). */
-.wow-copy.is-done, .wow-copy.is-done:hover:not(:disabled) { color: var(--green); border-color: rgba(79, 216, 160, 0.60); }
+/* ---- Heading ---- */
+.wow-head { flex: none; margin-bottom: 16px; }
+.wow-heading { margin-bottom: 10px; }
+.wow-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+.wow-sub-text { color: var(--muted); font: 400 14px/1.45 var(--sans); }
+.wow-copy { flex: none; height: 34px; padding: 0 14px; min-width: 104px; font-size: 13.5px; }
+.wow-copy svg { width: 14px; height: 14px; }
+/* Copied: the word changes and it reads green for a moment (a word as well as a colour). */
+.wow-copy.is-done, .wow-copy.is-done:hover:not(:disabled) { color: #7FE6BC; }
 
-/* ---- The three steps ---- */
-.wow-steps {
-  flex: 1 0 auto; min-height: 0;
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;
-  margin-bottom: 12px;
+/* ---- The three steps: round markers joined by a line ---- */
+.wow-steps { flex: none; display: flex; flex-direction: column; margin-bottom: 16px; }
+.wow-step {
+  position: relative;
+  display: grid; grid-template-columns: 30px minmax(0, 1fr); column-gap: 14px;
+  padding-bottom: 12px; min-width: 0;
 }
-.wow-step { display: flex; flex-direction: column; min-width: 0; padding: 14px 18px; }
-.wow-step-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; min-height: 24px; }
-/* The step's number: a real sequence, set large (20 Black). The muted ink, not the WPF faint one: the stage lights
-   the glass behind step 01, and the faint ink fell under 3:1 there. */
-.wow-step-num { color: var(--muted); font: 900 20px/1 var(--display); }
-.wow-badge { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
-.wow-step-title { margin-bottom: 4px; color: var(--white); font: 800 13px/1.35 var(--display); letter-spacing: 0.01em; }
-.wow-step-text { color: var(--text); font: 400 11px/16px var(--mono); }
-.wow-step-action { margin-top: auto; padding-top: 12px; align-self: flex-start; max-width: 100%; }
-/* Step 03's tag: the exact voice to look for in WoW's list, as a small well. */
+.wow-step:last-child { padding-bottom: 0; }
+/* The line from this marker down to the next one. */
+.wow-step:not(:last-child)::before {
+  content: ""; position: absolute; left: 14.5px; top: 34px; bottom: 4px; width: 1px;
+  background: linear-gradient(180deg, rgba(79, 178, 255, 0.5), rgba(173, 179, 217, 0.22));
+}
+.wow-marker {
+  grid-row: 1 / span 4; grid-column: 1;
+  display: grid; place-items: center;
+  width: 30px; height: 30px; border-radius: 50%;
+  background: rgba(10, 12, 30, 0.62);
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  color: var(--text); font: 600 14px/1 var(--display);
+}
+.wow-marker svg { display: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+/* A step found done on this PC: a blue glass marker with a tick in place of its number. */
+.wow-step.is-done .wow-marker {
+  color: var(--white);
+  background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0) 60%), rgba(61, 123, 255, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(160, 200, 255, 0.55), 0 0 12px rgba(79, 178, 255, 0.45);
+}
+.wow-step.is-done .wow-marker svg { display: block; }
+.wow-step.is-done .wow-marker-num { display: none; }
+
+.wow-step-top { grid-column: 2; display: flex; align-items: center; gap: 10px; min-height: 30px; min-width: 0; }
+.wow-step-title { min-width: 0; color: var(--white); font: 600 16px/1.3 var(--display); letter-spacing: -0.01em; }
+.wow-badge { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
+.wow-badge.tone-ok { color: var(--cyan); background: rgba(79, 178, 255, 0.12); box-shadow: inset 0 0 0 1px rgba(79, 178, 255, 0.4); }
+.wow-badge.tone-warn { color: var(--amber); background: rgba(255, 184, 77, 0.1); box-shadow: inset 0 0 0 1px rgba(255, 184, 77, 0.42); }
+.wow-badge.tone-bad { color: var(--red-soft); background: rgba(255, 92, 119, 0.12); box-shadow: inset 0 0 0 1px rgba(255, 92, 119, 0.45); }
+.wow-badge.tone-muted { color: var(--muted); }
+.wow-step-text { grid-column: 2; margin-top: 1px; color: var(--text); font: 400 13.5px/1.48 var(--sans); }
+.wow-step-action { grid-column: 2; margin-top: 8px; align-self: flex-start; max-width: 100%; }
+.wow-curse svg { width: 14px; height: 14px; }
+/* Step 3's tag: the exact voice to look for in WoW's list, as a pill. */
 .wow-voice {
-  display: inline-block; max-width: 100%; padding: 4px 8px;
-  border: 1px solid var(--hairline); border-radius: 8px; background: var(--well-bg);
-  color: var(--white); font: 400 11px/1.45 var(--mono);
+  display: inline-flex; align-items: center; max-width: 100%; height: 30px; padding: 0 14px;
+  border-radius: var(--r-pill);
+  background: rgba(10, 12, 30, 0.62);
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  color: var(--white); font: 400 13px/1 var(--mono);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top;
 }
 
-/* ---- Custom pronunciations ---- */
-.wow-lexicon { flex: none; display: flex; align-items: center; gap: 16px; padding: 14px 18px; }
+/* ---- Custom pronunciations: its heading with Edit lexicon beside it, then its line ---- */
+.wow-lexicon { flex: none; display: flex; align-items: flex-start; gap: 16px; }
 .wow-lexicon-text { flex: 1; min-width: 0; }
-.wow-lexicon .btn { flex: none; }
+.wow-lexicon .wow-step-text { margin-top: 4px; }
+.wow-lexicon .btn { flex: none; margin-top: 2px; }
+.wow-lexicon .btn svg { width: 14px; height: 14px; }
 
 @media (forced-colors: active) {
-  .wow-voice { border-color: CanvasText; }
+  .wow-voice, .wow-marker { border: 1px solid CanvasText; }
+  .wow-step:not(:last-child)::before { background: CanvasText; }
 }
