@@ -237,7 +237,6 @@ pub fn open_as_user(target: &str) -> io::Result<()> {
     std::process::Command::new(explorer).arg(target).spawn().map(|_| ())
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

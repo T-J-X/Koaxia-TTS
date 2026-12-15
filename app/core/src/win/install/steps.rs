@@ -539,8 +539,14 @@ fn move_items(from: &str, to: &str, items: &[String]) -> Move {
         console::line(&format!("moved {} from {from} to {to}", moved.join(", ")));
         after_move(from, to);
     }
-    // What is left of the old folder is the earlier kit's code: it goes (never following a link in it)
-    if kit_marks(fp) && sys::no_link_on_way(fp) {
+    // What is left of the old default folder is the earlier kit's code: it goes (never following a link in it). A
+    // folder the player chose is only told about: it may hold their own files.
+    let legacy_default = format!(r"{}\{LEGACY_INSTALL_DIR_NAME}", sys::program_files());
+    if !folder::same_dir(from, &legacy_default) {
+        console::warn(&format!(
+            "the earlier kit's folder {from} stays (it may hold your own files): delete it by hand if you no longer need it"
+        ));
+    } else if kit_marks(fp) && sys::no_link_on_way(fp) {
         match sys::remove_tree(fp) {
             Ok(()) => console::line(&format!("removed the earlier kit's folder {from}")),
             Err(e) => console::warn(&format!(

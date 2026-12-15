@@ -32,7 +32,7 @@ pub const PYVENV_LAUNCHER: &str = "__PYVENV_LAUNCHER__";
 pub const WEBVIEW2_BOOTSTRAPPER: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 
 /// The Start menu folder the installer puts the app's shortcut in (`$StartMenuFolderName` in `common.ps1`).
-pub const START_MENU_FOLDER: &str = "Kafka voice";
+pub const START_MENU_FOLDER: &str = "Koaxia TTS";
 
 /// What the player is told when the window cannot be made (the WebView2 Runtime missing or broken), in the
 /// installer's words. With a tray icon the app stays there; without one it closes. It names the Start menu
@@ -353,7 +353,7 @@ mod tests {
             assert!(text.contains("The voice in WoW works without it"));
             assert!(text.starts_with("Koaxia TTS cannot open its window"), "{text}");
             assert!(
-                text.ends_with("then open Koaxia TTS again from the Start menu (Kafka voice)."),
+                text.ends_with("then open Koaxia TTS again from the Start menu (Koaxia TTS)."),
                 "{text}"
             );
         }

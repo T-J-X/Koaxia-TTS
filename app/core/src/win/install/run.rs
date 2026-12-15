@@ -138,7 +138,7 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
         }
         console::line("kit complete");
     }
-    check_install_dir(&install_dir, &kit_s)?;
+    check_install_dir(&install_dir, &kit_s, &earlier)?;
     check_gpu()?;
     while procs::wow_running() {
         if console::ask(
@@ -920,7 +920,7 @@ fn kit_manifest_missing(kit: &Path) -> Vec<String> {
 }
 
 /// The install folder's checks (install.ps1's `$checkInstallDir`).
-fn check_install_dir(install_dir: &str, kit: &str) -> R<()> {
+fn check_install_dir(install_dir: &str, kit: &str, earlier: &[String]) -> R<()> {
     if let Some(problem) = steps::install_folder_problem(install_dir) {
         return Err(format!("The install folder {install_dir} {problem}"));
     }
@@ -933,11 +933,11 @@ fn check_install_dir(install_dir: &str, kit: &str) -> R<()> {
     let free_gb = crate::win::hardware::disk_free(Path::new(&root))
         .map(|b| b / (1 << 30))
         .unwrap_or(u64::MAX);
-    let need_gb = if Path::new(install_dir).join("models").exists() {
-        7
-    } else {
-        13
-    };
+    // The voice models are there already, or an earlier kit's folder brings them along
+    let has_models = std::iter::once(install_dir)
+        .chain(earlier.iter().map(String::as_str))
+        .any(|d| Path::new(d).join("models").exists());
+    let need_gb = if has_models { 7 } else { 13 };
     if free_gb < need_gb {
         return Err(format!(
             "Kafka needs about {need_gb} GB free on {root} and there is {free_gb} GB. Empty the Recycle Bin and delete the downloaded zip (the unzipped folder is enough), then run the install again."

@@ -21,7 +21,7 @@ pub const INSTALL_DIR_NAME: &str = "Koaxia TTS";
 pub const LEGACY_INSTALL_DIR_NAME: &str = "KafkaTTS";
 
 /// The Start menu folder and its entries.
-pub const START_MENU_FOLDER: &str = "Koaxia TTS";
+pub const START_MENU_FOLDER: &str = crate::launch::START_MENU_FOLDER;
 pub const LEGACY_START_MENU_FOLDERS: [&str; 1] = ["Kafka voice"];
 pub const APP_SHORTCUT: &str = "Koaxia TTS.lnk";
 pub const GUIDE_SHORTCUT: &str = "Koaxia TTS guide.lnk";
