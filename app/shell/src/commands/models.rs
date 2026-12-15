@@ -71,6 +71,16 @@ fn post(client: Client, path: &str, body: Value, timeout: std::time::Duration) -
     models::call(&client, Method::Post, path, Some(&body), timeout)
 }
 
+/// Refuses a call that would reach Hugging Face while only the kit's voices are allowed (owner, 2026-12-15): the
+/// page greys these out, and an edited page cannot run them either.
+fn pack_only() -> Result<(), String> {
+    if models::PACK_ONLY {
+        Err(models::PACK_ONLY_TIP.into())
+    } else {
+        Ok(())
+    }
+}
+
 fn id_arg(raw: &str) -> Result<String, String> {
     models::clean_id(raw).ok_or_else(|| format!("not a model the server knows: {raw:.60}"))
 }
@@ -104,6 +114,10 @@ async fn models_panel(host: State<'_, HostState>) -> Result<ModelsPanel, String>
 #[tauri::command]
 async fn model_use(host: State<'_, HostState>, id: String) -> Result<ModelAction, String> {
     let (client, id) = (host.client, id_arg(&id)?);
+    // Only the kit's voices for now: a model outside it would be fetched from Hugging Face.
+    if !models::may_use(&id, lock(&TAB).models.as_ref()) {
+        return Err(models::PACK_ONLY_TIP.into());
+    }
     blocking(move || models::model_switched(&post(client, "/model", json!({ "id": id }), timeouts::MODEL_SWITCH))).await
 }
 
@@ -219,6 +233,7 @@ async fn hardware_line(host: State<'_, HostState>) -> Result<String, String> {
 /// `active_id`: the model `/health` names, whose row says ACTIVE.
 #[tauri::command]
 async fn hf_search(host: State<'_, HostState>, query: String, active_id: String) -> Result<HfSearched, String> {
+    pack_only()?;
     let client = host.client;
     blocking(move || {
         let a = get(client, &models::hf_search_path(&query), timeouts::HF_SEARCH);
@@ -240,6 +255,7 @@ async fn hf_view(active_id: String) -> Result<HfView, String> {
 /// Starts downloading one repo (one download at a time).
 #[tauri::command]
 async fn hf_download(host: State<'_, HostState>, repo: String, active_id: String) -> Result<HfProgressed, String> {
+    pack_only()?;
     let (client, repo) = (host.client, id_arg(&repo)?);
     blocking(move || {
         let a = post(client, "/hf/download", json!({ "repo": repo }), timeouts::HF_DOWNLOAD);
@@ -281,6 +297,9 @@ async fn hf_cancel(host: State<'_, HostState>) -> Result<Cancelled, String> {
 #[tauri::command]
 async fn hf_use(host: State<'_, HostState>, id: String) -> Result<Line, String> {
     let (client, id) = (host.client, id_arg(&id)?);
+    if !models::may_use(&id, lock(&TAB).models.as_ref()) {
+        return Err(models::PACK_ONLY_TIP.into());
+    }
     blocking(move || models::hf_used(&post(client, "/model", json!({ "id": id }), timeouts::MODEL_SWITCH))).await
 }
 

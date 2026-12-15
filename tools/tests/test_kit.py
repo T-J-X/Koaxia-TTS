@@ -46,7 +46,7 @@ FAKE_REPO_FILES = {
     "server/kafkatts/httpd.py": "self.restarts_file = None\ndef _exit_later(): pass\n",
     "server/kafkatts/piper_voice.py": "# speaks with Piper on the CPU\n",
     "server/tests/test_x.py": "# not shipped",
-    "server/lexicon.txt": "Louis = Louie\n",
+    "server/lexicon.txt": "<YourName> = how to say it\n",
     "refs/kafka_ref_clean.wav": "RIFF",
     "refs/kafka_ref_clean.txt": "Before I joined the Stellaron Hunters, the nature of my work meant ...\n",
     "refs/kafka_ref_short.wav": "RIFF",
