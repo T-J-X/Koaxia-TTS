@@ -425,10 +425,15 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use windows::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows::Win32::Security::SECURITY_ATTRIBUTES;
     use windows::Win32::Storage::FileSystem::{FlushFileBuffers, PIPE_ACCESS_DUPLEX};
     use windows::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
     };
+    use windows::core::PWSTR;
 
     struct VecSink {
         samples: Vec<i16>,
@@ -486,13 +491,42 @@ mod tests {
     }
 
     /// As `stub`, but each instance closes after its first reply (as a server that stopped).
+    /// Security attributes like the server's: owned by this user, open to this user only. (Left to
+    /// the defaults, an elevated test run's pipe would be owned by Administrators, and refused.)
+    struct Attributes(SECURITY_ATTRIBUTES);
+
+    // SAFETY: the descriptor is a block that lives as long as the test process; nothing frees it.
+    unsafe impl Send for Attributes {}
+
+    fn mine() -> Attributes {
+        // SAFETY: test-only calls; the strings and the descriptor are kept for the process's life.
+        unsafe {
+            let me = TokenUserBuf::of(GetCurrentProcess()).unwrap();
+            let mut text = PWSTR::null();
+            ConvertSidToStringSidW(me.sid(), &mut text).unwrap();
+            let sid = text.to_string().unwrap();
+            let sddl = HSTRING::from(format!("O:{sid}D:P(A;;GA;;;{sid})"));
+            let mut descriptor = PSECURITY_DESCRIPTOR::default();
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(&sddl, SDDL_REVISION_1, &mut descriptor, None)
+                .unwrap();
+            Attributes(SECURITY_ATTRIBUTES {
+                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: descriptor.0,
+                bInheritHandle: false.into(),
+            })
+        }
+    }
+
     fn stub_with(name: &str, reply: Vec<u8>, close_after_reply: bool) -> Stub {
+        let attributes = mine();
         let connections = Arc::new(AtomicUsize::new(0));
         let requests = Arc::new(AtomicUsize::new(0));
         let (c, r, name) = (connections.clone(), requests.clone(), HSTRING::from(name));
         let ready = Arc::new(std::sync::Barrier::new(2));
         let go = ready.clone();
         std::thread::spawn(move || {
+            // The whole wrapper moves here, not just its (not Send) field
+            let attributes = attributes;
             let mut first = true;
             loop {
                 // SAFETY: a plain instance of the test pipe; closed when its client is done.
@@ -505,7 +539,7 @@ mod tests {
                         65536,
                         65536,
                         0,
-                        None,
+                        Some(&attributes.0),
                     )
                 };
                 if first {
