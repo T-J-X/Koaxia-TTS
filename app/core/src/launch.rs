@@ -28,6 +28,25 @@ pub const SETTINGS_KEY: &str = r"SOFTWARE\KafkaTTS";
 /// The variable that tells the base interpreter which venv it runs as.
 pub const PYVENV_LAUNCHER: &str = "__PYVENV_LAUNCHER__";
 
+/// Microsoft's Evergreen WebView2 setup (`$WebView2Bootstrapper` in `common.ps1`): the window needs the runtime.
+pub const WEBVIEW2_BOOTSTRAPPER: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
+
+/// What the player is told when the window cannot be made (the WebView2 Runtime missing or broken), in the
+/// installer's words. With a tray icon the app stays there; without one it closes.
+pub fn window_failed_text(stays_in_tray: bool) -> String {
+    let then = if stays_in_tray {
+        "True Kafka TTS stays in the tray"
+    } else {
+        "True Kafka TTS closes now"
+    };
+    format!(
+        "True Kafka TTS cannot open its window: the Microsoft Edge WebView2 Runtime is missing or broken. \
+         The voice in WoW works without it, and {then}.\n\n\
+         Install the runtime from {WEBVIEW2_BOOTSTRAPPER} (Microsoft's Evergreen setup), then open True Kafka \
+         TTS again from the Start menu."
+    )
+}
+
 /// Test-only: the port, and the three values the install writes, from the environment instead of the
 /// registry, so that Windows CI runs the exe against a stub server without an installed kit. With any of
 /// the server values set, the registry is not read for them and nothing else (StartCommand, the task) is
@@ -299,6 +318,18 @@ fn join(dir: &str, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_failure_names_webview2_and_where_to_get_it() {
+        for tray in [true, false] {
+            let text = window_failed_text(tray);
+            assert!(text.contains("WebView2 Runtime"));
+            assert!(text.contains(WEBVIEW2_BOOTSTRAPPER));
+            assert!(text.contains("The voice in WoW works without it"));
+        }
+        assert!(window_failed_text(true).contains("stays in the tray"));
+        assert!(window_failed_text(false).contains("closes now"));
+    }
     use std::collections::BTreeMap;
 
     /// A file system in memory, for tests: path (with `\`) -> contents. `/` in a path asked for reads as `\`,
