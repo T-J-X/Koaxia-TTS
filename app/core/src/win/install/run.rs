@@ -151,7 +151,9 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
         console::line("kit complete");
     }
     check_install_dir(&install_dir, &kit_s, &earlier)?;
-    check_gpu()?;
+    if !skip_gpu_check() {
+        check_gpu()?;
+    }
     while procs::wow_running() {
         if console::ask(
             "World of Warcraft is running: close it completely, then press Enter (or Q to stop)",
@@ -1324,6 +1326,16 @@ fn test_pins() -> Option<Vec<(String, String)>> {
     }
     #[allow(unreachable_code)]
     None
+}
+
+/// A test build may skip the graphics card check (CI's runners have no NVIDIA card): `KAFKA_APP_TEST_SKIP_GPU=1`.
+fn skip_gpu_check() -> bool {
+    #[cfg(feature = "test-hooks")]
+    {
+        return std::env::var_os("KAFKA_APP_TEST_SKIP_GPU").is_some_and(|v| v == "1");
+    }
+    #[allow(unreachable_code)]
+    false
 }
 
 /// A test build may skip the PyTorch probe (CI's venv has no PyTorch): `KAFKA_APP_TEST_SKIP_TORCH=1`.

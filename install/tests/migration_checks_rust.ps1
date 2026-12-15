@@ -28,8 +28,8 @@ $Exe = (Resolve-Path -LiteralPath $Exe).Path
 $StepExe = (Resolve-Path -LiteralPath $StepExe).Path
 $BridgeDll = (Resolve-Path -LiteralPath $BridgeDll).Path
 $failed = 0
-function Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
-    if ($Ok) { Write-Host "ok    $Name" } else { Write-Host "FAIL  $Name $Detail" -ForegroundColor Red; $script:failed++ }
+function Check([string]$Name, $Ok, [string]$Detail = '') {
+    if ([bool]$Ok) { Write-Host "ok    $Name" } else { Write-Host "FAIL  $Name $Detail" -ForegroundColor Red; $script:failed++ }
 }
 . (Join-Path $install 'common.ps1')
 
@@ -119,6 +119,7 @@ try {
     $pipSaid = Invoke-Native { & (Join-Path $venv 'Scripts\python.exe') -c 'import importlib.metadata as m; print(m.version(''pip''))' }
     $env:KAFKA_APP_TEST_VENV_PINS = "pip=$(([string]($pipSaid | Select-Object -Last 1)).Trim())"
     $env:KAFKA_APP_TEST_SKIP_TORCH = '1'
+    $env:KAFKA_APP_TEST_SKIP_GPU = '1'   # a CI runner has no NVIDIA card
     $pythonw = Join-Path $venv 'Scripts\pythonw.exe'
     $sleeper = "import time`nwhile True:`n    time.sleep(1)`n"
     Write-Stub (Join-Path $legacy 'server\kafka_server.py') $sleeper
@@ -195,7 +196,7 @@ try {
     Check 'the models of both engines, Piper, the reference clips and the lexicon edit moved, byte for byte' ($changed.Count -eq 0) ($changed -join ', ')
     $cfg = Join-Path $newDir 'venv\pyvenv.cfg'
     Check "pyvenv.cfg's home is the new folder's python\" ((Get-CfgValue $cfg 'home') -ieq (Join-Path $newDir 'python')) (Get-CfgValue $cfg 'home')
-    Check 'the venv was kept (its marker is the earlier kit''s)' ((Get-Content -LiteralPath (Join-Path $newDir 'venv\.kafka-ok') -Raw -ErrorAction SilentlyContinue) -match 'kit-v0.13.3')
+    Check 'the venv was kept (its marker is the earlier kit''s)' ("$(Get-Content -LiteralPath (Join-Path $newDir 'venv\.kafka-ok') -Raw -ErrorAction SilentlyContinue)" -match 'kit-v0.13.3')
     $prefixSaid = Invoke-Native { & (Join-Path $newDir 'venv\Scripts\python.exe') -c 'import sys; print(sys.prefix)' }
     Check 'the moved venv runs' (([string]($prefixSaid | Select-Object -Last 1)).Trim().TrimEnd('\') -ieq (Join-Path $newDir 'venv')) ($prefixSaid -join ' ')
     $dll = Join-Path $newDir 'kafka_sapi.dll'
@@ -234,7 +235,7 @@ try {
     Check 'uninstall: the signing certificate is gone' ($certs.Count -eq 0)
     Check 'uninstall: the voice token is gone' (-not (Test-Path -LiteralPath $token))
 } finally {
-    Remove-Item Env:KAFKA_APP_TEST_VENV_PINS, Env:KAFKA_APP_TEST_SKIP_TORCH -ErrorAction SilentlyContinue
+    Remove-Item Env:KAFKA_APP_TEST_VENV_PINS, Env:KAFKA_APP_TEST_SKIP_TORCH, Env:KAFKA_APP_TEST_SKIP_GPU -ErrorAction SilentlyContinue
     Remove-Leftovers
     Remove-Item -LiteralPath $token -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $SettingsKey -Recurse -Force -ErrorAction SilentlyContinue
