@@ -27,6 +27,11 @@ Data: sovits-onnx.json, symbols.txt (upstream's v2 table), en_dict.txt and en_na
 cache with its own additions, read without unpickling code), en_homographs.txt and en_g2p.bin (from the `g2p_en`
 package), en_unigrams.txt and en_bigrams.txt (from `wordsegment`), and LICENSES.txt.
 
+voice.json: the encoded voice from upstream's PyTorch encoders: the semantic prompt of `--ref-wav` and its transcript
+(`--ref-text`), and the voice embedding averaged over that clip and each `--aux-wav` (in the WebUI's order), as
+`SynthesizerTrn.decode` averages a list of references. With it the Rust engine never runs HuBERT or the speaker
+model; `--voice-only` leaves their four graphs out (450 MB less; a new clip then means a new export).
+
 --verify runs every graph against upstream's PyTorch modules on `--ref-wav` and one line (greedy tokens must
 match; the decoder gets the same noise) and prints the largest absolute errors. --int8 also writes
 t2s_prefill_int8.onnx and t2s_decode_int8.onnx (dynamic int8 MatMul weights).
@@ -292,7 +297,7 @@ def build_modules(weights: Path, gpt: Path, sovits: Path):
     return mods, {"t2s": t2s, "t2s_cfg": t2s_cfg, "hps": hps, "vq_py": vq_py, "hubert": hubert, "sv": sv}
 
 
-def export_graphs(mods, raw, out: Path, ref) -> None:
+def export_graphs(mods, raw, out: Path, ref, names) -> None:
     import torch
 
     hps = raw["hps"]
@@ -322,7 +327,8 @@ def export_graphs(mods, raw, out: Path, ref) -> None:
                   torch.tensor(0.5)), ["codes", "phones", "ge", "noise", "noise_scale"], ["audio"],
                  {"codes": {2: "T"}, "phones": {1: "N"}, "noise": {2: "T2"}, "audio": {2: "S"}}),
     }
-    for name, (args, ins, outs, dyn) in specs.items():
+    for name in names:
+        args, ins, outs, dyn = specs[name]
         t0 = time.time()
         with torch.no_grad():
             torch.onnx.export(mods[name], args, str(out / f"{name}.onnx"), input_names=ins, output_names=outs,
@@ -525,6 +531,29 @@ def verify(mods, raw, out: Path, ref: dict, ref_text: str, line: str) -> dict:
     return err
 
 
+def write_voice(raw, ref: dict, aux_wavs, ref_text: str, out: Path) -> dict:
+    """voice.json from upstream's own encoders: the primary clip's prompt, and ge averaged over every clip."""
+    import torch
+
+    vq = raw["vq_py"]
+
+    def ge_of(r):
+        refer = torch.from_numpy(r["refer"])
+        mask = torch.ones_like(refer[:1, :1, :])
+        sv = raw["sv"].forward3(torch.from_numpy(r["fbank"]))
+        return vq.prelu(vq.ref_enc(refer[:, :704] * mask, mask) + vq.sv_emb(sv).unsqueeze(-1))
+
+    ssl = raw["hubert"](torch.from_numpy(ref["wav16k_pad"]).unsqueeze(0))["last_hidden_state"].transpose(1, 2)
+    prompt = vq.extract_latent(ssl)[0, 0]
+    ges = [ge_of(ref)] + [ge_of(reference_inputs(p, raw["hps"])) for p in aux_wavs]
+    ge = torch.stack(ges, 0).mean(0)
+    voice = {"format": 1, "transcript": ref_text, "clips": len(ges), "prompt": prompt.tolist(),
+             "ge": ge.flatten().tolist()}
+    (out / "voice.json").write_text(json.dumps(voice), encoding="utf-8")
+    print(f"voice.json: {len(ges)} clip(s), {len(voice['prompt'])} prompt tokens")
+    return voice
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--upstream", type=Path, required=True)
@@ -536,8 +565,14 @@ def main() -> int:
     ap.add_argument("--ref-text", type=Path, default=Path("refs/kafka_ref_short.txt"))
     ap.add_argument("--line", default="Hello there, Trailblazer. Shall we take a little walk?")
     ap.add_argument("--verify", action="store_true")
+    ap.add_argument("--aux-wav", type=Path, action="append", default=[],
+                    help="an auxiliary clip blended into the voice (repeatable, in the WebUI's order)")
+    ap.add_argument("--voice-only", action="store_true",
+                    help="leave out hubert, vq_encode, sv and ref_ge: the engine uses voice.json")
     ap.add_argument("--int8", action="store_true")
     args = ap.parse_args()
+    if args.verify and args.voice_only:
+        ap.error("--verify checks every graph: export them all (drop --voice-only)")
 
     add_upstream(args.upstream)
     import torch
@@ -549,8 +584,12 @@ def main() -> int:
     mods, raw = build_modules(args.weights, gpt, sovits)
     hps, t2s = raw["hps"], raw["t2s"]
     ref = reference_inputs(args.ref_wav, hps)
-    export_graphs(mods, raw, args.out, ref)
+    names = list(mods)
+    if args.voice_only:
+        names = [n for n in names if n not in ("hubert", "vq_encode", "sv", "ref_ge")]
+    export_graphs(mods, raw, args.out, ref, names)
     write_text_data(args.upstream, args.out)
+    write_voice(raw, ref, args.aux_wav, args.ref_text.read_text(encoding="utf-8").strip(), args.out)
     cfg = {
         "format": 1,
         "version": "v2Pro",
@@ -562,6 +601,7 @@ def main() -> int:
         "layers": len(t2s.h.layers),
         "hidden": int(t2s.model_dim),
         "inter_channels": int(hps.model.inter_channels),
+        "gin_channels": int(hps.model.gin_channels),
         "max_sec": int(raw["t2s_cfg"]["data"]["max_sec"]),
         "noise_scale": 0.5,
         "int8_suffix": "_int8" if args.int8 else "",

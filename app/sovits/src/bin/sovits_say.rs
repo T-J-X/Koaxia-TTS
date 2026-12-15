@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! sovits-say --model <onnx folder> [--ref refs/kafka_ref_short.wav] [--ref-text refs/kafka_ref_short.txt]
-//!            [--aux <wav>]... [--provider auto|cpu|cuda|directml] [--threads N] [--int8]
+//!            [--aux <wav>]... [--voice voice.json] [--save-voice voice.json] [--provider auto|cpu|cuda|directml] [--threads N] [--int8]
 //!            [--runtime <onnxruntime library>] [--seed N] [--top-k N] [--top-p F] [--temperature F]
 //!            [--speed F] [--split cut0|cut3|cut4] [--interval S] [--bench N] [--json out.json]
 //!            [--phones] "<text>" ["<text>" ...] [--out <folder>]
@@ -25,6 +25,8 @@ struct Args {
     reference: PathBuf,
     ref_text: PathBuf,
     aux: Vec<PathBuf>,
+    voice: Option<PathBuf>,
+    save_voice: Option<PathBuf>,
     opts: EngineOptions,
     settings: Settings,
     bench: usize,
@@ -36,7 +38,7 @@ struct Args {
 
 fn usage() -> String {
     "usage: sovits-say --model <folder> [--ref wav] [--ref-text txt] [--provider auto|cpu|cuda|directml] \
-     [--aux wav]... [--threads N] [--int8] [--runtime lib] [--seed N] [--top-k N] [--top-p F] [--temperature F] \
+     [--aux wav]... [--voice file] [--save-voice file] [--threads N] [--int8] [--runtime lib] [--seed N] [--top-k N] [--top-p F] [--temperature F] \
      [--speed F] [--split cut0|cut3|cut4] [--interval S] [--bench N] [--json out.json] [--phones] \"text\" \
      [\"text\" ...] [--out folder]"
         .into()
@@ -48,6 +50,8 @@ fn parse() -> Result<Args, String> {
         reference: PathBuf::from("refs/kafka_ref_short.wav"),
         ref_text: PathBuf::from("refs/kafka_ref_short.txt"),
         aux: Vec::new(),
+        voice: None,
+        save_voice: None,
         opts: EngineOptions::default(),
         settings: Settings::default(),
         bench: 0,
@@ -70,6 +74,8 @@ fn parse() -> Result<Args, String> {
             "--runtime" => a.opts.runtime = Some(value()?.into()),
             "--seed" => a.opts.seed = Some(value()?.parse().map_err(|_| "--seed takes a number")?),
             "--aux" => a.aux.push(value()?.into()),
+            "--voice" => a.voice = Some(value()?.into()),
+            "--save-voice" => a.save_voice = Some(value()?.into()),
             "--top-k" => a.settings.sampling.top_k = num(value()?, "--top-k")? as usize,
             "--top-p" => a.settings.sampling.top_p = num(value()?, "--top-p")? as f32,
             "--temperature" => a.settings.sampling.temperature = num(value()?, "--temperature")? as f32,
@@ -160,11 +166,21 @@ fn run(a: Args) -> Result<(), String> {
         }
         return Ok(());
     }
-    let ref_text =
-        std::fs::read_to_string(&a.ref_text).map_err(|err| format!("cannot read {}: {err}", a.ref_text.display()))?;
     let t = Instant::now();
-    let mut engine = SovitsEngine::load(&a.model, &a.reference, ref_text.trim(), &a.aux, &a.opts).map_err(e)?;
+    // A voice file skips the clips and the four graphs that read them (HuBERT and the speaker model).
+    let mut engine = match &a.voice {
+        Some(v) => SovitsEngine::load_voice(&a.model, v, &a.opts).map_err(e)?,
+        None => {
+            let ref_text = std::fs::read_to_string(&a.ref_text)
+                .map_err(|err| format!("cannot read {}: {err}", a.ref_text.display()))?;
+            SovitsEngine::load(&a.model, &a.reference, ref_text.trim(), &a.aux, &a.opts).map_err(e)?
+        }
+    };
     let load = t.elapsed();
+    if let Some(p) = &a.save_voice {
+        engine.save_voice(p).map_err(e)?;
+        eprintln!("wrote {}", p.display());
+    }
     engine.settings = a.settings;
     let rss_loaded = peak_rss_mb();
     eprintln!(
