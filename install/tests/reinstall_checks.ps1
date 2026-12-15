@@ -332,7 +332,8 @@ try {
     $stub = Join-Path $root 'stub install.ps1'
     Write-Stub $stub "param([string]`$InstallDir, [string]`$VoiceName, [string]`$PlayerName, [switch]`$Yes, [switch]`$NoTask)`nWrite-Output ('dir=' + `$InstallDir + '|voice=' + `$VoiceName + '|name=' + `$PlayerName + '|yes=' + `$Yes + '|notask=' + `$NoTask)`n"
     $pwned = Join-Path $root 'pwned.txt'
-    $hostileName = "x`" & echo pwned> `"$pwned`" & `""
+    # cmd's & and quotes, and %VAR% (expanded only in what cmd parses, never in a delayed variable's value)
+    $hostileName = "x`" & echo pwned> `"$pwned`" & `" %TEMP% 100%"
     $oddDir = Join-Path $root 'a&b (c)!d'
     $startLog = Join-Path $root 'start log!.txt'
     $psi = New-InstallerStartInfo -PsExe $psExe -Script $stub -InstallDir $oddDir -VoiceName 'Spoken Players Kafka' -PlayerName $hostileName `
@@ -355,6 +356,25 @@ try {
         (Test-SafeUserPath (Join-Path $elsewhere 'restarts.txt')))
     $wrote = Write-UserFile (Join-Path $userDir 'last-test.json') '{}' 3>$null
     Check 'Write-UserFile does not write through a junction' (-not $wrote -and -not (Test-Path (Join-Path $elsewhere 'last-test.json')))
+    # The installer's own deletes in that folder: the restarts record (Clear-LoadTries, through the log folder) and the
+    # quit flag (Clear-AppQuitFlag, through %LOCALAPPDATA%\KafkaTTS), each with a junction planted where it looks
+    Write-Stub (Join-Path $elsewhere 'app-quit.flag') 'not to be deleted'
+    $fakeLocal = Join-Path $root 'fake-localappdata'
+    New-Item -ItemType Directory -Force -Path $fakeLocal | Out-Null
+    New-Item -ItemType Junction -Path (Join-Path $fakeLocal 'KafkaTTS') -Target $elsewhere | Out-Null
+    $savedLog = $env:KAFKA_TTS_LOG_DIR; $savedLocal = $env:LOCALAPPDATA
+    try {
+        $env:KAFKA_TTS_LOG_DIR = $userDir
+        $env:LOCALAPPDATA = $fakeLocal
+        Clear-LoadTries
+        Clear-AppQuitFlag
+    } finally {
+        if ($savedLog) { $env:KAFKA_TTS_LOG_DIR = $savedLog } else { Remove-Item Env:KAFKA_TTS_LOG_DIR -ErrorAction SilentlyContinue }
+        $env:LOCALAPPDATA = $savedLocal
+    }
+    Check 'Clear-LoadTries and Clear-AppQuitFlag delete nothing through a planted junction' (
+        (Test-Path (Join-Path $elsewhere 'restarts.txt')) -and (Test-Path (Join-Path $elsewhere 'app-quit.flag')))
+    [IO.Directory]::Delete((Join-Path $fakeLocal 'KafkaTTS'), $false)
     [IO.Directory]::Delete($userDir, $false)
     Check 'Write-UserFile writes where no link leads elsewhere' ((Write-UserFile (Join-Path $root 'plain\last-test.json') '{}') -and (Test-Path (Join-Path $root 'plain\last-test.json')))
 
