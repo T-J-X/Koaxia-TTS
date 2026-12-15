@@ -231,6 +231,7 @@ pub struct ModelsPanel {
 }
 
 const TIP_ACTIVE: &str = "Kafka speaks with this model now";
+const TIP_SELECTED: &str = "Kafka's model: it is not loaded now, so Piper speaks until the next line loads it";
 const TIP_USE: &str = "Switch to this model live";
 const TIP_DOWNLOAD: &str = "Download from Hugging Face and switch live";
 const TIP_DOWNLOADING: &str = "Downloading from Hugging Face";
@@ -297,7 +298,7 @@ fn card(m: &Value) -> Card {
         if !err.is_empty() {
             card.progress = Some(Progress {
                 pct: 0.0,
-                text: format!("Download error: {err}"),
+                text: format!("Download error: {err}. Check the connection, then press Download again."),
                 tone: Tone::Warn,
             });
         }
@@ -352,6 +353,24 @@ pub fn models_panel(models: Option<&Value>) -> ModelsPanel {
         cards,
         vram_note: vram_note(list),
     }
+}
+
+/// The cards as [`models_panel`], with the server's state word from `/health` (`ready`, `loading`, `idle`,
+/// `error`; empty when unknown): while the chosen model is not loaded (loading, unloaded after Free VRAM or
+/// the idle time, or failed), its card says SELECTED rather than ACTIVE, as Piper is the one speaking.
+pub fn models_panel_in(models: Option<&Value>, server_state: &str) -> ModelsPanel {
+    let mut panel = models_panel(models);
+    if matches!(server_state, "loading" | "idle" | "error") {
+        for card in panel.cards.iter_mut().filter(|c| c.state == CardState::Active) {
+            card.button = "SELECTED".into();
+            card.button_tone = Tone::Hi;
+            card.button_tip = TIP_SELECTED.into();
+        }
+        if let Some(rest) = panel.note.text.strip_prefix("Active: ") {
+            panel.note.text = format!("Selected: {rest}");
+        }
+    }
+    panel
 }
 
 /// The server does not answer: the cards of the last list read (`last`), with nothing to press, or none
@@ -416,7 +435,7 @@ pub fn model_switched(answer: &Answer) -> ModelAction {
         ok: false,
         panel,
         note: Some(Line::new(
-            format!("Could not switch: {}", answer.error_text()),
+            format!("Could not switch: {}. Try again in a moment; if it keeps failing, press Restart above.", answer.error_text()),
             Tone::Bad,
         )),
     }
@@ -442,14 +461,16 @@ pub fn model_removed(answer: &Answer) -> ModelAction {
             note: None,
         };
     }
-    let why = match text(answer.get("message")) {
-        m if !m.is_empty() => m,
-        _ => answer.error_text(),
+    // The server's own message already says what to do ("switch away from ... before deleting it"); a bare
+    // error gets the next step.
+    let note = match text(answer.get("message")) {
+        m if !m.is_empty() => format!("Not removed: {m}"),
+        _ => format!("Not removed: {}. Try again once the server is ready.", answer.error_text()),
     };
     ModelAction {
         ok: false,
         panel,
-        note: Some(Line::new(format!("Not removed: {why}"), Tone::Bad)),
+        note: Some(Line::new(note, Tone::Bad)),
     }
 }
 
@@ -653,7 +674,7 @@ pub fn stability_set(answer: &Answer, previous: Option<&Value>) -> SettingsChang
     let line = if !answer.answered() {
         Line::new("The server did not answer. Click Start above first.", Tone::Bad)
     } else {
-        Line::new(format!("Not saved: {}", answer.error_text()), Tone::Bad)
+        Line::new(format!("Not saved: {}. Try again in a moment; if it keeps failing, press Restart above.", answer.error_text()), Tone::Bad)
     };
     SettingsChange {
         ok: false,
@@ -699,7 +720,7 @@ pub fn vram_freed(answer: &Answer) -> Line {
     } else if !answer.answered() {
         Line::new("Server offline", Tone::Bad)
     } else {
-        Line::new(format!("Could not free VRAM: {}", answer.error_text()), Tone::Bad)
+        Line::new(format!("Could not free VRAM: {}. Try again in a moment; if it keeps failing, press Restart above.", answer.error_text()), Tone::Bad)
     }
 }
 
@@ -771,7 +792,7 @@ pub fn hf_action(r: &Value, active_id: &str) -> HfAction {
     if r.get("installed").is_some_and(truthy) {
         if usable {
             return HfAction {
-                text: "USE".into(),
+                text: "USE MODEL".into(),
                 enabled: true,
                 kind: ActionKind::Use,
                 tone: Tone::Hi,
@@ -1186,7 +1207,7 @@ impl HfSearch {
         } else if self.watched_repo.is_empty() || in_list(installed, &self.watched_repo) {
             Progress {
                 pct: 100.0,
-                text: "Download finished. Models Kafka can speak with now say Use.".into(),
+                text: "Download finished. Press Use model to switch Kafka to it.".into(),
                 tone: Tone::Ok,
             }
         } else {
@@ -1234,7 +1255,7 @@ pub fn hf_used(answer: &Answer) -> Line {
     } else if !answer.answered() {
         Line::new("The server did not answer. Click Start above first.", Tone::Bad)
     } else {
-        Line::new(format!("Could not switch: {}", answer.error_text()), Tone::Bad)
+        Line::new(format!("Could not switch: {}. Try again in a moment; if it keeps failing, press Restart above.", answer.error_text()), Tone::Bad)
     }
 }
 

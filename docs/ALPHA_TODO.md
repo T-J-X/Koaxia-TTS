@@ -223,7 +223,7 @@ Automated (CI on Linux and Windows; must be green on the phase branch):
 - [ ] 16. In the app, Ctrl+R, Ctrl+P and Ctrl+F do nothing and F5 still refreshes; a right-click shows no browser menu, but in the name,
   message and search fields it still offers Cut, Copy and Paste.
 - [ ] 17. WoW tab, with WoW and Spoken Players installed: step 01 says INSTALLED and names the game versions with the addon. Rename
-  `Interface\AddOns\SpokenPlayers` and press F5: WOW FOUND (amber); rename it back and press F5: INSTALLED. Step 03's voice
+  `Interface\AddOns\SpokenPlayers` and press F5: ADDON MISSING (amber); rename it back and press F5: INSTALLED. Step 03's voice
   tag matches the name WoW lists in `/sp`.
 - [ ] 18. WoW tab: Copy /sp then paste in WoW chat gives `/sp` (the button reads COPIED /sp for about 2 s); ADDON PAGE / CURSEFORGE
   opens the Spoken Players page in the default browser; Edit lexicon opens `server\lexicon.txt` in Notepad, and a saved edit

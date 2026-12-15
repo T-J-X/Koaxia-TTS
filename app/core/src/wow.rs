@@ -194,14 +194,14 @@ pub fn addon_step(found: &Detection) -> AddonStep {
             title: "Addon ready",
             text: format!(
                 "Spoken Players is installed ({}). Restart WoW, then pick Kafka in /sp. After you install or update \
-                 the Voicepack, re-run True Kafka TTS once.",
+                 the Voicepack, re-run the True Kafka TTS installer once.",
                 found.addon_flavours.join(", ")
             ),
             button: "ADDON PAGE",
         }
     } else if !found.wow_flavours.is_empty() {
         AddonStep {
-            badge: "WOW FOUND",
+            badge: "ADDON MISSING",
             tone: "warn",
             title: "Install the addon",
             text: format!(
@@ -216,8 +216,8 @@ pub fn addon_step(found: &Detection) -> AddonStep {
             badge: "ADDON NEEDED",
             tone: "muted",
             title: "Install the addon",
-            text: "Install Spoken Players - Chat TTS from CurseForge. Already have it? Go to step 02, and re-run True \
-                   Kafka TTS after you install or update the Voicepack."
+            text: "Install Spoken Players - Chat TTS from CurseForge. Already have it? Go to step 02, and re-run the \
+                   True Kafka TTS installer once after you install or update the Voicepack."
                 .into(),
             button: "CURSEFORGE",
         }
@@ -227,7 +227,7 @@ pub fn addon_step(found: &Detection) -> AddonStep {
 /// Step 03's sentence, with the voice's exact name.
 pub fn pick_step_text(voice_name: &str) -> String {
     format!(
-        "Type /sp in WoW chat and select '{voice_name}'. It is also under Esc > Options > Accessibility > TTS."
+        "Type /sp in WoW chat and select '{voice_name}'. It is also under Esc > Options > Accessibility > Text to Speech."
     )
 }
 
@@ -420,7 +420,7 @@ mod tests {
         assert_eq!(
             step.text,
             "Spoken Players is installed (retail, classic_era). Restart WoW, then pick Kafka in /sp. After you \
-             install or update the Voicepack, re-run True Kafka TTS once."
+             install or update the Voicepack, re-run the True Kafka TTS installer once."
         );
     }
 
@@ -456,7 +456,7 @@ mod tests {
         let step = addon_step(&found);
         assert_eq!(
             (step.badge, step.tone, step.title, step.button),
-            ("WOW FOUND", "warn", "Install the addon", "INSTALL ADDON")
+            ("ADDON MISSING", "warn", "Install the addon", "INSTALL ADDON")
         );
         assert_eq!(
             step.text,
@@ -493,7 +493,7 @@ mod tests {
     fn step_three_names_the_voice() {
         assert_eq!(
             pick_step_text("Spoken Players Kafka"),
-            "Type /sp in WoW chat and select 'Spoken Players Kafka'. It is also under Esc > Options > Accessibility > TTS."
+            "Type /sp in WoW chat and select 'Spoken Players Kafka'. It is also under Esc > Options > Accessibility > Text to Speech."
         );
     }
 

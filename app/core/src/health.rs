@@ -136,7 +136,7 @@ pub fn live_status(health: Option<&Value>, port: u16, who: &str) -> LiveStatus {
             state_line = format!("{model} Ready{speed_text}");
             if let Some(dl) = h.get("downloading_model").filter(|v| !v.is_null()) {
                 state_line +=
-                    &format!("  {DOT}  DL {} {}%", text(dl.get("name")), text(dl.get("pct")));
+                    &format!("  {DOT}  Downloading {} {}%", text(dl.get("name")), text(dl.get("pct")));
             }
         } else if st.eq_ignore_ascii_case("loading") {
             colour = StateColour::Amber;
@@ -533,7 +533,7 @@ mod tests {
     fn ready_rounds_half_to_even_and_names_the_model_and_download() {
         let s = status(json!({"state": "READY", "speed": 2.25, "model_name": "LuxTTS Turbo",
             "downloading_model": {"id": "qwen-0.6b", "name": "Qwen3-TTS 0.6B", "pct": 42}}));
-        assert_eq!(s.state_line, "LuxTTS Turbo Ready  \u{b7}  2.2x realtime  \u{b7}  DL Qwen3-TTS 0.6B 42%");
+        assert_eq!(s.state_line, "LuxTTS Turbo Ready  \u{b7}  2.2x realtime  \u{b7}  Downloading Qwen3-TTS 0.6B 42%");
         assert_eq!(status(json!({"state": "ready", "speed": 2.0})).state_line, "Qwen 1.7B Neural Ready  \u{b7}  2x realtime");
         assert_eq!(status(json!({"state": "ready", "speed": 2.41})).state_line, "Qwen 1.7B Neural Ready  \u{b7}  2.4x realtime");
         // speed 0 (nothing spoken yet) shows no speed

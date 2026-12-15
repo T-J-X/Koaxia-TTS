@@ -264,7 +264,7 @@ pub struct LoadedModel {
     pub state: ModelState,
     /// The model the server is set to (also while it is not loaded).
     pub name: String,
-    /// What the strip says: the model's name, "<name>, loading", "none" or "offline" (the name first: a cut keeps it).
+    /// What the strip says: the model's name, "loading <name>", "none" or "offline" (the state word first: a cut keeps it).
     pub text: String,
     /// The Models tab's longer line, after `text`.
     pub detail: String,
@@ -293,7 +293,7 @@ pub fn loaded_model(health: Option<&Value>) -> LoadedModel {
         },
         "loading" => LoadedModel {
             state: ModelState::Loading,
-            text: format!("{name}, loading"),
+            text: format!("loading {name}"),
             detail: "Loading into VRAM. Piper speaks until it is ready.".into(),
             name,
         },
