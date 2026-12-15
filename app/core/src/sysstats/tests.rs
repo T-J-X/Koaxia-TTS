@@ -264,11 +264,11 @@ fn the_loaded_model_follows_health() {
     let ready = m(json!({"state": "ready", "model_name": "LuxTTS Turbo"}));
     assert_eq!((ready.state, ready.text.as_str()), (ModelState::Loaded, "LuxTTS Turbo"));
     let loading = m(json!({"state": "loading", "model_name": "Qwen3-TTS 0.6B"}));
+    assert_eq!((loading.state, loading.text.as_str()), (ModelState::Loading, "loading"));
     assert_eq!(
-        (loading.state, loading.text.as_str()),
-        (ModelState::Loading, "loading")
+        loading.detail,
+        "Loading Qwen3-TTS 0.6B into VRAM. Piper speaks until it is ready."
     );
-    assert_eq!(loading.detail, "Loading Qwen3-TTS 0.6B into VRAM. Piper speaks until it is ready.");
     // Free VRAM and an idle unload both leave the worker resting: "none".
     let parked = m(json!({"state": "idle", "parked": true, "model_name": "Qwen3-TTS 1.7B"}));
     assert_eq!(

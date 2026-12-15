@@ -105,7 +105,10 @@ fn installed_usable_model_says_use() {
         "gated": false, "installed": true, "downloading": false, "download_pct": 100, "local_id": "qwen-0.6b",
         "tags": [], "weights_gb": null, "est_vram_gb": null, "author": "Qwen"});
     let a = hf_action(&r, "qwen-1.7b");
-    assert_eq!((a.text.as_str(), a.kind, a.tone), ("USE MODEL", ActionKind::Use, Tone::Hi));
+    assert_eq!(
+        (a.text.as_str(), a.kind, a.tone),
+        ("USE MODEL", ActionKind::Use, Tone::Hi)
+    );
     assert_eq!(hf_row(&r, "qwen-1.7b").action_tip, "Switch Kafka to this model");
     r["installed"] = json!(false);
     r["downloading"] = json!(true);
@@ -301,7 +304,11 @@ fn cards_follow_the_server_list() {
     let p = half.progress.as_ref().unwrap();
     assert_eq!(
         (p.pct, p.text.as_str(), p.tone),
-        (0.0, "Download error: connection reset. Check the connection, then press Download again.", Tone::Warn)
+        (
+            0.0,
+            "Download error: connection reset. Check the connection, then press Download again.",
+            Tone::Warn
+        )
     );
     // A status-less download names the model.
     list[1]["downloading"] = json!(true);
@@ -354,7 +361,10 @@ fn a_card_switch_says_what_went_wrong() {
         409,
         json!({"ok": false, "error": "another download is running"}),
     ));
-    assert_eq!(busy.note.unwrap().text, "Could not switch: another download is running. Try again in a moment; if it keeps failing, press Restart above.");
+    assert_eq!(
+        busy.note.unwrap().text,
+        "Could not switch: another download is running. Try again in a moment; if it keeps failing, press Restart above."
+    );
     let gone = model_removed(&Answer::reply(
         400,
         json!({"ok": false, "message": "switch away from LuxTTS Turbo before deleting it", "models": []}),
@@ -431,7 +441,10 @@ fn stability_change_says_how_it_went() {
         &Answer::reply(400, json!({"ok": false, "error": "unknown consistency preset"})),
         Some(&prev),
     );
-    assert_eq!(r.line.text, "Not saved: unknown consistency preset. Try again in a moment; if it keeps failing, press Restart above.");
+    assert_eq!(
+        r.line.text,
+        "Not saved: unknown consistency preset. Try again in a moment; if it keeps failing, press Restart above."
+    );
 }
 
 #[test]
@@ -927,7 +940,12 @@ fn the_fixture_is_the_servers_catalogue() {
 fn the_chosen_model_says_selected_while_it_is_not_loaded() {
     let f = fixture();
     let list = &f["models"]["models"];
-    let active = |p: &ModelsPanel| p.cards.iter().find(|c| c.state == CardState::Active).map(|c| c.button.clone());
+    let active = |p: &ModelsPanel| {
+        p.cards
+            .iter()
+            .find(|c| c.state == CardState::Active)
+            .map(|c| c.button.clone())
+    };
     assert_eq!(active(&models_panel_in(Some(list), "ready")).as_deref(), Some("ACTIVE"));
     assert_eq!(active(&models_panel_in(Some(list), "")).as_deref(), Some("ACTIVE"));
     for state in ["loading", "idle", "error"] {
@@ -940,6 +958,12 @@ fn the_chosen_model_says_selected_while_it_is_not_loaded() {
 #[test]
 fn the_note_says_selected_while_the_chosen_model_is_not_loaded() {
     let list = json!([{"id": "qwen-1.7b", "name": "Qwen3-TTS 1.7B", "active": true, "installed": true}]);
-    assert_eq!(models_panel_in(Some(&list), "ready").note.text, "Active: Qwen3-TTS 1.7B");
-    assert_eq!(models_panel_in(Some(&list), "idle").note.text, "Selected: Qwen3-TTS 1.7B");
+    assert_eq!(
+        models_panel_in(Some(&list), "ready").note.text,
+        "Active: Qwen3-TTS 1.7B"
+    );
+    assert_eq!(
+        models_panel_in(Some(&list), "idle").note.text,
+        "Selected: Qwen3-TTS 1.7B"
+    );
 }

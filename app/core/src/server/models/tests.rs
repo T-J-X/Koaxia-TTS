@@ -84,21 +84,9 @@ fn the_catalog_is_the_python_one() {
 
 #[test]
 fn validates_repositories() {
-    assert_eq!(
-        validate_hf_repo("  owner/My-Model_1.0 ").unwrap(),
-        "owner/My-Model_1.0"
-    );
+    assert_eq!(validate_hf_repo("  owner/My-Model_1.0 ").unwrap(), "owner/My-Model_1.0");
     assert_eq!(hf_folder_name("owner/name").unwrap(), "owner--name");
-    for bad in [
-        "badrepo",
-        "a/b/c",
-        ". /x",
-        "",
-        "/x",
-        "x/",
-        "a b/c",
-        "own\u{e9}r/x",
-    ] {
+    for bad in ["badrepo", "a/b/c", ". /x", "", "/x", "x/", "a b/c", "own\u{e9}r/x"] {
         let err = validate_hf_repo(bad).unwrap_err();
         assert_eq!(
             err,
@@ -127,10 +115,7 @@ fn refuses_unsafe_file_paths() {
         safe_dest_path(tmp.path(), "vocoder\\vocos.bin").unwrap(),
         base.join("vocoder").join("vocos.bin")
     );
-    assert_eq!(
-        safe_dest_path(tmp.path(), "a/../b.bin").unwrap(),
-        base.join("b.bin")
-    );
+    assert_eq!(safe_dest_path(tmp.path(), "a/../b.bin").unwrap(), base.join("b.bin"));
     // The folder itself need not exist yet.
     let missing = tmp.path().join("not-yet");
     assert_eq!(
@@ -217,20 +202,14 @@ fn is_hf_complete_rejects_partial_multishard_and_in_flight() {
 fn classifies_runtime_support() {
     let base = |r: &str, t: &[&str]| classify_runtime_support(r, &tags(t), None).0;
     assert_eq!(base("YatharthS/LuxTTS", &[]), "native_luxtts");
-    assert_eq!(
-        base("Qwen/Qwen3-TTS-12Hz-1.7B-Base", &["qwen3_tts"]),
-        "native_qwen"
-    );
+    assert_eq!(base("Qwen/Qwen3-TTS-12Hz-1.7B-Base", &["qwen3_tts"]), "native_qwen");
     assert_eq!(
         base("Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", &["qwen3_tts"]),
         "external_only"
     );
     assert_eq!(base("hexgrad/Kokoro-82M", &["kokoro"]), "external_only");
     assert_eq!(base("someone/qwen3-tts-finetune", &[]), "native_qwen");
-    assert_eq!(
-        base("Qwen/Qwen3-TTS-Tokenizer-12Hz", &[" Qwen3-TTS "]),
-        "external_only"
-    );
+    assert_eq!(base("Qwen/Qwen3-TTS-Tokenizer-12Hz", &[" Qwen3-TTS "]), "external_only");
     assert_eq!(
         classify_runtime_support("hexgrad/Kokoro-82M", &[], None),
         (
@@ -246,10 +225,7 @@ fn classifies_runtime_support() {
     let cfg = j(r#"{"model_type": "qwen3_tts", "tts_model_type": "Base"}"#);
     assert_eq!(
         classify_runtime_support("org/anything", &[], Some(&cfg)),
-        (
-            "native_qwen".to_string(),
-            "1-Click Hot-Swap Supported".to_string()
-        )
+        ("native_qwen".to_string(), "1-Click Hot-Swap Supported".to_string())
     );
     let cfg = j(r#"{"tts_model_type": "base"}"#);
     assert_eq!(
@@ -293,9 +269,7 @@ fn sib(name: &str, size: i64) -> Json {
 }
 
 fn meta(id: &str, siblings: Vec<Json>) -> Json {
-    Json::obj()
-        .with("id", id)
-        .with("siblings", Json::Array(siblings))
+    Json::obj().with("id", id).with("siblings", Json::Array(siblings))
 }
 
 const GIB_I: i64 = 1 << 30;
@@ -345,10 +319,7 @@ fn hf_compat_classification_and_unknown_size_guard() {
         "0-VRAM CPU-friendly (~0.08 GB weights, ~0.8 GB RAM; no CUDA needed, ideal alongside WoW)"
     );
 
-    let cpu_fit = evaluate_hf_compat(
-        &meta("org/small-tts", vec![sib("model.pt", GIB_I)]),
-        &hw_cpu(),
-    );
+    let cpu_fit = evaluate_hf_compat(&meta("org/small-tts", vec![sib("model.pt", GIB_I)]), &hw_cpu());
     assert_eq!(str_of(&cpu_fit, "compat_level"), "cpu_only");
     assert_eq!(str_of(&cpu_fit, "compat_label"), "CPU / SLOW");
     assert_eq!(cpu_fit.get("lightweight"), Some(&Json::Bool(false)));
@@ -397,10 +368,7 @@ fn hf_compat_classification_and_unknown_size_guard() {
     );
 
     // CUDA, but more than the GPU holds and less than RAM.
-    let over_vram = evaluate_hf_compat(
-        &meta("org/mid-tts", vec![sib("model.bin", 14 * GIB_I)]),
-        &hw_16gb(),
-    );
+    let over_vram = evaluate_hf_compat(&meta("org/mid-tts", vec![sib("model.bin", 14 * GIB_I)]), &hw_16gb());
     assert_eq!(
         over_vram.dumps(),
         r#"{"weights_gb": 14.0, "est_vram_gb": 17.9, "compat_level": "cpu_only", "compat_label": "CPU / SLOW", "compat_reason": "~17.9 GB VRAM (weights + CUDA context/KV cache) exceeds 16.0 GB VRAM; fits 24.0 GB free RAM", "lightweight": false, "zero_vram": false}"#
@@ -435,27 +403,15 @@ fn estimates_weights() {
         )),
         Some(0.01)
     );
-    assert_eq!(
-        estimate_weights_gb(&j(r#"{"siblings": {"a.pt": 5}}"#)),
-        None
-    );
+    assert_eq!(estimate_weights_gb(&j(r#"{"siblings": {"a.pt": 5}}"#)), None);
 }
 
 #[test]
 fn spots_lightweight_models() {
     let m = j("{}");
-    assert_eq!(
-        is_lightweight_model("org/x", &[], &m, Some(0.3)),
-        (true, true)
-    );
-    assert_eq!(
-        is_lightweight_model("org/x", &[], &m, Some(0.5)),
-        (false, false)
-    );
-    assert_eq!(
-        is_lightweight_model("org/piper-x", &[], &m, Some(0.5)),
-        (true, true)
-    );
+    assert_eq!(is_lightweight_model("org/x", &[], &m, Some(0.3)), (true, true));
+    assert_eq!(is_lightweight_model("org/x", &[], &m, Some(0.5)), (false, false));
+    assert_eq!(is_lightweight_model("org/piper-x", &[], &m, Some(0.5)), (true, true));
     assert_eq!(
         is_lightweight_model("org/x", &tags(&["Sherpa"]), &m, None),
         (true, true)
@@ -472,10 +428,7 @@ fn spots_lightweight_models() {
 fn quotes_like_urllib() {
     assert_eq!(quote("a b/c+d.safetensors", "/"), "a%20b/c%2Bd.safetensors");
     assert_eq!(quote("\u{e9}", ""), "%C3%A9");
-    let params = vec![
-        ("search", "qwen tts/x".to_string()),
-        ("limit", "10".to_string()),
-    ];
+    let params = vec![("search", "qwen tts/x".to_string()), ("limit", "10".to_string())];
     assert_eq!(urlencode(&params), "search=qwen+tts%2Fx&limit=10");
     assert_eq!(py_repr_str("custom_voice"), "'custom_voice'");
     assert_eq!(py_repr_str("it's"), "\"it's\"");
@@ -500,17 +453,12 @@ fn gated_payload_is_pythons() {
 fn model_manager_resolution_persistence_and_delete() {
     let tmp = TempDir::new("mm");
     let bundled = make_fake_model(
-        &tmp.path()
-            .join("bundled")
-            .join("Qwen--Qwen3-TTS-12Hz-1.7B-Base"),
+        &tmp.path().join("bundled").join("Qwen--Qwen3-TTS-12Hz-1.7B-Base"),
         "qwen-1.7b",
     );
     let state = tmp.path().join("state");
     let mm = ModelManager::new(&state, Some(&bundled), None);
-    assert_eq!(
-        mm.bundled_models_dir(),
-        Some(tmp.path().join("bundled").as_path())
-    );
+    assert_eq!(mm.bundled_models_dir(), Some(tmp.path().join("bundled").as_path()));
 
     assert_eq!(mm.active_id(), "qwen-1.7b");
     let rows = mm.list_models();
@@ -539,19 +487,13 @@ fn model_manager_resolution_persistence_and_delete() {
         mm2.active_checkpoint_and_backend(),
         (lux_dir.to_string_lossy().into_owned(), "luxtts".to_string())
     );
-    assert_eq!(
-        mm2.check_activatable(&spec("luxtts")),
-        (true, String::new())
-    );
+    assert_eq!(mm2.check_activatable(&spec("luxtts")), (true, String::new()));
 
     let (ok, msg) = mm2.delete_model("luxtts");
     assert!(!ok);
     assert_eq!(msg, "switch away from LuxTTS Turbo before deleting it");
     mm2.save_active_id("qwen-1.7b");
-    assert_eq!(
-        mm2.delete_model("luxtts"),
-        (true, "deleted LuxTTS Turbo".to_string())
-    );
+    assert_eq!(mm2.delete_model("luxtts"), (true, "deleted LuxTTS Turbo".to_string()));
     assert!(!lux_dir.exists());
     assert_eq!(
         mm2.delete_model("luxtts"),
@@ -560,31 +502,19 @@ fn model_manager_resolution_persistence_and_delete() {
             "LuxTTS Turbo is bundled or not downloaded in user storage".to_string()
         )
     );
-    assert_eq!(
-        mm2.delete_model("nope"),
-        (false, "unknown model 'nope'".to_string())
-    );
+    assert_eq!(mm2.delete_model("nope"), (false, "unknown model 'nope'".to_string()));
 
     // A saved model that is no longer installed falls back to the default; so does a broken file.
     mm2.save_active_id("qwen-0.6b");
-    assert_eq!(
-        ModelManager::new(&state, Some(&bundled), None).active_id(),
-        "qwen-1.7b"
-    );
+    assert_eq!(ModelManager::new(&state, Some(&bundled), None).active_id(), "qwen-1.7b");
     fs::write(state.join("active-model.json"), "[1, 2]").unwrap();
-    assert_eq!(
-        ModelManager::new(&state, Some(&bundled), None).active_id(),
-        "qwen-1.7b"
-    );
+    assert_eq!(ModelManager::new(&state, Some(&bundled), None).active_id(), "qwen-1.7b");
 
     // Without a bundled checkpoint and nothing installed: the repository name.
     let bare = ModelManager::new(&tmp.path().join("bare"), None, None);
     assert_eq!(
         bare.active_checkpoint_and_backend(),
-        (
-            "Qwen/Qwen3-TTS-12Hz-1.7B-Base".to_string(),
-            "qwen".to_string()
-        )
+        ("Qwen/Qwen3-TTS-12Hz-1.7B-Base".to_string(), "qwen".to_string())
     );
     assert_eq!(
         bare.check_activatable(&spec("qwen-0.6b")),
@@ -602,9 +532,7 @@ fn model_manager_resolution_persistence_and_delete() {
 fn hf_active_id_persistence_and_custom_voice_guard() {
     let tmp = TempDir::new("hfactive");
     let bundled = make_fake_model(
-        &tmp.path()
-            .join("bundled")
-            .join("Qwen--Qwen3-TTS-12Hz-1.7B-Base"),
+        &tmp.path().join("bundled").join("Qwen--Qwen3-TTS-12Hz-1.7B-Base"),
         "qwen-1.7b",
     );
     write(
@@ -614,12 +542,8 @@ fn hf_active_id_persistence_and_custom_voice_guard() {
     let state = tmp.path().join("state");
     let mm = ModelManager::new(&state, Some(&bundled), None);
     let catalog_ids: Vec<String> = catalog().iter().map(|m| m.id.clone()).collect();
-    let ids = |mm: &ModelManager| -> Vec<String> {
-        mm.list_models()
-            .iter()
-            .map(|r| str_of(r, "id").to_string())
-            .collect()
-    };
+    let ids =
+        |mm: &ModelManager| -> Vec<String> { mm.list_models().iter().map(|r| str_of(r, "id").to_string()).collect() };
     assert_eq!(ids(&mm), catalog_ids);
 
     let hf_base = mm.models_dir().join("SomeOrg--My-Qwen-Base");
@@ -632,10 +556,7 @@ fn hf_active_id_persistence_and_custom_voice_guard() {
     let spec_base = mm.resolve_spec_by_id("hf:SomeOrg/My-Qwen-Base").unwrap();
     assert_eq!(spec_base.id, "hf:SomeOrg/My-Qwen-Base");
     assert_eq!(spec_base.name, "My-Qwen-Base");
-    assert_eq!(
-        spec_base.tagline,
-        "Hugging Face model (SomeOrg/My-Qwen-Base)."
-    );
+    assert_eq!(spec_base.tagline, "Hugging Face model (SomeOrg/My-Qwen-Base).");
     assert_eq!(spec_base.required_files, ["config.json"]);
     assert_eq!(mm.check_activatable(&spec_base), (true, String::new()));
     mm.save_active_id(&spec_base.id);
@@ -648,9 +569,7 @@ fn hf_active_id_persistence_and_custom_voice_guard() {
     );
     assert_eq!(ids(&mm2), catalog_ids);
 
-    let hf_cv = mm2
-        .models_dir()
-        .join("Qwen--Qwen3-TTS-12Hz-1.7B-CustomVoice");
+    let hf_cv = mm2.models_dir().join("Qwen--Qwen3-TTS-12Hz-1.7B-CustomVoice");
     write(
         &hf_cv.join("config.json"),
         r#"{"model_type": "qwen3_tts", "tts_model_type": "custom_voice"}"#,
@@ -686,10 +605,7 @@ fn hf_active_id_persistence_and_custom_voice_guard() {
         ]
     );
 
-    assert!(
-        mm2.delete_model("hf:Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice")
-            .0
-    );
+    assert!(mm2.delete_model("hf:Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice").0);
     assert!(!hf_cv.exists());
 }
 
@@ -697,14 +613,9 @@ fn hf_active_id_persistence_and_custom_voice_guard() {
 fn resolves_specs_by_id() {
     let tmp = TempDir::new("specs");
     let mm = ModelManager::new(tmp.path(), None, None);
+    assert_eq!(mm.resolve_spec_by_id("hf:YatharthS/LuxTTS").unwrap().id, "luxtts");
     assert_eq!(
-        mm.resolve_spec_by_id("hf:YatharthS/LuxTTS").unwrap().id,
-        "luxtts"
-    );
-    assert_eq!(
-        mm.resolve_spec_by_id(" HF:qwen/qwen3-tts-12hz-1.7b-base")
-            .unwrap()
-            .id,
+        mm.resolve_spec_by_id(" HF:qwen/qwen3-tts-12hz-1.7b-base").unwrap().id,
         "qwen-1.7b"
     );
     assert_eq!(mm.resolve_spec_by_id("hf:../evil"), None);
@@ -742,9 +653,7 @@ fn checks_disk_space_against_the_disk() {
     let tmp = TempDir::new("disk");
     assert!(check_disk_space(&tmp.path().join("a").join("b"), 0).is_ok());
     let err = check_disk_space(tmp.path(), i128::from(u64::MAX)).unwrap_err();
-    assert!(
-        matches!(err, HfError::Invalid(ref m) if m.starts_with("insufficient disk space: need ~"))
-    );
+    assert!(matches!(err, HfError::Invalid(ref m) if m.starts_with("insufficient disk space: need ~")));
 }
 
 #[cfg(feature = "test-hooks")]

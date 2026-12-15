@@ -17,8 +17,7 @@ pub const TOO_MANY_VOICES: usize = 60;
 /// How many checks there are.
 pub const COUNT: usize = 6;
 
-const AGAIN: &str =
-    "run 'Install Kafka' from the kit again: it signs and registers the voice again";
+const AGAIN: &str = "run 'Install Kafka' from the kit again: it signs and registers the voice again";
 
 /// What a check found: `ok`, or a `problem` to fix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -101,34 +100,19 @@ impl Trust {
                 "NotSupportedFileFormat",
                 message("The file's form is not one that can be signed."),
             ),
-            0x8009_6010 | 0x8009_200D => (
-                "HashMismatch",
-                message("The file was changed after it was signed."),
-            ),
+            0x8009_6010 | 0x8009_200D => ("HashMismatch", message("The file was changed after it was signed.")),
             0x800B_0109 => (
                 "UnknownError",
                 message("The certificate chain ends in a root certificate this PC does not trust."),
             ),
-            0x800B_0101 => (
-                "UnknownError",
-                message("The signing certificate has expired."),
-            ),
-            0x800B_0111 => (
-                "NotTrusted",
-                message("The signature is not trusted on this PC."),
-            ),
-            0x800B_0004 => (
-                "UnknownError",
-                message("The subject is not trusted for this action."),
-            ),
+            0x800B_0101 => ("UnknownError", message("The signing certificate has expired.")),
+            0x800B_0111 => ("NotTrusted", message("The signature is not trusted on this PC.")),
+            0x800B_0004 => ("UnknownError", message("The subject is not trusted for this action.")),
             0x8009_2026 => (
                 "UnknownError",
                 message("This PC's security settings stopped the check."),
             ),
-            other => (
-                "UnknownError",
-                format!("WinVerifyTrust answered 0x{other:08X}."),
-            ),
+            other => ("UnknownError", format!("WinVerifyTrust answered 0x{other:08X}.")),
         }
     }
 }
@@ -238,10 +222,7 @@ fn token_check(facts: &Facts) -> Check {
     } else if !token.missing_attributes.is_empty() {
         Check::problem(
             REGISTERED,
-            format!(
-                "'{name}' lacks the attributes {}",
-                token.missing_attributes.join(", ")
-            ),
+            format!("'{name}' lacks the attributes {}", token.missing_attributes.join(", ")),
             AGAIN,
         )
     } else {
@@ -258,9 +239,7 @@ fn engine_check(engine: &EngineFacts) -> Check {
         ),
         EngineFacts::Missing(dll) => Check::problem(
             ENGINE,
-            format!(
-                "{dll} is missing (deleted, or taken by antivirus: see Windows Security > Protection history)"
-            ),
+            format!("{dll} is missing (deleted, or taken by antivirus: see Windows Security > Protection history)"),
             AGAIN,
         ),
         EngineFacts::Present(dll) => Check::ok(ENGINE, dll.clone()),
@@ -275,11 +254,7 @@ fn signature_checks(sig: &SignatureFacts) -> [Check; 2] {
         }
     } else {
         let (status, message) = sig.trust.status();
-        Check::problem(
-            SIGNED,
-            format!("{status}: {message} WoW keeps the voice silent"),
-            AGAIN,
-        )
+        Check::problem(SIGNED, format!("{status}: {message} WoW keeps the voice silent"), AGAIN)
     };
     let trusted = match &sig.signer {
         None => Check::problem(TRUSTED, "the voice engine carries no certificate", AGAIN),
@@ -345,10 +320,7 @@ fn voice_list_check(facts: &Facts) -> Check {
         String::new()
     };
     if let [voice] = ours.as_slice() {
-        Check::ok(
-            label,
-            format!("as '{}', one of {count} voices{crowded}", voice.name),
-        )
+        Check::ok(label, format!("as '{}', one of {count} voices{crowded}", voice.name))
     } else {
         Check::problem(
             label,
@@ -376,10 +348,7 @@ pub fn summary(checks: &[Check]) -> Summary {
         }
     } else {
         Summary {
-            text: format!(
-                "{passed} of {} checks passed. Run Kafka Doctor.",
-                checks.len()
-            ),
+            text: format!("{passed} of {} checks passed. Run Kafka Doctor.", checks.len()),
             tone: "warn",
             passed,
         }
@@ -457,24 +426,15 @@ mod tests {
                 "WoW allowed to list voices",
             ]
         );
-        assert!(
-            checks.iter().all(|c| c.passed() && c.fix.is_empty()),
-            "{checks:#?}"
-        );
-        assert_eq!(
-            checks[0].detail,
-            "'Spoken Players Kafka' (SpokenPlayers_kafka)"
-        );
+        assert!(checks.iter().all(|c| c.passed() && c.fix.is_empty()), "{checks:#?}");
+        assert_eq!(checks[0].detail, "'Spoken Players Kafka' (SpokenPlayers_kafka)");
         assert_eq!(checks[1].detail, DLL);
         assert_eq!(checks[2].detail, "Valid, CN=Kafka TTS Local Signing");
         assert_eq!(
             checks[3].detail,
             format!("certificate {THUMB} in Trusted Root and Trusted Publishers")
         );
-        assert_eq!(
-            checks[4].detail,
-            "as 'Spoken Players Kafka', one of 2 voices"
-        );
+        assert_eq!(checks[4].detail, "as 'Spoken Players Kafka', one of 2 voices");
         assert_eq!(checks[5].detail, "no Wine key");
         assert_eq!(
             summary(&checks),
@@ -511,11 +471,7 @@ mod tests {
                 .starts_with("'Spoken Players Kafka' belongs to another voice engine ({179F3D56")
         );
         facts.token.as_mut().unwrap().clsid = None;
-        assert!(
-            evaluate(&facts)[0]
-                .detail
-                .contains("another voice engine ()")
-        );
+        assert!(evaluate(&facts)[0].detail.contains("another voice engine ()"));
     }
 
     #[test]
@@ -542,27 +498,16 @@ mod tests {
         );
         // With no file, its signature and certificate are not checked: both fail and say so.
         assert_eq!(&levels(&checks)[1..4], [Level::Problem; 3]);
-        assert_eq!(
-            checks[2].detail,
-            "not checked: the voice engine file is missing"
-        );
-        assert_eq!(
-            checks[3].detail,
-            "not checked: the voice engine file is missing"
-        );
-        assert_eq!(
-            summary(&checks).text,
-            "3 of 6 checks passed. Run Kafka Doctor."
-        );
+        assert_eq!(checks[2].detail, "not checked: the voice engine file is missing");
+        assert_eq!(checks[3].detail, "not checked: the voice engine file is missing");
+        assert_eq!(summary(&checks).text, "3 of 6 checks passed. Run Kafka Doctor.");
         assert_eq!(summary(&checks).tone, "warn");
 
         facts.engine = EngineFacts::Missing(DLL.into());
         let check = &evaluate(&facts)[1];
         assert_eq!(
             check.detail,
-            format!(
-                "{DLL} is missing (deleted, or taken by antivirus: see Windows Security > Protection history)"
-            )
+            format!("{DLL} is missing (deleted, or taken by antivirus: see Windows Security > Protection history)")
         );
     }
 
@@ -587,9 +532,7 @@ mod tests {
         sig.signer.as_mut().unwrap().in_trusted_publisher = false;
         assert_eq!(
             evaluate(&facts)[3].detail,
-            format!(
-                r"not in LocalMachine\Root or LocalMachine\TrustedPublisher: certificate {THUMB}"
-            )
+            format!(r"not in LocalMachine\Root or LocalMachine\TrustedPublisher: certificate {THUMB}")
         );
     }
 
@@ -614,10 +557,7 @@ mod tests {
         let mut facts = healthy();
         facts.signature.as_mut().unwrap().signer = None;
         let checks = evaluate(&facts);
-        assert_eq!(
-            (checks[2].level, checks[2].detail.as_str()),
-            (Level::Ok, "Valid")
-        );
+        assert_eq!((checks[2].level, checks[2].detail.as_str()), (Level::Ok, "Valid"));
         assert_eq!(checks[3].level, Level::Problem);
     }
 
@@ -628,10 +568,7 @@ mod tests {
         assert_eq!(Trust(0x8009_6010_u32 as i32).status().0, "HashMismatch");
         assert_eq!(Trust(0x800B_0111_u32 as i32).status().0, "NotTrusted");
         assert_eq!(Trust(0x8009_200D_u32 as i32).status().0, "HashMismatch");
-        assert_eq!(
-            Trust(0x800B_0001_u32 as i32).status().0,
-            "NotSupportedFileFormat"
-        );
+        assert_eq!(Trust(0x800B_0001_u32 as i32).status().0, "NotSupportedFileFormat");
         assert_eq!(Trust(0x800B_0004_u32 as i32).status().0, "UnknownError");
         assert_eq!(
             Trust(0x8007_0005_u32 as i32).status(),
@@ -645,15 +582,9 @@ mod tests {
         let mut facts = healthy();
         // The token's id is matched by its key, in any case; the name is what Windows shows.
         facts.voices = Ok(vec![voice("spokenplayers_KAFKA", "Kafka (renamed)")]);
-        assert_eq!(
-            evaluate(&facts)[4].detail,
-            "as 'Kafka (renamed)', one of 1 voices"
-        );
+        assert_eq!(evaluate(&facts)[4].detail, "as 'Kafka (renamed)', one of 1 voices");
 
-        facts.voices = Ok(vec![
-            voice("SpokenPlayers_kafka_old", NAME),
-            voice("Other", "Other"),
-        ]);
+        facts.voices = Ok(vec![voice("SpokenPlayers_kafka_old", NAME), voice("Other", "Other")]);
         let check = &evaluate(&facts)[4];
         assert_eq!(check.level, Level::Problem);
         assert_eq!(check.detail, "it is not among the 2 voices Windows lists");
@@ -681,11 +612,7 @@ mod tests {
         facts.voices = Ok(voices);
         let check = &evaluate(&facts)[4];
         assert!(check.passed());
-        assert!(
-            check.detail.contains("61 voices: WoW stalls"),
-            "{}",
-            check.detail
-        );
+        assert!(check.detail.contains("61 voices: WoW stalls"), "{}", check.detail);
         facts.voices.as_mut().unwrap().pop();
         facts.voices.as_mut().unwrap().pop();
         facts.voices.as_mut().unwrap().push(voice(KEY, NAME));
@@ -717,10 +644,7 @@ mod tests {
             check.detail,
             r"the registry key HKEY_CURRENT_USER\Software\Wine exists (some game tools add it): WoW then shows only 'enUS Male/Female'"
         );
-        assert_eq!(
-            check.fix,
-            "delete that key (Kafka Doctor offers to), then restart WoW"
-        );
+        assert_eq!(check.fix, "delete that key (Kafka Doctor offers to), then restart WoW");
         assert_eq!(
             summary(&evaluate(&facts)).text,
             "5 of 6 checks passed. Run Kafka Doctor."
@@ -740,10 +664,7 @@ mod tests {
         };
         let checks = evaluate(&facts);
         assert_eq!(levels(&checks), [Level::Problem; 6]);
-        assert_eq!(
-            summary(&checks).text,
-            "0 of 6 checks passed. Run Kafka Doctor."
-        );
+        assert_eq!(summary(&checks).text, "0 of 6 checks passed. Run Kafka Doctor.");
     }
 
     #[test]

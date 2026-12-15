@@ -26,5 +26,8 @@ fn mock_statuses_are_what_core_computes() {
             wrong.push(name);
         }
     }
-    assert!(wrong.is_empty(), "{wrong:?} differ: run with KAFKA_PRINT_MOCK=1 and -- --nocapture to print the answers");
+    assert!(
+        wrong.is_empty(),
+        "{wrong:?} differ: run with KAFKA_PRINT_MOCK=1 and -- --nocapture to print the answers"
+    );
 }

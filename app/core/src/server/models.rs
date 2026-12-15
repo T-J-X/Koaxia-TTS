@@ -131,9 +131,7 @@ impl HfError {
 impl From<io::Error> for HfError {
     fn from(err: io::Error) -> Self {
         match err.kind() {
-            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => {
-                HfError::failed("TimeoutError", "timed out")
-            }
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => HfError::failed("TimeoutError", "timed out"),
             _ => HfError::failed("OSError", err.to_string()),
         }
     }
@@ -290,12 +288,11 @@ pub fn get_spec(model_id: &str) -> Option<ModelSpec> {
 pub fn validate_hf_repo(repo: &str) -> Result<String, String> {
     let clean = repo.trim();
     let ok_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
-    let Some((owner, name)) = clean.split_once('/').filter(|(o, n)| {
-        !o.is_empty() && !n.is_empty() && o.chars().all(ok_char) && n.chars().all(ok_char)
-    }) else {
-        return Err(format!(
-            "invalid Hugging Face repo '{repo}' (expected <owner>/<repo>)"
-        ));
+    let Some((owner, name)) = clean
+        .split_once('/')
+        .filter(|(o, n)| !o.is_empty() && !n.is_empty() && o.chars().all(ok_char) && n.chars().all(ok_char))
+    else {
+        return Err(format!("invalid Hugging Face repo '{repo}' (expected <owner>/<repo>)"));
     };
     if owner.contains("..") || name.contains("..") || owner == "." || name == "." {
         return Err(format!("unsafe Hugging Face repo '{repo}'"));
@@ -362,11 +359,7 @@ pub fn safe_dest_path(dest_dir: &Path, rfilename: &str) -> Result<PathBuf, Strin
     let unsafe_path = || format!("unsafe file path '{rfilename}'");
     let replaced = rfilename.replace('\\', "/");
     let rel = replaced.trim_matches('/');
-    if rel.is_empty()
-        || rfilename.starts_with(['/', '\\'])
-        || rel.chars().nth(1) == Some(':')
-        || rel.contains('\0')
-    {
+    if rel.is_empty() || rfilename.starts_with(['/', '\\']) || rel.chars().nth(1) == Some(':') || rel.contains('\0') {
         return Err(unsafe_path());
     }
     let base = resolve_lenient(dest_dir);
@@ -387,11 +380,7 @@ fn non_empty_file(path: &Path) -> bool {
 
 /// `folder` holds every one of `spec`'s required files, none empty.
 pub fn is_complete(folder: &Path, spec: &ModelSpec) -> bool {
-    folder.is_dir()
-        && spec
-            .required_files
-            .iter()
-            .all(|rel| non_empty_file(&folder.join(rel)))
+    folder.is_dir() && spec.required_files.iter().all(|rel| non_empty_file(&folder.join(rel)))
 }
 
 /// Everything under `dir`, depth first: (path, file name, is a folder). Links to folders are not followed.
@@ -499,9 +488,7 @@ pub fn read_config_json(folder: &Path) -> Option<Json> {
 
 /// `str(v or "")`.
 fn py_str_or_empty(v: Option<&Json>) -> String {
-    v.filter(|v| v.truthy())
-        .map(Json::py_str)
-        .unwrap_or_default()
+    v.filter(|v| v.truthy()).map(Json::py_str).unwrap_or_default()
 }
 
 /// `int(v or 0)`, 0 where Python raises.
@@ -562,11 +549,7 @@ fn py_repr_str(s: &str) -> String {
 
 /// `(runtime_support, runtime_label)` for a Hugging Face TTS model: "native_luxtts", "native_qwen" or
 /// "external_only", from its config (when there is one), its tags and its name.
-pub fn classify_runtime_support(
-    repo: &str,
-    tags: &[String],
-    config_data: Option<&Json>,
-) -> (String, String) {
+pub fn classify_runtime_support(repo: &str, tags: &[String], config_data: Option<&Json>) -> (String, String) {
     const HOT_SWAP: &str = "1-Click Hot-Swap Supported";
     let repo_l = repo.to_lowercase();
     if repo_l == "yatharths/luxtts" {
@@ -574,13 +557,9 @@ pub fn classify_runtime_support(
     }
 
     if let Some(cfg) = config_data {
-        let tts_type = py_str_or_empty(cfg.get("tts_model_type"))
-            .trim()
-            .to_lowercase();
+        let tts_type = py_str_or_empty(cfg.get("tts_model_type")).trim().to_lowercase();
         let model_type = py_str_or_empty(cfg.get("model_type")).trim().to_lowercase();
-        if tts_type == "base"
-            && (model_type.contains("qwen") || repo_l.contains("qwen") || model_type.is_empty())
-        {
+        if tts_type == "base" && (model_type.contains("qwen") || repo_l.contains("qwen") || model_type.is_empty()) {
             return ("native_qwen".into(), HOT_SWAP.into());
         }
         if !tts_type.is_empty() {
@@ -649,12 +628,7 @@ pub fn estimate_weights_gb(meta: &Json) -> Option<f64> {
 }
 
 /// `(lightweight, zero_vram_candidate)` for small or CPU-friendly ONNX, Piper, Kokoro and similar models.
-pub fn is_lightweight_model(
-    repo: &str,
-    tags: &[String],
-    meta: &Json,
-    weights_gb: Option<f64>,
-) -> (bool, bool) {
+pub fn is_lightweight_model(repo: &str, tags: &[String], meta: &Json, weights_gb: Option<f64>) -> (bool, bool) {
     let repo_l = repo.to_lowercase();
     let tags_l: HashSet<String> = tags.iter().map(|t| t.trim().to_lowercase()).collect();
     let sib_names: Vec<String> = sibling_dicts(meta)
@@ -695,13 +669,9 @@ fn compat_json(
 /// `est_vram_gb`, `compat_level` (fits, tight, cpu_only, too_large, unknown), `compat_label`,
 /// `compat_reason`, `lightweight`, `zero_vram`.
 pub fn evaluate_hf_compat(meta: &Json, hardware: &Json) -> Json {
-    let repo = py_str_or_empty(
-        meta.get("id")
-            .filter(|v| v.truthy())
-            .or(meta.get("modelId")),
-    )
-    .trim()
-    .to_string();
+    let repo = py_str_or_empty(meta.get("id").filter(|v| v.truthy()).or(meta.get("modelId")))
+        .trim()
+        .to_string();
     let tags = py_str_list(meta.get("tags"));
     let gated = meta.get("gated").is_some_and(Json::truthy);
     let weights_gb = estimate_weights_gb(meta);
@@ -721,9 +691,7 @@ pub fn evaluate_hf_compat(meta: &Json, hardware: &Json) -> Json {
         );
     }
 
-    let (Some(weights_gb), Some(est_vram_gb), Some(est_ram_gb)) =
-        (weights_gb, est_vram_gb, est_ram_gb)
-    else {
+    let (Some(weights_gb), Some(est_vram_gb), Some(est_ram_gb)) = (weights_gb, est_vram_gb, est_ram_gb) else {
         let reason = if zero_vram {
             "Hugging Face metadata omitted model weight sizes (lightweight/ONNX candidate)"
         } else {
@@ -757,8 +725,7 @@ pub fn evaluate_hf_compat(meta: &Json, hardware: &Json) -> Json {
     let vram_total = num(gpu, "vram_total_gb");
     let vram_free = num(gpu, "vram_free_gb");
     let ram_avail = num(ram, "available_gb");
-    let fits_vram =
-        cuda_available && vram_total > 0.0 && est_vram_gb <= vram_free.max(vram_total * 0.72);
+    let fits_vram = cuda_available && vram_total > 0.0 && est_vram_gb <= vram_free.max(vram_total * 0.72);
 
     if zero_vram && est_ram_gb <= ram_avail && (!cuda_available || weights_gb <= 0.35) {
         if fits_vram {
@@ -809,9 +776,7 @@ pub fn evaluate_hf_compat(meta: &Json, hardware: &Json) -> Json {
         )
     } else if est_ram_gb <= ram_avail {
         let reason = if !cuda_available {
-            format!(
-                "No CUDA GPU detected; ~{est_ram_gb:.1} GB fits {ram_avail:.1} GB free RAM (CPU only)"
-            )
+            format!("No CUDA GPU detected; ~{est_ram_gb:.1} GB fits {ram_avail:.1} GB free RAM (CPU only)")
         } else {
             format!(
                 "~{est_vram_gb:.1} GB VRAM (weights + CUDA context/KV cache) exceeds {vram_total:.1} GB VRAM; \
@@ -823,9 +788,7 @@ pub fn evaluate_hf_compat(meta: &Json, hardware: &Json) -> Json {
         (
             "too_large",
             "INSUFFICIENT RAM/VRAM",
-            format!(
-                "Needs ~{est_vram_gb:.1} GB VRAM / ~{est_ram_gb:.1} GB RAM (exceeds available memory)"
-            ),
+            format!("Needs ~{est_vram_gb:.1} GB VRAM / ~{est_ram_gb:.1} GB RAM (exceeds available memory)"),
         )
     };
     compat_json(
@@ -857,10 +820,7 @@ fn quote(s: &str, safe: &str) -> String {
 
 /// `urllib.parse.quote_plus(s)`: a space is `+`.
 fn quote_plus(s: &str) -> String {
-    s.split(' ')
-        .map(|part| quote(part, ""))
-        .collect::<Vec<_>>()
-        .join("+")
+    s.split(' ').map(|part| quote(part, "")).collect::<Vec<_>>().join("+")
 }
 
 /// `urllib.parse.urlencode(params)`.
@@ -921,13 +881,9 @@ pub fn search_hf_models(
         if !matches!(item, Json::Object(_)) {
             continue;
         }
-        let repo = py_str_or_empty(
-            item.get("id")
-                .filter(|v| v.truthy())
-                .or(item.get("modelId")),
-        )
-        .trim()
-        .to_string();
+        let repo = py_str_or_empty(item.get("id").filter(|v| v.truthy()).or(item.get("modelId")))
+            .trim()
+            .to_string();
         let Some((owner, name)) = repo.split_once('/') else {
             continue;
         };
@@ -942,8 +898,7 @@ pub fn search_hf_models(
         let compat = evaluate_hf_compat(item, hardware);
         let (rt_support, rt_label) = classify_runtime_support(&repo, &tags, None);
         let repo_l = repo.to_lowercase();
-        let local_id =
-            catalog_by_repo(&repo).map_or_else(|| format!("hf:{repo}"), |c| c.id.clone());
+        let local_id = catalog_by_repo(&repo).map_or_else(|| format!("hf:{repo}"), |c| c.id.clone());
         let is_dl = !downloading_l.is_empty() && repo_l == downloading_l;
         let is_inst = installed_l.contains(&repo_l);
         let field = |key: &str| compat.get(key).cloned().unwrap_or(Json::Null);
@@ -1062,10 +1017,7 @@ impl fmt::Debug for EngineSource {
 
 /// `size` of the file at `path` when it is a file.
 fn file_size(path: &Path) -> Option<u64> {
-    fs::metadata(path)
-        .ok()
-        .filter(|m| m.is_file())
-        .map(|m| m.len())
+    fs::metadata(path).ok().filter(|m| m.is_file()).map(|m| m.len())
 }
 
 /// `path.unlink(missing_ok=True)`.
@@ -1139,11 +1091,7 @@ impl ModelManager {
     /// The manager for `state_dir` (`%LOCALAPPDATA%\KafkaTTS`): models in `<state_dir>/models`, the active
     /// model in `<state_dir>/active-model.json`. `bundled_checkpoint` is the kit's Qwen 1.7B folder;
     /// `bundled_models_dir` the kit's models folder (by default the checkpoint's parent).
-    pub fn new(
-        state_dir: &Path,
-        bundled_checkpoint: Option<&Path>,
-        bundled_models_dir: Option<&Path>,
-    ) -> Self {
+    pub fn new(state_dir: &Path, bundled_checkpoint: Option<&Path>, bundled_models_dir: Option<&Path>) -> Self {
         let bundled_checkpoint = bundled_checkpoint.map(Path::to_path_buf);
         let bundled_models_dir = bundled_models_dir.map(Path::to_path_buf).or_else(|| {
             bundled_checkpoint
@@ -1212,11 +1160,7 @@ impl ModelManager {
 
     /// `catalog()` in models.py: the curated models, then the enabled engines.
     pub fn listed(&self) -> Vec<ModelSpec> {
-        catalog()
-            .iter()
-            .cloned()
-            .chain(self.engine_specs())
-            .collect()
+        catalog().iter().cloned().chain(self.engine_specs()).collect()
     }
 
     /// `get_spec` in models.py: a catalog model or an enabled engine, by id (trimmed, any case).
@@ -1280,8 +1224,7 @@ impl ModelManager {
             vram_gb: 0.0,
             speed_hint: "HF".into(),
             files: lux.map(|l| l.files.clone()).unwrap_or_default(),
-            required_files: lux
-                .map_or_else(|| vec!["config.json".into()], |l| l.required_files.clone()),
+            required_files: lux.map_or_else(|| vec!["config.json".into()], |l| l.required_files.clone()),
             engine: None,
         })
     }
@@ -1314,9 +1257,7 @@ impl ModelManager {
             {
                 return spec.id;
             }
-            if raw_mid
-                .get(..3)
-                .is_some_and(|p| p.eq_ignore_ascii_case("hf:"))
+            if raw_mid.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("hf:"))
                 && let Some(hf_spec) = self.resolve_spec_by_id(&raw_mid)
                 && self.resolve_path(&hf_spec).is_some()
             {
@@ -1348,11 +1289,7 @@ impl ModelManager {
     /// user's), or `None`.
     pub fn resolve_path(&self, spec: &ModelSpec) -> Option<PathBuf> {
         if let Some(weights) = &spec.engine {
-            let installed = weights.is_dir()
-                && spec
-                    .required_files
-                    .iter()
-                    .all(|f| weights.join(f).is_file());
+            let installed = weights.is_dir() && spec.required_files.iter().all(|f| weights.join(f).is_file());
             return installed.then(|| weights.clone());
         }
         if spec.id == "qwen-1.7b"
@@ -1380,14 +1317,9 @@ impl ModelManager {
             return (true, String::new());
         }
         let Some(cfg) = read_config_json(&local) else {
-            return (
-                false,
-                format!("model {} is missing a valid config.json", spec.name),
-            );
+            return (false, format!("model {} is missing a valid config.json", spec.name));
         };
-        let tts_type = py_str_or_empty(cfg.get("tts_model_type"))
-            .trim()
-            .to_lowercase();
+        let tts_type = py_str_or_empty(cfg.get("tts_model_type")).trim().to_lowercase();
         if !tts_type.is_empty() && tts_type != "base" {
             return (
                 false,
@@ -1403,10 +1335,7 @@ impl ModelManager {
         if rt_support == "external_only" {
             return (
                 false,
-                format!(
-                    "model {} is {rt_label} and cannot hot-swap into QwenBackend",
-                    spec.repo
-                ),
+                format!("model {} is {rt_label} and cannot hot-swap into QwenBackend", spec.repo),
             );
         }
         (true, String::new())
@@ -1497,8 +1426,7 @@ impl ModelManager {
             }
             let cfg = read_config_json(&folder);
             let (rt_support, rt_label) = classify_runtime_support(&repo, &[], cfg.as_ref());
-            let local_id =
-                catalog_by_repo(&repo).map_or_else(|| format!("hf:{repo}"), |c| c.id.clone());
+            let local_id = catalog_by_repo(&repo).map_or_else(|| format!("hf:{repo}"), |c| c.id.clone());
             let active = repo.to_lowercase() == active_repo_l;
             out.push(
                 Json::obj()
@@ -1517,9 +1445,7 @@ impl ModelManager {
     pub fn downloading_summary(&self) -> Option<Json> {
         let st = self.lock();
         let id = st.downloading_id.clone()?;
-        let name = self
-            .resolve_spec_by_id(&id)
-            .map_or_else(|| id.clone(), |s| s.name);
+        let name = self.resolve_spec_by_id(&id).map_or_else(|| id.clone(), |s| s.name);
         Some(
             Json::obj()
                 .with("id", id)
@@ -1595,10 +1521,7 @@ impl ModelManager {
                             0
                         },
                     )
-                    .with(
-                        "download_status",
-                        if is_dl { dl_status.as_str() } else { "" },
-                    )
+                    .with("download_status", if is_dl { dl_status.as_str() } else { "" })
                     .with(
                         "download_error",
                         if !is_dl && !dl_err.is_empty() && !installed {
@@ -1609,9 +1532,7 @@ impl ModelManager {
                     )
                     .with(
                         "can_delete",
-                        spec.id != active
-                            && spec.engine.is_none()
-                            && self.user_folder(spec).is_dir(),
+                        spec.id != active && spec.engine.is_none() && self.user_folder(spec).is_dir(),
                     )
             })
             .collect()
@@ -1635,16 +1556,9 @@ impl ModelManager {
             let st = self.lock();
             let id_l = spec.id.to_lowercase();
             if st.active_id.to_lowercase() == id_l {
-                return (
-                    false,
-                    format!("switch away from {} before deleting it", spec.name),
-                );
+                return (false, format!("switch away from {} before deleting it", spec.name));
             }
-            if st
-                .downloading_id
-                .as_ref()
-                .is_some_and(|d| d.to_lowercase() == id_l)
-            {
+            if st.downloading_id.as_ref().is_some_and(|d| d.to_lowercase() == id_l) {
                 return (false, format!("{} is currently downloading", spec.name));
             }
         }
@@ -1693,11 +1607,7 @@ impl ModelManager {
                 }
                 return (false, format!("wait for {dl} to finish downloading first"));
             }
-            self.begin(
-                &mut st,
-                &spec,
-                format!("Connecting to Hugging Face ({})...", spec.repo),
-            );
+            self.begin(&mut st, &spec, format!("Connecting to Hugging Face ({})...", spec.repo));
         }
         let message = format!("downloading {} from Hugging Face", spec.name);
         self.spawn_download_thread(spec, on_ready, None);
@@ -1740,17 +1650,12 @@ impl ModelManager {
                     .unwrap_or_default();
                 return (
                     409,
-                    Json::obj().with("ok", false).with(
-                        "error",
-                        format!("another download is already active ({busy})"),
-                    ),
+                    Json::obj()
+                        .with("ok", false)
+                        .with("error", format!("another download is already active ({busy})")),
                 );
             }
-            self.begin(
-                &mut st,
-                &spec,
-                format!("Checking {} on Hugging Face...", spec.repo),
-            );
+            self.begin(&mut st, &spec, format!("Checking {} on Hugging Face...", spec.repo));
         }
 
         let preflight = self.fetch_repo_plan(&spec).and_then(|plan| {
@@ -1765,10 +1670,7 @@ impl ModelManager {
                 self.spawn_download_thread(spec, None, Some(plan));
                 (
                     202,
-                    Json::obj()
-                        .with("ok", true)
-                        .with("repo", repo)
-                        .with("status", status),
+                    Json::obj().with("ok", true).with("repo", repo).with("status", status),
                 )
             }
             Err(HfError::Gated(gated)) => {
@@ -1877,12 +1779,7 @@ impl ModelManager {
         Ok(plan)
     }
 
-    fn spawn_download_thread(
-        &self,
-        spec: ModelSpec,
-        on_ready: Option<OnReady>,
-        preflight: Option<Plan>,
-    ) {
+    fn spawn_download_thread(&self, spec: ModelSpec, on_ready: Option<OnReady>, preflight: Option<Plan>) {
         let safe_name: String = {
             let mut out = String::new();
             let mut in_bad = false;
@@ -1960,11 +1857,7 @@ impl ModelManager {
         st.status = status;
     }
 
-    fn download_files(
-        &self,
-        spec: &ModelSpec,
-        preflight: Option<Plan>,
-    ) -> Result<PathBuf, HfError> {
+    fn download_files(&self, spec: &ModelSpec, preflight: Option<Plan>) -> Result<PathBuf, HfError> {
         let dst = self.user_folder(spec);
         let checked = preflight.is_some();
         let plan = match preflight {
@@ -2003,22 +1896,13 @@ impl ModelManager {
         if !folder_complete(&dst, spec) {
             return Err(HfError::failed(
                 "RuntimeError",
-                format!(
-                    "download of {} did not include all required files",
-                    spec.name
-                ),
+                format!("download of {} did not include all required files", spec.name),
             ));
         }
         Ok(dst)
     }
 
-    fn fetch_files(
-        &self,
-        spec: &ModelSpec,
-        dst: &Path,
-        plan: &Plan,
-        total: i128,
-    ) -> Result<(), HfError> {
+    fn fetch_files(&self, spec: &ModelSpec, dst: &Path, plan: &Plan, total: i128) -> Result<(), HfError> {
         let count = plan.wanted.len();
         let mut done: i128 = 0;
         for (i, rel) in plan.wanted.iter().enumerate() {
@@ -2033,19 +1917,11 @@ impl ModelManager {
             let want = plan.size(rel);
             if want > 0 && file_size(&target) == Some(want as u64) {
                 done += i128::from(want);
-                self.set_progress(
-                    Some(pct_of(done, total)),
-                    format!("Verified {rel} ({idx}/{count})"),
-                );
+                self.set_progress(Some(pct_of(done, total)), format!("Verified {rel} ({idx}/{count})"));
                 continue;
             }
 
-            let url = format!(
-                "{}/{}/resolve/main/{}",
-                hooks::hf_base(),
-                spec.repo,
-                quote(rel, "/")
-            );
+            let url = format!("{}/{}/resolve/main/{}", hooks::hf_base(), spec.repo, quote(rel, "/"));
             let mut part_name = target.file_name().unwrap_or_default().to_os_string();
             part_name.push(".part");
             let tmp = target.with_file_name(part_name);

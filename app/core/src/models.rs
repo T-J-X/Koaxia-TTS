@@ -435,7 +435,10 @@ pub fn model_switched(answer: &Answer) -> ModelAction {
         ok: false,
         panel,
         note: Some(Line::new(
-            format!("Could not switch: {}. Try again in a moment; if it keeps failing, press Restart above.", answer.error_text()),
+            format!(
+                "Could not switch: {}. Try again in a moment; if it keeps failing, press Restart above.",
+                answer.error_text()
+            ),
             Tone::Bad,
         )),
     }
@@ -465,7 +468,10 @@ pub fn model_removed(answer: &Answer) -> ModelAction {
     // error gets the next step.
     let note = match text(answer.get("message")) {
         m if !m.is_empty() => format!("Not removed: {m}"),
-        _ => format!("Not removed: {}. Try again once the server is ready.", answer.error_text()),
+        _ => format!(
+            "Not removed: {}. Try again once the server is ready.",
+            answer.error_text()
+        ),
     };
     ModelAction {
         ok: false,
@@ -674,7 +680,13 @@ pub fn stability_set(answer: &Answer, previous: Option<&Value>) -> SettingsChang
     let line = if !answer.answered() {
         Line::new("The server did not answer. Click Start above first.", Tone::Bad)
     } else {
-        Line::new(format!("Not saved: {}. Try again in a moment; if it keeps failing, press Restart above.", answer.error_text()), Tone::Bad)
+        Line::new(
+            format!(
+                "Not saved: {}. Try again in a moment; if it keeps failing, press Restart above.",
+                answer.error_text()
+            ),
+            Tone::Bad,
+        )
     };
     SettingsChange {
         ok: false,
@@ -720,7 +732,13 @@ pub fn vram_freed(answer: &Answer) -> Line {
     } else if !answer.answered() {
         Line::new("Server offline", Tone::Bad)
     } else {
-        Line::new(format!("Could not free VRAM: {}. Try again in a moment; if it keeps failing, press Restart above.", answer.error_text()), Tone::Bad)
+        Line::new(
+            format!(
+                "Could not free VRAM: {}. Try again in a moment; if it keeps failing, press Restart above.",
+                answer.error_text()
+            ),
+            Tone::Bad,
+        )
     }
 }
 
@@ -1255,7 +1273,13 @@ pub fn hf_used(answer: &Answer) -> Line {
     } else if !answer.answered() {
         Line::new("The server did not answer. Click Start above first.", Tone::Bad)
     } else {
-        Line::new(format!("Could not switch: {}. Try again in a moment; if it keeps failing, press Restart above.", answer.error_text()), Tone::Bad)
+        Line::new(
+            format!(
+                "Could not switch: {}. Try again in a moment; if it keeps failing, press Restart above.",
+                answer.error_text()
+            ),
+            Tone::Bad,
+        )
     }
 }
 

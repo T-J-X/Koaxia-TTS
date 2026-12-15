@@ -32,7 +32,10 @@ fn answers(server: &Value, health: Option<&Value>, last_list: &Value) -> Value {
 
     // Offline, the tab shows the last list it read: the previews' ready list.
     let panel = if online {
-        let state = health.and_then(|h| h.get("state")).and_then(|v| v.as_str()).unwrap_or("");
+        let state = health
+            .and_then(|h| h.get("state"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
         models::models_panel_in(Some(list), state)
     } else {
         models::models_offline(Some(last_list))

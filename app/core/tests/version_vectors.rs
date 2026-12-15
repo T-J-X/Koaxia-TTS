@@ -8,7 +8,9 @@ use kafka_app_core::version::{format_kit_version, installed_kit_tag, parse_kit_v
 use serde_json::Value;
 
 fn vectors() -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("version_vectors.json");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("version_vectors.json");
     serde_json::from_str(&fs::read_to_string(path).expect("version_vectors.json")).expect("valid JSON")
 }
 
@@ -19,7 +21,12 @@ fn every_tag_reads_and_shows_as_in_powershell_and_python() {
     assert!(tags.len() >= 20);
     for row in tags {
         let tag = row["tag"].as_str().unwrap();
-        let want: Vec<u32> = row["version"].as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as u32).collect();
+        let want: Vec<u32> = row["version"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_u64().unwrap() as u32)
+            .collect();
         let got = parse_kit_version(tag);
         assert_eq!(vec![got.0, got.1, got.2], want, "{tag:?}");
         assert_eq!(format_kit_version(tag), row["shown"].as_str().unwrap(), "{tag:?}");
@@ -32,7 +39,11 @@ fn select_kit_update_offers_the_same_kit() {
     let cases = v["updates"].as_array().unwrap();
     assert!(cases.len() >= 15);
     for (i, case) in cases.iter().enumerate() {
-        let got = select_kit_update(&case["releases"], case["installed"].as_str().unwrap(), case["channel"].as_str().unwrap());
+        let got = select_kit_update(
+            &case["releases"],
+            case["installed"].as_str().unwrap(),
+            case["channel"].as_str().unwrap(),
+        );
         assert_eq!(got.as_deref(), case["want"].as_str(), "case {i}: {case}");
     }
 }
@@ -52,7 +63,11 @@ fn kit_version_txt_wins_over_the_download_note() {
         if let Some(text) = case["note"].as_str() {
             fs::write(appdata.join("KafkaKit").join("installed.txt"), text).unwrap();
         }
-        assert_eq!(installed_kit_tag(&app, &appdata), case["want"].as_str().unwrap(), "case {i}: {case}");
+        assert_eq!(
+            installed_kit_tag(&app, &appdata),
+            case["want"].as_str().unwrap(),
+            "case {i}: {case}"
+        );
     }
     let _ = fs::remove_dir_all(&root);
 }

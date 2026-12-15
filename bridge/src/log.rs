@@ -32,7 +32,10 @@ fn lock() -> &'static Mutex<()> {
 }
 
 fn timestamp() -> String {
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let (h, m, s) = ((secs / 3600) % 24, (secs / 60) % 60, secs % 60);
     format!("{h:02}:{m:02}:{s:02}Z")
 }
@@ -46,7 +49,10 @@ pub fn write(message: &str) {
     {
         // Keep the newer half, from a line start (bytes, so a cut never splits a character).
         let half = bytes.len() / 2;
-        let cut = bytes[half..].iter().position(|&b| b == b'\n').map_or(half, |i| half + i + 1);
+        let cut = bytes[half..]
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(half, |i| half + i + 1);
         let _ = std::fs::write(&path, &bytes[cut..]);
     }
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {

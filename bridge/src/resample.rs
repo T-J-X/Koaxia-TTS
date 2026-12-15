@@ -32,14 +32,26 @@ pub struct Converter {
 
 impl Converter {
     pub fn new(format: InputFormat, out_rate: u32, gain: f32) -> Self {
-        Converter { format, out_rate, gain, pending: Vec::new(), position: 0.0, previous: None }
+        Converter {
+            format,
+            out_rate,
+            gain,
+            pending: Vec::new(),
+            position: 0.0,
+            previous: None,
+        }
     }
 
     fn mono(&self, frame: &[u8]) -> f32 {
         let channels = self.format.channels as usize;
         let sum: f32 = match self.format.bits {
             8 => frame.iter().map(|&b| (b as f32 - 128.0) / 128.0).sum(),
-            _ => frame.as_chunks::<2>().0.iter().map(|&p| i16::from_le_bytes(p) as f32 / 32768.0).sum(),
+            _ => frame
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&p| i16::from_le_bytes(p) as f32 / 32768.0)
+                .sum(),
         };
         sum / channels as f32
     }
@@ -49,7 +61,10 @@ impl Converter {
         self.pending.extend_from_slice(bytes);
         let frame = self.format.frame_bytes();
         let whole = self.pending.len() / frame * frame;
-        let input: Vec<f32> = self.pending[..whole].chunks_exact(frame).map(|f| self.mono(f)).collect();
+        let input: Vec<f32> = self.pending[..whole]
+            .chunks_exact(frame)
+            .map(|f| self.mono(f))
+            .collect();
         self.pending.drain(..whole);
         let step = self.format.rate as f64 / self.out_rate as f64;
         let mut out = Vec::with_capacity((input.len() as f64 / step) as usize + 2);
@@ -100,7 +115,15 @@ mod tests {
     #[test]
     fn resamples_22050_to_24000_keeping_pitch_and_length() {
         let input = sine(22050, 1.0, 440.0);
-        let mut conv = Converter::new(InputFormat { rate: 22050, channels: 1, bits: 16 }, 24000, 1.0);
+        let mut conv = Converter::new(
+            InputFormat {
+                rate: 22050,
+                channels: 1,
+                bits: 16,
+            },
+            24000,
+            1.0,
+        );
         let mut out = Vec::new();
         for piece in bytes(&input).chunks(777) {
             out.extend(conv.push(piece));
@@ -111,7 +134,11 @@ mod tests {
 
     #[test]
     fn stereo_8bit_and_gain() {
-        let fmt = InputFormat { rate: 24000, channels: 2, bits: 8 };
+        let fmt = InputFormat {
+            rate: 24000,
+            channels: 2,
+            bits: 8,
+        };
         let mut conv = Converter::new(fmt, 24000, 0.5);
         // left at +64 (0.5), right at -64 (-0.5): mono 0; then twice both at +64.
         let out = conv.push(&[192, 64, 192, 192, 192, 192]);
@@ -121,7 +148,15 @@ mod tests {
     #[test]
     fn same_rate_is_identity() {
         let input = sine(24000, 0.1, 300.0);
-        let mut conv = Converter::new(InputFormat { rate: 24000, channels: 1, bits: 16 }, 24000, 1.0);
+        let mut conv = Converter::new(
+            InputFormat {
+                rate: 24000,
+                channels: 1,
+                bits: 16,
+            },
+            24000,
+            1.0,
+        );
         let out = conv.push(&bytes(&input));
         assert_eq!(out.len(), input.len());
         assert!(out.iter().zip(&input).all(|(a, b)| (*a as i32 - *b as i32).abs() <= 1));
@@ -129,8 +164,29 @@ mod tests {
 
     #[test]
     fn supported_formats() {
-        assert!(InputFormat { rate: 22050, channels: 1, bits: 16 }.supported());
-        assert!(!InputFormat { rate: 22050, channels: 1, bits: 32 }.supported());
-        assert!(!InputFormat { rate: 0, channels: 1, bits: 16 }.supported());
+        assert!(
+            InputFormat {
+                rate: 22050,
+                channels: 1,
+                bits: 16
+            }
+            .supported()
+        );
+        assert!(
+            !InputFormat {
+                rate: 22050,
+                channels: 1,
+                bits: 32
+            }
+            .supported()
+        );
+        assert!(
+            !InputFormat {
+                rate: 0,
+                channels: 1,
+                bits: 16
+            }
+            .supported()
+        );
     }
 }
