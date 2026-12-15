@@ -163,15 +163,17 @@ pub fn clean_id(raw: &str) -> Option<String> {
 // it lists, in its order, with its own name, badge, tagline and sizes. A model the server adds shows up with no
 // change here.
 
-// ---- Only the kit's voices, and LuxTTS, for now (owner, 2026-12-15, Alpha 0.13.1) ------------------------------
+// ---- Only the voices True Kafka TTS ships, for now (owner, 2026-12-15, Alpha 0.13.1) ----------------------------
 
-/// The voice models the tab lets the player use for now, by id and repo: the one the kit ships (`MODEL_REPO` in
-/// `tools/kit.py`, Qwen3-TTS 1.7B) and LuxTTS (owner: "Allow LuxTTS too"), whose Download, Use and Remove all work.
-/// Every other card stays in view with its Download or Use greyed out, and nothing is searched on Hugging Face:
-/// the search, its downloads, and Use on another model are refused by the app's commands too, so an edited page
-/// cannot run them. Engines added by hand are allowed as well. The server's API is unchanged.
+/// The voice models the tab lets the player use for now, by id and repo: the ones True Kafka TTS ships (owner:
+/// "qwen 1.7b and 0.6 should not be greyed out as these are what we ship"; "Allow LuxTTS too"): Qwen3-TTS 1.7B,
+/// which the kit carries (`MODEL_REPO` in `tools/kit.py`), Qwen3-TTS 0.6B and LuxTTS, whose Download, Use and
+/// Remove all work. Engines added by hand are allowed as well. Any other model stays in view with its Download or
+/// Use greyed out, and nothing is searched on Hugging Face: the search, its downloads, and Use on another model
+/// are refused by the app's commands too, so an edited page cannot run them. The server's API is unchanged.
 pub const ALLOWED_MODELS: &[(&str, &str)] = &[
     ("qwen-1.7b", "Qwen/Qwen3-TTS-12Hz-1.7B-Base"),
+    ("qwen-0.6b", "Qwen/Qwen3-TTS-12Hz-0.6B-Base"),
     ("luxtts", "YatharthS/LuxTTS"),
 ];
 /// Only the allowed voices (the 0.13.1 rule); `false` brings Hugging Face back.

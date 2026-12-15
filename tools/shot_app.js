@@ -576,9 +576,8 @@ async function main() {
   }
 
   // The Models tab's buttons pressed through the page, as a player would: the chips, Free VRAM (by keyboard),
-  // Remove (its two-step confirm, and no delete when the time runs out), LuxTTS's Download (allowed, owner
-  // 0.13.1), and the cards not allowed for now, which stay in view greyed out, keep the keyboard, show their
-  // hint and do nothing.
+  // Remove (its two-step confirm, and no delete when the time runs out), and the Download of the voices True
+  // Kafka TTS ships (owner, 0.13.1).
   async function modelsActions(page, state, label) {
     if (state !== 'ready') return;
     const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
@@ -599,25 +598,17 @@ async function main() {
     await waitText('#memory-note', /VRAM freed/, 'Free VRAM');
     check(await focusedId() === 'btn-free-vram', `Free VRAM dropped the keyboard to ${await focusedId()}`);
 
-    // The cards not allowed for now: greyed out, in the tab order with their hint, and pressing them sends nothing.
-    const tip = 'Coming later: only the voices in the kit for now';
-    for (const id of ['qwen-0.6b']) {
-      const act = `.model-card[data-id="${id}"] .model-act`;
-      const b = await page.evaluate((sel) => {
-        const el = document.querySelector(sel);
-        return { text: el.textContent, disabled: el.disabled, aria: el.getAttribute('aria-disabled'), tip: el.title || el.dataset.tip };
-      }, act);
-      check(!b.disabled && b.aria === 'true' && b.tip === tip, `${id}'s ${b.text} is not greyed out with its hint: ${JSON.stringify(b)}`);
-      await page.focus(act);
-      await page.keyboard.press('Enter');
-      await page.click(act, { force: true });
-    }
-    await page.waitForTimeout(300);
-    check(!(await calls()).includes('model_use'), 'a greyed-out card called model_use');
-    for (const id of ['qwen-1.7b', 'luxtts']) {
+    // The voices True Kafka TTS ships are all usable (owner, 2026-12-15): none of their cards is greyed out, and
+    // Qwen3-TTS 0.6B's Download works. (A model from another repo would be greyed out: the core tests cover it,
+    // as the server lists none.)
+    for (const id of ['qwen-1.7b', 'qwen-0.6b', 'luxtts']) {
       const greyed = await page.evaluate((i) => document.querySelector(`.model-card[data-id="${i}"] .model-act`).getAttribute('aria-disabled'), id);
-      check(greyed === null, `${id}, an allowed model, is greyed out`);
+      check(greyed === null, `${id}, a voice True Kafka TTS ships, is greyed out`);
     }
+    const half = '.model-card[data-id="qwen-0.6b"] .model-act';
+    await page.focus(half);
+    await page.keyboard.press('Enter');
+    await waitText(half, /ACTIVE/, 'Qwen3-TTS 0.6B\'s Download');
 
     // Remove on LuxTTS (it frees disk), then its Download, which is allowed.
     const remove = '.model-card[data-id="luxtts"] .model-remove';
