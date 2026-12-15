@@ -325,6 +325,10 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   PowerShell, behind `InstallerEngine` (`ps` by default until the owner's live check, `rust`); only `get-kafka.ps1`
   stays PowerShell (`docs/R3_INSTALLER.md`).
 
+- **2026-12-15. R6 (SoVITS v2 Pro in Rust) comes first.** Owner, in the R3 thread: "Lux sucks though, Sovits v2 pro in
+  rust would be night and day." R6 (#83) takes priority over wiring R4's LuxTTS ONNX engine into the Rust supervisor.
+  R6's GPL-free Rust English front end may also serve R5, so R5 may fold into R6.
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.
