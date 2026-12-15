@@ -64,7 +64,7 @@ pub struct LiveStatus {
 /// state colour (`Invoke-SpeakLine`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Speaker {
-    /// "Qwen 1.7B" (or the loaded model's name), "Piper CPU", "Backup voice", or empty when it is not known.
+    /// "Qwen3-TTS 1.7B" (or the loaded model's name), "Piper CPU", "Backup voice", or empty when it is not known.
     pub engine: String,
     pub colour: StateColour,
 }
@@ -72,14 +72,14 @@ pub struct Speaker {
 const DOT: char = '\u{00B7}';
 
 /// The model's name when `/health` does not give one.
-pub const DEFAULT_MODEL_NAME: &str = "Qwen 1.7B Neural";
+pub const DEFAULT_MODEL_NAME: &str = "Qwen3-TTS 1.7B";
 
 /// The status before the first `/health` answer.
 pub fn checking(who: &str) -> LiveStatus {
     LiveStatus {
         colour: StateColour::Grey,
         state: "checking".into(),
-        state_line: "Checking Kafka server...".into(),
+        state_line: "Checking TTS server...".into(),
         stats_line: format!("Qwen 0  {DOT}  Piper 0"),
         qwen_lines: "0".into(),
         piper_lines: "0".into(),
@@ -193,7 +193,7 @@ pub fn speaker(health: Option<&Value>) -> Speaker {
     if text(h.get("state")).eq_ignore_ascii_case("ready") {
         let engine = match h.get("model_name").filter(|v| truthy(v)) {
             Some(name) => text(Some(name)),
-            None => "Qwen 1.7B".into(),
+            None => "Qwen3-TTS 1.7B".into(),
         };
         return Speaker { engine, colour: StateColour::Green };
     }
@@ -403,7 +403,7 @@ pub fn tray_tip(colour: StateColour, health: Option<&Value>) -> String {
         }
         StateColour::Red => {
             if health.is_none() {
-                "the voice server is off"
+                "the TTS server is off"
             } else {
                 "the voice has a problem"
             }
@@ -508,7 +508,7 @@ mod tests {
         assert_eq!(s.stats_line, "Qwen 0  \u{b7}  Piper 0");
         assert_eq!(s.server_button, "Start");
         assert!(!s.online);
-        assert_eq!(s.tray_tip, "True Kafka TTS: the voice server is off");
+        assert_eq!(s.tray_tip, "True Kafka TTS: the TTS server is off");
         assert_eq!(
             s.greeting,
             "Hi Player, the TTS server is not running yet. Click Start above or wait a moment for it to warm up."
@@ -522,7 +522,7 @@ mod tests {
             "lines": 18, "cache_hits": 5, "lines_by_voice": {"qwen": 18, "piper": 1}}));
         assert_eq!(s.colour, StateColour::Green);
         assert_eq!(s.colour.theme_key(), "ThemeAccent");
-        assert_eq!(s.state_line, "Qwen 1.7B Neural Ready  \u{b7}  1.7x realtime");
+        assert_eq!(s.state_line, "Qwen3-TTS 1.7B Ready  \u{b7}  1.7x realtime");
         assert_eq!(s.stats_line, "Qwen 18  \u{b7}  Piper 1  \u{b7}  Cache 5");
         assert_eq!(s.server_button, "Restart");
         assert_eq!(s.tray_tip, "True Kafka TTS: Kafka is ready");
@@ -534,10 +534,10 @@ mod tests {
         let s = status(json!({"state": "READY", "speed": 2.25, "model_name": "LuxTTS Turbo",
             "downloading_model": {"id": "qwen-0.6b", "name": "Qwen3-TTS 0.6B", "pct": 42}}));
         assert_eq!(s.state_line, "LuxTTS Turbo Ready  \u{b7}  2.2x realtime  \u{b7}  Downloading Qwen3-TTS 0.6B 42%");
-        assert_eq!(status(json!({"state": "ready", "speed": 2.0})).state_line, "Qwen 1.7B Neural Ready  \u{b7}  2x realtime");
-        assert_eq!(status(json!({"state": "ready", "speed": 2.41})).state_line, "Qwen 1.7B Neural Ready  \u{b7}  2.4x realtime");
+        assert_eq!(status(json!({"state": "ready", "speed": 2.0})).state_line, "Qwen3-TTS 1.7B Ready  \u{b7}  2x realtime");
+        assert_eq!(status(json!({"state": "ready", "speed": 2.41})).state_line, "Qwen3-TTS 1.7B Ready  \u{b7}  2.4x realtime");
         // speed 0 (nothing spoken yet) shows no speed
-        assert_eq!(status(json!({"state": "ready", "speed": 0})).state_line, "Qwen 1.7B Neural Ready");
+        assert_eq!(status(json!({"state": "ready", "speed": 0})).state_line, "Qwen3-TTS 1.7B Ready");
     }
 
     #[test]
@@ -546,7 +546,7 @@ mod tests {
         let s = status(json!({"state": "loading", "voice": "piper", "loading_s": 12, "last_load_s": 28, "lines": 2,
             "lines_by_voice": {"qwen": 0, "piper": 2}}));
         assert_eq!(s.colour, StateColour::Amber);
-        assert_eq!(s.state_line, "Piper Backup Active  \u{b7}  Loading Qwen 1.7B Neural (less than a minute)");
+        assert_eq!(s.state_line, "Piper Backup Active  \u{b7}  Loading Qwen3-TTS 1.7B (less than a minute)");
         assert_eq!(s.stats_line, "Qwen 0  \u{b7}  Piper 2");
         assert_eq!(s.tray_tip, "True Kafka TTS: Kafka's Piper backup speaks");
         assert_eq!(s.greeting, "Hi Player, take your time, relax, and the TTS server will be on in less than a minute.");
@@ -616,7 +616,7 @@ mod tests {
     fn checking_is_grey() {
         let s = checking(WHO);
         assert_eq!(s.colour, StateColour::Grey);
-        assert_eq!(s.state_line, "Checking Kafka server...");
+        assert_eq!(s.state_line, "Checking TTS server...");
         assert_eq!(s.tray_tip, "True Kafka TTS: checking");
     }
 
@@ -632,9 +632,9 @@ mod tests {
     fn speaker_names_the_voice_that_answers() {
         let sp = |v: Value| speaker(Some(&v));
         assert_eq!(speaker(None), Speaker { engine: "Backup voice".into(), colour: StateColour::Red });
-        assert_eq!(sp(json!({"state": "ready", "voice": "qwen"})), Speaker { engine: "Qwen 1.7B".into(), colour: StateColour::Green });
+        assert_eq!(sp(json!({"state": "ready", "voice": "qwen"})), Speaker { engine: "Qwen3-TTS 1.7B".into(), colour: StateColour::Green });
         assert_eq!(sp(json!({"state": "Ready", "model_name": "LuxTTS Turbo"})).engine, "LuxTTS Turbo");
-        assert_eq!(sp(json!({"state": "ready", "model_name": ""})).engine, "Qwen 1.7B");
+        assert_eq!(sp(json!({"state": "ready", "model_name": ""})).engine, "Qwen3-TTS 1.7B");
         for st in ["loading", "idle", "error"] {
             assert_eq!(sp(json!({"state": st, "voice": "PIPER"})), Speaker { engine: "Piper CPU".into(), colour: StateColour::Amber });
         }

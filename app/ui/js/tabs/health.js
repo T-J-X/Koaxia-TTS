@@ -171,7 +171,7 @@ function modelName(health) {
   return health && typeof health.model_name === 'string' ? health.model_name.trim() : '';
 }
 
-/** The GPU tier: the server's model ("Qwen 1.7B Neural", "LuxTTS"; none while the server is off) on the card the
+/** The GPU tier: the server's model ("Qwen3-TTS 1.7B", "LuxTTS"; none while the server is off) on the card the
  *  readout names ("NVIDIA GeForce RTX 3070 Ti"; "the GPU" until it does). */
 function showModel() {
   TIERS.forEach((tier, i) => {

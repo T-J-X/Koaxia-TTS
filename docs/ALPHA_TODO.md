@@ -238,6 +238,6 @@ Automated (CI on Linux and Windows; must be green on the phase branch):
 - [ ] 22. Start an update while a line is being spoken: the line stops and the install is not held up by the app.
 - [ ] 23. Models tab: Use LuxTTS, then speak a few lines (a test line and in WoW). She is still clearly Kafka with the short
   4.75 s reference clip (`refs\kafka_ref_short.wav`). If she sounds wrong, record your own 4 to 5 s clip under the same
-  names. Then Use Qwen 1.7B again.
+  names. Then Use Qwen3-TTS 1.7B again.
 
 When all of these pass and the owner says so: `gh workflow run kit.yml -f version=v0.13.0 -f channel=alpha` (the owner runs it).

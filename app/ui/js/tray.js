@@ -28,7 +28,7 @@ function rule() {
   return hr;
 }
 
-// The state line's parts ("Qwen 1.7B Neural Ready", "2.4x realtime", ...) are joined by " · ". Each "·" is
+// The state line's parts ("Qwen3-TTS 1.7B Ready", "2.4x realtime", ...) are joined by " · ". Each "·" is
 // one unbreakable piece, so a wrap falls only between parts; after layout, a "·" that would end or start a
 // line becomes the line break itself, so no line ends or starts with a stray separator.
 const SEP = /\s+\u00B7\s+/;

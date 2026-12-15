@@ -934,7 +934,7 @@ $xamlRaw = @'
                 </Grid>
 
                 <CheckBox x:Name="ChkTasks" Style="{StaticResource KCheck}" IsChecked="True" Margin="2,0,0,12">
-                  <TextBlock Text="Start Kafka voice server and glowing tray icon when Windows boots (recommended)" TextWrapping="Wrap"/>
+                  <TextBlock Text="Start the TTS server and glowing tray icon when Windows boots (recommended)" TextWrapping="Wrap"/>
                 </CheckBox>
 
                 <Border Style="{StaticResource KWellCard}" Padding="13,10">

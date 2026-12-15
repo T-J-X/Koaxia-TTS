@@ -41,7 +41,7 @@ pub const VISIBILITY_EVENT: &str = "app://visibility";
 /// Check for updates in the tray menu: the window is shown and the page checks (the update banner).
 pub const CHECK_UPDATES_EVENT: &str = "app://check-updates";
 /// Start or Restart from the tray menu: `{ action: "Start" | "Restart", phase: "begin" | "done", how }`, so
-/// the page can say "Restarting Kafka server..." as its own Restart button does.
+/// the page can say "Restarting TTS server..." as its own Restart button does.
 pub const SERVER_EVENT: &str = "app://server";
 /// How often the host reads `/health` for the tray and the supervision (the WPF app's poll).
 const POLL: Duration = Duration::from_millis(3500);
