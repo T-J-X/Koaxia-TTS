@@ -415,10 +415,19 @@ try {
     $keptSddl = (Get-Acl -LiteralPath $kept).Sddl + '|' + (Get-Acl -LiteralPath (Join-Path $kept 'inside.txt')).Sddl
     New-Item -ItemType Directory -Force -Path (Join-Path $chosen 'models') | Out-Null
     New-Item -ItemType Junction -Path (Join-Path $chosen 'models\linked') -Target $kept | Out-Null
+    $threw = $false
+    try { [void](Protect-InstallFolder $chosen) } catch { $threw = $true }
+    $keptAfter = (Get-Acl -LiteralPath $kept).Sddl + '|' + (Get-Acl -LiteralPath (Join-Path $kept 'inside.txt')).Sddl
+    Check 'Protect-InstallFolder: a folder with a junction inside is refused, and what it points at keeps its permissions' (
+        $threw -and ("$(Get-InstallFolderProblem $chosen)" -like '*models\linked*') -and $keptAfter -eq $keptSddl) "before [$keptSddl] after [$keptAfter]"
+    [IO.Directory]::Delete((Join-Path $chosen 'models\linked'), $false)
+    # The venv anyone could change goes (made again by install.ps1), a link in it never followed
+    Write-Stub (Join-Path $chosen 'venv\pyvenv.cfg') 'home = C:\Python'
+    New-Item -ItemType Junction -Path (Join-Path $chosen 'venv\Lib') -Target $kept | Out-Null
     $changed = Protect-InstallFolder $chosen
     $keptAfter = (Get-Acl -LiteralPath $kept).Sddl + '|' + (Get-Acl -LiteralPath (Join-Path $kept 'inside.txt')).Sddl
-    Check 'Protect-InstallFolder: a junction inside is not followed' ($keptAfter -eq $keptSddl) "before [$keptSddl] after [$keptAfter]"
-    [IO.Directory]::Delete((Join-Path $chosen 'models\linked'), $false)
+    Check 'Protect-InstallFolder: the venv goes, and nothing behind a link in it changes' (-not (Test-Path (Join-Path $chosen 'venv')) -and
+        (Test-Path (Join-Path $kept 'inside.txt')) -and $keptAfter -eq $keptSddl) "before [$keptSddl] after [$keptAfter]"
     $unsafe = @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545')
     # Only the bits that change something (Modify and FullControl include the read bits users keep)
     $writes = [Security.AccessControl.FileSystemRights]'CreateFiles, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes, Delete, ChangePermissions, TakeOwnership'

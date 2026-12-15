@@ -295,11 +295,8 @@ if (Remove-EarlierKits -InstallDir $InstallDir -User $User) { $studioWasOpen = $
 # with those permissions, or given them)
 $protected = Protect-InstallFolder $InstallDir
 if ($protected -in 'made', 'changed') { Write-Host "  $InstallDir now has Program Files' permissions (administrators change it, users read and run it)" }
-if ($protected -eq 'changed' -and (Test-Path -LiteralPath (Join-Path $InstallDir 'venv'))) {
-    # Anyone could change the venv before: it is made again, from the kit's packages
-    Write-Host '  making the Python environment again (users could change it before)'
-    Remove-KitTree (Join-Path $InstallDir 'venv')
-}
+# Anyone could change the venv before: Protect-InstallFolder removed it, and it is made again from the kit's packages
+if ($protected -eq 'changed') { Write-Host '  the Python environment is made again (users could change it before)' }
 New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'server') | Out-Null
 # What Voice Studio and the tray show as the installed version (Alpha 0.x.y): this kit's, or none
 if (Test-Path -LiteralPath $versionFile) { Copy-Item -LiteralPath $versionFile (Join-Path $InstallDir 'kit-version.txt') -Force }

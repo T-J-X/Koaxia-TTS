@@ -1374,6 +1374,29 @@ function Test-InProgramFiles([string]$Full) {
     return $false
 }
 
+function Get-LinksInside([string]$Folder, [string[]]$Skip = @()) {
+    # Every junction or link in $Folder's tree (never followed: nothing behind one is looked at), and any folder in
+    # it that cannot be read (it could hide one). $Skip names folders right in $Folder that are not looked into.
+    # icacls /T follows a junction in the tree, so Protect-InstallFolder runs only where this finds none.
+    $found = New-Object Collections.Generic.List[string]
+    $todo = New-Object Collections.Generic.Stack[string]
+    $todo.Push($Folder)
+    while ($todo.Count -gt 0) {
+        $dir = $todo.Pop()
+        try { $entries = [IO.Directory]::GetFileSystemEntries($dir) } catch { $found.Add($dir); continue }
+        foreach ($entry in $entries) {
+            if ($dir -eq $Folder -and (Split-Path $entry -Leaf) -in $Skip) { continue }
+            try { $attr = [IO.File]::GetAttributes($entry) } catch { $found.Add($entry); continue }
+            if ($attr -band [IO.FileAttributes]::ReparsePoint) {
+                if (Test-LinkPath $entry) { $found.Add($entry) }   # a OneDrive placeholder is no link
+                continue                                           # never looked into
+            }
+            if ($attr -band [IO.FileAttributes]::Directory) { $todo.Push($entry) }
+        }
+    }
+    return $found.ToArray()   # callers take it with @()
+}
+
 function Get-InstallFolderProblem([string]$Folder) {
     # Why the installer must not install into $Folder ('' when it may): it is, or is inside, a link to another folder
     # (Protect-InstallFolder would then lock that folder's tree); or, outside Program Files, it is there already and
@@ -1393,6 +1416,14 @@ function Get-InstallFolderProblem([string]$Folder) {
            (Test-Path -LiteralPath (Join-Path $full 'server\kafka_server.py')) -or (Test-Path -LiteralPath (Join-Path $full 'install\install.ps1'))
     if (-not $kit -and @(Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue).Count -gt 0) {
         return "has other things in it: choose a new or empty folder (for example $($full)\KafkaTTS)"
+    }
+    # A folder anyone could change may have links in it, made then: the installer (and icacls) would follow them.
+    # Said, not removed (a player may have moved their models with one). venv\ is made again, never looked into.
+    if (-not (Test-AdminOnlyAcl $full)) {
+        $links = @(Get-LinksInside $full @('venv'))
+        if ($links.Count -gt 0) {
+            return "has links to other folders in it, which the installer would follow: remove them (what they point at stays) and run Install Kafka again: $(@($links | Select-Object -First 3) -join ', ')"
+        }
     }
     return ''
 }
@@ -1418,7 +1449,7 @@ function Protect-InstallFolder([string]$Folder) {
     # permissions (often anyone may write a folder on D:\), and code planted there would run when the elevated
     # installer runs pip or the server. Program Files already has them. Makes the folder when it is not there, with
     # those permissions from the start. Returns '' (Program Files: left as it is), 'made', 'already' (it had them)
-    # or 'changed' (it had not: what is in it may have been changed by anyone, so the venv is made again).
+    # or 'changed' (it had not: what is in it may have been changed by anyone, so its venv\ goes and is made again).
     # Throws for a folder Get-InstallFolderProblem refuses.
     $full = [IO.Path]::GetFullPath($Folder).TrimEnd('\')
     $problem = Get-InstallFolderProblem $full
@@ -1446,6 +1477,14 @@ function Protect-InstallFolder([string]$Folder) {
     }
     if (Test-AdminOnlyAcl $full) { return 'already' }
     Set-Acl -LiteralPath $full -AclObject $acl
+    # The venv anyone could change goes (rmdir does not follow a link in it), and a link made since
+    # Get-InstallFolderProblem looked goes as a link: icacls /T below would follow it
+    $venv = Join-Path $full 'venv'
+    if (Test-Path -LiteralPath $venv) { Remove-KitTree $venv }
+    foreach ($link in @(Get-LinksInside $full)) {
+        Write-Warning "removing $($link): a link made while anyone could change the folder"
+        if (Test-Path -LiteralPath $link -PathType Container) { [IO.Directory]::Delete($link, $false) } else { Remove-Item -LiteralPath $link -Force }
+    }
     # What is in it already: owned by administrators (an owner may always change a file's permissions), then the
     # folder's permissions (an earlier install's files kept their own). /L: a link in it is changed, not followed.
     $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
