@@ -100,7 +100,7 @@ function voiceChecks(broken) {
     ['Voice registered for WoW (64-bit)', `'${name}' (${registry.tokenKey})`],
     ['Kafka voice engine (kafka_sapi.dll)', 'C:\\Program Files\\KafkaTTS\\kafka_sapi.dll'],
     ['Voice engine signature valid', 'Valid, CN=Kafka TTS Local Signing'],
-    ["This PC trusts the voice's signature", `certificate ${THUMB} in Trusted Root and Trusted Publishers`],
+    ['This PC trusts the voice's signature', `certificate ${THUMB} in Trusted Root and Trusted Publishers`],
     [`Windows lists '${name}'`, `as '${name}', one of 4 voices`],
     ['WoW allowed to list voices', 'no Wine key'],
   ];
@@ -112,7 +112,7 @@ function voiceChecks(broken) {
     ? { text: 'All 6 checks passed', tone: 'ok', passed }
     : { text: `${passed} of 6 checks passed. Run Kafka Doctor.`, tone: 'warn', passed };
   const arrow = '→';
-  const pipeline = `Spoken Players ${arrow} SAPI 5 ${arrow} kafka_sapi.dll ${arrow} TTS server on port ${APP_INFO.port} (GPU or Piper)`;
+  const pipeline = `Spoken Players ${arrow} Windows voice (SAPI 5) ${arrow} kafka_sapi.dll ${arrow} TTS server on port ${APP_INFO.port} (Qwen3-TTS or LuxTTS, Piper backup)`;
   return { checks, summary, pipeline };
 }
 const CHECKS = {
