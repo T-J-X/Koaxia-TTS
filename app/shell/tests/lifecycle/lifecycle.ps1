@@ -6,10 +6,13 @@
        1c. Once opened, the window's weight shown (WebView2 CPU and memory, the page's host calls, one canvas),
        then hidden to the tray and minimised (WebView2 idle while suspended) (C8 measures it).
     2. The installer's exit event closes the app without leaving the flag (the server is left running).
-    3. Quit (from the page, through quit_app) leaves the flag and no server process, nor the server's child.
+    3. Two Restarts at once restart the server once. Quit (from the page, through quit_app) leaves the flag
+       and no server process, nor the server's child.
     4. Ending the exe however it ends (killed) ends the server it started and that server's child (the job,
        nested with the supervisor's own KillWithMe job).
     5. A server the app did not start is adopted: Quit ends it by its command line.
+    6. With no WebView2 Runtime the window cannot be made: the app logs it, tells the player in a box of its
+       own and stays in the tray (it is not ended by the failure).
   The port and the three server values come from KAFKA_APP_TEST_* (core/src/launch.rs); %LOCALAPPDATA% is a
   scratch folder, so app.log and app-quit.flag are the test's own. Quit is asked of the page through the
   WebView2 DevTools port, which the app opens for a test (KAFKA_APP_TEST_BROWSER_ARGS).
@@ -471,9 +474,20 @@ try {
     Assert-True ((Test-Alive $s.pid) -and (Test-Health)) 'the server is left running (and answering) for the installer'
     Stop-Leftovers
 
-    # ---- 3. Quit: the flag, and no server nor its child ----
+    # ---- 3. Two quick Restarts restart once; then Quit: the flag, and no server nor its child ----
     $a = Start-App
     $s = Wait-Stub
+    Remove-Item -LiteralPath $info -Force
+    $both = Invoke-Page 'index.html' "Promise.all([0, 1].map(() => window.__TAURI__.core.invoke('restart_server'))).then(v => JSON.stringify(v), e => 'ERROR ' + String(e))"
+    Write-Host "two Restarts answered: $both"
+    Assert-True ($both -notlike 'ERROR*') 'both Restarts answer'
+    $s = Wait-Stub
+    Start-Sleep -Seconds 3
+    $servers = @(Get-ServerProcesses)
+    Assert-True ($servers.Count -eq 1) "two quick Restarts leave one server process ($($servers.Count))"
+    Assert-True ((Test-Alive $s.pid) -and (Test-Health)) 'the restarted server runs and answers'
+    Assert-True ((Read-Log) -match 'the server was started while this Restart waited') 'app.log: the second Restart left the first one''s server running'
+    Write-Host 'ok: two quick Restarts restart the server once'
     $answer = Invoke-Page 'index.html' "window.__TAURI__.core.invoke('quit_app').then(v => JSON.stringify(v))"
     if ($answer) { Assert-True (($answer | ConvertFrom-Json).asked -eq $false) 'no WoW: Quit does not ask' }
     Assert-True ($a.WaitForExit(30000)) 'Quit ends the app'
@@ -518,6 +532,29 @@ try {
     Assert-True ($a.WaitForExit(30000)) 'Quit ends the app'
     Wait-Until { @(Get-ServerProcesses).Count -eq 0 } 15 'Quit ends the adopted server by its command line'
     Write-Host 'ok: the adopted server was ended'
+
+    # ---- 6. No WebView2 Runtime: the window cannot be made; the app says so and stays in the tray ----
+    $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = Join-Path $work 'no-webview2-here'
+    $fails = ([regex]::Matches((Read-Log), 'the window could not be made')).Count
+    $a = Start-App
+    $failed = { ([regex]::Matches((Read-Log), 'the window could not be made')).Count -gt $fails }
+    try {
+        Wait-Until { (& $failed) -or $a.HasExited } 60 'app.log: the window could not be made (or the app ended)'
+    } catch {
+        # Neither: say what the app is doing instead.
+        Write-Host ("no WebView2: after 60 s the app is alive {0}, a window on screen {1}, {2} WebView2 process(es)" -f (Test-Alive $a.Id), (Test-WindowShown $a.Id), @(Get-WebViews $a.Id).Count)
+        throw
+    }
+    if ($a.HasExited) { throw ("no WebView2: the app ended with exit code 0x{0:X8} instead of saying the window could not be made" -f $a.ExitCode) }
+    Start-Sleep -Seconds 3
+    Assert-True (Test-Alive $a.Id) 'with no window, the app lives on in the tray (it is not ended by the failure)'
+    Assert-True (-not (Test-WindowShown $a.Id)) 'no window is on screen'
+    Remove-Item Env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER
+    $exit = [Threading.EventWaitHandle]::OpenExisting('Local\KafkaTTS-App-Exit')
+    [void]$exit.Set()
+    $exit.Dispose()
+    Assert-True ($a.WaitForExit(20000)) 'the exit event still closes the app with no window'
+    Write-Host 'ok: no WebView2: the app says so and stays in the tray'
     Write-Host "`nall lifecycle checks passed"
 } catch {
     $failed = $true

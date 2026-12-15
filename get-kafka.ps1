@@ -17,8 +17,12 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest's own progress bar is very slow in 5.1
 $Repo = 'T-J-X/True-Kafka-TTS'
-$Api = if ($env:KAFKA_KIT_API) { $env:KAFKA_KIT_API.TrimEnd('/') } else { 'https://api.github.com' }   # tests: a local mock
-$SettingsKey = if ($env:KAFKA_KIT_SETTINGS_KEY) { $env:KAFKA_KIT_SETTINGS_KEY } else { 'HKLM:\SOFTWARE\KafkaTTS' }   # what the installer writes
+# Where releases come from and where the installer's settings are read: GitHub and HKLM, always, unless the one-line
+# installer's own test (tools/tests/get_kafka_test.ps1) says it is a test run. What it downloads ends in an installer
+# that runs as administrator, so nothing else in the environment may point it elsewhere.
+$TestRun = $env:KAFKA_KIT_TEST -eq '1'
+$Api = if ($TestRun -and $env:KAFKA_KIT_API) { $env:KAFKA_KIT_API.TrimEnd('/') } else { 'https://api.github.com' }   # tests: a local mock
+$SettingsKey = if ($TestRun -and $env:KAFKA_KIT_SETTINGS_KEY) { $env:KAFKA_KIT_SETTINGS_KEY } else { 'HKLM:\SOFTWARE\KafkaTTS' }   # what the installer writes
 $Root = if ($env:KAFKA_KIT_DIR) { $env:KAFKA_KIT_DIR } else { Join-Path $env:LOCALAPPDATA 'KafkaKit' }
 $Unattended = $env:KAFKA_KIT_NONINTERACTIVE -eq '1'   # tests: no questions, no pauses
 $Again = 'Then paste the same line into PowerShell again: it carries on where it stopped.'
