@@ -290,6 +290,11 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   nothing changes in the app until the owner picks one. This replaces "Glass stays, controls modern" and the rule that
   the WPF KIT/HERO blocks are the look reference, once a direction is chosen.
 
+- **2026-12-15. The tray says "TTS server".** Owner, on checklist step 25: "the tray and window should say TTS server
+  not True Kafka TTS", then, asked where: "Tray tooltip and menu". The tray tooltip names the server's state ("TTS
+  server ready" and so on) and its menu says "Start TTS server" / "Restart TTS server"; the window, taskbar and app
+  name stay "True Kafka TTS".
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.
