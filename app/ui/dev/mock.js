@@ -133,6 +133,18 @@ const CHECKS = {
 const modelsData = fetch(new URL('./models.json', import.meta.url)).then((r) => r.json());
 const models = async () => (await modelsData).answers[state];
 const pick = (map, key) => (key in map ? map[key] : Object.values(map)[0]);
+// The host's refusals while only the kit's voices are allowed: the panel says so (hf_locked), and a card outside
+// the kit is locked.
+async function refuseHf() {
+  const tip = (await models()).models_panel.hf_locked;
+  if (tip) throw new Error(tip);
+}
+async function refuseOutsideKit(id) {
+  const panel = (await models()).models_panel;
+  const card = panel.cards.find((c) => c.id === id);
+  if (panel.hf_locked && card && card.locked) throw new Error(panel.hf_locked);
+}
+
 const hfMock = { repo: null, cancelled: false, reads: 0, panel: null };   // what a preview's clicks changed
 
 // Server routes: 'METHOD /path' -> (body, query) => body. Missing: the call throws.
@@ -338,6 +350,7 @@ const ANSWERS = {
   // The cards stay as a Use or a Remove left them (the server's list after it), as the server's would.
   models_panel: async () => hfMock.panel || (await models()).models_panel,
   async model_use({ id }) {
+    await refuseOutsideKit(id);
     const answer = pick((await models()).model_use, id);
     if (answer.panel) hfMock.panel = answer.panel;
     return answer;
@@ -352,9 +365,14 @@ const ANSWERS = {
   set_idle_unload: async ({ minutes }) => pick((await models()).set_idle_unload, String(minutes)),
   free_vram: async () => (await models()).free_vram,
   hardware_line: async () => (await models()).hardware_line,
-  hf_search: async () => (await models()).hf_search,
+  // Only the kit's voices (0.13.1): as the host, these refuse with the hint the cards and the search show.
+  async hf_search() {
+    await refuseHf();
+    return (await models()).hf_search;
+  },
   hf_view: async () => (await models()).hf_search.view,
   async hf_download({ repo }) {
+    await refuseHf();
     const a = await models();
     const answer = pick(a.hf_download, repo);
     if (answer.downloading) Object.assign(hfMock, { repo: Object.keys(a.hf_done)[0], cancelled: false, reads: 0 });
@@ -373,7 +391,10 @@ const ANSWERS = {
     hfMock.cancelled = Boolean(hfMock.repo);
     return { cancelled: hfMock.cancelled };
   },
-  hf_use: async ({ id }) => pick((await models()).hf_use, id),
+  async hf_use({ id }) {
+    await refuseOutsideKit(id);
+    return pick((await models()).hf_use, id);
+  },
   system_stats: async () => (await models()).system_stats,
   system_stats_pause: () => null,
 };

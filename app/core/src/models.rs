@@ -163,6 +163,38 @@ pub fn clean_id(raw: &str) -> Option<String> {
 // it lists, in its order, with its own name, badge, tagline and sizes. A model the server adds shows up with no
 // change here.
 
+// ---- Only the kit's voices for now (owner, 2026-12-15, Alpha 0.13.1) --------------------------------------------
+
+/// The voice models the kit ships (`MODEL_REPO` in `tools/kit.py`), by id and repo: for now the only ones the tab
+/// lets the player use. Every other card stays in view with its Download or Use greyed out, and nothing fetches
+/// from Hugging Face: the search, Download and Use on a model outside the kit are refused by the app's commands
+/// too, so an edited page cannot run them. The server's API is unchanged.
+pub const KIT_MODELS: &[(&str, &str)] = &[("qwen-1.7b", "Qwen/Qwen3-TTS-12Hz-1.7B-Base")];
+/// The kit's voices only (the 0.13.1 rule); `false` brings Hugging Face back.
+pub const PACK_ONLY: bool = true;
+/// What a greyed-out control says.
+pub const PACK_ONLY_TIP: &str = "Coming later: only the voices in the kit for now";
+
+/// Whether a model of the server's list (`id`, `repo`) is one the kit ships.
+pub fn in_kit(m: &Value) -> bool {
+    let (id, repo) = (text(m.get("id")), text(m.get("repo")));
+    KIT_MODELS
+        .iter()
+        .any(|(i, r)| i.eq_ignore_ascii_case(&id) || (!repo.is_empty() && r.eq_ignore_ascii_case(&repo)))
+}
+
+/// Whether the tab may switch to `id` (`POST /model`): always, unless only the kit's voices are allowed and `id`
+/// is not one of them, by the server's last list (`models`) or the kit's own ids.
+pub fn may_use(id: &str, models: Option<&Value>) -> bool {
+    if !PACK_ONLY || KIT_MODELS.iter().any(|(i, _)| i.eq_ignore_ascii_case(id)) {
+        return true;
+    }
+    models
+        .and_then(Value::as_array)
+        .and_then(|l| l.iter().find(|m| text(m.get("id")).eq_ignore_ascii_case(id)))
+        .is_some_and(in_kit)
+}
+
 /// The badges' colours as the XAML set them for the models it knew; any other model's badge is muted.
 const BADGE_TONES: [(&str, Tone); 3] = [
     ("qwen-1.7b", Tone::Accent),
@@ -216,6 +248,8 @@ pub struct Card {
     pub progress: Option<Progress>,
     /// Shows Remove (`can_delete`: downloaded by the player, not in use).
     pub can_delete: bool,
+    /// Greyed out as not in the kit (the button stays in view, says why in its hint, and does nothing).
+    pub locked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -228,6 +262,8 @@ pub struct ModelsPanel {
     pub cards: Vec<Card>,
     /// The memory card's line on what each model holds in VRAM ("VRAM in use: LuxTTS Turbo about 0.5 GB, ...").
     pub vram_note: String,
+    /// Find more voices is greyed out, with this hint (`None`: open).
+    pub hf_locked: Option<&'static str>,
 }
 
 const TIP_ACTIVE: &str = "Kafka speaks with this model now";
@@ -264,6 +300,7 @@ fn card(m: &Value) -> Card {
         button_tip: TIP_DOWNLOAD.into(),
         progress: None,
         can_delete: flag("can_delete"),
+        locked: false,
         name: name.clone(),
     };
     if flag("active") {
@@ -303,7 +340,18 @@ fn card(m: &Value) -> Card {
             });
         }
     }
+    // Not in the kit: DOWNLOAD and USE MODEL stay in view, greyed out (one already in use keeps saying so).
+    if PACK_ONLY && !in_kit(m) && matches!(card.state, CardState::Download | CardState::Installed) {
+        card.enabled = false;
+        card.locked = true;
+        card.button_tone = Tone::Muted;
+        card.button_tip = PACK_ONLY_TIP.into();
+    }
     card
+}
+
+fn hf_locked() -> Option<&'static str> {
+    PACK_ONLY.then_some(PACK_ONLY_TIP)
 }
 
 /// "VRAM in use: LuxTTS Turbo about 0.5 GB, Qwen3-TTS 0.6B about 2.2 GB, ... Piper and the bridge use none.",
@@ -352,6 +400,7 @@ pub fn models_panel(models: Option<&Value>) -> ModelsPanel {
         note: Line::new(note, Tone::Accent),
         cards,
         vram_note: vram_note(list),
+        hf_locked: hf_locked(),
     }
 }
 
@@ -388,6 +437,7 @@ pub fn models_offline(last: Option<&Value>) -> ModelsPanel {
             button_tip: TIP_OFFLINE.into(),
             progress: None,
             can_delete: false,
+            locked: false,
             ..card(m)
         })
         .collect();
@@ -397,6 +447,7 @@ pub fn models_offline(last: Option<&Value>) -> ModelsPanel {
         note: Line::new("Start the TTS server to swap models", Tone::Accent),
         cards,
         vram_note: vram_note(list),
+        hf_locked: hf_locked(),
     }
 }
 

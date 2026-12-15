@@ -282,10 +282,12 @@ fn cards_follow_the_server_list() {
         (42.0, "Downloading model.safetensors (1.0 of 2.4 GB)", Tone::Accent)
     );
 
+    // LuxTTS is downloaded but not in the kit (0.13.1): USE MODEL stays in view, greyed out; Remove still works.
     assert_eq!(
-        (lux.state, lux.button.as_str(), lux.enabled, lux.button_tone),
-        (CardState::Installed, "USE MODEL", true, Tone::Hi)
+        (lux.state, lux.button.as_str(), lux.enabled, lux.locked, lux.button_tone),
+        (CardState::Installed, "USE MODEL", false, true, Tone::Muted)
     );
+    assert_eq!(lux.button_tip, PACK_ONLY_TIP);
     assert!(lux.can_delete);
     assert_eq!((lux.badge.as_str(), lux.badge_tone), ("ULTRA FAST", Tone::Ok));
 
@@ -298,8 +300,8 @@ fn cards_follow_the_server_list() {
     assert_eq!(panel.note.text, "Active: Qwen3-TTS 1.7B");
     let half = &panel.cards[1];
     assert_eq!(
-        (half.state, half.button.as_str(), half.button_tone),
-        (CardState::Download, "DOWNLOAD", Tone::Accent)
+        (half.state, half.button.as_str(), half.enabled, half.locked),
+        (CardState::Download, "DOWNLOAD", false, true)
     );
     let p = half.progress.as_ref().unwrap();
     assert_eq!(
@@ -966,4 +968,68 @@ fn the_note_says_selected_while_the_chosen_model_is_not_loaded() {
         models_panel_in(Some(&list), "idle").note.text,
         "Selected: Qwen3-TTS 1.7B"
     );
+}
+
+// ---- Only the kit's voices (owner, 2026-12-15, Alpha 0.13.1) ----------------------------------------------------
+
+#[test]
+fn the_kit_models_are_the_kits() {
+    // KIT_MODELS is what tools/kit.py packs (MODEL_REPO), under the id models.py's CATALOG gives that repo.
+    let kit_py = include_str!("../../../../tools/kit.py").replace("\r\n", "\n");
+    let repo = kit_py
+        .lines()
+        .find_map(|l| l.strip_prefix("MODEL_REPO = \""))
+        .unwrap()
+        .trim_end_matches('"');
+    assert_eq!(KIT_MODELS.iter().map(|(_, r)| *r).collect::<Vec<_>>(), [repo]);
+    let models_py = SERVER_MODELS.replace("\r\n", "\n");
+    for (id, repo) in KIT_MODELS {
+        let spec = models_py
+            .split("    ModelSpec(")
+            .find(|b| b.contains(&format!("id=\"{id}\",")))
+            .unwrap();
+        assert!(
+            spec.contains(&format!("repo=\"{repo}\",")),
+            "{id} is not {repo} in models.py"
+        );
+    }
+}
+
+#[test]
+fn only_the_kits_voices_can_be_used() {
+    const { assert!(PACK_ONLY) };
+    let list = fixture()["models"]["models"].clone();
+    let panel = models_panel(Some(&list));
+    assert_eq!(panel.hf_locked, Some(PACK_ONLY_TIP), "Find more voices is greyed out");
+    assert_eq!(models_offline(None).hf_locked, Some(PACK_ONLY_TIP));
+    // The kit's model is never locked, in any state.
+    let mut kit = list[0].clone();
+    for (active, installed) in [(true, true), (false, true), (false, false)] {
+        kit["active"] = json!(active);
+        kit["installed"] = json!(installed);
+        let c = models_panel(Some(&json!([kit.clone()]))).cards.remove(0);
+        assert!(
+            !c.locked,
+            "the kit's model locked when active={active} installed={installed}"
+        );
+        assert_eq!(c.enabled, !active, "{}", c.button);
+    }
+    // Every other card stays in view; a model in use keeps saying so.
+    let mut lux = list[2].clone();
+    lux["active"] = json!(true);
+    let c = models_panel(Some(&json!([lux]))).cards.remove(0);
+    assert_eq!((c.button.as_str(), c.locked), ("ACTIVE", false));
+    // An engine the server adds later is greyed out too (it would come from Hugging Face).
+    let other = json!({"id": "sovits-v4", "name": "GPT-SoVITS v4", "repo": "someone/sovits", "installed": false});
+    let c = models_panel(Some(&json!([other]))).cards.remove(0);
+    assert!(c.locked && !c.enabled);
+
+    // What the commands allow: the kit's model by its id, by its repo in the list; nothing else.
+    assert!(may_use("qwen-1.7b", None));
+    assert!(may_use("QWEN-1.7B", Some(&list)));
+    assert!(!may_use("luxtts", Some(&list)));
+    assert!(!may_use("qwen-0.6b", None));
+    assert!(!may_use("hf:Qwen/Qwen3-TTS-12Hz-0.6B-Base", Some(&list)));
+    let renamed = json!([{"id": "kafka-main", "repo": "Qwen/Qwen3-TTS-12Hz-1.7B-Base"}]);
+    assert!(may_use("kafka-main", Some(&renamed)), "the kit's repo under another id");
 }
