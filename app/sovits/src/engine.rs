@@ -18,7 +18,7 @@ use ort::value::{DynValue, Tensor, TensorRef};
 use crate::config::{GRAPHS, SovitsConfig};
 use crate::dsp::{kaldi_fbank, resample_kaiser_best, spectrogram};
 use crate::sampler::{Sampler, Sampling};
-use crate::text::{FrontEnd, Phones, with_stop};
+use crate::text::{FrontEnd, Phones, Split, with_stop};
 use crate::{Device, EngineOptions, Error, Result};
 
 /// The most decode steps upstream takes for one line (`range(1500)`).
@@ -26,14 +26,39 @@ const MAX_STEPS: usize = 1500;
 /// Upstream bars the end token for the first 11 steps (at least 0.4 s of speech).
 const MIN_STEPS: usize = 11;
 
-/// One spoken line.
+/// How a line is said. The default is the owner's locked GPT-SoVITS v2 Pro settings (api_v2): top_k 15,
+/// top_p 0.85, temperature 0.85, repetition penalty 1.35, speed 0.95, "cut3", 0.3 s between fragments.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Settings {
+    pub sampling: Sampling,
+    /// Upstream's `speed_factor`: the decoder stretches the line's frames by 1 / speed.
+    pub speed: f32,
+    pub split: Split,
+    /// Seconds of silence after each fragment (`fragment_interval`).
+    pub fragment_interval: f32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            sampling: Sampling {
+                top_k: 15,
+                top_p: 0.85,
+                temperature: 0.85,
+                repetition_penalty: 1.35,
+            },
+            speed: 0.95,
+            split: Split::Ideographic,
+            fragment_interval: 0.3,
+        }
+    }
+}
+
+/// One fragment as it is made: its audio (with the pause after it) and what it took.
 #[derive(Debug, Clone)]
-pub struct Synthesis {
-    /// Mono at the model's rate (32 kHz), -1..1.
+pub struct Fragment {
     pub audio: Vec<f32>,
-    pub sample_rate: u32,
     pub phones: Phones,
-    /// Semantic tokens (25 a second).
     pub tokens: Vec<i64>,
     pub text_time: Duration,
     pub prefill_time: Duration,
@@ -41,36 +66,55 @@ pub struct Synthesis {
     pub vits_time: Duration,
 }
 
+/// One spoken line.
+#[derive(Debug, Clone, Default)]
+pub struct Synthesis {
+    /// Mono at the model's rate (32 kHz), -1..1, the fragments with their pauses.
+    pub audio: Vec<f32>,
+    pub sample_rate: u32,
+    pub fragments: Vec<Fragment>,
+    /// From the call to the first fragment's audio: when playback could start.
+    pub first_audio: Duration,
+    pub elapsed: Duration,
+}
+
 impl Synthesis {
     pub fn seconds(&self) -> f64 {
-        self.audio.len() as f64 / self.sample_rate as f64
-    }
-
-    pub fn elapsed(&self) -> Duration {
-        self.text_time + self.prefill_time + self.decode_time + self.vits_time
+        self.audio.len() as f64 / self.sample_rate.max(1) as f64
     }
 
     /// Seconds of speech per second of work; 1 / real-time factor.
     pub fn speed(&self) -> f64 {
-        self.seconds() / self.elapsed().as_secs_f64().max(1e-6)
+        self.seconds() / self.elapsed.as_secs_f64().max(1e-6)
+    }
+
+    pub fn tokens(&self) -> usize {
+        self.fragments.iter().map(|f| f.tokens.len()).sum()
+    }
+
+    pub fn sum(&self, f: impl Fn(&Fragment) -> Duration) -> Duration {
+        self.fragments.iter().map(f).sum()
     }
 }
 
-/// The reference clip, encoded once.
+/// The reference clips, encoded once: the primary clip gives the GPT's prompt and is the transcript's;
+/// the auxiliary clips only add to the voice embedding (upstream's `aux_ref_audio_paths`).
 #[derive(Debug, Clone)]
 pub struct Reference {
-    /// The clip at 16 kHz (resampy kaiser_best), before the 0.3 s of silence HuBERT also hears.
+    /// The primary clip at 16 kHz (resampy kaiser_best), before the 0.3 s of silence HuBERT also hears.
     pub wav16k: Vec<f32>,
-    /// Semantic tokens of the clip: the GPT's prompt.
+    /// Semantic tokens of the primary clip: the GPT's prompt.
     pub prompt: Vec<i64>,
-    /// (filter_length / 2 + 1, frames) at 32 kHz.
+    /// The primary clip's (filter_length / 2 + 1, frames) spectrogram at 32 kHz.
     pub refer: Vec<f32>,
     pub refer_frames: usize,
-    /// Kaldi filterbank of the clip at 16 kHz (frames, 80).
+    /// The primary clip's Kaldi filterbank at 16 kHz (frames, 80).
     pub fbank: Vec<f32>,
     pub sv_emb: Vec<f32>,
-    /// The voice embedding the decoder is conditioned on, (1, gin, 1).
+    /// The voice embedding the decoder is conditioned on, (1, gin, 1): the mean over the primary and the
+    /// auxiliary clips, as `SynthesizerTrn.decode` averages a list of references.
     pub ge: Vec<f32>,
+    pub clips: usize,
     /// The transcript's phoneme ids.
     pub ids: Vec<i64>,
 }
@@ -83,7 +127,7 @@ pub struct SovitsEngine {
     front: FrontEnd,
     reference: Reference,
     device: Device,
-    pub sampling: Sampling,
+    pub settings: Settings,
     seed: Option<u64>,
     lines: u64,
 }
@@ -101,14 +145,21 @@ fn take(outputs: &mut ort::session::SessionOutputs<'_>, name: &str) -> Result<Dy
 
 impl SovitsEngine {
     /// Loads the graphs from `model_dir` and encodes the reference clip, whose exact transcript is
-    /// `ref_text` (upstream refuses a clip outside 3 to 10 s).
-    pub fn load(model_dir: &Path, ref_wav: &Path, ref_text: &str, opts: &EngineOptions) -> Result<Self> {
+    /// `ref_text` (upstream refuses a clip outside 3 to 10 s), and any auxiliary clips, in order.
+    pub fn load(
+        model_dir: &Path,
+        ref_wav: &Path,
+        ref_text: &str,
+        aux: &[std::path::PathBuf],
+        opts: &EngineOptions,
+    ) -> Result<Self> {
         let cfg = SovitsConfig::load(model_dir)?;
         let front = FrontEnd::load(model_dir)?;
         if ref_text.trim().is_empty() {
             return Err(Error::Format("the reference clip's transcript is empty".into()));
         }
         let wav = read_wav(ref_wav)?;
+        let aux: Vec<_> = aux.iter().map(|p| read_wav(p)).collect::<Result<_>>()?;
         let env = runtime(opts.runtime.as_deref())?;
         let file = |name: &str| {
             let q = model_dir.join(format!("{name}{}.onnx", cfg.int8_suffix));
@@ -134,7 +185,8 @@ impl SovitsEngine {
                     let (mut hubert, mut vq, mut sv, mut ref_ge) = (next(), next(), next(), next());
                     let (prefill, decode, vits) = (next(), next(), next());
                     let ids = front.phones(&with_stop(ref_text.trim())).ids;
-                    let reference = encode_reference(&cfg, &wav, ids, &mut hubert, &mut vq, &mut sv, &mut ref_ge)?;
+                    let reference =
+                        encode_reference(&cfg, &wav, &aux, ids, &mut hubert, &mut vq, &mut sv, &mut ref_ge)?;
                     return Ok(SovitsEngine {
                         prefill,
                         decode,
@@ -143,7 +195,7 @@ impl SovitsEngine {
                         front,
                         reference,
                         device,
-                        sampling: Sampling::default(),
+                        settings: Settings::default(),
                         seed: opts.seed,
                         lines: 0,
                     });
@@ -171,25 +223,55 @@ impl SovitsEngine {
         &self.front
     }
 
-    /// One line of text to audio.
+    /// One line of text to audio, fragment by fragment.
     pub fn say(&mut self, text: &str) -> Result<Synthesis> {
+        self.say_streaming(text, &mut |_| {})
+    }
+
+    /// [`SovitsEngine::say`], handing each fragment to `each` as soon as it is made, so playback can start
+    /// after the first.
+    pub fn say_streaming(&mut self, text: &str, each: &mut dyn FnMut(&Fragment)) -> Result<Synthesis> {
         let t0 = Instant::now();
-        let phones = self.front.phones(&with_stop(text));
-        let text_time = t0.elapsed();
         let seed = self.line_seed();
-        let (tokens, prefill_time, decode_time) = self.generate(&phones.ids, seed)?;
-        let t1 = Instant::now();
-        let audio = self.vocode(&tokens, &phones.ids, None, seed)?;
-        Ok(Synthesis {
-            audio,
+        let pause = (self.settings.fragment_interval.max(0.0) * self.cfg.sample_rate as f32) as usize;
+        let mut out = Synthesis {
             sample_rate: self.cfg.sample_rate,
-            phones,
-            tokens,
-            text_time,
-            prefill_time,
-            decode_time,
-            vits_time: t1.elapsed(),
-        })
+            ..Synthesis::default()
+        };
+        for (i, piece) in crate::text::fragments(text, self.settings.split).iter().enumerate() {
+            let t = Instant::now();
+            let phones = self.front.phones(piece);
+            let text_time = t.elapsed();
+            if phones.norm.trim().is_empty() {
+                continue;
+            }
+            let seed = seed.wrapping_add(i as u64);
+            let (tokens, prefill_time, decode_time) = self.generate(&phones.ids, seed)?;
+            let t = Instant::now();
+            let mut audio = self.vocode(&tokens, &phones.ids, None, seed)?;
+            let vits_time = t.elapsed();
+            audio.resize(audio.len() + pause, 0.0);
+            let fragment = Fragment {
+                audio,
+                phones,
+                tokens,
+                text_time,
+                prefill_time,
+                decode_time,
+                vits_time,
+            };
+            if out.fragments.is_empty() {
+                out.first_audio = t0.elapsed();
+            }
+            each(&fragment);
+            out.audio.extend_from_slice(&fragment.audio);
+            out.fragments.push(fragment);
+        }
+        if out.fragments.is_empty() {
+            return Err(Error::Format("nothing to say in this line".into()));
+        }
+        out.elapsed = t0.elapsed();
+        Ok(out)
     }
 
     fn line_seed(&mut self) -> u64 {
@@ -252,7 +334,7 @@ impl SovitsEngine {
             }
             let live = if idx < MIN_STEPS { vocab - 1 } else { vocab };
             let slice = &mut logits[..live];
-            let token = sampler.sample(slice, &y, &self.sampling);
+            let token = sampler.sample(slice, &y, &self.settings.sampling);
             // The arg max after the repetition penalty (the only change upstream makes in place).
             let argmax = (0..live).fold(0, |b, i| if slice[i] > slice[b] { i } else { b });
             y.push(token as i64);
@@ -278,11 +360,13 @@ impl SovitsEngine {
         Ok((tokens, prefill_time, decode_time))
     }
 
-    /// `SynthesizerTrn.decode` for semantic tokens and the line's phoneme ids: 32 kHz audio. `noise` replaces
-    /// the seeded draw of `torch.randn` (1, inter_channels, 2 * tokens) when given.
+    /// `SynthesizerTrn.decode` for semantic tokens and the line's phoneme ids: 32 kHz audio. The decoder's
+    /// frames are 2 a token, stretched to `int(2 * tokens / speed) + 1` when the speed is not 1; `noise`
+    /// replaces the seeded draw of `torch.randn` (1, inter_channels, frames) when given.
     pub fn vocode(&mut self, tokens: &[i64], line_ids: &[i64], noise: Option<&[f32]>, seed: u64) -> Result<Vec<f32>> {
         let t = tokens.len();
-        let n = self.cfg.inter_channels * 2 * t;
+        let frames = frames_for(t, self.settings.speed);
+        let n = self.cfg.inter_channels * frames;
         let noise = match noise {
             Some(v) if v.len() == n => v.to_vec(),
             Some(v) => return Err(Error::Format(format!("noise has {} values, want {n}", v.len()))),
@@ -293,7 +377,7 @@ impl SovitsEngine {
             "codes" => TensorRef::from_array_view(([1usize, 1, t], tokens))?,
             "phones" => TensorRef::from_array_view(([1usize, line_ids.len()], line_ids))?,
             "ge" => TensorRef::from_array_view(([1usize, ge.len(), 1], &ge[..]))?,
-            "noise" => TensorRef::from_array_view(([1usize, self.cfg.inter_channels, 2 * t], &noise[..]))?,
+            "noise" => TensorRef::from_array_view(([1usize, self.cfg.inter_channels, frames], &noise[..]))?,
             "noise_scale" => Tensor::from_array(((), vec![self.cfg.noise_scale]))?,
         ])?;
         let (_, mut audio) = f32_out(&outputs, "audio")?;
@@ -305,9 +389,62 @@ impl SovitsEngine {
     }
 }
 
+/// The decoder's frame count for `tokens` at `speed` (TextEncoder's interpolation).
+pub fn frames_for(tokens: usize, speed: f32) -> usize {
+    if speed == 1.0 {
+        2 * tokens
+    } else {
+        (2.0 * tokens as f64 / speed as f64) as usize + 1
+    }
+}
+
+struct Clip {
+    refer: Vec<f32>,
+    refer_frames: usize,
+    fbank: Vec<f32>,
+    sv_emb: Vec<f32>,
+    ge: Vec<f32>,
+}
+
+/// One clip's spectrogram, speaker embedding and voice embedding (`TTS._get_ref_spec` and `get_ge`).
+fn clip_ge(cfg: &SovitsConfig, wav: &kafka_lux::dsp::Wav, sv: &mut Session, ref_ge: &mut Session) -> Result<Clip> {
+    let mut a32 = resample(&wav.samples, wav.sample_rate, cfg.sample_rate);
+    let peak = a32.iter().fold(0f32, |m, &s| m.max(s.abs()));
+    if peak > 1.0 {
+        let d = peak.min(2.0);
+        a32.iter_mut().for_each(|s| *s /= d);
+    }
+    let (refer, refer_frames) = spectrogram(&a32, cfg.filter_length, cfg.hop_length, cfg.win_length);
+    let bins = cfg.filter_length / 2 + 1;
+    let a16 = resample(&a32, cfg.sample_rate, 16000);
+    let (fbank, frames) = kaldi_fbank(&a16);
+    if frames == 0 || refer_frames == 0 {
+        return Err(Error::Format("a reference clip is too short".into()));
+    }
+    let outputs = sv.run(ort::inputs![
+        "fbank" => TensorRef::from_array_view(([1usize, frames, 80], &fbank[..]))?,
+    ])?;
+    let (_, sv_emb) = f32_out(&outputs, "sv_emb")?;
+    drop(outputs);
+    let outputs = ref_ge.run(ort::inputs![
+        "refer" => TensorRef::from_array_view(([1usize, bins, refer_frames], &refer[..]))?,
+        "sv_emb" => TensorRef::from_array_view(([1usize, sv_emb.len()], &sv_emb[..]))?,
+    ])?;
+    let (_, ge) = f32_out(&outputs, "ge")?;
+    Ok(Clip {
+        refer,
+        refer_frames,
+        fbank,
+        sv_emb,
+        ge,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 fn encode_reference(
     cfg: &SovitsConfig,
     wav: &kafka_lux::dsp::Wav,
+    aux: &[kafka_lux::dsp::Wav],
     ids: Vec<i64>,
     hubert: &mut Session,
     vq: &mut Session,
@@ -340,27 +477,20 @@ fn encode_reference(
     };
     drop(outputs);
 
-    // get_spepc: torchaudio's resampler to the model rate, the spectrogram, then 16 kHz for the speaker model.
-    let mut a32 = resample(&wav.samples, sr, cfg.sample_rate);
-    let peak = a32.iter().fold(0f32, |m, &s| m.max(s.abs()));
-    if peak > 1.0 {
-        let d = peak.min(2.0);
-        a32.iter_mut().for_each(|s| *s /= d);
+    // get_spepc / _get_ref_spec for the primary clip, then each auxiliary clip; the decoder averages them.
+    let Clip {
+        refer,
+        refer_frames,
+        fbank,
+        sv_emb,
+        mut ge,
+    } = clip_ge(cfg, wav, sv, ref_ge)?;
+    for clip in aux {
+        let g = clip_ge(cfg, clip, sv, ref_ge)?.ge;
+        ge.iter_mut().zip(&g).for_each(|(a, b)| *a += b);
     }
-    let (refer, refer_frames) = spectrogram(&a32, cfg.filter_length, cfg.hop_length, cfg.win_length);
-    let bins = cfg.filter_length / 2 + 1;
-    let a16 = resample(&a32, cfg.sample_rate, 16000);
-    let (fbank, frames) = kaldi_fbank(&a16);
-    let outputs = sv.run(ort::inputs![
-        "fbank" => TensorRef::from_array_view(([1usize, frames, 80], &fbank[..]))?,
-    ])?;
-    let (_, sv_emb) = f32_out(&outputs, "sv_emb")?;
-    drop(outputs);
-    let outputs = ref_ge.run(ort::inputs![
-        "refer" => TensorRef::from_array_view(([1usize, bins, refer_frames], &refer[..]))?,
-        "sv_emb" => TensorRef::from_array_view(([1usize, sv_emb.len()], &sv_emb[..]))?,
-    ])?;
-    let (_, ge) = f32_out(&outputs, "ge")?;
+    let clips = 1 + aux.len();
+    ge.iter_mut().for_each(|v| *v /= clips as f32);
     Ok(Reference {
         wav16k,
         prompt,
@@ -369,6 +499,7 @@ fn encode_reference(
         fbank,
         sv_emb,
         ge,
+        clips,
         ids,
     })
 }
@@ -378,11 +509,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn frames_follow_upstreams_interpolation() {
+        assert_eq!(frames_for(50, 1.0), 100);
+        // int(100 / 0.95) + 1
+        assert_eq!(frames_for(50, 0.95), 106);
+    }
+
+    #[test]
     fn a_missing_folder_is_a_clear_error() {
         let e = SovitsEngine::load(
             Path::new("/nonexistent"),
             Path::new("/x.wav"),
             "hi",
+            &[],
             &EngineOptions::default(),
         );
         assert!(matches!(e, Err(Error::Io(..))), "{:?}", e.err());

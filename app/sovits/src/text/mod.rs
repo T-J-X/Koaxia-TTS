@@ -120,3 +120,143 @@ pub fn with_stop(text: &str) -> String {
         _ => format!("{t}."),
     }
 }
+
+const SPLITS: &str = "，。？！,.?!~:：—…";
+
+/// How a chat line is cut into fragments, each said on its own (upstream's `text_split_method`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Split {
+    /// "cut0": the whole line at once.
+    None,
+    /// "cut3": at "。" only. An English line has none, so it stays whole.
+    Ideographic,
+    /// "cut4": at "." not between digits: one fragment a sentence, so each can be heard as it is made.
+    Periods,
+}
+
+impl std::str::FromStr for Split {
+    type Err = String;
+    fn from_str(s: &str) -> std::result::Result<Self, String> {
+        match s {
+            "cut0" | "none" => Ok(Split::None),
+            "cut3" => Ok(Split::Ideographic),
+            "cut4" | "periods" => Ok(Split::Periods),
+            other => Err(format!("unknown split {other:?} (cut0, cut3, cut4)")),
+        }
+    }
+}
+
+/// `TextPreprocessor.preprocess`'s text half for English: collapse repeated punctuation, cut, merge pieces
+/// under five characters into the one before, and end each fragment with a stop.
+pub fn fragments(text: &str, split: Split) -> Vec<String> {
+    // replace_consecutive_punctuation over ! ? … , . -
+    let punct = |c: char| "!?…,.-".contains(c);
+    let mut collapsed = String::with_capacity(text.len());
+    let mut prev_punct = false;
+    for c in text.chars() {
+        let p = punct(c);
+        if !(p && prev_punct) {
+            collapsed.push(c);
+        }
+        prev_punct = p;
+    }
+    let mut t = collapsed.trim_matches('\n').to_string();
+    if t.is_empty() {
+        return Vec::new();
+    }
+    // pre_seg_text: a line whose first clause is under four characters gets a "." in front.
+    let first: String = t.split(|c| SPLITS.contains(c)).next().unwrap_or("").trim().to_string();
+    if !t.starts_with(|c| SPLITS.contains(c)) && first.chars().count() < 4 {
+        t = format!(".{t}");
+    }
+    // text_segmentation_method.punctuation (with the space): pieces made only of these are dropped.
+    let only_punct = |s: &str| s.chars().all(|c| "!?…,.- ".contains(c));
+    let pieces: Vec<String> = match split {
+        Split::None => vec![t.clone()],
+        Split::Ideographic => t
+            .trim_matches('。')
+            .split('。')
+            .map(str::to_string)
+            .filter(|s| !only_punct(s))
+            .collect(),
+        Split::Periods => {
+            let s = t.trim_matches('.');
+            let chars: Vec<char> = s.chars().collect();
+            let mut out = Vec::new();
+            let mut cur = String::new();
+            for (i, &c) in chars.iter().enumerate() {
+                let digit = |j: Option<usize>| j.and_then(|j| chars.get(j)).is_some_and(|d| d.is_ascii_digit());
+                if c == '.' && !digit(i.checked_sub(1)) && !digit(Some(i + 1)) {
+                    out.push(std::mem::take(&mut cur));
+                } else {
+                    cur.push(c);
+                }
+            }
+            out.push(cur);
+            out.into_iter().filter(|s| !only_punct(s)).collect()
+        }
+    };
+    let pieces: Vec<String> = pieces
+        .into_iter()
+        .flat_map(|p| p.split('\n').map(str::to_string).collect::<Vec<_>>())
+        .filter(|p| !p.is_empty() && p != " ")
+        .collect();
+    // merge_short_text_in_array(texts, 5)
+    let merged = if pieces.len() < 2 {
+        pieces
+    } else {
+        let mut out: Vec<String> = Vec::new();
+        let mut cur = String::new();
+        for p in pieces {
+            cur.push_str(&p);
+            if cur.chars().count() >= 5 {
+                out.push(std::mem::take(&mut cur));
+            }
+        }
+        if !cur.is_empty() {
+            match out.last_mut() {
+                Some(last) => last.push_str(&cur),
+                None => out.push(cur),
+            }
+        }
+        out
+    };
+    merged
+        .into_iter()
+        .filter(|p| !p.trim().is_empty() && p.chars().any(|c| c.is_alphanumeric() || c == '_'))
+        .map(|p| {
+            if p.ends_with(|c| SPLITS.contains(c)) {
+                p
+            } else {
+                format!("{p}.")
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fragments_as_upstream() {
+        let line = "Hello there, Trailblazer. Shall we take a little walk?";
+        assert_eq!(fragments(line, Split::Ideographic), vec![line]);
+        assert_eq!(
+            fragments(line, Split::Periods),
+            vec!["Hello there, Trailblazer.", " Shall we take a little walk?"]
+        );
+        assert_eq!(fragments("Hi. Yes", Split::None), vec![".Hi. Yes."]);
+        // A short last piece joins the one before, losing the stop between them (merge_short_text_in_array).
+        assert_eq!(
+            fragments("It costs 2.5 gold. Ok", Split::Periods),
+            vec!["It costs 2.5 gold Ok."]
+        );
+        assert_eq!(
+            fragments("It costs 2.5 gold. Buy it", Split::Periods),
+            vec!["It costs 2.5 gold.", " Buy it."]
+        );
+        assert_eq!(fragments("Wait!!! Now...", Split::None), vec!["Wait! Now."]);
+        assert!(fragments("...", Split::Periods).is_empty());
+    }
+}

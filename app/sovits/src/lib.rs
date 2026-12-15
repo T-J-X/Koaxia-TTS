@@ -11,9 +11,10 @@ pub mod sampler;
 pub mod text;
 
 pub use config::{SovitsConfig, onnx_status};
-pub use engine::{SovitsEngine, Synthesis};
+pub use engine::{Fragment, Settings, SovitsEngine, Synthesis};
 pub use kafka_lux::{Device, EngineOptions, Error, Provider, Result};
 pub use sampler::Sampling;
+pub use text::Split;
 
 pub(crate) fn read_file(path: &std::path::Path) -> Result<Vec<u8>> {
     std::fs::read(path).map_err(|e| Error::Io(format!("cannot read {}", path.display()), e))
