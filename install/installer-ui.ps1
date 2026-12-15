@@ -25,6 +25,8 @@ function Write-FatalInstallerError([string]$Message) {
             [void](Write-UserFile (Join-Path (Join-Path $env:LOCALAPPDATA 'KafkaTTS') 'installer-error.log') $Message)
         }
     } catch { }
+    # A screenshot run (install/tests/ui_checks.ps1) shows no box: the error goes to the run's log instead
+    if ($env:KAFKA_UI_SHOT) { try { [Console]::Error.WriteLine("installer-ui.ps1: $Message") } catch { } }
     if (-not $env:KAFKA_UI_SHOT) {
         try {
             Add-Type -AssemblyName PresentationFramework -ErrorAction SilentlyContinue
@@ -1740,8 +1742,8 @@ $xamlRaw = @'
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
               </Grid.RowDefinitions>
 
               <!-- Round step markers joined by a line: done is blue, the current step violet-blue glass -->
@@ -1895,8 +1897,35 @@ $xamlRaw = @'
 
               <TextBlock x:Name="StepSub" Grid.Row="2" Text="Step 1 of 7" Style="{StaticResource KxNote}" Margin="0,12,0,0"/>
 
-              <!-- Done and stopped: what to do next -->
-              <Grid Grid.Row="3">
+              <!-- The log, folded until asked -->
+              <Grid Grid.Row="3" Margin="0,12,0,0">
+                <Button x:Name="ShowLogBtn" Style="{StaticResource KxBtnQuiet}" HorizontalAlignment="Left">
+                  <StackPanel Orientation="Horizontal">
+                    <Path Width="6" Height="10" Margin="0,1,12,0" VerticalAlignment="Center" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="M1,1 L5,5 L1,9" RenderTransformOrigin="0.5,0.5">
+                      <Path.RenderTransform>
+                        <RotateTransform x:Name="ShowLogTurn" Angle="0"/>
+                      </Path.RenderTransform>
+                    </Path>
+                    <TextBlock x:Name="ShowLogText" Text="Show log"/>
+                  </StackPanel>
+                </Button>
+                <StackPanel x:Name="LogTools" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed">
+                  <TextBlock x:Name="LogMetaLabel" Text="Install, server, model, bridge and app logs" Style="{StaticResource KxHelp}" Foreground="{StaticResource KxFaint}"
+                             VerticalAlignment="Center" Margin="0,0,6,0"/>
+                  <Button x:Name="CopyLogBtn" Content="Copy" Style="{StaticResource KxBtnQuiet}" ToolTip="Copy the log to the clipboard"/>
+                  <Button x:Name="OpenLogBtn" Content="Open log" Style="{StaticResource KxBtnQuiet}" ToolTip="Open install-live.log"/>
+                </StackPanel>
+              </Grid>
+              <Border x:Name="LogCard" Grid.Row="4" Visibility="Collapsed" Margin="0,6,0,0" CornerRadius="14" Background="#8C05060F"
+                      BorderBrush="#1FADB3D9" BorderThickness="1" Padding="14,10,6,10">
+                <TextBox x:Name="LogBox" Background="Transparent" Foreground="{StaticResource KxSoft}" BorderThickness="0"
+                         IsReadOnly="True" IsReadOnlyCaretVisible="False" TextWrapping="Wrap"
+                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                         FontFamily="{DynamicResource CodeFont}" FontSize="12"/>
+              </Border>
+              <!-- Done and stopped: what to do next, at the foot of the card -->
+              <Grid Grid.Row="5">
                 <StackPanel x:Name="DoneDock" Visibility="Collapsed" Margin="0,18,0,0">
                   <Grid>
                     <Button x:Name="DoneHelperBtn" Content="Open Koaxia TTS" Style="{StaticResource KxBtnTint}" HorizontalAlignment="Left"/>
@@ -1918,33 +1947,6 @@ $xamlRaw = @'
                 </Grid>
               </Grid>
 
-              <!-- The log, folded until asked -->
-              <Grid Grid.Row="4" Margin="-12,12,0,0">
-                <Button x:Name="ShowLogBtn" Style="{StaticResource KxBtnQuiet}" HorizontalAlignment="Left">
-                  <StackPanel Orientation="Horizontal">
-                    <Path Width="6" Height="10" Margin="0,1,12,0" VerticalAlignment="Center" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                          StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="M1,1 L5,5 L1,9" RenderTransformOrigin="0.5,0.5">
-                      <Path.RenderTransform>
-                        <RotateTransform x:Name="ShowLogTurn" Angle="0"/>
-                      </Path.RenderTransform>
-                    </Path>
-                    <TextBlock x:Name="ShowLogText" Text="Show log"/>
-                  </StackPanel>
-                </Button>
-                <StackPanel x:Name="LogTools" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed">
-                  <TextBlock x:Name="LogMetaLabel" Text="Install, server, model, bridge and app logs" Style="{StaticResource KxHelp}" Foreground="{StaticResource KxFaint}"
-                             VerticalAlignment="Center" Margin="0,0,6,0"/>
-                  <Button x:Name="CopyLogBtn" Content="Copy" Style="{StaticResource KxBtnQuiet}" ToolTip="Copy the log to the clipboard"/>
-                  <Button x:Name="OpenLogBtn" Content="Open log" Style="{StaticResource KxBtnQuiet}" ToolTip="Open install-live.log"/>
-                </StackPanel>
-              </Grid>
-              <Border x:Name="LogCard" Grid.Row="5" Visibility="Collapsed" Margin="0,6,0,0" CornerRadius="14" Background="#8C05060F"
-                      BorderBrush="#1FADB3D9" BorderThickness="1" Padding="14,10,6,10">
-                <TextBox x:Name="LogBox" Background="Transparent" Foreground="{StaticResource KxSoft}" BorderThickness="0"
-                         IsReadOnly="True" IsReadOnlyCaretVisible="False" TextWrapping="Wrap"
-                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                         FontFamily="{DynamicResource CodeFont}" FontSize="12"/>
-              </Border>
             </Grid>
           </Grid>
         </Grid>
@@ -2908,8 +2910,11 @@ if ($kitVersionText) {
     Start-ShowMotion (Find-El 'HoloSheenTx') ([Windows.Media.TranslateTransform]::XProperty) $pass
 }
 
-$window.Resources['CodeFont'] = New-Object Windows.Media.FontFamily($CodeFontSpec)
-$window.Resources['SignFont'] = New-Object Windows.Media.FontFamily($SignFontSpec)
+# ::new, not New-Object: the resource indexer takes an object, and New-Object's PSObject wrapper would reach WPF as is
+$codeFont = [Windows.Media.FontFamily]::new($CodeFontSpec)
+$signFont = [Windows.Media.FontFamily]::new($SignFontSpec)
+$window.Resources['CodeFont'] = $codeFont
+$window.Resources['SignFont'] = $signFont
 
 $bc = New-Object Windows.Media.BrushConverter
 function Brush([string]$h) { return $bc.ConvertFromString($h) }
@@ -3337,7 +3342,7 @@ function Show-InstallFailed([int]$exitCode, [int]$failedStep) {
     Set-ProgressBar $pct 'failed'
     (Find-El 'HeroTitle').Text = 'The install stopped'
     (Find-El 'BarLabel').Text = "Stopped at step $stepNum (exit code $exitCode)"
-    (Find-El 'StepSub').Text = 'The error is at the end of the log below. Copy or open the log if you need it, then try again.'
+    (Find-El 'StepSub').Text = 'The error is at the end of the log below.'
     (Find-El 'StepSub').Foreground = Brush '#FF8A9E'
     (Find-El 'DoneDock').Visibility   = 'Collapsed'
     (Find-El 'FailedDock').Visibility = 'Visible'

@@ -75,6 +75,14 @@ def test_the_kit_is_the_same_in_all_three_screens():
         assert kits[name] == kits[SCREENS[0]], f"{name}: its kit differs from {SCREENS[0]}'s"
 
 
+def test_the_koaxia_look_is_the_same_in_the_installer_and_the_downloader():
+    """The installer and the downloader share the Koaxia styles (KX:BEGIN ... KX:END, outside the kit)."""
+    blocks = {name: re.findall(r"    <!-- KX:BEGIN.*?<!-- KX:END -->", xaml_of(name), re.S) for name in SCREENS[1:]}
+    for name, found in blocks.items():
+        assert len(found) == 1, f"{name}: expected one KX:BEGIN ... KX:END block"
+    assert blocks["download-ui.ps1"] == blocks["installer-ui.ps1"], "download-ui.ps1: its Koaxia block differs from the installer's"
+
+
 @pytest.mark.parametrize("name", SCREENS)
 def test_script_is_ascii_with_unix_newlines(name):
     raw = (INSTALL / name).read_bytes()

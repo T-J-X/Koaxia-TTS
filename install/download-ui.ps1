@@ -1722,7 +1722,7 @@ $xamlRaw = @'
               <TextBlock x:Name="DetailLine" Grid.Row="3" Text="" Style="{StaticResource KxHelp}" Foreground="{StaticResource KxFaint}" Margin="0,6,0,0" Visibility="Collapsed"/>
 
               <!-- The log of the steps, folded until asked -->
-              <Grid Grid.Row="4" Margin="-12,12,0,0">
+              <Grid Grid.Row="4" Margin="0,12,0,0">
                 <Button x:Name="ShowLogBtn" Style="{StaticResource KxBtnQuiet}" HorizontalAlignment="Left">
                   <StackPanel Orientation="Horizontal">
                     <Path Width="6" Height="10" Margin="0,1,12,0" VerticalAlignment="Center" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
@@ -2679,8 +2679,11 @@ if ($logoBmp) {
     (Find-El 'LogoCyan').Source = if ($logoCyanBmp) { $logoCyanBmp } else { $logoBmp }
     (Find-El 'LogoMag').Source  = if ($logoMagBmp)  { $logoMagBmp }  else { $logoBmp }
 }
-$window.Resources['CodeFont'] = New-Object Windows.Media.FontFamily($CodeFontSpec)
-$window.Resources['SignFont'] = New-Object Windows.Media.FontFamily($SignFontSpec)
+# ::new, not New-Object: the resource indexer takes an object, and New-Object's PSObject wrapper would reach WPF as is
+$codeFont = [Windows.Media.FontFamily]::new($CodeFontSpec)
+$signFont = [Windows.Media.FontFamily]::new($SignFontSpec)
+$window.Resources['CodeFont'] = $codeFont
+$window.Resources['SignFont'] = $signFont
 
 function Start-ShowMotion($Target, $Property, $Animation) {
     # An endless show animation (the holographic badge, the liquid fill): only with Windows' animations on (still under
