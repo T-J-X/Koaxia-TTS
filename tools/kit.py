@@ -9,8 +9,8 @@
         against tools/kit-inputs, and writes <folder>/locked.txt: ready for
         tools/make_kit.sh --with-model <folder>/model --offline <folder>.
     python3 tools/kit.py verify <kit.zip> [--name KafkaTTS_v4] [--no-input-hashes]
-        Opens the zip and checks its layout, its kit-manifest.txt, every CRC, the inputs' hashes
-        and markers of the fixes made after real installs. Exits 1 on any failure.
+        Opens the zip and checks its layout, its kit-manifest.txt, every CRC, the app's exe header,
+        the inputs' hashes and markers of the fixes made after real installs. Exits 1 on any failure.
     python3 tools/kit.py split <kit.zip> --out <folder> [--part-mb 1900]
         Cuts the zip into parts under 2 GB (GitHub's limit for a release file), and writes
         Join-Kafka-kit.cmd (joins and checks them on Windows), SHA256SUMS.txt and release-notes.md.
@@ -26,6 +26,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -458,16 +459,18 @@ def resolve_lock(wheels: Path, lock: Path, failures: list[str]) -> None:
 
 # ---- verify ---------------------------------------------------------------------------------------
 
+APP_EXE = "app/True Kafka TTS.exe"  # the Rust app (tools/make_kit.sh --app); the installer copies it from here
 REQUIRED = [
     "Install Kafka.cmd", "READ ME FIRST.txt", "kit-manifest.txt", "kit-version.txt",
     "install/Install.cmd", "install/install.ps1", "install/installer-ui.ps1", "install/common.ps1", "install/doctor.ps1",
     "install/test-voice.ps1", "install/uninstall.ps1", "install/kafka_tray.py", "install/tray-helper.ps1", "install/tutorial.html",
     "install/assets/tjx_logo.png", "install/assets/kafka_hero.png", "install/assets/kafka_avatar.png",
     "bridge/dist/kafka_sapi.dll", "bridge/dist/kafka_sapi.dll.sha256",
-    "server/kafka_server.py", "server/kafkatts/httpd.py", "refs/kafka_ref_clean.wav",
+    "server/kafka_server.py", "server/kafkatts/httpd.py", "refs/kafka_ref_clean.wav", "refs/kafka_ref_clean.txt",
+    "refs/kafka_ref_short.wav", "refs/kafka_ref_short.txt",  # Qwen3-TTS clones from the first, LuxTTS the second
     "piper/en_US-kafka-medium.onnx", "piper/en_US-kafka-medium.onnx.json",
     "python/python.exe", "python/pythonw.exe", "python/python312.dll",
-    "wheels/requirements-lock.txt", "vcredist/vc_redist.x64.exe",
+    "wheels/requirements-lock.txt", "vcredist/vc_redist.x64.exe", APP_EXE,
 ]
 # Only what the checks below read is kept in memory.
 TEXT_FILES = {"kit-manifest.txt", "wheels/requirements-lock.txt", "bridge/dist/kafka_sapi.dll.sha256",
@@ -475,6 +478,17 @@ TEXT_FILES = {"kit-manifest.txt", "wheels/requirements-lock.txt", "bridge/dist/k
               "server/kafka_server.py", "server/kafkatts/httpd.py"}
 # Python code given to python -c with a double quote in it: PowerShell 5.1 breaks it (Doctor, fix 6).
 PY_C_DOUBLE_QUOTE = re.compile(r"-c\s+'[^']*\"")
+
+
+def pe_machine(head: bytes) -> int | None:
+    """The machine field of a Windows PE file's header (0x8664 for 64-bit x86), from its first bytes;
+    None when they are not a PE file's."""
+    if len(head) < 0x40 or head[:2] != b"MZ":
+        return None
+    pe = struct.unpack_from("<I", head, 0x3C)[0]
+    if pe + 6 > len(head) or head[pe:pe + 4] != b"PE\0\0":
+        return None
+    return struct.unpack_from("<H", head, pe + 4)[0]
 
 
 class Checks:
@@ -548,6 +562,15 @@ def verify_zip(zip_path: Path, name: str | None = None, input_hashes: bool = Tru
             if data is not None:
                 texts[rel] = data.decode("utf-8", "replace")
         c.add("every file's CRC is right", not bad_crc, f"bad: {bad_crc[:3]}" if bad_crc else f"{len(files)} files read")
+
+        # The app is big: only the head of it is read again, for its PE header.
+        machine = None
+        if APP_EXE in hashes:
+            with z.open(files[APP_EXE]) as f:
+                machine = pe_machine(f.read(4096))
+        c.add("the app is a 64-bit Windows exe", machine == 0x8664,
+              "missing" if APP_EXE not in files else "damaged" if APP_EXE not in hashes
+              else "not a PE file" if machine is None else f"machine 0x{machine:04x}")
 
         manifest = {}
         for line in texts.get("kit-manifest.txt", "").splitlines():

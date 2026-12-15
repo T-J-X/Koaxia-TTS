@@ -1,0 +1,10 @@
+# The art the UI uses, copied from install/assets into the staged UI (ui-dist/assets/) by build.rs and by
+# tools/shot_app.js. install/assets stays the only copy in git. One pattern per line, relative to
+# install/assets; "*" matches any run of characters within one name.
+fonts/*.ttf
+kafka_app.ico
+kafka_avatar.png
+kafka_ring_*.png
+kafka_hero_lace_*.jpg
+kafka_hero_lace_*_mask.png
+tjx_logo*.png

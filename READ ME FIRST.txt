@@ -23,7 +23,10 @@ WHAT YOU NEED
 - Free disk space on C: about 30 GB while installing (the zip, the unzipped
   folder and the install), and about 12 GB once you delete the zip and folder.
 - No internet needed: this kit carries everything (Python, PyTorch, the voice
-  model and the Visual C++ runtime). Nothing is downloaded.
+  model and the Visual C++ runtime). Nothing is downloaded. The one exception:
+  the app's window needs Microsoft Edge WebView2, which Windows 11 and most
+  Windows 10 PCs already have. If yours does not, the installer offers to
+  download it (a small free Microsoft setup).
 - World of Warcraft with the Spoken Players Chat TTS addon.
 
 
@@ -56,15 +59,16 @@ INSTALL
    anyway". Click Yes when Windows asks for administrator rights.
    A blue window then does everything by itself, with no questions (do not
    click inside it while it works: on Windows 10 that pauses it):
+   - closes True Kafka TTS if it is open, and removes what an earlier Kafka
+     kit left (see UPDATING below; your voice models, name and lexicon stay),
    - sets up its own Python and PyTorch from the kit (no download),
    - copies the Kafka voice model from the kit,
    - signs the voice so WoW will use it (WoW ignores unsigned voices),
    - installs the voice "Spoken Players Kafka" (it replaces the voicepack's
      Kafka and keeps that one as a backup voice),
-   - starts the voice server, and sets it to start whenever you log in
-     (it loads Kafka's voice before you start WoW),
    - adds the True Kafka TTS app, which starts hidden in the tray when you
-     log in (bottom right of the taskbar, a round "K"),
+     log in (bottom right of the taskbar, a round "K") and starts the voice
+     server (it loads Kafka's voice before you start WoW),
    - checks that WoW can use the voice: signed, trusted, registered where
      WoW looks, and listed by Windows. If not, it stops in red and says what
      to do,
@@ -85,26 +89,37 @@ INSTALL
 
 TRUE KAFKA TTS AND ITS TRAY ICON
 --------------------------------
-True Kafka TTS is one app: its window and the round "K" tray icon next to
-the clock are the same program. Click the tray icon (or Start menu > True
-Kafka TTS) to open the window; that also starts the voice server if it is
-not running. Closing the window with X only hides it to the tray.
+True Kafka TTS (True Kafka TTS.exe) is one app: its window and the round "K"
+tray icon next to the clock are the same program. Since Alpha 0.13.0 it is a
+native program (its window is drawn by Microsoft Edge WebView2) instead of
+the old PowerShell window; same tabs, same look. Left-click the tray icon
+(or Start menu > Kafka voice > True Kafka TTS) to open the window; that also
+starts the TTS server if it is not running. Closing the window with X only
+hides it to the tray.
 
 The tray icon shows whether the voice works (click the ^ arrow if it is
 hidden):
-   green  Kafka is ready, and WoW can use the voice;
-   amber  her model is loading (1 to 8 minutes after you log in) or failed,
-          and her Piper backup voice speaks meanwhile;
-   red    the server is not running, or WoW could not use the voice: hover
-          over it or right-click it to see why.
-Right-click it for the menu: who spoke the last line and when, Test voice,
-Open True Kafka TTS, Open Setup Guide, Start or Restart server, Run Kafka
-Doctor, Open logs folder, GitHub, Quit.
+   blue-violet  Kafka is ready, and WoW can use the voice;
+   amber        her model is loading (1 to 8 minutes after you log in) or failed,
+                and her Piper backup voice speaks meanwhile;
+   red          the server is not running, or WoW could not use the voice:
+                hover over it or right-click it to see why.
+Right-click it for the menu: Open, Test voice, Start or Restart server, Free
+VRAM now, Check for updates, Run Kafka Doctor, Open logs folder, Quit True
+Kafka TTS.
 
-Quit closes True Kafka TTS AND stops the voice server, the model and Piper:
-nothing stays in Task Manager and the graphics memory is freed. WoW then
-uses the backup voice until you open True Kafka TTS again. If WoW is running,
-it asks once first (tick "Don't ask again" to skip that).
+Quit closes True Kafka TTS AND stops the TTS server and the model:
+nothing stays in Task Manager and the graphics memory is freed. Until you
+open True Kafka TTS again nothing starts the server, so WoW uses the backup
+voice. If WoW is running, it asks first (tick "Don't ask again" to skip that).
+
+UPDATES: the app checks for a new kit when it starts, every 30 minutes while
+its window is open, and when you click the download-arrow button at the top
+right (or Check for updates in the tray menu). A banner says Update ready,
+Up to date or Update check failed. The ALPHA / STABLE button picks which
+releases count (Alpha includes test releases). "Download update" runs the
+one-line installer in its own window; it closes the app first. The x on the
+banner hides it until you next check by hand.
 
 MODELS TAB: pick Qwen3-TTS 1.7B, Qwen3-TTS 0.6B or LuxTTS, or "Find more
 voices" on Hugging Face (with a Runs great / Runs / Too big badge for your
@@ -125,7 +140,8 @@ TRY IT WITHOUT THE GAME
    checks everything, starts the server if it is down, and saves
    KafkaDoctor.txt on the desktop: send that file if it still does not work.
 
-   For a full check of what WoW does with the voice, open PowerShell and paste:
+   For a full check of what WoW does with the voice, open True Kafka TTS,
+   Health tab, and click Simulate WoW. Or open PowerShell and paste:
 
    powershell -ExecutionPolicy Bypass -File "C:\Program Files\KafkaTTS\simulate-wow.ps1"
 
@@ -145,12 +161,23 @@ IN THE GAME
    still Kafka). After that, speech starts within a fraction of a second.
 
 
+UPDATING
+--------
+Click "Download update" in the app, or run "Install Kafka" from a newer kit.
+Every install is a clean reinstall: it removes the old app, server and tray,
+the old scheduled tasks and shortcuts, and the old program files, then
+installs fresh. It keeps the voice models you downloaded, your name and
+settings, your edits to server\lexicon.txt, the logs, and Python with
+its packages when they are the versions this kit needs (so an update stays
+quick; an older set is replaced from the full kit).
+
+
 UNINSTALL
 ---------
 Double-click Uninstall.cmd in C:\Program Files\KafkaTTS (click Yes when
 Windows asks).
-It removes everything, including the voice model, and puts the
-voicepack's own Kafka back.
+It removes everything (the app, its Start menu entry, both scheduled tasks
+and the voice model) and puts the voicepack's own Kafka back.
 
 
 IF SOMETHING IS WRONG
@@ -158,14 +185,19 @@ IF SOMETHING IS WRONG
 Double-click "Kafka Doctor" on the desktop first. It names what is wrong,
 starts the server if it is down, and saves KafkaDoctor.txt on the desktop. The logs are in
 %LOCALAPPDATA%\KafkaTTS (paste that into the Explorer address bar):
-server.log has one line per chat line, and bridge.log shows what WoW asked for.
+server.log has one line per chat line, bridge.log shows what WoW asked for,
+and app.log is True Kafka TTS's own.
 
+- True Kafka TTS does not open its window: the PC lacks Microsoft Edge
+  WebView2. The voice in WoW still works. Install it from
+  https://go.microsoft.com/fwlink/p/?LinkId=2124703 and open True Kafka TTS
+  again.
 - Voice missing from the list in WoW: restart WoW (it reads the voice list at
   start), or run "Install Kafka" again.
 - Voice listed but silent in WoW: simulate-wow must say "engine signed and
   trusted: Valid". If not, run "Install Kafka" again.
 - Piper voice instead of the real one: her model is loading or failed. The
-  tray icon says which; wait for it to turn green, or run Kafka Doctor.
+  tray icon says which; wait for it to turn blue-violet, or run Kafka Doctor.
 - Windows backup voice instead of Kafka: the server is not running (or you
   quit True Kafka TTS). Open True Kafka TTS from the Start menu, or
   right-click the tray icon > Start server. server.log says why.

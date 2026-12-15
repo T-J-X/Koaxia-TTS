@@ -1,0 +1,307 @@
+/* The glass kit: tokens, glass and well, buttons, chips, fields. Taken from install/tutorial.html, which matches
+   the KIT:BEGIN..KIT:END block of the WPF screens. Every tab's CSS builds on these; nothing here knows a tab. */
+
+@font-face { font-family: 'Exo 2'; src: url("../assets/fonts/Exo2-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: 'Exo 2'; src: url("../assets/fonts/Exo2-ExtraBold.ttf") format("truetype"); font-weight: 800; font-style: normal; font-display: block; }
+@font-face { font-family: 'Exo 2'; src: url("../assets/fonts/Exo2-Black.ttf") format("truetype"); font-weight: 900; font-style: normal; font-display: block; }
+@font-face { font-family: 'JetBrains Mono'; src: url("../assets/fonts/JetBrainsMono-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'JetBrains Mono'; src: url("../assets/fonts/JetBrainsMono-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: block; }
+
+:root {
+  color-scheme: dark;
+
+  --void: #070A14;
+  --shell: #0C111D;
+  --white: #F5F7FC;
+  --text: #D5DCEB;
+  --muted: #93A0BC;
+  --faint: #64718F;
+  --cyan: #5EE1FF;
+  --blue: #2B9BFF;
+  --indigo: #6378FF;
+  --violet: #8B3FE8;
+  --violet-hi: #C084FC;
+  --magenta: #DB2F8C;
+  --magenta-hi: #EC5AA8;
+  --green: #4FD8A0;
+  --amber: #F5B544;
+  --red: #FF6B81;
+  --red-soft: #FF8FA3;
+
+  /* The state colours: blue-violet ready, amber Piper or resting, red offline, grey checking. */
+  --state-ready: var(--cyan);   /* ThemeAccent: the same cyan wherever a state is named */
+  --state-amber: var(--amber);
+  --state-red: var(--red);
+  --state-grey: var(--muted);
+
+  /* one radius scale and one spacing scale (KCard 18, KWellCard/KInput 12, Shell 20) */
+  --r-1: 6px;
+  --r-2: 12px;
+  --r-3: 18px;
+  --r-4: 20px;
+  --r-pill: 999px;
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+
+  /* the glass recipe (KGlass / KGlassRaised / KEdge / KHairline) */
+  --edge: rgba(255, 255, 255, 0.18);
+  --edge-soft: rgba(255, 255, 255, 0.12);
+  --hairline: rgba(255, 255, 255, 0.18);
+  --shine: rgba(255, 255, 255, 0.36);
+  --fill-a: rgba(21, 29, 53, 0.56);
+  --fill-b: rgba(13, 20, 39, 0.56);
+  --glass-raised-a: rgba(34, 44, 74, 0.66);
+  --glass-raised-b: rgba(20, 28, 51, 0.66);
+  --chip: rgba(16, 23, 41, 0.44);
+  --well-bg: rgba(7, 11, 22, 0.72);
+  --blur: 22px;
+  --shadow: 0 20px 48px rgba(2, 5, 14, 0.46), 0 2px 8px rgba(2, 5, 14, 0.30);
+
+  --display: "Exo 2", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { scrollbar-color: rgba(139, 168, 224, 0.42) transparent; scrollbar-width: thin; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(139, 168, 224, 0.36); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: rgba(62, 230, 255, 0.67); }
+::selection { background: rgba(155, 77, 255, 0.55); color: #fff; }
+
+/* Every window is transparent round its .shell (owner, 2026-12-14: rounded like the WPF app). */
+html, body { background: transparent; }
+body {
+  margin: 0;
+  color: var(--text);
+  font: 400 13px/1.55 var(--mono);
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3, p, ol, ul, dl, dd { margin: 0; }
+ol, ul { padding: 0; list-style: none; }
+a { color: var(--cyan); }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+strong { color: var(--white); font-weight: 700; }
+img { -webkit-user-drag: none; user-select: none; }
+[hidden] { display: none !important; }
+
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
+/* ---- The window's shell: a rounded glass pane inside a transparent margin (the WPF window's Border:
+   Margin 12, CornerRadius 20, a #483EE6FF hairline, a soft drop shadow). Everything in it is clipped to its
+   corners. The native window is transparent and has no shadow of its own (tauri.conf.json). ---- */
+:root { --shell-margin: 12px; --shell-radius: 20px; }
+.shell {
+  position: absolute; inset: var(--shell-margin);
+  overflow: hidden; isolation: isolate;
+  border-radius: var(--shell-radius);
+  background: var(--shell);
+  /* As close to the WPF shadow (blur 28, depth 6, 78%) as the 12px margin allows: its blur and drop sum to
+     12, so the window's edge never cuts it off. */
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.78);
+}
+/* The hairline, over everything in the shell. */
+.shell::after {
+  content: ""; position: absolute; inset: 0; z-index: 50; pointer-events: none;
+  border: 1px solid rgba(62, 230, 255, 0.28); border-radius: inherit;
+}
+@media (forced-colors: active) { .shell::after { border-color: CanvasText; } }
+
+.sr-only {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+  overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+}
+
+/* ---- Text styles (KTextTitle, KTextLabel, KTextMeta) ---- */
+.k-title { color: var(--white); font: 900 26px/1.1 var(--display); letter-spacing: 0.02em; }
+.k-label { color: var(--muted); font: 700 10px/1.4 var(--display); letter-spacing: 0.14em; text-transform: uppercase; }
+.k-meta { color: var(--muted); font: 400 11px/1.45 var(--mono); }
+/* ---- Text tones: the state colours as words (ThemeAccent, ThemeOk, ThemeWarn, ThemeBad, ThemeInkMuted) ---- */
+.tone-accent { color: var(--cyan); }
+.tone-ok { color: var(--green); }
+.tone-warn { color: var(--amber); }
+.tone-bad { color: var(--red); }
+.tone-muted { color: var(--muted); }
+
+/* ---- Glass: translucent indigo fill, backdrop blur, 1px light border, 1px inner top highlight ---- */
+.glass {
+  position: relative;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-3);
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0), var(--shine) 22%, var(--shine) 78%, rgba(255, 255, 255, 0)) 50% 0 / calc(100% - 28px) 1px no-repeat,
+    linear-gradient(165deg, var(--fill-a), var(--fill-b));
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(165%);
+  backdrop-filter: blur(var(--blur)) saturate(165%);
+  box-shadow: var(--shadow);
+}
+.glass-raised {
+  border: 1px solid var(--edge);
+  border-radius: var(--r-3);
+  background: linear-gradient(180deg, var(--glass-raised-a), var(--glass-raised-b));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+/* A card on the glass column (KCard): the column is already a blurred lens, so no second blur; the kit's
+   translucent fill, its light top edge, radius 18. */
+.card {
+  position: relative;
+  border: 1px solid transparent;
+  border-radius: var(--r-3);
+  background: linear-gradient(180deg, var(--fill-a), var(--fill-b)) padding-box;
+}
+/* The KEdge: light at the top, fading down. A ring of its own, so it never shows through the fill. */
+.card::before {
+  content: ""; position: absolute; inset: -1px; padding: 1px; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.36), rgba(255, 255, 255, 0.12) 40%, rgba(255, 255, 255, 0.08));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+@media (forced-colors: active) { .card { border-color: CanvasText; } .card::before { display: none; } }
+/* The same material set into a glass panel: no second blur, a deeper tint. */
+.well {
+  border: 1px solid var(--edge-soft);
+  border-radius: var(--r-2);
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.20) 22%, rgba(255, 255, 255, 0.20) 78%, rgba(255, 255, 255, 0)) 50% 0 / calc(100% - 24px) 1px no-repeat,
+    linear-gradient(165deg, rgba(10, 16, 34, 0.46), rgba(6, 10, 24, 0.56));
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root { --fill-a: rgba(24, 34, 66, 0.94); --fill-b: rgba(12, 18, 38, 0.96); }
+}
+
+/* ---- Controls (owner, 2026-12-11: the glass stays, the controls are modern) ----
+   One set for every tab: capsule buttons, icon buttons, chips and fields. The sizes and colours are the KIT
+   block's (36/28 high, 18/14 radius, brand fill for the one main action); the states are the same on all:
+   hover lifts the fill and edge, press sinks 1px, focus shows a 2px cyan ring 2px out, disabled fades to 45%.
+   Transitions are short and eased (--t-fast), with no bounce. Text on every fill is at least 4.5:1. */
+:root {
+  --t-fast: 0.14s;
+  --ring: 0 0 0 2px var(--void), 0 0 0 4px var(--cyan);   /* the focus ring, also round pill shapes */
+  --edge-control: rgba(255, 255, 255, 0.24);
+  --edge-control-hover: rgba(255, 255, 255, 0.42);
+  --edge-field: rgba(255, 255, 255, 0.40);         /* a text field's edge: 3:1 against the glass */
+  --edge-field-hover: rgba(255, 255, 255, 0.56);
+}
+.btn, .icon-btn, .field, .composer, .tab {
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), transform var(--t-fast) var(--ease),
+    opacity var(--t-fast) var(--ease);
+}
+.btn:focus-visible, .icon-btn:focus-visible, .tab:focus-visible { outline: none; box-shadow: var(--ring); }
+/* Contrast themes drop box-shadow: the focus ring is a real outline there. */
+@media (forced-colors: active) {
+  .btn:focus-visible, .icon-btn:focus-visible, .tab:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+}
+
+/* Capsule buttons: primary (the screen's one main action), ghost (raised glass), quiet (bare words), chip. */
+.btn {
+  position: relative;
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2);
+  height: 36px; padding: 0 16px;
+  border: 1px solid transparent; border-radius: 18px;
+  background: transparent;
+  font: 700 12px/1 var(--display); letter-spacing: 0.04em;
+  text-decoration: none; white-space: nowrap;
+}
+.btn:active:not(:disabled) { transform: translateY(1px); }
+.btn:disabled { cursor: default; opacity: 0.45; }
+.btn-sm { height: 28px; padding: 0 12px; border-radius: 14px; }
+.btn-caps { text-transform: uppercase; }   /* an action's label in capitals, as the WPF app sets its main ones */
+.btn-primary {
+  padding: 0 20px; font-weight: 800; color: #FFFFFF;
+  background: linear-gradient(135deg, #D02A85 0%, #8438E0 100%);
+  border-color: rgba(255, 255, 255, 0.28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+.btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #C7247E 0%, #7C31D8 100%);
+  border-color: rgba(255, 255, 255, 0.50);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 4px 14px rgba(139, 63, 232, 0.50);
+}
+.btn-primary:active:not(:disabled) { box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25); }
+.btn-primary:focus-visible { box-shadow: var(--ring), inset 0 1px 0 rgba(255, 255, 255, 0.28); }
+.btn-ghost, .btn-accent {
+  color: var(--white);
+  background-color: rgba(28, 37, 64, 0.78);
+  border-color: var(--edge-control);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+.btn-ghost:hover:not(:disabled), .btn-accent:hover:not(:disabled) {
+  background-color: rgba(44, 56, 92, 0.88);
+  border-color: var(--edge-control-hover);
+}
+.btn-accent:hover:not(:disabled) { border-color: rgba(94, 225, 255, 0.60); }
+.btn-ghost:active:not(:disabled), .btn-accent:active:not(:disabled) { background-color: rgba(22, 30, 54, 0.9); }
+.btn-quiet { color: var(--text); }
+.btn-quiet:hover:not(:disabled) { color: #FFFFFF; background-color: rgba(213, 220, 235, 0.12); }
+.btn-quiet:active:not(:disabled) { background-color: rgba(213, 220, 235, 0.07); }
+/* KBtnChip: small presets, set in the mono face. */
+.btn-chip {
+  height: 28px; padding: 0 12px; border-radius: 14px;
+  border-color: var(--edge-control); background-color: var(--chip);
+  color: var(--text); font: 400 11px/1 var(--mono); letter-spacing: 0;
+}
+.btn-chip:hover:not(:disabled) { color: #FFFFFF; background-color: rgba(44, 56, 92, 0.78); border-color: var(--edge-control-hover); }
+.btn-chip:active:not(:disabled) { background-color: rgba(30, 40, 68, 0.85); }
+
+/* ---- Round icon buttons (KBtnIcon, KBtnIconClose): 30x30 ---- */
+.icon-btn {
+  display: inline-grid; place-items: center;
+  width: 30px; height: 30px; padding: 0;
+  border: 1px solid var(--edge-control); border-radius: 50%;
+  background-color: var(--chip);
+  color: var(--text);
+}
+.icon-btn svg { width: 12px; height: 12px; display: block; }
+.icon-btn:hover:not(:disabled) { color: #FFFFFF; background-color: rgba(44, 56, 92, 0.82); border-color: var(--edge-control-hover); }
+.icon-btn:active:not(:disabled) { transform: translateY(1px); }
+.icon-btn-close:hover:not(:disabled) { color: #FFFFFF; background-color: rgba(214, 22, 44, 0.90); border-color: rgba(255, 120, 130, 0.75); }
+.icon-btn:disabled { cursor: default; opacity: 0.45; }
+/* No edge or fill until hovered (a dismiss in a card's corner). */
+.icon-btn-quiet { border-color: transparent; background-color: transparent; }
+.icon-btn-quiet:hover:not(:disabled) { border-color: transparent; background-color: rgba(213, 220, 235, 0.12); }
+.icon-btn-sm { width: 28px; height: 28px; }
+.icon-btn-sm svg { width: 10px; height: 10px; }
+
+/* ---- Chips (status and choice pills) ---- */
+.chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 24px; padding: 0 10px;
+  border: 1px solid var(--hairline); border-radius: var(--r-pill);
+  background: var(--chip);
+  color: var(--text);
+  font: 700 10px/1 var(--display); letter-spacing: 0.08em; text-transform: uppercase;
+  white-space: nowrap;
+}
+.chip.is-on, .chip[aria-pressed="true"] { color: var(--white); border-color: rgba(94, 225, 255, 0.55); background: rgba(94, 225, 255, 0.12); }
+.chip.ok { color: var(--green); border-color: rgba(79, 216, 160, 0.45); background: rgba(79, 216, 160, 0.10); }
+.chip.warn { color: var(--amber); border-color: rgba(245, 181, 68, 0.46); background: rgba(245, 181, 68, 0.10); }
+.chip.bad { color: var(--red-soft); border-color: rgba(255, 107, 129, 0.50); background: rgba(255, 107, 129, 0.12); }
+
+/* ---- Fields (KInput): 36 high, a well with a cyan caret; the edge is 3:1 against the glass ---- */
+.field {
+  height: 36px; padding: 0 12px;
+  border: 1px solid var(--edge-field); border-radius: var(--r-2);
+  background: var(--well-bg);
+  color: var(--white);
+  caret-color: var(--cyan);
+  font: 400 13px/1 var(--mono);
+}
+.field::placeholder { color: var(--muted); opacity: 1; }
+.field:hover { border-color: var(--edge-field-hover); }
+.field:focus-visible { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px var(--cyan); }
+.field-sm { height: 28px; padding: 0 8px; font-size: 12px; }
+
+/* ---- Motion: nothing moves for prefers-reduced-motion, or while the window is hidden ---- */
+body.is-asleep *, body.is-asleep *::before, body.is-asleep *::after { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

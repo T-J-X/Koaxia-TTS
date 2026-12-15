@@ -1,0 +1,2 @@
+# One style for the Rust in this repository (app/ and bridge/): rustfmt defaults, 120 columns.
+max_width = 120

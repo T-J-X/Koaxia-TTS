@@ -35,7 +35,9 @@ impl IClassFactory_Impl for Factory_Impl {
 fn announce() {
     static DONE: OnceLock<()> = OnceLock::new();
     DONE.get_or_init(|| {
-        let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+        let exe = std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
         log::write(&format!("Kafka voice {} loaded into {exe}", env!("CARGO_PKG_VERSION")));
     });
 }
@@ -52,7 +54,11 @@ pub extern "system" fn DllMain(_module: *mut c_void, reason: u32, _reserved: *mu
 /// # Safety
 /// Called by COM with valid pointers or null.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn DllGetClassObject(clsid: *const GUID, iid: *const GUID, object: *mut *mut c_void) -> HRESULT {
+pub unsafe extern "system" fn DllGetClassObject(
+    clsid: *const GUID,
+    iid: *const GUID,
+    object: *mut *mut c_void,
+) -> HRESULT {
     if clsid.is_null() || iid.is_null() || object.is_null() {
         return E_POINTER;
     }

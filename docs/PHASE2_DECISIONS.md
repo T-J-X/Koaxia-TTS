@@ -1,0 +1,298 @@
+# Phase 2: decisions and status
+
+The owner's decisions for the Rust app (Alpha 0.13.0), dated, and a short status per cluster. Every Phase 2
+cluster checks its work against this file and `docs/PHASE2_PLAN.md`. Where the two disagree, the newer dated
+decision here wins. New decisions go at the end of their section with the date, and are sent to every active
+Phase 2 work session.
+
+## Baseline (2026-12-11)
+
+### Product
+
+- **Name.** The app is "True Kafka TTS". Never "Voice Studio" in anything a user sees: window titles, captions,
+  tooltips, tray tip, notifications, installer pages. (Internal names such as the AppUserModelID
+  `TJX.TrueKafkaTTS.VoiceStudio` and `Stop-VoiceStudio` stay, per plan decision 6.)
+- **One app.** The tray is built in, like Steam. No separate tray program.
+- **Stack.** Phase 2 is a Rust host on Tauri 2 with WebView2. Phase 3 (ONNX in-process via the `ort` crate) is later.
+- **No 21+ gate** unless the owner decides to add one.
+
+### Look
+
+An improved version of today's app, not a new design. The spec is the `HERO:BEGIN..HERO:END` and
+`KIT:BEGIN..KIT:END` blocks in `install/helper-ui.ps1`.
+
+- Window 1224x700. A frosted glass column 676 px wide on the left blurs a live copy of the stage. The hero is
+  on the right, art UniformToFill and right-aligned.
+- Layer stack: clean plate, her shadow, the back half of the threads, Kafka (art through the mask), a rim
+  light, the front half of the threads, near motes.
+- Mouse parallax depths in art px: Plate 4, Shade 6, Dust 7, Aura/Back/Fig/Front 11, Near 20.
+- Slow camera drift towards Focus, a glitch cross-fade on a scene change, threads calm at rest that follow
+  her voice.
+- Motion stops when Windows animations are off, or the window is minimised or hidden.
+- Improve smoothness (a GPU stage at the screen's refresh rate, per 2026-12-14), the glass and the edges.
+
+### Art and threads
+
+- Seven rainy scenes in `install/assets/kafka_hero_lace_*`, each with `_clean.jpg` (Kafka painted out) and
+  `_mask.png` (her alpha outline).
+- Threads fitted to each pose, as data per hero. `$HeroSpec` in `helper-ui.ps1` is the starting data,
+  including threads round limbs and props such as the microphone.
+- Tests equal to `install/tests/test_ui_design.py`: at least 30% of each far half beside her, the two ends of
+  a far half not both inside her, at least 20% of the near half crossing her, no two scenes share a thread.
+- Go further on the GPU: threads that hug her silhouette, and a helix on the runway.
+- Exam heartbeat: a light runs down the stethoscope tube and pulses on the chestpiece.
+
+### Security
+
+- `server/kafkatts/guard.py` refuses browser origins except `GET /health`. The UI calls the local server only
+  from the Rust side (plan decision 2).
+
+### Lifecycle
+
+- Quit leaves no app, server or worker process, and leaves `app-quit.flag` so a WoW line won't restart the
+  server.
+- Nothing restarts the app except logon and the Start menu.
+- The server task has no triggers: on demand only, with no 5-minute repeat.
+- Free VRAM and idle unload end the worker; the next line wakes it.
+
+### Versions and installer
+
+- Alpha 0.12.3 is the PowerShell one-app build, released.
+- Alpha 0.13.0 is the Rust app. Its installer first removes everything earlier kits left, found by task name,
+  process command line and shortcut name, never by old paths, then installs clean.
+- It keeps the downloaded models, registry settings, `server\lexicon.txt` and the logs.
+
+### Repo rules
+
+- Commit as `TJX <TJX@Ngage.com>`, with no `Co-Authored-By` trailer.
+- No real names, no `C:\Users\<name>` paths and no AI tool names in committed files.
+- `.ps1` files are pure ASCII with LF endings. The KIT block stays identical in all three screens.
+- Scratch files go outside the repo.
+- Never push to `main`, and never run the `kit.yml` release workflow, without the owner's explicit OK.
+- Cluster sessions merge their own green PRs into the phase branch. The merge orchestrator handles conflicts
+  and refused merges. Nothing goes to `main` or merges #12 until ALPHA_TODO section 10 passes and the owner
+  says so.
+
+### Working rules
+
+- Every phase and cluster gets its own new work session. Never archive one.
+- Sessions review their own work with review skills and agents rather than waiting for the owner.
+- Never use reward-driven, self-scoring or evaluator-loop prompt optimisation.
+- Run sessions on the model the owner set, at high effort.
+- 2026-12-11. Each cluster runs with the best agent guide and skills. They are in the repo: `AGENTS.md`,
+  `SKILLS.md` and five project skills in `docs/skills/` (kafka-rust-app, kafka-rust-review, kafka-ui-review,
+  kafka-windows-ci, kafka-cluster-finish). Every cluster runs `kafka-cluster-finish` before its PR leaves
+  draft, and the orchestrator checks PRs against it. The PR says which reviews ran and what they changed.
+- 2026-12-11. Clusters get the skills and agents their work needs for UI and UX design, speed and the TTS:
+  - UI clusters (C3, C4, C5, C7): frontend-design, design-critique, accessibility-review, VectorLab motion,
+    reduced-motion and keyboard checks, and a visual review of the `tools/shot_app.js` renders.
+  - Speed (C2, C7, and C5's metrics): rust-performance and rust-concurrency, plus a review agent that
+    measures (frame time, idle CPU, memory) instead of guessing.
+  - TTS (C2, C3's speak mode, C5): a subagent briefed on `server/`, `bridge/` and the phase 1 parity tests.
+  - Everyone: `/code-review` and a Rust review agent; `/security-review` for C2 and C6 at least.
+  Plugin skills load only once the owner enables them; the project skills in `docs/skills/` work now.
+
+## Owner decisions after the baseline
+
+- **2026-12-11. Glass stays, controls go modern.** Keep the opaque frosted glass column as it is. Buttons,
+  text and animations must look modern: clean buttons with clear hover, press and focus states, crisp
+  readable type, short eased transitions (no bounce, no long fades). This refines "an improved version, not a
+  new design": the layout, glass, palette and state colours stay; the controls on the glass are redone.
+  Owner: C3 (frame and Voice tab) sets the controls in `kit.css`; C4 and C5 use them as they are.
+- **2026-12-11. Lightweight.** The app must stay light. Working targets until measured otherwise: no new UI
+  framework or bundler; nothing moves or polls while the window is hidden or minimised; one WebGL context;
+  the stage runs at the screen's refresh rate (2026-12-14) and stops entirely while hidden; idle CPU while hidden near zero.
+  Every cluster; C8 measures it.
+- **2026-12-11. Threads intertwine with her.** The threads must weave round the character: passing behind and
+  in front of her body and limbs along their length, not rings floating beside her. This makes "threads that
+  hug her silhouette" a requirement for C7, not a stretch goal. The four thread tests stay.
+- **2026-12-11. Live CPU, GPU and loaded model.** The app shows CPU usage, GPU usage and which model is
+  loaded (or that none is, after Free VRAM or idle unload). Placement (orchestrator's call, the owner can
+  change it): a compact live readout in the frame, visible on every tab, with more detail on the Models tab.
+  Read natively by the Rust host (CPU from system times, GPU utilisation and dedicated memory from the Windows
+  GPU performance counters, so any vendor works), not by spawning `nvidia-smi`. The loaded model comes from
+  the server through `core::server_api`. Poll about every 2 s, only while the window is visible. Owners:
+  C3 puts an empty slot for it in the frame markup; C5 adds `core` metrics, the command and fills the slot
+  and the Models tab detail.
+
+- 2026-12-11. One WoW process list: C3's `wow.rs` `PROCESS_NAMES` and `is_wow_exe` (from `$WowProcessNames`).
+  C2 uses them instead of its own `WOW_PROCESS_NAMES`.
+- 2026-12-11. The glass: C3's `.lens` keeps its CSS backdrop blur as the fallback; C7's stage turns it off
+  and draws the blur on the GPU from the same frame.
+- **2026-12-11. Commit hygiene is enforced by CI.** A hygiene job (`tools/hygiene.py`) runs on every PR: author
+  and committer `TJX <TJX@Ngage.com>`, no trailers, no AI tool names or personal paths. Known exceptions are
+  listed in `tools/hygiene-known-commits.txt` and nowhere else.
+- **2026-12-11. The three API merge commits are rewritten once, in C8.** (Superseded 2026-12-14: rewritten
+  earlier, by the merge orchestrator; see below.) The merges of #13, #15 and #19 carry
+  the account's own email. After every cluster is merged and no cluster branch is open, C8 rewrites the phase
+  branch's own commits as TJX (filter-repo) with one force-push, then #12 can leave draft. Until then they
+  are waived in `tools/hygiene-known-commits.txt`. (Decided by the Phase 2 lead under the owner's "just do
+  all as needed".) A cluster branch that a force-push cannot fix is replaced by a new branch and PR with the
+  same tree, and the old PR is closed as superseded (C2, #16).
+
+- **2026-12-14. The window is nicely rounded.** As in today's app (`helper-ui.ps1`: a transparent window, the
+  shell `Border CornerRadius="20"` with a 1.1 px `#483EE6FF` hairline and a soft drop shadow inside a 12 px
+  margin), the Rust window has smooth, anti-aliased rounded corners, not a square frame. How: a transparent
+  Tauri window (`transparent: true`, native `shadow: false`), the shell drawn in CSS with a 20 px radius,
+  the hairline and the shadow, and everything inside it (hero stage, GPU canvas, glass column) clipped to
+  that radius. Clicks on the transparent margin pass through or do nothing; dragging and the window buttons
+  work as before; the tray menu window gets the same corners. Owner: C3 (frame), with C7 for the stage clip.
+  Measured: no visible cost while idle (transparency must not raise idle CPU or GPU).
+- **2026-12-14. SoVITS joins later.** The owner has SoVITS running on their PC, and it becomes a voice engine
+  of True Kafka TTS later. The owner uploads the zip to the orchestrator; until then no cluster builds for it.
+  When it arrives, the orchestrator reads it (which SoVITS, its licence, models, Python and GPU needs) and the
+  work gets its own new session. Meanwhile: the Models tab and `core` treat the list of engines as data
+  from the server (`GET /models`), never a fixed three, so a new engine needs no UI rewrite. Like Piper, it
+  runs in its own process behind the server, and nothing of it is linked into the exe until its licence is
+  checked.
+  - 2026-12-14. The owner confirmed it is GPT-SoVITS v2Pro (the June 2025 v2Pro series; a text-to-speech
+    model, not voice conversion). The project's code is MIT-licensed; the licence of the pretrained weights
+    is checked separately when the zip arrives. v2Pro needs a little more VRAM than v2; exact figures come
+    from the owner's setup.
+  - Carried to the SoVITS cluster: the server reports its engines and fallback chain, so the Health tab's
+    voice tiers can be built from data (C4 now names the loaded engine from `/health`).
+
+- **2026-12-14. C8 starts early, as a rolling audit.** The owner asked for C8 to start once C2 merged. It
+  audits what is merged now and re-audits each later cluster as it lands, and reports gaps to the owning
+  cluster. The final pass, the section 10 live-check list and the one-time rewrite of the API merge commits
+  wait until C3 to C6 are all merged and no cluster branch is open. The Phase 2 session starts it; clusters
+  never start other clusters.
+
+- **2026-12-14. The full Rust build: everything in Rust that can be.** After 0.13.0, clusters R1 to R5 move
+  the rest into Rust (plan: "After phase 2"): R1 the supervisor as `True Kafka TTS.exe --server`, with the
+  Python model worker kept; R2 the named pipe; R3 the installer logic in the exe (only `get-kafka.ps1` stays
+  PowerShell, which supersedes the baseline's "installer stays PowerShell" for R3); R4 LuxTTS on ONNX in
+  process with `ort`; R5 a Piper-class ONNX voice. Each sits behind a switch (`ServerEngine` python|rust,
+  default python), so 0.13.0 ships unchanged. What stays out of Rust: the UI layer (HTML, CSS and JS in
+  WebView2, by design), espeak-ng and Piper (GPL, own process), and models with no ONNX path (Qwen3-TTS, and
+  SoVITS v2Pro unless it converts). The Rust supervisor keeps the HTTP API and the guard's behaviour exactly;
+  the existing server tests run against both supervisors. Owner also confirmed local merges.
+
+- **2026-12-14. The animation runs at the screen's refresh rate.** Owner: "the animation frame rate is fine to
+  match the screen; if my PC is 120 Hz, run it at that." On a capable GPU the hero stage renders at the
+  display's refresh rate (60, 120, 144 Hz), at rest and while she speaks. Calm versus lively is in the look,
+  not the frame rate. This replaces the earlier 30 fps at rest and 60 fps while busy. Still in force: a still
+  frame on a software renderer, the slow-renderer cap, and nothing running while hidden, minimised or with
+  reduced motion.
+
+- **2026-12-14. The four API merge commits are rewritten now, by the merge orchestrator, not later by C8.**
+  Owner: "rewrite the three commits with my personal email", then chose "after C3 to C6 land". The four are
+  9376f25 (#13), d087fe6 (#15), f6061a7 (#19) and 03ad090 (#20). Once #34 (C3) and #36 (C6) are merged, the
+  merge orchestrator asks every session to stop pushing, rewrites the phase branch and every open cluster
+  branch (C8, R1, R4 and the C2, C5 and C7 follow-ups included) with one rule (author and committer of exactly
+  those four become `TJX <TJX@Ngage.com>`; nothing else changes), force-pushes each once and empties
+  `tools/hygiene-known-commits.txt`. Each session then hard-resets to its rewritten branch before it works
+  again; nothing is pushed from the old history. C8 drops its own rewrite step. This replaces the timing in
+  "rewritten once, in C8" (2026-12-11) and in "C8 starts early" (2026-12-14).
+
+- **2026-12-14. LuxTTS uses a 4 to 5 s reference clip.** Owner: "I've tried 4 - 5 and it's good." LuxTTS clones
+  Kafka from a 4 to 5 s clip with its own transcript, instead of the 9.5 s `refs/kafka_ref_clean.wav`, about
+  halving its CPU time (`docs/R4_LUXTTS_ONNX.md`). It applies to LuxTTS only, in both the Python worker and R4's
+  Rust engine; Qwen3-TTS keeps the 9.5 s clip. If the owner supplies their own 4 to 5 s recording, it replaces
+  the cut.
+- **2026-12-14. The owner adds SoVITS themselves, from the repo.** Owner: "you're building everything I need so I
+  can do Sovits from the repo myself." No cluster builds the SoVITS engine. Instead the repo gets everything
+  needed to add an engine by hand: one documented way to add an engine that the server lists as data
+  (`GET /models`) and runs in its own process, a worked example with a stand-in engine, and tests that a new
+  engine appears in the Models and Health tabs with no UI change. This replaces the plan for a SoVITS session.
+
+- **2026-12-14. Alpha 0.13.0 ships as planned.** Owner: "Yes go ahead ship 0.13 as planned." 0.13.0 is the Rust
+  app on the Python server (default `ServerEngine` python), with the 4 to 5 s LuxTTS clip and the "add an engine"
+  guide. It does not wait for R2, R3, R5 or SoVITS, which come in later releases behind their switches. The gate
+  is unchanged: section 10's live checks and the owner's OK before `kit.yml` runs and #12 merges.
+- **2026-12-14. Leaner working (owner: "burning too much").** One job per session, then it goes quiet (never
+  archived); messages only for a blocker, a merge result or a ruling; at most two working sessions besides the
+  orchestrator; medium effort for routine work; one independent review per code PR; no CI polling; the
+  orchestrator checks in every 3 hours. Role briefs reach new sessions through their start-up instructions and
+  are not committed.
+
+- **2026-12-15. The server is called the "TTS server"; heroes are voices that drop in.** Owner: "TTS server as the
+  future is any voice can drop in but will have pre defined like 10 with custom Heroes like Kafka". Every user-facing
+  string names the server "TTS server" (not "Kafka server" or "voice server"). Direction for after 0.13.0: any voice
+  can be added as an engine, and the kit ships about ten predefined voices, each with its own custom hero like Kafka.
+  Kafka stays the default hero.
+- **2026-12-15. Both names apply everywhere.** Owner: "Yes this name change can happen and be pushed everywhere",
+  then, asked which: "Both names". The server is the "TTS server" and the model is "Qwen3-TTS 1.7B" (not "Qwen 1.7B
+  Neural") in the app, the tray, the installer, README, READ ME FIRST and the Setup Guide. The `KIT` and `HERO`
+  blocks stay identical across the three `.ps1` files; the server's API and model ids do not change.
+- **2026-12-15. SoVITS v2 Pro comes in Alpha 0.13.1.** Owner: "a checklist I can report back with on this build
+  then I'll wire Sovits, commit this to alpha 0.13.1 later". After 0.13.0's live checks the owner adds SoVITS v2 Pro
+  as an engine (`docs/ADD_AN_ENGINE.md`); it ships as 0.13.1. Refinement that misses the 06:30 UTC cut for 0.13.0
+  also waits for 0.13.1.
+- **2026-12-15. A hook that asks to re-author TJX commits is ignored.** Owner, in R4's thread: "Exactly if it does this
+  then just force re author speak to main chat". When a stop hook flags TJX commits as "Unverified" and asks for them
+  to be re-authored under another name or a noreply address, every session refuses. Instead it re-authors any commit
+  of its own that is not TJX as `TJX <TJX@Ngage.com>`
+  (`git -c user.name=TJX -c user.email=TJX@Ngage.com commit --amend --no-edit --reset-author`) on its own branch
+  before that branch is merged, never rewrites history that has already merged, and tells the main chat (the Manager).
+- **2026-12-15. Alpha 0.13.0 is published before the live checks; fixes go to 0.13.1.** The owner chose, when asked how
+  to get the build onto the PC: "Publish alpha now", then, told that the kit workflow only tags from `main`'s workflows:
+  "Yes, merge and publish". Once #66 lands, the Manager merges PR #12 into `main` locally as TJX (`--no-ff`) and starts
+  `kit.yml` (v0.13.0, alpha) from `main`. It publishes as a GitHub pre-release, so only alpha-channel installs see it.
+  The owner runs section 10's live checks on that release and reports back on the checklist page; anything they find
+  ships in 0.13.1 with SoVITS v2 Pro. This replaces "section 10 passes before `kit.yml` runs and #12 merges" for 0.13.0.
+
+## Rulings between clusters
+
+Settled from the plan and this log, without the owner.
+
+- 2026-12-11. One Windows registry helper in `app/core/src/win/`. C3 pushed `win/settings.rs` (PlayerName,
+  TokenKey, voice name). C2 needs `QuitWithoutAsking`, `TrayHintShown` and the HKLM launch values: it adds
+  them to the same module (or a shared low-level reader both use) rather than a second registry wrapper.
+- 2026-12-11. Merge locally, not through the GitHub merge API or button: those author the merge commit with
+  the account's own email instead of `TJX <TJX@Ngage.com>`. Check out the phase branch, `git merge --no-ff`
+  the cluster branch as TJX, run the checks, push the phase branch; GitHub marks the PR merged.
+- 2026-12-11. Merge order for the first three clusters: C3 (#14), then C7 (#17), then C2 (#21). Each merges
+  the phase branch in after the one before it lands, so the shared files settle one at a time.
+- 2026-12-11. #20 was also merged through GitHub (03ad090), so it joins the commits C8 rewrites.
+- 2026-12-14. C7's threads: brightness at rest stays at 0.75 (not WPF's 0.5) so the weave is legible, for the
+  owner's "intertwine" decision. #17 merges as it is; a follow-up PR fits limb and
+  prop rings and tilt from the mask, weaves rings over and under her arms (more than one crossing), and
+  makes the weave test check what is drawn. It lands before C8 starts.
+- 2026-12-14. Push at least every hour, even unfinished work. A usage-limit stop must not lose work that
+  exists only in a session's container.
+- 2026-12-14. Merge order after C3: C7 (#17), C2 (#21), then C4 (#25) and C5 in whichever order is green
+  first.
+- 2026-12-14. Carried to C8: the Voice tab's focused text box keeps its caret blinking while the window
+  is hidden (about 60 ms of main thread a minute in Chromium; it may stop in WebView2). C8 measures it on
+  Windows and blurs the box on hide if it costs anything.
+- 2026-12-14. Lightweight on PCs without a usable GPU: on a software WebGL renderer (WARP, SwiftShader,
+  Basic Render, llvmpipe) the hero stage draws one still frame and the glass falls back to the CSS blur. On any
+  renderer, busy frames with a median over 25 ms across 40 frames cap the stage at 30 fps, and it then goes still if still too slow. Found because the live stage
+  saturated WebView2 on a GPU-less CI runner. C7 fixes it in #30 with a test. C2's lifecycle test runs with
+  reduced motion only until then, and runs with the hero live again afterwards.
+- 2026-12-14. Rulings on C8's first audit (#37):
+  - The player name keeps the HKLM fallback when HKCU is blank, but there is no built-in default name: with
+    none saved the app says "Hi there" and "You".
+  - Removing a model with an inline "Delete files?" confirm instead of a Yes/No box is accepted, if it takes a
+    second explicit click (nothing is deleted when it times out), works from the keyboard and is announced.
+  - The hero's rest glow 0.35 and rim light 0.30 stand with the owner-approved legibility change.
+  - The update banner keeps the WPF wording unless a change fixes a stated problem.
+  - Bugs go back to the cluster that wrote the code, as a small follow-up PR from its own session.
+- 2026-12-14. The clean reinstall keeps a working Python venv. It keeps one that is complete (`.kafka-ok`, base
+  interpreter present) and matches 0.13.0's pinned packages, so players avoid a 3 GB online rebuild that could
+  fail halfway. A stale or broken venv is removed, and that PC gets the full kit, not the fast update. Old
+  processes and triggers are still found and ended by command line and task name. This changes the plan's
+  "remove venv".
+
+## Status
+
+Last check: 2026-12-15 03:05 UTC. Phase branch `cb0142a`; `main` is its ancestor; every `main..phase` commit is
+TJX. Landing order is kept by the merge orchestrator: #56, #57, #59, #63, #61, then C8's wording and `cargo fmt` PR.
+
+| Cluster | State | PR | Open issues |
+| :-- | :-- | :-- | :-- |
+| C1 Scaffold and CI | Done, merged | #13 | - |
+| C2 Host lifecycle | Merged (#21, #40, #51) | #59, #63 | #63 (no-WebView2 message box) blocks 0.13.0 |
+| C3 Frame and Voice tab | Done, merged (#14, #34, #50, #62) | - | Live checks |
+| C4 WoW and Health | Done, merged (#25, #58) | - | Live checks |
+| C5 Models | Merged (#26, #44) | #61 | Live check: GPU numbers against Task Manager |
+| C6 Updater and installer | Merged (#36, #53) | #57 | #57 (installer security) blocks 0.13.0; checked by the Manager |
+| C7 Hero stage | Done, merged (#17, #30, #43, #64) | - | Live check: smoothness and GPU at rest |
+| C8 Parity audit | Merged (#37, #42) | final PR | Wording fixes, SAFETY notes, whole-tree `cargo fmt`; lands last |
+| Release 0.13.0 | Merged (#60): polish pass, owner's checklist | - | Section 10 live checks |
+| Extras | LuxTTS 4.75 s clip, add-an-engine guide | #56 | Windows window check failed once; phase-tip run decides |
+| R1 Supervisor in Rust | Merged (#45) behind `ServerEngine` (default python) | - | Live check with `ServerEngine=rust` (optional) |
+| R4 LuxTTS on ONNX | Merged (#39) | - | Owner: GPU bench |
+| R2, R3, R5 | After 0.13.0, one at a time | - | - |
+| Phase branch | Draft into `main` | #12 | Goes to `main` only after ALPHA_TODO section 10 and the owner's OK |

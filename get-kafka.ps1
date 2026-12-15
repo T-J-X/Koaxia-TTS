@@ -17,8 +17,12 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest's own progress bar is very slow in 5.1
 $Repo = 'T-J-X/True-Kafka-TTS'
-$Api = if ($env:KAFKA_KIT_API) { $env:KAFKA_KIT_API.TrimEnd('/') } else { 'https://api.github.com' }   # tests: a local mock
-$SettingsKey = if ($env:KAFKA_KIT_SETTINGS_KEY) { $env:KAFKA_KIT_SETTINGS_KEY } else { 'HKLM:\SOFTWARE\KafkaTTS' }   # what the installer writes
+# Where releases come from and where the installer's settings are read: GitHub and HKLM, always, unless the one-line
+# installer's own test (tools/tests/get_kafka_test.ps1) says it is a test run. What it downloads ends in an installer
+# that runs as administrator, so nothing else in the environment may point it elsewhere.
+$TestRun = $env:KAFKA_KIT_TEST -eq '1'
+$Api = if ($TestRun -and $env:KAFKA_KIT_API) { $env:KAFKA_KIT_API.TrimEnd('/') } else { 'https://api.github.com' }   # tests: a local mock
+$SettingsKey = if ($TestRun -and $env:KAFKA_KIT_SETTINGS_KEY) { $env:KAFKA_KIT_SETTINGS_KEY } else { 'HKLM:\SOFTWARE\KafkaTTS' }   # what the installer writes
 $Root = if ($env:KAFKA_KIT_DIR) { $env:KAFKA_KIT_DIR } else { Join-Path $env:LOCALAPPDATA 'KafkaKit' }
 $Unattended = $env:KAFKA_KIT_NONINTERACTIVE -eq '1'   # tests: no questions, no pauses
 $Again = 'Then paste the same line into PowerShell again: it carries on where it stopped.'
@@ -274,6 +278,25 @@ try {
     $canFastUpdate = $false
     if ($existingInstallDir -and ($env:KAFKA_FULL_KIT -ne '1') -and (Test-Path -LiteralPath $existingInstallDir)) {
         $hasVenvOk  = (Test-Path -LiteralPath (Join-Path $existingInstallDir 'venv\.kafka-ok')) -and (Test-Path -LiteralPath (Join-Path $existingInstallDir 'venv\Scripts\python.exe'))
+        if ($hasVenvOk) {
+            # The interpreter the venv was made from must still be there (pyvenv.cfg's home), as Test-KeptVenv has it
+            $cfgLine = @(Get-Content -LiteralPath (Join-Path $existingInstallDir 'venv\pyvenv.cfg') -ErrorAction SilentlyContinue | Where-Object { "$_" -match '^\s*home\s*=' }) | Select-Object -First 1
+            $venvHome = ("$cfgLine" -replace '^\s*home\s*=\s*', '').Trim()
+            if (-not $venvHome -or -not (Test-Path -LiteralPath (Join-Path $venvHome 'python.exe'))) { $hasVenvOk = $false }
+        }
+        if ($hasVenvOk) {
+            # The installer keeps the venv only when its packages are the kit's pins (install\common.ps1
+            # $VenvPins, Test-KeptVenv; this is its copy): an older one is made again, from the full kit's wheels.
+            $pins = [ordered]@{ 'torch' = '2.9.1+cu128'; 'torchaudio' = '2.9.1+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
+            $probe = 'import importlib.metadata as m, sys; d = {x.metadata[''Name''].lower().replace(''_'', ''-''): x.version for x in m.distributions() if x.metadata[''Name'']}; print('';''.join(p + ''='' + d.get(p, '''') for p in sys.argv[1:]))'
+            $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+            $said = "$(@(& (Join-Path $existingInstallDir 'venv\Scripts\python.exe') -c $probe @($pins.Keys) 2>$null) | Select-Object -Last 1)"
+            $ErrorActionPreference = $saved
+            $have = @{}
+            foreach ($pair in $said.Split(';')) { $kv = $pair.Split('=', 2); if ($kv.Count -eq 2) { $have[$kv[0].Trim()] = $kv[1].Trim() } }
+            foreach ($name in @($pins.Keys)) { if ($have[$name] -ne $pins[$name]) { $hasVenvOk = $false } }
+            if (-not $hasVenvOk) { Say '  The installed Python packages are older than this kit needs: getting the full kit.' 'Yellow' }
+        }
         $hasModelOk = Test-Path -LiteralPath (Join-Path $existingInstallDir 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors')
         $hasPiperOk = Test-Path -LiteralPath (Join-Path $existingInstallDir 'piper\en_US-kafka-medium.onnx')
         $canFastUpdate = $hasVenvOk -and $hasModelOk -and $hasPiperOk
@@ -286,11 +309,11 @@ try {
     if ($fastUpdateMode) {
         $updSizeMB = if ($updateAsset -and $updateAsset.size) { [Math]::Round(([double]$updateAsset.size) / 1MB, 1) } else { 0 }
         $sizeNote = if ($updSizeMB -gt 0) { "$updSizeMB MB" } else { 'lightweight archive' }
-        Step "Fast update to $kitName ($sizeNote - keeping your Qwen 1.7B model, Piper voice and Python runtime)"
+        Step "Fast update to $kitName ($sizeNote - keeping your Qwen3-TTS 1.7B model, Piper voice and Python runtime)"
         New-Item -ItemType Directory -Force -Path $downloads | Out-Null
         $updZip = Join-Path $downloads 'KafkaTTS_update.zip'
         $updTotal = if ($updateAsset -and $updateAsset.size) { [int64]$updateAsset.size } else { [int64](15 * 1MB) }
-        Set-DownloadHud @{ stage = 2; doneBytes = 0; totalBytes = $updTotal; partialPath = $updZip; title = "FAST UPDATE  $dot  $($kitName.ToUpper()) ($sizeNote)"; sub = 'Keeping existing Qwen 1.7B model, Piper voice and PyTorch venv'; detail = 'Downloading only the updated server, UI, bridge and guide files...' }
+        Set-DownloadHud @{ stage = 2; doneBytes = 0; totalBytes = $updTotal; partialPath = $updZip; title = "FAST UPDATE  $dot  $($kitName.ToUpper()) ($sizeNote)"; sub = 'Keeping existing Qwen3-TTS 1.7B model, Piper voice and PyTorch venv'; detail = 'Downloading only the updated server, UI, bridge and guide files...' }
         $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
         if (Test-Path -LiteralPath $curl) {
             $curlArgs = @('-L', '--fail', '--retry', '5', '--retry-delay', '3', '--connect-timeout', '30', '-H', 'User-Agent: kafka-kit-installer', '-o', $updZip, $fastZipUrl)
