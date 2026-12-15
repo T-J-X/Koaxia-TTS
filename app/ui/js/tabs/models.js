@@ -6,9 +6,10 @@
 // (kafka_app_core::models); this module draws what it gets, says what it is doing while a call is out, and asks
 // again when the frame's status says something changed.
 //
-// It reads the server only while the tab is open and the window can be seen: the cards on each frame status
-// (every 3.5 s), every 1.2 s while a model downloads; voice settings every 20 s, this PC every 60 s. F5 reads it
-// all again.
+// It reads the server only while the tab is open and the window can be seen: the cards when the frame's status
+// (every 3.5 s) says the server, the model in use or a download changed, else every 20 s (the server answers
+// GET /models with a fresh GPU check, nvidia-smi or a CIM query, so not on every status), and every 1.2 s while
+// a model downloads; voice settings every 20 s, this PC every 60 s. F5 reads it all again.
 
 import { call, errorText, listen } from '../api.js';
 import { poke as pokeStats } from '../sysstats.js';
@@ -18,6 +19,7 @@ export const title = 'Models';
 
 const DOT = '·';
 const DL_POLL_MS = 1200;
+const CARDS_EVERY_MS = 20000;
 const SETTINGS_EVERY_MS = 20000;
 const HARDWARE_EVERY_MS = 60000;
 const CONFIRM_MS = 4000;
@@ -49,6 +51,8 @@ let settingsAt = 0;
 let saveGen = 0;           // counts stability and idle saves: a settings read from before one is dropped
 let hardwareAt = 0;
 let fastTimer = 0;
+let cardsKey = null;       // cardsKeyOf the /health the cards were last read with
+let cardsAt = 0;
 let lastStats = null;
 const inflight = new Set();
 let cardSerial = 0;          // DOM ids for the cards' names (model ids may hold any character)
@@ -264,8 +268,14 @@ function onStatus(next) {
   online = Boolean(next);
   activeId = (next && next.model_id) || '';
   if (!shown || !awake) return;
-  readCards();
+  if (cardsKeyOf(next) !== cardsKey || Date.now() - cardsAt > CARDS_EVERY_MS) readCards();
   readExtras(false);
+}
+
+/** What in /health says the cards may have changed: the server up or down, the model in use, a download and
+ *  its progress. Anything else (a model folder added or removed by hand) waits for CARDS_EVERY_MS or F5. */
+function cardsKeyOf(h) {
+  return h ? `${h.model_id || ''}\n${JSON.stringify(h.downloading_model || null)}` : 'offline';
 }
 
 function refreshAll(force) {
@@ -303,6 +313,8 @@ function readExtras(force) {
 
 async function readCards() {
   await once('cards', async () => {
+    cardsKey = cardsKeyOf(health);   // (here: a read already out is from before this status)
+    cardsAt = Date.now();
     try {
       drawCards(await call('models_panel'));
     } catch (err) {
