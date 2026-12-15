@@ -25,8 +25,7 @@ pub struct Wav {
 /// Reads a PCM (8, 16, 24 or 32 bit) or 32-bit float WAV; channels are averaged, as `soundfile` plus
 /// `mean(axis=1)` does.
 pub fn read_wav(path: &Path) -> Result<Wav> {
-    parse_wav(&crate::read_file(path)?)
-        .map_err(|m| Error::Format(format!("{}: {m}", path.display())))
+    parse_wav(&crate::read_file(path)?).map_err(|m| Error::Format(format!("{}: {m}", path.display())))
 }
 
 pub fn parse_wav(data: &[u8]) -> std::result::Result<Wav, String> {
@@ -85,9 +84,7 @@ pub fn parse_wav(data: &[u8]) -> std::result::Result<Wav, String> {
                     .map(|c| f32::from_le_bytes(*c))
                     .collect(),
                 _ => {
-                    return Err(format!(
-                        "unsupported sample format {format} with {bits} bits"
-                    ));
+                    return Err(format!("unsupported sample format {format} with {bits} bits"));
                 }
             };
             let ch = channels as usize;
@@ -202,11 +199,8 @@ pub fn resample(x: &[f32], orig: u32, new: u32) -> Vec<f32> {
             (0..taps)
                 .map(|k| {
                     let idx = (k as f64 - width as f64) / orig as f64;
-                    let t = ((-(phase as f64) / new as f64 + idx) * base)
-                        .clamp(-lowpass_width, lowpass_width);
-                    let window = (t * std::f64::consts::PI / lowpass_width / 2.0)
-                        .cos()
-                        .powi(2);
+                    let t = ((-(phase as f64) / new as f64 + idx) * base).clamp(-lowpass_width, lowpass_width);
+                    let window = (t * std::f64::consts::PI / lowpass_width / 2.0).cos().powi(2);
                     let t = t * std::f64::consts::PI;
                     let sinc = if t == 0.0 { 1.0 } else { t.sin() / t };
                     (sinc * window * scale) as f32
@@ -242,9 +236,7 @@ pub struct Prompt {
 
 pub fn prompt_features(wav: &Wav, target_rms: f32, feat_scale: f32) -> Result<Prompt> {
     if wav.sample_rate == 0 {
-        return Err(Error::Format(
-            "the reference clip has no sample rate".into(),
-        ));
+        return Err(Error::Format("the reference clip has no sample rate".into()));
     }
     let samples = resample(&wav.samples, wav.sample_rate, SAMPLE_RATE);
     if samples.len() < N_FFT {
@@ -433,11 +425,7 @@ mod tests {
         });
         let y = Istft::new().run(&re, &im, frames);
         assert_eq!(y.len(), HOP * (frames - 1));
-        let err = x
-            .iter()
-            .zip(&y)
-            .map(|(a, b)| (a - b).abs())
-            .fold(0f32, f32::max);
+        let err = x.iter().zip(&y).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
         assert!(err < 1e-4, "round trip error {err}");
     }
 
@@ -450,18 +438,12 @@ mod tests {
         let y = resample(&x, 44_100, 24_000);
         assert_eq!(y.len(), 24_000);
         let err = (2000..22_000)
-            .map(|i| {
-                (y[i] - (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 24_000.0).sin() * 0.5)
-                    .abs()
-            })
+            .map(|i| (y[i] - (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 24_000.0).sin() * 0.5).abs())
             .fold(0f32, f32::max);
         assert!(err < 2e-3, "tone error {err}");
         assert_eq!(resample(&x[..10], 44_100, 24_000).len(), 6); // ceil(10 * 80 / 147)
         assert_eq!(resample(&x[..100], 24_000, 24_000), x[..100].to_vec());
-        assert_eq!(
-            resample(&x[..48_000.min(x.len())], 48_000, 24_000).len(),
-            22_050
-        );
+        assert_eq!(resample(&x[..48_000.min(x.len())], 48_000, 24_000).len(), 22_050);
     }
 
     #[test]
@@ -480,9 +462,7 @@ mod tests {
 
     #[test]
     fn prompt_shape_and_lift() {
-        let samples: Vec<f32> = (0..24_000)
-            .map(|i| ((i as f32) * 0.05).sin() * 0.01)
-            .collect();
+        let samples: Vec<f32> = (0..24_000).map(|i| ((i as f32) * 0.05).sin() * 0.01).collect();
         let p = prompt_features(
             &Wav {
                 sample_rate: 24_000,

@@ -68,11 +68,7 @@ impl Log {
         {
             *file = None;
             rotate(&self.path);
-            *file = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&self.path)
-                .ok();
+            *file = OpenOptions::new().create(true).append(true).open(&self.path).ok();
         }
         if let Some(f) = file.as_mut() {
             let _ = f.write_all(line.as_bytes());
@@ -112,11 +108,7 @@ pub fn note_startup_failure(server_log: &Path, text: &str) {
     if let Some(dir) = server_log.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    if let Ok(mut f) = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(server_log)
-    {
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(server_log) {
         let _ = writeln!(
             f,
             "{} ERROR the server did not start: {}",
@@ -139,10 +131,7 @@ mod tests {
         log.info("hello");
         log.debug("hidden");
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(
-            text.ends_with(" INFO hello\n") && !text.contains("hidden"),
-            "{text}"
-        );
+        assert!(text.ends_with(" INFO hello\n") && !text.contains("hidden"), "{text}");
         let stamp = text.split(" INFO").next().unwrap();
         assert_eq!(stamp.len(), "2026-12-14 10:00:00,123".len());
         let big = "x".repeat(700_000);

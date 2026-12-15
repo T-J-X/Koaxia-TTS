@@ -73,10 +73,7 @@ mod tests {
         s.started(t0);
         assert!(s.started_since(t0), "started at the moment it was asked");
         let asked = t0 + Duration::from_secs(1);
-        assert!(
-            !s.started_since(asked),
-            "started before the ask: not its answer"
-        );
+        assert!(!s.started_since(asked), "started before the ask: not its answer");
         s.started(asked + Duration::from_millis(500));
         assert!(s.started_since(asked), "started while the ask waited");
     }

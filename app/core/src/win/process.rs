@@ -3,9 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use windows_sys::Wdk::System::Threading::{
-    NtQueryInformationProcess, ProcessCommandLineInformation,
-};
+use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessCommandLineInformation};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
@@ -61,8 +59,7 @@ struct UnicodeString {
 /// A process's command line, when this user may read it.
 pub fn command_line(pid: u32) -> Option<String> {
     // SAFETY: opening a process by id; the handle is owned.
-    let process =
-        unsafe { OwnedHandle::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)) }?;
+    let process = unsafe { OwnedHandle::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)) }?;
     command_line_of(&process)
 }
 
@@ -101,9 +98,7 @@ fn command_line_of(process: &OwnedHandle) -> Option<String> {
         if us.buffer.is_null() || at < start || at + chars * 2 > end {
             return None;
         }
-        Some(String::from_utf16_lossy(std::slice::from_raw_parts(
-            us.buffer, chars,
-        )))
+        Some(String::from_utf16_lossy(std::slice::from_raw_parts(us.buffer, chars)))
     }
 }
 
@@ -181,10 +176,7 @@ mod tests {
             .spawn()
             .unwrap();
         let pid = child.id();
-        let found = list()
-            .into_iter()
-            .find(|p| p.pid == pid)
-            .expect("the child is listed");
+        let found = list().into_iter().find(|p| p.pid == pid).expect("the child is listed");
         assert!(found.name.eq_ignore_ascii_case("cmd.exe"), "{}", found.name);
         let cmd = command_line(pid).expect("its command line");
         assert!(
@@ -197,10 +189,7 @@ mod tests {
         assert!(!list().iter().any(|p| p.pid == pid));
         assert!(!terminate(pid));
         // This test's own process is never WoW.
-        let me = list()
-            .into_iter()
-            .find(|p| p.pid == std::process::id())
-            .unwrap();
+        let me = list().into_iter().find(|p| p.pid == std::process::id()).unwrap();
         assert!(!wow::is_wow_exe(&me.name));
         assert!(command_line(std::process::id()).is_some());
     }

@@ -28,10 +28,7 @@ pub fn runtime_version() -> Option<String> {
 /// `SetIsVisible(false)`, then `TrySuspend` (it needs the page out of sight): its timers and drawing stop and
 /// WebView2 may trim its memory. `done` is called later with whether it was suspended (WebView2 declines,
 /// for example, while the page plays audio).
-pub fn suspend(
-    controller: &ICoreWebView2Controller,
-    done: impl FnOnce(bool) + 'static,
-) -> Result<()> {
+pub fn suspend(controller: &ICoreWebView2Controller, done: impl FnOnce(bool) + 'static) -> Result<()> {
     let handler = TrySuspendCompletedHandler::create(Box::new(move |result, suspended| {
         done(result.is_ok() && suspended);
         Ok(())

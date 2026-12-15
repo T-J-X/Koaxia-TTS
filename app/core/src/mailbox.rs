@@ -80,10 +80,7 @@ mod tests {
             let asker = std::thread::spawn(move || a.ask());
             let page = std::thread::spawn(move || b.page_up());
             let delivered = u32::from(asker.join().unwrap()) + u32::from(page.join().unwrap());
-            assert_eq!(
-                delivered, 1,
-                "one ask, one delivery, whichever side came first"
-            );
+            assert_eq!(delivered, 1, "one ask, one delivery, whichever side came first");
         }
     }
 }

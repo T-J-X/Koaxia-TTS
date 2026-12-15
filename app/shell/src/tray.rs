@@ -13,10 +13,7 @@ use kafka_app_core::tray::{self as tray_core, Area, MenuItem, TrayItem};
 use serde::Serialize;
 use tauri::image::Image;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewUrl,
-    WebviewWindowBuilder,
-};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewUrl, WebviewWindowBuilder};
 
 use crate::host::{self, HostState, lock};
 
@@ -147,9 +144,7 @@ pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let mut builder = TrayIconBuilder::with_id(ICON_ID)
         .tooltip(kafka_app_core::PRODUCT_NAME)
         .show_menu_on_left_click(false);
-    if let Some(icon) =
-        cached_ring(app, StateColour::Grey).or_else(|| app.default_window_icon().cloned())
-    {
+    if let Some(icon) = cached_ring(app, StateColour::Grey).or_else(|| app.default_window_icon().cloned()) {
         builder = builder.icon(icon);
     }
     let tray = builder
@@ -176,10 +171,7 @@ pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         let hwnd = tray.with_inner_tray_icon(move |inner| {
             let hwnd = inner.window_handle() as isize;
             let app = handle.clone();
-            if !kafka_app_core::win::notify::on_balloon_click(
-                hwnd,
-                Box::new(move || host::show_main(&app)),
-            ) {
+            if !kafka_app_core::win::notify::on_balloon_click(hwnd, Box::new(move || host::show_main(&app))) {
                 host::log("the tray balloon cannot open the app (no subclass)");
             }
             hwnd
@@ -199,10 +191,7 @@ pub fn exists<R: Runtime>(app: &AppHandle<R>) -> bool {
 
 /// Runs `f` with the tray icon on the main thread: the tray library's icon is not thread-safe (it is
 /// reference counted without atomics), so it is never touched from the poll or quit threads.
-fn on_icon<R: Runtime>(
-    app: &AppHandle<R>,
-    f: impl FnOnce(&AppHandle<R>, tauri::tray::TrayIcon<R>) + Send + 'static,
-) {
+fn on_icon<R: Runtime>(app: &AppHandle<R>, f: impl FnOnce(&AppHandle<R>, tauri::tray::TrayIcon<R>) + Send + 'static) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Some(tray) = handle.tray_by_id(ICON_ID) {
@@ -246,8 +235,7 @@ pub fn balloon<R: Runtime>(app: &AppHandle<R>, title: &str, text: &str) -> bool 
     #[cfg(windows)]
     {
         let hwnd = *lock(&app.state::<TrayState>().icon_hwnd);
-        let shown =
-            hwnd.is_some_and(|hwnd| kafka_app_core::win::notify::show_balloon(hwnd, title, text));
+        let shown = hwnd.is_some_and(|hwnd| kafka_app_core::win::notify::show_balloon(hwnd, title, text));
         if !shown {
             host::log("the tray balloon could not be shown");
         }
@@ -399,19 +387,11 @@ pub fn layout<R: Runtime>(app: &AppHandle<R>, width: f64, height: f64) {
     let Some(w) = app.get_webview_window(MENU) else {
         return;
     };
-    let Some(Anchor {
-        pointer,
-        work,
-        scale,
-    }) = lock(&app.state::<TrayState>().menu).anchor.take()
-    else {
+    let Some(Anchor { pointer, work, scale }) = lock(&app.state::<TrayState>().menu).anchor.take() else {
         return;
     };
     let (width, height) = (width.clamp(120.0, 640.0), height.clamp(80.0, 720.0));
-    let size = (
-        (width * scale).round() as i32,
-        (height * scale).round() as i32,
-    );
+    let size = ((width * scale).round() as i32, (height * scale).round() as i32);
     let (x, y) = match pointer {
         Some(at) => tray_core::menu_position(at, size, work, (10.0 * scale).round() as i32),
         None => tray_core::centred(size, work),
@@ -419,10 +399,7 @@ pub fn layout<R: Runtime>(app: &AppHandle<R>, width: f64, height: f64) {
     // Placed first, then sized in the target monitor's pixels: a window moved onto a monitor of another
     // scale would otherwise be sized for the one it came from.
     let _ = w.set_position(PhysicalPosition::new(x, y));
-    let _ = w.set_size(PhysicalSize::new(
-        size.0.max(1) as u32,
-        size.1.max(1) as u32,
-    ));
+    let _ = w.set_size(PhysicalSize::new(size.0.max(1) as u32, size.1.max(1) as u32));
     let _ = w.show();
     let _ = w.set_always_on_top(true);
     let _ = w.set_focus();
