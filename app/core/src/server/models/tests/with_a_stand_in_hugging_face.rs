@@ -566,6 +566,46 @@ fn a_pinned_model_is_fetched_at_its_commit_and_refused_when_changed() {
     assert_eq!(hf.seen(), [api]);
 }
 
+/// A pinned model takes exactly its pinned files, at its commit: a file the listing adds is never fetched.
+#[test]
+fn a_pinned_plan_is_its_pinned_files() {
+    let hf = FakeHf::start();
+    let _hooks = Hooks::new(&hf);
+    let tmp = TempDir::new("pinned-plan");
+    let mm = ModelManager::new(&tmp.path().join("state"), None, None);
+    let qwen = spec("qwen-0.6b");
+    hf.route(|path| {
+        if path.starts_with("/api/models/") {
+            ok_json(&siblings(&[
+                ("config.json", 2),
+                ("model.safetensors", 3),
+                ("evil.py", 4),
+            ]))
+        } else {
+            Answer::Status(404)
+        }
+    });
+    let plan = mm.fetch_repo_plan(&qwen).unwrap();
+    let pinned: Vec<String> = qwen.sha256.iter().map(|(name, _)| name.clone()).collect();
+    assert_eq!(plan.wanted, pinned);
+    assert!(!plan.wanted.iter().any(|n| n == "evil.py"));
+    assert_eq!(
+        hf.seen(),
+        [format!(
+            "/api/models/Qwen/Qwen3-TTS-12Hz-0.6B-Base/revision/{}?blobs=true",
+            qwen.revision
+        )]
+    );
+    for spec in catalog() {
+        assert_eq!(spec.revision.len(), 40, "{} is pinned to a full commit", spec.id);
+        assert!(
+            spec.required_files.iter().all(|f| spec.pinned_sha256(f).is_some()),
+            "{}",
+            spec.id
+        );
+    }
+}
+
 #[test]
 fn search_scores_results_and_fails_offline() {
     let hf = FakeHf::start();

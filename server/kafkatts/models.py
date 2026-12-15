@@ -102,6 +102,21 @@ CATALOG: tuple[ModelSpec, ...] = (
         speed_hint="1.7x RT",
         files=(),
         required_files=("config.json", "model.safetensors"),
+        # The repository's head on 23 Jan 2026: the same files and hashes as the kit's own (tools/kit-inputs).
+        revision="fd4b254389122332181a7c3db7f27e918eec64e3",
+        sha256=(
+            ("config.json", "b4f01752d15a488abde3e1ab44723ae4f4b9e68a4037257b098b3737893cc1f9"),
+            ("generation_config.json", "f1b90b4513f3b34c62851049e2492d7b4c5940daf1276f89c82b8ef04127f3aa"),
+            ("merges.txt", "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3"),
+            ("model.safetensors", "38fc7fc51c5e776e840414b6fd443962e9411b9654888fd7913e4da643cb857c"),
+            ("preprocessor_config.json", "efdde1022ea9d76928bf7a9cd53139138f5ba2e466e837f08f6105ab1af1c119"),
+            ("speech_tokenizer/config.json", "ee65bb901c876664ab8707c487157aa1a6ee57c65969b28fb5ec9dc211e68167"),
+            ("speech_tokenizer/configuration.json", "6bc26d64eb5024b4d1dab5a52371958b429256d6c9d59787f1f5294a54e0cebd"),
+            ("speech_tokenizer/model.safetensors", "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258"),
+            ("speech_tokenizer/preprocessor_config.json", "fcb3805e597e786d4067706e602f6688524640f8d3396790e2e09b5942fcbdfb"),
+            ("tokenizer_config.json", "dc3c31c3bdaedd5016382bb3cbe07323026775ad51f5a4fb564505992ae4a670"),
+            ("vocab.json", "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"),
+        ),
     ),
     ModelSpec(
         id="qwen-0.6b",
@@ -116,6 +131,21 @@ CATALOG: tuple[ModelSpec, ...] = (
         speed_hint="1.7x RT",
         files=(),
         required_files=("config.json", "model.safetensors"),
+        # The repository's head on 29 Jan 2026 (Hugging Face's LFS hashes, and the small files' as downloaded).
+        revision="5d83992436eae1d760afd27aff78a71d676296fc",
+        sha256=(
+            ("config.json", "2e714c787c8edb98b05432685cddb634add2de4d4e645f653d68251ef72ba011"),
+            ("generation_config.json", "f1b90b4513f3b34c62851049e2492d7b4c5940daf1276f89c82b8ef04127f3aa"),
+            ("merges.txt", "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3"),
+            ("model.safetensors", "180b3b10eb1c9f1b4db7806d5475bae3071c0243c299d49926bab1da3b6946f6"),
+            ("preprocessor_config.json", "efdde1022ea9d76928bf7a9cd53139138f5ba2e466e837f08f6105ab1af1c119"),
+            ("speech_tokenizer/config.json", "ee65bb901c876664ab8707c487157aa1a6ee57c65969b28fb5ec9dc211e68167"),
+            ("speech_tokenizer/configuration.json", "6bc26d64eb5024b4d1dab5a52371958b429256d6c9d59787f1f5294a54e0cebd"),
+            ("speech_tokenizer/model.safetensors", "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258"),
+            ("speech_tokenizer/preprocessor_config.json", "fcb3805e597e786d4067706e602f6688524640f8d3396790e2e09b5942fcbdfb"),
+            ("tokenizer_config.json", "dc3c31c3bdaedd5016382bb3cbe07323026775ad51f5a4fb564505992ae4a670"),
+            ("vocab.json", "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"),
+        ),
     ),
     ModelSpec(
         id="luxtts",
@@ -880,7 +910,10 @@ class ModelManager:
             for s in (meta.get("siblings") or [])
             if isinstance(s, dict) and "rfilename" in s
         }
-        if spec.files:
+        if spec.sha256:
+            # A pinned model: exactly its pinned files, whatever else the listing names.
+            wanted = [name for name, _ in spec.sha256]
+        elif spec.files:
             wanted = list(spec.files)
         else:
             wanted = [name for name in siblings.keys() if not name.startswith(".") and name != "README.md"]

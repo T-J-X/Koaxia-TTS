@@ -1,7 +1,7 @@
-"""LuxTTS comes from a Hugging Face repository the kit does not control, and its weights are read by torch.load:
-both supervisors fetch it at one commit and refuse a file whose SHA-256 is not the one pinned in the catalog
-(models.py and app/core/src/server/models.rs hold the same pins), so a push to that repository cannot change
-what a player's PC runs. luxtts.py reads the weights with weights_only=True as well.
+"""The curated downloads (LuxTTS, Qwen3-TTS 0.6B and 1.7B) come from Hugging Face repositories the kit does not
+control: both supervisors fetch each at one commit, take exactly its pinned files, and refuse a file whose SHA-256
+is not the one pinned in the catalog (models.py and app/core/src/server/models.rs hold the same pins), so a push to
+those repositories cannot change what a player's PC runs. luxtts.py reads its weights with weights_only=True too.
 """
 
 from __future__ import annotations
@@ -21,22 +21,34 @@ RUST_FLAT = re.sub(r"\s+", "", RUST)   # rustfmt may break a pin over lines
 LUX = CATALOG_BY_ID["luxtts"]
 
 
-def test_luxtts_is_pinned_to_a_commit_and_every_file_to_a_sha256():
-    assert re.fullmatch(r"[0-9a-f]{40}", LUX.revision)
+def test_every_curated_download_is_pinned_to_a_commit_and_every_file_to_a_sha256():
     assert [name for name, _ in LUX.sha256] == list(LUX.files)
-    for name, digest in LUX.sha256:
-        assert re.fullmatch(r"[0-9a-f]{64}", digest), name
-        assert LUX.pinned_sha256(name) == digest
-    assert LUX.pinned_sha256("extra.bin") is None
     for spec in CATALOG_BY_ID.values():
-        if spec.id != "luxtts":
-            assert spec.revision == "main" and spec.sha256 == (), spec.id
+        assert re.fullmatch(r"[0-9a-f]{40}", spec.revision), spec.id
+        names = [name for name, _ in spec.sha256]
+        assert names and len(set(names)) == len(names), spec.id
+        assert set(spec.required_files) <= set(names), spec.id
+        for name, digest in spec.sha256:
+            assert re.fullmatch(r"[0-9a-f]{64}", digest), (spec.id, name)
+            assert spec.pinned_sha256(name) == digest
+        assert spec.pinned_sha256("extra.bin") is None
+
+
+def test_the_bundled_qwen_pins_are_the_kits_own_hashes():
+    kit = {}
+    for line in (ROOT / "tools" / "kit-inputs" / "kit-files.sha256").read_text(encoding="utf-8").splitlines():
+        parts = line.split()
+        if len(parts) == 3 and parts[2].startswith("models/Qwen--Qwen3-TTS-12Hz-1.7B-Base/"):
+            kit[parts[2].split("/", 2)[2]] = parts[0]
+    pins = dict(CATALOG_BY_ID["qwen-1.7b"].sha256)
+    assert pins == {name: h for name, h in kit.items() if not name.startswith(".") and name != "README.md"}
 
 
 def test_the_rust_catalog_has_the_same_pins():
-    assert f'revision:"{LUX.revision}"' in RUST_FLAT
-    for name, digest in LUX.sha256:
-        assert f'("{name}","{digest}")' in RUST_FLAT, name
+    for spec in CATALOG_BY_ID.values():
+        assert f'revision:"{spec.revision}"' in RUST_FLAT, spec.id
+        for name, digest in spec.sha256:
+            assert re.search(rf'\("{re.escape(name)}","{digest}",?\)', RUST_FLAT), (spec.id, name)
 
 
 def test_luxtts_weights_are_read_without_running_code():
