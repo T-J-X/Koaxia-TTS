@@ -162,6 +162,19 @@ def frame(payload: bytes) -> bytes:
     return struct.pack("<I", len(payload)) + payload
 
 
+# The most PCM one frame carries: half a second. The bridge takes a frame of more than 4 MiB (87 s) for a lost
+# place in the stream (bridge/src/client.rs MAX_FRAME), and a whole sentence said at once (LuxTTS, Qwen3-TTS
+# without streaming, Piper, an engine added by hand that cannot stream) stretched to SAPI's slowest rate can pass
+# that, so longer audio goes out as several frames.
+MAX_FRAME_BYTES = SAMPLE_RATE // 2 * 2
+
+
+def frames(pcm: bytes) -> bytes:
+    """`pcm` (16-bit samples) as frames of at most MAX_FRAME_BYTES; nothing for no samples (an empty frame
+    would end the line)."""
+    return b"".join(frame(pcm[i:i + MAX_FRAME_BYTES]) for i in range(0, len(pcm), MAX_FRAME_BYTES))
+
+
 class Writer:
     """Writes to the client from a thread of its own, and tells whether the client is still there."""
 
@@ -529,9 +542,7 @@ class Service:
         key = (clean, max(-10, min(10, int(rate))))
         cached = self.cache.get(key) if clean else None
         if cached is not None:
-            chunk = SAMPLE_RATE // 2 * 2  # half a second of 16-bit samples per frame
-            for i in range(0, len(cached), chunk):
-                write(frame(cached[i:i + chunk]))
+            write(frames(cached))
             write(END)
             self.lines += 1
             info.update(cached=True, first_audio_ms=int((time.perf_counter() - started) * 1000))
@@ -548,7 +559,7 @@ class Service:
             if first_audio_at is None:
                 first_audio_at = time.perf_counter()
             pcm = to_pcm16(samples)
-            write(frame(pcm))
+            write(frames(pcm))
             said.append(pcm)
             sent_samples += len(samples)
 

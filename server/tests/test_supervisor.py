@@ -95,6 +95,34 @@ def test_piper_speaks_while_qwen_loads_then_qwen_takes_over(run):
 
 
 @need_piper
+def test_a_piper_process_that_ends_while_qwen_is_ready_is_started_again(run, supervisor_kind):
+    """The Rust supervisor runs Piper in a process of its own (kafkatts.piper_proc). One that ends while Qwen3-TTS
+    speaks is started again then, not left for the next line Qwen3-TTS cannot say (that line would get a 503 and
+    the Windows voice)."""
+    if supervisor_kind != "rust":
+        pytest.skip("the Python supervisor runs Piper in its own process")
+    psutil = pytest.importorskip("psutil")
+    port, sup = run()
+    wait_for(lambda: sup.piper_state == "ready" and health(port)["state"] == "ready", 40, "Piper and Qwen (stub)")
+
+    def piper_pids():
+        pids = []
+        for p in psutil.Process(sup.proc.pid).children(recursive=True):
+            try:
+                if p.status() != psutil.STATUS_ZOMBIE and "kafkatts.piper_proc" in " ".join(p.cmdline()):
+                    pids.append(p.pid)
+            except psutil.Error:
+                pass  # it ended meanwhile
+        return pids
+
+    (old,) = piper_pids()
+    psutil.Process(old).kill()
+    wait_for(lambda: sup.piper_state == "ready" and len(piper_pids()) == 1 and old not in piper_pids(), 40,
+             "a new Piper process")
+    assert health(port)["voice"] == "qwen"
+
+
+@need_piper
 def test_rate_makes_piper_faster(run):
     port, sup = run("--stub-load-s", "60")
     wait_for(lambda: sup.piper_state == "ready", 30, "Piper")

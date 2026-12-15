@@ -52,6 +52,15 @@ What each part does:
 VRAM: the app measures it from outside (the GPU readout in the window's frame, from Windows' counters), so the
 backend reports nothing itself. What you must do is free it in `release()`.
 
+What the worker does with your audio, as it does for LuxTTS (`kafkatts/httpd.py`, `kafkatts/prosody.py`): it
+splits the line into sentences and calls `say()` once for each; it stretches the audio to SAPI's rate; and,
+because the worker is given Kafka's clip, it applies the zero-shot clone's shaping: sentences of 40 characters or
+more slowed to 0.88, pauses at commas and sentence ends lengthened, and a +6 dB high shelf above 9 kHz. A voice
+trained on Kafka may not need that shaping, but no `engine.json` key turns it off yet: listen for it in Step 4.
+Lines said before are cached on disk; editing your `.py` or changing a file in `required_files` clears your
+engine's cached lines. The idle unload (freeing VRAM after some minutes without a line) is off for an engine
+unless the player picks a time in the Models tab.
+
 Hold `self.lock` for the whole of `say()` (as `LuxTTSBackend` and `ToneBackend` do): the worker serves requests on
 several threads, and the lock keeps two lines, or a line and an unload, from running on the model at once.
 

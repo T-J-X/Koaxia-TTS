@@ -6,6 +6,7 @@ import struct
 import threading
 import time
 
+import numpy as np
 import pytest
 
 from kafkatts.backends import Backend, StubBackend
@@ -123,6 +124,41 @@ def test_rate_shortens_audio(serve):
         assert ended
         lengths[rate] = sum(len(f) for f in frames)
     assert lengths[10] == pytest.approx(lengths[0] / 2.5, rel=0.02)
+
+
+def test_long_audio_goes_out_as_frames_of_half_a_second():
+    pcm = (bytes(range(250)) * 1000)[:httpd.MAX_FRAME_BYTES * 5 // 2]  # two whole frames and half of one
+    body = httpd.frames(pcm) + httpd.END
+    frames, ended = parse_frames(body)
+    assert ended and b"".join(frames) == pcm
+    assert [len(f) for f in frames] == [httpd.MAX_FRAME_BYTES, httpd.MAX_FRAME_BYTES, len(pcm) - 2 * httpd.MAX_FRAME_BYTES]
+    assert httpd.frames(b"") == b""  # no samples, no frame: an empty one would end the line
+
+
+class WholeSentenceBackend(Backend):
+    """Says each sentence in one emit at the end, as an engine that cannot stream does (docs/ADD_AN_ENGINE.md)."""
+    name = "whole sentence"
+
+    def load(self) -> None:
+        pass
+
+    def say(self, text, emit, playback=1.0, banked_s=0.0, alive=None, max_wait_s=None) -> dict:
+        emit(np.full(3 * 24000, 0.25, dtype=np.float32))
+        return {"frames": 3 * 12, "first_audio_ms": 0, "stopped": True, "speed": 1.0}
+
+
+def test_a_sentence_said_at_once_is_sent_in_small_frames(serve):
+    # At SAPI's slowest rate a whole sentence said at once can pass the bridge's 4 MiB frame limit
+    # (bridge/src/client.rs MAX_FRAME): the worker splits it.
+    backend = WholeSentenceBackend()
+    backend.ensure_loaded(background=False)
+    port, _ = serve(backend)
+    sock = request(port, "POST", "/speak", {"text": "One sentence, said at once.", "rate": -10})
+    status, _, rest = read_response(sock)
+    frames, ended = parse_frames(read_all(sock, rest))
+    assert status == 200 and ended
+    assert max(len(f) for f in frames) <= httpd.MAX_FRAME_BYTES
+    assert sum(len(f) for f in frames) // 2 > 3 * 24000 * 2  # stretched to the slow rate, none lost
 
 
 def test_empty_text_ends_at_once(serve):

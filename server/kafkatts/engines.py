@@ -164,6 +164,21 @@ def is_installed(engine: Engine) -> bool:
     return engine.weights.is_dir() and all((engine.weights / f).is_file() for f in engine.required_files)
 
 
+def stamp(engine: Engine) -> str:
+    """What changes when the engine's code or model files change (their sizes and modification times): the model
+    worker adds it to its phrase cache's key, so lines said before an edit of `<module>.py` or new weights in the
+    same folder are not replayed from the cache on disk."""
+    parts = []
+    for path in (engine.folder / "engine.json", engine.folder / f"{engine.module}.py",
+                 *(engine.weights / f for f in engine.required_files)):
+        try:
+            st = path.stat()
+            parts.append(f"{st.st_size}:{st.st_mtime_ns}")
+        except OSError:
+            parts.append("-")
+    return ",".join(parts)
+
+
 def backend_class(engine: Engine):
     """The engine's Backend subclass, imported from its folder with its `paths` first on sys.path (the worker is
     a process of its own per model, so they never reach Qwen3-TTS's or LuxTTS's worker)."""

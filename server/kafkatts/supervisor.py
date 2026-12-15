@@ -50,7 +50,7 @@ from .backends import (
 )
 from .guard import from_browser, health_for_page, refusal, refusal_to_log
 from .hardware import detect_hardware
-from .httpd import END, MAX_BODY, Server, Writer, frame, to_pcm16
+from .httpd import END, MAX_BODY, Server, Writer, frames, to_pcm16
 from .launch import direct_python
 from .pacing import SAMPLE_RATE, Cancelled
 from .stretch import rate_to_speed
@@ -156,7 +156,7 @@ class PiperFallback:
                     raise Cancelled()
                 samples = resample(chunk.audio_float_array.astype(np.float32), chunk.sample_rate)
                 if len(samples):
-                    write(frame(to_pcm16(samples)))
+                    write(frames(to_pcm16(samples)))
                     sent += len(samples)
         return sent
 

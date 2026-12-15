@@ -154,3 +154,26 @@ def test_the_worker_refuses_a_backend_that_is_no_engine(tmp_path):
     proc = subprocess.run([sys.executable, str(SERVER), "--worker", "--backend", "nothing", "--checkpoint", str(tmp_path),
                            "--log", str(tmp_path / "w.log")], capture_output=True, text=True, timeout=60)
     assert proc.returncode == 2 and "server/engines" in proc.stderr
+
+
+def test_the_phrase_cache_forgets_an_engines_lines_when_its_code_or_files_change(tmp_path, monkeypatch):
+    """The worker keeps lines said before on disk, keyed by the backend and its folder; an engine's code and
+    model files change in place while it is being made (docs/ADD_AN_ENGINE.md), so they are in the key too."""
+    import os
+    import kafka_server
+    from kafkatts.prosody import Prosody
+
+    d = write_engine(tmp_path, "demo", dict(GOOD, required_files=["model.pth"]))
+    (d / "model.pth").write_bytes(b"one")
+    monkeypatch.setattr(engines, "ENGINES_DIR", tmp_path)
+    args = kafka_server.parse_args(["--backend", "demo", "--checkpoint", str(d)])
+    fp = lambda: kafka_server.build_cache_fingerprint(args, Prosody(), "consistent", 1234, {})
+    first = fp()
+    assert fp() == first
+    (d / "model.pth").write_bytes(b"retrained")
+    second = fp()
+    assert second != first
+    module = d / "demo_backend.py"
+    module.write_text(module.read_text(encoding="utf-8") + "# edited\n", encoding="utf-8")
+    os.utime(module, ns=(module.stat().st_atime_ns, module.stat().st_mtime_ns + 1_000_000_000))
+    assert fp() not in (first, second)

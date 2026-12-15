@@ -285,10 +285,16 @@ def build_cache_fingerprint(
     gen_overrides: Optional[dict[str, Any]] = None,
 ) -> str:
     ov = json.dumps(gen_overrides or {}, sort_keys=True)
-    return (
+    fp = (
         f"{args.backend}|{args.checkpoint}|{args.speaker}|{args.ref_audio}|"
         f"{consistency}|{seed}|{ov}|{prosody}"
     )
+    if not args.stub and args.backend not in ("qwen", "luxtts"):
+        # An engine added by hand: its code and model files may change in place (docs/ADD_AN_ENGINE.md).
+        from kafkatts.engines import find_engine, stamp
+        engine = find_engine(args.backend)
+        fp += f"|{stamp(engine)}" if engine is not None else ""
+    return fp
 
 
 def setup_logging(path: str | None, verbose: bool) -> Path:

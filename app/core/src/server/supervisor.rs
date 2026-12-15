@@ -329,12 +329,15 @@ impl Supervisor {
     }
 
     pub fn voice(&self) -> &'static str {
+        // A Piper process that ended is started again even while Qwen3-TTS speaks: otherwise it stays down until a
+        // line Qwen3-TTS cannot say (an idle reload, a stall) gets a 503 instead of Piper. supervisor.py runs Piper
+        // in its own process, so it has no such step.
+        self.restart_piper_if_needed();
         if self.worker.ready() {
             "qwen"
         } else if self.piper.state() == "ready" {
             "piper"
         } else {
-            self.restart_piper_if_needed();
             "none"
         }
     }
