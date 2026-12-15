@@ -57,6 +57,8 @@ FEAT_DIM = 100
 FEAT_SCALE = 0.1
 OPSET = 17
 GRAPHS = ("text_encoder", "fm_decoder", "vocos")  # as kafka_lux::config::GRAPHS
+# The line the fixtures stream (LuxStream): a first clause, then the rest.
+STREAM_LINE = "Before you leave, take this map and show it to the guard at the eastern gate."
 # The longest input the graphs take, in frames (at 24000 / 256 frames a second: about 85 s, prompt included).
 # The relative-position tables are built to this size before tracing; a longer trace would rebuild them in
 # the graph from the example's length and bake that length in.
@@ -426,12 +428,28 @@ def write_fixtures(folder: Path, backend, text, tokens, prompt_tokens, p, noise,
                                                               24000)[0].numpy()
     arrays["prompt_features_44k"] = load_backend(Path(backend.checkpoint), folder / "ref_44k.wav",
                                                  backend.ref_text).prompt_features.numpy()[0]
+    # A streamed take (LuxStream, split at the first clause): the Rust engine's say_streaming must match it.
+    from kafkatts.clauses import clause_splits, split_at
+    from kafkatts.pacing import Cancelled
+
+    head, rest = split_at(STREAM_LINE, clause_splits(STREAM_LINE)[0])
+    saved = (backend.stream, backend.stream_always, backend.seed)
+    backend.stream, backend.stream_always, backend.seed = True, True, seed
+    try:
+        pieces: list = []
+        backend._say(STREAM_LINE, pieces.append, 1.0, 0.0, None, Cancelled)
+    finally:
+        backend.stream, backend.stream_always, backend.seed = saved
+    arrays["stream_audio"] = np.concatenate(pieces)
+    stream = {"text": STREAM_LINE, "pieces": [len(p) for p in pieces],
+              "phonemes": {t: to_phonemes(backend.phonemizer, t) for t in (STREAM_LINE, head, rest)}}
     for name, arr in arrays.items():
         np.ascontiguousarray(arr, dtype="<f4").tofile(folder / f"{name}.f32")
     (folder / "fixture.json").write_text(json.dumps({
         "text": text, "phonemes": to_phonemes(backend.phonemizer, text), "tokens": tokens,
         "ref_text": backend.ref_text, "ref_phonemes": to_phonemes(backend.phonemizer, backend.ref_text),
         "prompt_tokens": prompt_tokens, "prompt_features_len": p, "prompt_rms": backend.prompt_rms, "seed": seed,
+        "stream": stream,
     }, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
 
