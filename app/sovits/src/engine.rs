@@ -15,7 +15,7 @@ use kafka_lux::noise::torch_randn;
 use ort::session::Session;
 use ort::value::{DynValue, Tensor, TensorRef};
 
-use crate::config::{GRAPHS, SovitsConfig};
+use crate::config::{LINE_GRAPHS, SovitsConfig, VOICE_GRAPHS};
 use crate::dsp::{kaldi_fbank, resample_kaiser_best, spectrogram};
 use crate::sampler::{Sampler, Sampling};
 use crate::text::{FrontEnd, Phones, Split, with_stop};
@@ -102,6 +102,7 @@ impl Synthesis {
 #[derive(Debug, Clone)]
 pub struct Reference {
     /// The primary clip at 16 kHz (resampy kaiser_best), before the 0.3 s of silence HuBERT also hears.
+    /// This and the other clip features are empty when the voice came from a file.
     pub wav16k: Vec<f32>,
     /// Semantic tokens of the primary clip: the GPT's prompt.
     pub prompt: Vec<i64>,
@@ -115,6 +116,8 @@ pub struct Reference {
     /// auxiliary clips, as `SynthesizerTrn.decode` averages a list of references.
     pub ge: Vec<f32>,
     pub clips: usize,
+    /// The primary clip's transcript.
+    pub transcript: String,
     /// The transcript's phoneme ids.
     pub ids: Vec<i64>,
 }
@@ -132,6 +135,43 @@ pub struct SovitsEngine {
     lines: u64,
 }
 
+/// `voice.json`.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct VoiceFile {
+    format: u32,
+    transcript: String,
+    clips: usize,
+    prompt: Vec<i64>,
+    ge: Vec<f32>,
+}
+
+/// The named graphs on the first device the provider choice allows (int8 GPT graphs when asked for and
+/// exported).
+fn open(model_dir: &Path, cfg: &SovitsConfig, graphs: &[&str], opts: &EngineOptions) -> Result<(Vec<Session>, Device)> {
+    let env = runtime(opts.runtime.as_deref())?;
+    let file = |name: &str| {
+        let q = model_dir.join(format!("{name}{}.onnx", cfg.int8_suffix));
+        if opts.int8 && !cfg.int8_suffix.is_empty() && name.starts_with("t2s") && q.is_file() {
+            q
+        } else {
+            model_dir.join(format!("{name}.onnx"))
+        }
+    };
+    let mut last_err = None;
+    for &device in candidates(opts.provider) {
+        let built = graphs
+            .iter()
+            .map(|g| session(&env, &file(g), device, opts.threads))
+            .collect::<Result<Vec<_>>>();
+        match built {
+            Ok(sessions) => return Ok((sessions, device)),
+            Err(e @ Error::Format(_)) => return Err(e),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| Error::Runtime("no execution provider".into())))
+}
+
 fn f32_out(outputs: &ort::session::SessionOutputs<'_>, name: &str) -> Result<(Vec<i64>, Vec<f32>)> {
     let (shape, data) = output(outputs, name)?;
     Ok((shape.to_vec(), data.to_vec()))
@@ -145,7 +185,9 @@ fn take(outputs: &mut ort::session::SessionOutputs<'_>, name: &str) -> Result<Dy
 
 impl SovitsEngine {
     /// Loads the graphs from `model_dir` and encodes the reference clip, whose exact transcript is
-    /// `ref_text` (upstream refuses a clip outside 3 to 10 s), and any auxiliary clips, in order.
+    /// `ref_text` (upstream refuses a clip outside 3 to 10 s), and any auxiliary clips, in order. The four
+    /// graphs that read the clips are closed again once they are encoded; [`SovitsEngine::save_voice`] keeps
+    /// the result so later loads need neither the clips nor those graphs.
     pub fn load(
         model_dir: &Path,
         ref_wav: &Path,
@@ -153,58 +195,114 @@ impl SovitsEngine {
         aux: &[std::path::PathBuf],
         opts: &EngineOptions,
     ) -> Result<Self> {
-        let cfg = SovitsConfig::load(model_dir)?;
-        let front = FrontEnd::load(model_dir)?;
+        let (cfg, front) = (SovitsConfig::load(model_dir)?, FrontEnd::load(model_dir)?);
         if ref_text.trim().is_empty() {
             return Err(Error::Format("the reference clip's transcript is empty".into()));
         }
         let wav = read_wav(ref_wav)?;
         let aux: Vec<_> = aux.iter().map(|p| read_wav(p)).collect::<Result<_>>()?;
-        let env = runtime(opts.runtime.as_deref())?;
-        let file = |name: &str| {
-            let q = model_dir.join(format!("{name}{}.onnx", cfg.int8_suffix));
-            if opts.int8 && !cfg.int8_suffix.is_empty() && name.starts_with("t2s") && q.is_file() {
-                q
-            } else {
-                model_dir.join(format!("{name}.onnx"))
-            }
-        };
-        let mut last_err = None;
-        for &device in candidates(opts.provider) {
-            let built = (|| {
-                let mut s = Vec::with_capacity(GRAPHS.len());
-                for g in GRAPHS {
-                    s.push(session(&env, &file(g), device, opts.threads)?);
-                }
-                Ok::<_, Error>(s)
-            })();
-            match built {
-                Ok(sessions) => {
-                    let mut it = sessions.into_iter();
-                    let mut next = || it.next().expect("one session per graph");
-                    let (mut hubert, mut vq, mut sv, mut ref_ge) = (next(), next(), next(), next());
-                    let (prefill, decode, vits) = (next(), next(), next());
-                    let ids = front.phones(&with_stop(ref_text.trim())).ids;
-                    let reference =
-                        encode_reference(&cfg, &wav, &aux, ids, &mut hubert, &mut vq, &mut sv, &mut ref_ge)?;
-                    return Ok(SovitsEngine {
-                        prefill,
-                        decode,
-                        vits,
-                        cfg,
-                        front,
-                        reference,
-                        device,
-                        settings: Settings::default(),
-                        seed: opts.seed,
-                        lines: 0,
-                    });
-                }
-                Err(e @ Error::Format(_)) => return Err(e),
-                Err(e) => last_err = Some(e),
-            }
+        let graphs: Vec<&str> = VOICE_GRAPHS.iter().chain(LINE_GRAPHS.iter()).copied().collect();
+        let (sessions, device) = open(model_dir, &cfg, &graphs, opts)?;
+        let mut it = sessions.into_iter();
+        let mut next = || it.next().expect("one session per graph");
+        let (mut hubert, mut vq, mut sv, mut ref_ge) = (next(), next(), next(), next());
+        let (prefill, decode, vits) = (next(), next(), next());
+        let transcript = ref_text.trim().to_string();
+        let ids = front.phones(&with_stop(&transcript)).ids;
+        let reference = encode_reference(
+            &cfg,
+            &wav,
+            &aux,
+            ids,
+            transcript,
+            &mut hubert,
+            &mut vq,
+            &mut sv,
+            &mut ref_ge,
+        )?;
+        Self::assemble(prefill, decode, vits, cfg, front, reference, device, opts)
+    }
+
+    /// Loads only the three graphs a line needs and the voice from a file [`SovitsEngine::save_voice`]
+    /// wrote (`voice.json` beside the graphs, by default): no HuBERT, no speaker model, no clips.
+    pub fn load_voice(model_dir: &Path, voice: &Path, opts: &EngineOptions) -> Result<Self> {
+        let (cfg, front) = (SovitsConfig::load(model_dir)?, FrontEnd::load(model_dir)?);
+        let v: VoiceFile = serde_json::from_str(&crate::read_text(voice)?)
+            .map_err(|e| Error::Format(format!("{}: {e}", voice.display())))?;
+        if v.format != 1 {
+            return Err(Error::Format(format!(
+                "{} has format {} (this build reads 1)",
+                voice.display(),
+                v.format
+            )));
         }
-        Err(last_err.unwrap_or_else(|| Error::Runtime("no execution provider".into())))
+        if v.ge.len() != cfg.gin_channels || v.prompt.is_empty() || v.transcript.trim().is_empty() {
+            return Err(Error::Format(format!("{} does not fit this model", voice.display())));
+        }
+        if v.prompt.iter().any(|&t| t < 0 || t as usize >= cfg.eos()) {
+            return Err(Error::Format(format!(
+                "{} has a token outside the vocabulary",
+                voice.display()
+            )));
+        }
+        let (sessions, device) = open(model_dir, &cfg, &LINE_GRAPHS, opts)?;
+        let mut it = sessions.into_iter();
+        let mut next = || it.next().expect("one session per graph");
+        let (prefill, decode, vits) = (next(), next(), next());
+        let ids = front.phones(&with_stop(v.transcript.trim())).ids;
+        let reference = Reference {
+            wav16k: Vec::new(),
+            prompt: v.prompt,
+            refer: Vec::new(),
+            refer_frames: 0,
+            fbank: Vec::new(),
+            sv_emb: Vec::new(),
+            ge: v.ge,
+            clips: v.clips,
+            transcript: v.transcript,
+            ids,
+        };
+        Self::assemble(prefill, decode, vits, cfg, front, reference, device, opts)
+    }
+
+    /// Writes the encoded voice (the primary clip's semantic prompt and transcript, and the voice embedding
+    /// over every clip) for [`SovitsEngine::load_voice`].
+    pub fn save_voice(&self, path: &Path) -> Result<()> {
+        let r = &self.reference;
+        let v = VoiceFile {
+            format: 1,
+            transcript: r.transcript.clone(),
+            clips: r.clips,
+            prompt: r.prompt.clone(),
+            ge: r.ge.clone(),
+        };
+        let text = serde_json::to_string(&v).map_err(|e| Error::Format(e.to_string()))?;
+        std::fs::write(path, text).map_err(|e| Error::Io(format!("cannot write {}", path.display()), e))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn assemble(
+        prefill: Session,
+        decode: Session,
+        vits: Session,
+        cfg: SovitsConfig,
+        front: FrontEnd,
+        reference: Reference,
+        device: Device,
+        opts: &EngineOptions,
+    ) -> Result<Self> {
+        Ok(SovitsEngine {
+            prefill,
+            decode,
+            vits,
+            cfg,
+            front,
+            reference,
+            device,
+            settings: Settings::default(),
+            seed: opts.seed,
+            lines: 0,
+        })
     }
 
     pub fn device(&self) -> Device {
@@ -446,6 +544,7 @@ fn encode_reference(
     wav: &kafka_lux::dsp::Wav,
     aux: &[kafka_lux::dsp::Wav],
     ids: Vec<i64>,
+    transcript: String,
     hubert: &mut Session,
     vq: &mut Session,
     sv: &mut Session,
@@ -491,6 +590,13 @@ fn encode_reference(
     }
     let clips = 1 + aux.len();
     ge.iter_mut().for_each(|v| *v /= clips as f32);
+    if ge.len() != cfg.gin_channels {
+        return Err(Error::Runtime(format!(
+            "ge has {} values, want {}",
+            ge.len(),
+            cfg.gin_channels
+        )));
+    }
     Ok(Reference {
         wav16k,
         prompt,
@@ -500,6 +606,7 @@ fn encode_reference(
         sv_emb,
         ge,
         clips,
+        transcript,
         ids,
     })
 }
