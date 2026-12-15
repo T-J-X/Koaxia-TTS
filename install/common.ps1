@@ -1785,12 +1785,23 @@ function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
             $robocopy = Join-Path $env:SystemRoot 'System32\robocopy.exe'
             Invoke-Quiet { & $robocopy $Item $Target /E /MOVE /XJ /COPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP } | Out-Null
             if ($LASTEXITCODE -ge 8) { throw "robocopy stopped (exit code $LASTEXITCODE): is the disk full?" }
+            # robocopy may leave the emptied folder itself: that goes; anything still in it did not move
+            if ((Test-Path -LiteralPath $Item) -and @(Get-ChildItem -LiteralPath $Item -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+                [IO.Directory]::Delete($Item, $false)
+            }
             if (Test-Path -LiteralPath $Item) { throw "some of it could not be moved" }
         } else {
             Copy-Item -LiteralPath $Item -Destination $Target -Force
             Remove-Item -LiteralPath $Item -Force
         }
         if ($ResetAcl) {
+            # From a folder users can change: a link made there while it moved goes as a link (never followed)
+            $links = @()
+            if (Test-LinkPath $Target) { $links += $Target } elseif ($isDir) { $links += @(Get-LinksInside $Target) }
+            foreach ($link in @($links | Where-Object { $_ -and (Test-LinkPath $_) })) {
+                Write-Warning "removing $($link): a link made while it moved"
+                if (Test-Path -LiteralPath $link -PathType Container) { [IO.Directory]::Delete($link, $false) } else { Remove-Item -LiteralPath $link -Force }
+            }
             Invoke-Quiet { & (Join-Path $env:SystemRoot 'System32\icacls.exe') $Target /reset /T /C /L /Q } | Out-Null
         }
         return $true
@@ -1907,10 +1918,10 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
             }
         }
         if (-not $whole -and $moved.Count -eq 0) { return $false }
-        # The venv names the folder it was made in, and the kit's Python it was made from
+        # The venv names the folder it was made in, and the kit's Python it was made from (only a venv that moved)
         $venv = Join-Path $dst 'venv'
         try {
-            if (Update-MovedVenv $venv $src $dst) { Write-Host "  the Python environment now names $dst (it is kept, not made again)" }
+            if (($whole -or $moved -contains 'venv') -and (Update-MovedVenv $venv $src $dst)) { Write-Host "  the Python environment now names $dst (it is kept, not made again)" }
         } catch { Write-Warning "could not update $(Join-Path $venv 'pyvenv.cfg') ($($_.Exception.Message)): the Python environment may be made again" }
         # The voice's COM class at the bridge DLL in the new folder, now (install.ps1 step 5 writes it again)
         $inproc = "HKLM:\SOFTWARE\Classes\CLSID\$Clsid\InprocServer32"
