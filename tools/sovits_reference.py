@@ -7,6 +7,8 @@ Runs upstream's own classes (a checkout of the GPT-SoVITS repository, `--upstrea
     ref.npz        wav16k, ssl, prompt (semantic tokens of the clip), wav32k, refer (spectrogram), fbank, sv_emb, ge
     lines.json     per line: the text, upstream's normalised text and phonemes, phoneme ids, semantic tokens, timings
     line<i>.wav    32 kHz, the take
+    *.f32          the same arrays as raw little-endian float32, for the Rust parity test (`app/sovits/tests/parity.rs`,
+                   KAFKA_SOVITS_FIXTURES=<out>)
 
 Run it with `python -I` from outside the checkout; it adds the checkout to `sys.path` itself. Only the English front
 end is used (WoW chat is English); BERT features are zeros for English upstream too.
@@ -247,6 +249,8 @@ def main() -> int:
     ref_symbols, ref_ids, ref_norm = phones_of(ref_text)
     args.out.mkdir(parents=True, exist_ok=True)
     np.savez(args.out / "ref.npz", **{k: v for k, v in ref.items() if not k.startswith("_")}, ref_ids=np.array(ref_ids))
+    for k in ("wav16k", "refer", "fbank", "sv_emb", "ge"):
+        np.ascontiguousarray(ref[k], dtype="<f4").tofile(args.out / f"{k}.f32")
 
     lines = []
     for i, text in enumerate(args.line or DEFAULT_LINES):
@@ -257,6 +261,7 @@ def main() -> int:
         t_gpt = float(np.median([r[2] for r in runs]))
         t_vits = float(np.median([r[3] for r in runs]))
         sf.write(args.out / f"line{i}.wav", audio, hps.data.sampling_rate, subtype="PCM_16")
+        np.ascontiguousarray(audio, dtype="<f4").tofile(args.out / f"line{i}.f32")
         secs = len(audio) / hps.data.sampling_rate
         lines.append({
             "text": text, "norm": norm, "symbols": symbols, "ids": ids, "semantic": semantic.tolist(),
@@ -267,7 +272,8 @@ def main() -> int:
     peak_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
     summary = {
         "ref_text": ref_text, "ref_norm": ref_norm, "ref_symbols": ref_symbols, "ref_ids": ref_ids,
-        "prompt_tokens": len(ref["prompt"]), "load_s": t_load, "ref_s": t_ref, "peak_rss_mb": peak_mb,
+        "prompt": ref["prompt"].tolist(), "refer_frames": int(ref["refer"].shape[-1]),
+        "fbank_frames": int(ref["fbank"].shape[1]), "prompt_tokens": len(ref["prompt"]), "load_s": t_load, "ref_s": t_ref, "peak_rss_mb": peak_mb,
         "top_k": args.top_k, "top_p": args.top_p, "temperature": args.temperature, "seed": args.seed,
         "threads": torch.get_num_threads(), "lines": lines,
     }
