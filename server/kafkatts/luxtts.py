@@ -3,6 +3,10 @@
 Zero extra pip dependencies: uses the venv's existing PyTorch (CUDA/CPU), torchaudio,
 soundfile, and piper_tts's bundled espeak-ng phonemizer. Clones from the short 4.75 s reference clip
 (refs/kafka_ref_short.wav + .txt, see short_reference) in ~300 ms and ~530 MB VRAM.
+
+Clause streaming (`LuxStream`, on by default): a sentence's first clause is made on its own and sent while the
+rest is made, when the speed measured so far says the rest will be ready before the first clause has played
+(no gap mid-sentence). Otherwise, and when the setting is off, the sentence is made whole, as before.
 """
 
 from __future__ import annotations
@@ -11,6 +15,8 @@ import contextlib
 import gc
 import json
 import logging
+import math
+import os
 import threading
 import time
 from pathlib import Path
@@ -19,11 +25,75 @@ from typing import Optional
 import numpy as np
 
 from .backends import Backend
+from .clauses import clause_splits, split_at
 from .pacing import FRAME_RATE, SAMPLE_RATE, SAMPLES_PER_FRAME
 
 log = logging.getLogger("kafkatts")
 
 LUX_REQUIRED_FILES = ("config.json", "tokens.txt", "model.pt", "vocoder/vocos.bin")
+
+LUX_STREAM_VALUE = "LuxStream"
+HOP = 256                  # samples per mel frame (24 kHz Vocos)
+JOIN_GAP_MS = 140          # silence between a streamed clause and the rest (the pause shaper lengthens it)
+JOIN_FADE_MS = 8           # fades at the cut edges, so a join never clicks
+STREAM_MARGIN = 1.25       # safety factor on the predicted time to make the rest
+STREAM_SLACK_S = 0.15      # a gap this short reads as a slightly longer comma pause
+
+
+def _registry_value(hive_name: str, name: str) -> Optional[str]:
+    try:
+        import winreg
+        hive = getattr(winreg, hive_name)
+        with winreg.OpenKey(hive, r"SOFTWARE\KafkaTTS") as key:
+            value, _ = winreg.QueryValueEx(key, name)
+            return str(value)
+    except (ImportError, OSError):
+        return None
+
+
+def lux_stream_setting(read=_registry_value, env=None) -> bool:
+    """`LuxStream` (HKCU, then HKLM SOFTWARE\\KafkaTTS; `KAFKA_LUX_STREAM` in the environment wins): "0", "off",
+    "false" or "no" makes every sentence whole, as before clause streaming. Anything else, or nothing, streams."""
+    env = os.environ if env is None else env
+    values = [env.get("KAFKA_LUX_STREAM")] + [read(h, LUX_STREAM_VALUE) for h in ("HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE")]
+    for value in values:
+        value = str(value or "").strip().lower()
+        if value:
+            return value not in ("0", "off", "false", "no")
+    return True
+
+
+def _edges(wav: np.ndarray, hop: int = 240, floor_db: float = -40.0, quiet: float = 0.003) -> tuple[int, int]:
+    """First and last sample of sound in `wav` (10 ms frames above the PauseShaper's silence threshold)."""
+    if len(wav) < hop:
+        return 0, len(wav)
+    frames = len(wav) // hop
+    rms = np.sqrt(np.mean(wav[:frames * hop].reshape(frames, hop) ** 2, axis=1))
+    level = max(quiet, float(np.max(np.abs(wav))) * 10 ** (floor_db / 20))
+    loud = np.nonzero(rms > level)[0]
+    if not len(loud):
+        return 0, len(wav)
+    return int(loud[0]) * hop, min(len(wav), (int(loud[-1]) + 1) * hop)
+
+
+def join_head(wav: np.ndarray) -> np.ndarray:
+    """A streamed first clause: its trailing silence cut to 20 ms with a fade, then JOIN_GAP_MS of silence."""
+    _, end = _edges(wav)
+    out = wav[:min(len(wav), end + int(0.02 * SAMPLE_RATE))].copy()
+    fade = min(len(out), int(JOIN_FADE_MS / 1000 * SAMPLE_RATE))
+    if fade:
+        out[-fade:] *= np.cos(np.linspace(0.0, np.pi / 2, fade, dtype=np.float32)) ** 2
+    return np.concatenate([out, np.zeros(int(JOIN_GAP_MS / 1000 * SAMPLE_RATE), dtype=np.float32)])
+
+
+def join_rest(wav: np.ndarray) -> np.ndarray:
+    """The rest of a streamed sentence: its leading silence cut to 10 ms with a fade in."""
+    start, _ = _edges(wav)
+    out = wav[max(0, start - int(0.01 * SAMPLE_RATE)):].copy()
+    fade = min(len(out), int(JOIN_FADE_MS / 1000 * SAMPLE_RATE))
+    if fade:
+        out[:fade] *= np.sin(np.linspace(0.0, np.pi / 2, fade, dtype=np.float32)) ** 2
+    return out
 
 
 def _build_vocos_24k():
@@ -109,8 +179,13 @@ class LuxTTSBackend(Backend):
 
     def __init__(self, checkpoint: str, ref_audio: Optional[str] = None, ref_text: Optional[str] = None,
                  device: str = "cuda:0", seed: Optional[int] = 1234, num_steps: int = 4,
-                 guidance_scale: float = 3.0, t_shift: float = 0.5, speed_scale: float = 1.15) -> None:
+                 guidance_scale: float = 3.0, t_shift: float = 0.5, speed_scale: float = 1.15,
+                 stream: Optional[bool] = None) -> None:
         super().__init__()
+        self.stream = lux_stream_setting() if stream is None else bool(stream)
+        # Wall seconds per mel frame the model processes (prompt plus line), from the lines made so far; the
+        # warm-up gives the first. None until then: no streaming before the speed is known.
+        self.frame_cost_s: Optional[float] = None
         self.checkpoint = str(checkpoint)
         self.ref_audio = ref_audio
         self.ref_text = ref_text or ""
@@ -249,6 +324,65 @@ class LuxTTSBackend(Backend):
         for text in ("Warming up.", "Hello there, how does this sound?"):
             self.say(text, lambda _wav: None)
 
+    # ---------------------------------------------------------------------------------------- generation
+
+    def _seed(self) -> None:
+        import torch
+        if self.seed is not None and self.seed >= 0:
+            torch.manual_seed(self.seed)
+
+    def _generate(self, ids: list[int]) -> np.ndarray:
+        """One piece of text (its token ids) to 24 kHz samples, and the cost per frame noted."""
+        import torch
+
+        t0 = time.perf_counter()
+        stream_ctx = torch.cuda.stream(self._hi_stream) if self._hi_stream is not None else contextlib.nullcontext()
+        with torch.inference_mode(), stream_ctx:
+            pred_features, _, _, _ = self.model.sample(
+                tokens=[ids],
+                prompt_tokens=self.prompt_tokens,
+                prompt_features=self.prompt_features,
+                prompt_features_lens=self.prompt_features_lens,
+                speed=self.speed_scale,
+                t_shift=self.t_shift,
+                duration="predict",
+                num_step=self.num_steps,
+                guidance_scale=self.guidance_scale,
+            )
+            wav_t = self.vocos.decode(pred_features.permute(0, 2, 1) / 0.1).squeeze(0).clamp(-1.0, 1.0)
+            if self.prompt_rms < self._target_rms:
+                wav_t = wav_t * (self.prompt_rms / self._target_rms)
+            wav = wav_t.detach().cpu().numpy().astype(np.float32, copy=False)
+        self._note_cost(int(pred_features.shape[1]), time.perf_counter() - t0)
+        return wav
+
+    def _note_cost(self, line_frames: int, seconds: float) -> None:
+        cost = seconds / max(1, self._prompt_frames() + line_frames)
+        self.frame_cost_s = cost if self.frame_cost_s is None else 0.7 * self.frame_cost_s + 0.3 * cost
+
+    def _prompt_frames(self) -> int:
+        return int(self.prompt_features_lens[0]) if self.prompt_features_lens is not None else 0
+
+    def _line_frames(self, n_tokens: int) -> int:
+        """Mel frames the model makes for `n_tokens` (ZipVoice's duration rule: the prompt's frames per token)."""
+        p, pt = self._prompt_frames(), max(1, len(self.prompt_tokens[0]) if self.prompt_tokens else 1)
+        return int(math.ceil(p / pt * n_tokens / self.speed_scale))
+
+    def plan_split(self, text: str, playback: float = 1.0, banked_s: float = 0.0):
+        """Where to split `text` for streaming, as (head, rest, head_ids, rest_ids), or None to make it whole.
+        The earliest clause split whose rest will be ready before the head (plus audio already queued) has
+        played, by the speed measured so far, with STREAM_MARGIN; a gap of up to STREAM_SLACK_S is let pass."""
+        if not self.stream or self.frame_cost_s is None:
+            return None
+        for i in clause_splits(text):
+            head, rest = split_at(text, i)
+            head_ids, rest_ids = self._text_to_ids(head), self._text_to_ids(rest)
+            head_s = self._line_frames(len(head_ids)) * HOP / SAMPLE_RATE / max(playback, 1e-3)
+            rest_s = self.frame_cost_s * (self._prompt_frames() + self._line_frames(len(rest_ids))) * STREAM_MARGIN
+            if rest_s <= head_s + banked_s + STREAM_SLACK_S:
+                return head, rest, head_ids, rest_ids
+        return None
+
     def say(self, text, emit, playback=1.0, banked_s=0.0, alive=None, max_wait_s=None):
         from .pacing import Cancelled
 
@@ -256,41 +390,37 @@ class LuxTTSBackend(Backend):
             if self.model is None or self.vocos is None:
                 threading.Thread(target=self.ensure_loaded, daemon=True).start()
                 raise RuntimeError("model not loaded")
-            if alive is not None and not alive():
-                raise Cancelled()
-            import torch
+            return self._say(text, emit, playback, banked_s, alive, Cancelled)
 
-            t0 = time.perf_counter()
-            if self.seed is not None and self.seed >= 0:
-                torch.manual_seed(self.seed)
-            toks = [self._text_to_ids(text)]
-            stream_ctx = torch.cuda.stream(self._hi_stream) if self._hi_stream is not None else contextlib.nullcontext()
-            with torch.inference_mode(), stream_ctx:
-                pred_features, _, _, _ = self.model.sample(
-                    tokens=toks,
-                    prompt_tokens=self.prompt_tokens,
-                    prompt_features=self.prompt_features,
-                    prompt_features_lens=self.prompt_features_lens,
-                    speed=self.speed_scale,
-                    t_shift=self.t_shift,
-                    duration="predict",
-                    num_step=self.num_steps,
-                    guidance_scale=self.guidance_scale,
-                )
-                wav_t = self.vocos.decode(pred_features.permute(0, 2, 1) / 0.1).squeeze(0).clamp(-1.0, 1.0)
-                if self.prompt_rms < self._target_rms:
-                    wav_t = wav_t * (self.prompt_rms / self._target_rms)
-                wav = wav_t.detach().cpu().numpy().astype(np.float32, copy=False)
+    def _say(self, text, emit, playback, banked_s, alive, cancelled):
+        """The line, whole or as its first clause and then the rest (plan_split). Each piece is sent as soon as
+        it is made, in order; the stats are the Python worker's usual ones plus "clauses" (1 or 2)."""
+        if alive is not None and not alive():
+            raise cancelled()
+        t0 = time.perf_counter()
+        plan = self.plan_split(text, playback, banked_s)
+        self._seed()
+        first_ms = None
+        total = 0
+        pieces = [plan[2], plan[3]] if plan else [self._text_to_ids(text)]
+        for index, ids in enumerate(pieces):
+            wav = self._generate(ids)
             if alive is not None and not alive():
-                raise Cancelled()
-            elapsed = time.perf_counter() - t0
+                raise cancelled()
+            if plan:
+                wav = join_head(wav) if index == 0 else join_rest(wav)
+            if first_ms is None:
+                first_ms = int((time.perf_counter() - t0) * 1000)
             emit(wav)
-            frames = max(1, int(round(len(wav) / SAMPLES_PER_FRAME)))
-            self.speed.add(frames, elapsed)
-            return {
-                "frames": frames,
-                "first_audio_ms": int(elapsed * 1000),
-                "first_frame_ms": int(elapsed * 1000),
-                "stopped": True,
-                "speed": frames / FRAME_RATE / max(elapsed, 1e-6),
-            }
+            total += len(wav)
+        elapsed = time.perf_counter() - t0
+        frames = max(1, int(round(total / SAMPLES_PER_FRAME)))
+        self.speed.add(frames, elapsed)
+        return {
+            "frames": frames,
+            "first_audio_ms": first_ms,
+            "first_frame_ms": first_ms,
+            "stopped": True,
+            "speed": frames / FRAME_RATE / max(elapsed, 1e-6),
+            "clauses": len(pieces),
+        }
