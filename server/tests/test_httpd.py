@@ -6,6 +6,7 @@ import struct
 import threading
 import time
 
+import numpy as np
 import pytest
 
 from kafkatts.backends import Backend, StubBackend
@@ -25,7 +26,7 @@ def no_logon_session(monkeypatch):
 def serve(tmp_path):
     servers = []
 
-    def start(backend: Backend, lexicon_text: str = "Louis = Louie\n", **service_options):
+    def start(backend: Backend, lexicon_text: str = "Yourname = Your Name\n", **service_options):
         path = tmp_path / "lexicon.txt"
         path.write_text(lexicon_text, encoding="utf-8")
         service = Service(backend, LexiconFile(path), **service_options)
@@ -100,14 +101,14 @@ def test_health_and_speak_stream(serve):
     port, service = serve(backend)
     status, headers, rest = read_response(request(port, "GET", "/health"))
     assert status == 200
-    sock = request(port, "POST", "/speak", {"text": "Hello Louis, this is a test.", "rate": 0})
+    sock = request(port, "POST", "/speak", {"text": "Hello Yourname, this is a test.", "rate": 0})
     status, headers, rest = read_response(sock)
     assert status == 200
     assert headers["x-sample-rate"] == "24000"
     frames, ended = parse_frames(read_all(sock, rest))
     assert ended and len(frames) > 2
     samples = sum(len(f) for f in frames) // 2
-    assert samples == pytest.approx(24000 * len("Hello Louie, this is a test.") / 14.0, rel=0.25)
+    assert samples == pytest.approx(24000 * len("Hello Your Name, this is a test.") / 14.0, rel=0.25)
     assert service.lines == 1
 
 
@@ -123,6 +124,59 @@ def test_rate_shortens_audio(serve):
         assert ended
         lengths[rate] = sum(len(f) for f in frames)
     assert lengths[10] == pytest.approx(lengths[0] / 2.5, rel=0.02)
+
+
+def test_long_audio_goes_out_as_frames_of_half_a_second():
+    pcm = (bytes(range(250)) * 1000)[:httpd.MAX_FRAME_BYTES * 5 // 2]  # two whole frames and half of one
+    body = httpd.frames(pcm) + httpd.END
+    frames, ended = parse_frames(body)
+    assert ended and b"".join(frames) == pcm
+    assert [len(f) for f in frames] == [httpd.MAX_FRAME_BYTES, httpd.MAX_FRAME_BYTES, len(pcm) - 2 * httpd.MAX_FRAME_BYTES]
+    assert httpd.frames(b"") == b""  # no samples, no frame: an empty one would end the line
+
+
+class WholeSentenceBackend(Backend):
+    """Says each sentence in one emit at the end, as an engine that cannot stream does (docs/ADD_AN_ENGINE.md)."""
+    name = "whole sentence"
+
+    def load(self) -> None:
+        pass
+
+    def say(self, text, emit, playback=1.0, banked_s=0.0, alive=None, max_wait_s=None) -> dict:
+        emit(np.full(3 * 24000, 0.25, dtype=np.float32))
+        return {"frames": 3 * 12, "first_audio_ms": 0, "stopped": True, "speed": 1.0}
+
+
+def test_a_sentence_said_at_once_is_sent_in_small_frames(serve):
+    # At SAPI's slowest rate a whole sentence said at once can pass the bridge's 4 MiB frame limit
+    # (bridge/src/client.rs MAX_FRAME): the worker splits it.
+    backend = WholeSentenceBackend()
+    backend.ensure_loaded(background=False)
+    port, _ = serve(backend)
+    sock = request(port, "POST", "/speak", {"text": "One sentence, said at once.", "rate": -10})
+    status, _, rest = read_response(sock)
+    frames, ended = parse_frames(read_all(sock, rest))
+    assert status == 200 and ended
+    assert max(len(f) for f in frames) <= httpd.MAX_FRAME_BYTES
+    assert sum(len(f) for f in frames) // 2 > 3 * 24000 * 2  # stretched to the slow rate, none lost
+
+
+def test_a_line_the_supervisor_cleaned_is_said_as_given(serve, monkeypatch):
+    """The supervisor applies the lexicon once for every voice and sends the line with "clean": true; the
+    worker then says it as given. A worker run on its own (no "clean") still cleans the line itself."""
+    backend = StubBackend(speed=50.0, first_delay=0.0)
+    backend.ensure_loaded(background=False)
+    port, service = serve(backend, "ty = thank you\n")
+    said = []
+    real = service.speak
+    monkeypatch.setattr(service, "speak", lambda *a, **k: said.append(real(*a, **k)["text"]) or {})
+    for body in ({"text": "ty |cffff0000all|r", "rate": 0},
+                 {"text": "ty all", "rate": 0, "clean": True},
+                 {"text": "ty all", "rate": 0, "clean": "yes"}):
+        sock = request(port, "POST", "/speak", body)
+        _, _, rest = read_response(sock)
+        assert parse_frames(read_all(sock, rest))[1]
+    assert said == ["thank you all", "ty all", "thank you all"]
 
 
 def test_empty_text_ends_at_once(serve):

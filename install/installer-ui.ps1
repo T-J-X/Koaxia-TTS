@@ -921,7 +921,11 @@ $xamlRaw = @'
             <Border Grid.Row="1" Style="{StaticResource KCard}" Padding="18,15" Margin="0,0,0,14">
               <StackPanel>
                 <TextBlock Text="YOUR NAME (HOW KAFKA GREETS YOU)" Style="{StaticResource KTextLabel}" Margin="2,0,0,5"/>
-                <TextBox x:Name="PlayerNameBox" Style="{StaticResource KInput}" Text="" Margin="0,0,0,4"/>
+                <Grid Margin="0,0,0,4">
+                  <TextBox x:Name="PlayerNameBox" Style="{StaticResource KInput}" Text=""/>
+                  <TextBlock x:Name="PlayerNameHint" Text="Your name" Style="{StaticResource KTextMeta}" FontSize="12" Margin="14,0,0,0"
+                             VerticalAlignment="Center" IsHitTestVisible="False"/>
+                </Grid>
                 <TextBlock Text="Used in voice tests and greetings; leave it empty and Kafka says Hi there. You can change it any time in the app." Style="{StaticResource KTextMeta}" FontSize="10" Margin="2,0,0,12"/>
 
                 <TextBlock Text="INSTALL FOLDER" Style="{StaticResource KTextLabel}" Margin="2,0,0,5"/>
@@ -2072,6 +2076,10 @@ $dot = [char]0x00B7
 (Find-El 'DiskLabel').Text = "Disk $drive $freeGB GB free  $dot  User: $(Get-PlayingUser)"
 (Find-El 'WowHintLabel').Text = $wowAddonHint
 (Find-El 'PlayerNameBox').Text = $PlayerName
+# The empty name box shows "Your name" until something is typed (no built-in or example name, owner 15 Dec).
+$syncNameHint = { (Find-El 'PlayerNameHint').Visibility = if ((Find-El 'PlayerNameBox').Text) { 'Collapsed' } else { 'Visible' } }
+(Find-El 'PlayerNameBox').Add_TextChanged($syncNameHint)
+& $syncNameHint
 (Find-El 'InstallDirBox').Text = $InstallDir
 
 (Find-El 'DragBar').Add_MouseLeftButtonDown({ try { $window.DragMove() } catch { } })

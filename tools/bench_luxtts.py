@@ -39,7 +39,8 @@ def main(argv=None) -> int:
     from kafkatts.luxtts import LuxTTSBackend
 
     backend = LuxTTSBackend(str(args.checkpoint), ref_audio=str(args.ref_audio),
-                            ref_text=args.ref_text.read_text(encoding="utf-8").strip(), device=args.device)
+                            ref_text=args.ref_text.read_text(encoding="utf-8").strip(), device=args.device,
+                            stream=False)  # whole sentences, as the Rust engine it is compared with makes them
     t = time.perf_counter()
     backend.load()
     load_ms = (time.perf_counter() - t) * 1000

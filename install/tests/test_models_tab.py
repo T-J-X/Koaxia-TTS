@@ -274,7 +274,7 @@ $lines | ConvertTo-Json -Compress
         assert line.startswith("Hi Tyr'ael, ")
     assert "less than a minute" in loading
     assert "about 2 minutes" in retry
-    assert empty == "Louie"
+    assert empty == ""
     assert long_len == 24
 
 

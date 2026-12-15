@@ -18,6 +18,10 @@ pub const ENABLE_ENV: &str = "KAFKA_TTS_ENABLE_ENGINES";
 /// Ids an engine cannot take: the curated models' ids and backends, and the Hugging Face prefix.
 const RESERVED: [&str; 7] = ["hf", "luxtts", "piper", "qwen", "qwen-0.6b", "qwen-1.7b", "stub"];
 
+/// What `"text_rules"` may name (`TEXT_RULES` in engines.py and textnorm.py). The worker applies them; the
+/// supervisor only checks them, so both supervisors list the same engines.
+const TEXT_RULES: [&str; 3] = ["initials", "plain_punctuation", "split_at_periods"];
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Engine {
     pub id: String,
@@ -127,6 +131,22 @@ pub fn parse_engine(folder: &Path, raw: &Value, enabled_by_env: &HashSet<String>
         Some(Value::Bool(b)) => *b,
         Some(_) => return Err("enabled must be true or false".into()),
     };
+    let rules_ok = match raw.get("text_rules") {
+        None => true,
+        Some(Value::Array(rules)) => rules
+            .iter()
+            .all(|r| r.as_str().is_some_and(|r| TEXT_RULES.contains(&r))),
+        Some(_) => false,
+    };
+    if !rules_ok {
+        return Err(format!("text_rules must be a list of: {}", TEXT_RULES.join(", ")));
+    }
+    if !matches!(text(raw, "prosody", Some("clone"))?.as_str(), "clone" | "plain") {
+        return Err("prosody must be clone or plain".into());
+    }
+    if let Some(lexicon) = raw.get("lexicon") {
+        relative_files(&serde_json::json!({ "lexicon": [lexicon] }), "lexicon")?;
+    }
     Ok(Engine {
         enabled: enabled || enabled_by_env.contains(&id),
         name: text(raw, "name", None)?,
@@ -243,12 +263,33 @@ mod tests {
         write_engine(&tmp, "f", &good(json!({"paths": ["../outside"]})));
         write_engine(&tmp, "g", &good(json!({})));
         write_engine(&tmp, "h", &good(json!({"id": "other", "vram_gb": -1})));
+        write_engine(
+            &tmp,
+            "i",
+            &good(json!({"id": "i", "text_rules": ["initials", "shout"]})),
+        );
+        write_engine(&tmp, "j", &good(json!({"id": "j", "prosody": "loud"})));
+        write_engine(&tmp, "k", &good(json!({"id": "k", "lexicon": "../lexicon.txt"})));
+        write_engine(
+            &tmp,
+            "l",
+            &good(
+                json!({"id": "l", "text_rules": ["initials", "plain_punctuation", "split_at_periods"],
+                         "prosody": "plain", "lexicon": "words.txt", "enabled": true}),
+            ),
+        );
         let mut warnings = Vec::new();
         let all = all_engines(&tmp, &HashSet::new(), &mut |w| warnings.push(w));
         fs::remove_dir_all(&tmp).unwrap();
-        assert_eq!(all.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["demo"]);
+        assert_eq!(all.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["demo", "l"]);
         assert_eq!((all[0].badge.as_str(), all[0].enabled), ("ADDED ENGINE", true));
-        assert_eq!(warnings.len(), 7, "{warnings:#?}");
+        assert_eq!(warnings.len(), 10, "{warnings:#?}");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("text_rules must be a list of: initials, plain_punctuation, split_at_periods"))
+        );
+        assert!(warnings.iter().any(|w| w.contains("prosody must be clone or plain")));
         assert!(warnings.iter().any(|w| w.contains("id \"demo\" is taken")));
         assert!(
             warnings

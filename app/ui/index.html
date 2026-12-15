@@ -65,13 +65,13 @@
     <div class="toolbar">
       <div class="capsule" role="tablist" aria-label="Sections" id="tabbar">
         <button type="button" class="tab" role="tab" id="tab-voice" data-tab="voice" aria-controls="panel-voice" aria-selected="true" aria-keyshortcuts="Control+1" title="Voice (Ctrl+1)">Voice</button>
-        <button type="button" class="tab" role="tab" id="tab-wow" data-tab="wow" aria-controls="panel-wow" aria-selected="false" aria-keyshortcuts="Control+2" tabindex="-1" title="WoW Setup (Ctrl+2)">WoW</button>
-        <button type="button" class="tab" role="tab" id="tab-health" data-tab="health" aria-controls="panel-health" aria-selected="false" aria-keyshortcuts="Control+3" tabindex="-1" title="Bridge &amp; Health (Ctrl+3)">Health</button>
-        <button type="button" class="tab" role="tab" id="tab-models" data-tab="models" aria-controls="panel-models" aria-selected="false" aria-keyshortcuts="Control+4" tabindex="-1" title="Voice Model Swapper (Ctrl+4)">Models</button>
+        <button type="button" class="tab" role="tab" id="tab-wow" data-tab="wow" aria-controls="panel-wow" aria-selected="false" aria-keyshortcuts="Control+2" tabindex="-1" title="WoW setup (Ctrl+2)">WoW</button>
+        <button type="button" class="tab" role="tab" id="tab-health" data-tab="health" aria-controls="panel-health" aria-selected="false" aria-keyshortcuts="Control+3" tabindex="-1" title="Bridge &amp; health (Ctrl+3)">Health</button>
+        <button type="button" class="tab" role="tab" id="tab-models" data-tab="models" aria-controls="panel-models" aria-selected="false" aria-keyshortcuts="Control+4" tabindex="-1" title="Voice model swapper (Ctrl+4)">Models</button>
       </div>
       <div class="capsule util-capsule" id="util-capsule">
         <label class="k-label" for="player-name">Name</label>
-        <input class="field field-sm" id="player-name" type="text" maxlength="40" autocomplete="off" spellcheck="false"
+        <input class="field field-sm" id="player-name" type="text" maxlength="40" autocomplete="off" spellcheck="false" placeholder="Your name"
                aria-describedby="player-name-hint" title="Your name as Kafka should say it (spell it the way it sounds). Press Enter to save.">
         <span class="sr-only" id="player-name-hint" hidden>Your name as Kafka should say it, spelled the way it sounds. Press Enter to save.</span>
         <svg class="name-saved" id="name-saved" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5,8.5 L6.5,11.5 L12.5,4.5"/></svg>
@@ -115,8 +115,9 @@
   </main>
 
   <!-- Drag the window here: the caption and version left, the window buttons right (over Kafka's art). After the
-       column in the markup so that keyboard focus starts in the tab bar, not on a window button. -->
-  <div class="drag-bar" id="drag-bar" data-tauri-drag-region>
+       column in the markup so that keyboard focus starts in the tab bar, not on a window button. A landmark, so
+       a screen reader's landmark list reaches the window buttons and the live CPU and GPU too. -->
+  <div class="drag-bar" id="drag-bar" role="banner" aria-label="Window" data-tauri-drag-region>
     <span class="k-label" id="studio-caption" data-tauri-drag-region>Voice</span>
     <!-- C5 fills this: live CPU, GPU and the loaded model, on every tab (docs/PHASE2_DECISIONS.md). -->
     <div class="sys-stats k-meta" id="sys-stats" role="group" aria-label="CPU, GPU and the loaded model"></div>
