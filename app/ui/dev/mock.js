@@ -39,8 +39,8 @@ const APP_INFO = {
   author: 'TJX',
   github: 'https://github.com/T-J-X/True-Kafka-TTS',
   app_version: '0.1.0',
-  kit_tag: 'kit-v0.12.2',
-  kit_version: 'Alpha 0.12.2',
+  kit_tag: 'kit-v0.13.0',
+  kit_version: 'Alpha 0.13.0',
   port: 41729,
   data_dir: '%LOCALAPPDATA%\\KafkaTTS',
 };
@@ -299,14 +299,14 @@ const ANSWERS = {
       return { channel: ch, banner: manual ? banner : null, available: null, tooltip, installed: APP_INFO.kit_version, failed: true };
     }
     if (mode === 'ready') {
-      const tag = 'kit-v0.13.0';
+      const tag = 'kit-v0.13.1';
       const show = manual || dismissed !== tag;
       const banner = {
         state: 'ready',
-        title: 'Update ready  ·  Alpha 0.13.0',
+        title: 'Update ready  ·  Alpha 0.13.1',
         desc: `You have ${APP_INFO.kit_version}. A fast update from the ${ch} channel keeps your voice model and settings.`,
       };
-      return { channel: ch, banner: show ? banner : null, available: tag, tooltip: 'Update ready: Alpha 0.13.0 (click to see it)', installed: APP_INFO.kit_version, failed: false };
+      return { channel: ch, banner: show ? banner : null, available: tag, tooltip: 'Update ready: Alpha 0.13.1 (click to see it)', installed: APP_INFO.kit_version, failed: false };
     }
     const banner = { state: 'current', title: `Up to date  ·  ${APP_INFO.kit_version}`, desc: `Nothing newer is ready on the ${ch} channel.` };
     return { channel: ch, banner: manual ? banner : null, available: null, tooltip, installed: APP_INFO.kit_version, failed: false };

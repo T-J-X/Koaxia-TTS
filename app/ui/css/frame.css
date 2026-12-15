@@ -217,6 +217,8 @@ body.is-starting-server .state-dot { background: var(--state-amber); box-shadow:
 .name-saved.is-on { opacity: 1; }
 /* With no server the button starts one, and only then does it carry a colour (amber: this needs doing). */
 #btn-server.is-start { color: var(--amber); }
+/* Restart and Start take the same room, so the toolbar does not move when the server stops. */
+#btn-server { min-width: 76px; }
 .tab {
   height: 28px; padding: 0 14px;
   border: 1px solid transparent; border-radius: 14px;
@@ -224,6 +226,8 @@ body.is-starting-server .state-dot { background: var(--state-amber); box-shadow:
   color: var(--muted);
   font: 700 12px/1 var(--display); letter-spacing: 0.02em;
 }
+/* Up and Esc work in the Voice tab's composer only. */
+body:not([data-tab="voice"]) .footer-keys { visibility: hidden; }
 .tab:hover { color: var(--text); background-color: rgba(147, 160, 188, 0.12); }
 .tab:active { transform: translateY(1px); }
 .tab[aria-selected="true"] {

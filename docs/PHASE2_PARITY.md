@@ -92,12 +92,12 @@ Each fix is re-checked here when it lands.
 | Bug 8 (browser keys and menu) | C8 | fix | Closed: #42 merged at `3e73427`. Browser keys off in both windows; no browser menu but in text fields (Cut, Copy, Paste). Live check 16 |
 | #34's shadow, corner check, idle check, conflict | C3, in #34 | fix | Closed: #34 merged (`ced0ca7` after the rewrite). The hairline is WPF's `#483EE6FF` exactly; the shadow is as close to WPF's as the 12 px margin allows (accepted); the corner check samples along each visible corner's curve; idle CPU transparent at most opaque plus one point |
 | #25's items | C4, before merge | fix | 57fdb43: the GPU tier's words when offline, a failed re-check resets rows, one Kafka Doctor launcher, the real port. "NVIDIA GPU" stays (accepted: the GPU voice is CUDA-only, as in WPF) |
-| C6's items | C6, in #36 | fix | #36 merged (`ddb4db3`). The updater re-audit (C8) found the banner line cut to half its words, a stale tooltip after Download update, Download re-enabled after 30 s (a second installer could race the first), no `CREATE_NEW_CONSOLE` for the update shell, a 45 s budget per phase not overall, and a tray check stuck if the page fails to boot: all fixed in #53, code checked, waiting to merge |
+| C6's items | C6, in #36 | fix | #36 merged (`ddb4db3`). The updater re-audit (C8) found the banner line cut to half its words, a stale tooltip after Download update, Download re-enabled after 30 s (a second installer could race the first), no `CREATE_NEW_CONSOLE` for the update shell, a 45 s budget per phase not overall, and a tray check stuck if the page fails to boot: all fixed in #53, code checked. Closed: #53 merged at `46dc69c` |
 | `PlayerName` default `Louie` | C3 | accepted change: no default ("Hi there", "You"); the HKLM fallback when HKCU is blank stays a gap to fix | Closed: #50 (`eb9fec7`), HKCU then HKLM, skipping blanks |
 | Remove's inline "Delete files?" | C5 | accepted if it is an explicit second click, reachable by keyboard and announced | #44: met |
 | Rest glow 0.35 and rim light 0.30 | C7 | accepted, with the owner's legibility change (threads 0.75 at rest) | - |
 | C6's ready banner sentence | C6 | keeps the WPF wording | Done in #36; #53 lets it wrap to two lines so it is read whole |
-| WebView2 memory while hidden (about 450 to 480 MB) | C2, follow-up | not a WPF gap: invisible and `TrySuspend` on hide, the window closed after about 5 minutes hidden, with numbers | pending |
+| WebView2 memory while hidden (about 450 to 480 MB) | C2, follow-up | not a WPF gap: invisible and `TrySuspend` on hide, the window closed after about 5 minutes hidden, with numbers | Closed: #51 merged at `f120dfd` (0 WebView2 processes after 5 minutes in the tray; exe 38 MB, reopens in 1.1 s) |
 
 ### Accepted changes (decided, not gaps)
 
