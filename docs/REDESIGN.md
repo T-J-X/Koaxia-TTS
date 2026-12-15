@@ -84,7 +84,8 @@ These change:
 - the name.
 
 These do not change: the server API, `guard.py`, the SAPI voice, the lexicon, model handling, and every rule in
-`AGENTS.md`. The app stays at 1224 x 700 with no framework or bundler. It keeps one WebGL context, and nothing
+`AGENTS.md`. The window stays 1224 x 700, with the 1200 x 676 shell inside its 12 px clear margin (the renders
+show the window scaled by about 0.936), and there is no framework or bundler. It keeps one WebGL context, and nothing
 moves while it is hidden. The redesign builds on Alpha 0.13.2: the tray says "TTS server", and the tab headers
 from 0.13.2 stay.
 
@@ -109,7 +110,7 @@ On `:root` in `kit.css`. Each ratio is measured on the base `#080A1A`, then on t
 | `--amber` | `#FFB84D` | loading, Piper | 11.4 / 10.9 |
 | `--red` | `#FF5C77` | offline, auto-wake | 6.6 / 6.3 |
 | action glass | `rgb(140 86 246 / .46)` to `rgb(82 112 250 / .46)` | primary buttons, tinted Liquid Glass | white on it: 5.1 to 7.8 measured |
-| holo badge | foil gradient, text `#140A26` | version only | 8.4 minimum |
+| holo badge | foil gradient, text `#140A26` | version only | 7.1 minimum (the `#A98BFF` stop) |
 
 Roles: violet-to-blue Liquid Glass is action, blue is information, purple is air, and magenta is Kafka.
 
@@ -118,7 +119,8 @@ input well is `#05060F` at 55%; the rail and the toast are at 50 to 72%.
 
 ### Type
 
-The fonts ship as local woff2 files in `app/ui/fonts/`. All three are OFL and subset to Latin, about 180 KB in all.
+The fonts ship as local woff2 files in `install/assets/fonts/` (listed in `app/shell/ui-assets.txt`), with their OFL
+texts. All three are subset to Latin, about 140 KB in all. The WPF installer cannot use woff2: D5 adds TTF copies.
 
 - **Sora 600** for display: tab headings at 34 px and -0.02 em, card and dialog titles at 16 to 18 px.
 - **Geist 400, 500 and 600** for the UI: body 15 px, controls 14 px, details 13 px, rail labels and meta 12 px.
@@ -155,7 +157,6 @@ See `window-ready-voice.webp` and `stage.css` (`.edge`).
 - The window is already transparent, with no decorations and no shadow (`tauri.conf.json`).
   - Content: one layer with a 14 px radius, no stroke and no inner panel, inside a 24 px clear margin that
     carries the drop shadow `0 30px 80px -10px rgba(0,0,0,.75)`.
-  - Maximised or snapped: the margin, radius and shadow go to 0.
 - **Neon edge light.** It is static and never animated.
   - Inset glows with a 120 to 160 px falloff: magenta on the left, blue on the right, purple along the bottom.
   - Four corner pools hold the richest light.
@@ -263,14 +264,17 @@ Covers the rail, toast, popovers, the tray and the installer card.
 
 All are full-bleed, cover and centred:
 
-| Where | Scene |
-| :-- | :-- |
-| Voice | the studio microphone (`mic`) |
-| WoW | the gaming chair (`finger`) |
-| Health | the clinic (`exam`) |
-| Models | the runway (`runway`) |
-| Installer setup and installing | the walk (`walk`) |
-| Download | the balcony (`balcony`), anchored right so she sits fully in frame beside the card |
+| Where | Scene | App scene id (`app/ui/heroes/<id>.json`) |
+| :-- | :-- | :-- |
+| Voice | the studio microphone (`kafka_hero_lace_mic`) | `studio` |
+| WoW | the gaming chair (`kafka_hero_lace_finger`) | `studio_wow` |
+| Health | the clinic (`kafka_hero_lace_exam`) | `studio_health` |
+| Models | the runway (`kafka_hero_lace_runway`) | `studio_models` |
+| Installer setup and installing | the walk (`kafka_hero_lace_walk`) | `install` |
+| Download | the balcony (`kafka_hero_lace_balcony`), anchored right so she sits fully in frame beside the card | `install_alt1` (replaces `download`, the desk) |
+
+Moving the download screen from the desk to the balcony also changes `download.json`, the HERO block's
+`$HeroSpec` and `get-kafka.ps1`'s fetch list (`install/tests/test_ui_design.py`); that is D5's.
 
 The desk scene and `kafka_download_hero.jpg` are not used.
 
@@ -333,7 +337,10 @@ The rail tabs themselves stay static.
 
 ## 7. Tabs
 
-The renders are `window-ready-<tab>.webp`. Each tab keeps today's features and commands; only the look changes.
+The renders are `window-ready-<tab>.webp`. Each tab keeps today's features and commands; only the look changes,
+with one exception the owner must rule on: the Health "TTS server engine" switch and the Settings "Server engine"
+row are new (no command sets `ServerEngine` today; it is only read), so they wait for that ruling (section 15).
+The tab headings stay as 0.13.2 has them.
 
 - **Voice**
   - The heading, then the greeting line: "Hi there" when the Name is empty, or "Hi <name>".
@@ -393,15 +400,19 @@ See `update-states.webp` and `window-update-voice.webp`.
 
 - **The pill.** A glass pill by the window controls opens the toast.
   - **Idle:** "Update ready: 0.13.x".
-  - **Downloading:** the pill fills with the liquid fill (`stage.css`) and reads "Downloading 0.13.x … 64%".
-  - **Downloaded:** it becomes a tinted Liquid Glass button, "Restart to update".
-- **The toast.** Glass with dimension slices. It opens on the left of the stage, clear of her face.
+  - **Downloading** and **Downloaded** need data the app does not have today: Download update starts
+    `get-kafka.ps1` in its own console window (`commands/update.rs`), with no progress back. Until a ruling adds
+    progress reporting (a new feature for D4), the first build shows the toast's ready state only. When progress
+    exists: the pill fills with the liquid fill (`stage.css`), then becomes a tinted Liquid Glass button,
+    "Restart to update".
+- **The toast.** Tinted glass with no backdrop (its Liquid Glass button must refract the stage itself), 460 px
+  wide at the column's top-left (left 118 px, top 72 px), clear of her face.
   - It shows the logo lockup, the title, "You have Alpha 0.13.0. A fast update from the alpha channel keeps
     your voice model and settings.", the channel, Later, and the primary action.
   - The toast's bar uses the same liquid fill.
 - **Liquid fill.** A glossy surface line and a deep violet-to-blue body. A slow shimmer passes over it. The
   leading edge is two waves moving at different speeds, so the front keeps changing shape.
-  - It pauses under `html.kx-paused` and is still under reduced motion.
+  - It pauses with the page (`body.is-asleep`, set by `main.js` `wake()`) and is still under reduced motion.
 
 ## 10. Tray
 
@@ -431,7 +442,7 @@ See `logo-sheet.webp` and `docs/design/brand/`.
 - The K breaks out of the orb and runs a quantum animation:
   - echoes, slices and a sweep on a 12 s cycle;
   - the orbit dots, in CSS;
-  - all paused by `html.kx-paused` and still under reduced motion.
+  - all paused with the page (`body.is-asleep`) and still under reduced motion.
 - The K source was upscaled 4x from the TJX artwork with Real-ESRGAN (the anime model), then rebuilt at 2x
   (518 x 564 px). It stays crisp up to a 512 px mark.
 
@@ -445,8 +456,10 @@ See `logo-sheet.webp` and `docs/design/brand/`.
 
 ### Files
 
-- `koaxia-symbols-quantum.svg` is the drop-in sprite with the final quantum animation. Inline it once in
-  `index.html` and `tray.html`, and refer to its symbols with `<use>`.
+- `koaxia-symbols-quantum.svg` is the sprite with the final quantum animation. Do not inline it in the app's pages:
+  it carries `style` attributes and a `<style>` block, which the app's CSP (`style-src 'self'`) blocks inline. The
+  app shows it as images instead: `install/assets/koaxia_lockup.svg` (the lockup without its TTS, viewBox cropped)
+  and `koaxia_mark.svg` (the small mark), each the sprite plus one `<use>`.
 - It holds `koaxia-mark`, `koaxia-mark-ui`, `koaxia-mark-small`, `koaxia-mark-16`, `koaxia-lockup` and
   `koaxia-lockup-pill`. Every internal id is prefixed `kx-`.
 - `koaxia-symbols.svg` is the same set without the animation.
@@ -538,8 +551,8 @@ violet to blue (HSV, beyond radius 192). Her face and buckles are untouched.
 
 - At rest only two things move: the logo's orbit dots and K animation, and the "BY TJX" burst. Both are CSS,
   and neither sits under glass blur.
-- The holo badge and the liquid fill move only while shown. They pause under `html.kx-paused`, which is set on
-  hide and minimise.
+- The holo badge (always in the top bar) and the liquid fill move only while the window is shown. They pause with
+  `body.is-asleep`, which `main.js` `wake()` sets on hide and minimise.
 
 ### Hidden and minimised
 
@@ -599,18 +612,30 @@ These are for the owner. The Manager asks.
    - Recommended: restyle the WPF screens to this design with pre-rendered art (a static blurred copy of the
      scene behind the card), keep the logic, and animate the liquid fill in WPF.
    - A web-based installer would need a new bootstrap exe.
-   - The `KIT`/`HERO` blocks shared with `helper-ui.ps1` either move together or the test is narrowed. The
+   - The `KIT`/`HERO` blocks shared with `helper-ui.ps1` move together (an owner rule with no exceptions); narrowing
+     `test_ui_design.py` instead is a question for the owner, not an option for a build session. The
      owner's 2026-12-15 decision already retires them as the look reference.
 5. **"Hide hero art when sharing my screen".** Windows has no reliable event for "the screen is being
    captured".
    - Recommended: a manual Streamer mode switch, plus automatic hiding while a known capture app runs (OBS,
      for example).
    - `SetWindowDisplayAffinity` would hide the whole window instead, which is not what is wanted.
+6. **The TTS server engine switch.** Showing R1's Rust supervisor to players (Health's Python / Rust switch, and
+   the Settings row) is not an owner decision yet, and no command sets `ServerEngine` today. If the owner says
+   yes: a command, the HKCU write, mock answers for every state and a Rust review, in D3.
+7. **A still stage at rest.** This design stops the stage when nothing is speaking, and drops the baseline's
+   parallax, camera drift, near motes, the exam heartbeat and the frosted column's blur. The 2026-12-14
+   decision has the stage render at the screen's refresh rate at rest. The owner picks one; D2 follows it.
+8. **Update download progress.** The pill's liquid fill needs progress the app does not get today (section 9).
 
 ## 16. Build plan
 
-One new work session per cluster (`AGENTS.md`), merged into the phase branch. The estimates are rough, in
-session-days of build work, including reviews.
+One new work session per cluster (`docs/PHASE2_DECISIONS.md`), merged into the phase branch. The estimates are
+rough, in session-days of build work, including reviews.
+
+**Status (2026-12-15).** The owner asked for a test build the same day, so PR #92 lands a first pass of D1, D3
+and D4's tray in one go: the kit, the frame (rail, top bar, Settings, footer, toast), the four tabs and the tray
+flyout, look only. What it leaves is listed in the PR; the clusters below finish the rest.
 
 | Cluster | Scope | Depends on | Estimate |
 | :-- | :-- | :-- | :-- |
@@ -622,19 +647,27 @@ session-days of build work, including reviews.
 | D6 Rename and icon | Product name, exe, `.ico`, README, READ ME FIRST, Setup Guide, kit text; SAPI and settings unchanged | D1, D5 | 1 |
 | D7 Review | Contrast over the live stage, keyboard, reduced motion, forced colours, GPU and frame-time numbers, the owner's live check list | all | 0.75 |
 
-**Order.**
-1. D1 lands first and alone: it owns the shared files (`index.html`, `frame.css`, `kit.css`, `main.js`).
-2. D5 can start at once.
-3. D2, D3 and D4 run in parallel after D1, then D6, then D7.
-4. In total about 8.5 session-days, or about 4 days with two or three sessions at a time.
+**Order.** The owner's cap is two working sessions besides the orchestrator (2026-12-14), so in pairs:
+1. D1 (with the first-pass build above) and D5.
+2. D2 and D3.
+3. D4 (update progress needs a ruling first) and D6. D6 is bigger than its name: "True Kafka TTS.exe" and the
+   window title "True Kafka TTS by TJX" are hard-coded in about 22 files (the installer, `get-kafka.ps1`,
+   `kafka_tray.py`, `server/kafka_server.py`, `app/core/src/launch.rs`, `tools/kit.py`, both workflows), and the
+   installer must still find the old names.
+4. D7.
+In total about 8.5 session-days, or about 5 days in pairs. D1's rewrite of the shared files goes beyond the
+"small changes" `AGENTS.md` allows them; the owner's same-day build request is that permission, recorded by the
+Manager.
 
 **Every UI cluster** uses `kafka-ui-review` with `design-critique` and `accessibility-review`, compares
 `tools/shot_app.js` renders against `docs/design/shots/`, and runs `kafka-cluster-finish`.
 
-**Rust work** follows the Rust skills in `SKILLS.md`:
-- the HKCU hero-art setting, the capture detection, the art-pack folder and the rename in `app/shell`;
-- `kafka-rust-app` first, `kafka-rust-review` before a PR leaves draft, and `kafka-windows-ci` for
-  `cfg(windows)` code.
+**Rust work** follows the Rust skills in `SKILLS.md` and `AGENTS.md`:
+- the HKCU hero-art setting, the capture detection, the art-pack folder (served as `blob:` URLs from a command,
+  so the CSP does not change) and the rename in `app/shell`;
+- `kafka-rust-app` first; the Rust CLI Skills by kind of work (`rust-filesystem`, `rust-io`, `rust-processes`,
+  `rust-testing`); `kafka-rust-review`, `code-review`, `simplify` and a separate Rust review agent before a PR
+  leaves draft; `kafka-windows-ci` for `cfg(windows)` code.
 
 **Live checks the owner runs** (only they can):
 - the window edge and the clear margin on Windows 11;
