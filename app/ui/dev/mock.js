@@ -46,7 +46,7 @@ const APP_INFO = {
 };
 
 // The registry as the preview has it.
-const registry = { playerName: 'Arthas', voiceName: 'Spoken Players Kafka', tokenKey: 'SpokenPlayers_kafka' };
+const registry = { playerName: '', voiceName: 'Spoken Players Kafka', tokenKey: 'SpokenPlayers_kafka' };
 
 // What the footer says in each state (what core's bridge_summary reads from bridge.log).
 const BRIDGE = {

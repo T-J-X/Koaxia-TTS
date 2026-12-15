@@ -438,8 +438,10 @@ async function main() {
   async function voiceScenes(page, state, label) {
     const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
     const name = await page.inputValue('#player-name');
-    check(name === 'Arthas', `the name field shows "${name}", not the saved name`);
-    check((await page.textContent('#greeting-text')).startsWith('Hi Arthas,'), 'the greeting does not say the saved name');
+    // No name saved (no built-in or example name, owner 15 Dec): the field is empty and shows its placeholder.
+    check(name === '', `the name field shows "${name}" with no name saved`);
+    check((await page.getAttribute('#player-name', 'placeholder')) === 'Your name', 'the empty name field has no "Your name" placeholder');
+    check((await page.textContent('#greeting-text')).startsWith('Hi there,'), 'the greeting does not say "Hi there" with no name saved');
     // The chat opens with Kafka's first line, as the WPF app does.
     check((await page.$$('.bubble.is-intro')).length === 1, 'the chat does not open with Kafka\'s first line');
     check(!(await page.isVisible('#chat-empty')), 'the empty hint shows over Kafka\'s first line');
