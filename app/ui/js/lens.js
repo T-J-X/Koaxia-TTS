@@ -8,7 +8,7 @@
 // stage found software rendering) there is no lens.
 
 // The rail's tabs are watched too: CSS gives only the open one (and an open Settings button) the lens.
-const SELECTOR = '.btn-primary, .btn-ghost, .btn-accent, .tab, .rail-btn, .stop-btn';
+const SELECTOR = '.btn-primary, .btn-ghost, .btn-accent, .tab, .rail-btn';
 const NS = 'http://www.w3.org/2000/svg';
 const cache = new Map();
 let defs = null;

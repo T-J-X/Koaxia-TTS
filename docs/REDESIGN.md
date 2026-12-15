@@ -354,8 +354,10 @@ The tab headings stay as 0.13.2 has them.
   - The chat log. Its header line holds "Ready through 'Spoken Players Kafka'" on the left, and on the right
     the line counts in faint mono ("Qwen 37 · Piper 4 · Cache 5", today's `stats_line`), then Clear.
   - Quick-test chips: Raid callout, Thunderfury, Pull timer, Guild whisper.
-  - The 66 px dock: the input ("Type a line for Kafka to say, then press Enter"), the waveform line, Stop,
-    and the 50 px Speak button.
+  - The message bar: one 60 px glass bar that is itself the text field (no box inside it; its rim lights blue
+    while it has the keyboard), with one action at its right end: Speak (violet-blue Liquid Glass), or, while
+    she talks, Stop in its place with her live level as five small bars (magenta Kafka, amber Piper, red
+    auto-wake). No separate Stop circle and no line under the input (owner: both looked wrong).
   - The key hints sit inside the input, at its right end, only while it is focused and empty: "↑ History"
     and "Esc Stop" as small keycaps. Nothing sits under the dock.
 - **WoW**

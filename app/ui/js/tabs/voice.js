@@ -89,9 +89,11 @@ export function mount(panel, frameApi) {
     class: 'composer-input', id: 'speak-input', type: 'text', maxLength: 2000, autocomplete: 'off', spellcheck: false,
     placeholder: 'Type a line for Kafka to say, then press Enter', ariaKeyshortcuts: 'Enter ArrowUp ArrowDown Escape',
   });
+  // Stop takes Speak's place while she talks (one action at a time in the bar): a pill with her live level in it.
   el.stop = make('button', {
-    type: 'button', class: 'icon-btn icon-btn-close stop-btn', id: 'btn-stop', disabled: true, ariaLabel: 'Stop speaking',
-    ariaKeyshortcuts: 'Escape', title: 'Stop speaking (Esc)', html: '<svg viewBox="0 0 10 10" aria-hidden="true"><rect width="10" height="10" rx="2" fill="currentColor"/></svg>',
+    type: 'button', class: 'btn btn-ghost stop-btn', id: 'btn-stop', disabled: true, ariaLabel: 'Stop speaking',
+    ariaKeyshortcuts: 'Escape', title: 'Stop speaking (Esc)',
+    html: '<span class="level" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span>Stop</span>',
   });
   el.speak = make('button', { type: 'button', class: 'btn btn-primary speak-btn', id: 'btn-speak', title: 'Speak this line (Enter)', html: `${PLAY_ICON}<span>Speak</span>` });
 
@@ -121,17 +123,8 @@ export function mount(panel, frameApi) {
       make('label', { class: 'sr-only', for: 'speak-input', text: 'A line for Kafka to say' }),
       make('div', { class: 'dock-field' }, el.input, keys), el.stop, el.speak),
   );
-  // Her voice as a live line along the dock's lower edge: drawn from the voice level the page already gets
-  // (about 15 a second, 'kafka:voice'), only while she speaks; flat and faint at rest.
-  el.wave = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  el.wave.setAttribute('class', 'dock-wave');
-  el.wave.setAttribute('viewBox', '0 0 240 12');
-  el.wave.setAttribute('preserveAspectRatio', 'none');
-  el.wave.setAttribute('aria-hidden', 'true');
-  el.wavePath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  el.wavePath.setAttribute('d', 'M0 6H240');
-  el.wave.append(el.wavePath);
-  el.dock.append(el.wave);
+  // While she speaks, Speak hands its place to Stop; the keyboard follows if it was on Speak.
+  el.levelBars = [...el.stop.querySelectorAll('.level i')];
 
   el.greet.addEventListener('click', playGreeting);
   el.speak.addEventListener('click', sendInput);
@@ -161,7 +154,7 @@ export function mount(panel, frameApi) {
     const settings = document.getElementById('btn-settings');
     if (settings) settings.click();
   });
-  window.addEventListener('kafka:voice', (e) => drawWave(e.detail));
+  window.addEventListener('kafka:voice', (e) => showLevel(e.detail));
   listen('voice://level', onLevel);
   listen('voice://done', onDone);
   // Kafka's first line, as the WPF app opens (helper-ui.ps1, after the window's start).
@@ -208,7 +201,9 @@ export async function speakLine(line) {
 
   const mine = { id: null, reply };
   current = mine;
+  const hadSpeak = document.activeElement === el.speak;
   el.stop.disabled = false;
+  if (hadSpeak) el.stop.focus();
   tellFrame(true, 0.1);
   try {
     const { id } = await api.call('speak', { text });
@@ -271,29 +266,14 @@ function stop() {
   api.call('stop_speaking').catch((err) => console.warn('stop_speaking', err));
 }
 
-// The live line: the last 24 levels, newest on the right, as a soft wave around the middle.
-const waveLevels = [];
-let wavePhase = 0;
-function drawWave({ speaking, level }) {
-  if (!speaking) {
-    waveLevels.length = 0;
-    el.wavePath.setAttribute('d', 'M0 6H240');
-    el.dock.classList.remove('is-speaking');
-    return;
-  }
-  el.dock.classList.add('is-speaking');
-  waveLevels.push(Math.max(0, Math.min(1, Number(level) || 0)));
-  if (waveLevels.length > 24) waveLevels.shift();
-  wavePhase += 0.9;
-  const n = 48;
-  let d = 'M0 6';
-  for (let i = 1; i <= n; i++) {
-    const x = (i / n) * 240;
-    const k = waveLevels[Math.floor((i / n) * (waveLevels.length - 1))] || 0;
-    const y = 6 + Math.sin(i * 0.75 + wavePhase) * 5 * k;
-    d += `L${x.toFixed(1)} ${y.toFixed(2)}`;
-  }
-  el.wavePath.setAttribute('d', d);
+// Her live level in the Stop pill: five bars, each scaled by the level (about 15 updates a second while she
+// speaks, from 'kafka:voice'); still at rest.
+const BAR_SHAPE = [0.55, 0.85, 1, 0.8, 0.6];
+function showLevel({ speaking, level }) {
+  const k = speaking ? Math.max(0, Math.min(1, Number(level) || 0)) : 0;
+  el.levelBars.forEach((bar, i) => {
+    bar.style.transform = `scaleY(${(0.22 + 0.78 * k * BAR_SHAPE[i] * (0.75 + 0.25 * Math.random())).toFixed(3)})`;
+  });
 }
 
 function tellFrame(speaking, level) {
