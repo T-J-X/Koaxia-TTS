@@ -6,7 +6,7 @@
   No administrator rights needed. "Kafka Doctor" on the desktop runs it.
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File "C:\Program Files\KafkaTTS\doctor.ps1"
+  powershell -ExecutionPolicy Bypass -File "C:\Program Files\Koaxia TTS\doctor.ps1"
 #>
 [CmdletBinding()]
 param(

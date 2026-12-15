@@ -68,7 +68,7 @@ public static extern int SetCurrentProcessExplicitAppUserModelID(string AppID);
     [KafkaShell.AppId]::SetCurrentProcessExplicitAppUserModelID('TJX.TrueKafkaTTS.VoiceStudio') | Out-Null
 } catch { }
 
-# Resolve install folder (works both from C:\Program Files\KafkaTTS and from a repo checkout)
+# Resolve install folder (works both from C:\Program Files\Koaxia TTS and from a repo checkout)
 $Here = $PSScriptRoot
 $InstalledRoot = Join-Path $env:ProgramFiles 'KafkaTTS'
 $AppRoot = if (Test-Path -LiteralPath (Join-Path $Here 'server\kafka_server.py')) {

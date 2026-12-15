@@ -1680,7 +1680,7 @@ function Remove-KitCode([string]$InstallDir) {
     }
 }
 
-# ---- Koaxia TTS: the install folder moves (Alpha 0.14) ------------------------------------------------------------
+# ---- Koaxia TTS: the install folder moves (the rename, after Alpha 0.13.3) ------------------------------------------
 # Earlier kits installed into Program Files\KafkaTTS; this one into Program Files\Koaxia TTS. An update moves the
 # earlier install folder there, so that it keeps the voice models (every engine's), Piper, the reference clips, the
 # kit's Python and a whole Python environment (no 3 GB rebuild) and server\lexicon.txt edits, and leaves no second
@@ -1737,7 +1737,7 @@ function Update-MovedVenv([string]$Venv, [string]$From, [string]$To) {
     $cfg = Join-Path $Venv 'pyvenv.cfg'
     if (-not (Test-Path -LiteralPath $cfg -PathType Leaf)) { return $false }
     # A path that is $From or inside it: at the start of the value or after a space, then a backslash, a space or the end
-    $inside = New-Object Text.RegularExpressions.Regex(('(?<=^|\s)' + [regex]::Escape($From.TrimEnd('\')) + '(?=\\|\s|$)'),
+    $inside = New-Object Text.RegularExpressions.Regex(('(?:^|(?<=\s))' + [regex]::Escape($From.TrimEnd('\')) + '(?=\\|\s|$)'),
         [Text.RegularExpressions.RegexOptions]::IgnoreCase)
     $newPrefix = $To.TrimEnd('\').Replace('$', '$$')   # a replacement pattern: $ is doubled
     $changed = $false
@@ -1828,15 +1828,15 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
         $whole = $false
         if (-not (Test-Path -LiteralPath $dst) -and $trusted -and (Test-InProgramFiles $src) -and (Test-InProgramFiles $dst) -and
             ([IO.Path]::GetPathRoot($src) -ieq [IO.Path]::GetPathRoot($dst))) {
-            try {
-                $parent = Split-Path $dst -Parent
-                if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
-                [IO.Directory]::Move($src, $dst)
-                $whole = $true
-                Write-Host "  moved $src to $dst in one go"
-            } catch {
-                Write-Host "  $src cannot move in one go ($($_.Exception.Message)): moving what is kept, one by one"
+            $parent = Split-Path $dst -Parent
+            if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+            # A process just ended (the app's WebView2 helpers) can hold the folder for a moment: tried a few times
+            $why = ''
+            for ($try = 1; $try -le 5 -and -not $whole; $try++) {
+                try { [IO.Directory]::Move($src, $dst); $whole = $true } catch { $why = $_.Exception.Message; Start-Sleep -Seconds 1 }
             }
+            if ($whole) { Write-Host "  moved $src to $dst in one go" }
+            else { Write-Host "  $src cannot move in one go ($why): moving what is kept, one by one" }
         }
         $moved = @()
         $notMoved = @()

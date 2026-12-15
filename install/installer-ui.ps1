@@ -3581,7 +3581,7 @@ function Apply-PreviewPanel([string]$panelName) {
         @(
             '  STEP 01/07 | Pre-flight checks passed (RTX 3070 Ti, 8 GB VRAM, 262 GB free)'
             '  STEP 02/07 | Signed kafka_sapi.dll + 6 helper scripts with per-PC RSA-3072 cert'
-            '  STEP 03/07 | Setting up Python 3.12 virtual environment in C:\Program Files\KafkaTTS\venv'
+            '  STEP 03/07 | Setting up Python 3.12 virtual environment in C:\Program Files\Koaxia TTS\venv'
             '  Installing faster-qwen3-tts, qwen-tts-hf, piper-tts, pystray, pillow...'
             '  Downloading torch-2.9.1+cu128-cp312-win_amd64.whl  [################--------] 68%  1.8/2.6 GB'
             '[server] supervisor listening on 127.0.0.1:41729 (piper backup ready)'
@@ -3608,7 +3608,7 @@ function Apply-PreviewPanel([string]$panelName) {
             '  STEP 01/07 | Pre-flight checks passed (262 GB free on C:\)'
             '  STEP 02/07 | Signed kafka_sapi.dll and trusted per-PC code-signing cert'
             '  STEP 03/07 | Installing PyTorch 2.9.1+cu128 from local wheels...'
-            '  ERROR: Could not unpack torch wheel - C:\Program Files\KafkaTTS\venv\Lib\site-packages is locked.'
+            '  ERROR: Could not unpack torch wheel - C:\Program Files\Koaxia TTS\venv\Lib\site-packages is locked.'
             '[server] stopped (install aborted at step 3)'
             '  Close any running Python or WoW window using KafkaTTS, then click Try again.'
         ) | ForEach-Object { Add-ConsoleLine $_ $false }

@@ -19,7 +19,7 @@
   for every line how long it took and, from the voice's log, when its first audio came.
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File "C:\Program Files\KafkaTTS\simulate-wow.ps1"
+  powershell -ExecutionPolicy Bypass -File "C:\Program Files\Koaxia TTS\simulate-wow.ps1"
   powershell -ExecutionPolicy Bypass -File simulate-wow.ps1 -Rate 3 -NoPlay -OutDir C:\temp\kafka
   powershell -ExecutionPolicy Bypass -File simulate-wow.ps1 -Lines my_chat.txt
 #>

@@ -18,7 +18,8 @@
   `uv pip install pytest --target <scratch dir> --python "<install dir>\venv\Scripts\python.exe"`, then with `PYTHONPATH=<scratch dir>` and
   `NUMBA_CACHE_DIR=%LOCALAPPDATA%\KafkaTTS\numba_cache` run `python -m pytest server\tests install\tests -q`.
   UI renders: `powershell -File install\tests\ui_checks.ps1`. Installer and one-liner: `install\tests\installer_checks.ps1`,
-  `tools\tests\get_kafka_test.ps1`. Clean reinstall: `install\tests\reinstall_checks.ps1 -Exe "<path>\True Kafka TTS.exe"` (admin).
+  `tools\tests\get_kafka_test.ps1`. Clean reinstall: `install\tests\reinstall_checks.ps1 -Exe "<path>\Koaxia TTS.exe"` (admin). The move from an earlier
+  install folder (Koaxia TTS rename): `install\tests\migration_checks.ps1 -Engine ps -Exe "<path>\Koaxia TTS.exe"` (admin).
 - Repo rules: commit as `TJX <TJX@Ngage.com>`, never add a `Co-Authored-By` trailer, no real names or `C:\Users\<name>` paths and no AI tool names in
   committed files. `.ps1` files stay pure ASCII with LF endings, and the `KIT:BEGIN..KIT:END` block must stay identical in all three screens
   (`install/tests/test_ui_design.py` enforces this). The full list is in `AGENTS.md`.
@@ -188,21 +189,22 @@ Automated (CI on Linux and Windows; must be green on the phase branch):
   with the real exe (one app process, two tasks with the new definitions and no 5-minute trigger, the old shortcuts gone, models,
   settings and lexicon kept, a whole venv is kept and a half-made one removed, a junction in the old code is not followed, uninstall removes the exe, its shortcut and both tasks).
 - `kit-tools.yml` (`tools/tests`, `get_kafka_test.ps1`), and `tools/kit.py verify` in `kit.yml` checks that the kit carries
-  `app/True Kafka TTS.exe`.
+  `app/Koaxia TTS.exe`.
 - `install/tests/ui_checks.ps1` renders every screen with zero `ui-warn:*`; `install/tests/installer_checks.ps1`; bridge `cargo test`.
 - Hygiene: pure ASCII `.ps1`, LF endings, no personal paths, author `TJX <TJX@Ngage.com>`, no co-author trailer.
 
 **OWNER'S LIVE CHECKS** (open; on the owner's Windows PC with an RTX GPU, on an alpha kit built from the phase branch):
 
-- [ ] 1. Update from an installed 0.12.2 (or 0.12.3) with the update banner or `get-kafka.ps1`. After the install: Task Manager shows
-  exactly one `True Kafka TTS.exe`, no `powershell` running `helper-ui.ps1`, no `pythonw` running `kafka_tray.py`. Task Scheduler
-  shows exactly two KafkaTTS tasks: "KafkaTTS Server" with no triggers, and "KafkaTTS Tray" at logon running
-  `True Kafka TTS.exe --minimized`; no 5-minute trigger anywhere. The Start menu has one True Kafka TTS entry and none of the old
-  names ("Kafka voice tray", "True Kafka Voice Studio"). The voice models are still there (no new 4.5 GB download), `lexicon.txt`
-  edits are kept, and the player's name is kept.
+- [ ] 1. Update from an installed 0.12.2, 0.12.3 or 0.13.x (in `C:\Program Files\KafkaTTS`) with the update banner or
+  `get-kafka.ps1`. After the install: Task Manager shows exactly one `Koaxia TTS.exe` (from `C:\Program Files\Koaxia TTS`), no
+  `True Kafka TTS.exe`, no `powershell` running `helper-ui.ps1`, no `pythonw` running `kafka_tray.py`. Task Scheduler shows exactly
+  two KafkaTTS tasks: "KafkaTTS Server" with no triggers, and "KafkaTTS Tray" at logon running `Koaxia TTS.exe --minimized`; no
+  5-minute trigger anywhere. The Start menu has one Koaxia TTS folder with the app and the guide, and no "Kafka voice" folder or old
+  names ("Kafka voice tray", "True Kafka Voice Studio", "True Kafka TTS"). `C:\Program Files\KafkaTTS` is gone. The voice models
+  are still there (no new 4.5 GB download, no Python rebuild), `lexicon.txt` edits are kept, and the player's name is kept.
 - [ ] 2. WoW speaks with the Kafka voice after the update (`/sp`, Spoken Players Kafka).
 - [ ] 3. Sign out and in: one tray icon, the app hidden in the tray, the server starts.
-- [ ] 4. Quit from the tray: no `True Kafka TTS.exe` and no python process left; a WoW line uses the backup voice; opening the app
+- [ ] 4. Quit from the tray: no `Koaxia TTS.exe` and no python process left; a WoW line uses the backup voice; opening the app
   starts the voice again.
 - [ ] 5. Check for updates from the tray and from the top bar button: on the newest kit the banner says Up to date. Switching to
   Stable and back works and is remembered after a restart of the app.
