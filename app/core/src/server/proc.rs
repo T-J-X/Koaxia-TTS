@@ -38,10 +38,7 @@ impl Spawner {
             use std::os::windows::process::CommandExt;
             match &self.job {
                 Some(job) => job.spawn(cmd, crate::win::CREATE_NO_WINDOW),
-                None => Ok((
-                    cmd.creation_flags(crate::win::CREATE_NO_WINDOW).spawn()?,
-                    None,
-                )),
+                None => Ok((cmd.creation_flags(crate::win::CREATE_NO_WINDOW).spawn()?, None)),
             }
         }
         #[cfg(not(windows))]
@@ -62,10 +59,7 @@ pub fn direct_python(command: Vec<String>) -> (Vec<String>, Option<String>) {
     direct_python_with(command, &crate::launch::RealFiles)
 }
 
-pub fn direct_python_with(
-    mut command: Vec<String>,
-    fs: &impl crate::launch::Files,
-) -> (Vec<String>, Option<String>) {
+pub fn direct_python_with(mut command: Vec<String>, fs: &impl crate::launch::Files) -> (Vec<String>, Option<String>) {
     let Some(first) = command.first().cloned() else {
         return (command, None);
     };
@@ -106,9 +100,7 @@ pub fn exit_code(status: ExitStatus) -> i64 {
 
 /// A free port on 127.0.0.1 for the worker (`free_port`).
 pub fn free_port() -> io::Result<u16> {
-    Ok(std::net::TcpListener::bind(("127.0.0.1", 0))?
-        .local_addr()?
-        .port())
+    Ok(std::net::TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port())
 }
 
 /// Opens a console file for a child's output (append), removing it first when it has grown past 2 MB.
@@ -116,11 +108,7 @@ pub fn console_file(path: &std::path::Path) -> Option<std::fs::File> {
     if std::fs::metadata(path).is_ok_and(|m| m.len() > 2_000_000) {
         let _ = std::fs::remove_file(path);
     }
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .ok()
+    std::fs::OpenOptions::new().create(true).append(true).open(path).ok()
 }
 
 #[cfg(test)]
@@ -142,20 +130,11 @@ mod tests {
     fn a_venvs_launcher_is_skipped() {
         let fs = Fake(BTreeMap::from([
             (r"C:\K\venv\Scripts\pythonw.exe".to_string(), String::new()),
-            (
-                r"C:\K\venv\pyvenv.cfg".to_string(),
-                "home = C:\\Py312\r\n".to_string(),
-            ),
+            (r"C:\K\venv\pyvenv.cfg".to_string(), "home = C:\\Py312\r\n".to_string()),
             (r"C:\Py312\pythonw.exe".to_string(), String::new()),
         ]));
-        let (cmd, venv) = direct_python_with(
-            vec![r"C:\K\venv\Scripts\pythonw.exe".into(), "k.py".into()],
-            &fs,
-        );
-        assert_eq!(
-            cmd,
-            vec![r"C:\Py312\pythonw.exe".to_string(), "k.py".into()]
-        );
+        let (cmd, venv) = direct_python_with(vec![r"C:\K\venv\Scripts\pythonw.exe".into(), "k.py".into()], &fs);
+        assert_eq!(cmd, vec![r"C:\Py312\pythonw.exe".to_string(), "k.py".into()]);
         assert_eq!(venv.as_deref(), Some(r"C:\K\venv\Scripts\pythonw.exe"));
         let (cmd, venv) = direct_python_with(vec![r"C:\Py312\pythonw.exe".into()], &fs);
         assert_eq!((cmd[0].as_str(), venv), (r"C:\Py312\pythonw.exe", None));

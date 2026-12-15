@@ -108,17 +108,12 @@ fn speak<R: Runtime>(app: AppHandle<R>, text: String) -> Result<Started, String>
     if let Some(line) = current.take() {
         stop(&line);
     }
-    let child = super::app::hidden(
-        Command::new(&exe).args(speech::speak_args(&SpeakRequest { voice, text })),
-    )
-    .spawn()
-    .map_err(|e| format!("the speak mode did not start: {e}"))?;
+    let child = super::app::hidden(Command::new(&exe).args(speech::speak_args(&SpeakRequest { voice, text })))
+        .spawn()
+        .map_err(|e| format!("the speak mode did not start: {e}"))?;
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let pid = child.id();
-    let line: Line = Arc::new(Mutex::new(Speaking {
-        child,
-        stopped: false,
-    }));
+    let line: Line = Arc::new(Mutex::new(Speaking { child, stopped: false }));
     let followed = Arc::clone(&line);
     let thread = std::thread::Builder::new().name("speech-level".into());
     if let Err(e) = thread.spawn(move || follow(app, id, pid, followed)) {
@@ -165,8 +160,7 @@ fn open_guide(host: State<'_, HostState>) -> Result<(), String> {
         .into_iter()
         .find(|p| p.is_file())
         .ok_or("the Setup Guide (tutorial.html) is not in the install folder")?;
-    super::app::open_in_browser(&guide.to_string_lossy())
-        .map_err(|e| format!("the browser did not open: {e}"))
+    super::app::open_in_browser(&guide.to_string_lossy()).map_err(|e| format!("the browser did not open: {e}"))
 }
 
 /// Where the guide may be: the install folder (the installed kit), or `install\` beside it (a checkout).
@@ -389,10 +383,7 @@ mod tests {
     #[test]
     fn outcomes_by_exit_code() {
         assert_eq!(outcome(Some(0)), "spoken");
-        assert_eq!(
-            outcome(Some(SpeakExit::DefaultVoice.code())),
-            "default_voice"
-        );
+        assert_eq!(outcome(Some(SpeakExit::DefaultVoice.code())), "default_voice");
         assert_eq!(outcome(Some(SpeakExit::Failed.code())), "failed");
         assert_eq!(outcome(Some(1)), "failed");
         assert_eq!(outcome(None), "failed");

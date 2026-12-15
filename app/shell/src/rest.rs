@@ -13,21 +13,19 @@ use crate::tray;
 /// The one rest thread: it waits until a hidden window is due, then releases it on the main thread.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
     let app = app.clone();
-    let spawned = std::thread::Builder::new()
-        .name("window-rest".into())
-        .spawn(move || {
-            let state = app.state::<HostState>();
-            loop {
-                let ticket = state.rest.wait_due();
-                if state.life.ending() {
-                    return;
-                }
-                let on_main = app.clone();
-                if let Err(e) = app.run_on_main_thread(move || release(&on_main, ticket)) {
-                    host::log(&format!("the window could not be closed at rest: {e}"));
-                }
+    let spawned = std::thread::Builder::new().name("window-rest".into()).spawn(move || {
+        let state = app.state::<HostState>();
+        loop {
+            let ticket = state.rest.wait_due();
+            if state.life.ending() {
+                return;
             }
-        });
+            let on_main = app.clone();
+            if let Err(e) = app.run_on_main_thread(move || release(&on_main, ticket)) {
+                host::log(&format!("the window could not be closed at rest: {e}"));
+            }
+        }
+    });
     if let Err(e) = spawned {
         host::log(&format!("the window's rest thread did not start: {e}"));
     }
@@ -71,9 +69,7 @@ fn release<R: Runtime>(app: &AppHandle<R>, ticket: Ticket) {
         let _ = menu.destroy();
     }
     match w.destroy() {
-        Ok(()) => host::log(
-            "the window was closed after its time in the tray (made again when it is opened)",
-        ),
+        Ok(()) => host::log("the window was closed after its time in the tray (made again when it is opened)"),
         Err(e) => host::log(&format!("the window could not be closed at rest: {e}")),
     }
 }

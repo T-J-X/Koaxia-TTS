@@ -47,7 +47,12 @@ pub fn link_allowed(url: &str) -> bool {
     LINKS.iter().any(|prefix| {
         url.strip_prefix(prefix).is_some_and(|rest| {
             // No "." or ".." segment, plain or %-encoded: the browser would resolve it out of the prefix.
-            let path = rest.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase().replace("%2e", ".");
+            let path = rest
+                .split(['?', '#'])
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase()
+                .replace("%2e", ".");
             (rest.is_empty() || rest.starts_with(['/', '?', '#']))
                 && !path.split('/').any(|seg| seg == "." || seg == "..")
         })
@@ -68,12 +73,22 @@ mod tests {
         assert!(!link_allowed("file:///C:/Windows/System32/calc.exe"));
         assert!(!link_allowed("https://github.com/T-J-X/True-Kafka-TTS/a b"));
         assert!(!link_allowed("https://github.com/T-J-X/True-Kafka-TTS/\"&calc"));
-        assert!(!link_allowed("https://github.com/T-J-X/True-Kafka-TTS/../../attacker/repo"));
-        assert!(!link_allowed("https://github.com/T-J-X/True-Kafka-TTS/%2e%2e/%2E%2E/attacker"));
+        assert!(!link_allowed(
+            "https://github.com/T-J-X/True-Kafka-TTS/../../attacker/repo"
+        ));
+        assert!(!link_allowed(
+            "https://github.com/T-J-X/True-Kafka-TTS/%2e%2e/%2E%2E/attacker"
+        ));
         assert!(!link_allowed("https://github.com/T-J-X/True-Kafka-TTS/./x"));
-        assert!(link_allowed("https://github.com/T-J-X/True-Kafka-TTS/releases?q=a..b#x"));
-        assert!(link_allowed("https://www.curseforge.com/wow/addons/spoken-players-chat-tts"));
-        assert!(!link_allowed("https://www.curseforge.com/wow/addons/spoken-players-chat-tts-evil"));
+        assert!(link_allowed(
+            "https://github.com/T-J-X/True-Kafka-TTS/releases?q=a..b#x"
+        ));
+        assert!(link_allowed(
+            "https://www.curseforge.com/wow/addons/spoken-players-chat-tts"
+        ));
+        assert!(!link_allowed(
+            "https://www.curseforge.com/wow/addons/spoken-players-chat-tts-evil"
+        ));
         assert!(!link_allowed("https://www.curseforge.com/wow/addons/other-addon"));
     }
 }

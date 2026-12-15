@@ -16,15 +16,7 @@ use serde_json::Value;
 /// Comma-separated engine ids to list even when their `engine.json` says `"enabled": false`.
 pub const ENABLE_ENV: &str = "KAFKA_TTS_ENABLE_ENGINES";
 /// Ids an engine cannot take: the curated models' ids and backends, and the Hugging Face prefix.
-const RESERVED: [&str; 7] = [
-    "hf",
-    "luxtts",
-    "piper",
-    "qwen",
-    "qwen-0.6b",
-    "qwen-1.7b",
-    "stub",
-];
+const RESERVED: [&str; 7] = ["hf", "luxtts", "piper", "qwen", "qwen-0.6b", "qwen-1.7b", "stub"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Engine {
@@ -44,11 +36,7 @@ pub struct Engine {
 impl Engine {
     /// Every file of `required_files` is in the weights folder.
     pub fn is_installed(&self) -> bool {
-        self.weights.is_dir()
-            && self
-                .required_files
-                .iter()
-                .all(|f| self.weights.join(f).is_file())
+        self.weights.is_dir() && self.required_files.iter().all(|f| self.weights.join(f).is_file())
     }
 }
 
@@ -62,20 +50,14 @@ fn valid_id(id: &str) -> bool {
 
 fn valid_module(m: &str) -> bool {
     let mut chars = m.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 fn text(raw: &Value, key: &str, default: Option<&str>) -> Result<String, String> {
     match raw.get(key) {
-        None => default
-            .map(str::to_string)
-            .ok_or_else(|| format!("{key} must be text")),
-        Some(Value::String(s)) if default.is_some() || !s.trim().is_empty() => {
-            Ok(s.trim().to_string())
-        }
+        None => default.map(str::to_string).ok_or_else(|| format!("{key} must be text")),
+        Some(Value::String(s)) if default.is_some() || !s.trim().is_empty() => Ok(s.trim().to_string()),
         Some(_) => Err(format!("{key} must be text")),
     }
 }
@@ -118,11 +100,7 @@ fn relative_files(raw: &Value, key: &str) -> Result<Vec<String>, String> {
 }
 
 /// One `engine.json`, checked as `parse_engine` in engines.py does.
-pub fn parse_engine(
-    folder: &Path,
-    raw: &Value,
-    enabled_by_env: &HashSet<String>,
-) -> Result<Engine, String> {
+pub fn parse_engine(folder: &Path, raw: &Value, enabled_by_env: &HashSet<String>) -> Result<Engine, String> {
     if !raw.is_object() {
         return Err("engine.json must hold an object".into());
     }
@@ -134,10 +112,7 @@ pub fn parse_engine(
     }
     let module = text(raw, "module", None)?;
     if !valid_module(&module) || !folder.join(format!("{module}.py")).is_file() {
-        return Err(format!(
-            "module {module:?}: no {module}.py in {}",
-            folder.display()
-        ));
+        return Err(format!("module {module:?}: no {module}.py in {}", folder.display()));
     }
     text(raw, "class", None)?;
     let weights = PathBuf::from(text(raw, "weights", Some("."))?);
@@ -179,19 +154,11 @@ pub fn enabled_by_env(value: Option<&str>) -> HashSet<String> {
 
 /// Every engine folder under `root` with a good `engine.json`, in folder-name order; a bad one is reported to
 /// `warn` and skipped, and an id already taken by an earlier folder too.
-pub fn all_engines(
-    root: &Path,
-    by_env: &HashSet<String>,
-    warn: &mut dyn FnMut(String),
-) -> Vec<Engine> {
+pub fn all_engines(root: &Path, by_env: &HashSet<String>, warn: &mut dyn FnMut(String)) -> Vec<Engine> {
     let Ok(entries) = fs::read_dir(root) else {
         return Vec::new();
     };
-    let mut folders: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
-        .collect();
+    let mut folders: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
     folders.sort();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
@@ -202,10 +169,7 @@ pub fn all_engines(
         }
         let parsed = fs::read_to_string(&manifest)
             .map_err(|e| e.to_string())
-            .and_then(|t| {
-                serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}'))
-                    .map_err(|e| e.to_string())
-            })
+            .and_then(|t| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')).map_err(|e| e.to_string()))
             .and_then(|raw| parse_engine(&folder, &raw, by_env));
         match parsed {
             Ok(engine) if seen.insert(engine.id.clone()) => out.push(engine),
@@ -245,11 +209,8 @@ mod tests {
     }
 
     fn good(extra: Value) -> String {
-        let mut v =
-            json!({"id": "demo", "name": "Demo", "module": "demo_backend", "class": "DemoBackend"});
-        v.as_object_mut()
-            .unwrap()
-            .extend(extra.as_object().unwrap().clone());
+        let mut v = json!({"id": "demo", "name": "Demo", "module": "demo_backend", "class": "DemoBackend"});
+        v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         v.to_string()
     }
 
@@ -264,11 +225,9 @@ mod tests {
             ("tone", "Stand-in tone", false)
         );
         assert!(tone.is_installed());
-        let on = all_engines(
-            Path::new(TONE),
-            &enabled_by_env(Some(" Tone ,x")),
-            &mut |w| panic!("{w}"),
-        );
+        let on = all_engines(Path::new(TONE), &enabled_by_env(Some(" Tone ,x")), &mut |w| {
+            panic!("{w}")
+        });
         assert!(on[0].enabled);
     }
 
@@ -287,14 +246,8 @@ mod tests {
         let mut warnings = Vec::new();
         let all = all_engines(&tmp, &HashSet::new(), &mut |w| warnings.push(w));
         fs::remove_dir_all(&tmp).unwrap();
-        assert_eq!(
-            all.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
-            ["demo"]
-        );
-        assert_eq!(
-            (all[0].badge.as_str(), all[0].enabled),
-            ("ADDED ENGINE", true)
-        );
+        assert_eq!(all.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["demo"]);
+        assert_eq!((all[0].badge.as_str(), all[0].enabled), ("ADDED ENGINE", true));
         assert_eq!(warnings.len(), 7, "{warnings:#?}");
         assert!(warnings.iter().any(|w| w.contains("id \"demo\" is taken")));
         assert!(
@@ -302,10 +255,6 @@ mod tests {
                 .iter()
                 .any(|w| w.contains("vram_gb must be a number of at least 0"))
         );
-        assert!(
-            warnings
-                .iter()
-                .any(|w| w.contains("must stay inside its folder"))
-        );
+        assert!(warnings.iter().any(|w| w.contains("must stay inside its folder")));
     }
 }

@@ -61,8 +61,7 @@ pub const TEST_BROWSER_ARGS_ENV: &str = "KAFKA_APP_TEST_BROWSER_ARGS";
 
 /// The arguments WebView2 starts with when the app does not set its own (wry's default: no mini menu over
 /// selected text, no SmartScreen).
-pub const DEFAULT_BROWSER_ARGS: &str =
-    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+pub const DEFAULT_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
 
 /// The WebView2 arguments for the app's windows: `None` (WebView2's and wry's defaults) unless a test adds its
 /// own (see [`TEST_BROWSER_ARGS_ENV`]); then the defaults and the test's. Every window of the app gets the
@@ -143,15 +142,9 @@ impl Launch {
 /// The ways to start the server, in order (`Start-KafkaServerDirect`): direct when the install says how and
 /// its `pythonw` is there, then the voice's StartCommand, then the scheduled task. In a test run
 /// (`test_only`), only the direct way.
-pub fn plan(
-    settings: &ServerSettings,
-    start_command: Option<&str>,
-    test_only: bool,
-    fs: &impl Files,
-) -> Vec<Launch> {
+pub fn plan(settings: &ServerSettings, start_command: Option<&str>, test_only: bool, fs: &impl Files) -> Vec<Launch> {
     let mut ways = Vec::new();
-    if let (Some(pythonw), Some(args), Some(dir)) =
-        (&settings.pythonw, &settings.args, &settings.dir)
+    if let (Some(pythonw), Some(args), Some(dir)) = (&settings.pythonw, &settings.args, &settings.dir)
         && fs.exists(pythonw)
     {
         let base = base_pythonw(pythonw, fs);
@@ -229,8 +222,7 @@ pub fn parse_start_command(command: &str) -> Option<(String, String)> {
 pub fn is_server_process(image_name: &str, command_line: &str) -> bool {
     let image = image_name.to_ascii_lowercase();
     (image.starts_with("python") && command_line.to_ascii_lowercase().contains(SERVER_SCRIPT))
-        || (APP_IMAGES.contains(&image.as_str())
-            && command_line.split_whitespace().any(|arg| arg == SERVER_ARG))
+        || (APP_IMAGES.contains(&image.as_str()) && command_line.split_whitespace().any(|arg| arg == SERVER_ARG))
 }
 
 /// Whether a process by this image name could be a server (before its command line is read).
@@ -283,7 +275,12 @@ pub fn plan_with_engine(
     {
         ways.insert(
             0,
-            Launch::Direct { exe: app_exe.to_string(), args: SERVER_ARG.to_string(), dir: dir.clone(), venv: None },
+            Launch::Direct {
+                exe: app_exe.to_string(),
+                args: SERVER_ARG.to_string(),
+                dir: dir.clone(),
+                venv: None,
+            },
         );
     }
     ways
@@ -306,9 +303,7 @@ fn parent(path: &str) -> Option<&str> {
 
 fn leaf(path: &str) -> &str {
     let trimmed = path.trim_end_matches(is_sep);
-    trimmed
-        .rfind(is_sep)
-        .map_or(trimmed, |at| &trimmed[at + 1..])
+    trimmed.rfind(is_sep).map_or(trimmed, |at| &trimmed[at + 1..])
 }
 
 fn join(dir: &str, name: &str) -> String {
@@ -354,8 +349,7 @@ mod tests {
         files.insert(VENV_PYW.to_string(), String::new());
         files.insert(
             r"C:\Kafka\venv\pyvenv.cfg".to_string(),
-            "home = C:\\Python312\r\ninclude-system-site-packages = false\r\nversion = 3.12.7\r\n"
-                .into(),
+            "home = C:\\Python312\r\ninclude-system-site-packages = false\r\nversion = 3.12.7\r\n".into(),
         );
         if with_base {
             files.insert(BASE_PYW.to_string(), String::new());
@@ -373,10 +367,7 @@ mod tests {
 
     #[test]
     fn the_base_interpreter_comes_from_pyvenv_cfg() {
-        assert_eq!(
-            base_pythonw(VENV_PYW, &kit(true)).as_deref(),
-            Some(BASE_PYW)
-        );
+        assert_eq!(base_pythonw(VENV_PYW, &kit(true)).as_deref(), Some(BASE_PYW));
         // The file pyvenv.cfg names must be there.
         assert_eq!(base_pythonw(VENV_PYW, &kit(false)), None);
         // Any case and spacing, a trailing separator on home, and forward slashes.
@@ -443,10 +434,7 @@ mod tests {
                 Launch::Task,
             ]
         );
-        assert_eq!(
-            ways.iter().map(Launch::how).collect::<Vec<_>>(),
-            ["command", "task"]
-        );
+        assert_eq!(ways.iter().map(Launch::how).collect::<Vec<_>>(), ["command", "task"]);
         // Any value missing: not direct.
         for missing in 0..3 {
             let mut s = settings();
@@ -459,12 +447,7 @@ mod tests {
         }
         // A StartCommand that is not "exe" args is skipped.
         assert_eq!(
-            plan(
-                &ServerSettings::default(),
-                Some("cmd.exe /c x"),
-                false,
-                &kit(true)
-            ),
+            plan(&ServerSettings::default(), Some("cmd.exe /c x"), false, &kit(true)),
             vec![Launch::Task]
         );
     }
@@ -475,31 +458,16 @@ mod tests {
             plan(&settings(), Some(r#""cmd.exe" /c x"#), true, &kit(true)).as_slice(),
             [Launch::Direct { .. }]
         ));
-        assert!(
-            plan(
-                &settings(),
-                Some(r#""cmd.exe" /c x"#),
-                true,
-                &FakeFiles::default()
-            )
-            .is_empty()
-        );
+        assert!(plan(&settings(), Some(r#""cmd.exe" /c x"#), true, &FakeFiles::default()).is_empty());
     }
 
     #[test]
     fn test_values_come_from_the_environment() {
         let env = |vars: &'static [(&'static str, &'static str)]| {
-            move |name: &str| {
-                vars.iter()
-                    .find(|(k, _)| *k == name)
-                    .map(|(_, v)| v.to_string())
-            }
+            move |name: &str| vars.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string())
         };
         assert_eq!(ServerSettings::from_test_env(env(&[])), None);
-        assert_eq!(
-            ServerSettings::from_test_env(env(&[(TEST_ARGS_ENV, "  ")])),
-            None
-        );
+        assert_eq!(ServerSettings::from_test_env(env(&[(TEST_ARGS_ENV, "  ")])), None);
         let s = ServerSettings::from_test_env(env(&[
             (TEST_PYTHONW_ENV, "p.exe"),
             (TEST_ARGS_ENV, "a"),
@@ -523,29 +491,20 @@ mod tests {
     fn browser_args_only_for_a_test() {
         assert_eq!(browser_args(|_| None), None);
         assert_eq!(browser_args(|_| Some("  ".into())), None);
-        let args = |value: &'static str| {
-            browser_args(move |name| (name == TEST_BROWSER_ARGS_ENV).then(|| value.into()))
-        };
+        let args =
+            |value: &'static str| browser_args(move |name| (name == TEST_BROWSER_ARGS_ENV).then(|| value.into()));
         assert_eq!(
             args("--remote-debugging-port=9222"),
-            Some(format!(
-                "{DEFAULT_BROWSER_ARGS} --remote-debugging-port=9222"
-            ))
+            Some(format!("{DEFAULT_BROWSER_ARGS} --remote-debugging-port=9222"))
         );
         // Only the port: nothing else the variable might carry reaches WebView2.
         assert_eq!(
             args(" --remote-debugging-port=9222  --force-prefers-reduced-motion "),
-            Some(format!(
-                "{DEFAULT_BROWSER_ARGS} --remote-debugging-port=9222"
-            ))
+            Some(format!("{DEFAULT_BROWSER_ARGS} --remote-debugging-port=9222"))
         );
         assert_eq!(
-            args(
-                "--remote-debugging-address=0.0.0.0 --load-extension=x --remote-debugging-port=9222"
-            ),
-            Some(format!(
-                "{DEFAULT_BROWSER_ARGS} --remote-debugging-port=9222"
-            ))
+            args("--remote-debugging-address=0.0.0.0 --load-extension=x --remote-debugging-port=9222"),
+            Some(format!("{DEFAULT_BROWSER_ARGS} --remote-debugging-port=9222"))
         );
         assert_eq!(
             args("--remote-debugging-port=0 --remote-debugging-port=x --no-sandbox"),
@@ -559,10 +518,7 @@ mod tests {
             parse_start_command(r#""a b.exe"   x "y""#),
             Some(("a b.exe".into(), r#"x "y""#.into()))
         );
-        assert_eq!(
-            parse_start_command(r#""a.exe""#),
-            Some(("a.exe".into(), String::new()))
-        );
+        assert_eq!(parse_start_command(r#""a.exe""#), Some(("a.exe".into(), String::new())));
         assert_eq!(parse_start_command(r#""" x"#), None);
         assert_eq!(parse_start_command(r#""unclosed"#), None);
         assert_eq!(parse_start_command("a.exe x"), None);
@@ -576,10 +532,7 @@ mod tests {
         ));
         assert!(is_server_process("Python.exe", r"python KAFKA_SERVER.PY"));
         assert!(is_server_process("python3.12.exe", "kafka_server.py"));
-        assert!(!is_server_process(
-            "pythonw.exe",
-            r"pythonw C:\Kafka\server\worker.py"
-        ));
+        assert!(!is_server_process("pythonw.exe", r"pythonw C:\Kafka\server\worker.py"));
         assert!(!is_server_process(
             "notepad.exe",
             r"notepad C:\Kafka\server\kafka_server.py"
@@ -589,10 +542,22 @@ mod tests {
             r"SOFTWARE\Microsoft\Speech\Voices\Tokens\SpokenPlayers_kafka"
         );
         // The supervisor in Rust: the app's exe with --server, not the app itself
-        assert!(is_server_process("True Kafka TTS.exe", r#""C:\Kafka\True Kafka TTS.exe" --server"#));
-        assert!(is_server_process("true_kafka_tts.exe", r"true_kafka_tts.exe --server --python x k.py"));
-        assert!(!is_server_process("True Kafka TTS.exe", r#""C:\Kafka\True Kafka TTS.exe" --minimized"#));
-        assert!(!is_server_process("True Kafka TTS.exe", r#""C:\Kafka\True Kafka TTS.exe" --speak --server-x"#));
+        assert!(is_server_process(
+            "True Kafka TTS.exe",
+            r#""C:\Kafka\True Kafka TTS.exe" --server"#
+        ));
+        assert!(is_server_process(
+            "true_kafka_tts.exe",
+            r"true_kafka_tts.exe --server --python x k.py"
+        ));
+        assert!(!is_server_process(
+            "True Kafka TTS.exe",
+            r#""C:\Kafka\True Kafka TTS.exe" --minimized"#
+        ));
+        assert!(!is_server_process(
+            "True Kafka TTS.exe",
+            r#""C:\Kafka\True Kafka TTS.exe" --speak --server-x"#
+        ));
         assert!(!is_server_process("other.exe", "other.exe --server"));
         assert!(may_be_server("pythonw.exe") && may_be_server("True Kafka TTS.exe") && !may_be_server("Wow.exe"));
     }
@@ -609,7 +574,10 @@ mod tests {
 
     #[test]
     fn the_rust_supervisor_is_started_first_when_chosen() {
-        let fs = FakeFiles(BTreeMap::from([(r"C:\K\venv\Scripts\pythonw.exe".to_string(), String::new())]));
+        let fs = FakeFiles(BTreeMap::from([(
+            r"C:\K\venv\Scripts\pythonw.exe".to_string(),
+            String::new(),
+        )]));
         let settings = ServerSettings {
             pythonw: Some(r"C:\K\venv\Scripts\pythonw.exe".into()),
             args: Some(r#""C:\K\server\kafka_server.py" --piper p.onnx"#.into()),
@@ -619,12 +587,23 @@ mod tests {
         let rust = plan_with_engine(Engine::Rust, app, &settings, None, false, &fs);
         assert_eq!(
             rust[0],
-            Launch::Direct { exe: app.into(), args: "--server".into(), dir: r"C:\K\server".into(), venv: None }
+            Launch::Direct {
+                exe: app.into(),
+                args: "--server".into(),
+                dir: r"C:\K\server".into(),
+                venv: None
+            }
         );
         assert_eq!(rust[1..], plan(&settings, None, false, &fs)[..]);
-        assert_eq!(plan_with_engine(Engine::Python, app, &settings, None, false, &fs), plan(&settings, None, false, &fs));
+        assert_eq!(
+            plan_with_engine(Engine::Python, app, &settings, None, false, &fs),
+            plan(&settings, None, false, &fs)
+        );
         // Without the install's command there is nothing for --server to run: the Python ways only
         let none = ServerSettings::default();
-        assert_eq!(plan_with_engine(Engine::Rust, app, &none, None, false, &fs), plan(&none, None, false, &fs));
+        assert_eq!(
+            plan_with_engine(Engine::Rust, app, &none, None, false, &fs),
+            plan(&none, None, false, &fs)
+        );
     }
 }

@@ -49,7 +49,10 @@ fn stage(ui: &Path, assets: &Path, list: &Path, dist: &Path) -> io::Result<()> {
             }
         }
         if !found {
-            return Err(io::Error::new(io::ErrorKind::NotFound, format!("no file in install/assets matches {pattern}")));
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("no file in install/assets matches {pattern}"),
+            ));
         }
     }
 
@@ -111,8 +114,12 @@ fn glob_match(pattern: &str, name: &str) -> bool {
     match pattern.split_once('*') {
         None => pattern == name,
         Some((head, tail)) => {
-            let Some(rest) = name.strip_prefix(head) else { return false };
-            (0..=rest.len()).filter(|&i| rest.is_char_boundary(i)).any(|i| glob_match(tail, &rest[i..]))
+            let Some(rest) = name.strip_prefix(head) else {
+                return false;
+            };
+            (0..=rest.len())
+                .filter(|&i| rest.is_char_boundary(i))
+                .any(|i| glob_match(tail, &rest[i..]))
         }
     }
 }

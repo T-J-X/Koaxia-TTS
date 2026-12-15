@@ -48,15 +48,15 @@ WoW / Spoken Players ──SAPI 5──▶ kafka_sapi.dll (Rust, Signed) ──H
 
 True Kafka TTS (`True Kafka TTS.exe` in `C:\Program Files\KafkaTTS`) is **one app**: a native Rust program (Tauri 2) whose window is drawn by Microsoft Edge WebView2, with its tray icon built in. Since **Alpha 0.13.0** it replaces the PowerShell window of earlier kits, with the same four tabs (**Voice**, **WoW**, **Health**, **Models**) and the same look (the glass column, Kafka on the right). `helper-ui.ps1` still ships in the install folder as a fallback, but nothing starts it.
 
-- **At Windows logon** the scheduled task *KafkaTTS Tray* starts it hidden in the tray (`True Kafka TTS.exe --minimized`), and it starts the voice server. The server's task, *KafkaTTS Server*, has no trigger: it only runs on demand. **Opening it** (left-click the tray icon, or Start menu → *Kafka voice* → *True Kafka TTS*) shows the window and starts the voice server if it is not running.
-- **X** hides the window to the tray; Kafka keeps talking. **Right-click** the tray icon for the menu: Open, Test voice, Start/Restart server, Free VRAM now, Check for updates, Run Kafka Doctor, Open logs folder, Quit True Kafka TTS.
-- **Quit True Kafka TTS** exits the app **and** stops the voice server and the model worker: nothing is left in Task Manager and the VRAM is freed. Until you open True Kafka TTS again nothing starts the voice server, so WoW uses the backup voice. If WoW is running, the app asks before quitting (with a *Don't ask again* option).
+- **At Windows logon** the scheduled task *KafkaTTS Tray* starts it hidden in the tray (`True Kafka TTS.exe --minimized`), and it starts the TTS server. The server's task, *KafkaTTS Server*, has no trigger: it only runs on demand. **Opening it** (left-click the tray icon, or Start menu → *Kafka voice* → *True Kafka TTS*) shows the window and starts the TTS server if it is not running.
+- **X** hides the window to the tray; Kafka keeps talking. **Right-click** the tray icon for the menu: Open True Kafka TTS, Test voice, Start server (Restart server while it runs), Free VRAM now, Check for updates, Run Kafka Doctor, Open logs folder, Quit True Kafka TTS.
+- **Quit True Kafka TTS** exits the app **and** stops the TTS server and the model worker: nothing is left in Task Manager and the VRAM is freed. Until you open True Kafka TTS again nothing starts the TTS server, so WoW uses the backup voice. If WoW is running, the app asks before quitting (with a *Don't ask again* option).
 - **WebView2:** built into Windows 11 and on most Windows 10 PCs. If it is missing, the installer offers to download and install Microsoft's Evergreen WebView2 Runtime (it checks the download is signed by Microsoft). If that does not happen, the voice in WoW still works: install the runtime from <https://go.microsoft.com/fwlink/p/?LinkId=2124703> and open True Kafka TTS again.
 - **Logs:** `%LOCALAPPDATA%\KafkaTTS` (`app.log`, `server.log`, `qwen.log`, `bridge.log`, `start.log`).
 
 ### Updates
 
-The app checks GitHub Releases at start, every 30 minutes while its window is visible, and when you ask (the download-arrow button at the top right, or the tray menu's *Check for updates*). A banner says **Update ready**, **Up to date** or **Update check failed**. The **ALPHA / STABLE** button switches the channel (Alpha includes pre-releases). **Download update** runs the one-line installer (`get-kafka.ps1`) in its own window; its installer closes the app first. **×** hides an update banner until you next check by hand.
+The app checks GitHub Releases at start, every 30 minutes while its window is visible, and when you ask (the download-arrow button at the top right, or the tray menu's *Check for updates*). A banner says **Update ready**, **Up to date** or **Update check failed**. The **Channel: Alpha** button in the update banner switches the channel (Alpha includes pre-releases). **Download update** runs the one-line installer (`get-kafka.ps1`) in its own window; its installer closes the app first. **×** hides an update banner until you next check by hand.
 
 ### Clean reinstall (0.13.0 and later)
 
@@ -71,7 +71,7 @@ The app is copied into the install folder and signed on the PC like the bridge D
 
 - **Find more voices** searches Hugging Face for TTS models, shows your GPU, VRAM, CPU and RAM, and gives each result a fit badge: **Runs great**, **Runs** or **Too big**. Downloads show progress and can be cancelled.
 - Only models the engine can run can be used: **Qwen3-TTS** and **LuxTTS** today. Others are download-only. Gated repositories need a Hugging Face login. Every voice clones Kafka from the same reference clip (`refs/kafka_ref_clean.wav`).
-- **Memory:** only one model is loaded at a time. **Free VRAM now** ends the model's process at once, so its VRAM and RAM go back to zero; **Unload after N idle minutes** does the same for you (default 10 minutes for Qwen on a GPU, off for LuxTTS). Piper speaks while a model reloads.
+- **Memory:** only one model is loaded at a time. **Free VRAM now** ends the model's process at once, so its VRAM and RAM go back to zero; **Unload when idle** (Never, 5, 10 or 30 min) does the same for you (default 10 min for Qwen3-TTS on a GPU, Never for LuxTTS). Piper speaks while a model reloads.
 - **Voice stability:** **Steady**, **Balanced** (default) or **Expressive**.
 
 | Part | VRAM |
@@ -106,7 +106,7 @@ powershell -ExecutionPolicy Bypass -File "C:\Program Files\KafkaTTS\simulate-wow
 - **Rust app (`app/`):** `cargo test -p kafka_app_core --locked`; UI screenshots: `node tools/shot_app.js --state all --tab all`
 - **Python server & installer:** `cd server && python -m pytest` and `python -m pytest install/tests tools/tests`
 - **Windows SAPI end-to-end smoke test (Admin):** `powershell -ExecutionPolicy Bypass -File bridge\tests\sapi_smoke.ps1 -Dll bridge\dist\kafka_sapi.dll`
-- **Build full offline release kit:** `gh workflow run kit.yml -f version=v0.X.Y -f channel=alpha` (or GitHub Actions → **"Build the full kit"**); version policy in [docs/VERSIONING.md](docs/VERSIONING.md)
+- **Build full offline release kit:** `gh workflow run kit.yml -f version=0.13.1 -f channel=alpha` (or GitHub Actions → **"Build the full kit"**); version policy in [docs/VERSIONING.md](docs/VERSIONING.md)
 - **Roadmap (Rust-first plan, transport, latency):** [docs/RUST_PLAN.md](docs/RUST_PLAN.md)
 
 ---

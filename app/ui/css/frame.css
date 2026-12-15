@@ -264,6 +264,8 @@ body:not([data-tab="voice"]) .footer-keys { visibility: hidden; }
   position: absolute; inset: 0;
   overflow-x: hidden; overflow-y: auto;
   padding-right: 4px;
+  /* The keyboard scrolls a control clear of the foot's fade (below) with its focus ring whole (4px out). */
+  scroll-padding: 8px 0 40px;
 }
 .panel:focus-visible { outline-offset: -2px; border-radius: var(--r-3); }
 /* More below (main.js sets .has-more): the panel's foot fades, so the next card shows there is more. */

@@ -105,7 +105,10 @@ fn installed_usable_model_says_use() {
         "gated": false, "installed": true, "downloading": false, "download_pct": 100, "local_id": "qwen-0.6b",
         "tags": [], "weights_gb": null, "est_vram_gb": null, "author": "Qwen"});
     let a = hf_action(&r, "qwen-1.7b");
-    assert_eq!((a.text.as_str(), a.kind, a.tone), ("USE", ActionKind::Use, Tone::Hi));
+    assert_eq!(
+        (a.text.as_str(), a.kind, a.tone),
+        ("USE MODEL", ActionKind::Use, Tone::Hi)
+    );
     assert_eq!(hf_row(&r, "qwen-1.7b").action_tip, "Switch Kafka to this model");
     r["installed"] = json!(false);
     r["downloading"] = json!(true);
@@ -127,7 +130,7 @@ fn installed_usable_model_says_use() {
     // The active model is compared without case (PowerShell's -eq), and only when Kafka can speak with it.
     let lux = json!({"runtime_support": "native_luxtts", "installed": true, "local_id": "LuxTTS"});
     assert_eq!(hf_action(&lux, "luxtts").text, "ACTIVE");
-    assert_eq!(hf_action(&lux, "").text, "USE");
+    assert_eq!(hf_action(&lux, "").text, "USE MODEL");
 }
 
 #[test]
@@ -155,7 +158,7 @@ fn hardware_line_and_settings_words() {
     let line = hardware_line(Some(hw));
     assert!(line.starts_with("This PC: RTX 3070 Ti 8 GB VRAM"), "{line}");
     assert!(line.contains("CPU 16 threads") && line.contains("32 GB RAM") && line.contains("200 GB free disk"));
-    assert!(hardware_line(None).contains("start the server"));
+    assert!(hardware_line(None).contains("start the TTS server"));
     let nogpu = json!({"gpu": {"name": "None / Unknown", "vram_total_gb": 0, "cuda_available": false}});
     assert!(hardware_line(Some(&nogpu)).contains("No GPU found"));
     let amd = json!({"gpu": {"name": "AMD Radeon RX 7800 XT", "vram_total_gb": 16, "cuda_available": false}, "ram": {"total_gb": 15.94}});
@@ -242,7 +245,7 @@ fn every_model_the_server_lists_gets_a_card() {
     assert_eq!(models_panel(Some(&list)).cards.len(), 4);
     // A native engine the tab does not know by name can still say Use.
     let r = json!({"runtime_support": "native_sovits", "installed": true, "local_id": "sovits-v4"});
-    assert_eq!(hf_action(&r, "").text, "USE");
+    assert_eq!(hf_action(&r, "").text, "USE MODEL");
     assert!(hf_note(&r).contains(r"refs\kafka_ref_clean.wav"));
 }
 
@@ -301,7 +304,11 @@ fn cards_follow_the_server_list() {
     let p = half.progress.as_ref().unwrap();
     assert_eq!(
         (p.pct, p.text.as_str(), p.tone),
-        (0.0, "Download error: connection reset", Tone::Warn)
+        (
+            0.0,
+            "Download error: connection reset. Check the connection, then press Download again.",
+            Tone::Warn
+        )
     );
     // A status-less download names the model.
     list[1]["downloading"] = json!(true);
@@ -325,7 +332,7 @@ fn cards_follow_the_server_list() {
 fn no_server_shows_the_last_list_with_nothing_to_press() {
     for panel in [models_panel(None), models_panel(Some(&json!([]))), models_offline(None)] {
         assert!(!panel.online && panel.cards.is_empty());
-        assert_eq!(panel.note.text, "Start server to swap models");
+        assert_eq!(panel.note.text, "Start the TTS server to swap models");
         assert_eq!(panel.vram_note, "VRAM in use: Piper and the bridge use none.");
     }
     let last = fixture()["models"]["models"].clone();
@@ -349,12 +356,15 @@ fn a_card_switch_says_what_went_wrong() {
     ));
     assert!(ok.ok && ok.note.is_none() && ok.panel.is_some());
     let off = model_switched(&Answer::no_answer("connection refused"));
-    assert_eq!(off.note.unwrap().text, "Server offline - click Start above first");
+    assert_eq!(off.note.unwrap().text, "TTS server offline - click Start above first");
     let busy = model_switched(&Answer::reply(
         409,
         json!({"ok": false, "error": "another download is running"}),
     ));
-    assert_eq!(busy.note.unwrap().text, "Could not switch: another download is running");
+    assert_eq!(
+        busy.note.unwrap().text,
+        "Could not switch: another download is running. Try again in a moment; if it keeps failing, press Restart above."
+    );
     let gone = model_removed(&Answer::reply(
         400,
         json!({"ok": false, "message": "switch away from LuxTTS Turbo before deleting it", "models": []}),
@@ -389,7 +399,7 @@ fn settings_chips_and_notes() {
     );
     assert_eq!(
         voice_settings_offline().memory_note,
-        Line::new("Server offline", Tone::Muted)
+        Line::new("TTS server offline", Tone::Muted)
     );
 }
 
@@ -418,7 +428,7 @@ fn stability_change_says_how_it_went() {
     let r = stability_set(&Answer::no_answer("timed out"), Some(&prev));
     assert_eq!(
         r.line,
-        Line::new("The server did not answer. Click Start above first.", Tone::Bad)
+        Line::new("The TTS server did not answer. Click Start above first.", Tone::Bad)
     );
     assert_eq!(r.view, voice_settings_offline(), "no chip lights from an old reading");
     let r = stability_set(&Answer::reply(500, json!({"error": "boom"})), Some(&prev));
@@ -431,7 +441,10 @@ fn stability_change_says_how_it_went() {
         &Answer::reply(400, json!({"ok": false, "error": "unknown consistency preset"})),
         Some(&prev),
     );
-    assert_eq!(r.line.text, "Not saved: unknown consistency preset");
+    assert_eq!(
+        r.line.text,
+        "Not saved: unknown consistency preset. Try again in a moment; if it keeps failing, press Restart above."
+    );
 }
 
 #[test]
@@ -449,7 +462,7 @@ fn idle_and_free_vram_say_how_it_went() {
         (Some(30), "Unloads after 30 idle min")
     );
     let r = idle_set(&Answer::no_answer("refused"), None);
-    assert_eq!(r.line, Line::new("Server offline", Tone::Bad));
+    assert_eq!(r.line, Line::new("TTS server offline", Tone::Bad));
     let r = idle_set(&Answer::reply(500, json!({})), None);
     assert_eq!(r.view.memory_note, Line::new("Not saved", Tone::Bad));
     assert_eq!(
@@ -458,11 +471,11 @@ fn idle_and_free_vram_say_how_it_went() {
     );
     assert_eq!(
         vram_freed(&Answer::no_answer("x")),
-        Line::new("Server offline", Tone::Bad)
+        Line::new("TTS server offline", Tone::Bad)
     );
     assert_eq!(
         vram_freed(&Answer::reply(500, json!({"error": "boom"}))).text,
-        "Could not free VRAM: boom"
+        "Could not free VRAM: boom. Try again in a moment; if it keeps failing, press Restart above."
     );
     assert_eq!(idle_chip(10.0), Some(10));
     assert_eq!(idle_chip(7.0), None);
@@ -493,7 +506,7 @@ fn a_failed_search_says_why() {
     assert_eq!(
         off.failed.unwrap(),
         Line::new(
-            "The server did not answer. Click Start above first, then search again.",
+            "The TTS server did not answer. Click Start above first, then search again.",
             Tone::Bad
         )
     );
@@ -566,11 +579,11 @@ fn a_download_is_followed_to_the_end() {
         end.progress.unwrap(),
         Progress {
             pct: 100.0,
-            text: "Download finished. Models Kafka can speak with now say Use.".into(),
+            text: "Download finished. Press Use model to switch Kafka to it.".into(),
             tone: Tone::Ok
         }
     );
-    assert_eq!(row(&end.view, repo).action.text, "USE");
+    assert_eq!(row(&end.view, repo).action.text, "USE MODEL");
     // Once told, a quiet status changes nothing again.
     assert!(hf.status(&Answer::reply(200, idle), "luxtts").is_none());
     // The model in use changes: the rows follow (Update-StudioExtras).
@@ -635,7 +648,7 @@ fn a_download_that_cannot_start_says_why() {
     );
     assert_eq!(
         status(&mut hf, Answer::no_answer("x")),
-        Line::new("The server did not answer. Click Start above first.", Tone::Bad)
+        Line::new("The TTS server did not answer. Click Start above first.", Tone::Bad)
     );
     assert_eq!(
         status(
@@ -661,7 +674,7 @@ fn use_says_what_happens_next() {
     assert_eq!(hf_used(&Answer::no_answer("x")).tone, Tone::Bad);
     assert_eq!(
         hf_used(&Answer::reply(400, json!({"ok": false, "error": "not downloaded"}))).text,
-        "Could not switch: not downloaded"
+        "Could not switch: not downloaded. Try again in a moment; if it keeps failing, press Restart above."
     );
     assert_eq!(active_id(Some(&json!({"model_id": "luxtts"}))), "luxtts");
     assert_eq!(active_id(None), "");
@@ -919,4 +932,38 @@ fn the_fixture_is_the_servers_catalogue() {
             );
         }
     }
+}
+
+// ---- the chosen model while it is not loaded ------------------------------------------------------------------
+
+#[test]
+fn the_chosen_model_says_selected_while_it_is_not_loaded() {
+    let f = fixture();
+    let list = &f["models"]["models"];
+    let active = |p: &ModelsPanel| {
+        p.cards
+            .iter()
+            .find(|c| c.state == CardState::Active)
+            .map(|c| c.button.clone())
+    };
+    assert_eq!(active(&models_panel_in(Some(list), "ready")).as_deref(), Some("ACTIVE"));
+    assert_eq!(active(&models_panel_in(Some(list), "")).as_deref(), Some("ACTIVE"));
+    for state in ["loading", "idle", "error"] {
+        let panel = models_panel_in(Some(list), state);
+        assert_eq!(active(&panel).as_deref(), Some("SELECTED"), "{state}");
+        assert!(!panel.note.text.starts_with("Active: "), "{state}: {}", panel.note.text);
+    }
+}
+
+#[test]
+fn the_note_says_selected_while_the_chosen_model_is_not_loaded() {
+    let list = json!([{"id": "qwen-1.7b", "name": "Qwen3-TTS 1.7B", "active": true, "installed": true}]);
+    assert_eq!(
+        models_panel_in(Some(&list), "ready").note.text,
+        "Active: Qwen3-TTS 1.7B"
+    );
+    assert_eq!(
+        models_panel_in(Some(&list), "idle").note.text,
+        "Selected: Qwen3-TTS 1.7B"
+    );
 }

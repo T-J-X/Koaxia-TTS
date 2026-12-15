@@ -27,10 +27,7 @@ impl TokenTable {
             let Some((sym, id)) = line.rsplit_once('\t') else {
                 continue;
             };
-            let id: i64 = id
-                .trim()
-                .parse()
-                .map_err(|_| format!("bad id in {line:?}"))?;
+            let id: i64 = id.trim().parse().map_err(|_| format!("bad id in {line:?}"))?;
             // Multi-character symbols (LuxTTS's table carries pinyin such as "ai2") can never match: the
             // phonemes are looked up one code point at a time.
             let mut chars = sym.chars();
@@ -57,10 +54,7 @@ impl TokenTable {
     /// Every phoneme the table knows, in order; unknown ones are dropped. Never empty: a line with no known
     /// phoneme is one space, as in Python.
     pub fn ids(&self, phonemes: &str) -> Vec<i64> {
-        let mut out: Vec<i64> = phonemes
-            .chars()
-            .filter_map(|c| self.ids.get(&c).copied())
-            .collect();
+        let mut out: Vec<i64> = phonemes.chars().filter_map(|c| self.ids.get(&c).copied()).collect();
         if out.is_empty() {
             out.push(self.space);
         }
@@ -72,8 +66,7 @@ impl TokenTable {
 mod tests {
     use super::*;
 
-    const TABLE: &str =
-        "_\t0\n^\t1\n$\t2\n \t3\n!\t4\n,\t8\n.\t10\nh\t20\nə\t59\nl\t24\nˈ\t120\no\t27\nʊ\t100\n";
+    const TABLE: &str = "_\t0\n^\t1\n$\t2\n \t3\n!\t4\n,\t8\n.\t10\nh\t20\nə\t59\nl\t24\nˈ\t120\no\t27\nʊ\t100\n";
 
     #[test]
     fn maps_phonemes_and_drops_unknown_ones() {

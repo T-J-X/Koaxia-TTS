@@ -4,16 +4,15 @@
 
 use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::{
-    DEVICE_STATE_ACTIVE, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
-    MMDeviceEnumerator, eMultimedia, eRender,
+    DEVICE_STATE_ACTIVE, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator,
+    eMultimedia, eRender,
 };
 use windows::Win32::Media::Speech::{
-    ISpObjectToken, ISpObjectTokenCategory, ISpVoice, SPCAT_VOICES, SPF_IS_NOT_XML,
-    SpObjectTokenCategory, SpVoice,
+    ISpObjectToken, ISpObjectTokenCategory, ISpVoice, SPCAT_VOICES, SPF_IS_NOT_XML, SpObjectTokenCategory, SpVoice,
 };
 use windows::Win32::System::Com::{
-    CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
-    CoTaskMemFree, CoUninitialize,
+    CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+    CoUninitialize,
 };
 use windows::core::{HSTRING, Interface, PCWSTR};
 
@@ -34,6 +33,10 @@ pub fn speak(request: &SpeakRequest) -> SpeakExit {
     }
 }
 
+/// # Safety
+///
+/// COM must be initialised on the calling thread (`speak` does it) and stay so until this returns; every COM
+/// object made here is released before it returns.
 unsafe fn speak_on_this_thread(request: &SpeakRequest) -> SpeakExit {
     // SAFETY: plain COM calls on a thread with COM started.
     unsafe {
@@ -51,25 +54,25 @@ unsafe fn speak_on_this_thread(request: &SpeakRequest) -> SpeakExit {
 }
 
 /// The installed SAPI voice whose name (its token's default value) is `name`, ignoring case.
+///
+/// # Safety
+///
+/// COM must be initialised on the calling thread; the token returned must be released before it is uninitialised.
 unsafe fn find_voice(name: &str) -> Option<ISpObjectToken> {
     // SAFETY: plain COM calls; each string SAPI hands back is freed with CoTaskMemFree once read.
     unsafe {
-        let voices =
-            CoCreateInstance::<_, ISpObjectTokenCategory>(&SpObjectTokenCategory, None, CLSCTX_ALL)
-                .ok()?;
+        let voices = CoCreateInstance::<_, ISpObjectTokenCategory>(&SpObjectTokenCategory, None, CLSCTX_ALL).ok()?;
         voices.SetId(SPCAT_VOICES, false).ok()?;
         let tokens = voices.EnumTokens(PCWSTR::null(), PCWSTR::null()).ok()?;
         let mut count = 0u32;
         tokens.GetCount(&mut count).ok()?;
-        (0..count)
-            .filter_map(|i| tokens.Item(i).ok())
-            .find(|token| {
-                token.GetStringValue(PCWSTR::null()).is_ok_and(|text| {
-                    let found = text.to_string().unwrap_or_default();
-                    CoTaskMemFree(Some(text.0 as *const _));
-                    found.trim().eq_ignore_ascii_case(name.trim())
-                })
+        (0..count).filter_map(|i| tokens.Item(i).ok()).find(|token| {
+            token.GetStringValue(PCWSTR::null()).is_ok_and(|text| {
+                let found = text.to_string().unwrap_or_default();
+                CoTaskMemFree(Some(text.0 as *const _));
+                found.trim().eq_ignore_ascii_case(name.trim())
             })
+        })
     }
 }
 
@@ -171,16 +174,12 @@ impl PeakMeter {
             if self.speakers.is_none()
                 && let Ok(main) = devices.GetDefaultAudioEndpoint(eRender, eMultimedia)
             {
-                self.speakers = main
-                    .Activate::<IAudioMeterInformation>(CLSCTX_ALL, None)
-                    .ok();
+                self.speakers = main.Activate::<IAudioMeterInformation>(CLSCTX_ALL, None).ok();
             }
             let outputs = devices.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
             let count = outputs.GetCount()?;
             if count == 0 {
-                return Err(windows::core::Error::from_hresult(
-                    windows::Win32::Foundation::E_FAIL,
-                ));
+                return Err(windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL));
             }
             for d in 0..count {
                 let Ok(device) = outputs.Item(d) else {
@@ -197,9 +196,7 @@ impl PeakMeter {
                     let Ok(session) = sessions.GetSession(i) else {
                         continue;
                     };
-                    let owner = session
-                        .cast::<IAudioSessionControl2>()
-                        .and_then(|c| c.GetProcessId());
+                    let owner = session.cast::<IAudioSessionControl2>().and_then(|c| c.GetProcessId());
                     if owner.is_ok_and(|pid| pid == self.pid)
                         && let Ok(meter) = session.cast::<IAudioMeterInformation>()
                     {

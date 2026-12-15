@@ -9,30 +9,27 @@ use std::path::Path;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Media::Speech::{ISpObjectTokenCategory, SPCAT_VOICES, SpObjectTokenCategory};
 use windows::Win32::Security::Cryptography::{
-    CERT_CONTEXT, CERT_FIND_SHA1_HASH, CERT_NAME_RDN_TYPE, CERT_NAME_STR_REVERSE_FLAG,
-    CERT_OPEN_STORE_FLAGS, CERT_QUERY_ENCODING_TYPE, CERT_SHA1_HASH_PROP_ID,
-    CERT_STORE_OPEN_EXISTING_FLAG, CERT_STORE_PROV_SYSTEM_W, CERT_STORE_READONLY_FLAG,
-    CERT_SYSTEM_STORE_LOCAL_MACHINE, CERT_X500_NAME_STR, CRYPT_INTEGER_BLOB, CertCloseStore,
-    CertFindCertificateInStore, CertFreeCertificateContext, CertGetCertificateContextProperty,
-    CertGetNameStringW, CertOpenStore, PKCS_7_ASN_ENCODING, X509_ASN_ENCODING,
+    CERT_CONTEXT, CERT_FIND_SHA1_HASH, CERT_NAME_RDN_TYPE, CERT_NAME_STR_REVERSE_FLAG, CERT_OPEN_STORE_FLAGS,
+    CERT_QUERY_ENCODING_TYPE, CERT_SHA1_HASH_PROP_ID, CERT_STORE_OPEN_EXISTING_FLAG, CERT_STORE_PROV_SYSTEM_W,
+    CERT_STORE_READONLY_FLAG, CERT_SYSTEM_STORE_LOCAL_MACHINE, CERT_X500_NAME_STR, CRYPT_INTEGER_BLOB, CertCloseStore,
+    CertFindCertificateInStore, CertFreeCertificateContext, CertGetCertificateContextProperty, CertGetNameStringW,
+    CertOpenStore, PKCS_7_ASN_ENCODING, X509_ASN_ENCODING,
 };
 use windows::Win32::Security::WinTrust::{
     WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO,
-    WTD_CACHE_ONLY_URL_RETRIEVAL, WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTD_STATEACTION_CLOSE,
-    WTD_STATEACTION_VERIFY, WTD_UI_NONE, WTHelperGetProvSignerFromChain,
-    WTHelperProvDataFromStateData, WinVerifyTrust,
+    WTD_CACHE_ONLY_URL_RETRIEVAL, WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY,
+    WTD_UI_NONE, WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WinVerifyTrust,
 };
 use windows::Win32::System::Com::{
-    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
-    CoUninitialize,
+    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
 };
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 
 use super::settings::{self, key_exists, read_string, value_exists};
 use crate::checks::{
-    CLSID, EngineFacts, Facts, SignatureFacts, Signer, TokenFacts, Trust, VOICE_ATTRIBUTES,
-    VOICE_TOKENS, Voice, WINE_KEY,
+    CLSID, EngineFacts, Facts, SignatureFacts, Signer, TokenFacts, Trust, VOICE_ATTRIBUTES, VOICE_TOKENS, Voice,
+    WINE_KEY,
 };
 
 /// Everything the checks look at, read now. Blocking (the signature check reads the file): call it off the
@@ -112,22 +109,14 @@ pub fn signature(path: &Path) -> SignatureFacts {
     // SAFETY: `data` points at `file`, which points at `wide`; all three outlive both calls. The state the
     // first call keeps (and the signer read from it) is used before the second call frees it.
     unsafe {
-        let code = WinVerifyTrust(
-            HWND::default(),
-            &mut action,
-            (&raw mut data).cast::<c_void>(),
-        );
+        let code = WinVerifyTrust(HWND::default(), &mut action, (&raw mut data).cast::<c_void>());
         let signer = if data.hWVTStateData.is_invalid() {
             None
         } else {
             first_signer(&data)
         };
         data.dwStateAction = WTD_STATEACTION_CLOSE;
-        WinVerifyTrust(
-            HWND::default(),
-            &mut action,
-            (&raw mut data).cast::<c_void>(),
-        );
+        WinVerifyTrust(HWND::default(), &mut action, (&raw mut data).cast::<c_void>());
         SignatureFacts {
             trust: Trust(code),
             signer,
@@ -173,13 +162,8 @@ unsafe fn sha1(cert: *const CERT_CONTEXT) -> Option<[u8; 20]> {
     let mut len = hash.len() as u32;
     // SAFETY: writes at most `len` bytes into `hash`.
     unsafe {
-        CertGetCertificateContextProperty(
-            cert,
-            CERT_SHA1_HASH_PROP_ID,
-            Some(hash.as_mut_ptr().cast()),
-            &mut len,
-        )
-        .ok()?;
+        CertGetCertificateContextProperty(cert, CERT_SHA1_HASH_PROP_ID, Some(hash.as_mut_ptr().cast()), &mut len)
+            .ok()?;
     }
     (len == 20).then_some(hash)
 }
@@ -196,8 +180,7 @@ unsafe fn subject(cert: *const CERT_CONTEXT) -> String {
     unsafe {
         let len = CertGetNameStringW(cert, CERT_NAME_RDN_TYPE, 0, para, None);
         let mut buf = vec![0u16; len as usize];
-        let written =
-            CertGetNameStringW(cert, CERT_NAME_RDN_TYPE, 0, para, Some(&mut buf)) as usize;
+        let written = CertGetNameStringW(cert, CERT_NAME_RDN_TYPE, 0, para, Some(&mut buf)) as usize;
         String::from_utf16_lossy(&buf[..written.saturating_sub(1).min(buf.len())])
     }
 }
@@ -206,9 +189,7 @@ unsafe fn subject(cert: *const CERT_CONTEXT) -> String {
 fn in_machine_store(store: &str, thumbprint: &[u8; 20]) -> bool {
     let name = HSTRING::from(store);
     let flags = CERT_OPEN_STORE_FLAGS(
-        CERT_SYSTEM_STORE_LOCAL_MACHINE
-            | CERT_STORE_READONLY_FLAG.0
-            | CERT_STORE_OPEN_EXISTING_FLAG.0,
+        CERT_SYSTEM_STORE_LOCAL_MACHINE | CERT_STORE_READONLY_FLAG.0 | CERT_STORE_OPEN_EXISTING_FLAG.0,
     );
     let hash = CRYPT_INTEGER_BLOB {
         cbData: thumbprint.len() as u32,
@@ -256,14 +237,16 @@ pub fn voices() -> Result<Vec<Voice>, String> {
     }
 }
 
+/// # Safety
+///
+/// COM must be initialised on the calling thread (`voices` does it) and stay so until this returns; every COM
+/// object made here is released before it returns.
 unsafe fn list_voices() -> Result<Vec<Voice>, String> {
     // SAFETY: plain COM calls; each string SAPI hands back is freed with CoTaskMemFree once read.
     unsafe {
         let category: ISpObjectTokenCategory =
             CoCreateInstance(&SpObjectTokenCategory, None, CLSCTX_ALL).map_err(|e| e.message())?;
-        category
-            .SetId(SPCAT_VOICES, false)
-            .map_err(|e| e.message())?;
+        category.SetId(SPCAT_VOICES, false).map_err(|e| e.message())?;
         let tokens = category
             .EnumTokens(PCWSTR::null(), PCWSTR::null())
             .map_err(|e| e.message())?;
@@ -278,10 +261,7 @@ unsafe fn list_voices() -> Result<Vec<Voice>, String> {
             .filter_map(|i| tokens.Item(i).ok())
             .filter_map(|token| {
                 let id = take(token.GetId().ok()?);
-                let name = token
-                    .GetStringValue(PCWSTR::null())
-                    .map(take)
-                    .unwrap_or_default();
+                let name = token.GetStringValue(PCWSTR::null()).map(take).unwrap_or_default();
                 Some(Voice { id, name })
             })
             .collect())
@@ -298,11 +278,7 @@ mod tests {
         let facts = facts();
         let checks = checks::evaluate(&facts);
         assert_eq!(checks.len(), COUNT);
-        assert!(
-            checks
-                .iter()
-                .all(|c| !c.label.is_empty() && !c.detail.is_empty())
-        );
+        assert!(checks.iter().all(|c| !c.label.is_empty() && !c.detail.is_empty()));
         // No kit is installed on a CI machine: no token there means a problem that says so.
         if facts.token.is_none() {
             assert!(!checks[0].passed());
@@ -313,9 +289,7 @@ mod tests {
     #[test]
     fn a_signed_windows_file() {
         // The kernel carries its own (embedded) signature from Microsoft.
-        let kernel = crate::tools::system_root()
-            .join("System32")
-            .join("ntoskrnl.exe");
+        let kernel = crate::tools::system_root().join("System32").join("ntoskrnl.exe");
         let sig = signature(&kernel);
         assert!(sig.trust.valid(), "{:?}", sig.trust.status());
         let signer = sig.signer.expect("a signer");
@@ -343,10 +317,7 @@ mod tests {
     #[test]
     fn windows_lists_its_voices() {
         let voices = voices().expect("SAPI answers");
-        assert!(
-            voices.iter().all(|v| v.id.contains(r"\Tokens\")),
-            "{voices:?}"
-        );
+        assert!(voices.iter().all(|v| v.id.contains(r"\Tokens\")), "{voices:?}");
         // Twice in a row on the same thread: COM is started and ended cleanly each time.
         assert_eq!(super::voices().map(|v| v.len()), Ok(voices.len()));
     }

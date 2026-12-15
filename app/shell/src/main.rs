@@ -12,7 +12,10 @@ mod tray;
 fn main() {
     // `--server ...`: the voice server (the supervisor in Rust), headless: no window, no tray, no single-app
     // claim. The port is the single instance (a second one cannot listen and exits).
-    if std::env::args_os().nth(1).is_some_and(|a| a == kafka_app_core::launch::SERVER_ARG) {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == kafka_app_core::launch::SERVER_ARG)
+    {
         let rest = std::env::args_os()
             .skip(2)
             .map(|a| a.to_string_lossy().into_owned())
@@ -56,9 +59,7 @@ fn main() {
         .run(|app, event| {
             // The window closed at rest (and no tray menu open) is the last window, but the app lives on in the
             // tray. Only Quit, the installer's close and the smoke test end it (they exit with a code).
-            if let tauri::RunEvent::ExitRequested {
-                api, code: None, ..
-            } = event
+            if let tauri::RunEvent::ExitRequested { api, code: None, .. } = event
                 && host::stays_in_tray(app)
             {
                 api.prevent_exit();
@@ -88,7 +89,8 @@ fn context() -> tauri::Context<tauri::Wry> {
 fn stay_on_the_app<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("stay-on-the-app")
         .on_navigation(|_webview, url| {
-            let own = matches!(url.scheme(), "tauri" | "asset") || url.as_str() == "about:blank"
+            let own = matches!(url.scheme(), "tauri" | "asset")
+                || url.as_str() == "about:blank"
                 || (matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost"));
             if !own {
                 eprintln!("refused navigation to {url}");

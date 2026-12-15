@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tauri::{AppHandle, Runtime};
 
 const FLAG: &str = "--smoke-test";
@@ -26,11 +26,16 @@ impl SmokeTest {
         while let Some(arg) = args.next() {
             if arg == FLAG {
                 report = args.next().map(PathBuf::from);
-            } else if let Some(path) = arg.to_str().and_then(|a| a.strip_prefix(FLAG).and_then(|r| r.strip_prefix('='))) {
+            } else if let Some(path) = arg
+                .to_str()
+                .and_then(|a| a.strip_prefix(FLAG).and_then(|r| r.strip_prefix('=')))
+            {
                 report = Some(PathBuf::from(path));
             }
         }
-        SmokeTest { report: Mutex::new(report) }
+        SmokeTest {
+            report: Mutex::new(report),
+        }
     }
 
     pub fn active(&self) -> bool {
@@ -49,13 +54,17 @@ impl SmokeTest {
 
     /// The page is up: in a smoke test, write `page` (with the app's own part) and exit.
     pub fn finish<R: Runtime>(&self, app: &AppHandle<R>, page: Value) {
-        let Some(path) = self.report.lock().ok().and_then(|mut r| r.take()) else { return };
+        let Some(path) = self.report.lock().ok().and_then(|mut r| r.take()) else {
+            return;
+        };
         let report = json!({
             "app": kafka_app_core::PRODUCT_NAME,
             "app_version": kafka_app_core::APP_VERSION,
             "page": page,
         });
-        let written = serde_json::to_vec_pretty(&report).map_err(std::io::Error::other).and_then(|b| std::fs::write(&path, b));
+        let written = serde_json::to_vec_pretty(&report)
+            .map_err(std::io::Error::other)
+            .and_then(|b| std::fs::write(&path, b));
         app.exit(if written.is_ok() { 0 } else { 4 });
     }
 }
@@ -75,6 +84,9 @@ mod tests {
         assert!(SmokeTest::from_args(args(&["app", "--smoke-test=r.json"])).active());
         assert!(!SmokeTest::from_args(args(&["app", "--smoke-test"])).active());
         let s = SmokeTest::from_args(args(&["app", "--minimized", "--smoke-test", "out/r.json"]));
-        assert_eq!(s.report.lock().unwrap().as_deref(), Some(std::path::Path::new("out/r.json")));
+        assert_eq!(
+            s.report.lock().unwrap().as_deref(),
+            Some(std::path::Path::new("out/r.json"))
+        );
     }
 }
