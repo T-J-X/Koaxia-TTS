@@ -18,8 +18,8 @@ const TIERS = [
   // The GPU voice names the model the server has (engines are data: docs/PHASE2_DECISIONS.md, 14 Dec) and the
   // card the frame's readout reads (DXGI); while either is unknown it says so plainly.
   { key: 'qwen', colour: 'green', title: "Kafka's voice (GPU)", text: "Kafka's neural voice on the GPU. Blue-violet ring.", model: true },
-  { key: 'piper', colour: 'amber', title: 'Backup voice (CPU)', text: 'Piper speaks while Kafka warms up. Amber ring.' },
-  { key: 'wake', colour: 'red', title: 'Auto-wake', text: 'Backup speech while the server wakes. Red ring.' },
+  { key: 'piper', colour: 'amber', title: 'Piper voice (CPU)', text: 'Piper speaks while Kafka warms up. Amber ring.' },
+  { key: 'wake', colour: 'red', title: 'Auto-wake', text: 'The Windows backup voice speaks while the server wakes. Red ring.' },
 ];
 
 // The rows before the first answer (the WPF window's first words).
@@ -227,10 +227,11 @@ function showChecks({ checks, summary, pipeline: line }) {
     row.querySelector('.check-mark path').setAttribute('d', MARKS[level]);
     setText(row.querySelector('.check-word'), `${WORDS[level]}: `);
     setText(row.querySelector('.check-name'), c.label);
-    setText(row.querySelector('.check-detail'), c.detail);
-    // How to fix it: said to a screen reader with the row, and in the row's hint for the mouse.
+    // How to fix it: shown in place of the detail on a failed row (the raw reason stays in the row's hint),
+    // and said to a screen reader with the row.
     const fix = level === 'ok' ? '' : `To fix: ${c.fix || 'run Kafka Doctor'}.`;
-    setText(row.querySelector('.check-fix'), fix);
+    setText(row.querySelector('.check-detail'), level === 'ok' ? c.detail : fix);
+    setText(row.querySelector('.check-fix'), level === 'ok' ? '' : c.detail);
     row.dataset.tip = level === 'ok' ? `Passed: ${c.detail}` : `Failed: ${c.detail}. ${fix}`;
   });
   setText(el.summary, summary.text);

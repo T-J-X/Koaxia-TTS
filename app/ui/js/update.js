@@ -10,6 +10,9 @@
 
 import { call, errorText, listen } from './api.js';
 
+// What to do after a failed check or download start.
+const NEXT = 'Check your internet connection, then press the update button (the down arrow) to try again.';
+
 const $ = (id) => document.getElementById(id);
 
 let channel = 'alpha';
@@ -42,7 +45,7 @@ function showChannel(info) {
   channel = info.channel;
   checking = info.checking;
   if (info.check_every_ms > 0) every = info.check_every_ms;
-  $('update-channel').textContent = channel === 'stable' ? 'Stable' : 'Alpha';
+  $('update-channel').textContent = `Channel: ${channel === 'stable' ? 'Stable' : 'Alpha'}`;
   if (!available) $('btn-update').title = info.tooltip;
 }
 
@@ -83,7 +86,7 @@ export function check(manual = false) {
     .then(apply)
     .catch((err) => {
       console.warn('check_updates', err);
-      if (manual) showBanner({ state: 'failed', title: 'Update check failed', desc: errorText(err) });
+      if (manual) showBanner({ state: 'failed', title: 'Update check failed', desc: `${errorText(err)} ${NEXT}` });
     })
     .finally(() => {
       running = null;
@@ -122,7 +125,7 @@ function wire() {
     try {
       showChannel(await call('set_update_channel', { channel: channel === 'alpha' ? 'stable' : 'alpha' }));
     } catch (err) {
-      showBanner({ state: 'failed', title: 'Channel not changed', desc: errorText(err) });
+      showBanner({ state: 'failed', title: 'Channel not changed', desc: `${errorText(err)} Press the channel again to retry.` });
       return;
     }
     check(true);
@@ -142,7 +145,7 @@ function wire() {
       });
     } catch (err) {
       setDownloading(false);
-      showBanner({ state: 'failed', title: 'Update did not start', desc: errorText(err) });
+      showBanner({ state: 'failed', title: 'Update did not start', desc: `${errorText(err)} ${NEXT}` });
     }
   });
 
