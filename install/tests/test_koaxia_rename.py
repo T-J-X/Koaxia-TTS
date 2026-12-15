@@ -8,6 +8,7 @@ install on Windows.
 """
 
 import re
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -258,7 +259,12 @@ def test_get_kafka_runs_the_rust_installer_with_install_and_kit():
 
 
 def test_get_kafka_stays_plain_ascii_without_a_bom():
-    raw = (ROOT / "get-kafka.ps1").read_bytes()
+    # What GitHub serves is the committed file: a Windows checkout may have turned its line ends into CRLF
+    try:
+        raw = subprocess.run(["git", "-C", str(ROOT), "cat-file", "-p", "HEAD:get-kafka.ps1"], capture_output=True,
+                             check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        raw = (ROOT / "get-kafka.ps1").read_bytes().replace(b"\r\n", b"\n")
     raw.decode("ascii")
     assert not raw.startswith(b"\xef\xbb\xbf") and b"\r" not in raw
 
