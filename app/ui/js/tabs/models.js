@@ -219,6 +219,14 @@ export function mount(panel, frameApi) {
   panel.append(make('h2', { class: 'sr-only', text: title }), head, live, el.cardList, settings, hf, reference);
 
   el.cardList.addEventListener('click', onCardClick);
+  // Esc takes back "Delete files?" at once (as its few seconds running out would), and the note comes back.
+  el.cardList.addEventListener('keydown', (e) => {
+    const button = e.target.closest('.model-remove');
+    if (e.key !== 'Escape' || !button || !confirming.has(button.dataset.id)) return;
+    e.preventDefault();
+    resetRemove(button.dataset.id, button);
+    readCards();
+  });
   settings.addEventListener('click', onSettingsClick);
   el.freeVram.addEventListener('click', freeVram);
   el.search.addEventListener('click', search);
@@ -366,12 +374,13 @@ function drawCards(panel) {
     el.cardList.replaceChildren(...ids.map(card));
     if (had != null) {
       const c = el.cards.get(had) || el.cards.values().next().value;
-      if (c) queueMicrotask(() => (c.act.disabled ? c.root.querySelector('button:not(:disabled):not([hidden])') || el.freeVram : c.act).focus());
+      if (c) queueMicrotask(() => (c.act.disabled ? nextFocus(c) : c.act).focus());
     }
   }
   for (const m of panel.cards) {
     const c = el.cards.get(m.id);
     if (!c) continue;
+    const keyed = document.activeElement === c.act;
     c.root.dataset.state = m.state;
     setText(c.name, m.name);
     setText(c.badge, m.badge);
@@ -393,7 +402,14 @@ function drawCards(panel) {
       c.track.setAttribute('aria-label', `${m.name} download`);
       setLine(c.progText, m.progress, 'k-meta progress-text');
     }
+    // A button that turns off (Download done, now Active) would drop the keyboard to the page: move it on.
+    if (keyed && c.act.disabled) nextFocus(c).focus();
   }
+}
+
+/** Where the keyboard goes when a card's main button is off: the card's other button, or Free VRAM. */
+function nextFocus(c) {
+  return c.root.querySelector('button:not(:disabled):not([hidden])') || el.freeVram;
 }
 
 function cardName(id) {

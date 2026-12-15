@@ -298,6 +298,8 @@ img { -webkit-user-drag: none; user-select: none; }
 .field::placeholder { color: var(--muted); opacity: 1; }
 .field:hover { border-color: var(--edge-field-hover); }
 .field:focus-visible { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px var(--cyan); }
+/* Contrast themes force the border's colour and drop the shadow: the field shows the keyboard by an outline. */
+@media (forced-colors: active) { .field:focus-visible { outline: 2px solid Highlight; outline-offset: 1px; } }
 .field-sm { height: 28px; padding: 0 8px; font-size: 12px; }
 
 /* ---- Motion: nothing moves for prefers-reduced-motion, or while the window is hidden ---- */

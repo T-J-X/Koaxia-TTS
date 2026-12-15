@@ -115,8 +115,9 @@
   </main>
 
   <!-- Drag the window here: the caption and version left, the window buttons right (over Kafka's art). After the
-       column in the markup so that keyboard focus starts in the tab bar, not on a window button. -->
-  <div class="drag-bar" id="drag-bar" data-tauri-drag-region>
+       column in the markup so that keyboard focus starts in the tab bar, not on a window button. A landmark, so
+       a screen reader's landmark list reaches the window buttons and the live CPU and GPU too. -->
+  <div class="drag-bar" id="drag-bar" role="banner" aria-label="Window" data-tauri-drag-region>
     <span class="k-label" id="studio-caption" data-tauri-drag-region>Voice</span>
     <!-- C5 fills this: live CPU, GPU and the loaded model, on every tab (docs/PHASE2_DECISIONS.md). -->
     <div class="sys-stats k-meta" id="sys-stats" role="group" aria-label="CPU, GPU and the loaded model"></div>
