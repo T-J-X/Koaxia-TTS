@@ -234,7 +234,7 @@ const TIP_ACTIVE: &str = "Kafka speaks with this model now";
 const TIP_USE: &str = "Switch to this model live";
 const TIP_DOWNLOAD: &str = "Download from Hugging Face and switch live";
 const TIP_DOWNLOADING: &str = "Downloading from Hugging Face";
-const TIP_OFFLINE: &str = "Start the server to swap models";
+const TIP_OFFLINE: &str = "Start the TTS server to swap models";
 const NO_VRAM: &str = "Piper and the bridge use none.";
 
 /// One card from one entry of the server's list.
@@ -375,7 +375,7 @@ pub fn models_offline(last: Option<&Value>) -> ModelsPanel {
     ModelsPanel {
         online: false,
         downloading: false,
-        note: Line::new("Start server to swap models", Tone::Accent),
+        note: Line::new("Start the TTS server to swap models", Tone::Accent),
         cards,
         vram_note: vram_note(list),
     }
@@ -402,7 +402,7 @@ pub fn model_switched(answer: &Answer) -> ModelAction {
         return ModelAction {
             ok: false,
             panel: None,
-            note: Some(Line::new("Server offline - click Start above first", Tone::Bad)),
+            note: Some(Line::new("TTS server offline - click Start above first", Tone::Bad)),
         };
     }
     if answer.ok() {
@@ -432,7 +432,7 @@ pub fn model_removed(answer: &Answer) -> ModelAction {
         return ModelAction {
             ok: false,
             panel: None,
-            note: Some(Line::new("Server offline - click Start above first", Tone::Bad)),
+            note: Some(Line::new("TTS server offline - click Start above first", Tone::Bad)),
         };
     }
     if answer.ok() {
@@ -459,7 +459,7 @@ pub fn model_removed(answer: &Answer) -> ModelAction {
 /// disk" from `GET /hardware` (also in `/hf/search`'s answer). `None`: the server is not there.
 pub fn hardware_line(hw: Option<&Value>) -> String {
     let Some(hw) = hw.filter(|v| !v.is_null()) else {
-        return "This PC: start the server to check it".into();
+        return "This PC: start the TTS server to check it".into();
     };
     let mut parts: Vec<String> = Vec::new();
     let gpu = hw.get("gpu");
@@ -611,14 +611,14 @@ pub fn voice_settings_view(vs: Option<&Value>) -> VoiceSettingsView {
 pub fn voice_settings_offline() -> VoiceSettingsView {
     VoiceSettingsView {
         stability: None,
-        stability_now: Line::new("Server offline", Tone::Muted),
+        stability_now: Line::new("TTS server offline", Tone::Muted),
         idle: None,
-        memory_note: Line::new("Server offline", Tone::Muted),
+        memory_note: Line::new("TTS server offline", Tone::Muted),
     }
 }
 
 /// The hint under the stability chips before anything was set.
-pub const STABILITY_HINT: &str = "Qwen models only. A change reloads the voice; Piper speaks until it is back.";
+pub const STABILITY_HINT: &str = "Qwen3-TTS models only. A change reloads the voice; Piper speaks until it is back.";
 
 /// A stability or idle change came back.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -651,7 +651,7 @@ pub fn stability_set(answer: &Answer, previous: Option<&Value>) -> SettingsChang
         return SettingsChange { ok: true, view, line };
     }
     let line = if !answer.answered() {
-        Line::new("The server did not answer. Click Start above first.", Tone::Bad)
+        Line::new("The TTS server did not answer. Click Start above first.", Tone::Bad)
     } else {
         Line::new(format!("Not saved: {}", answer.error_text()), Tone::Bad)
     };
@@ -684,7 +684,7 @@ pub fn idle_set(answer: &Answer, previous: Option<&Value>) -> SettingsChange {
         if answer.answered() {
             "Not saved"
         } else {
-            "Server offline"
+            "TTS server offline"
         },
         Tone::Bad,
     );
@@ -697,7 +697,7 @@ pub fn vram_freed(answer: &Answer) -> Line {
     if answer.code == 200 && answer.ok() {
         Line::new("VRAM freed. The next line loads the voice again.", Tone::Ok)
     } else if !answer.answered() {
-        Line::new("Server offline", Tone::Bad)
+        Line::new("TTS server offline", Tone::Bad)
     } else {
         Line::new(format!("Could not free VRAM: {}", answer.error_text()), Tone::Bad)
     }
@@ -1032,7 +1032,7 @@ impl HfSearch {
         let (failed, failed_tip) = if !answer.answered() {
             (
                 Line::new(
-                    "The server did not answer. Click Start above first, then search again.",
+                    "The TTS server did not answer. Click Start above first, then search again.",
                     Tone::Bad,
                 ),
                 String::new(),
@@ -1109,7 +1109,7 @@ impl HfSearch {
                 Tone::Warn,
             )
         } else if !answer.answered() {
-            Line::new("The server did not answer. Click Start above first.", Tone::Bad)
+            Line::new("The TTS server did not answer. Click Start above first.", Tone::Bad)
         } else {
             Line::new(format!("Download failed: {}", answer.error_text()), Tone::Bad)
         };
@@ -1232,7 +1232,7 @@ pub fn hf_used(answer: &Answer) -> Line {
             Line::new("Switching models. Piper speaks while the new one loads.", Tone::Ok)
         }
     } else if !answer.answered() {
-        Line::new("The server did not answer. Click Start above first.", Tone::Bad)
+        Line::new("The TTS server did not answer. Click Start above first.", Tone::Bad)
     } else {
         Line::new(format!("Could not switch: {}", answer.error_text()), Tone::Bad)
     }

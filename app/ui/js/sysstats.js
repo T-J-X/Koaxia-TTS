@@ -112,7 +112,7 @@ function render(s) {
   }
   gpu.hidden = !s.gpu;
 
-  const m = known ? s.model : { state: 'checking', text: 'checking', detail: 'Checking the server...' };
+  const m = known ? s.model : { state: 'checking', text: 'checking', detail: 'Checking the TTS server...' };
   model.dataset.state = m.state;
   setText(model.lastChild, m.text);
   setTip(model, `Voice model: ${m.text}. ${m.detail}`);

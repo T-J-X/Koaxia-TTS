@@ -292,8 +292,8 @@ fn the_mock_health_states_read_as_expected() {
     // dev/health.json is what previews show: the strip's model in each state.
     let data: Value = serde_json::from_str(include_str!("../../../ui/dev/health.json")).unwrap();
     let want = [
-        ("ready", "Qwen 1.7B Neural"),
-        ("loading", "Qwen 1.7B Neural, loading"),
+        ("ready", "Qwen3-TTS 1.7B"),
+        ("loading", "Qwen3-TTS 1.7B, loading"),
         ("piper", "none"),
         ("offline", "offline"),
     ];

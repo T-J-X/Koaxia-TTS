@@ -277,7 +277,7 @@ pub fn loaded_model(health: Option<&Value>) -> LoadedModel {
             state: ModelState::Offline,
             name: String::new(),
             text: "offline".into(),
-            detail: "The server is not running.".into(),
+            detail: "The TTS server is not running.".into(),
         };
     };
     let name = match h.get("model_name").filter(|v| truthy(v)) {
