@@ -277,7 +277,10 @@ def test_the_elevated_installer_treats_what_a_user_can_write_as_data():
     assert "S-1-5-32-545', 'ReadAndExecute'" in protect and "CreateDirectory($full, $acl)" in protect
     assert "Get-InstallFolderProblem $full" in protect and protect.count("/T /C /L") == 2 and "/setowner" in protect
     problem = function(COMMON, "Get-InstallFolderProblem")
-    assert "Test-NoReparsePoint $full" in problem and "Test-AdminOwned $full" in problem
+    assert "Test-NoReparsePoint $full" in problem and "Test-AdminOwned $full" in problem and "DriveFormat" in problem
+    check_dir = INSTALL[INSTALL.index("$checkInstallDir = {"):INSTALL.index("$defaultInstallDir = $InstallDir")]
+    assert "Get-InstallFolderProblem $InstallDir" in check_dir   # again after the setup menu changes the folder
+    assert "0x50000000" in function(COMMON, "Test-AdminOnlyAcl")
     assert "Get-InstallFolderProblem $script:finalDir" in ui
     # The link check fails closed and needs no right to list the player's folder
     tag = function(COMMON, "Get-ReparseTag")

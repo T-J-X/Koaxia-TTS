@@ -1383,6 +1383,9 @@ function Get-InstallFolderProblem([string]$Folder) {
     if ("$full\" -eq [IO.Path]::GetPathRoot("$full\")) { return "is a drive's root: install Kafka into a folder of its own (for example $($full)\KafkaTTS)" }
     if (-not (Test-NoReparsePoint $full)) { return 'is, or is inside, a link to another folder: choose another folder' }
     if (Test-InProgramFiles $full) { return '' }
+    # FAT and exFAT keep no permissions: the folder could not be made admin-only
+    try { $format = (New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($full))).DriveFormat } catch { $format = '' }
+    if ($format -and $format -notin 'NTFS', 'ReFS') { return "is on a $format drive, which keeps no permissions: choose a folder on an NTFS drive (Program Files is best)" }
     if (Test-Path -LiteralPath $full -PathType Leaf) { return 'is a file: choose a folder' }
     if (-not (Test-Path -LiteralPath $full -PathType Container)) { return '' }
     if (-not (Test-AdminOwned $full)) { return 'was made by another account, which could change what runs from it: choose a new folder (Program Files is best)' }
@@ -1400,9 +1403,10 @@ function Test-AdminOnlyAcl([string]$Path) {
     try { $acl = Get-Acl -LiteralPath $Path } catch { return $false }
     if (-not $acl.AreAccessRulesProtected) { return $false }
     if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544') { return $false }
-    $writes = [Security.AccessControl.FileSystemRights]'CreateFiles, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes, Delete, ChangePermissions, TakeOwnership'
+    # Generic write and all (0x40000000, 0x10000000) too: an inherit-only entry keeps them as they are
+    $writes = [int][Security.AccessControl.FileSystemRights]'CreateFiles, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes, Delete, ChangePermissions, TakeOwnership' -bor 0x50000000
     foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
-        if ($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $writes) -and
+        if ($rule.AccessControlType -eq 'Allow' -and ([int]$rule.FileSystemRights -band $writes) -and
             $rule.IdentityReference.Value -notin @('S-1-5-18', 'S-1-5-32-544')) { return $false }
     }
     return $true

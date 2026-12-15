@@ -409,7 +409,16 @@ try {
     $chosen = Join-Path $root 'custom-install'
     Write-Stub (Join-Path $chosen 'kit-version.txt') 'kit-v0.12.2'
     Write-Stub (Join-Path $chosen 'old\file.txt') 'from before'
+    # A junction already in it (planted while anyone could write it): icacls changes the link, never what it points at
+    $kept = Join-Path $root 'kept-acl'
+    Write-Stub (Join-Path $kept 'inside.txt') 'keeps its permissions'
+    $keptSddl = (Get-Acl -LiteralPath $kept).Sddl + '|' + (Get-Acl -LiteralPath (Join-Path $kept 'inside.txt')).Sddl
+    New-Item -ItemType Directory -Force -Path (Join-Path $chosen 'models') | Out-Null
+    New-Item -ItemType Junction -Path (Join-Path $chosen 'models\linked') -Target $kept | Out-Null
     $changed = Protect-InstallFolder $chosen
+    $keptAfter = (Get-Acl -LiteralPath $kept).Sddl + '|' + (Get-Acl -LiteralPath (Join-Path $kept 'inside.txt')).Sddl
+    Check 'Protect-InstallFolder: a junction inside is not followed' ($keptAfter -eq $keptSddl) "before [$keptSddl] after [$keptAfter]"
+    [IO.Directory]::Delete((Join-Path $chosen 'models\linked'), $false)
     $unsafe = @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545')
     # Only the bits that change something (Modify and FullControl include the read bits users keep)
     $writes = [Security.AccessControl.FileSystemRights]'CreateFiles, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes, Delete, ChangePermissions, TakeOwnership'

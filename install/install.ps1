@@ -108,10 +108,6 @@ Show-GlitchBanner 'INTERACTIVE INSTALLER // WOW SPOKEN PLAYERS CHAT TTS' -NoAnim
 Write-Host "  kit:          $Kit (version $kitVersion)" -ForegroundColor Gray
 Write-Host "  install into: $InstallDir" -ForegroundColor Gray
 Write-Host "  for user:     $User" -ForegroundColor Gray
-# A folder the installer must not install into (a link, another account's, or one with other things in it) is
-# refused before anything is removed or changed (common.ps1 Get-InstallFolderProblem)
-$folderProblem = Get-InstallFolderProblem $InstallDir
-if ($folderProblem) { throw "$InstallDir $folderProblem" }
 Write-Host "  github:       $ProjectGitHub" -ForegroundColor Cyan
 Write-Host "  Do not click inside this window while it works: on Windows 10 that can pause it." -ForegroundColor Yellow
 
@@ -134,6 +130,10 @@ $checkInstallDir = {
     if ("$InstallDir\" -eq [IO.Path]::GetPathRoot("$InstallDir\")) {
         throw "The install folder $InstallDir is a drive's root: choose a folder of its own, such as $($InstallDir.TrimEnd('\'))\KafkaTTS."
     }
+    # A folder the installer must not install into (a link, another account's, one with other things in it, a
+    # drive without permissions) is refused before anything is removed or changed (common.ps1)
+    $folderProblem = Get-InstallFolderProblem $InstallDir
+    if ($folderProblem) { throw "The install folder $InstallDir $folderProblem" }
     if ($Kit -ieq $InstallDir -or $Kit.StartsWith("$InstallDir\", 'OrdinalIgnoreCase') -or $InstallDir.StartsWith("$Kit\", 'OrdinalIgnoreCase')) {
         throw "The kit was unzipped into $InstallDir. Unzip it somewhere else (Downloads is fine) and run Install Kafka from there."
     }
