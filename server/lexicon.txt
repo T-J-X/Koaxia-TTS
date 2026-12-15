@@ -1,8 +1,12 @@
 # Kafka TTS pronunciation lexicon. One rule per line:  written = spoken
 # Whole words only, any capitalisation. The server re-reads this file when it changes,
 # so edits take effect on the next chat line without a restart.
-
-Louis = Louie
+# Every voice says the line with these rules: Qwen3-TTS, LuxTTS, the Piper backup voice
+# and any engine added by hand.
+#
+# Names: add a line for your own name (and your guild's or friends' names) if Kafka says
+# it wrong, without the # in front and with the name in place of <YourName>, for example
+# <YourName> = how to say it
 
 # Chat shorthand
 brb = be right back

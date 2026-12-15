@@ -92,7 +92,7 @@ Copy-Item -LiteralPath (Join-Path $Root 'install\test-voice.ps1') -Destination $
 $thumbprint = Protect-BridgeDll -Path $signedDll -AdditionalPaths @($signedScript)
 $unsignedDll = $Dll
 Check 'signed and trusted (DLL + script)' ((Get-AuthenticodeSignature -LiteralPath $signedDll).Status -eq 'Valid' -and (Get-AuthenticodeSignature -LiteralPath $signedScript).Status -eq 'Valid') "certificate $thumbprint"
-$keyLeft = @(Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Thumbprint -eq $thumbprint }).Count
+$keyLeft = @(Get-ChildItem Cert:\CurrentUser\My, Cert:\LocalMachine\My | Where-Object { $_.Thumbprint -eq $thumbprint }).Count
 Check 'signing key deleted' ($keyLeft -eq 0) 'no private key left to sign anything else with'
 $Dll = $signedDll
 $installedDll = (Get-ItemProperty "$ClassKey\InprocServer32" -ErrorAction SilentlyContinue).'(default)'

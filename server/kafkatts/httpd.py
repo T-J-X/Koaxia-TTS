@@ -50,7 +50,7 @@ from .hardware import detect_hardware
 from .pacing import SAMPLE_RATE, Cancelled
 from .prosody import HighShelf, PauseShaper, Prosody
 from .stretch import Wsola, rate_to_speed
-from .textnorm import LexiconFile, normalize, split_sentences
+from .textnorm import LexiconFile, apply_text_rules, normalize, split_sentences
 
 log = logging.getLogger("kafkatts")
 
@@ -160,6 +160,19 @@ def to_pcm16(samples: np.ndarray) -> bytes:
 
 def frame(payload: bytes) -> bytes:
     return struct.pack("<I", len(payload)) + payload
+
+
+# The most PCM one frame carries: half a second. The bridge takes a frame of more than 4 MiB (87 s) for a lost
+# place in the stream (bridge/src/client.rs MAX_FRAME), and a whole sentence said at once (LuxTTS, Qwen3-TTS
+# without streaming, Piper, an engine added by hand that cannot stream) stretched to SAPI's slowest rate can pass
+# that, so longer audio goes out as several frames.
+MAX_FRAME_BYTES = SAMPLE_RATE // 2 * 2
+
+
+def frames(pcm: bytes) -> bytes:
+    """`pcm` (16-bit samples) as frames of at most MAX_FRAME_BYTES; nothing for no samples (an empty frame
+    would end the line)."""
+    return b"".join(frame(pcm[i:i + MAX_FRAME_BYTES]) for i in range(0, len(pcm), MAX_FRAME_BYTES))
 
 
 class Writer:
@@ -321,8 +334,12 @@ class Service:
                  on_gpu_lost: Optional[Callable[[], None]] = None, restarts_file: Optional[Path] = None,
                  state_dir: Optional[Path] = None, consistency: Optional[str] = None,
                  seed: Optional[int] = None,
-                 cache_fingerprint_fn: Optional[Callable[[str, int], str]] = None):
+                 cache_fingerprint_fn: Optional[Callable[[str, int], str]] = None,
+                 text_rules: tuple = (), engine_lexicon: Optional[LexiconFile] = None):
         self.backend = backend
+        # An engine added by hand: its own rules and lexicon, on top of lexicon.txt (engine.json, engines.py)
+        self.text_rules = tuple(text_rules)
+        self.engine_lexicon = engine_lexicon
         self.on_gpu_lost = on_gpu_lost or exit_for_restart
         self.restarts_file = restarts_file
         self.state_dir = Path(state_dir) if state_dir is not None else (
@@ -514,12 +531,16 @@ class Service:
             return {"ok": True, "state": "unloaded", "backend_state": b.state}
         return {"ok": True, "state": b.state, "backend_state": b.state}
 
-    def speak(self, text: str, rate: int, write, alive=None) -> dict:
+    def speak(self, text: str, rate: int, write, alive=None, clean: bool = False) -> dict:
         """Normalises and splits the text, then streams each sentence through `write(bytes)`.
-        `alive()`: false once the client hung up (generation stops)."""
+        `alive()`: false once the client hung up (generation stops). `clean`: the supervisor has already
+        normalised the text with the lexicon (as it does for every voice), so it is said as given."""
         self.last_used = time.monotonic()
-        clean = normalize(text, self.lexicon.get())
-        sentences = split_sentences(clean)
+        clean = text if clean else normalize(text, self.lexicon.get())
+        if self.engine_lexicon is not None:
+            clean = " ".join(self.engine_lexicon.get().apply(clean).split())
+        clean = apply_text_rules(clean, self.text_rules)
+        sentences = split_sentences(clean, min_chars=0 if "split_at_periods" in self.text_rules else 24)
         playback = rate_to_speed(rate)
         prosody = self.prosody
         sent_samples = 0
@@ -529,9 +550,7 @@ class Service:
         key = (clean, max(-10, min(10, int(rate))))
         cached = self.cache.get(key) if clean else None
         if cached is not None:
-            chunk = SAMPLE_RATE // 2 * 2  # half a second of 16-bit samples per frame
-            for i in range(0, len(cached), chunk):
-                write(frame(cached[i:i + chunk]))
+            write(frames(cached))
             write(END)
             self.lines += 1
             info.update(cached=True, first_audio_ms=int((time.perf_counter() - started) * 1000))
@@ -548,7 +567,7 @@ class Service:
             if first_audio_at is None:
                 first_audio_at = time.perf_counter()
             pcm = to_pcm16(samples)
-            write(frame(pcm))
+            write(frames(pcm))
             said.append(pcm)
             sent_samples += len(samples)
 
@@ -698,6 +717,8 @@ class Handler(BaseHTTPRequestHandler):
             request = json.loads(self.rfile.read(length).decode("utf-8"))
             text = str(request.get("text", ""))
             rate = int(request.get("rate", 0))
+            # From a supervisor: the line is already cleaned with the lexicon (supervisor.py speak_body).
+            clean = request.get("clean") is True
         except (ValueError, UnicodeDecodeError, AttributeError):
             self._json(400, {"error": "bad JSON"})
             return
@@ -719,7 +740,7 @@ class Handler(BaseHTTPRequestHandler):
         started = time.perf_counter()
         lost = False
         try:
-            info = self.service.speak(text, rate, writer.write, writer.alive)
+            info = self.service.speak(text, rate, writer.write, writer.alive, clean=clean)
             log.info("line %r: %s", text[:80], json.dumps({k: v for k, v in info.items() if k != "text"}))
         except (Cancelled, BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             log.info("line %r stopped by the client after %.0f ms", text[:80], (time.perf_counter() - started) * 1000)
