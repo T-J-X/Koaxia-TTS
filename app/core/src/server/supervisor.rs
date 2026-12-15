@@ -75,6 +75,16 @@ pub fn py_repr(text: &str) -> String {
     out
 }
 
+/// The worker's /speak request for a line the supervisor has already cleaned with the lexicon
+/// (`speak_body` in supervisor.py).
+pub fn speak_body(clean: &str, rate: i64) -> String {
+    Json::obj()
+        .with("text", clean)
+        .with("rate", rate)
+        .with("clean", true)
+        .dumps()
+}
+
 fn first_chars(text: &str, n: usize) -> String {
     text.chars().take(n).collect()
 }
@@ -978,6 +988,15 @@ impl Supervisor {
             conn.send_json(400, &Json::obj().with("error", "bad JSON"));
             return;
         };
+        // One lexicon for every voice: the line is cleaned here, once (WoW markup, then lexicon.txt), and the same
+        // text goes to whichever voice says it: the worker (Qwen3-TTS, LuxTTS or an engine added by hand), which
+        // is told not to clean it again, or Piper. As supervisor.py does.
+        let clean = textnorm::normalize(&text, Some(&self.lexicon.get()));
+        let said_as = if clean == text {
+            String::new()
+        } else {
+            format!(", said as {}", py_repr(&first_chars(&clean, 80)))
+        };
         self.worker.line_came();
         let voice = self.voice();
         if voice == "none" {
@@ -990,12 +1009,12 @@ impl Supervisor {
         let gone = watch_hangup(conn);
         let mut headers_sent = false;
         if voice == "qwen" {
-            let (outcome, sent) = self.relay(conn, &gone, &body, &text);
+            let (outcome, sent) = self.relay(conn, &gone, speak_body(&clean, rate).as_bytes(), &text);
             headers_sent = sent;
             match outcome.as_str() {
                 "said" => {
                     self.log.info(&format!(
-                        "line {}: qwen, {:.0} ms",
+                        "line {}: qwen, {:.0} ms{said_as}",
                         py_repr(&first_chars(&text, 80)),
                         started.elapsed().as_secs_f64() * 1000.0
                     ));
@@ -1025,7 +1044,6 @@ impl Supervisor {
         let Ok(mut writer) = Writer::new(&conn.stream, gone) else {
             return;
         };
-        let clean = textnorm::normalize(&text, Some(&self.lexicon.get()));
         let said = if clean.is_empty() {
             Said::Samples(0)
         } else {
@@ -1040,7 +1058,7 @@ impl Supervisor {
                 self.said("piper", &text);
                 let _ = writer.write(&END);
                 self.log.info(&format!(
-                    "line {shown}: piper, {:.1} s of speech in {:.0} ms",
+                    "line {shown}: piper, {:.1} s of speech in {:.0} ms{said_as}",
                     n as f64 / f64::from(SAMPLE_RATE),
                     started.elapsed().as_secs_f64() * 1000.0
                 ));

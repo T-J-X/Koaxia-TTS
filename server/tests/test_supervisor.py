@@ -3,6 +3,7 @@ real child process, the stub backend) is started again when it stops, without th
 
 import http.client
 import json
+import logging
 import os
 import socket
 import struct
@@ -81,7 +82,7 @@ def test_piper_speaks_while_qwen_loads_then_qwen_takes_over(run):
     wait_for(lambda: sup.piper_state == "ready", 30, "Piper")
     h = health(port)
     assert h["state"] == "loading" and h["voice"] == "piper"
-    status, voice, seconds, ended = speak(port, "Hello Louis, Qwen is still loading.")
+    status, voice, seconds, ended = speak(port, "Hello there, Qwen3-TTS is still loading.")
     assert (status, voice, ended) == (200, "piper", True)
     assert 1.0 < seconds < 6.0
     assert health(port)["loading_s"] is not None  # Test Kafka Voice counts down with it
@@ -286,6 +287,33 @@ def test_a_worker_with_no_audio_in_time_leaves_the_line_to_piper_before_the_brid
         assert time.monotonic() - started < 6.0  # the bridge's FirstAudioMs
     # three slow lines in a row: the stuck worker is ended
     wait_for(lambda: not pid_alive(first), 10, "the stuck worker to be ended")
+
+
+LINE = "|cff00ff00brb|r, ty {rt8}"           # WoW markup and two lexicon rules (server/lexicon.txt)
+SAID = "be right back, thank you skull"     # what every voice is given
+
+
+@need_piper
+def test_one_lexicon_for_every_voice(supervisors, supervisor_kind, tmp_path, caplog):
+    """Owner, 15 Dec: one lexicon applied the same way whatever the model. The supervisor cleans the line once
+    (markup, then lexicon.txt) and gives that same text to the worker (Qwen3-TTS, LuxTTS, an engine added by hand:
+    whatever it runs) marked clean, so the worker does not clean it again, and to Piper."""
+    caplog.set_level(logging.INFO, logger="kafkatts")
+    record = tmp_path / "worker-got.jsonl"
+    sup = supervisors(fake_worker=f"record:{record}", piper=True, timings=TIMINGS)
+    wait_for(lambda: (health(sup.port) or {}).get("state") == "ready", 30, "the worker ready")
+    status, voice, _, ended = speak(sup.port, LINE, rate=3)
+    assert (status, voice, ended) == (200, "qwen", True)
+    assert [json.loads(x) for x in record.read_text(encoding="utf-8").splitlines()] == [
+        {"text": SAID, "rate": 3, "clean": True}]
+    # The same line said by Piper (the worker fails before any audio): the same text.
+    sup = supervisors(fake_worker="reset", piper=True, timings=TIMINGS)
+    wait_for(lambda: (health(sup.port) or {}).get("state") == "ready" and sup.piper_state == "ready", 30,
+             "the worker and Piper ready")
+    status, voice, seconds, ended = speak(sup.port, LINE)
+    assert (status, voice, ended) == (200, "piper", True) and seconds > 0.5
+    log = sup.log_text() if supervisor_kind == "rust" else caplog.text
+    assert f": piper, " in log and f"said as {SAID!r}" in log, log[-2000:]
 
 
 def test_a_worker_that_resets_while_taking_a_line_does_not_leave_the_caller_waiting(supervisors):

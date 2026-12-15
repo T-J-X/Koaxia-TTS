@@ -2,7 +2,7 @@
 
 WoW hands chat to text to speech with its markup still in it: colour codes, item and spell
 links, texture icons, raid target markers. This strips or rewrites those, applies the
-pronunciation lexicon (lexicon.txt: "Louis = Louie" and chat shorthand), tidies the
+pronunciation lexicon (lexicon.txt: names and chat shorthand), tidies the
 punctuation the model stumbles on, and splits long lines into sentences so each one is
 generated on its own (the model was trained on clips of a few seconds).
 """
@@ -77,7 +77,7 @@ def tidy(text: str) -> str:
 class Lexicon:
     """Whole-word replacements, case-insensitive, longest phrase first.
 
-    File format, one rule per line:  `Louis = Louie`  (# starts a comment). The left side may
+    File format, one rule per line:  `<YourName> = how to say it`  (# starts a comment). The left side may
     be several words; the right side may be empty to drop the word.
     """
 

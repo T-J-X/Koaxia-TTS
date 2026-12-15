@@ -52,6 +52,10 @@ What each part does:
 VRAM: the app measures it from outside (the GPU readout in the window's frame, from Windows' counters), so the
 backend reports nothing itself. What you must do is free it in `release()`.
 
+The text `say()` gets is already cleaned: the supervisor strips WoW's markup and applies `server/lexicon.txt` (the
+player's pronunciation rules) once, for every voice, so your engine says names and chat shorthand as Qwen3-TTS,
+LuxTTS and Piper do. Do not apply a lexicon of your own.
+
 What the worker does with your audio, as it does for LuxTTS (`kafkatts/httpd.py`, `kafkatts/prosody.py`): it
 splits the line into sentences and calls `say()` once for each; it stretches the audio to SAPI's rate; and,
 because the worker is given Kafka's clip, it applies the zero-shot clone's shaping: sentences of 40 characters or

@@ -527,11 +527,12 @@ class Service:
             return {"ok": True, "state": "unloaded", "backend_state": b.state}
         return {"ok": True, "state": b.state, "backend_state": b.state}
 
-    def speak(self, text: str, rate: int, write, alive=None) -> dict:
+    def speak(self, text: str, rate: int, write, alive=None, clean: bool = False) -> dict:
         """Normalises and splits the text, then streams each sentence through `write(bytes)`.
-        `alive()`: false once the client hung up (generation stops)."""
+        `alive()`: false once the client hung up (generation stops). `clean`: the supervisor has already
+        normalised the text with the lexicon (as it does for every voice), so it is said as given."""
         self.last_used = time.monotonic()
-        clean = normalize(text, self.lexicon.get())
+        clean = text if clean else normalize(text, self.lexicon.get())
         sentences = split_sentences(clean)
         playback = rate_to_speed(rate)
         prosody = self.prosody
@@ -709,6 +710,8 @@ class Handler(BaseHTTPRequestHandler):
             request = json.loads(self.rfile.read(length).decode("utf-8"))
             text = str(request.get("text", ""))
             rate = int(request.get("rate", 0))
+            # From a supervisor: the line is already cleaned with the lexicon (supervisor.py speak_body).
+            clean = request.get("clean") is True
         except (ValueError, UnicodeDecodeError, AttributeError):
             self._json(400, {"error": "bad JSON"})
             return
@@ -730,7 +733,7 @@ class Handler(BaseHTTPRequestHandler):
         started = time.perf_counter()
         lost = False
         try:
-            info = self.service.speak(text, rate, writer.write, writer.alive)
+            info = self.service.speak(text, rate, writer.write, writer.alive, clean=clean)
             log.info("line %r: %s", text[:80], json.dumps({k: v for k, v in info.items() if k != "text"}))
         except (Cancelled, BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             log.info("line %r stopped by the client after %.0f ms", text[:80], (time.perf_counter() - started) * 1000)
