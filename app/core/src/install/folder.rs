@@ -403,11 +403,11 @@ mod tests {
         };
         assert!(install_folder_problem(r"E:\K", &fat).unwrap().contains("exFAT"));
         let open = FolderFacts {
-            open_parent: Some(r"D:\Users\me".into()),
+            open_parent: Some(r"D:\Shared".into()),
             ..ok.clone()
         };
         assert!(
-            install_folder_problem(r"D:\Users\me\K", &open)
+            install_folder_problem(r"D:\Shared\K", &open)
                 .unwrap()
                 .contains("rename or replace")
         );

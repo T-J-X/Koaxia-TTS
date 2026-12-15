@@ -211,12 +211,12 @@ mod tests {
         let c = parse([
             "--install",
             "--kit",
-            r"C:\Users\x\AppData\Local\KafkaKit\kit\KafkaTTS_0.14.0",
+            r"D:\KafkaKit\kit\KafkaTTS_0.14.0",
             "--fast-update",
         ])
         .unwrap();
         let Some(Command::Install(o)) = c else { panic!("{c:?}") };
-        assert_eq!(o.kit, r"C:\Users\x\AppData\Local\KafkaKit\kit\KafkaTTS_0.14.0");
+        assert_eq!(o.kit, r"D:\KafkaKit\kit\KafkaTTS_0.14.0");
         assert!(o.skip_python && o.yes && !o.no_task);
         assert_eq!(o.voice_name, "Spoken Players Kafka");
         assert_eq!(o.player_name, None);
