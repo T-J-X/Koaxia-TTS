@@ -75,7 +75,7 @@ $trays = @(Get-VoiceStudioProcesses)
 if ($trays.Count) { Good 'True Kafka TTS is running (its tray icon)' }
 elseif (Get-ScheduledTask -TaskName $TrayTaskName -ErrorAction SilentlyContinue) { Info "True Kafka TTS is not running: Start menu > Kafka voice > True Kafka TTS starts it" }
 if (Test-Path -LiteralPath (Get-AppQuitFlagPath)) {
-    Info 'True Kafka TTS was quit, which keeps the voice server off until the app opens again: Kafka Doctor starts it now'
+    Info 'True Kafka TTS was quit, which keeps the TTS server off until the app opens again: Kafka Doctor starts it now'
 }
 
 # ---- GPU, Python, PyTorch ------------------------------------------------------------------------
@@ -223,7 +223,7 @@ $said | Where-Object { "$_".Trim() -and "$_" -notmatch '^\s*=+\s*$' } | ForEach-
 switch ($spoke) {
     0 { Good 'Kafka spoke through Windows, as WoW will hear her' }
     2 { Bad "her Piper fallback spoke, not the real voice$(if ($health -and $health.error) { ": $($health.error)" })" 'send KafkaDoctor.txt' }
-    3 { Bad 'the Windows backup voice spoke: the Kafka server is not running' 'send KafkaDoctor.txt' }
+    3 { Bad 'the Windows backup voice spoke: the TTS server is not running' 'send KafkaDoctor.txt' }
     default { Bad 'the voice did not speak through Windows' 'send KafkaDoctor.txt' }
 }
 
@@ -241,8 +241,8 @@ Section 'server_console.log (what libraries printed, and where a crash happened,
 Tail (Join-Path $logs 'server_console.log') 30
 Section "qwen_console.log (what the real voice's libraries printed, and where it crashed, last lines)"
 Tail (Join-Path $logs 'qwen_console.log') 30
-Section 'tray.log (last lines)'
-Tail (Join-Path $logs 'tray.log') 10
+Section 'app.log (True Kafka TTS, last lines)'
+Tail (Join-Path $logs 'app.log') 20
 
 Section 'Result'
 if ($problems.Count -eq 0) {

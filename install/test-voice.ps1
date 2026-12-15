@@ -1,14 +1,14 @@
 <#
 .SYNOPSIS
-  Test voice: speaks a live status message for Louie through the installed Windows voice, the way
+  Test voice: speaks a live status message for the player through the installed Windows voice, the way
   WoW speaks (SAPI), and then prints a short report saying whether everything is installed right,
   whether the server runs, how long until it is fully started, which voice spoke and how fast.
   No administrator rights needed.
 
   When -Text is not given, the spoken line matches the server's live state:
-    - server down:      "Hi Louie, the TTS server is not running yet. It needs ..."
-    - model loading:    "Hi Louie, take your time, relax, and the TTS server will be on in ..."
-    - server ready:     "Hi Louie, I've been waiting for you. This is the real Kafka using a bridge and not Piper, ready to use with World of Warcraft."
+    - server down:      "Hi <name>, the TTS server is not running yet. It needs ..."
+    - model loading:    "Hi <name>, take your time, relax, and the TTS server will be on in ..."
+    - server ready:     "Hi <name>, I've been waiting for you. This is the real Kafka using a bridge and not Piper, ready to use with World of Warcraft."
 
   -StartServer starts the server if it is down (or failed). If Kafka's real voice is still loading,
   the loading message is said at once by her Piper voice, and the ready message is said in her real
@@ -48,7 +48,7 @@ $player = Get-RegValue $SettingsKey 'User'
 if (-not $PlayerName) {
     $savedName = Get-RegValue 'HKCU:\SOFTWARE\KafkaTTS' 'PlayerName'
     if (-not $savedName) { $savedName = Get-RegValue $SettingsKey 'PlayerName' }
-    $PlayerName = if ($savedName) { "$savedName" } else { 'Louie' }
+    $PlayerName = if ($savedName) { "$savedName" } else { '' }
 }
 $playerDir = if ($player -and -not $env:KAFKA_TTS_LOG_DIR) { Get-UserProfileDir $player } else { $null }
 $playerLogDir = if ($playerDir) { Join-Path $playerDir 'AppData\Local\KafkaTTS' } else { $null }
@@ -132,9 +132,9 @@ function Get-Countdown($h) {
     return "$(Format-Duration $so) so far (the first start takes 1 to 8 minutes)"
 }
 
-# Dynamic spoken test line for the player (default Louie) based on the server's live /health state.
-function Get-LouieTestLine($h, [bool]$TriedStart = $false, [string]$Name = 'Louie') {
-    if (-not $Name) { $Name = 'Louie' }
+# Dynamic spoken test line for the player ("Hi there" with no name saved) based on the server's live /health state.
+function Get-LouieTestLine($h, [bool]$TriedStart = $false, [string]$Name = '') {
+    if (-not $Name) { $Name = 'there' }
     if (-not $h) {
         if ($TriedStart) {
             return "Hi $Name, the TTS server is not running yet. It needs a quick start from the Kafka tray icon or a check with Kafka Doctor."
@@ -250,7 +250,7 @@ function Say([string]$Line) {
         $r.Code = 4; $r.Who = 'nobody: nothing was heard'; $r.Why = "$why. bridge.log: $new"
         $r.Fix = "double-click 'Kafka Doctor' on the desktop: it finds the cause and saves KafkaDoctor.txt (send that file)"
     } elseif ($new -match 'with the fallback voice') {
-        $r.Code = 3; $r.Who = 'the WINDOWS BACKUP voice, not Kafka'; $r.Why = "the Kafka server is not running ($why)"
+        $r.Code = 3; $r.Who = 'the WINDOWS BACKUP voice, not Kafka'; $r.Why = "the TTS server is not running ($why)"
         $r.Fix = "right-click the Kafka tray icon > Start server; if it stays red, double-click 'Kafka Doctor'"
     } elseif ((Get-Count $after 'piper') -gt (Get-Count $before 'piper')) {
         $r.Code = 2; $r.Who = 'KAFKA (PIPER FALLBACK), her backup voice on the CPU'; $r.Why = $why
@@ -349,7 +349,7 @@ if ($Interactive) {
 }
 
 if ($StartServer) {
-    Write-Host "Checking Kafka's voice server (127.0.0.1:$port)"
+    Write-Host "Checking the TTS server (127.0.0.1:$port)"
     $health = Get-Health
     if ($health -and "$($health.state)" -eq 'error') {
         # A failed server waits before trying again (earlier failed tries): start it afresh now, so
