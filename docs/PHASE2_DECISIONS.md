@@ -236,9 +236,9 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   Owner, answering the review wave's naming questions: "Yeah purely clean ... the player name everywhere now becomes a
   placeholder a unified lexicon to be implemented no matter what the model could be something to integrate now real
   quick for now we're not allowing any hugging face models so just the ones in the pack for ease but these can just be
-  greyed out leave everything else there". So: (1) the plain-English names proposed by the review wave (Health rows
-  such as "Kafka voice engine", the stats line counts "GPU", the tray says "TTS server", one name for the Piper
-  backup state); (2) no real or example player name anywhere: the installer, docs, test lines and lexicon use a
+  greyed out leave everything else there". Corrected by the owner: "I just meant a placeholder where you enter your
+  name": (1) no label renames (the review wave's plain-English names are not adopted); (2) no real or example player
+  name anywhere, and the Name field is empty with placeholder text: the installer, docs, test lines and lexicon use a
   placeholder for the player's name; (3) one lexicon applied the same way to every engine (Qwen3-TTS, LuxTTS, Piper,
   SoVITS and any engine added by hand), in both supervisors; (4) only the models shipped in the kit can be used: Hugging
   Face search and downloads stay in the Models tab but are greyed out and not callable, with no API change.
