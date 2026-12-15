@@ -1793,6 +1793,14 @@ function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
     }
 }
 
+function Test-KitItemLinked([string]$Path) {
+    # True when $Path is a junction or link, or a folder with one inside (Get-LinksInside): moved out of a folder users
+    # can change into the install folder, it would let a later copy as administrator write where it points.
+    if (Test-LinkPath $Path) { return $true }
+    if (-not (Test-Path -LiteralPath $Path -PathType Container)) { return $false }
+    return (@(Get-LinksInside $Path).Count -gt 0)
+}
+
 # What an update keeps from an earlier install folder, when the new folder has none of its own (models\ model by
 # model). The bridge DLL too: the voice keeps working if the install stops before it is copied again.
 $KitKeptItems = @('models', 'piper', 'refs', 'python', 'venv', 'kafka_sapi.dll', 'server\lexicon.txt', 'server\lexicon.default.txt')
@@ -1809,8 +1817,9 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
     #    following a link), unless something could not move or $From holds folders that are not the kit's.
     # The venv's pyvenv.cfg then names the new folder, and the voice's COM class points at the bridge DLL there, so
     # WoW's voice keeps working even if the install stops before step 5. Code (venv\, python\) moves only from a
-    # folder users cannot change. Says what moved, and never throws: what cannot move stays, and the install
-    # carries on into $To (the models are copied or downloaded again). $true when something moved.
+    # folder users cannot change, and from any other folder nothing that is or holds a link moves (Test-KitItemLinked).
+    # Says what moved, and never throws: what cannot move stays, and the install carries on into $To (the models are
+    # copied or downloaded again). $true when something moved.
     try {
         $src = [IO.Path]::GetFullPath($From).TrimEnd('\')
         $dst = [IO.Path]::GetFullPath($To).TrimEnd('\')
@@ -1855,11 +1864,21 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                     foreach ($model in @(Get-ChildItem -LiteralPath $item -Force -ErrorAction SilentlyContinue)) {
                         $modelTarget = Join-Path $target $model.Name
                         if (Test-Path -LiteralPath $modelTarget) { continue }   # the new folder has this one
+                        if (-not $trusted -and (Test-KitItemLinked $model.FullName)) {
+                            Write-Warning "not moving $($model.FullName): it is, or holds, a link to another folder"
+                            $notMoved += $model.FullName
+                            continue
+                        }
                         if (Move-KitItem $model.FullName $modelTarget -ResetAcl:(-not $trusted)) { $moved += "models\$($model.Name)" } else { $notMoved += $model.FullName }
                     }
                     continue
                 }
                 if (Test-Path -LiteralPath $target) { continue }   # the new folder has its own
+                if (-not $trusted -and (Test-KitItemLinked $item)) {
+                    Write-Warning "not moving $($item): it is, or holds, a link to another folder"
+                    $notMoved += $item
+                    continue
+                }
                 if (Move-KitItem $item $target -ResetAcl:(-not $trusted)) { $moved += $rel } else { $notMoved += $item }
             }
             if ($moved.Count) { Write-Host "  moved $($moved -join ', ') from $src to $dst" }
