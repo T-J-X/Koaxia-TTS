@@ -102,6 +102,9 @@ export function mount(panel, frameApi) {
   window.addEventListener('kafka:name', (e) => { playerName = e.detail.name; });
   listen('voice://level', onLevel);
   listen('voice://done', onDone);
+  // Kafka's first line, as the WPF app opens (helper-ui.ps1, after the window's start).
+  const intro = addBubble({ player: false, sender: 'Kafka', text: 'Type a sentence below and press Enter to hear my voice through Spoken Players, or click Play greeting above.' });
+  intro.classList.add('is-intro');
   api.voiceInfo.then((info) => {
     voiceName = info.voice_name || voiceName;
     if (!current) setFeedback(`Ready through '${voiceName}'`);
@@ -149,6 +152,8 @@ export async function speakLine(line) {
     const { id } = await api.call('speak', { text });
     mine.id = id;
     replies.set(id, reply);
+    // Stop (or Esc) came before 'speak' answered: it may have found nothing to stop yet, so stop it now.
+    if (mine.stopWanted && current === mine) stop();
     if (early.has(id)) {
       const done = early.get(id);
       early.delete(id);
@@ -200,6 +205,7 @@ function finish() {
 
 function stop() {
   if (!current) return;
+  if (current.id === null) current.stopWanted = true;
   api.call('stop_speaking').catch((err) => console.warn('stop_speaking', err));
 }
 
