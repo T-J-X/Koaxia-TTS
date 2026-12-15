@@ -306,6 +306,12 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   says TTS server, tab headers) was published from `main` 02eb861 (phase d12fff1). The owner's SoVITS v2 Pro comes in a
   later alpha; the redesign builds on 0.13.2.
 
+- **2026-12-15. Redesign direction A "Stage", brand Koaxia TTS, update progress bar.** The owner chose direction A
+  "Stage" with the design team (final mock-up and spec in `docs/REDESIGN.md`) and said "I just want the full redesign
+  finished to perfection". Then: "The progress bar you made looked good , Koaxia TTS is final". The name players see is
+  Koaxia TTS (the exe file, folders, registry, tasks and SAPI voice keep their names so updates are safe); the update
+  banner shows real download progress. Mature hero art never goes in the repo or the public kit.
+
 - **2026-12-15. Koaxia TTS everywhere players and Windows look; R3 builds the installer into the exe.** The owner's
   later request (relayed by the design lead, about 16:12, and the Manager's brief for R3): rename the exe, the Start
   menu shortcut and its folder, the install folder and the name Task Manager shows, with the old names cleaned up on
