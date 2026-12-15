@@ -223,6 +223,24 @@ Check 'installer refuses a kit unzipped into the install folder' ($out -match 'U
 $out = (cmd.exe /d /c "echo.| `"$(Join-Path $kit2 'install\Install.cmd')`"" 2>&1) -join "`n"
 Check 'Install.cmd catches a half-extracted kit' ($out -match 'not unzipped') ($out | Out-String)
 
+# Get-AdminDataFolder (the Wine key's backup in C:\ProgramData\KafkaTTS): a folder it makes or one this account
+# owns gets administrators-only permissions; a junction (which any user could have put there first) is refused.
+$adminBase = Join-Path ([IO.Path]::GetTempPath()) "kafka_admin_data_$PID"
+New-Item -ItemType Directory -Force -Path $adminBase | Out-Null
+$madeDir = Join-Path $adminBase 'made'
+Check 'Get-AdminDataFolder: makes a missing folder administrators-only' ((Get-AdminDataFolder $madeDir) -and (Test-AdminOnlyAcl $madeDir))
+$plainDir = Join-Path $adminBase 'plain'
+New-Item -ItemType Directory -Force -Path $plainDir | Out-Null
+$plainWasOpen = -not (Test-AdminOnlyAcl $plainDir)
+Check 'Get-AdminDataFolder: an existing folder of this account is made administrators-only' ($plainWasOpen -and (Get-AdminDataFolder $plainDir) -and (Test-AdminOnlyAcl $plainDir))
+$linkDir = Join-Path $adminBase 'link'
+$linkTarget = Join-Path $adminBase 'target'
+New-Item -ItemType Directory -Force -Path $linkTarget | Out-Null
+& cmd.exe /d /c mklink /J "$linkDir" "$linkTarget" | Out-Null
+Check 'Get-AdminDataFolder: a junction is refused and its target left as it is' ((Test-LinkPath $linkDir) -and -not (Get-AdminDataFolder $linkDir) -and -not (Test-AdminOnlyAcl $linkTarget))
+if (Test-LinkPath $linkDir) { [IO.Directory]::Delete($linkDir, $false) }
+Remove-Item -Recurse -Force $adminBase -ErrorAction SilentlyContinue
+
 Remove-Item -Recurse -Force $kit, $kit2 -ErrorAction SilentlyContinue
 if ($failed) { Write-Host "$failed check(s) failed" -ForegroundColor Red; exit 1 }
 Write-Host 'all installer checks passed'

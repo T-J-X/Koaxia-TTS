@@ -31,6 +31,10 @@ let playerName = '';
 let voiceName = 'Spoken Players Kafka';
 const history = [];
 let historyAt = 0;
+let pinned = true;          // the chat shows its newest line (the player has not scrolled up)
+let following = false;      // a smooth scroll to the newest line is on its way
+let sizes = null;           // watches the chat and each line for a change of height
+let keptTop = -1;           // where keepEnd last put the chat's scroll
 let current = null;         // { id, reply } while a line is spoken; id is null until 'speak' answers
 const replies = new Map();  // speak id -> the reply bubble it updates
 const early = new Map();    // 'voice://done' that came before 'speak' answered, by id
@@ -56,13 +60,25 @@ export function mount(panel, frameApi) {
   el.clear = make('button', { type: 'button', class: 'btn btn-sm btn-quiet', id: 'btn-clear', title: 'Clear the chat', text: 'Clear', disabled: true });
   el.empty = make('p', { class: 'k-meta chat-empty', id: 'chat-empty', text: 'Nothing said yet. Type a line below and press Enter.' });
   el.list = make('ol', { class: 'chat-list', id: 'chat-list', ariaLabel: 'Voice chat', tabIndex: 0 });
-  // The newest line stays in view when the list gets shorter (the update banner comes in above it), unless the
-  // player scrolled up to read an older one.
-  let pinned = true;
+  // The newest line stays in view when the list gets shorter (the update banner comes in above it) or a line
+  // grows (the fonts arrive, a reply's state words wrap), unless the player scrolled up to read an older one.
   el.list.addEventListener('scroll', () => {
+    // Only the player's scrolling decides: not this page's own (which may land a frame after a resize).
+    if (following || el.list.scrollTop === keptTop) return;
     pinned = el.list.scrollTop + el.list.clientHeight >= el.list.scrollHeight - 8;
   }, { passive: true });
-  new ResizeObserver(() => { if (pinned) el.list.scrollTop = el.list.scrollHeight; }).observe(el.list);
+  // A smooth scroll to a new line aims where the end was when it started: when it ends, the end is caught up.
+  // The player's own wheel, click or key takes over from it.
+  el.list.addEventListener('scrollend', () => {
+    if (!following) return;
+    following = false;
+    keepEnd();
+  });
+  for (const type of ['wheel', 'pointerdown', 'keydown']) {
+    el.list.addEventListener(type, () => { following = false; }, { passive: true });
+  }
+  sizes = new ResizeObserver(keepEnd);
+  sizes.observe(el.list);
   el.input = make('input', {
     class: 'composer-input', id: 'speak-input', type: 'text', maxLength: 2000, autocomplete: 'off', spellcheck: false,
     placeholder: 'Type a line for Kafka to say, then press Enter', ariaKeyshortcuts: 'Enter ArrowUp ArrowDown Escape',
@@ -273,8 +289,20 @@ function addBubble({ player, sender, text, speaker }) {
   const bubble = make('li', { class: `bubble ${player ? 'is-player' : 'is-kafka'}` }, head, make('p', { class: 'bubble-text', text }));
   el.list.append(bubble);
   syncEmpty();
-  bubble.scrollIntoView({ block: 'end', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  sizes.observe(bubble);
+  // A new line always comes into view (the list's own scroll: the tab round it never moves); smoothly, when
+  // there is a way to go, motion is welcome and the end of it is told (scrollend).
+  pinned = true;
+  const way = el.list.scrollHeight - el.list.clientHeight - el.list.scrollTop;
+  following = way > 1 && 'onscrollend' in el.list && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  el.list.scrollTo({ top: el.list.scrollHeight, behavior: following ? 'smooth' : 'instant' });
   return bubble;
+}
+
+function keepEnd() {
+  if (!pinned || following) return;
+  el.list.scrollTop = el.list.scrollHeight;
+  keptTop = el.list.scrollTop;
 }
 
 function setReplyState(bubble, words) {
@@ -289,6 +317,9 @@ function setReplyState(bubble, words) {
 
 function clearChat() {
   el.list.replaceChildren();
+  sizes.disconnect();
+  sizes.observe(el.list);
+  pinned = true;
   syncEmpty();
   el.input.focus();
 }

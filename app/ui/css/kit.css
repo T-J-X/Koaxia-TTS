@@ -67,7 +67,12 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { scrollbar-color: rgba(139, 168, 224, 0.42) transparent; scrollbar-width: thin; }
+/* The kit's 8px bar (the WPF ScrollBar, Width 8). Chromium, and so WebView2, ignores ::-webkit-scrollbar on any
+   element where scrollbar-color (inherited) or scrollbar-width is set, and drew a wide default bar instead: the
+   standard properties are only for an engine without the pseudo-elements. */
+@supports not selector(::-webkit-scrollbar) {
+  html { scrollbar-color: rgba(139, 168, 224, 0.42) transparent; scrollbar-width: thin; }
+}
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: rgba(139, 168, 224, 0.36); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
@@ -298,6 +303,8 @@ img { -webkit-user-drag: none; user-select: none; }
 .field::placeholder { color: var(--muted); opacity: 1; }
 .field:hover { border-color: var(--edge-field-hover); }
 .field:focus-visible { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px var(--cyan); }
+/* Contrast themes force the border's colour and drop the shadow: the field shows the keyboard by an outline. */
+@media (forced-colors: active) { .field:focus-visible { outline: 2px solid Highlight; outline-offset: 1px; } }
 .field-sm { height: 28px; padding: 0 8px; font-size: 12px; }
 
 /* ---- Motion: nothing moves for prefers-reduced-motion, or while the window is hidden ---- */
