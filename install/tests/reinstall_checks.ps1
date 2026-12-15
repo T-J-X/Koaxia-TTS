@@ -15,12 +15,19 @@
   place, the old code gone; a second reinstall (0.13 over 0.13) closes the app through its exit event and keeps
   the venv; uninstall.ps1 removes the exe, its shortcut and both tasks. Exits 1 on any failure.
 
+  -Engine rust runs the same checks against the installer in the exe (R3): every common.ps1 function the checks
+  call is replaced by the test build's `--install-step` of the Rust function that ports it (-StepExe, built with
+  the test-hooks feature), and uninstall.ps1 by `--uninstall`. The checks themselves do not change.
+
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File install\tests\reinstall_checks.ps1 -Exe "C:\a\True Kafka TTS.exe"
+  powershell -ExecutionPolicy Bypass -File install\tests\reinstall_checks.ps1 -Exe "C:\a\Koaxia TTS.exe"
+  powershell -ExecutionPolicy Bypass -File install\tests\reinstall_checks.ps1 -Exe "C:\a\Koaxia TTS.exe" -Engine rust -StepExe C:\t\true_kafka_tts.exe
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Exe,
-    [string]$Python = 'python'
+    [string]$Python = 'python',
+    [ValidateSet('ps', 'rust')][string]$Engine = 'ps',
+    [string]$StepExe
 )
 $ErrorActionPreference = 'Stop'
 $install = Split-Path $PSScriptRoot -Parent
@@ -31,6 +38,58 @@ function Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
 }
 
 . (Join-Path $install 'common.ps1')
+
+if ($Engine -eq 'rust') {
+    if (-not $StepExe) { throw '-Engine rust needs -StepExe (the test build, with the test-hooks feature)' }
+    $StepExe = (Resolve-Path -LiteralPath $StepExe).Path
+    Write-Host "engine: rust ($StepExe --install-step)"
+    # One step of the Rust installer: its result line, or a throw with its error (as the PowerShell function throws)
+    function Invoke-RustStep([string]$Step, [string[]]$StepArgs = @()) {
+        $env:KAFKA_APP_TEST_VENV_PINS = (@($VenvPins.Keys | ForEach-Object { "$_=$($VenvPins[$_])" }) -join ';')
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $StepExe
+        $quoted = @('--install-step', $Step) + $StepArgs | ForEach-Object { if ($_ -match '[\s"]' -or $_ -eq '') { '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' } else { $_ } }
+        $psi.Arguments = $quoted -join ' '
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $p = [Diagnostics.Process]::Start($psi)
+        $out = $p.StandardOutput.ReadToEnd()
+        $err = $p.StandardError.ReadToEnd()
+        $p.WaitForExit()
+        $lines = @($out -split "`r?`n" | Where-Object { $_ })
+        $lines | Where-Object { $_ -notmatch '^(result|error)=' } | ForEach-Object { Write-Host "    [rust] $_" }
+        if ($p.ExitCode -ne 0) { throw "rust step $Step failed: $($err.Trim())" }
+        $r = @($lines | Where-Object { $_ -match '^result=' } | Select-Object -Last 1)
+        if ($r.Count -eq 0) { return '' }
+        return ($r[0] -replace '^result=', '')
+    }
+    function Remove-EarlierKits([string]$InstallDir, [string]$User) { return ((Invoke-RustStep 'remove-earlier-kits' @('--install-dir', $InstallDir, '--user', $User)) -eq 'True') }
+    function Remove-KitVoiceRegistration { [void](Invoke-RustStep 'remove-voice-registration') }
+    function Install-AppExe([string]$Kit, [string]$InstallDir) { $r = Invoke-RustStep 'install-app-exe' @('--kit', $Kit, '--install-dir', $InstallDir); if ($r) { return $r } else { return $null } }
+    function Register-ServerTask([string]$Task, [string]$Pythonw, [string[]]$ServerArgs, [string]$WorkingDirectory, [string]$User) {
+        $a = @('--user', $User, '--pythonw', $Pythonw, '--dir', $WorkingDirectory)
+        foreach ($x in $ServerArgs) { $a += @('--arg', $x) }
+        [void](Invoke-RustStep 'register-server-task' $a)
+    }
+    function New-AppShortcut([string]$InstallDir, [string]$AppExe) { return (Invoke-RustStep 'new-app-shortcut' @('--install-dir', $InstallDir, '--exe', $AppExe)) }
+    function Register-StudioTrayTask([string]$Task = 'KafkaTTS Tray', [string]$Exe, [string]$User) { [void](Invoke-RustStep 'register-tray-task' @('--user', $User, '--exe', $Exe)) }
+    function Stop-VoiceStudio { return ((Invoke-RustStep 'stop-app') -eq 'True') }
+    function Test-KeptVenv([string]$Venv) { return ((Invoke-RustStep 'kept-venv' @('--venv', $Venv)) -eq 'True') }
+    function Remove-KitCode([string]$InstallDir) { [void](Invoke-RustStep 'remove-kit-code' @('--install-dir', $InstallDir)) }
+    function Test-LinkPath([string]$Path) { return ((Invoke-RustStep 'is-link' @('--path', $Path)) -eq 'True') }
+    function Test-NoReparsePoint([string]$Path) { return ((Invoke-RustStep 'no-link-on-way' @('--path', $Path)) -eq 'True') }
+    function Test-SafeUserPath([string]$Path) { return [bool]($Path -and (Test-NoReparsePoint $Path)) }
+    function Get-ReparseTag([string]$Path) { return [uint32](Invoke-RustStep 'reparse-tag' @('--path', $Path)) }
+    function Write-UserFile([string]$Path, [string]$Text) { return ((Invoke-RustStep 'write-user-file' @('--path', $Path, '--text', $Text)) -eq 'True') }
+    function Clear-LoadTries([string]$User) { [void](Invoke-RustStep 'clear-user-files' @('--data-dir', (Get-LogDir))) }
+    function Clear-AppQuitFlag([string]$User) { [void](Invoke-RustStep 'clear-user-files' @('--data-dir', (Join-Path $env:LOCALAPPDATA 'KafkaTTS'))) }
+    function Get-CleanPlayerName([string]$Raw) { return (Invoke-RustStep 'clean-player-name' @('--name', $Raw)) }
+    function Protect-InstallFolder([string]$Folder) { return (Invoke-RustStep 'protect-folder' @('--install-dir', $Folder)) }
+    function Get-InstallFolderProblem([string]$Folder) { return (Invoke-RustStep 'folder-problem' @('--install-dir', $Folder)) }
+    function Test-AdminOnlyAcl([string]$Path) { return ((Invoke-RustStep 'admin-only' @('--path', $Path)) -eq 'True') }
+    function Get-ShortcutAppId([string]$Shortcut) { $r = Invoke-RustStep 'shortcut' @('--lnk', $Shortcut); return ($r -split '\|')[2] }
+}
 
 $root = if (Test-Path 'D:\') { 'D:\kafka_reinstall' } else { Join-Path ([IO.Path]::GetTempPath()) 'kafka_reinstall' }
 $dir = Join-Path $root 'KafkaTTS'
@@ -93,6 +152,12 @@ Remove-Tasks
 Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 try {
     # ---- The 0.12.2 install, as players have it --------------------------------------------------------------
+    New-Item -ItemType Directory -Force -Path $root | Out-Null
+    if ($Engine -eq 'rust') {
+        # The Rust installer also refuses a custom folder under one a user who is not an administrator could rename
+        # (a deferred item of PR #57): the test's own root is made admin-only, as a drive's own folder would be.
+        Set-Acl -LiteralPath $root -AclObject (New-AdminOnlyAcl)
+    }
     New-Item -ItemType Directory -Force -Path $dir, $kit, (Split-Path $oldApp), $data | Out-Null
     New-Venv 'kit-v0.12.2 (fe8886b)'
     $pythonw = Join-Path $dir 'venv\Scripts\pythonw.exe'
@@ -472,7 +537,12 @@ try {
     Set-ItemProperty $SettingsKey -Name 'InstallDir' -Value $dir
     Set-ItemProperty $SettingsKey -Name 'TokenKey' -Value $tokenKey
     $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $install 'uninstall.ps1') -KeepFiles 2>&1 | ForEach-Object { "$_" }) -join "`n"
+    if ($Engine -eq 'rust') {
+        $u = Start-Process -FilePath $StepExe -ArgumentList '--uninstall', '--keep-files', '--yes' -PassThru -Wait -NoNewWindow
+        $out = "rust --uninstall exited with $($u.ExitCode)"
+    } else {
+        $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $install 'uninstall.ps1') -KeepFiles 2>&1 | ForEach-Object { "$_" }) -join "`n"
+    }
     $ErrorActionPreference = $saved
     Write-Host ($out -split "`n" | Select-Object -Last 12 | Out-String)
     Check 'uninstall: no app process' (@(Get-AppProcesses).Count -eq 0)
@@ -495,5 +565,5 @@ try {
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }
 if ($failed) { Write-Host "$failed check(s) failed" -ForegroundColor Red; exit 1 }
-Write-Host 'all reinstall checks passed'
+Write-Host "all reinstall checks passed (engine $Engine)"
 exit 0
