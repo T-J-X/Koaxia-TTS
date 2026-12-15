@@ -263,6 +263,9 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   first audio, speed, memory and size against the Python reference and reports a go/no-go to the owner; stage 2 makes it
   an engine behind a switch with an export tool for the owner's own trained weights. The owner's Python SoVITS in 0.13.2
   stands meanwhile.
+- **2026-12-15. LuxTTS counts as allowed.** Asked what "only the voices in the kit" covers, the owner chose "Allow
+  LuxTTS too": Qwen3-TTS 1.7B (in the kit), LuxTTS (downloaded on first use, pinned to a revision with a SHA-256 per
+  file) and engines added by hand stay usable; Qwen3-TTS 0.6B and Hugging Face search are greyed out.
 
 ## Rulings between clusters
 
