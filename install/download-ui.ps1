@@ -2968,11 +2968,12 @@ $pollTimer.Add_Tick({
     Set-StepRail $stage $isDone $isErr
     $title = if ($st.PSObject.Properties['title'] -and $st.title) { "$($st.title)" } else { '' }
     $detail = if ($st.PSObject.Properties['detail'] -and $st.detail) { "$($st.detail)" } else { '' }
-    if ($title) { (Find-El 'BarLabel').Text = $title }
-    Add-StepLog $title $detail
 
     if ($isErr) {
+        # The same state comes back on every poll: the log gets the error once (Add-StepLog skips a repeat)
+        $during = @('', 'the check', 'the download', 'the join', 'the SHA-256 check', 'unpacking')[[Math]::Max(1, [Math]::Min(5, $stage))]
         (Find-El 'HeroTitle').Text = 'The download stopped'
+        (Find-El 'BarLabel').Text = "Stopped during $during"
         (Find-El 'SpeedLine').Text = "$($st.error)"
         (Find-El 'SpeedLine').Foreground = Brush '#FF8A9E'
         (Find-El 'DetailLine').Text = $detail
@@ -2983,6 +2984,9 @@ $pollTimer.Add_Tick({
         if ((Find-El 'LogCard').Visibility -ne 'Visible') { Set-LogOpen $true }
         return
     }
+
+    if ($title) { (Find-El 'BarLabel').Text = $title }
+    Add-StepLog $title $detail
 
     $pct = if ($st.PSObject.Properties['pct'] -and $null -ne $st.pct) { [double]$st.pct } else { 0.0 }
     $speedText = if ($st.PSObject.Properties['sub'] -and $st.sub) { "$($st.sub)" } else { '' }
