@@ -207,9 +207,12 @@ $rounded = Invoke-WindowRun 'transparent' $Exe $false
 $opaque = Invoke-WindowRun 'opaque' $TestExe $true
 "idle CPU: transparent {0:N1}%, opaque {1:N1}% of one core (no GPU on the runner: WebView2 draws in software here)" -f $rounded.Cpu, $opaque.Cpu
 $failures = @(@($rounded.Failures) + @($opaque.Failures) | Where-Object { $_ })
-# Transparency may cost no more than a point of one core when idle.
-if ($rounded.Cpu -gt $opaque.Cpu + 1.0) {
-    $failures += "the transparent window costs {0:N1}% of one core idle, more than the opaque one's {1:N1}% plus 1" -f $rounded.Cpu, $opaque.Cpu
+# Transparency may cost no more than a point of one core when idle, or a quarter of the opaque window's share if
+# that is more: with no GPU, WebView2 draws in software and the idle share moves by about a point between runs on
+# the same build (6.9% against 5.8% + 1 once failed a PR that changed no drawing).
+$allowance = [math]::Max(1.0, 0.25 * $opaque.Cpu)
+if ($rounded.Cpu -gt $opaque.Cpu + $allowance) {
+    $failures += "the transparent window costs {0:N1}% of one core idle, more than the opaque one's {1:N1}% plus {2:N1}" -f $rounded.Cpu, $opaque.Cpu, $allowance
 }
 if ($failures.Count -gt 0) {
     $failures | ForEach-Object { Write-Host $_ }
