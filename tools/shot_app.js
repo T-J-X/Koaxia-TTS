@@ -501,6 +501,31 @@ async function main() {
     check(await page.evaluate(() => document.body.dataset.state) === rings, 'Restart changed the rings\' state colour');
     await page.waitForFunction(() => /^Nothing could restart/.test(document.getElementById('speak-feedback').textContent));
     await page.evaluate(() => { delete window.__kafkaMock.startHow; });
+
+    // One restart at a time (C8 review): a double click calls restart_server once, the button stays off until
+    // the host is done, and with the tray's restart overlapping, the words stay until the last one is done.
+    await page.waitForFunction(() => !document.getElementById('btn-server').disabled);
+    const restarts = async () => (await page.evaluate(() => window.__kafkaMock.calls.slice()))
+      .filter((c) => c === 'restart_server').length;
+    const before = await restarts();
+    await page.evaluate(() => { window.__kafkaMock.serverMs = 800; });
+    await page.focus('#btn-server');
+    await page.evaluate(() => { const b = document.getElementById('btn-server'); b.click(); b.click(); });
+    check(await restarts() === before + 1, `a double click called restart_server ${await restarts() - before} times`);
+    check(await page.isDisabled('#btn-server'), 'the server button is on while a restart runs');
+    await page.waitForTimeout(300);
+    await page.evaluate(() => { window.__kafkaMock.trayRestart(); });
+    await page.waitForTimeout(650);   // ours is done, the tray's is not
+    check(await page.isDisabled('#btn-server'), 'the server button came back while the tray\'s restart runs');
+    check(/Kafka server\.\.\.$/.test(await page.textContent('#state-line')),
+      'the restart words went while the tray\'s restart runs');
+    await page.waitForFunction(() => !document.getElementById('btn-server').disabled, null, { timeout: 3000 })
+      .catch(() => problems.push(`[${label}] the server button never came back`));
+    await page.waitForFunction(() => !/Kafka server\.\.\.$/.test(document.getElementById('state-line').textContent),
+      null, { timeout: 5000 }).catch(() => problems.push(`[${label}] the restart words never went`));
+    check(await page.evaluate(() => document.activeElement && document.activeElement.id) === 'btn-server',
+      'the server button lost its focus to the restart');
+    await page.evaluate(() => { delete window.__kafkaMock.serverMs; });
   }
 
   // The Models tab's lower half: voice stability and memory, then a Hugging Face search through the real
