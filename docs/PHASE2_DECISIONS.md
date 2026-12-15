@@ -245,6 +245,10 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   Per-session briefs ("agents.md and skills.md for each chat") are not committed: in the cloud each session starts
   from a fresh clone, so each gets its brief through its start-up instructions; AGENTS.md and SKILLS.md stay the
   shared, committed rules.
+- **2026-12-15. Alpha 0.13.1 publishes as soon as it is ready.** Owner, asked whether to publish 0.13.1 or wait for
+  their SoVITS work: "publish 0.13.1 straight away". When every 0.13.1 PR has landed and CI is green on the phase tip
+  (Windows included), the Manager merges the phase branch into `main` locally as TJX (`--no-ff`) and starts `kit.yml`
+  (v0.13.1, alpha) from `main`. SoVITS v2 Pro follows in a later alpha.
 
 ## Rulings between clusters
 
