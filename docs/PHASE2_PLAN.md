@@ -47,6 +47,14 @@ not put at risk.
 - R2 design note (from a first read of R1, PR #45): R1's `http::Conn` and the supervisor's writer and hang-up
   watch are tied to `TcpStream`; the pipe server needs a stream trait (or a pipe `Conn`) so `/speak` is served
   over the pipe as well as TCP. R2, R3 and R5 are paused (owner, 2026-12-14, to save usage) until a leaner plan.
+- R2 as built: HTTP/1.1 over `\\.\pipe\KafkaTTS`, so every route, the guard and the bridge's `FrameParser` stay; the
+  pipe stays open after a clean line. The setting `Transport` (`HKCU`, then `HKLM\SOFTWARE\KafkaTTS`; `http` by
+  default) chooses `pipe` only together with `ServerEngine` `rust`: the Rust supervisor then serves the pipe and its
+  TCP port answers only `GET /health`, the app's `server_api` and the bridge use the pipe, and the bridge never
+  falls back to the port (shared by every account on the PC) once it has met the pipe or with `Transport` pipe.
+  The pipe allows only the signed-in user's SID (denies network and anonymous logons), is created as the first
+  instance and refuses remote clients; clients open it at the identification level and check that its server
+  runs as the same user. The default install is unchanged.
 - R1's contract: the existing HTTP tests in `server/tests` (`test_httpd.py`, `test_supervisor.py`,
   `test_guard.py`, `test_memory.py`, `test_hardware_hf.py`) run against both supervisors, Python and Rust,
   and both must pass before the switch's default changes.
