@@ -31,10 +31,16 @@ function showBanner(banner) {
   const el = $('update-banner');
   if (!banner) return;
   el.dataset.state = banner.state;
-  $('update-title').textContent = banner.title;
-  $('update-desc').textContent = banner.desc;
-  $('update-desc').title = banner.desc;
+  // Shown first, written a frame later: a live region that appears with its words already in it is not read.
+  const wasHidden = el.hidden;
   el.hidden = false;
+  const write = () => {
+    $('update-title').textContent = banner.title;
+    $('update-desc').textContent = banner.desc;
+    $('update-desc').title = banner.desc;
+  };
+  if (wasHidden) requestAnimationFrame(write);
+  else write();
 }
 
 function hideBanner() {
@@ -45,7 +51,9 @@ function showChannel(info) {
   channel = info.channel;
   checking = info.checking;
   if (info.check_every_ms > 0) every = info.check_every_ms;
-  $('update-channel').textContent = `Channel: ${channel === 'stable' ? 'Stable' : 'Alpha'}`;
+  const name = channel === 'stable' ? 'Stable' : 'Alpha';
+  $('update-channel').textContent = `Channel: ${name}`;
+  $('update-channel').setAttribute('aria-label', `Update channel: ${name}. Switch to ${name === 'Stable' ? 'Alpha' : 'Stable'}`);
   if (!available) $('btn-update').title = info.tooltip;
 }
 

@@ -115,7 +115,7 @@ function card(id) {
     desc: make('p', { class: 'k-meta model-desc' }),
     fill: make('i', { class: 'progress-fill' }),
     progText: make('p', { class: 'k-meta progress-text' }),
-    remove: make('button', { type: 'button', class: 'btn btn-sm btn-quiet model-remove', text: 'Remove', hidden: true, title: 'Delete downloaded model files to free disk space', dataId: id }),
+    remove: make('button', { type: 'button', class: 'btn btn-sm btn-ghost model-remove', text: 'Remove', hidden: true, title: 'Delete downloaded model files to free disk space', dataId: id }),
     act: make('button', { type: 'button', class: 'btn btn-ghost btn-caps model-act', dataId: id }),
   };
   c.remove.setAttribute('aria-describedby', c.name.id);

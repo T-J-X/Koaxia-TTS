@@ -217,6 +217,8 @@ body.is-starting-server .state-dot { background: var(--state-amber); box-shadow:
 .name-saved.is-on { opacity: 1; }
 /* With no server the button starts one, and only then does it carry a colour (amber: this needs doing). */
 #btn-server.is-start { color: var(--amber); }
+/* Restart and Start take the same room, so the toolbar does not move when the server stops. */
+#btn-server { min-width: 76px; }
 .tab {
   height: 28px; padding: 0 14px;
   border: 1px solid transparent; border-radius: 14px;
