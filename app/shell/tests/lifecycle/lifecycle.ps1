@@ -10,6 +10,8 @@
     4. Ending the exe however it ends (killed) ends the server it started and that server's child (the job,
        nested with the supervisor's own KillWithMe job).
     5. A server the app did not start is adopted: Quit ends it by its command line.
+    6. With no WebView2 Runtime the window cannot be made: the app logs it, tells the player in a box of its
+       own and stays in the tray (it is not ended by the failure).
   The port and the three server values come from KAFKA_APP_TEST_* (core/src/launch.rs); %LOCALAPPDATA% is a
   scratch folder, so app.log and app-quit.flag are the test's own. Quit is asked of the page through the
   WebView2 DevTools port, which the app opens for a test (KAFKA_APP_TEST_BROWSER_ARGS).
@@ -518,6 +520,21 @@ try {
     Assert-True ($a.WaitForExit(30000)) 'Quit ends the app'
     Wait-Until { @(Get-ServerProcesses).Count -eq 0 } 15 'Quit ends the adopted server by its command line'
     Write-Host 'ok: the adopted server was ended'
+
+    # ---- 6. No WebView2 Runtime: the window cannot be made; the app says so and stays in the tray ----
+    $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = Join-Path $work 'no-webview2-here'
+    $fails = ([regex]::Matches((Read-Log), 'the window could not be made')).Count
+    $a = Start-App
+    Wait-Until { ([regex]::Matches((Read-Log), 'the window could not be made')).Count -gt $fails } 60 'app.log: the window could not be made'
+    Start-Sleep -Seconds 3
+    Assert-True (Test-Alive $a.Id) 'with no window, the app lives on in the tray (it is not ended by the failure)'
+    Assert-True (-not (Test-WindowShown $a.Id)) 'no window is on screen'
+    Remove-Item Env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER
+    $exit = [Threading.EventWaitHandle]::OpenExisting('Local\KafkaTTS-App-Exit')
+    [void]$exit.Set()
+    $exit.Dispose()
+    Assert-True ($a.WaitForExit(20000)) 'the exit event still closes the app with no window'
+    Write-Host 'ok: no WebView2: the app says so and stays in the tray'
     Write-Host "`nall lifecycle checks passed"
 } catch {
     $failed = $true

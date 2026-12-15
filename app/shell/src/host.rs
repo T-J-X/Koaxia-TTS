@@ -256,6 +256,11 @@ mod sys {
         kafka_app_core::win::process::wow_running()
     }
 
+    /// A warning box of its own (it waits until it is closed).
+    pub fn warn_box(title: &str, text: &str) {
+        kafka_app_core::win::notify::warn_box(title, text);
+    }
+
     /// Ends every server process by its command line; how many are left after waiting.
     pub fn stop_servers(wait: std::time::Duration) -> usize {
         kafka_app_core::win::process::stop_servers(wait)
@@ -303,6 +308,9 @@ mod sys {
         false
     }
     pub fn set_user_flag(_name: &str) {}
+    pub fn warn_box(title: &str, text: &str) {
+        eprintln!("{title}: {text}");
+    }
     pub fn wow_running() -> bool {
         false
     }
@@ -426,11 +434,38 @@ pub fn setup<R: Runtime>(
     if life.minimized_start && has_tray {
         set_visibility(&handle, false, "started in the tray");
     } else {
-        // Setup runs on the main thread before the event loop, where a window may be made directly.
-        make_main(&handle)?;
-        show_main(&handle);
+        // Setup runs on the main thread before the event loop, where a window may be made directly. A window
+        // that cannot be made never fails setup (Tauri would end the app with no word of why).
+        match make_main(&handle) {
+            Ok(()) => show_main(&handle),
+            Err(e) => window_failed(&handle, &e),
+        }
     }
     Ok(())
+}
+
+/// The window could not be made (the WebView2 Runtime missing or broken, which the installer allows): logged,
+/// and the player told in a box of its own. With a tray icon the app stays there and the voice keeps working;
+/// without one it closes once the box is read and leaves the server running, as X with no tray icon does.
+fn window_failed<R: Runtime>(app: &AppHandle<R>, e: &tauri::Error) {
+    log(&format!("the window could not be made: {e}"));
+    let stays = tray::exists(app);
+    if stays {
+        set_visibility(app, false, "the window could not be made");
+    }
+    let text = launch::window_failed_text(stays);
+    let app = app.clone();
+    let spawned = std::thread::Builder::new()
+        .name("window-failed".into())
+        .spawn(move || {
+            sys::warn_box(kafka_app_core::PRODUCT_NAME, &text);
+            if !stays {
+                close_leaving_server(&app, "closing: no window and no tray icon");
+            }
+        });
+    if let Err(e) = spawned {
+        log(&format!("the window's failure could not be shown: {e}"));
+    }
 }
 
 /// The main window, from its entry in `tauri.conf.json` (`"create": false`).
@@ -602,7 +637,7 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
                 log("the window was made");
                 show_main(&app);
             }
-            Err(e) => log(&format!("the window could not be made: {e}")),
+            Err(e) => window_failed(&app, &e),
         });
         return;
     };

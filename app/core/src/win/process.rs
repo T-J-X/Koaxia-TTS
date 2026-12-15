@@ -60,10 +60,17 @@ struct UnicodeString {
 
 /// A process's command line, when this user may read it.
 pub fn command_line(pid: u32) -> Option<String> {
-    // SAFETY: the process handle is owned; the buffer is 8-byte aligned and its size is passed; the string
-    // it holds points into the buffer itself and is read within its stated length.
+    // SAFETY: opening a process by id; the handle is owned.
+    let process =
+        unsafe { OwnedHandle::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)) }?;
+    command_line_of(&process)
+}
+
+/// The command line of an open process (opened with at least `PROCESS_QUERY_LIMITED_INFORMATION`).
+fn command_line_of(process: &OwnedHandle) -> Option<String> {
+    // SAFETY: the handle is open for querying; the buffer is 8-byte aligned and its size is passed; the
+    // string it holds points into the buffer itself and is read within its stated length.
     unsafe {
-        let process = OwnedHandle::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid))?;
         let mut needed: u32 = 0;
         NtQueryInformationProcess(
             process.raw(),
@@ -122,11 +129,29 @@ pub fn server_processes() -> Vec<u32> {
 }
 
 /// Ends every server process (`Stop-KafkaServer` after the task) and waits up to `wait` for them to go.
-/// Returns how many are left.
+/// Returns how many are left. Each is opened once and ended through the handle its command line was read
+/// from: a process id freed (the job ended, the task stopped) and given to another process in between is
+/// never ended by number.
 pub fn stop_servers(wait: Duration) -> usize {
-    for pid in server_processes() {
-        // Gone already is fine.
-        terminate(pid);
+    for p in list()
+        .into_iter()
+        .filter(|p| p.name.to_ascii_lowercase().starts_with("python"))
+    {
+        // SAFETY: opening a process by id for querying and ending it; the handle is owned.
+        let Some(process) = (unsafe {
+            OwnedHandle::new(OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE,
+                0,
+                p.pid,
+            ))
+        }) else {
+            // Gone already, or not this user's to end.
+            continue;
+        };
+        if command_line_of(&process).is_some_and(|cmd| launch::is_server_process(&p.name, &cmd)) {
+            // SAFETY: the same open handle, with PROCESS_TERMINATE.
+            unsafe { TerminateProcess(process.raw(), 1) };
+        }
     }
     let until = Instant::now() + wait;
     loop {
