@@ -295,6 +295,12 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   server ready" and so on) and its menu says "Start TTS server" / "Restart TTS server"; the window, taskbar and app
   name stay "True Kafka TTS".
 
+- **2026-12-15. A new brand.** Owner: "Actually everything should be True TTS or create a brand name not used for
+  this". The product moves away from "True Kafka TTS" to "True TTS" or a new unused name, fitting several voices with
+  their own heroes. The design team proposes candidates checked for existing use, shown in the redesign mock-ups; the
+  owner picks. The rename (app, exe, tray, installer, docs) is built with the redesign; the SAPI voice and settings keep
+  working across the rename.
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.
