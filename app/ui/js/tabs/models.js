@@ -115,7 +115,7 @@ function card(id) {
     desc: make('p', { class: 'k-meta model-desc' }),
     fill: make('i', { class: 'progress-fill' }),
     progText: make('p', { class: 'k-meta progress-text' }),
-    remove: make('button', { type: 'button', class: 'btn btn-sm btn-quiet model-remove', text: 'Remove', hidden: true, title: 'Delete downloaded model files to free disk space', dataId: id }),
+    remove: make('button', { type: 'button', class: 'btn btn-sm btn-ghost model-remove', text: 'Remove', hidden: true, title: 'Delete downloaded model files to free disk space', dataId: id }),
     act: make('button', { type: 'button', class: 'btn btn-ghost btn-caps model-act', dataId: id }),
   };
   c.remove.setAttribute('aria-describedby', c.name.id);
@@ -204,9 +204,9 @@ export function mount(panel, frameApi) {
     make('label', { class: 'k-meta hf-check', title: 'Models without voice cloning can be downloaded, but Kafka cannot speak with them' },
       el.showAll, make('span', { text: 'Also show models Kafka cannot use' })),
     el.hfProgress, el.hfStatus, el.results,
-    make('p', { class: 'k-meta tone-muted hf-foot', text: 'Kafka speaks with Qwen3-TTS Base and LuxTTS models: they clone her from refs\\kafka_ref_clean.wav, so they can say Use. Other models need a new server backend first, so they are Download only.' }));
+    make('p', { class: 'k-meta tone-muted hf-foot', text: 'Kafka speaks with Qwen3-TTS Base and LuxTTS models, so those show Use. Other models can be downloaded, but Kafka cannot speak with them yet.' }));
 
-  const reference = make('p', { class: 'card k-meta tone-muted reference-note', text: 'Qwen3-TTS clones Kafka from the bundled clip (refs\\kafka_ref_clean.wav), LuxTTS from its first 4.75 s (refs\\kafka_ref_short.wav). Only one model is loaded in VRAM at a time.' });
+  const reference = make('p', { class: 'card k-meta tone-muted reference-note', text: 'Every model Kafka can use clones her from a bundled voice clip: Qwen3-TTS from the 9.5 s clip, LuxTTS from its first 4.75 s. Only one model is loaded in VRAM at a time.' });
 
   panel.append(make('h2', { class: 'sr-only', text: title }), head, live, el.cardList, settings, hf, reference);
 

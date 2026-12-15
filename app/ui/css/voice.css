@@ -78,7 +78,7 @@
   background: var(--well-bg);
 }
 .composer:hover { border-color: var(--edge-field-hover); }
-.composer:focus-within { border-color: var(--cyan); }
+.composer:focus-within { border-color: var(--cyan); box-shadow: var(--ring); }
 .composer-input {
   flex: 1; min-width: 0; height: 36px; padding: 0 2px;
   border: 0; background: transparent; color: var(--white); caret-color: var(--cyan);
