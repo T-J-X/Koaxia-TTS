@@ -10,6 +10,15 @@ mod smoke;
 mod tray;
 
 fn main() {
+    // `--server ...`: the voice server (the supervisor in Rust), headless: no window, no tray, no single-app
+    // claim. The port is the single instance (a second one cannot listen and exits).
+    if std::env::args_os().nth(1).is_some_and(|a| a == kafka_app_core::launch::SERVER_ARG) {
+        let rest = std::env::args_os()
+            .skip(2)
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        std::process::exit(kafka_app_core::server::run::main(rest));
+    }
     // `--speak ...`: speak one line through SAPI and exit (the Voice tab's test lines). First, so that a
     // speak process never shows a window or takes the single instance.
     commands::voice::speak_mode();
