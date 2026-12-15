@@ -51,6 +51,15 @@ not put at risk.
   `test_guard.py`, `test_memory.py`, `test_hardware_hf.py`) run against both supervisors, Python and Rust,
   and both must pass before the switch's default changes.
 - The SoVITS engine (above) plugs into whichever supervisor is current, as data.
+- R1 status (PR #45): the supervisor in Rust is `app/core/src/server/`, run by `True Kafka TTS.exe --server`
+  (with `--server` alone it runs the install's `ServerPythonw` and `ServerArgs`). `ServerEngine` = `rust`
+  (`HKCU`, then `HKLM\SOFTWARE\KafkaTTS`) makes the app start it, and `kafka_server.py` hands over to it, so
+  `start-server.cmd`, the task and Kafka Doctor follow the switch with no installer change. Piper runs in its
+  own process (`server/kafkatts/piper_proc.py`). The server tests run against both supervisors in `app.yml`
+  (Linux: `kafka_supervisor`; Windows: the test build's `--server`). Left before the default changes: the
+  owner's live checks with `ServerEngine` = `rust` on the RTX PC (WoW lines with Qwen3-TTS and LuxTTS, Piper
+  while a model loads, Free VRAM and the idle unload, a model pick, a Hugging Face search and download through
+  WinHTTP and the PC's proxy, Quit and Restart in the app, a reboot with the task).
 
 ## Layout
 

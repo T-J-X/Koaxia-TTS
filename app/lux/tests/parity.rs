@@ -7,7 +7,7 @@
 //! - `ORT_DYLIB_PATH`: an ONNX Runtime library (the one in Python's onnxruntime wheel will do).
 //!
 //! CI's `lux` workflow sets all three on the real weights, downloaded and exported in the same run, on Linux and
-//! on Windows. The reference clip is `refs/kafka_ref_clean.wav`, as in the export tool.
+//! on Windows. The reference clip is `refs/kafka_ref_short.wav`, as in the export tool.
 
 use std::path::{Path, PathBuf};
 
@@ -75,7 +75,7 @@ fn matches_pytorch() {
     assert_eq!(table.ids(ref_phonemes), ids(&meta["prompt_tokens"]));
 
     // The reference clip's features, against torchaudio's.
-    let ref_wav = repo().join("refs/kafka_ref_clean.wav");
+    let ref_wav = repo().join("refs/kafka_ref_short.wav");
     let wav = dsp::read_wav(&ref_wav).unwrap();
     let prompt = dsp::prompt_features(&wav, 0.1, 0.1).unwrap();
     let want = f32s(&fx, "prompt_features");

@@ -1,7 +1,7 @@
 //! `lux-say`: one line (or a timed batch) through the Rust LuxTTS engine, for checks and measurements.
 //!
 //! ```text
-//! lux-say --model <onnx folder> [--ref refs/kafka_ref_clean.wav] [--ref-text refs/kafka_ref_clean.txt]
+//! lux-say --model <onnx folder> [--ref refs/kafka_ref_short.wav] [--ref-text refs/kafka_ref_short.txt]
 //!         [--python <python>] [--phonemizer-script server/kafkatts/phonemize_stdio.py]
 //!         [--phonemes "<ipa>"] [--ref-phonemes "<ipa>"] [--provider auto|cpu|cuda|directml] [--threads N] [--int8]
 //!         [--runtime <onnxruntime library>] [--seed N] [--bench N] "<text>" [out.wav]
@@ -42,8 +42,8 @@ fn usage() -> String {
 fn parse() -> Result<Args, String> {
     let mut a = Args {
         model: PathBuf::new(),
-        reference: PathBuf::from("refs/kafka_ref_clean.wav"),
-        ref_text: PathBuf::from("refs/kafka_ref_clean.txt"),
+        reference: PathBuf::from("refs/kafka_ref_short.wav"),
+        ref_text: PathBuf::from("refs/kafka_ref_short.txt"),
         python: PathBuf::from(if cfg!(windows) {
             "python.exe"
         } else {

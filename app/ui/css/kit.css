@@ -196,6 +196,10 @@ img { -webkit-user-drag: none; user-select: none; }
     opacity var(--t-fast) var(--ease);
 }
 .btn:focus-visible, .icon-btn:focus-visible, .tab:focus-visible { outline: none; box-shadow: var(--ring); }
+/* Contrast themes drop box-shadow: the focus ring is a real outline there. */
+@media (forced-colors: active) {
+  .btn:focus-visible, .icon-btn:focus-visible, .tab:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+}
 
 /* Capsule buttons: primary (the screen's one main action), ghost (raised glass), quiet (bare words), chip. */
 .btn {

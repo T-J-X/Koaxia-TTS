@@ -347,6 +347,13 @@ if ($clone) {
         if ($RefText -ne $refTextTarget) { Copy-Item -LiteralPath $RefText -Destination $refTextTarget -Force }
         $RefText = $refTextTarget
     }
+    # LuxTTS clones from the kit's 4.75 s clip beside the 9.5 s one (kafkatts/luxtts.py short_reference).
+    $kitRefs = Join-Path $Kit 'refs'
+    foreach ($name in @('kafka_ref_short.wav', 'kafka_ref_short.txt')) {
+        $src = Join-Path $kitRefs $name
+        $dst = Join-Path $refsDir $name
+        if ((Test-Path -LiteralPath $src) -and ($src -ne $dst)) { Copy-Item -LiteralPath $src -Destination $dst -Force }
+    }
 }
 Write-Host "  bridge: $dll -> $dllTarget"
 # The app is signed with the same certificate (Windows and antivirus see a publisher this PC trusts).

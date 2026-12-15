@@ -64,7 +64,8 @@
 .model-act.tone-ok { color: var(--green); }
 .model-act.tone-accent { color: var(--cyan); }
 .model-act.tone-muted { color: var(--muted); }
-.model-act:disabled { opacity: 1; cursor: default; background-color: rgba(16, 23, 41, 0.44); }
+/* A disabled action is a status word (ACTIVE, TOO BIG, LOGIN NEEDED), not a button. */
+.model-act:disabled { opacity: 1; cursor: default; border-color: transparent; background: transparent; box-shadow: none; }
 .model-act:disabled.tone-muted { opacity: 0.85; }
 .model-remove.is-confirming { color: var(--red-soft); background-color: rgba(255, 107, 129, 0.12); }
 
@@ -122,7 +123,7 @@
 .hf-act.tone-accent { color: var(--cyan); }
 .hf-act.tone-warn { color: var(--amber); }
 .hf-act.tone-muted { color: var(--muted); }
-.hf-act:disabled { opacity: 1; background-color: rgba(16, 23, 41, 0.44); }
+.hf-act:disabled { opacity: 1; cursor: default; border-color: transparent; background: transparent; box-shadow: none; }
 .hf-foot { margin-top: 4px; line-height: 16px; }
 .reference-note { line-height: 16px; }
 

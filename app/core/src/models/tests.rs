@@ -143,7 +143,7 @@ fn fit_badges_and_meta() {
     assert_eq!(hf_meta(&cpu), "0.12 GB on disk  \u{b7}  CPU only  \u{b7}  MIT");
     assert_eq!(
         hf_note(&json!({"runtime_support": "native_luxtts"})),
-        r"LuxTTS: clones Kafka from refs\kafka_ref_clean.wav."
+        r"LuxTTS: clones Kafka from refs\kafka_ref_short.wav (4.75 s)."
     );
 }
 
