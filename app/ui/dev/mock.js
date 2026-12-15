@@ -337,7 +337,7 @@ const ANSWERS = {
     const t = (Date.now() - downloadStarted) / 1000;
     const total = 3_330_000_000;
     const at = (stage, label, percent, extra = {}) => ({
-      percent, stage, label, bytes: null, done: false, failed: false, closed: false, updated_ms: Date.now(), ...extra,
+      percent, stage, label, bytes: null, done: false, failed: false, closed: false, current: false, updated_ms: Date.now(), ...extra,
     });
     if (t < 2) return at(1, 'Connecting', 2);
     if (t < 22) {

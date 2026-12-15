@@ -259,7 +259,7 @@ try {
         Say "  The Kafka voice $kitLabel is already installed: nothing to download." 'Green'
         $answer = if ($Unattended) { 'n' } else { Read-Host '  Install it again anyway (it repairs a broken install)? (y/n)' }
         if ($answer -notmatch '^[yY]') {
-            Set-DownloadHud @{ close = $true }
+            Set-DownloadHud @{ close = $true; current = $true }
             Say "  To hear her: right-click the Kafka tray icon > Test voice. Problems: 'Kafka Doctor' on the desktop."
             return
         }
@@ -540,7 +540,7 @@ try {
     Step 'Installing: click Yes when Windows asks to allow changes. The True Kafka TTS installer opens its own window.'
     Set-DownloadHud @{ stage = 5; pct = 100; done = $true; title = 'Ready: opening the installer'; sub = 'Click Yes when Windows asks to allow changes'; detail = 'This window closes and the Koaxia TTS installer opens.' }
     Start-Sleep -Milliseconds 600
-    Set-DownloadHud @{ close = $true }
+    Set-DownloadHud @{ close = $true; done = $true }   # still done: the app's update bar must not read it as a cancel
     $uiScript = Join-Path $kitFolder 'install\installer-ui.ps1'
     $instLogRoot = Join-Path $env:LOCALAPPDATA 'KafkaTTS'
     $instErrFile = Join-Path $instLogRoot 'installer-error.log'

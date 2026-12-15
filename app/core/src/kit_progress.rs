@@ -8,7 +8,7 @@
 //! file, read-only, and says what the banner shows. Nothing here starts, stops or writes anything.
 
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
@@ -34,6 +34,8 @@ pub struct KitProgress {
     pub failed: bool,
     /// The download screen was closed (cancelled, finished, or the script ended).
     pub closed: bool,
+    /// The newest kit is already installed: nothing was downloaded.
+    pub current: bool,
     /// When the file was last written (milliseconds since 1970), so a page can ignore a file from an earlier
     /// download.
     pub updated_ms: u64,
@@ -59,10 +61,16 @@ pub fn read_progress(path: &Path) -> Option<KitProgress> {
     let text = std::fs::read_to_string(path).ok()?;
     // Windows PowerShell 5.1 may write a byte order mark.
     let value: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    // The part's length counts only for a part file get-kafka.ps1 itself keeps: under the kit folder, in one of
+    // its download-<tag> folders (never a UNC path, a ".." or anywhere else the file might name).
+    let kit_dir = path.parent().and_then(Path::parent);
     let partial = value
         .get("partialPath")
         .and_then(Value::as_str)
+        .map(Path::new)
+        .filter(|p| kit_dir.is_some_and(|kit| is_kit_download(kit, p)))
         .and_then(|p| std::fs::metadata(p).ok())
+        .filter(std::fs::Metadata::is_file)
         .map(|m| m.len());
     let updated_ms = meta
         .modified()
@@ -72,6 +80,20 @@ pub fn read_progress(path: &Path) -> Option<KitProgress> {
     progress_from(&value, partial, updated_ms)
 }
 
+/// Whether `part` is a file in one of the kit's own download folders: `<kit>\download-<tag>\...`, with no
+/// `..` anywhere (a path the progress file names is only followed when the script could have written there).
+fn is_kit_download(kit: &Path, part: &Path) -> bool {
+    if part.components().any(|c| matches!(c, Component::ParentDir)) {
+        return false;
+    }
+    let Ok(rest) = part.strip_prefix(kit) else {
+        return false;
+    };
+    let mut parts = rest.components();
+    matches!(parts.next(), Some(Component::Normal(folder)) if folder.to_string_lossy().starts_with("download-"))
+        && parts.next().is_some()
+}
+
 /// What one progress snapshot means for the bar (pure: the file's JSON, the part file's length if any).
 pub fn progress_from(value: &Value, partial_len: Option<u64>, updated_ms: u64) -> Option<KitProgress> {
     let object = value.as_object()?;
@@ -79,9 +101,10 @@ pub fn progress_from(value: &Value, partial_len: Option<u64>, updated_ms: u64) -
     let number = |key: &str| object.get(key).and_then(Value::as_f64);
     let closed = flag("close");
     let done = flag("done");
+    let current = flag("current");
     let failed = object.get("error").is_some_and(|e| !e.is_null());
     let stage = number("stage").map_or(0, |s| s.clamp(0.0, 5.0) as u8);
-    if stage == 0 && !closed && !done {
+    if stage == 0 && !closed && !done && !current {
         return None;
     }
 
@@ -93,7 +116,7 @@ pub fn progress_from(value: &Value, partial_len: Option<u64>, updated_ms: u64) -
         }
         _ => None,
     };
-    let percent = if done {
+    let percent = if done || current {
         100.0
     } else if let Some((now, total)) = bytes {
         // get-kafka.ps1's own scale: the download runs from 5% to 75% of the whole job.
@@ -111,6 +134,8 @@ pub fn progress_from(value: &Value, partial_len: Option<u64>, updated_ms: u64) -
 
     let label = if failed {
         "Download stopped"
+    } else if current {
+        "Already up to date"
     } else if done {
         "Ready to install"
     } else {
@@ -133,6 +158,7 @@ pub fn progress_from(value: &Value, partial_len: Option<u64>, updated_ms: u64) -
         done,
         failed,
         closed,
+        current,
         updated_ms,
     })
 }
@@ -199,6 +225,13 @@ mod tests {
         assert_eq!(p.label, "Download stopped");
         let p = progress_from(&json!({ "close": true }), None, 0).unwrap();
         assert!(p.closed);
+        // The kit ready and its window closed: still done, never read as a cancel.
+        let p = progress_from(&json!({ "close": true, "done": true }), None, 0).unwrap();
+        assert!(p.done && p.closed);
+        // Already installed: nothing was downloaded.
+        let p = progress_from(&json!({ "close": true, "current": true }), None, 0).unwrap();
+        assert!(p.current && p.closed && !p.done);
+        assert_eq!((p.percent, p.label.as_str()), (100.0, "Already up to date"));
     }
 
     #[test]
@@ -211,10 +244,13 @@ mod tests {
     #[test]
     fn the_file_and_its_part_are_read_from_disk() {
         let dir = std::env::temp_dir().join(format!("kafka-kit-progress-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let part = dir.join("part.001");
+        let ui = dir.join("ui");
+        let downloads = dir.join("download-kit-v0.13.3");
+        std::fs::create_dir_all(&ui).unwrap();
+        std::fs::create_dir_all(&downloads).unwrap();
+        let part = downloads.join("part.001");
         std::fs::write(&part, vec![0u8; 250]).unwrap();
-        let file = dir.join("progress.json");
+        let file = ui.join("progress.json");
         // With a byte order mark, as Windows PowerShell may write.
         let body = format!(
             "\u{feff}{}",
@@ -224,6 +260,19 @@ mod tests {
         let p = read_progress(&file).unwrap();
         assert_eq!(p.bytes, Some((500, 1_000)));
         assert!(p.updated_ms > 0);
+        // A part anywhere else (outside the kit's download folders) is not followed.
+        let stray = dir.join("stray.bin");
+        std::fs::write(&stray, vec![0u8; 400]).unwrap();
+        for elsewhere in [stray.clone(), downloads.join("..").join("stray.bin")] {
+            let body = json!({ "stage": 2, "doneBytes": 250, "totalBytes": 1_000, "partialPath": elsewhere.to_string_lossy() });
+            std::fs::write(&file, body.to_string()).unwrap();
+            assert_eq!(
+                read_progress(&file).unwrap().bytes,
+                Some((250, 1_000)),
+                "{}",
+                elsewhere.display()
+            );
+        }
         // No file: no progress.
         assert_eq!(read_progress(&dir.join("missing.json")), None);
         // Not JSON: no progress.

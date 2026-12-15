@@ -355,6 +355,7 @@ body[data-tab="health"] .column, body[data-tab="models"] .column { width: 600px;
 @keyframes liq-shine { 0%, 100% { background-position: 0 0, -60% 0; } 50% { background-position: 0 0, 160% 0; } }
 .update-progress.is-done .liquid i { animation: liq-shine 3.8s ease-in-out infinite; }
 .update-progress.is-failed .liquid i { animation: none; filter: saturate(0.3) brightness(0.8); }
+.update-progress.is-closed .liquid i { animation: none; }
 .update-step { margin-top: 6px; font: 400 12.5px/1.4 var(--sans); color: var(--muted); }
 .update-step:empty { display: none; }
 

@@ -165,7 +165,8 @@ function showProgress(p) {
   if (!p.failed) parts.push(`${Math.round(percent)}%`);
   $('update-step').textContent = parts.join('  \u00b7  ');
   box.classList.toggle('is-failed', Boolean(p.failed));
-  box.classList.toggle('is-done', Boolean(p.done));
+  box.classList.toggle('is-done', Boolean(p.done || p.current));
+  box.classList.toggle('is-closed', Boolean(p.closed));
 }
 
 function startProgress() {
@@ -193,8 +194,9 @@ async function pollProgress() {
   if (!progressFrom) return;
   if (p && p.updated_ms >= progressFrom) {
     showProgress(p);
-    if (p.done || p.failed || p.closed) {
+    if (p.done || p.failed || p.closed || p.current) {
       if (p.failed) $('update-step').textContent = 'The download stopped: its own window says why. Press the update button to try again.';
+      else if (p.current) $('update-step').textContent = 'Already up to date: the newest kit is installed.';
       else if (p.closed && !p.done) $('update-step').textContent = 'The download window was closed. Press the update button to try again.';
       stopProgress();
       return;
