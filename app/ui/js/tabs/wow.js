@@ -71,7 +71,7 @@ export function mount(panel, frameApi) {
     make('section', { class: 'card wow-lexicon', ariaLabelledby: 'lexicon-title' },
       make('div', { class: 'wow-lexicon-text' },
         make('h3', { class: 'wow-step-title', id: 'lexicon-title', text: 'Custom pronunciations' }),
-        make('p', { class: 'wow-step-text', text: 'Teach Kafka how to say guild, raid and player names (Louis = Louie) in lexicon.txt. It applies from the next spoken line.' })),
+        make('p', { class: 'wow-step-text', text: 'Teach Kafka how to say guild, raid and player names (<YourName> = <how it sounds>) in lexicon.txt. It applies from the next spoken line.' })),
       el.lexicon),
     el.found,
   );
