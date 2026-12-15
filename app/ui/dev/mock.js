@@ -72,10 +72,10 @@ function updateInfo() {
 const ADDON = {
   installed: {
     badge: 'INSTALLED', tone: 'ok', title: 'Addon ready', button: 'ADDON PAGE',
-    text: 'Spoken Players is installed (retail, classic). Restart WoW, then pick Kafka in /sp. After you install or update the Voicepack, re-run True Kafka TTS once.',
+    text: 'Spoken Players is installed (retail, classic). Restart WoW, then pick Kafka in /sp. After you install or update the Voicepack, re-run the True Kafka TTS installer once.',
   },
   wow: {
-    badge: 'WOW FOUND', tone: 'warn', title: 'Install the addon', button: 'INSTALL ADDON',
+    badge: 'ADDON MISSING', tone: 'warn', title: 'Install the addon', button: 'INSTALL ADDON',
     text: 'WoW (retail) is here, but Spoken Players is not in Interface\\AddOns yet. Install it from CurseForge (Voicepack first if you use it), then restart WoW.',
   },
   none: {
@@ -321,7 +321,7 @@ const ANSWERS = {
   wow_setup: () => ({
     ...WOW_FOUND[state],
     voice_name: registry.voiceName,
-    pick_text: `Type /sp in WoW chat and select '${registry.voiceName}'. It is also under Esc > Options > Accessibility > TTS.`,
+    pick_text: `Type /sp in WoW chat and select '${registry.voiceName}'. It is also under Esc > Options > Accessibility > Text to Speech.`,
   }),
   edit_lexicon() {
     log.tools.push('lexicon');

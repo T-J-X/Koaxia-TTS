@@ -8,9 +8,9 @@ use std::io;
 
 use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS, WIN32_ERROR};
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, REG_DWORD,
-    REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE, RRF_RT_ANY, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ,
-    RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegGetValueW, RegOpenKeyExW, RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
+    REG_VALUE_TYPE, RRF_RT_ANY, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW,
+    RegGetValueW, RegOpenKeyExW, RegSetValueExW,
 };
 use windows::core::{HSTRING, PCWSTR};
 
@@ -46,13 +46,9 @@ pub fn token_key() -> String {
 
 /// The voice's name: the default value of its token (`HKLM\...\Voices\Tokens\<key>`), or the kit's default.
 pub fn voice_name(token_key: &str) -> String {
-    read_string(
-        HKEY_LOCAL_MACHINE,
-        &format!(r"{VOICE_TOKENS}\{token_key}"),
-        "",
-    )
-    .filter(|n| !n.trim().is_empty())
-    .unwrap_or_else(|| DEFAULT_VOICE_NAME.to_string())
+    read_string(HKEY_LOCAL_MACHINE, &format!(r"{VOICE_TOKENS}\{token_key}"), "")
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_VOICE_NAME.to_string())
 }
 
 // ---- The host's settings (C2) ---------------------------------------------------------------------------
@@ -73,8 +69,7 @@ pub fn installed_port() -> Option<u16> {
 /// How the install says to start the server (`ServerPythonw`, `ServerArgs`, `ServerDir` under
 /// `HKLM\SOFTWARE\KafkaTTS`, written by `install.ps1`), and the voice token's `StartCommand`.
 pub fn installed_server() -> (ServerSettings, Option<String>) {
-    let get =
-        |name: &str| read_string(HKEY_LOCAL_MACHINE, SETTINGS_KEY, name).filter(|v| !v.is_empty());
+    let get = |name: &str| read_string(HKEY_LOCAL_MACHINE, SETTINGS_KEY, name).filter(|v| !v.is_empty());
     let settings = ServerSettings {
         pythonw: get("ServerPythonw"),
         args: get("ServerArgs"),
@@ -120,7 +115,12 @@ pub fn update_channel() -> crate::update::Channel {
 
 /// `Set-UpdateChannel`: saves `alpha` or `stable` (no elevation needed).
 pub fn set_update_channel(channel: crate::update::Channel) -> io::Result<()> {
-    write_string(HKEY_CURRENT_USER, SETTINGS_KEY, crate::update::CHANNEL_VALUE, channel.as_str())
+    write_string(
+        HKEY_CURRENT_USER,
+        SETTINGS_KEY,
+        crate::update::CHANNEL_VALUE,
+        channel.as_str(),
+    )
 }
 
 /// A `REG_DWORD` value, or `None`.
@@ -166,16 +166,7 @@ pub(crate) fn read_string(hive: HKEY, subkey: &str, value: &str) -> Option<Strin
     unsafe {
         // The value can grow between asking its size and reading it: ask again a few times.
         for _ in 0..3 {
-            ok(RegGetValueW(
-                hive,
-                &subkey,
-                name,
-                kinds,
-                None,
-                None,
-                Some(&mut bytes),
-            ))
-            .ok()?;
+            ok(RegGetValueW(hive, &subkey, name, kinds, None, None, Some(&mut bytes))).ok()?;
             let mut buf = vec![0u16; (bytes as usize).div_ceil(2)];
             let read = RegGetValueW(
                 hive,
@@ -235,13 +226,7 @@ pub(crate) fn write_string(hive: HKEY, subkey: &str, value: &str, data: &str) ->
     write_value(hive, subkey, value, REG_SZ, &bytes)
 }
 
-fn write_value(
-    hive: HKEY,
-    subkey: &str,
-    value: &str,
-    kind: REG_VALUE_TYPE,
-    bytes: &[u8],
-) -> io::Result<()> {
+fn write_value(hive: HKEY, subkey: &str, value: &str, kind: REG_VALUE_TYPE, bytes: &[u8]) -> io::Result<()> {
     let subkey = HSTRING::from(subkey);
     let value = HSTRING::from(value);
     let mut key = HKEY::default();
@@ -301,13 +286,7 @@ mod tests {
         assert!(value_exists(HKEY_CURRENT_USER, &key, ""));
         assert!(!value_exists(HKEY_CURRENT_USER, &key, "Missing"));
         // SAFETY: deletes only the key made above.
-        unsafe {
-            ok(RegDeleteTreeW(
-                HKEY_CURRENT_USER,
-                &HSTRING::from(key.as_str()),
-            ))
-            .unwrap()
-        };
+        unsafe { ok(RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key.as_str()))).unwrap() };
         assert!(!key_exists(HKEY_CURRENT_USER, &key));
         assert!(!value_exists(HKEY_CURRENT_USER, &key, "PlayerName"));
     }
@@ -339,19 +318,9 @@ mod tests {
             "a string is not a DWORD"
         );
         // SAFETY: deletes only the key made above.
-        unsafe {
-            ok(RegDeleteTreeW(
-                HKEY_CURRENT_USER,
-                &HSTRING::from(key.as_str()),
-            ))
-            .unwrap()
-        };
+        unsafe { ok(RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key.as_str()))).unwrap() };
         // The real flags read without failing, whatever they are on this machine.
-        let _ = (
-            user_flag("QuitWithoutAsking"),
-            installed_port(),
-            installed_server(),
-        );
+        let _ = (user_flag("QuitWithoutAsking"), installed_port(), installed_server());
     }
 
     #[test]

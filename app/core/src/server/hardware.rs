@@ -86,11 +86,7 @@ pub fn parse_nvidia_smi(stdout: &str) -> Option<Json> {
         if parts.len() < 4 {
             continue;
         }
-        let name = if parts[0].is_empty() {
-            "NVIDIA GPU"
-        } else {
-            parts[0]
-        };
+        let name = if parts[0].is_empty() { "NVIDIA GPU" } else { parts[0] };
         gpus.push(
             Json::obj()
                 .with("name", name)
@@ -142,11 +138,7 @@ pub fn parse_wmi_gpus(stdout: &str) -> Option<Json> {
     let real: Vec<Json> = gpus
         .iter()
         .filter(|g| {
-            let name = g
-                .get("name")
-                .and_then(Json::as_str)
-                .unwrap_or("")
-                .to_lowercase();
+            let name = g.get("name").and_then(Json::as_str).unwrap_or("").to_lowercase();
             !name.contains("basic display") && !name.contains("virtual")
         })
         .cloned()
@@ -159,9 +151,7 @@ pub fn parse_wmi_gpus(stdout: &str) -> Option<Json> {
 
 /// `str(v or "")`.
 fn py_str_or_empty(v: Option<&Json>) -> String {
-    v.filter(|v| v.truthy())
-        .map(Json::py_str)
-        .unwrap_or_default()
+    v.filter(|v| v.truthy()).map(Json::py_str).unwrap_or_default()
 }
 
 /// The GPU with no GPU found.
@@ -372,11 +362,7 @@ fn cpu_facts() -> (String, usize, Option<usize>) {
         0 => parallelism(),
         n => n,
     };
-    (
-        parse_cpuinfo_name(&text),
-        logical,
-        parse_cpuinfo_physical(&text),
-    )
+    (parse_cpuinfo_name(&text), logical, parse_cpuinfo_physical(&text))
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -547,10 +533,7 @@ mod tests {
     #[test]
     fn parses_cpuinfo() {
         assert_eq!(parse_cpuinfo_name(CPUINFO), "AMD  Ryzen 7 5800X");
-        assert_eq!(
-            collapse_spaces(&parse_cpuinfo_name(CPUINFO)),
-            "AMD Ryzen 7 5800X"
-        );
+        assert_eq!(collapse_spaces(&parse_cpuinfo_name(CPUINFO)), "AMD Ryzen 7 5800X");
         assert_eq!(parse_cpuinfo_logical(CPUINFO), 4);
         assert_eq!(parse_cpuinfo_physical(CPUINFO), Some(3));
         // ARM: "Processor" names the CPU, "Hardware" the board; no core ids.
@@ -563,18 +546,12 @@ mod tests {
     #[test]
     fn parses_meminfo_and_df() {
         let mem = "MemTotal:       32768000 kB\nMemFree:  100 kB\nMemAvailable:   16384000 kB\n";
-        assert_eq!(
-            parse_meminfo(mem),
-            Some((32_768_000 * 1024, 16_384_000 * 1024))
-        );
+        assert_eq!(parse_meminfo(mem), Some((32_768_000 * 1024, 16_384_000 * 1024)));
         assert_eq!(
             ram_json(32 << 30, 3 << 29).dumps(),
             r#"{"total_gb": 32.0, "available_gb": 1.5}"#
         );
-        assert_eq!(
-            parse_meminfo("MemTotal: 10 kB\nMemFree: 5 kB\n"),
-            Some((10240, 5120))
-        );
+        assert_eq!(parse_meminfo("MemTotal: 10 kB\nMemFree: 5 kB\n"), Some((10240, 5120)));
         assert_eq!(parse_meminfo(""), None);
         let df = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 100 40 60 40% /\n";
         assert_eq!(parse_df_available(df), Some(60 * 1024));
@@ -592,24 +569,12 @@ mod tests {
     #[test]
     fn detects_this_pc() {
         let _env = hooks::env_lock();
-        let dir = std::env::temp_dir()
-            .join("kafka-hw-test-missing")
-            .join("models");
+        let dir = std::env::temp_dir().join("kafka-hw-test-missing").join("models");
         let hw = detect_hardware(Some(&dir));
-        let keys: Vec<&str> = hw
-            .as_object()
-            .unwrap()
-            .iter()
-            .map(|(k, _)| k.as_str())
-            .collect();
+        let keys: Vec<&str> = hw.as_object().unwrap().iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(keys, ["gpu", "cpu", "ram", "disk_free_gb"]);
         let cpu = hw.get("cpu").unwrap();
-        let keys: Vec<&str> = cpu
-            .as_object()
-            .unwrap()
-            .iter()
-            .map(|(k, _)| k.as_str())
-            .collect();
+        let keys: Vec<&str> = cpu.as_object().unwrap().iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(keys, ["name", "physical_cores", "logical_threads"]);
         assert!(cpu.get("logical_threads").unwrap().py_int().unwrap() >= 1);
         assert!(!cpu.get("name").unwrap().as_str().unwrap().is_empty());
@@ -635,15 +600,7 @@ mod tests {
         assert!(matches!(hw.get("disk_free_gb"), Some(Json::Float(_))));
         #[cfg(not(feature = "test-hooks"))]
         {
-            assert!(
-                hw.get("ram")
-                    .unwrap()
-                    .get("total_gb")
-                    .unwrap()
-                    .py_float()
-                    .unwrap()
-                    > 0.0
-            );
+            assert!(hw.get("ram").unwrap().get("total_gb").unwrap().py_float().unwrap() > 0.0);
             assert!(hw.get("disk_free_gb").unwrap().py_float().unwrap() > 0.0);
         }
     }
@@ -651,10 +608,7 @@ mod tests {
     #[test]
     fn walks_up_to_an_existing_folder() {
         let tmp = std::env::temp_dir();
-        assert_eq!(
-            existing_ancestor(&tmp.join("no-such-a").join("no-such-b")),
-            tmp
-        );
+        assert_eq!(existing_ancestor(&tmp.join("no-such-a").join("no-such-b")), tmp);
         assert_eq!(existing_ancestor(&tmp), tmp);
     }
 }
@@ -668,6 +622,9 @@ mod meminfo_parity {
     fn ram_from_proc_meminfo_as_python() {
         let text = "MemTotal:       16384000 kB\nMemFree:         1000000 kB\nMemAvailable:    8192000 kB\n";
         let (total, available) = parse_meminfo(text).unwrap();
-        assert_eq!(ram_json(total, available).dumps(), r#"{"total_gb": 15.62, "available_gb": 7.81}"#);
+        assert_eq!(
+            ram_json(total, available).dumps(),
+            r#"{"total_gb": 15.62, "available_gb": 7.81}"#
+        );
     }
 }

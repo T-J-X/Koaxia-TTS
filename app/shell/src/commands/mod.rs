@@ -2,8 +2,8 @@
 //! commands once with [`area_commands!`], and [`handler`] routes a call to its area by name. A new
 //! command is added in its area's file only: this file lists the areas, not the commands.
 
-use tauri::ipc::Invoke;
 use tauri::Runtime;
+use tauri::ipc::Invoke;
 
 pub mod app;
 pub mod health;
@@ -44,7 +44,9 @@ fn areas<R: Runtime>() -> Vec<(&'static [&'static str], AreaHandler<R>)> {
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     let areas = areas::<R>();
     move |invoke: Invoke<R>| {
-        let found = areas.iter().position(|(names, _)| names.contains(&invoke.message.command()));
+        let found = areas
+            .iter()
+            .position(|(names, _)| names.contains(&invoke.message.command()));
         match found {
             Some(i) => (areas[i].1)(invoke),
             None => false,
@@ -55,7 +57,10 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
 /// Every command name, in area order.
 #[cfg(test)]
 pub fn all_commands() -> Vec<&'static str> {
-    areas::<tauri::Wry>().iter().flat_map(|(names, _)| names.iter().copied()).collect()
+    areas::<tauri::Wry>()
+        .iter()
+        .flat_map(|(names, _)| names.iter().copied())
+        .collect()
 }
 
 #[cfg(test)]

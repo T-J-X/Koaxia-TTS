@@ -174,11 +174,9 @@ impl Piper {
         let Some(model) = &self.model else {
             return;
         };
-        self.loading
-            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.loading.store(true, std::sync::atomic::Ordering::SeqCst);
         self.load_now(model);
-        self.loading
-            .store(false, std::sync::atomic::Ordering::SeqCst);
+        self.loading.store(false, std::sync::atomic::Ordering::SeqCst);
     }
 
     fn load_now(&self, model: &std::path::Path) {
@@ -197,8 +195,7 @@ impl Piper {
                 ));
             }
             Err(e) => {
-                self.log
-                    .error(&format!("the Piper fallback voice did not load: {e}"));
+                self.log.error(&format!("the Piper fallback voice did not load: {e}"));
                 self.set_state("error", Some(e));
             }
         }
@@ -214,9 +211,7 @@ impl Piper {
         ];
         let (argv, venv) = proc::direct_python(argv);
         let mut cmd = proc::command(&argv, venv.as_deref());
-        cmd.current_dir(&self.cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped());
+        cmd.current_dir(&self.cwd).stdin(Stdio::piped()).stdout(Stdio::piped());
         match self.console.as_deref().and_then(proc::console_file) {
             Some(f) => cmd.stderr(Stdio::from(f)),
             None => cmd.stderr(Stdio::null()),
@@ -226,9 +221,8 @@ impl Piper {
             .spawn(&mut cmd)
             .map_err(|e| format!("OSError: could not start {}: {e}", argv[0]))?;
         if let Some(e) = refused {
-            self.log.error(&format!(
-                "could not tie the Piper voice to this process: {e}"
-            ));
+            self.log
+                .error(&format!("could not tie the Piper voice to this process: {e}"));
         }
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             let _ = child.kill();
@@ -249,8 +243,7 @@ impl Piper {
                 None => format!("OSError: {e}"),
             }
         })?;
-        let hello = Json::parse(&String::from_utf8_lossy(&hello))
-            .map_err(|e| format!("ValueError: {e}"))?;
+        let hello = Json::parse(&String::from_utf8_lossy(&hello)).map_err(|e| format!("ValueError: {e}"))?;
         match hello.get("state").and_then(Json::as_str) {
             Some("ready") => Ok(running),
             _ => Err(hello
@@ -278,15 +271,10 @@ impl Piper {
             *n += 1;
             *n
         };
-        let request = Json::obj()
-            .with("id", id)
-            .with("text", text)
-            .with("speed", speed);
+        let request = Json::obj().with("id", id).with("text", text).with("speed", speed);
         let deadline = Deadline::new(&running.child, LINE_LIMIT);
         let outcome = (|| -> io::Result<Said> {
-            running
-                .stdin
-                .write_all(format!("{}\n", request.dumps()).as_bytes())?;
+            running.stdin.write_all(format!("{}\n", request.dumps()).as_bytes())?;
             running.stdin.flush()?;
             let mut hung_up = false;
             let mut sent: u64 = 0;
@@ -310,26 +298,21 @@ impl Piper {
                 if !alive() || write(&frame).is_err() {
                     hung_up = true;
                     let cancel = Json::obj().with("cancel", id);
-                    running
-                        .stdin
-                        .write_all(format!("{}\n", cancel.dumps()).as_bytes())?;
+                    running.stdin.write_all(format!("{}\n", cancel.dumps()).as_bytes())?;
                     running.stdin.flush()?;
                     continue;
                 }
                 sent += u64::from(n / 2);
             }
             let status = read_message(&mut running.stdout)?;
-            let status =
-                Json::parse(&String::from_utf8_lossy(&status)).map_err(io::Error::other)?;
-            Ok(
-                if hung_up || status.get("cancelled").is_some_and(Json::truthy) {
-                    Said::Cancelled
-                } else if status.get("ok").is_some_and(Json::truthy) {
-                    Said::Samples(sent)
-                } else {
-                    Said::Failed(status.get("error").map(Json::py_str).unwrap_or_default())
-                },
-            )
+            let status = Json::parse(&String::from_utf8_lossy(&status)).map_err(io::Error::other)?;
+            Ok(if hung_up || status.get("cancelled").is_some_and(Json::truthy) {
+                Said::Cancelled
+            } else if status.get("ok").is_some_and(Json::truthy) {
+                Said::Samples(sent)
+            } else {
+                Said::Failed(status.get("error").map(Json::py_str).unwrap_or_default())
+            })
         })();
         drop(deadline);
         match outcome {

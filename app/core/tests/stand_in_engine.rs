@@ -36,7 +36,10 @@ fn the_stand_in_is_a_card_kafka_can_use() {
     );
     assert_eq!(card.state, CardState::Installed);
     assert!(card.enabled);
-    assert!(!card.can_delete, "an engine added by hand is never removed from the tab");
+    assert!(
+        !card.can_delete,
+        "an engine added by hand is never removed from the tab"
+    );
     assert_eq!(clean_id("tone").as_deref(), Some("tone"));
 
     let active = models_panel(Some(&json!([row(&e, true)])));

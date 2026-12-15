@@ -179,7 +179,7 @@ if ($interactiveInstall) {
     $hasKitOffline = Test-Path (Join-Path $Kit 'wheels\torch-*.whl')
     while ($true) {
         $modeLabel = if ($existingInstall) { 'CLEAN REINSTALL (voice models, name and lexicon kept)' } else { 'FRESH install' }
-        $sourceLabel = if ($hasKitOffline) { 'Offline kit (bundled Python, PyTorch, Qwen 1.7B, Piper ONNX)' } else { 'Auto-setup (downloads model & runtime automatically if needed; Piper bundled)' }
+        $sourceLabel = if ($hasKitOffline) { 'Offline kit (bundled Python, PyTorch, Qwen3-TTS 1.7B, Piper ONNX)' } else { 'Auto-setup (downloads model & runtime automatically if needed; Piper bundled)' }
         Write-GlitchBox 'TRUE KAFKA TTS // INTERACTIVE SETUP' @(
             "Mode         : $modeLabel"
             "Source       : $sourceLabel"
@@ -515,7 +515,7 @@ Set-ItemProperty $SettingsKey -Name 'ServerDir' -Value $serverDir
 Clear-AppQuitFlag -User $User   # installing is asking for the voice: a Quit before it no longer keeps it down
 # The server's task has no trigger (it starts nothing by itself), so it is registered with -NoTask too: it is
 # what start-server.cmd runs when a line finds the server down. -NoTask leaves out only the app's logon task.
-Write-GlitchStep 4 7 'REGISTERING THE VOICE SERVER TASK'
+Write-GlitchStep 4 7 'REGISTERING THE TTS SERVER TASK'
 Register-ServerTask -Task $TaskName -Pythonw $venvPythonw -ServerArgs $serverArgs -WorkingDirectory $serverDir -User $User
 Clear-LoadTries -User $User   # earlier failed tries would make the new server wait before loading
 if (-not $NoTask) {

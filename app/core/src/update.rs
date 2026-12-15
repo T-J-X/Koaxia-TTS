@@ -30,8 +30,7 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(30 * 60);
 /// The registry value (`HKCU\SOFTWARE\KafkaTTS\UpdateChannel`).
 pub const CHANNEL_VALUE: &str = "UpdateChannel";
 /// The one-line installer Download update runs.
-pub const GET_KAFKA_URL: &str =
-    "https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1";
+pub const GET_KAFKA_URL: &str = "https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1";
 
 const DOT: char = '\u{00B7}';
 
@@ -99,10 +98,7 @@ pub struct UpdateView {
 pub fn checking_banner(channel: Channel) -> Banner {
     Banner {
         state: "checking",
-        title: format!(
-            "Checking for updates  {DOT}  {} channel",
-            title_case(channel.as_str())
-        ),
+        title: format!("Checking for updates  {DOT}  {} channel", title_case(channel.as_str())),
         desc: "Asking GitHub Releases for the newest kit...".into(),
     }
 }
@@ -175,10 +171,7 @@ pub fn complete_check(
             view.banner = Some(Banner {
                 state: "current",
                 title: format!("Up to date  {DOT}  {label}"),
-                desc: format!(
-                    "Nothing newer is ready on the {} channel.",
-                    channel.as_str()
-                ),
+                desc: format!("Nothing newer is ready on the {} channel.", channel.as_str()),
             });
         }
         None => {}
@@ -191,8 +184,7 @@ pub fn read_releases(status: u16, body: &[u8]) -> Result<Value, String> {
     if status != 200 {
         return Err(format!("GitHub answered {status}"));
     }
-    let value: Value =
-        serde_json::from_slice(body).map_err(|e| format!("GitHub's answer is not JSON: {e}"))?;
+    let value: Value = serde_json::from_slice(body).map_err(|e| format!("GitHub's answer is not JSON: {e}"))?;
     if !value.is_array() {
         return Err("GitHub's answer is not a list of releases".into());
     }
@@ -281,10 +273,7 @@ mod tests {
         assert_eq!(Channel::parse(Some("beta")), Channel::Alpha);
         assert_eq!(Channel::Alpha.other(), Channel::Stable);
         assert_eq!(Channel::Stable.other().as_str(), "alpha");
-        assert_eq!(
-            serde_json::to_value(Channel::Stable).unwrap(),
-            json!("stable")
-        );
+        assert_eq!(serde_json::to_value(Channel::Stable).unwrap(), json!("stable"));
     }
 
     #[test]
@@ -293,22 +282,13 @@ mod tests {
         assert_eq!(b.state, "checking");
         assert_eq!(b.title, "Checking for updates  \u{00B7}  Stable channel");
         assert_eq!(b.desc, "Asking GitHub Releases for the newest kit...");
-        assert_eq!(
-            idle_tooltip(Channel::Alpha),
-            "Check for updates (alpha channel)"
-        );
+        assert_eq!(idle_tooltip(Channel::Alpha), "Check for updates (alpha channel)");
     }
 
     #[test]
     fn an_update_shows_ready_with_what_is_installed() {
         let list = releases();
-        let v = complete_check(
-            Some(&list),
-            "kit-v0.12.2 (abc1234)",
-            Channel::Alpha,
-            false,
-            None,
-        );
+        let v = complete_check(Some(&list), "kit-v0.12.2 (abc1234)", Channel::Alpha, false, None);
         assert_eq!(v.available.as_deref(), Some("kit-v0.13.0"));
         assert_eq!(v.installed, "Alpha 0.12.2");
         assert_eq!(v.tooltip, "Update ready: Alpha 0.13.0 (click to see it)");
@@ -331,35 +311,17 @@ mod tests {
     #[test]
     fn a_dismissed_update_stays_dismissed_until_asked() {
         let list = releases();
-        let on_its_own = complete_check(
-            Some(&list),
-            "kit-v0.12.2",
-            Channel::Alpha,
-            false,
-            Some("kit-v0.13.0"),
-        );
+        let on_its_own = complete_check(Some(&list), "kit-v0.12.2", Channel::Alpha, false, Some("kit-v0.13.0"));
         assert_eq!(on_its_own.banner, None);
         assert_eq!(
             on_its_own.available.as_deref(),
             Some("kit-v0.13.0"),
             "the top bar's dot stays"
         );
-        let asked = complete_check(
-            Some(&list),
-            "kit-v0.12.2",
-            Channel::Alpha,
-            true,
-            Some("kit-v0.13.0"),
-        );
+        let asked = complete_check(Some(&list), "kit-v0.12.2", Channel::Alpha, true, Some("kit-v0.13.0"));
         assert_eq!(asked.banner.unwrap().state, "ready");
         // A newer one than the dismissed one shows.
-        let other = complete_check(
-            Some(&list),
-            "kit-v0.12.2",
-            Channel::Alpha,
-            false,
-            Some("kit-v0.12.3"),
-        );
+        let other = complete_check(Some(&list), "kit-v0.12.2", Channel::Alpha, false, Some("kit-v0.12.3"));
         assert_eq!(other.banner.unwrap().state, "ready");
     }
 
@@ -382,16 +344,7 @@ mod tests {
     fn a_failed_check_says_so_only_when_asked() {
         let quiet = complete_check(None, "kit-v0.12.2", Channel::Alpha, false, None);
         assert_eq!((quiet.banner, quiet.failed), (None, true));
-        assert!(
-            !complete_check(
-                Some(&releases()),
-                "kit-v0.12.2",
-                Channel::Alpha,
-                false,
-                None
-            )
-            .failed
-        );
+        assert!(!complete_check(Some(&releases()), "kit-v0.12.2", Channel::Alpha, false, None).failed);
         let b = complete_check(None, "kit-v0.12.2", Channel::Alpha, true, None)
             .banner
             .unwrap();
@@ -411,15 +364,8 @@ mod tests {
     #[test]
     fn githubs_answer_is_read_carefully() {
         assert!(read_releases(200, br#"[{"tag_name": "kit-v0.13.0"}]"#).is_ok());
-        assert_eq!(
-            read_releases(403, b"{}").unwrap_err(),
-            "GitHub answered 403"
-        );
-        assert!(
-            read_releases(200, b"<html>")
-                .unwrap_err()
-                .contains("not JSON")
-        );
+        assert_eq!(read_releases(403, b"{}").unwrap_err(), "GitHub answered 403");
+        assert!(read_releases(200, b"<html>").unwrap_err().contains("not JSON"));
         assert!(
             read_releases(200, br#"{"message": "x"}"#)
                 .unwrap_err()
@@ -435,20 +381,13 @@ mod tests {
              irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex"
         );
         let args = update_args(Channel::Alpha);
-        assert_eq!(
-            &args[..4],
-            ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command"]
-        );
+        assert_eq!(&args[..4], ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command"]);
         assert!(args[4].contains("KAFKA_UPDATE_CHANNEL='alpha'"));
         // The same command as helper-ui.ps1's UpdateNowBtn.
         let helper = include_str!("../../../install/helper-ui.ps1");
         assert!(helper.contains(
             "`$env:KAFKA_UPDATE_CHANNEL='$ch'; `$env:KAFKA_KIT_PAUSE='1'; irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex"
         ));
-        assert!(
-            helper.contains(
-                "'https://api.github.com/repos/T-J-X/True-Kafka-TTS/releases?per_page=50'"
-            )
-        );
+        assert!(helper.contains("'https://api.github.com/repos/T-J-X/True-Kafka-TTS/releases?per_page=50'"));
     }
 }

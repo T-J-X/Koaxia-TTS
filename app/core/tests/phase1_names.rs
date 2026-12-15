@@ -7,9 +7,7 @@ use std::path::PathBuf;
 use kafka_app_core::{launch, paths, wow};
 
 fn repo_file(rel: &str) -> String {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     std::fs::read_to_string(root.join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
 
@@ -23,15 +21,9 @@ fn the_names_match_common_ps1() {
         format!("$AppQuitFlagName = '{}'", paths::QUIT_FLAG),
         format!("$TaskName = '{}'", launch::SERVER_TASK),
         format!("$SettingsKey = 'HKLM:\\{}'", launch::SETTINGS_KEY),
-        format!(
-            "$WebView2Bootstrapper = '{}'",
-            launch::WEBVIEW2_BOOTSTRAPPER
-        ),
+        format!("$WebView2Bootstrapper = '{}'", launch::WEBVIEW2_BOOTSTRAPPER),
     ] {
-        assert!(
-            common.contains(&line),
-            "install/common.ps1 has no line `{line}`"
-        );
+        assert!(common.contains(&line), "install/common.ps1 has no line `{line}`");
     }
     let wow = wow::PROCESS_NAMES
         .iter()

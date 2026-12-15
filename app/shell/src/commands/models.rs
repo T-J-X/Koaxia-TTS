@@ -81,6 +81,8 @@ fn id_arg(raw: &str) -> Result<String, String> {
 #[tauri::command]
 async fn models_panel(host: State<'_, HostState>) -> Result<ModelsPanel, String> {
     let client = host.client;
+    // The last /health answer's state word: the chosen model's card says SELECTED while it is not loaded.
+    let server_state = host.life.status().state;
     blocking(move || {
         let a = get(client, "/models", timeouts::MODELS);
         let list = a
@@ -90,7 +92,7 @@ async fn models_panel(host: State<'_, HostState>) -> Result<ModelsPanel, String>
         match list {
             Some(list) => {
                 tab.models = Some(list.clone());
-                models::models_panel(Some(list))
+                models::models_panel_in(Some(list), &server_state)
             }
             None => models::models_offline(tab.models.as_ref()),
         }

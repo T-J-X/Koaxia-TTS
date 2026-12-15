@@ -12,8 +12,7 @@ pub fn active_processor_count() -> usize {
 /// The processor cores (`RelationProcessorCore` records), or `None` when Windows does not say.
 pub fn physical_cores() -> Option<usize> {
     use windows_sys::Win32::System::SystemInformation::{
-        GetLogicalProcessorInformationEx, RelationProcessorCore,
-        SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
+        GetLogicalProcessorInformationEx, RelationProcessorCore, SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
     };
 
     let mut len: u32 = 0;
@@ -27,8 +26,7 @@ pub fn physical_cores() -> Option<usize> {
         let mut buf = vec![0u64; (len as usize).div_ceil(8)];
         if GetLogicalProcessorInformationEx(
             RelationProcessorCore,
-            buf.as_mut_ptr()
-                .cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(),
+            buf.as_mut_ptr().cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(),
             &mut len,
         ) == 0
         {
@@ -37,15 +35,12 @@ pub fn physical_cores() -> Option<usize> {
         let bytes = buf.as_ptr().cast::<u8>();
         let (mut at, mut cores) = (0usize, 0usize);
         while at + 8 <= len as usize {
-            let record = bytes
-                .add(at)
-                .cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>();
+            let record = bytes.add(at).cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>();
             let size = std::ptr::addr_of!((*record).Size).read_unaligned() as usize;
             if size == 0 {
                 break;
             }
-            if std::ptr::addr_of!((*record).Relationship).read_unaligned() == RelationProcessorCore
-            {
+            if std::ptr::addr_of!((*record).Relationship).read_unaligned() == RelationProcessorCore {
                 cores += 1;
             }
             at += size;
@@ -71,11 +66,7 @@ pub fn disk_free(path: &Path) -> std::io::Result<u64> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
-    let wide: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
     let (mut to_caller, mut total, mut free) = (0u64, 0u64, 0u64);
     // SAFETY: `wide` is NUL-terminated and outlives the call, which writes the three numbers.
     let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut to_caller, &mut total, &mut free) };

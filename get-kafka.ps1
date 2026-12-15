@@ -311,11 +311,11 @@ try {
     if ($fastUpdateMode) {
         $updSizeMB = if ($updateAsset -and $updateAsset.size) { [Math]::Round(([double]$updateAsset.size) / 1MB, 1) } else { 0 }
         $sizeNote = if ($updSizeMB -gt 0) { "$updSizeMB MB" } else { 'lightweight archive' }
-        Step "Fast update to $kitName ($sizeNote - keeping your Qwen 1.7B model, Piper voice and Python runtime)"
+        Step "Fast update to $kitName ($sizeNote - keeping your Qwen3-TTS 1.7B model, Piper voice and Python runtime)"
         New-Item -ItemType Directory -Force -Path $downloads | Out-Null
         $updZip = Join-Path $downloads 'KafkaTTS_update.zip'
         $updTotal = if ($updateAsset -and $updateAsset.size) { [int64]$updateAsset.size } else { [int64](15 * 1MB) }
-        Set-DownloadHud @{ stage = 2; doneBytes = 0; totalBytes = $updTotal; partialPath = $updZip; title = "FAST UPDATE  $dot  $($kitName.ToUpper()) ($sizeNote)"; sub = 'Keeping existing Qwen 1.7B model, Piper voice and PyTorch venv'; detail = 'Downloading only the updated server, UI, bridge and guide files...' }
+        Set-DownloadHud @{ stage = 2; doneBytes = 0; totalBytes = $updTotal; partialPath = $updZip; title = "FAST UPDATE  $dot  $($kitName.ToUpper()) ($sizeNote)"; sub = 'Keeping existing Qwen3-TTS 1.7B model, Piper voice and PyTorch venv'; detail = 'Downloading only the updated server, UI, bridge and guide files...' }
         $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
         if (Test-Path -LiteralPath $curl) {
             $curlArgs = @('-L', '--fail', '--retry', '5', '--retry-delay', '3', '--connect-timeout', '30', '-H', 'User-Agent: kafka-kit-installer', '-o', $updZip, $fastZipUrl)
