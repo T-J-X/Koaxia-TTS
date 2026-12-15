@@ -131,7 +131,9 @@ async function main() {
   const policy = contentPolicy();
   const problems = [];
   const saved = [];
-  const browser = await chromium.launch();
+  // Scrollbars show, as in the app (Playwright hides them by default): a panel's bar and the room it takes are
+  // part of the look.
+  const browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
 
   // mode: 'menu' or 'confirm' (the tray menu window), or 'update' (the window with an update ready, then the
   // update banner driven through its buttons).
@@ -546,6 +548,31 @@ async function main() {
     const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
     const strip = await page.textContent('#sys-stats');
     check(/CPU/.test(strip) && /GPU/.test(strip), `the live strip says ${JSON.stringify(strip)}`);
+    // The cards are read when the frame's status says something changed, not on every status (the server
+    // answers each GET /models with a fresh GPU check): the same status twice reads nothing, another model
+    // in use reads them once.
+    if (state === 'ready') {
+      const reads = await page.evaluate(async () => {
+        const detail = await new Promise((done) => addEventListener('kafka:status', (e) => done(e.detail), { once: true }));
+        const settle = () => new Promise((done) => setTimeout(done, 100));
+        const count = () => window.__kafkaMock.calls.filter((c) => c === 'models_panel').length;
+        const fire = (health) => dispatchEvent(new CustomEvent('kafka:status', { detail: { ...detail, health } }));
+        await settle();
+        const start = count();
+        fire(detail.health);
+        fire(detail.health);
+        await settle();
+        const same = count() - start;
+        fire({ ...detail.health, model_id: 'another-model' });
+        await settle();
+        const changed = count() - start - same;
+        fire(detail.health);
+        await settle();
+        return { same, changed };
+      });
+      check(reads.same === 0 && reads.changed === 1,
+        `the cards are read ${reads.same} time(s) on an unchanged status and ${reads.changed} on a new model (want 0 and 1)`);
+    }
     await page.evaluate(() => document.querySelector('.settings-card').scrollIntoView({ block: 'start' }));
     await page.waitForTimeout(200);
     const settings = path.join(opts.out, `${state}-models-settings.png`);
