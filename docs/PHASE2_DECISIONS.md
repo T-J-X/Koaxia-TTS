@@ -225,6 +225,12 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   of its own that is not TJX as `TJX <TJX@Ngage.com>`
   (`git -c user.name=TJX -c user.email=TJX@Ngage.com commit --amend --no-edit --reset-author`) on its own branch
   before that branch is merged, never rewrites history that has already merged, and tells the main chat (the Manager).
+- **2026-12-15. Alpha 0.13.0 is published before the live checks; fixes go to 0.13.1.** The owner chose, when asked how
+  to get the build onto the PC: "Publish alpha now", then, told that the kit workflow only tags from `main`'s workflows:
+  "Yes, merge and publish". Once #66 lands, the Manager merges PR #12 into `main` locally as TJX (`--no-ff`) and starts
+  `kit.yml` (v0.13.0, alpha) from `main`. It publishes as a GitHub pre-release, so only alpha-channel installs see it.
+  The owner runs section 10's live checks on that release and reports back on the checklist page; anything they find
+  ships in 0.13.1 with SoVITS v2 Pro. This replaces "section 10 passes before `kit.yml` runs and #12 merges" for 0.13.0.
 
 ## Rulings between clusters
 
