@@ -98,6 +98,7 @@ Each fix is re-checked here when it lands.
 | Rest glow 0.35 and rim light 0.30 | C7 | accepted, with the owner's legibility change (threads 0.75 at rest) | - |
 | C6's ready banner sentence | C6 | keeps the WPF wording | Done in #36; #53 lets it wrap to two lines so it is read whole |
 | WebView2 memory while hidden (about 450 to 480 MB) | C2, follow-up | not a WPF gap: invisible and `TrySuspend` on hide, the window closed after about 5 minutes hidden, with numbers | pending |
+| `stop_servers` PID reuse (final-pass Rust review): servers listed by PID are re-opened by number to end them, so a PID freed in that moment could be an unrelated process (`app/core/src/win/process.rs:126-130`) | C2, after 0.13.0 | the same race as WPF's `Stop-KafkaServer`, so not a parity gap: open each once with query and terminate rights, check its command line and end it through that handle | after 0.13.0 |
 
 ### Accepted changes (decided, not gaps)
 
@@ -168,6 +169,13 @@ menu, C4's WoW and Health checks, an update started mid-line).
   hidden to the tray (suspended) 0.12% CPU, 429 MB; minimised (suspended) 0.00%, 308 MB; at rest once the window is
   closed after its time in the tray, no WebView2 at all and the exe at 44 MB; reopened from rest, the window is on
   screen in 0.5 s and the page up in 1.0 s.
+- 2026-12-15: the final pass's four reviews (Rust, security, the page's JavaScript, UI and accessibility) ran on the
+  merged phase branch. Security: the app clean; the installer's two medium findings fixed in C6's #57. JavaScript:
+  seven, with their owners (Restart twice at once in C2's #59 and C3; Download re-enabled by an automatic check, C6;
+  the hero after a lost context and in picture mode, C7; a stale settings read, C5; the WoW and Health double search,
+  C4's #58). UI and accessibility: with the Release session. Rust: a normal start that cannot make its window aborts
+  silently (C2, #59, blocks 0.13.0); a non-ASCII release date can panic the update check (C6); the PID-reuse race
+  above (after 0.13.0); four unsafe items without their safety text (written in C8's last PR).
 
 ## Detail by area
 

@@ -256,6 +256,10 @@ pub fn voices() -> Result<Vec<Voice>, String> {
     }
 }
 
+/// # Safety
+///
+/// COM must be initialised on the calling thread (`voices` does it) and stay so until this returns; every COM
+/// object made here is released before it returns.
 unsafe fn list_voices() -> Result<Vec<Voice>, String> {
     // SAFETY: plain COM calls; each string SAPI hands back is freed with CoTaskMemFree once read.
     unsafe {

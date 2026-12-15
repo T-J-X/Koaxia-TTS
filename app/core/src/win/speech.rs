@@ -34,6 +34,10 @@ pub fn speak(request: &SpeakRequest) -> SpeakExit {
     }
 }
 
+/// # Safety
+///
+/// COM must be initialised on the calling thread (`speak` does it) and stay so until this returns; every COM
+/// object made here is released before it returns.
 unsafe fn speak_on_this_thread(request: &SpeakRequest) -> SpeakExit {
     // SAFETY: plain COM calls on a thread with COM started.
     unsafe {
@@ -51,6 +55,10 @@ unsafe fn speak_on_this_thread(request: &SpeakRequest) -> SpeakExit {
 }
 
 /// The installed SAPI voice whose name (its token's default value) is `name`, ignoring case.
+///
+/// # Safety
+///
+/// COM must be initialised on the calling thread; the token returned must be released before it is uninitialised.
 unsafe fn find_voice(name: &str) -> Option<ISpObjectToken> {
     // SAFETY: plain COM calls; each string SAPI hands back is freed with CoTaskMemFree once read.
     unsafe {
