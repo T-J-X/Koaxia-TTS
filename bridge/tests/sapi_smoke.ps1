@@ -131,8 +131,8 @@ try {
     Check "tray-helper.ps1 gives the tray the same checks" ($fromHelper.Count -eq $checks.Count -and @($fromHelper | Where-Object { $_.level -ne 'ok' }).Count -le 1) $json
 
     $server = Start-Stub
-    $text = 'Hello Louis, this is the Kafka voice through SAPI.'
-    $expected = ('Hello Louie, this is the Kafka voice through SAPI.').Length / 14.0
+    $text = 'Hello there, this is the Kafka voice through SAPI.'
+    $expected = ($text).Length / 14.0
 
     Try-Check 'speaks' {
         $s, $ms = Speak-ToFile $text
@@ -295,7 +295,7 @@ try {
     Try-Check 'Test Kafka Voice with the server up' {
         $ErrorActionPreference = 'Continue'
         $tv = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'install\test-voice.ps1') `
-            -Voice $VoiceName -NoPlay -Text 'Hello Louis, this is really Kafka.' 2>&1 | ForEach-Object { "$_" }) -join ' '
+            -Voice $VoiceName -NoPlay -Text 'Hello there, this is really Kafka.' 2>&1 | ForEach-Object { "$_" }) -join ' '
         Check 'Test Kafka Voice with the server up' ($tv -match 'RESULT: KAFKA spoke' -and $tv -match 'Installed\s+OK' -and $tv -match 'first audio after' -and $tv -notmatch 'BACKUP voice') $tv
     }
     & (Join-Path $Root 'install\simulate-wow.ps1') -Voice $VoiceName -Port $Port -NoPlay -OutDir (Join-Path $Work 'sim') `

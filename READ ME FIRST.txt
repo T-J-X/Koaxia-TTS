@@ -212,5 +212,5 @@ and app.log is True Kafka TTS's own.
   which RTX 50-series cards need).
 - "Install Kafka" says a file is in use: close WoW and run it again.
 - Names said wrong: open Notepad as administrator and edit
-  C:\Program Files\KafkaTTS\server\lexicon.txt (lines like "Louis = Louie").
+  C:\Program Files\KafkaTTS\server\lexicon.txt (lines like "<YourName> = <how it sounds>").
   Changes apply to the next chat line.

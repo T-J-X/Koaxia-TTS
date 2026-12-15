@@ -453,13 +453,13 @@ fn a_catalog_download_calls_on_ready() {
     });
     let (tx, rx) = mpsc::channel();
     let (ok, msg) = mm.start_download(
-        spec("luxtts"),
+        pinned_to_stand_in(spec("luxtts")),
         Some(Box::new(move |ready: ModelSpec| tx.send(ready.id).unwrap())),
     );
     assert!(ok);
     assert_eq!(msg, "downloading LuxTTS Turbo from Hugging Face");
     assert_eq!(
-        mm.start_download(spec("luxtts"), None),
+        mm.start_download(pinned_to_stand_in(spec("luxtts")), None),
         (true, "already downloading LuxTTS Turbo".to_string())
     );
     assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), "luxtts");
@@ -476,6 +476,134 @@ fn a_catalog_download_calls_on_ready() {
     assert_eq!(row.get("installed"), Some(&Json::Bool(true)));
     assert_eq!(row.get("can_delete"), Some(&Json::Bool(true)));
     assert_eq!(mm.downloading_summary(), None);
+}
+
+/// `spec` with each file pinned to what the stand-in serves for it (its own name, as bytes).
+fn pinned_to_stand_in(mut spec: ModelSpec) -> ModelSpec {
+    spec.sha256 = spec
+        .files
+        .iter()
+        .map(|rel| {
+            let name = rel.rsplit('/').next().unwrap_or("");
+            (rel.clone(), hex(&Sha256::digest(name.as_bytes())))
+        })
+        .collect();
+    spec
+}
+
+/// LuxTTS comes from a repository the kit does not control: it is fetched at the pinned commit, a file whose
+/// SHA-256 is not the pinned one never takes its place, and a file already there with the right size but not the
+/// right bytes is fetched again rather than kept.
+#[test]
+fn a_pinned_model_is_fetched_at_its_commit_and_refused_when_changed() {
+    let hf = FakeHf::start();
+    let _hooks = Hooks::new(&hf);
+    let tmp = TempDir::new("pinned");
+    let mm = ModelManager::new(&tmp.path().join("state"), None, None);
+    let lux = spec("luxtts");
+    assert_eq!(lux.revision.len(), 40, "LuxTTS is pinned to a full commit");
+    for rel in &lux.files {
+        let pin = lux.pinned_sha256(rel).unwrap_or_else(|| panic!("{rel} has no SHA-256"));
+        assert!(pin.len() == 64 && pin.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+    }
+    let api = format!("/api/models/YatharthS/LuxTTS/revision/{}?blobs=true", lux.revision);
+    let file = |rel: &str| format!("/YatharthS/LuxTTS/resolve/{}/{rel}", lux.revision);
+
+    // The repository now serves other bytes: refused, nothing kept.
+    let api_c = api.clone();
+    hf.route(move |path| {
+        if path == api_c {
+            ok_json(&siblings(&[
+                ("config.json", 7),
+                ("tokens.txt", 7),
+                ("model.pt", 7),
+                ("vocoder/vocos.bin", 7),
+            ]))
+        } else {
+            Answer::Ok(b"changed".to_vec())
+        }
+    });
+    assert!(mm.start_download(lux.clone(), None).0);
+    wait_until("the refusal", || !downloading(&mm));
+    let folder = mm.user_folder(&lux);
+    assert_eq!(
+        str_of(&mm.hf_status(), "error"),
+        "ValueError: config.json from Hugging Face is not the file this kit was made for (SHA-256 mismatch): not used"
+    );
+    assert_eq!(hf.seen(), [api.clone(), file("config.json")]);
+    assert!(!folder.join("config.json").exists());
+    assert!(!folder.join(".kafka_complete.json").exists());
+    assert_eq!(part_files(&folder), Vec::<PathBuf>::new());
+    assert_eq!(mm.resolve_path(&lux), None);
+
+    // A config.json of the right size but other bytes is not taken as verified: it is fetched again.
+    fs::write(folder.join("config.json"), b"CONFIG.JSON").unwrap();
+    let api_c = api.clone();
+    hf.route(move |path| {
+        if path == api_c {
+            ok_json(&siblings(&[
+                ("config.json", 11),
+                ("tokens.txt", 10),
+                ("model.pt", 8),
+                ("vocoder/vocos.bin", 9),
+            ]))
+        } else {
+            Answer::Ok(path.rsplit('/').next().unwrap_or("").as_bytes().to_vec())
+        }
+    });
+    let pinned = pinned_to_stand_in(lux.clone());
+    assert!(mm.start_download(pinned.clone(), None).0);
+    wait_until("the download", || !downloading(&mm));
+    assert_eq!(str_of(&mm.hf_status(), "error"), "");
+    assert!(hf.seen().contains(&file("config.json")), "{:?}", hf.seen());
+    assert_eq!(fs::read(folder.join("config.json")).unwrap(), b"config.json");
+    assert_eq!(mm.resolve_path(&pinned), Some(folder.clone()));
+
+    // Now every file is there with its pinned bytes: nothing is fetched again.
+    hf.clear_seen();
+    assert!(mm.start_download(pinned, None).0);
+    wait_until("the check", || !downloading(&mm));
+    assert_eq!(hf.seen(), [api]);
+}
+
+/// A pinned model takes exactly its pinned files, at its commit: a file the listing adds is never fetched.
+#[test]
+fn a_pinned_plan_is_its_pinned_files() {
+    let hf = FakeHf::start();
+    let _hooks = Hooks::new(&hf);
+    let tmp = TempDir::new("pinned-plan");
+    let mm = ModelManager::new(&tmp.path().join("state"), None, None);
+    let qwen = spec("qwen-0.6b");
+    hf.route(|path| {
+        if path.starts_with("/api/models/") {
+            ok_json(&siblings(&[
+                ("config.json", 2),
+                ("model.safetensors", 3),
+                ("evil.py", 4),
+            ]))
+        } else {
+            Answer::Status(404)
+        }
+    });
+    let plan = mm.fetch_repo_plan(&qwen).unwrap();
+    let pinned: Vec<String> = qwen.sha256.iter().map(|(name, _)| name.clone()).collect();
+    assert_eq!(plan.wanted, pinned);
+    assert!(!plan.wanted.iter().any(|n| n == "evil.py"));
+    assert_eq!(
+        hf.seen(),
+        [format!(
+            "/api/models/Qwen/Qwen3-TTS-12Hz-0.6B-Base/revision/{}?blobs=true",
+            qwen.revision
+        )]
+    );
+    for spec in catalog() {
+        assert_eq!(spec.revision.len(), 40, "{} is pinned to a full commit", spec.id);
+        assert!(
+            spec.required_files.iter().all(|f| spec.pinned_sha256(f).is_some()),
+            "{}",
+            spec.id
+        );
+    }
 }
 
 #[test]

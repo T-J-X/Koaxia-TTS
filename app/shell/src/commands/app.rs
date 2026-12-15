@@ -127,9 +127,7 @@ fn open_link(url: String) -> Result<(), String> {
 /// rundll32 by its full path in System32: a bare name would be looked for in the app's own folder first.
 #[cfg(windows)]
 pub(super) fn open_in_browser(url: &str) -> std::io::Result<()> {
-    let windows = std::env::var_os("SystemRoot")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| r"C:\Windows".into());
+    let windows = kafka_app_core::tools::system_root();
     hidden(
         std::process::Command::new(windows.join(r"System32\rundll32.exe")).args(["url.dll,FileProtocolHandler", url]),
     )
@@ -141,8 +139,7 @@ pub(super) fn open_in_browser(url: &str) -> std::io::Result<()> {
 #[cfg(windows)]
 pub(super) fn hidden(command: &mut std::process::Command) -> &mut std::process::Command {
     use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    command.creation_flags(CREATE_NO_WINDOW)
+    command.creation_flags(kafka_app_core::win::CREATE_NO_WINDOW)
 }
 
 #[cfg(not(windows))]
