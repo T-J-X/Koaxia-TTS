@@ -206,7 +206,7 @@ jobs:
           name: app-window
           path: ${{ runner.temp }}/app-window/*.png
           if-no-files-found: ignore
-      - name: The server tests against both supervisors (Python, and the test build's --server)
+      - name: The server tests against both supervisors (Python, and the test build's --server), and the Rust one with Transport pipe
         shell: pwsh
         working-directory: server
         env:
@@ -216,7 +216,7 @@ jobs:
         run: |
           pip install pytest numpy scipy psutil "piper-tts==1.9.0"
           $env:KAFKA_TTS_RUST_SUPERVISOR = (Resolve-Path '..\app\target\release\true_kafka_tts.exe').Path
-          python -m pytest -q -rs tests/test_supervisor.py tests/test_guard.py tests/test_memory.py tests/test_hardware_hf.py tests/test_models.py tests/test_launch.py tests/test_httpd.py tests/test_textnorm.py
+          python -m pytest -q -rs tests/test_supervisor.py tests/test_guard.py tests/test_memory.py tests/test_hardware_hf.py tests/test_models.py tests/test_launch.py tests/test_httpd.py tests/test_textnorm.py tests/test_pipe.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v7
         with:

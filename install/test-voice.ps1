@@ -167,7 +167,7 @@ function Get-StatusTestLine($h, [bool]$TriedStart = $false, [string]$Name = '') 
             return "Hi $Name, take your time, relax, and the TTS server will try again in about $mins $unit. My backup voice is covering for now."
         }
         if ($err -match 'trying again at (\d+:\d+)') {
-            return "Hi $Name, the TTS server is not running yet. It needs to wait until $($Matches[1]) to try again, or you can click Restart server in the Kafka tray."
+            return "Hi $Name, the TTS server is not running yet. It needs to wait until $($Matches[1]) to try again, or you can click Restart TTS server in the Kafka tray."
         }
         return "Hi $Name, the TTS server is not running yet. It needs a check with Kafka Doctor because the voice model could not load on the graphics card."
     }
@@ -251,7 +251,7 @@ function Say([string]$Line) {
         $r.Fix = "double-click 'Kafka Doctor' on the desktop: it finds the cause and saves KafkaDoctor.txt (send that file)"
     } elseif ($new -match 'with the fallback voice') {
         $r.Code = 3; $r.Who = 'the WINDOWS BACKUP voice, not Kafka'; $r.Why = "the TTS server is not running ($why)"
-        $r.Fix = "right-click the Kafka tray icon > Start server; if it stays red, double-click 'Kafka Doctor'"
+        $r.Fix = "right-click the Kafka tray icon > Start TTS server; if it stays red, double-click 'Kafka Doctor'"
     } elseif ((Get-Count $after 'piper') -gt (Get-Count $before 'piper')) {
         $r.Code = 2; $r.Who = 'KAFKA (PIPER FALLBACK), her backup voice on the CPU'; $r.Why = $why
         $r.Fix = "wait for the tray icon to turn green and test again; if it does not within 10 minutes, double-click 'Kafka Doctor'"
@@ -300,7 +300,7 @@ function Show-Report($r) {
     }
     # Server, and how long until it is fully started.
     if (-not $h) {
-        Write-Line 'Server' 'PROBLEM' 'not running' "right-click the Kafka tray icon > Start server (or wait: it starts by itself within 5 minutes)"
+        Write-Line 'Server' 'PROBLEM' 'not running' "right-click the Kafka tray icon > Start TTS server (or wait: it starts by itself within 5 minutes)"
     } else {
         $state = "$($h.state)"
         $piper = Get-Field $h 'piper'

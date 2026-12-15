@@ -142,7 +142,7 @@ fn cached_ring<R: Runtime>(app: &AppHandle<R>, colour: StateColour) -> Option<Im
 pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     app.manage(TrayState::default());
     let mut builder = TrayIconBuilder::with_id(ICON_ID)
-        .tooltip(kafka_app_core::PRODUCT_NAME)
+        .tooltip(kafka_app_core::health::tray_tip(StateColour::Grey, None))
         .show_menu_on_left_click(false);
     if let Some(icon) = cached_ring(app, StateColour::Grey).or_else(|| app.default_window_icon().cloned()) {
         builder = builder.icon(icon);

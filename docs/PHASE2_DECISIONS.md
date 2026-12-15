@@ -274,6 +274,33 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   choice, text rules and engine wiring are written as decisions in `docs/SOVITS_V2PRO.md`; the owner follows it for
   0.13.2 and R6 uses the same defaults.
 
+- **2026-12-15. Every chat uses the best Rust skills.** Owner, in R4's thread: "to all chats use the best rust skills
+  .md in you chats and agents.md". Rust work in every session, and in every agent a session starts, uses the project
+  Rust skills and the Rust CLI Skills plugin by kind of work, with rust-analyzer (`SKILLS.md`, "Rust skills";
+  `AGENTS.md`, Rules). The plugin and the language server load once the owner enables them on the account; until
+  then sessions follow the project skills and run the same reviews as agents.
+
+- **2026-12-15. A full UI redesign, design first; everything about the look is open.** After the 0.13.1 live checks
+  (28 of 29 steps passed) the owner wrote: "Overall look is bad but that's can be reworked heavily", "this ui needs big
+  research and dev", "get a much better design team for this job", the update banner "could look much better and
+  modern", the installer "looked like the old", the rounded window "needs to be way more modern and it feels ... dense",
+  the blue outline "looks stupid I think gradients to the edges would look better", and Health's scrolling "maybe
+  wider". Asked how to start, the owner chose "Design first, then build" and, on scope, "Everything is open". A design
+  team researches and presents three clickable directions for the window, tabs, update banner, tray and installer;
+  nothing changes in the app until the owner picks one. This replaces "Glass stays, controls modern" and the rule that
+  the WPF KIT/HERO blocks are the look reference, once a direction is chosen.
+
+- **2026-12-15. The tray says "TTS server".** Owner, on checklist step 25: "the tray and window should say TTS server
+  not True Kafka TTS", then, asked where: "Tray tooltip and menu". The tray tooltip names the server's state ("TTS
+  server ready" and so on) and its menu says "Start TTS server" / "Restart TTS server"; the window, taskbar and app
+  name stay "True Kafka TTS".
+
+- **2026-12-15. A new brand.** Owner: "Actually everything should be True TTS or create a brand name not used for
+  this". The product moves away from "True Kafka TTS" to "True TTS" or a new unused name, fitting several voices with
+  their own heroes. The design team proposes candidates checked for existing use, shown in the redesign mock-ups; the
+  owner picks. The rename (app, exe, tray, installer, docs) is built with the redesign; the SAPI voice and settings keep
+  working across the rename.
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.

@@ -421,28 +421,20 @@ pub fn greeting(health: Option<&Value>, who: &str) -> String {
     format!("Hi {who}, the TTS server is not running yet. It needs attention ({err}).")
 }
 
-/// `Get-TrayTip`: the tray icon's tip (Windows takes at most 63 characters).
+/// `Get-TrayTip`: the tray icon's tip (Windows takes at most 63 characters). It names the TTS server's state, not
+/// the app (owner, 2026-12-15: "the tray says TTS server"); the window and taskbar keep "True Kafka TTS".
 pub fn tray_tip(colour: StateColour, health: Option<&Value>) -> String {
-    let state = match colour {
-        StateColour::Green => "Kafka is ready",
-        StateColour::Amber => {
-            if health.is_some_and(|h| text(h.get("state")).eq_ignore_ascii_case("idle")) {
-                "Kafka is resting, VRAM free"
-            } else {
-                "Kafka's Piper backup speaks"
-            }
-        }
-        StateColour::Red => {
-            if health.is_none() {
-                "the TTS server is off"
-            } else {
-                "the TTS server has a problem"
-            }
-        }
-        StateColour::Grey => "checking",
+    let state_is = |want: &str| health.is_some_and(|h| text(h.get("state")).eq_ignore_ascii_case(want));
+    let tip = match colour {
+        StateColour::Green => "TTS server ready",
+        StateColour::Amber if state_is("idle") => "TTS server resting, VRAM free",
+        StateColour::Amber if state_is("loading") => "TTS server loading, Piper speaks",
+        StateColour::Amber => "TTS server on the Piper backup",
+        StateColour::Red if health.is_none() => "TTS server offline",
+        StateColour::Red => "TTS server has a problem",
+        StateColour::Grey => "Checking the TTS server",
     };
-    let tip = format!("True Kafka TTS: {state}");
-    truncate_chars(&tip, crate::tray::MAX_TIP_CHARS)
+    truncate_chars(tip, crate::tray::MAX_TIP_CHARS)
 }
 
 /// The seconds in "... starting it again in 40 s" (`-match 'starting it again in (\d+)\s*s'`, any case).
@@ -540,7 +532,7 @@ mod tests {
         assert_eq!(s.stats_line, "Qwen 0  \u{b7}  Piper 0");
         assert_eq!(s.server_button, "Start");
         assert!(!s.online);
-        assert_eq!(s.tray_tip, "True Kafka TTS: the TTS server is off");
+        assert_eq!(s.tray_tip, "TTS server offline");
         assert_eq!(
             s.greeting,
             "Hi Player, the TTS server is not running yet. Click Start above or wait a moment for it to warm up."
@@ -559,7 +551,7 @@ mod tests {
         assert_eq!(s.state_line, "Qwen3-TTS 1.7B Ready  \u{b7}  1.7x realtime");
         assert_eq!(s.stats_line, "Qwen 18  \u{b7}  Piper 1  \u{b7}  Cache 5");
         assert_eq!(s.server_button, "Restart");
-        assert_eq!(s.tray_tip, "True Kafka TTS: Kafka is ready");
+        assert_eq!(s.tray_tip, "TTS server ready");
         assert!(s.greeting.starts_with("Hi Player, I've been waiting for you."));
     }
 
@@ -599,7 +591,7 @@ mod tests {
             "Piper Backup Active  \u{b7}  Loading Qwen3-TTS 1.7B (less than a minute)"
         );
         assert_eq!(s.stats_line, "Qwen 0  \u{b7}  Piper 2");
-        assert_eq!(s.tray_tip, "True Kafka TTS: Kafka's Piper backup speaks");
+        assert_eq!(s.tray_tip, "TTS server loading, Piper speaks");
         assert_eq!(
             s.greeting,
             "Hi Player, take your time, relax, and the TTS server will be on in less than a minute."
@@ -632,7 +624,7 @@ mod tests {
             s.state_line,
             "Qwen3-TTS 1.7B Resting  \u{b7}  VRAM free, the next line wakes it"
         );
-        assert_eq!(s.tray_tip, "True Kafka TTS: Kafka is resting, VRAM free");
+        assert_eq!(s.tray_tip, "TTS server resting, VRAM free");
         assert!(s.greeting.contains("my voice model is resting"));
     }
 
@@ -644,6 +636,7 @@ mod tests {
         );
         assert_eq!(s.colour, StateColour::Amber);
         assert_eq!(s.state_line, "Kafka Piper CPU Backup Active");
+        assert_eq!(s.tray_tip, "TTS server on the Piper backup");
         assert_eq!(s.stats_line, "Qwen 0  \u{b7}  Piper 9");
         assert_eq!(
             s.greeting,
@@ -657,7 +650,7 @@ mod tests {
         assert_eq!(s.colour, StateColour::Red);
         assert_eq!(s.state_line, "TTS server issue: no GPU");
         assert_eq!(s.server_button, "Restart");
-        assert_eq!(s.tray_tip, "True Kafka TTS: the TTS server has a problem");
+        assert_eq!(s.tray_tip, "TTS server has a problem");
         assert_eq!(
             s.greeting,
             "Hi Player, the TTS server is not running yet. It needs attention (no GPU)."
@@ -703,7 +696,7 @@ mod tests {
         let s = checking(WHO);
         assert_eq!(s.colour, StateColour::Grey);
         assert_eq!(s.state_line, "Checking TTS server...");
-        assert_eq!(s.tray_tip, "True Kafka TTS: checking");
+        assert_eq!(s.tray_tip, "Checking the TTS server");
     }
 
     #[test]

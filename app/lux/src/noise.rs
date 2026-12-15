@@ -60,23 +60,39 @@ fn normal_fill_16(data: &mut [f32]) {
     }
 }
 
+/// PyTorch's CPU generator after `torch.manual_seed(seed)`: successive [`TorchRng::randn`] calls draw what
+/// successive `torch.randn` calls do (the Python backend seeds once per sentence and draws for each piece it
+/// makes, so a sentence made as two clauses continues the stream).
+pub struct TorchRng(Mt19937);
+
+impl TorchRng {
+    pub fn new(seed: u64) -> Self {
+        TorchRng(Mt19937::new(seed))
+    }
+
+    /// `torch.randn(n)` of a float tensor, for n >= 16.
+    pub fn randn(&mut self, n: usize) -> Vec<f32> {
+        assert!(n >= 16, "torch uses another path below 16 values");
+        let rng = &mut self.0;
+        let mut data: Vec<f32> = (0..n).map(|_| rng.uniform()).collect();
+        for i in (0..n - 15).step_by(16) {
+            normal_fill_16(&mut data[i..i + 16]);
+        }
+        if !n.is_multiple_of(16) {
+            // The tail: the last 16 values are drawn again and turned into normals together.
+            let tail = &mut data[n - 16..];
+            for v in tail.iter_mut() {
+                *v = rng.uniform();
+            }
+            normal_fill_16(tail);
+        }
+        data
+    }
+}
+
 /// `torch.manual_seed(seed); torch.randn(n)` on the CPU, for n >= 16.
 pub fn torch_randn(seed: u64, n: usize) -> Vec<f32> {
-    assert!(n >= 16, "torch uses another path below 16 values");
-    let mut rng = Mt19937::new(seed);
-    let mut data: Vec<f32> = (0..n).map(|_| rng.uniform()).collect();
-    for i in (0..n - 15).step_by(16) {
-        normal_fill_16(&mut data[i..i + 16]);
-    }
-    if !n.is_multiple_of(16) {
-        // The tail: the last 16 values are drawn again and turned into normals together.
-        let tail = &mut data[n - 16..];
-        for v in tail.iter_mut() {
-            *v = rng.uniform();
-        }
-        normal_fill_16(tail);
-    }
-    data
+    TorchRng::new(seed).randn(n)
 }
 
 #[cfg(test)]
@@ -105,6 +121,22 @@ mod tests {
         for (g, w) in got.iter().zip(want) {
             assert!((g - w).abs() < 1e-3, "{got:?}");
         }
+    }
+
+    #[test]
+    fn successive_draws_continue_the_stream() {
+        // torch.manual_seed(1234); torch.randn(20); b = torch.randn(37); c = torch.randn(16)
+        let mut rng = TorchRng::new(1234);
+        assert_eq!(rng.randn(20), torch_randn(1234, 20));
+        let b = rng.randn(37);
+        let c = rng.randn(16);
+        let close = |got: &[f32], want: &[f32]| got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-3);
+        assert!(
+            close(&b[..6], &[-0.5675, -0.2772, -2.1834, 0.3668, 0.7667, 0.0190]),
+            "{b:?}"
+        );
+        assert!(close(&b[34..], &[-1.7399, 0.1299, 0.8519]), "{b:?}");
+        assert!(close(&c[..3], &[-0.2829, 0.0731, -1.3880]), "{c:?}");
     }
 
     #[test]
