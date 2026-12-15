@@ -47,6 +47,7 @@ New-Item -Path 'HKCU:\Software\KafkaKitTest' -Force | Out-Null
 
 # Every run starts from the same settings: nothing one run pins carries into the next.
 function Set-GetEnv([hashtable]$Env = @{}) {
+    $env:KAFKA_KIT_TEST = '1'   # get-kafka.ps1 honours the stand-in API and settings key only in a test run
     $env:KAFKA_KIT_API = "http://127.0.0.1:$Port"
     $env:KAFKA_KIT_DIR = $root
     $env:KAFKA_KIT_NONINTERACTIVE = '1'

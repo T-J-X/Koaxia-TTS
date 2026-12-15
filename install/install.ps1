@@ -85,6 +85,8 @@ $Kit = Split-Path $PSScriptRoot -Parent
 if (-not $InstallDir) { $InstallDir = Join-Path $env:ProgramFiles 'KafkaTTS' }
 $InstallDir = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
 if (-not $User) { $User = Get-PlayingUser }
+$PlayerName = Get-CleanPlayerName $PlayerName   # as the app keeps it (no quotes, no markup)
+if (-not $PlayerName) { $PlayerName = 'Louie' }
 
 Disable-QuickEdit
 try { $Host.UI.RawUI.WindowTitle = 'True Kafka TTS by TJX - working, do not close this window' } catch { }
@@ -206,7 +208,7 @@ if ($interactiveInstall) {
             Write-Host ''
             Write-Host '  -- Customize True Kafka TTS options (press Enter to keep current) --' -ForegroundColor Cyan
             $newName = Read-Host "  Your name (how Kafka greets you) [$PlayerName]"
-            if ($newName -and $newName.Trim()) { $PlayerName = $newName.Trim() }
+            if ($newName -and (Get-CleanPlayerName $newName)) { $PlayerName = Get-CleanPlayerName $newName }
             $newDir = Read-Host "  Install directory [$InstallDir]"
             if ($newDir -and $newDir.Trim()) {
                 $InstallDir = [IO.Path]::GetFullPath($newDir.Trim()).TrimEnd('\')
@@ -286,6 +288,8 @@ if (Test-Path -LiteralPath $dllTarget) {
 # Then whatever earlier kits left goes (common.ps1 Remove-EarlierKits).
 if (Remove-EarlierKits -InstallDir $InstallDir -User $User) { $studioWasOpen = $true }
 New-Item -ItemType Directory -Force -Path $InstallDir, (Join-Path $InstallDir 'server') | Out-Null
+# A folder of the player's choosing outside Program Files: only administrators may change what runs from it
+if (Protect-InstallFolder $InstallDir) { Write-Host "  $InstallDir now has Program Files' permissions (administrators change it, users read and run it)" }
 # What Voice Studio and the tray show as the installed version (Alpha 0.x.y): this kit's, or none
 if (Test-Path -LiteralPath $versionFile) { Copy-Item -LiteralPath $versionFile (Join-Path $InstallDir 'kit-version.txt') -Force }
 else { Remove-Item -LiteralPath (Join-Path $InstallDir 'kit-version.txt') -Force -ErrorAction SilentlyContinue }
@@ -721,7 +725,7 @@ if ($interactiveInstall) {
         if ($next -eq 'D') { break }
         if ($next -eq '1') {
             $guide = Join-Path $InstallDir 'tutorial.html'
-            if (Test-Path -LiteralPath $guide) { Start-Process $guide }
+            Open-AsUser $guide   # as the signed-in user, not in an administrator's browser
         } elseif ($next -eq '2') {
             Start-VoiceStudio $InstallDir
         } elseif ($next -eq '3') {

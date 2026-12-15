@@ -251,3 +251,29 @@ def test_the_install_folder_is_checked_again_after_the_setup_menu():
 def test_a_dll_in_use_opens_the_closed_app_again():
     stop = INSTALL[INSTALL.index("[IO.FileShare]::None"):INSTALL.index("Nothing was removed.")]
     assert "if ($studioWasOpen) { try { Start-VoiceStudio $InstallDir }" in stop
+
+
+def test_the_elevated_installer_treats_what_a_user_can_write_as_data():
+    """C8's final security pass: the player's name (the registry, the box) never reaches cmd's parser; the elevated
+    installer never writes or deletes in the player's folders through a link; a custom install folder is made
+    admin-only; get-kafka.ps1 takes its stand-in API only in a test run; the guide opens as the signed-in user."""
+    ui = text("install/installer-ui.ps1")
+    start = function(COMMON, "New-InstallerStartInfo")
+    assert "/v:on" in start and "!KTTS_NAME!" in start and "!KTTS_DIR!" in start and "!KTTS_LOG!" in start
+    assert "Get-CleanPlayerName $PlayerName" in start
+    assert "$psi = New-InstallerStartInfo" in ui and "-PlayerName `\"$chosenName`\"" not in ui
+    assert "$chosenName = Get-CleanPlayerName" in ui and "$PlayerName = Get-CleanPlayerName $PlayerName" in INSTALL
+    for name in ("Clear-LoadTries", "Clear-AppQuitFlag"):
+        assert "Test-SafeUserPath" in function(COMMON, name), name
+    assert "Test-NoReparsePoint $Path" in function(COMMON, "Test-SafeUserPath")
+    for rel in ("install/installer-ui.ps1", "install/test-voice.ps1"):
+        assert "[IO.File]::WriteAllText((Join-Path" not in text(rel), rel
+    assert INSTALL.index("New-Item -ItemType Directory -Force -Path $InstallDir") < INSTALL.index("Protect-InstallFolder $InstallDir")
+    assert "S-1-5-32-545', 'ReadAndExecute'" in function(COMMON, "Protect-InstallFolder")
+    get_kafka = text("get-kafka.ps1")
+    assert "$TestRun -and $env:KAFKA_KIT_API" in get_kafka and "$TestRun -and $env:KAFKA_KIT_SETTINGS_KEY" in get_kafka
+    assert "KAFKA_KIT_TEST = '1'" in text("tools/tests/get_kafka_test.ps1")
+    for rel in ("install/installer-ui.ps1", "install/install.ps1", "install/test-voice.ps1"):
+        src = text(rel)
+        assert not re.search(r"Start-Process \$(g|guide)\b", src), rel
+    assert "Start-Process (Join-Path $PSScriptRoot 'tutorial.html')" not in ui

@@ -601,7 +601,11 @@ function Clear-LoadTries([string]$User) {
         $userDir = Get-UserProfileDir $User
         if ($userDir) { $dirs += Join-Path $userDir 'AppData\Local\KafkaTTS' }
     }
-    foreach ($d in $dirs) { Remove-Item -LiteralPath (Join-Path $d 'restarts.txt') -Force -ErrorAction SilentlyContinue }
+    foreach ($d in $dirs) {
+        $file = Join-Path $d 'restarts.txt'
+        # Elevated, in a folder the player can write: never through a link they made (Test-SafeUserPath)
+        if (Test-SafeUserPath $file) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
+    }
 }
 
 function Copy-RegistryKey([string]$From, [string]$To) {
@@ -1261,6 +1265,91 @@ function Test-NoReparsePoint([string]$Path) {
     return $true
 }
 
+function Test-SafeUserPath([string]$Path) {
+    # True when the elevated installer may write or delete $Path, a file in a folder the player (or any program they
+    # run) can write, such as %LOCALAPPDATA%\KafkaTTS: nothing on the way to it, the file included, is a junction or
+    # link. A made-up link there would otherwise turn the write or delete into one anywhere on the PC.
+    return [bool]($Path -and (Test-NoReparsePoint $Path))
+}
+
+function Write-UserFile([string]$Path, [string]$Text) {
+    # Writes $Text to $Path (making its folder) only when Test-SafeUserPath allows it; $false when it did not.
+    if (-not (Test-SafeUserPath $Path)) { Write-Warning "not writing $($Path): a folder on the way to it is a link to somewhere else"; return $false }
+    New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
+    if (-not (Test-SafeUserPath $Path)) { return $false }
+    [IO.File]::WriteAllText($Path, $Text)
+    return $true
+}
+
+function Open-AsUser([string]$Path) {
+    # A page or file opened as the signed-in user, not as administrator: through Explorer, which hands it to the
+    # running desktop (as Start-VoiceStudio opens the app).
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return }
+    Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList "`"$Path`""
+}
+
+function Get-CleanPlayerName([string]$Raw) {
+    # The name as the app keeps it (app/core/src/health.rs clean_player_name): typographic apostrophes and the
+    # backtick become ', {..} [..] <..> become a space, control characters and {}[]<>" go, runs of space are one,
+    # at most 24 characters. No double quote survives, so the name can never end an argument it is passed in.
+    $t = [regex]::Replace("$Raw", '[\u2018\u2019\u201A\u201B\u00B4`]', "'")
+    $t = [regex]::Replace($t, '\{[^}]*\}|\[[^\]]*\]|<[^>]*>', ' ')
+    $t = [regex]::Replace($t, '[\x00-\x1F\x7F{}\[\]<>"]', '')
+    $t = ([regex]::Replace($t, '\s+', ' ')).Trim()
+    if ($t.Length -gt 24) { $t = $t.Substring(0, 24).TrimEnd() }
+    return $t
+}
+
+function New-InstallerStartInfo([string]$PsExe, [string]$Script, [string]$InstallDir, [string]$VoiceName, [string]$PlayerName,
+                                [string[]]$Switches = @(), [string]$LogFile) {
+    # How installer-ui.ps1 starts install.ps1 elevated, its output going to $LogFile (cmd's redirection, the bytes the
+    # window reads as they come). Every value that can come from outside (the folder typed in, the voice, the
+    # player's name from the registry or the box) reaches cmd only as an environment variable read with delayed
+    # expansion (!KTTS_*!), which cmd expands after it has parsed the line: & | < > ^ in them are text, never
+    # commands. They also lose any double quote (none is valid in a path, a voice or a clean name), so none ends
+    # its argument. $Switches are the script's fixed switches (-Yes, -NoTask, -SkipPython).
+    $clean = { param($v) ("$v" -replace '"', '').Trim() }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = Join-Path $env:SystemRoot 'System32\cmd.exe'
+    $psi.EnvironmentVariables['KTTS_PS'] = & $clean $PsExe
+    $psi.EnvironmentVariables['KTTS_SCRIPT'] = & $clean $Script
+    $psi.EnvironmentVariables['KTTS_DIR'] = (& $clean $InstallDir).TrimEnd('\')
+    $psi.EnvironmentVariables['KTTS_VOICE'] = & $clean $VoiceName
+    $psi.EnvironmentVariables['KTTS_NAME'] = Get-CleanPlayerName $PlayerName
+    $psi.EnvironmentVariables['KTTS_LOG'] = & $clean $LogFile
+    $flags = @($Switches | Where-Object { $_ -match '^-[A-Za-z]+$' }) -join ' '
+    $psi.Arguments = "/v:on /d /c `"`"!KTTS_PS!`" -NoProfile -ExecutionPolicy Bypass -File `"!KTTS_SCRIPT!`" -InstallDir `"!KTTS_DIR!`" " +
+                     "-VoiceName `"!KTTS_VOICE!`" -PlayerName `"!KTTS_NAME!`" $flags > `"!KTTS_LOG!`" 2>&1`"
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    return $psi
+}
+
+function Protect-InstallFolder([string]$Folder) {
+    # A folder of the user's choosing outside Program Files gets Program Files' kind of permissions: administrators
+    # and SYSTEM may change it, users may only read and run it. Elsewhere a new folder inherits its drive's
+    # permissions (often anyone may write a folder on D:\), and code planted there would run when the elevated
+    # installer runs pip or the server. Program Files already has them. Returns $true when it changed them.
+    $full = [IO.Path]::GetFullPath($Folder).TrimEnd('\')
+    foreach ($pf in @($env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ }) {
+        $root = [IO.Path]::GetFullPath($pf).TrimEnd('\')
+        if ($full -ieq $root -or $full.StartsWith("$root\", 'OrdinalIgnoreCase')) { return $false }
+    }
+    $acl = New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    $inherit = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+    $none = [Security.AccessControl.PropagationFlags]::None
+    foreach ($rule in @(@('S-1-5-18', 'FullControl'), @('S-1-5-32-544', 'FullControl'), @('S-1-5-32-545', 'ReadAndExecute'))) {
+        $sid = New-Object Security.Principal.SecurityIdentifier $rule[0]
+        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, $rule[1], $inherit, $none, 'Allow')))
+    }
+    $acl.SetOwner((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'))
+    Set-Acl -LiteralPath $full -AclObject $acl
+    # What is in it already takes the folder's permissions (an earlier install's files kept their own)
+    Invoke-Quiet { & (Join-Path $env:SystemRoot 'System32\icacls.exe') $full /reset /T /C /Q } | Out-Null
+    return $true
+}
+
 function Remove-KitShortcuts([string]$User) {
     # Every shortcut any kit made, by its name, in the Start menu and desktop folders; then the kit's Start menu
     # folder if nothing else is in it. Returns how many went.
@@ -1462,7 +1551,7 @@ function Set-AppQuitFlag {
 
 function Clear-AppQuitFlag([string]$User) {
     foreach ($path in @((Get-AppQuitFlagPath), (Get-AppQuitFlagPath -User $User))) {
-        Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        if (Test-SafeUserPath $path) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
     }
 }
 

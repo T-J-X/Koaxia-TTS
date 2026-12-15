@@ -18,10 +18,11 @@ param(
 $ErrorActionPreference = 'Stop'
 
 function Write-FatalInstallerError([string]$Message) {
+    # Only once common.ps1 is loaded: its Write-UserFile never writes through a link in the player's folder
     try {
-        $dir = Join-Path $env:LOCALAPPDATA 'KafkaTTS'
-        New-Item -ItemType Directory -Force -Path $dir | Out-Null
-        [IO.File]::WriteAllText((Join-Path $dir 'installer-error.log'), $Message)
+        if (Get-Command Write-UserFile -ErrorAction SilentlyContinue) {
+            [void](Write-UserFile (Join-Path (Join-Path $env:LOCALAPPDATA 'KafkaTTS') 'installer-error.log') $Message)
+        }
     } catch { }
     if (-not $env:KAFKA_UI_SHOT) {
         try {
@@ -2115,13 +2116,13 @@ function Update-DirTelemetry([string]$dirPath) {
 (Find-El 'InstallDirBox').Add_LostFocus({ Update-DirTelemetry (Find-El 'InstallDirBox').Text })
 
 (Find-El 'GuidePreviewBtn').Add_Click({
-    $g = Join-Path $PSScriptRoot 'tutorial.html'
-    if (Test-Path -LiteralPath $g) { Start-Process $g }
+    # As the signed-in user, not in an administrator's browser (common.ps1)
+    Open-AsUser (Join-Path $PSScriptRoot 'tutorial.html')
 })
 (Find-El 'HelperPreviewBtn').Add_Click({
     # Before installing, the Setup Guide shows the app (its pictures and what each tab does); the app itself
     # opens once it is installed.
-    Start-Process (Join-Path $PSScriptRoot 'tutorial.html')
+    Open-AsUser (Join-Path $PSScriptRoot 'tutorial.html')
 })
 
 # ---- Live Motion Timer (multi-slice glitch on BY TJX logo) ----
@@ -2517,7 +2518,7 @@ $pollTimer.Add_Tick({
         return
     }
     $script:finalDir = (Find-El 'InstallDirBox').Text.Trim()
-    $chosenName = (Find-El 'PlayerNameBox').Text.Trim()
+    $chosenName = Get-CleanPlayerName (Find-El 'PlayerNameBox').Text
     if (-not $script:finalDir) { $script:finalDir = Join-Path $env:ProgramFiles 'KafkaTTS' }
     if (-not $chosenName) { $chosenName = 'Louie' }
     $script:finalVoice = $VoiceName
@@ -2540,23 +2541,26 @@ $pollTimer.Add_Tick({
     Set-StepUi 1 'PRE-FLIGHT CHECK'
 
     $logRoot = Join-Path $env:LOCALAPPDATA 'KafkaTTS'
-    New-Item -ItemType Directory -Force -Path $logRoot | Out-Null
     $script:logFile = Join-Path $logRoot 'install-live.log'
     $script:logOffset = [int64]0
-    [IO.File]::WriteAllText($script:logFile, '')
+    # This window runs as administrator, and the folder is the player's: never written through a link (common.ps1)
+    if (-not (Write-UserFile $script:logFile '')) {
+        [Windows.MessageBox]::Show("$logRoot is a link to another folder. Remove the link (or the folder) and run Install Kafka again.", 'True Kafka TTS by TJX') | Out-Null
+        return
+    }
     Init-CompanionLogs
 
     $instScript = Join-Path $PSScriptRoot 'install.ps1'
-    $noTaskFlag = if (-not (Find-El 'ChkTasks').IsChecked) { ' -NoTask' } else { '' }
-    $skipPyFlag = if ($FastUpdate -and (Test-Path -LiteralPath (Join-Path $script:finalDir 'venv\.kafka-ok')) -and (Test-Path -LiteralPath (Join-Path $script:finalDir 'venv\Scripts\python.exe'))) { ' -SkipPython' } else { '' }
+    $switches = @('-Yes')
+    if (-not (Find-El 'ChkTasks').IsChecked) { $switches += '-NoTask' }
+    if ($FastUpdate -and (Test-Path -LiteralPath (Join-Path $script:finalDir 'venv\.kafka-ok')) -and (Test-Path -LiteralPath (Join-Path $script:finalDir 'venv\Scripts\python.exe'))) { $switches += '-SkipPython' }
     $psExe = Join-Path $PSHOME 'powershell.exe'
 
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = Join-Path $env:SystemRoot 'System32\cmd.exe'
-    $psi.Arguments = "/d /c `"`"$psExe`" -NoProfile -ExecutionPolicy Bypass -File `"$instScript`" -InstallDir `"$($script:finalDir)`" -VoiceName `"$($script:finalVoice)`" -PlayerName `"$chosenName`" -Yes$noTaskFlag$skipPyFlag > `"$($script:logFile)`" 2>&1`""
+    # The name and the folder reach cmd only as environment variables (common.ps1 New-InstallerStartInfo): a name
+    # such as  x" & calc & "  is text, never a command run as administrator.
+    $psi = New-InstallerStartInfo -PsExe $psExe -Script $instScript -InstallDir $script:finalDir -VoiceName $script:finalVoice `
+        -PlayerName $chosenName -Switches $switches -LogFile $script:logFile
     $psi.WorkingDirectory = $PSScriptRoot
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
 
     $p = New-Object System.Diagnostics.Process
     $p.StartInfo = $psi
@@ -2568,7 +2572,7 @@ $pollTimer.Add_Tick({
 (Find-El 'DoneGuideBtn').Add_Click({
     $g = Join-Path $script:finalDir 'tutorial.html'
     if (-not (Test-Path -LiteralPath $g)) { $g = Join-Path $PSScriptRoot 'tutorial.html' }
-    if (Test-Path -LiteralPath $g) { Start-Process $g }
+    Open-AsUser $g
 })
 (Find-El 'DoneHelperBtn').Add_Click({
     # The installed True Kafka TTS.exe, opened as the signed-in user (this window runs as administrator): common.ps1
@@ -2704,11 +2708,7 @@ if ($env:KAFKA_UI_SHOT) {
 [void]$window.ShowDialog()
 if (-not $PreviewOnly -and -not $script:installSucceeded) {
     if (-not $script:installStarted) {
-        try {
-            $dir = Join-Path $env:LOCALAPPDATA 'KafkaTTS'
-            New-Item -ItemType Directory -Force -Path $dir | Out-Null
-            [IO.File]::WriteAllText((Join-Path $dir 'installer-status.txt'), 'cancelled')
-        } catch { }
+        try { [void](Write-UserFile (Join-Path (Join-Path $env:LOCALAPPDATA 'KafkaTTS') 'installer-status.txt') 'cancelled') } catch { }
     }
     exit 1
 }

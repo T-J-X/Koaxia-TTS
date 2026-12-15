@@ -320,6 +320,59 @@ try {
         (Test-NoReparsePoint (Join-Path $trap 'Kafka Doctor.lnk')))
     [IO.Directory]::Delete($linked, $false)
 
+    # ---- The elevated installer and what a user (or a program they run) can write --------------------------
+    # The player's name, as the app cleans it (the vectors of app/core/src/health.rs)
+    $names = [ordered]@{ 'Arthas' = 'Arthas'; "  Jaina   Proudmoore `t" = 'Jaina Proudmoore'; "Ma$([char]0x2019)ev" = "Ma'ev"
+        '"Thrall"' = 'Thrall'; '{skull}Varian' = 'Varian'; 'Anduin[Ashbringer]Wrynn' = 'Anduin Wrynn'; '<b>Sylvanas</b>' = 'Sylvanas'
+        'a[b{c]d}e' = 'a de'; 'Tyr{ande' = 'Tyrande'; 'Il]lidan>' = 'Illidan'; "Uth$([char]7)er`r`nthe$([char]0x7F)Light" = 'UthertheLight' }
+    $wrong = @($names.Keys | Where-Object { (Get-CleanPlayerName $_) -cne $names[$_] } | ForEach-Object { "[$_] -> [$(Get-CleanPlayerName $_)]" })
+    Check 'Get-CleanPlayerName cleans as the app does' ($wrong.Count -eq 0) ($wrong -join '; ')
+
+    # The installer's start: a hostile name and a folder with cmd's special characters stay text
+    $stub = Join-Path $root 'stub install.ps1'
+    Write-Stub $stub "param([string]`$InstallDir, [string]`$VoiceName, [string]`$PlayerName, [switch]`$Yes, [switch]`$NoTask)`nWrite-Output ('dir=' + `$InstallDir + '|voice=' + `$VoiceName + '|name=' + `$PlayerName + '|yes=' + `$Yes + '|notask=' + `$NoTask)`n"
+    $pwned = Join-Path $root 'pwned.txt'
+    $hostileName = "x`" & echo pwned> `"$pwned`" & `""
+    $oddDir = Join-Path $root 'a&b (c)!d'
+    $startLog = Join-Path $root 'start log!.txt'
+    $psi = New-InstallerStartInfo -PsExe $psExe -Script $stub -InstallDir $oddDir -VoiceName 'Spoken Players Kafka' -PlayerName $hostileName `
+        -Switches @('-Yes', '-NoTask', '; calc') -LogFile $startLog
+    $run = [Diagnostics.Process]::Start($psi)
+    [void]$run.WaitForExit(60000)
+    $said = Get-Content -LiteralPath $startLog -Raw -ErrorAction SilentlyContinue
+    $wantName = Get-CleanPlayerName $hostileName
+    Check 'the installer start: the hostile name runs nothing' (-not (Test-Path -LiteralPath $pwned)) "$said"
+    Check 'the installer start: each value arrives whole, as text' ("$said".Trim() -eq "dir=$oddDir|voice=Spoken Players Kafka|name=$wantName|yes=True|notask=True") `
+        "got [$("$said".Trim())] want [dir=$oddDir|voice=Spoken Players Kafka|name=$wantName|yes=True|notask=True]"
+
+    # Writing and deleting in a folder the player can write: never through a link
+    $userDir = Join-Path $root 'userdata'
+    $elsewhere = Join-Path $root 'system-file-stand-in'
+    New-Item -ItemType Directory -Force -Path $elsewhere | Out-Null
+    Write-Stub (Join-Path $elsewhere 'restarts.txt') 'not to be deleted'
+    New-Item -ItemType Junction -Path $userDir -Target $elsewhere | Out-Null
+    Check 'Test-SafeUserPath: a file reached through a junction is refused' (-not (Test-SafeUserPath (Join-Path $userDir 'restarts.txt')) -and
+        (Test-SafeUserPath (Join-Path $elsewhere 'restarts.txt')))
+    $wrote = Write-UserFile (Join-Path $userDir 'last-test.json') '{}' 3>$null
+    Check 'Write-UserFile does not write through a junction' (-not $wrote -and -not (Test-Path (Join-Path $elsewhere 'last-test.json')))
+    [IO.Directory]::Delete($userDir, $false)
+    Check 'Write-UserFile writes where no link leads elsewhere' ((Write-UserFile (Join-Path $root 'plain\last-test.json') '{}') -and (Test-Path (Join-Path $root 'plain\last-test.json')))
+
+    # A folder of the user's choosing gets Program Files' permissions; Program Files itself is left as it is
+    $chosen = Join-Path $root 'custom-install'
+    Write-Stub (Join-Path $chosen 'old\file.txt') 'from before'
+    $changed = Protect-InstallFolder $chosen
+    $unsafe = @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545')
+    # Only the bits that change something (Modify and FullControl include the read bits users keep)
+    $writes = [Security.AccessControl.FileSystemRights]'CreateFiles, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes, Delete, ChangePermissions, TakeOwnership'
+    $open = @(foreach ($p in $chosen, (Join-Path $chosen 'old\file.txt')) {
+        (Get-Acl -LiteralPath $p).Access | Where-Object {
+            $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band $writes) -and
+            ($unsafe -contains $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value) } |
+            ForEach-Object { "$p $($_.IdentityReference) $($_.FileSystemRights)" } })
+    Check 'Protect-InstallFolder: users can no longer write the folder or what is in it' ($changed -and $open.Count -eq 0) ($open -join '; ')
+    Check 'Protect-InstallFolder: Program Files is left as it is' (-not (Protect-InstallFolder (Join-Path $env:ProgramFiles 'KafkaTTS-NotMade')))
+
     # ---- Uninstall: the exe, its shortcut and both tasks go ---------------------------------------------------
     $appExe = Install-AppExe -Kit $kit -InstallDir $dir
     [void](New-AppShortcut -InstallDir $dir -AppExe $appExe)
