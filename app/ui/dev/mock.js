@@ -21,13 +21,26 @@ const healthData = fetch(new URL('./health.json', import.meta.url)).then((r) => 
 export const log = { ready: null, links: [], windowActions: [], calls: [], speech: 'auto', spoken: [], tools: [] };
 window.__kafkaMock = log;
 
+// host::restart_server, from the page's button or the tray menu (window.__kafkaMock.trayRestart()):
+// app://server begin, then done after window.__kafkaMock.serverMs (50 ms unless set) with how it started
+// ('' when nothing could, from window.__kafkaMock.startHow).
+async function hostRestart() {
+  const action = state === 'offline' ? 'Start' : 'Restart';
+  const how = log.startHow === undefined ? 'direct' : log.startHow;
+  emit('app://server', { action, phase: 'begin' });
+  await new Promise((resolve) => setTimeout(resolve, log.serverMs === undefined ? 50 : log.serverMs));
+  emit('app://server', { action, phase: 'done', how });
+  return { action, how };
+}
+log.trayRestart = hostRestart;
+
 const APP_INFO = {
   name: 'True Kafka TTS',
   author: 'TJX',
   github: 'https://github.com/T-J-X/True-Kafka-TTS',
   app_version: '0.1.0',
-  kit_tag: 'kit-v0.12.2',
-  kit_version: 'Alpha 0.12.2',
+  kit_tag: 'kit-v0.13.0',
+  kit_version: 'Alpha 0.13.0',
   port: 41729,
   data_dir: '%LOCALAPPDATA%\\KafkaTTS',
 };
@@ -204,14 +217,7 @@ const ANSWERS = {
   },
   // The host's life (C2): Restart, Quit, the tray, and the tray menu window (tray.html?mode=menu|confirm).
   // As host::restart_server: app://server begin, then done with how it started ('' when nothing could).
-  async restart_server() {
-    const action = state === 'offline' ? 'Start' : 'Restart';
-    const how = log.startHow === undefined ? 'direct' : log.startHow;
-    emit('app://server', { action, phase: 'begin' });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    emit('app://server', { action, phase: 'done', how });
-    return { action, how };
-  },
+  restart_server: () => hostRestart(),
   quit_app({ confirmed }) {
     log.windowActions.push(confirmed ? 'quit-confirmed' : 'quit');
     return { asked: false };
@@ -293,14 +299,14 @@ const ANSWERS = {
       return { channel: ch, banner: manual ? banner : null, available: null, tooltip, installed: APP_INFO.kit_version, failed: true };
     }
     if (mode === 'ready') {
-      const tag = 'kit-v0.13.0';
+      const tag = 'kit-v0.13.1';
       const show = manual || dismissed !== tag;
       const banner = {
         state: 'ready',
-        title: 'Update ready  ·  Alpha 0.13.0',
+        title: 'Update ready  ·  Alpha 0.13.1',
         desc: `You have ${APP_INFO.kit_version}. A fast update from the ${ch} channel keeps your voice model and settings.`,
       };
-      return { channel: ch, banner: show ? banner : null, available: tag, tooltip: 'Update ready: Alpha 0.13.0 (click to see it)', installed: APP_INFO.kit_version, failed: false };
+      return { channel: ch, banner: show ? banner : null, available: tag, tooltip: 'Update ready: Alpha 0.13.1 (click to see it)', installed: APP_INFO.kit_version, failed: false };
     }
     const banner = { state: 'current', title: `Up to date  ·  ${APP_INFO.kit_version}`, desc: `Nothing newer is ready on the ${ch} channel.` };
     return { channel: ch, banner: manual ? banner : null, available: null, tooltip, installed: APP_INFO.kit_version, failed: false };

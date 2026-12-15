@@ -18,20 +18,12 @@ from kafkatts.backends import (
     DEFAULT_SEED,
     QwenBackend,
     StubBackend,
-    load_voice_settings,
     resolve_sampling_config,
 )
 from kafkatts.httpd import PhraseCache, Service, make_server
 from kafkatts.prosody import Prosody
 from kafkatts.streaming import sanitize_hf_gen_kwargs, stream_line
-from kafkatts.supervisor import (
-    PiperFallback,
-    Supervisor,
-    Worker,
-    make_supervisor_server,
-    replace_worker_model_args,
-    worker_command,
-)
+from kafkatts.supervisor import replace_worker_model_args, worker_command
 from kafkatts.textnorm import LexiconFile
 
 
@@ -262,105 +254,8 @@ def test_voice_settings_http_endpoints_and_health(tmp_path):
         srv_s.shutdown()
         srv_s.server_close()
 
-    # 2. Supervisor endpoints persist voice-settings.json, restart worker, and forward /unload
-    replaced = []
-    worker = Worker(["python", "kafka_server.py", "--worker", "--checkpoint", "ckpt"])
-    worker.replace_argv = lambda new_argv: replaced.append(new_argv)
-    sup = Supervisor(worker, PiperFallback(None), LexiconFile(lex), state_dir=state_dir)
-    srv = make_supervisor_server(sup, "127.0.0.1", 0)
-    port = srv.server_address[1]
-    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
-    try:
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-        conn.request("POST", "/voice-settings",
-                     body=json.dumps({"consistency": "deterministic", "seed": 777, "idle_unload_minutes": 5.0}).encode(),
-                     headers={"Content-Type": "application/json"})
-        r = conn.getresponse()
-        assert r.status == 200
-        res = json.loads(r.read().decode())
-        conn.close()
-        assert res == {
-            "ok": True,
-            "consistency": "deterministic",
-            "seed": 777,
-            "idle_unload_minutes": 5.0,
-            "restarting": True,
-            "resting": False,
-        }
-        assert len(replaced) == 1
-        assert "--consistency" in replaced[0] and "deterministic" in replaced[0]
-        assert "--seed" in replaced[0] and "777" in replaced[0]
-        assert "--idle-unload-minutes" in replaced[0] and "5.0" in replaced[0]
-        assert load_voice_settings(state_dir) == {
-            "consistency": "deterministic",
-            "seed": 777,
-            "idle_unload_minutes": 5.0,
-        }
-        # Model swap preserves --idle-unload-minutes across replace_worker_model_args
-        swapped = replace_worker_model_args(replaced[0], "new_ckpt", "qwen")
-        assert "--idle-unload-minutes" in swapped and "5.0" in swapped
-
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-        conn.request("GET", "/health")
-        h = json.loads(conn.getresponse().read().decode())
-        conn.close()
-        assert h["consistency"] == "deterministic" and h["seed"] == 777 and h["idle_unload_minutes"] == 5.0
-
-        # POST /unload via Supervisor forwards to worker (or returns unloaded cleanly when worker offline)
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-        conn.request("POST", "/unload", body=b"", headers={"Content-Length": "0", "Content-Type": "application/json"})
-        u_res = json.loads(conn.getresponse().read().decode())
-        conn.close()
-        assert u_res["ok"] is True and u_res["state"] == "unloaded"
-
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-        conn.request("POST", "/voice-settings",
-                     body=json.dumps({"consistency": "invalid_preset"}).encode(),
-                     headers={"Content-Type": "application/json"})
-        assert conn.getresponse().status == 400
-        conn.close()
-    finally:
-        srv.shutdown()
-        srv.server_close()
-
-
-def test_supervisor_unload_ends_the_live_worker(tmp_path):
-    """Free VRAM now ends the worker process, not just its model: the CUDA context and PyTorch's RAM
-    go too. It stays down (parked) until a line comes (test_supervisor.py runs that end to end)."""
-    lex = Path(__file__).resolve().parents[1] / "lexicon.txt"
-
-    class AliveProc:
-        pid = 9999
-        killed = False
-
-        def poll(self):
-            return 1 if self.killed else None
-
-        def kill(self):
-            self.killed = True
-
-        def wait(self, timeout=None):
-            return 1
-
-    proc = AliveProc()
-    worker = Worker(["unused"])
-    worker.proc = proc
-    worker.port = 1
-    worker.snapshot = {"state": "ready"}
-    sup = Supervisor(worker, PiperFallback(None), LexiconFile(lex), state_dir=tmp_path)
-    srv = make_supervisor_server(sup, "127.0.0.1", 0)
-    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
-    try:
-        conn = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
-        conn.request("POST", "/unload", body=b"{}", headers={"Content-Type": "application/json"})
-        res = json.loads(conn.getresponse().read().decode())
-        conn.close()
-        assert res == {"ok": True, "state": "unloaded", "ended_pid": 9999}
-        assert proc.killed and worker.proc is None and worker.parked
-        assert sup.health()["state"] == "idle" and sup.health()["voice"] == "none"
-    finally:
-        srv.shutdown()
-        srv.server_close()
+    # 2. The supervisor's endpoints (Python and Rust): test_supervisor.py,
+    # test_supervisor_voice_settings_persist_restart_the_worker_and_unload.
 
 
 def test_qwen_warm_ram_offload_and_reload_without_disk_reinit(monkeypatch):

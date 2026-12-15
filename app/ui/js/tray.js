@@ -28,6 +28,38 @@ function rule() {
   return hr;
 }
 
+// The state line's parts ("Qwen 1.7B Neural Ready", "2.4x realtime", ...) are joined by " · ". Each "·" is
+// one unbreakable piece, so a wrap falls only between parts; after layout, a "·" that would end or start a
+// line becomes the line break itself, so no line ends or starts with a stray separator.
+const SEP = /\s+\u00B7\s+/;
+const top = (node, end) => {
+  const range = document.createRange();
+  range.setStart(node, end ? node.length - 1 : 0);
+  range.setEnd(node, end ? node.length : 1);
+  return range.getClientRects()[0]?.top ?? 0;
+};
+function stateLine(text) {
+  const line = $('tray-line');
+  line.title = text;
+  const parts = String(text || '').split(SEP).filter(Boolean);
+  line.replaceChildren();
+  parts.forEach((part, i) => {
+    if (i) {
+      const sep = document.createElement('span');
+      sep.className = 'tray-sep';
+      sep.textContent = '\u00B7';
+      line.append(sep);
+    }
+    line.append(document.createTextNode(part));
+  });
+  for (const sep of [...line.querySelectorAll('.tray-sep')]) {
+    const before = sep.previousSibling;
+    const after = sep.nextSibling;
+    const y = sep.getBoundingClientRect().top;
+    if (Math.abs(top(before, true) - y) > 2 || Math.abs(top(after, false) - y) > 2) sep.replaceWith(document.createElement('br'));
+  }
+}
+
 function render(view) {
   mode = view.mode === 'confirm' ? 'confirm' : 'menu';
   document.body.dataset.mode = mode;
@@ -35,8 +67,7 @@ function render(view) {
   $('confirm-card').hidden = mode !== 'confirm';
   $('tray-head').textContent = view.header;
   $('tray-head').title = view.header;
-  $('tray-line').textContent = view.state_line;
-  $('tray-line').title = view.state_line;
+  stateLine(view.state_line);
   const list = $('tray-items');
   list.replaceChildren();
   for (const entry of view.items) {
@@ -58,7 +89,10 @@ function focusFirst() {
 
 /** Draws `view` (or what tray_state says) and hands the host its size (the rounded shell and its 12px margin). */
 async function open(view) {
-  render(view || (await call('tray_state')));
+  const next = view || (await call('tray_state'));
+  // The state line's breaks are measured, so the mono font must be in first (it loads with font-display: block).
+  await document.fonts.load('11px "JetBrains Mono"').catch(() => {});
+  render(next);
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const box = $('tray-shell').getBoundingClientRect();
   await call('tray_layout', { width: Math.ceil(box.width + 24), height: Math.ceil(box.height + 24) });

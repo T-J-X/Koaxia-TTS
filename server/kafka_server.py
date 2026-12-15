@@ -189,8 +189,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--device", default="cuda:0")
     p.add_argument("--dtype", default="bfloat16", choices=["bfloat16", "float16", "float32"])
     p.add_argument("--attn", default="sdpa", help="attn_implementation (sdpa; flash_attention_2 if flash-attn is installed)")
-    p.add_argument("--backend", default="qwen", choices=["qwen", "luxtts"],
-                   help="neural backend: qwen (Qwen3-TTS 1.7B/0.6B) or luxtts (distilled ZipVoice)")
+    p.add_argument("--backend", default="qwen", type=str.lower,
+                   help="neural backend: qwen (Qwen3-TTS 1.7B/0.6B), luxtts (distilled ZipVoice) or the id of an "
+                        "engine in server/engines (docs/ADD_AN_ENGINE.md)")
     p.add_argument("--engine", default="auto", choices=["auto", "fast", "hf"],
                    help="fast: faster-qwen3-tts's CUDA-graph loop; hf: qwen_tts's own generate(); "
                         "auto: fast when faster-qwen3-tts is installed and there is a CUDA GPU")
@@ -208,6 +209,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     args = p.parse_args(argv)
     if not args.stub and not args.checkpoint:
         p.error("--checkpoint is required (or --stub)")
+    if args.backend not in ("qwen", "luxtts"):
+        from kafkatts.engines import find_engine
+        if find_engine(args.backend) is None:
+            p.error(f"--backend: {args.backend!r} is not qwen, luxtts or an engine in server/engines")
     if args.ref_text:
         path = Path(args.ref_text)
         if path.is_file():
@@ -309,6 +314,62 @@ def listen_error(log: logging.Logger, args: argparse.Namespace, exc: OSError) ->
     return 2
 
 
+SERVER_ENGINE_VALUE = "ServerEngine"
+RUST_SUPERVISOR_EXE = "True Kafka TTS.exe"
+
+
+def _registry_value(hive_name: str, name: str) -> Optional[str]:
+    try:
+        import winreg
+        hive = getattr(winreg, hive_name)
+        with winreg.OpenKey(hive, r"SOFTWARE\KafkaTTS") as key:
+            value, _ = winreg.QueryValueEx(key, name)
+            return str(value)
+    except (ImportError, OSError):
+        return None
+
+
+def rust_supervisor_wanted(read=_registry_value) -> bool:
+    """The ServerEngine switch (HKCU, then HKLM SOFTWARE\\KafkaTTS): "rust" runs the supervisor in Rust
+    (True Kafka TTS.exe --server) instead of this one. Anything else, or nothing, keeps this one (the default)."""
+    for hive in ("HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE"):
+        value = (read(hive, SERVER_ENGINE_VALUE) or "").strip()
+        if value:
+            return value.lower() == "rust"
+    return False
+
+
+def rust_supervisor_command(argv: list[str], python: str, script: Path, exists=os.path.isfile) -> Optional[list[str]]:
+    """The Rust supervisor's command line for this server's own `argv`, when its exe is in the kit (the folder
+    above server/), else None."""
+    exe = script.resolve().parent.parent / RUST_SUPERVISOR_EXE
+    if not exists(str(exe)):
+        return None
+    return [str(exe), "--server", "--python", python, str(script), *argv]
+
+
+def hand_over_to_rust(log: logging.Logger, argv: list[str]) -> Optional[int]:
+    """With the switch on "rust" (Windows only): starts the Rust supervisor with this server's options and waits for
+    it, so that whatever started this one (start-server.cmd, the task, Kafka Doctor) sees one server running and
+    ending as before. Returns its exit code, or None when this one is to run."""
+    if sys.platform != "win32" or not rust_supervisor_wanted():
+        return None
+    command = rust_supervisor_command(argv, sys.executable, Path(__file__))
+    if command is None:
+        log.warning("ServerEngine says rust, but %s is not in the kit: running the Python supervisor", RUST_SUPERVISOR_EXE)
+        return None
+    import subprocess
+    env = {k: v for k, v in os.environ.items() if k != "__PYVENV_LAUNCHER__"}
+    try:
+        proc = subprocess.Popen(command, creationflags=0x08000000, env=env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # CREATE_NO_WINDOW
+    except OSError as exc:
+        log.error("could not start the supervisor in Rust (%s): running the Python one", exc)
+        return None
+    log.info("ServerEngine is rust: the supervisor in Rust runs the server (pid %d)", proc.pid)
+    return proc.wait()
+
+
 def run_supervisor(args: argparse.Namespace, argv: list[str]) -> int:
     """The port, the Piper voice, and the active neural worker in a child process (kafkatts/supervisor.py)."""
     from kafkatts.models import ModelManager
@@ -325,6 +386,9 @@ def run_supervisor(args: argparse.Namespace, argv: list[str]) -> int:
         # Quit in the app: nothing starts the voice again until the app is opened (it removes the marker)
         log.info("not starting: True Kafka TTS was quit (%s); opening the app starts the server", quit_flag_path(state_dir))
         return 0
+    handed = hand_over_to_rust(log, argv)
+    if handed is not None:
+        return handed
     consistency, seed, _ = resolve_startup_voice_settings(args, state_dir)
     idle_unload_minutes = resolve_startup_idle_unload_minutes(args, state_dir)
     explicit = getattr(args, "_explicit", set())
@@ -385,10 +449,19 @@ def main(argv=None) -> int:
         backend.consistency = consistency
         backend.seed = seed
     elif args.backend == "luxtts":
-        from kafkatts.luxtts import LuxTTSBackend
+        from kafkatts.luxtts import LuxTTSBackend, short_reference
         boost_worker_priority()
-        backend = LuxTTSBackend(args.checkpoint, ref_audio=args.ref_audio, ref_text=args.ref_text,
+        lux_audio, lux_text = short_reference(args.ref_audio, args.ref_text)
+        backend = LuxTTSBackend(args.checkpoint, ref_audio=lux_audio, ref_text=lux_text,
                                 device=args.device, seed=seed)
+        backend.consistency = consistency
+    elif args.backend != "qwen":
+        # An engine added by hand (kafkatts/engines.py): its Backend gets what LuxTTS's gets.
+        from kafkatts.engines import backend_class, find_engine
+        boost_worker_priority()
+        engine_class = backend_class(find_engine(args.backend))
+        backend = engine_class(args.checkpoint, ref_audio=args.ref_audio, ref_text=args.ref_text,
+                               device=args.device, seed=seed)
         backend.consistency = consistency
     else:
         boost_worker_priority()
