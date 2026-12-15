@@ -85,6 +85,8 @@ $Kit = Split-Path $PSScriptRoot -Parent
 if (-not $InstallDir) { $InstallDir = Join-Path $env:ProgramFiles 'KafkaTTS' }
 $InstallDir = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
 if (-not $User) { $User = Get-PlayingUser }
+$PlayerName = Get-CleanPlayerName $PlayerName   # as the app keeps it (no quotes, no markup)
+if (-not $PlayerName) { $PlayerName = 'Louie' }
 
 Disable-QuickEdit
 try { $Host.UI.RawUI.WindowTitle = 'True Kafka TTS by TJX - working, do not close this window' } catch { }
@@ -128,6 +130,10 @@ $checkInstallDir = {
     if ("$InstallDir\" -eq [IO.Path]::GetPathRoot("$InstallDir\")) {
         throw "The install folder $InstallDir is a drive's root: choose a folder of its own, such as $($InstallDir.TrimEnd('\'))\KafkaTTS."
     }
+    # A folder the installer must not install into (a link, another account's, one with other things in it, a
+    # drive without permissions) is refused before anything is removed or changed (common.ps1)
+    $folderProblem = Get-InstallFolderProblem $InstallDir
+    if ($folderProblem) { throw "The install folder $InstallDir $folderProblem" }
     if ($Kit -ieq $InstallDir -or $Kit.StartsWith("$InstallDir\", 'OrdinalIgnoreCase') -or $InstallDir.StartsWith("$Kit\", 'OrdinalIgnoreCase')) {
         throw "The kit was unzipped into $InstallDir. Unzip it somewhere else (Downloads is fine) and run Install Kafka from there."
     }
@@ -206,7 +212,7 @@ if ($interactiveInstall) {
             Write-Host ''
             Write-Host '  -- Customize True Kafka TTS options (press Enter to keep current) --' -ForegroundColor Cyan
             $newName = Read-Host "  Your name (how Kafka greets you) [$PlayerName]"
-            if ($newName -and $newName.Trim()) { $PlayerName = $newName.Trim() }
+            if ($newName -and (Get-CleanPlayerName $newName)) { $PlayerName = Get-CleanPlayerName $newName }
             $newDir = Read-Host "  Install directory [$InstallDir]"
             if ($newDir -and $newDir.Trim()) {
                 $InstallDir = [IO.Path]::GetFullPath($newDir.Trim()).TrimEnd('\')
@@ -285,7 +291,13 @@ if (Test-Path -LiteralPath $dllTarget) {
 }
 # Then whatever earlier kits left goes (common.ps1 Remove-EarlierKits).
 if (Remove-EarlierKits -InstallDir $InstallDir -User $User) { $studioWasOpen = $true }
-New-Item -ItemType Directory -Force -Path $InstallDir, (Join-Path $InstallDir 'server') | Out-Null
+# A folder of the player's choosing outside Program Files: only administrators may change what runs from it (made
+# with those permissions, or given them)
+$protected = Protect-InstallFolder $InstallDir
+if ($protected -in 'made', 'changed') { Write-Host "  $InstallDir now has Program Files' permissions (administrators change it, users read and run it)" }
+# Anyone could change the venv before: Protect-InstallFolder removed it, and it is made again from the kit's packages
+if ($protected -eq 'changed') { Write-Host '  the Python environment is made again (users could change it before)' }
+New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'server') | Out-Null
 # What Voice Studio and the tray show as the installed version (Alpha 0.x.y): this kit's, or none
 if (Test-Path -LiteralPath $versionFile) { Copy-Item -LiteralPath $versionFile (Join-Path $InstallDir 'kit-version.txt') -Force }
 else { Remove-Item -LiteralPath (Join-Path $InstallDir 'kit-version.txt') -Force -ErrorAction SilentlyContinue }
@@ -346,6 +358,13 @@ if ($clone) {
         $refTextTarget = Join-Path $refsDir (Split-Path $RefText -Leaf)
         if ($RefText -ne $refTextTarget) { Copy-Item -LiteralPath $RefText -Destination $refTextTarget -Force }
         $RefText = $refTextTarget
+    }
+    # LuxTTS clones from the kit's 4.75 s clip beside the 9.5 s one (kafkatts/luxtts.py short_reference).
+    $kitRefs = Join-Path $Kit 'refs'
+    foreach ($name in @('kafka_ref_short.wav', 'kafka_ref_short.txt')) {
+        $src = Join-Path $kitRefs $name
+        $dst = Join-Path $refsDir $name
+        if ((Test-Path -LiteralPath $src) -and ($src -ne $dst)) { Copy-Item -LiteralPath $src -Destination $dst -Force }
     }
 }
 Write-Host "  bridge: $dll -> $dllTarget"
@@ -721,7 +740,7 @@ if ($interactiveInstall) {
         if ($next -eq 'D') { break }
         if ($next -eq '1') {
             $guide = Join-Path $InstallDir 'tutorial.html'
-            if (Test-Path -LiteralPath $guide) { Start-Process $guide }
+            Open-AsUser $guide   # as the signed-in user, not in an administrator's browser
         } elseif ($next -eq '2') {
             Start-VoiceStudio $InstallDir
         } elseif ($next -eq '3') {

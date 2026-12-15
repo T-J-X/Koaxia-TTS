@@ -848,7 +848,7 @@ pub fn hf_note(r: &Value) -> String {
     }
     match text(r.get("runtime_support")).to_ascii_lowercase().as_str() {
         "native_qwen" => r"Qwen3-TTS Base: clones Kafka from refs\kafka_ref_clean.wav.".into(),
-        "native_luxtts" => r"LuxTTS: clones Kafka from refs\kafka_ref_clean.wav.".into(),
+        "native_luxtts" => r"LuxTTS: clones Kafka from refs\kafka_ref_short.wav (4.75 s).".into(),
         // An engine the server gained later (engines are data): Kafka can speak with it all the same.
         other if other.starts_with("native_") => {
             r"Kafka can speak with it: it clones her from refs\kafka_ref_clean.wav.".into()

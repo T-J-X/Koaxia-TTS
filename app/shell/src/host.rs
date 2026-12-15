@@ -829,27 +829,36 @@ fn stop_locked(state: &HostState) -> usize {
 pub struct RestartAnswer {
     /// `Restart` when a server answered, else `Start` (as the button says).
     pub action: &'static str,
-    /// How it was started: `direct`, `command`, `task`, or `""`.
+    /// How it was started: `direct`, `command`, `task`, `""` (nothing could start it), or `already` (another
+    /// Restart started it while this one waited).
     pub how: How,
 }
 
 /// The Restart button (`tray-helper.ps1 -Action Restart|Start`): with a server, stops it and starts it
-/// again; without one, starts it.
+/// again; without one, starts it. Whether there is one is asked under the server lock, so two quick Restarts
+/// never both restart, nor does one see the server down halfway through the other's restart and start a
+/// second: the one that waited finds the server just started and leaves it (`how` is `already`).
 pub fn restart_server<R: Runtime>(app: &AppHandle<R>) -> RestartAnswer {
     let state = app.state::<HostState>();
+    let asked = Instant::now();
+    let _one = lock(&state.life.server_op);
+    if lock(&state.life.supervision).started_since(asked) {
+        log("restart: the server was started while this Restart waited; it is left running");
+        return RestartAnswer {
+            action: "Restart",
+            how: "already",
+        };
+    }
     let online = state.client.health().is_some();
     let action = if online { "Restart" } else { "Start" };
     let _ = app.emit(SERVER_EVENT, json!({ "action": action, "phase": "begin" }));
-    let how = {
-        let _one = lock(&state.life.server_op);
-        if online {
-            let left = stop_locked(&state);
-            log(&format!(
-                "restart: the server stopped ({left} processes left)"
-            ));
-        }
-        start_locked(&state, if online { "restart" } else { "start" })
-    };
+    if online {
+        let left = stop_locked(&state);
+        log(&format!(
+            "restart: the server stopped ({left} processes left)"
+        ));
+    }
+    let how = start_locked(&state, if online { "restart" } else { "start" });
     let _ = app.emit(
         SERVER_EVENT,
         json!({ "action": action, "phase": "done", "how": how }),

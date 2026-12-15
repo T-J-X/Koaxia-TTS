@@ -55,12 +55,13 @@ $playerLogDir = if ($playerDir) { Join-Path $playerDir 'AppData\Local\KafkaTTS' 
 $bridgeLog = Join-Path $logDir 'bridge.log'   # as bridge/src/log.rs: this process's lines carry [PID]
 
 function Save-Result([string]$Result, [string]$Headline, [string]$Why, [string]$Fix) {
+    # The installer runs this as administrator: the files go into the players' folders only where no link leads
+    # elsewhere (common.ps1 Write-UserFile)
     try {
-        New-Item -ItemType Directory -Force -Path $logDir | Out-Null
         $json = [ordered]@{ at = (Get-Date).ToString('s'); result = $Result; headline = $Headline; why = $Why; fix = $Fix } | ConvertTo-Json
-        [IO.File]::WriteAllText((Join-Path $logDir 'last-test.json'), $json)
+        [void](Write-UserFile (Join-Path $logDir 'last-test.json') $json)
         if ($playerLogDir -and $playerLogDir -ne $logDir -and (Test-Path -LiteralPath $playerLogDir)) {
-            [IO.File]::WriteAllText((Join-Path $playerLogDir 'last-test.json'), $json)
+            [void](Write-UserFile (Join-Path $playerLogDir 'last-test.json') $json)
         }
     } catch { }
 }
@@ -409,7 +410,7 @@ if ($Interactive) {
             $trimmed = '|cffa335ee|Hitem:19019::::::::60:::::|h[Thunderfury, Blessed Blade of the Windseeker]|h|r, anyone need it?'
         } elseif ($trimmed -eq '4') {
             $guide = Join-Path $PSScriptRoot 'tutorial.html'
-            if (Test-Path -LiteralPath $guide) { Start-Process $guide }
+            if (Test-Path -LiteralPath $guide) { Open-AsUser $guide }
             else { Write-Host '  tutorial.html not found next to test-voice.ps1.' -ForegroundColor Yellow }
             continue
         }

@@ -113,9 +113,13 @@ fn open_link(url: String) -> Result<(), String> {
     open_in_browser(&url).map_err(|e| format!("the browser did not open: {e}"))
 }
 
+/// rundll32 by its full path in System32: a bare name would be looked for in the app's own folder first.
 #[cfg(windows)]
 pub(super) fn open_in_browser(url: &str) -> std::io::Result<()> {
-    hidden(std::process::Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", url])).spawn().map(drop)
+    let windows = std::env::var_os("SystemRoot").map(std::path::PathBuf::from).unwrap_or_else(|| r"C:\Windows".into());
+    hidden(std::process::Command::new(windows.join(r"System32\rundll32.exe")).args(["url.dll,FileProtocolHandler", url]))
+        .spawn()
+        .map(drop)
 }
 
 /// A process started with no console window of its own.

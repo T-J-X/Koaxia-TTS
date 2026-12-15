@@ -1836,7 +1836,7 @@ $xamlRaw = @'
               <!-- Reference & offload note -->
               <Border Style="{StaticResource KCard}" Padding="16,12"
                       Background="{DynamicResource ThemeGlass}" BorderBrush="{DynamicResource ThemeHairline}">
-                <TextBlock Text="Every model clones Kafka from the bundled clip (refs\kafka_ref_clean.wav). Only one model is loaded in VRAM at a time."
+                <TextBlock Text="Qwen3-TTS clones Kafka from the bundled clip (refs\kafka_ref_clean.wav), LuxTTS from its first 4.75 s (refs\kafka_ref_short.wav). Only one model is loaded in VRAM at a time."
                            Style="{StaticResource KTextMeta}" Foreground="{DynamicResource ThemeInkMuted}" TextWrapping="Wrap" LineHeight="16"/>
               </Border>
              </StackPanel>
@@ -3832,7 +3832,7 @@ function Format-HfNote($R) {
     if (Get-JsonProp $R 'gated') { return 'Needs a Hugging Face login, so True Kafka TTS cannot download it.' }
     switch ("$(Get-JsonProp $R 'runtime_support')") {
         'native_qwen'   { return 'Qwen3-TTS Base: clones Kafka from refs\kafka_ref_clean.wav.' }
-        'native_luxtts' { return 'LuxTTS: clones Kafka from refs\kafka_ref_clean.wav.' }
+        'native_luxtts' { return 'LuxTTS: clones Kafka from refs\kafka_ref_short.wav (4.75 s).' }
     }
     return 'Download only: it cannot clone Kafka from her reference clip.'
 }
