@@ -92,7 +92,7 @@ Each fix is re-checked here when it lands.
 | Bug 8 (browser keys and menu) | C8 | fix | Closed: #42 merged at `3e73427`. Browser keys off in both windows; no browser menu but in text fields (Cut, Copy, Paste). Live check 16 |
 | #34's shadow, corner check, idle check, conflict | C3, in #34 | fix | Closed: #34 merged (`ced0ca7` after the rewrite). The hairline is WPF's `#483EE6FF` exactly; the shadow is as close to WPF's as the 12 px margin allows (accepted); the corner check samples along each visible corner's curve; idle CPU transparent at most opaque plus one point |
 | #25's items | C4, before merge | fix | 57fdb43: the GPU tier's words when offline, a failed re-check resets rows, one Kafka Doctor launcher, the real port. "NVIDIA GPU" stays (accepted: the GPU voice is CUDA-only, as in WPF) |
-| C6's items | C6, in #36 | fix | #36 merged (`ddb4db3`). The updater re-audit (C8) found the banner line cut to half its words, a stale tooltip after Download update, Download re-enabled after 30 s (a second installer could race the first), no `CREATE_NEW_CONSOLE` for the update shell, a 45 s budget per phase not overall, and a tray check stuck if the page fails to boot: all fixed in #53, code checked, waiting to merge |
+| C6's items | C6, in #36 | fix | #36 merged (`ddb4db3`). The updater re-audit (C8) found the banner line cut to half its words, a stale tooltip after Download update, Download re-enabled after 30 s (a second installer could race the first), no `CREATE_NEW_CONSOLE` for the update shell, a 45 s budget per phase not overall, and a tray check stuck if the page fails to boot: all fixed in #53. Closed: #53 merged at `46dc69c` |
 | `PlayerName` default `Louie` | C3 | accepted change: no default ("Hi there", "You"); the HKLM fallback when HKCU is blank stays a gap to fix | Closed: #50 (`eb9fec7`), HKCU then HKLM, skipping blanks |
 | Remove's inline "Delete files?" | C5 | accepted if it is an explicit second click, reachable by keyboard and announced | #44: met |
 | Rest glow 0.35 and rim light 0.30 | C7 | accepted, with the owner's legibility change (threads 0.75 at rest) | - |
@@ -162,6 +162,12 @@ menu, C4's WoW and Health checks, an update started mid-line).
   window in the tray) and is withdrawn; step 1b now shows the window first. Still real and with C2 (#51): WebView2's
   document stays "visible" while the window is hidden, so only the page's own `wake(false)` stops it; #51 tells WebView2
   and suspends it.
+- 2026-12-15: C6's #53 (the updater re-audit's fixes) merged at `46dc69c`, C2's #51 (the hidden page suspended, the
+  window closed after its time in the tray) at `f120dfd`, C8's #42 at `3e73427` and #37 at `0157bc2`. Measured after
+  #51 (lifecycle steps 1b and 1c): shown, WebView2 0.82% CPU, 462 MB working set, 11 host calls in 10 s, one canvas;
+  hidden to the tray (suspended) 0.12% CPU, 429 MB; minimised (suspended) 0.00%, 308 MB; at rest once the window is
+  closed after its time in the tray, no WebView2 at all and the exe at 44 MB; reopened from rest, the window is on
+  screen in 0.5 s and the page up in 1.0 s.
 
 ## Detail by area
 
