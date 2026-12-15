@@ -163,41 +163,45 @@ pub fn clean_id(raw: &str) -> Option<String> {
 // it lists, in its order, with its own name, badge, tagline and sizes. A model the server adds shows up with no
 // change here.
 
-// ---- Only the kit's voices for now (owner, 2026-12-15, Alpha 0.13.1) --------------------------------------------
+// ---- Only the kit's voices, and LuxTTS, for now (owner, 2026-12-15, Alpha 0.13.1) ------------------------------
 
-/// The voice models the kit ships (`MODEL_REPO` in `tools/kit.py`), by id and repo: for now the only ones the tab
-/// lets the player use. Every other card stays in view with its Download or Use greyed out, and nothing fetches
-/// from Hugging Face: the search, Download and Use on a model outside the kit are refused by the app's commands
-/// too, so an edited page cannot run them. The server's API is unchanged.
-pub const KIT_MODELS: &[(&str, &str)] = &[("qwen-1.7b", "Qwen/Qwen3-TTS-12Hz-1.7B-Base")];
-/// The kit's voices only (the 0.13.1 rule); `false` brings Hugging Face back.
+/// The voice models the tab lets the player use for now, by id and repo: the one the kit ships (`MODEL_REPO` in
+/// `tools/kit.py`, Qwen3-TTS 1.7B) and LuxTTS (owner: "Allow LuxTTS too"), whose Download, Use and Remove all work.
+/// Every other card stays in view with its Download or Use greyed out, and nothing is searched on Hugging Face:
+/// the search, its downloads, and Use on another model are refused by the app's commands too, so an edited page
+/// cannot run them. Engines added by hand are allowed as well. The server's API is unchanged.
+pub const ALLOWED_MODELS: &[(&str, &str)] = &[
+    ("qwen-1.7b", "Qwen/Qwen3-TTS-12Hz-1.7B-Base"),
+    ("luxtts", "YatharthS/LuxTTS"),
+];
+/// Only the allowed voices (the 0.13.1 rule); `false` brings Hugging Face back.
 pub const PACK_ONLY: bool = true;
 /// What a greyed-out control says.
 pub const PACK_ONLY_TIP: &str = "Coming later: only the voices in the kit for now";
 
-/// Whether a model of the server's list (`id`, `repo`) is one the kit ships, or an engine added by hand.
-pub fn in_kit(m: &Value) -> bool {
+/// Whether a model of the server's list (`id`, `repo`) is one of [`ALLOWED_MODELS`], or an engine added by hand.
+pub fn allowed_model(m: &Value) -> bool {
     let (id, repo) = (text(m.get("id")), text(m.get("repo")));
     // An engine added by hand (`server/engines/<id>`, listed with the repo `engines/<id>`) is on this PC already,
     // as the kit's server folder holds it: nothing of it comes from Hugging Face.
     if repo.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("engines/")) {
         return true;
     }
-    KIT_MODELS
+    ALLOWED_MODELS
         .iter()
         .any(|(i, r)| i.eq_ignore_ascii_case(&id) || (!repo.is_empty() && r.eq_ignore_ascii_case(&repo)))
 }
 
-/// Whether the tab may switch to `id` (`POST /model`): always, unless only the kit's voices are allowed and `id`
-/// is not one of them, by the server's last list (`models`) or the kit's own ids.
+/// Whether the tab may switch to `id` (`POST /model`, which downloads it first when it is not there): always,
+/// unless only the allowed voices are, and `id` is not one of them by its id or by the server's last list.
 pub fn may_use(id: &str, models: Option<&Value>) -> bool {
-    if !PACK_ONLY || KIT_MODELS.iter().any(|(i, _)| i.eq_ignore_ascii_case(id)) {
+    if !PACK_ONLY || ALLOWED_MODELS.iter().any(|(i, _)| i.eq_ignore_ascii_case(id)) {
         return true;
     }
     models
         .and_then(Value::as_array)
         .and_then(|l| l.iter().find(|m| text(m.get("id")).eq_ignore_ascii_case(id)))
-        .is_some_and(in_kit)
+        .is_some_and(allowed_model)
 }
 
 /// The badges' colours as the XAML set them for the models it knew; any other model's badge is muted.
@@ -345,8 +349,8 @@ fn card(m: &Value) -> Card {
             });
         }
     }
-    // Not in the kit: DOWNLOAD and USE MODEL stay in view, greyed out (one already in use keeps saying so).
-    if PACK_ONLY && !in_kit(m) && matches!(card.state, CardState::Download | CardState::Installed) {
+    // Not allowed for now: DOWNLOAD and USE MODEL stay in view, greyed out (one already in use keeps saying so).
+    if PACK_ONLY && !allowed_model(m) && matches!(card.state, CardState::Download | CardState::Installed) {
         card.enabled = false;
         card.locked = true;
         card.button_tone = Tone::Muted;

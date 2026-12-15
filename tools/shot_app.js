@@ -576,8 +576,9 @@ async function main() {
   }
 
   // The Models tab's buttons pressed through the page, as a player would: the chips, Free VRAM (by keyboard),
-  // Remove (its two-step confirm, and no delete when the time runs out), and the cards outside the kit, which
-  // stay in view greyed out, keep the keyboard, show their hint and do nothing.
+  // Remove (its two-step confirm, and no delete when the time runs out), LuxTTS's Download (allowed, owner
+  // 0.13.1), and the cards not allowed for now, which stay in view greyed out, keep the keyboard, show their
+  // hint and do nothing.
   async function modelsActions(page, state, label) {
     if (state !== 'ready') return;
     const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
@@ -598,9 +599,9 @@ async function main() {
     await waitText('#memory-note', /VRAM freed/, 'Free VRAM');
     check(await focusedId() === 'btn-free-vram', `Free VRAM dropped the keyboard to ${await focusedId()}`);
 
-    // The cards outside the kit: greyed out, in the tab order with their hint, and pressing them sends nothing.
+    // The cards not allowed for now: greyed out, in the tab order with their hint, and pressing them sends nothing.
     const tip = 'Coming later: only the voices in the kit for now';
-    for (const id of ['qwen-0.6b', 'luxtts']) {
+    for (const id of ['qwen-0.6b']) {
       const act = `.model-card[data-id="${id}"] .model-act`;
       const b = await page.evaluate((sel) => {
         const el = document.querySelector(sel);
@@ -613,10 +614,12 @@ async function main() {
     }
     await page.waitForTimeout(300);
     check(!(await calls()).includes('model_use'), 'a greyed-out card called model_use');
-    const kit = await page.evaluate(() => document.querySelector('.model-card[data-id="qwen-1.7b"] .model-act').getAttribute('aria-disabled'));
-    check(kit === null, 'the kit\'s own model is greyed out');
+    for (const id of ['qwen-1.7b', 'luxtts']) {
+      const greyed = await page.evaluate((i) => document.querySelector(`.model-card[data-id="${i}"] .model-act`).getAttribute('aria-disabled'), id);
+      check(greyed === null, `${id}, an allowed model, is greyed out`);
+    }
 
-    // Remove still works on a downloaded model outside the kit (it frees disk; nothing is fetched).
+    // Remove on LuxTTS (it frees disk), then its Download, which is allowed.
     const remove = '.model-card[data-id="luxtts"] .model-remove';
     await page.focus(remove);
     await page.keyboard.press('Enter');
@@ -629,6 +632,11 @@ async function main() {
     await page.click(remove);
     await page.waitForFunction(() => window.__kafkaMock.calls.includes('model_remove'));
     await page.waitForFunction((s) => document.querySelector(s).hidden, remove).catch(() => problems.push(`[${label}] Remove still shows after deleting`));
+    const lux = '.model-card[data-id="luxtts"] .model-act';
+    await waitText(lux, /DOWNLOAD/, 'LuxTTS after Remove');
+    await page.click(lux);
+    await waitText(lux, /ACTIVE/, 'LuxTTS\'s Download');
+    check((await calls()).includes('model_use'), 'LuxTTS\'s Download sent nothing');
     await page.evaluate(() => document.querySelector('.model-cards').scrollIntoView({ block: 'start' }));
     await page.waitForTimeout(200);
     const shot = path.join(opts.out, 'ready-models-actions.png');

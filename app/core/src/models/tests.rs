@@ -282,12 +282,11 @@ fn cards_follow_the_server_list() {
         (42.0, "Downloading model.safetensors (1.0 of 2.4 GB)", Tone::Accent)
     );
 
-    // LuxTTS is downloaded but not in the kit (0.13.1): USE MODEL stays in view, greyed out; Remove still works.
+    // LuxTTS is allowed (owner, 0.13.1): USE MODEL works, and Remove.
     assert_eq!(
         (lux.state, lux.button.as_str(), lux.enabled, lux.locked, lux.button_tone),
-        (CardState::Installed, "USE MODEL", false, true, Tone::Muted)
+        (CardState::Installed, "USE MODEL", true, false, Tone::Hi)
     );
-    assert_eq!(lux.button_tip, PACK_ONLY_TIP);
     assert!(lux.can_delete);
     assert_eq!((lux.badge.as_str(), lux.badge_tone), ("ULTRA FAST", Tone::Ok));
 
@@ -973,17 +972,20 @@ fn the_note_says_selected_while_the_chosen_model_is_not_loaded() {
 // ---- Only the kit's voices (owner, 2026-12-15, Alpha 0.13.1) ----------------------------------------------------
 
 #[test]
-fn the_kit_models_are_the_kits() {
-    // KIT_MODELS is what tools/kit.py packs (MODEL_REPO), under the id models.py's CATALOG gives that repo.
+fn the_allowed_models_are_the_kits_and_luxtts() {
+    // The kit's own model (tools/kit.py MODEL_REPO) first, then LuxTTS (owner: "Allow LuxTTS too"), each under
+    // the id models.py's CATALOG gives its repo.
     let kit_py = include_str!("../../../../tools/kit.py").replace("\r\n", "\n");
-    let repo = kit_py
+    let kit_repo = kit_py
         .lines()
         .find_map(|l| l.strip_prefix("MODEL_REPO = \""))
         .unwrap()
         .trim_end_matches('"');
-    assert_eq!(KIT_MODELS.iter().map(|(_, r)| *r).collect::<Vec<_>>(), [repo]);
+    let ids: Vec<&str> = ALLOWED_MODELS.iter().map(|(i, _)| *i).collect();
+    assert_eq!(ids, ["qwen-1.7b", "luxtts"]);
+    assert_eq!(ALLOWED_MODELS[0].1, kit_repo);
     let models_py = SERVER_MODELS.replace("\r\n", "\n");
-    for (id, repo) in KIT_MODELS {
+    for (id, repo) in ALLOWED_MODELS {
         let spec = models_py
             .split("    ModelSpec(")
             .find(|b| b.contains(&format!("id=\"{id}\",")))
@@ -996,7 +998,7 @@ fn the_kit_models_are_the_kits() {
 }
 
 #[test]
-fn only_the_kits_voices_can_be_used() {
+fn only_the_allowed_voices_can_be_used() {
     const { assert!(PACK_ONLY) };
     let list = fixture()["models"]["models"].clone();
     let panel = models_panel(Some(&list));
@@ -1014,20 +1016,44 @@ fn only_the_kits_voices_can_be_used() {
         );
         assert_eq!(c.enabled, !active, "{}", c.button);
     }
-    // Every other card stays in view; a model in use keeps saying so.
+    // LuxTTS too: downloaded, not downloaded (DOWNLOAD works), in use.
     let mut lux = list[2].clone();
-    lux["active"] = json!(true);
-    let c = models_panel(Some(&json!([lux]))).cards.remove(0);
+    for (active, installed, button) in [
+        (false, true, "USE MODEL"),
+        (false, false, "DOWNLOAD"),
+        (true, true, "ACTIVE"),
+    ] {
+        lux["active"] = json!(active);
+        lux["installed"] = json!(installed);
+        let c = models_panel(Some(&json!([lux.clone()]))).cards.remove(0);
+        assert_eq!(
+            (c.button.as_str(), c.locked, c.enabled),
+            (button, false, !active),
+            "LuxTTS"
+        );
+    }
+    // Every other card stays in view, greyed out; one in use keeps saying so.
+    let mut half = list[1].clone();
+    half["downloading"] = json!(false);
+    let c = models_panel(Some(&json!([half.clone()]))).cards.remove(0);
+    assert_eq!(
+        (c.button.as_str(), c.locked, c.enabled, c.button_tip.as_str()),
+        ("DOWNLOAD", true, false, PACK_ONLY_TIP)
+    );
+    half["installed"] = json!(true);
+    half["active"] = json!(true);
+    let c = models_panel(Some(&json!([half]))).cards.remove(0);
     assert_eq!((c.button.as_str(), c.locked), ("ACTIVE", false));
     // An engine the server adds later is greyed out too (it would come from Hugging Face).
     let other = json!({"id": "sovits-v4", "name": "GPT-SoVITS v4", "repo": "someone/sovits", "installed": false});
     let c = models_panel(Some(&json!([other]))).cards.remove(0);
     assert!(c.locked && !c.enabled);
 
-    // What the commands allow: the kit's model by its id, by its repo in the list; nothing else.
+    // What the commands allow: the allowed models by id, or by repo in the list; nothing else.
     assert!(may_use("qwen-1.7b", None));
     assert!(may_use("QWEN-1.7B", Some(&list)));
-    assert!(!may_use("luxtts", Some(&list)));
+    assert!(may_use("luxtts", Some(&list)));
+    assert!(may_use("luxtts", None));
     assert!(!may_use("qwen-0.6b", None));
     assert!(!may_use("hf:Qwen/Qwen3-TTS-12Hz-0.6B-Base", Some(&list)));
     // An engine added by hand (server/engines/<id>) is local, so it stays usable.
