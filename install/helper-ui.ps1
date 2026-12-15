@@ -1095,7 +1095,7 @@ $xamlRaw = @'
             <Border x:Name="NavCapsule" Grid.Column="0" Height="36" CornerRadius="18" Padding="3" BorderThickness="1"
                     Background="{DynamicResource ThemeChip}" BorderBrush="{DynamicResource ThemeHairline}">
               <StackPanel Orientation="Horizontal">
-                <Button x:Name="TabVoiceBtn" Content="Voice" Style="{StaticResource SegTabBtn}" ToolTip="Voice Studio (Ctrl+1)"/>
+                <Button x:Name="TabVoiceBtn" Content="Voice" Style="{StaticResource SegTabBtn}" ToolTip="Voice (Ctrl+1)"/>
                 <Button x:Name="TabWowBtn" Content="WoW" Style="{StaticResource SegTabBtn}" ToolTip="WoW Setup (Ctrl+2)"/>
                 <Button x:Name="TabToolsBtn" Content="Health" Style="{StaticResource SegTabBtn}" ToolTip="Bridge &amp; Health (Ctrl+3)"/>
                 <Button x:Name="TabModelsBtn" Content="Models" Style="{StaticResource SegTabBtn}" ToolTip="Voice Model Swapper (Ctrl+4)"/>

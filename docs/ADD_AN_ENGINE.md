@@ -116,7 +116,7 @@ Make `server/engines/<id>/engine.json`. Copy `server/engines/tone/engine.json` a
   variable `KAFKA_TTS_ENABLE_ENGINES=tone` instead.)
 
 A broken `engine.json` is skipped with a line in `server.log` (`engine ... skipped: <why>`); it never stops the
-server. Restart the server after adding or changing one (**Restart** in the Health tab).
+server. Restart the server after adding or changing one (**Restart** at the top of the True Kafka TTS window, or **Restart server** in the tray menu).
 
 There is no list to edit anywhere else: `GET /models` lists every enabled engine after the curated models, and the
 Models and Health tabs draw whatever it lists.
@@ -126,7 +126,7 @@ Models and Health tabs draw whatever it lists.
 1. Open True Kafka TTS, go to **Models**. Your engine has a card. If it says DOWNLOAD instead of USE MODEL, a file
    in `required_files` is missing from `weights`.
 2. Press **USE MODEL**. The worker restarts on your engine; Piper speaks meanwhile.
-3. Run **Test Kafka Voice** (the tray menu, or `Test Kafka Voice.cmd` in the kit), or type a line in the **Voice**
+3. Choose **Test voice** in the tray menu (or run `Test Kafka Voice.cmd` in the kit), or type a line in the **Voice**
    tab. The **Health** tab names your engine (its `name`) once it is loaded.
 4. If it does not speak, read `%LOCALAPPDATA%\KafkaTTS\qwen.log` (the model worker's log, whatever the engine)
    and `server.log`: an exception in `load()` or `say()` is written there in full.

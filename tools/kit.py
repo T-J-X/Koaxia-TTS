@@ -805,7 +805,9 @@ def joiner_cmd(zip_name: str, parts: list[tuple[str, int]], zip_sha256: str, zip
 def release_notes(zip_name: str, parts: list[tuple[str, int]], zip_sha256: str, zip_size: int, version: str) -> str:
     join_gb = zip_size // 1024 ** 3 + 1
     rows = "\n".join(f"| `{p}` | {s / 1024 ** 3:.2f} GB |" for p, s in parts)
-    return f"""# True Kafka TTS kit {version}
+    number = version.lstrip("vV")
+    shown = f"Alpha {number}" if number.startswith("0.") else number  # docs/VERSIONING.md
+    return f"""# True Kafka TTS {shown}
 
 True Kafka TTS by TJX for World of Warcraft (Spoken Players Chat TTS), with everything it needs:
 Python, PyTorch, the Qwen3-TTS 1.7B voice model, Kafka's Piper CPU fallback and the Visual C++

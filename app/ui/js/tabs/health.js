@@ -19,7 +19,7 @@ const TIERS = [
   // card the frame's readout reads (DXGI); while either is unknown it says so plainly.
   { key: 'qwen', colour: 'green', title: "Kafka's voice (GPU)", text: "Kafka's neural voice on the GPU. Blue-violet ring.", model: true },
   { key: 'piper', colour: 'amber', title: 'Piper voice (CPU)', text: 'Piper speaks while Kafka warms up. Amber ring.' },
-  { key: 'wake', colour: 'red', title: 'Auto-wake', text: 'The Windows backup voice speaks while the server wakes. Red ring.' },
+  { key: 'wake', colour: 'red', title: 'Auto-wake', text: 'The Windows backup voice speaks while the TTS server wakes. Red ring.' },
 ];
 
 // The rows before the first answer (the WPF window's first words).
