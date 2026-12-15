@@ -173,6 +173,8 @@ pub struct ModelSpec {
     pub files: Vec<String>,
     /// The files that prove the local folder is complete.
     pub required_files: Vec<String>,
+    /// An engine added by hand (`server/engines/<folder>`, [`super::engines`]): its weights folder.
+    pub engine: Option<PathBuf>,
 }
 
 /// One row of [`CATALOG_TABLE`].
@@ -260,6 +262,7 @@ pub fn catalog() -> &'static [ModelSpec] {
                 speed_hint: e.speed_hint.into(),
                 files: strings(e.files),
                 required_files: strings(e.required_files),
+                engine: None,
             })
             .collect()
     })
@@ -1036,7 +1039,25 @@ pub struct ModelManager {
     state_file: PathBuf,
     bundled_checkpoint: Option<PathBuf>,
     bundled_models_dir: Option<PathBuf>,
+    /// `<server>/engines` (the engines added by hand) and the log their warnings go to
+    /// ([`ModelManager::with_engines`]).
+    engines: Option<EngineSource>,
     shared: Arc<Shared>,
+}
+
+/// Where the engines added by hand are (`<server>/engines`), and the log a skipped one is reported to.
+#[derive(Clone)]
+struct EngineSource {
+    dir: PathBuf,
+    log: Arc<super::log::Log>,
+}
+
+impl fmt::Debug for EngineSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EngineSource")
+            .field("dir", &self.dir)
+            .finish_non_exhaustive()
+    }
 }
 
 /// `size` of the file at `path` when it is a file.
@@ -1137,11 +1158,71 @@ impl ModelManager {
             state_file: state_dir.join("active-model.json"),
             bundled_checkpoint,
             bundled_models_dir,
+            engines: None,
             shared: Arc::default(),
         };
         let active = mm.load_active_id();
         mm.lock().active_id = active;
         mm
+    }
+
+    /// Lists the enabled engines in `dir` (`<server>/engines`) after the catalog, as `models.py` does with
+    /// `server/engines`; the active model is read again, since it may be one of them.
+    pub fn with_engines(mut self, dir: &Path, log: Arc<super::log::Log>) -> Self {
+        self.engines = Some(EngineSource {
+            dir: dir.to_path_buf(),
+            log,
+        });
+        let active = self.load_active_id();
+        self.lock().active_id = active;
+        self
+    }
+
+    /// The enabled engines as models (`engine_specs` in models.py), read again on every call.
+    pub fn engine_specs(&self) -> Vec<ModelSpec> {
+        let Some(src) = &self.engines else {
+            return Vec::new();
+        };
+        super::engines::enabled_engines(&src.dir, &mut |why| src.log.warning(&why))
+            .into_iter()
+            .map(|e| {
+                let folder = e
+                    .folder
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                ModelSpec {
+                    backend: e.id.clone(),
+                    id: e.id,
+                    name: e.name,
+                    badge: e.badge,
+                    tagline: e.tagline,
+                    repo: format!("engines/{folder}"),
+                    folder_name: format!("engines--{folder}"),
+                    size_gb: e.size_gb,
+                    vram_gb: e.vram_gb,
+                    speed_hint: e.speed_hint,
+                    files: Vec::new(),
+                    required_files: e.required_files,
+                    engine: Some(e.weights),
+                }
+            })
+            .collect()
+    }
+
+    /// `catalog()` in models.py: the curated models, then the enabled engines.
+    pub fn listed(&self) -> Vec<ModelSpec> {
+        catalog()
+            .iter()
+            .cloned()
+            .chain(self.engine_specs())
+            .collect()
+    }
+
+    /// `get_spec` in models.py: a catalog model or an enabled engine, by id (trimmed, any case).
+    fn listed_spec(&self, model_id: &str) -> Option<ModelSpec> {
+        let raw = model_id.trim().to_lowercase();
+        get_spec(&raw).or_else(|| self.engine_specs().into_iter().find(|m| m.id == raw))
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -1201,13 +1282,14 @@ impl ModelManager {
             files: lux.map(|l| l.files.clone()).unwrap_or_default(),
             required_files: lux
                 .map_or_else(|| vec!["config.json".into()], |l| l.required_files.clone()),
+            engine: None,
         })
     }
 
     /// A catalog id, or `hf:<owner>/<repo>` (a catalog repository resolves to its catalog spec).
     pub fn resolve_spec_by_id(&self, model_id: &str) -> Option<ModelSpec> {
         let raw = model_id.trim();
-        if let Some(spec) = get_spec(raw) {
+        if let Some(spec) = self.listed_spec(raw) {
             return Some(spec);
         }
         let prefix = raw.get(..3)?;
@@ -1227,7 +1309,7 @@ impl ModelManager {
             && matches!(data, Json::Object(_))
         {
             let raw_mid = py_str_or_empty(data.get("model_id")).trim().to_string();
-            if let Some(spec) = get_spec(&raw_mid)
+            if let Some(spec) = self.listed_spec(&raw_mid)
                 && self.resolve_path(&spec).is_some()
             {
                 return spec.id;
@@ -1265,6 +1347,14 @@ impl ModelManager {
     /// The folder `spec` is completely installed in (the bundled checkpoint, the kit's models folder, then the
     /// user's), or `None`.
     pub fn resolve_path(&self, spec: &ModelSpec) -> Option<PathBuf> {
+        if let Some(weights) = &spec.engine {
+            let installed = weights.is_dir()
+                && spec
+                    .required_files
+                    .iter()
+                    .all(|f| weights.join(f).is_file());
+            return installed.then(|| weights.clone());
+        }
         if spec.id == "qwen-1.7b"
             && let Some(ckpt) = &self.bundled_checkpoint
             && folder_complete(ckpt, spec)
@@ -1286,7 +1376,7 @@ impl ModelManager {
         let Some(local) = self.resolve_path(spec) else {
             return (false, format!("model {} is not installed yet", spec.id));
         };
-        if spec.backend == "luxtts" {
+        if spec.backend == "luxtts" || spec.engine.is_some() {
             return (true, String::new());
         }
         let Some(cfg) = read_config_json(&local) else {
@@ -1477,7 +1567,7 @@ impl ModelManager {
                 st.active_id.clone(),
             )
         };
-        catalog()
+        self.listed()
             .iter()
             .map(|spec| {
                 let installed = self.resolve_path(spec).is_some();
@@ -1519,7 +1609,9 @@ impl ModelManager {
                     )
                     .with(
                         "can_delete",
-                        spec.id != active && self.user_folder(spec).is_dir(),
+                        spec.id != active
+                            && spec.engine.is_none()
+                            && self.user_folder(spec).is_dir(),
                     )
             })
             .collect()
@@ -1530,6 +1622,15 @@ impl ModelManager {
         let Some(spec) = self.resolve_spec_by_id(model_id) else {
             return (false, format!("unknown model '{model_id}'"));
         };
+        if spec.engine.is_some() {
+            return (
+                false,
+                format!(
+                    "{} is an engine added by hand: remove its folder (server/engines) yourself",
+                    spec.name
+                ),
+            );
+        }
         {
             let st = self.lock();
             let id_l = spec.id.to_lowercase();
@@ -1574,6 +1675,16 @@ impl ModelManager {
     /// Starts downloading a catalog model (from `/model`): `(started or already running, message)`. When it is
     /// complete, `on_ready` gets its spec (in the download thread).
     pub fn start_download(&self, spec: ModelSpec, on_ready: Option<OnReady>) -> (bool, String) {
+        if spec.engine.is_some() {
+            return (
+                false,
+                format!(
+                    "{} is an engine added by hand: put its model files in its folder (docs/ADD_AN_ENGINE.md); \
+                     nothing is downloaded",
+                    spec.name
+                ),
+            );
+        }
         {
             let mut st = self.lock();
             if let Some(dl) = &st.downloading_id {

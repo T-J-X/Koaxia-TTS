@@ -172,7 +172,7 @@ pub fn parse_iso8601(text: &str) -> Option<f64> {
         let off = &off[1..];
         let (oh, om) = match off.split_once(':') {
             Some((h, m)) => (num(h, 2)?, num(m, 2)?),
-            None if off.len() == 4 => (num(&off[..2], 2)?, num(&off[2..], 2)?),
+            None if off.len() == 4 => (num(off.get(..2)?, 2)?, num(off.get(2..)?, 2)?),
             None => (num(off, 2)?, 0),
         };
         if oh > 23 || om > 59 {
@@ -284,6 +284,9 @@ mod tests {
         assert_eq!(parse_iso8601("2023-02-29T00:00:00Z"), None);
         assert_eq!(parse_iso8601("9999999999999999999-01-01T00:00:00Z"), None);
         assert_eq!(parse_iso8601("2026-01-01T00:00:00+99:00"), None);
+        // A four-byte offset that is not four ASCII digits is no time, not a panic (GitHub's data reaches this)
+        assert_eq!(parse_iso8601("2026-01-01T00:00+a\u{e9}1"), None);
+        assert_eq!(parse_iso8601("2026-01-01T00:00:00+\u{e9}\u{e9}"), None);
     }
 
     #[test]

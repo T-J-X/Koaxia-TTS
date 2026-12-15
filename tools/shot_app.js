@@ -302,10 +302,14 @@ async function main() {
     await page.waitForFunction(() => window.__kafkaMock.calls.filter((c) => c === 'check_updates').length >= 3);
     b = await banner();
     if (b.state !== 'ready') problems.push(`[${label}] a check by hand on the stable channel: ${JSON.stringify(b)}`);
-    await page.click('#update-download');
+    // By keyboard: the button disables itself, and the keyboard stays in the banner (not on <body>)
+    await page.focus('#update-download');
+    await page.keyboard.press('Enter');
     const started = await page.waitForFunction(() => window.__kafkaMock.windowActions.includes('download_update') &&
       document.getElementById('update-download').disabled, null, { timeout: 5000 }).then(() => true, () => false);
     if (!started) problems.push(`[${label}] Download update did not call download_update and rest its button`);
+    const focused = await page.evaluate(() => document.activeElement && document.activeElement.id);
+    if (focused !== 'update-channel') problems.push(`[${label}] after Download update the keyboard went to ${focused || 'the page'}`);
     b = await banner();
     const said = await page.evaluate(() => ({ title: document.getElementById('update-title').textContent,
       desc: document.getElementById('update-desc').textContent,
@@ -320,6 +324,14 @@ async function main() {
     await page.waitForTimeout(300);
     if (!(await page.evaluate(() => document.getElementById('update-download').disabled))) {
       problems.push(`[${label}] Download update can start a second installer`);
+    }
+    // A check on its own (the 30-minute timer) does not offer Download again while the update starts
+    await page.evaluate(() => window.__kafkaUpdateCheck(false));
+    await page.waitForTimeout(200);
+    const still = await page.evaluate(() => ({ disabled: document.getElementById('update-download').disabled,
+      title: document.getElementById('update-title').textContent }));
+    if (!still.disabled || still.title !== 'Update starting') {
+      problems.push(`[${label}] a check on its own offered Download again while the update starts: ${JSON.stringify(still)}`);
     }
     await page.click('#btn-update');
     const back = await page.waitForFunction(() => !document.getElementById('update-download').disabled &&

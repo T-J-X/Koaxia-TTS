@@ -2,7 +2,8 @@
 
 Cluster R4 of "After phase 2: everything in Rust that can be" (`docs/PHASE2_PLAN.md`), and `docs/RUST_PLAN.md`
 section 5. LuxTTS today is `server/kafkatts/luxtts.py`: a distilled 4-step ZipVoice (`server/kafkatts/zipvoice_arch/`)
-and a 24 kHz Vocos head, cloning from `refs/kafka_ref_clean.wav` and its transcript, with phonemes from piper's
+and a 24 kHz Vocos head, cloning from `refs/kafka_ref_short.wav` (4.75 s; the 9.5 s `refs/kafka_ref_clean.wav` until
+2026-12-14) and its transcript, with phonemes from piper's
 bundled espeak-ng. R4 runs the same model in Rust, with no Python in the speaking path, behind a switch. Nothing
 here changes the Python worker or the default engine.
 
@@ -91,8 +92,8 @@ What the numbers say:
   Python in the speaking path, about 0.5 GB less RAM, and ONNX Runtime's GPU providers.
 - The reference prompt dominates: every one of the 4 steps runs the decoder over prompt plus line, and the Kafka
   clip is 9.5 s (892 frames). One step over 1251 frames takes about 1.2 s here; with a 4.5 s clip, about 0.57 s.
-  **A 4 to 5 s reference clip would roughly halve CPU time.** That changes the voice asset, so it is the owner's
-  call, after a listen.
+  **A 4 to 5 s reference clip would roughly halve CPU time.** The owner chose one (2026-12-14): see "The 4.75 s
+  clip" below.
 - int8 is not a drop-in: dynamic int8 drifts far (mel-cepstral distortion 18 dB, correlation 0.93; per-channel
   MatMul-only 12.5 dB and 0.976) for a small gain in speed. The engine supports it (`--int8`), off by default;
   whether it sounds as good is for a listen.
@@ -133,7 +134,7 @@ R1 calls, behind its own switch (the ServerEngine switch, default `python`; an `
    `lux-say` and the tests. Requests carry ids; a line that is not the
    answer (the helper keeps its stdout for answers, so this means a broken helper) or no answer in 10 s ends
    the helper and every later call fails: start a new `ProcessPhonemizer`, and the line meanwhile goes to Piper.
-3. Load (on activate or first line): `LuxEngine::load_with_text(folder, ref_wav, <refs/kafka_ref_clean.txt>,
+3. Load (on activate or first line): `LuxEngine::load_with_text(folder, ref_wav, <refs/kafka_ref_short.txt>,
    &mut phonemizer, &EngineOptions { provider: Provider::Auto, .. })`. An empty transcript is an error: the
    model times every line from the clip's frames per phoneme, so the Python backend's "Hello." stand-in would
    mistime it. Its
@@ -153,12 +154,34 @@ the exe covers any DirectX 12 GPU and the CPU (the engine loads `onnxruntime.dll
 dependencies, `DirectML.dll` among them, come from its own folder and not System32; one ONNX Runtime per process, so switching builds takes a restart); the kit's Python already carries the CPU build (piper depends on
 `onnxruntime`), which `ORT_DYLIB_PATH` can point at.
 
+## The 4.75 s clip (2026-12-14)
+
+LuxTTS now clones from `refs/kafka_ref_short.wav`: the first 4.75 s of the 9.5 s clip, cut in the pause after
+"work", with its transcript `refs/kafka_ref_short.txt` ("Before I joined the Stellaron Hunters, the nature of my
+work"). Python (`short_reference` in `server/kafkatts/luxtts.py`, used by the worker for LuxTTS only) and Rust
+(`lux-say`, the export tool, the parity test) both use it; Qwen3-TTS keeps the 9.5 s clip. Parity holds with it
+(Linux: mel 6.6e-6, audio 2.9e-4; Windows: mel 7.6e-6, audio 3.0e-4).
+
+The same line, warm, median of 5, both clips on the same runner in the same `lux` run (PR #56):
+
+| Runner, engine | 9.5 s clip (before) | 4.75 s clip (after) | Change |
+| :-- | :-- | :-- | :-- |
+| Linux, Rust fp32 | 2.64 s (3.82 s of audio, RTF 0.69) | 1.56 s (3.55 s of audio, RTF 0.44) | 41 % less |
+| Linux, Python PyTorch CPU (2 threads) | 5.00 s (RTF 1.31) | 2.95 s (RTF 0.83) | 41 % less |
+| Windows, Rust fp32 | 6.21 s (RTF 1.63) | 3.88 s (RTF 1.09) | 38 % less |
+| Linux, Rust int8 | | 1.40 s (RTF 0.39) | |
+
+Less than half, not half: the line itself stays (359 of the 1251 frames before), and the take is a little shorter
+(the model paces the line from the clip's frames per phoneme). Load time is unchanged. Whether Kafka sounds as
+like herself from the shorter clip is the owner's listen.
+
 ## What is left (owner, on the RTX PC)
 
 - GPU latency and VRAM: `lux-say --provider directml --bench 10` (and `--provider cuda` with a CUDA build of ONNX
   Runtime) against `python tools/bench_luxtts.py --device cuda:0`: Python is about 300 ms a line and 530 MB.
 - A listen: the `lux-samples-linux` and `lux-samples-windows` artifacts (Python, Rust fp32, Rust int8 of one line),
   and the same on the GPU, where the noise is drawn differently and only a listen can compare.
-- Whether to record a shorter reference clip (about 4 to 5 s) for twice the CPU speed.
+- A listen to LuxTTS with the 4.75 s clip (`refs/kafka_ref_short.wav`); a recording of your own of 4 to 5 s, under
+  the same names with its exact transcript, replaces it.
 - That unloading frees VRAM as the Python worker's unload does (Task Manager's dedicated GPU memory before and
   after).
