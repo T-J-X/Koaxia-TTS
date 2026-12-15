@@ -149,8 +149,11 @@ mod sys {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
         let powershell = windows.join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
         std::process::Command::new(powershell)
             .args(update::update_args(channel))
+            .creation_flags(CREATE_NEW_CONSOLE)
             .spawn()
             .map(drop)
     }

@@ -11,7 +11,6 @@
 import { call, errorText, listen } from './api.js';
 
 const $ = (id) => document.getElementById(id);
-const DOWNLOAD_REST_MS = 30 * 1000;
 
 let channel = 'alpha';
 let checking = null;     // the banner while a check by hand runs
@@ -21,6 +20,7 @@ let dismissed = null;    // the tag whose banner was closed
 let running = null;      // the check under way (a promise)
 let manualAgain = false; // a check by hand asked for while one on its own ran
 let lastCheck = 0;
+let downloading = false; // Download update was started: its button rests until a check by hand says again
 let timer = 0;
 let awake = document.visibilityState === 'visible';
 
@@ -53,7 +53,18 @@ function apply(view) {
     $('update-ready-dot').hidden = !available;
     $('btn-update').title = view.tooltip;
   }
-  if (view.banner) showBanner(view.banner);
+  if (view.banner) {
+    showBanner(view.banner);
+    // A banner from a new check offers Download again (an update that failed can be started once more).
+    if (downloading) setDownloading(false);
+  }
+}
+
+/** Download update has started: the banner says so (its title and line, the tooltip with them) and its button
+ * rests, so that a second installer cannot race the first, until a check by hand shows the banner again. */
+function setDownloading(on) {
+  downloading = on;
+  $('update-download').disabled = on;
 }
 
 /** One check. manual: asked for by hand (it shows "checking" at once, and always says how it went). */
@@ -118,17 +129,19 @@ function wire() {
   });
 
   $('update-download').addEventListener('click', async () => {
-    const button = $('update-download');
-    if (button.disabled) return;
-    // The banner stays ready, as in the WPF app, so a failed update can be started again; the button rests at once
-    // (before the call) and for a moment after, so that a double click does not start two.
-    button.disabled = true;
+    if (downloading) return;
+    setDownloading(true);   // at once, before the call: a double click does not start two
     try {
       await call('download_update');
-      $('update-desc').textContent = 'The update runs in its own window, and closes this app when it installs.';
-      setTimeout(() => { button.disabled = false; }, DOWNLOAD_REST_MS);
+      // Still the ready banner (green, as in the WPF app), saying what happens now; a check by hand brings Download
+      // back if the update did not go through.
+      showBanner({
+        state: 'ready',
+        title: 'Update starting',
+        desc: 'The update runs in its own window, and closes this app when it installs.',
+      });
     } catch (err) {
-      button.disabled = false;
+      setDownloading(false);
       showBanner({ state: 'failed', title: 'Update did not start', desc: errorText(err) });
     }
   });

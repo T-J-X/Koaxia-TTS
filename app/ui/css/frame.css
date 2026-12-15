@@ -248,7 +248,8 @@ body.is-starting-server .state-dot { background: var(--state-amber); box-shadow:
 .update-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--tone); }
 .update-text { flex: 1; min-width: 0; }
 .update-title { color: var(--tone); }
-.update-desc { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Two lines, so the WPF sentence ("You have ... keeps your voice model and settings.") is read whole. */
+.update-desc { color: var(--text); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .update-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 .update-banner:not([data-state="ready"]) #update-download { display: none; }
 
