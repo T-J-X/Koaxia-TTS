@@ -1,6 +1,10 @@
-TRUE KAFKA TTS BY TJX - FOR WORLD OF WARCRAFT - READ ME FIRST
-=============================================================
+KOAXIA TTS BY TJX - FOR WORLD OF WARCRAFT - READ ME FIRST
+=========================================================
 GitHub: https://github.com/T-J-X/True-Kafka-TTS
+Koaxia TTS is the new name of True Kafka TTS. Its program file
+(True Kafka TTS.exe), Start menu entry, install folder, settings and the
+voice "Spoken Players Kafka" keep their old names, so WoW and updates keep
+working.
 Release channel: Alpha. Versions are 0.x.y and show as "Alpha 0.x.y"; this
 kit's exact version is in kit-version.txt (release tag kit-v0.x.y).
 
@@ -59,14 +63,14 @@ INSTALL
    anyway". Click Yes when Windows asks for administrator rights.
    A blue window then does everything by itself, with no questions (do not
    click inside it while it works: on Windows 10 that pauses it):
-   - closes True Kafka TTS if it is open, and removes what an earlier Kafka
+   - closes Koaxia TTS if it is open, and removes what an earlier Kafka
      kit left (see UPDATING below; your voice models, name and lexicon stay),
    - sets up its own Python and PyTorch from the kit (no download),
    - copies the Kafka voice model from the kit,
    - signs the voice so WoW will use it (WoW ignores unsigned voices),
    - installs the voice "Spoken Players Kafka" (it replaces the voicepack's
      Kafka and keeps that one as a backup voice),
-   - adds the True Kafka TTS app, which starts hidden in the tray when you
+   - adds the Koaxia TTS app, which starts hidden in the tray when you
      log in (bottom right of the taskbar, a round "K") and starts the TTS
      server (it loads Kafka's voice before you start WoW),
    - checks that WoW can use the voice: signed, trusted, registered where
@@ -87,9 +91,9 @@ INSTALL
    Install Kafka again: that is always safe.
 
 
-TRUE KAFKA TTS AND ITS TRAY ICON
---------------------------------
-True Kafka TTS (True Kafka TTS.exe) is one app: its window and the round "K"
+KOAXIA TTS AND ITS TRAY ICON
+----------------------------
+Koaxia TTS (True Kafka TTS.exe) is one app: its window and the round "K"
 tray icon next to the clock are the same program. Since Alpha 0.13.0 it is a
 native program (its window is drawn by Microsoft Edge WebView2) instead of
 the old PowerShell window; same tabs, same look. Left-click the tray icon
@@ -106,11 +110,11 @@ hidden):
                 hover over it or right-click it to see why.
 Right-click it for the menu: Open, Test voice, Start (or Restart) TTS
 server, Free VRAM now, Check for updates, Run Kafka Doctor, Open logs
-folder, Quit True Kafka TTS.
+folder, Quit Koaxia TTS.
 
-Quit closes True Kafka TTS AND stops the TTS server and the model:
+Quit closes Koaxia TTS AND stops the TTS server and the model:
 nothing stays in Task Manager and the graphics memory is freed. Until you
-open True Kafka TTS again nothing starts the server, so WoW uses the backup
+open Koaxia TTS again nothing starts the server, so WoW uses the backup
 voice. If WoW is running, it asks first (tick "Don't ask again" to skip that).
 
 UPDATES: the app checks for a new kit when it starts, every 30 minutes while
@@ -140,7 +144,7 @@ TRY IT WITHOUT THE GAME
    checks everything, starts the server if it is down, and saves
    KafkaDoctor.txt on the desktop: send that file if it still does not work.
 
-   For a full check of what WoW does with the voice, open True Kafka TTS,
+   For a full check of what WoW does with the voice, open Koaxia TTS,
    Health tab, and click Simulate WoW. Or open PowerShell and paste:
 
    powershell -ExecutionPolicy Bypass -File "C:\Program Files\KafkaTTS\simulate-wow.ps1"
@@ -186,11 +190,11 @@ Double-click "Kafka Doctor" on the desktop first. It names what is wrong,
 starts the server if it is down, and saves KafkaDoctor.txt on the desktop. The logs are in
 %LOCALAPPDATA%\KafkaTTS (paste that into the Explorer address bar):
 server.log has one line per chat line, bridge.log shows what WoW asked for,
-and app.log is True Kafka TTS's own.
+and app.log is Koaxia TTS's own.
 
-- True Kafka TTS does not open its window: the PC lacks Microsoft Edge
+- Koaxia TTS does not open its window: the PC lacks Microsoft Edge
   WebView2. The voice in WoW still works. Install it from
-  https://go.microsoft.com/fwlink/p/?LinkId=2124703 and open True Kafka TTS
+  https://go.microsoft.com/fwlink/p/?LinkId=2124703 and open Koaxia TTS
   again.
 - Voice missing from the list in WoW: restart WoW (it reads the voice list at
   start), or run "Install Kafka" again.
@@ -199,8 +203,8 @@ and app.log is True Kafka TTS's own.
 - Piper voice instead of the real one: her model is loading or failed. The
   tray icon says which; wait for it to turn blue-violet, or run Kafka Doctor.
 - Windows backup voice instead of Kafka: the TTS server is not running (or you
-  quit True Kafka TTS). Open True Kafka TTS from the Start menu, or
-  right-click the tray icon > Start TTS server. server.log says why.
+  quit Koaxia TTS). Open it from the Start menu (Kafka voice > True Kafka
+  TTS), or right-click the tray icon > Start TTS server. server.log says why.
 - Voice missing in WoW even after restarting it: run Kafka Doctor. It also
   finds the registry key some game tools add (HKEY_CURRENT_USER\Software\Wine)
   that makes WoW hide every Windows voice, and offers to remove it.
