@@ -1,6 +1,7 @@
 //! The app's identity in the taskbar (AppUserModelID) and the tray icon's balloon: shown with
 //! `Shell_NotifyIconW(NIM_MODIFY, NIF_INFO)` on the icon the tray library made, and a click on it heard by
-//! subclassing that icon's window (the library does not report balloon clicks).
+//! subclassing that icon's window (the library does not report balloon clicks); and a plain message box for
+//! when the app has no window to say it in.
 
 use std::ffi::c_void;
 
@@ -100,6 +101,24 @@ unsafe extern "system" fn subclass(
     }
     // SAFETY: the next handler in the chain gets the message unchanged.
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
+
+/// A warning box of its own, on top (no window of the app's is needed: the window may be what failed). It
+/// waits until the player closes it, so call it off the main thread.
+pub fn warn_box(title: &str, text: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW,
+    };
+    let (title, text) = (wide(title), wide(text));
+    // SAFETY: both strings are NUL-terminated UTF-16 that outlive the call; no owner window.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST,
+        );
+    }
 }
 
 #[cfg(test)]

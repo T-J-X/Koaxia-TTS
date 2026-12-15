@@ -8,7 +8,7 @@
 // Only a check by hand says "up to date" or "failed"; a check on its own shows only an update, and not one whose
 // banner was dismissed.
 
-import { call, errorText, listen } from './api.js';
+import { call, errorText, inApp, listen } from './api.js';
 
 // What to do after a failed check or download start.
 const NEXT = 'Check your internet connection, then press the update button (the down arrow) to try again.';
@@ -62,13 +62,16 @@ function showChannel(info) {
   if (!available) $('btn-update').title = info.tooltip;
 }
 
-function apply(view) {
+/** What a check found. While an update is starting, only a check by hand may show a banner (and so offer Download
+ * again): a check on its own seconds later must not, or a second press would start a second installer. */
+function apply(view, manual) {
   // A check that could not read GitHub keeps what an earlier one found (the dot and its tooltip), as the WPF app.
   if (!view.failed) {
     available = view.available || null;
     $('update-ready-dot').hidden = !available;
     $('btn-update').title = view.tooltip;
   }
+  if (downloading && !manual) return;
   if (view.banner) {
     showBanner(view.banner);
     // A banner from a new check offers Download again (an update that failed can be started once more).
@@ -80,7 +83,10 @@ function apply(view) {
  * rests, so that a second installer cannot race the first, until a check by hand shows the banner again. */
 function setDownloading(on) {
   downloading = on;
-  $('update-download').disabled = on;
+  const button = $('update-download');
+  // A disabled button loses the keyboard to <body>: the update button next door takes it first.
+  if (on && document.activeElement === button) $('update-channel').focus();
+  button.disabled = on;
 }
 
 /** One check. manual: asked for by hand (it shows "checking" at once, and always says how it went). */
@@ -96,7 +102,7 @@ export function check(manual = false) {
   }
   lastCheck = Date.now();
   running = call('check_updates', { manual, dismissed })
-    .then(apply)
+    .then((view) => apply(view, manual))
     .catch((err) => {
       console.warn('check_updates', err);
       if (manual) showBanner({ state: 'failed', title: 'Update check failed', desc: `${errorText(err)} ${NEXT}` });
@@ -187,3 +193,6 @@ async function start() {
   }
   if (awake) check(false);
 }
+
+// Previews only (tools/shot_app.js): a check on its own, as the 30-minute timer runs it.
+if (!inApp) window.__kafkaUpdateCheck = check;
