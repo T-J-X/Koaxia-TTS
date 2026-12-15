@@ -965,7 +965,14 @@ $xamlRaw = @'
       <Setter Property="Control.Template">
         <Setter.Value>
           <ControlTemplate>
-            <Border Margin="-3" CornerRadius="999" BorderBrush="#4FB2FF" BorderThickness="2" SnapsToDevicePixels="True"/>
+            <Grid Margin="-3">
+              <Grid.RowDefinitions>
+                <RowDefinition/>
+                <RowDefinition/>
+              </Grid.RowDefinitions>
+              <Border x:Name="half"/>
+              <Border Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" BorderBrush="#4FB2FF" BorderThickness="2" SnapsToDevicePixels="True"/>
+            </Grid>
           </ControlTemplate>
         </Setter.Value>
       </Setter>
@@ -1000,14 +1007,20 @@ $xamlRaw = @'
               <Grid.RenderTransform>
                 <ScaleTransform ScaleX="1" ScaleY="1"/>
               </Grid.RenderTransform>
-              <Border Margin="14,16,14,-6" CornerRadius="999" Background="#73000000" IsHitTestVisible="False">
+              <Grid.RowDefinitions>
+                <RowDefinition/>
+                <RowDefinition/>
+              </Grid.RowDefinitions>
+              <!-- Half the button's height: the pill's corner radius (a larger radius would make WPF draw an ellipse) -->
+              <Border x:Name="half" IsHitTestVisible="False"/>
+              <Border Margin="14,16,14,-6" Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" Background="#73000000" IsHitTestVisible="False">
                 <Border.Effect>
                   <BlurEffect Radius="16" RenderingBias="Performance"/>
                 </Border.Effect>
               </Border>
-              <Border CornerRadius="999" Background="#4D0A0C20"/>
-              <Border CornerRadius="999" Background="#0FFFFFFF"/>
-              <Border CornerRadius="999">
+              <Border Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" Background="#4D0A0C20"/>
+              <Border Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" Background="#0FFFFFFF"/>
+              <Border Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}">
                 <Border.Background>
                   <LinearGradientBrush StartPoint="0,0.25" EndPoint="1,0.75">
                     <GradientStop Color="#758C56F6" Offset="0"/>
@@ -1015,7 +1028,7 @@ $xamlRaw = @'
                   </LinearGradientBrush>
                 </Border.Background>
               </Border>
-              <Border CornerRadius="999" IsHitTestVisible="False">
+              <Border Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" IsHitTestVisible="False">
                 <Border.Background>
                   <RadialGradientBrush Center="0.3,-0.3" GradientOrigin="0.3,-0.3" RadiusX="1.1" RadiusY="1.6">
                     <GradientStop Color="#38FFFFFF" Offset="0"/>
@@ -1023,7 +1036,7 @@ $xamlRaw = @'
                   </RadialGradientBrush>
                 </Border.Background>
               </Border>
-              <Border CornerRadius="999" IsHitTestVisible="False">
+              <Border Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" IsHitTestVisible="False">
                 <Border.Background>
                   <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                     <GradientStop Color="#33FFFFFF" Offset="0"/>
@@ -1033,8 +1046,8 @@ $xamlRaw = @'
                   </LinearGradientBrush>
                 </Border.Background>
               </Border>
-              <Border x:Name="hov" CornerRadius="999" Background="#FFFFFF" Opacity="0" IsHitTestVisible="False"/>
-              <Border x:Name="rim" CornerRadius="999" BorderThickness="1.2" Opacity="0.8" IsHitTestVisible="False">
+              <Border x:Name="hov" Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" Background="#FFFFFF" Opacity="0" IsHitTestVisible="False"/>
+              <Border x:Name="rim" Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" BorderThickness="1.2" Opacity="0.8" IsHitTestVisible="False">
                 <Border.BorderBrush>
                   <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
                     <GradientStop Color="#FFFFFFFF" Offset="0"/>
@@ -1046,7 +1059,7 @@ $xamlRaw = @'
                   </LinearGradientBrush>
                 </Border.BorderBrush>
               </Border>
-              <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center">
+              <ContentPresenter Grid.RowSpan="2" Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center">
                 <ContentPresenter.Effect>
                   <DropShadowEffect Color="#04041A" BlurRadius="6" ShadowDepth="1" Direction="270" Opacity="0.7"/>
                 </ContentPresenter.Effect>
@@ -1115,8 +1128,14 @@ $xamlRaw = @'
               <Grid.RenderTransform>
                 <ScaleTransform ScaleX="1" ScaleY="1"/>
               </Grid.RenderTransform>
-              <Border CornerRadius="999" Background="#700A0C20"/>
-              <Border CornerRadius="999">
+              <Grid.RowDefinitions>
+                <RowDefinition/>
+                <RowDefinition/>
+              </Grid.RowDefinitions>
+              <!-- Half the button's height: the pill's corner radius (a larger radius would make WPF draw an ellipse) -->
+              <Border x:Name="half" IsHitTestVisible="False"/>
+              <Border Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" Background="#700A0C20"/>
+              <Border Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}">
                 <Border.Background>
                   <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                     <GradientStop Color="#1FFFFFFF" Offset="0"/>
@@ -1125,8 +1144,8 @@ $xamlRaw = @'
                   </LinearGradientBrush>
                 </Border.Background>
               </Border>
-              <Border x:Name="hov" CornerRadius="999" Background="#FFFFFF" Opacity="0" IsHitTestVisible="False"/>
-              <Border x:Name="rim" CornerRadius="999" BorderThickness="1.2" Opacity="0.6" IsHitTestVisible="False">
+              <Border x:Name="hov" Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" Background="#FFFFFF" Opacity="0" IsHitTestVisible="False"/>
+              <Border x:Name="rim" Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" BorderThickness="1.2" Opacity="0.6" IsHitTestVisible="False">
                 <Border.BorderBrush>
                   <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
                     <GradientStop Color="#FFFFFFFF" Offset="0"/>
@@ -1138,7 +1157,7 @@ $xamlRaw = @'
                   </LinearGradientBrush>
                 </Border.BorderBrush>
               </Border>
-              <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <ContentPresenter Grid.RowSpan="2" Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Grid>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
@@ -1197,8 +1216,14 @@ $xamlRaw = @'
         <Setter.Value>
           <ControlTemplate TargetType="Button">
             <Grid x:Name="root" Background="Transparent">
-              <Border x:Name="hov" CornerRadius="999" Background="#FFFFFF" Opacity="0" BorderBrush="#FFFFFF" BorderThickness="0"/>
-              <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <Grid.RowDefinitions>
+                <RowDefinition/>
+                <RowDefinition/>
+              </Grid.RowDefinitions>
+              <!-- Half the button's height: the pill's corner radius (a larger radius would make WPF draw an ellipse) -->
+              <Border x:Name="half" IsHitTestVisible="False"/>
+              <Border x:Name="hov" Grid.RowSpan="2" CornerRadius="{Binding ActualHeight, ElementName=half}" Background="#FFFFFF" Opacity="0"/>
+              <ContentPresenter Grid.RowSpan="2" Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Grid>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
