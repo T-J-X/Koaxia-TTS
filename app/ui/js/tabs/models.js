@@ -6,9 +6,10 @@
 // (kafka_app_core::models); this module draws what it gets, says what it is doing while a call is out, and asks
 // again when the frame's status says something changed.
 //
-// It reads the server only while the tab is open and the window can be seen: the cards on each frame status
-// (every 3.5 s), every 1.2 s while a model downloads; voice settings every 20 s, this PC every 60 s. F5 reads it
-// all again.
+// It reads the server only while the tab is open and the window can be seen: the cards when the frame's status
+// (every 3.5 s) says the server, the model in use or a download changed, else every 20 s (the server answers
+// GET /models with a fresh GPU check, nvidia-smi or a CIM query, so not on every status), and every 1.2 s while
+// a model downloads; voice settings every 20 s, this PC every 60 s. F5 reads it all again.
 
 import { call, errorText, listen } from '../api.js';
 import { poke as pokeStats } from '../sysstats.js';
@@ -18,6 +19,7 @@ export const title = 'Models';
 
 const DOT = '·';
 const DL_POLL_MS = 1200;
+const CARDS_EVERY_MS = 20000;
 const SETTINGS_EVERY_MS = 20000;
 const HARDWARE_EVERY_MS = 60000;
 const CONFIRM_MS = 4000;
@@ -49,6 +51,8 @@ let settingsAt = 0;
 let saveGen = 0;           // counts stability and idle saves: a settings read from before one is dropped
 let hardwareAt = 0;
 let fastTimer = 0;
+let cardsKey = null;       // cardsKeyOf the /health the cards were last read with
+let cardsAt = 0;
 let lastStats = null;
 const inflight = new Set();
 let cardSerial = 0;          // DOM ids for the cards' names (model ids may hold any character)
@@ -175,7 +179,7 @@ export function mount(panel, frameApi) {
 
   // Voice stability and memory.
   el.stabilityNow = make('p', { class: 'k-meta tone-accent', id: 'stability-now', role: 'status', text: 'Checking...' });
-  el.stabilityHint = make('p', { class: 'k-meta tone-muted settings-hint', id: 'stability-hint', role: 'status', text: 'Qwen models only. A change reloads the voice; Piper speaks until it is back.' });
+  el.stabilityHint = make('p', { class: 'k-meta tone-muted settings-hint', id: 'stability-hint', role: 'status', text: 'Qwen3-TTS models only. A change reloads the voice; Piper speaks until it is back.' });
   el.memoryNote = make('p', { class: 'k-meta tone-accent', id: 'memory-note', role: 'status', text: 'Checking...' });
   el.freeVram = make('button', { type: 'button', class: 'btn btn-sm btn-ghost btn-caps', id: 'btn-free-vram', text: 'Free VRAM now', title: 'Unload the voice model now. The next line loads it again.' });
   el.stabilityRow = chipRow(STABILITY, 'Voice stability', 'stability');
@@ -219,6 +223,14 @@ export function mount(panel, frameApi) {
   panel.append(make('h2', { class: 'sr-only', text: title }), head, live, el.cardList, settings, hf, reference);
 
   el.cardList.addEventListener('click', onCardClick);
+  // Esc takes back "Delete files?" at once (as its few seconds running out would), and the note comes back.
+  el.cardList.addEventListener('keydown', (e) => {
+    const button = e.target.closest('.model-remove');
+    if (e.key !== 'Escape' || !button || !confirming.has(button.dataset.id)) return;
+    e.preventDefault();
+    resetRemove(button.dataset.id, button);
+    readCards();
+  });
   settings.addEventListener('click', onSettingsClick);
   el.freeVram.addEventListener('click', freeVram);
   el.search.addEventListener('click', search);
@@ -264,8 +276,14 @@ function onStatus(next) {
   online = Boolean(next);
   activeId = (next && next.model_id) || '';
   if (!shown || !awake) return;
-  readCards();
+  if (cardsKeyOf(next) !== cardsKey || Date.now() - cardsAt > CARDS_EVERY_MS) readCards();
   readExtras(false);
+}
+
+/** What in /health says the cards may have changed: the server up or down, the model in use, a download and
+ *  its progress. Anything else (a model folder added or removed by hand) waits for CARDS_EVERY_MS or F5. */
+function cardsKeyOf(h) {
+  return h ? `${h.model_id || ''}\n${JSON.stringify(h.downloading_model || null)}` : 'offline';
 }
 
 function refreshAll(force) {
@@ -279,7 +297,7 @@ function readExtras(force) {
   const now = Date.now();
   if (health !== undefined && !online) {
     hardwareAt = 0;   // read the PC as soon as the server answers (Request-Hardware runs only while online)
-    setText(el.hardware, 'This PC: start the server to check it');
+    setText(el.hardware, 'This PC: start the TTS server to check it');
   } else if (online && (force || now - hardwareAt > HARDWARE_EVERY_MS)) {
     hardwareAt = now;
     once('hardware', async () => setText(el.hardware, await call('hardware_line').catch((err) => errorText(err))));
@@ -303,6 +321,8 @@ function readExtras(force) {
 
 async function readCards() {
   await once('cards', async () => {
+    cardsKey = cardsKeyOf(health);   // (here: a read already out is from before this status)
+    cardsAt = Date.now();
     try {
       drawCards(await call('models_panel'));
     } catch (err) {
@@ -344,7 +364,7 @@ function drawLive() {
   setText(el.gpuName, g ? g.name : 'No GPU counters');
   if (stats.gpu_error) setTip(el.gpuName, stats.gpu_error);
   else if (el.gpuName.title || el.gpuName.dataset.tip) { el.gpuName.removeAttribute('title'); delete el.gpuName.dataset.tip; }
-  const m = known ? stats.model : { state: 'checking', text: 'checking', detail: 'Checking the server...' };
+  const m = known ? stats.model : { state: 'checking', text: 'checking', detail: 'Checking the TTS server...' };
   el.modelDot.dataset.state = m.state;
   setText(el.modelName, m.text);
   setText(el.modelDetail, m.detail);
@@ -366,12 +386,13 @@ function drawCards(panel) {
     el.cardList.replaceChildren(...ids.map(card));
     if (had != null) {
       const c = el.cards.get(had) || el.cards.values().next().value;
-      if (c) queueMicrotask(() => (c.act.disabled ? c.root.querySelector('button:not(:disabled):not([hidden])') || el.freeVram : c.act).focus());
+      if (c) queueMicrotask(() => (c.act.disabled ? nextFocus(c) : c.act).focus());
     }
   }
   for (const m of panel.cards) {
     const c = el.cards.get(m.id);
     if (!c) continue;
+    const keyed = document.activeElement === c.act;
     c.root.dataset.state = m.state;
     setText(c.name, m.name);
     setText(c.badge, m.badge);
@@ -393,7 +414,14 @@ function drawCards(panel) {
       c.track.setAttribute('aria-label', `${m.name} download`);
       setLine(c.progText, m.progress, 'k-meta progress-text');
     }
+    // A button that turns off (Download done, now Active) would drop the keyboard to the page: move it on.
+    if (keyed && c.act.disabled) nextFocus(c).focus();
   }
+}
+
+/** Where the keyboard goes when a card's main button is off: the card's other button, or Free VRAM. */
+function nextFocus(c) {
+  return c.root.querySelector('button:not(:disabled):not([hidden])') || el.freeVram;
 }
 
 function cardName(id) {
@@ -466,8 +494,8 @@ function drawSettings(view) {
     setPressed(el.stabilityRow, null);
     setPressed(el.idleRow, null);
     if (!online) {
-      setLine(el.stabilityNow, { text: 'Server offline', tone: 'muted' }, 'k-meta');
-      setLine(el.memoryNote, { text: 'Server offline', tone: 'muted' }, 'k-meta');
+      setLine(el.stabilityNow, { text: 'TTS server offline', tone: 'muted' }, 'k-meta');
+      setLine(el.memoryNote, { text: 'TTS server offline', tone: 'muted' }, 'k-meta');
     }
     return;
   }

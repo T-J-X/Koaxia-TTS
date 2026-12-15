@@ -241,8 +241,8 @@ Section 'server_console.log (what libraries printed, and where a crash happened,
 Tail (Join-Path $logs 'server_console.log') 30
 Section "qwen_console.log (what the real voice's libraries printed, and where it crashed, last lines)"
 Tail (Join-Path $logs 'qwen_console.log') 30
-Section 'tray.log (last lines)'
-Tail (Join-Path $logs 'tray.log') 10
+Section 'app.log (True Kafka TTS, last lines)'
+Tail (Join-Path $logs 'app.log') 20
 
 Section 'Result'
 if ($problems.Count -eq 0) {

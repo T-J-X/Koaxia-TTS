@@ -103,7 +103,7 @@ pub fn live_status(health: Option<&Value>, port: u16, who: &str) -> LiveStatus {
 
     let mut colour = StateColour::Red;
     let mut state = "offline".to_string();
-    let mut state_line = format!("Server offline (port {port})");
+    let mut state_line = format!("TTS server offline (port {port})");
     let mut qwen_lines = "0".to_string();
     let mut piper_lines = "0".to_string();
 
@@ -152,9 +152,9 @@ pub fn live_status(health: Option<&Value>, port: u16, who: &str) -> LiveStatus {
         } else {
             let err = match h.get("error").filter(|v| truthy(v)) {
                 Some(e) => text(Some(e)),
-                None => "Server error".into(),
+                None => "warming up".into(),
             };
-            state_line = format!("Server issue: {err}");
+            state_line = format!("TTS server issue: {err}");
         }
     }
 
@@ -198,7 +198,7 @@ pub fn speaker(health: Option<&Value>) -> Speaker {
     if text(h.get("state")).eq_ignore_ascii_case("ready") {
         let engine = match h.get("model_name").filter(|v| truthy(v)) {
             Some(name) => text(Some(name)),
-            None => "Qwen3-TTS 1.7B".into(),
+            None => DEFAULT_MODEL_NAME.into(),
         };
         return Speaker {
             engine,
@@ -436,7 +436,7 @@ pub fn tray_tip(colour: StateColour, health: Option<&Value>) -> String {
             if health.is_none() {
                 "the TTS server is off"
             } else {
-                "the voice has a problem"
+                "the TTS server has a problem"
             }
         }
         StateColour::Grey => "checking",
@@ -535,7 +535,7 @@ mod tests {
         let s = live_status(None, 41729, WHO);
         assert_eq!(s.colour, StateColour::Red);
         assert_eq!(s.state, "offline");
-        assert_eq!(s.state_line, "Server offline (port 41729)");
+        assert_eq!(s.state_line, "TTS server offline (port 41729)");
         assert_eq!(s.stats_line, "Qwen 0  \u{b7}  Piper 0");
         assert_eq!(s.server_button, "Start");
         assert!(!s.online);
@@ -654,16 +654,16 @@ mod tests {
     fn error_with_no_voice_is_red() {
         let s = status(json!({"state": "error", "error": "no GPU", "voice": "none"}));
         assert_eq!(s.colour, StateColour::Red);
-        assert_eq!(s.state_line, "Server issue: no GPU");
+        assert_eq!(s.state_line, "TTS server issue: no GPU");
         assert_eq!(s.server_button, "Restart");
-        assert_eq!(s.tray_tip, "True Kafka TTS: the voice has a problem");
+        assert_eq!(s.tray_tip, "True Kafka TTS: the TTS server has a problem");
         assert_eq!(
             s.greeting,
             "Hi Player, the TTS server is not running yet. It needs attention (no GPU)."
         );
 
         let s = status(json!({"state": "starting", "voice": "none"}));
-        assert_eq!(s.state_line, "Server issue: Server error");
+        assert_eq!(s.state_line, "TTS server issue: warming up");
         assert_eq!(
             s.greeting,
             "Hi Player, the TTS server is not running yet. It needs attention (warming up)."

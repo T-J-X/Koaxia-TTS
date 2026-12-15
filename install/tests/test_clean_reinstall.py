@@ -299,3 +299,15 @@ def test_the_elevated_installer_treats_what_a_user_can_write_as_data():
         src = text(rel)
         assert not re.search(r"Start-Process \$(g|guide)\b", src), rel
     assert "Start-Process (Join-Path $PSScriptRoot 'tutorial.html')" not in ui
+
+
+def test_an_update_keeps_the_players_name_and_there_is_no_built_in_one():
+    """An update run without -PlayerName (get-kafka.ps1, Install.cmd in a console) keeps the saved name instead of
+    writing a default over it; with none saved the name stays empty and Kafka says "Hi there" (owner, 14 Dec)."""
+    keep = INSTALL.index("if (-not $PSBoundParameters.ContainsKey('PlayerName'))")
+    assert keep < INSTALL.index("$PlayerName = Get-CleanPlayerName $PlayerName")
+    assert keep < INSTALL.index("-Name 'PlayerName' -Value $PlayerName")
+    body = INSTALL[keep:INSTALL.index("$PlayerName = Get-CleanPlayerName $PlayerName")]
+    assert "Get-RegValue 'HKCU:\\SOFTWARE\\KafkaTTS' 'PlayerName'" in body and "Get-RegValue $SettingsKey 'PlayerName'" in body
+    for rel in ("install/install.ps1", "install/installer-ui.ps1", "install/test-voice.ps1"):
+        assert "'Louie'" not in text(rel) and 'Text="Louie"' not in text(rel), rel

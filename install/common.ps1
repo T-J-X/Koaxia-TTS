@@ -224,7 +224,7 @@ function Show-ArchitecturePreview {
         '                |  * strips {sp:N}, tracks spmap & spwho boss lines'
         '                |  * Authenticode signed (private key deleted)'
         '                |'
-        '                +--> HTTP 127.0.0.1:41729 (Local Supervisor)'
+        '                +--> HTTP 127.0.0.1:41729 (TTS server)'
         '                       |-- [GREEN] Qwen3-TTS 1.7B GPU (~150 ms)'
         '                       |-- [AMBER] Kafka Piper ONNX CPU (~75 ms)'
         '                       +-- [RED]   Windows backup (auto-wakes)'
