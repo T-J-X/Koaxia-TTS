@@ -9,9 +9,9 @@ name: lux
 on:
   push:
     branches: [main]
-    paths: ["app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/export_luxtts_onnx.py", "tools/bench_luxtts.py", "tools/compare_wavs.py", "tools/tests/test_export_luxtts_onnx.py", "server/kafkatts/luxtts.py", "server/kafkatts/zipvoice_arch/**", "server/kafkatts/phonemize_stdio.py", "refs/**", ".github/workflows/lux.yml"]
+    paths: ["app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/export_luxtts_onnx.py", "tools/bench_luxtts.py", "tools/compare_wavs.py", "tools/tests/test_export_luxtts_onnx.py", "server/kafkatts/luxtts.py", "server/kafkatts/zipvoice_arch/**", "server/kafkatts/phonemize_stdio.py", "server/kafkatts/clauses.py", "tools/lux_stream_check.py", "refs/**", ".github/workflows/lux.yml"]
   pull_request:
-    paths: ["app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/export_luxtts_onnx.py", "tools/bench_luxtts.py", "tools/compare_wavs.py", "tools/tests/test_export_luxtts_onnx.py", "server/kafkatts/luxtts.py", "server/kafkatts/zipvoice_arch/**", "server/kafkatts/phonemize_stdio.py", "refs/**", ".github/workflows/lux.yml"]
+    paths: ["app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/export_luxtts_onnx.py", "tools/bench_luxtts.py", "tools/compare_wavs.py", "tools/tests/test_export_luxtts_onnx.py", "server/kafkatts/luxtts.py", "server/kafkatts/zipvoice_arch/**", "server/kafkatts/phonemize_stdio.py", "server/kafkatts/clauses.py", "tools/lux_stream_check.py", "refs/**", ".github/workflows/lux.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -90,6 +90,14 @@ jobs:
             echo '```'; cat "$RUNNER_TEMP/export.txt" "$RUNNER_TEMP/parity.txt" | grep -E '_err|parity:' ; echo '```'
             for f in rust-linux rust-linux-int8 python-linux rust-linux-full-clip python-linux-full-clip compare-rust compare-int8; do echo "- $f: \`$(cat "$S/$f.json")\`"; done
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Clause streaming (LuxStream) against whole sentences, short clip, CPU
+        run: |
+          python tools/lux_stream_check.py --checkpoint ~/lux-weights --out "$RUNNER_TEMP/lux-stream" | tail -1
+          { echo "### LuxTTS clause streaming, CPU, $(nproc) vCPUs"; cat "$RUNNER_TEMP/lux-stream/summary.md"; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lux-stream-linux
+          path: ${{ runner.temp }}/lux-stream
       - uses: actions/upload-artifact@v7
         with:
           name: lux-samples-linux

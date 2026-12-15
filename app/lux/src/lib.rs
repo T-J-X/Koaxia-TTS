@@ -11,6 +11,7 @@
 //! The hook for the supervisor: [`LuxEngine::load_with_text`] once (and drop it to unload), then
 //! [`LuxEngine::say`] per line, which returns 24 kHz mono `f32` samples; [`onnx_status`] for `GET /models`.
 
+pub mod clauses;
 pub mod config;
 pub mod dsp;
 pub mod engine;

@@ -441,7 +441,8 @@ pub fn tray_tip(colour: StateColour, health: Option<&Value>) -> String {
         }
         StateColour::Grey => "checking",
     };
-    truncate_chars(&format!("True Kafka TTS: {state}"), 63)
+    let tip = format!("True Kafka TTS: {state}");
+    truncate_chars(&tip, crate::tray::MAX_TIP_CHARS)
 }
 
 /// The seconds in "... starting it again in 40 s" (`-match 'starting it again in (\d+)\s*s'`, any case).

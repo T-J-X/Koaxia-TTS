@@ -147,3 +147,69 @@ fn matches_pytorch() {
         "audio differs by {audio_err} / {audio_err2}"
     );
 }
+
+/// Phonemes from a map (the fixture's, made by the helper's rule).
+struct MapPhonemizer(std::collections::HashMap<String, String>);
+
+impl kafka_lux::Phonemizer for MapPhonemizer {
+    fn phonemize(&mut self, text: &str) -> kafka_lux::Result<String> {
+        self.0
+            .get(text)
+            .cloned()
+            .ok_or_else(|| kafka_lux::Error::Phonemizer(format!("no phonemes for {text:?}")))
+    }
+}
+
+#[test]
+fn streams_as_python_does() {
+    let Some((fx, onnx)) = setup() else { return };
+    let meta: Value = serde_json::from_slice(&std::fs::read(fx.join("fixture.json")).unwrap()).unwrap();
+    let stream = &meta["stream"];
+    let text = stream["text"].as_str().unwrap();
+    let map = stream["phonemes"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string()))
+        .collect();
+    let mut phonemizer = MapPhonemizer(map);
+    let opts = EngineOptions {
+        provider: Provider::Cpu,
+        ..EngineOptions::default()
+    };
+    let ref_wav = repo().join("refs/kafka_ref_short.wav");
+    let ref_phonemes = meta["ref_phonemes"].as_str().unwrap();
+    let mut engine = LuxEngine::load(&onnx, &ref_wav, ref_phonemes, &opts).unwrap();
+    engine.force_streaming(true);
+    let mut pieces: Vec<Vec<f32>> = Vec::new();
+    let said = engine
+        .say_streaming(text, &mut phonemizer, 1.0, 0.0, &mut |w| pieces.push(w.to_vec()))
+        .unwrap();
+    assert_eq!(said.clauses, 2);
+    let want_pieces: Vec<usize> = stream["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n.as_u64().unwrap() as usize)
+        .collect();
+    assert_eq!(pieces.iter().map(Vec::len).collect::<Vec<_>>(), want_pieces);
+    let audio: Vec<f32> = pieces.concat();
+    let err = max_err(&audio, &f32s(&fx, "stream_audio"));
+    println!(
+        "stream parity: audio {err:.2e}, first audio {:?} of {:?}",
+        said.first_audio, said.elapsed
+    );
+    assert!(err < 1e-2, "streamed audio differs by {err}");
+    // Off, the same line is made whole.
+    let mut whole = EngineOptions {
+        provider: Provider::Cpu,
+        ..EngineOptions::default()
+    };
+    whole.stream = false;
+    let mut engine = LuxEngine::load(&onnx, &ref_wav, ref_phonemes, &whole).unwrap();
+    engine.force_streaming(true);
+    let said = engine
+        .say_streaming(text, &mut phonemizer, 1.0, 0.0, &mut |_| {})
+        .unwrap();
+    assert_eq!(said.clauses, 1);
+}
