@@ -28,6 +28,8 @@ log = logging.getLogger("kafkatts")
 HF_REPO_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 WEIGHT_EXTENSIONS = (".safetensors", ".bin", ".pt", ".pth", ".onnx")
 DISK_HEADROOM_BYTES = 512 * 1024 * 1024  # 512 MB safety buffer before downloading
+# Where search, model details and files come from (the tests point it at a stand-in server).
+HF_ENDPOINT = "https://huggingface.co"
 
 
 class DownloadCancelled(RuntimeError):
@@ -471,7 +473,7 @@ def search_hf_models(
     if clean_q:
         params.append(("search", clean_q))
     params.append(("full", "true"))
-    url = "https://huggingface.co/api/models?" + urllib.parse.urlencode(params)
+    url = HF_ENDPOINT + "/api/models?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={"User-Agent": "True-Kafka-TTS"})
     with urllib.request.urlopen(req, timeout=10) as resp:
         payload = json.loads(resp.read().decode("utf-8", "replace"))
@@ -825,7 +827,7 @@ class ModelManager:
             return True
 
     def _fetch_repo_plan(self, spec: ModelSpec) -> tuple[list[str], dict[str, int]]:
-        api_url = f"https://huggingface.co/api/models/{spec.repo}?blobs=true"
+        api_url = f"{HF_ENDPOINT}/api/models/{spec.repo}?blobs=true"
         req = urllib.request.Request(api_url, headers={"User-Agent": "True-Kafka-TTS"})
         try:
             with urllib.request.urlopen(req, timeout=10) as resp:
@@ -1047,7 +1049,7 @@ class ModelManager:
                         self._download_status = f"Verified {rel} ({idx}/{len(wanted)})"
                     continue
 
-                url = f"https://huggingface.co/{spec.repo}/resolve/main/{urllib.parse.quote(rel, safe='/')}"
+                url = f"{HF_ENDPOINT}/{spec.repo}/resolve/main/{urllib.parse.quote(rel, safe='/')}"
                 tmp = target.with_name(target.name + ".part")
                 with self.lock:
                     self._download_status = f"Downloading {rel} ({idx}/{len(wanted)})"

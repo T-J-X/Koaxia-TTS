@@ -512,4 +512,9 @@ async function boot() {
   });
 }
 
-boot().catch((err) => console.error('boot', err));
+boot().catch((err) => {
+  console.error('boot', err);
+  // The host keeps the tray's Check for updates until ui_ready: a page that failed part way still says it is up
+  // (with the error, which a smoke test reports as a failure) so nothing waits for it for good.
+  call('ui_ready', { report: { error: String((err && err.message) || err) } }).catch(() => {});
+});

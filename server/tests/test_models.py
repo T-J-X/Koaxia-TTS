@@ -2,20 +2,11 @@
 
 import http.client
 import json
-import sys
-import threading
 import time
 from pathlib import Path
 
 from kafkatts.models import CATALOG, ModelManager, get_spec
-from kafkatts.supervisor import (
-    PiperFallback,
-    Supervisor,
-    Worker,
-    make_supervisor_server,
-    replace_worker_model_args,
-)
-from kafkatts.textnorm import LexiconFile
+from kafkatts.supervisor import replace_worker_model_args
 
 
 def _make_fake_model(folder: Path, spec_id: str) -> Path:
@@ -70,82 +61,72 @@ def test_replace_worker_model_args():
     assert out[-4:] == ["--checkpoint", "new_lux", "--backend", "luxtts"]
 
 
-def test_supervisor_models_endpoints_and_hot_swap(tmp_path):
+def _health(port):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+    conn.request("GET", "/health")
+    h = json.loads(conn.getresponse().read().decode())
+    conn.close()
+    return h
+
+
+def test_supervisor_models_endpoints_and_hot_swap(tmp_path, supervisors):
     bundled = _make_fake_model(tmp_path / "bundled" / "Qwen--Qwen3-TTS-12Hz-1.7B-Base", "qwen-1.7b")
     state = tmp_path / "state"
     mm = ModelManager(state_dir=state, bundled_checkpoint=bundled)
     _make_fake_model(mm.user_folder(get_spec("luxtts")), "luxtts")
 
-    server_py = Path(__file__).resolve().parents[1] / "kafka_server.py"
-    lex = Path(__file__).resolve().parents[1] / "lexicon.txt"
-    cmd = [sys.executable, str(server_py), "--worker", "--stub", "--checkpoint", str(bundled), "--backend", "qwen",
-           "--log", str(tmp_path / "qwen.log")]
-    worker = Worker(cmd, cwd=str(server_py.parent))
-    sup = Supervisor(worker, PiperFallback(None), LexiconFile(lex), models=mm)
-    srv = make_supervisor_server(sup, "127.0.0.1", 0)
-    port = srv.server_address[1]
-    t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
-    t.start()
-    sup.start()
-    try:
-        # Wait for initial stub worker ready
-        deadline = time.monotonic() + 20.0
-        first_pid = None
-        while time.monotonic() < deadline:
-            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
-            conn.request("GET", "/health")
-            h = json.loads(conn.getresponse().read().decode())
-            conn.close()
-            if h.get("state") == "ready":
-                first_pid = (h.get("worker") or {}).get("pid")
-                assert h.get("model_id") == "qwen-1.7b"
-                break
-            time.sleep(0.2)
-        assert first_pid is not None
+    sup = supervisors(models=True, checkpoint=bundled, state_dir=state,
+                      worker=("--stub", "--checkpoint", str(bundled), "--backend", "qwen"))
+    port = sup.port
+    # Wait for initial stub worker ready
+    deadline = time.monotonic() + 20.0
+    first_pid = None
+    while time.monotonic() < deadline:
+        h = _health(port)
+        if h.get("state") == "ready":
+            first_pid = (h.get("worker") or {}).get("pid")
+            assert h.get("model_id") == "qwen-1.7b"
+            break
+        time.sleep(0.2)
+    assert first_pid is not None
 
-        # GET /models
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
-        conn.request("GET", "/models")
-        r = conn.getresponse()
-        assert r.status == 200
-        data = json.loads(r.read().decode())
-        conn.close()
-        assert data["active_id"] == "qwen-1.7b"
-        assert len(data["models"]) == len(CATALOG)
+    # GET /models
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+    conn.request("GET", "/models")
+    r = conn.getresponse()
+    assert r.status == 200
+    data = json.loads(r.read().decode())
+    conn.close()
+    assert data["active_id"] == "qwen-1.7b"
+    assert len(data["models"]) == len(CATALOG)
 
-        # POST /model -> hot-swap to luxtts: must offload old worker PID and start a new one
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-        body = json.dumps({"id": "luxtts"}).encode()
-        conn.request("POST", "/model", body=body, headers={"Content-Type": "application/json"})
-        r = conn.getresponse()
-        assert r.status == 200
-        res = json.loads(r.read().decode())
-        conn.close()
-        assert res["action"] == "switched"
-        assert "--backend" in worker.argv and "luxtts" in worker.argv
+    # POST /model -> hot-swap to luxtts: must offload old worker PID and start a new one
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    body = json.dumps({"id": "luxtts"}).encode()
+    conn.request("POST", "/model", body=body, headers={"Content-Type": "application/json"})
+    r = conn.getresponse()
+    assert r.status == 200
+    res = json.loads(r.read().decode())
+    conn.close()
+    assert res["action"] == "switched"
 
-        # Wait for replacement worker ready with a NEW PID
-        deadline = time.monotonic() + 20.0
-        new_pid = None
-        while time.monotonic() < deadline:
-            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
-            conn.request("GET", "/health")
-            h = json.loads(conn.getresponse().read().decode())
-            conn.close()
-            pid = (h.get("worker") or {}).get("pid")
-            if h.get("state") == "ready" and pid and pid != first_pid:
-                new_pid = pid
-                assert h.get("model_id") == "luxtts"
-                break
-            time.sleep(0.2)
-        assert new_pid is not None and new_pid != first_pid
-    finally:
-        sup.worker.stop()
-        srv.shutdown()
-        srv.server_close()
+    # Wait for replacement worker ready with a NEW PID
+    deadline = time.monotonic() + 20.0
+    new_pid = None
+    while time.monotonic() < deadline:
+        h = _health(port)
+        pid = (h.get("worker") or {}).get("pid")
+        if h.get("state") == "ready" and pid and pid != first_pid:
+            new_pid = pid
+            assert h.get("model_id") == "luxtts"
+            break
+        time.sleep(0.2)
+    assert new_pid is not None and new_pid != first_pid
+    argv = sup.worker_argv()
+    assert "--backend" in argv and "luxtts" in argv
 
 
-def test_hf_active_id_persistence_and_custom_voice_guard(tmp_path):
+def test_hf_active_id_persistence_and_custom_voice_guard(tmp_path, supervisors):
     bundled = _make_fake_model(tmp_path / "bundled" / "Qwen--Qwen3-TTS-12Hz-1.7B-Base", "qwen-1.7b")
     (bundled / "config.json").write_text(json.dumps({"model_type": "qwen3_tts", "tts_model_type": "base"}), encoding="utf-8")
     state = tmp_path / "state"
@@ -185,11 +166,30 @@ def test_hf_active_id_persistence_and_custom_voice_guard(tmp_path):
     ok_cv, err_cv = mm2.check_activatable(spec_cv)
     assert not ok_cv and "custom_voice" in err_cv
 
-    sup = Supervisor(Worker(["unused"]), PiperFallback(None), LexiconFile(Path(__file__).resolve().parents[1] / "lexicon.txt"), models=mm2)
-    status, payload = sup.select_model("hf:Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice")
+    sup = supervisors(models=True, checkpoint=bundled, state_dir=state, fake_worker="pass", start_worker=False)
+    status, payload = _post(sup.port, "/model", {"id": "hf:Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"})
     assert status == 400 and payload["ok"] is False and "custom_voice" in payload["error"]
-    assert mm2.active_id == "hf:SomeOrg/My-Qwen-Base"
+    assert _get(sup.port, "/models")["active_id"] == "hf:SomeOrg/My-Qwen-Base"
 
     # Delete non-active HF model succeeds
-    ok_del, _ = mm2.delete_model("hf:Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice")
-    assert ok_del and not hf_cv.exists()
+    status, payload = _post(sup.port, "/model/delete", {"id": "hf:Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"})
+    assert status == 200 and payload["ok"] is True and not hf_cv.exists()
+
+
+def _post(port, path, body):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        conn.request("POST", path, body=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+        r = conn.getresponse()
+        return r.status, json.loads(r.read().decode())
+    finally:
+        conn.close()
+
+
+def _get(port, path):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        conn.request("GET", path)
+        return json.loads(conn.getresponse().read().decode())
+    finally:
+        conn.close()
