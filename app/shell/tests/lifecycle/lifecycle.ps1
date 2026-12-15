@@ -478,6 +478,11 @@ try {
     $a = Start-App
     $s = Wait-Stub
     Remove-Item -LiteralPath $info -Force
+    # The page can still be loading when the stub answers: wait until it has the Tauri API and is told it is shown,
+    # as the other sections do, so the Restarts below do not race the page (it once failed on `__TAURI__` undefined).
+    Wait-Until {
+        (Invoke-Page 'index.html' "Boolean(window.__TAURI__ && window.__TAURI__.core) && window.__TAURI__.core.invoke('app_visibility')") -eq 'shown'
+    } 30 'the page is up and told it is shown (two Restarts)'
     $both = Invoke-Page 'index.html' "Promise.all([0, 1].map(() => window.__TAURI__.core.invoke('restart_server'))).then(v => JSON.stringify(v), e => 'ERROR ' + String(e))"
     Write-Host "two Restarts answered: $both"
     Assert-True ($both -notlike 'ERROR*') 'both Restarts answer'
