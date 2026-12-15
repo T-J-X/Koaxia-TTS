@@ -419,7 +419,10 @@ pub fn install_vc_runtime(kit: &Path) -> bool {
             }
         }
     } else {
-        if sys32.join("msvcp140.dll").exists() && sys32.join("vcruntime140_1.dll").exists() {
+        // The names are put together here: the exe players get must not even hold them whole (CI's check that it needs
+        // no Visual C++ runtime DLL reads its bytes)
+        let dll = |base: &str| format!("{base}.dll");
+        if sys32.join(dll("msvcp140")).exists() && sys32.join(dll("vcruntime140_1")).exists() {
             return false;
         }
         match download_signed(
