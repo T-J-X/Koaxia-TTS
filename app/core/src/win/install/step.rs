@@ -73,10 +73,7 @@ fn one(step: &str, a: &[String]) -> Result<String, String> {
                 .map(tf)
                 .map_err(|e| e.to_string())
         }
-        "move-earlier-folder" => Ok(format!(
-            "{:?}",
-            steps::move_earlier_folder(need(a, "--from")?, need(a, "--to")?)
-        )),
+        "move-earlier-folder" => Ok(tf(steps::move_earlier_folder(need(a, "--from")?, need(a, "--to")?))),
         "stop-app" => Ok(tf(procs::stop_app())),
         "remove-voice-registration" => {
             steps::remove_kit_voice_registration();

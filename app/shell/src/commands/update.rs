@@ -123,6 +123,11 @@ fn releases() -> Result<Value, String> {
 fn download_update() -> Result<(), String> {
     let channel = sys::channel();
     if sys::rust_installer() {
+        // One download at a time, whatever the page thinks (a reload resets its own flag)
+        static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if RUNNING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            return Err("an update is already downloading".into());
+        }
         host::log(&format!(
             "download update: the Rust installer on the {} channel",
             channel.as_str()
@@ -131,6 +136,7 @@ fn download_update() -> Result<(), String> {
             if let Err(e) = sys::run_rust_update(channel) {
                 host::log(&format!("download update stopped: {e}"));
             }
+            RUNNING.store(false, std::sync::atomic::Ordering::Release);
         });
         return Ok(());
     }

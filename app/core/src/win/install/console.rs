@@ -41,6 +41,11 @@ pub fn open(title: &str) {
             }
         }
     }
+}
+
+/// Starts the installer's log (once this installer holds the install mutex: a second start never wipes the running
+/// one's log). Its folder is made admin-only first.
+pub fn start_log() {
     let path = log_path();
     if let Some(dir) = path.parent()
         && super::sys::admin_data_folder(dir)
@@ -88,8 +93,11 @@ impl Tone {
     }
 }
 
-/// One line on the console and in the log.
+/// One line on the console and in the log. Control characters in it go (text from a server answer or a file must
+/// not drive the console).
 pub fn say(tone: Tone, text: &str) {
+    let clean: String = text.chars().filter(|c| !c.is_control() || *c == '\t').collect();
+    let text = clean.as_str();
     let mut out = std::io::stdout();
     let _ = if tone == Tone::Plain {
         writeln!(out, "{text}")

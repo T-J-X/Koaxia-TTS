@@ -15,14 +15,74 @@ use std::process::{Command, Stdio};
 
 use super::console::{self, Tone};
 use super::sys;
-use crate::install::rules::{self, PINS_PROBE, PYTHON_PROBE};
+use crate::install::rules::{self, PYTHON_PROBE};
 use crate::win::CREATE_NO_WINDOW;
+
+/// The environment every program the installer starts gets: nothing of the player's (their `PYTHONPATH`,
+/// `PYTHONHOME`, pip and curl settings, `%TEMP%`), only Windows' own folders, an admin-only `TEMP`, and pip told to
+/// read no config file, keep no cache and Python no user site-packages. The working folder is `System32`, never the
+/// kit's folder (Python puts its working folder first on `sys.path`). A finding of the R3 security review.
+pub fn hardened(exe: &Path) -> Command {
+    let windows = sys::windows_dir();
+    let sys32 = format!(r"{windows}\System32");
+    let tmp = temp_dir();
+    let mut c = Command::new(exe);
+    c.env_clear()
+        .env("SystemRoot", &windows)
+        .env("windir", &windows)
+        .env(
+            "SystemDrive",
+            crate::install::folder::path_root(&windows).trim_end_matches('\\'),
+        )
+        .env("PATH", format!(r"{sys32};{windows};{sys32}\Wbem"))
+        .env("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+        .env("ComSpec", format!(r"{sys32}\cmd.exe"))
+        .env("TEMP", &tmp)
+        .env("TMP", &tmp)
+        .env("PIP_CONFIG_FILE", "nul")
+        .env("PIP_NO_CACHE_DIR", "1")
+        .env("PIP_DISABLE_PIP_VERSION_CHECK", "1")
+        .env("PYTHONNOUSERSITE", "1")
+        .env("PYTHONIOENCODING", "utf-8")
+        // Hugging Face would cache under the profile, which is not set here: the admin-only TEMP instead
+        .env("HF_HOME", format!(r"{tmp}\hf"))
+        .env("XDG_CACHE_HOME", &tmp)
+        .current_dir(&sys32)
+        .stdin(Stdio::null());
+    for keep in [
+        "NUMBER_OF_PROCESSORS",
+        "PROCESSOR_ARCHITECTURE",
+        "ProgramData",
+        "ProgramFiles",
+        "ALLUSERSPROFILE",
+    ] {
+        if let Ok(v) = std::env::var(keep) {
+            c.env(keep, v);
+        }
+    }
+    c
+}
+
+/// The admin-only `%ProgramData%\KafkaTTS\tmp` the installer's programs use as `TEMP` (pip builds and unpacks there),
+/// made once; the system's `TEMP` when it cannot be made.
+fn temp_dir() -> String {
+    static DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let base = PathBuf::from(sys::program_data()).join("KafkaTTS");
+        let tmp = base.join("tmp");
+        if sys::admin_data_folder(&base) && sys::admin_data_folder(&tmp) {
+            tmp.display().to_string()
+        } else {
+            format!(r"{}\Temp", sys::windows_dir())
+        }
+    })
+    .clone()
+}
 
 /// Runs a program and returns its exit code and what it printed (stderr dropped), without a window.
 pub fn capture(exe: &Path, args: &[&str]) -> (i32, String) {
-    match Command::new(exe)
+    match hardened(exe)
         .args(args)
-        .stdin(Stdio::null())
         .stderr(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
         .output()
@@ -38,7 +98,7 @@ pub fn capture(exe: &Path, args: &[&str]) -> (i32, String) {
 /// Runs a program with its output on the installer's console; an error names `what` and the exit code
 /// (`Assert-Exit`).
 pub fn run_shown(exe: &Path, args: &[&str], what: &str) -> io::Result<()> {
-    let status = Command::new(exe).args(args).stdin(Stdio::null()).status()?;
+    let status = hardened(exe).args(args).status()?;
     if status.success() {
         Ok(())
     } else {
@@ -49,27 +109,47 @@ pub fn run_shown(exe: &Path, args: &[&str], what: &str) -> io::Result<()> {
     }
 }
 
-/// Whether only administrators (and SYSTEM, TrustedInstaller) could change the interpreter: the file itself, its
-/// folder and every folder above it.
+/// Whether only administrators (and SYSTEM, TrustedInstaller) could change the interpreter: the file, its folder and
+/// the folders Python loads code from (`Lib`, `Lib\site-packages`, `DLLs`) let no one else add or change anything,
+/// and no folder above can be renamed by anyone else.
 pub fn trusted_interpreter(exe: &Path) -> bool {
-    use crate::install::folder::{TRUSTED_SIDS, WRITE_RIGHTS, parent_is_safe};
+    use crate::install::folder::{TRUSTED_SIDS, WRITE_RIGHTS};
     let Some(dir) = exe.parent() else { return false };
     if !sys::no_link_on_way(exe) {
         return false;
     }
-    let file_ok = sys::security(exe).is_ok_and(|(owner, _, aces)| {
-        TRUSTED_SIDS.contains(&owner.as_str())
-            && !aces
-                .iter()
-                .any(|a| a.applies_here && a.mask & WRITE_RIGHTS != 0 && !TRUSTED_SIDS.contains(&a.sid.as_str()))
-    });
-    let dir_ok = sys::security(dir).is_ok_and(|(owner, _, aces)| parent_is_safe(&owner, &aces, false));
-    file_ok && dir_ok && sys::open_parent(&dir.display().to_string()).is_none()
+    let locked = |p: &Path| {
+        sys::security(p).is_ok_and(|(owner, _, aces)| {
+            TRUSTED_SIDS.contains(&owner.as_str())
+                && !aces
+                    .iter()
+                    .any(|a| a.applies_here && a.mask & WRITE_RIGHTS != 0 && !TRUSTED_SIDS.contains(&a.sid.as_str()))
+        })
+    };
+    // A venv's Scripts\python.exe loads from the venv's Lib, one folder up
+    let root = if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Scripts")) {
+        dir.parent().unwrap_or(dir)
+    } else {
+        dir
+    };
+    let code_dirs = [root.join("Lib"), root.join(r"Lib\site-packages"), root.join("DLLs")];
+    locked(exe)
+        && locked(dir)
+        && locked(root)
+        && code_dirs
+            .iter()
+            .filter(|d| d.is_dir())
+            .all(|d| locked(d) && sys::no_link_on_way(d))
+        && sys::open_parent(&root.display().to_string()).is_none()
 }
 
-/// A usable interpreter's own path when it is 3.10 to 3.13 (`$PythonProbe`).
+/// A usable interpreter's own path when it is 3.10 to 3.13 (`$PythonProbe`), run isolated (`-I`: no environment, no
+/// user site, not its working folder) and only once it passed [`trusted_interpreter`].
 fn probe(exe: &Path) -> Option<PathBuf> {
-    let (code, out) = capture(exe, &["-c", PYTHON_PROBE]);
+    if !trusted_interpreter(exe) {
+        return None;
+    }
+    let (code, out) = capture(exe, &["-I", "-c", PYTHON_PROBE]);
     let p = out.lines().last().unwrap_or("").trim().to_string();
     (code == 0 && !p.is_empty()).then(|| PathBuf::from(p))
 }
@@ -78,18 +158,10 @@ fn probe(exe: &Path) -> Option<PathBuf> {
 /// registry (`HKLM ... PythonCore`) and Program Files. With `allow_install`, Python 3.12 is installed for the PC
 /// (winget, else python.org's signed setup) when none is found.
 pub fn find_python(allow_install: bool) -> io::Result<PathBuf> {
+    // Never the py launcher: it honours the player's py.ini, PY_PYTHON and per-user registrations, and would start
+    // the interpreter it picks before anything could check it. Only the PC's registrations and Program Files, each
+    // checked before it runs.
     let mut candidates: Vec<PathBuf> = Vec::new();
-    // The launcher installed for the PC (C:\Windows\py.exe); a per-user one is never run elevated
-    let py = PathBuf::from(sys::windows_dir()).join("py.exe");
-    if py.exists() {
-        for v in ["-3.12", "-3.13", "-3.11", "-3.10"] {
-            let (code, out) = capture(&py, &[v, "-c", PYTHON_PROBE]);
-            let p = out.lines().last().unwrap_or("").trim().to_string();
-            if code == 0 && !p.is_empty() {
-                candidates.push(PathBuf::from(p));
-            }
-        }
-    }
     for root in [r"SOFTWARE\Python\PythonCore", r"SOFTWARE\WOW6432Node\Python\PythonCore"] {
         for v in ["3.12", "3.13", "3.11", "3.10"] {
             let key = format!(r"{root}\{v}\InstallPath");
@@ -178,29 +250,24 @@ pub fn venv_base_ok(venv: &Path, python: &Path) -> bool {
     capture(&venv.join(r"Scripts\python.exe"), &["-c", "import sys"]).0 == 0
 }
 
-/// `Test-KeptVenv`: whole (`.kafka-ok`), its base interpreter still there, and its packages the kit's pins.
-/// `pins` is the kit's (`names::VENV_PINS`); a test passes others.
+/// `Test-KeptVenv`: whole (`.kafka-ok`), its base interpreter still there, and its packages the kit's pins. The
+/// packages are read from the venv's `site-packages` (`<name>-<version>.dist-info`), never by running the venv's
+/// Python: the venv may be in a folder users could change until the folder is locked (a finding of the R3 security
+/// review). `pins` is the kit's (`names::VENV_PINS`); a test passes others.
 pub fn kept_venv(venv: &Path, pins: &[(&str, &str)]) -> bool {
-    if !venv.join(".kafka-ok").is_file() {
+    if !venv.join(".kafka-ok").is_file() || !venv.join(r"Scripts\python.exe").is_file() {
         return false;
     }
-    let python = venv.join(r"Scripts\python.exe");
     let Ok(cfg) = std::fs::read_to_string(venv.join("pyvenv.cfg")) else {
         return false;
     };
-    if !python.is_file() {
-        return false;
-    }
     let Some(home) = rules::venv_home(&cfg) else {
         return false;
     };
     if !Path::new(&home).join("python.exe").is_file() {
         return false;
     }
-    let mut args = vec!["-c", PINS_PROBE];
-    args.extend(pins.iter().map(|(n, _)| *n));
-    let (_, said) = capture(&python, &args);
-    let have = rules::parse_pins(said.lines().last().unwrap_or(""));
+    let have = installed_packages(&venv.join(r"Lib\site-packages"));
     match rules::pin_mismatch(&have, pins) {
         None => true,
         Some((name, got, want)) => {
@@ -213,6 +280,31 @@ pub fn kept_venv(venv: &Path, pins: &[(&str, &str)]) -> bool {
     }
 }
 
+/// The packages in a `site-packages` folder at their versions, from the `<name>-<version>.dist-info` folder names
+/// (names lower case, `_` read as `-`, as pip normalises them).
+pub fn installed_packages(site: &Path) -> std::collections::HashMap<String, String> {
+    std::fs::read_dir(site)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            rules::dist_info_name(&name)
+        })
+        .collect()
+}
+
+/// Whether the installer may run a venv's Python: the venv's own interpreter and the one it was made from (`home`)
+/// pass [`trusted_interpreter`] and nothing in the venv is a link.
+pub fn trusted_venv(venv: &Path) -> bool {
+    let home = std::fs::read_to_string(venv.join("pyvenv.cfg"))
+        .ok()
+        .and_then(|c| rules::venv_home(&c));
+    trusted_interpreter(&venv.join(r"Scripts\python.exe"))
+        && home.is_some_and(|h| trusted_interpreter(&Path::new(&h).join("python.exe")))
+        && sys::links_inside(venv, &[]).is_empty()
+}
+
 /// `Get-BasePythonw`: the interpreter a venv's `Scripts\pythonw.exe` starts (`home` in `pyvenv.cfg`), when there.
 pub fn base_pythonw(venv_pythonw: &Path) -> Option<PathBuf> {
     let venv = venv_pythonw.parent()?.parent()?;
@@ -221,8 +313,8 @@ pub fn base_pythonw(venv_pythonw: &Path) -> Option<PathBuf> {
     exe.is_file().then_some(exe)
 }
 
-/// A fresh admin-only folder for a downloaded setup (`%ProgramData%\KafkaTTS\setup-<pid>`), never `%TEMP%`, which
-/// a program the player runs could write.
+/// A fresh admin-only folder for a downloaded setup (`%ProgramData%\KafkaTTS\setup-<pid>-<n>`), never `%TEMP%`, which a
+/// program the player runs could write. A name that is taken is never reused or emptied: the next one is made.
 fn setup_dir() -> io::Result<PathBuf> {
     let base = PathBuf::from(sys::program_data()).join("KafkaTTS");
     if !sys::admin_data_folder(&base) {
@@ -231,12 +323,16 @@ fn setup_dir() -> io::Result<PathBuf> {
             base.display()
         )));
     }
-    let dir = base.join(format!("setup-{}", std::process::id()));
-    if dir.exists() {
-        sys::remove_tree(&dir)?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    for n in 0..100 {
+        let dir = base.join(format!("setup-{}-{stamp}-{n}", std::process::id()));
+        if sys::create_admin_only_dir(&dir).is_ok() {
+            return Ok(dir);
+        }
     }
-    sys::create_admin_only_dir(&dir)?;
-    Ok(dir)
+    Err(io::Error::other("no fresh setup folder could be made"))
 }
 
 /// Downloads a setup with Windows' own `curl.exe` into a fresh admin-only folder; it must be signed (and the
@@ -246,9 +342,15 @@ pub fn download_signed(url: &str, name: &str, publisher: &str) -> io::Result<Pat
     let file = dir.join(name);
     console::line(&format!("downloading {url}"));
     let file_text = file.display().to_string();
+    // -q first: no curlrc of the player's; https only, redirects too; a stalled connection ends
     run_shown(
         &sys::system32("curl.exe"),
         &[
+            "-q",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
             "-L",
             "--fail",
             "-sS",
@@ -256,6 +358,10 @@ pub fn download_signed(url: &str, name: &str, publisher: &str) -> io::Result<Pat
             "3",
             "--connect-timeout",
             "30",
+            "--speed-limit",
+            "1024",
+            "--speed-time",
+            "60",
             "-o",
             &file_text,
             url,

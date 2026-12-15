@@ -162,7 +162,16 @@ where
             "--checkpoint" => o.checkpoint = Some(value(&mut i, "--checkpoint")?),
             "--ref-audio" => o.ref_audio = Some(value(&mut i, "--ref-audio")?),
             "--ref-text" => o.ref_text = Some(value(&mut i, "--ref-text")?),
-            "--speaker" => o.speaker = value(&mut i, "--speaker")?,
+            "--speaker" => {
+                // Goes unquoted into start-server.cmd and the server's task: letters, digits, _ and - only
+                let v = value(&mut i, "--speaker")?;
+                if !v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+                    return Err(format!(
+                        "--speaker {v} is not a speaker's name (letters, digits, _ and - only)"
+                    ));
+                }
+                o.speaker = v;
+            }
             "--port" => {
                 let v = value(&mut i, "--port")?;
                 o.port = v

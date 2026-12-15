@@ -122,7 +122,8 @@ fn delete_key_of(cert: *const CERT_CONTEXT) {
         if CertGetCertificateContextProperty(cert, CERT_KEY_PROV_INFO_PROP_ID, None, &mut len).is_err() {
             return;
         }
-        let mut buf = vec![0u8; len as usize];
+        // u64 words: CRYPT_KEY_PROV_INFO holds pointers and must be 8-byte aligned
+        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
         if CertGetCertificateContextProperty(
             cert,
             CERT_KEY_PROV_INFO_PROP_ID,
@@ -164,6 +165,7 @@ fn delete_key_of(cert: *const CERT_CONTEXT) {
 /// Trusted Publishers and personal stores and this account's personal store, with any private key it names.
 /// Returns how many went.
 pub fn remove_certificates() -> usize {
+    remove_leftover_keys();
     let mut removed = 0;
     for (name, machine) in [("Root", true), ("TrustedPublisher", true), ("My", false), ("My", true)] {
         let Ok(store) = open_store(name, machine) else { continue };
@@ -392,6 +394,10 @@ fn self_signed(key: &Key, container: &str) -> io::Result<Cert> {
     let mut start = unsafe { GetSystemTime() };
     let mut end = start;
     end.wYear += 30;
+    // 29 February thirty years on may not exist (2058 is no leap year): the 28th then
+    if end.wMonth == 2 && end.wDay == 29 {
+        end.wDay = 28;
+    }
     // A day back, so a clock a little behind does not make it "not yet valid"
     start = day_before(start);
     let blob = CRYPT_INTEGER_BLOB {
@@ -514,6 +520,53 @@ fn sign_file(cert: &Cert, path: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Signing keys an earlier install made but could not delete (its window was closed while it signed): every machine
+/// key whose name starts `KafkaTTS-sign-` goes.
+fn remove_leftover_keys() {
+    use windows::Win32::Security::Cryptography::{NCryptEnumKeys, NCryptFreeBuffer, NCryptKeyName};
+    let mut prov = NCRYPT_PROV_HANDLE::default();
+    // SAFETY: the provider, each name buffer and the enumeration state are freed here.
+    unsafe {
+        if NCryptOpenStorageProvider(&mut prov, MS_KEY_STORAGE_PROVIDER, 0).is_err() {
+            return;
+        }
+        let mut names = Vec::new();
+        let mut state: *mut std::ffi::c_void = std::ptr::null_mut();
+        loop {
+            let mut name: *mut NCryptKeyName = std::ptr::null_mut();
+            if NCryptEnumKeys(prov, PCWSTR::null(), &mut name, &mut state, NCRYPT_MACHINE_KEY_FLAG).is_err()
+                || name.is_null()
+            {
+                break;
+            }
+            if let Ok(n) = (*name).pszName.to_string()
+                && n.starts_with("KafkaTTS-sign-")
+            {
+                names.push(n);
+            }
+            let _ = NCryptFreeBuffer(name.cast());
+        }
+        if !state.is_null() {
+            let _ = NCryptFreeBuffer(state);
+        }
+        for n in names {
+            let mut key = NCRYPT_KEY_HANDLE::default();
+            if NCryptOpenKey(
+                prov,
+                &mut key,
+                &HSTRING::from(n.as_str()),
+                CERT_KEY_SPEC(0),
+                NCRYPT_MACHINE_KEY_FLAG,
+            )
+            .is_ok()
+            {
+                let _ = NCryptDeleteKey(key, 0);
+            }
+        }
+        let _ = NCryptFreeObject(NCRYPT_HANDLE(prov.0));
+    }
 }
 
 #[cfg(test)]

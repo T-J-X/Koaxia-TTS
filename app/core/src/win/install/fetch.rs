@@ -21,6 +21,26 @@ fn root() -> io::Result<PathBuf> {
     Ok(PathBuf::from(sys::known_folder(&windows::Win32::UI::Shell::FOLDERID_LocalAppData)?).join("KafkaKit"))
 }
 
+/// Windows' own `curl.exe`, without a window: `-q` first (no curlrc of anyone's), https only (redirects too).
+fn curl(args: &[&str]) -> (i32, String) {
+    use std::os::windows::process::CommandExt;
+    let mut all = vec!["-q", "--proto", "=https", "--proto-redir", "=https"];
+    all.extend_from_slice(args);
+    match std::process::Command::new(sys::system32("curl.exe"))
+        .args(&all)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(crate::win::CREATE_NO_WINDOW)
+        .output()
+    {
+        Ok(o) => (
+            o.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+        ),
+        Err(_) => (-1, String::new()),
+    }
+}
+
 /// Writes the progress the banner's bar reads (`Set-DownloadHud`).
 fn hud(root: &Path, data: Value) {
     let dir = root.join("ui");
@@ -33,21 +53,20 @@ fn hud(root: &Path, data: Value) {
 }
 
 fn get_text(url: &str) -> io::Result<String> {
-    let (code, out) = python::capture(
-        &sys::system32("curl.exe"),
-        &[
-            "-L",
-            "--fail",
-            "-sS",
-            "--retry",
-            "3",
-            "--connect-timeout",
-            "30",
-            "-H",
-            "User-Agent: kafka-kit-installer",
-            url,
-        ],
-    );
+    let (code, out) = curl(&[
+        "-L",
+        "--fail",
+        "-sS",
+        "--retry",
+        "3",
+        "--connect-timeout",
+        "30",
+        "--max-time",
+        "120",
+        "-H",
+        "User-Agent: kafka-kit-installer",
+        url,
+    ]);
     if code != 0 {
         return Err(io::Error::other(format!(
             "could not read {url} (curl exit code {code})"
@@ -67,8 +86,14 @@ struct Progress<'a> {
 /// Downloads `url` into `file`, carrying on from a `.partial` left by a stop; checks its SHA-256 when given.
 fn download(url: &str, file: &Path, size: u64, sha: Option<&str>, at: &Progress<'_>) -> io::Result<()> {
     let (root, done, total, title) = (at.root, at.done, at.total, at.title.as_str());
+    // A file from an earlier try is used only once its SHA-256 is checked again
     if file.is_file() && (size == 0 || std::fs::metadata(file)?.len() == size) {
-        return Ok(());
+        match sha {
+            Some(want) if file_sha256(file)? != want.to_ascii_uppercase() => {
+                let _ = std::fs::remove_file(file);
+            }
+            _ => return Ok(()),
+        }
     }
     let partial = PathBuf::from(format!("{}.partial", file.display()));
     for attempt in 1..=2 {
@@ -82,27 +107,28 @@ fn download(url: &str, file: &Path, size: u64, sha: Option<&str>, at: &Progress<
         let p = partial.display().to_string();
         let mut got_before = std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
         for _ in 0..6 {
-            let _ = python::capture(
-                &sys::system32("curl.exe"),
-                &[
-                    "-L",
-                    "--fail",
-                    "-sS",
-                    "--retry",
-                    "5",
-                    "--retry-delay",
-                    "5",
-                    "--connect-timeout",
-                    "30",
-                    "-C",
-                    "-",
-                    "-H",
-                    "User-Agent: kafka-kit-installer",
-                    "-o",
-                    &p,
-                    url,
-                ],
-            );
+            let _ = curl(&[
+                "-L",
+                "--fail",
+                "-sS",
+                "--retry",
+                "5",
+                "--retry-delay",
+                "5",
+                "--connect-timeout",
+                "30",
+                "--speed-limit",
+                "1024",
+                "--speed-time",
+                "60",
+                "-C",
+                "-",
+                "-H",
+                "User-Agent: kafka-kit-installer",
+                "-o",
+                &p,
+                url,
+            ]);
             let got = std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
             if size == 0 || got >= size || got <= got_before {
                 break;
@@ -169,12 +195,13 @@ fn can_fast_update() -> bool {
             .ok()
             .and_then(|c| rules::venv_home(&c))
             .is_some_and(|h| Path::new(&h).join("python.exe").is_file());
-    let pins_ok = venv_whole && {
-        let mut args = vec!["-c", rules::PINS_PROBE];
-        args.extend(rules::kit_pins().iter().map(|(n, _)| *n));
-        let (_, said) = python::capture(&venv.join(r"Scripts\python.exe"), &args);
-        rules::pin_mismatch(&rules::parse_pins(said.lines().last().unwrap_or("")), rules::kit_pins()).is_none()
-    };
+    // The packages from the venv's own folders (as the installer reads them), without running its Python
+    let pins_ok = venv_whole
+        && rules::pin_mismatch(
+            &python::installed_packages(&venv.join(r"Lib\site-packages")),
+            rules::kit_pins(),
+        )
+        .is_none();
     fetch::can_fast_update(
         venv_whole,
         pins_ok,

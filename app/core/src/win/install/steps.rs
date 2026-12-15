@@ -13,7 +13,7 @@ use windows::Win32::UI::Shell::{
 
 use super::console::{self, Tone};
 use super::{com, procs, python, sys};
-use crate::install::folder::{self, FolderFacts, Move, MoveFacts};
+use crate::install::folder::{self, FolderFacts};
 use crate::install::names::*;
 use crate::install::rules::{self, TaskSpec};
 
@@ -219,7 +219,7 @@ pub fn new_app_shortcut(install_dir: &Path, exe: &Path) -> io::Result<PathBuf> {
 /// Returns the folders their actions ran from.
 pub fn remove_kit_tasks(note: &str) -> Vec<String> {
     let mut from = Vec::new();
-    for name in [SERVER_TASK, TRAY_TASK] {
+    for name in [SERVER_TASK, TRAY_TASK, VOICE_TEST_TASK] {
         let Some(xml) = com::task_xml(name) else { continue };
         for d in com::xml_values(&xml, "WorkingDirectory") {
             let d = d.trim_matches('"').to_string();
@@ -352,9 +352,8 @@ pub fn protect_install_folder(full: &str) -> io::Result<Protected> {
         return Ok(Protected::ProgramFiles);
     }
     if !p.exists() {
-        if let Some(parent) = p.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
+        // The folders above it that are not there yet are made admin-only too, then the whole way is checked again
+        sys::create_parents_admin_only(full)?;
         sys::create_admin_only_dir(p)?;
         if !sys::admin_owned(p) || !sys::no_link_on_way(p) {
             return Err(io::Error::other(format!(
@@ -467,119 +466,307 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)]) -> io::Result<(
     Ok(())
 }
 
-/// The kept items present in a folder (relative names).
-fn present_items(dir: &Path) -> Vec<String> {
-    folder::kept_items()
-        .into_iter()
-        .filter(|i| dir.join(i).exists())
-        .map(str::to_string)
-        .collect()
+/// `Test-KitFolder`: an install of the kit (the bridge DLL, the installed version, or the server in a `server\` that
+/// is no link).
+pub fn kit_folder(dir: &Path) -> bool {
+    let server = dir.join("server");
+    dir.is_dir()
+        && (dir.join("kafka_sapi.dll").is_file()
+            || dir.join("kit-version.txt").is_file()
+            || (server.join("kafka_server.py").is_file() && sys::no_link_on_way(&server)))
 }
 
-/// The Koaxia rename's migration: an earlier kit's folder (`C:\Program Files\KafkaTTS`, or the folder it was
-/// registered in) becomes the install folder, keeping the voice models, Piper, the reference clips, the kit's
-/// Python and venv and the lexicon. Renamed whole when the new folder is not there yet; else each kept item the
-/// new folder lacks moves and what is left of the old one goes. The venv's `pyvenv.cfg` and the voice's COM
-/// class follow the move at once, so the venv is kept (no 3 GB rebuild) and WoW's voice works even if the install
-/// stops later. Runs after every process and task of earlier kits is ended. Never throws for what it cannot move:
-/// that stays, with a warning, and the install carries on.
-pub fn move_earlier_folder(from: &str, to: &str) -> Move {
-    let fp = Path::new(from);
-    let tp = Path::new(to);
-    let facts = MoveFacts {
-        from_exists: fp.is_dir(),
-        from_kit: kit_marks(fp),
-        from_link_on_way: !sys::no_link_on_way(fp),
-        to_exists: tp.exists(),
-        from_items: present_items(fp),
-        to_items: present_items(tp),
-    };
-    let plan = folder::plan_move(from, to, &facts);
-    match &plan {
-        Move::Nothing(why) => {
-            if facts.from_exists {
-                console::line(why);
+fn in_program_files(full: &str) -> bool {
+    let x86 = sys::known_folder(&windows::Win32::UI::Shell::FOLDERID_ProgramFilesX86).unwrap_or_default();
+    folder::is_within(full, &sys::program_files()) || (!x86.is_empty() && folder::is_within(full, &x86))
+}
+
+/// `Test-KitItemLinked`: a junction or link, or a folder with one inside.
+fn item_linked(p: &Path) -> bool {
+    sys::is_link(p) || (p.is_dir() && !sys::links_inside(p, &[]).is_empty())
+}
+
+/// `Move-KitItem`: one file or folder of an earlier install into this one: renamed on the same drive (a link moves as
+/// a link, never followed), else copied with robocopy (junctions left out) and removed. `reset_acl`: from a folder
+/// users could change, links made meanwhile go as links and what moved takes the new folder's permissions. Never
+/// throws: false when it did not move.
+fn move_item(item: &Path, target: &Path, reset_acl: bool) -> bool {
+    let r = (|| -> io::Result<()> {
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let is_dir = item.is_dir();
+        let same_drive = folder::path_root(&item.display().to_string())
+            .eq_ignore_ascii_case(&folder::path_root(&target.display().to_string()));
+        if same_drive {
+            std::fs::rename(item, target)?;
+        } else if sys::is_link(item) {
+            return Err(io::Error::other(
+                "it is a link to another folder, which cannot go to another drive",
+            ));
+        } else if is_dir {
+            let (src, dst) = (item.display().to_string(), target.display().to_string());
+            let (code, _) = python::capture(
+                &sys::system32("robocopy.exe"),
+                &[
+                    &src,
+                    &dst,
+                    "/E",
+                    "/MOVE",
+                    "/XJ",
+                    "/COPY:DAT",
+                    "/R:1",
+                    "/W:1",
+                    "/NFL",
+                    "/NDL",
+                    "/NJH",
+                    "/NJS",
+                    "/NP",
+                ],
+            );
+            if !(0..8).contains(&code) {
+                return Err(io::Error::other(format!(
+                    "robocopy stopped (exit code {code}): is the disk full?"
+                )));
+            }
+            if std::fs::read_dir(item).is_ok_and(|mut d| d.next().is_none()) {
+                std::fs::remove_dir(item)?;
+            }
+            if item.exists() {
+                return Err(io::Error::other("some of it could not be moved"));
+            }
+        } else {
+            sys::copy_file(item, target)?;
+            std::fs::remove_file(item)?;
+        }
+        if reset_acl {
+            let mut links: Vec<String> = Vec::new();
+            if sys::is_link(target) {
+                links.push(target.display().to_string());
+            } else if is_dir {
+                links = sys::links_inside(target, &[]);
+            }
+            for link in links {
+                console::warn(&format!("removing {link}: a link made while it moved"));
+                let l = Path::new(&link);
+                if std::fs::remove_dir(l).is_err() {
+                    let _ = std::fs::remove_file(l);
+                }
+            }
+            let t = target.display().to_string();
+            let _ = python::capture(&sys::system32("icacls.exe"), &[&t, "/reset", "/T", "/C", "/L", "/Q"]);
+        }
+        Ok(())
+    })();
+    match r {
+        Ok(()) => true,
+        Err(e) => {
+            console::warn(&format!(
+                "could not move {} to {}: {e} (it stays where it is; the install carries on)",
+                item.display(),
+                target.display()
+            ));
+            false
+        }
+    }
+}
+
+/// The Koaxia rename's migration (`Move-EarlierKitFolder`): an earlier install folder (the registered one, or
+/// `Program Files\KafkaTTS`) into this install's. Only a folder that is the kit's with no link on the way, into a
+/// folder the installer may install into. Renamed whole (5 tries: the app's WebView2 helpers can hold it a moment)
+/// when the new one is not there and both are in Program Files on one drive and the old one is trusted; else what
+/// the new one lacks of the kept items moves (models one by one), code only from a trusted folder and nothing that
+/// is or holds a link from any other, then what is left goes, unless something could not move or the player's own
+/// things are in it. The venv's `pyvenv.cfg`, the voice's COM class (only to a DLL that is there) and HKLM
+/// `InstallDir` then name the new folder, so WoW's voice works even if the install stops later. Never throws; true
+/// when something moved.
+pub fn move_earlier_folder(from: &str, to: &str) -> bool {
+    let src = folder::trim_dir(from);
+    let dst = folder::trim_dir(to);
+    let (sp, dp) = (PathBuf::from(&src), PathBuf::from(&dst));
+    if !sp.is_dir() || folder::is_within(&src, &dst) || folder::is_within(&dst, &src) {
+        return false;
+    }
+    if !kit_folder(&sp) {
+        console::warn(&format!("leaving {src}: it does not look like the kit's"));
+        return false;
+    }
+    if !sys::no_link_on_way(&sp) {
+        console::warn(&format!("leaving {src}: it is, or is inside, a link to another folder"));
+        return false;
+    }
+    if let Some(problem) = install_folder_problem(&dst) {
+        console::warn(&format!("leaving {src}: the new folder {dst} {problem}"));
+        return false;
+    }
+    let trusted = (in_program_files(&src) && sys::admin_owned(&sp)) || sys::admin_only_acl(&sp);
+    console::line(&format!(
+        "moving the earlier install {src} to {dst} (voice models, Python and lexicon kept)"
+    ));
+    let mut whole = false;
+    if folder::whole_move_allowed(
+        dp.exists(),
+        trusted,
+        in_program_files(&src),
+        in_program_files(&dst),
+        &src,
+        &dst,
+    ) {
+        if let Some(parent) = dp.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let mut why = String::new();
+        for _ in 0..5 {
+            match std::fs::rename(&sp, &dp) {
+                Ok(()) => {
+                    whole = true;
+                    break;
+                }
+                Err(e) => {
+                    why = e.to_string();
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                }
             }
         }
-        Move::Rename => match std::fs::rename(fp, tp) {
-            Ok(()) => {
+        if whole {
+            console::line(&format!("moved {src} to {dst} in one go"));
+        } else {
+            console::line(&format!(
+                "{src} cannot move in one go ({why}): moving what is kept, one by one"
+            ));
+        }
+    }
+    let mut moved: Vec<String> = Vec::new();
+    let mut not_moved: Vec<String> = Vec::new();
+    if !whole {
+        if !dp.exists()
+            && let Err(e) = protect_install_folder(&dst)
+        {
+            console::warn(&format!("leaving {src}: {e}"));
+            return false;
+        }
+        for rel in folder::kept_items() {
+            let item = sp.join(rel);
+            let target = dp.join(rel);
+            if !item.exists() {
+                continue;
+            }
+            if !folder::may_move_item(rel, trusted) {
                 console::line(&format!(
-                    "moved {from} to {to} (the voice models, Python and lexicon come along)"
+                    "not moving {} (users could change it there): it is made again",
+                    item.display()
                 ));
-                after_move(from, to);
+                continue;
             }
-            Err(e) => {
+            if rel == "models" && target.is_dir() && !sys::is_link(&item) {
+                for model in std::fs::read_dir(&item).into_iter().flatten().flatten() {
+                    let model_target = target.join(model.file_name());
+                    if model_target.exists() {
+                        continue;
+                    }
+                    let mp = model.path();
+                    if !trusted && item_linked(&mp) {
+                        console::warn(&format!(
+                            "not moving {}: it is, or holds, a link to another folder",
+                            mp.display()
+                        ));
+                        not_moved.push(mp.display().to_string());
+                        continue;
+                    }
+                    if move_item(&mp, &model_target, !trusted) {
+                        moved.push(format!(r"models\{}", model.file_name().to_string_lossy()));
+                    } else {
+                        not_moved.push(mp.display().to_string());
+                    }
+                }
+                continue;
+            }
+            if target.exists() {
+                continue;
+            }
+            if !trusted && item_linked(&item) {
                 console::warn(&format!(
-                    "could not move {from} to {to} ({e}): moving what is kept, item by item"
+                    "not moving {}: it is, or holds, a link to another folder",
+                    item.display()
                 ));
-                return move_items(from, to, &present_items(fp));
+                not_moved.push(item.display().to_string());
+                continue;
             }
-        },
-        Move::Items(items) => return move_items(from, to, items),
-    }
-    plan
-}
-
-fn move_items(from: &str, to: &str, items: &[String]) -> Move {
-    let fp = Path::new(from);
-    let tp = Path::new(to);
-    let _ = std::fs::create_dir_all(tp.join("server"));
-    let mut moved = Vec::new();
-    for i in items {
-        let (src, dst) = (fp.join(i), tp.join(i));
-        if dst.exists() {
-            continue;
+            if move_item(&item, &target, !trusted) {
+                moved.push(rel.to_string());
+            } else {
+                not_moved.push(item.display().to_string());
+            }
         }
-        match std::fs::rename(&src, &dst) {
-            Ok(()) => moved.push(i.clone()),
-            Err(e) => console::warn(&format!("could not move {} ({e}): it stays where it is", src.display())),
+        if !moved.is_empty() {
+            console::line(&format!("moved {} from {src} to {dst}", moved.join(", ")));
         }
-    }
-    if !moved.is_empty() {
-        console::line(&format!("moved {} from {from} to {to}", moved.join(", ")));
-        after_move(from, to);
-    }
-    // What is left of the old default folder is the earlier kit's code: it goes (never following a link in it). A
-    // folder the player chose is only told about: it may hold their own files.
-    let legacy_default = format!(r"{}\{LEGACY_INSTALL_DIR_NAME}", sys::program_files());
-    if !folder::same_dir(from, &legacy_default) {
-        console::warn(&format!(
-            "the earlier kit's folder {from} stays (it may hold your own files): delete it by hand if you no longer need it"
-        ));
-    } else if kit_marks(fp) && sys::no_link_on_way(fp) {
-        match sys::remove_tree(fp) {
-            Ok(()) => console::line(&format!("removed the earlier kit's folder {from}")),
-            Err(e) => console::warn(&format!(
-                "could not remove {from} ({e}): delete it by hand once nothing uses it"
-            )),
-        }
-    }
-    Move::Items(moved)
-}
-
-/// The venv's `pyvenv.cfg` and the voice's COM class follow a moved folder.
-fn after_move(from: &str, to: &str) {
-    let cfg = Path::new(to).join(r"venv\pyvenv.cfg");
-    if let Ok(text) = std::fs::read_to_string(&cfg)
-        && let Some(new) = rules::rewrite_venv_cfg(&text, from, to)
-    {
-        match std::fs::write(&cfg, new) {
-            Ok(()) => console::line("the Python environment now points at the new folder"),
-            Err(e) => console::warn(&format!(
-                "could not update {} ({e}): the environment is made again",
-                cfg.display()
-            )),
+        let entries: Vec<(String, bool)> = std::fs::read_dir(&sp)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| {
+                (
+                    e.file_name().to_string_lossy().to_string(),
+                    e.file_type().is_ok_and(|t| t.is_dir()),
+                )
+            })
+            .collect();
+        let foreign = folder::foreign_entries(&entries);
+        if !not_moved.is_empty() {
+            console::warn(&format!(
+                "{src} stays (not everything in it could move: {}). Delete it by hand once the install has finished, if you no longer need it.",
+                not_moved.join(", ")
+            ));
+        } else if !foreign.is_empty() {
+            console::warn(&format!(
+                "{src} stays: it holds things that are not the kit's ({}). Delete it by hand if you no longer need it.",
+                foreign.join(", ")
+            ));
+        } else if folder::may_remove_old(&not_moved, &foreign) {
+            match sys::remove_tree(&sp) {
+                Ok(()) => console::line(&format!("removed what was left of {src}")),
+                Err(e) => console::warn(&format!(
+                    "could not remove what is left of {src}: {e}. Delete it by hand once the install has finished."
+                )),
+            }
         }
     }
-    if let Some(dll) = registered_dll()
-        && folder::is_within(&dll, from)
-    {
-        let moved = format!("{}{}", folder::trim_dir(to), &dll[folder::trim_dir(from).len()..]);
-        let key = format!(r"SOFTWARE\Classes\CLSID\{CLSID}\InprocServer32");
-        if crate::win::settings::write_string(sys::HKLM, &key, "", &moved).is_ok() {
-            console::line(&format!("the voice engine now loads from {moved}"));
+    if !whole && moved.is_empty() {
+        return false;
+    }
+    // The venv names the folder it was made in, and the kit's Python it was made from (only a venv that moved)
+    if whole || moved.iter().any(|m| m == "venv") {
+        let cfg = dp.join(r"venv\pyvenv.cfg");
+        if let Ok(text) = std::fs::read_to_string(&cfg)
+            && let Some(new) = rules::rewrite_venv_cfg(&text, &src, &dst)
+        {
+            match std::fs::write(&cfg, new) {
+                Ok(()) => console::line(&format!(
+                    "the Python environment now names {dst} (it is kept, not made again)"
+                )),
+                Err(e) => console::warn(&format!(
+                    "could not update {} ({e}): the Python environment may be made again",
+                    cfg.display()
+                )),
+            }
         }
     }
+    // The voice's COM class at the bridge DLL in the new folder, now (step 5 writes it again)
+    if let Some(dll) = registered_dll() {
+        let new_exists = rules::under_dir(&dll, &src).is_some_and(|rest| Path::new(&format!("{dst}{rest}")).is_file());
+        if let Some(new_dll) = folder::com_repoint(&dll, &src, &dst, new_exists, Path::new(&dll).is_file()) {
+            let key = format!(r"SOFTWARE\Classes\CLSID\{CLSID}\InprocServer32");
+            if crate::win::settings::write_string(sys::HKLM, &key, "", &new_dll).is_ok() {
+                console::line(&format!("the voice's engine is now {new_dll}"));
+            }
+        }
+    }
+    // Where the kit is installed, now (step 5 writes it again)
+    if sys::key_exists(sys::HKLM, SETTINGS_KEY) {
+        let _ = crate::win::settings::write_string(sys::HKLM, SETTINGS_KEY, "InstallDir", &dst);
+    }
+    true
 }
 
 /// `Remove-EarlierKits`: the clean reinstall's first half. The app (asked to close first), the tasks, the old

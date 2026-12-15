@@ -246,61 +246,86 @@ pub fn admin_only(protected: bool, owner_sid: &str, aces: &[Ace]) -> bool {
 /// Administrators full control, Users read and run, inherited by what is inside.
 pub const ADMIN_ONLY_SDDL: &str = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)";
 
-/// How an earlier kit's folder becomes the install folder (the Koaxia rename's migration).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Move {
-    /// Nothing to move (no earlier folder, or not the kit's, or it is a link).
-    Nothing(String),
-    /// The whole folder is renamed (the new one does not exist yet, and both are on the same drive).
-    Rename,
-    /// Each kept item the new folder lacks is moved, then what is left of the old folder goes.
-    Items(Vec<String>),
-}
-
-/// Facts about an earlier kit's folder and the new one.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MoveFacts {
-    pub from_exists: bool,
-    pub from_kit: bool,
-    pub from_link_on_way: bool,
-    pub to_exists: bool,
-    /// The kept folders and lexicon files present in the old folder (relative names).
-    pub from_items: Vec<String>,
-    /// The same names present in the new folder.
-    pub to_items: Vec<String>,
-}
-
-/// What moves from `from` into `to`.
-pub fn plan_move(from: &str, to: &str, f: &MoveFacts) -> Move {
-    if !f.from_exists {
-        return Move::Nothing(format!("{from} is not there"));
-    }
-    if !f.from_kit {
-        return Move::Nothing(format!("{from} does not look like the kit's: left as it is"));
-    }
-    if f.from_link_on_way {
-        return Move::Nothing(format!("{from} is, or is inside, a link: left as it is"));
-    }
-    let same_drive = path_root(from).eq_ignore_ascii_case(&path_root(to));
-    if !f.to_exists && same_drive {
-        return Move::Rename;
-    }
-    Move::Items(
-        f.from_items
-            .iter()
-            .filter(|i| !f.to_items.iter().any(|t| t.eq_ignore_ascii_case(i)))
-            .cloned()
-            .collect(),
-    )
-}
-
-/// What an earlier kit's folder holds that is kept across an install: the voice models, Piper, the reference
-/// clips, the kit's private Python and venv, and the lexicon (edited or not).
+/// The Koaxia rename's migration (`Move-EarlierKitFolder`): what an earlier kit's folder holds that is kept, in the
+/// order it moves (`$KitKeptItems`): the voice models, Piper, the reference clips, the kit's Python and venv, the
+/// bridge DLL and the lexicon (edited or not).
 pub fn kept_items() -> Vec<&'static str> {
     let mut v: Vec<&'static str> = KEPT_FOLDERS.to_vec();
-    v.push(r"server\lexicon.txt");
-    v.push(r"server\lexicon.default.txt");
+    v.extend(["kafka_sapi.dll", r"server\lexicon.txt", r"server\lexicon.default.txt"]);
     v
+}
+
+/// The folders and files an install of the kit holds (`$KitFolderNames`, `$KitFileNames`, `$KitFileExtensions`):
+/// anything else in an earlier folder is the player's, and the folder then stays.
+pub const KIT_FOLDER_NAMES: [&str; 11] = [
+    "models",
+    "piper",
+    "refs",
+    "python",
+    "venv",
+    "server",
+    "install",
+    "assets",
+    "app",
+    "wheels",
+    "__pycache__",
+];
+pub const KIT_FILE_NAMES: [&str; 5] = [
+    "kafka_sapi.dll",
+    "kit-version.txt",
+    "start-server.cmd",
+    "tutorial.html",
+    "kafka_tray.py",
+];
+pub const KIT_FILE_EXTENSIONS: [&str; 3] = [".ps1", ".cmd", ".exe"];
+
+/// The entries of an earlier folder (name, is a folder) that are not the kit's.
+pub fn foreign_entries(entries: &[(String, bool)]) -> Vec<String> {
+    entries
+        .iter()
+        .filter(|(name, dir)| {
+            let n = name.to_ascii_lowercase();
+            if *dir {
+                !KIT_FOLDER_NAMES.contains(&n.as_str())
+            } else {
+                !KIT_FILE_NAMES.contains(&n.as_str()) && !KIT_FILE_EXTENSIONS.iter().any(|x| n.ends_with(x))
+            }
+        })
+        .map(|(n, _)| n.clone())
+        .collect()
+}
+
+/// Whether the whole earlier folder may be renamed into the new one: the new one is not there, the old one is
+/// trusted (in Program Files and owned by administrators, or admin-only), and both are in Program Files on one
+/// drive. Else what is kept moves item by item.
+pub fn whole_move_allowed(
+    to_exists: bool,
+    trusted: bool,
+    from_in_pf: bool,
+    to_in_pf: bool,
+    from: &str,
+    to: &str,
+) -> bool {
+    !to_exists && trusted && from_in_pf && to_in_pf && path_root(from).eq_ignore_ascii_case(&path_root(to))
+}
+
+/// Code (the venv, the kit's Python) moves only from a trusted folder; from any other it is made again.
+pub fn may_move_item(item: &str, trusted: bool) -> bool {
+    trusted || !(item.eq_ignore_ascii_case("venv") || item.eq_ignore_ascii_case("python"))
+}
+
+/// What is left of the earlier folder goes only when everything that should move did and nothing in it is the
+/// player's.
+pub fn may_remove_old(not_moved: &[String], foreign: &[String]) -> bool {
+    not_moved.is_empty() && foreign.is_empty()
+}
+
+/// The voice's COM class after a move: the same file under the new folder, when the registered DLL was in the old
+/// folder and the new one exists (or the old one is gone). `None`: leave it.
+pub fn com_repoint(dll: &str, from: &str, to: &str, new_exists: bool, old_exists: bool) -> Option<String> {
+    let rest = crate::install::rules::under_dir(dll, from)?;
+    let moved = format!("{}{rest}", trim_dir(to));
+    (new_exists || !old_exists).then_some(moved)
 }
 
 #[cfg(test)]
@@ -520,60 +545,60 @@ mod tests {
     fn moving_an_earlier_folder() {
         let from = r"C:\Program Files\KafkaTTS";
         let to = r"C:\Program Files\Koaxia TTS";
-        let base = MoveFacts {
-            from_exists: true,
-            from_kit: true,
-            from_items: vec!["models".into(), "venv".into(), r"server\lexicon.txt".into()],
-            ..Default::default()
-        };
-        assert_eq!(plan_move(from, to, &base), Move::Rename);
-        assert!(matches!(
-            plan_move(
-                from,
-                to,
-                &MoveFacts {
-                    from_kit: false,
-                    ..base.clone()
-                }
-            ),
-            Move::Nothing(_)
-        ));
-        assert!(matches!(
-            plan_move(
-                from,
-                to,
-                &MoveFacts {
-                    from_link_on_way: true,
-                    ..base.clone()
-                }
-            ),
-            Move::Nothing(_)
-        ));
-        assert!(matches!(
-            plan_move(
-                from,
-                to,
-                &MoveFacts {
-                    from_exists: false,
-                    ..base.clone()
-                }
-            ),
-            Move::Nothing(_)
-        ));
-        let both = MoveFacts {
-            to_exists: true,
-            to_items: vec!["MODELS".into()],
-            ..base.clone()
-        };
-        assert_eq!(
-            plan_move(from, to, &both),
-            Move::Items(vec!["venv".into(), r"server\lexicon.txt".into()])
+        assert!(whole_move_allowed(false, true, true, true, from, to));
+        assert!(
+            !whole_move_allowed(true, true, true, true, from, to),
+            "the new folder is there: item by item"
         );
-        // Another drive: item by item
-        assert_eq!(
-            plan_move(r"D:\KafkaTTS", to, &base),
-            Move::Items(base.from_items.clone())
+        assert!(
+            !whole_move_allowed(false, false, true, true, from, to),
+            "a folder users could change never moves whole"
         );
-        assert!(kept_items().contains(&r"server\lexicon.txt"));
+        assert!(
+            !whole_move_allowed(false, true, false, true, r"C:\Kafka", to),
+            "only from Program Files"
+        );
+        assert!(
+            !whole_move_allowed(false, true, true, false, from, r"D:\Koaxia"),
+            "only into Program Files on one drive"
+        );
+        assert!(may_move_item("models", false) && may_move_item("venv", true));
+        assert!(!may_move_item("venv", false) && !may_move_item("Python", false));
+        assert!(kept_items().contains(&"kafka_sapi.dll") && kept_items().contains(&r"server\lexicon.txt"));
+        let e = |n: &str, d: bool| (n.to_string(), d);
+        let entries = [
+            e("models", true),
+            e("Koaxia TTS.exe", false),
+            e("True Kafka TTS.exe", false),
+            e("doctor.ps1", false),
+            e("kit-version.txt", false),
+            e("my-finetune", true),
+            e("notes.txt", false),
+        ];
+        assert_eq!(
+            foreign_entries(&entries),
+            vec!["my-finetune".to_string(), "notes.txt".to_string()]
+        );
+        assert!(may_remove_old(&[], &[]));
+        assert!(
+            !may_remove_old(&["models\\x".into()], &[]),
+            "something did not move: the folder stays"
+        );
+        assert!(
+            !may_remove_old(&[], &["notes.txt".into()]),
+            "the player's own files: the folder stays"
+        );
+        let dll = r"C:\Program Files\KafkaTTS\kafka_sapi.dll";
+        assert_eq!(
+            com_repoint(dll, from, to, true, false).as_deref(),
+            Some(r"C:\Program Files\Koaxia TTS\kafka_sapi.dll")
+        );
+        assert_eq!(
+            com_repoint(dll, from, to, false, true),
+            None,
+            "the DLL did not move: the voice keeps the old one"
+        );
+        assert_eq!(com_repoint(r"D:\Other\kafka_sapi.dll", from, to, true, true), None);
+        assert!(kept_items().iter().all(|i| !i.is_empty()));
     }
 }

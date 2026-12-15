@@ -285,39 +285,22 @@ pub fn remove_user_file(path: &Path) {
     }
 }
 
-/// `Remove-KitTree`: a folder and what is in it, without following a junction or link inside it (each is
-/// removed as a link); a link in the folder's place is removed as a link.
+/// `Remove-KitTree`: a folder and what is in it, never following a junction or link (each is removed as a link): a
+/// link in the folder's place is removed as a link, and the rest goes with `std::fs::remove_dir_all`, which on
+/// Windows works from handles relative to the folder it opened and never follows a reparse point inside (the fix of
+/// CVE-2022-21658), so a link swapped in while it runs is removed, not followed.
 pub fn remove_tree(path: &Path) -> io::Result<()> {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return Ok(());
     };
-    if is_link(path) {
-        return if meta.is_dir() {
-            std::fs::remove_dir(path)
-        } else {
-            std::fs::remove_file(path)
-        };
+    if is_link(path) || meta.file_type().is_symlink() {
+        return std::fs::remove_dir(path).or_else(|_| std::fs::remove_file(path));
     }
     if !meta.is_dir() {
+        clear_readonly(path);
         return std::fs::remove_file(path);
     }
-    for entry in std::fs::read_dir(path)? {
-        let entry = entry?;
-        let p = entry.path();
-        let ft = entry.file_type()?;
-        if is_link(&p) {
-            // std reports a junction or a directory link as a symlink: removed itself, never what it points at
-            if std::fs::remove_dir(&p).is_err() {
-                std::fs::remove_file(&p)?;
-            }
-        } else if ft.is_dir() {
-            remove_tree(&p)?;
-        } else {
-            clear_readonly(&p);
-            std::fs::remove_file(&p)?;
-        }
-    }
-    std::fs::remove_dir(path).map_err(|e| {
+    std::fs::remove_dir_all(path).map_err(|e| {
         io::Error::new(
             e.kind(),
             format!("could not remove {} (a file in it is in use?): {e}", path.display()),
@@ -378,7 +361,7 @@ pub fn copy_tree_files(from: &Path, to: &Path) -> io::Result<u64> {
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
         let p = entry.path();
-        if reparse_tag(&p) != 0 {
+        if reparse_tag(&p) != 0 || !no_link_on_way(&p) {
             continue;
         }
         let target = to.join(entry.file_name());
@@ -392,10 +375,14 @@ pub fn copy_tree_files(from: &Path, to: &Path) -> io::Result<u64> {
     Ok(n)
 }
 
-/// Copies one file over another (a read-only target is replaced).
+/// Copies one file over another (a read-only target is replaced). Nothing on the way to the source may be a link (a
+/// junction in the kit's folder would let the elevated copy read another account's file into the install folder).
 pub fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
-    if reparse_tag(from) != 0 {
-        return Err(io::Error::other(format!("{} is a link: not copied", from.display())));
+    if !no_link_on_way(from) {
+        return Err(io::Error::other(format!(
+            "{} is, or is reached through, a link: not copied",
+            from.display()
+        )));
     }
     clear_readonly(to);
     std::fs::copy(from, to).map(|_| ())
@@ -458,8 +445,19 @@ pub fn security(path: &Path) -> io::Result<(String, bool, Vec<Ace>)> {
                     continue;
                 }
                 let header = &*(ace as *const windows::Win32::Security::ACE_HEADER);
-                if header.AceType != 0 {
-                    continue; // ACCESS_ALLOWED_ACE_TYPE only
+                match header.AceType {
+                    // ACCESS_ALLOWED_ACE_TYPE and ACCESS_ALLOWED_CALLBACK_ACE_TYPE: the same layout
+                    0 | 9 => {}
+                    // Object and callback-object allow entries: read as anyone allowed everything (fails closed)
+                    5 | 11 => {
+                        aces.push(Ace {
+                            sid: "S-1-1-0".into(),
+                            mask: 0x1000_0000,
+                            applies_here: true,
+                        });
+                        continue;
+                    }
+                    _ => continue, // deny entries only take rights away
                 }
                 let allowed = &*(ace as *const ACCESS_ALLOWED_ACE);
                 let sid = PSID((&raw const allowed.SidStart).cast_mut().cast());
@@ -492,7 +490,8 @@ pub fn current_user_sid() -> Option<String> {
         OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
         let mut len = 0u32;
         let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
-        let mut buf = vec![0u8; len as usize];
+        // u64 words: TOKEN_USER holds a pointer and must be 8-byte aligned
+        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
         let got = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr().cast()), len, &mut len);
         let _ = windows::Win32::Foundation::CloseHandle(token);
         got.ok()?;
@@ -501,12 +500,13 @@ pub fn current_user_sid() -> Option<String> {
     }
 }
 
-/// `Test-AdminOwned`: owned by Administrators, SYSTEM, TrustedInstaller or the account running the installer.
+/// `Test-AdminOwned`, stricter: owned by Administrators, SYSTEM or TrustedInstaller. Not the account running the
+/// installer: elevated, it has the player's own SID, which a program they run unelevated has too.
 pub fn admin_owned(path: &Path) -> bool {
     let Ok((owner, _, _)) = security(path) else {
         return false;
     };
-    folder::TRUSTED_SIDS.contains(&owner.as_str()) || current_user_sid().is_some_and(|me| me == owner)
+    folder::TRUSTED_SIDS.contains(&owner.as_str())
 }
 
 /// `Test-AdminOnlyAcl`.
@@ -563,15 +563,27 @@ pub fn set_admin_only(path: &Path) -> io::Result<()> {
 }
 
 /// `Get-AdminDataFolder`: true when the elevated installer may write a file in `folder` (such as
-/// `C:\ProgramData\KafkaTTS`, which any user could make first, as a link): made admin-only when missing; one
-/// already there must have no link on the way and be owned by administrators, and is then given those
-/// permissions.
+/// `C:\ProgramData\KafkaTTS`, which any user could make first, as a link). One a user made first (owned by them, or
+/// a link on the way) is put aside by a rename (nothing in it is followed or written) and a fresh one is made with
+/// Program Files' kind of permissions; one already there and owned by administrators is given them.
 pub fn admin_data_folder(folder: &Path) -> bool {
+    if folder.exists() && (!no_link_on_way(folder) || !admin_owned(folder)) {
+        let name = folder
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let aside = folder.with_file_name(format!("{name}.untrusted-{}", std::process::id()));
+        if std::fs::rename(folder, &aside).is_err() {
+            return false;
+        }
+    }
     if !folder.exists() {
         if let Some(parent) = folder.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let _ = create_admin_only_dir(folder);
+        if create_admin_only_dir(folder).is_err() {
+            return false;
+        }
     }
     if !no_link_on_way(folder) || !admin_owned(folder) {
         return false;
@@ -646,4 +658,52 @@ pub fn windows_dir() -> String {
 /// A program in `System32` by its full path (never whatever the PATH finds first).
 pub fn system32(exe: &str) -> PathBuf {
     PathBuf::from(windows_dir()).join("System32").join(exe)
+}
+
+/// A path made full (`GetFullPathNameW`: relative parts and `..` resolved, `/` turned into `\`), without a trailing
+/// backslash. A `\\?\` or `\\.\` device path is refused: every check here reads plain Win32 paths.
+pub fn full_path(path: &str) -> io::Result<String> {
+    use windows::Win32::Storage::FileSystem::GetFullPathNameW;
+    let t = path.trim();
+    let device = [r"\\?\", r"\\.\", "//?/", "//./"].iter().any(|p| t.starts_with(p));
+    if t.is_empty() || device {
+        return Err(io::Error::other("not a plain folder path"));
+    }
+    let w = HSTRING::from(t);
+    // SAFETY: the buffer is sized by the first call.
+    unsafe {
+        let n = GetFullPathNameW(&w, None, None);
+        if n == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut buf = vec![0u16; n as usize];
+        let got = GetFullPathNameW(&w, Some(&mut buf), None);
+        if got == 0 || got as usize >= buf.len() {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(folder::trim_dir(&String::from_utf16_lossy(&buf[..got as usize])))
+    }
+}
+
+/// Makes the folders above a custom install folder that are not there yet, each with Program Files' kind of
+/// permissions (one made with inherited ones could be renamed by any user), then checks the whole way again.
+pub fn create_parents_admin_only(path: &str) -> io::Result<()> {
+    let mut missing: Vec<String> = folder::ancestors(path)
+        .into_iter()
+        .filter(|a| !Path::new(a).exists())
+        .collect();
+    missing.reverse(); // the highest first
+    for m in missing {
+        if let Err(e) = create_admin_only_dir(Path::new(&m))
+            && !Path::new(&m).is_dir()
+        {
+            return Err(e);
+        }
+    }
+    match open_parent(path) {
+        Some(p) => Err(io::Error::other(format!(
+            "{p} can be renamed or replaced by a user who is not an administrator"
+        ))),
+        None => Ok(()),
+    }
 }

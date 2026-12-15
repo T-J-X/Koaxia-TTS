@@ -46,7 +46,9 @@ pub fn main(args: &[String]) -> Option<i32> {
         Err(why) => {
             console::open("Koaxia TTS by TJX");
             console::say(console::Tone::Red, &format!("  {why}"));
-            console::pause("Press Enter to close this window");
+            if !args.iter().any(|a| a == "--yes" || a == "--fast-update") {
+                console::pause("Press Enter to close this window");
+            }
             options::EXIT_FAILED
         }
     })

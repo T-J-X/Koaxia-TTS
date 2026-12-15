@@ -343,12 +343,47 @@ fn cfg_value(cfg: &str, key: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-/// After an install folder moves: `pyvenv.cfg` with every `home`, `executable` and `command` value that named
-/// the old folder naming the new one instead (a kit Python copied into `python\` moved with it), or `None`
-/// when nothing named it. Paths compare without regard to case, as Windows does.
+/// `rest` when `text` starts with `prefix`, comparing ASCII letters without regard to case (Windows paths); every
+/// other byte must match exactly, so the cut is always at a character boundary.
+pub fn strip_prefix_ci<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let (t, p) = (text.as_bytes(), prefix.as_bytes());
+    (t.len() >= p.len() && t[..p.len()].eq_ignore_ascii_case(p)).then(|| &text[prefix.len()..])
+}
+
+/// `path` is `dir` or inside it (ASCII case aside): the rest after `dir`, starting with `\` or empty.
+pub fn under_dir<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
+    let rest = strip_prefix_ci(path, dir.trim_end_matches('\\'))?;
+    (rest.is_empty() || rest.starts_with('\\')).then_some(rest)
+}
+
+/// `Update-MovedVenv`: after an install folder moves, `pyvenv.cfg` with every path inside the old folder in its
+/// `home`, `executable` and `command` values naming the new folder instead (a kit Python copied into `python\` moved
+/// with it); only a value that starts with the old folder is changed (a Python installed for the PC stays). `None`
+/// when nothing changed.
 pub fn rewrite_venv_cfg(cfg: &str, old_dir: &str, new_dir: &str) -> Option<String> {
     let old = old_dir.trim_end_matches('\\');
     let new = new_dir.trim_end_matches('\\');
+    // Each place the old folder starts a path: at the value's start or after a space, then a backslash, a space or the
+    // end (never C:\KafkaTTS2 for C:\KafkaTTS)
+    let replace_all = |v: &str| -> String {
+        let mut out = String::with_capacity(v.len());
+        let mut i = 0;
+        while i < v.len() {
+            let starts = i == 0 || v.as_bytes()[i - 1] == b' ';
+            if starts
+                && let Some(rest) = strip_prefix_ci(&v[i..], old)
+                && (rest.is_empty() || rest.starts_with('\\') || rest.starts_with(' '))
+            {
+                out.push_str(new);
+                i += old.len();
+                continue;
+            }
+            let c = v[i..].chars().next().unwrap_or(' ');
+            out.push(c);
+            i += c.len_utf8();
+        }
+        out
+    };
     let mut changed = false;
     let mut out = Vec::new();
     for line in cfg.lines() {
@@ -357,15 +392,13 @@ pub fn rewrite_venv_cfg(cfg: &str, old_dir: &str, new_dir: &str) -> Option<Strin
             if !matches!(key.as_str(), "home" | "executable" | "command") {
                 return None;
             }
-            let lower = v.to_lowercase();
-            let at = lower.find(&old.to_lowercase())?;
-            let end = at + old.len();
-            // Only the folder itself or a path inside it, never C:\KafkaTTS2 for C:\KafkaTTS
-            let tail = &v[end..];
-            if !(tail.is_empty() || tail.starts_with('\\') || tail.starts_with(' ') || tail.starts_with('"')) {
+            let value = v.trim_start();
+            let lead = &v[..v.len() - value.len()];
+            let rest = strip_prefix_ci(value, old)?;
+            if !(rest.is_empty() || rest.starts_with('\\') || rest.starts_with(' ')) {
                 return None;
             }
-            Some(format!("{k}={}{new}{tail}", &v[..at]))
+            Some(format!("{k}={lead}{}", replace_all(value)))
         });
         match rewritten {
             Some(l) => {
@@ -583,6 +616,14 @@ pub fn sha256_from_text(text: &str) -> Option<String> {
 /// Bytes as upper-case hex.
 pub fn hex_upper(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02X}")).collect()
+}
+
+/// A `<name>-<version>.dist-info` folder name as (name, version): the name lower case with `_` read as `-` (as the
+/// pins probe reads `importlib.metadata`), `None` for anything else.
+pub fn dist_info_name(folder: &str) -> Option<(String, String)> {
+    let stem = folder.strip_suffix(".dist-info")?;
+    let (name, version) = stem.split_once('-')?;
+    (!name.is_empty() && !version.is_empty()).then(|| (name.to_lowercase().replace('_', "-"), version.to_string()))
 }
 
 #[cfg(test)]
@@ -861,5 +902,71 @@ mod tests {
             "koaxia tts.exe"
         );
         assert_eq!(xml_escape("a<b>&\"'\u{1}"), "a&lt;b&gt;&amp;&quot;&apos;");
+    }
+}
+
+#[cfg(test)]
+mod move_tests {
+    use super::*;
+
+    #[test]
+    fn every_path_in_the_old_folder_changes_and_the_cut_is_byte_safe() {
+        let cmd = "command = C:\\K\\python\\python.exe -m venv C:\\K\\venv\n";
+        assert_eq!(
+            rewrite_venv_cfg(cmd, r"C:\K", r"D:\İ\Koaxia TTS").as_deref(),
+            Some("command = D:\\İ\\Koaxia TTS\\python\\python.exe -m venv D:\\İ\\Koaxia TTS\\venv\r\n")
+        );
+        assert_eq!(
+            rewrite_venv_cfg(
+                "home = C:\\Python312\ncommand = C:\\Python312\\python.exe -m venv C:\\K\\venv\n",
+                r"C:\K",
+                "D:\\N"
+            ),
+            None
+        );
+        assert_eq!(
+            under_dir(
+                r"C:\Program Files\KafkaTTS\kafka_sapi.dll",
+                r"c:\program files\kafkatts\"
+            ),
+            Some(r"\kafka_sapi.dll")
+        );
+        assert_eq!(under_dir(r"C:\KafkaTTS2\a", r"C:\KafkaTTS"), None);
+        assert_eq!(under_dir(r"C:\KafkaTTS", r"C:\KafkaTTS"), Some(""));
+        assert_eq!(strip_prefix_ci("İabc", "i"), None);
+    }
+}
+
+#[cfg(test)]
+mod dist_info_tests {
+    use super::*;
+
+    #[test]
+    fn package_folders_read_as_the_probe_reads_them() {
+        assert_eq!(
+            dist_info_name("torch-2.9.1+cu128.dist-info"),
+            Some(("torch".into(), "2.9.1+cu128".into()))
+        );
+        assert_eq!(
+            dist_info_name("faster_qwen3_tts-0.5.4.dist-info"),
+            Some(("faster-qwen3-tts".into(), "0.5.4".into()))
+        );
+        assert_eq!(
+            dist_info_name("Piper_TTS-1.9.0.dist-info"),
+            Some(("piper-tts".into(), "1.9.0".into()))
+        );
+        assert_eq!(dist_info_name("torch"), None);
+        assert_eq!(dist_info_name("x.dist-info"), None);
+        let have: HashMap<String, String> = [
+            "torch-2.9.1+cu128.dist-info",
+            "torchaudio-2.9.1+cu128.dist-info",
+            "faster_qwen3_tts-0.5.4.dist-info",
+            "transformers-5.15.1.dist-info",
+            "piper_tts-1.9.0.dist-info",
+        ]
+        .iter()
+        .filter_map(|f| dist_info_name(f))
+        .collect();
+        assert_eq!(pin_mismatch(&have, kit_pins()), None);
     }
 }
