@@ -652,6 +652,89 @@ async function main() {
     }
   }
 
+  // The hero stage recovers (C8's final pass):
+  // - the GPU context lost while a scene loads (its images held until then) and given back: the GPU stage
+  //   draws that scene again, not a still picture for good;
+  // - picture mode (no WebGL2), pictures slow to decode, scenes changed three times at once: the newest
+  //   picture is on the stage, alone.
+  async function heroRecovers() {
+    const label = 'hero-recovers';
+    const serve = async (page, hold) => page.route('**/*', async (route) => {
+      const url = route.request().url();
+      if (hold && url.includes(hold.match)) {
+        hold.seen += 1;
+        await hold.gate;
+      }
+      const file = fileFor(url, patterns);
+      if (!file || !fs.existsSync(file)) return route.fulfill({ status: 404, body: 'not found' });
+      const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+      return route.fulfill({ status: 200, contentType: type, body: fs.readFileSync(file),
+        headers: type.startsWith('text/html') ? { 'Content-Security-Policy': policy } : {} });
+    });
+    const up = async (page, query) => {
+      page.on('pageerror', (error) => problems.push(`[${label}] page error: ${error.message}`));
+      await page.goto(`${ORIGIN}/index.html?state=ready&tab=voice${query}`, { waitUntil: 'load' });
+      await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
+    };
+    let context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT } });
+    try {
+      let page = await context.newPage();
+      const hold = { match: 'kafka_hero_lace_finger', seen: 0 };
+      hold.gate = new Promise((release) => { hold.release = release; });
+      await serve(page, hold);
+      await up(page, '&shot=1');
+      await page.evaluate(() => { import('/js/hero.js').then((hero) => hero.setScene('studio_wow')); });
+      for (let i = 0; i < 50 && hold.seen < 3; i++) await page.waitForTimeout(50);
+      await page.evaluate(() => {
+        window.__lose = document.querySelector('canvas.hero-canvas').getContext('webgl2').getExtension('WEBGL_lose_context');
+        window.__lose.loseContext();
+      });
+      await page.waitForTimeout(100);
+      hold.release();
+      await page.waitForTimeout(300);
+      await page.evaluate(() => window.__lose.restoreContext());
+      await page.waitForTimeout(1500);
+      const lost = await page.evaluate(() => ({ canvas: Boolean(document.querySelector('canvas.hero-canvas')),
+        probe: window.__kafkaHero && window.__kafkaHero.probe() }));
+      if (hold.seen < 3) problems.push(`[${label}] the WoW scene's images were never asked for`);
+      else if (!lost.canvas || !lost.probe || lost.probe.mode !== 'webgl' || lost.probe.scene !== 'studio_wow') {
+        problems.push(`[${label}] the GPU context lost while a scene loaded leaves no GPU stage (${JSON.stringify(lost)})`);
+      }
+      await context.close();
+
+      context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT } });
+      page = await context.newPage();
+      await page.addInitScript(() => {
+        const get = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function getContext(kind, options) {
+          return kind === 'webgl2' ? null : get.call(this, kind, options);
+        };
+        const decode = HTMLImageElement.prototype.decode;
+        HTMLImageElement.prototype.decode = function slowDecode() {
+          return decode.call(this).then(() => new Promise((done) => setTimeout(done, 150)));
+        };
+      });
+      await serve(page, null);
+      await up(page, '');
+      await page.evaluate(() => import('/js/hero.js').then((hero) => {
+        hero.setScene('studio_wow');
+        hero.setScene('studio');
+        hero.setScene('studio_wow');
+      }));
+      await page.waitForTimeout(1500);
+      const pictures = await page.evaluate(() => [...document.querySelectorAll('img.stage-art')]
+        .map((img) => `${img.dataset.scene}${img.classList.contains('is-on') ? ' (on)' : ''}`));
+      if (pictures.length !== 1 || pictures[0] !== 'studio_wow (on)') {
+        problems.push(`[${label}] fast scene changes in picture mode leave ${JSON.stringify(pictures)}`);
+      }
+      console.log(`${label}: context lost while loading -> ${lost.probe ? `${lost.probe.mode} ${lost.probe.scene}` : 'none'}; picture mode after three fast changes -> ${pictures.join(', ') || 'blank'}`);
+    } catch (error) {
+      problems.push(`[${label}] ${error.message.split('\n')[0]}`);
+    } finally {
+      await context.close();
+    }
+  }
+
   try {
     for (const state of opts.states) {
       for (const tab of opts.tabs) await shoot(state, tab);
@@ -660,6 +743,7 @@ async function main() {
     await shoot(opts.states[0], 'voice', 'update');
     await shoot(opts.states[0], null, 'confirm');
     await stillWithoutGpu();
+    await heroRecovers();
   } finally {
     await browser.close();
   }
