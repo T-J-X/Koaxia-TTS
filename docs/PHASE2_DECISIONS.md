@@ -249,6 +249,10 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   their SoVITS work: "publish 0.13.1 straight away". When every 0.13.1 PR has landed and CI is green on the phase tip
   (Windows included), the Manager merges the phase branch into `main` locally as TJX (`--no-ff`) and starts `kit.yml`
   (v0.13.1, alpha) from `main`. SoVITS v2 Pro follows in a later alpha.
+- **2026-12-15. SoVITS v2 Pro moves to 0.13.2; one combined checklist for 0.13.1.** Owner: "after I'll download this
+  and patch in Sovits myself to 0.13.2. Along with the checklist you provide I guess a collective as so many chats have
+  contributed". The owner adds SoVITS v2 Pro as 0.13.2 on top of the published 0.13.1. The Manager gives one combined
+  live checklist for 0.13.1 covering what every session changed. This replaces "SoVITS in 0.13.1" above.
 
 ## Rulings between clusters
 
