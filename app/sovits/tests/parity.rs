@@ -10,9 +10,7 @@ use kafka_sovits::{EngineOptions, Provider, SovitsEngine, Split};
 
 fn f32s(path: &PathBuf) -> Vec<f32> {
     let b = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    b.chunks_exact(4)
-        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-        .collect()
+    b.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect()
 }
 
 fn max_err(a: &[f32], b: &[f32]) -> f32 {
