@@ -7,30 +7,44 @@
 // The feImage loads a data: URL, which the CSP allows (img-src 'self' data: blob:). With html.fg-lite (the hero
 // stage found software rendering) there is no lens.
 
-const SELECTOR = '.btn-primary, .btn-ghost, .btn-accent';
+// The rail's tabs are watched too: CSS gives only the open one (and an open Settings button) the lens.
+const SELECTOR = '.btn-primary, .btn-ghost, .btn-accent, .tab, .rail-btn, .stop-btn';
 const NS = 'http://www.w3.org/2000/svg';
 const cache = new Map();
 let defs = null;
 let next = 0;
 
-function capsuleMap(w, h, bezel) {
+// The edge map of a rounded rectangle of radius r (a pill when r is half the height): for each pixel, how far
+// it is inside the edge and the outward normal there.
+function edgeMap(w, h, r, bezel) {
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
   const img = ctx.createImageData(w, h);
-  const r = h / 2;
   for (let j = 0; j < h; j++) {
     for (let i = 0; i < w; i++) {
       const px = i + 0.5;
       const py = j + 0.5;
       const cx = Math.min(Math.max(px, r), w - r);
-      const dx = px - cx;
-      const dy = py - r;
-      const d = Math.hypot(dx, dy);
-      const edge = r - d;
-      const nx = d ? dx / d : 0;
-      const ny = d ? dy / d : 0;
+      const cy = Math.min(Math.max(py, r), h - r);
+      let nx;
+      let ny;
+      let edge;
+      if (cx !== px && cy !== py) {
+        // a corner: the distance to its arc
+        const dx = px - cx;
+        const dy = py - cy;
+        const d = Math.hypot(dx, dy);
+        edge = r - d;
+        nx = d ? dx / d : 0;
+        ny = d ? dy / d : 0;
+      } else {
+        // a straight side: the nearest one
+        const sides = [[px, -1, 0], [w - px, 1, 0], [py, 0, -1], [h - py, 0, 1]];
+        sides.sort((a, b) => a[0] - b[0]);
+        [edge, nx, ny] = sides[0];
+      }
       const t = edge < 0 ? 0 : Math.max(0, 1 - edge / bezel);
       const f = Math.pow(t, 1.6);
       const k = (j * w + i) * 4;
@@ -44,8 +58,8 @@ function capsuleMap(w, h, bezel) {
   return canvas.toDataURL();
 }
 
-function lensFor(w, h) {
-  const key = `${w}x${h}`;
+function lensFor(w, h, r) {
+  const key = `${w}x${h}r${r}`;
   if (cache.has(key)) return cache.get(key);
   if (!defs) {
     defs = document.createElementNS(NS, 'svg');
@@ -64,7 +78,7 @@ function lensFor(w, h) {
     for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
     f.appendChild(n);
   };
-  add('feImage', { href: capsuleMap(w, h, h * 0.46), x: 0, y: 0, width: w, height: h, result: 'm' });
+  add('feImage', { href: edgeMap(w, h, r, Math.min(h, w) * 0.46), x: 0, y: 0, width: w, height: h, result: 'm' });
   add('feDisplacementMap', { in: 'SourceGraphic', in2: 'm', scale: -44, xChannelSelector: 'R', yChannelSelector: 'G', result: 'd1' });
   add('feColorMatrix', { in: 'd1', values: '1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0', result: 'r' });
   add('feDisplacementMap', { in: 'SourceGraphic', in2: 'm', scale: -52, xChannelSelector: 'R', yChannelSelector: 'G', result: 'd2' });
@@ -87,7 +101,8 @@ export function start() {
       const b = e.target;
       const w = Math.round(b.offsetWidth);
       const h = Math.round(b.offsetHeight);
-      if (w > 0 && h > 0) b.style.setProperty('--lens', lensFor(w, h));
+      const radius = Math.min(parseFloat(getComputedStyle(b).borderTopLeftRadius) || h / 2, h / 2, w / 2);
+      if (w > 0 && h > 0) b.style.setProperty('--lens', lensFor(w, h, Math.round(radius)));
     }
   });
   const watch = () => document.querySelectorAll(SELECTOR).forEach((b) => {

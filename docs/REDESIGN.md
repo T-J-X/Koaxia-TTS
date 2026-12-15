@@ -47,6 +47,12 @@ lists them in section 1 for the builders.
 
 **Owner corrections that stand**
 - No chamfers or clipped corners anywhere.
+- Shapes: anything you click is a pill (buttons, segmented options, chips, tags, single-line fields); containers
+  (window, panels, cards, rows) are rounded rectangles. Icon-only buttons are bare icons with no circle: hover and
+  focus light the icon with a soft glow (owner: circles round icons look wrong). The rail's open tab is a rounded
+  Liquid Glass tile across the rail; hovering a rail item only lights its icon and word.
+- Glass must read as glass over the dark column too: a curved top sheen, top-left and bottom-right bevels, a light
+  catch along the bottom edge, a rim that splits like a prism, and real refraction where something bright is behind.
 - No pink buttons. The active and hover states are glass, not pink.
 - No accent stripes. A coloured bar down the left (or along the top) of a card, row or callout reads as stock
   generated UI. Selected items are glass with an even rim all round, and a label such as "Active" carries the
@@ -190,7 +196,7 @@ See `window-ready-voice.webp` and `stage.css` (`.edge`).
     - a blue and violet underglow;
     - one echo outline 2 px off the tile;
     - a white icon with two depth echoes: 2 px magenta and 4 px blue.
-  - Hover is the same glass, fainter and without echoes.
+  - Hover draws no shape: the icon and its word light up with a soft glow.
   - Every state switches instantly. The rail has no transitions at all.
 - **Footer.** One quiet line on one baseline, aligned with the middle of the "BY TJX" mark (owner: the old
   row of stacked chips looked messy):
