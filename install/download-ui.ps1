@@ -2979,7 +2979,8 @@ $pollTimer.Add_Tick({
         (Find-El 'DetailLine').Visibility = 'Visible'
         Add-StepLog "Stopped: $($st.error)" ''
         Set-ProgressBar ([Math]::Max(8.0, $script:lastPct)) 'error'
-        Set-LogOpen $true
+        # Opened once on the error (the same state comes back every poll; the reader may be scrolling it)
+        if ((Find-El 'LogCard').Visibility -ne 'Visible') { Set-LogOpen $true }
         return
     }
 

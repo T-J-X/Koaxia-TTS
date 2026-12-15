@@ -228,7 +228,6 @@ try {
         }
     }
     if (-not $zipSha) { Fail "The kit $tag has no SHA-256 to check it against." 'ask whoever sent you this line to publish the kit again.' }
-    $dot = [char]0x00B7
     Say "  $($kitLabel): $($parts.Count) parts, $(GB $zipSize) GB in all"
     Set-DownloadHud @{ stage = 1; pct = 5; version = $kitName; title = "Found $kitName ($($parts.Count) parts)"; sub = "$(GB $zipSize) GB in all: Qwen3-TTS 1.7B, Piper (CPU) and the Rust SAPI 5 voice"; detail = 'Checking the free space and getting ready' }
 
