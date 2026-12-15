@@ -58,10 +58,7 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let args: Vec<OsString> = args
-        .into_iter()
-        .map(|a| a.as_ref().to_os_string())
-        .collect();
+    let args: Vec<OsString> = args.into_iter().map(|a| a.as_ref().to_os_string()).collect();
     if args.first().map(OsString::as_os_str) != Some(OsStr::new(SPEAK_FLAG)) {
         return None;
     }
@@ -71,18 +68,14 @@ where
             .ok_or_else(|| "an argument is not Unicode".to_string())
     };
     Some(match args.as_slice() {
-        [_, v, voice, t, line] if v == VOICE_FLAG && t == TEXT_FLAG => {
-            text(line).and_then(|line| {
-                let line = speakable(&line).ok_or_else(|| "nothing to say".to_string())?;
-                Ok(SpeakRequest {
-                    voice: text(voice)?,
-                    text: line,
-                })
+        [_, v, voice, t, line] if v == VOICE_FLAG && t == TEXT_FLAG => text(line).and_then(|line| {
+            let line = speakable(&line).ok_or_else(|| "nothing to say".to_string())?;
+            Ok(SpeakRequest {
+                voice: text(voice)?,
+                text: line,
             })
-        }
-        _ => Err(format!(
-            "usage: {SPEAK_FLAG} {VOICE_FLAG} <name> {TEXT_FLAG} <line>"
-        )),
+        }),
+        _ => Err(format!("usage: {SPEAK_FLAG} {VOICE_FLAG} <name> {TEXT_FLAG} <line>")),
     })
 }
 
@@ -153,11 +146,7 @@ mod tests {
             "say \"this\" & that",
         ] {
             let r = req("Spoken Players Kafka", line);
-            assert_eq!(
-                parse_speak_args(speak_args(&r)),
-                Some(Ok(r.clone())),
-                "{line}"
-            );
+            assert_eq!(parse_speak_args(speak_args(&r)), Some(Ok(r.clone())), "{line}");
         }
     }
 
@@ -170,10 +159,7 @@ mod tests {
             None
         );
         assert!(matches!(parse_speak_args(["--speak"]), Some(Err(_))));
-        assert!(matches!(
-            parse_speak_args(["--speak", "--voice", "v"]),
-            Some(Err(_))
-        ));
+        assert!(matches!(parse_speak_args(["--speak", "--voice", "v"]), Some(Err(_))));
         assert!(matches!(
             parse_speak_args(["--speak", "--text", "t", "--voice", "v"]),
             Some(Err(_))

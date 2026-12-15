@@ -115,6 +115,7 @@ impl GpuQuery {
             unsafe { PdhAddEnglishCounterW(q.query, &HSTRING::from(ENGINE_COUNTER), 0, &mut q.engines) },
             "GPU Engine",
         )?;
+        // SAFETY: as above: `q.query` is open; the path is a NUL-terminated HSTRING alive for the call.
         pdh(
             unsafe { PdhAddEnglishCounterW(q.query, &HSTRING::from(MEMORY_COUNTER), 0, &mut q.memory) },
             "GPU Adapter Memory",

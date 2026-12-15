@@ -355,7 +355,7 @@ class Notices:
                 self.problems = names
         if last and last["who"] == "windows" and last["at"] != self.last_at and self.last_at is not None \
                 and clock - self.windows_told > 900:
-            out.append(("Kafka voice", "A line was spoken by the Windows backup voice: the Kafka server was not running."))
+            out.append(("Kafka voice", "A line was spoken by the Windows backup voice: the TTS server was not running."))
             self.windows_told = clock
         if last:
             self.last_at = last["at"]

@@ -21,9 +21,7 @@ pub const TEST_RELEASE_ENV: &str = "KAFKA_APP_TEST_RELEASE_SECS";
 /// The test's wait from [`TEST_RELEASE_ENV`], when it gives a whole number of seconds from 1 to 3600.
 pub fn test_release_after(env: impl Fn(&str) -> Option<String>) -> Option<Duration> {
     let secs: u64 = env(TEST_RELEASE_ENV)?.trim().parse().ok()?;
-    (1..=3600)
-        .contains(&secs)
-        .then(|| Duration::from_secs(secs))
+    (1..=3600).contains(&secs).then(|| Duration::from_secs(secs))
 }
 
 /// One hide of the window, good until the window is shown again or released.
@@ -205,10 +203,7 @@ mod tests {
         rest.shown();
         assert!(!rest.take(t), "shown since: not released");
         assert_eq!(rest.next(t0 + AFTER * 2), Next::Idle);
-        assert!(
-            rest.hidden(t0 + AFTER * 2, AFTER),
-            "hidden again: a new wait"
-        );
+        assert!(rest.hidden(t0 + AFTER * 2, AFTER), "hidden again: a new wait");
         assert!(!rest.take(t), "the old ticket still does nothing");
         let again = release(rest.next(t0 + AFTER * 3));
         assert_ne!(again, t);
@@ -250,11 +245,7 @@ mod tests {
             rest.hidden(t0 + Duration::from_millis(i), AFTER);
             rest.shown();
         }
-        assert_eq!(
-            rest.next(t0 + AFTER * 2),
-            Next::Idle,
-            "shown last: nothing due"
-        );
+        assert_eq!(rest.next(t0 + AFTER * 2), Next::Idle, "shown last: nothing due");
         rest.hidden(t0 + Duration::from_secs(1), AFTER);
         assert_eq!(
             rest.next(t0 + AFTER),
@@ -290,13 +281,9 @@ mod tests {
 
     #[test]
     fn the_test_wait_is_whole_seconds_within_an_hour() {
-        let env =
-            |v: &'static str| move |name: &str| (name == TEST_RELEASE_ENV).then(|| v.to_string());
+        let env = |v: &'static str| move |name: &str| (name == TEST_RELEASE_ENV).then(|| v.to_string());
         assert_eq!(test_release_after(env("12")), Some(Duration::from_secs(12)));
-        assert_eq!(
-            test_release_after(env(" 3600 ")),
-            Some(Duration::from_secs(3600))
-        );
+        assert_eq!(test_release_after(env(" 3600 ")), Some(Duration::from_secs(3600)));
         for bad in ["0", "3601", "-5", "1.5", "soon", ""] {
             assert_eq!(test_release_after(env(bad)), None, "{bad:?}");
         }

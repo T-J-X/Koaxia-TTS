@@ -98,8 +98,8 @@ mod tests {
     fn torch_randn_reference_values() {
         // python -c "import torch; torch.manual_seed(1234); print(torch.randn(20))" (CPU)
         let want = [
-            -0.1117, -0.4966, 0.1631, -0.8817, 0.2891, 0.4899, -0.3853, -0.7120, 0.6369, -0.7141,
-            -1.0831, -0.5547, -1.3248, 0.6970, -0.6631, 1.2158, -2.5273, 1.4778, -0.1696, -0.9919,
+            -0.1117, -0.4966, 0.1631, -0.8817, 0.2891, 0.4899, -0.3853, -0.7120, 0.6369, -0.7141, -1.0831, -0.5547,
+            -1.3248, 0.6970, -0.6631, 1.2158, -2.5273, 1.4778, -0.1696, -0.9919,
         ];
         let got = torch_randn(1234, 20);
         for (g, w) in got.iter().zip(want) {
@@ -113,9 +113,6 @@ mod tests {
         assert_eq!(a, torch_randn(7, 100_000));
         let mean = a.iter().sum::<f32>() / a.len() as f32;
         let var = a.iter().map(|x| (x - mean) * (x - mean)).sum::<f32>() / a.len() as f32;
-        assert!(
-            mean.abs() < 0.02 && (var - 1.0).abs() < 0.02,
-            "{mean} {var}"
-        );
+        assert!(mean.abs() < 0.02 && (var - 1.0).abs() < 0.02, "{mean} {var}");
     }
 }

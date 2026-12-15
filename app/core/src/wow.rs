@@ -7,23 +7,14 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 /// WoW's process names, all flavours (`$WowProcessNames` in `install/common.ps1`).
-pub const PROCESS_NAMES: &[&str] = &[
-    "Wow",
-    "WowT",
-    "WowB",
-    "WowClassic",
-    "WowClassicT",
-    "WowClassicB",
-];
+pub const PROCESS_NAMES: &[&str] = &["Wow", "WowT", "WowB", "WowClassic", "WowClassicT", "WowClassicB"];
 
 /// Whether an exe's file name (`Wow.exe`, any case) is one of WoW's.
 pub fn is_wow_exe(file_name: &str) -> bool {
     let lower = file_name.to_ascii_lowercase();
-    lower.strip_suffix(".exe").is_some_and(|stem| {
-        PROCESS_NAMES
-            .iter()
-            .any(|name| name.eq_ignore_ascii_case(stem))
-    })
+    lower
+        .strip_suffix(".exe")
+        .is_some_and(|stem| PROCESS_NAMES.iter().any(|name| name.eq_ignore_ascii_case(stem)))
 }
 
 /// The `HKLM` keys whose `InstallPath` value says where WoW is (32-bit view first, as Battle.net writes it).
@@ -69,35 +60,20 @@ pub fn root_from_install_path(install_path: &str) -> Option<String> {
         None => ("", trimmed),
     };
     let flavour = leaf.len() >= 2 && leaf.starts_with('_') && leaf.ends_with('_');
-    Some(
-        if flavour && !parent.is_empty() {
-            parent
-        } else {
-            trimmed
-        }
-        .to_string(),
-    )
+    Some(if flavour && !parent.is_empty() { parent } else { trimmed }.to_string())
 }
 
 /// Every usual folder on every usual drive (`C:\Program Files (x86)\World of Warcraft`, ...).
 pub fn usual_roots() -> Vec<String> {
     USUAL_DRIVES
         .iter()
-        .flat_map(|drive| {
-            USUAL_FOLDERS
-                .iter()
-                .map(move |rel| format!(r"{drive}\{rel}"))
-        })
+        .flat_map(|drive| USUAL_FOLDERS.iter().map(move |rel| format!(r"{drive}\{rel}")))
         .collect()
 }
 
 /// WoW's main folders to look in: the registry's `InstallPath`s that exist (as their main folder), then the
 /// usual folders that exist, each once (Windows paths: case does not matter).
-pub fn candidate_roots(
-    install_paths: &[String],
-    usual: &[String],
-    exists: impl Fn(&Path) -> bool,
-) -> Vec<PathBuf> {
+pub fn candidate_roots(install_paths: &[String], usual: &[String], exists: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     let mut roots: Vec<String> = Vec::new();
     let mut add = |root: String| {
         if !roots.iter().any(|r| r.eq_ignore_ascii_case(&root)) {
@@ -179,8 +155,7 @@ pub fn checking_step() -> AddonStep {
         badge: "CHECKING",
         tone: "muted",
         title: "Install the addon",
-        text: "Install Spoken Players - Chat TTS from CurseForge. If you use the Voicepack, install that first."
-            .into(),
+        text: "Install Spoken Players - Chat TTS from CurseForge. If you use the Voicepack, install that first.".into(),
         button: "CURSEFORGE",
     }
 }
@@ -194,14 +169,14 @@ pub fn addon_step(found: &Detection) -> AddonStep {
             title: "Addon ready",
             text: format!(
                 "Spoken Players is installed ({}). Restart WoW, then pick Kafka in /sp. After you install or update \
-                 the Voicepack, re-run True Kafka TTS once.",
+                 the Voicepack, re-run the True Kafka TTS installer once.",
                 found.addon_flavours.join(", ")
             ),
             button: "ADDON PAGE",
         }
     } else if !found.wow_flavours.is_empty() {
         AddonStep {
-            badge: "WOW FOUND",
+            badge: "ADDON MISSING",
             tone: "warn",
             title: "Install the addon",
             text: format!(
@@ -216,8 +191,8 @@ pub fn addon_step(found: &Detection) -> AddonStep {
             badge: "ADDON NEEDED",
             tone: "muted",
             title: "Install the addon",
-            text: "Install Spoken Players - Chat TTS from CurseForge. Already have it? Go to step 02, and re-run True \
-                   Kafka TTS after you install or update the Voicepack."
+            text: "Install Spoken Players - Chat TTS from CurseForge. Already have it? Go to step 02, and re-run the \
+                   True Kafka TTS installer once after you install or update the Voicepack."
                 .into(),
             button: "CURSEFORGE",
         }
@@ -227,7 +202,7 @@ pub fn addon_step(found: &Detection) -> AddonStep {
 /// Step 03's sentence, with the voice's exact name.
 pub fn pick_step_text(voice_name: &str) -> String {
     format!(
-        "Type /sp in WoW chat and select '{voice_name}'. It is also under Esc > Options > Accessibility > TTS."
+        "Type /sp in WoW chat and select '{voice_name}'. It is also under Esc > Options > Accessibility > Text to Speech."
     )
 }
 
@@ -262,13 +237,7 @@ mod tests {
 
     #[test]
     fn wow_exes_by_file_name() {
-        for name in [
-            "Wow.exe",
-            "WOW.EXE",
-            "WowClassic.exe",
-            "wowclassict.exe",
-            "WowB.exe",
-        ] {
+        for name in ["Wow.exe", "WOW.EXE", "WowClassic.exe", "wowclassict.exe", "WowB.exe"] {
             assert!(is_wow_exe(name), "{name}");
         }
         for name in [
@@ -292,25 +261,12 @@ mod tests {
             r"C:\Program Files (x86)\World of Warcraft",
             r" C:\Program Files (x86)\World of Warcraft\\ ",
         ] {
-            assert_eq!(
-                root_from_install_path(path).as_deref(),
-                Some(main),
-                "{path}"
-            );
+            assert_eq!(root_from_install_path(path).as_deref(), Some(main), "{path}");
         }
         // A folder that only looks like a flavour at the drive's root stays itself.
-        assert_eq!(
-            root_from_install_path(r"_retail_\").as_deref(),
-            Some("_retail_")
-        );
-        assert_eq!(
-            root_from_install_path(r"D:\Games\__\").as_deref(),
-            Some(r"D:\Games")
-        );
-        assert_eq!(
-            root_from_install_path(r"D:\Games\_\").as_deref(),
-            Some(r"D:\Games\_")
-        );
+        assert_eq!(root_from_install_path(r"_retail_\").as_deref(), Some("_retail_"));
+        assert_eq!(root_from_install_path(r"D:\Games\__\").as_deref(), Some(r"D:\Games"));
+        assert_eq!(root_from_install_path(r"D:\Games\_\").as_deref(), Some(r"D:\Games\_"));
         assert_eq!(
             root_from_install_path(r"D:\Games\WoW_").as_deref(),
             Some(r"D:\Games\WoW_")
@@ -373,27 +329,9 @@ mod tests {
     fn the_addon_found_in_some_flavours() {
         let pc = Scratch::new("addon");
         let wow = pc.mkdir(&["World of Warcraft"]);
-        pc.mkdir(&[
-            "World of Warcraft",
-            "_retail_",
-            "Interface",
-            "AddOns",
-            "SpokenPlayers",
-        ]);
-        pc.mkdir(&[
-            "World of Warcraft",
-            "_retail_",
-            "Interface",
-            "AddOns",
-            "Details",
-        ]);
-        pc.mkdir(&[
-            "World of Warcraft",
-            "_classic_",
-            "Interface",
-            "AddOns",
-            "Details",
-        ]);
+        pc.mkdir(&["World of Warcraft", "_retail_", "Interface", "AddOns", "SpokenPlayers"]);
+        pc.mkdir(&["World of Warcraft", "_retail_", "Interface", "AddOns", "Details"]);
+        pc.mkdir(&["World of Warcraft", "_classic_", "Interface", "AddOns", "Details"]);
         pc.mkdir(&[
             "World of Warcraft",
             "_classic_era_",
@@ -420,7 +358,7 @@ mod tests {
         assert_eq!(
             step.text,
             "Spoken Players is installed (retail, classic_era). Restart WoW, then pick Kafka in /sp. After you \
-             install or update the Voicepack, re-run True Kafka TTS once."
+             install or update the Voicepack, re-run the True Kafka TTS installer once."
         );
     }
 
@@ -441,14 +379,7 @@ mod tests {
         let a = pc.mkdir(&["A", "World of Warcraft"]);
         let b = pc.mkdir(&["B", "World of Warcraft"]);
         pc.mkdir(&["A", "World of Warcraft", "_classic_"]);
-        pc.mkdir(&[
-            "B",
-            "World of Warcraft",
-            "_retail_",
-            "Interface",
-            "AddOns",
-            "Details",
-        ]);
+        pc.mkdir(&["B", "World of Warcraft", "_retail_", "Interface", "AddOns", "Details"]);
         pc.mkdir(&["B", "World of Warcraft", "_classic_"]);
         let found = detect(&[a, b]);
         assert_eq!(found.wow_flavours, ["classic", "retail"]);
@@ -456,7 +387,7 @@ mod tests {
         let step = addon_step(&found);
         assert_eq!(
             (step.badge, step.tone, step.title, step.button),
-            ("WOW FOUND", "warn", "Install the addon", "INSTALL ADDON")
+            ("ADDON MISSING", "warn", "Install the addon", "INSTALL ADDON")
         );
         assert_eq!(
             step.text,
@@ -478,9 +409,10 @@ mod tests {
                 (step.badge, step.tone, step.button),
                 ("ADDON NEEDED", "muted", "CURSEFORGE")
             );
-            assert!(step.text.starts_with(
-                "Install Spoken Players - Chat TTS from CurseForge. Already have it?"
-            ));
+            assert!(
+                step.text
+                    .starts_with("Install Spoken Players - Chat TTS from CurseForge. Already have it?")
+            );
         }
         let first = checking_step();
         assert_eq!(
@@ -493,7 +425,7 @@ mod tests {
     fn step_three_names_the_voice() {
         assert_eq!(
             pick_step_text("Spoken Players Kafka"),
-            "Type /sp in WoW chat and select 'Spoken Players Kafka'. It is also under Esc > Options > Accessibility > TTS."
+            "Type /sp in WoW chat and select 'Spoken Players Kafka'. It is also under Esc > Options > Accessibility > Text to Speech."
         );
     }
 

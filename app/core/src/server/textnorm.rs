@@ -39,9 +39,7 @@ static OTHER_ESCAPE: LazyLock<Regex> = LazyLock::new(|| re(r"\|[Kk][^|]*\|[Kk]|\
 static BRACED: LazyLock<Regex> = LazyLock::new(|| re(r"\{([A-Za-z]+)(\d*)\}"));
 static URL: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:https?://|www\.)\S+"));
 static EMOTICON: LazyLock<Regex> = LazyLock::new(|| {
-    re(
-        r"(?<![\w:;=])(?:[:;=][-o']?[)(DPpOo3/\\|*\]\[]+|xD+|XD+|<3|\^\^|\^_\^|-_-|o_O|O_o|T_T)(?!\w)",
-    )
+    re(r"(?<![\w:;=])(?:[:;=][-o']?[)(DPpOo3/\\|*\]\[]+|xD+|XD+|<3|\^\^|\^_\^|-_-|o_O|O_o|T_T)(?!\w)")
 });
 static REPEAT_LETTER: LazyLock<Regex> = LazyLock::new(|| re(r"([a-z])\1{2,}|([A-Z])\2{3,}"));
 static REPEAT_PUNCT: LazyLock<Regex> = LazyLock::new(|| re(r"([!?.])\1+"));
@@ -52,11 +50,7 @@ static SAYABLE: LazyLock<Regex> = LazyLock::new(|| re(r"[A-Za-z0-9\x{C0}-\x{FFFF
 
 /// `re.sub`, or None when the pattern runs out of backtracking (fancy-regex's limit; its own `replace_all`
 /// would panic, which ends the process).
-pub(crate) fn try_sub(
-    re: &Regex,
-    text: &str,
-    with: impl Fn(&Captures) -> String,
-) -> Option<String> {
+pub(crate) fn try_sub(re: &Regex, text: &str, with: impl Fn(&Captures) -> String) -> Option<String> {
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
     for caps in re.captures_iter(text) {
@@ -129,11 +123,7 @@ pub fn tidy(text: &str) -> String {
     });
     let text = sub(&REPEAT_PUNCT, &text, |c| {
         let p = group(c, 1);
-        if p == "." {
-            "...".to_string()
-        } else {
-            p.to_string()
-        }
+        if p == "." { "...".to_string() } else { p.to_string() }
     });
     let text = text.replace(['_', '|'], " ");
     py_strip(&collapse_spaces(&text)).to_string()
@@ -180,18 +170,9 @@ impl Lexicon {
         keys.sort_by_key(|k| std::cmp::Reverse(k.chars().count()));
         let alternatives: Vec<String> = keys
             .iter()
-            .map(|k| {
-                k.split(' ')
-                    .map(fancy_regex::escape)
-                    .collect::<Vec<_>>()
-                    .join(r"\s+")
-            })
+            .map(|k| k.split(' ').map(fancy_regex::escape).collect::<Vec<_>>().join(r"\s+"))
             .collect();
-        let pattern = Regex::new(&format!(
-            r"(?i)(?<![\w'])(?:{})(?![\w])",
-            alternatives.join("|")
-        ))
-        .ok();
+        let pattern = Regex::new(&format!(r"(?i)(?<![\w'])(?:{})(?![\w])", alternatives.join("|"))).ok();
         Lexicon { lookup, pattern }
     }
 
@@ -215,15 +196,7 @@ fn py_splitlines(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| {
         matches!(
             c,
-            '\n' | '\r'
-                | '\u{b}'
-                | '\u{c}'
-                | '\u{1c}'
-                | '\u{1d}'
-                | '\u{1e}'
-                | '\u{85}'
-                | '\u{2028}'
-                | '\u{2029}'
+            '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{1c}' | '\u{1d}' | '\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}'
         )
     })
 }
@@ -282,9 +255,7 @@ fn decode_lexicon(raw: &[u8]) -> Option<String> {
                 u16::from_le_bytes(p)
             }
         });
-        char::decode_utf16(units)
-            .collect::<Result<String, _>>()
-            .ok()
+        char::decode_utf16(units).collect::<Result<String, _>>().ok()
     };
     match raw {
         [0xff, 0xfe, rest @ ..] => utf16(rest, false),
@@ -299,9 +270,9 @@ fn decode_lexicon(raw: &[u8]) -> Option<String> {
 /// Windows-1252 (Notepad's "ANSI"), with Python's `errors="replace"` for the five bytes it leaves undefined.
 fn decode_cp1252(raw: &[u8]) -> String {
     const HIGH: [u32; 32] = [
-        0x20ac, 0xfffd, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160,
-        0x2039, 0x0152, 0xfffd, 0x017d, 0xfffd, 0xfffd, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022,
-        0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0xfffd, 0x017e, 0x0178,
+        0x20ac, 0xfffd, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0xfffd,
+        0x017d, 0xfffd, 0xfffd, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a,
+        0x0153, 0xfffd, 0x017e, 0x0178,
     ];
     raw.iter()
         .map(|&b| match b {
@@ -357,10 +328,7 @@ mod tests {
     #[test]
     fn louis_becomes_louie_whole_word_any_case() {
         let l = lex();
-        assert_eq!(
-            normalize("Hi Louis, how are you?", Some(&l)),
-            "Hi Louie, how are you?"
-        );
+        assert_eq!(normalize("Hi Louis, how are you?", Some(&l)), "Hi Louie, how are you?");
         assert_eq!(normalize("LOUIS!", Some(&l)), "Louie!");
         assert_eq!(normalize("Louis's sword", Some(&l)), "Louie's sword");
         assert_eq!(normalize("Louisiana is far", Some(&l)), "Louisiana is far");
@@ -369,24 +337,15 @@ mod tests {
     #[test]
     fn lexicon_multiword_and_empty_replacement() {
         let l = lex();
-        assert_eq!(
-            normalize("brb, on  my way", Some(&l)),
-            "be right back, omw test"
-        );
+        assert_eq!(normalize("brb, on  my way", Some(&l)), "be right back, omw test");
         assert_eq!(normalize("that was funny lol", Some(&l)), "that was funny");
     }
 
     #[test]
     fn item_links_colours_and_textures() {
         let line = "|cffa335ee|Hitem:19019::::::::60:::::|h[Thunderfury, Blessed Blade of the Windseeker]|h|r anyone?";
-        assert_eq!(
-            n(line),
-            "Thunderfury, Blessed Blade of the Windseeker anyone?"
-        );
-        assert_eq!(
-            n("need |TInterface\\Icons\\INV_Misc_Coin_01:0|t gold"),
-            "need gold"
-        );
+        assert_eq!(n(line), "Thunderfury, Blessed Blade of the Windseeker anyone?");
+        assert_eq!(n("need |TInterface\\Icons\\INV_Misc_Coin_01:0|t gold"), "need gold");
         assert_eq!(n("|cnPURE_GREEN_COLOR:green|r text"), "green text");
     }
 
@@ -410,10 +369,7 @@ mod tests {
     #[test]
     fn words_and_numbers_that_look_like_emoticons_stay() {
         assert_eq!(n("I need XP to level"), "I need XP to level");
-        assert_eq!(
-            n("hit level 83 today, x3 stacks"),
-            "hit level 83 today, x3 stacks"
-        );
+        assert_eq!(n("hit level 83 today, x3 stacks"), "hit level 83 today, x3 stacks");
         assert_eq!(n("pick option 8) then go"), "pick option 8) then go");
         assert_eq!(
             n("Diablo III and Civilization VIII, AAA games"),
@@ -432,12 +388,7 @@ mod tests {
 
     #[test]
     fn long_text_is_capped() {
-        assert!(
-            normalize_max(&"word ".repeat(400), None, 100)
-                .chars()
-                .count()
-                <= 100
-        );
+        assert!(normalize_max(&"word ".repeat(400), None, 100).chars().count() <= 100);
         let accented = "\u{e9}t\u{e9} ".repeat(300);
         let out = normalize(&accented, None);
         assert!(out.chars().count() <= 600 && out.chars().count() > 590);

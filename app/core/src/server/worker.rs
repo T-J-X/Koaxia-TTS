@@ -19,20 +19,12 @@ use super::pyjson::Json;
 use super::timings::Timings;
 
 /// One call to a server on 127.0.0.1 (the worker): the status and the body, or `None` when it did not answer.
-pub fn call(
-    port: u16,
-    method: &str,
-    path: &str,
-    body: Option<&[u8]>,
-    timeout: Duration,
-) -> Option<(u16, Vec<u8>)> {
+pub fn call(port: u16, method: &str, path: &str, body: Option<&[u8]>, timeout: Duration) -> Option<(u16, Vec<u8>)> {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let mut s = TcpStream::connect_timeout(&addr, timeout).ok()?;
     s.set_read_timeout(Some(timeout)).ok()?;
     s.set_write_timeout(Some(timeout)).ok()?;
-    let mut req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept-Encoding: identity\r\n"
-    );
+    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept-Encoding: identity\r\n");
     if let Some(b) = body {
         req.push_str(&format!(
             "Content-Type: application/json\r\nContent-Length: {}\r\n",
@@ -242,10 +234,7 @@ impl Worker {
         ]);
         // On Windows, past the venv's launcher: one worker process in Task Manager, not two.
         let (argv, venv) = proc::direct_python(argv);
-        st.tries_before = self
-            .restarts_file
-            .as_ref()
-            .and_then(|f| std::fs::read(f).ok());
+        st.tries_before = self.restarts_file.as_ref().and_then(|f| std::fs::read(f).ok());
         let mut cmd = proc::command(&argv, venv.as_deref());
         if let Some(dir) = &self.cwd {
             cmd.current_dir(dir);
@@ -253,10 +242,7 @@ impl Worker {
         cmd.stdin(Stdio::null());
         match self.console.as_deref().and_then(proc::console_file) {
             Some(out) => {
-                let err = out
-                    .try_clone()
-                    .map(Stdio::from)
-                    .unwrap_or_else(|_| Stdio::null());
+                let err = out.try_clone().map(Stdio::from).unwrap_or_else(|_| Stdio::null());
                 cmd.stdout(Stdio::from(out)).stderr(err);
             }
             None => {
@@ -283,20 +269,15 @@ impl Worker {
                 st.ever_ready = false;
                 st.starts += 1;
             }
-            Err(e) => self.could_not_start(
-                st,
-                &format!("could not start the Qwen3-TTS worker ({}): {e}", argv[0]),
-            ),
+            Err(e) => self.could_not_start(st, &format!("could not start the Qwen3-TTS worker ({}): {e}", argv[0])),
         }
     }
 
     /// The worker's program could not even be started: said in /health, tried again later and later.
     fn could_not_start(&self, st: &mut State, why: &str) {
         let wait = self.backoff(st);
-        self.log.error(&format!(
-            "{why}: trying again in {:.0} s",
-            wait.as_secs_f64()
-        ));
+        self.log
+            .error(&format!("{why}: trying again in {:.0} s", wait.as_secs_f64()));
         st.last_error = Some(why.to_string());
         st.next_start = Some(Instant::now() + wait);
     }
@@ -367,9 +348,7 @@ impl Worker {
             let mut st = self.lock();
             if let Some(pid) = idle {
                 let same = st.proc.as_ref().is_some_and(|c| c.id() == pid);
-                let lined = st
-                    .line_at
-                    .is_some_and(|at| at.elapsed() <= self.t.line_wakes);
+                let lined = st.line_at.is_some_and(|at| at.elapsed() <= self.t.line_wakes);
                 if !same || st.parked || lined {
                     return None;
                 }
@@ -413,8 +392,7 @@ impl Worker {
             st.last_error = None;
             st.last_cause = None;
         }
-        self.log
-            .info(&format!("starting the Qwen3-TTS worker again: {why}"));
+        self.log.info(&format!("starting the Qwen3-TTS worker again: {why}"));
         self.wake_up();
         true
     }
@@ -508,11 +486,7 @@ impl Worker {
             }
             match health {
                 Some(health) => {
-                    let state = health
-                        .get("state")
-                        .and_then(Json::as_str)
-                        .unwrap_or("")
-                        .to_string();
+                    let state = health.get("state").and_then(Json::as_str).unwrap_or("").to_string();
                     if state == "ready" {
                         if !st.ever_ready {
                             self.log.info("neural worker is ready: lines go to it now");
@@ -585,10 +559,7 @@ impl Worker {
             let wait = st
                 .next_start
                 .map_or(0, |at| at.saturating_duration_since(now).as_secs());
-            let error = st
-                .last_error
-                .clone()
-                .unwrap_or_else(|| "not started yet".into());
+            let error = st.last_error.clone().unwrap_or_else(|| "not started yet".into());
             return Json::obj()
                 .with("state", "error")
                 .with("error", format!("{error}; starting it again in {wait} s"))
@@ -667,11 +638,7 @@ mod tests {
         w.tick(); // starts it
         wait_exit(&w);
         w.tick();
-        let first = w.peek(|s| {
-            s.next_start
-                .unwrap()
-                .saturating_duration_since(Instant::now())
-        });
+        let first = w.peek(|s| s.next_start.unwrap().saturating_duration_since(Instant::now()));
         assert!(
             first > Duration::from_secs(8) && first <= Duration::from_secs(10),
             "{first:?}"
@@ -687,11 +654,7 @@ mod tests {
         w.tick(); // starts it
         wait_exit(&w);
         w.tick();
-        let second = w.peek(|s| {
-            s.next_start
-                .unwrap()
-                .saturating_duration_since(Instant::now())
-        });
+        let second = w.peek(|s| s.next_start.unwrap().saturating_duration_since(Instant::now()));
         assert!(
             second > Duration::from_secs(18) && second <= Duration::from_secs(20),
             "{second:?}"
@@ -702,19 +665,9 @@ mod tests {
     // test_a_parked_worker_starts_again_for_a_new_model_but_not_for_new_voice_settings
     #[test]
     fn a_parked_worker_stays_down_until_unparked() {
-        let w = worker(
-            vec![python(), "-c".into(), "pass".into()],
-            None,
-            Timings::default(),
-        );
+        let w = worker(vec![python(), "-c".into(), "pass".into()], None, Timings::default());
         w.park("test", None);
-        w.replace_argv(vec![
-            python(),
-            "-c".into(),
-            "pass".into(),
-            "--seed".into(),
-            "7".into(),
-        ]);
+        w.replace_argv(vec![python(), "-c".into(), "pass".into(), "--seed".into(), "7".into()]);
         assert!(w.parked() && w.peek(|s| s.next_start.is_none()));
         w.tick();
         assert!(w.peek(|s| s.proc.is_none()));
@@ -740,11 +693,7 @@ mod tests {
             if let Some(b) = &before {
                 std::fs::write(&record, b).unwrap();
             }
-            let w = worker(
-                vec!["unused".into()],
-                Some(record.clone()),
-                Timings::default(),
-            );
+            let w = worker(vec!["unused".into()], Some(record.clone()), Timings::default());
             let child = sleeper();
             let pid = child.id();
             w.peek(|s| {
@@ -758,11 +707,7 @@ mod tests {
         // test_a_worker_that_loaded_keeps_its_cleared_record_when_ended
         let record = dir.join("restarts.txt");
         let _ = std::fs::remove_file(&record);
-        let w = worker(
-            vec!["unused".into()],
-            Some(record.clone()),
-            Timings::default(),
-        );
+        let w = worker(vec!["unused".into()], Some(record.clone()), Timings::default());
         w.peek(|s| {
             s.tries_before = Some(b"1 1700000000 logon\n".to_vec());
             s.proc = Some(sleeper());

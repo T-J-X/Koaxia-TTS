@@ -40,10 +40,8 @@ pub const LOG_EVERY: Duration = Duration::from_secs(60);
 
 /// A file path in an error a page may read (guard.py's `_PATHS`, the same pattern).
 static PATHS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r#"(?:(?<!\w)[A-Za-z]:|\\\\[^\\\s'"]+)[\\/][^'"\r\n)\]>]*|(?<![\w.:/])/[\w.\-]+/[^'"\s)\]>]*"#,
-    )
-    .expect("the path pattern compiles")
+    Regex::new(r#"(?:(?<!\w)[A-Za-z]:|\\\\[^\\\s'"]+)[\\/][^'"\r\n)\]>]*|(?<![\w.:/])/[\w.\-]+/[^'"\s)\]>]*"#)
+        .expect("the path pattern compiles")
 });
 
 /// Whether a Host header names this PC. No Host at all (HTTP/1.0) never comes from a browser.
@@ -90,23 +88,15 @@ pub fn py_strip(s: &str) -> &str {
 /// Browsers add Origin to every POST and to cross-site fetches, and Sec-Fetch-* to everything they send to
 /// localhost. Nothing of ours sends either.
 pub fn from_browser(headers: &Headers) -> bool {
-    [
-        "Origin",
-        "Sec-Fetch-Site",
-        "Sec-Fetch-Mode",
-        "Sec-Fetch-Dest",
-    ]
-    .iter()
-    .any(|name| headers.get(name).is_some())
+    ["Origin", "Sec-Fetch-Site", "Sec-Fetch-Mode", "Sec-Fetch-Dest"]
+        .iter()
+        .any(|name| headers.get(name).is_some())
 }
 
 /// (status, reason) when the request must be turned away, else None.
 pub fn refusal(method: &str, route: &str, headers: &Headers) -> Option<(u16, &'static str)> {
     if !is_loopback_host(headers.get("Host")) {
-        return Some((
-            403,
-            "this server answers only requests addressed to 127.0.0.1",
-        ));
+        return Some((403, "this server answers only requests addressed to 127.0.0.1"));
     }
     if from_browser(headers) && !(method == "GET" && PAGE_ROUTES.contains(&route)) {
         return Some((403, "web pages may only read /health"));
@@ -124,8 +114,7 @@ pub fn refusal(method: &str, route: &str, headers: &Headers) -> Option<(u16, &'s
 /// `text` with every file path replaced, so a page cannot read the Windows user name in it.
 pub fn without_paths(text: &str) -> String {
     // A pattern that runs out of backtracking leaves nothing a page may not read: the whole text goes.
-    super::textnorm::try_sub(&PATHS, text, |_| "<path>".to_string())
-        .unwrap_or_else(|| "<path>".to_string())
+    super::textnorm::try_sub(&PATHS, text, |_| "<path>".to_string()).unwrap_or_else(|| "<path>".to_string())
 }
 
 /// The once-a-minute note of refusals.
@@ -231,31 +220,20 @@ mod tests {
             None
         );
         assert_eq!(
-            refusal(
-                "POST",
-                "/speak",
-                &headers(&[("Content-Type", " Application/JSON ")])
-            ),
+            refusal("POST", "/speak", &headers(&[("Content-Type", " Application/JSON ")])),
             None
         );
         assert_eq!(
-            refusal(
-                "POST",
-                "/speak",
-                &headers(&[("Content-Type", "text/plain")])
-            )
-            .unwrap()
-            .0,
+            refusal("POST", "/speak", &headers(&[("Content-Type", "text/plain")]))
+                .unwrap()
+                .0,
             415
         );
         assert_eq!(refusal("POST", "/speak", &headers(&[])).unwrap().0, 415);
         assert_eq!(refusal("GET", "/health", &headers(&[])), None);
         assert_eq!(
             refusal("GET", "/health", &headers(&[("Host", "evil.example")])).unwrap(),
-            (
-                403,
-                "this server answers only requests addressed to 127.0.0.1"
-            )
+            (403, "this server answers only requests addressed to 127.0.0.1")
         );
         let page = [("Origin", "null"), ("Content-Type", "application/json")];
         assert_eq!(
@@ -263,19 +241,12 @@ mod tests {
             (403, "web pages may only read /health")
         );
         assert_eq!(
-            refusal(
-                "GET",
-                "/models",
-                &headers(&[("Sec-Fetch-Site", "cross-site")])
-            )
-            .unwrap()
-            .0,
+            refusal("GET", "/models", &headers(&[("Sec-Fetch-Site", "cross-site")]))
+                .unwrap()
+                .0,
             403
         );
-        assert_eq!(
-            refusal("GET", "/health", &headers(&[("Sec-Fetch-Mode", "cors")])),
-            None
-        );
+        assert_eq!(refusal("GET", "/health", &headers(&[("Sec-Fetch-Mode", "cors")])), None);
         assert_eq!(
             refusal("GET", "/health?x=1", &headers(&[("Origin", "null")]))
                 .unwrap()
@@ -289,20 +260,12 @@ mod tests {
         let health = Json::obj()
             .with("state", "error")
             .with("voice", "piper")
-            .with(
-                "error",
-                r"OSError: D:\Games\First Last\KafkaTTS\models\x missing",
-            )
+            .with("error", r"OSError: D:\Games\First Last\KafkaTTS\models\x missing")
             .with("last_line", Json::obj().with("text", "secret"))
             .with("supervisor", Json::obj().with("pid", 5))
             .with("loading_s", 3);
         let page = health_for_page(&health);
-        let keys: Vec<&str> = page
-            .as_object()
-            .unwrap()
-            .iter()
-            .map(|(k, _)| k.as_str())
-            .collect();
+        let keys: Vec<&str> = page.as_object().unwrap().iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(keys, ["state", "voice", "error", "loading_s"]);
         assert_eq!(page.get("error").unwrap().as_str(), Some("OSError: <path>"));
     }
@@ -314,18 +277,9 @@ mod tests {
                 r"ValueError: D:\Games\First Last\KafkaTTS\models\x is a 'base' model",
                 "First Last",
             ),
-            (
-                r"cannot open 'E:\Clips\someone\ref.wav': no such file",
-                "someone",
-            ),
-            (
-                r"share \\server\people\someone\voice.onnx is gone",
-                "someone",
-            ),
-            (
-                "FileNotFoundError: /home/someone/.cache/model.bin",
-                "someone",
-            ),
+            (r"cannot open 'E:\Clips\someone\ref.wav': no such file", "someone"),
+            (r"share \\server\people\someone\voice.onnx is gone", "someone"),
+            ("FileNotFoundError: /home/someone/.cache/model.bin", "someone"),
             (r"model at D:/Games/Kafka/models (bad)", "Games"),
         ] {
             let out = without_paths(error);
