@@ -211,6 +211,10 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   string names the server "TTS server" (not "Kafka server" or "voice server"). Direction for after 0.13.0: any voice
   can be added as an engine, and the kit ships about ten predefined voices, each with its own custom hero like Kafka.
   Kafka stays the default hero.
+- **2026-12-15. Both names apply everywhere.** Owner: "Yes this name change can happen and be pushed everywhere",
+  then, asked which: "Both names". The server is the "TTS server" and the model is "Qwen3-TTS 1.7B" (not "Qwen 1.7B
+  Neural") in the app, the tray, the installer, README, READ ME FIRST and the Setup Guide. The `KIT` and `HERO`
+  blocks stay identical across the three `.ps1` files; the server's API and model ids do not change.
 
 ## Rulings between clusters
 
