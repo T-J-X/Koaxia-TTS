@@ -253,6 +253,10 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   and patch in Sovits myself to 0.13.2. Along with the checklist you provide I guess a collective as so many chats have
   contributed". The owner adds SoVITS v2 Pro as 0.13.2 on top of the published 0.13.1. The Manager gives one combined
   live checklist for 0.13.1 covering what every session changed. This replaces "SoVITS in 0.13.1" above.
+- **2026-12-15. R2 and LuxTTS clause streaming start now.** Owner: "yes start R2 and LuxTTS clause streaming now".
+  R2 (named pipe, `Transport` default `http`) and clause-by-clause LuxTTS (`LuxStream`) are built in parallel with the
+  0.13.1 merges and land after 0.13.1 is published, for a later alpha. The protocol is not where the time goes (3 to 6
+  ms a line); clause streaming is the speed work, the pipe is the security work.
 
 ## Rulings between clusters
 
