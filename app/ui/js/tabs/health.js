@@ -24,10 +24,10 @@ const TIERS = [
 
 // The rows before the first answer (the WPF window's first words).
 const ROWS = [
-  '64-bit SAPI registered (WoW)',
-  'Rust COM engine (kafka_sapi.dll)',
-  'Authenticode signature valid',
-  'Per-PC signing cert trusted',
+  'Voice registered for WoW (64-bit)',
+  'Kafka voice engine (kafka_sapi.dll)',
+  'Voice engine signature valid',
+  'This PC trusts the voice's signature',
   'Windows lists Kafka voice',
   'WoW allowed to list voices',
 ];
@@ -147,7 +147,7 @@ export function hide() {
 }
 
 function pipeline(port) {
-  return `Spoken Players ${ARROW} 64-bit SAPI 5 ${ARROW} signed kafka_sapi.dll ${ARROW} 127.0.0.1:${port} (Qwen / Piper)`;
+  return `Spoken Players ${ARROW} Windows voice (SAPI 5) ${ARROW} kafka_sapi.dll ${ARROW} TTS server on port ${port} (Qwen3-TTS or LuxTTS, Piper backup)`;
 }
 
 function setText(node, text) {

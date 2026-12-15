@@ -1686,7 +1686,7 @@ $xamlRaw = @'
                       <TextBlock x:Name="ModelBadge1" Text="HALF VRAM" Style="{StaticResource KTextLabel}" Foreground="{DynamicResource ThemeInkMuted}" VerticalAlignment="Center" Margin="10,0,0,0"/>
                       <TextBlock x:Name="ModelSpec1" Text="2.2 GB VRAM  &#x00B7;  1.7x RT  &#x00B7;  2.4 GB HF" Style="{StaticResource KTextMeta}" Foreground="{DynamicResource ThemeInkMuted}" VerticalAlignment="Center" Margin="10,0,0,0"/>
                     </StackPanel>
-                    <TextBlock x:Name="ModelDesc1" Text="Same Qwen neural voice at half the GPU memory for 8 GB cards." Style="{StaticResource KTextMeta}" Foreground="{DynamicResource ThemeInk}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="ModelDesc1" Text="Same Qwen3-TTS voice at half the GPU memory for 8 GB cards." Style="{StaticResource KTextMeta}" Foreground="{DynamicResource ThemeInk}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
                     <Grid x:Name="ModelProgRow1" Margin="0,6,0,0" Visibility="Collapsed">
                       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                       <Border Grid.Row="0" Height="4" CornerRadius="2" Background="#24314A" ClipToBounds="True">
@@ -3302,7 +3302,7 @@ function Get-LiveModels {
     if ($PreviewState -ne 'auto') {
         return @(
             [pscustomobject]@{ id = 'qwen-1.7b'; name = 'Qwen3-TTS 1.7B'; badge = 'HERO QUALITY'; tagline = 'Richest Kafka likeness and emotional delivery (bundled default).'; size_gb = 4.5; vram_gb = 4.2; speed_hint = '1.7x RT'; installed = $true; active = $true; downloading = $false; download_pct = 100; download_status = ''; download_error = ''; can_delete = $false },
-            [pscustomobject]@{ id = 'qwen-0.6b'; name = 'Qwen3-TTS 0.6B'; badge = 'HALF VRAM'; tagline = 'Same Qwen neural voice at half the GPU memory for 8 GB cards.'; size_gb = 2.4; vram_gb = 2.2; speed_hint = '1.7x RT'; installed = $false; active = $false; downloading = $false; download_pct = 0; download_status = ''; download_error = ''; can_delete = $false },
+            [pscustomobject]@{ id = 'qwen-0.6b'; name = 'Qwen3-TTS 0.6B'; badge = 'HALF VRAM'; tagline = 'Same Qwen3-TTS voice at half the GPU memory for 8 GB cards.'; size_gb = 2.4; vram_gb = 2.2; speed_hint = '1.7x RT'; installed = $false; active = $false; downloading = $false; download_pct = 0; download_status = ''; download_error = ''; can_delete = $false },
             [pscustomobject]@{ id = 'luxtts'; name = 'LuxTTS Turbo'; badge = 'ULTRA FAST'; tagline = 'Instant 4-step Kafka (~300 ms, tiny VRAM, zero WoW stutter).'; size_gb = 0.6; vram_gb = 0.5; speed_hint = '6-9x RT'; installed = $true; active = $false; downloading = $false; download_pct = 100; download_status = ''; download_error = ''; can_delete = $true }
         )
     }

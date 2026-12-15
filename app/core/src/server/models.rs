@@ -211,7 +211,7 @@ pub const CATALOG_TABLE: &[CatalogEntry] = &[
         id: "qwen-0.6b",
         name: "Qwen3-TTS 0.6B",
         badge: "HALF VRAM",
-        tagline: "Same Qwen neural voice at half the GPU memory for 8 GB cards.",
+        tagline: "Same Qwen3-TTS voice at half the GPU memory for 8 GB cards.",
         repo: "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
         backend: "qwen",
         folder_name: "Qwen--Qwen3-TTS-12Hz-0.6B-Base",

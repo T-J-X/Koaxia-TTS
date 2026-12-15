@@ -157,8 +157,8 @@ export function mount(panel, frameApi) {
   el.note = make('p', { class: 'k-meta tone-accent models-note', id: 'models-note', role: 'status', text: `1 active  ${DOT}  Piper covers swaps` });
   const head = make('header', { class: 'models-head' },
     make('div', { class: 'models-head-text' },
-      make('h3', { class: 'models-title', text: 'Voice model swapper' }),
-      make('p', { class: 'k-meta', text: "Hot-swap Kafka models from Hugging Face. Switching offloads 100% of the old model's VRAM." })),
+      make('h3', { class: 'models-title', text: 'Voice Model Swapper' }),
+      make('p', { class: 'k-meta', text: "Switch Kafka's voice model live, or get more from Hugging Face. A switch frees all the graphics memory (VRAM) the old model used." })),
     el.note);
 
   // What this PC is doing now (the frame's strip in full).
