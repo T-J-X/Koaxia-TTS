@@ -129,11 +129,10 @@ if (-not $NoShots) {
         # The update check on GitHub's releases list as Windows PowerShell 5.1 reads it (a JSON file stands in)
         @{ Name = 'helper-update-ready'; Script = 'helper-ui.ps1';    Args = @('-PreviewState', 'green'); Tab = '0'; Theme = 'dark';  Panel = '';
            Releases = $true; Expect = 'ui-info: update ready kit-v0.12.0' },
+        # The installer shows the walk scene; the balcony is the downloader's (no alternate scenes at present: a screen
+        # that gets one again needs a shot here with Hero = '<id>_altN', install/tests/test_ui_design.py)
         @{ Name = 'installer';           Script = 'installer-ui.ps1'; Args = @('-PreviewOnly');           Tab = '';  Theme = '';      Panel = '';
            Expect = 'ui-info: hero install 3d' },
-        # The install screen's second scene: a window picks one scene per launch, so name it to check it renders
-        @{ Name = 'installer-balcony';   Script = 'installer-ui.ps1'; Args = @('-PreviewOnly');           Tab = '';  Theme = '';      Panel = '';
-           Hero = 'install_alt1'; Expect = 'ui-info: hero install 3d (install_alt1)' },
         @{ Name = 'installer-progress';  Script = 'installer-ui.ps1'; Args = @('-PreviewOnly');           Tab = '';  Theme = '';      Panel = 'progress' },
         @{ Name = 'installer-done';      Script = 'installer-ui.ps1'; Args = @('-PreviewOnly');           Tab = '';  Theme = '';      Panel = 'done' },
         @{ Name = 'installer-failed';    Script = 'installer-ui.ps1'; Args = @('-PreviewOnly');           Tab = '';  Theme = '';      Panel = 'failed' },
