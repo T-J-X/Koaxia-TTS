@@ -96,6 +96,8 @@ struct State {
     ever_ready: bool,
     /// Ended on purpose to free all its memory; the next line starts it.
     parked: bool,
+    /// A model swap is ending the old worker: the new one starts once it has gone.
+    swapping: bool,
     /// When the last line came.
     line_at: Option<Instant>,
     stopping: bool,
@@ -148,6 +150,7 @@ impl Worker {
                 starts: 0,
                 ever_ready: false,
                 parked: false,
+                swapping: false,
                 line_at: None,
                 stopping: false,
                 tries_before: None,
@@ -345,16 +348,24 @@ impl Worker {
             st.ever_ready = false;
             st.quick_deaths = 0;
             st.next_start = None;
-            (st.proc.take(), was_ready, st.tries_before.clone())
+            let child = st.proc.take();
+            // With the old worker out of the state, the watch would start the new one on its next tick, while
+            // the old one may still hold its VRAM (ending a CUDA process can take seconds): held off until it
+            // has gone.
+            if child.is_some() {
+                st.swapping = true;
+            }
+            (child, was_ready, st.tries_before.clone())
         };
-        if let Some(mut child) = child
-            && running(&mut child)
-        {
-            self.log.info(&format!(
-                "offloading previous worker (pid {}) for model switch",
-                child.id()
-            ));
-            self.end_on_purpose(child, was_ready, tries);
+        if let Some(mut child) = child {
+            if running(&mut child) {
+                self.log.info(&format!(
+                    "offloading previous worker (pid {}) for model switch",
+                    child.id()
+                ));
+                self.end_on_purpose(child, was_ready, tries);
+            }
+            self.lock().swapping = false;
         }
         self.wake_up();
     }
@@ -459,7 +470,7 @@ impl Worker {
                 return;
             }
             let Some(child) = st.proc.as_mut() else {
-                if !st.parked && st.next_start.is_none_or(|at| now >= at) {
+                if !st.parked && !st.swapping && st.next_start.is_none_or(|at| now >= at) {
                     self.start(&mut st);
                 }
                 return;
@@ -721,6 +732,42 @@ mod tests {
         assert_eq!(w.health().get("state").unwrap().as_str(), Some("idle"));
         assert!(w.unpark("a model was picked") && !w.parked());
         assert!(!w.unpark("again"));
+    }
+
+    /// A model swap holds the watch off until the old worker has gone (its VRAM free), then lets it start the
+    /// new one.
+    #[test]
+    fn a_swap_starts_the_new_worker_only_once_the_old_one_has_gone() {
+        let w = worker(
+            vec![python(), "-c".into(), "pass".into()],
+            None,
+            Timings::default(),
+        );
+        w.peek(|s| s.swapping = true);
+        w.tick();
+        assert!(
+            w.peek(|s| s.proc.is_none()),
+            "started while the old worker was still ending"
+        );
+        assert_eq!(w.health().get("state").unwrap().as_str(), Some("loading"));
+        w.peek(|s| {
+            s.swapping = false;
+            s.proc = Some(sleeper());
+        });
+        w.replace_argv(vec![
+            python(),
+            "-c".into(),
+            "pass".into(),
+            "--seed".into(),
+            "7".into(),
+        ]);
+        assert!(w.peek(|s| s.proc.is_none() && !s.swapping));
+        w.tick();
+        assert!(
+            w.peek(|s| s.proc.is_some()),
+            "the new worker starts once the old one has gone"
+        );
+        w.stop();
     }
 
     fn sleeper() -> Child {

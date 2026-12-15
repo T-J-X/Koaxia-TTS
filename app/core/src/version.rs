@@ -98,7 +98,7 @@ pub fn select_kit_update(releases: &Value, installed: &str, channel: &str) -> Op
     let mut best: Option<(String, KitVersion, f64)> = None;
     for rel in releases.as_array().map(Vec::as_slice).unwrap_or_default() {
         let Some(rel) = rel.as_object() else { continue };
-        if rel.get("draft").is_some_and(truthy) {
+        if rel.get("draft").is_some_and(crate::health::truthy) {
             continue;
         }
         let tag = match rel.get("tag_name") {
@@ -109,7 +109,7 @@ pub fn select_kit_update(releases: &Value, installed: &str, channel: &str) -> Op
         if !tag.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("kit-")) {
             continue;
         }
-        if stable && rel.get("prerelease").is_some_and(truthy) {
+        if stable && rel.get("prerelease").is_some_and(crate::health::truthy) {
             continue;
         }
         let ready = rel
@@ -137,17 +137,6 @@ pub fn select_kit_update(releases: &Value, installed: &str, channel: &str) -> Op
         return None;
     }
     (!best_tag.eq_ignore_ascii_case(installed.trim())).then_some(best_tag)
-}
-
-fn truthy(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
-    }
 }
 
 /// Seconds since 1970 for an ISO 8601 time as GitHub writes it (`2026-01-01T00:00:00Z`), with optional
@@ -293,5 +282,22 @@ mod tests {
     fn a_non_list_has_no_update() {
         assert_eq!(select_kit_update(&json!({"message": "rate limited"}), "kit-v9", "alpha"), None);
         assert_eq!(select_kit_update(&json!([1, null, "x"]), "kit-v9", "alpha"), None);
+    }
+
+    /// `if ($rel.draft)` as PowerShell reads it: any object is true, so a release whose `draft` is not a plain
+    /// false is never offered.
+    #[test]
+    fn draft_and_prerelease_read_as_powershell_reads_them() {
+        let offered = |draft: Value, pre: Value, channel: &str| {
+            let one = json!([{"tag_name": "kit-v0.13.0", "draft": draft, "prerelease": pre,
+                "assets": [{"name": "kit.json"}]}]);
+            select_kit_update(&one, "kit-v9", channel)
+        };
+        assert_eq!(offered(json!({}), json!(false), "alpha"), None);
+        assert_eq!(offered(json!(1), json!(false), "alpha"), None);
+        assert_eq!(offered(json!({}), json!({}), "alpha"), None);
+        assert_eq!(offered(json!(false), json!({}), "stable"), None);
+        let plain = offered(json!(null), json!(""), "stable");
+        assert_eq!(plain.as_deref(), Some("kit-v0.13.0"));
     }
 }

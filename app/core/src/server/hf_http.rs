@@ -12,9 +12,9 @@ use std::time::Duration;
 
 /// The `User-Agent` every request sends (the Python supervisor's).
 pub const USER_AGENT: &str = "True-Kafka-TTS";
-/// How many redirects the plain HTTP client follows (WinHTTP keeps its own limit).
 /// The largest JSON answer read from Hugging Face (a search or a model's details is a few megabytes at most).
 pub const MAX_TEXT_BYTES: u64 = 32 << 20;
+/// How many redirects the plain HTTP client follows (WinHTTP keeps its own limit).
 pub const MAX_REDIRECTS: usize = 5;
 
 /// Why a request got no answer. An answer with an error status is not an error here: see [`Response`].
@@ -110,11 +110,6 @@ impl Response {
             ));
         }
         Ok(String::from_utf8_lossy(&bytes).into_owned())
-    }
-
-    /// The body, read as it arrives.
-    pub fn into_body(self) -> Box<dyn Read + Send> {
-        self.body
     }
 }
 
