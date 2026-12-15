@@ -1320,7 +1320,7 @@ function New-InstallerStartInfo([string]$PsExe, [string]$Script, [string]$Instal
     $psi.EnvironmentVariables['KTTS_LOG'] = & $clean $LogFile
     $flags = @($Switches | Where-Object { $_ -match '^-[A-Za-z]+$' }) -join ' '
     $psi.Arguments = "/v:on /d /c `"`"!KTTS_PS!`" -NoProfile -ExecutionPolicy Bypass -File `"!KTTS_SCRIPT!`" -InstallDir `"!KTTS_DIR!`" " +
-                     "-VoiceName `"!KTTS_VOICE!`" -PlayerName `"!KTTS_NAME!`" $flags > `"!KTTS_LOG!`" 2>&1`"
+                     "-VoiceName `"!KTTS_VOICE!`" -PlayerName `"!KTTS_NAME!`" $flags > `"!KTTS_LOG!`" 2>&1`""
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     return $psi
