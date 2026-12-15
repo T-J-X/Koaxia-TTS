@@ -1,6 +1,6 @@
-// The Voice tab: the greeting card and Play greeting, the chat (each line typed and Kafka's answer, naming the
-// voice that said it in that voice's state colour), the quick tests, and the composer (Enter speaks, Up and
-// Down walk the history, Esc stops). A line is spoken by the exe's speak mode through SAPI with the Kafka
+// The Voice tab: the heading, the greeting and Play greeting, the chat (each line typed and Kafka's answer, naming
+// the voice that said it in that voice's state colour) under a header line that also holds the frame's line counts,
+// the quick tests, and the dock (Enter speaks, Up and Down walk the history, Esc stops). A line is spoken by the exe's speak mode through SAPI with the Kafka
 // voice, the way WoW speaks: the 'speak' command starts it and returns its id, then the host sends
 // 'voice://level' while she speaks and 'voice://done' once she has finished or was stopped.
 //

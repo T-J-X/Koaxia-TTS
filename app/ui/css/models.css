@@ -79,7 +79,7 @@
 .model-top { display: flex; align-items: center; gap: 10px; min-width: 0; white-space: nowrap; }
 .model-name { flex: none; margin: 0; color: var(--white); font: 600 15px/1.3 var(--display); letter-spacing: -0.01em; }
 .model-badge { flex: none; color: var(--violet-hi); background: rgba(169, 139, 255, 0.12); box-shadow: inset 0 0 0 1px rgba(169, 139, 255, 0.3); }
-.model-spec { min-width: 0; margin-left: auto; color: var(--faint); font: 400 12.5px/1.2 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.model-spec { min-width: 0; margin-left: auto; color: var(--faint); font: 400 12.5px/1.2 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-desc { margin-top: 4px; color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-actions { flex: none; display: flex; align-items: center; gap: 6px; }
 .model-act { min-width: 104px; }
@@ -148,7 +148,7 @@
    hint still shows on hover): it looks as a disabled one does; its handler does nothing. */
 #panel-models .btn[aria-disabled="true"] { opacity: 0.45; cursor: default; }
 #panel-models .btn.is-locked, .hf-card.is-locked .hf-query, .hf-card.is-locked .hf-check { cursor: not-allowed; }
-.hf-card.is-locked .hf-query { opacity: 0.5; }
+.hf-card.is-locked .hf-query, #panel-models .hf-card.is-locked .hf-search .btn { opacity: 0.45; }
 .hf-card.is-locked .hf-check { opacity: 0.55; }
 .hf-card.is-locked .models-title, .hf-card.is-locked .hf-where, .hf-card.is-locked .hf-hardware { opacity: 0.6; }
 

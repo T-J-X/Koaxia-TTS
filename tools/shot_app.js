@@ -142,7 +142,7 @@ async function main() {
     const tray = Boolean(mode) && !update;
     const label = tray ? (mode === 'confirm' ? 'tray-confirm' : `tray-${state}`) : update ? `${state}-update` : `${state}-${tab}`;
     const context = await browser.newContext({
-      viewport: tray ? { width: 460, height: 420 } : { width: WIDTH, height: HEIGHT },
+      viewport: tray ? { width: 460, height: 640 } : { width: WIDTH, height: HEIGHT },
       deviceScaleFactor: opts.scale,
     });
     const page = await context.newPage();

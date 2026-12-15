@@ -38,7 +38,7 @@ body { margin: 0; user-select: none; cursor: default; }
     linear-gradient(100deg, transparent 76%, rgba(120, 110, 255, 0.045) 76%, rgba(120, 110, 255, 0.045) 91%, rgba(79, 178, 255, 0.03) 91%),
     /* the sheen and the tint */
     linear-gradient(150deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.02) 38%, rgba(120, 140, 255, 0.045)),
-    rgba(14, 16, 40, 0.92);
+    rgba(14, 16, 40, 0.9);
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.26), inset 0 -1px 1px rgba(255, 255, 255, 0.05),
     inset 0 0 22px rgba(255, 255, 255, 0.03),
@@ -57,7 +57,7 @@ body[data-mode="confirm"] #menu-card { display: none; }
 
 /* The logo lockup, "TTS" and the version badge. */
 .tray-head { display: flex; align-items: center; height: 52px; padding: 0 12px; min-width: 0; }
-.tray-logo { display: block; flex: none; height: 28px; width: auto; }
+.tray-logo { display: block; flex: none; height: 30px; width: auto; }
 .tray-tts {
   flex: none; margin: 5px 0 0 5px;
   color: rgba(201, 204, 242, 0.9);

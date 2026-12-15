@@ -188,10 +188,10 @@ async function open(view) {
   // The state line's breaks are measured, so its font must be in first (it loads with font-display: block).
   await document.fonts.load('400 12.5px Geist').catch(() => {});
   render(next);
+  // Awake from here: the host shows the window as soon as it has the size (the logo is drawn by then).
+  sleep(false);
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const box = $('tray-shell').getBoundingClientRect();
-  // The host shows the window now.
-  sleep(false);
   await call('tray_layout', { width: Math.ceil(box.width + 24), height: Math.ceil(box.height + 24) });
   focusFirst();
 }

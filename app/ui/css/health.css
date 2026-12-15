@@ -63,7 +63,7 @@
 }
 .check[data-level="problem"] .check-detail { color: var(--red-soft); }
 .check-detail:empty { display: none; }
-.pipeline { flex: none; margin-top: 14px; color: var(--faint); font: 400 12.5px/1.4 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pipeline { flex: none; margin-top: 14px; color: var(--faint); font: 400 12.5px/1.45 var(--mono); overflow-wrap: anywhere; }
 
 /* ---- Tools: one row of glass pills; Kafka Doctor is the tab's one primary action ---- */
 .tools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: auto; padding-top: 4px; }
