@@ -145,7 +145,8 @@ the logo's "TTS".
   - 44 px: fields and primary buttons;
   - 50 px: Speak, in a 66 px dock;
   - 56 px: Install.
-- Rail: a capsule 78 px wide, 12 px from the edge, with 54 px items.
+- Rail: a rounded panel (radius 24, not a capsule) 78 px wide, 12 px from the edge, with 64 x 56 items; the
+  open tab is a glass tile with 13 px corners.
 - Content column: 520 px on Voice and WoW, 600 px on the Health and Models sheet.
 - Top area: 60 px. Footer: one 12.5 px line.
 - One primary action per screen. CPU, GPU and VRAM appear once: in the footer, or as the meters on Models.
