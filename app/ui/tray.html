@@ -3,28 +3,40 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>True Kafka TTS</title>
-<link rel="preload" href="assets/fonts/Exo2-Bold.ttf" as="font" type="font/ttf" crossorigin>
-<link rel="preload" href="assets/fonts/JetBrainsMono-Regular.ttf" as="font" type="font/ttf" crossorigin>
+<title>Koaxia TTS</title>
+<link rel="preload" href="assets/fonts/Geist-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/Geist-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/kit.css">
 <link rel="stylesheet" href="css/tray.css">
 <script type="module" src="js/tray.js"></script>
 </head>
 <!-- The tray menu: the app's own small glass window (host: app/shell/src/tray.rs). It draws the menu at the
-     pointer, or the quit question in the middle of the screen, then tells the host its size (tray_layout). -->
+     pointer, or the quit question in the middle of the screen, then tells the host its size (tray_layout).
+     The look is docs/REDESIGN.md, section 10 (docs/design/shots/tray.webp). -->
 <body data-state="grey" data-mode="menu">
-<!-- Rounded like the main window: the cards sit in the .shell (kit.css), in the window's transparent margin. -->
+<!-- The cards sit in the .shell (kit.css), in the window's transparent margin. -->
 <div class="shell tray-shell" id="tray-shell">
-  <div class="card glass-card" id="menu-card">
-    <p class="k-label tray-head" id="tray-head">TRUE KAFKA TTS</p>
-    <p class="tray-status"><span class="state-dot" aria-hidden="true"></span><span class="tray-line" id="tray-line">Checking TTS server...</span></p>
-    <div class="tray-rule" aria-hidden="true"></div>
-    <div class="tray-items" id="tray-items" role="menu" tabindex="-1" aria-label="True Kafka TTS" aria-describedby="tray-line"></div>
+  <div class="card tray-glass" id="menu-card">
+    <!-- The logo, "TTS" and the version badge (tray.js reads the version from the host's header). -->
+    <div class="tray-head" id="tray-head">
+      <img class="tray-logo" src="assets/koaxia_lockup.svg" alt="Koaxia TTS">
+      <span class="tray-tts" aria-hidden="true">TTS</span>
+      <span class="tray-version" id="tray-version" hidden></span>
+    </div>
+    <!-- The current voice: her portrait, her name and the TTS server's state. -->
+    <div class="tray-voice">
+      <img class="tray-portrait" id="tray-portrait" src="assets/kafka_avatar_frame.png" alt="">
+      <div class="tray-who">
+        <p class="tray-name">Kafka</p>
+        <p class="tray-status"><span class="state-dot" aria-hidden="true"></span><span class="tray-line" id="tray-line">Checking TTS server...</span></p>
+      </div>
+    </div>
+    <div class="tray-items" id="tray-items" role="menu" tabindex="-1" aria-label="Koaxia TTS" aria-describedby="tray-line"></div>
   </div>
 
-  <div class="card glass-card confirm" id="confirm-card" role="alertdialog" aria-modal="true" tabindex="-1" aria-labelledby="confirm-title" aria-describedby="confirm-body" hidden>
+  <div class="card tray-glass confirm" id="confirm-card" role="alertdialog" aria-modal="true" tabindex="-1" aria-labelledby="confirm-title" aria-describedby="confirm-body" hidden>
     <h1 class="confirm-title" id="confirm-title" data-tauri-drag-region>World of Warcraft is running</h1>
-    <p class="confirm-body" id="confirm-body">Quitting True Kafka TTS stops Kafka's voice. WoW speaks with the backup Windows voice until you open True Kafka TTS again.</p>
+    <p class="confirm-body" id="confirm-body">Quitting Koaxia TTS stops Kafka's voice. WoW speaks with the backup Windows voice until you open Koaxia TTS again.</p>
     <label class="check"><input type="checkbox" id="confirm-again"><span class="check-box" aria-hidden="true"><svg viewBox="0 0 18 18"><path d="M4.2,9.4 L7.6,12.6 L13.8,5.8"/></svg></span><span>Don't ask again</span></label>
     <div class="confirm-row">
       <button type="button" class="btn btn-sm btn-quiet" id="confirm-keep">Keep running</button>

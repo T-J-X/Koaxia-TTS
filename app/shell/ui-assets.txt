@@ -2,8 +2,10 @@
 # tools/shot_app.js. install/assets stays the only copy in git. One pattern per line, relative to
 # install/assets; "*" matches any run of characters within one name.
 fonts/*.ttf
+fonts/*.woff2
 kafka_app.ico
-kafka_avatar.png
+kafka_avatar*.png
+koaxia_*.svg
 kafka_ring_*.png
 kafka_hero_lace_*.jpg
 kafka_hero_lace_*_mask.png

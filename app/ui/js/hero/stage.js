@@ -124,6 +124,8 @@ export class Stage {
     const info = gl.getExtension('WEBGL_debug_renderer_info');
     const renderer = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
     this.software = slowGpu || /swiftshader|basic render|llvmpipe|software|warp/i.test(renderer);
+    // The page's Liquid Glass drops its lenses and blur when the GPU is not doing the drawing (js/lens.js, kit.css).
+    if (this.software) document.documentElement.classList.add('fg-lite');
     this.slow = false;         // set by the watchdog when drawing is too costly here (see watchdog)
     this.capped = false;       // set by the watchdog: 30 frames a second at most from then on
     this.fastIntervals = [];

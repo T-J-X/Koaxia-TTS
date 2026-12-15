@@ -22,7 +22,8 @@ const QUICK_TESTS = [
 ];
 
 const DOT = '·';
-const PLAY_ICON = '<svg viewBox="0 0 10 11" aria-hidden="true"><path d="M1,0 L10,5.5 L1,11 Z" fill="currentColor"/></svg>';
+// Phosphor's play (regular, MIT): an outline, as the design draws it.
+const PLAY_ICON = '<svg viewBox="0 0 256 256" aria-hidden="true"><path fill="currentColor" d="M232.4,114.49,88.32,26.35a16,16,0,0,0-16.2-.3A15.86,15.86,0,0,0,64,39.87V216.13A15.94,15.94,0,0,0,80,232a16.07,16.07,0,0,0,8.36-2.35L232.4,141.51a15.81,15.81,0,0,0,0-27ZM80,215.94V40l143.83,88Z"/></svg>';
 
 let api = null;
 let el = {};
@@ -55,7 +56,7 @@ function make(tag, props = {}, ...children) {
 export function mount(panel, frameApi) {
   api = frameApi;
   el.greeting = make('p', { class: 'greeting', id: 'greeting-text', text: 'Checking Kafka TTS status...' });
-  el.greet = make('button', { type: 'button', class: 'btn btn-ghost btn-caps', id: 'btn-greet', title: "Hear this greeting in Kafka's voice", html: `${PLAY_ICON}<span>Play greeting</span>` });
+  el.greet = make('button', { type: 'button', class: 'btn btn-ghost', id: 'btn-greet', title: "Hear this greeting in Kafka's voice", html: `${PLAY_ICON}<span>Play greeting</span>` });
   el.feedback = make('p', { class: 'k-meta feedback', id: 'speak-feedback', role: 'status', text: 'Ready' });
   el.clear = make('button', { type: 'button', class: 'btn btn-sm btn-quiet', id: 'btn-clear', title: 'Clear the chat', text: 'Clear', disabled: true });
   el.empty = make('p', { class: 'k-meta chat-empty', id: 'chat-empty', text: 'Nothing said yet. Type a line below and press Enter.' });
@@ -87,22 +88,33 @@ export function mount(panel, frameApi) {
     type: 'button', class: 'icon-btn icon-btn-close stop-btn', id: 'btn-stop', disabled: true, ariaLabel: 'Stop speaking',
     ariaKeyshortcuts: 'Escape', title: 'Stop speaking (Esc)', html: '<svg viewBox="0 0 10 10" aria-hidden="true"><rect width="10" height="10" rx="2" fill="currentColor"/></svg>',
   });
-  el.speak = make('button', { type: 'button', class: 'btn btn-primary btn-caps', id: 'btn-speak', title: 'Speak this line (Enter)', html: `${PLAY_ICON}<span>Speak</span>` });
+  el.speak = make('button', { type: 'button', class: 'btn btn-primary speak-btn', id: 'btn-speak', title: 'Speak this line (Enter)', html: `${PLAY_ICON}<span>Speak</span>` });
 
   const quick = make('div', { class: 'quick-row', role: 'group', ariaLabelledby: 'quick-label' },
-    make('span', { class: 'k-label', id: 'quick-label', text: 'Quick test' }),
+    make('span', { class: 'quick-label', id: 'quick-label', text: 'Quick test' }),
     ...QUICK_TESTS.map((test, i) => make('button', { type: 'button', class: 'btn btn-chip', text: test.label, dataQuick: String(i) })));
 
+  // The line counts: the frame's own #stats-line (js/main.js keeps writing to it by id), moved into the chat
+  // log's header line beside Clear. Made here only if the frame has none.
+  el.counts = document.getElementById('stats-line') || make('p', { id: 'stats-line' });
+  el.counts.className = 'stats-line chat-counts';
+  // The key hints, inside the dock at the input's right end (CSS shows them while it is focused and empty).
+  const keys = make('span', { class: 'dock-keys', ariaHidden: 'true' },
+    make('span', {}, make('kbd', { text: '\u2191' }), 'History'),
+    make('span', {}, make('kbd', { text: 'Esc' }), 'Stop'));
+
   panel.append(
-    make('h2', { class: 'sr-only', text: title }),
-    make('div', { class: 'card greeting-card' }, el.greeting, el.greet),
-    make('section', { class: 'card chat-card', ariaLabelledby: 'chat-label' },
+    make('h2', { class: 'k-title voice-title', text: title }),
+    el.greeting,
+    make('div', { class: 'greet-row' }, el.greet),
+    make('section', { class: 'chat', ariaLabelledby: 'chat-label' },
       make('div', { class: 'chat-head' },
-        make('h3', { class: 'k-label', id: 'chat-label', text: 'Voice chat' }), el.feedback, el.clear),
+        make('h3', { class: 'sr-only', id: 'chat-label', text: 'Voice chat' }), el.feedback, el.counts, el.clear),
       el.empty, el.list),
     quick,
-    make('div', { class: 'composer' },
-      make('label', { class: 'sr-only', for: 'speak-input', text: 'A line for Kafka to say' }), el.input, el.stop, el.speak),
+    el.dock = make('div', { class: 'dock' },
+      make('label', { class: 'sr-only', for: 'speak-input', text: 'A line for Kafka to say' }),
+      make('div', { class: 'dock-field' }, el.input, keys), el.stop, el.speak),
   );
 
   el.greet.addEventListener('click', playGreeting);
@@ -114,6 +126,9 @@ export function mount(panel, frameApi) {
     if (button) speakLine(QUICK_TESTS[Number(button.dataset.quick)].line(playerName));
   });
   el.input.addEventListener('keydown', onComposerKey);
+  // The key hints show once the box has been used (a line typed): until then its whole placeholder says what it
+  // is for, and the box has the keyboard as the tab opens.
+  el.input.addEventListener('input', () => el.dock.classList.add('is-used'), { once: true });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && current) {
       e.preventDefault();

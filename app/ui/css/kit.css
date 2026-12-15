@@ -6,26 +6,33 @@
 @font-face { font-family: 'Exo 2'; src: url("../assets/fonts/Exo2-Black.ttf") format("truetype"); font-weight: 900; font-style: normal; font-display: block; }
 @font-face { font-family: 'JetBrains Mono'; src: url("../assets/fonts/JetBrainsMono-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: block; }
 @font-face { font-family: 'JetBrains Mono'; src: url("../assets/fonts/JetBrainsMono-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: block; }
+/* Koaxia TTS (docs/REDESIGN.md, section 3): Sora for display, Geist for the UI, Geist Mono for numbers. OFL. */
+@font-face { font-family: 'Sora'; src: url("../assets/fonts/Sora-SemiBold.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: block; }
+@font-face { font-family: 'Geist'; src: url("../assets/fonts/Geist-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Geist'; src: url("../assets/fonts/Geist-Medium.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: block; }
+@font-face { font-family: 'Geist'; src: url("../assets/fonts/Geist-SemiBold.woff2") format("woff2"); font-weight: 600 700; font-style: normal; font-display: block; }
+@font-face { font-family: 'Geist Mono'; src: url("../assets/fonts/GeistMono-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Geist Mono'; src: url("../assets/fonts/GeistMono-Medium.woff2") format("woff2"); font-weight: 500 700; font-style: normal; font-display: block; }
 
 :root {
   color-scheme: dark;
 
-  --void: #070A14;
-  --shell: #0C111D;
-  --white: #F5F7FC;
-  --text: #D5DCEB;
-  --muted: #93A0BC;
-  --faint: #64718F;
-  --cyan: #5EE1FF;
-  --blue: #2B9BFF;
-  --indigo: #6378FF;
-  --violet: #8B3FE8;
-  --violet-hi: #C084FC;
-  --magenta: #DB2F8C;
-  --magenta-hi: #EC5AA8;
+  --void: #080A1A;
+  --shell: #080A1A;
+  --white: #FFFFFF;
+  --text: #EEF0FF;
+  --muted: #ADB3D9;
+  --faint: #8C93C2;
+  --cyan: #4FB2FF;     /* information and focus: Koaxia's electric blue (the old cyan's role) */
+  --blue: #3D7BFF;     /* data fills */
+  --indigo: #5270FA;
+  --violet: #8B5CF6;   /* ambient light only, never text */
+  --violet-hi: #A98BFF;
+  --magenta: #F0509F;  /* Kafka: her voice level and the logo's K; never a button */
+  --magenta-hi: #F0509F;
   --green: #4FD8A0;
-  --amber: #F5B544;
-  --red: #FF6B81;
+  --amber: #FFB84D;
+  --red: #FF5C77;
   --red-soft: #FF8FA3;
 
   /* The state colours: blue-violet ready, amber Piper or resting, red offline, grey checking. */
@@ -37,7 +44,7 @@
   /* one radius scale and one spacing scale (KCard 18, KWellCard/KInput 12, Shell 20) */
   --r-1: 6px;
   --r-2: 12px;
-  --r-3: 18px;
+  --r-3: 16px;
   --r-4: 20px;
   --r-pill: 999px;
   --s-1: 4px;
@@ -52,17 +59,20 @@
   --edge-soft: rgba(255, 255, 255, 0.12);
   --hairline: rgba(255, 255, 255, 0.18);
   --shine: rgba(255, 255, 255, 0.36);
-  --fill-a: rgba(21, 29, 53, 0.56);
-  --fill-b: rgba(13, 20, 39, 0.56);
-  --glass-raised-a: rgba(34, 44, 74, 0.66);
-  --glass-raised-b: rgba(20, 28, 51, 0.66);
-  --chip: rgba(16, 23, 41, 0.44);
-  --well-bg: rgba(7, 11, 22, 0.72);
+  --fill-a: rgba(14, 16, 40, 0.62);
+  --fill-b: rgba(10, 12, 32, 0.66);
+  --glass-raised-a: rgba(26, 30, 66, 0.70);
+  --glass-raised-b: rgba(14, 16, 40, 0.74);
+  --chip: rgba(10, 12, 30, 0.62);
+  --well-bg: rgba(5, 6, 15, 0.6);
   --blur: 22px;
   --shadow: 0 20px 48px rgba(2, 5, 14, 0.46), 0 2px 8px rgba(2, 5, 14, 0.30);
 
-  --display: "Exo 2", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
-  --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  --display: "Sora", "Geist", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --sans: "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --sheet: #0D1028;
+  --spring: linear(0, .009, .035 2.1%, .141, .281 6.7%, .723 12.9%, .938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, .991, .977 51%, .974 53.8%, .975 57.1%, .997 69.8%, 1.003 76.9%, 1.004 83.8%, 1);
+  --mono: "Geist Mono", "Cascadia Code", Consolas, monospace;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
@@ -84,7 +94,7 @@ html, body { background: transparent; }
 body {
   margin: 0;
   color: var(--text);
-  font: 400 13px/1.55 var(--mono);
+  font: 400 14px/1.5 var(--sans);
   -webkit-font-smoothing: antialiased;
 }
 h1, h2, h3, p, ol, ul, dl, dd { margin: 0; }
@@ -97,12 +107,12 @@ img { -webkit-user-drag: none; user-select: none; }
 [hidden] { display: none !important; }
 
 :focus { outline: none; }
-:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
 
 /* ---- The window's shell: a rounded glass pane inside a transparent margin (the WPF window's Border:
    Margin 12, CornerRadius 20, a #483EE6FF hairline, a soft drop shadow). Everything in it is clipped to its
    corners. The native window is transparent and has no shadow of its own (tauri.conf.json). ---- */
-:root { --shell-margin: 12px; --shell-radius: 20px; }
+:root { --shell-margin: 12px; --shell-radius: 14px; }
 .shell {
   position: absolute; inset: var(--shell-margin);
   overflow: hidden; isolation: isolate;
@@ -115,7 +125,9 @@ img { -webkit-user-drag: none; user-select: none; }
 /* The hairline, over everything in the shell. */
 .shell::after {
   content: ""; position: absolute; inset: 0; z-index: 50; pointer-events: none;
-  border: 1px solid rgba(62, 230, 255, 0.28); border-radius: inherit;
+  border-radius: inherit;
+  /* No outline round the window (owner, 2026-12-15): a hairline of light only, brightest at the top. */
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 0 0 1px rgba(173, 179, 217, 0.08);
 }
 @media (forced-colors: active) { .shell::after { border-color: CanvasText; } }
 
@@ -125,9 +137,9 @@ img { -webkit-user-drag: none; user-select: none; }
 }
 
 /* ---- Text styles (KTextTitle, KTextLabel, KTextMeta) ---- */
-.k-title { color: var(--white); font: 900 26px/1.1 var(--display); letter-spacing: 0.02em; }
-.k-label { color: var(--muted); font: 700 10px/1.4 var(--display); letter-spacing: 0.14em; text-transform: uppercase; }
-.k-meta { color: var(--muted); font: 400 11px/1.45 var(--mono); }
+.k-title { color: var(--white); font: 600 34px/1.1 var(--display); letter-spacing: -0.02em; }
+.k-label { color: var(--muted); font: 600 13px/1.4 var(--sans); letter-spacing: 0; }
+.k-meta { color: var(--muted); font: 400 12.5px/1.45 var(--sans); }
 /* ---- Text tones: the state colours as words (ThemeAccent, ThemeOk, ThemeWarn, ThemeBad, ThemeInkMuted) ---- */
 .tone-accent { color: var(--cyan); }
 .tone-ok { color: var(--green); }
@@ -189,7 +201,7 @@ img { -webkit-user-drag: none; user-select: none; }
    Transitions are short and eased (--t-fast), with no bounce. Text on every fill is at least 4.5:1. */
 :root {
   --t-fast: 0.14s;
-  --ring: 0 0 0 2px var(--void), 0 0 0 4px var(--cyan);   /* the focus ring, also round pill shapes */
+  --ring: 0 0 0 3px var(--void), 0 0 0 5px var(--cyan);   /* the focus ring, also round pill shapes */
   --edge-control: rgba(255, 255, 255, 0.24);
   --edge-control-hover: rgba(255, 255, 255, 0.42);
   --edge-field: rgba(255, 255, 255, 0.40);         /* a text field's edge: 3:1 against the glass */
@@ -206,106 +218,124 @@ img { -webkit-user-drag: none; user-select: none; }
   .btn:focus-visible, .icon-btn:focus-visible, .tab:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
 }
 
-/* Capsule buttons: primary (the screen's one main action), ghost (raised glass), quiet (bare words), chip. */
+/* ---- Shape rule (owner, 2026-12-15): anything you click is a pill (buttons, segmented options, chips, tags,
+   single-line fields); an icon-only button is a circle; anything that holds content (window, panels, cards,
+   rows) is a rounded rectangle. ---- */
+
+/* Liquid Glass buttons (docs/REDESIGN.md, section 5; docs/design/recipes/stage.css). Each one bends the scene
+   behind it through a capsule lens (js/lens.js sets --lens per size), then a light blur, saturation and lift;
+   a thin two-tone specular rim. Primary is a light violet-to-blue tint, ghost is clear, quiet is bare words.
+   --tb is the dark base that keeps white text at 4.5:1 or more over the brightest backdrop pixel. */
 .btn {
-  position: relative;
+  position: relative; isolation: isolate;
   display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2);
   height: 36px; padding: 0 16px;
-  border: 1px solid transparent; border-radius: 18px;
+  border: 0; border-radius: var(--r-pill);
   background: transparent;
-  font: 700 12px/1 var(--display); letter-spacing: 0.04em;
+  font: 600 14px/1 var(--sans); letter-spacing: -0.01em;
   text-decoration: none; white-space: nowrap;
+  transition: transform 0.6s var(--spring), filter 0.2s var(--ease), background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
-.btn:active:not(:disabled) { transform: translateY(1px); }
 .btn:disabled { cursor: default; opacity: 0.45; }
-.btn-sm { height: 28px; padding: 0 12px; border-radius: 14px; }
-.btn-caps { text-transform: uppercase; }   /* an action's label in capitals, as the WPF app sets its main ones */
-.btn-primary {
-  padding: 0 20px; font-weight: 800; color: #FFFFFF;
-  background: linear-gradient(135deg, #D02A85 0%, #8438E0 100%);
-  border-color: rgba(255, 255, 255, 0.28);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+.btn-sm { height: 32px; padding: 0 13px; font-size: 13.5px; }
+.btn-caps { text-transform: none; }
+.btn-primary, .btn-ghost, .btn-accent {
+  --ta: 0; --tb: 0.3; --mx: 30%; --my: -30%;
+  color: #FFFFFF;
+  text-shadow: 0 0 1px rgba(4, 4, 22, 0.95), 0 1px 2px rgba(0, 0, 10, 0.7), 0 0 10px rgba(0, 0, 20, 0.45);
+  background:
+    radial-gradient(120% 140% at var(--mx) var(--my), rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0) 55%),
+    linear-gradient(120deg, rgb(140 86 246 / var(--ta)), rgb(82 112 250 / var(--ta))),
+    linear-gradient(rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.06)),
+    rgb(10 12 32 / var(--tb));
+  -webkit-backdrop-filter: var(--lens,) blur(2.2px) saturate(1.8) brightness(1.04);
+  backdrop-filter: var(--lens,) blur(2.2px) saturate(1.8) brightness(1.04);
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.45), inset 1.5px 1.5px 1px -1px rgba(255, 255, 255, 0.9),
+    inset -1.5px -1.5px 1px -1px rgba(255, 255, 255, 0.55), inset 0 -14px 20px -16px rgba(255, 255, 255, 0.35),
+    inset 0 10px 22px -18px rgba(255, 255, 255, 0.5), 0 1px 1px rgba(0, 0, 0, 0.25), 0 12px 26px -14px rgba(0, 0, 0, 0.65);
 }
-.btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, #C7247E 0%, #7C31D8 100%);
-  border-color: rgba(255, 255, 255, 0.50);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 4px 14px rgba(139, 63, 232, 0.50);
+.btn-primary { --ta: 0.46; padding: 0 20px; }
+.btn-ghost, .btn-accent { --tb: 0.44; }
+.btn-primary::before, .btn-ghost::before, .btn-accent::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.2px; pointer-events: none; z-index: 1;
+  background: conic-gradient(from 215deg at 50% 50%, #fff, rgba(255, 255, 255, 0.2) 16%, rgba(255, 255, 255, 0.04) 30%,
+    rgba(190, 215, 255, 0.75) 50%, rgba(255, 255, 255, 0.06) 70%, rgba(255, 255, 255, 0.2) 84%, #fff);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: 0.8; transition: opacity 0.2s var(--ease);
 }
-.btn-primary:active:not(:disabled) { box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25); }
-.btn-primary:focus-visible { box-shadow: var(--ring), inset 0 1px 0 rgba(255, 255, 255, 0.28); }
-.btn-ghost, .btn-accent {
-  color: var(--white);
-  background-color: rgba(28, 37, 64, 0.78);
-  border-color: var(--edge-control);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+.btn-ghost::before, .btn-accent::before { opacity: 0.6; }
+.btn-primary > *, .btn-ghost > *, .btn-accent > * { position: relative; z-index: 2; }
+.btn-primary:hover:not(:disabled), .btn-ghost:hover:not(:disabled), .btn-accent:hover:not(:disabled) { filter: brightness(1.08); }
+.btn-primary:hover:not(:disabled)::before, .btn-ghost:hover:not(:disabled)::before, .btn-accent:hover:not(:disabled)::before { opacity: 1; }
+.btn-primary:active:not(:disabled), .btn-ghost:active:not(:disabled), .btn-accent:active:not(:disabled) {
+  filter: brightness(1.14); transform: scale(0.96); transition: transform 0.09s ease-out, filter 0.09s;
 }
-.btn-ghost:hover:not(:disabled), .btn-accent:hover:not(:disabled) {
-  background-color: rgba(44, 56, 92, 0.88);
-  border-color: var(--edge-control-hover);
-}
-.btn-accent:hover:not(:disabled) { border-color: rgba(94, 225, 255, 0.60); }
-.btn-ghost:active:not(:disabled), .btn-accent:active:not(:disabled) { background-color: rgba(22, 30, 54, 0.9); }
 .btn-quiet { color: var(--text); }
-.btn-quiet:hover:not(:disabled) { color: #FFFFFF; background-color: rgba(213, 220, 235, 0.12); }
-.btn-quiet:active:not(:disabled) { background-color: rgba(213, 220, 235, 0.07); }
-/* KBtnChip: small presets, set in the mono face. */
+.btn-quiet:hover:not(:disabled) { color: #FFFFFF; background-color: rgba(173, 179, 217, 0.12); }
+.btn-quiet:active:not(:disabled) { background-color: rgba(173, 179, 217, 0.07); }
+/* Quick presets: pills set in the UI face. */
 .btn-chip {
-  height: 28px; padding: 0 12px; border-radius: 14px;
-  border-color: var(--edge-control); background-color: var(--chip);
-  color: var(--text); font: 400 11px/1 var(--mono); letter-spacing: 0;
+  height: 32px; padding: 0 13px;
+  background-color: var(--chip); color: var(--muted);
+  font: 500 13.5px/1 var(--sans); letter-spacing: 0;
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.14);
 }
-.btn-chip:hover:not(:disabled) { color: #FFFFFF; background-color: rgba(44, 56, 92, 0.78); border-color: var(--edge-control-hover); }
-.btn-chip:active:not(:disabled) { background-color: rgba(30, 40, 68, 0.85); }
+.btn-chip:hover:not(:disabled) { color: #FFFFFF; background-color: rgba(150, 160, 255, 0.13); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.14); }
+.btn-chip:active:not(:disabled) { background-color: rgba(150, 160, 255, 0.08); }
+/* Software rendering, no GPU compositing (hero stage sets html.fg-lite): tinted glass, no lens, no blur. */
+html.fg-lite .btn-primary, html.fg-lite .btn-ghost, html.fg-lite .btn-accent { --lens: ; -webkit-backdrop-filter: none; backdrop-filter: none; --tb: 0.86; }
 
-/* ---- Round icon buttons (KBtnIcon, KBtnIconClose): 30x30 ---- */
+/* ---- Icon-only buttons: glass circles ---- */
 .icon-btn {
   display: inline-grid; place-items: center;
-  width: 30px; height: 30px; padding: 0;
-  border: 1px solid var(--edge-control); border-radius: 50%;
-  background-color: var(--chip);
+  width: 32px; height: 32px; padding: 0;
+  border: 0; border-radius: 50%;
+  background-color: rgba(10, 12, 30, 0.5);
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.1);
   color: var(--text);
 }
 .icon-btn svg { width: 12px; height: 12px; display: block; }
-.icon-btn:hover:not(:disabled) { color: #FFFFFF; background-color: rgba(44, 56, 92, 0.82); border-color: var(--edge-control-hover); }
-.icon-btn:active:not(:disabled) { transform: translateY(1px); }
-.icon-btn-close:hover:not(:disabled) { color: #FFFFFF; background-color: rgba(214, 22, 44, 0.90); border-color: rgba(255, 120, 130, 0.75); }
+.icon-btn:hover:not(:disabled) { color: #FFFFFF; background-color: rgba(150, 160, 255, 0.16); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.16); }
+.icon-btn:active:not(:disabled) { transform: scale(0.94); }
+.icon-btn-close:hover:not(:disabled) { color: #FFFFFF; background-color: rgba(214, 22, 44, 0.85); box-shadow: inset 0 0 0 1px rgba(255, 120, 130, 0.6); }
 .icon-btn:disabled { cursor: default; opacity: 0.45; }
-/* No edge or fill until hovered (a dismiss in a card's corner). */
-.icon-btn-quiet { border-color: transparent; background-color: transparent; }
-.icon-btn-quiet:hover:not(:disabled) { border-color: transparent; background-color: rgba(213, 220, 235, 0.12); }
+.icon-btn-quiet { background-color: transparent; box-shadow: none; }
+.icon-btn-quiet:hover:not(:disabled) { background-color: rgba(173, 179, 217, 0.12); box-shadow: none; }
 .icon-btn-sm { width: 28px; height: 28px; }
 .icon-btn-sm svg { width: 10px; height: 10px; }
 
-/* ---- Chips (status and choice pills) ---- */
+/* ---- Chips and tags: pills, sentence case ---- */
 .chip {
   display: inline-flex; align-items: center; gap: 6px;
   height: 24px; padding: 0 10px;
-  border: 1px solid var(--hairline); border-radius: var(--r-pill);
-  background: var(--chip);
+  border: 0; border-radius: var(--r-pill);
+  background: rgba(150, 160, 255, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.16);
   color: var(--text);
-  font: 700 10px/1 var(--display); letter-spacing: 0.08em; text-transform: uppercase;
+  font: 600 12px/1 var(--sans); letter-spacing: 0; text-transform: none;
   white-space: nowrap;
 }
-.chip.is-on, .chip[aria-pressed="true"] { color: var(--white); border-color: rgba(94, 225, 255, 0.55); background: rgba(94, 225, 255, 0.12); }
-.chip.ok { color: var(--green); border-color: rgba(79, 216, 160, 0.45); background: rgba(79, 216, 160, 0.10); }
-.chip.warn { color: var(--amber); border-color: rgba(245, 181, 68, 0.46); background: rgba(245, 181, 68, 0.10); }
-.chip.bad { color: var(--red-soft); border-color: rgba(255, 107, 129, 0.50); background: rgba(255, 107, 129, 0.12); }
+.chip.is-on, .chip[aria-pressed="true"] { color: var(--white); background: rgba(79, 178, 255, 0.14); box-shadow: inset 0 0 0 1px rgba(79, 178, 255, 0.5); }
+.chip.ok { color: #7FE6BC; background: rgba(79, 216, 160, 0.1); box-shadow: inset 0 0 0 1px rgba(79, 216, 160, 0.4); }
+.chip.warn { color: var(--amber); background: rgba(255, 184, 77, 0.1); box-shadow: inset 0 0 0 1px rgba(255, 184, 77, 0.42); }
+.chip.bad { color: var(--red-soft); background: rgba(255, 92, 119, 0.12); box-shadow: inset 0 0 0 1px rgba(255, 92, 119, 0.45); }
 
-/* ---- Fields (KInput): 36 high, a well with a cyan caret; the edge is 3:1 against the glass ---- */
+/* ---- Fields: pills, a dark well, a blue caret and focus edge (3:1 against the glass) ---- */
 .field {
-  height: 36px; padding: 0 12px;
-  border: 1px solid var(--edge-field); border-radius: var(--r-2);
+  height: 36px; padding: 0 14px;
+  border: 1px solid rgba(173, 179, 217, 0.34); border-radius: var(--r-pill);
   background: var(--well-bg);
   color: var(--white);
   caret-color: var(--cyan);
-  font: 400 13px/1 var(--mono);
+  font: 400 14px/1 var(--sans);
 }
 .field::placeholder { color: var(--muted); opacity: 1; }
-.field:hover { border-color: var(--edge-field-hover); }
-.field:focus-visible { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px var(--cyan); }
-/* Contrast themes force the border's colour and drop the shadow: the field shows the keyboard by an outline. */
+.field:hover { border-color: rgba(173, 179, 217, 0.5); }
+.field:focus-visible { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px var(--cyan); background: rgba(5, 6, 15, 0.75); }
 @media (forced-colors: active) { .field:focus-visible { outline: 2px solid Highlight; outline-offset: 1px; } }
-.field-sm { height: 28px; padding: 0 8px; font-size: 12px; }
+.field-sm { height: 32px; padding: 0 12px; font-size: 13.5px; }
 
 /* ---- Motion: nothing moves for prefers-reduced-motion, or while the window is hidden ---- */
 body.is-asleep *, body.is-asleep *::before, body.is-asleep *::after { animation-play-state: paused !important; }

@@ -371,8 +371,8 @@ async function main() {
           // The window's corners: past the shell and its shadow.
           margin: [alpha(1, 1), alpha(w - 2, 1), alpha(1, h - 2), alpha(w - 2, h - 2)],
           // Just inside the shell's box but outside its curve: only the soft shadow, never the shell.
-          // (16, 16) is outside a 20px curve but inside one under about 13px: the radius is the kit's.
-          cut: [alpha(14, 14), alpha(w - 15, 14), alpha(14, h - 15), alpha(w - 15, h - 15), alpha(16, 16), alpha(w - 17, 16)],
+          // (15, 15) is outside the kit's 14px curve (Koaxia, docs/REDESIGN.md) but inside one under about 9px.
+          cut: [alpha(14, 14), alpha(w - 15, 14), alpha(14, h - 15), alpha(w - 15, h - 15), alpha(15, 15), alpha(w - 16, 15)],
           inside: [alpha(40, 40), alpha(w - 41, h - 41), alpha(w / 2, h / 2)],
         };
         // The sheet: each corner (64px square) over a dark and a light desktop, drawn twice as large again.

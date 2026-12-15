@@ -18,6 +18,8 @@ export const id = 'models';
 export const title = 'Models';
 
 const DOT = '·';
+// The host's words in capitals ("USE MODEL", "HALF VRAM") as the design sets them: sentence case, units kept.
+const KEEP = new Set(['GB', 'MB', 'KB', 'VRAM', 'GPU', 'CPU', 'TTS', 'RT', 'HF', 'PC']);
 const DL_POLL_MS = 1200;
 const CARDS_EVERY_MS = 20000;
 const SETTINGS_EVERY_MS = 20000;
@@ -75,6 +77,14 @@ function setText(node, text) {
   if (node.textContent !== text) node.textContent = text;
 }
 
+/** Words in capitals as a sentence ("USE MODEL" -> "Use model"); anything already in mixed case is kept. */
+function sentence(text) {
+  const s = String(text || '');
+  if (/[a-z]/.test(s)) return s;
+  const out = s.split(' ').map((w) => (KEEP.has(w) || /\d/.test(w) ? w : w.toLowerCase())).join(' ');
+  return out.charAt(0).toUpperCase() + out.slice(1);
+}
+
 /** A line from the host ({ text, tone }) into a node: its words and its colour. */
 function setLine(node, line, base) {
   setText(node, line.text);
@@ -122,19 +132,19 @@ function meter(key, label) {
 function card(id) {
   const c = {
     name: make('h4', { class: 'model-name', id: `model-name-${++cardSerial}` }),
-    badge: make('span', { class: 'k-label model-badge' }),
+    badge: make('span', { class: 'chip model-badge' }),
     spec: make('span', { class: 'k-meta model-spec' }),
     desc: make('p', { class: 'k-meta model-desc' }),
     fill: make('i', { class: 'progress-fill' }),
     progText: make('p', { class: 'k-meta progress-text' }),
-    remove: make('button', { type: 'button', class: 'btn btn-sm btn-ghost model-remove', text: 'Remove', hidden: true, title: 'Delete downloaded model files to free disk space', dataId: id }),
-    act: make('button', { type: 'button', class: 'btn btn-ghost btn-caps model-act', dataId: id }),
+    remove: make('button', { type: 'button', class: 'btn btn-sm btn-quiet model-remove', text: 'Remove', hidden: true, title: 'Delete downloaded model files to free disk space', dataId: id }),
+    act: make('button', { type: 'button', class: 'btn btn-ghost btn-sm model-act', dataId: id }),
   };
   c.remove.setAttribute('aria-describedby', c.name.id);
   c.act.setAttribute('aria-describedby', c.name.id);
   c.track = make('span', { class: 'progress-track', role: 'progressbar', ariaValuemin: '0', ariaValuemax: '100' }, c.fill);
   c.progress = make('div', { class: 'progress', hidden: true }, c.track, c.progText);
-  c.root = make('li', { class: 'card model-card', dataId: id },
+  c.root = make('li', { class: 'model-card', dataId: id },
     make('div', { class: 'model-main' },
       make('div', { class: 'model-top' }, c.name, c.badge, c.spec),
       c.desc, c.progress),
@@ -144,7 +154,7 @@ function card(id) {
 }
 
 function chipRow(items, label, kind) {
-  const row = make('div', { class: 'chip-row', role: 'group', ariaLabel: label });
+  const row = make('div', { class: 'chip-row seg-track', role: 'group', ariaLabel: label });
   for (const item of items) {
     row.append(make('button', {
       type: 'button', class: 'btn btn-chip', text: item.label, title: item.tip, ariaPressed: 'false',
@@ -160,18 +170,18 @@ export function mount(panel, frameApi) {
 
   el.note = make('p', { class: 'k-meta tone-accent models-note', id: 'models-note', role: 'status', text: `1 active  ${DOT}  Piper covers swaps` });
   const head = make('header', { class: 'models-head' },
-    make('div', { class: 'models-head-text' },
-      make('h3', { class: 'models-title', text: 'Voice model swapper' }),
-      make('p', { class: 'k-meta', text: "Hot-swap Kafka models from Hugging Face. Switching offloads 100% of the old model's VRAM." })),
-    el.note);
+    make('div', { class: 'models-head-top' },
+      make('h2', { class: 'k-title models-heading', text: 'Voice model swapper' }),
+      el.note),
+    make('p', { class: 'models-sub', text: "Hot-swap Kafka models from Hugging Face. Switching offloads 100% of the old model's VRAM." }));
 
   // What this PC is doing now (the frame's strip in full).
   el.gpuName = make('p', { class: 'k-meta live-gpu', id: 'live-gpu-name', text: '' });
   el.modelDot = make('span', { class: 'model-dot', ariaHidden: 'true' });
   el.modelName = make('strong', { class: 'live-model-name', text: 'checking' });
   el.modelDetail = make('span', { class: 'live-model-detail', text: '' });
-  const live = make('section', { class: 'card live-card', ariaLabelledby: 'live-label' },
-    make('div', { class: 'card-head' }, make('h3', { class: 'k-label', id: 'live-label', text: 'This PC now' }), el.gpuName),
+  const live = make('section', { class: 'models-sec live-card', ariaLabelledby: 'live-label' },
+    make('div', { class: 'card-head' }, make('h3', { class: 'models-title', id: 'live-label', text: 'This PC now' }), el.gpuName),
     make('div', { class: 'meters' }, meter('cpu', 'CPU in use'), meter('gpu', 'GPU in use'), meter('vram', 'Dedicated GPU memory in use')),
     make('p', { class: 'k-meta live-model', id: 'live-model' }, el.modelDot, make('span', { class: 'k-label', text: 'Model' }), el.modelName, el.modelDetail));
 
@@ -181,16 +191,15 @@ export function mount(panel, frameApi) {
   el.stabilityNow = make('p', { class: 'k-meta tone-accent', id: 'stability-now', role: 'status', text: 'Checking...' });
   el.stabilityHint = make('p', { class: 'k-meta tone-muted settings-hint', id: 'stability-hint', role: 'status', text: 'Qwen3-TTS models only. A change reloads the voice; Piper speaks until it is back.' });
   el.memoryNote = make('p', { class: 'k-meta tone-accent', id: 'memory-note', role: 'status', text: 'Checking...' });
-  el.freeVram = make('button', { type: 'button', class: 'btn btn-sm btn-ghost btn-caps', id: 'btn-free-vram', text: 'Free VRAM now', title: 'Unload the voice model now. The next line loads it again.' });
+  el.freeVram = make('button', { type: 'button', class: 'btn btn-sm btn-quiet', id: 'btn-free-vram', text: 'Free VRAM now', title: 'Unload the voice model now. The next line loads it again.' });
   el.stabilityRow = chipRow(STABILITY, 'Voice stability', 'stability');
   el.idleRow = chipRow(IDLE, 'Unload when idle', 'idle');
-  const settings = make('section', { class: 'card settings-card', ariaLabel: 'Voice stability and memory' },
-    make('div', { class: 'card-head' }, make('h3', { class: 'k-label', text: 'Voice stability' }), el.stabilityNow),
-    el.stabilityRow, el.stabilityHint,
-    make('hr', { class: 'hairline' }),
-    make('div', { class: 'card-head' }, make('h3', { class: 'k-label', text: 'Memory' }), el.memoryNote),
-    make('div', { class: 'memory-row' }, el.freeVram,
-      make('div', { class: 'idle-group' }, make('span', { class: 'k-meta idle-label', text: 'Unload when idle' }), el.idleRow)),
+  // Two lines: a name, its segmented control, and its word (or Free VRAM now) at the end.
+  const settings = make('section', { class: 'models-sec settings-card', ariaLabel: 'Voice stability and memory' },
+    make('div', { class: 'set-line' }, make('h3', { class: 'set-key', text: 'Voice stability' }), el.stabilityRow, el.stabilityNow),
+    el.stabilityHint,
+    make('div', { class: 'set-line' }, make('span', { class: 'set-key idle-label', text: 'Unload when idle' }), el.idleRow, el.freeVram),
+    make('div', { class: 'memory-head' }, make('h3', { class: 'set-key', text: 'Memory' }), el.memoryNote),
     el.vramNote = make('p', { class: 'k-meta tone-muted settings-hint', id: 'vram-note', text: 'VRAM in use: Piper and the bridge use none.' }));
 
   // Find more voices.
@@ -199,7 +208,7 @@ export function mount(panel, frameApi) {
     class: 'field hf-query', id: 'hf-query', type: 'search', maxLength: 120, autocomplete: 'off', spellcheck: false,
     placeholder: 'Search text-to-speech models', title: 'Search text-to-speech models. Leave it empty for the most downloaded. Press Enter to search.',
   });
-  el.search = make('button', { type: 'button', class: 'btn btn-ghost btn-caps', id: 'btn-hf-search', text: 'Search', title: 'Search Hugging Face and check each model against this PC' });
+  el.search = make('button', { type: 'button', class: 'btn btn-ghost', id: 'btn-hf-search', text: 'Search', title: 'Search Hugging Face and check each model against this PC' });
   el.showAll = make('input', { type: 'checkbox', id: 'hf-show-all' });
   el.hfFill = make('i', { class: 'progress-fill' });
   el.hfTrack = make('span', { class: 'progress-track', role: 'progressbar', ariaValuemin: '0', ariaValuemax: '100', ariaLabel: 'Download' }, el.hfFill);
@@ -210,18 +219,18 @@ export function mount(panel, frameApi) {
   el.results = make('ol', { class: 'hf-results', id: 'hf-results', ariaLabel: 'Hugging Face models' });
   el.showAllLabel = make('label', { class: 'k-meta hf-check', title: 'Models without voice cloning can be downloaded, but Kafka cannot speak with them' },
     el.showAll, make('span', { text: 'Also show models Kafka cannot use' }));
-  el.hfCard = make('section', { class: 'card hf-card', ariaLabelledby: 'hf-title' },
+  el.hfCard = make('section', { class: 'models-sec hf-card', ariaLabelledby: 'hf-title' },
     make('div', { class: 'card-head' },
-      make('h3', { class: 'models-title', id: 'hf-title', text: 'Find more voices' }), make('span', { class: 'k-label', text: 'Hugging Face' })),
+      make('h3', { class: 'models-title', id: 'hf-title', text: 'Find more voices' }), make('span', { class: 'k-meta hf-where', text: 'Hugging Face' })),
     el.hardware,
     make('div', { class: 'hf-search' }, make('label', { class: 'sr-only', for: 'hf-query', text: 'Search Hugging Face' }), el.query, el.search),
     el.showAllLabel,
     el.hfProgress, el.hfStatus, el.results,
     make('p', { class: 'k-meta tone-muted hf-foot', text: 'Kafka speaks with Qwen3-TTS Base and LuxTTS models, so those show Use. Other models can be downloaded, but Kafka cannot speak with them yet.' }));
 
-  const reference = make('p', { class: 'card k-meta tone-muted reference-note', text: 'Every model Kafka can use clones her from a bundled voice clip: Qwen3-TTS from the 9.5 s clip, LuxTTS from its first 4.75 s. Only one model is loaded in VRAM at a time.' });
+  const reference = make('p', { class: 'k-meta tone-muted reference-note', text: 'Every model Kafka can use clones her from a bundled voice clip: Qwen3-TTS from the 9.5 s clip, LuxTTS from its first 4.75 s. Only one model is loaded in VRAM at a time.' });
 
-  panel.append(make('h2', { class: 'sr-only', text: title }), head, live, el.cardList, settings, el.hfCard, reference);
+  panel.append(head, live, el.cardList, settings, el.hfCard, reference);
 
   el.cardList.addEventListener('click', onCardClick);
   // Esc takes back "Delete files?" at once (as its few seconds running out would), and the note comes back.
@@ -398,17 +407,17 @@ function drawCards(panel) {
     const keyed = document.activeElement === c.act;
     c.root.dataset.state = m.state;
     setText(c.name, m.name);
-    setText(c.badge, m.badge);
-    setClass(c.badge, `k-label model-badge tone-${m.badge_tone}`);
+    setText(c.badge, sentence(m.badge));
+    setClass(c.badge, `chip model-badge tone-${m.badge_tone}`);
     setText(c.spec, m.spec);
     setText(c.desc, m.desc);
     setTip(c.desc, m.desc);
-    setText(c.act, m.button);
+    setText(c.act, sentence(m.button));
     // Not in the kit (0.13.1): greyed out but still in the tab order, so its hint can be read; it does nothing.
     c.act.disabled = !m.enabled && !m.locked;
     if (m.locked) c.act.setAttribute('aria-disabled', 'true');
     else c.act.removeAttribute('aria-disabled');
-    setClass(c.act, `btn btn-ghost btn-caps model-act tone-${m.button_tone}${m.locked ? ' is-locked' : ''}`);
+    setClass(c.act, `btn btn-ghost btn-sm model-act tone-${m.button_tone}${m.locked ? ' is-locked' : ''}`);
     setTip(c.act, m.button_tip);
     c.remove.hidden = !m.can_delete;
     if (!m.can_delete && confirming.has(m.id)) resetRemove(m.id, c.remove);
@@ -618,14 +627,14 @@ function newAction() {
 
 function row(r) {
   const button = make('button', {
-    type: 'button', class: `btn btn-ghost btn-caps hf-act tone-${r.action.tone}`, text: r.action.text,
+    type: 'button', class: `btn btn-ghost btn-sm hf-act tone-${r.action.tone}`, text: sentence(r.action.text),
     disabled: !r.action.enabled, title: r.action_tip, dataKind: r.action.kind, dataRepo: r.repo, dataId: r.local_id, dataName: r.name,
   });
   return make('li', { class: `well hf-row${r.action.text === 'ACTIVE' ? ' is-active' : ''}` },
     make('div', { class: 'hf-main' },
       make('div', { class: 'hf-top' },
         make('span', { class: 'hf-name', text: r.name, title: r.repo }),
-        make('span', { class: `k-label hf-fit tone-${r.fit.tone}`, text: r.fit.text, title: r.fit_tip || r.fit.text })),
+        make('span', { class: `chip hf-fit tone-${r.fit.tone}`, text: sentence(r.fit.text), title: r.fit_tip || r.fit.text })),
       make('p', { class: 'k-meta hf-meta', text: r.meta, title: r.meta }),
       make('p', { class: `k-meta hf-note tone-${r.note.tone}`, text: r.note.text, title: r.note.text })),
     button);
