@@ -19,8 +19,9 @@ Graphs (float32; the input and output names are the Rust engine's contract):
   (layers, 1, N + P, hidden). English only: the BERT features are zeros upstream, so only `bert_proj`'s bias
   is added.
 - t2s_decode.onnx: token (1, 1) int64, position (1) int64, k, v -> logits, k_out, v_out (one longer).
-- vits.onnx: codes (1, 1, T) int64, phones (1, N) int64, ge, noise (1, 192, 2T), noise_scale () -> audio
-  (1, 1, 1280 T). The noise is an input so Rust can draw PyTorch's.
+- vits.onnx: codes (1, 1, T) int64, phones (1, N) int64, ge, noise (1, 192, L), noise_scale () -> audio
+  (1, 1, 640 L). L is 2T, or int(2T / speed) + 1 for upstream's speed_factor; the noise is an input so Rust
+  can draw PyTorch's, and its length carries the speed.
 
 Data: sovits-onnx.json, symbols.txt (upstream's v2 table), en_dict.txt and en_names.txt (upstream's CMUdict
 cache with its own additions, read without unpickling code), en_homographs.txt and en_g2p.bin (from the `g2p_en`
@@ -257,10 +258,24 @@ def build_modules(weights: Path, gpt: Path, sovits: Path):
 
         def forward(self, codes, phones, ge, noise, noise_scale):
             m = self.m
+            enc = m.enc_p
             quantized = m.quantizer.decode(codes)
-            quantized = torch.repeat_interleave(quantized, 2, dim=2)  # nearest x2, as upstream's interpolate
+            y = torch.repeat_interleave(quantized, 2, dim=2)  # nearest x2, as upstream's interpolate
             ge512 = m.ge_to512(ge.transpose(2, 1)).transpose(2, 1)
-            _, m_p, logs_p, y_mask = m.enc_p(quantized, phones, ge512, 1)
+            # TextEncoder.forward, with the speed stretch made data: the frames are the noise's length, which
+            # the caller sets to 2T (speed 1: a linear resize to the same length is the identity) or
+            # int(2T / speed) + 1.
+            y_mask = torch.ones_like(y[:1, :1, :])
+            y = enc.ssl_proj(y * y_mask) * y_mask
+            y = enc.encoder_ssl(y * y_mask, y_mask)
+            text_mask = torch.ones_like(phones).to(y.dtype).unsqueeze(0)
+            text = enc.text_embedding(phones).transpose(1, 2)
+            text = enc.encoder_text(text * text_mask, text_mask)
+            y = enc.mrte(y, y_mask, text, text_mask, ge512)
+            y = enc.encoder2(y * y_mask, y_mask)
+            y = F.interpolate(y, size=noise.shape[2], mode="linear")
+            y_mask = torch.ones_like(y[:1, :1, :])
+            m_p, logs_p = torch.split(enc.proj(y) * y_mask, enc.out_channels, dim=1)
             z_p = m_p + noise * torch.exp(logs_p) * noise_scale
             z = m.flow(z_p, y_mask, g=ge, reverse=True)
             return m.dec(z * y_mask, g=ge)
@@ -494,14 +509,18 @@ def verify(mods, raw, out: Path, ref: dict, ref_text: str, line: str) -> dict:
     err["tokens_differing"] = int((tokens_pt[:n] != tokens_onnx[:n]).sum()) + abs(len(tokens_pt) - len(tokens_onnx))
 
     sem = torch.from_numpy(tokens_pt).long().view(1, 1, -1)
-    with torch.no_grad():
+    for speed in (1.0, 0.95):
+        with torch.no_grad():
+            torch.manual_seed(1234)
+            audio_pt = vq_py.decode(sem, torch.LongTensor(ids).unsqueeze(0), [refer], speed=speed,
+                                    sv_emb=[sv_pt])[0, 0].numpy()
+        frames = 2 * sem.shape[2] if speed == 1.0 else int(2 * sem.shape[2] / speed) + 1
         torch.manual_seed(1234)
-        audio_pt = vq_py.decode(sem, torch.LongTensor(ids).unsqueeze(0), [refer], speed=1, sv_emb=[sv_pt])[0, 0].numpy()
-    torch.manual_seed(1234)
-    noise = torch.randn(1, int(hps.model.inter_channels), 2 * sem.shape[2]).numpy()
-    audio = sess["vits"].run(None, {"codes": sem.numpy(), "phones": np.array([ids], np.int64), "ge": ge_pt.numpy(),
-                                    "noise": noise, "noise_scale": np.array(0.5, np.float32)})[0][0, 0]
-    err["audio"] = float(np.abs(audio - audio_pt).max())
+        noise = torch.randn(1, int(hps.model.inter_channels), frames).numpy()
+        audio = sess["vits"].run(None, {"codes": sem.numpy(), "phones": np.array([ids], np.int64),
+                                        "ge": ge_pt.numpy(), "noise": noise,
+                                        "noise_scale": np.array(0.5, np.float32)})[0][0, 0]
+        err[f"audio_speed_{speed}"] = float(np.abs(audio - audio_pt).max())
     err["audio_rms"] = float(np.sqrt((audio_pt ** 2).mean()))
     return err
 

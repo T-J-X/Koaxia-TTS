@@ -2,29 +2,31 @@
 //!
 //! ```text
 //! sovits-say --model <onnx folder> [--ref refs/kafka_ref_short.wav] [--ref-text refs/kafka_ref_short.txt]
-//!            [--provider auto|cpu|cuda|directml] [--threads N] [--int8] [--runtime <onnxruntime library>]
-//!            [--seed N] [--top-k N] [--top-p F] [--temperature F] [--bench N] [--json out.json]
+//!            [--aux <wav>]... [--provider auto|cpu|cuda|directml] [--threads N] [--int8]
+//!            [--runtime <onnxruntime library>] [--seed N] [--top-k N] [--top-p F] [--temperature F]
+//!            [--speed F] [--split cut0|cut3|cut4] [--interval S] [--bench N] [--json out.json]
 //!            [--phones] "<text>" ["<text>" ...] [--out <folder>]
 //! ```
 //!
-//! Each line is said once (written to `<out>/line<i>.wav` at 32 kHz), then `--bench N` more times; the
-//! report gives the time to the first audio, the real-time factor, the tokens and, on Linux, peak memory.
+//! The defaults are the owner's locked v2 Pro settings (top_k 15, top_p 0.85, temperature 0.85, speed 0.95,
+//! cut3, 0.3 s pauses). Each line is said once (written to `<out>/line<i>.wav` at 32 kHz), then `--bench N`
+//! more times; the report gives the time to the first audio, the real-time factor, the tokens and, on Linux,
+//! peak memory.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
 use kafka_lux::dsp::wav_bytes;
-use kafka_sovits::{EngineOptions, SovitsEngine};
+use kafka_sovits::{EngineOptions, Settings, SovitsEngine, Synthesis};
 
 struct Args {
     model: PathBuf,
     reference: PathBuf,
     ref_text: PathBuf,
+    aux: Vec<PathBuf>,
     opts: EngineOptions,
-    top_k: Option<usize>,
-    top_p: Option<f32>,
-    temperature: Option<f32>,
+    settings: Settings,
     bench: usize,
     json: Option<PathBuf>,
     phones_only: bool,
@@ -34,8 +36,9 @@ struct Args {
 
 fn usage() -> String {
     "usage: sovits-say --model <folder> [--ref wav] [--ref-text txt] [--provider auto|cpu|cuda|directml] \
-     [--threads N] [--int8] [--runtime lib] [--seed N] [--top-k N] [--top-p F] [--temperature F] [--bench N] \
-     [--json out.json] [--phones] \"text\" [\"text\" ...] [--out folder]"
+     [--aux wav]... [--threads N] [--int8] [--runtime lib] [--seed N] [--top-k N] [--top-p F] [--temperature F] \
+     [--speed F] [--split cut0|cut3|cut4] [--interval S] [--bench N] [--json out.json] [--phones] \"text\" \
+     [\"text\" ...] [--out folder]"
         .into()
 }
 
@@ -44,10 +47,9 @@ fn parse() -> Result<Args, String> {
         model: PathBuf::new(),
         reference: PathBuf::from("refs/kafka_ref_short.wav"),
         ref_text: PathBuf::from("refs/kafka_ref_short.txt"),
+        aux: Vec::new(),
         opts: EngineOptions::default(),
-        top_k: None,
-        top_p: None,
-        temperature: None,
+        settings: Settings::default(),
         bench: 0,
         json: None,
         phones_only: false,
@@ -67,9 +69,13 @@ fn parse() -> Result<Args, String> {
             "--int8" => a.opts.int8 = true,
             "--runtime" => a.opts.runtime = Some(value()?.into()),
             "--seed" => a.opts.seed = Some(value()?.parse().map_err(|_| "--seed takes a number")?),
-            "--top-k" => a.top_k = Some(num(value()?, "--top-k")? as usize),
-            "--top-p" => a.top_p = Some(num(value()?, "--top-p")? as f32),
-            "--temperature" => a.temperature = Some(num(value()?, "--temperature")? as f32),
+            "--aux" => a.aux.push(value()?.into()),
+            "--top-k" => a.settings.sampling.top_k = num(value()?, "--top-k")? as usize,
+            "--top-p" => a.settings.sampling.top_p = num(value()?, "--top-p")? as f32,
+            "--temperature" => a.settings.sampling.temperature = num(value()?, "--temperature")? as f32,
+            "--speed" => a.settings.speed = num(value()?, "--speed")? as f32,
+            "--split" => a.settings.split = value()?.parse()?,
+            "--interval" => a.settings.fragment_interval = num(value()?, "--interval")? as f32,
             "--bench" => a.bench = num(value()?, "--bench")? as usize,
             "--json" => a.json = Some(value()?.into()),
             "--out" => a.out = Some(value()?.into()),
@@ -119,17 +125,9 @@ fn run(a: Args) -> Result<(), String> {
     let ref_text =
         std::fs::read_to_string(&a.ref_text).map_err(|err| format!("cannot read {}: {err}", a.ref_text.display()))?;
     let t = Instant::now();
-    let mut engine = SovitsEngine::load(&a.model, &a.reference, ref_text.trim(), &a.opts).map_err(e)?;
+    let mut engine = SovitsEngine::load(&a.model, &a.reference, ref_text.trim(), &a.aux, &a.opts).map_err(e)?;
     let load = t.elapsed();
-    if let Some(k) = a.top_k {
-        engine.sampling.top_k = k;
-    }
-    if let Some(p) = a.top_p {
-        engine.sampling.top_p = p;
-    }
-    if let Some(t) = a.temperature {
-        engine.sampling.temperature = t;
-    }
+    engine.settings = a.settings;
     let rss_loaded = peak_rss_mb();
     eprintln!(
         "loaded on {} in {} ms (prompt {} tokens, transcript {} phonemes)",
@@ -149,31 +147,36 @@ fn run(a: Args) -> Result<(), String> {
             runs.push(engine.say(line).map_err(e)?);
         }
         let timed = if runs.len() > 1 { &runs[1..] } else { &runs[..] };
-        let secs = |f: &dyn Fn(&kafka_sovits::Synthesis) -> f64| median(timed.iter().map(f).collect());
-        let total = secs(&|s| s.elapsed().as_secs_f64());
+        let secs = |f: &dyn Fn(&Synthesis) -> f64| median(timed.iter().map(f).collect());
+        let total = secs(&|s| s.elapsed.as_secs_f64());
+        let first_audio = secs(&|s| s.first_audio.as_secs_f64());
         let audio = secs(&|s| s.seconds());
-        let per_token = secs(&|s| s.decode_time.as_secs_f64() / s.tokens.len().max(1) as f64);
+        let per_token = secs(&|s| s.sum(|f| f.decode_time).as_secs_f64() / s.tokens().max(1) as f64);
+        let ms =
+            |f: &dyn Fn(&kafka_sovits::Fragment) -> std::time::Duration| secs(&|s| s.sum(f).as_secs_f64()) * 1000.0;
         let r = serde_json::json!({
             "text": line,
-            "norm": first.phones.norm,
-            "symbols": first.phones.symbols,
-            "ids": first.phones.ids,
-            "tokens": first.tokens,
+            "fragments": first.fragments.iter().map(|f| serde_json::json!({
+                "norm": f.phones.norm, "symbols": f.phones.symbols, "ids": f.phones.ids, "tokens": f.tokens,
+                "audio_s": f.audio.len() as f64 / first.sample_rate as f64,
+            })).collect::<Vec<_>>(),
             "audio_s": first.seconds(),
             "runs": timed.len(),
-            "first_audio_s": total,
+            "first_audio_s": first_audio,
+            "total_s": total,
             "rtf": total / audio.max(1e-6),
-            "text_ms": secs(&|s| s.text_time.as_secs_f64()) * 1000.0,
-            "prefill_ms": secs(&|s| s.prefill_time.as_secs_f64()) * 1000.0,
-            "decode_ms": secs(&|s| s.decode_time.as_secs_f64()) * 1000.0,
+            "text_ms": ms(&|f| f.text_time),
+            "prefill_ms": ms(&|f| f.prefill_time),
+            "decode_ms": ms(&|f| f.decode_time),
             "decode_ms_per_token": per_token * 1000.0,
-            "vits_ms": secs(&|s| s.vits_time.as_secs_f64()) * 1000.0,
+            "vits_ms": ms(&|f| f.vits_time),
         });
         eprintln!(
-            "line {i}: {} phonemes, {} tokens, {:.2} s of audio in {:.2} s (RTF {:.2}; prefill {:.0} ms, {:.1} ms a token, VITS {:.0} ms)",
-            first.phones.ids.len(),
-            first.tokens.len(),
+            "line {i}: {} fragments, {} tokens, {:.2} s of audio; first audio {:.2} s, all {:.2} s (RTF {:.2}; prefill {:.0} ms, {:.1} ms a token, VITS {:.0} ms)",
+            first.fragments.len(),
+            first.tokens(),
             first.seconds(),
+            first_audio,
             total,
             total / audio.max(1e-6),
             r["prefill_ms"].as_f64().unwrap_or(0.0),
@@ -191,6 +194,8 @@ fn run(a: Args) -> Result<(), String> {
         "device": engine.device().name(),
         "load_ms": load.as_millis() as u64,
         "prompt_tokens": engine.reference().prompt.len(),
+        "reference_clips": engine.reference().clips,
+        "settings": format!("{:?}", engine.settings),
         "peak_rss_mb_after_load": rss_loaded,
         "peak_rss_mb": peak_rss_mb(),
         "lines": report,

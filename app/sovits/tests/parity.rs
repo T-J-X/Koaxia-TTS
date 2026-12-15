@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use kafka_sovits::{EngineOptions, Provider, SovitsEngine};
+use kafka_sovits::{EngineOptions, Provider, SovitsEngine, Split};
 
 fn f32s(path: &PathBuf) -> Vec<f32> {
     let b = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -42,9 +42,17 @@ fn rust_matches_upstream_pytorch() {
         provider: Provider::Cpu,
         ..EngineOptions::default()
     };
-    let mut engine =
-        SovitsEngine::load(&model, &root.join("refs/kafka_ref_short.wav"), ref_text.trim(), &opts).expect("load");
-    engine.sampling.top_k = 1;
+    let mut engine = SovitsEngine::load(
+        &model,
+        &root.join("refs/kafka_ref_short.wav"),
+        ref_text.trim(),
+        &[],
+        &opts,
+    )
+    .expect("load");
+    engine.settings.sampling.top_k = 1;
+    engine.settings.speed = 1.0;
+    engine.settings.split = Split::None;
 
     let r = engine.reference().clone();
     let ids = |v: &serde_json::Value| {
