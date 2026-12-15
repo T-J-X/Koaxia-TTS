@@ -25,7 +25,10 @@ use windows::Win32::System::Com::{CoTaskMemAlloc, CoTaskMemFree};
 use windows::Win32::System::Threading::{CREATE_NO_WINDOW, CreateProcessW, PROCESS_INFORMATION, STARTUPINFOW};
 use windows::core::{GUID, PCWSTR, PWSTR, Ref, Result, implement, w};
 
-use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+use windows::Win32::Foundation::ERROR_MORE_DATA;
+use windows::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW,
+};
 
 use crate::client::{self, AudioSink, Outcome, SAMPLE_RATE, ServerConfig, Transport};
 use crate::fallback;
@@ -83,28 +86,38 @@ fn settings(token: &ISpObjectToken) -> Settings {
     }
 }
 
-/// A string value under `SOFTWARE\KafkaTTS` in `root`.
+/// A string value under `SOFTWARE\KafkaTTS` in `root`, read as the app reads it (any length,
+/// `REG_SZ` or `REG_EXPAND_SZ`).
 fn setting(root: HKEY, name: PCWSTR) -> Option<String> {
-    let mut buf = [0u16; 64];
-    let mut size = std::mem::size_of_val(&buf) as u32;
-    // SAFETY: reads at most `size` bytes into `buf`.
-    let status = unsafe {
-        RegGetValueW(
-            root,
-            w!("SOFTWARE\\KafkaTTS"),
-            name,
-            RRF_RT_REG_SZ,
-            None,
-            Some(buf.as_mut_ptr().cast()),
-            Some(&mut size),
-        )
-    };
-    if status.is_err() {
-        return None;
+    let kinds = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ;
+    // SAFETY: the first call asks the size; the second writes at most `size` bytes into a buffer of
+    // that many. The value can grow in between: then it is asked again.
+    unsafe {
+        for _ in 0..3 {
+            let mut size = 0u32;
+            RegGetValueW(root, w!("SOFTWARE\\KafkaTTS"), name, kinds, None, None, Some(&mut size))
+                .ok()
+                .ok()?;
+            let mut buf = vec![0u16; (size as usize).div_ceil(2).max(1)];
+            let status = RegGetValueW(
+                root,
+                w!("SOFTWARE\\KafkaTTS"),
+                name,
+                kinds,
+                None,
+                Some(buf.as_mut_ptr().cast()),
+                Some(&mut size),
+            );
+            if status == ERROR_MORE_DATA {
+                continue;
+            }
+            status.ok().ok()?;
+            let len = (size as usize / 2).min(buf.len());
+            let text = String::from_utf16_lossy(&buf[..len]);
+            return Some(text.trim_end_matches('\0').trim().to_string());
+        }
+        None
     }
-    let len = (size as usize / 2).min(buf.len());
-    let text = String::from_utf16_lossy(&buf[..len]);
-    Some(text.trim_end_matches('\0').trim().to_string())
 }
 
 /// The player's value (`HKCU`, which wins when not empty), else the machine's.

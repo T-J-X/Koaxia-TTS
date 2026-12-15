@@ -17,15 +17,17 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
-    ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_OPERATION_ABORTED, ERROR_PIPE_BUSY,
-    ERROR_PIPE_CONNECTED, ERROR_PIPE_NOT_CONNECTED, ERROR_SEM_TIMEOUT, GENERIC_READ, GENERIC_WRITE, GetLastError,
-    HANDLE, LocalFree, WAIT_OBJECT_0,
+    ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_NO_DATA,
+    ERROR_OPERATION_ABORTED, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, ERROR_PIPE_NOT_CONNECTED, ERROR_SEM_TIMEOUT,
+    GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, LocalFree, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
+    SE_KERNEL_OBJECT,
 };
 use windows_sys::Win32::Security::{
-    EqualSid, GetTokenInformation, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    EqualSid, GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
+    TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, OPEN_EXISTING, PIPE_ACCESS_DUPLEX, ReadFile,
@@ -46,6 +48,8 @@ use crate::server::http::{self, Duplex, Handler, Watch};
 
 /// Each direction's buffer in the pipe: more than a few frames of audio.
 const BUFFER: u32 = 64 * 1024;
+/// How often a wait looks whether the pipe was shut meanwhile.
+const STOP_EVERY: Duration = Duration::from_millis(250);
 /// How often the hang-up watch looks whether the client is still there (a skip is heard within this).
 const WATCH_EVERY: Duration = Duration::from_millis(20);
 
@@ -93,7 +97,12 @@ fn event() -> io::Result<OwnedHandle> {
 /// Starts an overlapped operation with `start` and waits for it at most `wait_ms`: the bytes it moved, or the
 /// Windows error it ended with (`ERROR_SEM_TIMEOUT` when it was given up). A timed-out operation is cancelled
 /// and waited for, so nothing writes to the buffer or the `OVERLAPPED` after this returns.
-fn overlapped(handle: HANDLE, wait_ms: u32, start: impl FnOnce(*mut OVERLAPPED) -> i32) -> Result<u32, u32> {
+fn overlapped(
+    handle: HANDLE,
+    wait_ms: u32,
+    stop: &dyn Fn() -> bool,
+    start: impl FnOnce(*mut OVERLAPPED) -> i32,
+) -> Result<u32, u32> {
     let done = event().map_err(|e| e.raw_os_error().unwrap_or(0) as u32)?;
     // SAFETY: OVERLAPPED is plain data; all zero is its initial state.
     let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
@@ -104,15 +113,28 @@ fn overlapped(handle: HANDLE, wait_ms: u32, start: impl FnOnce(*mut OVERLAPPED) 
         if code != ERROR_IO_PENDING {
             return Err(code);
         }
-        // SAFETY: the event is open; `ov` lives on this frame until the operation has ended.
-        if unsafe { WaitForSingleObject(done.raw(), wait_ms) } != WAIT_OBJECT_0 {
+        // Waits in slices, so that a `shutdown` that came just before the operation started still ends it.
+        let until = (wait_ms != INFINITE).then(|| Instant::now() + Duration::from_millis(u64::from(wait_ms)));
+        let signalled = loop {
+            let left = until.map_or(STOP_EVERY, |u| {
+                u.saturating_duration_since(Instant::now()).min(STOP_EVERY)
+            });
+            // SAFETY: the event is open; `ov` lives on this frame until the operation has ended.
+            if unsafe { WaitForSingleObject(done.raw(), ms(Some(left))) } == WAIT_OBJECT_0 {
+                break true;
+            }
+            if stop() || until.is_some_and(|u| Instant::now() >= u) {
+                break false;
+            }
+        };
+        if !signalled {
             // SAFETY: cancels this operation only; then waits for it to end, as it must before `ov` goes.
             unsafe { CancelIoEx(handle, &ov) };
             if unsafe { GetOverlappedResult(handle, &ov, &mut moved, 1) } != 0 {
                 return Ok(moved);
             }
             let code = last_error();
-            return Err(if code == ERROR_OPERATION_ABORTED {
+            return Err(if code == ERROR_OPERATION_ABORTED && !stop() {
                 ERROR_SEM_TIMEOUT
             } else {
                 code
@@ -165,9 +187,13 @@ impl Read for Pipe {
         let ptr = buf.as_mut_ptr();
         let handle = self.raw();
         // SAFETY: `buf` outlives the operation (`overlapped` waits for it to end).
-        let result = overlapped(handle, self.inner.read_ms.load(Ordering::SeqCst), |ov| unsafe {
-            ReadFile(handle, ptr, len, null_mut(), ov)
-        });
+        let inner = &self.inner;
+        let result = overlapped(
+            handle,
+            inner.read_ms.load(Ordering::SeqCst),
+            &|| inner.closed.load(Ordering::SeqCst),
+            |ov| unsafe { ReadFile(handle, ptr, len, null_mut(), ov) },
+        );
         match result {
             Ok(n) => Ok(n as usize),
             Err(code) if is_gone(code) => Ok(0),
@@ -190,9 +216,13 @@ impl Write for Pipe {
         let ptr = buf.as_ptr();
         let handle = self.raw();
         // SAFETY: `buf` outlives the operation (`overlapped` waits for it to end).
-        let result = overlapped(handle, self.inner.write_ms.load(Ordering::SeqCst), |ov| unsafe {
-            WriteFile(handle, ptr, len, null_mut(), ov)
-        });
+        let inner = &self.inner;
+        let result = overlapped(
+            handle,
+            inner.write_ms.load(Ordering::SeqCst),
+            &|| inner.closed.load(Ordering::SeqCst),
+            |ov| unsafe { WriteFile(handle, ptr, len, null_mut(), ov) },
+        );
         match result {
             Ok(0) => Err(io::Error::new(io::ErrorKind::WriteZero, "the pipe took nothing")),
             Ok(n) => Ok(n as usize),
@@ -365,21 +395,51 @@ impl Drop for Security {
     }
 }
 
+/// Where the listener tells of trouble.
+type Note = Box<dyn Fn(&str) + Send>;
+
 /// The server's side: the next instance of the pipe, waiting for a client.
 pub struct Listener {
     name: Vec<u16>,
     security: Security,
     next: OwnedHandle,
+    /// Where a lasting failure to make instances is told (the server's log).
+    note: Option<Note>,
 }
 
 impl Listener {
-    /// Creates the pipe `name`. Fails when it exists already: another server of ours, or another program that
-    /// took the name first.
+    /// Creates the pipe `name` as its first instance, so that no other program can have made the name first.
+    ///
+    /// The name can outlive a server of ours that stopped: a client (the bridge keeps its pipe open between
+    /// lines) still holds an instance. Then the pipe is joined with a further instance, which the pipe's own
+    /// security allows only for its owner's user, and only once its owner is this user (no other account can
+    /// make this user the owner of what it creates). Two servers of ours never get this far: the second fails
+    /// on the port first.
     pub fn bind(name: &str) -> io::Result<Listener> {
         let security = Security::for_me()?;
         let name = wide(name);
-        let next = create_instance(&name, &security, true)?;
-        Ok(Listener { name, security, next })
+        let next = match create_instance(&name, &security, true) {
+            Ok(h) => h,
+            Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => {
+                let joined = create_instance(&name, &security, false)
+                    .map_err(|_| io::Error::new(io::ErrorKind::AddrInUse, "another program holds the pipe's name"))?;
+                owner_is_mine(&joined).map_err(|why| io::Error::new(io::ErrorKind::AddrInUse, why))?;
+                joined
+            }
+            Err(e) => return Err(e),
+        };
+        Ok(Listener {
+            name,
+            security,
+            next,
+            note: None,
+        })
+    }
+
+    /// Tells `note` when making the next instance keeps failing.
+    pub fn with_note(mut self, note: impl Fn(&str) + Send + 'static) -> Listener {
+        self.note = Some(Box::new(note));
+        self
     }
 
     /// Waits for a client on the waiting instance, makes the next one, and returns the client's.
@@ -387,7 +447,9 @@ impl Listener {
         loop {
             let handle = self.next.raw();
             // SAFETY: the instance is open; `overlapped` waits until it is connected (no deadline).
-            let connected = overlapped(handle, INFINITE, |ov| unsafe { ConnectNamedPipe(handle, ov) });
+            let connected = overlapped(handle, INFINITE, &|| false, |ov| unsafe {
+                ConnectNamedPipe(handle, ov)
+            });
             let ok = match connected {
                 Ok(_) => true,
                 // The client came between the instance's creation and this call.
@@ -395,11 +457,22 @@ impl Listener {
                 // The client came and went: this instance is spent.
                 Err(_) => false,
             };
+            let mut failures = 0u32;
             let fresh = loop {
                 match create_instance(&self.name, &self.security, false) {
                     Ok(h) => break h,
                     // Out of resources for a moment: the connected instance keeps the name ours meanwhile.
-                    Err(_) => std::thread::sleep(Duration::from_millis(50)),
+                    Err(e) => {
+                        failures += 1;
+                        if failures % 100 == 1
+                            && let Some(note) = &self.note
+                        {
+                            note(&format!(
+                                "cannot make the next instance of the pipe ({e}); new clients wait"
+                            ));
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
                 }
             };
             let taken = std::mem::replace(&mut self.next, fresh);
@@ -509,23 +582,62 @@ pub fn connect(name: &str, timeout: Duration) -> Result<Pipe, OpenError> {
     Ok(Pipe::new(handle))
 }
 
-/// Whether the process serving the pipe runs as this process's user.
+/// Whether the pipe is this user's: the pipe object's owner must be this user (only its own creator could have
+/// made it so), and the process serving it must not run as anyone else (`GetNamedPipeServerProcessId`; a
+/// server whose user cannot be read, such as an elevated one, is judged by the owner alone).
 fn check_server_is_mine(pipe: &OwnedHandle) -> Result<(), String> {
+    owner_is_mine(pipe)?;
     let mut pid = 0u32;
     // SAFETY: the handle is an open pipe client.
     if unsafe { GetNamedPipeServerProcessId(pipe.raw(), &mut pid) } == 0 {
         return Err(format!("no server process ({})", io::Error::last_os_error()));
     }
     // SAFETY: a query-only handle, owned below.
-    let process = OwnedHandle::new(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) })
-        .ok_or_else(|| format!("cannot look at its process {pid} ({})", io::Error::last_os_error()))?;
-    let theirs = TokenUserBuf::of(process.raw()).map_err(|e| format!("cannot read process {pid}'s user ({e})"))?;
+    let Some(process) = OwnedHandle::new(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) }) else {
+        return Ok(());
+    };
+    let Ok(theirs) = TokenUserBuf::of(process.raw()) else {
+        return Ok(());
+    };
     let mine = TokenUserBuf::mine().map_err(|e| format!("cannot read this process's user ({e})"))?;
     // SAFETY: both SIDs point into live buffers.
     if unsafe { EqualSid(theirs.sid(), mine.sid()) } == 0 {
         return Err(format!("process {pid} runs as another user"));
     }
     Ok(())
+}
+
+/// Whether the owner of the pipe `handle` is an end of is this process's user.
+fn owner_is_mine(handle: &OwnedHandle) -> Result<(), String> {
+    let mut owner: PSID = null_mut();
+    let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
+    // SAFETY: `owner` points into `descriptor`, a LocalAlloc'd block freed below.
+    let status = unsafe {
+        GetSecurityInfo(
+            handle.raw(),
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            &mut descriptor,
+        )
+    };
+    if status != 0 {
+        return Err(format!("cannot read the pipe's owner ({})", os_error(status)));
+    }
+    let mine = TokenUserBuf::mine().map(|me| {
+        // SAFETY: both SIDs point into live buffers.
+        unsafe { EqualSid(owner, me.sid()) != 0 }
+    });
+    // SAFETY: frees what GetSecurityInfo allocated; `owner` is not used after.
+    unsafe { LocalFree(descriptor.cast()) };
+    match mine {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("the pipe belongs to another user".into()),
+        Err(e) => Err(format!("cannot read this process's user ({e})")),
+    }
 }
 
 #[cfg(test)]
@@ -542,7 +654,10 @@ mod tests {
 
     /// An HTTP/1.1 echo over the pipe: each request's body comes back; a body of "keep" keeps the connection.
     fn echo_server(name: &str) {
-        let listener = Listener::bind(name).unwrap();
+        echo_server_on(Listener::bind(name).unwrap());
+    }
+
+    fn echo_server_on(listener: Listener) {
         let handle: Handler = Arc::new(|conn: &mut http::Conn| {
             let n = conn.content_length().unwrap_or(0) as usize;
             let body = conn.read_body(n);
@@ -590,10 +705,22 @@ mod tests {
     }
 
     #[test]
-    fn the_name_cannot_be_taken_twice() {
-        let name = unique("twice");
-        let _first = Listener::bind(&name).unwrap();
-        assert!(Listener::bind(&name).is_err(), "FILE_FLAG_FIRST_PIPE_INSTANCE");
+    fn a_server_starts_again_while_a_client_holds_the_old_pipe() {
+        let name = unique("again");
+        let mut first = Listener::bind(&name).unwrap();
+        let accepted = std::thread::spawn(move || {
+            let pipe = first.accept().unwrap();
+            drop(first);
+            pipe
+        });
+        let held = connect(&name, Duration::from_secs(2)).unwrap();
+        // The old server is gone; its client still holds the name
+        drop(accepted.join().unwrap());
+        echo_server_on(Listener::bind(&name).expect("joined: the pipe is this user's"));
+        let mut pipe = connect(&name, Duration::from_secs(2)).unwrap();
+        pipe.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        assert_eq!(ask(&mut pipe, "again"), "again");
+        drop(held);
         assert!(matches!(
             connect(&unique("none"), Duration::from_millis(100)),
             Err(OpenError::NotThere)

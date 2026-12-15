@@ -41,11 +41,11 @@ def read_head(pipe) -> tuple[int, dict]:
     return int(lines[0].split()[1]), headers
 
 
-def speak(pipe, text: str) -> tuple[int, dict, int]:
+def speak(pipe, text: str, connection: str = "keep-alive") -> tuple[int, dict, int]:
     """One /speak on an open pipe: (status, headers, samples); the frames are read to their end frame."""
     body = json.dumps({"text": text, "rate": 0}).encode()
     pipe.write(b"POST /speak HTTP/1.1\r\nHost: 127.0.0.1:41729\r\nContent-Type: application/json\r\n"
-               b"Content-Length: %d\r\nConnection: keep-alive\r\n\r\n%s" % (len(body), body))
+               b"Content-Length: %d\r\nConnection: %s\r\n\r\n%s" % (len(body), connection.encode(), body))
     status, headers = read_head(pipe)
     samples = 0
     if status == 200:
@@ -85,5 +85,10 @@ def test_everything_goes_over_the_pipe_and_tcp_answers_only_health(tmp_path, mon
                 status, headers, samples = speak(pipe, text)
                 assert (status, headers["connection"], headers["x-kafka-voice"]) == (200, "keep-alive", "qwen")
                 assert samples > 0
+        # A client that asks to close gets the close after its line
+        with open(name, "r+b", buffering=0) as pipe:
+            status, headers, samples = speak(pipe, "Just this one.", connection="close")
+            assert (status, headers["connection"]) == (200, "close") and samples > 0
+            assert pipe.read(1) == b""
     finally:
         sup.stop()

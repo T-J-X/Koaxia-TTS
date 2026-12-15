@@ -210,6 +210,18 @@ fn watch_hangup(conn: &Conn) -> http::Watch {
     conn.stream.watch_hangup()
 }
 
+/// Whether the connection may take another request after a clean line: only the pipe, and only for an
+/// HTTP/1.1 request that did not ask to close (a client that reads to the close must get one).
+fn may_keep(conn: &Conn) -> bool {
+    conn.stream.is_pipe()
+        && conn.request.version == "HTTP/1.1"
+        && !conn
+            .request
+            .headers
+            .get("Connection")
+            .is_some_and(|c| c.eq_ignore_ascii_case("close"))
+}
+
 struct Lines {
     lines_by_voice: Json,
     last_line: Json,
@@ -961,7 +973,7 @@ impl Supervisor {
     fn audio_headers(conn: &mut Conn, voice: &str) -> io::Result<()> {
         let rate = SAMPLE_RATE.to_string();
         // The pipe stays open after a clean line, for the bridge's next one.
-        let connection = if conn.stream.is_pipe() { "keep-alive" } else { "close" };
+        let connection = if may_keep(conn) { "keep-alive" } else { "close" };
         conn.send(&http::head(
             200,
             &[
@@ -1056,7 +1068,7 @@ impl Supervisor {
                 // Counted before the end frame goes out: once the bridge has it, /health already names the line
                 self.said("piper", &text);
                 let _ = writer.write(&END);
-                conn.keep = conn.stream.is_pipe();
+                conn.keep = may_keep(conn);
                 self.log.info(&format!(
                     "line {shown}: piper, {:.1} s of speech in {:.0} ms",
                     n as f64 / f64::from(SAMPLE_RATE),
@@ -1172,8 +1184,10 @@ impl Supervisor {
                 }
                 self.worker.line_was_slow(false);
             }
-            // Nothing after the end frame goes on: on a kept pipe it would read as the start of the next answer.
+            // Nothing after the end frame goes on over the pipe: there it would read as the start of the next
+            // answer. TCP passes the worker's bytes on as they come, as before.
             let used = end.feed(&chunk);
+            let used = if conn.stream.is_pipe() { used } else { chunk.len() };
             if end.done {
                 self.said("qwen", text);
             }
@@ -1192,7 +1206,7 @@ impl Supervisor {
         if let Some(mut w) = writer {
             w.finish();
             // Only a line whose every byte went out leaves the pipe fit for the next.
-            conn.keep = outcome == "said" && conn.stream.is_pipe() && w.alive();
+            conn.keep = outcome == "said" && may_keep(conn) && w.alive();
         }
         (outcome, headers_sent)
     }

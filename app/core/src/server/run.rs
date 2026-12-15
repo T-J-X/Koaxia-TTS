@@ -225,7 +225,10 @@ fn run(args: &Args, python: &str) -> i32 {
     #[cfg(windows)]
     let pipe = if transport == crate::launch::Transport::Pipe {
         match crate::win::pipe::Listener::bind(&pipe_name) {
-            Ok(p) => Some(p),
+            Ok(p) => {
+                let note_log = log.clone();
+                Some(p.with_note(move |text| note_log.error(text)))
+            }
             Err(e) => {
                 log.error(&format!(
                     "cannot serve the pipe {pipe_name} ({e}): is the server already running, or has another program taken the name?"
