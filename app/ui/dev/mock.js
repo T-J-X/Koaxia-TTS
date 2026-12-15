@@ -21,6 +21,19 @@ const healthData = fetch(new URL('./health.json', import.meta.url)).then((r) => 
 export const log = { ready: null, links: [], windowActions: [], calls: [], speech: 'auto', spoken: [], tools: [] };
 window.__kafkaMock = log;
 
+// host::restart_server, from the page's button or the tray menu (window.__kafkaMock.trayRestart()):
+// app://server begin, then done after window.__kafkaMock.serverMs (50 ms unless set) with how it started
+// ('' when nothing could, from window.__kafkaMock.startHow).
+async function hostRestart() {
+  const action = state === 'offline' ? 'Start' : 'Restart';
+  const how = log.startHow === undefined ? 'direct' : log.startHow;
+  emit('app://server', { action, phase: 'begin' });
+  await new Promise((resolve) => setTimeout(resolve, log.serverMs === undefined ? 50 : log.serverMs));
+  emit('app://server', { action, phase: 'done', how });
+  return { action, how };
+}
+log.trayRestart = hostRestart;
+
 const APP_INFO = {
   name: 'True Kafka TTS',
   author: 'TJX',
@@ -204,14 +217,7 @@ const ANSWERS = {
   },
   // The host's life (C2): Restart, Quit, the tray, and the tray menu window (tray.html?mode=menu|confirm).
   // As host::restart_server: app://server begin, then done with how it started ('' when nothing could).
-  async restart_server() {
-    const action = state === 'offline' ? 'Start' : 'Restart';
-    const how = log.startHow === undefined ? 'direct' : log.startHow;
-    emit('app://server', { action, phase: 'begin' });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    emit('app://server', { action, phase: 'done', how });
-    return { action, how };
-  },
+  restart_server: () => hostRestart(),
   quit_app({ confirmed }) {
     log.windowActions.push(confirmed ? 'quit-confirmed' : 'quit');
     return { asked: false };
