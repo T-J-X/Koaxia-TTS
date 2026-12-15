@@ -472,12 +472,12 @@ mod tests {
         reply.extend(frames(&[&[1, 2, 3], &[4, 5]], true));
         let (cfg, handle) = server(reply, 3, 1);
         let mut out = sink();
-        let outcome = speak(&cfg, "Hello \"Louis\"", 2, &mut out);
+        let outcome = speak(&cfg, "Hello \"Yourname\"", 2, &mut out);
         assert!(matches!(outcome, Outcome::Completed { samples: 5, .. }), "{outcome:?}");
         assert_eq!(out.samples, vec![1, 2, 3, 4, 5]);
         let request = handle.join().unwrap();
         assert!(request.starts_with("POST /speak HTTP/1.1\r\n"));
-        assert!(request.ends_with("{\"text\":\"Hello \\\"Louis\\\"\",\"rate\":2}"));
+        assert!(request.ends_with("{\"text\":\"Hello \\\"Yourname\\\"\",\"rate\":2}"));
     }
 
     #[test]

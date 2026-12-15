@@ -277,7 +277,8 @@ def test_the_elevated_installer_treats_what_a_user_can_write_as_data():
     # icacls /T follows a junction: none may be in the tree when it runs (refused before, removed if made since)
     assert protect.index("Remove-KitTree $venv") < protect.index("Get-LinksInside $full") < protect.index("/setowner")
     assert "Get-LinksInside $full @('venv')" in function(COMMON, "Get-InstallFolderProblem")
-    assert "S-1-5-32-545', 'ReadAndExecute'" in protect and "CreateDirectory($full, $acl)" in protect
+    assert "$acl = New-AdminOnlyAcl" in protect and "CreateDirectory($full, $acl)" in protect
+    assert "S-1-5-32-545', 'ReadAndExecute'" in function(COMMON, "New-AdminOnlyAcl")
     assert "Get-InstallFolderProblem $full" in protect and protect.count("/T /C /L") == 2 and "/setowner" in protect
     problem = function(COMMON, "Get-InstallFolderProblem")
     assert "Test-NoReparsePoint $full" in problem and "Test-AdminOwned $full" in problem and "DriveFormat" in problem

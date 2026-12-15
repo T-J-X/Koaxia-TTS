@@ -6,6 +6,7 @@ KAFKA_TTS_FAKE_WORKER says:
   stalled:<s>      ready; a line gets its 200 at once and its audio only after <s> seconds
   reset            ready; a line's connection is reset as soon as it arrives (a worker killed a moment ago)
   one-line         ready; says one short line, then exits
+  record:<file>    ready; says each line, and adds its request body (JSON) to <file>, one per line
 """
 
 from __future__ import annotations
@@ -54,7 +55,10 @@ class Handler(BaseHTTPRequestHandler):
             self.connection.close()
             self.close_connection = True
             return
-        self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if MODE.startswith("record:"):
+            with open(MODE.split(":", 1)[1], "a", encoding="utf-8") as f:
+                f.write(body.decode("utf-8") + "\n")
         self.send_response(200)
         self.send_header("Content-Type", "application/x-kafka-pcm")
         self.send_header("Connection", "close")
