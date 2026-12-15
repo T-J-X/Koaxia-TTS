@@ -54,13 +54,15 @@ backend reports nothing itself. What you must do is free it in `release()`.
 
 The text `say()` gets is already cleaned: the supervisor strips WoW's markup and applies `server/lexicon.txt` (the
 player's pronunciation rules) once, for every voice, so your engine says names and chat shorthand as Qwen3-TTS,
-LuxTTS and Piper do. Do not apply a lexicon of your own.
+LuxTTS and Piper do. If your model reads some text better another way, ask for that in `engine.json` (Step 3:
+`text_rules` and `lexicon`) instead of changing the text in `say()`: those rules come on top of `lexicon.txt`, for
+your engine only, and the worker caches the line as your engine said it.
 
 What the worker does with your audio, as it does for LuxTTS (`kafkatts/httpd.py`, `kafkatts/prosody.py`): it
 splits the line into sentences and calls `say()` once for each; it stretches the audio to SAPI's rate; and,
 because the worker is given Kafka's clip, it applies the zero-shot clone's shaping: sentences of 40 characters or
 more slowed to 0.88, pauses at commas and sentence ends lengthened, and a +6 dB high shelf above 9 kHz. A voice
-trained on Kafka may not need that shaping, but no `engine.json` key turns it off yet: listen for it in Step 4.
+trained on Kafka usually does not want that shaping: `"prosody": "plain"` in `engine.json` turns it off (Step 3).
 Lines said before are cached on disk; editing your `.py` or changing a file in `required_files` clears your
 engine's cached lines. The idle unload (freeing VRAM after some minutes without a line) is off for an engine
 unless the player picks a time in the Models tab.
@@ -101,6 +103,9 @@ Make `server/engines/<id>/engine.json`. Copy `server/engines/tone/engine.json` a
   "weights": "C:\\path\\to\\its\\weights",
   "required_files": ["the files that prove the weights are there"],
   "paths": ["deps"],
+  "text_rules": ["initials", "plain_punctuation", "split_at_periods"],
+  "lexicon": "lexicon.txt",
+  "prosody": "plain",
   "enabled": true
 }
 ```
@@ -112,6 +117,17 @@ Make `server/engines/<id>/engine.json`. Copy `server/engines/tone/engine.json` a
   `checkpoint`. The card says **USE MODEL** only when every file in `required_files` is in it. Nothing is
   downloaded for an engine: put the files there yourself. The tab never offers to remove it either.
 - `size_gb`, `vram_gb`, `speed_hint`: what the card shows. Write what you measured (Step 6), not a guess.
+- `text_rules` (optional): extra text rules for this engine, applied after `server/lexicon.txt` (which every engine
+  gets) and in this order whatever order you list them in:
+  - `initials`: a word of 2 to 6 capitals is spelled out with a comma after it ("LGD" becomes "L G D,"). Roman
+    numerals ("III", "XIV") and possessives ("LGD's") stay as they are.
+  - `plain_punctuation`: commas and periods only. "!", "?" and "..." become ".", colons, semicolons and dashes
+    become "," (not inside numbers such as "3:30"), and quotes and brackets go.
+  - `split_at_periods`: every sentence is said on its own (short ones are not joined to their neighbour).
+- `lexicon` (optional): a lexicon file of this engine's own in its folder, in `lexicon.txt`'s format
+  (`breakroom = break room`), applied after the shared one, for this engine only. Edits apply from the next line.
+- `prosody` (optional): `"clone"` (the default) gives the zero-shot clone's pacing and air; `"plain"` leaves the
+  audio as your engine makes it, for a voice trained on Kafka.
 - `enabled`: the server lists the engine only when this is `true`. (CI turns the stand-in on with the environment
   variable `KAFKA_TTS_ENABLE_ENGINES=tone` instead.)
 
@@ -172,7 +188,7 @@ The owner has GPT-SoVITS v2 Pro running on their PC already. To bring it in:
 | Its Python packages | `server/engines/sovits/deps/` with `pip install --target deps` (Step 2), from its own requirements file |
 | The pretrained and Kafka models (the GPT `.ckpt` and the SoVITS `.pth`, and the base models it loads) | the folder `"weights"` names; list the Kafka GPT and SoVITS files in `required_files` |
 | The backend | `server/engines/sovits/sovits_backend.py`, a `Backend` subclass: in `load()` build its inference pipeline with your weights and Kafka's reference clip and transcript; in `say()` run it for one sentence and `emit()` the audio at 24 kHz |
-| `engine.json` | `server/engines/sovits/engine.json`, `"enabled": true` |
+| `engine.json` | `server/engines/sovits/engine.json`, `"enabled": true`. From the owner's trial, GPT-SoVITS reads best with `"text_rules": ["initials", "plain_punctuation", "split_at_periods"]`, compound words split in its own `"lexicon"` (`breakroom = break room`), and `"prosody": "plain"` |
 
 What to check:
 

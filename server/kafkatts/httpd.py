@@ -50,7 +50,7 @@ from .hardware import detect_hardware
 from .pacing import SAMPLE_RATE, Cancelled
 from .prosody import HighShelf, PauseShaper, Prosody
 from .stretch import Wsola, rate_to_speed
-from .textnorm import LexiconFile, normalize, split_sentences
+from .textnorm import LexiconFile, apply_text_rules, normalize, split_sentences
 
 log = logging.getLogger("kafkatts")
 
@@ -334,8 +334,12 @@ class Service:
                  on_gpu_lost: Optional[Callable[[], None]] = None, restarts_file: Optional[Path] = None,
                  state_dir: Optional[Path] = None, consistency: Optional[str] = None,
                  seed: Optional[int] = None,
-                 cache_fingerprint_fn: Optional[Callable[[str, int], str]] = None):
+                 cache_fingerprint_fn: Optional[Callable[[str, int], str]] = None,
+                 text_rules: tuple = (), engine_lexicon: Optional[LexiconFile] = None):
         self.backend = backend
+        # An engine added by hand: its own rules and lexicon, on top of lexicon.txt (engine.json, engines.py)
+        self.text_rules = tuple(text_rules)
+        self.engine_lexicon = engine_lexicon
         self.on_gpu_lost = on_gpu_lost or exit_for_restart
         self.restarts_file = restarts_file
         self.state_dir = Path(state_dir) if state_dir is not None else (
@@ -533,7 +537,10 @@ class Service:
         normalised the text with the lexicon (as it does for every voice), so it is said as given."""
         self.last_used = time.monotonic()
         clean = text if clean else normalize(text, self.lexicon.get())
-        sentences = split_sentences(clean)
+        if self.engine_lexicon is not None:
+            clean = " ".join(self.engine_lexicon.get().apply(clean).split())
+        clean = apply_text_rules(clean, self.text_rules)
+        sentences = split_sentences(clean, min_chars=0 if "split_at_periods" in self.text_rules else 24)
         playback = rate_to_speed(rate)
         prosody = self.prosody
         sent_samples = 0

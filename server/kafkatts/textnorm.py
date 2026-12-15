@@ -160,6 +160,56 @@ def normalize(text: str, lexicon: Lexicon | None = None, max_chars: int = 600) -
     return text if re.search(r"[A-Za-z0-9À-￿]", text) else ""
 
 
+# ---- rules an engine added by hand can ask for (engine.json "text_rules", docs/ADD_AN_ENGINE.md) ----------------
+# They run in the model worker on the line the supervisor has already cleaned with the shared lexicon, so every
+# engine still gets lexicon.txt; an engine's own rules come on top, for that engine only. Piper never gets them.
+
+# A word of 2 to 6 capital letters ("LGD", "GDKP"): not a Roman numeral ("III", "XIV"), not before an apostrophe.
+_INITIALS = re.compile(r"(?<![\w'])([A-Z]{2,6})(?![\w'])")
+_ROMAN = re.compile(r"^M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$")
+_ELLIPSIS = re.compile(r"\.{2,}|\u2026")
+_TO_COMMA = re.compile(r"(?<!\d)[:;](?!\d)|;|\s*[\u2013\u2014]\s*|\s+-{1,2}\s+")
+_DROPPED = re.compile(r"[\"\u201c\u201d()\[\]{}*]")
+_STACKED = re.compile(r"\s*([,.])(?:\s*[,.])+")
+
+
+def spell_initials(text: str) -> str:
+    """ "LGD" -> "L G D," (each letter on its own, a comma after unless punctuation follows)."""
+    def spaced(m: re.Match) -> str:
+        word = m.group(1)
+        if _ROMAN.match(word):
+            return word
+        after = text[m.end():m.end() + 1]
+        return " ".join(word) + ("" if after and after in ",.!?;:" else ",")
+    return _INITIALS.sub(spaced, text)
+
+
+def plain_punctuation(text: str) -> str:
+    """Commas and periods only: ! ? and ellipses end a sentence with a period; colons, semicolons and dashes
+    become commas (not those inside numbers: "3:30"); quotes and brackets go."""
+    text = _ELLIPSIS.sub(".", text)
+    text = re.sub(r"[!?]+", ".", text)
+    text = _TO_COMMA.sub(", ", text)
+    text = _DROPPED.sub("", text)
+    # ", ." -> "."; ", ," -> ","; the last mark of a run wins when a period is in it
+    text = _STACKED.sub(lambda m: "." if "." in m.group(0) else ",", text)
+    text = re.sub(r"\s+([,.])", r"\1", text)
+    text = re.sub(r"([,.])(?=[^\s\d,.])", r"\1 ", text)
+    return _SPACES.sub(" ", text).strip(" ,")
+
+
+TEXT_RULES = {"initials": spell_initials, "plain_punctuation": plain_punctuation, "split_at_periods": None}
+"""The rules engine.json's "text_rules" may name, applied in this order. split_at_periods is not a text change:
+the worker says each sentence on its own instead of joining short ones (split_sentences with min_chars=0)."""
+
+
+def apply_text_rules(text: str, rules) -> str:
+    for name, rule in TEXT_RULES.items():
+        if rule is not None and name in rules:
+            text = rule(text)
+    return text
+
+
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=\S)")
 
 

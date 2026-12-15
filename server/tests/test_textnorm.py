@@ -116,3 +116,17 @@ def test_the_shared_lines_are_cleaned_as_the_rust_supervisor_cleans_them():
     assert len(data["cases"]) >= 20
     for text, said in data["cases"]:
         assert normalize(text, lexicon) == said, text
+
+
+def test_an_engines_own_text_rules():
+    """engine.json "text_rules" (docs/ADD_AN_ENGINE.md): what the owner's GPT-SoVITS trial found reads best,
+    on top of lexicon.txt, for that engine only."""
+    from kafkatts.textnorm import apply_text_rules, plain_punctuation, spell_initials
+    assert spell_initials("LGD won, then GDKP.") == "L G D, won, then G D K P."
+    assert spell_initials("XIV and III stay, LGD's pet stays, I stay") == "XIV and III stay, LGD's pet stays, I stay"
+    assert plain_punctuation("Wait... what?! Meet in the break room - now: 3:30; ok (really)") == \
+        "Wait. what. Meet in the break room, now, 3:30, ok really"
+    assert plain_punctuation("2.5 or 1,000? a, , b ,. c") == "2.5 or 1,000. a, b. c"
+    assert apply_text_rules("LGD: go!", ["plain_punctuation", "initials"]) == "L G D, go."  # always this order
+    assert apply_text_rules("LGD: go!", ["split_at_periods"]) == "LGD: go!"
+    assert apply_text_rules("LGD: go!", []) == "LGD: go!"

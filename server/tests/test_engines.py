@@ -177,3 +177,50 @@ def test_the_phrase_cache_forgets_an_engines_lines_when_its_code_or_files_change
     module.write_text(module.read_text(encoding="utf-8") + "# edited\n", encoding="utf-8")
     os.utime(module, ns=(module.stat().st_atime_ns, module.stat().st_mtime_ns + 1_000_000_000))
     assert fp() not in (first, second)
+
+
+def test_an_engines_text_rules_lexicon_and_prosody_are_checked(tmp_path):
+    """The same checks as app/core/src/server/engines.rs, so both supervisors list the same engines."""
+    write_engine(tmp_path, "i", dict(GOOD, id="i", text_rules=["initials", "shout"]))
+    write_engine(tmp_path, "j", dict(GOOD, id="j", prosody="loud"))
+    write_engine(tmp_path, "k", dict(GOOD, id="k", lexicon="../lexicon.txt"))
+    write_engine(tmp_path, "l", dict(GOOD, id="l", text_rules=["initials", "plain_punctuation", "split_at_periods"],
+                                     prosody="plain", lexicon="words.txt"))
+    write_engine(tmp_path, "m", dict(GOOD, id="m"))
+    found = {e.id: e for e in engines.all_engines(tmp_path, env={})}
+    assert sorted(found) == ["l", "m"]
+    assert found["l"].text_rules == ("initials", "plain_punctuation", "split_at_periods")
+    assert (found["l"].prosody, found["l"].lexicon) == ("plain", tmp_path / "l" / "words.txt")
+    assert (found["m"].text_rules, found["m"].prosody, found["m"].lexicon) == ((), "clone", None)
+
+
+def test_the_worker_gives_an_engine_its_own_rules_on_top_of_the_shared_lexicon(tmp_path):
+    """Every engine gets the line as the supervisor cleaned it with lexicon.txt; an engine's text_rules and
+    lexicon come on top, in its worker only, and "split_at_periods" says each sentence on its own."""
+    import kafka_server
+    from kafkatts.backends import StubBackend
+    from kafkatts.httpd import Service
+    from kafkatts.textnorm import LexiconFile
+
+    shared = tmp_path / "lexicon.txt"
+    shared.write_text("ty = thank you\n", encoding="utf-8")
+    own = tmp_path / "words.txt"
+    own.write_text("breakroom = break room\n", encoding="utf-8")
+    backend = StubBackend(speed=200.0, first_delay=0.0)
+    backend.ensure_loaded(background=False)
+    plain = Service(backend, LexiconFile(shared))
+    sovits_like = Service(backend, LexiconFile(shared), engine_lexicon=LexiconFile(own),
+                          text_rules=("initials", "plain_punctuation", "split_at_periods"))
+    line = "ty LGD: breakroom now! Go."
+    assert plain.speak(line, 0, lambda _b: None)["text"] == "thank you LGD: breakroom now! Go."
+    info = sovits_like.speak(line, 0, lambda _b: None)
+    assert info["text"] == "thank you L G D, break room now. Go."
+    assert info["sentences"] == 2   # "Go." is not joined to the sentence before it
+    assert sovits_like.speak("thank you, LGD", 0, lambda _b: None, clean=True)["text"] == "thank you, L G D"  # no comma to end a line
+
+    args = kafka_server.parse_args(["--checkpoint", str(tmp_path), "--ref-audio", str(ROOT / "refs" / "kafka_ref_clean.wav")])
+    clone = kafka_server.startup_prosody(args)
+    assert clone.tempo < 1.0 and clone.air_db > 0
+    plain_engine = engines.Engine(**{**engines.all_engines(env={})[0].__dict__, "prosody": "plain"})
+    assert kafka_server.startup_prosody(args, plain_engine).tempo == 1.0
+    assert kafka_server.startup_prosody(args, engines.all_engines(env={})[0]).tempo == clone.tempo

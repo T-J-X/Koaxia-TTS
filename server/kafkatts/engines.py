@@ -17,6 +17,11 @@ engine.json (every key but "id", "name", "module" and "class" may be left out):
       "weights": ".",                     the model's folder, relative to the engine's folder (or absolute)
       "required_files": ["engine.json"],  files in `weights` that prove the model is there
       "paths": ["deps"],                  folders put first on sys.path in the worker only (the engine's packages)
+      "text_rules": ["initials"],         extra text rules for this engine only (textnorm.TEXT_RULES), on top of
+                                          lexicon.txt, which every engine gets
+      "lexicon": "lexicon.txt",           a lexicon of this engine's own in its folder, after the shared one
+      "prosody": "clone",                 "clone": the zero-shot clone's pacing and air (kafkatts/prosody.py);
+                                          "plain": the audio as the engine makes it (a voice trained on Kafka)
       "enabled": false                    listed only when true, or when named in KAFKA_TTS_ENABLE_ENGINES
     }
 
@@ -43,6 +48,9 @@ ENABLE_ENV = "KAFKA_TTS_ENABLE_ENGINES"
 ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 # Ids an engine cannot take: the curated models' ids and backends, and the Hugging Face prefix.
 RESERVED = frozenset({"qwen", "luxtts", "qwen-1.7b", "qwen-0.6b", "stub", "piper", "hf"})
+# What "text_rules" may name (kafkatts/textnorm.py TEXT_RULES; app/core/src/server/engines.rs checks the same list).
+TEXT_RULES = ("initials", "plain_punctuation", "split_at_periods")
+PROSODY = ("clone", "plain")
 
 
 @dataclass(frozen=True)
@@ -61,6 +69,9 @@ class Engine:
     required_files: tuple[str, ...]
     paths: tuple[Path, ...]
     enabled: bool
+    text_rules: tuple[str, ...] = ()
+    lexicon: Optional[Path] = None
+    prosody: str = "clone"
 
 
 def _number(value, key: str) -> float:
@@ -101,6 +112,15 @@ def parse_engine(folder: Path, raw: dict, enabled_by_env: frozenset[str] = froze
     enabled = raw.get("enabled", False)
     if not isinstance(enabled, bool):
         raise ValueError("enabled must be true or false")
+    rules = raw.get("text_rules", [])
+    if not isinstance(rules, list) or not all(isinstance(r, str) and r in TEXT_RULES for r in rules):
+        raise ValueError(f"text_rules must be a list of: {', '.join(TEXT_RULES)}")
+    prosody = _text(raw, "prosody", "clone")
+    if prosody not in PROSODY:
+        raise ValueError("prosody must be clone or plain")
+    lexicon = raw.get("lexicon")
+    if lexicon is not None:
+        lexicon = folder / _relative_files([lexicon], "lexicon")[0]
     return Engine(
         id=engine_id,
         name=_text(raw, "name"),
@@ -116,6 +136,9 @@ def parse_engine(folder: Path, raw: dict, enabled_by_env: frozenset[str] = froze
         required_files=_relative_files(raw.get("required_files", []), "required_files"),
         paths=paths,
         enabled=enabled or engine_id in enabled_by_env,
+        text_rules=tuple(dict.fromkeys(rules)),
+        lexicon=lexicon,
+        prosody=prosody,
     )
 
 
