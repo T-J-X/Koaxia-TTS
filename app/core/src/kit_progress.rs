@@ -1,0 +1,234 @@
+//! The update download's progress, for the update banner's liquid bar (docs/REDESIGN.md, section 9).
+//!
+//! Download update runs get-kafka.ps1 in a window of its own ([`crate::update::update_args`]). That script
+//! already tells its own download screen how far it is: it writes a small JSON file, `ui\progress.json` in
+//! the kit folder (`KAFKA_KIT_DIR`, else `%LOCALAPPDATA%\KafkaKit`), with the stage (1 connecting,
+//! 2 downloading, 3 joining, 4 verifying, 5 unpacking), a percent or the bytes done and the total, and, while a
+//! part downloads, the part file's path (its length is the live byte count). This module reads that same
+//! file, read-only, and says what the banner shows. Nothing here starts, stops or writes anything.
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use serde::Serialize;
+use serde_json::Value;
+
+/// The largest progress file read: it is a few hundred bytes; anything far bigger is not one.
+const MAX_FILE_BYTES: u64 = 64 * 1024;
+
+/// What the banner shows of the download.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct KitProgress {
+    /// 0 to 100, for the bar.
+    pub percent: f64,
+    /// 1 connecting, 2 downloading, 3 joining, 4 verifying, 5 unpacking (get-kafka.ps1's own stages).
+    pub stage: u8,
+    /// A short sentence-case label for the stage ("Downloading", "Verifying"...).
+    pub label: String,
+    /// While downloading: the bytes done and the total.
+    pub bytes: Option<(u64, u64)>,
+    /// The kit is ready and its installer starts (it closes this app).
+    pub done: bool,
+    /// The download stopped with an error (get-kafka.ps1 says how in its own window).
+    pub failed: bool,
+    /// The download screen was closed (cancelled, finished, or the script ended).
+    pub closed: bool,
+    /// When the file was last written (milliseconds since 1970), so a page can ignore a file from an earlier
+    /// download.
+    pub updated_ms: u64,
+}
+
+/// Where get-kafka.ps1 writes its progress: `<kit dir>\ui\progress.json`, the kit dir being `KAFKA_KIT_DIR`
+/// when set, else `%LOCALAPPDATA%\KafkaKit` (get-kafka.ps1's `$Root`). None without either.
+pub fn progress_file(kit_dir: Option<&OsStr>, local_app_data: Option<&OsStr>) -> Option<PathBuf> {
+    let root = match kit_dir.filter(|d| !d.is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => Path::new(local_app_data.filter(|d| !d.is_empty())?).join("KafkaKit"),
+    };
+    Some(root.join("ui").join("progress.json"))
+}
+
+/// Reads the progress file and, while a part downloads, that part's length. None when there is no file, it
+/// is too big, or it does not read as get-kafka.ps1's progress.
+pub fn read_progress(path: &Path) -> Option<KitProgress> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
+        return None;
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    // Windows PowerShell 5.1 may write a byte order mark.
+    let value: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    let partial = value
+        .get("partialPath")
+        .and_then(Value::as_str)
+        .and_then(|p| std::fs::metadata(p).ok())
+        .map(|m| m.len());
+    let updated_ms = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    progress_from(&value, partial, updated_ms)
+}
+
+/// What one progress snapshot means for the bar (pure: the file's JSON, the part file's length if any).
+pub fn progress_from(value: &Value, partial_len: Option<u64>, updated_ms: u64) -> Option<KitProgress> {
+    let object = value.as_object()?;
+    let flag = |key: &str| object.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let number = |key: &str| object.get(key).and_then(Value::as_f64);
+    let closed = flag("close");
+    let done = flag("done");
+    let failed = object.get("error").is_some_and(|e| !e.is_null());
+    let stage = number("stage").map_or(0, |s| s.clamp(0.0, 5.0) as u8);
+    if stage == 0 && !closed && !done {
+        return None;
+    }
+
+    let total = number("totalBytes").filter(|t| *t > 0.0);
+    let bytes = match (stage, total) {
+        (2, Some(total)) => {
+            let done_bytes = number("doneBytes").unwrap_or(0.0).max(0.0) + partial_len.unwrap_or(0) as f64;
+            Some((done_bytes.min(total) as u64, total as u64))
+        }
+        _ => None,
+    };
+    let percent = if done {
+        100.0
+    } else if let Some((now, total)) = bytes {
+        // get-kafka.ps1's own scale: the download runs from 5% to 75% of the whole job.
+        5.0 + 70.0 * (now as f64 / total as f64)
+    } else {
+        number("pct").unwrap_or(match stage {
+            1 => 2.0,
+            2 => 5.0,
+            3 => 76.0,
+            4 => 82.0,
+            _ => 92.0,
+        })
+    }
+    .clamp(0.0, 100.0);
+
+    let label = if failed {
+        "Download stopped"
+    } else if done {
+        "Ready to install"
+    } else {
+        match stage {
+            1 => "Connecting",
+            2 => "Downloading",
+            3 => "Joining the parts",
+            4 => "Verifying",
+            5 => "Unpacking",
+            _ => "Closed",
+        }
+    }
+    .to_string();
+
+    Some(KitProgress {
+        percent,
+        stage,
+        label,
+        bytes,
+        done,
+        failed,
+        closed,
+        updated_ms,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_file_is_in_the_kit_folder() {
+        let local = OsStr::new(r"D:\Local");
+        assert_eq!(
+            progress_file(None, Some(local)),
+            Some(Path::new(r"D:\Local").join("KafkaKit").join("ui").join("progress.json"))
+        );
+        assert_eq!(
+            progress_file(Some(OsStr::new("D:/kit")), Some(local)),
+            Some(Path::new("D:/kit").join("ui").join("progress.json"))
+        );
+        // An empty KAFKA_KIT_DIR is not a folder: the default stands.
+        assert_eq!(
+            progress_file(Some(OsStr::new("")), Some(local)),
+            progress_file(None, Some(local))
+        );
+        assert_eq!(progress_file(None, None), None);
+    }
+
+    #[test]
+    fn a_part_downloading_counts_its_live_bytes() {
+        let snapshot = json!({ "stage": 2, "doneBytes": 1_000, "totalBytes": 4_000, "partialPath": "x" });
+        let p = progress_from(&snapshot, Some(1_000), 7).unwrap();
+        assert_eq!(p.bytes, Some((2_000, 4_000)));
+        assert!((p.percent - 40.0).abs() < 1e-9, "5 + 70 * 0.5");
+        assert_eq!(p.label, "Downloading");
+        assert_eq!(p.updated_ms, 7);
+        assert!(!p.done && !p.failed && !p.closed);
+    }
+
+    #[test]
+    fn bytes_never_pass_the_total() {
+        let snapshot = json!({ "stage": 2, "doneBytes": 3_900, "totalBytes": 4_000 });
+        let p = progress_from(&snapshot, Some(500), 0).unwrap();
+        assert_eq!(p.bytes, Some((4_000, 4_000)));
+        assert!((p.percent - 75.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_later_stages_use_the_scripts_percent() {
+        let p = progress_from(&json!({ "stage": 4, "pct": 86 }), None, 0).unwrap();
+        assert_eq!((p.stage, p.percent, p.label.as_str()), (4, 86.0, "Verifying"));
+        assert_eq!(p.bytes, None);
+        let p = progress_from(&json!({ "stage": 3, "watchFile": "kit.zip", "totalBytes": 9 }), None, 0).unwrap();
+        assert_eq!((p.percent, p.label.as_str()), (76.0, "Joining the parts"));
+    }
+
+    #[test]
+    fn done_failed_and_closed_are_said() {
+        let p = progress_from(&json!({ "stage": 5, "pct": 100, "done": true }), None, 0).unwrap();
+        assert!(p.done);
+        assert_eq!((p.percent, p.label.as_str()), (100.0, "Ready to install"));
+        let p = progress_from(&json!({ "stage": 2, "error": "the network went away" }), None, 0).unwrap();
+        assert!(p.failed);
+        assert_eq!(p.label, "Download stopped");
+        let p = progress_from(&json!({ "close": true }), None, 0).unwrap();
+        assert!(p.closed);
+    }
+
+    #[test]
+    fn anything_else_is_no_progress() {
+        assert_eq!(progress_from(&json!([1, 2]), None, 0), None);
+        assert_eq!(progress_from(&json!({}), None, 0), None);
+        assert_eq!(progress_from(&json!({ "stage": "two" }), None, 0), None);
+    }
+
+    #[test]
+    fn the_file_and_its_part_are_read_from_disk() {
+        let dir = std::env::temp_dir().join(format!("kafka-kit-progress-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let part = dir.join("part.001");
+        std::fs::write(&part, vec![0u8; 250]).unwrap();
+        let file = dir.join("progress.json");
+        // With a byte order mark, as Windows PowerShell may write.
+        let body = format!(
+            "\u{feff}{}",
+            json!({ "stage": 2, "doneBytes": 250, "totalBytes": 1_000, "partialPath": part.to_string_lossy() })
+        );
+        std::fs::write(&file, body).unwrap();
+        let p = read_progress(&file).unwrap();
+        assert_eq!(p.bytes, Some((500, 1_000)));
+        assert!(p.updated_ms > 0);
+        // No file: no progress.
+        assert_eq!(read_progress(&dir.join("missing.json")), None);
+        // Not JSON: no progress.
+        std::fs::write(&file, "not json").unwrap();
+        assert_eq!(read_progress(&file), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

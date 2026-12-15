@@ -58,6 +58,7 @@ const BRIDGE = {
 
 // The update channel as the preview has it (HKCU UpdateChannel).
 let updateChannel = 'alpha';
+let downloadStarted = 0;   // when the preview's Download update was pressed (update_progress)
 function updateInfo() {
   const title = updateChannel === 'stable' ? 'Stable' : 'Alpha';
   return {
@@ -325,7 +326,28 @@ const ANSWERS = {
   },
   download_update() {
     log.windowActions.push('download_update');
+    downloadStarted = Date.now();
     return null;
+  },
+  // get-kafka.ps1's progress file as kafka_app_core::kit_progress reads it: none until Download update, then
+  // a kit download that runs through its stages over about 30 seconds (the same in every server state: the
+  // download does not need the TTS server).
+  update_progress() {
+    if (!downloadStarted) return null;
+    const t = (Date.now() - downloadStarted) / 1000;
+    const total = 3_330_000_000;
+    const at = (stage, label, percent, extra = {}) => ({
+      percent, stage, label, bytes: null, done: false, failed: false, closed: false, updated_ms: Date.now(), ...extra,
+    });
+    if (t < 2) return at(1, 'Connecting', 2);
+    if (t < 22) {
+      const done = Math.round(total * Math.min(1, (t - 2) / 20));
+      return at(2, 'Downloading', 5 + 70 * (done / total), { bytes: [done, total] });
+    }
+    if (t < 25) return at(3, 'Joining the parts', 76);
+    if (t < 28) return at(4, 'Verifying', 86);
+    if (t < 30) return at(5, 'Unpacking', 92);
+    return at(5, 'Ready to install', 100, { done: true });
   },
   open_guide: () => null,
 

@@ -3,6 +3,7 @@
 
 pub mod checks;
 pub mod health;
+pub mod kit_progress;
 pub mod launch;
 pub mod mailbox;
 pub mod models;

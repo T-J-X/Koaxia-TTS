@@ -75,7 +75,11 @@ function apply(view, manual) {
   if (view.banner) {
     showBanner(view.banner);
     // A banner from a new check offers Download again (an update that failed can be started once more).
-    if (downloading) setDownloading(false);
+    if (downloading) {
+      setDownloading(false);
+      stopProgress();
+      $('update-progress').hidden = true;
+    }
   }
 }
 
@@ -129,8 +133,78 @@ function schedule() {
 function wake(on) {
   if (on === awake) return;
   awake = on;
-  if (on) schedule();
-  else clearTimeout(timer);
+  if (on) {
+    schedule();
+    if (progressFrom) pollProgress();
+  } else {
+    clearTimeout(timer);
+    clearTimeout(progressTimer);
+  }
+}
+
+// ---- The download's progress: the banner's liquid bar (docs/REDESIGN.md, section 9) ----
+// The host reads get-kafka.ps1's own progress file for its download screen (update_progress). The page asks
+// only after Download update was pressed here, only while the window can be seen, and stops when the kit is
+// ready, the download stopped or its window closed (or after 30 minutes).
+
+const PROGRESS_EVERY = 700;
+let progressTimer = 0;
+let progressFrom = 0;    // when this download started: a file written before it is from an earlier one
+let progressUntil = 0;
+const gb = (bytes) => (bytes / 1e9).toFixed(1);
+
+function showProgress(p) {
+  const box = $('update-progress');
+  const bar = $('update-bar');
+  box.hidden = false;
+  const percent = Math.max(0, Math.min(100, Number(p.percent) || 0));
+  bar.style.setProperty('--p', `${percent.toFixed(1)}%`);
+  bar.setAttribute('aria-valuenow', String(Math.round(percent)));
+  const parts = [p.label];
+  if (p.bytes) parts.push(`${gb(p.bytes[0])} of ${gb(p.bytes[1])} GB`);
+  if (!p.failed) parts.push(`${Math.round(percent)}%`);
+  $('update-step').textContent = parts.join('  \u00b7  ');
+  box.classList.toggle('is-failed', Boolean(p.failed));
+  box.classList.toggle('is-done', Boolean(p.done));
+}
+
+function startProgress() {
+  progressFrom = Date.now() - 2000;
+  progressUntil = Date.now() + 30 * 60 * 1000;
+  showProgress({ percent: 0, label: 'Starting', bytes: null });
+  pollProgress();
+}
+
+function stopProgress() {
+  clearTimeout(progressTimer);
+  progressTimer = 0;
+  progressFrom = 0;
+}
+
+async function pollProgress() {
+  clearTimeout(progressTimer);
+  if (!progressFrom || !awake) return;
+  let p = null;
+  try {
+    p = await call('update_progress');
+  } catch (err) {
+    console.warn('update_progress', err);
+  }
+  if (!progressFrom) return;
+  if (p && p.updated_ms >= progressFrom) {
+    showProgress(p);
+    if (p.done || p.failed || p.closed) {
+      if (p.failed) $('update-step').textContent = 'The download stopped: its own window says why. Press the update button to try again.';
+      else if (p.closed && !p.done) $('update-step').textContent = 'The download window was closed. Press the update button to try again.';
+      stopProgress();
+      return;
+    }
+  }
+  if (Date.now() > progressUntil) {
+    stopProgress();
+    return;
+  }
+  progressTimer = setTimeout(pollProgress, PROGRESS_EVERY);
 }
 
 /** Wires the buttons and events; resolves once the host's events are heard. */
@@ -162,8 +236,11 @@ function wire() {
         title: 'Update starting',
         desc: 'The update runs in its own window, and closes this app when it installs.',
       });
+      startProgress();
     } catch (err) {
       setDownloading(false);
+      stopProgress();
+      $('update-progress').hidden = true;
       showBanner({ state: 'failed', title: 'Update did not start', desc: `${errorText(err)} ${NEXT}` });
     }
   });

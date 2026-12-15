@@ -93,6 +93,11 @@
       <div class="update-text" role="status" aria-live="polite">
         <p class="update-title" id="update-title">Update ready</p>
         <p class="update-desc" id="update-desc">A new Koaxia TTS release is ready on GitHub.</p>
+        <!-- The download's progress (js/update.js): a liquid bar, shown once Download update has started. -->
+        <div class="update-progress" id="update-progress" hidden>
+          <div class="liquid" id="update-bar" role="progressbar" aria-label="Update download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
+          <p class="update-step" id="update-step" aria-live="polite"></p>
+        </div>
       </div>
       <div class="update-actions">
         <button type="button" class="btn btn-sm btn-quiet" id="update-channel" aria-label="Update channel: Alpha. Switch to Stable" title="Current update channel (click to switch between Alpha and Stable)">Alpha</button>
