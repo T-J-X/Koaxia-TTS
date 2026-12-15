@@ -215,6 +215,10 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   then, asked which: "Both names". The server is the "TTS server" and the model is "Qwen3-TTS 1.7B" (not "Qwen 1.7B
   Neural") in the app, the tray, the installer, README, READ ME FIRST and the Setup Guide. The `KIT` and `HERO`
   blocks stay identical across the three `.ps1` files; the server's API and model ids do not change.
+- **2026-12-15. SoVITS v2 Pro comes in Alpha 0.13.1.** Owner: "a checklist I can report back with on this build
+  then I'll wire Sovits, commit this to alpha 0.13.1 later". After 0.13.0's live checks the owner adds SoVITS v2 Pro
+  as an engine (`docs/ADD_AN_ENGINE.md`); it ships as 0.13.1. Refinement that misses the 06:30 UTC cut for 0.13.0
+  also waits for 0.13.1.
 
 ## Rulings between clusters
 
