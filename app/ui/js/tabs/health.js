@@ -93,7 +93,7 @@ export function mount(panel, frameApi) {
       mark(),
       make('div', { class: 'check-text' },
         make('p', { class: 'check-label' }, make('span', { class: 'sr-only check-word', text: `${WORDS.pending}: ` }), make('span', { class: 'check-name', text: label })),
-        make('p', { class: 'k-meta check-detail' }),
+        make('p', { class: 'k-meta check-detail', ariaHidden: 'true' }),
         make('p', { class: 'sr-only check-fix' })));
     return row;
   });
@@ -228,16 +228,28 @@ function showChecks({ checks, summary, pipeline: line }) {
     row.querySelector('.check-mark path').setAttribute('d', MARKS[level]);
     setText(row.querySelector('.check-word'), `${WORDS[level]}: `);
     setText(row.querySelector('.check-name'), c.label);
-    // How to fix it: shown in place of the detail on a failed row (the raw reason stays in the row's hint),
-    // and said to a screen reader with the row.
+    // How to fix it: shown in place of the detail on a failed row (the raw reason stays in the row's hint).
+    // The row's two lines show the short form; a screen reader hears the whole of it (.check-fix) and the hint
+    // holds it all.
     const fix = level === 'ok' ? '' : `To fix: ${c.fix || 'run Kafka Doctor'}.`;
-    setText(row.querySelector('.check-detail'), level === 'ok' ? c.detail : fix);
-    setText(row.querySelector('.check-fix'), level === 'ok' ? '' : c.detail);
+    setText(row.querySelector('.check-detail'), level === 'ok' ? shortDetail(c.detail) : shortFix(c.fix));
+    setText(row.querySelector('.check-fix'), level === 'ok' ? c.detail : `${c.detail}. ${fix}`);
     row.dataset.tip = level === 'ok' ? `Passed: ${c.detail}` : `Failed: ${c.detail}. ${fix}`;
   });
   setText(el.summary, summary.text);
   el.summary.className = `k-meta health-summary tone-${summary.tone}`;
   setText(el.pipeline, line);
+}
+
+/** A detail as the row shows it: a certificate's 40-digit thumbprint as its first and last 8. */
+function shortDetail(detail) {
+  return detail.replace(/\b([0-9A-F]{8})[0-9A-F]{24}([0-9A-F]{8})\b/g, '$1…$2');
+}
+
+/** A fix as the row shows it: its action, without the reason after a colon ("...from the kit again: it signs..."). */
+function shortFix(fix) {
+  const action = (fix || 'run Kafka Doctor').split(': ')[0];
+  return `To fix: ${action}.`;
 }
 
 // ---- Tools ----

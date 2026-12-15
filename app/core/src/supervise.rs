@@ -39,6 +39,12 @@ impl Supervision {
             .is_some_and(|at| now.saturating_duration_since(at) < within)
     }
 
+    /// Whether the app started the server at or after `at` (a Restart that waited for another one: that one's
+    /// start answers both).
+    pub fn started_since(&self, at: Instant) -> bool {
+        self.started_at.is_some_and(|started| started >= at)
+    }
+
     /// One health poll: `up` says whether the server answered. True when the app should start it now; the
     /// caller then calls [`Supervision::started`].
     pub fn observe(&mut self, now: Instant, up: bool) -> bool {
@@ -58,6 +64,22 @@ impl Supervision {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_start_after_an_ask_answers_it() {
+        let t0 = Instant::now();
+        let mut s = Supervision::new();
+        assert!(!s.started_since(t0), "never started");
+        s.started(t0);
+        assert!(s.started_since(t0), "started at the moment it was asked");
+        let asked = t0 + Duration::from_secs(1);
+        assert!(
+            !s.started_since(asked),
+            "started before the ask: not its answer"
+        );
+        s.started(asked + Duration::from_millis(500));
+        assert!(s.started_since(asked), "started while the ask waited");
+    }
 
     const S: Duration = Duration::from_secs(1);
 

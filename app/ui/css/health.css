@@ -2,7 +2,10 @@
    height that is left (two columns of three rows, each under a hairline), then the four tools (8 apart), as the
    WPF panel lays them out. Cards are the kit's KCard with padding 18,14. */
 
-#panel-health { display: flex; flex-direction: column; }
+/* The panel reaches 4px past its slot all round and pads it back (8px right, the frame's 4px scrollbar gutter
+   kept), so nothing moves and the focus ring of an edge control (Kafka Doctor, the tools' foot) is not cut by the
+   panel's scroll box. */
+#panel-health { display: flex; flex-direction: column; margin: -4px; padding: 4px 8px 4px 4px; }
 #panel-health[hidden] { display: none; }
 
 /* ---- The three voices: each dot is that voice's ring colour (the key to the rings round Kafka) ---- */
@@ -20,12 +23,12 @@
 .tier[data-tier="piper"].is-active .tier-dot { color: #F5B726; }
 .tier[data-tier="wake"].is-active .tier-dot { color: #FF4265; }
 .tier-tag { color: var(--magenta-hi); }
-.tier-title { margin-top: 8px; color: var(--white); font: 800 13px/1.35 var(--display); letter-spacing: 0.01em; }
-.tier-text { margin-top: 4px; line-height: 16px; }
+.tier-title { margin-top: 6px; color: var(--white); font: 800 13px/1.35 var(--display); letter-spacing: 0.01em; }
+.tier-text { margin-top: 4px; line-height: 15px; }
 
 /* ---- Windows voice health ---- */
 .health-card { flex: 1 0 auto; display: flex; flex-direction: column; min-height: 0; padding: 14px 18px; margin-bottom: 12px; }
-.health-head { flex: none; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.health-head { flex: none; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 .health-head .tier-title { margin-top: 0; }
 .health-summary { text-align: right; }
 .checks {
@@ -35,22 +38,22 @@
 .check {
   display: flex; align-items: center; gap: 8px; min-width: 0;
   border-top: 1px solid var(--hairline);
+  padding: 2px 0;
 }
 .check-mark { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--faint); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .check[data-level="ok"] .check-mark { stroke: var(--green); }
 .check[data-level="problem"] .check-mark { stroke: var(--red); }
 .check-text { min-width: 0; }
-.check-label { color: var(--text); font: 400 12px/18px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* What was found: one line when it passed, two when it did not (the reason matters then); all of it in the hint. */
-.check-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.check[data-level="problem"] .check-detail {
-  white-space: normal; overflow-wrap: anywhere;
+.check-label { color: var(--text); font: 400 12px/16px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* What was found (or, on a failed row, how to fix it): up to two lines, so the voice's name and key are read
+   whole; anything longer is in the row's hint. */
+.check-detail {
+  overflow: hidden; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  line-height: 15px;
 }
 .check-detail:empty { display: none; }
-/* With a failed check (two-line rows) the pipeline line gives way, so the tool buttons stay in view. */
-#panel-health:has(.check[data-level="problem"]) .pipeline { display: none; }
-.pipeline { flex: none; margin-top: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pipeline { flex: none; margin-top: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---- Tools: four equal buttons; Kafka Doctor is the tab's one primary action ---- */
 .tools { flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }

@@ -79,12 +79,16 @@ jobs:
           app/target/release/lux-say --model "$RUNNER_TEMP/lux-onnx" --python python --provider cpu --bench 5 "$LINE" "$S/rust-linux.wav" | tee "$S/rust-linux.json"
           app/target/release/lux-say --model "$RUNNER_TEMP/lux-onnx" --python python --provider cpu --int8 --bench 5 "$LINE" "$S/rust-linux-int8.wav" | tee "$S/rust-linux-int8.json"
           python tools/bench_luxtts.py --checkpoint ~/lux-weights --runs 5 "$LINE" "$S/python-linux.wav" | tee "$S/python-linux.json"
+          # Before and after LuxTTS moved to the 4.75 s clip: the same line from the 9.5 s clip, on the same runner.
+          FULL="--ref refs/kafka_ref_clean.wav --ref-text refs/kafka_ref_clean.txt"
+          app/target/release/lux-say --model "$RUNNER_TEMP/lux-onnx" --python python --provider cpu $FULL --bench 5 "$LINE" "$S/rust-linux-full-clip.wav" | tee "$S/rust-linux-full-clip.json"
+          python tools/bench_luxtts.py --checkpoint ~/lux-weights --runs 5 --ref-audio refs/kafka_ref_clean.wav --ref-text refs/kafka_ref_clean.txt "$LINE" "$S/python-linux-full-clip.wav" | tee "$S/python-linux-full-clip.json"
           python tools/compare_wavs.py "$S/python-linux.wav" "$S/rust-linux.wav" --json | tee "$S/compare-rust.json"
           python tools/compare_wavs.py "$S/python-linux.wav" "$S/rust-linux-int8.wav" --json | tee "$S/compare-int8.json"
           {
             echo "### LuxTTS: Rust (ort) against Python (PyTorch), CPU, $(nproc) vCPUs"
             echo '```'; cat "$RUNNER_TEMP/export.txt" "$RUNNER_TEMP/parity.txt" | grep -E '_err|parity:' ; echo '```'
-            for f in rust-linux rust-linux-int8 python-linux compare-rust compare-int8; do echo "- $f: \`$(cat "$S/$f.json")\`"; done
+            for f in rust-linux rust-linux-int8 python-linux rust-linux-full-clip python-linux-full-clip compare-rust compare-int8; do echo "- $f: \`$(cat "$S/$f.json")\`"; done
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
@@ -143,6 +147,9 @@ jobs:
           app/target/release/lux-say.exe --model "$env:RUNNER_TEMP/lux/lux-onnx" --python python --provider cpu --bench 5 "$env:LINE" "$S/rust-windows.wav" | Tee-Object "$S/rust-windows.json"
           if ($LASTEXITCODE -ne 0) { exit 1 }
           "- rust-windows (CPU, $env:NUMBER_OF_PROCESSORS logical): ``$(Get-Content "$S/rust-windows.json")``" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          app/target/release/lux-say.exe --model "$env:RUNNER_TEMP/lux/lux-onnx" --python python --provider cpu --ref refs/kafka_ref_clean.wav --ref-text refs/kafka_ref_clean.txt --bench 5 "$env:LINE" "$S/rust-windows-full-clip.wav" | Tee-Object "$S/rust-windows-full-clip.json"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "- rust-windows-full-clip (the 9.5 s clip, before): ``$(Get-Content "$S/rust-windows-full-clip.json")``" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
       - name: DirectML provider (the runner has no GPU; DirectML may still run on its basic display adapter)
         continue-on-error: true
         run: |
