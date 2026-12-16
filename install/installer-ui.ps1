@@ -9,7 +9,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$InstallDir = (Join-Path $env:ProgramFiles 'KafkaTTS'),
+    [string]$InstallDir = '',   # none: where the kit is installed, or Program Files\Koaxia TTS (common.ps1 Resolve-KitInstallDir)
     [string]$PlayerName = '',
     [string]$VoiceName = 'Spoken Players Kafka',
     [switch]$FastUpdate,
@@ -76,9 +76,16 @@ if ($gpus.Count -gt 0) {
     if ($f.Count -ge 3 -and [double]::TryParse($f[2], [ref]$mib) -and $mib -gt 0) { $gpuVram = "$([Math]::Round($mib / 1024, 1)) GB VRAM" }
 }
 
+# Where it installs, as install.ps1 settles it: an install in earlier kits' Program Files\KafkaTTS moves to
+# Program Files\Koaxia TTS; a folder the player chose stays
+$InstallDir = Resolve-KitInstallDir $InstallDir
 $drive = [IO.Path]::GetPathRoot($InstallDir)
 $freeGB = try { [Math]::Floor((New-Object IO.DriveInfo $drive).AvailableFreeSpace / 1GB) } catch { 0 }
-$existingInstall = Test-Path (Join-Path $InstallDir 'server\kafka_server.py')
+function Get-EarlierInstalls([string]$Folder) {
+    # The earlier install folders that move into $Folder (common.ps1 Get-EarlierKitFolders); none for a path that is not one
+    try { return @(Get-EarlierKitFolders $Folder) } catch { return @() }
+}
+$existingInstall = (Test-Path (Join-Path $InstallDir 'server\kafka_server.py')) -or (@(Get-EarlierInstalls $InstallDir).Count -gt 0)
 $hasOfflineKit = Test-Path (Join-Path $Kit 'wheels\torch-*.whl')
 $savedPlayer = Get-RegValue 'HKCU:\SOFTWARE\KafkaTTS' 'PlayerName'
 if (-not $savedPlayer) { $savedPlayer = Get-RegValue $SettingsKey 'PlayerName' }
@@ -2970,12 +2977,16 @@ function Update-DirTelemetry([string]$dirPath) {
     $cleanDir = $dirPath.Trim().TrimEnd('\')
     $drv = try { [IO.Path]::GetPathRoot($cleanDir) } catch { $drive }
     $gb = try { [Math]::Floor((New-Object IO.DriveInfo $drv).AvailableFreeSpace / 1GB) } catch { 0 }
-    $ex = Test-Path -LiteralPath (Join-Path $cleanDir 'server\kafka_server.py')
+    # An earlier install folder that moves here (Program Files\KafkaTTS) makes it an update too, and brings its models
+    $earlier = @(Get-EarlierInstalls $cleanDir)
+    $ex = (Test-Path -LiteralPath (Join-Path $cleanDir 'server\kafka_server.py')) -or ($earlier.Count -gt 0)
     $script:isUpdate = [bool]$ex
     (Find-El 'HeroTitle').Text = if ($ex) { 'Update Koaxia TTS' } else { 'Install Koaxia TTS' }
     (Find-El 'InstallBtn').Content = if ($ex) { 'Update' } else { 'Install' }
     # As install.ps1 counts it: about 13 GB for a new install, 7 GB when the voice model is there already
-    $needGB = if (Test-Path -LiteralPath (Join-Path $cleanDir 'models')) { 7 } else { 13 }
+    $hasModels = Test-Path -LiteralPath (Join-Path $cleanDir 'models')
+    foreach ($e in $earlier) { if ("$([IO.Path]::GetPathRoot($e))" -ieq "$drv" -and (Test-Path -LiteralPath (Join-Path $e 'models'))) { $hasModels = $true } }
+    $needGB = if ($hasModels) { 7 } else { 13 }
     $drvName = "$drv".TrimEnd('\')
     (Find-El 'DiskLabel').Text = if ($gb -ge $needGB) { "$gb GB free on $drvName" } else { "Only $gb GB free on $drvName (Koaxia TTS needs about $needGB GB)" }
     Set-Probe 'Disk' ($gb -ge $needGB)
@@ -3034,7 +3045,7 @@ foreach ($dragName in 'DragBar', 'DragArea') {
     }
     if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.SelectedPath) {
         $picked = $dlg.SelectedPath.TrimEnd('\')
-        if ((Split-Path $picked -Leaf) -ine 'KafkaTTS') { $picked = Join-Path $picked 'KafkaTTS' }
+        if (@($DefaultInstallDirName, $LegacyInstallDirName) -notcontains (Split-Path $picked -Leaf)) { $picked = Join-Path $picked $DefaultInstallDirName }
         (Find-El 'InstallDirBox').Text = $picked
         Update-DirTelemetry $picked
     }
@@ -3452,7 +3463,7 @@ $pollTimer.Add_Tick({
     }
     $script:finalDir = (Find-El 'InstallDirBox').Text.Trim()
     $chosenName = Get-CleanPlayerName (Find-El 'PlayerNameBox').Text
-    if (-not $script:finalDir) { $script:finalDir = Join-Path $env:ProgramFiles 'KafkaTTS' }
+    if (-not $script:finalDir) { $script:finalDir = $InstallDir }
     # A folder install.ps1 would refuse (a link, another account's, one with other things in it): said now
     $folderProblem = Get-InstallFolderProblem $script:finalDir
     if ($folderProblem) {
@@ -3491,7 +3502,10 @@ $pollTimer.Add_Tick({
     $instScript = Join-Path $PSScriptRoot 'install.ps1'
     $switches = @('-Yes')
     if (-not (Find-El 'ChkTasks').IsChecked) { $switches += '-NoTask' }
-    if ($FastUpdate -and (Test-Path -LiteralPath (Join-Path $script:finalDir 'venv\.kafka-ok')) -and (Test-Path -LiteralPath (Join-Path $script:finalDir 'venv\Scripts\python.exe'))) { $switches += '-SkipPython' }
+    # The venv may still be in an earlier install folder that moves here first (install.ps1 makes it when it is not)
+    $venvHomes = @($script:finalDir) + @(Get-EarlierInstalls $script:finalDir)
+    $venvKept = @($venvHomes | Where-Object { (Test-Path -LiteralPath (Join-Path $_ 'venv\.kafka-ok')) -and (Test-Path -LiteralPath (Join-Path $_ 'venv\Scripts\python.exe')) })
+    if ($FastUpdate -and $venvKept.Count -gt 0) { $switches += '-SkipPython' }
     $psExe = Join-Path $PSHOME 'powershell.exe'
 
     # The name and the folder reach cmd only as environment variables (common.ps1 New-InstallerStartInfo): a name
@@ -3513,7 +3527,7 @@ $pollTimer.Add_Tick({
     Open-AsUser $g
 })
 (Find-El 'DoneHelperBtn').Add_Click({
-    # The installed True Kafka TTS.exe, opened as the signed-in user (this window runs as administrator): common.ps1
+    # The installed Koaxia TTS.exe, opened as the signed-in user (this window runs as administrator): common.ps1
     Start-VoiceStudio $script:finalDir
 })
 (Find-El 'DoneTestBtn').Add_Click({
@@ -3567,7 +3581,7 @@ function Apply-PreviewPanel([string]$panelName) {
         @(
             '  STEP 01/07 | Pre-flight checks passed (RTX 3070 Ti, 8 GB VRAM, 262 GB free)'
             '  STEP 02/07 | Signed kafka_sapi.dll + 6 helper scripts with per-PC RSA-3072 cert'
-            '  STEP 03/07 | Setting up Python 3.12 virtual environment in C:\Program Files\KafkaTTS\venv'
+            '  STEP 03/07 | Setting up Python 3.12 virtual environment in C:\Program Files\Koaxia TTS\venv'
             '  Installing faster-qwen3-tts, qwen-tts-hf, piper-tts, pystray, pillow...'
             '  Downloading torch-2.9.1+cu128-cp312-win_amd64.whl  [################--------] 68%  1.8/2.6 GB'
             '[server] supervisor listening on 127.0.0.1:41729 (piper backup ready)'
@@ -3594,7 +3608,7 @@ function Apply-PreviewPanel([string]$panelName) {
             '  STEP 01/07 | Pre-flight checks passed (262 GB free on C:\)'
             '  STEP 02/07 | Signed kafka_sapi.dll and trusted per-PC code-signing cert'
             '  STEP 03/07 | Installing PyTorch 2.9.1+cu128 from local wheels...'
-            '  ERROR: Could not unpack torch wheel - C:\Program Files\KafkaTTS\venv\Lib\site-packages is locked.'
+            '  ERROR: Could not unpack torch wheel - C:\Program Files\Koaxia TTS\venv\Lib\site-packages is locked.'
             '[server] stopped (install aborted at step 3)'
             '  Close any running Python or WoW window using KafkaTTS, then click Try again.'
         ) | ForEach-Object { Add-ConsoleLine $_ $false }

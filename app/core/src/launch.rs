@@ -32,7 +32,7 @@ pub const PYVENV_LAUNCHER: &str = "__PYVENV_LAUNCHER__";
 pub const WEBVIEW2_BOOTSTRAPPER: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 
 /// The Start menu folder the installer puts the app's shortcut in (`$StartMenuFolderName` in `common.ps1`).
-pub const START_MENU_FOLDER: &str = "Kafka voice";
+pub const START_MENU_FOLDER: &str = "Koaxia TTS";
 
 /// What the player is told when the window cannot be made (the WebView2 Runtime missing or broken), in the
 /// installer's words. With a tray icon the app stays there; without one it closes. It names the Start menu
@@ -237,7 +237,7 @@ pub fn may_be_server(image_name: &str) -> bool {
 }
 
 /// The app's exe, as installed and as built.
-pub const APP_IMAGES: [&str; 2] = ["true kafka tts.exe", "true_kafka_tts.exe"];
+pub const APP_IMAGES: [&str; 3] = ["koaxia tts.exe", "true kafka tts.exe", "true_kafka_tts.exe"];
 /// The argument that runs the app's exe as the server (the supervisor in Rust), headless.
 pub const SERVER_ARG: &str = "--server";
 /// Which supervisor runs: `ServerEngine` under `HKCU` or `HKLM\SOFTWARE\KafkaTTS`, `python` (the default) or `rust`.
@@ -353,7 +353,7 @@ mod tests {
             assert!(text.contains("The voice in WoW works without it"));
             assert!(text.starts_with("Koaxia TTS cannot open its window"), "{text}");
             assert!(
-                text.ends_with("then open Koaxia TTS again from the Start menu (Kafka voice)."),
+                text.ends_with("then open Koaxia TTS again from the Start menu (Koaxia TTS)."),
                 "{text}"
             );
         }

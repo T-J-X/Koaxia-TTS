@@ -312,6 +312,23 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   Koaxia TTS (the exe file, folders, registry, tasks and SAPI voice keep their names so updates are safe); the update
   banner shows real download progress. Mature hero art never goes in the repo or the public kit.
 
+- **2026-12-15. Koaxia TTS everywhere players and Windows look; R3 builds the installer into the exe.** The owner's
+  later request (relayed by the design lead, about 16:12, and the Manager's brief for R3): rename the exe, the Start
+  menu shortcut and its folder, the install folder and the name Task Manager shows, with the old names cleaned up on
+  update. This supersedes "the exe file, folders ... keep their names" in the entry above. As built (PR #93):
+  `Koaxia TTS.exe` (Tauri `productName` "Koaxia TTS"), `Start menu > Koaxia TTS > Koaxia TTS` (and the guide),
+  `C:\Program Files\Koaxia TTS`, with models, Piper, refs, the venv, the kit's Python and the lexicon moved from
+  `Program Files\KafkaTTS` and the old folder removed only when it is provably the kit's (no link followed). Kept:
+  `SOFTWARE\KafkaTTS`, the task names "KafkaTTS Server" and "KafkaTTS Tray", the AppUserModelID,
+  `%LOCALAPPDATA%\KafkaTTS`, the mutex and event names (one app across the rename), the SAPI voice and its CLSID.
+  R3 (owner-approved the same day): `--install` and `--uninstall` in the exe and the app's Download update without
+  PowerShell, behind `InstallerEngine` (`ps` by default until the owner's live check, `rust`); only `get-kafka.ps1`
+  stays PowerShell (`docs/R3_INSTALLER.md`).
+
+- **2026-12-15. R6 (SoVITS v2 Pro in Rust) comes first.** Owner, in the R3 thread: "Lux sucks though, Sovits v2 pro in
+  rust would be night and day." R6 (#83) takes priority over wiring R4's LuxTTS ONNX engine into the Rust supervisor.
+  R6's GPL-free Rust English front end may also serve R5, so R5 may fold into R6.
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.

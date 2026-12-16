@@ -115,12 +115,31 @@ fn releases() -> Result<Value, String> {
     answer
 }
 
-/// Download update: Windows PowerShell runs get-kafka.ps1 in its own window (the channel and
-/// `KAFKA_KIT_PAUSE` set), as the WPF app's button does. Its installer closes this app before it replaces
-/// the files.
+/// Download update. With `InstallerEngine` `rust` (R3) the app downloads and checks the kit itself and starts
+/// the kit's own exe elevated with `--install`: no PowerShell. Otherwise (the default until the owner's live
+/// check) Windows PowerShell runs get-kafka.ps1 in its own window (the channel and `KAFKA_KIT_PAUSE` set), as the
+/// WPF app's button does. Either installer closes this app before it replaces the files.
 #[tauri::command(async)]
 fn download_update() -> Result<(), String> {
     let channel = sys::channel();
+    if sys::rust_installer() {
+        // One download at a time, whatever the page thinks (a reload resets its own flag)
+        static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if RUNNING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            return Err("an update is already downloading".into());
+        }
+        host::log(&format!(
+            "download update: the Rust installer on the {} channel",
+            channel.as_str()
+        ));
+        std::thread::spawn(move || {
+            if let Err(e) = sys::run_rust_update(channel) {
+                host::log(&format!("download update stopped: {e}"));
+            }
+            RUNNING.store(false, std::sync::atomic::Ordering::Release);
+        });
+        return Ok(());
+    }
     host::log(&format!(
         "download update: get-kafka.ps1 on the {} channel",
         channel.as_str()
@@ -155,6 +174,15 @@ mod sys {
         settings::set_update_channel(channel)
     }
 
+    /// `InstallerEngine` says `rust`.
+    pub fn rust_installer() -> bool {
+        settings::installer_engine() == kafka_app_core::install::options::Engine::Rust
+    }
+
+    pub fn run_rust_update(channel: Channel) -> std::io::Result<()> {
+        kafka_app_core::win::install::fetch::run_update(channel)
+    }
+
     /// Windows PowerShell by its full path (never whatever `powershell.exe` the PATH finds first), in a
     /// console window of its own.
     pub fn run_update(channel: Channel) -> std::io::Result<()> {
@@ -183,6 +211,14 @@ mod sys {
 
     pub fn set_channel(_: Channel) -> std::io::Result<()> {
         Ok(())
+    }
+
+    pub fn rust_installer() -> bool {
+        false
+    }
+
+    pub fn run_rust_update(_: Channel) -> std::io::Result<()> {
+        Err(std::io::Error::other("updates run on Windows"))
     }
 
     pub fn run_update(_: Channel) -> std::io::Result<()> {

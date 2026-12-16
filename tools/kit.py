@@ -459,7 +459,7 @@ def resolve_lock(wheels: Path, lock: Path, failures: list[str]) -> None:
 
 # ---- verify ---------------------------------------------------------------------------------------
 
-APP_EXE = "app/True Kafka TTS.exe"  # the Rust app (tools/make_kit.sh --app); the installer copies it from here
+APP_EXE = "app/Koaxia TTS.exe"  # the Rust app (tools/make_kit.sh --app); the installer copies it from here
 REQUIRED = [
     "Install Kafka.cmd", "READ ME FIRST.txt", "kit-manifest.txt", "kit-version.txt",
     "install/Install.cmd", "install/install.ps1", "install/installer-ui.ps1", "install/common.ps1", "install/doctor.ps1",
@@ -807,9 +807,9 @@ def release_notes(zip_name: str, parts: list[tuple[str, int]], zip_sha256: str, 
     rows = "\n".join(f"| `{p}` | {s / 1024 ** 3:.2f} GB |" for p, s in parts)
     number = version.lstrip("vV")
     shown = f"Alpha {number}" if number.startswith("0.") else number  # docs/VERSIONING.md
-    return f"""# True Kafka TTS {shown}
+    return f"""# Koaxia TTS {shown}
 
-True Kafka TTS by TJX for World of Warcraft (Spoken Players Chat TTS), with everything it needs:
+Koaxia TTS by TJX for World of Warcraft (Spoken Players Chat TTS), with everything it needs:
 Python, PyTorch, the Qwen3-TTS 1.7B voice model, Kafka's Piper CPU fallback and the Visual C++
 runtime. Nothing else is downloaded while installing.
 

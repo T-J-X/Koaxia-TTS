@@ -3,8 +3,8 @@ name: Build the full kit
 # Builds the full Kafka kit from public downloads (Python, every wheel, the voice model, the VC++
 # runtime) on a GitHub runner, checks it, cuts it into parts under 2 GB and attaches them to a
 # release. Started by hand: Actions > "Build the full kit" > Run workflow.
-# The first job, app, builds the Rust app (True Kafka TTS.exe) on Windows the way app.yml does, without
-# the test hooks; the kit job carries it as app\True Kafka TTS.exe, in the kit and in the update zip.
+# The first job, app, builds the Rust app (cargo's true_kafka_tts.exe) on Windows the way app.yml does, without
+# the test hooks; the kit job carries it as app\Koaxia TTS.exe, in the kit and in the update zip.
 
 on:
   workflow_dispatch:
@@ -76,11 +76,11 @@ jobs:
         shell: powershell
         run: |
           New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\app-exe" | Out-Null
-          Copy-Item 'app\target\release\true_kafka_tts.exe' "$env:RUNNER_TEMP\app-exe\True Kafka TTS.exe"
+          Copy-Item 'app\target\release\true_kafka_tts.exe' "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe"
       - uses: actions/upload-artifact@v7
         with:
           name: true-kafka-tts-exe-kit
-          path: ${{ runner.temp }}/app-exe/True Kafka TTS.exe
+          path: ${{ runner.temp }}/app-exe/Koaxia TTS.exe
           retention-days: 3
 
   kit:
@@ -140,7 +140,7 @@ jobs:
         run: |
           KIT_NAME="KafkaTTS_${VERSION}" KIT_VERSION="${VERSION} ($(git rev-parse --short HEAD))" \
             bash tools/make_kit.sh --with-model "$WORK/inputs/model" --offline "$WORK/inputs" \
-              --app "$RUNNER_TEMP/app-exe/True Kafka TTS.exe" "$WORK/KafkaTTS_${VERSION}.zip"
+              --app "$RUNNER_TEMP/app-exe/Koaxia TTS.exe" "$WORK/KafkaTTS_${VERSION}.zip"
           # The inputs are in the zip now: free their room for the parts.
           rm -rf "$WORK/inputs"
           df -h /mnt
@@ -154,7 +154,7 @@ jobs:
           mkdir -p "$UPD/bridge/dist" "$UPD/app"
           cp -r install server refs "$UPD/"
           cp bridge/dist/kafka_sapi.dll bridge/dist/kafka_sapi.dll.sha256 "$UPD/bridge/dist/"
-          cp "$RUNNER_TEMP/app-exe/True Kafka TTS.exe" "$UPD/app/"
+          cp "$RUNNER_TEMP/app-exe/Koaxia TTS.exe" "$UPD/app/"
           rm -rf "$UPD/install/tests" "$UPD/server/tests"
           find "$UPD" -type d -name "__pycache__" -exec rm -rf {} +
           printf '%s\n' "kit-${VERSION} ($(git rev-parse --short HEAD))" > "$UPD/kit-version.txt"
@@ -174,10 +174,10 @@ jobs:
           tag="kit-${VERSION}"
           cd "$WORK/release"
           if [ "$CHANNEL" = "alpha" ]; then
-            title="True Kafka TTS Alpha ${VERSION#v}"
+            title="Koaxia TTS Alpha ${VERSION#v}"
             pre_flag="--prerelease"
           else
-            title="True Kafka TTS ${VERSION#v}"
+            title="Koaxia TTS ${VERSION#v}"
             pre_flag="--prerelease=false"
           fi
           if gh release view "$tag" >/dev/null 2>&1; then

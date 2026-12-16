@@ -10,7 +10,7 @@
     a new tab, a new model backend, a new installer step, a changed default. PATCH goes back to 0.
   - Bump **PATCH** for fixes only: no new features, no new settings.
 - **Release tag: `kit-v0.MINOR.PATCH`** (for example `kit-v0.12.2`). The kit folder is
-  `KafkaTTS_v0.12.2`, and the GitHub release is titled "True Kafka TTS Alpha 0.12.2".
+  `KafkaTTS_v0.12.2`, and the GitHub release is titled "Koaxia TTS Alpha 0.X.Y" (kits before the rename: "True Kafka TTS Alpha 0.12.2").
 - **Legacy tags:** `kit-v1` .. `kit-v11` read as `0.1.0` .. `0.11.0`, so they always sort below `0.12.x`.
   Never publish a new single-number tag.
 - **No version number in the source.** The release workflow's `version` input sets it, and from there it
@@ -20,7 +20,7 @@
 
 There are three readers, and they must agree. If you change the rule, change all three:
 
-- `Get-KitVersion` / `Format-KitVersion` in `install/common.ps1` (installer, the True Kafka TTS window).
+- `Get-KitVersion` / `Format-KitVersion` in `install/common.ps1` (installer, the Koaxia TTS window).
 - The copy of those functions in `get-kafka.ps1`. That file is fetched on its own, so it cannot dot-source
   `common.ps1`.
 - `parse_kit_version` / `format_kit_version` in `install/kafka_tray.py`.
@@ -36,7 +36,7 @@ The rule:
 
 ## Which version is installed
 
-1. **First: `kit-version.txt` in the install folder** (`C:\Program Files\KafkaTTS` by default; its path
+1. **First: `kit-version.txt` in the install folder** (`C:\Program Files\Koaxia TTS` by default, `C:\Program Files\KafkaTTS` before the rename; its path
    is `InstallDir` under `HKLM\SOFTWARE\KafkaTTS`).
    - `install.ps1` copies it from the kit while it installs, so it is always the version that is
      actually there.
@@ -54,7 +54,7 @@ there?" step of `get-kafka.ps1` all use this order.
 ## Update channel
 
 - The setting is `UpdateChannel` under `HKCU\SOFTWARE\KafkaTTS`: `alpha` (default) or `stable`. The
-  True Kafka TTS window's channel button switches it.
+  Koaxia TTS window's channel button switches it.
 - For the one-liner, `$env:KAFKA_UPDATE_CHANNEL` overrides it for one run.
 - `alpha` takes pre-releases. `stable` skips them.
 - An update is the newest release that:
@@ -76,7 +76,7 @@ gh workflow run kit.yml -f version=v0.X.Y -f channel=alpha
 
 - `version` accepts `0.X.Y`, `v0.X.Y` or `kit-v0.X.Y` and must be three numbers. The workflow tags
   `kit-v0.X.Y` at the start of the build, so a later push to `main` cannot break the publish.
-- `channel=alpha` publishes a GitHub **pre-release** titled "True Kafka TTS Alpha 0.X.Y".
+- `channel=alpha` publishes a GitHub **pre-release** titled "Koaxia TTS Alpha 0.X.Y".
 - Add `-f dry_run=true` to build and check the kit without publishing anything. `model_revision`
   (default `main`) pins the Qwen3-TTS 1.7B download.
 - The build takes a few hours (the job allows up to 5).
@@ -84,5 +84,5 @@ gh workflow run kit.yml -f version=v0.X.Y -f channel=alpha
   - The release is a pre-release with the right title.
   - Every `KafkaTTS_v0.X.Y.zip.NNN` part is attached, along with `Join Kafka kit.cmd`, `SHA256SUMS.txt`,
     `KafkaTTS_update.zip` (+ `.sha256`) and `kit.json`.
-  - The True Kafka TTS update check, on a PC with the previous Alpha, offers "Alpha 0.X.Y".
+  - The Koaxia TTS update check, on a PC with the previous Alpha, offers "Alpha 0.X.Y".
 - Before tagging, the verification checklist in `ALPHA_TODO.md` section 10 must pass.

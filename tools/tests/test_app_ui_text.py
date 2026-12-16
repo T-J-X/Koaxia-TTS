@@ -4,7 +4,9 @@ The app is "Koaxia TTS" (the owner's new brand, 2026-12-15; docs/REDESIGN.md sec
 from "True Kafka TTS". This scans what the exe shows: the page and its scripts and styles (app/ui, previews
 included), the window settings (app/shell/tauri.conf.json) and the Rust sources that make tray tips,
 notifications and messages (app/shell/src, app/core/src). Internal names stay: the AppUserModelID
-TJX.TrueKafkaTTS.VoiceStudio is allowed, and the exe keeps its name (productName), so updates find it.
+TJX.TrueKafkaTTS.VoiceStudio is allowed. The exe and its file details are Koaxia TTS too (owner, 2026-12-15, R3);
+the installer still names an earlier kit's "True Kafka Voice Studio.lnk" shortcut (to remove it) and the
+PowerShell functions it ports (Start-VoiceStudio...), which no player sees.
 """
 
 import json
@@ -13,7 +15,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "app"
-ALLOWED = ("TJX.TrueKafkaTTS.VoiceStudio",)
+ALLOWED = ("TJX.TrueKafkaTTS.VoiceStudio", "True Kafka Voice Studio.lnk", "Start-VoiceStudio", "Stop-VoiceStudio",
+           "Get-VoiceStudioProcesses")
 WORDS = re.compile(r"voice[\s_\-]*studio", re.IGNORECASE)
 
 
@@ -62,11 +65,12 @@ def test_the_window_is_called_koaxia_tts_everywhere_it_is_looked_up():
 
 
 def test_the_rename_keeps_the_exe_and_its_identity():
-    """Only what a player sees is renamed: the exe's name, its Tauri identifier and the AppUserModelID stay, so
-    the installer, the updater and the taskbar pin still find the app."""
+    """What players and Windows show is Koaxia TTS, the exe's file details (Task Manager) included; its Tauri
+    identifier and the AppUserModelID stay, so the taskbar pin still finds the app (the installer finds earlier
+    exes by every name they had: app/core/src/install/names.rs)."""
     conf = json.loads((APP / "shell" / "tauri.conf.json").read_text(encoding="utf-8"))
-    assert conf["productName"] == "True Kafka TTS"
-    assert conf["mainBinaryName"] == "True Kafka TTS"
+    assert conf["productName"] == "Koaxia TTS"
+    assert conf["mainBinaryName"] == "Koaxia TTS"
     assert conf["identifier"] == "TJX.TrueKafkaTTS.VoiceStudio"
     lib = (APP / "core" / "src" / "lib.rs").read_text(encoding="utf-8")
     assert 'pub const PRODUCT_NAME: &str = "Koaxia TTS";' in lib
