@@ -329,6 +329,10 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   rust would be night and day." R6 (#83) takes priority over wiring R4's LuxTTS ONNX engine into the Rust supervisor.
   R6's GPL-free Rust English front end may also serve R5, so R5 may fold into R6.
 
+- **2026-12-16. Alpha 0.13.4 ships R3 and the Koaxia rename.** Asked whether to publish 0.13.4 (R3, the installer in
+  the exe behind `InstallerEngine`, default `ps`; the exe, Start menu and install folder renamed to Koaxia TTS, with the
+  move from earlier kits), the owner said "Yes". Published from `main` 9cbd7fb.
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.
