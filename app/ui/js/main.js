@@ -1,11 +1,12 @@
 // The frame: tabs (click, arrow keys, Ctrl+1..4), F5, the window buttons, the live status (the health command
-// every 3.5 s, as the WPF app polls) with the footer's bridge summary, the name field (PlayerName), Guide and
-// Restart, the equaliser and the portrait's glow while she speaks, and pausing what moves while the window
-// cannot be seen. Each tab module builds its own panel; this file switches between them and passes on:
+// every 3.5 s, as the WPF app polls) with the footer's bridge summary, the rail's popovers (Settings with the
+// PlayerName field, the voice picker), Guide and Restart, passing her voice to the hero, and pausing what moves
+// while the window cannot be seen. Each tab module builds its own panel; this file switches between them and
+// passes on:
 //   'kafka:status'  { status, health }   every poll
 //   'kafka:name'    { name }             the player's name (at start and when it is saved)
 //   'kafka:refresh'                       F5 or the refresh button: tabs re-read what they show
-//   'kafka:check-updates'                 the update button (js/update.js answers it)
+//   'kafka:check-updates'                 the update button, Settings' Check for updates (js/update.js answers)
 // and listens to 'kafka:voice' { speaking, level } from the Voice tab. A frame button's outcome (the name
 // saved, Guide, Restart) goes to the open tab's notice() when it has one (the Voice tab's feedback line), or
 // to a toast over the footer.
@@ -116,32 +117,74 @@ function showCaption() {
   $('settings-version').textContent = kitVersion ? `${DOT} ${kitVersion}` : '';
 }
 
-// ---- Settings: a glass popover from the rail's foot (the name, hero art, links) ----
+// ---- The rail's popovers: Settings (the name, hero art, links) and the voice picker ----
 
-function wireSettings() {
-  const button = $('btn-settings');
-  const pop = $('settings');
+const popovers = [];   // each { pop, button, open }
+
+/** A glass popover its rail button opens and closes: the keyboard goes to `first` as it opens and back to the
+ *  button as it closes. Esc, a press outside it and tabbing out of it close it; one is open at a time. */
+function popover(button, pop, first) {
   const open = (on, focus = true) => {
+    if (on === !pop.hidden) return;
+    if (on) for (const other of popovers) other.open(false, false);
+    const inside = pop.contains(document.activeElement);
     pop.hidden = !on;
     button.setAttribute('aria-expanded', String(on));
     button.classList.toggle('is-open', on);
-    if (on && focus) $('player-name').focus();
-    else if (!on && focus && pop.contains(document.activeElement)) button.focus();
+    if (on && focus) first.focus();
+    else if (!on && focus && (inside || document.activeElement === document.body)) button.focus();
   };
   button.addEventListener('click', () => open(pop.hidden));
-  pop.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      e.stopPropagation();
-      open(false);
-    }
+  pop.addEventListener('focusout', (e) => {
+    // Tabbed on to something else: it does not stay open over what has the keyboard now.
+    if (e.relatedTarget && !pop.contains(e.relatedTarget) && e.relatedTarget !== button && tabbing) open(false, false);
   });
+  popovers.push({ pop, button, open });
+  return open;
+}
+
+let tabbing = false;   // the key going down is Tab: the focus moves because of it
+
+function wirePopovers() {
+  window.addEventListener('keydown', (e) => {
+    tabbing = e.key === 'Tab';
+    const up = e.key === 'Escape' && popovers.find((p) => !p.pop.hidden);
+    if (!up) return;
+    // Esc closes the popover first, and only that: she goes on speaking.
+    e.preventDefault();
+    e.stopPropagation();
+    up.open(false);
+  }, true);
+  window.addEventListener('keyup', () => { tabbing = false; }, true);
   document.addEventListener('pointerdown', (e) => {
-    if (!pop.hidden && !pop.contains(e.target) && !button.contains(e.target)) open(false, false);
+    tabbing = false;
+    for (const p of popovers) if (!p.pop.contains(e.target) && !p.button.contains(e.target)) p.open(false, false);
   });
+}
+
+function wireSettings() {
+  const open = popover($('btn-settings'), $('settings'), $('player-name'));
   $('settings-health').addEventListener('click', () => {
     open(false, false);
     selectTab(tabIndex('health'), 'click');
   });
+  $('settings-update').addEventListener('click', () => {
+    open(false, false);
+    $('btn-update').focus();
+    fire('kafka:check-updates');
+  });
+}
+
+/** The voice picker: Kafka with the model that speaks for her and her Windows voice, from what the page already
+ *  knows. She is the only voice, so choosing her closes it. */
+function wireVoices(voiceInfo) {
+  const open = popover($('btn-voices'), $('voices'), $('voice-kafka'));
+  $('voice-kafka').addEventListener('click', () => open(false));
+  window.addEventListener('kafka:status', (e) => {
+    const { health: h } = e.detail;
+    setText('voice-model', (h && h.model_name) || '');
+  });
+  voiceInfo.then((info) => { if (info.voice_name) setText('voice-token', info.voice_name); });
 }
 
 /** Marks each scrollable panel that has more below (.has-more fades its foot), on scroll and on resize. */
@@ -236,52 +279,62 @@ function wake(on) {
   if (on) {
     hero.resume();
     schedulePoll(0);
-    startPulses();
+    startBurst();
   } else {
     hero.pause();
     clearTimeout(pollTimer);
-    stopPulses();
+    stopBurst();
   }
 }
 
-// ---- Pulses: the kit's sheen (0.9 s every 14 s) and the logo's glitch (0.26 s every 3.77 s) ----
-// Each is a one-shot CSS animation a timer starts, so nothing runs between them, nor while the window cannot
-// be seen, nor with reduced motion.
-const PULSES = [
-  { selector: '.sheen', every: 14000, first: 1200 },
-  { selector: '.tjx-logo', every: 3770, first: 3300 },
-];
+// ---- The BY TJX burst: 0.26 s every 3.77 s ----
+// A one-shot CSS animation a timer starts, so nothing runs between them, nor while the window cannot be seen,
+// nor with reduced motion.
+const BURST_EVERY = 3770;
+const BURST_FIRST = 3300;
+let burstTimer = 0;
 
-function startPulses() {
-  stopPulses();
+function startBurst() {
+  stopBurst();
   if (reducedMotion.matches) return;
-  for (const pulse of PULSES) {
-    const el = document.querySelector(pulse.selector);
-    const run = () => {
-      el.classList.remove('is-pulsing');
-      void el.offsetWidth;
-      el.classList.add('is-pulsing');
-      pulse.timer = setTimeout(run, pulse.every);
-    };
-    pulse.timer = setTimeout(run, pulse.first);
-  }
+  const logo = document.querySelector('.tjx-logo');
+  const run = () => {
+    logo.classList.remove('is-pulsing');
+    void logo.offsetWidth;
+    logo.classList.add('is-pulsing');
+    burstTimer = setTimeout(run, BURST_EVERY);
+  };
+  burstTimer = setTimeout(run, BURST_FIRST);
 }
 
-function stopPulses() {
-  for (const pulse of PULSES) {
-    clearTimeout(pulse.timer);
-    document.querySelector(pulse.selector).classList.remove('is-pulsing');
-  }
+function stopBurst() {
+  clearTimeout(burstTimer);
+  document.querySelector('.tjx-logo').classList.remove('is-pulsing');
 }
 
 // ---- Status ----
 
-// Writes only what changed: the status line is a live region, and a screen reader would read it again on
-// every poll otherwise.
+// Writes only what changed: a live region written again would be read again on every poll.
 function setText(id, text) {
   const el = $(id);
   if (el.textContent !== text) el.textContent = text;
-  if (id === 'state-line' && el.title !== text) el.title = text;
+}
+
+/** The state's words: what it is, then (after the first dot) the rest, quieter. Two spans for looks only: the
+ *  text is one sentence, written once, so a screen reader hears it once. */
+function setStateLine(text) {
+  const el = $('state-line');
+  if (el.textContent === text) return;
+  const cut = text.indexOf(DOT);
+  const parts = cut < 0 ? [text] : [text.slice(0, cut), text.slice(cut)];
+  el.replaceChildren(...parts.map((words, i) => {
+    const span = document.createElement('span');
+    span.className = i ? 'state-more' : 'state-main';
+    span.setAttribute('data-tauri-drag-region', '');   // the bar still moves the window
+    span.textContent = words;
+    return span;
+  }));
+  el.title = text;
 }
 
 function setState(colour) {
@@ -304,11 +357,15 @@ function applyStatus(answer) {
     return;
   }
   setState(status.colour);
-  setText('state-line', status.state_line);
+  setStateLine(status.state_line);
   setText('stats-line', status.stats_line);
   const server = $('btn-server');
   setText('btn-server', status.server_button);
   server.classList.toggle('is-start', !status.online);
+  // Offline the chip offers the same Start. When it goes, the keyboard goes to the rail's button, not to the page.
+  const start = $('btn-start');
+  if (status.online && document.activeElement === start) server.focus();
+  start.hidden = status.online;
   fire('kafka:status', answer);
 }
 
@@ -320,6 +377,7 @@ export async function refresh() {
   if (bridge.status === 'fulfilled') {
     setText('meta-wow', bridge.value.wow);
     setText('meta-last', bridge.value.last);
+    $('footer-dot').classList.toggle('is-on', /loaded/i.test(bridge.value.wow));
   }
 }
 
@@ -376,67 +434,69 @@ function wireUtilities() {
     call('open_guide').catch((err) => notify(errorText(err), 'warn'));
   });
 
-  // Start or Restart (here or in the tray menu): the host sends app://server, which onServerEvent shows. The
-  // button stays off from the click until the host is done, so a second click can't restart the server the
-  // first one is starting.
-  $('btn-server').addEventListener('click', async () => {
-    if (serverClick || serverOps > 0) return;
-    const action = lastStatus && lastStatus.online ? 'Restart' : 'Start';
-    serverClick = true;
-    syncServerButton();
-    try {
-      await call('restart_server');
-    } catch (err) {
-      // The host may have ended without its done event: nothing is starting the server any more.
-      serverOps = 0;
-      endServerBusy();
-      notify(`The TTS server did not ${action.toLowerCase()}: ${errorText(err)}`, 'bad');
-    } finally {
-      serverClick = false;
-      syncServerButton();
-    }
-  });
+  for (const id of SERVER_BUTTONS) $(id).addEventListener('click', restartServer);
 }
+
+/** Start or Restart (here or in the tray menu): the host sends app://server, which onServerEvent shows. The
+ *  buttons stay off from the click until the host is done, so a second click can't restart the server the first
+ *  one is starting. */
+async function restartServer() {
+  if (serverClick || serverOps > 0) return;
+  const action = lastStatus && lastStatus.online ? 'Restart' : 'Start';
+  serverClick = true;
+  syncServerButtons();
+  try {
+    await call('restart_server');
+  } catch (err) {
+    // The host may have ended without its done event: nothing is starting the server any more.
+    serverOps = 0;
+    endServerBusy();
+    notify(`The TTS server did not ${action.toLowerCase()}: ${errorText(err)}`, 'bad');
+  } finally {
+    serverClick = false;
+    syncServerButtons();
+  }
+}
+
+// The rail's Start or Restart, and the chip's Start server (offline only).
+const SERVER_BUTTONS = ['btn-server', 'btn-start'];
 
 /** Off while a Start or Restart runs (ours or the tray's). A button that had the focus gets it back after, if
  *  nothing else took it meanwhile (a disabled button drops it to the page). */
-let serverRefocus = false;
-function syncServerButton() {
-  const button = $('btn-server');
+let serverRefocus = null;
+function syncServerButtons() {
+  const buttons = SERVER_BUTTONS.map($);
   const off = serverClick || serverOps > 0;
-  if (off === button.disabled) return;
-  if (off) {
-    serverRefocus = document.activeElement === button;
-    button.disabled = true;
-    return;
-  }
-  button.disabled = false;
+  if (off === buttons[0].disabled) return;
+  if (off) serverRefocus = buttons.find((b) => b === document.activeElement) || null;
+  for (const button of buttons) button.disabled = off;
+  if (off) return;
   const now = document.activeElement;
-  if (serverRefocus && (!now || now === document.body)) button.focus();
-  serverRefocus = false;
+  if (serverRefocus && (!now || now === document.body)) (serverRefocus.hidden ? buttons[0] : serverRefocus).focus();
+  serverRefocus = null;
 }
 
 function endServerBusy() {
   serverBusy = false;
   document.body.classList.remove('is-starting-server');
-  if (lastStatus) setText('state-line', lastStatus.state_line);
+  if (lastStatus) setStateLine(lastStatus.state_line);
 }
 
 /** app://server: Start or Restart began ("Restarting TTS server..." in the state's words and dot only, as the
- *  WPF Restart button did; the rings and the stage keep the last state) or ended (`how` empty: nothing could
+ *  WPF Restart button did; the stage keeps the last state) or ended (`how` empty: nothing could
  *  start it), from the Restart button or the tray menu. Begins and dones are counted, so the words stay until
  *  the last one is done. */
 function onServerEvent({ action, phase, how }) {
   if (phase === 'begin') {
     serverOps += 1;
     serverBusy = true;
-    syncServerButton();
+    syncServerButtons();
     document.body.classList.add('is-starting-server');
-    setText('state-line', `${action}ing TTS server...`);
+    setStateLine(`${action}ing TTS server...`);
     return;
   }
   serverOps = Math.max(0, serverOps - 1);
-  syncServerButton();
+  syncServerButtons();
   if (how === '') {
     notify(`Nothing could ${action.toLowerCase()} the TTS server: neither its start command nor its scheduled task is there. Kafka Doctor (Health tab) can find out why.`, 'bad');
   }
@@ -445,35 +505,30 @@ function onServerEvent({ action, phase, how }) {
   schedulePoll(1500);
 }
 
-// ---- Her voice: the equaliser, the portrait's glow and the hero ----
+// ---- Her voice ----
 
-const REST_BARS = [6, 11, 8, 15, 10, 16, 11, 14, 8, 11, 6];   // the bars' heights in the XAML, for still motion
-
-function wireVoiceMeter() {
-  const bars = [...document.querySelectorAll('#eq span')];
-  const glow = document.querySelector('.spin-glow');
+/** What the Voice tab says of her voice goes to the hero, which brightens her threads with it. */
+function wireVoiceLevel() {
   window.addEventListener('kafka:voice', (e) => {
     const { speaking, level } = e.detail;
     document.body.classList.toggle('is-speaking', speaking);
-    if (!speaking) {
-      for (const bar of bars) bar.style.transform = '';
-      glow.style.opacity = '';
-      hero.setVoice(0);
-      return;
-    }
-    if (!awake) return;
-    hero.setVoice(level);
-    glow.style.opacity = String(0.8 + 0.2 * level);
-    bars.forEach((bar, i) => {
-      const height = reducedMotion.matches ? REST_BARS[i] : 3 + (3 + 15 * level) * (0.5 + 0.5 * Math.random());
-      bar.style.transform = `scaleY(${(Math.min(18, height) / 18).toFixed(3)})`;
-    });
+    if (!speaking) hero.setVoice(0);
+    else if (awake) hero.setVoice(level);
   });
 }
 
 // ---- Tooltips: the kit's glass (a hint never pops up as a pale system box) ----
 
 const TIP_DELAY_MS = 500;
+const TIP_GAP = 8;
+
+/** A rail item's hint: its name, what it does and its shortcut as a keycap. */
+function railHint(el) {
+  const node = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
+  const parts = [node('b', el.dataset.name || el.textContent.trim()), node('span', el.dataset.what)];
+  if (el.dataset.keys) parts.push(node('kbd', el.dataset.keys));
+  return parts;
+}
 
 function wireTooltips() {
   const tip = document.createElement('div');
@@ -481,6 +536,8 @@ function wireTooltips() {
   tip.setAttribute('role', 'tooltip');
   tip.hidden = true;
   $('window').append(tip);
+  // What a rail item does is its description for a screen reader too.
+  for (const el of document.querySelectorAll('[data-what]')) el.setAttribute('aria-description', el.dataset.what);
   let owner = null;
   let timer = 0;
   const hide = () => {
@@ -489,7 +546,7 @@ function wireTooltips() {
     tip.hidden = true;
   };
   const show = (target, delay) => {
-    const el = target.closest('[title], [data-tip]');
+    const el = target.closest('[title], [data-tip], [data-what]');
     if (el === owner) return;
     hide();
     if (!el) return;
@@ -500,11 +557,15 @@ function wireTooltips() {
       el.removeAttribute('title');
       if (!el.hasAttribute('aria-describedby')) el.setAttribute('aria-description', el.dataset.tip);
     }
-    if (!el.dataset.tip) return;
+    const rail = Boolean(el.dataset.what);
+    // Not over the popover the item has just opened.
+    if ((!rail && !el.dataset.tip) || el.getAttribute('aria-expanded') === 'true') return;
     owner = el;
     timer = setTimeout(() => {
       if (owner !== el || !el.isConnected) return;
-      tip.textContent = el.dataset.tip;
+      if (el.getAttribute('aria-expanded') === 'true') return;
+      tip.classList.toggle('is-rail', rail);
+      tip.replaceChildren(...(rail ? railHint(el) : [el.dataset.tip]));
       tip.hidden = false;
       const box = el.getBoundingClientRect();
       const room = $('window').getBoundingClientRect();
@@ -513,6 +574,12 @@ function wireTooltips() {
       // In the shell's own coordinates (it sits in the window's transparent margin).
       const x = box.left - room.left;
       const y = box.top - room.top;
+      if (rail) {
+        // To the right of the rail, level with the item, so it never covers the next one.
+        tip.style.left = `${$('rail').getBoundingClientRect().right - room.left + TIP_GAP}px`;
+        tip.style.top = `${Math.min(Math.max(8, y + box.height / 2 - h / 2), room.height - h - 8)}px`;
+        return;
+      }
       const left = Math.min(Math.max(8, x + box.width / 2 - w / 2), room.width - w - 8);
       const below = y + box.height + 8 + h <= room.height - 8;
       tip.style.left = `${left}px`;
@@ -538,13 +605,14 @@ async function boot() {
   hero.init($('stage'));
   sysstats.init();
   wireTabs();
+  wirePopovers();
   wireSettings();
   lens.start();
   const visibility = wireWindow();
   wireUtilities();
-  wireVoiceMeter();
+  wireVoiceLevel();
   wireTooltips();
-  reducedMotion.addEventListener('change', () => (awake ? startPulses() : stopPulses()));
+  reducedMotion.addEventListener('change', () => (awake ? startBurst() : stopBurst()));
   // The update banner listens for the tray's Check for updates before ui_ready: the host keeps one asked for while
   // the window was being made and sends it then (C2, PR #40).
   const updatesHeard = updates.init().catch((err) => console.error('updates', err));
@@ -553,6 +621,7 @@ async function boot() {
     console.warn('voice_info', err);
     return { player_name: '', voice_name: '', token_key: '' };
   });
+  wireVoices(voiceInfo);
   const frameApi = { call, refresh, savePlayerName, voiceInfo, notify };
   for (const tab of TABS) tab.module.mount($(`panel-${tab.module.id}`), frameApi);
   wirePanelCues();
@@ -561,7 +630,7 @@ async function boot() {
   selectTab(wanted < 0 ? 0 : wanted);
   // In a preview the page's own visibility decides; in the app the host's answer does (wireWindow).
   if (!inApp && document.visibilityState !== 'visible') wake(false);
-  else startPulses();
+  else startBurst();
   if (inApp) await visibility;
 
   const info = await voiceInfo;
