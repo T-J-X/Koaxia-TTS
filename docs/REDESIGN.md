@@ -437,7 +437,12 @@ See `tray.webp`.
   - the Support group: Check for updates (U), Run Kafka Doctor (D), Open logs folder (L);
   - Quit Koaxia TTS (Q), apart at the bottom.
 - **Wording.** The tray tooltip names the TTS server's state ("TTS server ready"), per the 2026-12-15 decision.
-- **Tray icon.** `koaxia-mark-small` at 16 to 32 px.
+- **Tray icon**, and the taskbar's while the app runs: the simple mark with the TTS server's state. Never by colour alone:
+  - ready: the clean mark;
+  - Piper covers or the model loads: an amber dot;
+  - offline: the mark dimmed, with a red dot;
+  - before the first answer: the mark in grey.
+  - The files keep their old names, `install/assets/kafka_ring_<green|amber|red|grey>.png`.
 
 ## 11. Logo and "BY TJX"
 
@@ -480,7 +485,8 @@ See `logo-sheet.webp` and `docs/design/brand/`.
 | 16 px | `koaxia-mark-16` |
 | Single-colour uses | `koaxia-mark-mono.svg`, `koaxia-lockup-mono.svg` |
 
-- **The app icon.** Export the `.ico` (16, 24, 32, 48 and 256 px) from these drawings.
+- **The app icon.** `node tools/make_icons.js` makes `kafka_app.ico` and the four state icons from these drawings: the
+  simple mark from 16 to 40 px, the full logo with its K breaking out of the orb from 48 px.
 
 ### "BY TJX"
 
