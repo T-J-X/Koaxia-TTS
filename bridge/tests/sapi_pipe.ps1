@@ -65,11 +65,11 @@ function Stop-Server {
     $script:server = $null
 }
 function Get-LinesSaid { [int](Invoke-RestMethod "$Url/health" -TimeoutSec 3).lines_by_voice.qwen }
-# The HTTP status of a request over TCP.
-function Get-TcpStatus([string]$method, [string]$route) {
+# The HTTP status of a request over TCP, to the server's port or another one.
+function Get-TcpStatus([string]$method, [string]$route, [int]$to = $Port) {
     try {
         $more = if ($method -eq 'POST') { @{ Body = '{}'; ContentType = 'application/json' } } else { @{} }
-        return [int](Invoke-WebRequest -Uri "$Url$route" -Method $method -UseBasicParsing -TimeoutSec 5 @more).StatusCode
+        return [int](Invoke-WebRequest -Uri "http://127.0.0.1:$to$route" -Method $method -UseBasicParsing -TimeoutSec 5 @more).StatusCode
     } catch [Net.WebException] {
         if ($_.Exception.Response) { return [int]$_.Exception.Response.StatusCode }
         throw
@@ -100,6 +100,13 @@ try {
     Try-Check 'TCP answers only GET /health' {
         $got = @((Get-TcpStatus 'GET' '/health'), (Get-TcpStatus 'GET' '/models'), (Get-TcpStatus 'POST' '/speak'), (Get-TcpStatus 'POST' '/unload'))
         Check 'TCP answers only GET /health' (($got -join ',') -eq '200,403,403,403') "GET /health, GET /models, POST /speak, POST /unload: $($got -join ', ')"
+    }
+
+    # The model worker behind the server has a port of its own, which every account on the PC can reach as well.
+    Try-Check 'the model worker answers only its server' {
+        $workerPort = [int](@(Select-String -Path $ServerLog -Pattern 'started the Qwen3-TTS worker \(pid \d+, port (\d+)\)')[-1].Matches[0].Groups[1].Value)
+        $got = @((Get-TcpStatus 'GET' '/health' $workerPort), (Get-TcpStatus 'POST' '/speak' $workerPort), (Get-TcpStatus 'POST' '/unload' $workerPort))
+        Check 'the model worker answers only its server' (($got -join ',') -eq '403,403,403') "GET /health, POST /speak, POST /unload on port ${workerPort}: $($got -join ', ')"
     }
 
     # No fallback voice is set: a line that did not go over the pipe would be silent.

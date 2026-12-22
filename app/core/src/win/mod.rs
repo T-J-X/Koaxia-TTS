@@ -26,6 +26,15 @@ use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 /// `CreateProcess` flag: a console program gets no console window (pythonw needs none either way).
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Fills `buf` from Windows' random number generator.
+pub fn random(buf: &mut [u8]) -> std::io::Result<()> {
+    use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
+    // SAFETY: writes `buf.len()` bytes into `buf`; no algorithm handle is needed for the system's own generator.
+    unsafe { BCryptGenRandom(None, buf, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }
+        .ok()
+        .map_err(std::io::Error::other)
+}
+
 /// `s` as a NUL-terminated UTF-16 string.
 pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()

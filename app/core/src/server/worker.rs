@@ -18,8 +18,36 @@ use super::proc::{self, Spawner};
 use super::pyjson::Json;
 use super::timings::Timings;
 
+/// The key a worker asks every call for in pipe mode (R2, `Transport` pipe): its name in the worker's environment, and
+/// the header that carries it (`WORKER_KEY_ENV` and `KEY_HEADER` in httpd.py). The worker listens on a port of
+/// 127.0.0.1, which every account on the PC can reach; its environment only this user can read.
+const KEY_ENV: &str = "KAFKA_TTS_WORKER_KEY";
+const KEY_HEADER: &str = "X-Kafka-Key";
+
+/// A key nobody can guess: 128 random bits, as hex.
+pub fn fresh_key() -> std::io::Result<String> {
+    let mut bits = [0u8; 16];
+    #[cfg(windows)]
+    crate::win::random(&mut bits)?;
+    #[cfg(not(windows))]
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut bits)?;
+    Ok(bits.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// The header line that carries `key`, or nothing without one.
+fn key_line(key: Option<&str>) -> String {
+    key.map_or(String::new(), |k| format!("{KEY_HEADER}: {k}\r\n"))
+}
+
 /// One call to a server on 127.0.0.1 (the worker): the status and the body, or `None` when it did not answer.
-pub fn call(port: u16, method: &str, path: &str, body: Option<&[u8]>, timeout: Duration) -> Option<(u16, Vec<u8>)> {
+fn call(
+    port: u16,
+    key: Option<&str>,
+    method: &str,
+    path: &str,
+    body: Option<&[u8]>,
+    timeout: Duration,
+) -> Option<(u16, Vec<u8>)> {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let mut s = TcpStream::connect_timeout(&addr, timeout).ok()?;
     s.set_read_timeout(Some(timeout)).ok()?;
@@ -31,6 +59,7 @@ pub fn call(port: u16, method: &str, path: &str, body: Option<&[u8]>, timeout: D
             b.len()
         ));
     }
+    req.push_str(&key_line(key));
     req.push_str("Connection: close\r\n\r\n");
     let mut out = req.into_bytes();
     if let Some(b) = body {
@@ -58,8 +87,8 @@ pub fn call(port: u16, method: &str, path: &str, body: Option<&[u8]>, timeout: D
 }
 
 /// `get_health`: the worker's /health, when it answers 200 with JSON.
-pub fn get_health(port: u16, timeout: Duration) -> Option<Json> {
-    let (status, body) = call(port, "GET", "/health", None, timeout)?;
+fn get_health(port: u16, key: Option<&str>, timeout: Duration) -> Option<Json> {
+    let (status, body) = call(port, key, "GET", "/health", None, timeout)?;
     if status != 200 {
         return None;
     }
@@ -105,6 +134,8 @@ pub struct Worker {
     console: Option<PathBuf>,
     /// The worker's own record of loads that did not end well (`restarts.txt`).
     restarts_file: Option<PathBuf>,
+    /// What every call to the worker carries in pipe mode ([`KEY_ENV`]).
+    key: Option<String>,
     t: Timings,
     log: Arc<Log>,
     spawner: Arc<Spawner>,
@@ -151,10 +182,28 @@ impl Worker {
             cwd,
             console,
             restarts_file,
+            key: None,
             t,
             log,
             spawner,
         }
+    }
+
+    /// The worker answers only calls that carry `key` (pipe mode, [`fresh_key`]).
+    pub fn with_key(mut self, key: Option<String>) -> Worker {
+        self.key = key;
+        self
+    }
+
+    /// One call to the running worker, with its key.
+    pub fn call(&self, method: &str, path: &str, body: Option<&[u8]>, timeout: Duration) -> Option<(u16, Vec<u8>)> {
+        call(self.live_port()?, self.key.as_deref(), method, path, body, timeout)
+    }
+
+    /// The header line a request to the worker carries in pipe mode, for the one that is not made with [`Worker::call`]
+    /// (the relay's `/speak`).
+    pub fn key_line(&self) -> String {
+        key_line(self.key.as_deref())
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -242,6 +291,10 @@ impl Worker {
         if let Some(dir) = &self.cwd {
             cmd.current_dir(dir);
         }
+        match &self.key {
+            Some(key) => cmd.env(KEY_ENV, key),
+            None => cmd.env_remove(KEY_ENV),
+        };
         cmd.stdin(Stdio::null());
         match self.console.as_deref().and_then(proc::console_file) {
             Some(out) => {
@@ -489,7 +542,7 @@ impl Worker {
             }
             (child.id(), st.port)
         };
-        let health = get_health(port, Duration::from_secs(2));
+        let health = get_health(port, self.key.as_deref(), Duration::from_secs(2));
         let idled = {
             let mut st = self.lock();
             if st.proc.as_ref().map(Child::id) != Some(pid) {
@@ -640,6 +693,45 @@ mod tests {
         while w.peek(|s| s.proc.as_mut().is_some_and(running)) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// A worker that answers only calls with the key from its environment, as httpd.py does.
+    const KEYED: &str = r#"
+import http.server, os, sys
+key = os.environ.get("KAFKA_TTS_WORKER_KEY")
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        ok = key is not None and self.headers.get("X-Kafka-Key") == key
+        body = b'{"state": "ready"}'
+        self.send_response(200 if ok else 403)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *args):
+        pass
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).serve_forever()
+"#;
+
+    #[test]
+    fn a_worker_with_a_key_answers_its_supervisor_and_nobody_else() {
+        let key = fresh_key().unwrap();
+        assert!(key.len() == 32 && key != fresh_key().unwrap(), "{key}");
+        let argv = vec![python(), "-c".into(), KEYED.into()];
+        let w = worker(argv, None, Timings::default()).with_key(Some(key.clone()));
+        let until = Instant::now() + Duration::from_secs(20);
+        while !w.ready() {
+            assert!(Instant::now() < until, "{}", w.health().dumps());
+            w.tick(); // starts it, then reads its /health with the key
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let (port, t) = (w.live_port().unwrap(), Duration::from_secs(2));
+        assert_eq!(w.call("GET", "/health", None, t).unwrap().0, 200);
+        assert_eq!(call(port, None, "GET", "/health", None, t).unwrap().0, 403);
+        assert_eq!(call(port, Some("guessed"), "GET", "/health", None, t).unwrap().0, 403);
+        assert_eq!(w.key_line(), format!("X-Kafka-Key: {key}\r\n"));
+        w.stop();
+        // Without a key (Transport http) nothing changes on the wire
+        assert_eq!(worker(quit_at_once(0), None, Timings::default()).key_line(), "");
     }
 
     // test_supervisor.py: test_a_worker_that_dies_at_once_is_started_again_later_and_later

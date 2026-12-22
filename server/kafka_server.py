@@ -459,9 +459,10 @@ def main(argv=None) -> int:
     if args.piper and not args.worker:
         return run_supervisor(args, raw)
     from kafkatts.backends import QwenBackend, StubBackend
-    from kafkatts.httpd import PhraseCache, Service, make_server
+    from kafkatts.httpd import WORKER_KEY_ENV, PhraseCache, Service, make_server
     from kafkatts.textnorm import LexiconFile
 
+    key = os.environ.pop(WORKER_KEY_ENV, None)  # taken out, so that nothing this process starts gets it
     log_path = setup_logging(args.log, args.verbose)
     log = logging.getLogger("kafkatts")
     state_dir = Path(log_path).parent
@@ -506,7 +507,7 @@ def main(argv=None) -> int:
                       text_rules=engine.text_rules if engine is not None else (),
                       engine_lexicon=LexiconFile(engine.lexicon) if engine is not None and engine.lexicon else None)
     try:
-        server = make_server(service, args.host, args.port)
+        server = make_server(service, args.host, args.port, key=key)
     except OSError as exc:
         return listen_error(log, args, exc)
     if args.parent_pid:

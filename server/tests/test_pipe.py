@@ -1,6 +1,7 @@
 """R2: the Rust supervisor with `Transport` pipe (Windows). Every route goes over the named pipe, one /speak after
-another on the same open pipe, and TCP answers only GET /health. The bridge's side has its own tests
-(bridge/src/pipe.rs); the pipe's security (only this user, first instance, no remote clients) is tested in
+another on the same open pipe, TCP answers only GET /health, and the model worker's port nobody but the supervisor.
+The bridge's side has its own tests (bridge/src/pipe.rs), and bridge/tests/sapi_pipe.ps1 runs the two together with
+the files players get; the pipe's security (only this user, first instance, no remote clients) is tested in
 app/core/src/win/pipe.rs. The Python supervisor has no pipe: these run only against the Rust one.
 """
 
@@ -72,6 +73,11 @@ def test_everything_goes_over_the_pipe_and_tcp_answers_only_health(tmp_path, mon
         status, _, _ = call(port, "POST", "/speak", {"text": "hi"})
         assert status == 403
         assert "over its pipe" in sup.log_text()
+        # The model worker behind it has a port too: it answers only the server that started it
+        assert sup.worker_port and sup.worker_port != port
+        for method, path, body in (("GET", "/health", None), ("POST", "/speak", {"text": "hi"}),
+                                   ("POST", "/voice-settings", {"seed": 7}), ("POST", "/unload", {})):
+            assert call(sup.worker_port, method, path, body)[0] == 403, path
 
         # The pipe: a JSON route, then two lines on one open pipe
         with open(name, "r+b", buffering=0) as pipe:

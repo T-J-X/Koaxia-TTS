@@ -26,7 +26,7 @@ use super::pyjson::Json;
 use super::settings;
 use super::textnorm::{self, LexiconFile};
 use super::timings::Timings;
-use super::worker::{self, Worker};
+use super::worker::Worker;
 
 /// The bridge's sample rate.
 pub const SAMPLE_RATE: u32 = 24_000;
@@ -429,14 +429,9 @@ impl Supervisor {
     }
 
     fn post_worker_json(&self, path: &str, body: &Json) -> Option<Json> {
-        let port = self.worker.live_port()?;
-        let (status, data) = worker::call(
-            port,
-            "POST",
-            path,
-            Some(body.dumps().as_bytes()),
-            Duration::from_secs(5),
-        )?;
+        let (status, data) = self
+            .worker
+            .call("POST", path, Some(body.dumps().as_bytes()), Duration::from_secs(5))?;
         (status == 200)
             .then(|| Json::parse(&String::from_utf8_lossy(&data)).ok())
             .flatten()
@@ -1128,8 +1123,9 @@ impl Supervisor {
         };
         let _ = sock.set_nodelay(true);
         let mut request = format!(
-            "POST /speak HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
+            "POST /speak HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{}Connection: close\r\n\r\n",
+            body.len(),
+            self.worker.key_line()
         )
         .into_bytes();
         request.extend_from_slice(body);

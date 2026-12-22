@@ -12,15 +12,16 @@ use super::log::{self, Log};
 use super::models::ModelManager;
 use super::piper::Piper;
 use super::proc::Spawner;
+use super::settings;
 use super::supervisor::Supervisor;
 use super::textnorm::LexiconFile;
 use super::timings::Timings;
-use super::{settings, worker::Worker};
+use super::worker::{self, Worker};
+use crate::launch::{PIPE_NAME, Transport};
 
 /// The transport the server is to serve (R2): the `Transport` setting (the pipe only with `ServerEngine` rust),
 /// or in a test build `KAFKA_TTS_TEST_TRANSPORT`; and the pipe's name, `KAFKA_TTS_TEST_PIPE` in a test build.
-fn transport() -> (crate::launch::Transport, String) {
-    use crate::launch::{PIPE_NAME, Transport};
+fn transport() -> (Transport, String) {
     let name = super::hooks::test_env("KAFKA_TTS_TEST_PIPE").unwrap_or_else(|| PIPE_NAME.to_string());
     if let Some(chosen) = super::hooks::test_env("KAFKA_TTS_TEST_TRANSPORT") {
         let pipe = chosen.trim().eq_ignore_ascii_case("pipe");
@@ -164,7 +165,20 @@ fn run(args: &Args, python: &str) -> i32 {
     }
     let spawner = Arc::new(spawner);
     let server_dir = args.server_dir();
-    let worker = Arc::new(Worker::new(
+    let (transport, pipe_name) = transport();
+    // Every account on the PC can reach the model worker's port as well as the server's. In pipe mode it answers only
+    // calls with this start's key.
+    let key = match transport {
+        Transport::Http => None,
+        Transport::Pipe => match worker::fresh_key() {
+            Ok(key) => Some(key),
+            Err(e) => {
+                log.error(&format!("cannot make a key for the model worker: {e}"));
+                return 2;
+            }
+        },
+    };
+    let worker = Worker::new(
         command,
         Some(server_dir.clone()),
         Some(log_path.with_file_name("qwen_console.log")),
@@ -172,7 +186,8 @@ fn run(args: &Args, python: &str) -> i32 {
         t.clone(),
         log.clone(),
         spawner.clone(),
-    ));
+    );
+    let worker = Arc::new(worker.with_key(key));
     let piper = Arc::new(Piper::new(
         args.piper.clone(),
         python.to_string(),
@@ -221,9 +236,8 @@ fn run(args: &Args, python: &str) -> i32 {
             return 2;
         }
     };
-    let (transport, pipe_name) = transport();
     #[cfg(windows)]
-    let pipe = if transport == crate::launch::Transport::Pipe {
+    let pipe = if transport == Transport::Pipe {
         match crate::win::pipe::Listener::bind(&pipe_name) {
             Ok(p) => {
                 let note_log = log.clone();
@@ -240,7 +254,7 @@ fn run(args: &Args, python: &str) -> i32 {
         None
     };
     #[cfg(not(windows))]
-    if transport == crate::launch::Transport::Pipe {
+    if transport == Transport::Pipe {
         log.error(&format!(
             "cannot serve the pipe {pipe_name}: named pipes are Windows only"
         ));
