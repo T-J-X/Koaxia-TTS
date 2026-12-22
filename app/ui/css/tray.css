@@ -1,74 +1,188 @@
-/* The tray menu window (tray.html): a glass card in the kit's rounded .shell (as the main window: radius 20,
-   the hairline, the soft shadow in the transparent window's 12px margin).
-   The menu is the WPF one (New-TrayMenu): header, state dot and line, a hairline, the items as quiet capsule
-   buttons (hover always shows), a hairline before Quit. The quit question is Confirm-QuitWhileWow. */
+/* The tray menu window (tray.html), docs/REDESIGN.md section 10 (docs/design/shots/tray.webp).
+   The window is its own small transparent window, so a backdrop-filter would see nothing: the glass is faked
+   (a dark tint with a 150-degree sheen, a 1.2px prismatic rim, an inner top highlight, two faint seams at 100
+   degrees with one slice faintly hue-shifted, an echo outline, a soft shadow inside the window's 12px margin).
+   The menu is the WPF one (New-TrayMenu): the logo and version, the current voice and the TTS server's state,
+   then 36px rows with icons and access keys in small groups, Quit apart at the bottom. The quit question is
+   Confirm-QuitWhileWow. */
 
 html, body { background: transparent; overflow: hidden; }
 body { margin: 0; user-select: none; cursor: default; }
 
-/* The shell takes its card's size (the window is sized to it, tray.js), so it sits in the flow, not inset. */
-.tray-shell { position: relative; inset: auto; display: inline-block; vertical-align: top; margin: var(--shell-margin); }
-.card {
-  border: 0; border-radius: 0;
-  background: rgba(18, 23, 38, 0.95);   /* #F2121726 */
+/* The shell takes its card's size (the window is sized to it, tray.js), so it sits in the flow, not inset.
+   It draws nothing itself here: no clip (the echo outline and the shadow sit outside the card). */
+.tray-shell {
+  position: relative; inset: auto; display: inline-block; vertical-align: top; margin: var(--shell-margin);
+  overflow: visible; background: transparent; box-shadow: none;
+  --shell-radius: 16px;
 }
-.tray-shell .card::before { display: none; }   /* the shell's hairline is the edge */
+.tray-shell::after { content: none; }
+/* The echo outline: the panel's edge again, 4px down and right, behind it (violet into blue). */
+.tray-shell::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  border-radius: var(--shell-radius); padding: 1px;
+  transform: translate(4px, 4px);
+  background: linear-gradient(140deg, rgba(139, 92, 246, 0.10), rgba(139, 92, 246, 0.34) 55%, rgba(79, 178, 255, 0.42));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
 
-/* ---- The menu: 228-wide items in an 8px padded card ---- */
-#menu-card { width: 246px; padding: 8px; }
+/* ---- The faked glass panel ---- */
+.tray-glass {
+  border: 0; border-radius: var(--shell-radius);
+  background:
+    /* two 1px seams at 100 degrees, and the slice between them faintly hue-shifted */
+    linear-gradient(100deg, transparent calc(76% - 0.6px), rgba(255, 255, 255, 0.16) 76%, transparent calc(76% + 0.6px)),
+    linear-gradient(100deg, transparent calc(91% - 0.6px), rgba(255, 255, 255, 0.11) 91%, transparent calc(91% + 0.6px)),
+    linear-gradient(100deg, transparent 76%, rgba(120, 110, 255, 0.045) 76%, rgba(120, 110, 255, 0.045) 91%, rgba(79, 178, 255, 0.03) 91%),
+    /* the sheen and the tint */
+    linear-gradient(150deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.02) 38%, rgba(120, 140, 255, 0.045)),
+    rgba(14, 16, 40, 0.9);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.26), inset 0 -1px 1px rgba(255, 255, 255, 0.05),
+    inset 0 0 22px rgba(255, 255, 255, 0.03),
+    0 4px 12px -4px rgba(2, 4, 14, 0.75), 0 1px 3px rgba(2, 4, 14, 0.5);
+}
+/* The rim: 1.2px, prismatic (white at the top left, a touch of Kafka's pink, blue at the bottom right). */
+.tray-glass::before {
+  inset: 0; padding: 1.2px; z-index: 2;
+  background: linear-gradient(140deg, rgba(255, 255, 255, 0.78), rgba(240, 80, 159, 0.5) 22%, rgba(255, 255, 255, 0.06) 48%,
+    rgba(79, 178, 255, 0.12) 62%, rgba(79, 178, 255, 0.6) 88%, rgba(255, 255, 255, 0.42));
+}
+
+/* ---- The menu ---- */
+#menu-card { width: 286px; padding: 8px; }
 body[data-mode="confirm"] #menu-card { display: none; }
 
-/* Whole-pixel line heights: the hairlines and capsules land on whole pixels at 125% and 150% too. */
-.tray-head { margin: 4px 12px 2px; line-height: 14px; letter-spacing: 0.08em; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
-/* The state line may take three lines (the speed, the loading time, the server's error), then it is cut. It
+/* The logo lockup, "TTS" and the version badge. */
+.tray-head { display: flex; align-items: center; height: 52px; padding: 0 12px; min-width: 0; }
+.tray-logo { display: block; flex: none; height: 30px; width: auto; }
+.tray-tts {
+  flex: none; margin: 5px 0 0 5px;
+  color: rgba(201, 204, 242, 0.9);
+  font: 600 12px/1 var(--sans); letter-spacing: 0.2em;
+}
+/* The version badge: holographic foil with a slow colour drift, diffraction lines and a passing sheen
+   (docs/design/recipes/stage.css, .holo). It moves only while the window shows (body.is-asleep, kit.css). */
+.tray-version {
+  position: relative; isolation: isolate; overflow: hidden;
+  display: inline-flex; align-items: center; flex: none;
+  height: 20px; margin-left: 10px; padding: 0 8px;
+  border-radius: 10px;
+  color: #140A26;
+  font: 500 12px/1 var(--mono);
+  background: linear-gradient(115deg, #FF8AD0, #C7A6FF 14%, #7CC4FF 28%, #7FF5E4 42%, #FFE3A8 52%, #FF9AD6 64%,
+    #A98BFF 78%, #7CC4FF 90%, #FF8AD0) 0 50% / 300% 100%;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), inset 0 -1px 0 rgba(60, 20, 90, 0.25), 0 0 12px rgba(169, 139, 255, 0.35);
+  animation: tray-holo-drift 9s linear infinite;
+}
+.tray-version::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+  mix-blend-mode: soft-light;
+  background: repeating-linear-gradient(115deg, rgba(255, 255, 255, 0) 0 2px, rgba(255, 255, 255, 0.55) 2px 3px, rgba(60, 20, 120, 0.25) 3px 4px);
+}
+.tray-version::after {
+  content: ""; position: absolute; inset: -2px; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(100deg, transparent 35%, rgba(255, 255, 255, 0.85) 48%, rgba(190, 240, 255, 0.6) 52%, transparent 65%) -150% 0 / 220% 100% no-repeat;
+  animation: tray-holo-sheen 4.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+@keyframes tray-holo-drift { to { background-position: 300% 50%; } }
+@keyframes tray-holo-sheen { 0%, 55% { background-position: -150% 0; } 100% { background-position: 250% 0; } }
+/* Hidden: the logo is not drawn, so its own orbits stop too (an SVG picture animates only while drawn). */
+body.is-asleep .tray-logo { visibility: hidden; }
+
+/* The current voice: her portrait, "Kafka" and the TTS server's state, on a darker well. */
+.tray-voice {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 56px; padding: 5px 10px 5px 6px; margin-bottom: 7px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(4, 5, 16, 0.42), rgba(4, 5, 16, 0.3));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+.tray-portrait { display: block; flex: none; width: 46px; height: 46px; border-radius: 50%; }
+/* Her plain portrait (the frame is missing): a thin ring of its own. */
+.tray-portrait.is-plain { width: 42px; height: 42px; margin: 2px; box-shadow: 0 0 0 1.5px rgba(139, 92, 246, 0.7), 0 0 10px rgba(139, 92, 246, 0.35); }
+.tray-who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.tray-name { color: var(--white); font: 600 15px/20px var(--sans); letter-spacing: -0.005em; }
+
+/* Whole-pixel line heights: the hairlines and rows land on whole pixels at 125% and 150% too.
+   The state line may take three lines (the speed, the loading time, the server's error), then it is cut. It
    breaks only between its parts; a separator dot never ends or starts a line (tray.js). */
-.tray-status { display: flex; align-items: flex-start; gap: 8px; margin: 2px 12px 0; min-width: 0; }
+.tray-status { display: flex; align-items: flex-start; gap: 7px; min-width: 0; }
 .state-dot {
-  flex: none; width: 7px; height: 7px; margin-top: 4.5px; border-radius: 50%;
+  flex: none; width: 7px; height: 7px; margin-top: 6px; border-radius: 50%;
   background: var(--state-ink); box-shadow: 0 0 8px var(--state-glow);
 }
 .tray-line {
   min-width: 0;
-  color: var(--state-ink);
-  font: 400 11px/16px var(--mono);
+  color: var(--state-text);
+  font: 400 12.5px/19px var(--sans);
   white-space: pre-wrap; overflow: hidden;
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
 }
-.tray-sep { display: inline-block; white-space: pre; padding: 0 0.6em; }
+.tray-sep { display: inline-block; white-space: pre; padding: 0 0.5em; }
 .tray-part.is-whole { white-space: nowrap; }
-body { --state-ink: var(--state-grey); --state-glow: rgba(147, 160, 188, 0.6); }
-body[data-state="green"] { --state-ink: var(--state-ready); --state-glow: rgba(62, 230, 255, 0.85); }
-body[data-state="amber"] { --state-ink: var(--state-amber); --state-glow: rgba(245, 181, 68, 0.85); }
-body[data-state="red"] { --state-ink: var(--state-red); --state-glow: rgba(255, 107, 129, 0.85); }
+/* The state's colour is the dot's (always with the words); the words take it only when something is wrong. */
+body { --state-ink: var(--state-grey); --state-glow: rgba(173, 179, 217, 0.5); --state-text: rgba(201, 204, 242, 0.92); }
+body[data-state="green"] { --state-ink: var(--state-ready); --state-glow: rgba(79, 178, 255, 0.85); }
+body[data-state="amber"] { --state-ink: var(--state-amber); --state-glow: rgba(255, 184, 77, 0.8); --state-text: var(--state-amber); }
+body[data-state="red"] { --state-ink: var(--state-red); --state-glow: rgba(255, 92, 119, 0.8); --state-text: var(--red-soft); }
 
 /* A border, not a background: it stays in Windows contrast themes. */
-.tray-rule { height: 0; margin: 6px; border: 0; border-top: 1px solid var(--hairline); }
-.tray-items { display: flex; flex-direction: column; }
+.tray-rule { height: 0; margin: 5px 10px; border: 0; border-top: 1px solid rgba(255, 255, 255, 0.09); }
+.tray-items, .tray-group { display: flex; flex-direction: column; }
 .tray-items:focus-visible { outline: none; }
+.tray-group-head { padding: 3px 10px 3px; color: var(--faint); font: 500 12px/16px var(--sans); }
+
+/* A row: a rounded rectangle, the icon left, the words, the access key right as a small keycap. */
 .tray-item {
-  width: 228px; height: 30px; padding: 0 12px;
-  justify-content: flex-start;
-  border-radius: 15px;
-  font-weight: 700; letter-spacing: 0.02em;
+  display: flex; align-items: center; gap: 12px;
+  width: 100%; height: 36px; padding: 0 9px 0 10px;
+  border: 0; border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font: 400 14px/1 var(--sans); letter-spacing: -0.005em;
+  text-align: left; white-space: nowrap;
+  transition: background-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
-.tray-item.is-strong { font-weight: 800; color: var(--white); }
-/* One current item, as in a native menu: the focused one. The pointer moves the focus (tray.js), so hover
-   alone lights nothing; the keyboard adds the kit's 2px cyan ring. */
-.tray-item.btn-quiet:hover:not(:disabled) { color: var(--text); background: transparent; }
-.tray-item.btn-quiet:focus:not(:disabled) { color: #FFFFFF; background: rgba(213, 220, 235, 0.12); }
+.tray-item.is-strong { color: var(--white); font-weight: 600; }
+.tray-icon {
+  flex: none; width: 18px; height: 18px;
+  fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+  color: rgba(201, 204, 242, 0.85);
+}
+.tray-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tray-key {
+  flex: none; display: inline-grid; place-items: center;
+  min-width: 20px; height: 20px; padding: 0 5px;
+  border: 1px solid rgba(173, 179, 217, 0.2); border-radius: 5px;
+  background: rgba(255, 255, 255, 0.045);
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.25);
+  color: var(--muted);
+  font: 500 12px/1 var(--mono);
+}
+/* One current item, as in a native menu: the focused one, as a clear glass tile. The pointer moves the focus
+   (tray.js), so hover alone lights nothing; the keyboard adds the kit's 2px blue ring. */
+.tray-item:focus,
+body.is-unfocused .tray-item:hover {
+  color: var(--white);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.045));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+.tray-item:focus .tray-icon, body.is-unfocused .tray-item:hover .tray-icon { color: var(--white); }
+.tray-item:focus .tray-key, body.is-unfocused .tray-item:hover .tray-key { color: var(--text); border-color: rgba(173, 179, 217, 0.32); }
 .tray-item:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
-/* Without the window's focus (Windows may refuse it) :focus cannot match: the pointer's item lights instead. */
-body.is-unfocused .tray-item.btn-quiet:hover:not(:disabled) { color: #FFFFFF; background: rgba(213, 220, 235, 0.12); }
 
 /* ---- The quit question: 420 wide ---- */
 .confirm { width: 420px; padding: 20px 22px 18px; }
 .confirm:focus-visible { outline: none; }
-.confirm-title { margin: 0; color: var(--white); font: 800 15px/20px var(--display); }
-.confirm-body { margin: 8px 0 12px; color: var(--text); font: 400 12px/18px var(--mono); }
+.confirm-title { margin: 0; color: var(--white); font: 600 16px/22px var(--display); letter-spacing: -0.01em; }
+.confirm-body { margin: 8px 0 12px; color: var(--text); font: 400 13px/19px var(--sans); }
 .confirm-row { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 16px; }
 
-/* ---- KCheck: an 18px well with the brand fill and a white tick when checked ---- */
-.check { position: relative; display: inline-flex; align-items: center; gap: 10px; min-height: 24px; color: var(--text); font: 400 12px/16px var(--mono); cursor: pointer; }
+/* ---- KCheck: an 18px well with the primary fill and a white tick when checked ---- */
+.check { position: relative; display: inline-flex; align-items: center; gap: 10px; min-height: 24px; color: var(--text); font: 400 13px/16px var(--sans); cursor: pointer; }
 .check input { position: absolute; opacity: 0; width: 18px; height: 18px; margin: 0; cursor: pointer; }
 .check-box {
   display: grid; place-items: center; flex: none;
@@ -78,12 +192,15 @@ body.is-unfocused .tray-item.btn-quiet:hover:not(:disabled) { color: #FFFFFF; ba
 }
 .check-box svg { width: 18px; height: 18px; fill: none; stroke: #FFFFFF; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
 .check:hover .check-box { border-color: var(--cyan); }
-.check input:checked + .check-box { background: linear-gradient(135deg, #DB2F8C, #8B3FE8); border-color: rgba(255, 255, 255, 0.32); }
+.check input:checked + .check-box { background: linear-gradient(120deg, #8C56F6, #5270FA); border-color: rgba(255, 255, 255, 0.32); }
 .check input:checked + .check-box svg { opacity: 1; }
 .check input:focus-visible + .check-box { outline: 2px solid var(--cyan); outline-offset: 2px; }
 
-/* Windows contrast themes: the checked box and its tick in the theme's own colours. */
+/* Windows contrast themes: a real edge round the panel, the current item outlined, the checked box and its
+   tick in the theme's own colours. */
 @media (forced-colors: active) {
+  .tray-glass { border: 1px solid CanvasText; }
+  .tray-shell::before { display: none; }
   .tray-item:focus, body.is-unfocused .tray-item:hover { outline: 2px solid Highlight; outline-offset: -2px; }
   .check input:checked + .check-box { background: Highlight; }
   .check-box svg { stroke: HighlightText; }

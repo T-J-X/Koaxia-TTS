@@ -92,6 +92,26 @@ pub fn server_engine() -> launch::Engine {
     )
 }
 
+/// Which installer runs updates (`InstallerEngine` under `HKCU`, then `HKLM\SOFTWARE\KafkaTTS`; PowerShell unless it
+/// says `rust`).
+pub fn installer_engine() -> crate::install::options::Engine {
+    use crate::install::names::ENGINE_VALUE;
+    crate::install::options::Engine::from_values(
+        read_string(HKEY_CURRENT_USER, SETTINGS_KEY, ENGINE_VALUE).as_deref(),
+        read_string(HKEY_LOCAL_MACHINE, SETTINGS_KEY, ENGINE_VALUE).as_deref(),
+    )
+}
+
+/// How the bridge and the app reach the server (`Transport` under `HKCU`, then `HKLM\SOFTWARE\KafkaTTS`; the pipe
+/// only when it says `pipe` and `ServerEngine` says `rust`).
+pub fn transport() -> launch::Transport {
+    launch::transport(
+        read_string(HKEY_CURRENT_USER, SETTINGS_KEY, launch::TRANSPORT_VALUE).as_deref(),
+        read_string(HKEY_LOCAL_MACHINE, SETTINGS_KEY, launch::TRANSPORT_VALUE).as_deref(),
+        server_engine(),
+    )
+}
+
 /// One of the player's values under `HKCU\SOFTWARE\KafkaTTS` (`QuitWithoutAsking`, `TrayHintShown`), read
 /// as `if (Get-RegValue ...)` reads it: a DWORD that is not 0, or a string that is not empty.
 pub fn user_flag(name: &str) -> bool {

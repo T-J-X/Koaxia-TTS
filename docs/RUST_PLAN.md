@@ -198,9 +198,10 @@ Target: start in under 100 ms, 0 VRAM, on the CPU, in Kafka's cloned voice.
   2. **Export LuxTTS to ONNX.** The architecture is in this repo (`server/kafkatts/zipvoice_arch/` plus
      the Vocos head in `luxtts.py`), so the export is ours to do. Try int8 on the CPU through
      onnxruntime, which Piper already ships. This export is also what phase 3 (section 2) needs.
-  3. **Stream LuxTTS by clause.** It makes a whole sentence before any audio, so the first audio could
-     start after the first clause instead of the first sentence [estimate: about half the first-audio
-     time on long sentences].
+  3. **Stream LuxTTS by clause.** Done, as `LuxStream` (2026-12-15; `docs/R4_LUXTTS_ONNX.md`, "Clause
+     streaming"). The first clause is sent while the rest is made, when that plays without a gap
+     [measured: first audio 35 to 38 % sooner on the CPU when forced, for about 50 % more total work; the
+     pacing keeps sentences whole on a CPU too slow for that].
   4. Watch for other distilled flow-matching or ONNX-exportable TTS models that clone from a short
      reference. Judge every candidate on one test: the Kafka reference clip, first audio, real-time
      factor on the CPU, and VRAM.

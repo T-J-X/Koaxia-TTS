@@ -1,18 +1,18 @@
 /* The window frame (1224x700, frameless and transparent): the rounded shell (.window.shell, kit.css) is
-   1200x676 inside a 12px margin, as the WPF window's Border; everything below is laid out in the shell, as
-   the WPF layout was. In it: the hero stage on the right, the blurred glass column on the left, the drag bar
-   with the window buttons, the header, the tab bar, the panels and the footer. Each tab's own look lives in
-   css/<tab>.css. */
+   1200x676 inside a 12px margin. Koaxia TTS, direction "Stage" (docs/REDESIGN.md, section 4): the hero stage
+   full-bleed, a scrim under the column (never over her), a static neon edge light, the top bar (logo, the TTS
+   server's state, window buttons), the left rail (Kafka, the tabs, Guide, Restart, Settings), the column with
+   the open tab, and a one-line footer. Each tab's own look lives in css/<tab>.css. */
 
 html, body { width: 100%; height: 100%; overflow: hidden; }
 
 .window {
-  background: radial-gradient(700px 420px at 82% 30%, rgba(154, 60, 245, 0.18), transparent 70%), var(--shell);
+  background: radial-gradient(700px 420px at 82% 30%, rgba(139, 92, 246, 0.16), transparent 70%), var(--shell);
 }
 
 /* The frame's own words are not text to select. */
-.drag-bar, .studio-head, .capsule, .footer-meta, .tjx-badge { user-select: none; cursor: default; }
-.capsule button { cursor: pointer; }
+.drag-bar, .rail, .footer, .tjx-badge, .logo-pill { user-select: none; cursor: default; }
+.rail button { cursor: pointer; }
 
 /* ---- Hero stage: the art fills the window; Kafka is on the right ---- */
 .stage { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
@@ -24,146 +24,111 @@ html, body { width: 100%; height: 100%; overflow: hidden; }
 }
 .stage-art.is-on { opacity: 1; }
 
-/* ---- The glass column's lens: a live blur of the stage behind the left column ---- */
-.lens {
-  position: absolute; left: 12px; top: 12px; bottom: 12px; width: 676px; z-index: 1;
-  border-radius: var(--r-3);
-  -webkit-backdrop-filter: blur(26px) saturate(150%);
-  backdrop-filter: blur(26px) saturate(150%);
-  background:
-    linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.22) 20%, rgba(255, 255, 255, 0.22) 80%, rgba(255, 255, 255, 0)) 50% 0 / calc(100% - 36px) 1px no-repeat,
-    linear-gradient(170deg, rgba(18, 26, 50, 0.18), rgba(8, 13, 28, 0.24));
-  border: 1px solid rgba(255, 255, 255, 0.10);
-  box-shadow: 0 24px 60px rgba(1, 3, 10, 0.45);
-  pointer-events: none;
-}
-/* Indigo scrim, dark on the left and clear over Kafka; a shade at the top and bottom edges. */
+/* No frosted column any more (no second blur pass): the stage draws nothing under a zero-size lens. */
+.lens, .lens-grain { display: none; }
+/* The scrim lives under the column, in the scene's shadow colour, eased to nothing before her silhouette;
+   a shade along the top for the bar and along the bottom-left for the footer. */
 .scrim {
   position: absolute; inset: 0; z-index: 2; pointer-events: none;
   background:
-    linear-gradient(180deg, rgba(10, 14, 25, 0.33) 0%, rgba(10, 14, 25, 0) 16%, rgba(10, 14, 25, 0) 82%, rgba(10, 14, 25, 0.40) 100%),
-    linear-gradient(90deg, rgba(10, 16, 34, 0.77) 0%, rgba(14, 22, 46, 0.67) 46%, rgba(18, 27, 54, 0.35) 56%, rgba(12, 17, 29, 0) 65%);
+    linear-gradient(180deg, rgba(8, 7, 22, 0.5) 0, rgba(8, 7, 22, 0) 90px),
+    linear-gradient(0deg, rgba(8, 7, 22, 0.55) 0, rgba(8, 7, 22, 0) 70px) 0 100% / 60% 100% no-repeat,
+    linear-gradient(90deg, rgba(8, 7, 22, 0.9) 0%, rgba(8, 7, 22, 0.86) 32%, rgba(8, 7, 22, 0.74) 42%,
+      rgba(8, 7, 22, 0.52) 48%, rgba(8, 7, 22, 0.3) 53%, rgba(8, 7, 22, 0.12) 58%, rgba(8, 7, 22, 0.03) 62%, rgba(8, 7, 22, 0) 65%);
+}
+body[data-tab="health"] .scrim, body[data-tab="models"] .scrim {
+  background:
+    linear-gradient(180deg, rgba(8, 7, 22, 0.5) 0, rgba(8, 7, 22, 0) 90px),
+    linear-gradient(90deg, rgba(13, 16, 40, 0.96) 0%, rgba(13, 16, 40, 0.94) 52%, rgba(13, 16, 40, 0.7) 57%, rgba(13, 16, 40, 0.3) 62%, rgba(13, 16, 40, 0) 67%);
 }
 
-/* Fine grain over the lens (same place, size and corners): the glass is not a flat colour. */
-.lens-grain {
-  position: absolute; left: 12px; top: 12px; bottom: 12px; width: 676px; z-index: 2; pointer-events: none;
-  border-radius: var(--r-3); opacity: 0.05;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1.4 -0.2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+/* ---- The neon edge light: static; magenta left, blue right, purple along the bottom, light in the corners.
+   It replaces the blue outline round the window (owner, 2026-12-15). ---- */
+.edge {
+  position: absolute; inset: 0; z-index: 3; border-radius: inherit; pointer-events: none;
+  box-shadow:
+    inset 6px 0 150px -46px rgba(240, 80, 159, 0.66), inset -6px 0 150px -46px rgba(79, 178, 255, 0.75),
+    inset 0 -6px 130px -50px rgba(120, 100, 250, 0.66), inset 0 6px 90px -60px rgba(169, 139, 255, 0.3),
+    inset 0 0 60px 8px rgba(4, 5, 14, 0.55);
+  background:
+    radial-gradient(260px 200px at 0 0, rgba(240, 80, 159, 0.2), transparent 70%),
+    radial-gradient(300px 260px at 0 100%, rgba(110, 100, 255, 0.16), transparent 70%),
+    radial-gradient(200px 130px at 100% 0, rgba(79, 178, 255, 0.14), transparent 70%),
+    radial-gradient(320px 260px at 100% 100%, rgba(110, 100, 255, 0.22), transparent 70%);
 }
+.edge::before {
+  content: ""; position: absolute; left: 6%; right: 6%; top: 0; height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(240, 80, 159, 0.75) 20%, rgba(169, 139, 255, 0.6) 50%, rgba(79, 178, 255, 0.75) 80%, transparent);
+}
+/* A touch of shade in the two left corners (the magenta side), so each corner reads as the window's own
+   dark glass and never as the magenta of a desktop behind it (tools/app_window_check.ps1 checks it). */
+.edge::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background:
+    radial-gradient(110px 110px at 0 100%, rgba(4, 5, 14, 0.42), transparent 72%),
+    radial-gradient(90px 90px at 0 0, rgba(4, 5, 14, 0.3), transparent 72%);
+}
+@media (forced-colors: active) { .edge, .scrim { display: none; } }
 
-/* ---- Drag bar: 44 high across the window; caption left, window buttons right ---- */
+/* ---- Top bar: 60 high; the logo pill and the server's state left, the window buttons right ---- */
 .drag-bar {
-  position: absolute; left: 0; right: 0; top: 0; height: 44px; z-index: 20;
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 10px 16px 0 24px;
+  position: absolute; left: 0; right: 0; top: 0; height: 62px; z-index: 20;
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 14px 0 12px;
 }
-.drag-bar .k-label { pointer-events: none; white-space: pre; }
-.window-buttons { display: flex; gap: 6px; }
-/* The live CPU, GPU and model readout (C5 fills it): one line, right-aligned to the glass column's right
-   edge (x 672), level with the caption. Nothing shows while it is empty. */
-.sys-stats {
-  position: absolute; top: 10px; left: 296px; width: 376px; height: 34px;
-  display: flex; align-items: center; justify-content: flex-end; gap: 12px;
-  overflow: hidden; white-space: nowrap;
+.logo-pill {
+  display: inline-flex; align-items: center; gap: 7px; flex: none;
+  height: 46px; padding: 0 12px 0 8px; border-radius: var(--r-pill);
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.02) 45%), rgba(10, 12, 32, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 10px 26px -14px rgba(0, 0, 0, 0.7);
 }
-.sys-stats:empty { visibility: hidden; }
+.logo-lockup { display: block; height: 34px; width: auto; pointer-events: none; }
+.logo-tts { font: 600 9.5px/1 var(--sans); letter-spacing: 0.2em; color: rgba(201, 204, 242, 0.9); margin-left: -2px; transform: translateY(2.5px); }
+/* The version: a small holographic badge (drifting foil, diffraction lines, a passing sheen); still while hidden
+   (body.is-asleep, kit.css) and for reduced motion. */
+.holo {
+  position: relative; isolation: isolate; overflow: hidden;
+  display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 9px;
+  font: 500 12px/1 var(--mono); color: #140A26;
+  background: linear-gradient(115deg, #FF8AD0, #C7A6FF 14%, #7CC4FF 28%, #7FF5E4 42%, #FFE3A8 52%, #FF9AD6 64%, #A98BFF 78%, #7CC4FF 90%, #FF8AD0) 0 50% / 300% 100%;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), inset 0 -1px 0 rgba(60, 20, 90, 0.25), 0 0 12px rgba(169, 139, 255, 0.35);
+  animation: holo-drift 9s linear infinite;
+}
+.holo::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; mix-blend-mode: soft-light;
+  background: repeating-linear-gradient(115deg, rgba(255, 255, 255, 0) 0 2px, rgba(255, 255, 255, 0.55) 2px 3px, rgba(60, 20, 120, 0.25) 3px 4px);
+}
+.holo::after {
+  content: ""; position: absolute; inset: -2px; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(100deg, transparent 35%, rgba(255, 255, 255, 0.85) 48%, rgba(190, 240, 255, 0.6) 52%, transparent 65%) -150% 0 / 220% 100% no-repeat;
+  animation: holo-sheen 4.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+@keyframes holo-drift { to { background-position: 300% 50%; } }
+@keyframes holo-sheen { 0%, 55% { background-position: -150% 0; } 100% { background-position: 250% 0; } }
+.holo:empty { display: none; }
+
+.status-chip {
+  display: inline-flex; align-items: center; gap: 9px; min-width: 0; max-width: 520px;
+  height: 32px; margin: 0; padding: 0 14px 0 12px; border-radius: var(--r-pill);
+  background: rgba(10, 12, 32, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+.state-dot {
+  flex: none; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--state-ink); box-shadow: 0 0 0 3px color-mix(in srgb, var(--state-ink) 20%, transparent), 0 0 10px var(--state-ink);
+  transition: background 0.3s ease, box-shadow 0.3s ease;
+}
+.state-line {
+  color: var(--text);
+  font: 500 13.5px/1.3 var(--sans);
+  white-space: pre; overflow: hidden; text-overflow: ellipsis;
+}
+.window-buttons { display: flex; gap: 6px; margin-left: auto; align-self: flex-start; padding-top: 6px; }
 #btn-update { position: relative; }
 .update-ready-dot {
   position: absolute; right: 3px; top: 3px; width: 6px; height: 6px; border-radius: 50%;
   background: var(--green); box-shadow: 0 0 6px rgba(79, 216, 160, 0.8);
 }
-
-/* ---- The glass column: 648 wide, from under the drag bar to 16 above the bottom ---- */
-.column {
-  position: absolute; left: 24px; top: 44px; bottom: 16px; width: 648px; z-index: 10;
-  display: flex; flex-direction: column;
-}
-
-/* Header: portrait in its state rings, title, live state, equaliser and line counts. */
-.studio-head { display: flex; align-items: center; gap: 16px; margin: 4px 0 16px; }
-
-/* The portrait: 104 square. Two dashed rings with gradient strokes turn opposite ways (16 s and 11 s, as
-   Start-RingSpin); the outer one's glow breathes at rest and follows her voice while she speaks. */
-.avatar { position: relative; flex: none; width: 104px; height: 104px; }
-.avatar .ring { position: absolute; inset: 0; width: 104px; height: 104px; overflow: visible; }
-.avatar .ring circle { fill: none; }
-.ring-outer circle { stroke-width: 2.8; stroke-dasharray: 50.4 14 11.2 14; }   /* WPF "18 5 4 5" x 2.8 */
-.ring-inner circle { stroke-width: 2; stroke-dasharray: 20 12; }               /* WPF "10 6" x 2 */
-.ring-glow circle { stroke-width: 5; }
-.ring-outer { filter: drop-shadow(0 0 6px var(--ring-glow)); }
-.ring-inner { filter: drop-shadow(0 0 5px var(--ring-glow-2)); }
-.ring-glow { filter: blur(7px); }
-.spin { position: absolute; inset: 0; will-change: transform; }
-.spin-outer { animation: ring-turn 16s linear infinite; }
-.spin-inner { transform: rotate(90deg); animation: ring-turn-inner 11s linear infinite; }
-.spin-glow { opacity: 0.77; animation: ring-turn 16s linear infinite, glow-breathe 2.6s ease-in-out infinite alternate; }
-body.is-speaking .spin-glow { animation: ring-turn 16s linear infinite; }
-@keyframes ring-turn { to { transform: rotate(1turn); } }
-@keyframes ring-turn-inner { from { transform: rotate(450deg); } to { transform: rotate(90deg); } }
-@keyframes glow-breathe { from { opacity: 0.68; } to { opacity: 0.86; } }
-.ring-a { stop-color: var(--ring-a); } .ring-b { stop-color: var(--ring-b); } .ring-c { stop-color: var(--ring-c); }
-.ring-d { stop-color: var(--ring-d); } .ring-e { stop-color: var(--ring-e); } .ring-f { stop-color: var(--ring-f); }
-.ring stop { transition: stop-color 0.4s ease; }
-.portrait {
-  position: absolute; left: 13px; top: 13px; width: 78px; height: 78px;
-  border-radius: 50%; overflow: hidden;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.10);
-}
-.portrait img { width: 96px; height: 96px; margin: -9px; object-fit: cover; display: block; }
-
-.head-text { min-width: 0; }
-.head-text .k-title { text-shadow: 0 2px 18px rgba(6, 9, 18, 0.96); }
-.state-row { display: flex; align-items: center; gap: 8px; margin: 4px 0 8px; min-width: 0; }
-.state-dot {
-  flex: none; width: 8px; height: 8px; border-radius: 50%;
-  background: var(--state-ink); box-shadow: 0 0 10px var(--ring-glow);
-  transition: background 0.3s ease, box-shadow 0.3s ease;
-}
-.state-line {
-  color: var(--state-ink);
-  font: 700 13px/1.3 var(--display);
-  white-space: pre; overflow: hidden; text-overflow: ellipsis;
-  transition: color 0.3s ease;
-}
-
-/* The equaliser: 11 bars, still at rest, a slow ripple while a voice is up, and with her words while she
-   speaks (js/main.js sets each bar while she does). Grey and red: low and faint. */
-.meter-row { display: flex; align-items: flex-end; gap: 12px; }
-.meter-row .k-meta { position: relative; top: 2px; }
-.eq { display: flex; align-items: flex-end; height: 18px; flex: none; }
-.eq span {
-  width: 3.5px; height: 18px; margin: 0 2px; border-radius: 1.8px;
-  transform-origin: 50% 100%; transform: scaleY(0.167); opacity: 0.26;
-  transition: opacity 0.3s ease;
-}
-.eq span:nth-child(1), .eq span:nth-child(11) { background: #3EE6FF; }
-.eq span:nth-child(2), .eq span:nth-child(10) { background: #48C9FF; }
-.eq span:nth-child(3), .eq span:nth-child(9)  { background: #639BFF; }
-.eq span:nth-child(4), .eq span:nth-child(8)  { background: #8B6EFF; }
-.eq span:nth-child(5), .eq span:nth-child(7)  { background: #A855F7; }
-.eq span:nth-child(6) { background: #C82E86; }
-/* Each bar's step (not a style attribute in the markup: the exe's CSP refuses those) */
-.eq span:nth-child(1) { --i: 0; }
-.eq span:nth-child(2) { --i: 1; }
-.eq span:nth-child(3) { --i: 2; }
-.eq span:nth-child(4) { --i: 3; }
-.eq span:nth-child(5) { --i: 4; }
-.eq span:nth-child(6) { --i: 5; }
-.eq span:nth-child(7) { --i: 6; }
-.eq span:nth-child(8) { --i: 7; }
-.eq span:nth-child(9) { --i: 8; }
-.eq span:nth-child(10) { --i: 9; }
-.eq span:nth-child(11) { --i: 10; }
-body[data-state="green"] .eq span, body[data-state="amber"] .eq span {
-  opacity: 0.7; transform: scaleY(0.26);
-  animation: eq-ripple 2.55s ease-in-out infinite alternate;
-  animation-delay: calc(var(--i) * -0.47s);   /* each bar a step behind the last (--i below) */
-}
-@keyframes eq-ripple { from { transform: scaleY(0.222); } to { transform: scaleY(0.306); } }
-body.is-speaking .eq span { animation: none; opacity: 1; transition: transform 0.06s linear; }
-/* The status words keep their double spaces round the dots, as the WPF app spaces them. */
-#stats-line { white-space: pre; }
 
 /* The state colours of the words, the dot and the portrait's rings (Set-RingStateTheme in helper-ui.ps1). */
 body {
@@ -196,107 +161,252 @@ body[data-state="red"] {
 body.is-starting-server .state-line { color: var(--state-amber); }
 body.is-starting-server .state-dot { background: var(--state-amber); box-shadow: 0 0 10px rgba(245, 181, 68, 0.85); }
 
-/* Row 1: the tab capsule left, the utility capsule (name, Guide, Restart) right. Both 36 high and hold 28-high
-   parts: 1 border + 3 padding is a 4px inset all round. */
-.toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
-.capsule {
-  display: flex; align-items: center; gap: 2px;
-  height: 36px; padding: 3px;
-  border: 1px solid var(--hairline); border-radius: 18px;
-  background: var(--chip);
+/* Starting or restarting the server: the words and the dot turn amber, as the WPF Restart button did. */
+body.is-starting-server .state-line { color: var(--state-amber); }
+body.is-starting-server .state-dot { background: var(--state-amber); }
+
+/* ---- The rail: a glass panel on the left (a rounded rectangle, not a capsule: owner, too circular). The open
+   tab is a Liquid Glass tile with tight corners; hover draws no shape. No motion on the rail at all (owner). ---- */
+.rail {
+  position: absolute; left: 12px; top: 72px; bottom: 12px; width: 78px; z-index: 15;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 12px 0 10px; border-radius: 24px;
+  background: linear-gradient(170deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.015) 40%), rgba(10, 12, 32, 0.6);
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 18px 40px -18px rgba(0, 0, 0, 0.8);
 }
-.util-capsule { padding-left: 12px; gap: 0; }
-.util-capsule .k-label { margin-right: 8px; }
-.util-capsule .field { width: 88px; }
-.util-capsule .btn { margin-left: 2px; }
+.rail-hero { display: flex; flex-direction: column; align-items: center; gap: 4px; padding-bottom: 10px; }
+.rail-portrait { width: 56px; height: 56px; object-fit: contain; filter: drop-shadow(0 0 6px rgba(139, 92, 246, 0.45)); }
+.rail-name { font: 600 12.5px/1 var(--sans); color: var(--white); }
+.rail-slots { display: flex; gap: 6px; margin-top: 4px; }
+.rail-slot {
+  display: grid; place-items: center;
+  width: 22px; height: 22px; border-radius: 50%; color: var(--faint);
+  background: rgba(150, 160, 255, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.2);
+}
+/* A locked slot: a voice to come. */
+.rail-slot::before {
+  content: ""; width: 11px; height: 11px; background: currentColor;
+  -webkit-mask: center / 11px 11px no-repeat; mask: center / 11px 11px no-repeat;
+}
+.rail-tabs { display: flex; flex-direction: column; gap: 4px; padding-top: 10px; border-top: 1px solid rgba(173, 179, 217, 0.12); }
+.rail-foot { display: flex; flex-direction: column; gap: 2px; margin-top: auto; }
+.tab, .rail-btn {
+  position: relative; isolation: isolate;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
+  width: 64px; height: 56px; padding: 0;
+  border: 0; border-radius: 13px;
+  background: transparent;
+  color: var(--muted);
+  font: 500 12px/1 var(--sans); letter-spacing: 0;
+}
+.rail-btn { height: 52px; }
+.tab::before, .rail-btn::before {
+  content: ""; width: 24px; height: 24px; flex: none; position: relative; z-index: 2;
+  background: currentColor;
+  -webkit-mask-size: 24px 24px; mask-size: 24px 24px;
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+  -webkit-mask-position: center; mask-position: center;
+}
+/* Hover: no shape (owner: no circles round icons); the icon and its word light up with a soft glow. */
+.tab:hover, .rail-btn:hover { color: var(--white); }
+.tab:hover::before, .rail-btn:hover::before { filter: drop-shadow(0 0 6px rgba(150, 190, 255, 0.8)); }
+/* The open tab: a Liquid Glass tile (a rounded rectangle across the rail, real refraction through js/lens.js):
+   a top sheen, a light catch along the bottom, a rim that splits like a prism, a blue-violet underglow. */
+.tab[aria-selected="true"], .rail-btn.is-open {
+  color: var(--white);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.06) 48%, rgba(255, 255, 255, 0) 54%),
+    radial-gradient(70% 55% at 50% 118%, rgba(170, 210, 255, 0.32), rgba(170, 210, 255, 0) 70%),
+    linear-gradient(120deg, rgba(120, 150, 255, 0.2), rgba(150, 100, 255, 0.24)),
+    rgba(12, 16, 44, 0.35);
+  -webkit-backdrop-filter: var(--lens,) blur(1.6px) saturate(1.7) brightness(1.06);
+  backdrop-filter: var(--lens,) blur(1.6px) saturate(1.7) brightness(1.06);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 -1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14), inset 0 -8px 14px -10px rgba(170, 210, 255, 0.55),
+    0 8px 22px -8px rgba(99, 120, 255, 0.55);
+}
+.tab[aria-selected="true"]::after, .rail-btn.is-open::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.2px; pointer-events: none; z-index: 1;
+  background: conic-gradient(from 210deg at 50% 50%, #fff, rgba(255, 180, 230, 0.55) 10%, rgba(255, 255, 255, 0.06) 26%,
+    rgba(150, 200, 255, 0.85) 48%, rgba(120, 170, 255, 0.35) 56%, rgba(255, 255, 255, 0.05) 72%, rgba(255, 190, 235, 0.4) 88%, #fff);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+.tab[aria-selected="true"]::before { filter: drop-shadow(-1.5px 0 0 rgba(240, 80, 159, 0.7)) drop-shadow(1.5px 0 0 rgba(79, 178, 255, 0.85)); }
+html.fg-lite .tab[aria-selected="true"], html.fg-lite .rail-btn.is-open { -webkit-backdrop-filter: none; backdrop-filter: none; background-color: rgba(30, 36, 80, 0.9); }
+.tab:focus-visible, .rail-btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; box-shadow: none; }
+@media (forced-colors: active) {
+  .tab[aria-selected="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; }
+  .rail { border: 1px solid CanvasText; }
+}
+/* With no server the button starts one, and only then does it carry a colour (amber: this needs doing). */
+#btn-server.is-start { color: var(--amber); }
+
+/* ---- Settings: a glass popover from the rail's foot ---- */
+.settings {
+  position: absolute; left: 100px; bottom: 14px; z-index: 45; width: 352px;
+  padding: 18px 18px 14px; border-radius: 20px;
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.02) 40%), rgba(14, 16, 40, 0.94);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5); backdrop-filter: blur(16px) saturate(1.5);
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 24px 60px -16px rgba(0, 0, 0, 0.85);
+}
+html.fg-lite .settings { -webkit-backdrop-filter: none; backdrop-filter: none; }
+.settings-title { font: 600 17px/1.2 var(--display); color: var(--white); margin-bottom: 14px; }
+.set-row { margin-bottom: 16px; }
+.set-label { display: block; font: 600 13.5px/1.3 var(--sans); color: var(--text); margin-bottom: 7px; }
+.set-name { display: flex; align-items: center; gap: 8px; }
+.set-name .field { flex: 1; height: 40px; }
+.set-hint { margin-top: 7px; font: 400 12.5px/1.45 var(--sans); color: var(--muted); }
 .name-saved {
-  width: 16px; height: 16px; margin-left: 4px; flex: none;
+  width: 16px; height: 16px; flex: none;
   fill: none; stroke: var(--green); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
   opacity: 0; transition: opacity 0.2s ease;
 }
 .name-saved.is-on { opacity: 1; }
-/* With no server the button starts one, and only then does it carry a colour (amber: this needs doing). */
-#btn-server.is-start { color: var(--amber); }
-/* Restart and Start take the same room, so the toolbar does not move when the server stops. */
-#btn-server { min-width: 76px; }
-.tab {
-  height: 28px; padding: 0 14px;
-  border: 1px solid transparent; border-radius: 14px;
-  background: transparent;
-  color: var(--muted);
-  font: 700 12px/1 var(--display); letter-spacing: 0.02em;
+.seg {
+  display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--r-pill);
+  background: rgba(10, 12, 30, 0.6); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.14);
 }
-/* Up and Esc work in the Voice tab's composer only. */
-body:not([data-tab="voice"]) .footer-keys { visibility: hidden; }
-.tab:hover { color: var(--text); background-color: rgba(147, 160, 188, 0.12); }
-.tab:active { transform: translateY(1px); }
-.tab[aria-selected="true"] {
+.seg-opt {
+  height: 32px; padding: 0 16px; border: 0; border-radius: var(--r-pill);
+  background: transparent; color: var(--muted); font: 500 13.5px/1 var(--sans);
+}
+.seg-opt:hover:not(:disabled) { color: var(--text); background: rgba(150, 160, 255, 0.08); }
+.seg-opt[aria-pressed="true"] {
   color: var(--white);
-  background-color: rgba(34, 44, 74, 0.86);
-  border-color: rgba(255, 255, 255, 0.30);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20);
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.03)), rgba(79, 120, 255, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 0 14px rgba(99, 120, 255, 0.3);
 }
-.tab[aria-selected="true"]:focus-visible { box-shadow: var(--ring); }
-@media (forced-colors: active) {
-  .tab[aria-selected="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; border-color: SelectedItem; }
+.seg-opt:disabled { cursor: default; opacity: 0.5; }
+.set-links {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding-top: 10px; margin-top: 4px; border-top: 1px solid rgba(173, 179, 217, 0.12);
+  font: 400 13px/1.3 var(--sans); color: var(--muted);
 }
+.set-links + .set-links { border-top: 0; padding-top: 2px; }
+.set-links a { color: var(--cyan); text-decoration: none; font-weight: 500; }
+.set-links a:hover { text-decoration: underline; }
+.set-version { color: var(--faint); }
 
-/* Row 2: the update banner (C6 shows it): raised glass (.glass-raised) whose edge, dot and title take its tone. */
+/* ---- The column: the open tab, 520 wide (Health and Models take 600 on their sheet) ---- */
+.column {
+  position: absolute; left: 118px; top: 76px; bottom: 60px; width: 520px; z-index: 10;
+  display: flex; flex-direction: column;
+}
+body[data-tab="health"] .column, body[data-tab="models"] .column { width: 600px; }
+.legacy { display: none; }
+/* The line counts show in the Voice tab's chat header (voice.js moves this node there). */
+.column > .stats-line { display: none; }
+.stats-line { white-space: pre; }
+
+/* The update toast (C6 shows it): tinted glass (no backdrop: its Liquid Glass button refracts the stage
+   itself), floating at the column's top-left, clear of her face. */
 .update-banner {
   --tone: var(--cyan);
-  display: flex; align-items: center; gap: 10px;
-  margin-bottom: 12px; padding: 8px 8px 8px 14px;
+  position: absolute; left: 0; top: -4px; z-index: 25; width: 460px;
+  display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 12px;
+  padding: 14px 12px 12px 16px; border-radius: 20px;
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.02) 40%), rgba(14, 16, 40, 0.985);
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 24px 60px -16px rgba(0, 0, 0, 0.85);
 }
-.update-banner[data-state="ready"] { --tone: var(--green); border-color: rgba(79, 216, 160, 0.70); }
-.update-banner[data-state="failed"] { --tone: var(--amber); border-color: rgba(245, 181, 68, 0.70); }
-.update-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--tone); }
-.update-text { flex: 1; min-width: 0; }
-.update-title { color: var(--tone); }
-/* Up to three lines, so the WPF sentence ("You have ... keeps your voice model and settings.") is read whole
-   beside the two buttons. */
-.update-desc { color: var(--text); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
-.update-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.update-banner[data-state="ready"] { --tone: var(--green); }
+.update-banner[data-state="failed"] { --tone: var(--amber); }
+.update-dot { flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--tone); box-shadow: 0 0 8px var(--tone); }
+.update-text { flex: 1 1 calc(100% - 24px); min-width: 0; }
+.update-title { font: 600 15px/1.3 var(--display); color: var(--white); }
+.update-desc { margin-top: 2px; font: 400 13px/1.45 var(--sans); color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.update-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: 1 1 100%; }
 .update-banner:not([data-state="ready"]) #update-download { display: none; }
+/* The download's liquid bar: a glossy surface line, a deep violet-blue body, a slow shimmer, and a leading edge of
+   two waves moving at different speeds, so the front keeps changing shape. Still while hidden (body.is-asleep)
+   and for reduced motion (kit.css). */
+.update-progress { margin-top: 10px; }
+.liquid {
+  --p: 0%;
+  position: relative; height: 12px; border-radius: 6px; overflow: hidden;
+  background: rgba(150, 160, 255, 0.1); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.14), inset 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+.liquid i {
+  --wv: 8px; --wh1: 14px; --wh2: 10px;
+  position: absolute; left: 0; top: 0; bottom: 0; width: max(var(--p), 10px); border-radius: inherit;
+  transition: width 0.6s var(--ease);
+  background:
+    linear-gradient(180deg, rgba(200, 232, 255, 0.95) 0 1.5px, rgba(150, 205, 255, 0.55) 2.5px, rgba(96, 150, 255, 0.6) 40%, rgba(112, 96, 250, 0.7) 75%, rgba(139, 92, 246, 0.78)),
+    linear-gradient(100deg, transparent 35%, rgba(255, 255, 255, 0.28) 50%, transparent 65%) 0 0 / 250% 100% no-repeat;
+  -webkit-mask:
+    linear-gradient(#000 0 0) left / calc(100% - var(--wv)) 100% no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 40' preserveAspectRatio='none'%3E%3Cpath d='M0 0H9C15 5 15 15 9 20C3 25 3 35 9 40H0Z'/%3E%3C/svg%3E") right 0 / var(--wv) var(--wh1) repeat-y,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 28' preserveAspectRatio='none'%3E%3Cpath d='M0 0H11C16 3.5 16 10.5 11 14C6 17.5 6 24.5 11 28H0Z'/%3E%3C/svg%3E") right 0 / var(--wv) var(--wh2) repeat-y;
+  mask:
+    linear-gradient(#000 0 0) left / calc(100% - var(--wv)) 100% no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 40' preserveAspectRatio='none'%3E%3Cpath d='M0 0H9C15 5 15 15 9 20C3 25 3 35 9 40H0Z'/%3E%3C/svg%3E") right 0 / var(--wv) var(--wh1) repeat-y,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 28' preserveAspectRatio='none'%3E%3Cpath d='M0 0H11C16 3.5 16 10.5 11 14C6 17.5 6 24.5 11 28H0Z'/%3E%3C/svg%3E") right 0 / var(--wv) var(--wh2) repeat-y;
+  box-shadow: 0 0 12px rgba(96, 150, 255, 0.5);
+  animation: liq-edge 2.4s linear infinite, liq-shine 3.8s ease-in-out infinite;
+}
+@keyframes liq-edge {
+  to {
+    -webkit-mask-position: left 0, right calc(var(--wh1) * 2), right calc(var(--wh2) * -3);
+    mask-position: left 0, right calc(var(--wh1) * 2), right calc(var(--wh2) * -3);
+  }
+}
+@keyframes liq-shine { 0%, 100% { background-position: 0 0, -60% 0; } 50% { background-position: 0 0, 160% 0; } }
+.update-progress.is-done .liquid i { animation: liq-shine 3.8s ease-in-out infinite; }
+.update-progress.is-failed .liquid i { animation: none; filter: saturate(0.3) brightness(0.8); }
+.update-progress.is-closed .liquid i { animation: none; }
+.update-step { margin-top: 6px; font: 400 12.5px/1.4 var(--sans); color: var(--muted); }
+.update-step:empty { display: none; }
 
-/* Row 3: the open tab. Each panel scrolls on its own. */
+/* The open tab. Each panel scrolls on its own. */
 .panels { position: relative; flex: 1; min-height: 0; }
 .panel {
   position: absolute; inset: 0;
   overflow-x: hidden; overflow-y: auto;
   padding-right: 4px;
+  scroll-padding: 8px 0 40px;
 }
 .panel:focus-visible { outline-offset: -2px; border-radius: var(--r-3); }
-/* More below (main.js sets .has-more): the panel's foot fades, so the next card shows there is more. */
 .panel.has-more {
   -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 32px), transparent);
   mask-image: linear-gradient(180deg, #000 calc(100% - 32px), transparent);
 }
-/* A tab comes in with a short fade and a 7px rise (Start-ViewEntrance). */
 .panel.is-entering { animation: panel-in 0.2s cubic-bezier(0.2, 0.7, 0.2, 1); }
 @keyframes panel-in { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: none; } }
 
-/* Row 4: what WoW last did, and the project link. */
+/* ---- Footer: one quiet line on one baseline, level with the middle of the BY TJX mark (owner: no stacked
+   chips). WoW's state, then the live CPU, GPU and model as plain text. ---- */
 .footer {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  margin-top: 12px; min-height: 18px;
+  position: absolute; left: 118px; bottom: 26px; z-index: 12; max-width: 760px;
+  display: flex; align-items: center; gap: 0;
+  font: 400 12.5px/16px var(--sans); color: var(--muted);
+  white-space: nowrap; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
 }
-.footer-meta, .footer-end { display: flex; gap: 12px; white-space: pre; }
-.footer-end { gap: 16px; }
-.footer a { color: var(--cyan); text-decoration: none; }
-.footer a:hover { text-decoration: underline; }
+.footer-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 6px rgba(79, 178, 255, 0.8); margin-right: 9px; flex: none; }
+.footer-meta { display: inline-flex; gap: 6px; }
+.footer-sep { color: var(--faint); }
+.sys-stats { display: inline-flex; align-items: center; gap: 14px; overflow: hidden; }
+.sys-stats:not(:empty)::before { content: ""; width: 1px; height: 12px; background: rgba(173, 179, 217, 0.32); margin: 0 0 0 14px; flex: none; }
+.sys-stats:empty { display: none; }
+.footer .sys-stats .stat { display: inline-flex; align-items: center; gap: 5px; }
+.footer .sys-stats .stat-k { color: var(--faint); font: 400 12.5px/16px var(--sans); text-transform: none; letter-spacing: 0; }
+.footer .sys-stats .stat-v { color: var(--muted); font: 400 12.5px/16px var(--mono); }
+.sys-stats .model-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--state-ink); }
+body[data-tab="models"] .sys-stats { display: none; }
 
 /* ---- BY TJX: bottom right, over the art, with the kit's chromatic glitch ---- */
 .tjx-badge {
-  position: absolute; right: 22px; bottom: 16px; z-index: 10;
+  position: absolute; right: 20px; bottom: 12px; z-index: 12;
   display: flex; align-items: center; gap: 10px; padding: 2px 4px;
   text-decoration: none; cursor: pointer;
 }
 .tjx-badge .by {
-  color: #FFFFFF; font: italic 900 20px/1 var(--display);
+  color: #FFFFFF; font: italic 700 15px/1 var(--display);
   transform: skewX(-10deg);
   text-shadow: 0 2px 14px rgba(0, 0, 0, 0.92);
 }
-.tjx-logo { position: relative; display: block; width: 134px; height: 54px; }
+.tjx-logo { position: relative; display: block; width: 100px; height: 40px; }
 .tjx-logo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
 /* As the WPF stack: the cyan and magenta copies under the logo (a coloured fringe), the torn slice over it. */
 .tjx-cyan, .tjx-mag { z-index: 1; opacity: 0; }
@@ -351,17 +461,18 @@ body:not([data-tab="voice"]) .footer-keys { visibility: hidden; }
 /* ---- Tooltip: the kit's glass hint (js/main.js places it) ---- */
 .tip {
   position: absolute; z-index: 60; max-width: 340px;
-  padding: 6px 10px; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 8px;
-  background: rgba(14, 20, 36, 0.95); color: var(--white);
-  font: 400 11px/1.45 var(--mono);
+  padding: 7px 11px; border: 0; border-radius: 10px;
+  background: rgba(14, 16, 40, 0.96); color: var(--white);
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 8px 24px rgba(2, 5, 14, 0.5);
+  font: 400 12.5px/1.45 var(--sans);
   box-shadow: 0 8px 24px rgba(2, 5, 14, 0.5);
 }
 
 /* ---- Toast: a frame button's outcome while another tab than Voice is open ---- */
 .toast {
-  position: absolute; left: 36px; bottom: 44px; z-index: 30; max-width: 624px;
-  padding: 8px 14px; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: var(--r-2);
-  background: rgba(14, 20, 36, 0.95); box-shadow: 0 8px 24px rgba(2, 5, 14, 0.5);
+  position: absolute; left: 118px; bottom: 52px; z-index: 30; max-width: 600px;
+  padding: 9px 16px; border: 0; border-radius: var(--r-pill);
+  background: rgba(14, 16, 40, 0.96); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.24), 0 8px 24px rgba(2, 5, 14, 0.5);
   opacity: 0; transform: translateY(4px); pointer-events: none;
   transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }

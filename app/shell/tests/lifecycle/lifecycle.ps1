@@ -97,8 +97,10 @@ public static class KafkaWindows {
     }
 }
 '@
-function Test-WindowShown([int]$AppId) { [KafkaWindows]::Shown([uint32]$AppId, 'True Kafka TTS by TJX') }
-function Close-Window([int]$AppId) { [KafkaWindows]::Close([uint32]$AppId, 'True Kafka TTS by TJX') }
+# The main window's title: "title" in app/shell/tauri.conf.json (tools/tests/test_app_ui_text.py keeps them equal).
+$AppWindowTitle = 'Koaxia TTS by TJX'
+function Test-WindowShown([int]$AppId) { [KafkaWindows]::Shown([uint32]$AppId, $AppWindowTitle) }
+function Close-Window([int]$AppId) { [KafkaWindows]::Close([uint32]$AppId, $AppWindowTitle) }
 
 # What the app costs now: the exe's own working set and private bytes, and every WebView2 process's (the
 # runner runs no other WebView2), in MB.
@@ -368,8 +370,8 @@ try {
     Wait-Until {
         $raw = Invoke-Page 'index.html' "window.__TAURI__.core.invoke('tray_state').then(v => JSON.stringify(v), e => 'ERROR ' + String(e))"
         try { $tray = $raw | ConvertFrom-Json } catch { Write-Host "tray_state answered: $raw"; throw }
-        @($tray.items).Count -eq 8 -and $tray.items[2].label -eq 'Restart server' -and $tray.header -like 'TRUE KAFKA TTS*'
-    } 15 'the tray menu has its 8 items and says Restart server'
+        @($tray.items).Count -eq 8 -and $tray.items[2].label -eq 'Restart TTS server' -and $tray.header -like 'KOAXIA TTS*'
+    } 15 'the tray menu has its 8 items and says Restart TTS server'
     Write-Host 'ok: the tray menu reads as the WPF one'
     Assert-True (@(Get-AppProcesses).Count -eq 1) 'one app process'
     # The taskbar icon follows the server's state: the stub is ready, so the made window wears the green ring.
@@ -478,6 +480,11 @@ try {
     $a = Start-App
     $s = Wait-Stub
     Remove-Item -LiteralPath $info -Force
+    # The page can still be loading when the stub answers: wait until it has the Tauri API and is told it is shown,
+    # as the other sections do, so the Restarts below do not race the page (it once failed on `__TAURI__` undefined).
+    Wait-Until {
+        (Invoke-Page 'index.html' "Boolean(window.__TAURI__ && window.__TAURI__.core) && window.__TAURI__.core.invoke('app_visibility')") -eq 'shown'
+    } 30 'the page is up and told it is shown (two Restarts)'
     $both = Invoke-Page 'index.html' "Promise.all([0, 1].map(() => window.__TAURI__.core.invoke('restart_server'))).then(v => JSON.stringify(v), e => 'ERROR ' + String(e))"
     Write-Host "two Restarts answered: $both"
     Assert-True ($both -notlike 'ERROR*') 'both Restarts answer'

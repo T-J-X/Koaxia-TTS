@@ -169,7 +169,7 @@ pub fn addon_step(found: &Detection) -> AddonStep {
             title: "Addon ready",
             text: format!(
                 "Spoken Players is installed ({}). Restart WoW, then pick Kafka in /sp. After you install or update \
-                 the Voicepack, re-run the True Kafka TTS installer once.",
+                 the Voicepack, re-run the Koaxia TTS installer once.",
                 found.addon_flavours.join(", ")
             ),
             button: "ADDON PAGE",
@@ -192,7 +192,7 @@ pub fn addon_step(found: &Detection) -> AddonStep {
             tone: "muted",
             title: "Install the addon",
             text: "Install Spoken Players - Chat TTS from CurseForge. Already have it? Go to step 02, and re-run the \
-                   True Kafka TTS installer once after you install or update the Voicepack."
+                   Koaxia TTS installer once after you install or update the Voicepack."
                 .into(),
             button: "CURSEFORGE",
         }
@@ -358,7 +358,7 @@ mod tests {
         assert_eq!(
             step.text,
             "Spoken Players is installed (retail, classic_era). Restart WoW, then pick Kafka in /sp. After you \
-             install or update the Voicepack, re-run the True Kafka TTS installer once."
+             install or update the Voicepack, re-run the Koaxia TTS installer once."
         );
     }
 

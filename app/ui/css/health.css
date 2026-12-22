@@ -1,66 +1,77 @@
-/* The Health tab: the three voices in a row of equal cards (12 apart), the six checks in a card that takes the
-   height that is left (two columns of three rows, each under a hairline), then the four tools (8 apart), as the
-   WPF panel lays them out. Cards are the kit's KCard with padding 18,14. */
+/* The Health tab (docs/REDESIGN.md, section 7): the heading, the three voices as glass cards (the one speaking
+   now is clear glass with its "Active" word, no stripe), the six checks in two columns with blue ticks, the path
+   a line takes, then the four tools in one row (Kafka Doctor the one primary). It fits the window with no
+   scroll. */
 
-/* The panel reaches 4px past its slot all round and pads it back, so its cards end where the Voice tab's and
-   the tab bar's do and the focus ring of an edge control (Kafka Doctor, the tools' foot) is not cut by the
-   panel's scroll box. */
+/* The panel reaches 4px past its slot all round and pads it back, so the focus ring of an edge control is not
+   cut by the panel's scroll box. */
 #panel-health { display: flex; flex-direction: column; margin: -4px; padding: 4px; }
 #panel-health[hidden] { display: none; }
 
+.health-title { flex: none; margin-bottom: 18px; }
+
 /* ---- The three voices: each dot is that voice's ring colour (the key to the rings round Kafka) ---- */
-.tiers { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
-.tier { min-width: 0; padding: 14px 18px; }
-/* The voice that speaks now: raised glass (KGlassRaised) and its ACTIVE word in the brand ink. */
-.tier.is-active { background: linear-gradient(180deg, var(--glass-raised-a), var(--glass-raised-b)) padding-box; }
-.tier-top { display: flex; align-items: center; justify-content: space-between; height: 16px; }
-.tier-dot { width: 8px; height: 8px; border-radius: 50%; }
-.tier[data-tier="qwen"] .tier-dot { background: linear-gradient(135deg, #3EE6FF, #A855F7); }
-.tier[data-tier="piper"] .tier-dot { background: #F5B726; }
-.tier[data-tier="wake"] .tier-dot { background: #FF4265; }
+.tiers { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 22px; }
+.tier {
+  min-width: 0; padding: 12px 14px 13px;
+  border-radius: 14px;
+  background: rgba(10, 12, 30, 0.42);
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.1);
+}
+/* The voice that speaks now: clear glass, an even hairline rim, a light top edge, and its "Active" word. */
+.tier.is-active {
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02) 45%), rgba(150, 160, 255, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 12px 28px -16px rgba(0, 0, 0, 0.6);
+}
+.tier-top { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+.tier-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.tier[data-tier="qwen"] .tier-dot { background: var(--cyan); }
+.tier[data-tier="piper"] .tier-dot { background: var(--amber); }
+.tier[data-tier="wake"] .tier-dot { background: var(--red); }
 .tier.is-active .tier-dot { box-shadow: 0 0 8px currentColor; }
-.tier[data-tier="qwen"].is-active .tier-dot { color: #3EE6FF; }
-.tier[data-tier="piper"].is-active .tier-dot { color: #F5B726; }
-.tier[data-tier="wake"].is-active .tier-dot { color: #FF4265; }
-.tier-tag { color: var(--magenta-hi); }
-.tier-title { margin-top: 6px; color: var(--white); font: 800 13px/1.35 var(--display); letter-spacing: 0.01em; }
-.tier-text { margin-top: 4px; line-height: 15px; }
+.tier[data-tier="qwen"].is-active .tier-dot { color: var(--cyan); }
+.tier[data-tier="piper"].is-active .tier-dot { color: var(--amber); }
+.tier[data-tier="wake"].is-active .tier-dot { color: var(--red); }
+.tier-title { flex: 1; min-width: 0; color: var(--white); font: 600 14.5px/1.3 var(--display); letter-spacing: -0.01em; }
+.tier-tag { flex: none; color: var(--cyan); font: 600 12px/1 var(--sans); }
+.tier-text { margin-top: 5px; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
 
 /* ---- Windows voice health ---- */
-.health-card { flex: 1 0 auto; display: flex; flex-direction: column; min-height: 0; padding: 14px 18px; margin-bottom: 12px; }
-.health-head { flex: none; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
-.health-head .tier-title { margin-top: 0; }
-.health-summary { text-align: right; }
+.health-card { flex: none; display: flex; flex-direction: column; min-height: 0; margin-bottom: 20px; }
+.health-head { flex: none; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.health-head .tier-title { flex: none; font-size: 16px; }
+.health-summary { min-width: 0; text-align: right; font-size: 13px; }
+.health-summary.tone-ok, .health-summary.tone-accent { color: var(--cyan); }
 .checks {
-  flex: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(44px, 1fr);
-  column-gap: 24px;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 24px;
 }
-.check {
-  display: flex; align-items: center; gap: 8px; min-width: 0;
-  border-top: 1px solid var(--hairline);
-  padding: 2px 0;
+.check { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.check-mark {
+  flex: none; width: 16px; height: 16px; margin-top: 2px;
+  fill: none; stroke: var(--faint); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
 }
-.check-mark { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--faint); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.check[data-level="ok"] .check-mark { stroke: var(--green); }
+.check[data-level="ok"] .check-mark { stroke: var(--cyan); }
 .check[data-level="problem"] .check-mark { stroke: var(--red); }
 .check-text { min-width: 0; }
-.check-label { color: var(--text); font: 400 12px/16px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* What was found (or, on a failed row, how to fix it): up to two lines, so the voice's name and key are read
-   whole; anything longer is in the row's hint. */
+.check-label { color: var(--text); font: 500 14px/20px var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* What was found (or, on a failed row, how to fix it): up to two lines; anything longer is in the row's hint. */
 .check-detail {
+  color: var(--muted); font-size: 12.5px; line-height: 17px;
   overflow: hidden; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
-  line-height: 15px;
 }
+.check[data-level="problem"] .check-detail { color: var(--red-soft); }
 .check-detail:empty { display: none; }
-.pipeline { flex: none; margin-top: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pipeline { flex: none; margin-top: 14px; color: var(--faint); font: 400 12.5px/1.45 var(--mono); overflow-wrap: anywhere; }
 
-/* ---- Tools: four equal buttons; Kafka Doctor is the tab's one primary action ---- */
-.tools { flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-.tool-btn { min-width: 0; padding: 0 10px; }
+/* ---- Tools: one row of glass pills; Kafka Doctor is the tab's one primary action ---- */
+.tools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: auto; padding-top: 4px; }
+.tool-btn { flex: none; height: 40px; padding: 0 18px; }
+.tool-btn.btn-primary { padding: 0 22px; }
 
 @media (forced-colors: active) {
-  .check { border-top-color: CanvasText; }
+  .tier { border: 1px solid CanvasText; }
   .check-mark { stroke: CanvasText !important; }
   .tier-dot { background: CanvasText !important; }
   .tier.is-active { outline: 2px solid Highlight; }

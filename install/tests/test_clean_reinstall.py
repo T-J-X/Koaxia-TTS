@@ -1,4 +1,4 @@
-"""Alpha 0.13.0's installer does a clean reinstall and installs the Rust app (True Kafka TTS.exe).
+"""Alpha 0.13.0's installer does a clean reinstall and installs the Rust app (Koaxia TTS.exe since 0.14).
 
 Owner's decisions (docs/PHASE2_DECISIONS.md, docs/PHASE2_PLAN.md C6): before installing, everything earlier kits left
 is found by task name, process command line and shortcut name, never by paths an old kit wrote, and removed; the
@@ -62,8 +62,8 @@ def test_leftovers_are_found_by_task_name_command_line_and_shortcut_name_never_b
     assert "Write-Warning \"an earlier kit ran from" in earlier
     assert "Remove-KitCode $InstallDir" in earlier and earlier.count("Remove-KitCode") == 1
     # every shortcut any kit made, by name
-    for name in ("True Kafka TTS.lnk", "True Kafka Voice Studio.lnk", "Kafka voice tray.lnk", "Kafka voice guide.lnk",
-                 "Test Kafka Voice.lnk", "Kafka Doctor.lnk"):
+    for name in ("Koaxia TTS.lnk", "Koaxia TTS guide.lnk", "True Kafka TTS.lnk", "True Kafka Voice Studio.lnk",
+                 "Kafka voice tray.lnk", "Kafka voice guide.lnk", "Test Kafka Voice.lnk", "Kafka Doctor.lnk"):
         assert f"'{name}'" in COMMON[COMMON.index("$KitShortcutNames"):], name
 
 
@@ -87,7 +87,7 @@ def test_processes_are_matched_by_program_and_script_name_as_a_whole_word():
     assert "$_.Name -like 'python*' -and (Test-CommandLineNames \"$($_.CommandLine)\" 'kafka_tray.py')" in tray
     app = function(COMMON, "Get-VoiceStudioProcesses")
     assert "$AppImageNames -contains \"$($_.Name)\"" in app and "$_.ProcessId -ne $PID" in app
-    assert "$AppImageNames = @('True Kafka TTS.exe', 'true_kafka_tts.exe')" in COMMON
+    assert "$AppImageNames = @('Koaxia TTS.exe', 'True Kafka TTS.exe', 'true_kafka_tts.exe')" in COMMON
 
 
 def test_what_is_kept():
@@ -216,7 +216,7 @@ def test_webview2_is_checked_and_its_setup_offered():
 
 def test_uninstall_removes_the_exe_its_shortcut_and_its_task():
     assert "Remove-KitTasks" in UNINSTALL and "Remove-KitShortcuts" in UNINSTALL
-    assert "Join-Path $installDir $AppExeName" in UNINSTALL
+    assert "foreach ($name in @($AppExeName) + $LegacyAppExeNames)" in UNINSTALL and "Join-Path $installDir $name" in UNINSTALL
     # before -KeepFiles decides about the rest of the folder
     assert UNINSTALL.index("$AppExeName") < UNINSTALL.index("if (-not $KeepFiles")
 
@@ -250,7 +250,7 @@ def test_the_install_folder_is_checked_again_after_the_setup_menu():
 
 def test_a_dll_in_use_opens_the_closed_app_again():
     stop = INSTALL[INSTALL.index("[IO.FileShare]::None"):INSTALL.index("Nothing was removed.")]
-    assert "if ($studioWasOpen) { try { Start-VoiceStudio $InstallDir }" in stop
+    assert "if ($studioWasOpen) { try { Start-VoiceStudio (@($InstallDir) + $moveFrom) }" in stop
 
 
 def test_the_elevated_installer_treats_what_a_user_can_write_as_data():
@@ -277,7 +277,8 @@ def test_the_elevated_installer_treats_what_a_user_can_write_as_data():
     # icacls /T follows a junction: none may be in the tree when it runs (refused before, removed if made since)
     assert protect.index("Remove-KitTree $venv") < protect.index("Get-LinksInside $full") < protect.index("/setowner")
     assert "Get-LinksInside $full @('venv')" in function(COMMON, "Get-InstallFolderProblem")
-    assert "S-1-5-32-545', 'ReadAndExecute'" in protect and "CreateDirectory($full, $acl)" in protect
+    assert "$acl = New-AdminOnlyAcl" in protect and "CreateDirectory($full, $acl)" in protect
+    assert "S-1-5-32-545', 'ReadAndExecute'" in function(COMMON, "New-AdminOnlyAcl")
     assert "Get-InstallFolderProblem $full" in protect and protect.count("/T /C /L") == 2 and "/setowner" in protect
     problem = function(COMMON, "Get-InstallFolderProblem")
     assert "Test-NoReparsePoint $full" in problem and "Test-AdminOwned $full" in problem and "DriveFormat" in problem

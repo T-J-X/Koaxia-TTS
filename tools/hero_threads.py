@@ -70,13 +70,9 @@ HUG_MIN_RX = 150        # rings at least this wide go round her body and get a p
 SOLID = 128             # mask alpha from which a pixel is her
 
 # Screens to scenes as in $HeroSpec. Rings are the WPF rings, carried as they are; "hug" gives a body ring
-# its radius profile. The runway's three rings become one helix.
+# its radius profile. The runway's three rings become one helix. The balcony, install_alt1 here, is the WPF
+# downloader's 'download' scene (docs/REDESIGN.md, section 6: the desk is no longer used).
 SCENES: dict[str, dict] = {
-    "download": {
-        "art": "kafka_hero_lace_desk.jpg", "focus": (0.79, 0.22),
-        "rings": "1445 625 275 48 -6 13 1 0.32 4.4; 1465 455 260 45 8 17 -1 0.26 3.6; "
-                 "1622 650 42 13 -6 10 1 0.45 2.8; 1275 418 42 13 -45 8 -1 0.45 2.8",
-    },
     "install": {
         "art": "kafka_hero_lace_walk.jpg", "focus": (0.70, 0.15),
         "rings": "1365 440 340 56 3 14 1 0.32 4.4; 1360 300 210 37 5 18 -1 0.26 3.6; 1478 292 38 11 -20 9 -1 0.45 2.6",

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  True Kafka TTS by TJX - Live Voice Studio Helper (Windows 11 Full-Bleed Glass WPF).
+  Koaxia TTS by TJX - Live Voice Studio Helper (Windows 11 Full-Bleed Glass WPF).
   Full 16:9 cinematic backdrop showing Kafka uncropped on the open right stage with
   animated glowing Electric Blue & Neon Purple orbital rings (shifting to Amber for
   Piper CPU backup and Crimson Red when offline), true multi-slice chromatic VHS
@@ -25,7 +25,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
 
-# One app: True Kafka TTS is this window and its tray icon, once. Started again (the Start menu, the installer), it
+# One app: Koaxia TTS is this window and its tray icon, once. Started again (the Start menu, the installer), it
 # only asks the running one to show its window (the show event: a window hidden in the tray has no handle to focus).
 $mutex = $null
 if (-not $env:KAFKA_UI_SHOT) {
@@ -47,7 +47,7 @@ if (-not $env:KAFKA_UI_SHOT) {
 [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 '@ -ErrorAction SilentlyContinue
             Get-Process -Name powershell -ErrorAction SilentlyContinue | Where-Object {
-                $_.MainWindowTitle -like 'True Kafka TTS*' -and $_.MainWindowHandle -ne [IntPtr]::Zero
+                $_.MainWindowTitle -like 'Koaxia TTS*' -and $_.MainWindowHandle -ne [IntPtr]::Zero
             } | Select-Object -First 1 | ForEach-Object {
                 [KafkaWin.Focus]::ShowWindow($_.MainWindowHandle, 9) | Out-Null
                 [KafkaWin.Focus]::SetForegroundWindow($_.MainWindowHandle) | Out-Null
@@ -68,9 +68,12 @@ public static extern int SetCurrentProcessExplicitAppUserModelID(string AppID);
     [KafkaShell.AppId]::SetCurrentProcessExplicitAppUserModelID('TJX.TrueKafkaTTS.VoiceStudio') | Out-Null
 } catch { }
 
-# Resolve install folder (works both from C:\Program Files\KafkaTTS and from a repo checkout)
+# Resolve install folder (works both from C:\Program Files\Koaxia TTS and from a repo checkout)
 $Here = $PSScriptRoot
-$InstalledRoot = Join-Path $env:ProgramFiles 'KafkaTTS'
+# Program Files\Koaxia TTS, or Program Files\KafkaTTS of earlier kits
+$InstalledRoot = Join-Path $env:ProgramFiles 'Koaxia TTS'
+if (-not (Test-Path -LiteralPath (Join-Path $InstalledRoot 'server\kafka_server.py')) -and
+    (Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'KafkaTTS\server\kafka_server.py'))) { $InstalledRoot = Join-Path $env:ProgramFiles 'KafkaTTS' }
 $AppRoot = if (Test-Path -LiteralPath (Join-Path $Here 'server\kafka_server.py')) {
     $Here
 } elseif (Test-Path -LiteralPath (Join-Path $InstalledRoot 'server\kafka_server.py')) {
@@ -95,7 +98,7 @@ if ($savedPort -and -not $PSBoundParameters.ContainsKey('Port')) {
 $UserSettingsKey = 'HKCU:\SOFTWARE\KafkaTTS'
 $savedName = Get-RegValue $UserSettingsKey 'PlayerName'
 if (-not $savedName -or -not "$savedName".Trim()) { $savedName = Get-RegValue $SettingsKey 'PlayerName' }
-if (-not $PlayerName) { $PlayerName = if ($savedName -and "$savedName".Trim()) { "$savedName".Trim() } else { 'Louie' } }
+if (-not $PlayerName) { $PlayerName = if ($savedName -and "$savedName".Trim()) { "$savedName".Trim() } else { '' } }
 $script:playerName = $PlayerName
 $savedToken = Get-RegValue $SettingsKey 'TokenKey'
 $TokenKey = if ($savedToken) { "$savedToken" } else { 'SpokenPlayers_kafka' }
@@ -107,7 +110,7 @@ if (-not $VoiceName) {
 $xamlRaw = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="True Kafka TTS by TJX"
+        Title="Koaxia TTS by TJX"
         Width="1224" Height="700"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
@@ -1045,7 +1048,7 @@ $xamlRaw = @'
 
             <StackPanel Grid.Column="1" VerticalAlignment="Center">
               <!-- The dark shade lifts the white title off the lens -->
-              <TextBlock x:Name="HeroTitleText" Text="TRUE KAFKA TTS" Style="{StaticResource KTextTitle}" Foreground="{DynamicResource ThemeInkHi}">
+              <TextBlock x:Name="HeroTitleText" Text="KOAXIA TTS" Style="{StaticResource KTextTitle}" Foreground="{DynamicResource ThemeInkHi}">
                 <TextBlock.Effect>
                   <DropShadowEffect x:Name="HeroTitleShade" Color="#060912" BlurRadius="18" ShadowDepth="2" Direction="270" Opacity="0.96"/>
                 </TextBlock.Effect>
@@ -1111,7 +1114,7 @@ $xamlRaw = @'
                 <TextBox x:Name="PlayerEditBox" Style="{StaticResource KInput}" Width="88" Height="28" Padding="8,0"
                          Background="{DynamicResource ThemeWell}" Foreground="{DynamicResource ThemeInkHi}"
                          BorderBrush="{DynamicResource ThemeHairline}" CaretBrush="{DynamicResource ThemeAccent}"
-                         ToolTip="Your name as Kafka should say it (for Louis, type Louie). Press Enter to save."/>
+                         ToolTip="Your name as Kafka should say it (type it the way it sounds). Press Enter to save."/>
                 <Path x:Name="NameSavedBadge" Width="16" Height="16" Data="M3.5,8.5 L6.5,11.5 L12.5,4.5" Stroke="{DynamicResource ThemeOk}"
                       StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                       VerticalAlignment="Center" Margin="4,0,0,0" Visibility="Collapsed" ToolTip="Name saved"/>
@@ -1135,13 +1138,13 @@ $xamlRaw = @'
               <Ellipse x:Name="UpdateBannerDot" Grid.Column="0" Width="7" Height="7" Fill="{DynamicResource ThemeOk}" VerticalAlignment="Center" Margin="0,0,10,0"/>
               <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
                 <TextBlock x:Name="UpdateBannerTitle" Text="UPDATE READY" Style="{StaticResource KTextLabel}" Foreground="{DynamicResource ThemeOk}"/>
-                <TextBlock x:Name="UpdateBannerDesc" Text="A new True Kafka TTS release is ready on GitHub." Style="{StaticResource KTextMeta}" Foreground="{DynamicResource ThemeInk}"/>
+                <TextBlock x:Name="UpdateBannerDesc" Text="A new Koaxia TTS release is ready on GitHub." Style="{StaticResource KTextMeta}" Foreground="{DynamicResource ThemeInk}"/>
               </StackPanel>
               <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button x:Name="UpdateChannelBtn" Content="ALPHA" Style="{StaticResource KBtnGhost}" Padding="8,0" Margin="0,0,4,0"
                         ToolTip="Current update channel (click to switch between Alpha and Stable)"/>
                 <Button x:Name="UpdateNowBtn" Content="DOWNLOAD UPDATE" Style="{StaticResource KBtnGlass}" Height="28" Padding="12,0" Margin="0,0,4,0"
-                        ToolTip="Download and install the newest True Kafka TTS update from GitHub"/>
+                        ToolTip="Download and install the newest Koaxia TTS update from GitHub"/>
                 <Button x:Name="DismissUpdateBtn" Content="x" Style="{StaticResource KBtnGhost}" Padding="8,0" ToolTip="Dismiss"/>
               </StackPanel>
             </Grid>
@@ -1419,7 +1422,7 @@ $xamlRaw = @'
                   <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
                     <TextBlock Text="Custom pronunciations" Style="{StaticResource KTextHeading}" FontSize="13" Foreground="{DynamicResource ThemeInkHi}"/>
                     <TextBlock Style="{StaticResource KTextBody}" FontSize="11" LineHeight="16" Foreground="{DynamicResource ThemeInk}" Margin="0,4,0,0"
-                               Text="Teach Kafka how to say guild, raid and player names (Louis = Louie) in lexicon.txt. It applies from the next spoken line."/>
+                               Text="Teach Kafka how to say guild, raid and player names (&lt;YourName&gt; = &lt;how it sounds&gt;) in lexicon.txt. It applies from the next spoken line."/>
                   </StackPanel>
                   <Button x:Name="LexiconBtn" Grid.Column="1" Content="EDIT LEXICON" Style="{StaticResource KBtnGlass}" VerticalAlignment="Center"
                           Foreground="{DynamicResource ThemeInkHi}" Background="{DynamicResource ThemeGlassRaised}" BorderBrush="{DynamicResource ThemeEdge}"
@@ -1953,10 +1956,11 @@ function Load-Bitmap([string]$path) {
 # path (e.g. a stethoscope's tubing) to the point, which glows twice a beat (lub-dub) and sends out a ripple.
 # A screen can have alternates, '<id>_alt1', '<id>_alt2', ...: each window picks one of them (or the main one) the
 # first time it shows that screen and keeps it, so the scene changes from one launch to the next (Get-HeroPick).
+# The installer shows the walk ('install'); the downloader the balcony ('download', the app's install_alt1),
+# anchored right so she stands beside the card.
 $script:HeroSpec = @{
-    'download'      = @{ Art = 'kafka_hero_lace_desk.jpg';    Focus = '0.79,0.22'; Rings = '1445 625 275 48 -6 13 1 0.32 4.4; 1465 455 260 45 8 17 -1 0.26 3.6; 1622 650 42 13 -6 10 1 0.45 2.8; 1275 418 42 13 -45 8 -1 0.45 2.8' }
+    'download'      = @{ Art = 'kafka_hero_lace_balcony.jpg'; Focus = '0.77,0.20'; Rings = '1565 540 220 38 -8 16 1 0.30 4.0; 1540 350 215 37 -10 20 -1 0.24 3.4' }
     'install'       = @{ Art = 'kafka_hero_lace_walk.jpg';    Focus = '0.70,0.15'; Rings = '1365 440 340 56 3 14 1 0.32 4.4; 1360 300 210 37 5 18 -1 0.26 3.6; 1478 292 38 11 -20 9 -1 0.45 2.6' }
-    'install_alt1'  = @{ Art = 'kafka_hero_lace_balcony.jpg'; Focus = '0.77,0.20'; Rings = '1565 540 220 38 -8 16 1 0.30 4.0; 1540 350 215 37 -10 20 -1 0.24 3.4' }
     'studio'        = @{ Art = 'kafka_hero_lace_mic.jpg';     Focus = '0.71,0.22'; Rings = '1340 570 320 52 8 13 1 0.32 4.4; 1320 420 260 45 -4 17 -1 0.26 3.6; 1605 445 70 20 -80 9 1 0.45 2.8; 1185 318 46 11 0 6 -1 0.5 2.6' }
     'studio_wow'    = @{ Art = 'kafka_hero_lace_finger.jpg';  Focus = '0.76,0.26'; Rings = '1410 700 390 64 -6 12 1 0.34 4.4; 1400 470 370 60 -2 15 -1 0.28 4.0; 1082 420 46 14 -5 7 1 0.5 2.8' }
     'studio_health' = @{ Art = 'kafka_hero_lace_exam.jpg';    Focus = '0.75,0.21'; Rings = '1450 655 285 50 4 14 1 0.32 4.4; 1455 480 270 46 5 18 -1 0.26 3.6; 1290 378 50 15 10 9 -1 0.45 2.8'; Spot = '1362 462 15; 1428,345 1416,370 1405,388 1394,404 1382,420 1372,438 1365,452' }
@@ -2739,6 +2743,17 @@ function Add-HeroSpin($Target, $Property, $Animation) {
     if ($script:heroAwake) { $Target.BeginAnimation($Property, $Animation) }
 }
 
+function Remove-HeroSpin($Target) {
+    # Takes a screen's endless animation off for good (a progress fill that has settled): stopped now, not begun again
+    if ($null -eq $Target) { return }
+    foreach ($spin in @($script:heroSpins)) {
+        if ([object]::ReferenceEquals($spin[0], $Target)) {
+            [void]$script:heroSpins.Remove($spin)
+            try { $Target.BeginAnimation($spin[1], $null) } catch { }
+        }
+    }
+}
+
 function Update-HeroSheen {
     # The kit's sheen (KSheenLayer) runs while its layer is visible: it shows only while the window can be seen and
     # Windows' animations are on (so the screenshot runs, which turn motion off, stay still)
@@ -2962,7 +2977,7 @@ function Format-EtaText($health) {
 }
 
 function Format-GreetingLine($health) {
-    $who = if ($script:playerName) { $script:playerName } else { 'Louie' }
+    $who = if ($script:playerName) { $script:playerName } else { 'there' }
     if ($null -eq $health) {
         return "Hi $who, the TTS server is not running yet. Click Start above or wait a moment for it to warm up."
     }
@@ -3119,7 +3134,7 @@ function Update-WowAddonDetection {
         $badge.Text = 'INSTALLED'
         Set-ThemeBrush $badge 'Ink' 'ThemeOk'
         $title.Text = 'Addon ready'
-        $desc.Text  = "Spoken Players is installed ($fl). Restart WoW, then pick Kafka in /sp. After you install or update the Voicepack, re-run True Kafka TTS once."
+        $desc.Text  = "Spoken Players is installed ($fl). Restart WoW, then pick Kafka in /sp. After you install or update the Voicepack, re-run Koaxia TTS once."
         $btn.Content = 'ADDON PAGE'
     } elseif ($info.WowFound) {
         $fl = ($info.WowFlavors -join ', ')
@@ -3132,7 +3147,7 @@ function Update-WowAddonDetection {
         $badge.Text = 'ADDON NEEDED'
         Set-ThemeBrush $badge 'Ink' 'ThemeInkMuted'
         $title.Text = 'Install the addon'
-        $desc.Text  = "Install Spoken Players - Chat TTS from CurseForge. Already have it? Go to step 02, and re-run True Kafka TTS after you install or update the Voicepack."
+        $desc.Text  = "Install Spoken Players - Chat TTS from CurseForge. Already have it? Go to step 02, and re-run Koaxia TTS after you install or update the Voicepack."
         $btn.Content = 'CURSEFORGE'
     }
 }
@@ -3442,7 +3457,7 @@ for ($mi = 0; $mi -lt 3; $mi++) {
     }.GetNewClosure())
     (Find-El "ModelDelBtn$capturedIdx").Add_Click({
         $id = $script:modelIds[$capturedIdx]
-        $ans = [Windows.MessageBox]::Show("Delete the downloaded files for '$id' to free disk space?", 'True Kafka TTS', [Windows.MessageBoxButton]::YesNo, [Windows.MessageBoxImage]::Question)
+        $ans = [Windows.MessageBox]::Show("Delete the downloaded files for '$id' to free disk space?", 'Koaxia TTS', [Windows.MessageBoxButton]::YesNo, [Windows.MessageBoxImage]::Question)
         if ($ans -eq [Windows.MessageBoxResult]::Yes) {
             [void](Invoke-ModelApi '/model/delete' $id)
             Update-ModelsPanel
@@ -3829,7 +3844,7 @@ function Format-HfMeta($R) {
 }
 
 function Format-HfNote($R) {
-    if (Get-JsonProp $R 'gated') { return 'Needs a Hugging Face login, so True Kafka TTS cannot download it.' }
+    if (Get-JsonProp $R 'gated') { return 'Needs a Hugging Face login, so Koaxia TTS cannot download it.' }
     switch ("$(Get-JsonProp $R 'runtime_support')") {
         'native_qwen'   { return 'Qwen3-TTS Base: clones Kafka from refs\kafka_ref_clean.wav.' }
         'native_luxtts' { return 'LuxTTS: clones Kafka from refs\kafka_ref_short.wav (4.75 s).' }
@@ -4014,7 +4029,7 @@ function Start-HfDownload([string]$Repo) {
         }
         Set-HfProgress $false 0 '' 'ThemeAccent'
         if (Get-JsonProp $reply 'gated') {
-            $status.Text = 'That model needs a Hugging Face login, so True Kafka TTS cannot download it.'
+            $status.Text = 'That model needs a Hugging Face login, so Koaxia TTS cannot download it.'
             Set-ThemeBrush $status 'Ink' 'ThemeWarn'
         } elseif ($code -eq 409) {
             $status.Text = 'Another download is running. Wait for it, or cancel it, then try again.'
@@ -4048,7 +4063,7 @@ function Request-HfStatus {
         $script:hfWatching = $false
         $errText = "$(Get-JsonProp $reply 'error')"
         if ($errText -like 'gated*') {
-            Set-HfProgress $true 0 'That model needs a Hugging Face login, so True Kafka TTS cannot download it.' 'ThemeWarn'
+            Set-HfProgress $true 0 'That model needs a Hugging Face login, so Koaxia TTS cannot download it.' 'ThemeWarn'
         } elseif ($errText -eq 'cancelled') {
             Set-HfProgress $true 0 'Download cancelled.' 'ThemeInkMuted'
         } elseif ($errText) {
@@ -4316,14 +4331,13 @@ function Send-ChatInput {
 $script:savedBadgeTicks = 0
 # The name as Kafka will say it: one line of at most 24 characters. Curly quotes become a plain apostrophe (the
 # speech command quotes the line in single quotes), and the marks that mean something in a spoken line go:
-# {skull} raid icons, [item] links, <tags> and double quotes. An empty name falls back to Louie.
+# {skull} raid icons, [item] links, <tags> and double quotes. An empty name stays empty (Kafka then says "Hi there").
 function Get-CleanPlayerName([string]$Raw) {
     $val = "$Raw"
     foreach ($q in @(0x2018, 0x2019, 0x201A, 0x201B, 0x00B4, 0x0060)) { $val = $val.Replace([string][char]$q, "'") }
     $val = $val -replace '\{[^}]*\}|\[[^\]]*\]|<[^>]*>', ' ' -replace '[\x00-\x1F\x7F{}\[\]<>"]', '' -replace '\s+', ' '
     $val = $val.Trim()
     if ($val.Length -gt 24) { $val = $val.Substring(0, 24).Trim() }
-    if (-not $val) { $val = 'Louie' }
     return $val
 }
 
@@ -4349,7 +4363,7 @@ function Save-PlayerName {
 })
 (Find-El 'PlayerEditBox').Add_LostFocus({ Save-PlayerName })
 
-(Find-El 'PresetRaidBtn').Add_Click({ Invoke-SpeakLine "Kill {skull} first, then {cross}. $($script:playerName), you tank the adds." })
+(Find-El 'PresetRaidBtn').Add_Click({ Invoke-SpeakLine "Kill {skull} first, then {cross}. Tank, pick up the adds." })
 (Find-El 'PresetItemBtn').Add_Click({ Invoke-SpeakLine 'Did someone say [Thunderfury, Blessed Blade of the Windseeker]?' })
 (Find-El 'PresetPullBtn').Add_Click({ Invoke-SpeakLine 'Pulling in three, two, one. Pop lust on pull!' })
 (Find-El 'PresetWelcomeBtn').Add_Click({ Invoke-SpeakLine "Hey $($script:playerName), ready check is up. Drop a feast when you zone in." })
@@ -4939,7 +4953,7 @@ $pollTimer.Start()
 
 # APP:BEGIN
 # ---- One app: the window and its tray icon --------------------------------------------------------------------
-# True Kafka TTS is one app, like any tray app: X (and Alt+F4) hides the window to the tray; the tray icon opens it
+# Koaxia TTS is one app, like any tray app: X (and Alt+F4) hides the window to the tray; the tray icon opens it
 # (click) or its menu (right-click); Quit in that menu ends the app AND stops the server it started (supervisor,
 # model worker, Piper), leaving app-quit.flag so that nothing starts the voice again until the app is opened
 # (common.ps1). Opening the app starts the server when it is not running, and starts it again if it stops.
@@ -4999,7 +5013,7 @@ function Hide-AppWindow {
     if ($script:trayIcon -and -not $script:trayHintShown -and -not (Get-RegValue 'HKCU:\SOFTWARE\KafkaTTS' 'TrayHintShown')) {
         $script:trayHintShown = $true
         try {
-            $script:trayIcon.ShowBalloonTip(6000, 'True Kafka TTS is still running',
+            $script:trayIcon.ShowBalloonTip(6000, 'Koaxia TTS is still running',
                 "Kafka's voice keeps working in WoW. Click the tray icon to open the app; right-click it to quit.",
                 [Windows.Forms.ToolTipIcon]::None)
             if (-not (Test-Path 'HKCU:\SOFTWARE\KafkaTTS')) { New-Item -Path 'HKCU:\SOFTWARE\KafkaTTS' -Force | Out-Null }
@@ -5036,7 +5050,7 @@ function Get-TrayTip {
         'red'   { if ($null -eq $script:lastHealth) { 'the TTS server is off' } else { 'the voice has a problem' } }
         default { 'checking' }
     }
-    $tip = "True Kafka TTS: $state"
+    $tip = "Koaxia TTS: $state"
     if ($tip.Length -gt 63) { $tip = $tip.Substring(0, 63) }
     return $tip
 }
@@ -5082,7 +5096,7 @@ function Invoke-TrayUnload {
 function Confirm-QuitWhileWow {
     # One question, with "Don't ask again": quitting while WoW runs leaves WoW on its backup voice
     $dlg = New-Object Windows.Window
-    $dlg.Title = 'Quit True Kafka TTS'
+    $dlg.Title = 'Quit Koaxia TTS'
     $dlg.WindowStyle = [Windows.WindowStyle]::None
     $dlg.AllowsTransparency = $true
     $dlg.Background = [Windows.Media.Brushes]::Transparent
@@ -5104,7 +5118,7 @@ function Confirm-QuitWhileWow {
     $title.Text = 'World of Warcraft is running'
     $title.Style = $window.Resources['KTextHeading']
     $body = New-Object Windows.Controls.TextBlock
-    $body.Text = "Quitting True Kafka TTS stops Kafka's voice. WoW speaks with the backup Windows voice until you open True Kafka TTS again."
+    $body.Text = "Quitting Koaxia TTS stops Kafka's voice. WoW speaks with the backup Windows voice until you open Koaxia TTS again."
     $body.Style = $window.Resources['KTextBody']
     $body.TextWrapping = [Windows.TextWrapping]::Wrap
     $body.Margin = New-Object Windows.Thickness(0, 8, 0, 12)
@@ -5206,7 +5220,7 @@ function New-TrayRule {
 
 function New-TrayMenu {
     $m = New-Object Windows.Window
-    $m.Title = 'True Kafka TTS'
+    $m.Title = 'Koaxia TTS'
     $m.WindowStyle = [Windows.WindowStyle]::None
     $m.AllowsTransparency = $true
     $m.Background = [Windows.Media.Brushes]::Transparent
@@ -5247,7 +5261,7 @@ function New-TrayMenu {
     [void]$stack.Children.Add($status)
     [void]$stack.Children.Add((New-TrayRule))
 
-    [void]$stack.Children.Add((New-TrayMenuItem 'Open True Kafka TTS' { Show-AppWindow } $true))
+    [void]$stack.Children.Add((New-TrayMenuItem 'Open Koaxia TTS' { Show-AppWindow } $true))
     [void]$stack.Children.Add((New-TrayMenuItem 'Test voice' {
         $script:trayMenu.Hide()
         $cmd = Join-Path $AppRoot 'Test Kafka Voice.cmd'
@@ -5272,7 +5286,7 @@ function New-TrayMenu {
         if (Test-Path -LiteralPath $logs) { Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList "`"$logs`"" }
     }))
     [void]$stack.Children.Add((New-TrayRule))
-    [void]$stack.Children.Add((New-TrayMenuItem 'Quit True Kafka TTS' { Invoke-AppQuit }))
+    [void]$stack.Children.Add((New-TrayMenuItem 'Quit Koaxia TTS' { Invoke-AppQuit }))
 
     $card.Child = $stack
     $m.Content = $card
@@ -5289,7 +5303,7 @@ function Show-TrayMenu {
     if (-not $script:trayMenu) { $script:trayMenu = New-TrayMenu }
     $m = $script:trayMenu
     $name = Format-KitVersion (Get-StudioKitTag)
-    $script:trayParts.Head.Text = if ($name) { "TRUE KAFKA TTS  $([char]0x00B7)  $($name.ToUpper())" } else { 'TRUE KAFKA TTS' }
+    $script:trayParts.Head.Text = if ($name) { "KOAXIA TTS  $([char]0x00B7)  $($name.ToUpper())" } else { 'KOAXIA TTS' }
     $script:trayParts.Line.Text = (Find-El 'StateLineText').Text
     $script:trayParts.Dot.Fill = (Find-El 'StateDot').Fill
     $script:trayParts.Server.Content.Text = if ($null -ne $script:lastHealth) { 'Restart server' } else { 'Start server' }
@@ -5319,7 +5333,7 @@ function New-AppTrayIcon {
         $icon = New-Object Windows.Forms.NotifyIcon
         $img = Get-TrayImage 'grey'
         if ($img) { $icon.Icon = $img }
-        $icon.Text = 'True Kafka TTS'
+        $icon.Text = 'Koaxia TTS'
         $icon.Add_MouseClick({
             param($sender, $e)
             # An error here would end the app's message loop: it goes to app.log instead
@@ -5390,7 +5404,7 @@ if ($script:appOwnsServer) {
     # Opening the app asks for the voice: a Quit before no longer keeps it down, and a server that is not
     # running is started now (Update-TrayState starts it again if it stops while the app is open)
     Clear-AppQuitFlag
-    Write-AppLog "True Kafka TTS opened$(if ($StartMinimized) { ' in the tray' }) (pid $PID)"
+    Write-AppLog "Koaxia TTS opened$(if ($StartMinimized) { ' in the tray' }) (pid $PID)"
     if ($null -eq $script:lastHealth) { Start-AppServer 'the app opened' }
 }
 Update-TrayState

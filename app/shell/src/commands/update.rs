@@ -8,14 +8,20 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use kafka_app_core::update::{self, Banner, Channel, UpdateView};
-use kafka_app_core::{paths, version};
+use kafka_app_core::{kit_progress, paths, version};
 use serde::Serialize;
 use serde_json::Value;
 use tauri::State;
 
 use crate::host::{self, HostState, lock};
 
-super::area_commands![update_info, set_update_channel, check_updates, download_update];
+super::area_commands![
+    update_info,
+    set_update_channel,
+    check_updates,
+    download_update,
+    update_progress
+];
 
 /// A check this recent is answered from its result: a manual check right after one on its own (or two
 /// windows of the page asking at once) makes one request to GitHub, not two.
@@ -109,17 +115,48 @@ fn releases() -> Result<Value, String> {
     answer
 }
 
-/// Download update: Windows PowerShell runs get-kafka.ps1 in its own window (the channel and
-/// `KAFKA_KIT_PAUSE` set), as the WPF app's button does. Its installer closes this app before it replaces
-/// the files.
+/// Download update. With `InstallerEngine` `rust` (R3) the app downloads and checks the kit itself and starts
+/// the kit's own exe elevated with `--install`: no PowerShell. Otherwise (the default until the owner's live
+/// check) Windows PowerShell runs get-kafka.ps1 in its own window (the channel and `KAFKA_KIT_PAUSE` set), as the
+/// WPF app's button does. Either installer closes this app before it replaces the files.
 #[tauri::command(async)]
 fn download_update() -> Result<(), String> {
     let channel = sys::channel();
+    if sys::rust_installer() {
+        // One download at a time, whatever the page thinks (a reload resets its own flag)
+        static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if RUNNING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            return Err("an update is already downloading".into());
+        }
+        host::log(&format!(
+            "download update: the Rust installer on the {} channel",
+            channel.as_str()
+        ));
+        std::thread::spawn(move || {
+            if let Err(e) = sys::run_rust_update(channel) {
+                host::log(&format!("download update stopped: {e}"));
+            }
+            RUNNING.store(false, std::sync::atomic::Ordering::Release);
+        });
+        return Ok(());
+    }
     host::log(&format!(
         "download update: get-kafka.ps1 on the {} channel",
         channel.as_str()
     ));
     sys::run_update(channel).map_err(|e| format!("the update did not start: {e}"))
+}
+
+/// How far the update download is, for the banner's liquid bar: get-kafka.ps1's own progress file for its
+/// download screen (`<kit dir>\ui\progress.json`), read-only (`kafka_app_core::kit_progress`). None until a
+/// download has written one. The page asks only while a download it started runs and the window can be seen.
+#[tauri::command(async)]
+fn update_progress() -> Option<kit_progress::KitProgress> {
+    let path = kit_progress::progress_file(
+        std::env::var_os("KAFKA_KIT_DIR").as_deref(),
+        std::env::var_os("LOCALAPPDATA").as_deref(),
+    )?;
+    kit_progress::read_progress(&path)
 }
 
 #[cfg(windows)]
@@ -135,6 +172,15 @@ mod sys {
 
     pub fn set_channel(channel: Channel) -> std::io::Result<()> {
         settings::set_update_channel(channel)
+    }
+
+    /// `InstallerEngine` says `rust`.
+    pub fn rust_installer() -> bool {
+        settings::installer_engine() == kafka_app_core::install::options::Engine::Rust
+    }
+
+    pub fn run_rust_update(channel: Channel) -> std::io::Result<()> {
+        kafka_app_core::win::install::fetch::run_update(channel)
     }
 
     /// Windows PowerShell by its full path (never whatever `powershell.exe` the PATH finds first), in a
@@ -165,6 +211,14 @@ mod sys {
 
     pub fn set_channel(_: Channel) -> std::io::Result<()> {
         Ok(())
+    }
+
+    pub fn rust_installer() -> bool {
+        false
+    }
+
+    pub fn run_rust_update(_: Channel) -> std::io::Result<()> {
+        Err(std::io::Error::other("updates run on Windows"))
     }
 
     pub fn run_update(_: Channel) -> std::io::Result<()> {

@@ -35,7 +35,7 @@ async function hostRestart() {
 log.trayRestart = hostRestart;
 
 const APP_INFO = {
-  name: 'True Kafka TTS',
+  name: 'Koaxia TTS',
   author: 'TJX',
   github: 'https://github.com/T-J-X/True-Kafka-TTS',
   app_version: '0.1.0',
@@ -46,7 +46,7 @@ const APP_INFO = {
 };
 
 // The registry as the preview has it.
-const registry = { playerName: 'Arthas', voiceName: 'Spoken Players Kafka', tokenKey: 'SpokenPlayers_kafka' };
+const registry = { playerName: '', voiceName: 'Spoken Players Kafka', tokenKey: 'SpokenPlayers_kafka' };
 
 // What the footer says in each state (what core's bridge_summary reads from bridge.log).
 const BRIDGE = {
@@ -58,6 +58,7 @@ const BRIDGE = {
 
 // The update channel as the preview has it (HKCU UpdateChannel).
 let updateChannel = 'alpha';
+let downloadStarted = 0;   // when the preview's Download update was pressed (update_progress)
 function updateInfo() {
   const title = updateChannel === 'stable' ? 'Stable' : 'Alpha';
   return {
@@ -72,7 +73,7 @@ function updateInfo() {
 const ADDON = {
   installed: {
     badge: 'INSTALLED', tone: 'ok', title: 'Addon ready', button: 'ADDON PAGE',
-    text: 'Spoken Players is installed (retail, classic). Restart WoW, then pick Kafka in /sp. After you install or update the Voicepack, re-run the True Kafka TTS installer once.',
+    text: 'Spoken Players is installed (retail, classic). Restart WoW, then pick Kafka in /sp. After you install or update the Voicepack, re-run the Koaxia TTS installer once.',
   },
   wow: {
     badge: 'ADDON MISSING', tone: 'warn', title: 'Install the addon', button: 'INSTALL ADDON',
@@ -80,7 +81,7 @@ const ADDON = {
   },
   none: {
     badge: 'ADDON NEEDED', tone: 'muted', title: 'Install the addon', button: 'CURSEFORGE',
-    text: 'Install Spoken Players - Chat TTS from CurseForge. Already have it? Go to step 02, and re-run True Kafka TTS after you install or update the Voicepack.',
+    text: 'Install Spoken Players - Chat TTS from CurseForge. Already have it? Go to step 02, and re-run the Koaxia TTS installer once after you install or update the Voicepack.',
   },
 };
 const WOW_FOUND = {
@@ -133,6 +134,18 @@ const CHECKS = {
 const modelsData = fetch(new URL('./models.json', import.meta.url)).then((r) => r.json());
 const models = async () => (await modelsData).answers[state];
 const pick = (map, key) => (key in map ? map[key] : Object.values(map)[0]);
+// The host's refusals while only the kit's voices are allowed: the panel says so (hf_locked), and a card outside
+// the kit is locked.
+async function refuseHf() {
+  const tip = (await models()).models_panel.hf_locked;
+  if (tip) throw new Error(tip);
+}
+async function refuseOutsideKit(id) {
+  const panel = (await models()).models_panel;
+  const card = panel.cards.find((c) => c.id === id);
+  if (panel.hf_locked && card && card.locked) throw new Error(panel.hf_locked);
+}
+
 const hfMock = { repo: null, cancelled: false, reads: 0, panel: null };   // what a preview's clicks changed
 
 // Server routes: 'METHOD /path' -> (body, query) => body. Missing: the call throws.
@@ -232,14 +245,14 @@ const ANSWERS = {
     const s = (await healthData).states[state];
     const online = state !== 'offline';
     const items = [
-      ['open', 'Open True Kafka TTS'], ['test_voice', 'Test voice'],
-      ['server', online ? 'Restart server' : 'Start server'], ['free_vram', 'Free VRAM now'],
+      ['open', 'Open Koaxia TTS'], ['test_voice', 'Test voice'],
+      ['server', online ? 'Restart TTS server' : 'Start TTS server'], ['free_vram', 'Free VRAM now'],
       ['check_updates', 'Check for updates'], ['doctor', 'Run Kafka Doctor'], ['logs', 'Open logs folder'],
-      ['quit', 'Quit True Kafka TTS'],
+      ['quit', 'Quit Koaxia TTS'],
     ].map(([id, label]) => ({ id, label, strong: id === 'open', rule_before: id === 'quit' }));
     return {
       mode: params.get('mode') === 'confirm' ? 'confirm' : 'menu',
-      header: `TRUE KAFKA TTS  \u00B7  ${APP_INFO.kit_version.toUpperCase()}`,
+      header: `KOAXIA TTS  \u00B7  ${APP_INFO.kit_version.toUpperCase()}`,
       colour: s.status.colour,
       state_line: s.status.state_line,
       items,
@@ -313,7 +326,28 @@ const ANSWERS = {
   },
   download_update() {
     log.windowActions.push('download_update');
+    downloadStarted = Date.now();
     return null;
+  },
+  // get-kafka.ps1's progress file as kafka_app_core::kit_progress reads it: none until Download update, then
+  // a kit download that runs through its stages over about 30 seconds (the same in every server state: the
+  // download does not need the TTS server).
+  update_progress() {
+    if (!downloadStarted) return null;
+    const t = (Date.now() - downloadStarted) / 1000;
+    const total = 3_330_000_000;
+    const at = (stage, label, percent, extra = {}) => ({
+      percent, stage, label, bytes: null, done: false, failed: false, closed: false, current: false, updated_ms: Date.now(), ...extra,
+    });
+    if (t < 2) return at(1, 'Connecting', 2);
+    if (t < 22) {
+      const done = Math.round(total * Math.min(1, (t - 2) / 20));
+      return at(2, 'Downloading', 5 + 70 * (done / total), { bytes: [done, total] });
+    }
+    if (t < 25) return at(3, 'Joining the parts', 76);
+    if (t < 28) return at(4, 'Verifying', 86);
+    if (t < 30) return at(5, 'Unpacking', 92);
+    return at(5, 'Ready to install', 100, { done: true });
   },
   open_guide: () => null,
 
@@ -338,6 +372,7 @@ const ANSWERS = {
   // The cards stay as a Use or a Remove left them (the server's list after it), as the server's would.
   models_panel: async () => hfMock.panel || (await models()).models_panel,
   async model_use({ id }) {
+    await refuseOutsideKit(id);
     const answer = pick((await models()).model_use, id);
     if (answer.panel) hfMock.panel = answer.panel;
     return answer;
@@ -352,9 +387,14 @@ const ANSWERS = {
   set_idle_unload: async ({ minutes }) => pick((await models()).set_idle_unload, String(minutes)),
   free_vram: async () => (await models()).free_vram,
   hardware_line: async () => (await models()).hardware_line,
-  hf_search: async () => (await models()).hf_search,
+  // Only the kit's voices (0.13.1): as the host, these refuse with the hint the cards and the search show.
+  async hf_search() {
+    await refuseHf();
+    return (await models()).hf_search;
+  },
   hf_view: async () => (await models()).hf_search.view,
   async hf_download({ repo }) {
+    await refuseHf();
     const a = await models();
     const answer = pick(a.hf_download, repo);
     if (answer.downloading) Object.assign(hfMock, { repo: Object.keys(a.hf_done)[0], cancelled: false, reads: 0 });
@@ -373,7 +413,10 @@ const ANSWERS = {
     hfMock.cancelled = Boolean(hfMock.repo);
     return { cancelled: hfMock.cancelled };
   },
-  hf_use: async ({ id }) => pick((await models()).hf_use, id),
+  async hf_use({ id }) {
+    await refuseOutsideKit(id);
+    return pick((await models()).hf_use, id);
+  },
   system_stats: async () => (await models()).system_stats,
   system_stats_pause: () => null,
 };

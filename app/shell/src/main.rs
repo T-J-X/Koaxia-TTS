@@ -1,4 +1,5 @@
-//! True Kafka TTS: the app window (Tauri 2 over WebView2), its tray, and the host of the voice server.
+//! Koaxia TTS: the app window (Tauri 2 over WebView2), its tray, the host of the voice server, and (R3) the
+//! installer (`--install`, `--uninstall`).
 
 // No console window in a release build.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
@@ -10,6 +11,18 @@ mod smoke;
 mod tray;
 
 fn main() {
+    // `--install ...` / `--uninstall ...` (R3): the installer, elevated, with a console of its own; first, before
+    // anything loads or claims the single instance.
+    #[cfg(windows)]
+    {
+        let args: Vec<String> = std::env::args_os()
+            .skip(1)
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        if let Some(code) = kafka_app_core::win::install::main(&args) {
+            std::process::exit(code);
+        }
+    }
     // `--server ...`: the voice server (the supervisor in Rust), headless: no window, no tray, no single-app
     // claim. The port is the single instance (a second one cannot listen and exits).
     if std::env::args_os()
@@ -55,7 +68,7 @@ fn main() {
             )
         })
         .build(context())
-        .expect("True Kafka TTS could not start its window")
+        .expect("Koaxia TTS could not start its window")
         .run(|app, event| {
             // The window closed at rest (and no tray menu open) is the last window, but the app lives on in the
             // tray. Only Quit, the installer's close and the smoke test end it (they exit with a code).
