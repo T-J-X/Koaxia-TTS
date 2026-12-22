@@ -1,15 +1,19 @@
-//! The installer's command line: `Koaxia TTS.exe --install --kit <dir> [options]` and `Koaxia TTS.exe
-//! --uninstall [--keep-files]`, and the setting that chooses which installer runs (`InstallerEngine`). The
-//! options are install.ps1's parameters; every value that comes from outside is cleaned as
-//! `New-InstallerStartInfo` cleans it (no quote, no switch-like start).
+//! The installer's command line: `Koaxia TTS.exe --install --kit <dir> [options]`, `Koaxia TTS.exe
+//! --uninstall [--keep-files]` and `Koaxia TTS.exe --update [--channel <c>] [--owner <pid>]`, and the setting that
+//! chooses which installer runs (`InstallerEngine`). `--install`'s options are install.ps1's parameters; every value
+//! that comes from outside is cleaned as `New-InstallerStartInfo` cleans it (no quote, no switch-like start).
 
 use super::names::DEFAULT_VOICE_NAME;
 use super::rules::clean_arg;
+use crate::update::Channel;
 
 /// The argument that runs the exe as the installer (elevated).
 pub const INSTALL_ARG: &str = "--install";
 /// The argument that runs the exe as the uninstaller (elevated).
 pub const UNINSTALL_ARG: &str = "--uninstall";
+/// The argument that runs the exe as the updater (elevated): it downloads and checks the newest kit in a folder only
+/// administrators can change, then starts that kit's installer.
+pub const UPDATE_ARG: &str = "--update";
 /// A test build's single step (`--install-step <step> ...`, the `test-hooks` feature only).
 pub const STEP_ARG: &str = "--install-step";
 /// Exit codes: done, failed, the player cancelled before anything changed.
@@ -67,6 +71,8 @@ pub struct InstallOptions {
     pub no_task: bool,
     /// No questions (the update, CI).
     pub yes: bool,
+    /// Nobody watches (`--yes` itself, not the update's `--fast-update`): a stop does not wait for Enter.
+    pub unattended: bool,
     /// Do not start the server and speak the test line at the end.
     pub no_voice_test: bool,
     /// Do not open the app at the end (tests).
@@ -91,6 +97,7 @@ impl Default for InstallOptions {
             standard: false,
             no_task: false,
             yes: false,
+            unattended: false,
             no_voice_test: false,
             no_launch: false,
         }
@@ -105,15 +112,53 @@ pub struct UninstallOptions {
     pub yes: bool,
 }
 
+/// `--update`'s options. It runs as administrator and any program can start it, so there is nothing here that says
+/// what to download or where it comes from: only the channel, and the app it stops with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UpdateOptions {
+    pub channel: Channel,
+    /// The app that asked: when it closes before the installer starts, the download stops (what came down is kept).
+    pub owner: Option<u32>,
+}
+
 /// What the command line asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Install(Box<InstallOptions>),
     Uninstall(UninstallOptions),
+    Update(UpdateOptions),
 }
 
-/// Reads `--install ...` or `--uninstall ...` (the first argument after the exe). `Ok(None)` when it is neither
-/// (the app itself runs); `Err` names what is wrong.
+/// The arguments the app starts the updater with (`owner`: its own process id).
+pub fn update_params(channel: Channel, owner: u32) -> String {
+    format!("{UPDATE_ARG} --channel {} --owner {owner}", channel.as_str())
+}
+
+fn parse_update(rest: &[String]) -> Result<UpdateOptions, String> {
+    let mut o = UpdateOptions {
+        channel: Channel::Alpha,
+        owner: None,
+    };
+    let mut args = rest.iter();
+    while let Some(a) = args.next() {
+        let value = args.next().map(String::as_str);
+        match (a.as_str(), value) {
+            ("--channel", Some("alpha")) => o.channel = Channel::Alpha,
+            ("--channel", Some("stable")) => o.channel = Channel::Stable,
+            ("--owner", Some(v)) => {
+                let pid = v.parse().ok().filter(|p| *p > 0);
+                o.owner = Some(pid.ok_or_else(|| format!("--owner {v} is not a process id"))?);
+            }
+            ("--channel", v) => return Err(format!("--channel is alpha or stable, not {}", v.unwrap_or("nothing"))),
+            ("--owner", None) => return Err("--owner needs a value".into()),
+            (other, _) => return Err(format!("{UPDATE_ARG} does not take {other}")),
+        }
+    }
+    Ok(o)
+}
+
+/// Reads `--install ...`, `--uninstall ...` or `--update ...` (the first argument after the exe). `Ok(None)` when it
+/// is none of them (the app itself runs); `Err` names what is wrong.
 pub fn parse<I, S>(args: I) -> Result<Option<Command>, String>
 where
     I: IntoIterator<Item = S>,
@@ -132,6 +177,9 @@ where
             }
         }
         return Ok(Some(Command::Uninstall(o)));
+    }
+    if first == UPDATE_ARG {
+        return parse_update(rest).map(|o| Some(Command::Update(o)));
     }
     if first != INSTALL_ARG {
         return Ok(None);
@@ -188,7 +236,10 @@ where
             "--skip-python" => o.skip_python = true,
             "--standard" => o.standard = true,
             "--no-task" => o.no_task = true,
-            "--yes" => o.yes = true,
+            "--yes" => {
+                o.yes = true;
+                o.unattended = true;
+            }
             "--no-voice-test" => o.no_voice_test = true,
             "--no-launch" => o.no_launch = true,
             other => return Err(format!("--install does not take {other}")),
@@ -230,6 +281,67 @@ mod tests {
         assert_eq!(o.voice_name, "Spoken Players Kafka");
         assert_eq!(o.player_name, None);
         assert_eq!(o.port, 41729);
+    }
+
+    #[test]
+    fn a_stopped_update_stays_on_screen_unless_nobody_is_there() {
+        // The app's update asks nothing, but someone pressed the button: a stop must stay readable
+        let of = |extra: &[&str]| {
+            let mut a = vec!["--install", "--kit", "k"];
+            a.extend_from_slice(extra);
+            match parse(a).unwrap() {
+                Some(Command::Install(o)) => o,
+                other => panic!("{other:?}"),
+            }
+        };
+        let update = of(&["--fast-update"]);
+        assert!(update.yes && !update.unattended);
+        // --yes is for a run nobody watches (get-kafka.ps1's own tests, CI)
+        assert!(of(&["--yes"]).unattended);
+        assert!(of(&["--fast-update", "--yes"]).unattended);
+        assert!(!of(&[]).unattended);
+    }
+
+    #[test]
+    fn update_options() {
+        use crate::update::Channel;
+        assert_eq!(
+            parse(["--update", "--channel", "stable", "--owner", "4321"]).unwrap(),
+            Some(Command::Update(UpdateOptions {
+                channel: Channel::Stable,
+                owner: Some(4321)
+            }))
+        );
+        assert_eq!(
+            parse(["--update"]).unwrap(),
+            Some(Command::Update(UpdateOptions {
+                channel: Channel::Alpha,
+                owner: None
+            }))
+        );
+        // It runs as administrator and any program can start it: nothing that says where to download from, or what
+        for bad in ["--kit", "--from", "--tag", "--url", "x"] {
+            assert!(parse(["--update", bad, "C:\\x"]).is_err(), "{bad}");
+        }
+        assert!(parse(["--update", "--channel", "beta"]).is_err());
+        assert!(parse(["--update", "--owner", "0"]).is_err());
+        assert!(parse(["--update", "--owner", "1 --kit x"]).is_err());
+    }
+
+    #[test]
+    fn the_app_and_the_updater_agree_on_the_command_line() {
+        use crate::update::Channel;
+        for channel in [Channel::Alpha, Channel::Stable] {
+            let line = update_params(channel, 77);
+            let args: Vec<&str> = line.split(' ').collect();
+            assert_eq!(
+                parse(args).unwrap(),
+                Some(Command::Update(UpdateOptions {
+                    channel,
+                    owner: Some(77)
+                }))
+            );
+        }
     }
 
     #[test]

@@ -70,10 +70,101 @@ fn is_part(name: &str) -> bool {
         .is_some_and(|(stem, n)| n.len() == 3 && n.bytes().all(|b| b.is_ascii_digit()) && stem.ends_with(".zip"))
 }
 
-/// The download for `release` (`fast`: the PC can take the fast update). `Err` says why there is none.
-pub fn plan(release: &Value, fast: bool) -> Result<Plan, String> {
-    let all = assets(release);
+/// A name that can be a file or folder in the download folder and nothing else: letters, digits, `.`, `_`, `-` and
+/// `+`, not starting with a dot.
+fn plain_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'+'))
+}
+
+/// Whether `url` is a file of release `tag` in this repository. The updater runs as administrator: it downloads
+/// nothing from anywhere else, whatever the releases list says.
+pub fn own_repo(tag: &str, url: &str) -> bool {
+    url.strip_prefix(crate::GITHUB_URL)
+        .and_then(|rest| rest.strip_prefix("/releases/download/"))
+        .and_then(|rest| rest.strip_prefix(tag))
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_some_and(plain_name)
+}
+
+const GB: u64 = 1 << 30;
+
+/// The free space a full kit's update needs on the disk it downloads to, in bytes (get-kafka.ps1 step 3): what of the
+/// `zip` is still to come (`have` is there already), the unpacked kit (1.05 times the zip when nothing says), 1 GB to
+/// spare, and `install`: what the installer itself asks for when the install folder is on the same disk (else it would
+/// stop after the whole download).
+pub fn space_needed(zip: u64, have: u64, unpacked: Option<u64>, install: Option<u64>) -> u64 {
+    zip.saturating_sub(have) + unpacked.unwrap_or(zip / 100 * 105) + GB + install.unwrap_or(0)
+}
+
+/// Why there is not enough room (`None`: there is).
+pub fn no_room(free: u64, need: u64, drive: &str) -> Option<String> {
+    (free < need).then(|| {
+        format!(
+            "not enough room on {drive}: the update needs about {} GB free and there is {} GB. Empty the Recycle Bin or delete what you do not need, then try again: it carries on where it stopped",
+            need.div_ceil(GB),
+            free / GB
+        )
+    })
+}
+
+/// A kit that was downloaded, checked and unpacked, remembered (`unpacked.json`) until its install has finished: a
+/// stop after the download costs no second one (get-kafka.ps1's `unpacked-<tag>.txt`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unpacked {
+    pub tag: String,
+    /// The kit's folder in `kit\`.
+    pub folder: String,
+    /// It is the fast update's archive, not the full kit.
+    pub fast: bool,
+}
+
+impl Unpacked {
+    pub fn text(&self) -> String {
+        serde_json::json!({ "tag": self.tag, "folder": self.folder, "fast": self.fast }).to_string()
+    }
+
+    pub fn read(text: &str) -> Option<Unpacked> {
+        let v: Value = serde_json::from_str(text).ok()?;
+        let word = |key: &str| v.get(key)?.as_str().filter(|s| plain_name(s)).map(str::to_string);
+        Some(Unpacked {
+            tag: word("tag")?,
+            folder: word("folder")?,
+            fast: v.get("fast")?.as_bool()?,
+        })
+    }
+}
+
+/// The download folders of other kits among `names`.
+pub fn stale_downloads<'a>(names: impl IntoIterator<Item = &'a str>, tag: &str) -> Vec<&'a str> {
+    names
+        .into_iter()
+        .filter(|n| n.strip_prefix("download-").is_some_and(|t| t != tag))
+        .collect()
+}
+
+/// What an HTTP status that is not 200 means for the player (0: no answer at all).
+pub fn refusal(status: u16) -> Option<String> {
+    match status {
+        200 => None,
+        0 => Some("could not reach GitHub: check the internet connection and try again".into()),
+        403 | 429 => Some(
+            "GitHub refused to answer (too many tries from this network in the last hour): wait an hour and try again"
+                .into(),
+        ),
+        other => Some(format!("GitHub answered {other}: try again in a few minutes")),
+    }
+}
+
+/// The download for `release` (`fast`: the PC can take the fast update). Only files with a plain name whose address
+/// passes `ours` count ([`own_repo`]). `Err` says why there is no download.
+pub fn plan(release: &Value, fast: bool, ours: impl Fn(&str, &str) -> bool) -> Result<Plan, String> {
     let tag = release.get("tag_name").and_then(Value::as_str).unwrap_or("?");
+    let mut all = assets(release);
+    all.retain(|a| plain_name(&a.name) && ours(tag, &a.url));
     if fast {
         let zip = all.iter().find(|a| a.name == UPDATE_ZIP);
         let sha = all.iter().find(|a| a.name == UPDATE_SHA);
@@ -190,6 +281,11 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// The tests' own addresses.
+    fn anywhere(_tag: &str, _url: &str) -> bool {
+        true
+    }
+
     fn rel() -> Value {
         json!({ "tag_name": "kit-v0.14.0", "assets": [
             { "name": "KafkaTTS_0.14.0.zip.002", "browser_download_url": "https://x/2", "size": 5 },
@@ -202,7 +298,7 @@ mod tests {
 
     #[test]
     fn fast_when_the_pc_can_and_the_release_has_both_files() {
-        let p = plan(&rel(), true).unwrap();
+        let p = plan(&rel(), true, anywhere).unwrap();
         assert_eq!(
             p,
             Plan::Fast {
@@ -223,7 +319,7 @@ mod tests {
             zip_name,
             zip_size,
             hashes,
-        } = plan(&rel(), false).unwrap()
+        } = plan(&rel(), false, anywhere).unwrap()
         else {
             panic!()
         };
@@ -241,14 +337,91 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .retain(|a| a["name"] != "KafkaTTS_update.zip.sha256");
-        assert!(matches!(plan(&r, true).unwrap(), Plan::Full { .. }));
+        assert!(matches!(plan(&r, true, anywhere).unwrap(), Plan::Full { .. }));
         r["assets"].as_array_mut().unwrap().retain(|a| a["name"] != "kit.json");
-        assert!(plan(&r, false).unwrap_err().contains("no SHA-256"));
+        assert!(plan(&r, false, anywhere).unwrap_err().contains("no SHA-256"));
         assert!(
-            plan(&json!({ "tag_name": "t", "assets": [] }), false)
+            plan(&json!({ "tag_name": "t", "assets": [] }), false, anywhere)
                 .unwrap_err()
                 .contains("no parts")
         );
+    }
+
+    /// GitHub's list is trusted for what it says, not for where it sends the elevated updater: a file has a plain name
+    /// (it becomes a path) and comes from this repository's own release.
+    #[test]
+    fn only_this_repositorys_own_files_with_plain_names_count() {
+        let own = "https://github.com/T-J-X/True-Kafka-TTS/releases/download/kit-v0.14.0/";
+        let of = |name: &str, url: &str| {
+            json!({ "tag_name": "kit-v0.14.0", "assets": [
+                { "name": name, "browser_download_url": url, "size": 5 },
+                { "name": "kit.json", "browser_download_url": format!("{own}kit.json"), "size": 1 },
+            ]})
+        };
+        let good = of("K_0.14.0.zip.001", &format!("{own}K_0.14.0.zip.001"));
+        assert!(plan(&good, false, own_repo).is_ok());
+        for (name, url) in [
+            (r"..\K.zip.001", format!("{own}K.zip.001")),
+            ("a/K.zip.001", format!("{own}K.zip.001")),
+            ("K.zip.001", "https://example.org/K.zip.001".to_string()),
+            ("K.zip.001", "http://github.com/T-J-X/True-Kafka-TTS/releases/download/kit-v0.14.0/K.zip.001".to_string()),
+            ("K.zip.001", "https://github.com/T-J-X/Other/releases/download/kit-v0.14.0/K.zip.001".to_string()),
+            ("K.zip.001", "https://github.com/T-J-X/True-Kafka-TTS/releases/download/kit-v0.1.0/K.zip.001".to_string()),
+        ] {
+            let why = plan(&of(name, &url), false, own_repo).unwrap_err();
+            assert!(why.contains("no parts"), "{name} from {url}: {why}");
+        }
+    }
+
+    #[test]
+    fn room_for_a_download_counts_what_is_there_and_what_the_install_needs() {
+        const GB: u64 = 1 << 30;
+        // The PowerShell's sum: what is still to come, the unpacked kit, 1 GB to spare
+        assert_eq!(space_needed(7 * GB, 2 * GB, Some(14 * GB), None), 5 * GB + 14 * GB + GB);
+        // Nothing says the unpacked size: 1.05 times the zip
+        assert_eq!(space_needed(100 * GB, 0, None, None), 100 * GB + 105 * GB + GB);
+        // All of it is there already (more, even: never below nothing)
+        assert_eq!(space_needed(7 * GB, 9 * GB, Some(14 * GB), None), 14 * GB + GB);
+        // The install folder is on the same disk: its own need comes on top, or the installer stops after the download
+        assert_eq!(space_needed(7 * GB, 7 * GB, Some(14 * GB), Some(7 * GB)), 22 * GB);
+        assert_eq!(no_room(30 * GB, 22 * GB, "C:"), None);
+        let why = no_room(10 * GB, 22 * GB, "C:").unwrap();
+        assert!(why.contains("22 GB") && why.contains("10 GB") && why.contains("C:"), "{why}");
+    }
+
+    #[test]
+    fn an_unpacked_kit_is_remembered_and_only_a_plain_one_believed() {
+        let k = Unpacked {
+            tag: "kit-v0.14.0".into(),
+            folder: "KafkaTTS_0.14.0".into(),
+            fast: false,
+        };
+        assert_eq!(Unpacked::read(&k.text()), Some(k.clone()));
+        let fast = Unpacked { fast: true, ..k };
+        assert_eq!(Unpacked::read(&fast.text()), Some(fast));
+        for bad in ["", "{}", "not json", r#"{"tag":"","folder":"K","fast":true}"#] {
+            assert_eq!(Unpacked::read(bad), None, "{bad}");
+        }
+        for folder in ["", "..", r"a\b", "a/b", "C:"] {
+            let text = json!({ "tag": "kit-v0.14.0", "folder": folder, "fast": true }).to_string();
+            assert_eq!(Unpacked::read(&text), None, "{folder}");
+        }
+    }
+
+    #[test]
+    fn older_downloads_go_and_this_ones_stays() {
+        let names = ["download-kit-v0.13.4", "download-kit-v0.14.0", "kit", "kit.new", "ui", "notes"];
+        assert_eq!(stale_downloads(names, "kit-v0.14.0"), vec!["download-kit-v0.13.4"]);
+        assert!(stale_downloads(["ui"], "kit-v0.14.0").is_empty());
+    }
+
+    #[test]
+    fn githubs_refusals_say_what_to_do() {
+        assert_eq!(refusal(200), None);
+        assert!(refusal(403).unwrap().contains("wait an hour"));
+        assert!(refusal(429).unwrap().contains("wait an hour"));
+        assert!(refusal(404).unwrap().contains("404"));
+        assert!(refusal(0).unwrap().contains("internet connection"));
     }
 
     #[test]

@@ -117,8 +117,18 @@ fn data_dirs(user: &str) -> Vec<PathBuf> {
 /// is on the way (the player can write that folder).
 pub fn clear_quit_flag_and_tries(user: &str) {
     for d in data_dirs(user) {
-        sys::remove_user_file(&d.join(crate::paths::QUIT_FLAG));
-        sys::remove_user_file(&d.join(crate::paths::RESTARTS_FILE));
+        clear_user_files(&d);
+    }
+}
+
+/// The two files in one of the server's state folders. One that stays is said: a quit flag left behind keeps the
+/// voice from starting the server.
+pub fn clear_user_files(data_dir: &Path) {
+    for name in [crate::paths::QUIT_FLAG, crate::paths::RESTARTS_FILE] {
+        let file = data_dir.join(name);
+        if let Err(e) = sys::remove_user_file(&file) {
+            console::warn(&format!("could not remove {}: {e}", file.display()));
+        }
     }
 }
 
@@ -167,8 +177,10 @@ pub fn remove_kit_shortcuts(user: &str) -> usize {
     for f in shortcut_folders(user) {
         for name in KIT_SHORTCUTS {
             let lnk = f.join(name);
-            if lnk.is_file() && sys::no_link_on_way(&lnk) && std::fs::remove_file(&lnk).is_ok() {
-                removed += 1;
+            match sys::remove_user_file(&lnk) {
+                Ok(true) => removed += 1,
+                Ok(false) => {}
+                Err(e) => console::warn(&format!("could not remove the old shortcut {}: {e}", lnk.display())),
             }
         }
         let leaf = f
@@ -177,12 +189,8 @@ pub fn remove_kit_shortcuts(user: &str) -> usize {
             .unwrap_or_default();
         let kit_folder = leaf.eq_ignore_ascii_case(START_MENU_FOLDER)
             || LEGACY_START_MENU_FOLDERS.iter().any(|l| l.eq_ignore_ascii_case(&leaf));
-        if kit_folder
-            && f.is_dir()
-            && sys::no_link_on_way(&f)
-            && std::fs::read_dir(&f).is_ok_and(|mut d| d.next().is_none())
-        {
-            let _ = std::fs::remove_dir(&f);
+        if kit_folder && std::fs::read_dir(&f).is_ok_and(|mut d| d.next().is_none()) {
+            let _ = sys::remove_user_file(&f); // a folder goes only while it is empty
         }
     }
     removed
@@ -340,16 +348,18 @@ pub enum Protected {
 }
 
 /// `Protect-InstallFolder`: a folder of the player's choosing outside Program Files gets Program Files' kind of
-/// permissions. When it had to be changed, its `venv\` and `python\` go (anyone could have changed them; the
-/// PowerShell kept `python\`, a deferred item of the 0.13.1 review) and links made since the check go as links.
-pub fn protect_install_folder(full: &str) -> io::Result<Protected> {
+/// permissions, and is held in place ([`sys::pin_dir`]) while the returned value lives, so nothing the checks said
+/// about it can change under the installer. When it had to be changed, its `venv\` and `python\` go (anyone could have
+/// changed them; the PowerShell kept `python\`, a deferred item of the 0.13.1 review) and links made since the check go
+/// as links. Nothing else in it is deleted before this has run.
+pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::Held>)> {
     if let Some(problem) = install_folder_problem(full) {
         return Err(io::Error::other(format!("{full} {problem}")));
     }
     let p = Path::new(full);
     if folder::is_within(full, &sys::program_files()) {
         std::fs::create_dir_all(p)?;
-        return Ok(Protected::ProgramFiles);
+        return Ok((Protected::ProgramFiles, None));
     }
     if !p.exists() {
         // The folders above it that are not there yet are made admin-only too, then the whole way is checked again
@@ -361,11 +371,18 @@ pub fn protect_install_folder(full: &str) -> io::Result<Protected> {
             )));
         }
         if sys::admin_only_acl(p) {
-            return Ok(Protected::Made);
+            return Ok((Protected::Made, Some(sys::pin_dir(p)?)));
         }
     }
+    let pin = sys::pin_dir(p)?;
+    // Asked again now that it cannot be another folder any more
+    if !sys::admin_owned(p) {
+        return Err(io::Error::other(format!(
+            "{full} changed while the installer ran: choose a new folder"
+        )));
+    }
     if sys::admin_only_acl(p) {
-        return Ok(Protected::Already);
+        return Ok((Protected::Already, Some(pin)));
     }
     sys::set_admin_only(p)?;
     for d in ["venv", "python"] {
@@ -373,6 +390,13 @@ pub fn protect_install_folder(full: &str) -> io::Result<Protected> {
         if sub.exists() {
             sys::remove_tree(&sub)?;
         }
+    }
+    // What is in it already: owned by administrators, then the folder's permissions (/L: a link is changed, not
+    // followed). Only then are links looked for: nobody else can make one any more.
+    let icacls = sys::system32("icacls.exe");
+    let _ = python::capture(&icacls, &[full, "/setowner", "*S-1-5-32-544", "/T", "/C", "/L", "/Q"]);
+    if std::fs::read_dir(p).is_ok_and(|mut d| d.next().is_some()) {
+        let _ = python::capture(&icacls, &[&format!(r"{full}\*"), "/reset", "/T", "/C", "/L", "/Q"]);
     }
     for link in sys::links_inside(p, &[]) {
         console::warn(&format!(
@@ -383,14 +407,7 @@ pub fn protect_install_folder(full: &str) -> io::Result<Protected> {
             let _ = std::fs::remove_file(l);
         }
     }
-    // What is in it already: owned by administrators, then the folder's permissions (/L: a link is changed, not
-    // followed)
-    let icacls = sys::system32("icacls.exe");
-    let _ = python::capture(&icacls, &[full, "/setowner", "*S-1-5-32-544", "/T", "/C", "/L", "/Q"]);
-    if std::fs::read_dir(p).is_ok_and(|mut d| d.next().is_some()) {
-        let _ = python::capture(&icacls, &[&format!(r"{full}\*"), "/reset", "/T", "/C", "/L", "/Q"]);
-    }
-    Ok(Protected::Changed)
+    Ok((Protected::Changed, Some(pin)))
 }
 
 /// `Remove-KitCode`: the code of earlier kits in the install folder, each only when it is the kit's: `install\`,
@@ -639,12 +656,26 @@ pub fn move_earlier_folder(from: &str, to: &str) -> bool {
     let mut moved: Vec<String> = Vec::new();
     let mut not_moved: Vec<String> = Vec::new();
     if !whole {
-        if !dp.exists()
-            && let Err(e) = protect_install_folder(&dst)
-        {
-            console::warn(&format!("leaving {src}: {e}"));
-            return false;
-        }
+        // The new folder is locked before anything moves into it, and one users could change is held where it is while
+        // things move out of it: neither can become another folder on the way
+        let _new = match protect_install_folder(&dst) {
+            Ok((_, pin)) => pin,
+            Err(e) => {
+                console::warn(&format!("leaving {src}: {e}"));
+                return false;
+            }
+        };
+        let old = if trusted {
+            None
+        } else {
+            match sys::pin_dir(&sp) {
+                Ok(pin) => Some(pin),
+                Err(e) => {
+                    console::warn(&format!("leaving {src}: {e}"));
+                    return false;
+                }
+            }
+        };
         for rel in folder::kept_items() {
             let item = sp.join(rel);
             let target = dp.join(rel);
@@ -724,7 +755,11 @@ pub fn move_earlier_folder(from: &str, to: &str) -> bool {
                 foreign.join(", ")
             ));
         } else if folder::may_remove_old(&not_moved, &foreign) {
-            match sys::remove_tree(&sp) {
+            let gone = match old {
+                Some(pin) => sys::remove_pinned(&sp, pin),
+                None => sys::remove_tree(&sp),
+            };
+            match gone {
                 Ok(()) => console::line(&format!("removed what was left of {src}")),
                 Err(e) => console::warn(&format!(
                     "could not remove what is left of {src}: {e}. Delete it by hand once the install has finished."
@@ -769,16 +804,30 @@ pub fn move_earlier_folder(from: &str, to: &str) -> bool {
     true
 }
 
-/// `Remove-EarlierKits`: the clean reinstall's first half. The app (asked to close first), the tasks, the old
-/// tray and the server are ended; an earlier kit's folder moves into `install_dir`; every kit shortcut, the quit
-/// flag and the restarts record go; then the earlier kits' code in the install folder. Returns whether the app
-/// was open (the installer opens it again at the end).
+/// What [`stop_and_move`] found: whether the app was open (the installer opens it again at the end), and the folders the
+/// old tasks ran from.
+pub struct Stopped {
+    pub app_was_open: bool,
+    task_dirs: Vec<String>,
+}
+
+/// `Remove-EarlierKits` whole, as reinstall_checks.ps1 drives it: [`stop_and_move`], then [`clean`]. The installer
+/// itself locks the install folder between the two ([`protect_install_folder`]).
+#[cfg(feature = "test-hooks")]
 pub fn remove_earlier_kits(
     install_dir: &str,
     user: &str,
     earlier: &[String],
     pins: &[(&str, &str)],
 ) -> io::Result<bool> {
+    let stopped = stop_and_move(install_dir, earlier)?;
+    clean(install_dir, user, earlier, &stopped, pins)?;
+    Ok(stopped.app_was_open)
+}
+
+/// The clean reinstall's first step: the app (asked to close first), the tasks, the old tray and the server are ended,
+/// and an earlier kit's folder moves into `install_dir`.
+pub fn stop_and_move(install_dir: &str, earlier: &[String]) -> io::Result<Stopped> {
     let app_was_open = procs::stop_app();
     let task_dirs = remove_kit_tasks(" (it is made again below)");
     procs::stop_tray();
@@ -793,14 +842,29 @@ pub fn remove_earlier_kits(
     for from in earlier {
         move_earlier_folder(from, install_dir);
     }
+    Ok(Stopped {
+        app_was_open,
+        task_dirs,
+    })
+}
+
+/// Its second step: every kit shortcut, the quit flag and the restarts record go, then the earlier kits' code in the
+/// install folder.
+pub fn clean(
+    install_dir: &str,
+    user: &str,
+    earlier: &[String],
+    stopped: &Stopped,
+    pins: &[(&str, &str)],
+) -> io::Result<()> {
     let shortcuts = remove_kit_shortcuts(user);
     if shortcuts > 0 {
         console::line(&format!("removed {shortcuts} shortcut(s) of earlier kits"));
     }
     clear_quit_flag_and_tries(user);
     remove_kit_code(install_dir, pins)?;
-    for d in task_dirs {
-        let top = folder::trim_dir(&d);
+    for d in &stopped.task_dirs {
+        let top = folder::trim_dir(d);
         let ours = folder::is_within(&top, install_dir) || earlier.iter().any(|e| folder::is_within(&top, e));
         if !top.is_empty() && !ours && Path::new(&top).exists() {
             console::warn(&format!(
@@ -808,7 +872,7 @@ pub fn remove_earlier_kits(
             ));
         }
     }
-    Ok(app_was_open)
+    Ok(())
 }
 
 /// `Install-AppExe`: the app from the kit's `app\` folder into the install folder; its path, or `None` for a kit

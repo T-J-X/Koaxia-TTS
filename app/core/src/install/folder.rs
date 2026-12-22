@@ -108,6 +108,14 @@ pub fn earlier_folders(target: &str, registered: Option<&str>, program_files: &s
     out
 }
 
+/// The earlier folders without any that holds the unpacked kit or is inside it (install.ps1's `$moveFrom`).
+pub fn without_kit(earlier: Vec<String>, kit: &str) -> Vec<String> {
+    earlier
+        .into_iter()
+        .filter(|e| !is_within(kit, e) && !is_within(e, kit))
+        .collect()
+}
+
 /// What the installer knows about a folder before it may install into it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FolderFacts {
@@ -395,6 +403,22 @@ mod tests {
         );
         assert!(earlier_folders(r"C:\Program Files\KafkaTTS", None, PF).is_empty());
         assert!(earlier_folders(r"C:\Program Files\KafkaTTS\sub", None, PF).is_empty());
+    }
+
+    /// install.ps1's `$moveFrom`: moving or deleting the folder the kit runs from would take the kit away under the
+    /// installer.
+    #[test]
+    fn an_earlier_folder_that_holds_the_kit_is_left_alone() {
+        let all = || vec![r"C:\Program Files\KafkaTTS".to_string(), r"D:\K".to_string()];
+        assert_eq!(without_kit(all(), r"C:\Users\Public\kit"), all());
+        assert_eq!(
+            without_kit(all(), r"c:\program files\kafkatts\unzipped\KafkaTTS_0.14.0"),
+            vec![r"D:\K".to_string()]
+        );
+        assert_eq!(without_kit(all(), r"D:\K\"), vec![r"C:\Program Files\KafkaTTS".to_string()]);
+        // The other way round: an old install inside the unpacked kit
+        assert_eq!(without_kit(vec![r"E:\kit\old".into()], r"E:\kit"), Vec::<String>::new());
+        assert_eq!(without_kit(vec![r"E:\kit2".into()], r"E:\kit"), vec![r"E:\kit2".to_string()]);
     }
 
     #[test]

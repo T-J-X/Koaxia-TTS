@@ -115,7 +115,8 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
     let requested = o.install_dir.as_deref().map(full).transpose()?;
     let pf = sys::program_files();
     let install_dir = folder::resolve_install_dir(requested.as_deref(), registered.as_deref(), &pf);
-    let earlier = folder::earlier_folders(&install_dir, registered.as_deref(), &pf);
+    // Never the folder this kit runs from
+    let earlier = folder::without_kit(folder::earlier_folders(&install_dir, registered.as_deref(), &pf), &kit_s);
     let dir = PathBuf::from(&install_dir);
     let user = o.user.clone().unwrap_or_else(steps::playing_user);
     let player_name = match &o.player_name {
@@ -283,9 +284,11 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
             .collect()
     });
     let pin_refs: Vec<(&str, &str)> = pins.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
-    if e(steps::remove_earlier_kits(&install_dir, &user, &earlier, &pin_refs))? {
-        studio_was_open = true;
-    }
+    let stopped = e(steps::stop_and_move(&install_dir, &earlier))?;
+    studio_was_open |= stopped.app_was_open;
+    // Locked, and held where it is until the install ends, before anything in it is deleted
+    let (protected, _pin) = e(steps::protect_install_folder(&install_dir))?;
+    e(steps::clean(&install_dir, &user, &earlier, &stopped, &pin_refs))?;
     // A checkpoint or reference clip given inside a folder that just moved is followed to where it is now
     let follow = |p: &str| -> String {
         if Path::new(p).exists() {
@@ -302,7 +305,7 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
     }
     ref_audio = PathBuf::from(follow(&ref_audio.display().to_string()));
     ref_text = ref_text.map(|t| PathBuf::from(follow(&t.display().to_string())));
-    match e(steps::protect_install_folder(&install_dir))? {
+    match protected {
         steps::Protected::Made => console::line(&format!(
             "{install_dir} now has Program Files' permissions (administrators change it, users read and run it)"
         )),

@@ -239,7 +239,7 @@ fn update(root: &Path, channel: Channel) -> io::Result<()> {
     let release =
         fetch::release(&releases, &tag).ok_or_else(|| io::Error::other(format!("GitHub did not list {tag}")))?;
     let fast = can_fast_update();
-    let plan = fetch::plan(release, fast).map_err(io::Error::other)?;
+    let plan = fetch::plan(release, fast, fetch::own_repo).map_err(io::Error::other)?;
     let downloads = root.join(format!("download-{tag}"));
     std::fs::create_dir_all(&downloads)?;
     let staging = root.join("kit.new");

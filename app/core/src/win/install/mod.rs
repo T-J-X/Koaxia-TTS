@@ -42,6 +42,7 @@ pub fn main(args: &[String]) -> Option<i32> {
     Some(match options::parse(args) {
         Ok(Some(Command::Install(o))) => run::install(&o),
         Ok(Some(Command::Uninstall(o))) => run::uninstall(&o),
+        Ok(Some(Command::Update(_))) => return None,
         Ok(None) => return None,
         Err(why) => {
             console::open("Koaxia TTS by TJX");

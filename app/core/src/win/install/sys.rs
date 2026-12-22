@@ -3,8 +3,9 @@
 //! `Write-UserFile`, `Remove-KitTree`, `Get-LinksInside`), and folder permissions (`Test-AdminOwned`,
 //! `Test-AdminOnlyAcl`, `New-AdminOnlyAcl`, `Get-AdminDataFolder`, the parents of a custom folder).
 
-use std::ffi::c_void;
+use std::ffi::{OsString, c_void};
 use std::io;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HLOCAL, LocalFree, WIN32_ERROR};
@@ -25,6 +26,8 @@ use windows::Win32::System::Registry::{
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 
 use crate::install::folder::{self, Ace};
+use crate::install::rules;
+use crate::win::OwnedHandle;
 
 fn ok(code: WIN32_ERROR) -> io::Result<()> {
     if code == ERROR_SUCCESS {
@@ -200,7 +203,7 @@ pub fn reparse_tag(path: &Path) -> u32 {
                 u32::MAX
             };
         }
-        let Some(h) = crate::win::OwnedHandle::new(h) else {
+        let Some(h) = OwnedHandle::new(h) else {
             return u32::MAX;
         };
         let mut info: FILE_ATTRIBUTE_TAG_INFO = std::mem::zeroed();
@@ -278,11 +281,205 @@ pub fn write_user_file(path: &Path, text: &[u8]) -> io::Result<()> {
         .write_all(text)
 }
 
-/// Deletes a file in a folder a user can write, only when no link is on the way (`Test-SafeUserPath`).
-pub fn remove_user_file(path: &Path) {
-    if no_link_on_way(path) {
-        let _ = std::fs::remove_file(path);
+/// A file or folder held open by a handle, checked to be where its path says ([`rules::same_place`]). Checking a path and
+/// then deleting by the same path leaves a moment in which a program the player runs could put a junction on the way;
+/// what is held is what was checked, whatever happens to the path meanwhile.
+pub struct Held(OwnedHandle);
+
+/// `path` in its long form (a short `RUNNER~1` name spelled out), or as it is when Windows does not know it.
+pub fn long_path(path: &Path) -> PathBuf {
+    use windows_sys::Win32::Storage::FileSystem::GetLongPathNameW;
+    let short = wide_path(path);
+    let mut buf = vec![0u16; 1024];
+    loop {
+        // SAFETY: a NUL-terminated string and a buffer passed with its length.
+        let n = unsafe { GetLongPathNameW(short.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
+        match n {
+            0 => return path.to_path_buf(),
+            n if n < buf.len() => return PathBuf::from(OsString::from_wide(&buf[..n])),
+            n => buf.resize(n + 1, 0), // too small: `n` is the size it needs
+        }
     }
+}
+
+fn wide_path(path: &Path) -> Vec<u16> {
+    path.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
+}
+
+/// Where an open file or folder really is, as Windows names it.
+fn place_of(handle: &OwnedHandle) -> io::Result<String> {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW, VOLUME_NAME_DOS};
+    let mut buf = vec![0u16; 1024];
+    loop {
+        // SAFETY: an open handle and a buffer passed with its length.
+        let n = unsafe {
+            GetFinalPathNameByHandleW(
+                handle.raw(),
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
+            )
+        } as usize;
+        match n {
+            0 => return Err(io::Error::last_os_error()),
+            n if n < buf.len() => return Ok(String::from_utf16_lossy(&buf[..n])),
+            n => buf.resize(n + 1, 0),
+        }
+    }
+}
+
+impl Held {
+    /// Opens `path` itself (a link in its place as the link, never what it points at) with `rights`, others allowed
+    /// `share`. An error when any folder on the way is a link: the handle is then somewhere else.
+    fn open(path: &Path, rights: u32, share: u32) -> io::Result<Held> {
+        use windows_sys::Win32::Storage::FileSystem::{
+            CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, OPEN_EXISTING,
+            SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
+        };
+        let wide = wide_path(path);
+        // SAFETY: a NUL-terminated string that outlives the call; the handle is owned below. The security quality of
+        // service keeps a named pipe someone linked here from acting as this administrator.
+        let handle = OwnedHandle::new(unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                rights | FILE_READ_ATTRIBUTES,
+                share,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_OPEN_REPARSE_POINT
+                    | FILE_FLAG_BACKUP_SEMANTICS
+                    | SECURITY_SQOS_PRESENT
+                    | SECURITY_IDENTIFICATION,
+                std::ptr::null_mut(),
+            )
+        })
+        .ok_or_else(io::Error::last_os_error)?;
+        let place = place_of(&handle)?;
+        if !rules::same_place(&long_path(path).to_string_lossy(), &place) {
+            return Err(io::Error::other(format!(
+                "{} is reached through a link to another folder",
+                path.display()
+            )));
+        }
+        Ok(Held(handle))
+    }
+
+    /// Its attributes (`FILE_ATTRIBUTE_DIRECTORY`, `FILE_ATTRIBUTE_REPARSE_POINT`...).
+    fn attributes(&self) -> io::Result<u32> {
+        use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+        // SAFETY: an open handle; the structure is plain data the call fills.
+        unsafe {
+            let mut info: BY_HANDLE_FILE_INFORMATION = std::mem::zeroed();
+            if GetFileInformationByHandle(self.0.raw(), &mut info) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(info.dwFileAttributes)
+        }
+    }
+
+    /// Deletes exactly what is held: a file (read-only too), a link as a link, a folder only when it is empty.
+    fn delete(self) -> io::Result<()> {
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_BASIC_INFO, FILE_DISPOSITION_FLAG_DELETE,
+            FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+            FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FileBasicInfo, FileDispositionInfo, FileDispositionInfoEx,
+            SetFileInformationByHandle,
+        };
+        let now = FILE_DISPOSITION_INFO_EX {
+            Flags: FILE_DISPOSITION_FLAG_DELETE
+                | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS
+                | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+        };
+        let plain = FILE_DISPOSITION_INFO { DeleteFile: true };
+        // SAFETY: an open handle with DELETE; each structure is passed with its own size.
+        unsafe {
+            // The name goes at once, even while another program has the file open (Windows 10 1809 and later, NTFS)
+            if SetFileInformationByHandle(
+                self.0.raw(),
+                FileDispositionInfoEx,
+                (&raw const now).cast(),
+                size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+            ) != 0
+            {
+                return Ok(());
+            }
+            let first = io::Error::last_os_error();
+            // Older Windows and other file systems: when the last handle to it closes, and not while it is read-only
+            // (a time of 0 leaves that time as it is)
+            let basic = FILE_BASIC_INFO {
+                CreationTime: 0,
+                LastAccessTime: 0,
+                LastWriteTime: 0,
+                ChangeTime: 0,
+                FileAttributes: FILE_ATTRIBUTE_NORMAL,
+            };
+            if self.attributes().is_ok_and(|a| a & FILE_ATTRIBUTE_READONLY != 0) {
+                SetFileInformationByHandle(
+                    self.0.raw(),
+                    FileBasicInfo,
+                    (&raw const basic).cast(),
+                    size_of::<FILE_BASIC_INFO>() as u32,
+                );
+            }
+            if SetFileInformationByHandle(
+                self.0.raw(),
+                FileDispositionInfo,
+                (&raw const plain).cast(),
+                size_of::<FILE_DISPOSITION_INFO>() as u32,
+            ) != 0
+            {
+                return Ok(());
+            }
+            Err(first)
+        }
+    }
+}
+
+/// Deletes a file in a folder a user can write (`Test-SafeUserPath`, then `Remove-Item`), through a handle to it: never
+/// through a link on the way. Whether there was one; a link in the file's place goes as a link, a folder only when it
+/// is empty.
+pub fn remove_user_file(path: &Path) -> io::Result<bool> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES,
+    };
+    let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    match Held::open(path, DELETE | FILE_WRITE_ATTRIBUTES, share) {
+        Ok(held) => held.delete().map(|()| true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Holds a folder in place while the installer works in it: until the value is dropped nobody can rename, delete or
+/// replace it, nor a folder above it (Windows does not rename a folder with something open below it). An error when it
+/// is, or is reached through, a link. What is inside can change as before.
+pub fn pin_dir(path: &Path) -> io::Result<Held> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+    // Not shared for deletion: that is what keeps it in place
+    let held = Held::open(path, FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE)?;
+    let kind = held.attributes()?;
+    if kind & FILE_ATTRIBUTE_DIRECTORY == 0 {
+        return Err(io::Error::other(format!("{} is not a folder", path.display())));
+    }
+    if kind & FILE_ATTRIBUTE_REPARSE_POINT != 0 && is_link(path) {
+        return Err(io::Error::other(format!(
+            "{} is a link to another folder",
+            path.display()
+        )));
+    }
+    Ok(held)
+}
+
+/// Removes a pinned folder and what is in it: emptied while the pin keeps it in place, then the folder itself (a link
+/// put there in the last moment goes as a link).
+pub fn remove_pinned(path: &Path, pin: Held) -> io::Result<()> {
+    for entry in std::fs::read_dir(path)? {
+        remove_tree(&entry?.path())?;
+    }
+    drop(pin);
+    remove_user_file(path).map(|_| ())
 }
 
 /// `Remove-KitTree`: a folder and what is in it, never following a junction or link (each is removed as a link): a
@@ -567,7 +764,9 @@ pub fn set_admin_only(path: &Path) -> io::Result<()> {
 /// a link on the way) is put aside by a rename (nothing in it is followed or written) and a fresh one is made with
 /// Program Files' kind of permissions; one already there and owned by administrators is given them.
 pub fn admin_data_folder(folder: &Path) -> bool {
-    if folder.exists() && (!no_link_on_way(folder) || !admin_owned(folder)) {
+    // Whether anything has the name, a link to nowhere included (`exists` follows a link and says no)
+    let taken = || std::fs::symlink_metadata(folder).is_ok();
+    if taken() && (!no_link_on_way(folder) || !admin_owned(folder)) {
         let name = folder
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -577,7 +776,7 @@ pub fn admin_data_folder(folder: &Path) -> bool {
             return false;
         }
     }
-    if !folder.exists() {
+    if !taken() {
         if let Some(parent) = folder.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
@@ -705,5 +904,149 @@ pub fn create_parents_admin_only(path: &str) -> io::Result<()> {
             "{p} can be renamed or replaced by a user who is not an administrator"
         ))),
         None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fresh folder for one test, by its long name (CI's `%TEMP%` has a short one in it).
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("kafka-sys-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        long_path(&d)
+    }
+
+    /// Wine (a quick local run of these tests) has no junctions; every real Windows does.
+    fn in_wine() -> bool {
+        crate::win::settings::read_string(HKLM, r"SOFTWARE\Wine", "Version").is_some()
+            || PathBuf::from(r"C:\windows\system32\winecfg.exe").exists()
+    }
+
+    /// A junction at `link` to `target`; false only under Wine.
+    fn junction(link: &Path, target: &Path) -> bool {
+        let made = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .is_ok_and(|o| o.status.success());
+        assert!(made || in_wine(), "no junction could be made at {}", link.display());
+        made && is_link(link)
+    }
+
+    #[test]
+    fn a_users_file_goes_whatever_its_attributes_and_none_is_fine() {
+        let d = dir("file");
+        let f = d.join("app-quit.flag");
+        std::fs::write(&f, "x").unwrap();
+        let mut p = std::fs::metadata(&f).unwrap().permissions();
+        p.set_readonly(true);
+        std::fs::set_permissions(&f, p).unwrap();
+        assert!(remove_user_file(&f).unwrap());
+        assert!(!f.exists());
+        assert!(!remove_user_file(&f).unwrap(), "nothing there any more");
+        assert!(!remove_user_file(&d.join("no folder").join("x")).unwrap());
+        // A folder with something in it is not a file to delete
+        let sub = d.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::write(sub.join("keep"), "x").unwrap();
+        assert!(remove_user_file(&sub).is_err());
+        assert!(sub.join("keep").is_file());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_file_behind_a_junction_is_never_deleted() {
+        let d = dir("junction");
+        let elsewhere = d.join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("app-quit.flag"), "not ours").unwrap();
+        let link = d.join("KafkaTTS");
+        if junction(&link, &elsewhere) {
+            let why = remove_user_file(&link.join("app-quit.flag")).unwrap_err().to_string();
+            assert!(why.contains("link"), "{why}");
+            assert!(elsewhere.join("app-quit.flag").is_file());
+            // The junction itself goes as a link, and what it points at stays
+            assert!(remove_user_file(&link).unwrap());
+            assert!(!link.exists() && elsewhere.join("app-quit.flag").is_file());
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_pinned_folder_cannot_be_swapped_while_the_installer_works_in_it() {
+        let d = dir("pin");
+        let games = d.join("Games");
+        let kit = games.join("Koaxia");
+        std::fs::create_dir_all(&kit).unwrap();
+        let pin = pin_dir(&kit).unwrap();
+        assert!(std::fs::rename(&kit, games.join("aside")).is_err(), "the folder itself");
+        assert!(std::fs::remove_dir(&kit).is_err());
+        assert!(kit.is_dir());
+        // The installer (and anyone) still works inside it
+        std::fs::write(kit.join("a.txt"), "x").unwrap();
+        std::fs::create_dir(kit.join("server")).unwrap();
+        std::fs::rename(kit.join("a.txt"), kit.join("b.txt")).unwrap();
+        std::fs::remove_file(kit.join("b.txt")).unwrap();
+        remove_tree(&kit.join("server")).unwrap();
+        drop(pin);
+        std::fs::rename(&kit, games.join("aside")).unwrap();
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_pin_is_only_given_on_the_real_folder() {
+        let d = dir("pin-link");
+        let real = d.join("real");
+        std::fs::create_dir_all(real.join("sub")).unwrap();
+        assert!(pin_dir(&d.join("missing")).is_err());
+        std::fs::write(d.join("file"), "x").unwrap();
+        assert!(pin_dir(&d.join("file")).is_err());
+        let link = d.join("link");
+        if junction(&link, &real) {
+            assert!(pin_dir(&link).is_err(), "a junction in the folder's place");
+            assert!(pin_dir(&link.join("sub")).is_err(), "a junction on the way");
+        }
+        assert!(pin_dir(&real.join("sub")).is_ok());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn emptying_a_pinned_folder_leaves_what_its_links_point_at() {
+        let d = dir("empty");
+        let kit = d.join("KafkaTTS");
+        std::fs::create_dir_all(kit.join("server").join("kafkatts")).unwrap();
+        std::fs::write(kit.join("server").join("x.py"), "x").unwrap();
+        let theirs = d.join("theirs");
+        std::fs::create_dir(&theirs).unwrap();
+        std::fs::write(theirs.join("save.dat"), "x").unwrap();
+        junction(&kit.join("models"), &theirs);
+        remove_pinned(&kit, pin_dir(&kit).unwrap()).unwrap();
+        assert!(!kit.exists());
+        assert!(theirs.join("save.dat").is_file());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_data_folder_that_is_a_dead_link_is_put_aside() {
+        let d = dir("data");
+        let data = d.join("KafkaTTS");
+        let gone = d.join("gone");
+        std::fs::create_dir(&gone).unwrap();
+        if junction(&data, &gone) {
+            std::fs::remove_dir(&gone).unwrap();
+            // Only an administrator can make the admin-only folder (CI's runner is one)
+            if crate::win::install::run::is_admin() {
+                assert!(admin_data_folder(&data));
+                assert!(admin_only_acl(&data) && !is_link(&data));
+            }
+        }
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            let _ = std::fs::remove_dir(e.path());
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

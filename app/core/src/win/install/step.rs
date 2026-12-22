@@ -107,7 +107,7 @@ fn one(step: &str, a: &[String]) -> Result<String, String> {
         "remove-kit-code" => io(steps::remove_kit_code(need(a, "--install-dir")?, &pin_refs)),
         "folder-problem" => Ok(steps::install_folder_problem(need(a, "--install-dir")?).unwrap_or_default()),
         "protect-folder" => steps::protect_install_folder(need(a, "--install-dir")?)
-            .map(|p| match p {
+            .map(|(p, _pin)| match p {
                 steps::Protected::ProgramFiles => String::new(),
                 steps::Protected::Made => "made".into(),
                 steps::Protected::Already => "already".into(),
@@ -125,9 +125,7 @@ fn one(step: &str, a: &[String]) -> Result<String, String> {
         .is_ok())),
         "clear-user-files" => {
             // Clear-AppQuitFlag and Clear-LoadTries on one folder (the test plants a junction there)
-            let d = PathBuf::from(need(a, "--data-dir")?);
-            sys::remove_user_file(&d.join(crate::paths::QUIT_FLAG));
-            sys::remove_user_file(&d.join(crate::paths::RESTARTS_FILE));
+            steps::clear_user_files(Path::new(need(a, "--data-dir")?));
             Ok("ok".into())
         }
         "clear-quit-flag" => {

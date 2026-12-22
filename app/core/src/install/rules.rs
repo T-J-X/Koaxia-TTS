@@ -595,6 +595,33 @@ pub fn torch_too_old(output: &str) -> bool {
 pub const TORCH_PROBE: &str = "import torch; ok = torch.cuda.is_available() and float((torch.ones(8, device='cuda') * 2).sum()) \
 == 16.0; print(torch.__version__, '|', torch.cuda.get_device_name(0) if ok else 'none')";
 
+/// The last `n` lines of a program's output that say something (for the log, after it failed).
+pub fn last_lines(text: &str, n: usize) -> Vec<String> {
+    let lines: Vec<String> = text
+        .split(['\r', '\n'])
+        .map(|l| l.chars().filter(|c| !c.is_control()).collect::<String>().trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+    lines[lines.len().saturating_sub(n)..].to_vec()
+}
+
+/// Whether an open file or folder is where the path it was opened by says: `opened` is the path Windows gives for the
+/// open handle (`GetFinalPathNameByHandleW`: `\\?\C:\...`, `\\?\UNC\server\share\...`), which names where it
+/// really is, past every junction, link, mounted folder and substituted drive. Case and a trailing backslash aside,
+/// the two are the same only when nothing on the way was one.
+pub fn same_place(path: &str, opened: &str) -> bool {
+    let plain = |p: &str| {
+        let p = p.replace('/', "\\");
+        let p = match p.strip_prefix(r"\\?\UNC\") {
+            Some(share) => format!(r"\\{share}"),
+            None => p.strip_prefix(r"\\?\").map(str::to_string).unwrap_or(p),
+        };
+        p.trim_end_matches('\\').to_lowercase()
+    };
+    let path = plain(path);
+    !path.is_empty() && path == plain(opened)
+}
+
 /// The probe that finds a usable interpreter (`$PythonProbe`): its own path when it is 3.10 to 3.13.
 pub const PYTHON_PROBE: &str = "import sys; print(sys.executable if (3,10) <= sys.version_info[:2] <= (3,13) else '')";
 
@@ -875,6 +902,33 @@ mod tests {
         assert_eq!(fallback_token(false, "", &[v("Ours", CLSID_T, "409")], CLSID_T), None);
     }
     const CLSID_T: &str = "{fb2427b7-6214-4ca4-8b52-aaf531bd0ae1}";
+
+    #[test]
+    fn the_end_of_what_a_program_said() {
+        let said = "one\r\n\r\n  two  \n\u{1b}[31mthree\rfour\n\n";
+        assert_eq!(last_lines(said, 2), vec!["[31mthree".to_string(), "four".to_string()]);
+        assert_eq!(last_lines(said, 9).len(), 4);
+        assert_eq!(last_lines("", 3), Vec::<String>::new());
+    }
+
+    /// `GetFinalPathNameByHandleW`'s answer beside the path that was opened: any difference is a link on the way.
+    #[test]
+    fn an_open_file_is_where_its_path_says_or_not() {
+        let p = r"C:\Users\Public\AppData\Local\KafkaTTS\app-quit.flag";
+        assert!(same_place(p, &format!(r"\\?\{p}")));
+        assert!(same_place(p, p));
+        assert!(same_place(&p.to_uppercase(), &format!(r"\\?\{p}")));
+        assert!(same_place(r"C:\K\", r"\\?\C:\K"));
+        assert!(same_place(r"C:\", r"\\?\C:\"));
+        assert!(same_place(r"\\nas\home\Desktop\a.lnk", r"\\?\UNC\nas\home\Desktop\a.lnk"));
+        assert!(same_place("C:/K/a", r"\\?\C:\K\a"));
+        // Reached through a junction, a mounted folder or another drive letter
+        assert!(!same_place(p, r"\\?\C:\Windows\System32\app-quit.flag"));
+        assert!(!same_place(r"X:\K\a", r"\\?\C:\K\a"));
+        assert!(!same_place(r"C:\K\a", r"\\?\UNC\nas\K\a"));
+        assert!(!same_place(r"C:\K\a", r"\\?\C:\K\ab"));
+        assert!(!same_place("", ""));
+    }
 
     #[test]
     fn small_parsers() {
