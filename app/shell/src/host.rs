@@ -18,7 +18,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use kafka_app_core::health::{self, LiveStatus};
-use kafka_app_core::launch::{self, Launch, ServerSettings};
+use kafka_app_core::launch::{self, Launch, ServerSettings, Transport};
 use kafka_app_core::mailbox::Mailbox;
 use kafka_app_core::rest::Rest;
 use kafka_app_core::server_api::{self, Client};
@@ -110,7 +110,11 @@ impl ServerSource {
 
 /// Shared by every command (`tauri::State<HostState>`).
 pub struct HostState {
-    pub client: Client,
+    port: u16,
+    /// Whether the server the app started, or found, serves its pipe (R2): what [`HostState::client`] goes by.
+    over_pipe: AtomicBool,
+    /// Windows CI's stub server speaks HTTP on its own port, whatever this PC's settings say.
+    stub_server: bool,
     /// The kit's install folder (where `kit-version.txt` is): the exe's folder.
     pub install_dir: PathBuf,
     pub life: Lifecycle,
@@ -136,13 +140,14 @@ impl HostState {
         let port = test_port
             .or_else(sys::installed_port)
             .unwrap_or(server_api::DEFAULT_PORT);
-        // R2: with `Transport` pipe every call goes over the pipe (TCP then answers only GET /health)
-        let mut client = Client::new(port);
-        if test_port.is_none() && sys::transport() == kafka_app_core::launch::Transport::Pipe {
-            client = client.with_pipe(kafka_app_core::launch::PIPE_NAME);
-        }
+        // R2: the settings say how the server is reached; one that serves its pipe already is reached there even
+        // when they have changed since it started.
+        let stub_server = test_port.is_some();
+        let over_pipe = !stub_server && (sys::transport() == Transport::Pipe || sys::pipe_served());
         HostState {
-            client,
+            port,
+            over_pipe: AtomicBool::new(over_pipe),
+            stub_server,
             install_dir,
             kit_version: OnceLock::new(),
             update_check: Mailbox::new(),
@@ -161,6 +166,25 @@ impl HostState {
                 job: sys::new_job(),
             },
         }
+    }
+
+    /// The way to the server: its pipe (R2, `Transport` pipe; TCP then answers only `GET /health`), or the port.
+    pub fn client(&self) -> Client {
+        let client = Client::new(self.port);
+        if self.over_pipe.load(Ordering::SeqCst) {
+            client.with_pipe(launch::PIPE_NAME)
+        } else {
+            client
+        }
+    }
+
+    /// Reads `Transport` for a server that is about to start, which reads it too: from here on the app goes the
+    /// same way. True for the pipe. (Not on every call: a server that runs keeps the way it started with, so a
+    /// setting changed meanwhile waits for the next start or Restart.)
+    fn follow_transport(&self) -> bool {
+        let pipe = !self.stub_server && sys::transport() == Transport::Pipe;
+        self.over_pipe.store(pipe, Ordering::SeqCst);
+        pipe
     }
 
     /// The installed kit's version as it reads ("Alpha 0.12.2"), read once: the installer closes the app
@@ -267,9 +291,14 @@ mod sys {
         settings::server_engine()
     }
 
-    /// How the app reaches the server (`Transport`, R2).
+    /// How the server is to be reached (`Transport`, R2).
     pub fn transport() -> launch::Transport {
         settings::transport()
+    }
+
+    /// Whether a server of this user serves the pipe now.
+    pub fn pipe_served() -> bool {
+        kafka_app_core::win::pipe::connect(launch::PIPE_NAME, std::time::Duration::from_millis(1)).is_ok()
     }
 
     /// Sets one of the player's values to 1.
@@ -333,6 +362,9 @@ mod sys {
     }
     pub fn transport() -> kafka_app_core::launch::Transport {
         kafka_app_core::launch::Transport::Http
+    }
+    pub fn pipe_served() -> bool {
+        false
     }
     pub fn set_user_flag(_name: &str) {}
     pub fn warn_box(title: &str, text: &str) {
@@ -600,8 +632,8 @@ fn start_poll<R: Runtime>(app: &AppHandle<R>) {
             let mut shown_tip = String::new();
             let state = app.state::<HostState>();
             while !state.life.ending() {
-                let answer = state.client.health();
-                let status = health::live_status(answer.as_ref(), state.client.port(), "there");
+                let answer = state.client().health();
+                let status = health::live_status(answer.as_ref(), state.port, "there");
                 let online = status.online;
                 let (colour, tip) = (status.colour, status.tray_tip.clone());
                 // Stored first: the window icon reads the state it shows from here.
@@ -776,13 +808,22 @@ pub fn start_server<R: Runtime>(app: &AppHandle<R>, why: &str, auto: bool) -> Ho
     if auto && lock(&state.life.supervision).started_within(Instant::now(), JUST_STARTED) {
         return "";
     }
-    start_locked(&state, why)
+    start_locked(&state, why, false)
 }
 
-fn start_locked(state: &HostState, why: &str) -> How {
+/// `stopped`: the server that ran was just stopped (Restart).
+fn start_locked(state: &HostState, why: &str, stopped: bool) -> How {
     // Quit may have come while this waited for the lock: nothing starts after Quit.
     if state.life.ending() {
         return "";
+    }
+    if state.follow_transport() && !stopped && !sys::pipe_served() {
+        // A server started before the setting changed answers on the port only. It would keep the port from the new
+        // one, which then could not start.
+        let left = stop_locked(state);
+        log(&format!(
+            "starting the server ({why}) for its pipe: any other was stopped first ({left} processes left)"
+        ));
     }
     lock(&state.life.supervision).started(Instant::now());
     let data = paths::data_dir();
@@ -906,21 +947,21 @@ pub fn restart_server<R: Runtime>(app: &AppHandle<R>) -> RestartAnswer {
             how: "already",
         };
     }
-    let online = state.client.health().is_some();
+    let online = state.client().health().is_some();
     let action = if online { "Restart" } else { "Start" };
     let _ = app.emit(SERVER_EVENT, json!({ "action": action, "phase": "begin" }));
     if online {
         let left = stop_locked(&state);
         log(&format!("restart: the server stopped ({left} processes left)"));
     }
-    let how = start_locked(&state, if online { "restart" } else { "start" });
+    let how = start_locked(&state, if online { "restart" } else { "start" }, online);
     let _ = app.emit(SERVER_EVENT, json!({ "action": action, "phase": "done", "how": how }));
     RestartAnswer { action, how }
 }
 
 /// Free VRAM now: the server lets the model go (Piper speaks the next line while it loads again).
 pub fn free_vram<R: Runtime>(app: &AppHandle<R>) {
-    let client = app.state::<HostState>().client;
+    let client = app.state::<HostState>().client();
     // The server waits up to 10 s for the model's process to end.
     match client.post_json("/unload", &json!({}), Duration::from_secs(15)) {
         Ok((status, _)) if (200..300).contains(&status) => log("freed the model from VRAM (tray menu)"),

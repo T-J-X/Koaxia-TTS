@@ -805,7 +805,11 @@ impl Supervisor {
     fn get(self: &Arc<Self>, conn: &mut Conn, route: &str) {
         match route {
             "/health" => {
-                let health = self.health();
+                let mut health = self.health();
+                if self.pipe_only.load(Ordering::SeqCst) && !conn.stream.is_pipe() {
+                    // The port answers every account on the PC: how the server is, not what was said.
+                    health.set("last_line", Json::Null);
+                }
                 if guard::from_browser(&conn.request.headers) {
                     let _ = conn.send(&http::json_response(200, &guard::health_for_page(&health), true));
                 } else {
@@ -1236,6 +1240,120 @@ impl Supervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::TcpListener;
+
+    /// A supervisor whose worker never starts and that has no Piper: enough for its routes.
+    fn supervisor(name: &str) -> Arc<Supervisor> {
+        let dir = std::env::temp_dir().join(format!("kafka-sup-{name}-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let log = Arc::new(Log::open(&dir.join("server.log"), false));
+        let t = Timings::default();
+        let spawner = Arc::new(super::super::proc::Spawner::new().0);
+        let worker = Worker::new(Vec::new(), None, None, None, t.clone(), log.clone(), spawner.clone());
+        let piper = Piper::new(None, String::new(), dir.clone(), None, log.clone(), spawner);
+        let lexicon = LexiconFile::new(None, Box::new(|_| {}));
+        let (consistency, seed) = (settings::DEFAULT_CONSISTENCY, settings::DEFAULT_SEED);
+        Arc::new(Supervisor::new(
+            Arc::new(worker),
+            Arc::new(piper),
+            lexicon,
+            None,
+            None,
+            consistency,
+            seed,
+            None,
+            log,
+            t,
+        ))
+    }
+
+    /// A TCP connection that says it is the pipe, which itself is Windows only.
+    struct AsPipe(TcpStream);
+
+    impl Read for AsPipe {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.0.read(buf)
+        }
+    }
+
+    impl Write for AsPipe {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.write(buf)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()
+        }
+    }
+
+    impl http::Duplex for AsPipe {
+        fn try_clone(&self) -> io::Result<Box<dyn http::Duplex>> {
+            Ok(Box::new(AsPipe(self.0.try_clone()?)))
+        }
+        fn shutdown(&self, how: Shutdown) -> io::Result<()> {
+            self.0.shutdown(how)
+        }
+        fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+            self.0.set_read_timeout(timeout)
+        }
+        fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+            self.0.set_write_timeout(timeout)
+        }
+        fn is_pipe(&self) -> bool {
+            true
+        }
+        fn watch_hangup(&self) -> http::Watch {
+            http::Watch::new().0
+        }
+    }
+
+    /// One request on a connection of its own, over TCP or as over the pipe: the whole answer.
+    fn ask(sup: &Arc<Supervisor>, pipe: bool, request: &str) -> String {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        let sup = sup.clone();
+        let served = std::thread::spawn(move || {
+            let stream: Box<dyn http::Duplex> = if pipe {
+                Box::new(AsPipe(server))
+            } else {
+                Box::new(server)
+            };
+            http::serve_conn(stream, &|conn: &mut Conn| sup.handle(conn))
+        });
+        client.write_all(request.as_bytes()).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).unwrap();
+        let _ = served.join().unwrap();
+        answer
+    }
+
+    #[test]
+    fn in_pipe_mode_tcp_says_how_the_server_is_but_not_what_was_said() {
+        let sup = supervisor("health");
+        sup.said("piper", "a word to a friend");
+        let health = "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+        let models = "GET /models HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+        // The default: as the Python server answers
+        assert!(ask(&sup, false, health).contains("a word to a friend"));
+        assert!(ask(&sup, false, models).starts_with("HTTP/1.1 200"));
+
+        sup.set_pipe_only(true);
+        let tcp = ask(&sup, false, health);
+        assert!(tcp.starts_with("HTTP/1.1 200"), "{tcp}");
+        assert!(
+            !tcp.contains("a word to a friend"),
+            "every account on the PC can read this: {tcp}"
+        );
+        // What the installer, Kafka Doctor, the test voice and the Setup Guide read stays
+        let counts = "\"lines_by_voice\": {\"qwen\": 0, \"piper\": 1}";
+        for field in ["\"state\": ", "\"voice\": ", "\"piper\": {\"state\": ", counts] {
+            assert!(tcp.contains(field), "{field}: {tcp}");
+        }
+        assert!(ask(&sup, false, models).starts_with("HTTP/1.1 403"));
+        assert!(ask(&sup, true, health).contains("a word to a friend"));
+        assert!(ask(&sup, true, models).starts_with("HTTP/1.1 200"));
+    }
 
     #[test]
     fn frame_end_is_found_across_chunks() {

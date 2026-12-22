@@ -759,6 +759,45 @@ mod tests {
         assert_eq!(code, ERROR_ACCESS_DENIED);
     }
 
+    #[test]
+    fn the_apps_client_goes_over_the_pipe_and_never_to_the_port() {
+        use crate::server::pyjson::Json;
+        use crate::server_api::{ApiError, Client};
+        // The port, held by something that would hear a call that went there
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        port.set_nonblocking(true).unwrap();
+        let client = Client::new(port.local_addr().unwrap().port());
+
+        let name: &'static str = unique("client").leak();
+        let listener = Listener::bind(name).unwrap();
+        let handle: Handler = Arc::new(|conn: &mut http::Conn| {
+            let answer = Json::obj().with("state", "ready").with("route", conn.request.route());
+            conn.send_json(200, &answer);
+        });
+        std::thread::spawn(move || serve(listener, handle));
+        // The poll and the page call at the same time
+        let calls: Vec<_> = (0..12)
+            .map(|_| std::thread::spawn(move || client.with_pipe(name).get_json("/models", Duration::from_secs(5))))
+            .collect();
+        for call in calls {
+            let (status, body) = call.join().unwrap().unwrap();
+            assert_eq!((status, body["route"].as_str()), (200, Some("/models")));
+        }
+        assert_eq!(client.with_pipe(name).health().unwrap()["state"], "ready");
+
+        // No server: an error at once, and nothing goes to the port
+        let gone: &'static str = unique("client-gone").leak();
+        let started = Instant::now();
+        let answer = client.with_pipe(gone).get_json("/models", Duration::from_secs(5));
+        assert!(matches!(answer, Err(ApiError::Connect(_))), "{answer:?}");
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(
+            port.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock,
+            "a call went to the port"
+        );
+    }
+
     /// A client and the server's end for it.
     fn pair(tag: &str) -> (Pipe, Pipe) {
         let name = unique(tag);
