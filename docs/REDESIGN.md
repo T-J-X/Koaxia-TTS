@@ -643,7 +643,8 @@ Nothing moves or polls: the canvas loop stops, CSS animations pause, and stats p
 
 - WCAG 2.2 AA: 4.5:1 for text under 24 px (18.7 px bold) and 3:1 for UI outlines.
 - Measure each text against the brightest backdrop pixel behind it (98th percentile, text hidden), including a
-  thread head at full voice. The mock-up's numbers are in section 3 and section 5.
+  thread head at full voice: `node tools/ui_contrast.js` does it for every line, state and tab. The mock-up's numbers are
+  in section 3 and section 5.
 
 ### Keyboard
 
