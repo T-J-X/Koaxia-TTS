@@ -35,8 +35,9 @@ description: How to build, change and test the Koaxia TTS Rust app (app/: Tauri 
 ## UI rules
 
 - Static files only: no framework, no bundler, no npm dependency at runtime. ES modules, plain CSS.
-- The look is `docs/REDESIGN.md`. Reuse `kit.css` tokens and components; do not invent new colours. State colours:
-  blue-violet ready, amber loading or Piper, red offline, grey checking, always with a word, never colour alone.
+- Glass stays; controls, text and motion are modern (`docs/PHASE2_DECISIONS.md`). Reuse `kit.css` tokens and
+  components; do not invent new colours. State colours: blue-violet ready, amber Piper or resting, red offline,
+  grey checking, always with a word, never colour alone.
 - Nothing animates or polls while the window is hidden or minimised (`app://visibility`,
   `visibilitychange`), or with `prefers-reduced-motion`. One WebGL context (the hero stage).
 - Keyboard: every control reachable and visible on focus; the WPF shortcuts (Ctrl+1..4, F5, Enter, Up and

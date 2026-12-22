@@ -1,9 +1,9 @@
 ---
 name: kafka-ui-review
-description: Visual, design and accessibility review of the Koaxia TTS app UI (app/ui) from screenshots, against the redesign it is built to. Use after any UI change, before a PR leaves draft, or when asked to check how the app looks.
+description: Visual, design and accessibility review of the True Kafka TTS app UI (app/ui) from screenshots, against the WPF app it replaces. Use after any UI change, before a PR leaves draft, or when asked to check how the app looks.
 ---
 
-# UI review for the Koaxia TTS app
+# UI review for the True Kafka TTS app
 
 ## 1. Take the shots
 
@@ -11,42 +11,43 @@ description: Visual, design and accessibility review of the Koaxia TTS app UI (a
 node tools/shot_app.js --state all --tab all --scale 2 --out <scratch>/shots
 ```
 
-Each picture is `<state>-<tab>.png` at 1224x700 (the window), plus the tray menu, the window's corners and a few
-scenes in use. The tool fails on any console error, failed request or missing file: fix those first. Look at every
-shot yourself (open the PNGs); do not review from code alone. For motion, `ready-voice-speaking.png` is the window while
-she speaks. The tool has no reduced-motion shot: load the page with Playwright's `reducedMotion: 'reduce'` for that.
+Each picture is `<state>-<tab>.png` at 1224x700 (the window). The tool fails on any console error, failed
+request or missing file: fix those first. Look at every shot yourself (open the PNGs); do not review from code
+alone. For motion, also run one shot with reduced motion and one with a voice level set (see the tool's
+options and `dev/mock.js`).
 
-## 2. Compare with the redesign
+## 2. Compare with the app it replaces
 
-The look is the owner's "Stage" redesign: `docs/REDESIGN.md`, with a render of each state in `docs/design/shots/`.
-Put each new shot beside its render (`window-ready-voice.webp`, `tray.webp` and so on). Flag anything that moved,
-vanished, changed colour or reads as another app. A difference stands only when a newer dated decision in
-`docs/PHASE2_DECISIONS.md` asks for it.
+The WPF screens are rendered by the `ui screens` workflow (`.github/workflows/ui.yml`, artifact `ui-shots`).
+Fetch the latest successful run's artifact:
 
-What a control does still follows the WPF window the app was ported from (`install/helper-ui.ps1`).
+```
+gh api "repos/T-J-X/True-Kafka-TTS/actions/artifacts?name=ui-shots&per_page=1" --jq '.artifacts[0].archive_download_url'
+gh api <that url> > ui-shots.zip
+```
+
+Put each new shot beside its WPF twin. The owner wants "an improved version of how it does now": same layout,
+same art and colours, same words, but crisper glass, smoother motion and modern controls. Flag anything that
+moved, vanished, got renamed, or reads as a different app.
 
 ## 3. Check the design
 
-Go through "Owner corrections that stand" in section 1 of `docs/REDESIGN.md` one by one, then section 3 (colours,
-type, sizes). The ones that break most often:
-
-- What you click is a pill, containers are rounded rectangles, icon-only buttons are bare icons. No chamfers.
-- No pink buttons, no coloured stripe down a card, nothing animated in the rail, orbits on the logo only.
-- Nothing covers Kafka's face, and she is never tinted.
-- Sora for headings, Geist for text, Geist Mono for numbers and paths; sentence case; nothing under 12 px.
-- One primary action per screen. Health fits the window without scrolling.
-- State colours always come with words: blue-violet ready, amber loading or Piper, red offline, grey checking.
-- Every state renders sensibly: ready, loading, piper, offline, empty lists, long names, long errors, a 1.0 voice
-  level.
-- Words: Koaxia TTS, TTS server, Qwen3-TTS 1.7B and 0.6B. Labels are not renamed unless the owner asks.
+- The 676 px frosted column on the left blurs a live copy of the stage; text on it is readable at every state.
+- Kafka is on the right, uncovered; the art fills and is right-aligned.
+- Spacing on the kit's grid (cards 18,14 padding, 12 between); one primary action per card; type scale from
+  `kit.css` (Exo 2 for display, JetBrains Mono for text).
+- State colours with words: blue-violet ready, amber Piper or resting, red offline, grey checking.
+- Every state renders sensibly: ready, loading, piper, offline, empty lists, long names, long errors, a
+  1.0 voice level.
+- Words match the WPF app unless `docs/PHASE2_DECISIONS.md` says otherwise ("Voice Studio" is not shown).
 
 ## 4. Check accessibility
 
-- Contrast: 4.5:1 for text under 24 px and 3:1 for UI outlines, against the brightest art behind them.
+- Contrast: body text 4.5:1 and large text 3:1 against the glass behind it at its darkest and lightest.
 - Every control has a name (visible label or `aria-label`), a role and a visible focus ring; tab order follows
   reading order; tabs use `role="tablist"`/`tab`/`tabpanel` with arrow keys.
 - Status changes are announced politely (`aria-live`), not by colour alone.
-- `prefers-reduced-motion` stops the hero, the threads and the logo; `forced-colors` keeps controls usable.
+- `prefers-reduced-motion` stops the hero, the threads and the equaliser; `forced-colors` keeps controls usable.
 - Hit targets at least 24x24 px.
 
 ## 5. Check the weight (owner: lightweight)
