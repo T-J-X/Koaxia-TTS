@@ -99,7 +99,7 @@ function voiceChecks(broken) {
   const name = registry.voiceName;
   const rows = [
     ['64-bit SAPI registered (WoW)', `'${name}' (${registry.tokenKey})`],
-    ['Rust COM engine (kafka_sapi.dll)', 'C:\\Program Files\\KafkaTTS\\kafka_sapi.dll'],
+    ['Rust COM engine (kafka_sapi.dll)', 'C:\\Program Files\\Koaxia TTS\\kafka_sapi.dll'],
     ['Authenticode signature valid', 'Valid, CN=Kafka TTS Local Signing'],
     ['Per-PC signing cert trusted', `certificate ${THUMB} in Trusted Root and Trusted Publishers`],
     [`Windows lists '${name}'`, `as '${name}', one of 4 voices`],
@@ -135,13 +135,14 @@ const modelsData = fetch(new URL('./models.json', import.meta.url)).then((r) => 
 const models = async () => (await modelsData).answers[state];
 const pick = (map, key) => (key in map ? map[key] : Object.values(map)[0]);
 // The host's refusals while only the kit's voices are allowed: the panel says so (hf_locked), and a card outside
-// the kit is locked.
+// the kit is locked. window.__kafkaMock.hfOpen shows the tab as it is once the host allows Hugging Face again.
+const opened = (panel) => (log.hfOpen ? { ...panel, hf_locked: null } : panel);
 async function refuseHf() {
-  const tip = (await models()).models_panel.hf_locked;
+  const tip = opened((await models()).models_panel).hf_locked;
   if (tip) throw new Error(tip);
 }
 async function refuseOutsideKit(id) {
-  const panel = (await models()).models_panel;
+  const panel = opened((await models()).models_panel);
   const card = panel.cards.find((c) => c.id === id);
   if (panel.hf_locked && card && card.locked) throw new Error(panel.hf_locked);
 }
@@ -370,17 +371,19 @@ const ANSWERS = {
 
   // The Models tab and the live readout (C5).
   // The cards stay as a Use or a Remove left them (the server's list after it), as the server's would.
-  models_panel: async () => hfMock.panel || (await models()).models_panel,
+  models_panel: async () => opened(hfMock.panel || (await models()).models_panel),
   async model_use({ id }) {
     await refuseOutsideKit(id);
     const answer = pick((await models()).model_use, id);
-    if (answer.panel) hfMock.panel = answer.panel;
-    return answer;
+    if (!answer.panel) return answer;
+    hfMock.panel = answer.panel;
+    return { ...answer, panel: opened(answer.panel) };
   },
   async model_remove({ id }) {
     const answer = pick((await models()).model_remove, id);
-    if (answer.panel) hfMock.panel = answer.panel;
-    return answer;
+    if (!answer.panel) return answer;
+    hfMock.panel = answer.panel;
+    return { ...answer, panel: opened(answer.panel) };
   },
   voice_settings: async () => (await models()).voice_settings,
   set_stability: async ({ preset }) => pick((await models()).set_stability, preset),
