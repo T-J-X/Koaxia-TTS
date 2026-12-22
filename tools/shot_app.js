@@ -16,6 +16,8 @@
  * and the corners are cut round.
  * The tray menu window (tray.html) is shot too, at the size it asks the host for: DIR/tray-<state>.png,
  * and the quit question as DIR/tray-confirm.png.
+ * The WoW and Health tabs must fit the window with nothing cut short; WoW's two copy buttons are pressed
+ * (DIR/<state>-wow-copied.png).
  * The Models tab also gets DIR/<state>-models-search.png (the search as it is once the host allows Hugging Face,
  * all rows), and its buttons are pressed: DIR/ready-models-actions.png, DIR/piper-models-refused.png.
  *
@@ -269,6 +271,8 @@ async function main() {
         if (tab === 'voice') await voiceScenes(page, state, label);
         if (tab === 'voice' && state === 'ready') await cornerSheet(label);
         if (tab === 'voice' && state === 'ready') await hiddenStart(label);
+        if (tab === 'wow') await wowScenes(page, state, label);
+        if (tab === 'health') await healthScenes(page, label);
         if (tab === 'models') {
           await modelsScenes(page, state, label);
           await modelsActions(page, state, label);
@@ -544,6 +548,64 @@ async function main() {
     await page.evaluate(() => { delete window.__kafkaMock.serverMs; });
   }
 
+  /** What a tab that must fit the window leaves outside it: how far it scrolls, and the texts cut short. */
+  const fitOf = (page, id) => page.evaluate((tab) => {
+    const panel = document.getElementById(`panel-${tab}`);
+    return {
+      over: panel.scrollHeight - panel.clientHeight,
+      cut: [...panel.querySelectorAll('*')].filter((el) => el.clientWidth && getComputedStyle(el).overflowX === 'hidden'
+        && !el.closest('.sr-only') && !el.querySelector('.progress-fill, .meter-fill')
+        && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)).map((el) => el.textContent.slice(0, 60)),
+    };
+  }, id);
+
+  // The WoW tab fits, and its two copies: Copy /sp and the pill with the voice's name put exactly that on the
+  // clipboard, say so on the button (which keeps its width) and to a screen reader, and go back to their words.
+  async function wowScenes(page, state, label) {
+    const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
+    const fit = await fitOf(page, 'wow');
+    check(fit.over <= 0 && fit.cut.length === 0, `the tab does not fit: ${JSON.stringify(fit)}`);
+    await page.evaluate(() => {
+      window.__copied = [];
+      document.addEventListener('copy', () => window.__copied.push(String(document.activeElement.value)));
+      if (navigator.clipboard) navigator.clipboard.writeText = async (text) => { window.__copied.push(text); };
+    });
+    const name = 'Spoken Players Kafka';
+    for (const [id, text, word] of [['btn-copy-sp', '/sp', 'Copied /sp'], ['wow-voice', name, 'Copied']]) {
+      const button = page.locator(`#${id}`);
+      const before = await button.evaluate((el) => ({ width: el.offsetWidth, words: el.textContent.trim() }));
+      await button.focus();
+      await page.keyboard.press('Enter');
+      await page.waitForFunction((el) => el[1] === document.getElementById(el[0]).textContent.trim(), [id, word]);
+      check((await page.evaluate(() => window.__copied.at(-1))) === text, `#${id} copied ${JSON.stringify(await page.evaluate(() => window.__copied))}`);
+      check(Math.abs(await button.evaluate((el) => el.offsetWidth) - before.width) <= 1, `#${id} changes its width as it says ${word}`);
+      await page.waitForFunction((t) => document.getElementById('wow-status').textContent.startsWith(`${t} copied`), text, { timeout: 2000 })
+        .catch(() => problems.push(`[${label}] #${id} does not tell a screen reader it copied`));
+      if (id === 'wow-voice') {
+        const shot = path.join(opts.out, `${state}-wow-copied.png`);
+        await page.screenshot({ path: shot, animations: 'disabled', omitBackground: true });
+        saved.push(shot);
+      }
+      await page.waitForFunction((el) => el[1] === document.getElementById(el[0]).textContent.trim(), [id, before.words], { timeout: 4000 })
+        .catch(() => problems.push(`[${label}] #${id} never went back to ${before.words}`));
+    }
+    check(await page.getByRole('button', { name: `Copy ${name}` }).count() === 1, 'the voice pill is not a button named with what it copies');
+  }
+
+  // The Health tab fits in every state (some have failed checks), its three cards are one height with their titles
+  // on one line, and a row that says less than its hint takes the keyboard.
+  async function healthScenes(page, label) {
+    const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
+    const fit = await fitOf(page, 'health');
+    check(fit.over <= 0 && fit.cut.length === 0, `the tab does not fit: ${JSON.stringify(fit)}`);
+    const cards = await page.$$eval('.tier', (els) => els.map((el) => ({ height: Math.round(el.getBoundingClientRect().height),
+      title: Math.round(el.querySelector('.tier-title').getBoundingClientRect().height), active: !el.querySelector('.tier-tag').hidden, text: el.textContent })));
+    check(new Set(cards.map((c) => c.height)).size === 1 && cards.every((c) => c.title < 24), `the voice cards are uneven: ${JSON.stringify(cards)}`);
+    check(cards.filter((c) => c.active).length === 1, 'not exactly one voice says Active');
+    const failed = await page.$$eval('.check[data-level="problem"]', (els) => els.map((el) => el.tabIndex));
+    check(failed.every((t) => t === 0), 'the reason a check failed cannot be reached by keyboard');
+  }
+
   // The Models tab: with the kit's models it fits the window (no scrolling, nothing cut short), and Find more
   // voices, which only the kit's voices leave greyed out for now (owner, 2026-12-15), is one line in the tab
   // order with its hint, which sends nothing. Then the search as it is once the host allows Hugging Face.
@@ -576,20 +638,17 @@ async function main() {
       check(reads.same === 0 && reads.changed === 1,
         `the cards are read ${reads.same} time(s) on an unchanged status and ${reads.changed} on a new model (want 0 and 1)`);
     }
-    const fit = await page.evaluate(() => {
+    const fit = { ...await fitOf(page, 'models'), ...await page.evaluate(() => {
       const panel = document.getElementById('panel-models');
       const lines = (el) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight));
       return {
-        over: panel.scrollHeight - panel.clientHeight,
         heading: lines(document.querySelector('.models-heading')),
-        cut: [...panel.querySelectorAll('.model-name, .model-spec, .model-desc, .models-note, .live-gpu, .live-model-name, .settings-line')]
-          .filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent),
         tile: [...panel.querySelectorAll('.model-card')].every((el) => {
           const [t, p] = [el.getBoundingClientRect(), panel.getBoundingClientRect()];
           return t.left >= p.left && t.right <= p.right;
         }),
       };
-    });
+    }) };
     check(fit.over <= 0, `the tab scrolls by ${fit.over} px with the kit's models`);
     check(fit.heading === 1, `the heading takes ${fit.heading} lines`);
     check(fit.cut.length === 0, `cut short: ${JSON.stringify(fit.cut)}`);

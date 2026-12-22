@@ -1,12 +1,14 @@
 // The WoW tab: the three steps to hear Kafka in Spoken Players, then the lexicon. Step 01 says what was found on
 // this PC (wow_setup: WoW and the addon in each flavour's Interface\AddOns), as a word in a colour; step 03 names
-// the voice to pick in /sp, exactly as the registry has it. Copy /sp puts the command on the clipboard, CurseForge
-// opens the addon's page (open_link), Edit lexicon opens server\lexicon.txt in Notepad (edit_lexicon).
+// the voice to pick in /sp, exactly as the registry has it, on a pill that copies it. Copy /sp puts the command on
+// the clipboard, CurseForge opens the addon's page (open_link), Edit lexicon opens server\lexicon.txt in Notepad
+// (edit_lexicon).
 //
 // The search reads the disk, so it runs when the tab opens and on F5 ('kafka:refresh'), never on a timer and
 // never while the tab or the window is hidden. The words are the WPF app's (helper-ui.ps1, PanelWow).
 
 import { errorText } from '../api.js';
+import { hint } from './hint.js';
 
 export const id = 'wow';
 export const title = 'WoW';
@@ -14,6 +16,7 @@ export const title = 'WoW';
 const CURSEFORGE = 'https://www.curseforge.com/wow/addons/spoken-players-chat-tts';
 const COPY_LABEL = 'Copy /sp';
 const COPIED_LABEL = 'Copied /sp';
+const COPIED_NAME = 'Copied';
 // Phosphor icons (regular, MIT): copy, an arrow out of a box, a pencil; and the done step's tick.
 const ICON_COPY = '<svg viewBox="0 0 256 256" aria-hidden="true"><path fill="currentColor" d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z"/></svg>';
 const ICON_OUT = '<svg viewBox="0 0 256 256" aria-hidden="true"><path fill="currentColor" d="M224,104a8,8,0,0,1-16,0V59.32l-66.33,66.34a8,8,0,0,1-11.32-11.32L196.68,48H152a8,8,0,0,1,0-16h64a8,8,0,0,1,8,8Zm-40,24a8,8,0,0,0-8,8v72H48V80h72a8,8,0,0,0,0-16H48A16,16,0,0,0,32,80V208a16,16,0,0,0,16,16H176a16,16,0,0,0,16-16V136A8,8,0,0,0,184,128Z"/></svg>';
@@ -28,7 +31,8 @@ let el = {};
 let open = false;
 let looking = null;      // the wow_setup call in flight
 let again = false;       // F5 came while it was in flight
-let copiedTimer = 0;
+let voiceName = 'Spoken Players Kafka';
+const copiedTimers = new Map();   // button -> the timer that puts its own words back
 
 function make(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -69,9 +73,12 @@ export function mount(panel, frameApi) {
   el.addonTitle = make('h3', { class: 'wow-step-title', id: 'wow-step-1-title', text: 'Install the addon' });
   el.addonText = make('p', { class: 'wow-step-text', id: 'addon-text', text: 'Install Spoken Players - Chat TTS from CurseForge. If you use the Voicepack, install that first.' });
   el.curseLabel = make('span', { text: sentence('CURSEFORGE') });
-  el.curse = make('button', { type: 'button', class: 'btn btn-ghost btn-sm wow-curse', id: 'btn-curse', title: 'Open the Spoken Players page on CurseForge', html: ICON_OUT }, el.curseLabel);
+  el.curse = make('button', { type: 'button', class: 'btn btn-sm btn-ghost wow-curse', id: 'btn-curse', title: 'Open the Spoken Players page on CurseForge', html: ICON_OUT }, el.curseLabel);
   el.pickText = make('p', { class: 'wow-step-text', id: 'pick-text', text: "Type /sp in WoW chat and select 'Spoken Players Kafka'. It is also under Esc > Options > Accessibility > Text to Speech." });
-  el.voice = make('span', { class: 'wow-voice', id: 'wow-voice', title: 'The voice to pick in WoW', text: 'Spoken Players Kafka' });
+  // The exact voice to look for in WoW's list: pressing it copies the name.
+  el.voiceLabel = make('span', { class: 'wow-voice-name', text: voiceName });
+  el.voice = make('button', { type: 'button', class: 'btn btn-chip wow-voice', id: 'wow-voice', title: 'Copy the voice to pick in WoW' }, el.voiceLabel);
+  el.voice.insertAdjacentHTML('beforeend', ICON_COPY + TICK);
   el.lexicon = make('button', { type: 'button', class: 'btn btn-ghost', id: 'btn-lexicon', title: 'Open lexicon.txt in Notepad', html: ICON_PENCIL },
     make('span', { text: 'Edit lexicon' }));
   // What was found and what Copy /sp did, for a screen reader: said once, politely.
@@ -90,14 +97,14 @@ export function mount(panel, frameApi) {
       step(3, make('h3', { class: 'wow-step-title', id: 'wow-step-3-title', text: 'Pick Kafka' }), null,
         el.pickText, make('div', { class: 'wow-step-action' }, el.voice))),
     make('section', { class: 'wow-lexicon', ariaLabelledby: 'lexicon-title' },
-      make('div', { class: 'wow-lexicon-text' },
-        make('h3', { class: 'wow-step-title', id: 'lexicon-title', text: 'Custom pronunciations' }),
-        make('p', { class: 'wow-step-text', text: 'Teach Kafka how to say guild, raid and player names (<YourName> = <how it sounds>) in lexicon.txt. It applies from the next spoken line.' })),
-      el.lexicon),
+      make('div', { class: 'wow-lexicon-top' },
+        make('h3', { class: 'wow-step-title', id: 'lexicon-title', text: 'Custom pronunciations' }), el.lexicon),
+      make('p', { class: 'wow-step-text', text: 'Teach Kafka how to say guild, raid and player names (<YourName> = <how it sounds>) in lexicon.txt. It applies from the next spoken line.' })),
     el.found,
   );
 
-  el.copy.addEventListener('click', copySp);
+  el.copy.addEventListener('click', () => copy('/sp', el.copy, document.getElementById('copy-sp-label'), COPIED_LABEL, 'paste it into WoW chat'));
+  el.voice.addEventListener('click', () => copy(voiceName, el.voice, el.voiceLabel, COPIED_NAME, "find it in WoW's list of voices"));
   el.curse.addEventListener('click', () => {
     api.call('open_link', { url: CURSEFORGE }).catch((err) => api.notify(`CurseForge did not open: ${errorText(err)}`, 'bad'));
   });
@@ -158,39 +165,53 @@ function showAddon(addon) {
   el.addonTitle.closest('.wow-step').classList.toggle('is-done', addon.tone === 'ok');
   setText(el.addonTitle, addon.title);
   setText(el.addonText, addon.text);
-  el.addonText.title = addon.text;
+  hint(el.addonText);
   setText(el.curseLabel, sentence(addon.button));
+  // The addon's page is a quiet link once the addon is there; until then it is what the player does next.
+  el.curse.classList.toggle('btn-quiet', addon.tone === 'ok');
+  el.curse.classList.toggle('btn-ghost', addon.tone !== 'ok');
   setText(el.found, `Step 1, ${addon.badge.toLowerCase()}: ${addon.text}`);
 }
 
 function showVoice(name, sentence) {
-  setText(el.voice, name);
-  el.voice.title = `The voice to pick in WoW: ${name}`;
+  if (name !== voiceName || !el.voice.hasAttribute('aria-label')) {
+    voiceName = name;
+    if (!copiedTimers.has(el.voice)) setText(el.voiceLabel, name);
+    el.voice.setAttribute('aria-label', `Copy ${name}`);
+  }
   setText(el.pickText, sentence || `Type /sp in WoW chat and select '${name}'. It is also under Esc > Options > Accessibility > Text to Speech.`);
 }
 
-// ---- Copy /sp ----
+// ---- Copy ----
 
-async function copySp() {
+/** Puts `text` on the clipboard, and the button says so for a moment (its width stays) and to a screen reader. */
+async function copy(text, button, label, copiedLabel, next) {
   let copied = false;
   try {
-    await navigator.clipboard.writeText('/sp');
+    await navigator.clipboard.writeText(text);
     copied = true;
   } catch {
-    copied = copyByCommand('/sp');
+    copied = copyByCommand(text);
   }
   if (!copied) {
-    api.notify('The clipboard did not take /sp: type it in WoW chat instead.', 'warn');
+    api.notify(`The clipboard did not take ${text}: type it in WoW instead.`, 'warn');
     return;
   }
-  const label = document.getElementById('copy-sp-label');
-  label.textContent = COPIED_LABEL;
-  el.copy.classList.add('is-done');
-  el.found.textContent = '/sp copied: paste it into WoW chat.';
-  clearTimeout(copiedTimer);
-  copiedTimer = setTimeout(() => {
-    label.textContent = COPY_LABEL;
-    el.copy.classList.remove('is-done');
+  if (copiedTimers.has(button)) clearTimeout(copiedTimers.get(button).timer);
+  else {
+    copiedTimers.set(button, { words: label.textContent });
+    button.style.minWidth = `${button.offsetWidth}px`;
+  }
+  label.textContent = copiedLabel;
+  button.classList.add('is-done');
+  // Emptied first, so copying the same thing again is said again.
+  el.found.textContent = '';
+  setTimeout(() => { el.found.textContent = `${text} copied: ${next}.`; }, 60);
+  copiedTimers.get(button).timer = setTimeout(() => {
+    label.textContent = button === el.voice ? voiceName : copiedTimers.get(button).words;
+    button.classList.remove('is-done');
+    button.style.minWidth = '';
+    copiedTimers.delete(button);
   }, COPIED_MS);
 }
 
