@@ -7,14 +7,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result, read_text};
 
-/// The graphs that only read the reference clips (HuBERT, the quantizer, the speaker model and the reference
-/// encoder). A voice file (`voice.json`, [`crate::engine::SovitsEngine::save_voice`]) holds what they give, so
-/// a folder with one does not need them, nor their 450 MB.
+/// The graphs every line runs: the GPT and the decoder.
+pub const LINE_GRAPHS: [&str; 2] = ["t2s", "vits"];
+/// The graphs that only read reference clips (HuBERT, the quantizer, the speaker model and the reference
+/// encoder), written with `--voice-graphs`. A folder with a voice file does not need them.
 pub const VOICE_GRAPHS: [&str; 4] = ["hubert", "vq_encode", "sv", "ref_ge"];
-/// The graphs every line runs.
-pub const LINE_GRAPHS: [&str; 3] = ["t2s_prefill", "t2s_decode", "vits"];
-/// The encoded voice beside the graphs.
+/// The encoded voice beside the graphs ([`crate::voice::Voice`]).
 pub const VOICE_FILE: &str = "voice.json";
+/// The layout of the graphs' inputs and outputs this build runs.
+const FORMAT: u32 = 2;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SovitsConfig {
@@ -28,23 +29,16 @@ pub struct SovitsConfig {
     /// The semantic vocabulary with the end token (1025); the end token is the last.
     pub vocab: usize,
     pub layers: usize,
+    pub heads: usize,
     pub hidden: usize,
-    /// VITS latent channels (the noise is (1, inter_channels, 2 * tokens)).
+    /// The decoder's latent channels: the noise is (1, inter_channels, frames).
     pub inter_channels: usize,
     /// The voice embedding's size (gin_channels).
-    #[serde(default = "gin")]
     pub gin_channels: usize,
     /// Upstream stops a line after 50 * max_sec tokens.
     pub max_sec: usize,
     #[serde(default = "half")]
     pub noise_scale: f32,
-    /// The graphs' file suffix for weights quantised to int8 ("" when none were written).
-    #[serde(default)]
-    pub int8_suffix: String,
-}
-
-fn gin() -> usize {
-    1024
 }
 
 fn half() -> f32 {
@@ -56,14 +50,33 @@ impl SovitsConfig {
         let text = read_text(&folder.join("sovits-onnx.json"))?;
         let cfg: SovitsConfig =
             serde_json::from_str(&text).map_err(|e| Error::Format(format!("sovits-onnx.json: {e}")))?;
-        if cfg.format != 1 {
+        if cfg.format != FORMAT {
             return Err(Error::Format(format!(
-                "sovits-onnx.json format {} (this build reads 1)",
+                "sovits-onnx.json has format {} and this build reads {FORMAT}: export the model again",
                 cfg.format
             )));
         }
-        if cfg.vocab < 2 || cfg.layers == 0 || cfg.hop_length == 0 {
-            return Err(Error::Format("sovits-onnx.json has an empty model".into()));
+        let sizes = [
+            cfg.layers,
+            cfg.heads,
+            cfg.hidden,
+            cfg.inter_channels,
+            cfg.gin_channels,
+            cfg.max_sec,
+        ];
+        let sound = [
+            cfg.filter_length,
+            cfg.hop_length,
+            cfg.win_length,
+            cfg.sample_rate as usize,
+        ];
+        if cfg.vocab < 2
+            || sizes.iter().chain(&sound).any(|&n| n == 0 || n > 1 << 20)
+            || !cfg.hidden.is_multiple_of(cfg.heads)
+            || cfg.win_length > cfg.filter_length
+            || cfg.hop_length > cfg.filter_length
+        {
+            return Err(Error::Format("sovits-onnx.json does not describe a model".into()));
         }
         Ok(cfg)
     }
@@ -114,16 +127,23 @@ pub fn onnx_status(folder: &Path) -> OnnxStatus {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    const V2PRO: &str = r#"{"format":2,"version":"v2Pro","sample_rate":32000,"filter_length":2048,"hop_length":640,
+        "win_length":2048,"vocab":1025,"layers":24,"heads":16,"hidden":512,"inter_channels":192,"gin_channels":1024,
+        "max_sec":57}"#;
+
+    /// The public v2 Pro model's config.
+    pub fn v2pro() -> SovitsConfig {
+        serde_json::from_str(V2PRO).unwrap()
+    }
 
     #[test]
     fn a_voice_file_stands_in_for_the_reference_graphs() {
         let dir = std::env::temp_dir().join(format!("kafka-sovits-status-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let cfg = r#"{"format":1,"version":"v2Pro","sample_rate":32000,"filter_length":2048,"hop_length":640,
-            "win_length":2048,"vocab":1025,"layers":24,"hidden":512,"inter_channels":192,"max_sec":54}"#;
-        std::fs::write(dir.join("sovits-onnx.json"), cfg).unwrap();
+        std::fs::write(dir.join("sovits-onnx.json"), V2PRO).unwrap();
         for f in LINE_GRAPHS
             .iter()
             .map(|g| format!("{g}.onnx"))
@@ -137,7 +157,18 @@ mod tests {
         std::fs::write(dir.join(VOICE_FILE), b"{}").unwrap();
         let with = onnx_status(&dir);
         assert!(with.ready && with.voice_file, "{with:?}");
-        assert_eq!(SovitsConfig::load(&dir).unwrap().gin_channels, 1024);
+        let cfg = SovitsConfig::load(&dir).unwrap();
+        assert_eq!((cfg.gin_channels, cfg.eos(), cfg.noise_scale), (1024, 1024, 0.5));
+        // Another layout, and sizes that make no model.
+        for (from, to) in [
+            ("\"format\":2", "\"format\":1"),
+            ("\"heads\":16", "\"heads\":0"),
+            ("\"heads\":16", "\"heads\":7"),
+        ] {
+            std::fs::write(dir.join("sovits-onnx.json"), V2PRO.replace(from, to)).unwrap();
+            assert!(matches!(SovitsConfig::load(&dir), Err(Error::Format(_))), "{to}");
+            assert!(!onnx_status(&dir).ready);
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 }

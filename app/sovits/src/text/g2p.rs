@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use super::segment::Segmenter;
 use crate::{Error, Result};
 
-/// `g2p_en`'s GRU encoder-decoder (checkpoint20): 29 graphemes in, 74 phoneme classes out, 128 units.
+/// `g2p_en`'s GRU encoder-decoder (checkpoint20): 29 graphemes in, 74 phoneme classes out, 256 units.
 pub struct Gru {
     enc_emb: Vec<f32>,
     enc: Cell,
@@ -28,8 +28,8 @@ struct Cell {
     b_hh: Vec<f32>,
 }
 
-const EMB: usize = 64;
-const HID: usize = 128;
+const EMB: usize = 256;
+const HID: usize = 256;
 const GRAPHEMES: usize = 29;
 const PHONEME_CLASSES: usize = 74;
 /// `g2p_en`'s phoneme classes after "<pad>", "<unk>", "<s>", "</s>".
