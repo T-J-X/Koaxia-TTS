@@ -7,14 +7,17 @@
 pub mod config;
 pub mod dsp;
 pub mod engine;
+pub mod gpt;
 pub mod sampler;
 pub mod text;
+pub mod voice;
 
 pub use config::{SovitsConfig, onnx_status};
 pub use engine::{Fragment, Settings, SovitsEngine, Synthesis};
 pub use kafka_lux::{Device, EngineOptions, Error, Provider, Result};
 pub use sampler::Sampling;
 pub use text::Split;
+pub use voice::Voice;
 
 pub(crate) fn read_file(path: &std::path::Path) -> Result<Vec<u8>> {
     std::fs::read(path).map_err(|e| Error::Io(format!("cannot read {}", path.display()), e))
