@@ -7,6 +7,10 @@ is it. Each item is a decision with a one-line reason. How engines work in gener
 
 Paths below are placeholders: `<GPT-SoVITS>` is your GPT-SoVITS install, `<kit>` is the Koaxia TTS folder.
 
+**Keep a copy of the engine folder outside `<kit>`.** Kits 0.13.0 to 0.13.4 delete `<kit>\server\engines` on every
+install and update, with no backup. Afterwards, copy it back and press **Restart**
+([Keep a copy](ADD_AN_ENGINE.md#keep-a-copy-updates-delete-it)).
+
 ## 1. How it runs
 
 | Decision | Why |
@@ -23,12 +27,12 @@ Paths below are placeholders: `<GPT-SoVITS>` is your GPT-SoVITS install, `<kit>`
 | `"prosody"` | `"plain"` | The voice is trained on Kafka; the zero-shot clone's slow-down, longer pauses and treble lift would only make it worse. |
 | `"text_rules"` | `["initials", "plain_punctuation", "split_at_periods"]` | From the trial: GPT-SoVITS reads commas and periods best, says initials cleanly only when spaced ("L G D,"), and starts sooner on one sentence at a time. |
 | `"lexicon"` | `"lexicon.txt"` in the engine folder | For words only GPT-SoVITS gets wrong (section 6). |
-| `"weights"`, `"required_files"` | `"."` and `["sovits_backend.py"]` | The model lives in the GPT-SoVITS server, so the card only needs the backend file to say **USE MODEL**. |
+| `"weights"`, `"required_files"` | `"."` and `["sovits_backend.py"]` | The model lives in the GPT-SoVITS server, so the card only needs the backend file to say **Use model**. |
 | `"size_gb"`, `"vram_gb"` | `0` | The kit holds neither: GPT-SoVITS does. Write its real numbers in `"tagline"` once measured if you want them on the card. |
 | `"enabled"` | `true` | The server lists only enabled engines. |
 
 Idle unload: leave it **off** (the default for an engine). The worker holds no model for this engine, so unloading
-it frees nothing; the VRAM is GPT-SoVITS's, and **Free VRAM** in the Models tab cannot reach it. Stop the
+it frees nothing; the VRAM is GPT-SoVITS's, and **Free VRAM now** in the Models tab cannot reach it. Stop the
 GPT-SoVITS server to free it.
 
 When `:9880` is down: the engine fails to load, `/health` (and the Health tab) says why, and Kafka's Piper voice
@@ -108,10 +112,10 @@ These are the `SETTINGS` in the worked example's `sovits_backend.py`.
 ## Checklist
 
 1. Start `api_v2.py` on `127.0.0.1:9880` with `-c` your config (FP16, your GPT and SoVITS epochs).
-2. Copy the worked example's three files into `<kit>\server\engines\sovits\`; set `PRIMARY_REF`, `PRIMARY_TEXT`
-   and `AUX_REFS`.
-3. Restart the TTS server (**Restart** at the top of the window, or **Restart TTS server** in the tray menu).
-4. Models tab: **USE MODEL** on GPT-SoVITS v2 Pro. Health tab: it names the engine once loaded.
+2. Copy the worked example's three files into `<kit>\server\engines\sovits\` (Windows asks for administrator
+   rights); set `PRIMARY_REF`, `PRIMARY_TEXT` and `AUX_REFS`. Keep a copy of the folder outside `<kit>`.
+3. Restart the TTS server (**Restart** at the bottom left of the window, or **Restart TTS server** in the tray menu).
+4. Models tab: **Use model** on GPT-SoVITS v2 Pro. Health tab: it names the engine once loaded.
 5. Say a few lines (**Test Kafka Voice**, or the Voice tab); read `first_audio_ms` in `qwen.log`.
 6. Stop the GPT-SoVITS server and say a line: Piper says it. Start it again and press **Restart**: GPT-SoVITS is
    back.

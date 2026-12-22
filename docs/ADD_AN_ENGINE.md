@@ -14,6 +14,19 @@ The worked example is `server/engines/tone/`: a stand-in engine that hums a tone
 turned off. CI turns it on to prove every step below (`server/tests/test_engines.py`,
 `app/core/tests/stand_in_engine.rs`). Copy it to start.
 
+## Keep a copy: updates delete it
+
+**Kits 0.13.0 to 0.13.4 delete `server\engines` on every install and update, with no backup.** They replace the whole
+`server` folder and keep only `lexicon.txt` and `lexicon.default.txt` from it. Your engine's code, `engine.json`, its
+own lexicon, `deps` and any weights inside the folder all go. So:
+
+- Keep a copy of your engine's folder outside the install folder, in Documents for example.
+- Keep the weights outside the install folder too, and give `"weights"` in `engine.json` their full path. An update
+  then never touches them.
+- After every install or update, copy your engine's folder back into `server\engines\` and press **Restart** in Koaxia
+  TTS. Until you do, its card is missing from the Models tab and Kafka speaks with Qwen3-TTS 1.7B. The server
+  remembers your pick, so the engine comes back after the restart.
+
 ## How it fits together
 
 ```
@@ -49,7 +62,7 @@ What each part does:
 | `say(self, text, emit, playback=1.0, banked_s=0.0, alive=None, max_wait_s=None)` | One sentence. Call `emit(chunk)` with 24 kHz mono `float32` numpy arrays as audio becomes ready; each chunk a whole number of 80 ms frames (1920 samples, `kafkatts.pacing.SAMPLES_PER_FRAME`). If your model makes another rate, resample to 24 kHz first. Check `alive()` between chunks and raise `kafkatts.pacing.Cancelled` when it is false. Call `self.speed.add(frames, seconds)` and return `{"frames": ..., "first_audio_ms": ..., "stopped": True, "speed": ...}` as `ToneBackend.say` does. |
 | `release(self)` | Free everything `load()` took: delete the model, then `gc.collect()` and `torch.cuda.empty_cache()` if you use PyTorch. The worker calls it on an idle unload and after a failed load. |
 
-VRAM: the app measures it from outside (the GPU readout in the window's frame, from Windows' counters), so the
+VRAM: the app measures it from outside (the **VRAM** meter in the Models tab, from Windows' counters), so the
 backend reports nothing itself. What you must do is free it in `release()`.
 
 The text `say()` gets is already cleaned: the supervisor strips WoW's markup and applies `server/lexicon.txt` (the
@@ -73,14 +86,16 @@ several threads, and the lock keeps two lines, or a line and an unload, from run
 ## Step 2. Keep its packages in its own folder
 
 An engine usually needs Python packages that Qwen3-TTS or LuxTTS must not see (another `transformers`, say). Put
-them in the engine's own folder, never in the kit's Python:
+them in the engine's own folder, never in the kit's Python. The install folder is under Program Files, so open the
+terminal with **Run as administrator** (editing files there needs it too):
 
 ```
 cd "C:\Program Files\Koaxia TTS\server\engines\sovits"      (or wherever your server folder is)
 ..\..\..\python\python.exe -m pip install --target deps <its packages>
 ```
 
-and list the folder in `engine.json` as `"paths": ["deps"]`. The worker puts those folders first on `sys.path` only
+and list the folder in `engine.json` as `"paths": ["deps"]` (only folders inside the engine's own folder: with any
+other path the whole `engine.json` is skipped). The worker puts those folders first on `sys.path` only
 in the process that runs your engine: each model gets a worker process of its own, so Qwen3-TTS and LuxTTS never
 load them. Do not install PyTorch a second time into `deps` if the kit's PyTorch (CUDA 12.8) works for your model:
 it is several GB, and two CUDA runtimes in one process do not mix.
@@ -114,7 +129,7 @@ Make `server/engines/<id>/engine.json`. Copy `server/engines/tone/engine.json` a
   Not `qwen`, `luxtts`, `qwen-1.7b`, `qwen-0.6b`, `stub`, `piper` or `hf`.
 - `module` and `class`: the `.py` file in this folder (without `.py`) and your `Backend` subclass in it.
 - `weights`: the model's folder, absolute or relative to this folder (`"."` is this folder). The worker gets it as
-  `checkpoint`. The card says **USE MODEL** only when every file in `required_files` is in it. Nothing is
+  `checkpoint`. The card says **Use model** only when every file in `required_files` is in it. Nothing is
   downloaded for an engine: put the files there yourself. The tab never offers to remove it either.
 - `size_gb`, `vram_gb`, `speed_hint`: what the card shows. Write what you measured (Step 6), not a guess.
 - `text_rules` (optional): extra text rules for this engine, applied after `server/lexicon.txt` (which every engine
@@ -132,16 +147,17 @@ Make `server/engines/<id>/engine.json`. Copy `server/engines/tone/engine.json` a
   variable `KAFKA_TTS_ENABLE_ENGINES=tone` instead.)
 
 A broken `engine.json` is skipped with a line in `server.log` (`engine ... skipped: <why>`); it never stops the
-server. Restart the server after adding or changing one (**Restart** at the top of the Koaxia TTS window, or **Restart TTS server** in the tray menu).
+server. Restart the server after adding or changing one (**Restart** at the bottom left of the Koaxia TTS window, or
+**Restart TTS server** in the tray menu).
 
 There is no list to edit anywhere else: `GET /models` lists every enabled engine after the curated models, and the
 Models and Health tabs draw whatever it lists.
 
 ## Step 4. Pick it and listen
 
-1. Open Koaxia TTS, go to **Models**. Your engine has a card. If it says DOWNLOAD instead of USE MODEL, a file
-   in `required_files` is missing from `weights`.
-2. Press **USE MODEL**. The worker restarts on your engine; Piper speaks meanwhile.
+1. Open Koaxia TTS, go to **Models**. Your engine has a card. If it says **Download** instead of **Use model**, a
+   file in `required_files` is missing from `weights`.
+2. Press **Use model**. The worker restarts on your engine; Piper speaks meanwhile.
 3. Choose **Test voice** in the tray menu (or run `Test Kafka Voice.cmd` in the kit), or type a line in the **Voice**
    tab. The **Health** tab names your engine (its `name`) once it is loaded.
 4. If it does not speak, read `%LOCALAPPDATA%\KafkaTTS\qwen.log` (the model worker's log, whatever the engine)
@@ -169,9 +185,9 @@ Read the engine's `LICENSE` file and the licences of the packages it installs in
 
 Measure on the PC Kafka runs on, with WoW running if you want the numbers you will live with.
 
-- **VRAM**: the GPU memory in the window frame's readout, before you press USE MODEL and once your engine is loaded
-  and has said a line. The difference is the engine's. (Or `nvidia-smi` in a terminal, the worker's `python.exe`
-  row.) Put it in `vram_gb`.
+- **VRAM**: the **VRAM** meter in the Models tab, after **Free VRAM now** and again once your engine is loaded and
+  has said a line. The difference is the engine's. (Or `nvidia-smi` in a terminal, the worker's `python.exe` row.)
+  Put it in `vram_gb`.
 - **First audio**: `qwen.log` has one line per sentence with its timings (`first_audio_ms`). Say a few lines and
   take the middle value.
 - **Speed**: `/health` reports `speed` (seconds of audio per second of work, so above 1 is faster than real
@@ -186,7 +202,7 @@ worker instead:
 
 | What | Where |
 |---|---|
-| The GPT-SoVITS code (the repo's Python package) | `server/engines/sovits/deps/`, or point `"paths"` at the folder of your existing checkout |
+| The GPT-SoVITS code (the repo's Python package) | `server/engines/sovits/deps/`. To use an existing checkout instead, add its folder to `sys.path` at the top of `sovits_backend.py`: `"paths"` takes only folders inside the engine's own |
 | Its Python packages | `server/engines/sovits/deps/` with `pip install --target deps` (Step 2), from its own requirements file |
 | The pretrained and Kafka models (the GPT `.ckpt` and the SoVITS `.pth`, and the base models it loads) | the folder `"weights"` names; list the Kafka GPT and SoVITS files in `required_files` |
 | The backend | `server/engines/sovits/sovits_backend.py`, a `Backend` subclass: in `load()` build its inference pipeline with your weights and Kafka's reference clip and transcript; in `say()` run it for one sentence and `emit()` the audio at 24 kHz |
@@ -252,7 +268,7 @@ it. Nothing of GPT-SoVITS goes into the kit, and its Python and PyTorch can be w
 
   The shared `server/lexicon.txt` (names, chat shorthand) applies first, as for every voice.
 - `"weights": "."` and `"required_files": ["sovits_backend.py"]`: the model is not in this folder, so the card says
-  **USE MODEL** once the backend file is there. `size_gb` and `vram_gb` stay 0: the GPT-SoVITS server holds both.
+  **Use model** once the backend file is there. `size_gb` and `vram_gb` stay 0: the GPT-SoVITS server holds both.
 
 `sovits_backend.py`:
 
@@ -376,7 +392,7 @@ error in full.
 
 ### Before you rely on it
 
-- **Free VRAM** in the Models tab ends Kafka's worker, but the model lives in the GPT-SoVITS server, so its VRAM
+- **Free VRAM now** in the Models tab ends Kafka's worker, but the model lives in the GPT-SoVITS server, so its VRAM
   stays taken until you stop that server.
 - Port 9880 answers any program on this PC, as the TTS server's own port 41729 does. Run it on `127.0.0.1` only,
   never on your network.
