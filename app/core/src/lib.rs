@@ -1,8 +1,10 @@
-//! True Kafka TTS app logic, without Tauri: it builds and tests on Linux and Windows. The Tauri binary
+//! Koaxia TTS app logic, without Tauri: it builds and tests on Linux and Windows. The Tauri binary
 //! (`app/shell`) calls into it; Windows-only code lives in [`win`].
 
 pub mod checks;
 pub mod health;
+pub mod install;
+pub mod kit_progress;
 pub mod launch;
 pub mod mailbox;
 pub mod models;
@@ -22,8 +24,12 @@ pub mod wow;
 #[cfg(windows)]
 pub mod win;
 
-/// The app's name as Windows and the window show it.
-pub const PRODUCT_NAME: &str = "True Kafka TTS";
+/// The app's name as the player sees it: the tray menu's header and window, and the app's message boxes (the
+/// window's own title is in `tauri.conf.json`, the tray items and balloon in `tray.rs`). The brand is Koaxia TTS
+/// (owner, 2026-12-15): the exe (`Koaxia TTS.exe`), its file details (`productName` in `tauri.conf.json`), its
+/// Start menu entry and the install folder carry it too (R3, `install::names`); the settings, tasks and the SAPI
+/// voice keep their names, so updates and WoW keep working.
+pub const PRODUCT_NAME: &str = "Koaxia TTS";
 /// The author, as the window's footer and About show it.
 pub const AUTHOR: &str = "TJX";
 pub const GITHUB_URL: &str = "https://github.com/T-J-X/True-Kafka-TTS";

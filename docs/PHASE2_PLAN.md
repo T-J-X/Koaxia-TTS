@@ -36,7 +36,7 @@ not put at risk.
 | :-- | :-- | :-- | :-- |
 | R1 | Supervisor in Rust | `supervisor.py`, `models.py`, `hardware.py`, `guard.py`, the lexicon and text rules it applies, `launch.py`: the HTTP API on 127.0.0.1:41729, worker lifecycle (Job Object, park, idle, swap), the Piper fallback relay, Hugging Face search and downloads. `True Kafka TTS.exe --server` runs it headless, so `start-server.cmd` and the task can start it without the window | The model worker (`httpd.py`, `backends.py`, `luxtts.py`, `streaming.py`): PyTorch and the Qwen CUDA graphs |
 | R2 | Named pipe transport | Bridge to host over `\\.\pipe\KafkaTTS` with an ACL for the signed-in user, same frame format (`RUST_PLAN.md` section 3); then the TCP port closes to everything but `/health` | Nothing |
-| R3 | Installer logic in the exe | The install, clean reinstall, signing, SAPI registration and uninstall steps become `True Kafka TTS.exe --install` / `--uninstall` | `get-kafka.ps1`: the one-line bootstrap must be PowerShell, the only thing on a stock PC that can download and start the installer |
+| R3 | Installer logic in the exe | The install, clean reinstall, signing, SAPI registration and uninstall steps become `Koaxia TTS.exe --install` / `--uninstall`, and the app's Download update fetches and checks the kit itself (as built: `docs/R3_INSTALLER.md`, behind `InstallerEngine`) | `get-kafka.ps1`: the one-line bootstrap must be PowerShell, the only thing on a stock PC that can download and start the installer |
 | R4 | LuxTTS in-process | LuxTTS exported to ONNX, run with `ort` inside the host on GPU or CPU (`RUST_PLAN.md` phase 3, section 5) | Qwen3-TTS until a native or ONNX path matches the Python one's speed |
 | R5 | Piper-class voice | A Piper-class ONNX voice through `ort` | espeak-ng phonemizer (GPL-3.0) stays in its own process, or is replaced by a non-GPL phonemizer |
 
@@ -47,6 +47,14 @@ not put at risk.
 - R2 design note (from a first read of R1, PR #45): R1's `http::Conn` and the supervisor's writer and hang-up
   watch are tied to `TcpStream`; the pipe server needs a stream trait (or a pipe `Conn`) so `/speak` is served
   over the pipe as well as TCP. R2, R3 and R5 are paused (owner, 2026-12-14, to save usage) until a leaner plan.
+- R2 as built: HTTP/1.1 over `\\.\pipe\KafkaTTS`, so every route, the guard and the bridge's `FrameParser` stay; the
+  pipe stays open after a clean line. The setting `Transport` (`HKCU`, then `HKLM\SOFTWARE\KafkaTTS`; `http` by
+  default) chooses `pipe` only together with `ServerEngine` `rust`: the Rust supervisor then serves the pipe and its
+  TCP port answers only `GET /health`, the app's `server_api` and the bridge use the pipe, and the bridge never
+  falls back to the port (shared by every account on the PC) once it has met the pipe or with `Transport` pipe.
+  The pipe allows only the signed-in user's SID (denies network and anonymous logons), is created as the first
+  instance and refuses remote clients; clients open it at the identification level and check that its server
+  runs as the same user. The default install is unchanged.
 - R1's contract: the existing HTTP tests in `server/tests` (`test_httpd.py`, `test_supervisor.py`,
   `test_guard.py`, `test_memory.py`, `test_hardware_hf.py`) run against both supervisors, Python and Rust,
   and both must pass before the switch's default changes.

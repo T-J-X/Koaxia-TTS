@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "True Kafka TTS",
-  "mainBinaryName": "True Kafka TTS",
+  "productName": "Koaxia TTS",
+  "mainBinaryName": "Koaxia TTS",
   "identifier": "TJX.TrueKafkaTTS.VoiceStudio",
   "build": {
     "frontendDist": "ui-dist",
@@ -15,7 +15,7 @@
       {
         "label": "main",
         "create": false,
-        "title": "True Kafka TTS by TJX",
+        "title": "Koaxia TTS by TJX",
         "url": "index.html",
         "width": 1224,
         "height": 700,

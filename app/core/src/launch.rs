@@ -31,19 +31,24 @@ pub const PYVENV_LAUNCHER: &str = "__PYVENV_LAUNCHER__";
 /// Microsoft's Evergreen WebView2 setup (`$WebView2Bootstrapper` in `common.ps1`): the window needs the runtime.
 pub const WEBVIEW2_BOOTSTRAPPER: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 
+/// The Start menu folder the installer puts the app's shortcut in (`$StartMenuFolderName` in `common.ps1`).
+pub const START_MENU_FOLDER: &str = "Koaxia TTS";
+
 /// What the player is told when the window cannot be made (the WebView2 Runtime missing or broken), in the
-/// installer's words. With a tray icon the app stays there; without one it closes.
+/// installer's words. With a tray icon the app stays there; without one it closes. It names the Start menu
+/// folder, not the shortcut: the installer names the shortcut, and kept its old name through the rename.
 pub fn window_failed_text(stays_in_tray: bool) -> String {
+    let name = crate::PRODUCT_NAME;
     let then = if stays_in_tray {
-        "True Kafka TTS stays in the tray"
+        "stays in the tray"
     } else {
-        "True Kafka TTS closes now"
+        "closes now"
     };
     format!(
-        "True Kafka TTS cannot open its window: the Microsoft Edge WebView2 Runtime is missing or broken. \
-         The voice in WoW works without it, and {then}.\n\n\
-         Install the runtime from {WEBVIEW2_BOOTSTRAPPER} (Microsoft's Evergreen setup), then open True Kafka \
-         TTS again from the Start menu."
+        "{name} cannot open its window: the Microsoft Edge WebView2 Runtime is missing or broken. \
+         The voice in WoW works without it, and {name} {then}.\n\n\
+         Install the runtime from {WEBVIEW2_BOOTSTRAPPER} (Microsoft's Evergreen setup), then open {name} again \
+         from the Start menu ({START_MENU_FOLDER})."
     )
 }
 
@@ -232,7 +237,7 @@ pub fn may_be_server(image_name: &str) -> bool {
 }
 
 /// The app's exe, as installed and as built.
-pub const APP_IMAGES: [&str; 2] = ["true kafka tts.exe", "true_kafka_tts.exe"];
+pub const APP_IMAGES: [&str; 3] = ["koaxia tts.exe", "true kafka tts.exe", "true_kafka_tts.exe"];
 /// The argument that runs the app's exe as the server (the supervisor in Rust), headless.
 pub const SERVER_ARG: &str = "--server";
 /// Which supervisor runs: `ServerEngine` under `HKCU` or `HKLM\SOFTWARE\KafkaTTS`, `python` (the default) or `rust`.
@@ -286,6 +291,31 @@ pub fn plan_with_engine(
     ways
 }
 
+/// How the bridge and the app reach the server (R2): `Transport` under `HKCU` or `HKLM\SOFTWARE\KafkaTTS`.
+pub const TRANSPORT_VALUE: &str = "Transport";
+/// The named pipe the Rust supervisor serves with `Transport` pipe; only the signed-in user may open it.
+pub const PIPE_NAME: &str = r"\\.\pipe\KafkaTTS";
+
+/// How the bridge and the app reach the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transport {
+    /// HTTP on 127.0.0.1:41729, a connection per line: the default, as every install before R2.
+    Http,
+    /// HTTP/1.1 over [`PIPE_NAME`], kept open between lines; TCP then answers only `GET /health`.
+    Pipe,
+}
+
+/// The transport from the player's value (`HKCU`, which wins) and the machine's (`HKLM`), as [`engine`] reads
+/// them: `pipe` (any case) chooses the pipe, but only with the Rust supervisor, the one that serves it; anything
+/// else, or nothing, HTTP. The bridge reads the same values by the same rule.
+pub fn transport(user: Option<&str>, machine: Option<&str>, engine: Engine) -> Transport {
+    let chosen = user.map(str::trim).filter(|v| !v.is_empty()).or(machine.map(str::trim));
+    match chosen {
+        Some(v) if v.eq_ignore_ascii_case("pipe") && engine == Engine::Rust => Transport::Pipe,
+        _ => Transport::Http,
+    }
+}
+
 /// The voice token's registry key under `HKLM`.
 pub fn voice_token_key(token_key: &str) -> String {
     format!(r"SOFTWARE\Microsoft\Speech\Voices\Tokens\{token_key}")
@@ -321,9 +351,14 @@ mod tests {
             assert!(text.contains("WebView2 Runtime"));
             assert!(text.contains(WEBVIEW2_BOOTSTRAPPER));
             assert!(text.contains("The voice in WoW works without it"));
+            assert!(text.starts_with("Koaxia TTS cannot open its window"), "{text}");
+            assert!(
+                text.ends_with("then open Koaxia TTS again from the Start menu (Koaxia TTS)."),
+                "{text}"
+            );
         }
-        assert!(window_failed_text(true).contains("stays in the tray"));
-        assert!(window_failed_text(false).contains("closes now"));
+        assert!(window_failed_text(true).contains("and Koaxia TTS stays in the tray"));
+        assert!(window_failed_text(false).contains("and Koaxia TTS closes now"));
     }
     use std::collections::BTreeMap;
 
@@ -570,6 +605,14 @@ mod tests {
         assert_eq!(engine(Some("python"), Some("rust")), Engine::Python);
         assert_eq!(engine(Some(""), Some("RUST")), Engine::Rust);
         assert_eq!(engine(Some("rusty"), None), Engine::Python);
+        // R2: the pipe only when asked for and with the Rust supervisor, which serves it
+        assert_eq!(transport(None, None, Engine::Rust), Transport::Http);
+        assert_eq!(transport(Some(" Pipe "), None, Engine::Rust), Transport::Pipe);
+        assert_eq!(transport(None, Some("pipe"), Engine::Rust), Transport::Pipe);
+        assert_eq!(transport(Some("http"), Some("pipe"), Engine::Rust), Transport::Http);
+        assert_eq!(transport(Some("pipe"), None, Engine::Python), Transport::Http);
+        assert_eq!(transport(Some("pipes"), None, Engine::Rust), Transport::Http);
+        assert_eq!(PIPE_NAME, r"\\.\pipe\KafkaTTS");
     }
 
     #[test]

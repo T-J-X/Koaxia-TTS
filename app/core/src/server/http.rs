@@ -1,12 +1,13 @@
-//! The supervisor's HTTP/1.1 on `std::net`: one request per connection (every answer says `Connection: close`,
-//! as the Python one's do), a thread per connection, request lines and headers read as Python's
-//! `BaseHTTPRequestHandler` reads them. No async runtime: a handful of connections at a time, most of them a
-//! `/health` read that is answered at once.
+//! The supervisor's HTTP/1.1, over TCP (`std::net`) or the named pipe (`win::pipe`, R2): one request per TCP
+//! connection (every answer there says `Connection: close`, as the Python one's do), a thread per connection,
+//! request lines and headers read as Python's `BaseHTTPRequestHandler` reads them. On the pipe a line that ended
+//! cleanly keeps the connection for the bridge's next line. No async runtime: a handful of connections at a time,
+//! most of them a `/health` read that is answered at once.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use super::pyjson::Json;
@@ -327,24 +328,112 @@ fn html_escape(text: &str) -> String {
         .replace('\'', "&#x27;")
 }
 
-/// One connection: the request's head, a reader for its body (the bytes after the head), and the socket.
+/// A connection the server reads requests from and writes answers to: a TCP socket, or (R2) one instance of the
+/// named pipe. Clones share the connection, as `TcpStream::try_clone` does.
+pub trait Duplex: Read + Write + Send {
+    fn try_clone(&self) -> io::Result<Box<dyn Duplex>>;
+    fn shutdown(&self, how: Shutdown) -> io::Result<()>;
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()>;
+    fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()>;
+    /// The pipe: only the signed-in user reaches it, and a clean line keeps it open for the next.
+    fn is_pipe(&self) -> bool {
+        false
+    }
+    /// Watches for the client hanging up while an answer goes out (the bridge sends nothing after its
+    /// request), until the watch is dropped.
+    fn watch_hangup(&self) -> Watch;
+}
+
+/// Whether the client hung up (`gone`); dropping it ends the watching.
+pub struct Watch {
+    pub gone: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Watch {
+    pub fn new() -> (Watch, Arc<AtomicBool>) {
+        let stop = Arc::new(AtomicBool::new(false));
+        let watch = Watch {
+            gone: Arc::new(AtomicBool::new(false)),
+            stop: stop.clone(),
+        };
+        (watch, stop)
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Duplex for TcpStream {
+    fn try_clone(&self) -> io::Result<Box<dyn Duplex>> {
+        Ok(Box::new(TcpStream::try_clone(self)?))
+    }
+    fn shutdown(&self, how: Shutdown) -> io::Result<()> {
+        TcpStream::shutdown(self, how)
+    }
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        TcpStream::set_read_timeout(self, timeout)
+    }
+    fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        TcpStream::set_write_timeout(self, timeout)
+    }
+    /// Plain blocking reads, no timeout: on Windows a receive that times out leaves the socket undefined, and
+    /// this one carries the audio. The read ends when the client closes or the line's end shuts the socket (TCP
+    /// connections are never kept, so the watch has nothing to stop).
+    fn watch_hangup(&self) -> Watch {
+        let (watch, _stop) = Watch::new();
+        if let Ok(mut s) = TcpStream::try_clone(self) {
+            let g = watch.gone.clone();
+            let _ = std::thread::Builder::new()
+                .name("kafkatts-hangup".into())
+                .spawn(move || {
+                    let mut buf = [0u8; 512];
+                    loop {
+                        match s.read(&mut buf) {
+                            Ok(0) => break,
+                            Ok(_) => continue,
+                            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                                continue;
+                            }
+                            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                            Err(_) => break,
+                        }
+                    }
+                    g.store(true, Ordering::SeqCst);
+                });
+        }
+        watch
+    }
+}
+
+/// One connection: the request's head, a reader for its body (the bytes after the head), and the connection.
 pub struct Conn {
     pub request: Request,
     pub reader: BufReader<TimedRead>,
-    pub stream: TcpStream,
+    pub stream: Box<dyn Duplex>,
+    /// Set by the handler when the connection may take another request (a clean line on the pipe).
+    pub keep: bool,
 }
 
-/// Reads a request within one deadline: each read waits at most what is left of it. Once a read has timed out
-/// the connection is not used again for reading (on Windows a socket whose receive timed out is in an
-/// undefined state), and the answer that follows is the last thing written to it.
+/// Reads a request within one deadline: each read waits at most what is left of it (none: as long as it takes,
+/// for a kept pipe waiting for the bridge's next line). Once a read has timed out the connection is not used
+/// again for reading (on Windows a socket whose receive timed out is in an undefined state), and the answer that
+/// follows is the last thing written to it.
 pub struct TimedRead {
-    stream: TcpStream,
-    until: std::time::Instant,
+    stream: Box<dyn Duplex>,
+    until: Option<std::time::Instant>,
 }
 
 impl Read for TimedRead {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let left = self.until.saturating_duration_since(std::time::Instant::now());
+        let Some(until) = self.until else {
+            self.stream.set_read_timeout(None)?;
+            return self.stream.read(buf);
+        };
+        let left = until.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
             return Err(io::Error::new(io::ErrorKind::TimedOut, "the request took too long"));
         }
@@ -389,10 +478,45 @@ impl Conn {
     }
 }
 
+/// The handler a server hands each request to.
+pub type Handler = Arc<dyn Fn(&mut Conn) + Send + Sync>;
+
+/// Counts the connections served at once.
+#[derive(Clone, Default)]
+pub struct Active(Arc<AtomicUsize>);
+
+impl Active {
+    /// Takes a place, or `None` when [`MAX_CONNECTIONS`] are served already.
+    pub fn take(&self) -> Option<Place> {
+        if self.0.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        Some(Place(self.0.clone()))
+    }
+}
+
+/// A connection's place among those served at once, given back when dropped.
+pub struct Place(Arc<AtomicUsize>);
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Serves the connection on a thread of its own.
+pub fn spawn_conn(stream: Box<dyn Duplex>, place: Place, handle: Handler) {
+    let _ = std::thread::Builder::new().name("kafkatts-conn".into()).spawn(move || {
+        let _ = serve_conn(stream, &*handle);
+        drop(place);
+    });
+}
+
 /// Serves `listener` until `stop` says so: each connection's request is read on a thread of its own and
 /// handed to `handle`. A request that cannot be read is answered as Python's handler answers it.
-pub fn serve(listener: TcpListener, handle: Arc<dyn Fn(Conn) + Send + Sync>, stop: Arc<std::sync::atomic::AtomicBool>) {
-    let active = Arc::new(AtomicUsize::new(0));
+pub fn serve(listener: TcpListener, handle: Handler, stop: Arc<AtomicBool>) {
+    let active = Active::default();
     for stream in listener.incoming() {
         if stop.load(Ordering::SeqCst) {
             return;
@@ -402,56 +526,65 @@ pub fn serve(listener: TcpListener, handle: Arc<dyn Fn(Conn) + Send + Sync>, sto
             std::thread::sleep(Duration::from_millis(5));
             continue;
         };
-        if active.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
+        let Some(place) = active.take() else {
             let _ = stream.shutdown(Shutdown::Both);
             continue;
-        }
-        active.fetch_add(1, Ordering::SeqCst);
-        let handle = handle.clone();
-        let active_c = active.clone();
-        let spawned = std::thread::Builder::new().name("kafkatts-conn".into()).spawn(move || {
-            let _ = serve_one(stream, &*handle);
-            active_c.fetch_sub(1, Ordering::SeqCst);
-        });
-        if spawned.is_err() {
-            active.fetch_sub(1, Ordering::SeqCst);
-        }
+        };
+        let _ = stream.set_nodelay(true);
+        spawn_conn(Box::new(stream), place, handle.clone());
     }
 }
 
-fn serve_one(stream: TcpStream, handle: &(dyn Fn(Conn) + Send + Sync)) -> io::Result<()> {
-    let _ = stream.set_nodelay(true);
+/// Reads requests from one connection and hands each to `handle`: one on TCP; on the pipe, the next one too
+/// while the handler keeps the connection.
+pub fn serve_conn(stream: Box<dyn Duplex>, handle: &(dyn Fn(&mut Conn) + Send + Sync)) -> io::Result<()> {
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
     let timed = TimedRead {
         stream: stream.try_clone()?,
-        until: std::time::Instant::now() + READ_TIMEOUT,
+        until: None,
     };
     let mut reader = BufReader::new(timed);
     let mut writer = stream;
-    match read_request(&mut reader) {
-        Ok(request) => {
-            // `handle_expect_100` in Python's handler: a client that waits to be asked for its body is asked.
-            if request.version == "HTTP/1.1"
-                && request
-                    .headers
-                    .get("Expect")
-                    .is_some_and(|e| e.eq_ignore_ascii_case("100-continue"))
-            {
-                writer.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
+    loop {
+        if writer.is_pipe() {
+            // A kept pipe waits as long as it takes for the next line; the request then has READ_TIMEOUT.
+            reader.get_mut().until = None;
+            if reader.fill_buf()?.is_empty() {
+                return Ok(());
             }
-            handle(Conn {
-                request,
-                reader,
-                stream: writer,
-            });
-            Ok(())
         }
-        Err(BadRequest(Some((status, message)))) => {
-            writer.write_all(&error_response(status, &message))?;
-            let _ = writer.shutdown(Shutdown::Write);
-            Ok(())
+        reader.get_mut().until = Some(std::time::Instant::now() + READ_TIMEOUT);
+        match read_request(&mut reader) {
+            Ok(request) => {
+                // `handle_expect_100` in Python's handler: a client that waits to be asked for its body is asked.
+                if request.version == "HTTP/1.1"
+                    && request
+                        .headers
+                        .get("Expect")
+                        .is_some_and(|e| e.eq_ignore_ascii_case("100-continue"))
+                {
+                    writer.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
+                }
+                let mut conn = Conn {
+                    request,
+                    reader,
+                    stream: writer,
+                    keep: false,
+                };
+                handle(&mut conn);
+                if !conn.keep {
+                    return Ok(());
+                }
+                reader = conn.reader;
+                writer = conn.stream;
+            }
+            Err(BadRequest(Some((status, message)))) => {
+                writer.write_all(&error_response(status, &message))?;
+                let _ = writer.shutdown(Shutdown::Write);
+                return Ok(());
+            }
+            Err(BadRequest(None)) => return Ok(()),
         }
-        Err(BadRequest(None)) => Ok(()),
     }
 }
 
@@ -538,7 +671,7 @@ mod tests {
         use std::net::TcpListener;
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
-        let handle: Arc<dyn Fn(Conn) + Send + Sync> = Arc::new(|mut conn: Conn| {
+        let handle: Handler = Arc::new(|conn: &mut Conn| {
             let body = conn.read_body(2);
             let _ = conn.send(&json_response(
                 200,
@@ -546,7 +679,7 @@ mod tests {
                 false,
             ));
         });
-        std::thread::spawn(move || serve(listener, handle, Arc::new(std::sync::atomic::AtomicBool::new(false))));
+        std::thread::spawn(move || serve(listener, handle, Arc::new(AtomicBool::new(false))));
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
         s.write_all(b"POST /x HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 2\r\nExpect: 100-continue\r\n\r\n")
             .unwrap();

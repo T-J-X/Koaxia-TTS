@@ -232,6 +232,107 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   The owner runs section 10's live checks on that release and reports back on the checklist page; anything they find
   ships in 0.13.1 with SoVITS v2 Pro. This replaces "section 10 passes before `kit.yml` runs and #12 merges" for 0.13.0.
 
+- **2026-12-15. For 0.13.1: plain names, a placeholder player name, one lexicon for every model, pack-only models.**
+  Owner, answering the review wave's naming questions: "Yeah purely clean ... the player name everywhere now becomes a
+  placeholder a unified lexicon to be implemented no matter what the model could be something to integrate now real
+  quick for now we're not allowing any hugging face models so just the ones in the pack for ease but these can just be
+  greyed out leave everything else there". Corrected by the owner: "I just meant a placeholder where you enter your
+  name": (1) no label renames (the review wave's plain-English names are not adopted); (2) no real or example player
+  name anywhere, and the Name field is empty with placeholder text: the installer, docs, test lines and lexicon use a
+  placeholder for the player's name; (3) one lexicon applied the same way to every engine (Qwen3-TTS, LuxTTS, Piper,
+  SoVITS and any engine added by hand), in both supervisors; (4) only the models shipped in the kit can be used: Hugging
+  Face search and downloads stay in the Models tab but are greyed out and not callable, with no API change.
+  Per-session briefs ("agents.md and skills.md for each chat") are not committed: in the cloud each session starts
+  from a fresh clone, so each gets its brief through its start-up instructions; AGENTS.md and SKILLS.md stay the
+  shared, committed rules.
+- **2026-12-15. Alpha 0.13.1 publishes as soon as it is ready.** Owner, asked whether to publish 0.13.1 or wait for
+  their SoVITS work: "publish 0.13.1 straight away". When every 0.13.1 PR has landed and CI is green on the phase tip
+  (Windows included), the Manager merges the phase branch into `main` locally as TJX (`--no-ff`) and starts `kit.yml`
+  (v0.13.1, alpha) from `main`. SoVITS v2 Pro follows in a later alpha.
+- **2026-12-15. SoVITS v2 Pro moves to 0.13.2; one combined checklist for 0.13.1.** Owner: "after I'll download this
+  and patch in Sovits myself to 0.13.2. Along with the checklist you provide I guess a collective as so many chats have
+  contributed". The owner adds SoVITS v2 Pro as 0.13.2 on top of the published 0.13.1. The Manager gives one combined
+  live checklist for 0.13.1 covering what every session changed. This replaces "SoVITS in 0.13.1" above.
+- **2026-12-15. R2 and LuxTTS clause streaming start now.** Owner: "yes start R2 and LuxTTS clause streaming now".
+  R2 (named pipe, `Transport` default `http`) and clause-by-clause LuxTTS (`LuxStream`) are built in parallel with the
+  0.13.1 merges and land after 0.13.1 is published, for a later alpha. The protocol is not where the time goes (3 to 6
+  ms a line); clause streaming is the speed work, the pipe is the security work.
+- **2026-12-15. R6: SoVITS v2 Pro in Rust.** Owner: "start a pipe for Sovits v2 pro as this is insanely fast if I can
+  get this in rust and not python the size and speed will be insane". A new track runs GPT-SoVITS v2 Pro on ONNX
+  through `ort` in-process (R4's path), English front end with no GPL phonemizer in the exe. Stage 1 measures quality,
+  first audio, speed, memory and size against the Python reference and reports a go/no-go to the owner; stage 2 makes it
+  an engine behind a switch with an export tool for the owner's own trained weights. The owner's Python SoVITS in 0.13.2
+  stands meanwhile.
+- **2026-12-15. LuxTTS counts as allowed.** Asked what "only the voices in the kit" covers, the owner chose "Allow
+  LuxTTS too": Qwen3-TTS 1.7B (in the kit), LuxTTS (downloaded on first use, pinned to a revision with a SHA-256 per
+  file) and engines added by hand stay usable. Then: "qwen 1.7b and 0.6 should not be greyed out as these are what we
+  ship": Qwen3-TTS 0.6B stays usable too (pinned the same way). Only Hugging Face search and any other repo are greyed
+  out.
+
+- **2026-12-15. The Manager decides the SoVITS v2 Pro recipe.** Owner: "you make these decisions and make sure to
+  include them all for Sovits v2 pro for me as it's better research". The recommended settings, references, checkpoint
+  choice, text rules and engine wiring are written as decisions in `docs/SOVITS_V2PRO.md`; the owner follows it for
+  0.13.2 and R6 uses the same defaults.
+
+- **2026-12-15. Every chat uses the best Rust skills.** Owner, in R4's thread: "to all chats use the best rust skills
+  .md in you chats and agents.md". Rust work in every session, and in every agent a session starts, uses the project
+  Rust skills and the Rust CLI Skills plugin by kind of work, with rust-analyzer (`SKILLS.md`, "Rust skills";
+  `AGENTS.md`, Rules). The plugin and the language server load once the owner enables them on the account; until
+  then sessions follow the project skills and run the same reviews as agents.
+
+- **2026-12-15. A full UI redesign, design first; everything about the look is open.** After the 0.13.1 live checks
+  (28 of 29 steps passed) the owner wrote: "Overall look is bad but that's can be reworked heavily", "this ui needs big
+  research and dev", "get a much better design team for this job", the update banner "could look much better and
+  modern", the installer "looked like the old", the rounded window "needs to be way more modern and it feels ... dense",
+  the blue outline "looks stupid I think gradients to the edges would look better", and Health's scrolling "maybe
+  wider". Asked how to start, the owner chose "Design first, then build" and, on scope, "Everything is open". A design
+  team researches and presents three clickable directions for the window, tabs, update banner, tray and installer;
+  nothing changes in the app until the owner picks one. This replaces "Glass stays, controls modern" and the rule that
+  the WPF KIT/HERO blocks are the look reference, once a direction is chosen.
+
+- **2026-12-15. The tray says "TTS server".** Owner, on checklist step 25: "the tray and window should say TTS server
+  not True Kafka TTS", then, asked where: "Tray tooltip and menu". The tray tooltip names the server's state ("TTS
+  server ready" and so on) and its menu says "Start TTS server" / "Restart TTS server"; the window, taskbar and app
+  name stay "True Kafka TTS".
+
+- **2026-12-15. A new brand.** Owner: "Actually everything should be True TTS or create a brand name not used for
+  this". The product moves away from "True Kafka TTS" to "True TTS" or a new unused name, fitting several voices with
+  their own heroes. The design team proposes candidates checked for existing use, shown in the redesign mock-ups; the
+  owner picks. The rename (app, exe, tray, installer, docs) is built with the redesign; the SAPI voice and settings keep
+  working across the rename.
+
+- **2026-12-15. Alpha 0.13.2 ships now; SoVITS later.** Owner: "Yes do this Sovits is a two day away thing the
+  redesign will include all of 0.13.2 happening now". 0.13.2 (LuxTTS clause streaming, R2 pipe off by default, the tray
+  says TTS server, tab headers) was published from `main` 02eb861 (phase d12fff1). The owner's SoVITS v2 Pro comes in a
+  later alpha; the redesign builds on 0.13.2.
+
+- **2026-12-15. Redesign direction A "Stage", brand Koaxia TTS, update progress bar.** The owner chose direction A
+  "Stage" with the design team (final mock-up and spec in `docs/REDESIGN.md`) and said "I just want the full redesign
+  finished to perfection". Then: "The progress bar you made looked good , Koaxia TTS is final". The name players see is
+  Koaxia TTS (the exe file, folders, registry, tasks and SAPI voice keep their names so updates are safe); the update
+  banner shows real download progress. Mature hero art never goes in the repo or the public kit.
+
+- **2026-12-15. Koaxia TTS everywhere players and Windows look; R3 builds the installer into the exe.** The owner's
+  later request (relayed by the design lead, about 16:12, and the Manager's brief for R3): rename the exe, the Start
+  menu shortcut and its folder, the install folder and the name Task Manager shows, with the old names cleaned up on
+  update. This supersedes "the exe file, folders ... keep their names" in the entry above. As built (PR #93):
+  `Koaxia TTS.exe` (Tauri `productName` "Koaxia TTS"), `Start menu > Koaxia TTS > Koaxia TTS` (and the guide),
+  `C:\Program Files\Koaxia TTS`, with models, Piper, refs, the venv, the kit's Python and the lexicon moved from
+  `Program Files\KafkaTTS` and the old folder removed only when it is provably the kit's (no link followed). Kept:
+  `SOFTWARE\KafkaTTS`, the task names "KafkaTTS Server" and "KafkaTTS Tray", the AppUserModelID,
+  `%LOCALAPPDATA%\KafkaTTS`, the mutex and event names (one app across the rename), the SAPI voice and its CLSID.
+  R3 (owner-approved the same day): `--install` and `--uninstall` in the exe and the app's Download update without
+  PowerShell, behind `InstallerEngine` (`ps` by default until the owner's live check, `rust`); only `get-kafka.ps1`
+  stays PowerShell (`docs/R3_INSTALLER.md`).
+
+- **2026-12-15. R6 (SoVITS v2 Pro in Rust) comes first.** Owner, in the R3 thread: "Lux sucks though, Sovits v2 pro in
+  rust would be night and day." R6 (#83) takes priority over wiring R4's LuxTTS ONNX engine into the Rust supervisor.
+  R6's GPL-free Rust English front end may also serve R5, so R5 may fold into R6.
+
+- **2026-12-16. Alpha 0.13.4 ships R3 and the Koaxia rename.** Asked whether to publish 0.13.4 (R3, the installer in
+  the exe behind `InstallerEngine`, default `ps`; the exe, Start menu and install folder renamed to Koaxia TTS, with the
+  move from earlier kits), the owner said "Yes". Published from `main` 9cbd7fb.
+
 ## Rulings between clusters
 
 Settled from the plan and this log, without the owner.

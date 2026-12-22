@@ -136,8 +136,13 @@ impl HostState {
         let port = test_port
             .or_else(sys::installed_port)
             .unwrap_or(server_api::DEFAULT_PORT);
+        // R2: with `Transport` pipe every call goes over the pipe (TCP then answers only GET /health)
+        let mut client = Client::new(port);
+        if test_port.is_none() && sys::transport() == kafka_app_core::launch::Transport::Pipe {
+            client = client.with_pipe(kafka_app_core::launch::PIPE_NAME);
+        }
         HostState {
-            client: Client::new(port),
+            client,
             install_dir,
             kit_version: OnceLock::new(),
             update_check: Mailbox::new(),
@@ -148,6 +153,7 @@ impl HostState {
                 source,
                 ending: AtomicBool::new(false),
                 hint_shown: AtomicBool::new(sys::user_flag(TRAY_HINT_SHOWN)),
+                making: AtomicBool::new(false),
                 server_op: Mutex::new(()),
                 supervision: Mutex::new(Supervision::new()),
                 last: Mutex::new(None),
@@ -176,6 +182,8 @@ pub struct Lifecycle {
     ending: AtomicBool,
     /// The one-time balloon was shown (`TrayHintShown`, read at start).
     hint_shown: AtomicBool,
+    /// The main window is being made: a second make would fail (its label taken) and say WebView2 is broken.
+    making: AtomicBool,
     /// One start, stop or restart at a time.
     server_op: Mutex<()>,
     supervision: Mutex<Supervision>,
@@ -191,6 +199,16 @@ pub struct Lifecycle {
 impl Lifecycle {
     pub fn ending(&self) -> bool {
         self.ending.load(Ordering::SeqCst)
+    }
+
+    /// Marks the main window as being made; false when a make is already under way (the caller then does
+    /// nothing: that make shows the window when it is done).
+    fn begin_making(&self) -> bool {
+        !self.making.swap(true, Ordering::SeqCst)
+    }
+
+    fn end_making(&self) {
+        self.making.store(false, Ordering::SeqCst);
     }
 
     /// Marks the app as ending; false when it already was (the caller then does nothing).
@@ -220,7 +238,6 @@ pub fn log(text: &str) {
 #[cfg(windows)]
 mod sys {
     use std::os::windows::process::CommandExt;
-    use std::path::PathBuf;
     use std::process::{Child, Command, Stdio};
 
     use kafka_app_core::launch::{self, ServerSettings};
@@ -248,6 +265,11 @@ mod sys {
     /// Which supervisor the server is (`ServerEngine`).
     pub fn server_engine() -> launch::Engine {
         settings::server_engine()
+    }
+
+    /// How the app reaches the server (`Transport`, R2).
+    pub fn transport() -> launch::Transport {
+        settings::transport()
     }
 
     /// Sets one of the player's values to 1.
@@ -278,16 +300,10 @@ mod sys {
             .ok()
     }
 
-    /// `%SystemRoot%`, or the usual place.
-    pub fn windows_dir() -> PathBuf {
-        std::env::var_os("SystemRoot")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
-    }
-
     /// `schtasks.exe <verb> /TN "KafkaTTS Server"`, hidden, started (the caller waits or not).
     pub fn schtasks(verb: &str) -> std::io::Result<Child> {
-        Command::new(windows_dir().join("System32").join("schtasks.exe"))
+        let exe = kafka_app_core::tools::system_root().join(r"System32\schtasks.exe");
+        Command::new(exe)
             .args([verb, "/TN", launch::SERVER_TASK])
             .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::null())
@@ -314,6 +330,9 @@ mod sys {
     }
     pub fn server_engine() -> kafka_app_core::launch::Engine {
         kafka_app_core::launch::Engine::Python
+    }
+    pub fn transport() -> kafka_app_core::launch::Transport {
+        kafka_app_core::launch::Transport::Http
     }
     pub fn set_user_flag(_name: &str) {}
     pub fn warn_box(title: &str, text: &str) {
@@ -433,10 +452,15 @@ pub fn setup<R: Runtime>(
         set_visibility(&handle, false, "started in the tray");
     } else {
         // Setup runs on the main thread before the event loop, where a window may be made directly. A window
-        // that cannot be made never fails setup (Tauri would end the app with no word of why).
-        match make_main(&handle) {
-            Ok(()) => show_main(&handle),
-            Err(e) => window_failed(&handle, &e),
+        // that cannot be made never fails setup (Tauri would end the app with no word of why). A second start
+        // of the app (watched above) may ask for the window meanwhile: it waits for this make.
+        if life.begin_making() {
+            let made = make_main(&handle);
+            life.end_making();
+            match made {
+                Ok(()) => show_main(&handle),
+                Err(e) => window_failed(&handle, &e),
+            }
         }
     }
     Ok(())
@@ -648,13 +672,22 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
     }
     tray::hide_menu(app);
     let Some(w) = app.get_webview_window(MAIN) else {
+        // One make at a time: a second click (or a second start of the app) while one is under way is answered
+        // by that make, which shows the window when it is done.
+        if !app.state::<HostState>().life.begin_making() {
+            return;
+        }
         let app = app.clone();
-        std::thread::spawn(move || match make_main(&app) {
-            Ok(()) => {
-                log("the window was made");
-                show_main(&app);
+        std::thread::spawn(move || {
+            let made = make_main(&app);
+            app.state::<HostState>().life.end_making();
+            match made {
+                Ok(()) => {
+                    log("the window was made");
+                    show_main(&app);
+                }
+                Err(e) => window_failed(&app, &e),
             }
-            Err(e) => window_failed(&app, &e),
         });
         return;
     };
@@ -1005,11 +1038,11 @@ pub fn open_logs_folder() {
         return;
     }
     #[cfg(windows)]
-    if let Err(e) = std::process::Command::new(sys::windows_dir().join("explorer.exe"))
-        .arg(&dir)
-        .spawn()
     {
-        log(&format!("open logs folder: {e}"));
+        let explorer = kafka_app_core::tools::system_root().join("explorer.exe");
+        if let Err(e) = std::process::Command::new(explorer).arg(&dir).spawn() {
+            log(&format!("open logs folder: {e}"));
+        }
     }
 }
 

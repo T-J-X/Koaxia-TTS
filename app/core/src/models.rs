@@ -163,6 +163,49 @@ pub fn clean_id(raw: &str) -> Option<String> {
 // it lists, in its order, with its own name, badge, tagline and sizes. A model the server adds shows up with no
 // change here.
 
+// ---- Only the voices True Kafka TTS ships, for now (owner, 2026-12-15, Alpha 0.13.1) ----------------------------
+
+/// The voice models the tab lets the player use for now, by id and repo: the ones True Kafka TTS ships (owner:
+/// "qwen 1.7b and 0.6 should not be greyed out as these are what we ship"; "Allow LuxTTS too"): Qwen3-TTS 1.7B,
+/// which the kit carries (`MODEL_REPO` in `tools/kit.py`), Qwen3-TTS 0.6B and LuxTTS, whose Download, Use and
+/// Remove all work. Engines added by hand are allowed as well. Any other model stays in view with its Download or
+/// Use greyed out, and nothing is searched on Hugging Face: the search, its downloads, and Use on another model
+/// are refused by the app's commands too, so an edited page cannot run them. The server's API is unchanged.
+pub const ALLOWED_MODELS: &[(&str, &str)] = &[
+    ("qwen-1.7b", "Qwen/Qwen3-TTS-12Hz-1.7B-Base"),
+    ("qwen-0.6b", "Qwen/Qwen3-TTS-12Hz-0.6B-Base"),
+    ("luxtts", "YatharthS/LuxTTS"),
+];
+/// Only the allowed voices (the 0.13.1 rule); `false` brings Hugging Face back.
+pub const PACK_ONLY: bool = true;
+/// What a greyed-out control says.
+pub const PACK_ONLY_TIP: &str = "Coming later: only the voices in the kit for now";
+
+/// Whether a model of the server's list (`id`, `repo`) is one of [`ALLOWED_MODELS`], or an engine added by hand.
+pub fn allowed_model(m: &Value) -> bool {
+    let (id, repo) = (text(m.get("id")), text(m.get("repo")));
+    // An engine added by hand (`server/engines/<id>`, listed with the repo `engines/<id>`) is on this PC already,
+    // as the kit's server folder holds it: nothing of it comes from Hugging Face.
+    if repo.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("engines/")) {
+        return true;
+    }
+    ALLOWED_MODELS
+        .iter()
+        .any(|(i, r)| i.eq_ignore_ascii_case(&id) || (!repo.is_empty() && r.eq_ignore_ascii_case(&repo)))
+}
+
+/// Whether the tab may switch to `id` (`POST /model`, which downloads it first when it is not there): always,
+/// unless only the allowed voices are, and `id` is not one of them by its id or by the server's last list.
+pub fn may_use(id: &str, models: Option<&Value>) -> bool {
+    if !PACK_ONLY || ALLOWED_MODELS.iter().any(|(i, _)| i.eq_ignore_ascii_case(id)) {
+        return true;
+    }
+    models
+        .and_then(Value::as_array)
+        .and_then(|l| l.iter().find(|m| text(m.get("id")).eq_ignore_ascii_case(id)))
+        .is_some_and(allowed_model)
+}
+
 /// The badges' colours as the XAML set them for the models it knew; any other model's badge is muted.
 const BADGE_TONES: [(&str, Tone); 3] = [
     ("qwen-1.7b", Tone::Accent),
@@ -216,6 +259,8 @@ pub struct Card {
     pub progress: Option<Progress>,
     /// Shows Remove (`can_delete`: downloaded by the player, not in use).
     pub can_delete: bool,
+    /// Greyed out as not in the kit (the button stays in view, says why in its hint, and does nothing).
+    pub locked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -228,6 +273,8 @@ pub struct ModelsPanel {
     pub cards: Vec<Card>,
     /// The memory card's line on what each model holds in VRAM ("VRAM in use: LuxTTS Turbo about 0.5 GB, ...").
     pub vram_note: String,
+    /// Find more voices is greyed out, with this hint (`None`: open).
+    pub hf_locked: Option<&'static str>,
 }
 
 const TIP_ACTIVE: &str = "Kafka speaks with this model now";
@@ -264,6 +311,7 @@ fn card(m: &Value) -> Card {
         button_tip: TIP_DOWNLOAD.into(),
         progress: None,
         can_delete: flag("can_delete"),
+        locked: false,
         name: name.clone(),
     };
     if flag("active") {
@@ -303,7 +351,18 @@ fn card(m: &Value) -> Card {
             });
         }
     }
+    // Not allowed for now: DOWNLOAD and USE MODEL stay in view, greyed out (one already in use keeps saying so).
+    if PACK_ONLY && !allowed_model(m) && matches!(card.state, CardState::Download | CardState::Installed) {
+        card.enabled = false;
+        card.locked = true;
+        card.button_tone = Tone::Muted;
+        card.button_tip = PACK_ONLY_TIP.into();
+    }
     card
+}
+
+fn hf_locked() -> Option<&'static str> {
+    PACK_ONLY.then_some(PACK_ONLY_TIP)
 }
 
 /// "VRAM in use: LuxTTS Turbo about 0.5 GB, Qwen3-TTS 0.6B about 2.2 GB, ... Piper and the bridge use none.",
@@ -352,6 +411,7 @@ pub fn models_panel(models: Option<&Value>) -> ModelsPanel {
         note: Line::new(note, Tone::Accent),
         cards,
         vram_note: vram_note(list),
+        hf_locked: hf_locked(),
     }
 }
 
@@ -388,6 +448,7 @@ pub fn models_offline(last: Option<&Value>) -> ModelsPanel {
             button_tip: TIP_OFFLINE.into(),
             progress: None,
             can_delete: false,
+            locked: false,
             ..card(m)
         })
         .collect();
@@ -397,6 +458,7 @@ pub fn models_offline(last: Option<&Value>) -> ModelsPanel {
         note: Line::new("Start the TTS server to swap models", Tone::Accent),
         cards,
         vram_note: vram_note(list),
+        hf_locked: hf_locked(),
     }
 }
 
@@ -862,7 +924,7 @@ pub fn hf_meta(r: &Value) -> String {
 /// `Format-HfNote`: whether Kafka can speak with it, and why not.
 pub fn hf_note(r: &Value) -> String {
     if r.get("gated").is_some_and(truthy) {
-        return "Needs a Hugging Face login, so True Kafka TTS cannot download it.".into();
+        return "Needs a Hugging Face login, so Koaxia TTS cannot download it.".into();
     }
     match text(r.get("runtime_support")).to_ascii_lowercase().as_str() {
         "native_qwen" => r"Qwen3-TTS Base: clones Kafka from refs\kafka_ref_clean.wav.".into(),
@@ -1139,7 +1201,7 @@ impl HfSearch {
         }
         let status = if answer.get("gated").is_some_and(truthy) {
             Line::new(
-                "That model needs a Hugging Face login, so True Kafka TTS cannot download it.",
+                "That model needs a Hugging Face login, so Koaxia TTS cannot download it.",
                 Tone::Warn,
             )
         } else if answer.code == 409 {
@@ -1207,7 +1269,7 @@ impl HfSearch {
         {
             Progress {
                 pct: 0.0,
-                text: "That model needs a Hugging Face login, so True Kafka TTS cannot download it.".into(),
+                text: "That model needs a Hugging Face login, so Koaxia TTS cannot download it.".into(),
                 tone: Tone::Warn,
             }
         } else if err.eq_ignore_ascii_case("cancelled") {

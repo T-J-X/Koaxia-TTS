@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Koaxia mark, one colour"><defs><clipPath id="mmmb0"><path d="M-1009.76 -200.94 L108.33 -1043.48 L649.96 -324.71 L-468.13 517.83 Z"/></clipPath><clipPath id="mmmb1"><path d="M711.35 -243.24 L-402.13 595.83 L-461.35 517.24 L652.13 -321.83 Z"/></clipPath><clipPath id="mmmb2"><path d="M-399.96 598.71 L718.13 -243.83 L1259.76 474.94 L141.67 1317.48 Z"/></clipPath>
+<mask id="mmmk" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+  <rect width="256" height="256" fill="#fff"/><path d="M242.76 88.92 A120 34 -17 0 1 13.24 159.08" fill="none" stroke="#000" stroke-width="10"/></mask>
+<mask id="mmmr" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+  <rect width="256" height="256" fill="#fff"/><path d="M77 70 L107 70 L107 186 L77 186 Z" fill="#000" stroke="#000" stroke-width="9"/></mask>
+<clipPath id="mmmsb"><rect x="72" y="158.68" width="37.5" height="33.32"/></clipPath>
+</defs>
+<path d="M69.79 18.51 A124 72 62 0 1 186.21 237.49" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-opacity="0.35" stroke-dasharray="3 6"/>
+<path d="M23.61 112.59 A106 66 10 0 1 232.39 149.41" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-opacity="0.4"/>
+<path d="M13.24 159.08 A120 34 -17 0 1 242.76 88.92" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-opacity="0.45"/>
+<circle cx="128" cy="128" r="92" fill="none" stroke="#FFFFFF" stroke-width="5"/>
+<g mask="url(#mmmk)"><g><g clip-path="url(#mmmb0)"><path d="M140.38 120.74 L183.59 186 L146.41 186 L120.25 146.49 L107 163.45 L107 186 L77 186 L77 70 L107 70 L107 114.73 L141.96 70 L180.04 70 Z" fill="#FFFFFF" transform="translate(3.03 -2.29)"/></g><g clip-path="url(#mmmb1)"><path d="M140.38 120.74 L183.59 186 L146.41 186 L120.25 146.49 L107 163.45 L107 186 L77 186 L77 70 L107 70 L107 114.73 L141.96 70 L180.04 70 Z" fill="#FFFFFF" transform="translate(0 0)"/></g><g clip-path="url(#mmmb2)"><path d="M140.38 120.74 L183.59 186 L146.41 186 L120.25 146.49 L107 163.45 L107 186 L77 186 L77 70 L107 70 L107 114.73 L141.96 70 L180.04 70 Z" fill="#FFFFFF" transform="translate(-2.72 2.05)"/></g></g></g>
+<g><path d="M62.62 120.14 L122.97 74.66" stroke="#FFFFFF" stroke-width="1.2" stroke-opacity="0.7"/><path d="M131.48 195.99 L186.63 154.43" stroke="#FFFFFF" stroke-width="1.2" stroke-opacity="0.7"/></g>
+<g mask="url(#mmmr)"><path d="M242.76 88.92 A120 34 -17 0 1 13.24 159.08" fill="none" stroke="#FFFFFF" stroke-width="5"/></g><g clip-path="url(#mmmsb)"><g clip-path="url(#mmmb1)"><path d="M140.38 120.74 L183.59 186 L146.41 186 L120.25 146.49 L107 163.45 L107 186 L77 186 L77 70 L107 70 L107 114.73 L141.96 70 L180.04 70 Z" fill="#FFFFFF"/></g></g>
+<path d="M232.39 149.41 A106 66 10 0 1 23.61 112.59" fill="none" stroke="#FFFFFF" stroke-width="2.2"/>
+<path d="M186.21 237.49 A124 72 62 0 1 69.79 18.51" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-dasharray="3 6"/>
+<circle cx="233.99" cy="108.29" r="6.8" fill="#FFFFFF"/><circle cx="24.2" cy="130.04" r="5.5" fill="#FFFFFF"/><circle cx="160.96" cy="242.44" r="4.7" fill="#FFFFFF"/></svg>

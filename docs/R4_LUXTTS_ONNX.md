@@ -175,6 +175,53 @@ Less than half, not half: the line itself stays (359 of the 1251 frames before),
 (the model paces the line from the clip's frames per phoneme). Load time is unchanged. Whether Kafka sounds as
 like herself from the shorter clip is the owner's listen.
 
+## Clause streaming (`LuxStream`, 2026-12-15)
+
+LuxTTS makes a whole piece of text before any of it plays. With clause streaming, the Python worker
+(`server/kafkatts/luxtts.py`, which ships) and the Rust engine (`LuxEngine::say_streaming`) make a sentence's first
+clause on its own and send it, then make and send the rest.
+
+- **Splitting.** It splits after a comma, semicolon or colon followed by a space, or a dash between words. It does
+  not split inside numbers, right after an abbreviation's stop, or where either side has fewer than 8 letters.
+  The rules are in `server/kafkatts/clauses.py` and `app/lux/src/clauses.rs`, tested on the same cases
+  (`server/tests/data/clause_splits.json`).
+- **Once per sentence.** The model processes the reference clip again on every call, so a sentence splits once,
+  into its first clause and the rest. Splitting at every clause would roughly double the work.
+- **Only when it plays without a gap.** It streams only when the cost per frame measured so far (the warm-up gives
+  the first figure) says the rest will be ready before the first clause, plus audio already queued, has played. It
+  picks the earliest such clause. Otherwise the sentence is made whole, as before, with the same output.
+- **Joins.** The head's trailing silence is cut to 20 ms with an 8 ms fade, followed by 140 ms of silence, which
+  the worker's pause shaper lengthens to its comma pause. The rest starts 10 ms before its sound, faded in. There is
+  no API or frame-format change.
+- **The setting.** `LuxStream` lives under `SOFTWARE\KafkaTTS` (HKCU, then HKLM), as `ServerEngine` does, and is
+  read by the model worker. `0`, `off`, `false` or `no` makes every sentence whole. It is on by default.
+  `KAFKA_LUX_STREAM` in the environment overrides it, for tests.
+- **Rust.** The noise carries on from the head into the rest as PyTorch's does, so the Rust engine's streamed take
+  matches the Python worker's: the same piece lengths, and audio within 2.5e-3 (`app/lux/tests/parity.rs`).
+
+Measured with `tools/lux_stream_check.py`, the 4.75 s clip, seed 1234, ten lines, nine of which split. Whole is
+today's behaviour; forced splits at the first clause whatever the pacing says:
+
+| CPU | Whole: first audio = total (median) | Forced: first audio | Forced: total | Gaps when forced | `LuxStream` streams |
+| :-- | :-- | :-- | :-- | :-- | :-- |
+| CI runner (ubuntu-latest) | 3.42 s | 2.12 s (-38 %) | 5.07 s | 9 of 9 | none: all whole |
+| 4-vCPU container | 2.04 s | 1.33 s (-35 %) | 3.04 s | 7 of 9 | 5 of 9, no gaps; their first audio 2.04 s to 1.55 s (-24 %) |
+
+On a GPU, where Python LuxTTS makes a line in about 300 ms, the rest is always ready in time, so every sentence
+with a clause streams. The owner's RTX PC will give that number.
+
+Quality: streamed and whole takes draw different noise, so they are different takes in any case. Their
+time-aligned mel-cepstral distance (`compare_wavs.dtw_mcd`) is within the spread between two whole takes with
+different seeds (largest 22.2 dB) for 6 of the 9 lines. Three lie a little above it (23.6 to 24.6 dB), and are the
+ones to listen to:
+
+- 4, "Kafka smiled — the plan was working, …" (an em dash);
+- 6, "We need wood, stone, iron, …" (a list);
+- 7, "Yes, of course, I will help …" (a short first clause).
+
+The samples are in the `lux-stream-linux` artifact of the `lux` workflow (`NN-whole.wav`, `NN-stream.wav`,
+`NN-whole-seed2.wav`).
+
 ## What is left (owner, on the RTX PC)
 
 - GPU latency and VRAM: `lux-say --provider directml --bench 10` (and `--provider cuda` with a CUDA build of ONNX

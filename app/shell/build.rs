@@ -18,6 +18,12 @@ fn main() {
     if let Err(e) = stage(&ui, &assets, &manifest.join("ui-assets.txt"), &dist) {
         panic!("staging the UI into {} failed: {e}", dist.display());
     }
+    // The installer (`--install`) may run elevated from a folder the player can write: the imports Windows
+    // resolves before `main` come from System32 only (LOAD_LIBRARY_SEARCH_SYSTEM32), never a DLL planted beside
+    // the exe. MSVC's linker knows the flag (the exe players get is built with it); MinGW's does not.
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    }
     tauri_build::build();
 }
 

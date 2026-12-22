@@ -1,4 +1,4 @@
-# True Kafka TTS by TJX: downloads the newest kit, checks it, unpacks it and installs it.
+# Koaxia TTS by TJX: downloads the newest kit, checks it, unpacks it and installs it.
 # In PowerShell (Start menu > type PowerShell > Enter), paste this line and press Enter:
 #
 #     irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex
@@ -9,6 +9,8 @@
 #                                $env:KAFKA_KIT_DIR = 'D:\KafkaKit'   where the kit goes (default: %LOCALAPPDATA%\KafkaKit)
 #                                $env:KAFKA_UPDATE_CHANNEL = 'stable'   skip Alpha pre-releases
 #                                $env:KAFKA_KIT_PAUSE = '1'   wait for Enter after a stop (the update buttons set it)
+# The installer that runs the kit: InstallerEngine in HKCU, then HKLM, SOFTWARE\KafkaTTS (the first one set) = 'rust'
+# runs the app's own installer (app\Koaxia TTS.exe --install); anything else, or nothing, the PowerShell one.
 # Keep this file plain ASCII with no byte-order mark: irm hands iex the text with the mark still at the front,
 # where it turns the first line into an unknown command (a red error at the top of every run).
 # Needs Windows 10 or 11 and Windows PowerShell 5.1 (built in); no git, no GitHub account.
@@ -26,6 +28,10 @@ $SettingsKey = if ($TestRun -and $env:KAFKA_KIT_SETTINGS_KEY) { $env:KAFKA_KIT_S
 $Root = if ($env:KAFKA_KIT_DIR) { $env:KAFKA_KIT_DIR } else { Join-Path $env:LOCALAPPDATA 'KafkaKit' }
 $Unattended = $env:KAFKA_KIT_NONINTERACTIVE -eq '1'   # tests: no questions, no pauses
 $Again = 'Then paste the same line into PowerShell again: it carries on where it stopped.'
+# The app's own installer in the kit (app\Koaxia TTS.exe --install --kit <folder>): exit code 0 installed, 3 cancelled
+# before it began, anything else failed (its log is %ProgramData%\KafkaTTS\install-live.log)
+$RustInstallerExe = 'app\Koaxia TTS.exe'
+$RustInstallerCancelled = 3
 
 $script:Esc = [char]27
 function Cfg([int]$r, [int]$g, [int]$b) { return "$($script:Esc)[38;2;$r;$g;${b}m" }
@@ -75,6 +81,21 @@ function Get-KitName([string]$Tag) {
 }
 # What is installed (as common.ps1's Get-InstalledKitTag and the tray read it): the install folder's
 # kit-version.txt first, else this script's own note, which is written only after the installer closes.
+# Which installer runs the kit: 'rust' when InstallerEngine (HKCU, then HKLM SOFTWARE\KafkaTTS: the first one set) is
+# rust, trimmed, in any case; else 'ps' (the PowerShell installer, the default). A test run may set it with
+# KAFKA_INSTALLER_ENGINE instead.
+function Get-InstallerEngine {
+    $said = ''
+    if ($TestRun -and $env:KAFKA_INSTALLER_ENGINE) { $said = "$env:KAFKA_INSTALLER_ENGINE".Trim() }
+    if (-not $said) {
+        foreach ($key in 'HKCU:\SOFTWARE\KafkaTTS', $SettingsKey) {
+            $value = try { "$((Get-ItemProperty -LiteralPath $key -Name 'InstallerEngine' -ErrorAction Stop).InstallerEngine)".Trim() } catch { '' }
+            if ($value) { $said = $value; break }
+        }
+    }
+    if ($said -ieq 'rust') { return 'rust' }
+    return 'ps'
+}
 function Get-InstalledKitTag([string]$InstallDir, [string]$NoteFile) {
     foreach ($f in @($(if ($InstallDir) { Join-Path $InstallDir 'kit-version.txt' }), $NoteFile)) {
         if (-not $f -or -not (Test-Path -LiteralPath $f)) { continue }
@@ -102,22 +123,25 @@ function Start-DownloadHud {
         $fontsDir = Join-Path $assetsDir 'fonts'
         New-Item -ItemType Directory -Force -Path $fontsDir | Out-Null
         $rawBase = "https://raw.githubusercontent.com/$Repo/main/install"
+        # download-ui.ps1 and every file it shows (install/tests/test_ui_design.py checks the hero art against its HeroSpec)
         $files = @(
             @{ Url = "$rawBase/download-ui.ps1"; Dst = (Join-Path $uiDir 'download-ui.ps1'); Always = $true },
-            @{ Url = "$rawBase/assets/kafka_hero_lace_desk.jpg"; Dst = (Join-Path $assetsDir 'kafka_hero_lace_desk.jpg'); Always = $false },
-            @{ Url = "$rawBase/assets/kafka_hero_lace_desk_clean.jpg"; Dst = (Join-Path $assetsDir 'kafka_hero_lace_desk_clean.jpg'); Always = $false },
-            @{ Url = "$rawBase/assets/kafka_hero_lace_desk_mask.png"; Dst = (Join-Path $assetsDir 'kafka_hero_lace_desk_mask.png'); Always = $false },
-            @{ Url = "$rawBase/assets/kafka_avatar.png"; Dst = (Join-Path $assetsDir 'kafka_avatar.png'); Always = $false },
+            @{ Url = "$rawBase/assets/kafka_hero_lace_balcony.jpg"; Dst = (Join-Path $assetsDir 'kafka_hero_lace_balcony.jpg'); Always = $false },
+            @{ Url = "$rawBase/assets/kafka_hero_lace_balcony_clean.jpg"; Dst = (Join-Path $assetsDir 'kafka_hero_lace_balcony_clean.jpg'); Always = $false },
+            @{ Url = "$rawBase/assets/kafka_hero_lace_balcony_mask.png"; Dst = (Join-Path $assetsDir 'kafka_hero_lace_balcony_mask.png'); Always = $false },
+            @{ Url = "$rawBase/assets/koaxia_lockup.png"; Dst = (Join-Path $assetsDir 'koaxia_lockup.png'); Always = $false },
             @{ Url = "$rawBase/assets/kafka_app.ico"; Dst = (Join-Path $assetsDir 'kafka_app.ico'); Always = $false },
+            @{ Url = "$rawBase/assets/kafka_ring_green.png"; Dst = (Join-Path $assetsDir 'kafka_ring_green.png'); Always = $false },
             @{ Url = "$rawBase/assets/tjx_logo.png"; Dst = (Join-Path $assetsDir 'tjx_logo.png'); Always = $false },
             @{ Url = "$rawBase/assets/tjx_logo_cyan.png"; Dst = (Join-Path $assetsDir 'tjx_logo_cyan.png'); Always = $false },
             @{ Url = "$rawBase/assets/tjx_logo_mag.png"; Dst = (Join-Path $assetsDir 'tjx_logo_mag.png'); Always = $false },
-            @{ Url = "$rawBase/assets/kafka_ring_green.png"; Dst = (Join-Path $assetsDir 'kafka_ring_green.png'); Always = $false },
-            @{ Url = "$rawBase/assets/fonts/Exo2-Bold.ttf"; Dst = (Join-Path $fontsDir 'Exo2-Bold.ttf'); Always = $false },
-            @{ Url = "$rawBase/assets/fonts/Exo2-ExtraBold.ttf"; Dst = (Join-Path $fontsDir 'Exo2-ExtraBold.ttf'); Always = $false },
-            @{ Url = "$rawBase/assets/fonts/Exo2-Black.ttf"; Dst = (Join-Path $fontsDir 'Exo2-Black.ttf'); Always = $false },
-            @{ Url = "$rawBase/assets/fonts/JetBrainsMono-Regular.ttf"; Dst = (Join-Path $fontsDir 'JetBrainsMono-Regular.ttf'); Always = $false },
-            @{ Url = "$rawBase/assets/fonts/JetBrainsMono-Bold.ttf"; Dst = (Join-Path $fontsDir 'JetBrainsMono-Bold.ttf'); Always = $false }
+            @{ Url = "$rawBase/assets/fonts/Sora-SemiBold.ttf"; Dst = (Join-Path $fontsDir 'Sora-SemiBold.ttf'); Always = $false },
+            @{ Url = "$rawBase/assets/fonts/Geist-Regular.ttf"; Dst = (Join-Path $fontsDir 'Geist-Regular.ttf'); Always = $false },
+            @{ Url = "$rawBase/assets/fonts/Geist-Medium.ttf"; Dst = (Join-Path $fontsDir 'Geist-Medium.ttf'); Always = $false },
+            @{ Url = "$rawBase/assets/fonts/Geist-SemiBold.ttf"; Dst = (Join-Path $fontsDir 'Geist-SemiBold.ttf'); Always = $false },
+            @{ Url = "$rawBase/assets/fonts/GeistMono-Regular.ttf"; Dst = (Join-Path $fontsDir 'GeistMono-Regular.ttf'); Always = $false },
+            @{ Url = "$rawBase/assets/fonts/GeistMono-Medium.ttf"; Dst = (Join-Path $fontsDir 'GeistMono-Medium.ttf'); Always = $false },
+            @{ Url = "$rawBase/assets/fonts/Exo2-Black.ttf"; Dst = (Join-Path $fontsDir 'Exo2-Black.ttf'); Always = $false }
         )
         foreach ($item in $files) {
             if ($item.Always -or -not (Test-Path -LiteralPath $item.Dst)) {
@@ -125,7 +149,7 @@ function Start-DownloadHud {
             }
         }
         $script:UiStateFile = Join-Path $uiDir 'progress.json'
-        Set-DownloadHud @{ stage = 1; pct = 2; title = 'CONNECTING TO GITHUB...'; sub = "Repository: $Repo"; detail = 'Finding the newest True Kafka TTS release kit...' }
+        Set-DownloadHud @{ stage = 1; pct = 2; title = 'Connecting to GitHub'; sub = "Repository: $Repo"; detail = 'Finding the newest Koaxia TTS release' }
         Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden `
             -ArgumentList '-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $uiDir 'download-ui.ps1')`"", '-StateFile', "`"$($script:UiStateFile)`"", '-OwnerPid', "$PID"
     } catch {
@@ -138,7 +162,7 @@ function Show-BootstrapBanner {
     $interactive = (-not $Unattended)
     try { if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { $interactive = $false } } catch { $interactive = $false }
     if ($interactive) {
-        try { $Host.UI.RawUI.WindowTitle = 'True Kafka TTS by TJX // Downloader'; Clear-Host } catch { }
+        try { $Host.UI.RawUI.WindowTitle = 'Koaxia TTS by TJX // Downloader'; Clear-Host } catch { }
     }
     $cMag  = Cfg 200 46 134; $cCyn = Cfg 62 230 255; $cWht = Cfg 242 245 249
     $cMut  = Cfg 155 168 194; $cRust = Cfg 244 185 157; $cGrn = Cfg 50 230 124
@@ -147,8 +171,8 @@ function Show-BootstrapBanner {
     $hz = [string][char]0x2500; $vt = [char]0x2502; $ml = [char]0x251C; $mr = [char]0x2524
     $w = 72; $bar = $hz * $w
     $tc = (Get-Date).ToString('HH:mm:ss')
-    $l1 = ('  TRUE KAFKA TTS  //  SPOKEN PLAYERS SAPI-5  //  ONE-LINE INSTALLER').PadRight($w)
-    $l2 = ('  TRUE KAFKA TTS  //  BY TJX').PadRight($w)
+    $l1 = ('  KOAXIA TTS  //  SPOKEN PLAYERS SAPI-5  //  ONE-LINE INSTALLER').PadRight($w)
+    $l2 = ('  KOAXIA TTS  //  BY TJX').PadRight($w)
     $l3 = ('  Qwen3-TTS 1.7B GPU + Piper CPU Backup + Signed Rust SAPI-5 Bridge').PadRight($w)
     $l4 = ('  https://github.com/T-J-X/True-Kafka-TTS').PadRight($w)
     Write-Host ''
@@ -225,9 +249,8 @@ try {
         }
     }
     if (-not $zipSha) { Fail "The kit $tag has no SHA-256 to check it against." 'ask whoever sent you this line to publish the kit again.' }
-    $dot = [char]0x00B7
     Say "  $($kitLabel): $($parts.Count) parts, $(GB $zipSize) GB in all"
-    Set-DownloadHud @{ stage = 1; pct = 5; title = "FOUND $($kitName.ToUpper()) ($($parts.Count) PARTS)"; sub = "$(GB $zipSize) GB total  $dot  Qwen3-TTS 1.7B + Piper CPU + Rust SAPI-5"; detail = 'Checking disk space and preparing download...' }
+    Set-DownloadHud @{ stage = 1; pct = 5; version = $kitName; title = "Found $kitName ($($parts.Count) parts)"; sub = "$(GB $zipSize) GB in all: Qwen3-TTS 1.7B, Piper (CPU) and the Rust SAPI 5 voice"; detail = 'Checking the free space and getting ready' }
 
     # ---- 2. Already there? -----------------------------------------------------------------------
     New-Item -ItemType Directory -Force -Path $Root | Out-Null
@@ -257,7 +280,7 @@ try {
         Say "  The Kafka voice $kitLabel is already installed: nothing to download." 'Green'
         $answer = if ($Unattended) { 'n' } else { Read-Host '  Install it again anyway (it repairs a broken install)? (y/n)' }
         if ($answer -notmatch '^[yY]') {
-            Set-DownloadHud @{ close = $true }
+            Set-DownloadHud @{ close = $true; current = $true }
             Say "  To hear her: right-click the Kafka tray icon > Test voice. Problems: 'Kafka Doctor' on the desktop."
             return
         }
@@ -303,7 +326,9 @@ try {
     }
     $updateAsset = $assets | Where-Object { $_.name -eq 'KafkaTTS_update.zip' } | Select-Object -First 1
     $updateShaAsset = $assets | Where-Object { $_.name -eq 'KafkaTTS_update.zip.sha256' } | Select-Object -First 1
-    $fastZipUrl = if ($updateAsset) { "$($updateAsset.browser_download_url)" } elseif ($release.zipball_url) { "$($release.zipball_url)" } else { '' }
+    # The fast update only from the release's own archive with its SHA-256 beside it: without both, the full
+    # kit (checked against kit.json) instead. Never the source zipball, which nothing checks.
+    $fastZipUrl = if ($updateAsset -and $updateShaAsset) { "$($updateAsset.browser_download_url)" } else { '' }
     $fastUpdateMode = $canFastUpdate -and (-not $haveKit) -and [bool]$fastZipUrl
 
     if ($fastUpdateMode) {
@@ -313,7 +338,7 @@ try {
         New-Item -ItemType Directory -Force -Path $downloads | Out-Null
         $updZip = Join-Path $downloads 'KafkaTTS_update.zip'
         $updTotal = if ($updateAsset -and $updateAsset.size) { [int64]$updateAsset.size } else { [int64](15 * 1MB) }
-        Set-DownloadHud @{ stage = 2; doneBytes = 0; totalBytes = $updTotal; partialPath = $updZip; title = "FAST UPDATE  $dot  $($kitName.ToUpper()) ($sizeNote)"; sub = 'Keeping your Qwen3-TTS 1.7B model, Piper voice and Python runtime'; detail = 'Downloading only the updated server, UI, bridge and guide files...' }
+        Set-DownloadHud @{ stage = 2; doneBytes = 0; totalBytes = $updTotal; partialPath = $updZip; title = "Fast update to $kitName ($sizeNote)"; sub = 'Keeping your Qwen3-TTS 1.7B model, Piper voice and Python runtime'; detail = 'Downloading only the updated server, app, bridge and guide files' }
         $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
         if (Test-Path -LiteralPath $curl) {
             $curlArgs = @('-L', '--fail', '--retry', '5', '--retry-delay', '3', '--connect-timeout', '30', '-H', 'User-Agent: kafka-kit-installer', '-o', $updZip, $fastZipUrl)
@@ -323,20 +348,21 @@ try {
         } else {
             Invoke-WebRequest -Uri $fastZipUrl -OutFile $updZip -UseBasicParsing -Headers @{ 'User-Agent' = 'kafka-kit-installer' } -TimeoutSec 120
         }
-        if ($updateShaAsset) {
-            Set-DownloadHud @{ stage = 4; pct = 82; title = "VERIFYING FAST UPDATE  $dot  SHA-256"; detail = 'Checking SHA-256 integrity of KafkaTTS_update.zip...' }
-            $shaText = [Text.Encoding]::UTF8.GetString((Invoke-WebRequest -Uri $updateShaAsset.browser_download_url -UseBasicParsing -Headers @{ 'User-Agent' = 'kafka-kit-installer' } -TimeoutSec 60).Content)
-            if ($shaText -match '^([0-9a-fA-F]{64})\b') {
-                $wantUpdSha = $Matches[1].ToUpper()
-                if ((Get-FileHash -LiteralPath $updZip -Algorithm SHA256).Hash -ne $wantUpdSha) {
-                    Remove-Item -LiteralPath $updZip -Force -ErrorAction SilentlyContinue
-                    Fail 'The fast update archive came down damaged (SHA-256 mismatch).' $Again
-                }
-                Say '  fast update archive verified (SHA-256 OK)' 'Green'
-            }
+        Set-DownloadHud @{ stage = 4; pct = 82; title = 'Checking the fast update (SHA-256)'; detail = 'Checking KafkaTTS_update.zip against its SHA-256' }
+        $shaText = [Text.Encoding]::UTF8.GetString((Invoke-WebRequest -Uri $updateShaAsset.browser_download_url -UseBasicParsing -Headers @{ 'User-Agent' = 'kafka-kit-installer' } -TimeoutSec 60).Content)
+        # Fails closed: a checksum file that does not hold a SHA-256 stops the update like a wrong one.
+        $wantUpdSha = if ($shaText -match '^([0-9a-fA-F]{64})\b') { $Matches[1].ToUpper() } else { '' }
+        if (-not $wantUpdSha) {
+            Remove-Item -LiteralPath $updZip -Force -ErrorAction SilentlyContinue
+            Fail 'The fast update checksum (KafkaTTS_update.zip.sha256) could not be read.' $Again
         }
+        if ((Get-FileHash -LiteralPath $updZip -Algorithm SHA256).Hash -ne $wantUpdSha) {
+            Remove-Item -LiteralPath $updZip -Force -ErrorAction SilentlyContinue
+            Fail 'The fast update archive came down damaged (SHA-256 mismatch).' $Again
+        }
+        Say '  fast update archive verified (SHA-256 OK)' 'Green'
         Step 'Unpacking fast update'
-        Set-DownloadHud @{ stage = 5; pct = 92; title = 'UNPACKING FAST UPDATE'; sub = 'Ready in seconds...'; detail = 'Extracting the updated TTS server, app and bridge files...' }
+        Set-DownloadHud @{ stage = 5; pct = 92; title = 'Unpacking the fast update'; sub = 'Ready in seconds'; detail = 'Extracting the updated TTS server, app and bridge files' }
         $fresh = Join-Path $Root 'kit.new'
         if (Test-Path -LiteralPath $fresh) { Remove-Item -LiteralPath $fresh -Recurse -Force }
         New-Item -ItemType Directory -Force -Path $fresh | Out-Null
@@ -387,7 +413,7 @@ try {
         if (-not $Unattended -and -not $script:UiStateFile) {
             Write-Host ''
             Write-Host '  +======================================================================+' -ForegroundColor Magenta
-            Write-Host '  |  :: READY TO DOWNLOAD TRUE KAFKA TTS BY TJX                          |' -ForegroundColor Cyan
+            Write-Host '  |  :: READY TO DOWNLOAD KOAXIA TTS BY TJX                              |' -ForegroundColor Cyan
             Write-Host '  +----------------------------------------------------------------------+' -ForegroundColor DarkMagenta
             Write-Host ("  |  Release : $tag ($($parts.Count) parts, $(GB $zipSize) GB total)".PadRight(72) + '|') -ForegroundColor Gray
             Write-Host ('  |  Includes: Qwen3-TTS 1.7B, Piper ONNX, Python 3.12, PyTorch, Rust    |' ) -ForegroundColor Gray
@@ -410,12 +436,12 @@ try {
             if ((Test-Path -LiteralPath $file) -and (Get-Item -LiteralPath $file).Length -eq $want) {
                 $doneBytes += $want
                 Say "  part $i of $($parts.Count) ($($p.name)): downloaded already"
-                Set-DownloadHud @{ stage = 2; doneBytes = $doneBytes; totalBytes = $zipSize; title = "PART $i OF $($parts.Count) ALREADY CACHED"; detail = "$($p.name) verified on disk, skipping ahead..." }
+                Set-DownloadHud @{ stage = 2; doneBytes = $doneBytes; totalBytes = $zipSize; title = "Part $i of $($parts.Count) is here already"; detail = "$($p.name) is on disk and checked, so it is skipped" }
                 continue
             }
             for ($try = 1; $try -le 2; $try++) {
                 Step "Downloading part $i of $($parts.Count): $($p.name), $(GB $want) GB"
-                Set-DownloadHud @{ stage = 2; doneBytes = $doneBytes; totalBytes = $zipSize; partialPath = $partial; title = "DOWNLOADING PART $i OF $($parts.Count)  $dot  $($p.name)"; detail = 'Resumes by itself if your connection drops. Every part is checked (SHA-256).' }
+                Set-DownloadHud @{ stage = 2; doneBytes = $doneBytes; totalBytes = $zipSize; partialPath = $partial; title = "Downloading part $i of $($parts.Count) ($($p.name))"; detail = 'It carries on by itself if the connection drops. Every part is checked (SHA-256).' }
                 if ((Test-Path -LiteralPath $partial) -and (Get-Item -LiteralPath $partial).Length -gt $want) { Remove-Item -LiteralPath $partial -Force }
                 $got = if (Test-Path -LiteralPath $partial) { (Get-Item -LiteralPath $partial).Length } else { 0 }
                 if ($got -gt 0 -and $got -lt $want) { Say "  carrying on from $(GB $got) GB" }
@@ -437,7 +463,7 @@ try {
                     if ($got -lt $want -and $got -le $before) { break }   # no further: the connection is down
                     if ($got -lt $want) {
                         Say "  the connection dropped at $(GB $got) GB: carrying on" 'Yellow'
-                        Set-DownloadHud @{ stage = 2; doneBytes = $doneBytes; totalBytes = $zipSize; partialPath = $partial; title = "RESUMING PART $i OF $($parts.Count)  $dot  $($p.name)"; detail = "Connection paused at $(GB $got) GB - resuming automatically..." }
+                        Set-DownloadHud @{ stage = 2; doneBytes = $doneBytes; totalBytes = $zipSize; partialPath = $partial; title = "Carrying on with part $i of $($parts.Count) ($($p.name))"; detail = "The connection dropped at $(GB $got) GB: carrying on by itself" }
                         Start-Sleep -Seconds 5
                     }
                 }
@@ -446,7 +472,7 @@ try {
                 }
                 if ($sha[$p.name]) {
                     Say '  checking it'
-                    Set-DownloadHud @{ stage = 2; doneBytes = ($doneBytes + $want); totalBytes = $zipSize; title = "VERIFYING PART $i OF $($parts.Count)  $dot  SHA-256"; detail = "Checking integrity of $($p.name)..." }
+                    Set-DownloadHud @{ stage = 2; doneBytes = ($doneBytes + $want); totalBytes = $zipSize; title = "Checking part $i of $($parts.Count) (SHA-256)"; detail = "Checking $($p.name) against its SHA-256" }
                     if ((Get-FileHash -LiteralPath $partial -Algorithm SHA256).Hash -ne $sha[$p.name].ToUpper()) {
                         Remove-Item -LiteralPath $partial -Force
                         if ($try -eq 1) { Say "  $($p.name) came down damaged: downloading it again" 'Yellow'; continue }
@@ -462,7 +488,7 @@ try {
         # ---- 5. Join and check -------------------------------------------------------------------
         if (-not ((Test-Path -LiteralPath $zip) -and (Get-Item -LiteralPath $zip).Length -eq $zipSize)) {
             Step "Joining the $($parts.Count) parts into $zipName"
-            Set-DownloadHud @{ stage = 3; pct = 76; watchFile = $zip; totalBytes = $zipSize; title = "JOINING $($parts.Count) PARTS INTO $zipName"; detail = 'Combining downloaded archive parts cleanly on disk...' }
+            Set-DownloadHud @{ stage = 3; pct = 76; watchFile = $zip; totalBytes = $zipSize; title = "Joining $($parts.Count) parts into $zipName"; detail = 'Putting the downloaded parts together on disk' }
             $out = [IO.File]::Open($zip, 'Create', 'Write', 'None')
             try {
                 $buffer = New-Object byte[] (4MB)
@@ -474,7 +500,7 @@ try {
             } finally { $out.Dispose() }
         }
         Step 'Checking the kit (a minute or two)'
-        Set-DownloadHud @{ stage = 4; pct = 86; title = 'VERIFYING FULL KIT SHA-256'; sub = "$(GB $zipSize) GB archive integrity check"; detail = "Verifying SHA-256 checksum for $zipName..." }
+        Set-DownloadHud @{ stage = 4; pct = 86; title = 'Checking the kit (SHA-256)'; sub = "Checking all $(GB $zipSize) GB (a minute or two)"; detail = "Checking $zipName against its SHA-256" }
         if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $zipSha.ToUpper()) {
             Remove-Item -LiteralPath $zip -Force
             foreach ($p in $parts) { Remove-Item -LiteralPath (Join-Path $downloads $p.name) -Force -ErrorAction SilentlyContinue }
@@ -485,7 +511,7 @@ try {
 
         # ---- 6. Unpack ---------------------------------------------------------------------------
         Step 'Unpacking the kit (a few minutes)'
-        Set-DownloadHud @{ stage = 5; pct = 92; title = 'UNPACKING TRUE KAFKA TTS KIT'; sub = 'Extracting models, runtime & signed Rust bridge...'; detail = 'Almost ready! Extracting kit files into local staging folder...' }
+        Set-DownloadHud @{ stage = 5; pct = 92; title = 'Unpacking the kit'; sub = 'Extracting the voice model, the runtime and the signed Rust bridge (a few minutes)'; detail = 'Unpacking into a staging folder next to the download' }
         $fresh = Join-Path $Root 'kit.new'
         if (Test-Path -LiteralPath $fresh) { Remove-Item -LiteralPath $fresh -Recurse -Force }
         New-Item -ItemType Directory -Force -Path $fresh | Out-Null
@@ -532,64 +558,91 @@ try {
         if ($Unattended) { break }
         Read-Host '  World of Warcraft is running: close it completely, then press Enter here' | Out-Null
     }
-    Step 'Installing: click Yes when Windows asks to allow changes. The True Kafka TTS installer opens its own window.'
-    Set-DownloadHud @{ stage = 5; pct = 100; done = $true; title = "KIT READY  $dot  LAUNCHING INSTALLER"; sub = 'Click Yes when Windows asks to allow changes'; detail = 'Closing downloader window and opening the True Kafka TTS installer.' }
+    Step 'Installing: click Yes when Windows asks to allow changes. The Koaxia TTS installer opens its own window.'
+    Set-DownloadHud @{ stage = 5; pct = 100; done = $true; title = 'Ready: opening the installer'; sub = 'Click Yes when Windows asks to allow changes'; detail = 'This window closes and the Koaxia TTS installer opens.' }
     Start-Sleep -Milliseconds 600
-    Set-DownloadHud @{ close = $true }
+    Set-DownloadHud @{ close = $true; done = $true }   # still done: the app's update bar must not read it as a cancel
     $uiScript = Join-Path $kitFolder 'install\installer-ui.ps1'
     $instLogRoot = Join-Path $env:LOCALAPPDATA 'KafkaTTS'
     $instErrFile = Join-Path $instLogRoot 'installer-error.log'
     $instStatusFile = Join-Path $instLogRoot 'installer-status.txt'
+    $liveLog = Join-Path $instLogRoot 'install-live.log'
     Remove-Item -LiteralPath $instErrFile, $instStatusFile -Force -ErrorAction SilentlyContinue
-    if (-not $Unattended -and (Test-Path -LiteralPath $uiScript)) {
-        try {
-            $uiArgs = @('-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$uiScript`"")
-            if ($fastUpdateMode) { $uiArgs += '-FastUpdate' }
-            $run = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -WindowStyle Hidden -Wait -PassThru `
-                -ArgumentList $uiArgs
-        } catch {
-            Fail 'The installer needs administrator rights, and Windows did not give them (No was clicked?).' "$Again Click Yes when Windows asks (on an account that is not an administrator, the PC's owner types their password there)."
-        }
-    } else {
-        $script = (Join-Path $kitFolder 'install\install.ps1').Replace("'", "''")
-        $fastFlag = if ($fastUpdateMode) { ' -SkipPython -Yes' } else { '' }
-        $pause = if ($Unattended) { '' } else { "Write-Host ''; Read-Host 'Press Enter to close this window' | Out-Null; " }
-        # Encoded, so that no path (spaces, apostrophes) is broken on the way. A stop is shown, and kept.
-        $command = "`$Host.UI.RawUI.WindowTitle = 'True Kafka TTS by TJX - Installer'; `$code = 0; " +
-                   "try { & '$script'$fastFlag } catch { Write-Host ''; Write-Host `$_ -ForegroundColor Red; `$code = 1 }; " +
-                   "$pause exit `$code"
-        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
-        try {
-            $run = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -Wait -PassThru `
-                -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded
-        } catch {
-            Fail 'The installer needs administrator rights, and Windows did not give them (No was clicked?).' "$Again Click Yes when Windows asks (on an account that is not an administrator, the PC's owner types their password there)."
-        }
+    $rustExe = Join-Path $kitFolder $RustInstallerExe
+    $useRust = $false
+    if ((Get-InstallerEngine) -eq 'rust') {
+        if (Test-Path -LiteralPath $rustExe -PathType Leaf) { $useRust = $true }
+        else { Say "  InstallerEngine is rust, but this kit has no $($RustInstallerExe): the PowerShell installer installs it." 'Yellow' }
     }
-    if ($run.ExitCode -ne 0) {
-        $statusWord = if (Test-Path -LiteralPath $instStatusFile) { (Get-Content -LiteralPath $instStatusFile -Raw -ErrorAction SilentlyContinue).Trim() } else { '' }
-        if ($statusWord -eq 'cancelled') {
+    if ($useRust) {
+        # The app's own installer, elevated: --install --kit <the kit folder> [--fast-update] [--yes]
+        $rustArgs = @('--install', '--kit', "`"$kitFolder`"")
+        if ($fastUpdateMode) { $rustArgs += '--fast-update' }
+        if ($Unattended) { $rustArgs += '--yes' }
+        try {
+            $run = Start-Process -FilePath $rustExe -Verb RunAs -Wait -PassThru -ArgumentList $rustArgs
+        } catch {
+            Fail 'The installer needs administrator rights, and Windows did not give them (No was clicked?).' "$Again Click Yes when Windows asks (on an account that is not an administrator, the PC's owner types their password there)."
+        }
+        if ($run.ExitCode -eq $RustInstallerCancelled) {
             Say '  Installation was cancelled before starting.' 'Yellow'
             return
         }
-        $errDetail = if (Test-Path -LiteralPath $instErrFile) { (Get-Content -LiteralPath $instErrFile -Raw -ErrorAction SilentlyContinue).Trim() } else { '' }
-        if ($errDetail) {
-            Fail "The installer failed to start: $errDetail" "check $instErrFile and run the same PowerShell line again."
+        if ($run.ExitCode -ne 0) {
+            # The exe's installer logs where only administrators write (it never writes as administrator in a folder the player can)
+            $rustLog = Join-Path $env:ProgramData 'KafkaTTS\install-live.log'
+            Fail "The installer stopped (exit code $($run.ExitCode))." "check the installer log ($rustLog). $Again"
         }
-        $liveLog = Join-Path $instLogRoot 'install-live.log'
-        $hint = if (Test-Path -LiteralPath $liveLog) { "check the installer log ($liveLog). $Again" } else { "re-run the same PowerShell line, or launch $kitFolder\Install Kafka.cmd directly." }
-        Fail "The installer stopped (exit code $($run.ExitCode))." $hint
+    } else {
+        if (-not $Unattended -and (Test-Path -LiteralPath $uiScript)) {
+            try {
+                $uiArgs = @('-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$uiScript`"")
+                if ($fastUpdateMode) { $uiArgs += '-FastUpdate' }
+                $run = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -WindowStyle Hidden -Wait -PassThru `
+                    -ArgumentList $uiArgs
+            } catch {
+                Fail 'The installer needs administrator rights, and Windows did not give them (No was clicked?).' "$Again Click Yes when Windows asks (on an account that is not an administrator, the PC's owner types their password there)."
+            }
+        } else {
+            $script = (Join-Path $kitFolder 'install\install.ps1').Replace("'", "''")
+            $fastFlag = if ($fastUpdateMode) { ' -SkipPython -Yes' } else { '' }
+            $pause = if ($Unattended) { '' } else { "Write-Host ''; Read-Host 'Press Enter to close this window' | Out-Null; " }
+            # Encoded, so that no path (spaces, apostrophes) is broken on the way. A stop is shown, and kept.
+            $command = "`$Host.UI.RawUI.WindowTitle = 'Koaxia TTS by TJX - Installer'; `$code = 0; " +
+                       "try { & '$script'$fastFlag } catch { Write-Host ''; Write-Host `$_ -ForegroundColor Red; `$code = 1 }; " +
+                       "$pause exit `$code"
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+            try {
+                $run = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -Wait -PassThru `
+                    -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded
+            } catch {
+                Fail 'The installer needs administrator rights, and Windows did not give them (No was clicked?).' "$Again Click Yes when Windows asks (on an account that is not an administrator, the PC's owner types their password there)."
+            }
+        }
+        if ($run.ExitCode -ne 0) {
+            $statusWord = if (Test-Path -LiteralPath $instStatusFile) { (Get-Content -LiteralPath $instStatusFile -Raw -ErrorAction SilentlyContinue).Trim() } else { '' }
+            if ($statusWord -eq 'cancelled') {
+                Say '  Installation was cancelled before starting.' 'Yellow'
+                return
+            }
+            $errDetail = if (Test-Path -LiteralPath $instErrFile) { (Get-Content -LiteralPath $instErrFile -Raw -ErrorAction SilentlyContinue).Trim() } else { '' }
+            if ($errDetail) {
+                Fail "The installer failed to start: $errDetail" "check $instErrFile and run the same PowerShell line again."
+            }
+            $hint = if (Test-Path -LiteralPath $liveLog) { "check the installer log ($liveLog). $Again" } else { "re-run the same PowerShell line, or launch $kitFolder\Install Kafka.cmd directly." }
+            Fail "The installer stopped (exit code $($run.ExitCode))." $hint
+        }
     }
     Set-Content -LiteralPath $installedFile -Value $tag
-    Step 'TRUE KAFKA TTS // DONE'
-    Say "  True Kafka TTS $kitName by TJX is installed. Start WoW, type /sp and pick 'Spoken Players Kafka'." 'Green'
-    Say "  Kafka's avatar icon by the clock shows live status (Red = offline, Amber = Piper backup, Green/Blue/Purple = full Kafka); click it to open the Helper."
+    Step 'KOAXIA TTS // DONE'
+    Say "  Koaxia TTS $kitName by TJX is installed. Start WoW, type /sp and pick 'Spoken Players Kafka'." 'Green'
+    Say "  Kafka's avatar icon by the clock shows live status (Red = offline, Amber = Piper backup, Green/Blue/Purple = full Kafka); click it to open Koaxia TTS."
     Say '  GitHub: https://github.com/T-J-X/True-Kafka-TTS' 'Cyan'
     if (-not $fastUpdateMode) {
         Say "  The kit stays in $kitFolder (about $(GB $unpacked) GB); you can delete that folder if you need the room."
     }
 } catch {
-    Set-DownloadHud @{ stage = 2; error = "$($_.Exception.Message)"; title = 'DOWNLOAD STOPPED'; detail = 'You can close this window and re-run the same PowerShell line to resume right where it stopped.' }
+    Set-DownloadHud @{ stage = 2; error = "$($_.Exception.Message)"; title = 'Download stopped'; detail = 'You can close this window and run the same PowerShell line again: it carries on where it stopped.' }
     Say ''
     Say "  STOPPED: $($_.Exception.Message)" 'Red'
     Say ''

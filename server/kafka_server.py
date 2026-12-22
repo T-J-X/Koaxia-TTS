@@ -277,6 +277,20 @@ def resolve_startup_idle_unload_minutes(
     return resolve_idle_unload_minutes(cli, state_dir, None if supervisor_mode else args.backend)
 
 
+def startup_prosody(args: argparse.Namespace, engine: Any = None) -> Any:
+    """The worker's prosody (kafkatts/prosody.py). The zero-shot clone rushes, so a line said from Kafka's clip
+    gets the clone's pacing and air; a fine-tuned voice keeps its own, and so does an engine added by hand whose
+    engine.json says "prosody": "plain". The command line's own values win over either."""
+    from kafkatts.prosody import Prosody
+
+    plain = engine is not None and engine.prosody == "plain"
+    prosody = Prosody.for_clone() if args.ref_audio and not plain else Prosody()
+    for name in ("sentence_pause_ms", "comma_pause_ms", "tempo", "tempo_min_chars", "air_db", "air_hz"):
+        if getattr(args, name, None) is not None:
+            setattr(prosody, name, getattr(args, name))
+    return prosody
+
+
 def build_cache_fingerprint(
     args: argparse.Namespace,
     prosody: Any,
@@ -285,10 +299,16 @@ def build_cache_fingerprint(
     gen_overrides: Optional[dict[str, Any]] = None,
 ) -> str:
     ov = json.dumps(gen_overrides or {}, sort_keys=True)
-    return (
+    fp = (
         f"{args.backend}|{args.checkpoint}|{args.speaker}|{args.ref_audio}|"
         f"{consistency}|{seed}|{ov}|{prosody}"
     )
+    if not args.stub and args.backend not in ("qwen", "luxtts"):
+        # An engine added by hand: its code and model files may change in place (docs/ADD_AN_ENGINE.md).
+        from kafkatts.engines import find_engine, stamp
+        engine = find_engine(args.backend)
+        fp += f"|{stamp(engine)}" if engine is not None else ""
+    return fp
 
 
 def setup_logging(path: str | None, verbose: bool) -> Path:
@@ -315,7 +335,9 @@ def listen_error(log: logging.Logger, args: argparse.Namespace, exc: OSError) ->
 
 
 SERVER_ENGINE_VALUE = "ServerEngine"
-RUST_SUPERVISOR_EXE = "True Kafka TTS.exe"
+RUST_SUPERVISOR_EXE = "Koaxia TTS.exe"
+# The app's name in the kit first, then the name earlier kits gave it (an install from before the rename still works)
+RUST_SUPERVISOR_EXES = (RUST_SUPERVISOR_EXE, "True Kafka TTS.exe")
 
 
 def _registry_value(hive_name: str, name: str) -> Optional[str]:
@@ -331,7 +353,7 @@ def _registry_value(hive_name: str, name: str) -> Optional[str]:
 
 def rust_supervisor_wanted(read=_registry_value) -> bool:
     """The ServerEngine switch (HKCU, then HKLM SOFTWARE\\KafkaTTS): "rust" runs the supervisor in Rust
-    (True Kafka TTS.exe --server) instead of this one. Anything else, or nothing, keeps this one (the default)."""
+    (Koaxia TTS.exe --server) instead of this one. Anything else, or nothing, keeps this one (the default)."""
     for hive in ("HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE"):
         value = (read(hive, SERVER_ENGINE_VALUE) or "").strip()
         if value:
@@ -341,11 +363,13 @@ def rust_supervisor_wanted(read=_registry_value) -> bool:
 
 def rust_supervisor_command(argv: list[str], python: str, script: Path, exists=os.path.isfile) -> Optional[list[str]]:
     """The Rust supervisor's command line for this server's own `argv`, when its exe is in the kit (the folder
-    above server/), else None."""
-    exe = script.resolve().parent.parent / RUST_SUPERVISOR_EXE
-    if not exists(str(exe)):
-        return None
-    return [str(exe), "--server", "--python", python, str(script), *argv]
+    above server/: Koaxia TTS.exe, or True Kafka TTS.exe of an earlier kit), else None."""
+    folder = script.resolve().parent.parent
+    for name in RUST_SUPERVISOR_EXES:
+        exe = folder / name
+        if exists(str(exe)):
+            return [str(exe), "--server", "--python", python, str(script), *argv]
+    return None
 
 
 def hand_over_to_rust(log: logging.Logger, argv: list[str]) -> Optional[int]:
@@ -384,7 +408,7 @@ def run_supervisor(args: argparse.Namespace, argv: list[str]) -> int:
     from kafkatts.launch import app_quit_requested, quit_flag_path
     if app_quit_requested(state_dir):
         # Quit in the app: nothing starts the voice again until the app is opened (it removes the marker)
-        log.info("not starting: True Kafka TTS was quit (%s); opening the app starts the server", quit_flag_path(state_dir))
+        log.info("not starting: Koaxia TTS was quit (%s); opening the app starts the server", quit_flag_path(state_dir))
         return 0
     handed = hand_over_to_rust(log, argv)
     if handed is not None:
@@ -436,7 +460,6 @@ def main(argv=None) -> int:
         return run_supervisor(args, raw)
     from kafkatts.backends import QwenBackend, StubBackend
     from kafkatts.httpd import PhraseCache, Service, make_server
-    from kafkatts.prosody import Prosody
     from kafkatts.textnorm import LexiconFile
 
     log_path = setup_logging(args.log, args.verbose)
@@ -444,6 +467,7 @@ def main(argv=None) -> int:
     state_dir = Path(log_path).parent
     consistency, seed, gen_overrides = resolve_startup_voice_settings(args, state_dir)
     idle_unload_minutes = resolve_startup_idle_unload_minutes(args, state_dir)
+    engine = None  # an engine added by hand, when --backend names one
     if args.stub:
         backend = StubBackend(speed=args.stub_speed, load_s=args.stub_load_s, fail=args.stub_fail)
         backend.consistency = consistency
@@ -459,7 +483,8 @@ def main(argv=None) -> int:
         # An engine added by hand (kafkatts/engines.py): its Backend gets what LuxTTS's gets.
         from kafkatts.engines import backend_class, find_engine
         boost_worker_priority()
-        engine_class = backend_class(find_engine(args.backend))
+        engine = find_engine(args.backend)
+        engine_class = backend_class(engine)
         backend = engine_class(args.checkpoint, ref_audio=args.ref_audio, ref_text=args.ref_text,
                                device=args.device, seed=seed)
         backend.consistency = consistency
@@ -470,18 +495,16 @@ def main(argv=None) -> int:
                               first_frames=args.first_frames, chunk_frames=args.chunk_frames, engine=args.engine,
                               ref_audio=args.ref_audio, ref_text=args.ref_text, seed=seed,
                               consistency=consistency, gen_overrides=gen_overrides)
-    # The zero-shot clone rushes (kafkatts/prosody.py); a fine-tuned voice keeps its own pacing.
-    prosody = Prosody.for_clone() if args.ref_audio else Prosody()
-    for name in ("sentence_pause_ms", "comma_pause_ms", "tempo", "tempo_min_chars", "air_db", "air_hz"):
-        if getattr(args, name) is not None:
-            setattr(prosody, name, getattr(args, name))
+    prosody = startup_prosody(args, engine)
     cache_fp = build_cache_fingerprint(args, prosody, consistency, seed, gen_overrides)
     cache_dir = (state_dir / "phrase_cache") if (not args.stub and args.cache_mb > 0) else None
     service = Service(backend, LexiconFile(args.lexicon), idle_unload_s=idle_unload_minutes * 60,
                       cache=PhraseCache(max_bytes=args.cache_mb << 20, disk_dir=cache_dir, fingerprint=cache_fp),
                       prosody=prosody, restarts_file=state_dir / "restarts.txt",
                       state_dir=state_dir, consistency=consistency, seed=seed,
-                      cache_fingerprint_fn=lambda c, s: build_cache_fingerprint(args, prosody, c, s, gen_overrides))
+                      cache_fingerprint_fn=lambda c, s: build_cache_fingerprint(args, prosody, c, s, gen_overrides),
+                      text_rules=engine.text_rules if engine is not None else (),
+                      engine_lexicon=LexiconFile(engine.lexicon) if engine is not None and engine.lexicon else None)
     try:
         server = make_server(service, args.host, args.port)
     except OSError as exc:
