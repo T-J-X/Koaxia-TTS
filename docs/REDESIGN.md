@@ -522,8 +522,63 @@ See `installer-setup.webp`, `installer-install.webp` and `installer-download.web
 
 ### Build approach
 
-- The installer stays Windows PowerShell 5.1 (`AGENTS.md`). See section 15 for how to build the look in WPF.
+- The PowerShell installer (`install/installer-ui.ps1`, `install/download-ui.ps1`) has this look since 0.13.3, in WPF.
 - The installer never offers Mature art. The download screen uses the standard balcony.
+
+### Next: a window for the installer in the exe
+
+`Koaxia TTS.exe --install` (R3, `docs/R3_INSTALLER.md`) works in a console window today: seven headings in capitals, grey
+lines, a typed Y or Q. It needs the screens above before `InstallerEngine` `rust` becomes the default. This is the
+design; it is not built. One build session, Rust and page together, with a security review.
+
+**Two processes, so nothing on screen runs as administrator**
+- **The window** is the kit's own exe, not elevated: `--setup --kit <kit>`. It draws `installer.html` (the app's own
+  `kit.css`, stage, Liquid Glass buttons, liquid bar and logo) in the same 1224 x 700 frame, with the walk scene
+  (`app/ui/heroes/install.json`).
+- **The installer** is today's `--install`, elevated, with a switch that says a window is watching. It then opens no
+  console, asks nothing, and writes where it is to `%ProgramData%\KafkaTTS\install-progress.json`: a folder only
+  administrators can write and everyone can read. It writes a whole new file and swaps it in, so the window never reads
+  half of one. The log stays `install-live.log` in the same folder.
+- The window sends one thing back: cancel, as a named event the installer makes and the player may set. The installer
+  looks at it only before it changes anything.
+- The window only reads. Paths and lines from the file are shown as text and never opened or run, except the two
+  buttons that open the log and the app, whose paths the window works out itself.
+
+**When it shows**
+- **An update from the app.** The app downloads the kit in its update card, starts the window from the kit, and closes
+  when the installer asks it to. The player sees one window hand over to the next, never a console. Install starts at
+  once: pressing Download update was the yes.
+- **A first install.** `get-kafka.ps1` shows its download screen, then starts the window with the Setup screen: probes,
+  name, folder, Start with Windows, Install.
+- **No WebView2 yet** (some Windows 10 PCs on a first install): the window cannot draw, so the console installer runs as
+  today and installs the runtime.
+
+**The seven steps**, as the round markers and the words on the bar:
+
+| Marker | `run.rs` step | On the bar |
+| :-- | :-- | :-- |
+| Check | 1, and the voice model's checks | Checking this PC |
+| Files | 2 | Copying and signing |
+| Python | 3 | Python: installing packages (or: already installed) |
+| Server | 4 | Registering the TTS server |
+| Voice | 5 | Registering the Windows voice |
+| App | 6 | Checking the voice, starting Koaxia TTS |
+| Test | 7 | Loading Kafka's model (1 to 8 minutes the first time) |
+
+The bar moves by step weight, measured on real runs, and never goes back. A step that takes long (Python, Test) shows its
+seconds so it does not look stuck.
+
+**Screens beside Setup, Installing and Done**
+- **Waiting for permission.** "Windows is asking for permission. Click Yes to install." Declined: "Windows did not give
+  permission, so nothing was changed." with Try again and Close.
+- **WoW is running.** "Close World of Warcraft to carry on." It goes on by itself when WoW has closed. Cancel works here,
+  because nothing has changed yet.
+- **Stopped.** The bar holds where it stopped, drained of colour. The title says what failed, one line says what to do, in
+  the installer's own words. Try again, Show log, Close.
+- **Done with a warning.** Installed, but the voice was not ready in time or the PC needs a restart: one amber line each.
+- **Close while installing** asks first: "Koaxia TTS is still installing. It carries on if you close this window."
+
+**Done** offers Open Koaxia TTS (primary) and Finish. After an update from the app it opens the app by itself.
 
 ## 13. Hero art kit and mature art
 
@@ -612,18 +667,10 @@ These are for the owner. The Manager asks.
      the only gate in this design.
 2. **Trademark.** "Koaxia" passed a quick web and GitHub check only. A UK, EU and US trademark search is
    advised before a public release.
-3. **The exe and folder names after the rename.** Recommended:
-   - the product and window title "Koaxia TTS", and the exe `Koaxia TTS.exe`;
-   - keep the install folder, the registry keys, the task names, the AppUserModelID and the SAPI voice name, so
-     settings and WoW keep working ("the SAPI voice and settings keep working across the rename").
-   - The installer already removes earlier kits by task name, process command line and shortcut name.
-4. **How the installer gets the look.** The screens are PowerShell WPF.
-   - Recommended: restyle the WPF screens to this design with pre-rendered art (a static blurred copy of the
-     scene behind the card), keep the logic, and animate the liquid fill in WPF.
-   - A web-based installer would need a new bootstrap exe.
-   - The `KIT`/`HERO` blocks shared with `helper-ui.ps1` move together (an owner rule with no exceptions); narrowing
-     `test_ui_design.py` instead is a question for the owner, not an option for a build session. The
-     owner's 2026-12-15 decision already retires them as the look reference.
+3. **The exe and folder names after the rename.** Settled 2026-12-15 and shipped in 0.13.4: the exe, the Start menu
+   and the install folder are Koaxia TTS; the registry keys, task names, AppUserModelID and SAPI voice keep their names.
+4. **How the installer gets the look.** Settled: WPF for the PowerShell installer (shipped in 0.13.3); a window of its own
+   for the installer in the exe (section 12, not built yet).
 5. **"Hide hero art when sharing my screen".** Windows has no reliable event for "the screen is being
    captured".
    - Recommended: a manual Streamer mode switch, plus automatic hiding while a known capture app runs (OBS,
@@ -635,7 +682,7 @@ These are for the owner. The Manager asks.
 7. **A still stage at rest.** This design stops the stage when nothing is speaking, and drops the baseline's
    parallax, camera drift, near motes, the exam heartbeat and the frosted column's blur. The 2026-12-14
    decision has the stage render at the screen's refresh rate at rest. The owner picks one; D2 follows it.
-8. **Update download progress.** The pill's liquid fill needs progress the app does not get today (section 9).
+8. **Update download progress.** Settled 2026-12-15 and shipped in 0.13.3: the app reads the download's own progress file.
 
 ## 16. Build plan
 
