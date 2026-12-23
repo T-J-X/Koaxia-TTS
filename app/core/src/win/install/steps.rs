@@ -189,6 +189,7 @@ pub fn remove_kit_shortcuts(user: &str, keep: Option<&Path>, update: bool) -> us
         let theirs = update && desktops.contains(&f);
         for name in KIT_SHORTCUTS {
             let lnk = f.join(name);
+            let _ = sys::remove_user_file(&sys::new_beside(&lnk)); // (an install that was ended while it made one)
             let stays = theirs && !DESKTOP_ICONS.iter().any(|(icon, _)| name == format!("{icon}.lnk"));
             if stays
                 || keep
@@ -202,7 +203,6 @@ pub fn remove_kit_shortcuts(user: &str, keep: Option<&Path>, update: bool) -> us
                 Ok(false) => {}
                 Err(e) => console::warn(&format!("could not remove the old shortcut {}: {e}", lnk.display())),
             }
-            let _ = sys::remove_user_file(&com::new_beside(&lnk)); // (an install that was ended while it made one)
         }
         let leaf = f
             .file_name()

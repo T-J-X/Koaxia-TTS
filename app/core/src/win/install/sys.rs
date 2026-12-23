@@ -311,7 +311,7 @@ pub fn write_user_file(path: &Path, text: &[u8]) -> io::Result<()> {
     let new = new_beside(path);
     remove_user_file(&new)?;
     let made = Held::create(&new, windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_WRITE, 0)?;
-    let done = made.fill(text).and_then(|()| {
+    let put = || {
         made.rename(path, true).or_else(|e| {
             // Windows before 10 1809, and other file systems than NTFS, replace no read-only file
             let there = std::fs::symlink_metadata(path);
@@ -321,7 +321,8 @@ pub fn write_user_file(path: &Path, text: &[u8]) -> io::Result<()> {
             remove_user_file(path)?;
             made.rename(path, false)
         })
-    });
+    };
+    let done = made.fill(text).and_then(|()| patiently(put));
     if done.is_err() {
         let _ = made.delete();
     }
@@ -852,14 +853,19 @@ pub fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
     done
 }
 
-/// Gives a file another's name, in its place (a read-only one too). A program that only looks at the old one (Explorer, the
-/// search index, an antivirus) may let nobody replace it for a moment.
+/// Gives a file another's name, in its place (a read-only one too).
 pub fn replace_file(new: &Path, old: &Path) -> io::Result<()> {
-    use std::time::{Duration, Instant};
     clear_readonly(old);
+    patiently(|| std::fs::rename(new, old))
+}
+
+/// Puts a file in its place, for up to 3 s: a program that only looks at the one that is there (Explorer, the search index, an
+/// antivirus) may let nobody replace it for a moment.
+fn patiently(put: impl Fn() -> io::Result<()>) -> io::Result<()> {
+    use std::time::{Duration, Instant};
     let from = Instant::now();
     loop {
-        match std::fs::rename(new, old) {
+        match put() {
             Err(_) if from.elapsed() < Duration::from_secs(3) => std::thread::sleep(Duration::from_millis(50)),
             done => return done,
         }
