@@ -551,6 +551,9 @@ try {
         foreach ($folder in $mixed, $old) { if (Test-Path -LiteralPath $folder) { Remove-KitTree $folder }; New-Kit $folder }
         foreach ($rel in 'Game.exe', 'Data\maps.bin') { Write-Stub (Join-Path $mixed $rel) 'the game' }
         Add-Mine $mixed
+        # (in other letters, as another program may save it: the same file to Windows)
+        Remove-Item -LiteralPath (Join-Path $mixed 'server\lexicon.txt') -Force
+        Write-Stub (Join-Path $mixed 'server\LEXICON.TXT') "raid=rayd`nmine=myne`n"
         Write-Stub (Join-Path $old 'refs\mine.wav') 'my clip'
         Reset-Known $mixed
         Set-MovedFrom $old $true
