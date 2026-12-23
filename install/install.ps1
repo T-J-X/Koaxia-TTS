@@ -529,7 +529,7 @@ if ($probeCode -ne 0) {
     if (($probeOut -join "`n") -match 'no kernel image|not compatible with the current PyTorch|cuda capability') {
         throw "this graphics card is too old for the voice's PyTorch: it needs an NVIDIA RTX 20-series / GTX 16-series or newer"
     }
-    throw "PyTorch does not load (the red lines above say why). Run Install Kafka again; if it stops here again, send a photo of this window."
+    throw "PyTorch does not load (the red lines above say why). Run Install Kafka again; if it stops here again, attach a photo of this window to a new issue: $ProjectGitHub/issues"
 }
 $gpu = @($probeOut | Where-Object { $_ -match ' \| ' } | Select-Object -Last 1)[0]
 if ($gpu -match '\| none$') {
@@ -734,7 +734,7 @@ $problems = @(Show-VoiceChecks (Get-VoiceChecks -TokenKey $tokenKey -WineKey $wi
 if ($problems.Count) {
     $first = $problems[0]
     throw ("The voice is installed but WoW could not use it: $($first.Name): $($first.Detail). " +
-           "Do this: $($first.Fix). If it stops here again, double-click 'Kafka Doctor' on the desktop and send KafkaDoctor.txt.")
+           "Do this: $($first.Fix). If it stops here again, double-click 'Kafka Doctor' on the desktop: it says what to do next.")
 }
 
 $trayState = 'not set up (-NoTask)'

@@ -142,11 +142,16 @@ pub fn live_status(health: Option<&Value>, port: u16, who: &str) -> LiveStatus {
             }
         } else if st.eq_ignore_ascii_case("loading") {
             colour = StateColour::Amber;
-            state_line = format!("Piper Backup Active  {DOT}  Loading {model} ({})", eta_text(health));
+            let loading = format!("Loading {model} ({})", eta_text(health));
+            state_line = if is_piper(h.get("voice")) {
+                format!("Piper Backup Active  {DOT}  {loading}")
+            } else {
+                loading
+            };
         } else if st.eq_ignore_ascii_case("idle") {
             colour = StateColour::Amber;
             state_line = format!("{model} Resting  {DOT}  VRAM free, the next line wakes it");
-        } else if text(h.get("voice")).eq_ignore_ascii_case("piper") {
+        } else if is_piper(h.get("voice")) {
             colour = StateColour::Amber;
             state_line = "Kafka Piper CPU Backup Active".into();
         } else {
@@ -414,7 +419,7 @@ pub fn greeting(health: Option<&Value>, who: &str) -> String {
     let Some(err) = h.get("error").filter(|v| truthy(v)) else {
         return format!("Hi {who}, take your time, relax, and the TTS server will be on in a few minutes.");
     };
-    let piper = text(h.get("voice")).eq_ignore_ascii_case("piper");
+    let piper = is_piper(h.get("voice"));
     if let Some(secs) = restart_seconds(&text(Some(err))) {
         let mins = secs.div_ceil(60).max(1);
         let unit = if mins == 1 { "minute" } else { "minutes" };
@@ -440,13 +445,22 @@ pub fn tray_tip(colour: StateColour, health: Option<&Value>) -> String {
     let tip = match colour {
         StateColour::Green => "TTS server ready",
         StateColour::Amber if state_is("idle") => "TTS server resting, VRAM free",
-        StateColour::Amber if state_is("loading") => "TTS server loading, Piper speaks",
+        StateColour::Amber if state_is("loading") && health.is_some_and(|h| is_piper(h.get("voice"))) => {
+            "TTS server loading, Piper speaks"
+        }
+        StateColour::Amber if state_is("loading") => "TTS server loading",
         StateColour::Amber => "TTS server on the Piper backup",
         StateColour::Red if health.is_none() => "TTS server offline",
         StateColour::Red => "TTS server has a problem",
         StateColour::Grey => "Checking the TTS server",
     };
     truncate_chars(tip, crate::tray::MAX_TIP_CHARS)
+}
+
+/// Whether her Piper voice is the one that answers now, by `/health`'s `voice`. It is ready a second or two after the
+/// server, and never when its files are gone.
+fn is_piper(voice: Option<&Value>) -> bool {
+    text(voice).eq_ignore_ascii_case("piper")
 }
 
 /// The seconds in "... starting it again in 40 s" (`-match 'starting it again in (\d+)\s*s'`, any case).
@@ -709,6 +723,19 @@ mod tests {
         assert_eq!(s.colour, StateColour::Grey);
         assert_eq!(s.state_line, "Checking TTS server...");
         assert_eq!(s.tray_tip, "Checking the TTS server");
+    }
+
+    #[test]
+    fn a_loading_voice_names_piper_only_when_piper_speaks() {
+        let s = status(json!({"state": "loading", "voice": "none", "loading_s": 1, "last_load_s": 28}));
+        assert_eq!(s.state_line, "Loading Qwen3-TTS 1.7B (less than a minute)");
+        assert_eq!(s.tray_tip, "TTS server loading");
+        let s = status(json!({"state": "loading", "voice": "piper", "loading_s": 3, "last_load_s": 28}));
+        assert_eq!(
+            s.state_line,
+            "Piper Backup Active  \u{b7}  Loading Qwen3-TTS 1.7B (less than a minute)"
+        );
+        assert_eq!(s.tray_tip, "TTS server loading, Piper speaks");
     }
 
     #[test]
