@@ -27,10 +27,11 @@ As of 2026-12-23, with everything for Alpha 0.13.5 in the phase branch. The owne
 
 - **A new bridge** (#94): the first new `kafka_sapi.dll` since the 0.12 kits. CI now checks that the file in the kit
   was built from the source beside it.
-- **An installer that keeps what is the player's** (#97): voice engines added by hand in `server\engines` and the
-  Voicepack's own Kafka, which kits 0.13.0 to 0.13.4 and 0.12.3 to 0.13.4 lost. It no longer waits for ever when WoW
-  is open.
-- **The finished look** (#95): the stage, the tabs, the update card, the Setup Guide and the app's icon.
+- **An installer that keeps what is the player's** (#97): voice engines added by hand in `server\engines` (kits 0.13.0
+  to 0.13.4 deleted them) and the Voicepack's own Kafka (kits 0.12.3 to 0.13.4 could lose her). It no longer waits for
+  ever when WoW is open.
+- **The finished look** (#95): the stage, the tabs, the update card, the Setup Guide and the app's icon. No light passes
+  over anything any more.
 - **Edit lexicon can save** (#98): Notepad starts as administrator, after Windows asks.
 - **The documents** (#96).
 
@@ -58,7 +59,9 @@ app only after those numbers and the owner's go. Until then `SOVITS_V2PRO.md` is
 
 - The window for the installer in the exe (`REDESIGN.md` section 12). It is designed, not built.
 - What waits for the owner in `REDESIGN.md` section 15: how mature art reaches players, a streamer mode, whether the
-  stage stands still at rest, and whether players see the engine switch.
+  stage should stand still at rest (it moves gently, as decided on 14 December), and whether players see the engine
+  switch.
+- The Setup Guide has no `<main>` landmark for screen readers.
 
 ## 4. Smaller things
 
@@ -120,10 +123,12 @@ what they find goes into the next one.
   next chat line. Click No once: the app says why the file did not open.
 - [ ] 9. Start the update while a line is being spoken: the line stops, and the app does not hold up the install.
 - [ ] 10. Right-click the tray icon: the menu highlights what the mouse is on, in dark and in light Windows mode.
-- [ ] 11. The window's rounded edge looks clean on the desktop, and clicks just outside it do nothing in the app.
+- [ ] 11. The window's rounded edge and the glow along it look clean on the desktop, and clicks just outside the window
+  do nothing in the app.
 - [ ] 12. Voice tab: the bars in the Stop button follow her voice. Stop, Esc, X and Alt+F4 each stop the line.
-- [ ] 13. Kafka moves smoothly while she speaks. At rest, minimised or in the tray, Task Manager shows next to no GPU
-  or CPU use.
+- [ ] 13. Kafka moves smoothly while she speaks and gently at rest. Minimised or in the tray, Task Manager shows next to
+  no GPU or CPU use. Note the GPU use with the window open and Kafka at rest: it has not been measured on a real
+  graphics card yet.
 - [ ] 14. After five minutes in the tray the window opens within about a second. After five minutes minimised it comes
   back from the taskbar.
 - [ ] 15. With LuxTTS, a line with commas starts sooner and never stops in the middle of a sentence.
