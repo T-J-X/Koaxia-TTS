@@ -54,7 +54,7 @@ Each one needs its findings fixed, green Windows CI with all three on, the owner
 | :-- | :-- | :-- | :-- |
 | `ServerEngine` | `python` | `rust` | Never tried on a real PC with WoW: the owner's check in section 10. The audit's findings are fixed in 0.13.6 |
 | `Transport` | `http` | `pipe` | The same. Only from 0.13.6 on: the bridge up to 0.13.4 has no pipe, and with 0.13.5 a Rust server that cannot run leaves only the backup voice |
-| `InstallerEngine` | `ps` | `rust` | From the kit after 0.13.6 on it keeps what is not the kit's, as `ps` does. Never tried on a real PC, and it works in a console: `REDESIGN.md` section 12 has its window |
+| `InstallerEngine` | `ps` | `rust` | From the kit after 0.13.6 on it keeps what is not the kit's, as `ps` does. It has a window of its own (`R3_INSTALLER.md`). Never tried on a real PC: the owner's check there |
 
 `get-kafka.ps1` on `main` changes its default only after a kit with the fixed installer is out.
 
@@ -64,7 +64,6 @@ app only after those numbers and the owner's go. Until then `SOVITS_V2PRO.md` is
 
 ## 3. The rest of the look
 
-- The window for the installer in the exe (`REDESIGN.md` section 12). It is designed, not built.
 - What waits for the owner in `REDESIGN.md` section 15: how mature art reaches players, a streamer mode, whether the
   stage should stand still at rest (it moves gently, as decided on 14 December), and whether players see the engine
   switch.
