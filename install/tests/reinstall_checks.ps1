@@ -544,7 +544,7 @@ try {
     # A folder of the user's choosing gets Program Files' permissions; Program Files itself is left as it is
     $chosen = Join-Path $root 'custom-install'
     Write-Stub (Join-Path $chosen 'kit-version.txt') 'kit-v0.12.2'
-    Write-Stub (Join-Path $chosen 'old\file.txt') 'from before'
+    Write-Stub (Join-Path $chosen 'models\old\file.txt') 'from before'
     # A junction already in it (planted while anyone could write it): icacls changes the link, never what it points at
     $kept = Join-Path $root 'kept-acl'
     Write-Stub (Join-Path $kept 'inside.txt') 'keeps its permissions'
@@ -586,7 +586,7 @@ try {
     $unsafe = @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545')
     # Only the bits that change something (Modify and FullControl include the read bits users keep)
     $writes = [Security.AccessControl.FileSystemRights]'CreateFiles, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes, Delete, ChangePermissions, TakeOwnership'
-    $lockedPaths = @($chosen, (Join-Path $chosen 'old\file.txt'))
+    $lockedPaths = @($chosen, (Join-Path $chosen 'models\old\file.txt'))
     if ($keepsEngines) {
         $engineOff = Join-Path $openEngine 'engine.json.off'
         $offWanted = @(($openBefore -replace '\\engine\.json ', '\engine.json.off ') -split "`n" | Sort-Object) -join "`n"
@@ -608,7 +608,7 @@ try {
             ($unsafe -contains $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value) } |
             ForEach-Object { "$p $($_.IdentityReference) $($_.FileSystemRights)" } })
     Check 'Protect-InstallFolder: users can no longer write the folder or what is in it' ($changed -eq 'changed' -and $open.Count -eq 0) "[$changed] $($open -join '; ')"
-    $fileOwner = (Get-Acl -LiteralPath (Join-Path $chosen 'old\file.txt')).GetOwner([Security.Principal.SecurityIdentifier]).Value
+    $fileOwner = (Get-Acl -LiteralPath (Join-Path $chosen 'models\old\file.txt')).GetOwner([Security.Principal.SecurityIdentifier]).Value
     Check 'Protect-InstallFolder: what was in it is owned by administrators' ($fileOwner -eq 'S-1-5-32-544') "owner $fileOwner"
     if ($keepsEngines) { [IO.File]::Move($engineOff, (Join-Path $openEngine 'engine.json')) }   # the player looked, and turned it on again
     Check 'Protect-InstallFolder: the folder keeps them, and a second run sees it' ((Test-AdminOnlyAcl $chosen) -and (Protect-InstallFolder $chosen) -eq 'already')

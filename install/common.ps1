@@ -1821,11 +1821,20 @@ function Test-OnlyAdminsChange([string]$Full) {
     return [bool](((Test-ProgramFilesLocked $Full) -or (Test-AdminOnlyAcl $Full)) -and -not (Test-LockUnfinished $Full))
 }
 
+function Get-OthersInside([string]$Folder) {
+    # The names in an install folder that no kit put there
+    return @(Get-ChildItem -LiteralPath $Folder -Force -ErrorAction SilentlyContinue | Where-Object {
+        if ($_.PSIsContainer) { $KitFolderNames -notcontains $_.Name }
+        else { ($KitFileNames -notcontains $_.Name) -and ($KitFileExtensions -notcontains $_.Extension.ToLowerInvariant()) }
+    } | ForEach-Object { $_.Name })
+}
+
 function Get-InstallFolderProblem([string]$Folder) {
     # Why the installer must not install into $Folder ('' when it may): it is, or is inside, a link to another folder
     # (Protect-InstallFolder would then lock that folder's tree); or, outside Program Files or in a part of it that is open
     # to users, it is there already and another account made it (its owner could change it again), or it holds things that
-    # are not the kit's (its whole tree would become read-only for users, a game folder's updater included).
+    # are not the kit's (its whole tree would become read-only for users, a game folder's updater included). Kits before
+    # 0.13.0 went into any folder, so one with a kit in it may have other programs' folders too.
     try { $full = [IO.Path]::GetFullPath($Folder).TrimEnd('\') } catch { return 'is not a folder path' }
     if ("$full\" -eq [IO.Path]::GetPathRoot("$full\")) { return "is a drive's root: install Koaxia TTS into a folder of its own (for example $($full)\$DefaultInstallDirName)" }
     if (-not (Test-NoReparsePoint $full)) { return 'is, or is inside, a link to another folder: choose another folder' }
@@ -1844,6 +1853,10 @@ function Get-InstallFolderProblem([string]$Folder) {
     # A folder anyone could change may have links in it, made then: the installer (and icacls) would follow them.
     # Said, not removed (a player may have moved their models with one). venv\ and python\ are made again, never looked into.
     if (-not (Test-AdminOnlyAcl $full)) {
+        $others = @(Get-OthersInside $full | Where-Object { Test-Path -LiteralPath (Join-Path $full $_) -PathType Container })
+        if ($others.Count -gt 0) {
+            return "has other folders in it, which would be locked with it: move them out, or choose a new folder ($(@($others | Select-Object -First 3) -join ', '))"
+        }
         $links = @(Get-LinksInside $full @('venv', 'python'))
         if ($links.Count -gt 0) {
             return "has links to other folders in it, which the installer would follow: remove them (what they point at stays) and run Install Kafka again: $(@($links | Select-Object -First 3) -join ', ')"
@@ -2616,10 +2629,7 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
             $notMoved += $engines.NotMoved
             if ($moved.Count) { Write-Host "  moved $($moved -join ', ') from $src to $dst" }
             # What is left of the earlier install (its old code, the old exe, models the new folder has too) goes
-            $others = @(Get-ChildItem -LiteralPath $src -Force -ErrorAction SilentlyContinue | Where-Object {
-                if ($_.PSIsContainer) { $KitFolderNames -notcontains $_.Name }
-                else { ($KitFileNames -notcontains $_.Name) -and ($KitFileExtensions -notcontains $_.Extension.ToLowerInvariant()) }
-            } | ForEach-Object { $_.Name })
+            $others = @(Get-OthersInside $src)
             if ($notMoved.Count) {
                 Write-Warning "$src stays, with what did not move: $($notMoved -join ', '). Copy what you need from it before you delete it by hand."
             } elseif ($others.Count) {

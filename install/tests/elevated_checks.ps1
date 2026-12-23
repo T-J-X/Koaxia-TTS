@@ -378,6 +378,16 @@ public static extern bool SetFileSecurityW(string path, uint information, IntPtr
         Write-Stub (Join-Path $pfGame 'game.exe') 'x'
         Set-AdminOwner $pfKit
         Set-AdminOwner $pfGame
+        $shared = Join-Path $env:SystemDrive "\kafka_shared_$PID"   # a kit before 0.13.0, right in a folder with games in it
+        foreach ($f in 'kit-version.txt', 'kafka_sapi.dll', 'server\kafka_server.py', 'Some Game\game.exe') { Write-Stub (Join-Path $shared $f) 'x' }
+        $why = Get-InstallFolderProblem $shared
+        $threw = ''
+        try { [void](Protect-InstallFolder $shared) } catch { $threw = "$_" }
+        Check 'Get-InstallFolderProblem: a kit in a folder with other folders in it is refused, and nothing there is locked' ($why -like 'has other folders in it*(Some Game)' -and $threw -and
+            -not (Test-LockedPath $shared) -and (Test-Path -LiteralPath (Join-Path $shared 'server\kafka_server.py'))) "[$why] [$threw]"
+        [IO.Directory]::Delete((Join-Path $shared 'Some Game'), $true)
+        Check 'Get-InstallFolderProblem: without them it is fine' (-not (Get-InstallFolderProblem $shared)) (Get-InstallFolderProblem $shared)
+        Remove-Item -LiteralPath $shared -Recurse -Force -ErrorAction SilentlyContinue
         $asWindows = (Test-OnlyAdminsChange $pfKit) -and (Protect-InstallFolder $pfKit) -eq '' -and (Test-Path -LiteralPath (Join-Path $pfKit 'venv'))
         Invoke-Quiet { & $icacls $pfKit /grant '*S-1-5-32-545:(OI)(CI)(IO)M' /Q } | Out-Null
         Check 'Test-OnlyAdminsChange: an entry for the files and folders in it counts too' ($asWindows -and -not (Test-OnlyAdminsChange $pfKit) -and (Test-LockedPath $pfKit))

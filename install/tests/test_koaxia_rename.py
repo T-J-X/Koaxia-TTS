@@ -151,7 +151,9 @@ def test_the_move_is_safe():
     assert "Remove-KitTree $src" in code and "Remove-Item" not in code
     assert code.index("if ($notMoved.Count)") < code.index("Remove-KitTree $src")
     # anything that is not the kit's, a folder or a file at its root, keeps the old folder
-    assert "$KitFolderNames -notcontains $_.Name" in code and "$KitFileNames -notcontains $_.Name" in code
+    assert "$others = @(Get-OthersInside $src)" in code
+    others = code_only(function(COMMON, "Get-OthersInside"))
+    assert "$KitFolderNames -notcontains $_.Name" in others and "$KitFileNames -notcontains $_.Name" in others
     assert code.index("elseif ($others.Count)") < code.index("Remove-KitTree $src")
     # it never throws: every step is caught and said
     assert move.count("Write-Warning") >= 5 and "throw" not in code
