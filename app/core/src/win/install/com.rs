@@ -312,4 +312,41 @@ mod tests {
         assert_eq!(id.as_deref(), Some("TJX.TrueKafkaTTS.VoiceStudio"));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Its window closed, or the power gone, while it is written: the old entry is whole until the new one is.
+    #[test]
+    fn a_shortcut_is_replaced_whole_never_written_over() {
+        let dir = std::env::temp_dir().join(format!("kafka-lnk-whole-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lnk = dir.join("Koaxia TTS.lnk");
+        let to = |target| Shortcut {
+            target,
+            working_dir: r"C:\Windows",
+            ..Default::default()
+        };
+        save_shortcut(&lnk, &to(r"C:\Windows\System32\notepad.exe")).unwrap();
+        let was = std::fs::read(&lnk).unwrap();
+        // Open as the search index has it: this reads what is in that file, whatever has its name by then
+        let mut old = std::fs::File::open(&lnk).unwrap();
+        save_shortcut(&lnk, &to(r"C:\Windows\System32\where.exe")).unwrap();
+        let mut still = Vec::new();
+        std::io::Read::read_to_end(&mut old, &mut still).unwrap();
+        assert!(
+            still == was,
+            "the old entry was written over ({} bytes, {} before)",
+            still.len(),
+            was.len()
+        );
+        let (target, _, _) = read_shortcut(&lnk).unwrap();
+        assert!(
+            target.eq_ignore_ascii_case(r"C:\Windows\System32\where.exe"),
+            "{target}"
+        );
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|f| f.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["Koaxia TTS.lnk"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
