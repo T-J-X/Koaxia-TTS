@@ -86,6 +86,7 @@ function Wait-Until([scriptblock]$Condition, [int]$Seconds) {
 function Get-Exe([string]$Mode) {
     @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { ($AppImageNames -contains "$($_.Name)") -and "$($_.CommandLine)" -match $Mode })
 }
+function Get-App { @(Get-Exe '' | Where-Object { "$($_.CommandLine)" -notmatch '--(server|speak|install|update|uninstall)' }) }
 function Stop-Ours {
     foreach ($p in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
         $line = "$($_.CommandLine)$($_.ExecutablePath)"
@@ -236,11 +237,21 @@ function New-Release([string]$Version, [hashtable]$Change = @{}, [string]$Withou
     Remove-Item -LiteralPath $zip -Force
 }
 # Download update, as the app does it: the installed exe starts itself as administrator with --update, waits, and says why
-# it stopped. Then waits for the kit's installer.
+# it stopped. Then waits for the kit's installer (not for one whose window was open before).
 function Update-FromApp([string]$Dir = $home1, [int]$Seconds = 900) {
+    $open = @(Get-Exe '--install --kit' | ForEach-Object { $_.ProcessId })
     $r = Invoke-Exe (Join-Path $Dir $exeName) @('--install-step', 'start-update', '--channel', 'alpha') $Seconds
-    if (-not (Wait-Until { @(Get-Exe '--install --kit').Count -eq 0 } $Seconds)) { Write-Host '  the installer did not end' }
+    if (-not (Wait-Until { @(Get-Exe '--install --kit' | Where-Object { $_.ProcessId -notin $open }).Count -eq 0 } $Seconds)) { Write-Host '  the installer did not end' }
     return $r
+}
+# An app the player can open: its Start menu entry, and the exe that opens
+function Test-AppThere {
+    $lnk = Join-Path $programs 'Koaxia TTS.lnk'
+    if (-not (Test-Path -LiteralPath $lnk)) { return $false }
+    $target = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath
+    if (-not (Test-Path -LiteralPath $target)) { return $false }
+    # Whole: as the kit has it, or signed by an installer
+    return ((Get-Item -LiteralPath $target).Length -eq (Get-Item -LiteralPath $StepExe).Length -or (Get-AuthenticodeSignature -LiteralPath $target).Status -eq 'Valid')
 }
 
 # ---- Setup ----------------------------------------------------------------------------------------------------------
@@ -409,6 +420,23 @@ try {
     Check 'a fast update that cannot keep the Python environment asks for the full kit (exit 5)' ($r.Code -eq 5 -and $r.Said -match 'KAFKA_FULL_KIT') "exit $($r.Code) $($r.Said)"
     Check 'and nothing was changed' (Test-Untouched)
     $env:KAFKA_APP_TEST_VENV_PINS = 'torch=2.9.1+cu128;transformers=5.16.0'
+    # Its window closed, or the power gone, while the old kit is taken apart: there is an app to open wherever it ends
+    foreach ($ms in 0, 700, 2500) {
+        Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
+        $step = Start-Process -FilePath (Join-Path $home1 $exeName) -ArgumentList '--install-step', 'start-update', '--channel', 'alpha' -PassThru -WindowStyle Hidden
+        $until = (Get-Date).AddSeconds(180)
+        while ((Get-Log) -notmatch 'CLEAN REINSTALL' -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 20 }
+        Start-Sleep -Milliseconds $ms
+        $ended = @(Get-Exe '--install --kit')
+        foreach ($p in $ended) { try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch { } }
+        [void]$step.WaitForExit(60000)
+        Start-Sleep -Milliseconds 500
+        Check "its window closed $ms ms after that began: there is an app to open" ($ended.Count -eq 1 -and (Test-AppThere)) "$($ended.Count) ended; $(Get-Version); $(@(Get-ChildItem -LiteralPath $programs -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) -join ', ')"
+    }
+    Check 'what is installed then does not pass for a kit' ((Get-Version) -eq 'unfinished') (Get-Version)
+    Check 'the app starts in the tray at the next logon too' (Get-ScheduledTask -TaskName $TrayTaskName -ErrorAction SilentlyContinue)
+    $r = Update-FromApp
+    Check 'and the next update finishes it' ($r.Code -eq 0 -and (Get-Version) -like 'kit-v0.99.3*') "$($r.Said) $(Get-Version)"
 
     # ---- 5. An install that stops part way, and the next try -------------------------------------------------------
     Write-Host '==== 5. An install that stops part way'
@@ -417,7 +445,19 @@ try {
     New-Release 'v0.99.4' @{ 'transformers' = '5.17.0' } $wheel
     $env:KAFKA_APP_TEST_VENV_PINS = 'torch=2.9.1+cu128;transformers=5.17.0'
     Reset-Requests
-    $r = Update-FromApp
+    # As a player has it: the app is open, and the installer waits for Enter once it has stopped
+    $asked = $env:KAFKA_APP_TEST_INSTALL_ARGS
+    $env:KAFKA_APP_TEST_INSTALL_ARGS = "--no-voice-test --port $ServerPort --voice-name $voiceName"
+    Start-Process -FilePath (Join-Path $home1 $exeName) -ArgumentList '--minimized'
+    [void](Wait-Until { @(Get-App).Count -eq 1 } 30)
+    $app = @(Get-App | ForEach-Object { $_.ProcessId })
+    $r = Invoke-Exe (Join-Path $home1 $exeName) @('--install-step', 'start-update', '--channel', 'alpha')
+    [void](Wait-Until { (Get-Log) -match 'STOPPED: installing' } 300)
+    $env:KAFKA_APP_TEST_INSTALL_ARGS = $asked
+    Check 'the app that was open is closed, and opened again after the stop' (Wait-Until { @(Get-App).Count -eq 1 -and @(Get-App)[0].ProcessId -notin $app } 30) "$app, now $(@(Get-App | ForEach-Object { $_.ProcessId }) -join ', ')"
+    Start-Sleep -Seconds 5
+    $window = @(Get-Exe '--install --kit')
+    Check 'the installer''s window stays until someone has read it' ($window.Count -eq 1) "$($window.Count)"
     Show-Log
     Check 'the installer started, and stopped in pip' ($r.Code -eq 0 -and (Get-Log) -match 'STOPPED: installing the packages from the kit failed') "$($r.Said)"
     Check 'the log says what pip said' ((Get-Log) -match 'No matching distribution found for transformers==5\.17\.0')
@@ -427,6 +467,7 @@ try {
     $first = @(Get-PartRequests).Count
     $kept = @(Get-ChildItem -LiteralPath (Join-Path $updates 'kit') -Recurse -Directory -Filter 'wheels' -ErrorAction SilentlyContinue) | Select-Object -First 1
     Check 'the unpacked kit is kept for the next try' $kept
+    # (that window is still open meanwhile, and its exe runs from the kit)
     # An antivirus takes a file out of it: it is not used again, but got again
     Remove-Item -LiteralPath (Join-Path (Split-Path $kept.FullName) 'bridge\dist\kafka_sapi.dll') -Force
     $r = Update-FromApp
@@ -439,6 +480,7 @@ try {
     Show-Log (Join-Path $updates 'update.log'); Show-Log
     Check 'the next try installs it, without a second download' ($r.Code -eq 0 -and (Get-Version) -like 'kit-v0.99.4*' -and @(Get-PartRequests).Count -eq $first) "$(Get-Version); $((Get-Requests) -join '; ')"
     Check 'with its packages' ((Get-Installed $home1 'transformers') -eq '5.17.0') (Get-Installed $home1 'transformers')
+    foreach ($p in $window) { try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch { } }
 
     # ---- 6. The uninstall, from the installed exe itself --------------------------------------------------------------
     Write-Host '==== 6. The uninstall'
@@ -505,8 +547,18 @@ try {
     $r = Invoke-Exe $exe0 (@('--install', '--kit', $kit) + $common)
     Check 'and the next full install finishes it' ($r.Code -eq 0 -and $null -eq (Get-RegValue $SettingsKey "Locking $custom")) "exit $($r.Code) $($r.Said)"
     Check 'the app there does not start itself as administrator (its folder above can be renamed)' ((Invoke-Exe (Join-Path $custom $exeName) @('--install-step', 'can-update')).Said -match 'result=False')
-    $r = Invoke-Exe $exe0 @('--uninstall', '--yes')
-    Check 'the uninstall takes it away too' ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $custom) -and (Test-Path -LiteralPath $games)) "exit $($r.Code) $($r.Said)"
+    # The uninstall by the exe that is installed there (on a runner that is another disk than Windows'), first with the files kept
+    $r = Invoke-Exe (Join-Path $custom $exeName) @('--uninstall', '--keep-files', '--yes')
+    Check 'an uninstall that keeps the files still takes the app away, the one that runs it too' ($r.Code -eq 0 -and @(Get-ChildItem -LiteralPath $custom -File -Force | Where-Object { $_.Extension -eq '.exe' }).Count -eq 0 -and
+        (Test-Path -LiteralPath (Join-Path $custom 'models\Another-Engine--voice\weights.bin')) -and @(Get-ScheduledTask -TaskName 'KafkaTTS*' -ErrorAction SilentlyContinue).Count -eq 0) "exit $($r.Code) $($r.Said)"
+    Confirm-Key $SettingsKey
+    Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $custom
+    $r = Invoke-Exe (Join-Path $fast "app\$exeName") (@('--install', '--kit', $fast, '--fast-update') + $common)
+    Check 'an install over what it kept goes through' ($r.Code -eq 0) "exit $($r.Code) $($r.Said)"
+    $r = Invoke-Exe (Join-Path $custom $exeName) @('--uninstall', '--yes')
+    $around = @(Get-ChildItem -LiteralPath $games -Force)
+    Check 'the uninstall takes the folder away at once' ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $custom) -and (Test-Path -LiteralPath $games)) "exit $($r.Code) $($r.Said)"
+    Check 'beside it only the exe that ran it, which goes at the next start' (@($around | Where-Object { $_.Name -notmatch '^Koaxia TTS removed-\d+-\d+\.exe$' }).Count -eq 0) (@($around | ForEach-Object { $_.Name }) -join ', ')
 } catch {
     Write-Host "FAIL  stopped: $_" -ForegroundColor Red
     Write-Host $_.ScriptStackTrace

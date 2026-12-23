@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::names::{BRIDGE, INSTALL_DIR_NAME, KEPT_FOLDERS, LEGACY_INSTALL_DIR_NAME, PIPER_VOICE};
+use super::names::{BRIDGE, INSTALL_DIR_NAME, KEPT_FOLDERS, LEGACY_INSTALL_DIR_NAME};
 
 /// A path without a trailing backslash (a drive's root keeps its own: `C:\`).
 pub fn trim_dir(path: &str) -> String {
@@ -356,6 +356,16 @@ pub fn foreign_entries(entries: &[(String, bool)]) -> Vec<String> {
         .collect()
 }
 
+/// The Piper voice and the reference clips every kit brings.
+const THE_KITS_OWN: [&str; 6] = [
+    "en_us-kafka-medium.onnx",
+    "en_us-kafka-medium.onnx.json",
+    "kafka_ref_clean.wav",
+    "kafka_ref_clean.txt",
+    "kafka_ref_short.wav",
+    "kafka_ref_short.txt",
+];
+
 /// `Get-LostWith`: the first file or link in the folder `old` that `new`, the same folder of this install, does not have
 /// by that path, or has in another size (a copy that stopped part way): it would be lost with `old`. A folder that cannot
 /// be read counts too. The kit's own Piper voice and reference clips do not: every kit brings them.
@@ -377,7 +387,7 @@ pub fn lost_with(old: &Path, new: &Path, is_link: &impl Fn(&Path) -> bool) -> Op
                 continue;
             }
             let name = entry.file_name().to_string_lossy().to_lowercase();
-            if folder == *old && (name.starts_with(&PIPER_VOICE.to_lowercase()) || name.starts_with("kafka_ref_")) {
+            if folder == *old && THE_KITS_OWN.contains(&name.as_str()) {
                 continue;
             }
             match std::fs::symlink_metadata(&there) {
@@ -954,13 +964,15 @@ mod tests {
         // Every kit brings these; a clip of the player's beside them is theirs
         std::fs::create_dir_all(new.join("refs")).unwrap();
         assert_eq!((lost("refs"), lost("piper")), (None, None));
-        std::fs::write(old.join("refs/my_clip.wav"), "mine").unwrap();
-        assert_eq!(lost("refs"), Some(old.join("refs/my_clip.wav")));
+        for mine in ["refs/my_clip.wav", "refs/kafka_ref_mine.wav"] {
+            std::fs::write(old.join(mine), "mine").unwrap();
+            assert_eq!(lost("refs"), Some(old.join(mine)));
+            std::fs::remove_file(old.join(mine)).unwrap();
+        }
         assert_eq!(lost("gone"), Some(old.join("gone")), "what cannot be read counts");
         #[cfg(unix)]
         {
             // A link is compared by its name, and never looked behind
-            std::fs::remove_file(old.join("refs/my_clip.wav")).unwrap();
             std::os::unix::fs::symlink(old.join("model"), old.join("refs/link")).unwrap();
             assert_eq!(lost("refs"), Some(old.join("refs/link")));
             std::fs::create_dir(new.join("refs/link")).unwrap();
