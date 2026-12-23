@@ -61,24 +61,28 @@ pub struct Launch {
     pub quote_args: bool,
 }
 
-/// Where a kit file may be: the install folder (the installed kit), `install\` in it, then the same beside
-/// it (a checkout, where the exe is in `app\target\...` or the scripts are in `install\`).
-pub fn kit_file_candidates(install_dir: &Path, name: &str) -> Vec<PathBuf> {
-    let mut out = vec![install_dir.join(name), install_dir.join("install").join(name)];
-    if let Some(parent) = install_dir.parent() {
-        out.push(parent.join(name));
-        out.push(parent.join("install").join(name));
-    }
-    out
+/// The folder the kit's files are in, for an app in `exe_dir`: that folder (the install folder); or, for an app
+/// run in place from an unpacked kit (`<kit>\app\Koaxia TTS.exe`, alone in `app\`), the kit's folder above it.
+/// Never the folder above an install: only administrators may change an install folder, but anyone may often add
+/// files beside it (a custom folder on `D:\`), and what is found here is run. A folder that has the server or
+/// `kit-version.txt` in it, or that cannot be read, is an install, whatever its name.
+pub fn kit_root(exe_dir: &Path) -> &Path {
+    let there = |name: &str| exe_dir.join(name).try_exists().unwrap_or(true);
+    let in_a_kit = exe_dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("app"))
+        && !there("server")
+        && !there("kit-version.txt");
+    exe_dir.parent().filter(|_| in_a_kit).unwrap_or(exe_dir)
 }
 
-/// Where the lexicon may be: `server\lexicon.txt` in the install folder, then beside it.
-pub fn lexicon_candidates(install_dir: &Path) -> Vec<PathBuf> {
-    let mut out = vec![install_dir.join("server").join(paths::LEXICON)];
-    if let Some(parent) = install_dir.parent() {
-        out.push(parent.join("server").join(paths::LEXICON));
-    }
-    out
+/// Where a kit file may be: the kit's folder ([`kit_root`]), then `install\` in it (an unpacked kit).
+pub fn kit_file_candidates(exe_dir: &Path, name: &str) -> Vec<PathBuf> {
+    let root = kit_root(exe_dir);
+    vec![root.join(name), root.join("install").join(name)]
+}
+
+/// Where the lexicon may be: `server\lexicon.txt` in the kit's folder ([`kit_root`]).
+pub fn lexicon_candidates(exe_dir: &Path) -> Vec<PathBuf> {
+    vec![kit_root(exe_dir).join("server").join(paths::LEXICON)]
 }
 
 /// Windows' own programs, by full path under `%SystemRoot%` (never a `PATH` lookup).
@@ -186,27 +190,47 @@ mod tests {
         assert_eq!(Tool::Logs.file(), None);
     }
 
+    /// A planted file beside the install folder is never a candidate.
     #[test]
-    fn kit_files_are_looked_for_in_the_install_folder_first() {
-        let dir = Path::new("kit").join("KafkaTTS");
-        let found = kit_file_candidates(&dir, "Kafka Doctor.cmd");
-        assert_eq!(
-            found,
-            [
-                dir.join("Kafka Doctor.cmd"),
-                dir.join("install").join("Kafka Doctor.cmd"),
-                Path::new("kit").join("Kafka Doctor.cmd"),
-                Path::new("kit").join("install").join("Kafka Doctor.cmd"),
-            ]
-        );
-        let lexicon = lexicon_candidates(&dir);
-        assert_eq!(
-            lexicon,
-            [
-                dir.join("server").join("lexicon.txt"),
-                Path::new("kit").join("server").join("lexicon.txt")
-            ]
-        );
+    fn an_installed_apps_kit_files_are_only_in_its_own_folder() {
+        for name in ["KafkaTTS", "Koaxia TTS", "release"] {
+            let dir = Path::new("D").join(name);
+            assert_eq!(kit_root(&dir), dir);
+            assert_eq!(
+                kit_file_candidates(&dir, "Kafka Doctor.cmd"),
+                [
+                    dir.join("Kafka Doctor.cmd"),
+                    dir.join("install").join("Kafka Doctor.cmd")
+                ]
+            );
+            assert_eq!(lexicon_candidates(&dir), [dir.join("server").join("lexicon.txt")]);
+        }
+    }
+
+    #[test]
+    fn an_app_run_in_place_from_a_kit_finds_the_kits_files() {
+        let kit = Path::new("KafkaTTS_update");
+        for name in ["app", "App"] {
+            let dir = kit.join(name);
+            assert_eq!(kit_root(&dir), kit);
+            assert_eq!(
+                kit_file_candidates(&dir, "tutorial.html"),
+                [kit.join("tutorial.html"), kit.join("install").join("tutorial.html")]
+            );
+            assert_eq!(lexicon_candidates(&dir), [kit.join("server").join("lexicon.txt")]);
+        }
+    }
+
+    /// An install in a folder the player named `app` is an install.
+    #[test]
+    fn an_install_folder_named_app_never_looks_beside_it() {
+        let root = std::env::temp_dir().join(format!("kafka-tools-{}", std::process::id()));
+        for (i, mark) in ["server", "kit-version.txt"].into_iter().enumerate() {
+            let dir = root.join(i.to_string()).join("app");
+            std::fs::create_dir_all(dir.join(mark)).unwrap();
+            assert_eq!(kit_root(&dir), dir, "{mark}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
