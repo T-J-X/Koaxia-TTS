@@ -90,7 +90,7 @@ Pick one in the **Models** tab with **Download** or **Use model**. Only one is l
 
 The app looks for a new kit when you open its window, every 30 minutes while the window is open, and when you ask (the download arrow at the top right, or **Check for updates** in the icon's menu). Hidden by the clock it does not look, so open it now and then.
 
-To update, close WoW and press **Download update**. The update runs in its own window: click **Yes** when Windows asks, then **Update**. The app closes for it and opens again afterwards. Pasting the install line again does the same, and also repairs a broken install. Leave the channel button on **Channel: Alpha**: every kit so far is an Alpha, so Stable has nothing new.
+To update, close WoW and press **Download update**. The update runs in its own window: click **Yes** when Windows asks, then **Update**. The app closes for it and opens again afterwards. Pasting the install line again does the same, and also repairs a broken install. If it stops, the card in the app says why and offers **Try again**. Leave that card on **Alpha channel**: every kit so far is an Alpha, so Stable has nothing new.
 
 Every update is a clean install:
 

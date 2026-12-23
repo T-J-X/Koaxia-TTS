@@ -138,7 +138,7 @@ clock it does not look, so open it now and then.
 
 Close WoW and click "Download update", or run "Install Kafka" from a newer kit.
 Click Yes when Windows asks, then "Update". Most updates are about 20 MB. Leave
-the channel button on "Channel: Alpha": Stable has nothing new yet.
+the update card on "Alpha channel": Stable has nothing new yet.
 
 An update keeps the voice models, your name and settings, your changes to
 lexicon.txt, the logs, and voice engines you added by hand in server\engines.
