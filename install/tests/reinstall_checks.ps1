@@ -13,8 +13,8 @@
   Checked: exactly one app process, two tasks with the new definitions and no 5-minute trigger, the old
   shortcuts gone and the new one pointing at the exe with the app's id, the models, the voice engines added by hand
   and the player's settings in place, the old code gone; a second reinstall (0.13 over 0.13) closes the app through
-  its exit event and keeps the venv; uninstall.ps1 removes the exe, its shortcut and both tasks. Exits 1 on any
-  failure.
+  its exit event and keeps the venv; the voicepack's own Kafka voice is kept through three installs and put back by
+  uninstall.ps1, which removes the exe, its shortcut and both tasks. Exits 1 on any failure.
 
   -Engine rust runs the same checks against the installer in the exe (R3): every common.ps1 function the checks
   call is replaced by the test build's `--install-step` of the Rust function that ports it (-StepExe, built with
@@ -109,6 +109,9 @@ $savedName = Get-RegValue $hkcu 'PlayerName'
 $tokenKey = 'KafkaTTS_ReinstallTest'
 $token = "$VoicesTokens\$tokenKey"
 $classKey = "HKLM:\SOFTWARE\Classes\CLSID\$Clsid"
+$otherClsid = '{0c4a3a5e-52a1-4b1e-9d1c-6f7a5e1b2c30}'   # a stand-in for the voicepack's engine
+$otherClassKey = "HKLM:\SOFTWARE\Classes\CLSID\$otherClsid"
+$testKeys = 'HKCU:\SOFTWARE\KafkaTTS_ReinstallTest'
 
 function Get-Ours {
     # Every process this test started or the app started, by its folder (a test may end only its own)
@@ -617,6 +620,84 @@ try {
         (Get-InstallFolderProblem $someone) -and (Get-InstallFolderProblem "$env:SystemDrive\") -and -not (Get-InstallFolderProblem (Join-Path $someone 'KafkaTTS')) -and
         -not (Get-InstallFolderProblem $chosen))
 
+    # ---- The voicepack's own Kafka: kept through every update, and put back by uninstall ------------------------
+    # The Rust installer's own runs are in migration_checks_rust.ps1
+    if ($Engine -eq 'ps') {
+        # install.ps1's own lines, as they stand: its settings (step 4), then the COM class and the voice (step 5)
+        $installText = [IO.File]::ReadAllText((Join-Path $install 'install.ps1'))
+        $installParts = @(foreach ($part in @(@('Confirm-Key $SettingsKey', 'Clear-AppQuitFlag -User $User'),
+                                              @('# ---- 5. The COM class and the voice token', '# Desktop icons for everyone on the PC'))) {
+            $from = $installText.IndexOf($part[0])
+            $to = $installText.IndexOf($part[1], [Math]::Max($from, 0))
+            if ($from -lt 0 -or $to -lt 0) { throw "install.ps1 has no lines from [$($part[0])] to [$($part[1])]" }
+            [scriptblock]::Create($installText.Substring($from, $to - $from))
+        })
+        function Invoke-VoiceSteps {
+            Set-StrictMode -Version 2   # as install.ps1 runs, with the variables it has by then
+            $InstallDir = $dir; $VoiceName = 'KafkaTTS ReinstallTest'; $PlayerName = 'Reinstall Test'; $Port = 41729
+            $Checkpoint = Join-Path $dir 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base'; $clone = $false; $RefAudio = ''; $Speaker = 'kafka'
+            $venvPythonw = $pythonw; $serverDir = Join-Path $dir 'server'; $serverArgs = @("`"$serverDir\kafka_server.py`""); $thumbprint = '0' * 40
+            $startCmd = Join-Path $dir 'start-server.cmd'; $dllTarget = Join-Path $dir 'kafka_sapi.dll'
+            foreach ($part in $installParts) { . $part }
+        }
+        function Set-VoicepackVoice([string]$File) {
+            # As the voicepack's setup registers its own Kafka: the key made new
+            Remove-Item -LiteralPath $token -Recurse -Force -ErrorAction SilentlyContinue
+            Confirm-Key "$token\Attributes"
+            Set-ItemProperty $token -Name '(default)' -Value 'KafkaTTS ReinstallTest'
+            Set-ItemProperty $token -Name 'CLSID' -Value $otherClsid
+            Set-ItemProperty $token -Name 'ModelPath' -Value $File
+            Set-ItemProperty "$token\Attributes" -Name 'Vendor' -Value 'The voicepack'
+        }
+        function Get-VoiceText([string]$Key) { "$(Get-RegValue $Key 'CLSID') $(Get-RegValue $Key 'ModelPath') $(Get-RegValue "$Key\Attributes" 'Vendor')" }
+        $keptVoice = "$BackupRoot\Tokens\$tokenKey"
+        $keptId = $keptVoice -replace '^HKLM:\\', 'HKEY_LOCAL_MACHINE\'
+        $engineFile = Join-Path $root 'voicepack\engine.dll'
+        Write-Stub $engineFile 'the voicepack''s engine'
+        Confirm-Key "$otherClassKey\InprocServer32"
+        Set-ItemProperty "$otherClassKey\InprocServer32" -Name '(default)' -Value $engineFile
+        Set-VoicepackVoice 'kafka-1.onnx'
+        $voiceOne = Get-VoiceText $token
+        Invoke-VoiceSteps
+        Check "the voicepack's own Kafka is kept as the backup voice" ((Get-RegValue $token 'CLSID') -eq $Clsid -and
+            (Get-VoiceText $keptVoice) -eq $voiceOne -and (Get-RegValue $token 'FallbackToken') -eq $keptId) "[$(Get-VoiceText $keptVoice)] [$(Get-RegValue $token 'FallbackToken')]"
+        # An update: the copy and the switches set for everyone on the PC are still there after it
+        $switches = [ordered]@{ ServerEngine = 'python'; Transport = 'http'; InstallerEngine = 'ps'; LuxStream = 'on' }
+        foreach ($name in $switches.Keys) { Set-ItemProperty $SettingsKey -Name $name -Value $switches[$name] }
+        Invoke-VoiceSteps
+        Check "an update keeps the copy of the voicepack's Kafka, and it is still the backup voice" ((Get-RegValue $token 'CLSID') -eq $Clsid -and
+            (Get-VoiceText $keptVoice) -eq $voiceOne -and (Get-RegValue $token 'FallbackToken') -eq $keptId) "[$(Get-VoiceText $keptVoice)] [$(Get-RegValue $token 'FallbackToken')]"
+        $lost = @($switches.Keys | Where-Object { (Get-RegValue $SettingsKey $_) -ne $switches[$_] })
+        Check 'an update keeps the switches set for everyone on the PC' ($lost.Count -eq 0) ($lost -join ', ')
+        # The voicepack updated since (its setup puts its own Kafka back), then the kit installed again
+        Set-VoicepackVoice 'kafka-2.onnx'
+        $voiceTwo = Get-VoiceText $token
+        Invoke-VoiceSteps
+        Check 'a newer voicepack voice replaces the kept copy' ((Get-VoiceText $keptVoice) -eq $voiceTwo -and $voiceTwo -ne $voiceOne) "[$(Get-VoiceText $keptVoice)]"
+        # The voicepack uninstalled: a voice that can no longer speak is not the backup voice
+        Rename-Item -LiteralPath $engineFile -NewName 'engine.gone'
+        Check "a kept voice whose engine is gone is not the backup voice" ((Find-FallbackToken -BackupToken $keptVoice) -ne $keptId)
+        Rename-Item -LiteralPath (Join-Path (Split-Path $engineFile) 'engine.gone') -NewName 'engine.dll'
+        Check 'a kept voice whose engine is there is' ((Find-FallbackToken -BackupToken $keptVoice) -eq $keptId)
+        # What the end of the install says when no copy is kept, on keys of the test's own
+        $realTokens = $VoicesTokens; $realBackup = $BackupRoot
+        try {
+            $VoicesTokens = "$testKeys\Voices"; $BackupRoot = "$testKeys\Backup"
+            $noVoicepack = Get-LostVoiceNote 'SpokenPlayers_kafka'
+            Confirm-Key "$VoicesTokens\SpokenPlayers_orc_male"
+            Set-ItemProperty "$VoicesTokens\SpokenPlayers_orc_male" -Name 'CLSID' -Value $otherClsid
+            $isLost = Get-LostVoiceNote 'SpokenPlayers_kafka'
+            $ownName = Get-LostVoiceNote 'KafkaTTS_Mine'
+            Confirm-Key "$BackupRoot\Tokens\SpokenPlayers_kafka"
+            Set-ItemProperty "$BackupRoot\Tokens\SpokenPlayers_kafka" -Name 'CLSID' -Value $otherClsid
+            $isKept = Get-LostVoiceNote 'SpokenPlayers_kafka'
+        } finally { $VoicesTokens = $realTokens; $BackupRoot = $realBackup }
+        Check "the end of the install says how to get a lost voicepack voice back, and only then" ($isLost -like "*run the voicepack's setup*" -and
+            -not $noVoicepack -and -not $ownName -and -not $isKept) "[$noVoicepack] [$isLost] [$ownName] [$isKept]"
+        # The app started below finds no server to start, as before these steps
+        Remove-ItemProperty $SettingsKey -Name 'ServerPythonw', 'ServerArgs', 'ServerDir'
+    }
+
     # ---- Uninstall: the exe, its shortcut and both tasks go ---------------------------------------------------
     $appExe = Install-AppExe -Kit $kit -InstallDir $dir
     [void](New-AppShortcut -InstallDir $dir -AppExe $appExe)
@@ -640,6 +721,10 @@ try {
     Check 'uninstall: the exe is gone (even with -KeepFiles)' (-not (Test-Path -LiteralPath $appExe))
     Check 'uninstall: both tasks are gone' (@(Get-ScheduledTask -TaskName 'KafkaTTS*' -ErrorAction SilentlyContinue).Count -eq 0)
     Check 'uninstall: the Start menu entry is gone' (-not (Test-Path -LiteralPath $lnk))
+    if ($Engine -eq 'ps') {
+        Check "uninstall: the voicepack's own Kafka is back, as it was" ((Get-VoiceText $token) -eq $voiceTwo) "[$(Get-VoiceText $token)] [$voiceTwo]"
+        Check "uninstall: the bridge's class and the kit's settings are gone" (-not (Test-Path $classKey) -and -not (Test-Path $SettingsKey))
+    }
     Check 'uninstall -KeepFiles: the models stay' (Test-Path (Join-Path $dir 'models\Another-Engine--voice\weights.bin'))
     if ($keepsEngines) { Check 'uninstall -KeepFiles: the voice engines added by hand stay' ((Get-TreeText (Join-Path $dir 'server\engines')) -eq $enginesBefore) }
 } finally {
@@ -651,7 +736,7 @@ try {
     }
     Remove-Item -LiteralPath $programs -Recurse -Force -ErrorAction SilentlyContinue
     foreach ($l in 'Test Kafka Voice.lnk', 'Kafka Doctor.lnk') { Remove-Item -LiteralPath (Join-Path $desktop $l) -Force -ErrorAction SilentlyContinue }
-    Remove-Item -LiteralPath $token, $classKey, $SettingsKey -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $token, $classKey, $otherClassKey, $testKeys, $SettingsKey -Recurse -Force -ErrorAction SilentlyContinue
     if ($null -ne $savedName) { Set-ItemProperty $hkcu -Name 'PlayerName' -Value $savedName } else { Remove-ItemProperty $hkcu -Name 'PlayerName' -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath (Join-Path $data 'models\reinstall-test--engine') -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue

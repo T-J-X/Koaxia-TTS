@@ -39,8 +39,12 @@ foreach ($folderName in @($StartMenuFolderName) + $LegacyStartMenuFolderNames) {
 Write-Step 'Removing the voice'
 $token = "$VoicesTokens\$tokenKey"
 $backup = "$BackupRoot\Tokens\$tokenKey"
-$ours = (Get-RegValue -Path $token -Name 'CLSID') -eq $Clsid
-if (Test-Path $backup) {
+$owner = Get-RegValue -Path $token -Name 'CLSID'
+$ours = $owner -eq $Clsid
+if ($owner -and -not $ours) {
+    # The voicepack's setup has put its own voice back since: newer than the copy kept here
+    Write-Host "  left $tokenKey as it is: it is another voice engine's again"
+} elseif (Test-VoiceEngine $backup) {
     if ($ours) { Remove-Item $token -Recurse -Force }
     Copy-RegistryKey -From $backup -To $token
     Write-Host "  put back the previous voice under $tokenKey"
@@ -77,7 +81,8 @@ if (-not $KeepFiles -and $installDir -and (Test-Path $installDir)) {
     if ($here -eq $installDir.TrimEnd('\')) {
         Start-Process -WindowStyle Hidden cmd.exe -ArgumentList "/d /c timeout /t 3 >nul & rmdir /s /q `"$installDir`""
     } else {
-        Remove-Item $installDir -Recurse -Force -ErrorAction SilentlyContinue
+        # Never through a link in it (a voice engine added by hand may keep its model elsewhere with one)
+        try { Remove-KitTree $installDir } catch { Write-Warning "could not remove all of $($installDir): $($_.Exception.Message)" }
     }
 }
 # Earlier kits' install folder (Program Files\KafkaTTS) when an update could not move it and it is still the kit's:

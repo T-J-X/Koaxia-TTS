@@ -540,7 +540,7 @@ $serverDir = Join-Path $InstallDir 'server'
 $basePythonw = Get-BasePythonw $venvPythonw
 Write-StartServerCmd -Path $startCmd -Task $TaskName -Pythonw $venvPythonw -ServerArgs $serverArgs -WorkingDirectory $serverDir -Port $Port -BasePythonw $(if ($basePythonw) { $basePythonw } else { '' })
 # How Koaxia TTS starts the server itself (common.ps1 Start-KafkaServerDirect)
-New-Item -Path $SettingsKey -Force -ErrorAction SilentlyContinue | Out-Null
+Confirm-Key $SettingsKey   # never emptied: it also holds the voice kept for uninstall and the player's switches
 Set-ItemProperty $SettingsKey -Name 'ServerPythonw' -Value $venvPythonw
 Set-ItemProperty $SettingsKey -Name 'ServerArgs' -Value ($serverArgs -join ' ')
 Set-ItemProperty $SettingsKey -Name 'ServerDir' -Value $serverDir
@@ -572,14 +572,8 @@ Set-ItemProperty "$classKey\InprocServer32" -Name 'ThreadingModel' -Value 'Both'
 $tokenKey = Get-TokenKeyName -VoiceName $VoiceName
 $token = "$VoicesTokens\$tokenKey"
 $backupToken = "$BackupRoot\Tokens\$tokenKey"
-$existingClsid = Get-RegValue -Path $token -Name 'CLSID'
-if ($existingClsid -and $existingClsid -ne $Clsid -and -not (Test-Path $backupToken)) {
-    # Another engine's voice by this name (the voicepack's Piper Kafka): keep it whole, as the
-    # fallback voice, and to put back on uninstall.
-    Confirm-Key "$BackupRoot\Tokens"
-    Copy-RegistryKey -From $token -To $backupToken
-    Write-Host "  kept the previous '$VoiceName' ($existingClsid) as the fallback voice"
-}
+$otherVoice = Save-OtherVoice $tokenKey   # the voicepack's Piper Kafka, before this voice takes its place
+if ($otherVoice) { Write-Host "  kept the previous '$VoiceName' ($otherVoice) as the fallback voice" }
 Confirm-Key "$token\Attributes"
 Set-ItemProperty $token -Name '(default)' -Value $VoiceName
 Set-ItemProperty $token -Name '409' -Value $VoiceName
@@ -762,6 +756,8 @@ Write-Host "  Logs: %LOCALAPPDATA%\KafkaTTS (server.log, qwen.log, bridge.log, a
 Write-Host "  Pronunciations: $lexicon (applies on the next line, no restart)"
 $enginesNote = Get-AddedEnginesNote $InstallDir
 if ($enginesNote) { Write-Host "  Your voice engines: $enginesNote" }   # the installer window repeats this line at the end
+$lostVoice = Get-LostVoiceNote $tokenKey
+if ($lostVoice) { Write-Host "  Backup voice: $lostVoice" -ForegroundColor Yellow }   # and this one
 if ($studioWasOpen) {
     Write-Host '  Opening Koaxia TTS again (it was open when the update started).'
     try { Start-VoiceStudio $InstallDir } catch { Write-Warning "could not open Koaxia TTS again ($($_.Exception.Message)): it is in the Start menu" }
