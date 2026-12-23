@@ -233,16 +233,21 @@ for pin in sys.argv[2:]:
     Write-Stub (Join-Path $legacy 'refs\mine.wav') 'another clip'
     Write-Stub (Join-Path $legacy 'server\kafka_server.py') 'an earlier server'
     Write-Stub (Join-Path $legacy 'server\lexicon - Copy.txt') 'mine=myne'
+    # and a pyvenv.cfg that no kit put there names another Python: the kit's own, one folder down, would follow it
+    $another = Join-Path $root 'another python'
+    Write-Stub (Join-Path $shared 'pyvenv.cfg') "home = $another"
     $code = Invoke-Script 'install.ps1 -InstallDir, where an earlier kit went into such a folder' $installer $into
     Check 'an install that is there already is updated' ($code -eq 0 -and $said -match 'INSTALLATIONCOMPLETE' -and (Test-Path -LiteralPath (Join-Path $shared 'server\kafka_server.py')) -and
         (Test-TrustedVenv (Join-Path $shared 'venv')) -and [IO.File]::ReadAllText((Join-Path $shared 'server\lexicon - Copy.txt')) -eq 'mine=myne') "exit $code"
+    Check "a pyvenv.cfg in the install folder is set aside, and the Python environment is made from the kit's own Python" ((Get-VenvHome (Join-Path $shared 'venv')) -ieq (Join-Path $shared 'python') -and
+        -not (Test-Path -LiteralPath (Join-Path $shared 'pyvenv.cfg')) -and [IO.File]::ReadAllText((Join-Path $shared 'set aside\pyvenv.cfg')) -eq "home = $another" -and $said -match 'Setaside:pyvenv\.cfg') (Get-VenvHome (Join-Path $shared 'venv'))
     Check 'the clip that could not move keeps the earlier folder, and the end of the install says so' ([IO.File]::ReadAllText((Join-Path $legacy 'refs\mine.wav')) -eq 'another clip' -and
         $said -match 'Earlierfolder:[^:]*:?[^:]*KafkaTTSstillhasthingsofyours')
     $code = Invoke-Script 'uninstall.ps1, from there' (Join-Path $shared 'uninstall.ps1') @()
     $until = (Get-Date).AddSeconds(60)
     while ((Test-Path -LiteralPath (Join-Path $shared 'Uninstall.cmd')) -and (Get-Date) -lt $until) { Start-Sleep -Seconds 1 }
     $left = @(Get-ChildItem -LiteralPath $shared -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($shared.Length + 1) } | Sort-Object)
-    $expected = @(@($theirs.Keys) + 'refs\mine.wav' + 'server\lexicon - Copy.txt' | Sort-Object)
+    $expected = @(@($theirs.Keys) + 'refs\mine.wav' + 'server\lexicon - Copy.txt' + 'set aside\pyvenv.cfg' | Sort-Object)
     Check "uninstall takes only the kit's own out of it, and names what stays" ($code -eq 0 -and ($left -join '|') -eq ($expected -join '|') -and $said -match 'stays,withwhatisnotKoaxiaTTS' -and $said -match 'Program\.exe') "exit $($code): $($left -join '|')"
     $left = @(Get-ChildItem -LiteralPath $legacy -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($legacy.Length + 1) })
     Check "uninstall leaves the player's clip in the earlier folder, and says so" (($left -join '|') -eq 'refs\mine.wav' -and $said -match 'KafkaTTSstays,becauseitstillhasthingsofyours') ($left -join '|')

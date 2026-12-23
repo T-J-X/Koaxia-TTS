@@ -163,10 +163,14 @@ try {
     New-Kit $again
     Add-Mine $again
     Write-Stub (Join-Path $again 'server\old lexicons\2025.txt') 'an old one'
+    Write-Stub (Join-Path $again 'pyvenv.cfg') 'home = D:\Another Python'
+    Reset-Known
     $said = @(Remove-KitCode $again 6>&1 3>&1) -join "`n"
     Check "Remove-KitCode: the server's code goes, a copy of the lexicon and a folder of the player's stay and are named" (-not (Test-Path -LiteralPath (Join-Path $again 'server\kafka_server.py')) -and
         -not (Test-Path -LiteralPath (Join-Path $again 'server\kafkatts')) -and (Get-Text (Join-Path $again 'server\lexicon - Copy.txt')) -eq "mine=myne`n" -and
         (Get-Text (Join-Path $again 'server\old lexicons\2025.txt')) -eq 'an old one' -and $said -match 'lexicon - Copy\.txt' -and $said -match 'old lexicons') $said
+    Check "Remove-KitCode: a pyvenv.cfg right in the folder is set aside and named" (-not (Test-Path -LiteralPath (Join-Path $again 'pyvenv.cfg')) -and
+        (Get-Text (Join-Path $again "$SetAsideName\pyvenv.cfg")) -eq 'home = D:\Another Python' -and $said -match 'moved pyvenv\.cfg to ' -and (Get-MovedAsideNote) -like 'pyvenv.cfg in *') "[$(Get-MovedAsideNote)]"
 
     # ---- The first lock of a folder: what is not the kit's is set aside ---------------------------------------------
     $open = Join-Path $root 'Open\Kafka'

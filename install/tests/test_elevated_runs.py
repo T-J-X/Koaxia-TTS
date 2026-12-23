@@ -167,6 +167,21 @@ def test_python_as_administrator_is_checked_and_isolated():
     assert INSTALL.index("Test-TrustedVenv $keptVenv") < early < INSTALL.index("Remove-EarlierKits -InstallDir")
 
 
+def test_python_follows_no_pyvenv_cfg_but_its_environments():
+    """Python looks for one beside python.exe and one folder up, also with -I, and uses the Python that it names."""
+    trusted = function(COMMON, "Test-TrustedPython")
+    assert "Test-LockedPath $above" in trusted and "@($dir, $above | Where-Object { $_ })) { if (Test-Path -LiteralPath (Join-Path $at 'pyvenv.cfg')) { return $false } }" in trusted
+    # an environment's python.exe is as good as the Python it names, which reads the environment's file and no other
+    assert trusted.index("$home_ = Get-VenvHome $base") < trusted.index("-FromVenv)) { return $false }") < trusted.index("} elseif (-not $FromVenv) {")
+    assert "Test-TrustedPython (Join-Path $Venv 'Scripts\\python.exe')" in function(COMMON, "Test-TrustedVenv")
+    # one right in the install folder, where no kit puts any, is moved away in every install, once the folder is locked and before any Python
+    clean = function(COMMON, "Remove-KitCode")
+    assert "$stray = Join-Path $full 'pyvenv.cfg'" in clean and "$aside = Move-Aside $stray $full" in clean and "$script:MovedAside += $aside" in clean
+    first = function(COMMON, "Remove-EarlierKits")
+    assert first.index("Move-EarlierKitFolder -From $from") < first.index("Protect-InstallFolder $InstallDir") < first.index("Remove-KitCode $InstallDir")
+    assert INSTALL.index("Remove-EarlierKits -InstallDir") < INSTALL.index("Invoke-InstallerPython")
+
+
 def test_a_kept_environment_is_judged_by_its_files():
     for name in ("Test-KeptVenv", "Get-VenvPackages", "Get-VenvHome"):
         body = function(COMMON, name)

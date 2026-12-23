@@ -2037,15 +2037,26 @@ function Test-LockedAcl($Acl, [switch]$Inside) {
     return $true
 }
 
-function Test-TrustedPython([string]$Exe) {
+function Test-TrustedPython([string]$Exe, [switch]$FromVenv) {
     # Whether the installer may run this python.exe as administrator: nobody else can change it, its folder or the folders
-    # it loads code from, and no link is on the way. A venv's Scripts\python.exe loads from the venv's Lib, one folder up.
+    # it loads code from, and no link is on the way. A venv's Scripts\python.exe loads from the venv's Lib, one folder up, and
+    # starts the Python its pyvenv.cfg names: that one is asked for the same. Any other Python would follow a pyvenv.cfg beside
+    # it or one folder up too, so there must be none, and nobody else may put one there (-FromVenv: it reads the venv's).
     if (-not $Exe -or $Exe -notmatch '^[A-Za-z]:\\') { return $false }
     try { $full = [IO.Path]::GetFullPath($Exe) } catch { return $false }
     if (-not (Test-Path -LiteralPath $full -PathType Leaf) -or -not (Test-NoReparsePoint $full)) { return $false }
     $dir = Split-Path $full -Parent
-    $base = if ((Split-Path $dir -Leaf) -ieq 'Scripts') { Split-Path $dir -Parent } else { $dir }
+    $inVenv = (Split-Path $dir -Leaf) -ieq 'Scripts'
+    $base = if ($inVenv) { Split-Path $dir -Parent } else { $dir }
     foreach ($path in $full, $dir, $base) { if (-not (Test-LockedPath $path)) { return $false } }
+    if ($inVenv) {
+        $home_ = Get-VenvHome $base
+        if ($FromVenv -or -not $home_ -or -not (Test-TrustedPython ($home_.TrimEnd('\') + '\python.exe') -FromVenv)) { return $false }
+    } elseif (-not $FromVenv) {
+        $above = Split-Path $dir -Parent   # ('' when the Python is right in a drive's root)
+        if ($above -and -not (Test-LockedPath $above)) { return $false }
+        foreach ($at in @($dir, $above | Where-Object { $_ })) { if (Test-Path -LiteralPath (Join-Path $at 'pyvenv.cfg')) { return $false } }
+    }
     foreach ($rel in 'Lib', 'Lib\site-packages', 'DLLs') {
         $code = Join-Path $base $rel
         if ((Test-Path -LiteralPath $code) -and (-not (Test-NoReparsePoint $code) -or -not (Test-LockedPath $code))) { return $false }
@@ -2062,11 +2073,9 @@ function Get-VenvHome([string]$Venv) {
 }
 
 function Test-TrustedVenv([string]$Venv) {
-    # Whether the installer may run this venv as administrator: its python.exe and the one it was made from pass
-    # Test-TrustedPython, and nothing in it is a link.
-    $home_ = Get-VenvHome $Venv
-    return [bool]($home_ -and (Test-TrustedPython (Join-Path $Venv 'Scripts\python.exe')) -and
-        (Test-TrustedPython ($home_.TrimEnd('\') + '\python.exe')) -and @(Get-LinksInside $Venv).Count -eq 0)
+    # Whether the installer may run this venv as administrator: its python.exe passes Test-TrustedPython (and so does the one it
+    # was made from), and nothing in it is a link.
+    return [bool]((Test-TrustedPython (Join-Path $Venv 'Scripts\python.exe')) -and @(Get-LinksInside $Venv).Count -eq 0)
 }
 
 function New-AdminOnlyAcl {
@@ -2114,7 +2123,7 @@ function Clear-LockUnfinished([string]$Folder) {
 
 $CodeExtensions = @('.exe', '.dll', '.com', '.scr', '.ps1', '.psm1', '.psd1', '.ps1xml', '.cmd', '.bat', '.vbs', '.js', '.wsf', '.hta', '.lnk', '.py', '.pyw', '.pyc', '.pyd', '.pth')
 
-$script:MovedAside = @()   # what Protect-InstallFolder moved into 'set aside', by its new path
+$script:MovedAside = @()   # what Protect-InstallFolder and Remove-KitCode moved into 'set aside', by its new path
 function Move-Aside([string]$Path, [string]$Folder) {
     # A file or folder in the install folder $Folder that is not the kit's, into its 'set aside' folder by the same path, where
     # nothing runs it (with a number behind its name when that one is taken). Returns where it is now; throws when it is in use.
@@ -2410,9 +2419,9 @@ function Get-EarlierLeftNote {
 }
 
 function Get-MovedAsideNote {
-    # The same for what Protect-InstallFolder set aside
+    # The same for what was set aside
     if (-not $script:MovedAside.Count) { return '' }
-    return "$(Join-Names @($script:MovedAside | ForEach-Object { Split-Path $_ -Leaf }) 5) in $($script:MovedAside[0].Substring(0, $script:MovedAside[0].IndexOf("\$SetAsideName\") + $SetAsideName.Length + 1)), because anyone could change the install folder until now"
+    return "$(Join-Names @($script:MovedAside | ForEach-Object { Split-Path $_ -Leaf }) 5) in $($script:MovedAside[0].Substring(0, $script:MovedAside[0].IndexOf("\$SetAsideName\") + $SetAsideName.Length + 1)): not the kit's, and nothing runs it there (the log says why)"
 }
 
 function Remove-KitCode([string]$InstallDir) {
@@ -2424,6 +2433,14 @@ function Remove-KitCode([string]$InstallDir) {
     if (-not $InstallDir -or -not (Test-Path -LiteralPath $InstallDir -PathType Container)) { return }
     $full = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
     if ("$full\" -eq [IO.Path]::GetPathRoot("$full\")) { throw "$InstallDir is a drive's root: install Koaxia TTS into a folder of its own (for example $($full)\$DefaultInstallDirName)" }
+    # No kit puts a pyvenv.cfg right in the folder: the Python in python\ would take it for its own (Test-TrustedPython), also
+    # one that was there before the folder was locked, long ago
+    $stray = Join-Path $full 'pyvenv.cfg'
+    if (Test-Path -LiteralPath $stray) {
+        $aside = Move-Aside $stray $full
+        $script:MovedAside += $aside
+        Write-Warning "moved pyvenv.cfg to $($aside): it is not the kit's, and the Python in $full would have followed it to another one"
+    }
     $ours = @{
         'install' = @('install.ps1', 'common.ps1')
         'server'  = @('kafka_server.py')
