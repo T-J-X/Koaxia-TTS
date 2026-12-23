@@ -146,6 +146,27 @@ function Write-Engine([string]$InstallFolder, [string]$Name, [string]$Text = 'mi
     Write-Stub (Join-Path $at 'deps\pkg\__init__.py') '# a package'
     return $at
 }
+function Write-Big([string]$Path) {
+    # 1 GB, not zeros: long enough on its way to another drive to be ended in the middle
+    New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
+    $bytes = New-Object byte[] 16MB
+    (New-Object Random 7).NextBytes($bytes)
+    $file = [IO.File]::Create($Path)
+    try { for ($i = 0; $i -lt 64; $i++) { $file.Write($bytes, 0, $bytes.Length) } } finally { $file.Dispose() }
+}
+function Start-CopyEnder([string]$Copying) {
+    # A process of its own that ends robocopy as soon as the file $Copying is there, with taskkill /F as the installer's
+    # closed window does (and as Task Manager does): robocopy's exit code is then 1. Its own is taskkill's: 0 when it ended one.
+    $ready = Join-Path $root 'ender-ready'
+    Remove-Item -LiteralPath $ready -Force -ErrorAction SilentlyContinue
+    $code = "[IO.File]::WriteAllText('$ready', ''); for (`$i = 0; `$i -lt 3000 -and -not [IO.File]::Exists('$Copying'); `$i++) { Start-Sleep -Milliseconds 10 }; " +
+            "& (Join-Path `$env:SystemRoot 'System32\taskkill.exe') /F /IM robocopy.exe; exit `$LASTEXITCODE"
+    $ender = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -PassThru -WindowStyle Hidden `
+        -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code)))
+    [void]$ender.Handle   # without it ExitCode stays empty
+    if (-not (Wait-Until { Test-Path -LiteralPath $ready } 30)) { throw 'the process that ends robocopy did not start' }
+    return $ender
+}
 function Get-CfgValue([string]$Cfg, [string]$Name) {
     $line = @(Get-Content -LiteralPath $Cfg -ErrorAction SilentlyContinue | Where-Object { "$_" -match "^\s*$Name\s*=" }) | Select-Object -First 1
     return ("$line" -replace "^\s*$Name\s*=\s*", '').Trim()
@@ -424,6 +445,27 @@ try {
             $movedFar = Move-KitItem (Join-Path $otherDrive 'model') $farModel
             Check 'Move-KitItem to another drive: then it moves whole' ($movedFar -and (Test-Path -LiteralPath (Join-Path $farModel 'sub\weights.bin')) -and -not (Test-Path -LiteralPath (Join-Path $otherDrive 'model')) -and
                 -not (Test-Path -LiteralPath "$farModel.copying"))
+            # robocopy ended part way gives 1, as a finished copy does. The old one stays whole, and the player is told
+            $cutFrom = Join-Path $otherDrive 'cut'
+            $cutBig = Join-Path $cutFrom 'sub\weights.bin'
+            foreach ($case in @(@('a model', (Join-Path $newDir 'models\cut'), (Join-Path $newDir 'models\cut.copying')),
+                                @('a voice engine', (Join-Path $newEngines 'cut'), (Join-Path $newDir 'server\engines-copying\cut')))) {
+                for ($try = 1; $try -le 5; $try++) {
+                    if (-not (Test-Path -LiteralPath $cutBig)) { Write-Stub (Join-Path $cutFrom 'config.json') '{}'; Write-Big $cutBig }
+                    $ender = Start-CopyEnder (Join-Path $case[2] 'sub\weights.bin')
+                    $said = @(if ($case[0] -eq 'a model') { Move-KitItem $cutFrom $case[1] 3>&1 } else { Copy-EngineToDrive $cutFrom $case[1] (Split-Path $case[2]) 3>&1 })
+                    $ender.WaitForExit()
+                    $moved = @($said | Where-Object { $_ -is [bool] })
+                    if ($ender.ExitCode -eq 0 -and $moved.Count -eq 1 -and -not $moved[0]) { break }
+                    # The copy was done before it could be ended: once more. (Half a copy taken for a whole one fails all five.)
+                    Remove-Item -LiteralPath $case[1] -Recurse -Force -ErrorAction SilentlyContinue
+                }
+                $told = @($said | Where-Object { $_ -is [Management.Automation.WarningRecord] } | ForEach-Object { "$_" }) -join '; '
+                Check "$($case[0]) whose copy to another drive is ended part way stays whole where it is, and is named" ($ender.ExitCode -eq 0 -and $moved.Count -eq 1 -and -not $moved[0] -and
+                    (Test-Path -LiteralPath $cutBig) -and (Get-Item -LiteralPath $cutBig).Length -eq 1GB -and (Test-Path -LiteralPath (Join-Path $cutFrom 'config.json')) -and
+                    -not (Test-Path -LiteralPath $case[1]) -and -not (Test-Path -LiteralPath $case[2]) -and
+                    $told.Contains($cutFrom) -and $told -like '*stopped part way*stays where it is*') "(try $try, taskkill said $($ender.ExitCode), moved [$($moved -join ', ')]) $told"
+            }
         } finally { Remove-Item -LiteralPath $otherDrive -Recurse -Force -ErrorAction SilentlyContinue }
     } else { Write-Host 'note: one drive only: the move to another drive is not checked here' }
     # Across drives an engine is copied whole, then removed from the old folder; when the copy fails the old one stays whole

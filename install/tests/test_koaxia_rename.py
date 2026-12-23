@@ -160,9 +160,9 @@ def test_the_move_is_safe():
     assert "HKLM:\\SOFTWARE\\Classes\\CLSID\\$Clsid\\InprocServer32" in code and "$dll.StartsWith(\"$src\\\", 'OrdinalIgnoreCase')" in code
     assert "Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $dst" in code
     item = code_only(function(COMMON, "Move-KitItem"))
-    assert "[IO.Directory]::Move($Item, $Target)" in item and "/XJ" in item and "throw" in item
+    assert "[IO.Directory]::Move($Item, $Target)" in item and "throw" in item
     # to another drive: copied whole beside its place, put there, and only then removed; never moved file by file
-    assert "/MOVE" not in item and item.index("$robocopy $Item $part") < item.index("[IO.Directory]::Move($part, $Target)") < item.index("Remove-KitTree $Item")
+    assert item.index("Copy-FolderWhole $Item $part") < item.index("[IO.Directory]::Move($part, $Target)") < item.index("Remove-KitTree $Item")
     assert "return $false" in item  # a failure is said and returned, not thrown
 
 
