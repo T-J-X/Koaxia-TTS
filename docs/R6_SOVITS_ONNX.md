@@ -1,9 +1,9 @@
 # R6: GPT-SoVITS v2 Pro in Rust, through ONNX and `ort`
 
 The owner asked for it on 2026-12-15: "if I can get this in rust and not python the size and speed will be insane"
-(`docs/PHASE2_DECISIONS.md`). Stage 1 measures it on the public base weights; stage 2 puts it in the app, and waits for
-the owner's go. Until then nothing in the app, the server or the kit uses it. The settings are the recipe's
-(`docs/SOVITS_V2PRO.md`).
+(`docs/PHASE2_DECISIONS.md`). Stage 1, this report, measured it on the public base weights. Stage 2 is Beta 0.1.0
+(`docs/BETA_PLAN.md`). Until that puts it in the app, nothing in the app, the server or the kit uses it. The settings
+are the recipe's (`docs/SOVITS_V2PRO.md`).
 
 ## The short answer
 
