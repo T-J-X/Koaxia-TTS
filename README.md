@@ -64,7 +64,7 @@ Below the tabs are the **Guide**, **Restart** for the TTS server, and **Settings
 
 - **without a dot:** her real voice is ready;
 - **with an amber dot:** Piper speaks for now, because the real voice is loading, resting or failed;
-- **with a red dot:** the TTS server is off or has a problem, so WoW uses a Windows backup voice;
+- **with a red dot:** the TTS server is off or has a problem, so WoW uses the backup voice (a Windows voice, or the Voicepack's own Kafka);
 - **grey:** it is still checking the TTS server.
 
 It follows the TTS server, not WoW. If it looks fine and WoW is silent, open the **Health** tab. Right-click the icon for the menu: Open Koaxia TTS, Test voice, Start TTS server (Restart TTS server while it runs), Free VRAM now, Check for updates, Run Kafka Doctor, Open logs folder and Quit Koaxia TTS.
@@ -115,12 +115,12 @@ Double-click **Kafka Doctor** on the desktop first. It checks everything, starts
 | What happens | What to do |
 | :-- | :-- |
 | Kafka is not in WoW's list of voices | Close WoW completely and start it again. Still missing: run Kafka Doctor. |
-| A Windows voice speaks instead of Kafka | The TTS server is off. Open Koaxia TTS from the Start menu. |
+| The backup voice speaks: a Windows voice, or the Voicepack's own Kafka | The TTS server is off. Open Koaxia TTS from the Start menu. |
 | She sounds flatter than usual | That is Piper, covering while the real voice loads or rests. If it stays that way, run Kafka Doctor. |
 | Lines start late or stutter in raids | WoW is using the whole graphics card. Lower **Max Foreground FPS** in WoW's graphics options, or pick a lighter model. The top of the app's window shows her speed: below 1x realtime, the card cannot keep up. |
 | The app's window does not open | Install Microsoft's [WebView2 Runtime](https://go.microsoft.com/fwlink/p/?LinkId=2124703) and open Koaxia TTS again. WoW can use the voice without it. |
 
-Still stuck? [Open an issue](https://github.com/T-J-X/True-Kafka-TTS/issues) and attach `KafkaDoctor.txt`, which Kafka Doctor saves on your desktop. Read it first: it names your PC and your Windows user, and holds the last chat lines she read.
+Still stuck? [Open an issue](https://github.com/T-J-X/True-Kafka-TTS/issues) and attach `KafkaDoctor.txt`, which Kafka Doctor saves on your desktop. Everyone can read an issue, so read the file first: it names your PC and your Windows user, and holds the last chat lines she read.
 
 ## Good to know
 

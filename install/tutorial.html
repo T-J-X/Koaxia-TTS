@@ -879,6 +879,7 @@
       <code class="cmd-text">/sp</code>
       <button class="btn btn-ghost btn-sm" type="button" data-copy="/sp"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy /sp</span></button>
     </div>
+    <p class="aside">To install, update or repair Koaxia TTS: click Start, type <strong>PowerShell</strong> and press Enter. Paste this line and press Enter:</p>
     <div class="cmd">
       <span class="cmd-label">PowerShell</span>
       <code class="cmd-text">irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex</code>
@@ -1113,7 +1114,7 @@
       </div>
       <div class="card">
         <h3>Kafka Doctor and the logs</h3>
-        <p>Right-click the tray icon &rarr; <strong>Run Kafka Doctor</strong>. It checks the voice, its signature, the leftover Wine registry key that hides every Windows voice from WoW, the graphics card and the TTS server, says what to do, and saves <code>KafkaDoctor.txt</code> on your desktop. Still stuck? Attach that file to a <a href="https://github.com/T-J-X/True-Kafka-TTS/issues" target="_blank" rel="noopener">new issue on GitHub</a>. Read it first: it holds your PC's and your Windows user's name and the last chat lines she read.</p>
+        <p>Right-click the tray icon &rarr; <strong>Run Kafka Doctor</strong>. It checks the voice, its signature, the leftover Wine registry key that hides every Windows voice from WoW, the graphics card and the TTS server, says what to do, and saves <code>KafkaDoctor.txt</code> on your desktop. Still stuck? Attach that file to a <a href="https://github.com/T-J-X/True-Kafka-TTS/issues" target="_blank" rel="noopener">new issue on GitHub</a>. Everyone can read an issue, so read the file first: it names your PC and your Windows user, and holds the last chat lines she read.</p>
         <p>The logs: <code>server.log</code> has every chat line and which voice said it, <code>qwen.log</code> her real voice (loading, speed, errors), <code>bridge.log</code> what WoW asked for (in UTC), <code>app.log</code> the app, and <code>start.log</code> when a line from WoW started the server. They are in:</p>
         <div class="cmd">
           <code class="cmd-text">%LOCALAPPDATA%\KafkaTTS</code>

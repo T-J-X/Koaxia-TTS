@@ -65,9 +65,8 @@ app only after those numbers and the owner's go. Until then `SOVITS_V2PRO.md` is
 ## 3. The rest of the look
 
 - The window for the installer in the exe (`REDESIGN.md` section 12). It is designed, not built.
-- What waits for the owner in `REDESIGN.md` section 15: how mature art reaches players, a streamer mode, whether the
-  stage should stand still at rest (it moves gently, as decided on 14 December), and whether players see the engine
-  switch.
+- What waits for the owner in `REDESIGN.md` section 15: how mature art reaches players, a streamer mode, and whether
+  players see the engine switch.
 - The Setup Guide has no `<main>` landmark for screen readers.
 
 ## 4. Smaller things
