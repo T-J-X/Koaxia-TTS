@@ -118,11 +118,18 @@
   .ambient-tint {
     position: absolute; inset: 0;
     background:
+      linear-gradient(90deg, rgba(169, 123, 202, 0.215) 0px, rgba(168, 124, 202, 0.158) 20px, rgba(168, 124, 202, 0.099) 46px, rgba(169, 124, 202, 0.047) 80px,
+        rgba(170, 123, 201, 0.016) 120px, rgba(173, 121, 199, 0.003) 170px, rgba(176, 119, 197, 0) 230px),
+      linear-gradient(270deg, rgba(153, 133, 211, 0.217) 0px, rgba(151, 134, 212, 0.160) 20px, rgba(148, 136, 214, 0.100) 46px, rgba(145, 138, 216, 0.048) 80px,
+        rgba(142, 140, 217, 0.017) 120px, rgba(139, 141, 219, 0.003) 170px, rgba(136, 144, 221, 0) 230px),
+      linear-gradient(180deg, rgba(161, 128, 206, 0.215) 0px, rgba(159, 129, 207, 0.158) 20px, rgba(158, 130, 208, 0.099) 46px, rgba(157, 131, 209, 0.047) 80px,
+        rgba(156, 131, 209, 0.016) 120px, rgba(156, 131, 209, 0.003) 170px, rgba(156, 131, 209, 0) 230px),
+      linear-gradient(0deg, rgba(161, 128, 206, 0.215) 0px, rgba(159, 129, 207, 0.158) 20px, rgba(158, 130, 208, 0.099) 46px, rgba(157, 131, 209, 0.047) 80px,
+        rgba(156, 131, 209, 0.016) 120px, rgba(156, 131, 209, 0.003) 170px, rgba(156, 131, 209, 0) 230px),
       radial-gradient(900px 620px at 0 0, rgba(240, 80, 159, 0.10), transparent 68%),
       radial-gradient(900px 620px at 100% 0, rgba(79, 178, 255, 0.12), transparent 68%),
       radial-gradient(1200px 640px at 50% 112%, rgba(120, 100, 250, 0.26), transparent 66%),
       linear-gradient(180deg, rgba(8, 10, 26, 0.36), rgba(8, 10, 26, 0.62));
-    box-shadow: inset 6px 0 170px -60px rgba(240, 80, 159, 0.5), inset -6px 0 170px -60px rgba(79, 178, 255, 0.55);
   }
 
   .shell {
@@ -262,10 +269,20 @@
   /* The neon edge light: magenta left, blue right, violet along the bottom. Under her, like the scrim. */
   .edge {
     position: absolute; inset: 0; border-radius: inherit;
-    box-shadow:
-      inset 6px 0 150px -46px rgba(240, 80, 159, 0.66), inset -6px 0 150px -46px rgba(79, 178, 255, 0.75),
-      inset 0 -6px 130px -50px rgba(120, 100, 250, 0.66), inset 0 6px 90px -60px rgba(169, 139, 255, 0.3);
+    /* (gradients, as in the app: Chromium drops inset shadows this wide at 200% display scaling) */
     background:
+      linear-gradient(90deg, rgba(160, 118, 213, 0.413) 0px, rgba(159, 118, 213, 0.330) 14px, rgba(159, 119, 213, 0.245) 30px, rgba(159, 119, 212, 0.158) 50px,
+        rgba(160, 119, 210, 0.085) 74px, rgba(162, 119, 208, 0.037) 102px, rgba(166, 119, 205, 0.011) 136px, rgba(171, 118, 201, 0.002) 176px,
+        rgba(177, 117, 197, 0) 226px),
+      linear-gradient(270deg, rgba(147, 126, 220, 0.417) 0px, rgba(145, 127, 221, 0.334) 14px, rgba(143, 128, 222, 0.248) 30px, rgba(141, 130, 223, 0.160) 50px,
+        rgba(139, 132, 223, 0.086) 74px, rgba(137, 135, 223, 0.037) 102px, rgba(135, 138, 223, 0.011) 136px, rgba(133, 141, 224, 0.002) 176px,
+        rgba(130, 145, 225, 0) 226px),
+      linear-gradient(180deg, rgba(155, 123, 216, 0.408) 0px, rgba(153, 123, 216, 0.324) 14px, rgba(152, 124, 217, 0.239) 30px, rgba(151, 125, 216, 0.153) 50px,
+        rgba(150, 126, 216, 0.082) 74px, rgba(151, 128, 215, 0.035) 102px, rgba(152, 129, 213, 0.011) 136px, rgba(153, 130, 212, 0.002) 176px,
+        rgba(154, 131, 211, 0) 226px),
+      linear-gradient(0deg, rgba(153, 121, 217, 0.422) 0px, rgba(151, 122, 218, 0.339) 14px, rgba(150, 123, 218, 0.253) 30px, rgba(148, 123, 219, 0.164) 50px,
+        rgba(148, 124, 218, 0.088) 74px, rgba(148, 126, 217, 0.038) 102px, rgba(150, 127, 216, 0.011) 136px, rgba(151, 129, 214, 0.002) 176px,
+        rgba(153, 130, 212, 0) 226px),
       radial-gradient(260px 200px at 0 0, rgba(240, 80, 159, 0.2), transparent 70%),
       radial-gradient(300px 260px at 0 100%, rgba(110, 100, 255, 0.16), transparent 70%),
       radial-gradient(200px 130px at 100% 0, rgba(79, 178, 255, 0.14), transparent 70%),

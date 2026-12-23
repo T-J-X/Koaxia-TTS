@@ -18,11 +18,29 @@ html, body { width: 100%; height: 100%; overflow: hidden; }
    No outline round the window (owner, 2026-12-15). ---- */
 .edge {
   position: absolute; inset: 0; z-index: 3; border-radius: inherit; pointer-events: none;
-  box-shadow:
-    inset 6px 0 150px -46px rgba(240, 80, 159, 0.8), inset -6px 0 150px -46px rgba(79, 178, 255, 0.75),
-    inset 0 -6px 130px -50px rgba(139, 92, 246, 0.75), inset 0 6px 90px -60px rgba(169, 139, 255, 0.3),
-    inset 0 0 60px 8px rgba(4, 5, 14, 0.55);
+  /* The four sides' glow, magenta to blue over a dark inner vignette. As gradients, not as the blurred inset shadows they
+     were made from (150 px blurs): Chromium drops those at 200% display scaling. */
   background:
+    linear-gradient(90deg,
+      rgba(129, 85, 158, 0.603) 0px, rgba(127, 84, 157, 0.540) 8px, rgba(127, 85, 158, 0.472) 16px, rgba(129, 87, 161, 0.385) 26px,
+      rgba(135, 91, 168, 0.288) 38px, rgba(145, 97, 178, 0.196) 52px, rgba(156, 105, 191, 0.122) 68px, rgba(165, 110, 199, 0.069) 86px,
+      rgba(171, 113, 202, 0.036) 106px, rgba(174, 114, 201, 0.016) 130px, rgba(177, 114, 199, 0.005) 158px, rgba(181, 113, 196, 0.001) 190px,
+      rgba(185, 112, 193, 0) 230px),
+    linear-gradient(270deg,
+      rgba(119, 91, 164, 0.602) 0px, rgba(117, 90, 163, 0.538) 8px, rgba(116, 91, 164, 0.470) 16px, rgba(117, 94, 168, 0.384) 26px,
+      rgba(121, 99, 176, 0.287) 38px, rgba(129, 107, 188, 0.195) 52px, rgba(137, 116, 202, 0.121) 68px, rgba(143, 124, 213, 0.069) 86px,
+      rgba(145, 129, 218, 0.036) 106px, rgba(144, 132, 219, 0.015) 130px, rgba(143, 135, 220, 0.005) 158px, rgba(140, 138, 220, 0.001) 190px,
+      rgba(137, 141, 221, 0) 230px),
+    linear-gradient(180deg,
+      rgba(123, 87, 159, 0.597) 0px, rgba(121, 87, 158, 0.533) 8px, rgba(121, 88, 159, 0.464) 16px, rgba(123, 90, 162, 0.377) 26px,
+      rgba(128, 95, 169, 0.281) 38px, rgba(136, 102, 181, 0.190) 52px, rgba(147, 111, 194, 0.117) 68px, rgba(155, 118, 204, 0.066) 86px,
+      rgba(159, 122, 209, 0.034) 106px, rgba(160, 124, 209, 0.015) 130px, rgba(161, 125, 208, 0.005) 158px, rgba(161, 126, 207, 0.001) 190px,
+      rgba(162, 127, 206, 0) 230px),
+    linear-gradient(0deg,
+      rgba(124, 88, 163, 0.608) 0px, rgba(123, 87, 162, 0.545) 8px, rgba(122, 88, 163, 0.477) 16px, rgba(124, 90, 166, 0.391) 26px,
+      rgba(129, 94, 174, 0.294) 38px, rgba(137, 101, 185, 0.201) 52px, rgba(146, 109, 198, 0.125) 68px, rgba(154, 116, 207, 0.071) 86px,
+      rgba(157, 120, 211, 0.037) 106px, rgba(159, 122, 212, 0.016) 130px, rgba(159, 123, 210, 0.005) 158px, rgba(160, 124, 209, 0.001) 190px,
+      rgba(161, 126, 207, 0) 230px),
     radial-gradient(260px 200px at 0 0, rgba(240, 80, 159, 0.22), transparent 70%),
     radial-gradient(300px 260px at 0 100%, rgba(200, 70, 210, 0.22), transparent 70%),
     radial-gradient(200px 130px at 100% 0, rgba(79, 178, 255, 0.16), transparent 70%),

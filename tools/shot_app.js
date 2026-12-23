@@ -12,8 +12,8 @@
  * conversation, typed and clicked through the real composer) and, when ready, DIR/ready-voice-speaking.png
  * (while she speaks); each scene checks what the tab did (the bubbles, the voice they name, Stop and Esc).
  * The window is transparent round its rounded shell, so every PNG keeps its alpha; DIR/corners@2x.png shows
- * the shell's four corners at 2x over a dark and a light desktop, and the run checks that the margin is clear
- * and the corners are cut round.
+ * the shell's four corners at 2x over a dark and a light desktop, and the run checks that the margin is clear,
+ * the corners are cut round and the edge light is there at that scale too.
  * The tray menu window (tray.html) is shot too, at the size it asks the host for: DIR/tray-<state>.png,
  * and the quit question as DIR/tray-confirm.png.
  * The WoW and Health tabs must fit the window with nothing cut short; WoW's two copy buttons are pressed
@@ -737,6 +737,8 @@ async function main() {
           // (16, 16) is outside a 20px curve but inside one under about 13px: the radius is the kit's.
           cut: [alpha(14, 14), alpha(w - 15, 14), alpha(14, h - 15), alpha(w - 15, h - 15), alpha(16, 16), alpha(w - 17, 16)],
           inside: [alpha(40, 40), alpha(w - 41, h - 41), alpha(w / 2, h / 2)],
+          // The neon edge light in the middle of the left side, at this scale (200%): red and blue of it.
+          edge: [...fx.getImageData(Math.round(18 * scale), Math.round((h / 2) * scale), 1, 1).data],
         };
         // The sheet: each corner (64px square) over a dark and a light desktop, drawn twice as large again.
         const tile = 64 * scale;
@@ -762,7 +764,8 @@ async function main() {
       const file = path.join(opts.out, 'corners@2x.png');
       fs.writeFileSync(file, Buffer.from(result.sheet, 'base64'));
       saved.push(file);
-      const { margin, cut, inside } = result.checks;
+      const { margin, cut, inside, edge } = result.checks;
+      if (edge[0] + edge[2] < 110) problems.push(`[${label}] the edge light is gone at 200% display scaling: ${edge.slice(0, 3)} on the left side`);
       if (margin.some((a) => a > 2)) problems.push(`[${label}] the window's corners are not clear: alpha ${margin}`);
       if (cut.some((a) => a > 96)) problems.push(`[${label}] the shell's corners are not cut round: alpha ${cut}`);
       if (inside.some((a) => a !== 255)) problems.push(`[${label}] the shell is not opaque inside: alpha ${inside}`);
