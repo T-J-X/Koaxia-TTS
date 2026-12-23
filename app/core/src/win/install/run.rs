@@ -545,7 +545,8 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     course.began = true;
     // The app's logon task goes until step 6: whether it was there is kept meanwhile
     e(steps::save_start_with_windows(!no_task))?;
-    let their_python = ours::their_python(&dir); // (asked while the environment that says so is still there)
+    // (asked while the environment that says so is still there)
+    let their_python = ours::their_python_comes(&dir, earlier);
     let task_dirs = e(steps::take_over(install_dir, earlier))?;
     // Locked, and held where it is until the install ends, before anything in it is deleted
     let (protected, _pin) = e(steps::protect_install_folder(install_dir))?;
@@ -1824,9 +1825,13 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
     fetch::remove_all();
     python::clear_temp();
     let _ = sys::delete_tree(sys::HKLM, SETTINGS_KEY); // (last: closed before this, it can run again)
-    if let Some(d) = left.first() {
-        // Where it is stays known: the next install takes it again
-        let _ = crate::win::settings::write_string(sys::HKLM, SETTINGS_KEY, "InstallDir", d);
+    // Where something of the kit's is left stays known: the next install takes this install's folder again, and looks into an
+    // earlier one
+    for d in left {
+        let _ = match main.as_ref() == Some(d) {
+            true => crate::win::settings::write_string(sys::HKLM, SETTINGS_KEY, "InstallDir", d),
+            false => steps::set_moved_from(d, true),
+        };
     }
     Ok(())
 }
@@ -1914,7 +1919,7 @@ fn remove_install(d: &str, all: bool, whose: Whose) -> bool {
     if !whole {
         console::line(&format!("Removing Koaxia TTS from {d}"));
         let all = steps::remove_kit_parts(dir, keep, Some(pin));
-        let stays = steps::what_stays(dir, but);
+        let stays = steps::what_stays(dir, keep, but);
         if !stays.is_empty() {
             steps::say_left(
                 &format!("{d} stays, because this in it {may_be}. Delete what you no longer need by hand:"),
@@ -1924,7 +1929,7 @@ fn remove_install(d: &str, all: bool, whose: Whose) -> bool {
         return all;
     }
     console::line(&format!("Removing {d}"));
-    match sys::remove_pinned(dir, pin) {
+    match sys::remove_pinned(dir, pin, &ours::MARKS) {
         Ok(()) => true,
         Err(why) => {
             console::warn(&format!("{why}. Close what uses it, then delete {d} by hand"));

@@ -483,13 +483,13 @@ impl Held {
         Ok(self.attributes()? & FILE_ATTRIBUTE_DIRECTORY != 0)
     }
 
-    /// It leads somewhere else: a junction, a symbolic link, or a file that has a second name (a hard link), whose other
-    /// name can be anywhere on the disk.
-    fn leads_away(&self) -> io::Result<bool> {
+    /// Whether, and how, it is something elsewhere on the disk as well.
+    fn leads_away(&self) -> io::Result<Option<Away>> {
         match tag_of(&self.0) {
             u32::MAX => Err(io::Error::other("what it is cannot be read")),
-            tag if tag & NAME_SURROGATE != 0 => Ok(true),
-            _ => Ok(!self.is_folder()? && self.info()?.nNumberOfLinks > 1),
+            tag if tag & NAME_SURROGATE != 0 => Ok(Some(Away::Link)),
+            _ if self.is_folder()? || self.info()?.nNumberOfLinks <= 1 => Ok(None),
+            _ => Ok(Some(Away::SecondName)),
         }
     }
 
@@ -649,7 +649,7 @@ pub fn read_user_file(path: &Path, max: u64) -> Option<Vec<u8>> {
     use std::os::windows::io::FromRawHandle as _;
     use windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ;
     let held = Held::open(path, FILE_GENERIC_READ, SHARE_ALL).ok()?;
-    if held.is_folder().ok()? || held.leads_away().ok()? {
+    if held.is_folder().ok()? || held.leads_away().ok()?.is_some() {
         return None;
     }
     let handle = std::mem::ManuallyDrop::new(held);
@@ -690,16 +690,28 @@ pub fn pin_dir(path: &Path) -> io::Result<Held> {
 }
 
 /// Removes a pinned folder and what is in it: emptied while the pin keeps it in place, then the folder itself (a link
-/// put there in the last moment goes as a link). Something in use does not keep the rest; the first such is the error.
-pub fn remove_pinned(path: &Path, pin: Held) -> io::Result<()> {
+/// put there in the last moment goes as a link). Something in use does not keep the rest; the first such is the error. The
+/// `marks`, which tell what the folder is, go when nothing else is left: until then the next run still knows it.
+pub fn remove_pinned(path: &Path, pin: Held, marks: &[&str]) -> io::Result<()> {
     let mut stays = None;
+    let mut last = Vec::new();
     for entry in std::fs::read_dir(path)? {
-        if let Err(e) = entry.and_then(|entry| remove_tree(&entry.path())) {
+        let gone = entry.and_then(|entry| {
+            if marks.iter().any(|mark| entry.file_name().eq_ignore_ascii_case(mark)) {
+                last.push(entry.path());
+                return Ok(());
+            }
+            remove_tree(&entry.path())
+        });
+        if let Err(e) = gone {
             stays.get_or_insert(e);
         }
     }
     if let Some(e) = stays {
         return Err(e);
+    }
+    for mark in last {
+        remove_tree(&mark)?;
     }
     drop(pin);
     remove_user_file(path).map(|_| ())
@@ -1153,12 +1165,21 @@ pub fn lock_folder(path: &Path) -> io::Result<()> {
     Held::open(path, TO_SECURE, SHARE_ALL)?.secure(folder::ADMIN_ONLY_SDDL)
 }
 
+/// What in a folder is something elsewhere on the disk as well.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Away {
+    /// A junction or a symbolic link.
+    Link,
+    /// A file with a second name (a hard link), which can be anywhere on the disk: what is done to it here is done there.
+    SecondName,
+}
+
 /// Gives everything in a locked folder that folder's permissions, from the top down (what `icacls /setowner` and `/reset`
 /// with `/T` are for; but those go through a junction, `/L` or not). Each thing is opened first and changed by that handle
 /// alone, once Windows has said that it is where its path says: nothing behind a link is touched, whenever the link was
-/// made. What leads somewhere else goes itself, and `gone` hears of it. So does an empty folder: a program that has it open
-/// from before could still turn it into a link.
-pub fn lock_tree(top: &Path, gone: &mut dyn FnMut(&Path)) -> io::Result<()> {
+/// made. A link goes itself. A file with a second name is left as it is. `away` hears of both. An empty folder goes too: a
+/// program that has it open from before could still turn it into a link.
+pub fn lock_tree(top: &Path, away: &mut dyn FnMut(&Path, Away)) -> io::Result<()> {
     for entry in std::fs::read_dir(top)? {
         let path = entry?.path();
         let named = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", path.display()));
@@ -1166,14 +1187,16 @@ pub fn lock_tree(top: &Path, gone: &mut dyn FnMut(&Path)) -> io::Result<()> {
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue, // gone since
             held => held.map_err(named)?,
         };
-        if held.leads_away().map_err(named)? {
+        if let Some(how) = held.leads_away().map_err(named)? {
             drop(held);
-            remove_user_file(&path).map_err(named)?;
-            gone(&path);
+            if how == Away::Link {
+                remove_user_file(&path).map_err(named)?;
+            }
+            away(&path, how);
         } else if held.is_folder().map_err(named)? {
             held.secure(folder::INHERITED_FOLDER_SDDL).map_err(named)?;
             drop(held);
-            lock_tree(&path, gone)?;
+            lock_tree(&path, away)?;
             if std::fs::read_dir(&path).map_err(named)?.next().is_none() {
                 remove_user_file(&path).map_err(named)?;
             }
@@ -1730,9 +1753,35 @@ mod tests {
         std::fs::create_dir(&theirs).unwrap();
         std::fs::write(theirs.join("save.dat"), "x").unwrap();
         junction(&kit.join("models"), &theirs);
-        remove_pinned(&kit, pin_dir(&kit).unwrap()).unwrap();
+        remove_pinned(&kit, pin_dir(&kit).unwrap(), &[]).unwrap();
         assert!(!kit.exists());
         assert!(theirs.join("save.dat").is_file());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// What tells the next run whose folder it is goes last, and stays while anything else does.
+    #[test]
+    fn a_folder_that_cannot_go_whole_keeps_its_marks() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let d = dir("marks");
+        let kit = d.join("KafkaTTS");
+        std::fs::create_dir_all(kit.join("venv")).unwrap();
+        for file in ["Kafka_SAPI.dll", "a.txt", "kit-version.txt", r"venv\in use.pyd"] {
+            std::fs::write(kit.join(file), "x").unwrap();
+        }
+        let in_use = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(kit.join(r"venv\in use.pyd"))
+            .unwrap();
+        let clear = || remove_pinned(&kit, pin_dir(&kit).unwrap(), &["kafka_sapi.dll", "kit-version.txt"]);
+        assert!(clear().is_err());
+        let mut left: Vec<String> = tree_sizes(&kit).into_iter().map(|(file, _)| file).collect();
+        left.sort();
+        assert_eq!(left, ["Kafka_SAPI.dll", "kit-version.txt", r"venv\in use.pyd"]);
+        drop(in_use);
+        clear().unwrap();
+        assert!(!kit.exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -1778,9 +1827,9 @@ mod tests {
         let before = (security(&theirs).unwrap(), security(&save).unwrap());
         assert!(!only_admins_change(&model.join("weights.bin")));
         lock_folder(&kit).unwrap();
-        let mut gone = Vec::new();
-        lock_tree(&kit, &mut |p| gone.push(p.to_path_buf())).unwrap();
-        gone.sort();
+        let mut away = Vec::new();
+        lock_tree(&kit, &mut |p, how| away.push((p.to_path_buf(), how))).unwrap();
+        away.sort_by_key(|(p, _)| p.clone());
         assert!(admin_only_acl(&kit), "{:?}", security(&kit));
         for inside in [
             &kit.join("models"),
@@ -1795,11 +1844,11 @@ mod tests {
                 security(inside)
             );
         }
-        let mut expected = vec![second.clone()];
-        expected.extend(linked.then_some(link.clone()));
-        expected.sort();
-        assert_eq!(gone, expected);
-        assert!(!second.exists() && reparse_tag(&link) == 0 && !kit.join("empty").exists());
+        let mut expected = Vec::new();
+        expected.extend(linked.then_some((link.clone(), Away::Link)));
+        expected.push((second.clone(), Away::SecondName));
+        assert_eq!(away, expected);
+        assert!(second.exists() && reparse_tag(&link) == 0 && !kit.join("empty").exists());
         assert_eq!((security(&theirs).unwrap(), security(&save).unwrap()), before);
         std::fs::remove_dir_all(&d).unwrap();
     }
