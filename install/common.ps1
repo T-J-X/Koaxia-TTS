@@ -1888,6 +1888,10 @@ function Clear-LockUnfinished([string]$Folder) {
     if (Test-LockUnfinished $Folder) { throw "could not clear '$(Get-LockingName $Folder)' in $SettingsKey" }
 }
 
+# The kit's own code at the top of an install folder and in its server\, by name (this kit's and earlier ones'):
+# Protect-InstallFolder names any other code it removes
+$KitCodeNames = @($AppExeName) + $LegacyAppExeNames + @('common.ps1', 'uninstall.ps1', 'test-voice.ps1', 'simulate-wow.ps1', 'doctor.ps1', 'tray-helper.ps1', 'helper-ui.ps1',
+    'Test Kafka Voice.cmd', 'Kafka Doctor.cmd', 'Uninstall.cmd', 'start-server.cmd', 'kafka_tray.py', 'kafka_server.py', 'kafkatts', 'requirements.txt', 'requirements-fast.txt', '__pycache__', 'engines-copying')
 $CodeExtensions = @('.exe', '.dll', '.com', '.scr', '.ps1', '.psm1', '.psd1', '.ps1xml', '.cmd', '.bat', '.vbs', '.js', '.wsf', '.hta', '.lnk', '.py', '.pyw', '.pyc', '.pyd', '.pth')
 
 function Protect-InstallFolder([string]$Folder) {
@@ -1943,6 +1947,8 @@ function Protect-InstallFolder([string]$Folder) {
     $code = @(Get-ChildItem -LiteralPath $full -File -Force | Where-Object { $_.Extension -in $CodeExtensions -and $_.Name -ne 'kafka_sapi.dll' }) +
         @(Get-ChildItem -LiteralPath (Join-Path $full 'server') -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin 'lexicon.txt', 'lexicon.default.txt', 'engines' })
     foreach ($item in $code) { if ($item.PSIsContainer) { Remove-KitTree $item.FullName } else { Remove-Item -LiteralPath $item.FullName -Force } }
+    $notOurs = @($code | Where-Object { $KitCodeNames -notcontains $_.Name } | ForEach-Object { $_.FullName })
+    if ($notOurs.Count) { Write-Warning "removed code that is not the kit's (anyone could change this folder until now): $($notOurs -join ', ')" }
     $enginesOff = @(Disable-AddedEngines $full)
     if ($enginesOff.Count) {
         Write-Warning ("voice engines kept but turned off: $($enginesOff -join ', ') in $(Join-Path $full 'server\engines'). Other people or programs " +
@@ -2297,7 +2303,7 @@ function Get-LostWith([string]$Old, [string]$New) {
             $rel = if ($at) { Join-Path $at $entry.Name } else { $entry.Name }
             $link = Test-LinkPath $entry.FullName
             if ($entry.PSIsContainer -and -not $link) { $todo.Push($rel); continue }
-            if ($rel -match '^(en_US-kafka-medium\.onnx|kafka_ref_)') { continue }
+            if ($rel -match '^(en_US-kafka-medium\.onnx(\.json)?|kafka_ref_(clean|short)\.(wav|txt))$') { continue }
             $here = Get-Item -LiteralPath (Join-Path $New $rel) -Force -ErrorAction SilentlyContinue
             if (-not $here) { return $entry.FullName }
             if (-not $link -and ($here.PSIsContainer -or $here.Length -ne $entry.Length)) { return $entry.FullName }

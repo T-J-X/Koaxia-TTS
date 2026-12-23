@@ -128,6 +128,25 @@ def test_what_an_earlier_update_left_behind_goes_only_when_nothing_is_lost_with_
     assert move.rindex("$notMoved += $lost") < move.index("if ($notMoved.Count)") < move.index("Remove-KitTree $src")
     lost = function(COMMON, "Get-LostWith")
     assert "catch { return $folder }" in lost and "$here.Length -ne $entry.Length" in lost  # unreadable or cut short counts too
+    # only the kit's own voice files do not count, each by its whole name: a clip of the player's may start like them
+    ours = re.compile(re.search(r"\$rel -match '([^']+)'", lost).group(1), re.IGNORECASE)
+    kit = [p.name for folder in ("refs", "piper") for p in (ROOT / folder).iterdir() if p.name != "README.md"]
+    assert len(kit) == 6 and all(ours.search(name) for name in kit), kit
+    for name in ("kafka_ref_mine.wav", "kafka_ref_clean.wav.bak", "kafka_ref_clean2.wav", "en_US-kafka-medium.onnx.old", "sub\\kafka_ref_clean.wav"):
+        assert not ours.search(name), name
+
+
+def test_code_that_goes_from_a_folder_anyone_could_change_is_named_unless_it_is_the_kits():
+    code = function(COMMON, "Protect-InstallFolder")
+    gone, named = code.index("foreach ($item in $code)"), code.index("Write-Warning \"removed code that is not the kit's")
+    assert gone < named and "$KitCodeNames -notcontains $_.Name" in code[gone:named]
+    names = COMMON[COMMON.index("$KitCodeNames = @("):COMMON.index("$CodeExtensions = @(")]
+    copied = INSTALL[INSTALL.index("Copy-Item -Path @('common.ps1'"):INSTALL.index("-Destination $InstallDir -Force")]
+    copied += INSTALL[INSTALL.index("Copy-Item (Join-Path $Kit 'server\\kafka_server.py')"):INSTALL.index("$lexicon = Join-Path $InstallDir")]
+    kit = re.findall(r"'(?:server\\)?([\w .-]+\.(?:ps1|cmd|py|txt)|kafkatts)'", copied)
+    assert len(set(kit)) >= 14
+    for name in kit:
+        assert f"'{name}'" in names, name
 
 
 def test_the_end_of_the_install_names_the_engines():

@@ -390,7 +390,7 @@ try {
     # one when something would be lost with it, and only then
     $left = Join-Path $fakePF 'KafkaTTS left behind'
     $extraModel = 'models\Extra-Engine--voice'
-    foreach ($case in @(@("a clip of the player's", 'refs\my_clip.wav'), @("lexicon edits", 'server\lexicon.txt'), @('the rest of a model that moved in part', "$extraModel\second.bin"),
+    foreach ($case in @(@("a clip of the player's", 'refs\my_clip.wav'), @("one of the player's named like the kit's", 'refs\kafka_ref_mine.wav'), @("lexicon edits", 'server\lexicon.txt'), @('the rest of a model that moved in part', "$extraModel\second.bin"),
                         @('a file of a model whose copy here is cut short', "$extraModel\weights.bin"), @('', 'refs\kafka_ref_clean.txt'))) {
         Write-Stub (Join-Path $left 'kit-version.txt') 'kit-v0.13.4 (abc1234)'
         Write-Stub (Join-Path $left 'server\lexicon.default.txt') "the kit's`n"

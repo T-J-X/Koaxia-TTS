@@ -565,10 +565,12 @@ try {
         Write-Stub (Join-Path $chosen 'server\argparse.py') 'planted'
         Write-Stub (Join-Path $chosen 'server\lexicon.txt') 'Arthas AR-thus'
         Write-Stub (Join-Path $chosen 'version.dll') 'planted'
+        Write-Stub (Join-Path $chosen 'doctor.ps1') "an earlier kit's"
+        $lockSaid = New-Object Collections.Generic.List[string]
         foreach ($stuck in (Join-Path $chosen 'venv\pyvenv.cfg'), (Join-Path $openEngine 'engine.json')) {
             $inUse = [IO.File]::Open($stuck, 'Open', 'Read', 'Read')
             $threw = ''
-            try { [void](Protect-InstallFolder $chosen) } catch { $threw = "$_" } finally { $inUse.Dispose() }
+            try { Protect-InstallFolder $chosen 3>&1 | ForEach-Object { $lockSaid.Add("$_") } } catch { $threw = "$_" } finally { $inUse.Dispose() }
             Check "Protect-InstallFolder: stops when $(Split-Path $stuck -Leaf) is in use, the folder locked and the voice engine whole" (
                 $threw -and (Test-AdminOnlyAcl $chosen) -and (Get-TreeText $openEngine) -eq $openBefore) $threw
         }
@@ -588,6 +590,12 @@ try {
         Check 'the end of the install says it is off' ((Get-AddedEnginesNote $chosen) -like 'kept but turned off: mine *') (Get-AddedEnginesNote $chosen)
         Check 'Protect-InstallFolder: code left there is gone, the lexicon stays' (-not (Test-Path -LiteralPath (Join-Path $chosen 'server\argparse.py')) -and
             -not (Test-Path -LiteralPath (Join-Path $chosen 'version.dll')) -and (Test-Path -LiteralPath (Join-Path $chosen 'server\lexicon.txt')))
+        if ($Engine -eq 'ps') {
+            $named = @($lockSaid | Where-Object { $_ -like "removed code that is not the kit's*" })
+            Check "Protect-InstallFolder: names the code it removed that is not the kit's, and only that" ($named.Count -eq 1 -and
+                $named[0].Contains((Join-Path $chosen 'version.dll')) -and $named[0].Contains((Join-Path $chosen 'server\argparse.py')) -and
+                -not $named[0].Contains('doctor.ps1')) ($lockSaid -join '; ')
+        }
         $lockedPaths += @($engineOff, (Join-Path $openEngine 'backend.py'))
     }
     $open = @(foreach ($p in $lockedPaths) {
