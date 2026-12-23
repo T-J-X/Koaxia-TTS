@@ -67,10 +67,10 @@ jobs:
         run: |
           $exe = 'app\target\release\true_kafka_tts.exe'
           $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path $exe)))
-          foreach ($name in 'KAFKA_APP_TEST_', 'remote-debugging') {
+          foreach ($name in 'KAFKA_APP_TEST_', 'KAFKA_TTS_TEST_', 'remote-debugging') {
             if ($text.IndexOf($name, [StringComparison]::Ordinal) -ge 0) { throw "the release exe contains $name" }
           }
-          'no KAFKA_APP_TEST_ variables and no remote debugging in the release exe'
+          'no KAFKA_APP_TEST_ or KAFKA_TTS_TEST_ variables and no remote debugging in the release exe'
       - name: Name the exe
         shell: powershell
         run: |

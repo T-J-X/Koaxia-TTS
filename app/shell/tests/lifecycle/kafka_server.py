@@ -76,6 +76,7 @@ def main() -> None:
         "prefix": sys.prefix,
         "base_prefix": sys.base_prefix,
         "executable": sys.executable,
+        "supervisor": os.environ.get("KAFKA_TTS_SUPERVISOR"),  # "python" when the Rust one has just failed
     }
     tmp = args.info + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:

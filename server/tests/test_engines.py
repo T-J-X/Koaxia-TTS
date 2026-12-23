@@ -275,10 +275,14 @@ def test_the_gpt_sovits_worked_example_in_the_guide_runs(tmp_path):
             self.wfile.write(buf.getvalue())
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Tts)
-    module.PORT = server.server_address[1] + 1 if server.server_address[1] < 65535 else 1  # nothing there yet
     backend = cls(str(engine.weights), ref_audio="refs/primary.wav", ref_text="Its transcript.")
-    with pytest.raises(RuntimeError, match="no GPT-SoVITS api_v2 server"):
-        backend.load()
+    # Nothing there yet: a port that is held and not listened on. The next number after the server's is no such port:
+    # Windows hands them out in turn, so the connection that is to fail gets it for its own end, and reaches itself.
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        module.PORT = held.getsockname()[1]
+        with pytest.raises(RuntimeError, match="no GPT-SoVITS api_v2 server"):
+            backend.load()
     module.PORT = server.server_address[1]
     threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     try:

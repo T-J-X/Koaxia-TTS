@@ -11,6 +11,8 @@ $Clsid = '{fb2427b7-6214-4ca4-8b52-aaf531bd0ae1}'
 $ClassKey = "HKLM:\SOFTWARE\Classes\CLSID\$Clsid"
 $TokenKey = 'HKLM:\SOFTWARE\Microsoft\Speech\Voices\Tokens\KafkaTTS_Smoke'
 $VoiceName = 'Kafka Smoke Test'
+# The TTS server's pipe for this user: each account on a PC has its own (owner::my_pipe_name in the bridge).
+$PipeName = "KafkaTTS-$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)"
 $env:KAFKA_TTS_LOG_DIR = $Work   # the DLL logs here (it runs in this process)
 $failures = @()
 

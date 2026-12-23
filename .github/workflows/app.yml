@@ -84,7 +84,7 @@ jobs:
           NUMBA_CACHE_DIR: ${{ runner.temp }}/numba
         run: |
           pip install numpy scipy psutil "piper-tts==1.9.0"
-          python -m pytest -q -rs tests/test_supervisor.py tests/test_guard.py tests/test_memory.py tests/test_hardware_hf.py tests/test_models.py tests/test_launch.py tests/test_httpd.py tests/test_textnorm.py
+          python -m pytest -q -rs tests/test_supervisor.py tests/test_guard.py tests/test_memory.py tests/test_hardware_hf.py tests/test_models.py tests/test_launch.py tests/test_httpd.py tests/test_textnorm.py tests/test_engines.py
       - name: Playwright and Chromium
         run: |
           npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright@1.63.0
@@ -175,7 +175,7 @@ jobs:
           foreach ($name in 'KAFKA_APP_TEST_', 'KAFKA_TTS_TEST_', 'remote-debugging') {
             if ($text.IndexOf($name, [StringComparison]::Ordinal) -ge 0) { throw "the release exe contains $name" }
           }
-          'no KAFKA_APP_TEST_ variables and no remote debugging in the release exe'
+          'no KAFKA_APP_TEST_ or KAFKA_TTS_TEST_ variables and no remote debugging in the release exe'
       - name: Name the exe
         shell: powershell
         run: |
@@ -228,7 +228,7 @@ jobs:
         run: |
           pip install pytest numpy scipy psutil "piper-tts==1.9.0"
           $env:KAFKA_TTS_RUST_SUPERVISOR = (Resolve-Path '..\app\target\release\true_kafka_tts.exe').Path
-          python -m pytest -q -rs tests/test_supervisor.py tests/test_guard.py tests/test_memory.py tests/test_hardware_hf.py tests/test_models.py tests/test_launch.py tests/test_httpd.py tests/test_textnorm.py tests/test_pipe.py
+          python -m pytest -q -rs tests/test_supervisor.py tests/test_guard.py tests/test_memory.py tests/test_hardware_hf.py tests/test_models.py tests/test_launch.py tests/test_httpd.py tests/test_textnorm.py tests/test_engines.py tests/test_pipe.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # After the step above: it installs the server's Python packages. Windows PowerShell 5.1, as players have it.
       - name: Pipe mode end to end (the DLL the kit ships and the exe players get, over the real pipe, by the real settings)
