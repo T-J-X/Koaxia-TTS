@@ -588,6 +588,7 @@ function Invoke-Setup([string]$Source, [string]$Name, [string]$Publisher, [strin
         $file = Join-Path $dir $Name
         if ($Source -match '^https://') {
             Write-Host "  downloading $Source"
+            $ProgressPreference = 'SilentlyContinue'   # its progress bar makes a download many times slower in 5.1
             [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
             Invoke-WebRequest -Uri $Source -OutFile $file -UseBasicParsing -TimeoutSec 600
         } else {
