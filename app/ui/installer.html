@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Koaxia TTS Setup</title>
+<link rel="icon" href="assets/kafka_app.ico">
+<link rel="preload" href="assets/fonts/Sora-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/Geist-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/Geist-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/GeistMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/kit.css">
+<link rel="stylesheet" href="css/frame.css">
+<link rel="stylesheet" href="css/stage.css">
+<link rel="stylesheet" href="css/installer.css">
+<script type="module" src="js/installer.js"></script>
+</head>
+<!-- The installer's window (docs/REDESIGN.md, section 12; host: app/shell/src/setup.rs). It runs as the player, never as
+     administrator: js/installer.js shows what the host reads of the installer's progress, as text. -->
+<body data-screen="">
+<div class="window shell" id="window">
+  <div class="stage" id="stage" aria-hidden="true"></div>
+  <div class="edge" aria-hidden="true"></div>
+
+  <main class="setup-card" id="card">
+    <i class="seams" aria-hidden="true"></i>
+    <div class="setup-brand">
+      <p class="logo-pill">
+        <img class="logo-lockup" src="assets/koaxia_lockup.svg" alt="Koaxia">
+        <span class="logo-tts" aria-hidden="true">TTS</span>
+        <span class="holo" id="version"></span>
+      </p>
+      <p class="setup-tagline">Voices for World of Warcraft &#x00B7; built by <a href="https://github.com/T-J-X/True-Kafka-TTS" data-open="project">TJX</a></p>
+    </div>
+
+    <h1 class="setup-title" id="title" tabindex="-1">Koaxia TTS</h1>
+    <!-- What the screen says, read out once as it changes. -->
+    <div class="setup-said" id="said" role="status" aria-live="polite">
+      <p class="setup-line" id="line"></p>
+      <p class="setup-more" id="more"></p>
+      <ul class="setup-notes" id="notes"></ul>
+    </div>
+
+    <!-- Setup: this PC, and the three questions. -->
+    <form class="setup-form" id="form" hidden>
+      <ul class="probes" id="probes" aria-label="This PC"></ul>
+      <label class="set-label" for="name">Your name</label>
+      <input class="field" id="name" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Your name" aria-describedby="name-hint">
+      <p class="set-hint" id="name-hint">Kafka greets you by name. Leave it empty and she says Hi there.</p>
+      <div class="folder" id="folder">
+        <p class="folder-line"><span class="folder-word">Install folder:</span> <span class="folder-path" id="folder-path"></span></p>
+        <button type="button" class="btn btn-sm btn-quiet" id="change" aria-describedby="folder-path">Change</button>
+      </div>
+      <p class="folder-why" id="folder-why" role="status" aria-live="polite"></p>
+      <div class="folder-drives" id="drives" role="group" aria-label="Drives with enough room"></div>
+      <label class="tick"><input type="checkbox" id="start"> <span>Start with Windows (in the tray)</span></label>
+      <div class="setup-actions">
+        <button type="submit" class="btn btn-primary btn-big" id="install"><span>Install</span></button>
+      </div>
+    </form>
+
+    <!-- Installing: the seven steps, the bar and the log. -->
+    <section class="run" id="run" aria-label="Progress" hidden>
+      <ol class="steps" id="steps"></ol>
+      <div class="liquid big" id="bar" role="progressbar" aria-label="Install" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <i aria-hidden="true"></i>
+        <span class="bar-word" id="bar-word"></span>
+        <span class="bar-percent" id="bar-percent" aria-hidden="true"></span>
+      </div>
+      <p class="run-step"><span id="run-step"></span><span class="run-time" id="run-time"></span></p>
+      <p class="sr-only" id="step-said" role="status" aria-live="polite"></p>
+    </section>
+
+    <div class="setup-actions" id="actions" hidden>
+      <button type="button" class="btn btn-primary" id="open-app"><span>Open Koaxia TTS</span></button>
+      <button type="button" class="btn btn-primary" id="retry"><span>Try again</span></button>
+      <button type="button" class="btn btn-ghost" id="cancel"><span>Cancel</span></button>
+      <button type="button" class="btn btn-ghost" id="finish"><span>Finish</span></button>
+      <button type="button" class="btn btn-quiet" id="show-log" aria-expanded="false" aria-controls="log-box">Show log</button>
+    </div>
+
+    <section class="log-box" id="log-box" aria-label="The installer's log" hidden>
+      <pre class="log" id="log" tabindex="0"></pre>
+      <button type="button" class="btn btn-sm btn-quiet" id="open-log">Open the log file</button>
+    </section>
+  </main>
+
+  <div class="drag-bar" id="drag-bar" role="banner" aria-label="Window" data-tauri-drag-region>
+    <span class="setup-word" data-tauri-drag-region>Setup</span>
+    <div class="window-buttons">
+      <button type="button" class="icon-btn icon-btn-quiet" id="btn-minimize" aria-label="Minimize" title="Minimize">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><rect x="0" y="4.25" width="10" height="1.5" rx="0.75" fill="currentColor"/></svg>
+      </button>
+      <button type="button" class="icon-btn icon-btn-quiet icon-btn-close" id="btn-close" aria-label="Close" title="Close (Alt+F4)">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1,1 L9,9 M9,1 L1,9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <a class="tjx-badge" id="tjx-badge" href="https://github.com/T-J-X/True-Kafka-TTS" data-open="project" aria-label="By TJX: open the project on GitHub" title="Open github.com/T-J-X/True-Kafka-TTS">
+    <span class="by" aria-hidden="true">BY</span>
+    <span class="tjx-logo" aria-hidden="true">
+      <img class="tjx-cyan" src="assets/tjx_logo_cyan.png" alt="">
+      <img class="tjx-mag" src="assets/tjx_logo_mag.png" alt="">
+      <img class="tjx-base" src="assets/tjx_logo.png" alt="">
+      <img class="tjx-tear" src="assets/tjx_logo.png" alt="">
+    </span>
+  </a>
+</div>
+
+<!-- Close while it installs asks first. -->
+<dialog class="ask" id="ask" aria-labelledby="ask-title" aria-describedby="ask-text">
+  <h2 class="ask-title" id="ask-title">Close this window?</h2>
+  <p class="ask-text" id="ask-text">Koaxia TTS is still installing. It carries on if you close this window.</p>
+  <div class="ask-actions">
+    <button type="button" class="btn btn-quiet" id="ask-close">Close the window</button>
+    <button type="button" class="btn btn-primary" id="ask-stay" autofocus><span>Keep it open</span></button>
+  </div>
+</dialog>
+</body>
+</html>

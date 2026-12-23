@@ -281,7 +281,7 @@ impl Session {
 fn bar(r: &Reading, percent: f64, now_ms: u64) -> Bar {
     let long = matches!(r.step, Step::Test) || (r.step == Step::Python && !r.kept);
     Bar {
-        percent,
+        percent: (percent * 10.0).round() / 10.0,
         step: r.step.number(),
         doing: r.step.doing(r.kept),
         seconds: long.then(|| r.seconds(now_ms) as u64),
