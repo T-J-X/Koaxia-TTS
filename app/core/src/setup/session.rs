@@ -193,7 +193,7 @@ impl Session {
                 ..match r.state {
                     State::Game => View {
                         more: "The install goes on by itself when the game has closed.",
-                        can_cancel: !self.cancelling,
+                        can_cancel: r.can_cancel() && !self.cancelling,
                         ..plain(
                             Screen::Game,
                             "World of Warcraft is running",
@@ -201,8 +201,8 @@ impl Session {
                         )
                     },
                     State::Working => View {
-                        can_cancel: !r.changed && !self.cancelling,
-                        more: if self.cancelling && !r.changed {
+                        can_cancel: r.can_cancel() && !self.cancelling,
+                        more: if self.cancelling && r.can_cancel() {
                             "Cancelling..."
                         } else if r.step == Step::Test {
                             "This takes 1 to 8 minutes the first time. Then she speaks: turn your speakers up."
@@ -277,6 +277,17 @@ impl Session {
                     Screen::Stopped,
                     "Another install is running",
                     "Let that one finish, then press Try again.",
+                )
+            },
+            // Nobody told how it ended: an installer this window did not start, whose last word never came
+            Phase::Gone(None) => View {
+                bar,
+                can_retry: true,
+                has_log: last.is_some(),
+                ..plain(
+                    Screen::Stopped,
+                    "The install has ended",
+                    "Setup could not see how it went. If Koaxia TTS opens, it worked. If not, press Try again.",
                 )
             },
             Phase::Gone(_) => View {
@@ -412,6 +423,19 @@ mod tests {
     }
 
     #[test]
+    fn an_installer_that_cannot_hear_a_cancel_offers_none() {
+        let mut r = Report::new(RUN, false, T0);
+        r.cannot_cancel();
+        let mut s = after(&r, "deaf");
+        assert!(!s.view(T0).can_cancel);
+        // Pressed before its first word: the window does not promise what will not happen
+        s.cancel();
+        assert_eq!(s.view(T0).more, "");
+        r.game(true, T0);
+        assert!(!after(&r, "deaf-game").view(T0).can_cancel);
+    }
+
+    #[test]
     fn it_waits_for_the_game() {
         let mut r = Report::new(RUN, false, T0);
         r.game(true, T0);
@@ -495,6 +519,11 @@ mod tests {
             );
             assert!(s.is_over());
         }
+        // Nobody knows how that one ended, so the window does not say that it failed
+        let mut s = Session::watching(RUN, T0);
+        s.gone(None);
+        let v = s.view(T0);
+        assert!(v.title == "The install has ended" && v.can_retry);
         // Another installer had the PC first
         let mut s = Session::watching(RUN, T0);
         s.gone(Some(EXIT_BUSY));

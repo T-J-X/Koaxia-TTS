@@ -263,6 +263,17 @@
       "screen": "game",
       "title": "World of Warcraft is running"
     },
+    "lost": {
+      "bar": null,
+      "can_cancel": false,
+      "can_retry": true,
+      "has_log": false,
+      "line": "Setup could not see how it went. If Koaxia TTS opens, it worked. If not, press Try again.",
+      "more": "",
+      "notes": [],
+      "screen": "stopped",
+      "title": "The install has ended"
+    },
     "no-room": {
       "bar": {
         "doing": "Checking this PC",
