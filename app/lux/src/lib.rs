@@ -11,6 +11,7 @@
 //! The hook for the supervisor: [`LuxEngine::load_with_text`] once (and drop it to unload), then
 //! [`LuxEngine::say`] per line, which returns 24 kHz mono `f32` samples; [`onnx_status`] for `GET /models`.
 
+pub mod card;
 pub mod clauses;
 pub mod config;
 pub mod dsp;
@@ -20,6 +21,7 @@ pub mod phonemize;
 pub mod solver;
 pub mod tokens;
 
+pub use card::Card;
 pub use config::{LuxConfig, OnnxStatus, onnx_status};
 pub use engine::{Device, EngineOptions, LuxEngine, Provider, Synthesis};
 pub use phonemize::{Phonemizer, ProcessPhonemizer};
@@ -37,6 +39,10 @@ pub enum Error {
     Runtime(String),
     /// The phonemizer process failed.
     Phonemizer(String),
+    /// The line has no word in it that this voice can say.
+    NothingToSay,
+    /// The line was told to stop before it was done.
+    Stopped,
 }
 
 impl fmt::Display for Error {
@@ -46,6 +52,8 @@ impl fmt::Display for Error {
             Error::Format(m) => write!(f, "{m}"),
             Error::Runtime(m) => write!(f, "ONNX Runtime: {m}"),
             Error::Phonemizer(m) => write!(f, "phonemizer: {m}"),
+            Error::NothingToSay => write!(f, "nothing to say in this line"),
+            Error::Stopped => write!(f, "stopped"),
         }
     }
 }
