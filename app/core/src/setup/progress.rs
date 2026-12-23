@@ -499,6 +499,15 @@ fn read_small(path: &Path) -> Option<String> {
     (text.len() as u64 <= MAX_FILE_BYTES).then_some(text)
 }
 
+/// The most lines of the log the window shows.
+const LOG_LINES: usize = 200;
+
+/// The end of a log as its lines, each as short as [`one_line`] keeps it. `cut`: it starts part way into a line.
+pub fn log_lines(text: &str, cut: bool) -> Vec<String> {
+    let lines: Vec<String> = text.lines().skip(usize::from(cut)).filter_map(one_line).collect();
+    lines[lines.len().saturating_sub(LOG_LINES)..].to_vec()
+}
+
 /// Text from a file as one short line: runs of spaces and line ends as one space, and nothing that is not seen (control
 /// characters, and the ones that turn the reading direction round).
 pub fn one_line(text: &str) -> Option<String> {
@@ -772,5 +781,18 @@ mod tests {
             assert!(!is_run(bad), "{bad}");
         }
         assert_eq!(cancel_event(RUN), r"Local\KafkaTTS-Setup-Cancel-abc12345");
+    }
+
+    #[test]
+    fn the_end_of_the_log() {
+        assert_eq!(
+            log_lines("ne 1\r\n\r\n  line   2\r\nline 3", true),
+            ["line 2", "line 3"]
+        );
+        assert_eq!(log_lines("line 1\nline 2", false), ["line 1", "line 2"]);
+        let long: String = (0..500).map(|i| format!("line {i}\n")).collect();
+        let end = log_lines(&long, false);
+        assert_eq!((end.len(), end[0].as_str()), (LOG_LINES, "line 300"));
+        assert!(log_lines("", true).is_empty());
     }
 }

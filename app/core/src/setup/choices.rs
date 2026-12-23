@@ -100,6 +100,12 @@ pub fn install_params(kit: &str, fast: bool, run: &str, answers: Option<&Answers
     line
 }
 
+/// The installer's arguments without a window: it opens a console and asks there, as when it is started by hand.
+pub fn console_params(kit: &str, fast: bool) -> String {
+    let fast = if fast { " --fast-update" } else { "" };
+    format!("{INSTALL_ARG} --kit {}{fast}", quoted(kit))
+}
+
 /// A value in quotes that it cannot get out of: no quote in it, and no `\` at its end, which would keep the closing one
 /// from closing. The installer's own [`clean_arg`] leaves the same.
 fn quoted(value: &str) -> String {
@@ -180,6 +186,7 @@ pub fn drives_with_room(drives: &[(String, u64)], need_gb: u64) -> Vec<Drive> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::install::options::Command;
 
     const RUN: &str = "abc12345";
 
@@ -275,6 +282,16 @@ mod tests {
             assert_eq!(l.len(), 11, "{l:?}");
             assert!(l[7].starts_with(r"D:\x"));
         }
+    }
+
+    #[test]
+    fn without_a_window_the_console_installer_runs() {
+        let l = cut(&console_params(r"C:\Kits & co\kit\", true));
+        let Ok(Some(Command::Install(o))) = crate::install::options::parse(&l) else {
+            panic!("{l:?}")
+        };
+        assert!(o.kit == r"C:\Kits & co\kit" && o.skip_python && !o.unattended, "{o:?}");
+        assert_eq!(cut(&console_params("k", false)), ["--install", "--kit", "k"]);
     }
 
     #[test]
