@@ -337,7 +337,7 @@ fn without_port(e: &std::io::Error, held: bool, mine: bool, transport: Transport
     let over_the_pipe = transport == Transport::Pipe && !mine;
     // Windows says the same (10013) of a port it keeps for itself and of one that another account holds alone
     let why = if e.raw_os_error() == Some(10013) && !held {
-        "Windows has reserved the port (Hyper-V, WSL or Docker): see netsh interface ipv4 show excludedportrange protocol=tcp, and reinstall with another -Port"
+        "Windows has reserved the port (Hyper-V, WSL or Docker): see netsh interface ipv4 show excludedportrange protocol=tcp, and install again with another port (install\\Install.cmd -Port 41730 in the kit)"
     } else if over_the_pipe {
         "another account has it"
     } else {

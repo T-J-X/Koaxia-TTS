@@ -550,7 +550,7 @@ impl Worker {
                         .map(Json::py_str)
                         .or_else(|| st.last_cause.clone());
                     let error = format!(
-                        "{}the Qwen3-TTS process stopped (exit code {code})",
+                        "{}the voice model's process stopped (exit code {code})",
                         why.map(|w| format!("{w}; ")).unwrap_or_default()
                     );
                     self.log.warning(&format!(
