@@ -90,7 +90,9 @@ fn views() -> Value {
     });
     m.at("full-kit", 2, |r| r.stopped("", true));
     m.at("done", 0, |r| r.done(&[]));
-    m.at("done-notes", 0, |r| r.done(&[Note::NotReady, Note::Restart]));
+    m.at("done-notes", 0, |r| {
+        r.done(&[Note::NotReady, Note::Restart, Note::FilesKept])
+    });
     let _ = std::fs::remove_dir_all(dir);
     Value::Object(m.views)
 }
