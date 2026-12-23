@@ -103,9 +103,10 @@ An install, an update and an uninstall take away only what a kit put there. `ins
 stopped install leaves it (`X.new`, `X.copying`, `kafka_sapi.new.dll`, `removed-<n>-<n>.exe`). A clip, a Piper voice and the
 voice model it tells by content as well (`ours::kit_content`: size and SHA-256), because players put their own in the place
 of the kit's, by the same name. The voice model is 4 GB, so it is read only where one may go that is the player's
-(`ours::kit_model` goes by its size). The names and contents are the ones in common.ps1, which goes by the model's size
-alone, and a unit test holds the two against each other. Everything else in an install folder is the player's or another
-program's:
+(`ours::kit_model` goes by its size). A copy of the kit's that was stopped has that size too, and ends in zeros
+(`ours::half_model`): it is nobody's own, and no installed voice model either. The names and contents are the ones in
+common.ps1, which goes by the model's size alone, and a unit test holds the two against each other. Everything else in an
+install folder is the player's or another program's:
 
 - **Choosing a folder.** One with anything else in it than an install keeps is refused, in Program Files too
   (`folder::install_folder_problem`), unless a kit is in it already, it is the registered one, or it has the kit's own name.
