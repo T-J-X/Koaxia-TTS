@@ -16,9 +16,9 @@ use windows::Win32::Security::Cryptography::{
     CertOpenStore, PKCS_7_ASN_ENCODING, X509_ASN_ENCODING,
 };
 use windows::Win32::Security::WinTrust::{
-    WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO,
-    WTD_CACHE_ONLY_URL_RETRIEVAL, WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY,
-    WTD_UI_NONE, WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WinVerifyTrust,
+    WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_DATA_PROVIDER_FLAGS,
+    WINTRUST_FILE_INFO, WTD_CACHE_ONLY_URL_RETRIEVAL, WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTD_STATEACTION_CLOSE,
+    WTD_STATEACTION_VERIFY, WTD_UI_NONE, WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WinVerifyTrust,
 };
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
@@ -89,6 +89,16 @@ fn engine() -> EngineFacts {
 /// The file's embedded Authenticode signature, as `Get-AuthenticodeSignature` checks it (no revocation
 /// check and nothing fetched from the network), and the certificate that signed it.
 pub fn signature(path: &Path) -> SignatureFacts {
+    signature_with(path, WTD_CACHE_ONLY_URL_RETRIEVAL)
+}
+
+/// The same for a file from the internet. Windows may fetch a root certificate it trusts but has not needed on this PC
+/// yet: without that, a genuine setup would read as signed by nobody it knows.
+pub fn signature_of_download(path: &Path) -> SignatureFacts {
+    signature_with(path, WINTRUST_DATA_PROVIDER_FLAGS::default())
+}
+
+fn signature_with(path: &Path, flags: WINTRUST_DATA_PROVIDER_FLAGS) -> SignatureFacts {
     let wide = HSTRING::from(path.as_os_str());
     let mut file = WINTRUST_FILE_INFO {
         cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
@@ -102,7 +112,7 @@ pub fn signature(path: &Path) -> SignatureFacts {
         dwUnionChoice: WTD_CHOICE_FILE,
         Anonymous: WINTRUST_DATA_0 { pFile: &mut file },
         dwStateAction: WTD_STATEACTION_VERIFY,
-        dwProvFlags: WTD_CACHE_ONLY_URL_RETRIEVAL,
+        dwProvFlags: flags,
         ..Default::default()
     };
     let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;

@@ -183,7 +183,7 @@ pub fn reparse_tag(path: &Path) -> u32 {
     } else {
         &text
     };
-    let wide = crate::win::wide(trimmed);
+    let wide = wide_path(Path::new(trimmed));
     // SAFETY: a handle opened for attributes only, closed by OwnedHandle; the structures are sized correctly.
     unsafe {
         let h = CreateFileW(
@@ -302,8 +302,13 @@ pub fn long_path(path: &Path) -> PathBuf {
     }
 }
 
+/// A path for a Windows call. A long one gets the `\\?\` form: a plain one of 260 characters or more is "not found",
+/// which would read as nothing there.
 fn wide_path(path: &Path) -> Vec<u16> {
-    path.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
+    let plain = path.as_os_str().encode_wide();
+    let long = plain.clone().count() >= 248 && !path.to_string_lossy().starts_with('\\') && path.is_absolute();
+    let prefix = if long { r"\\?\" } else { "" };
+    prefix.encode_utf16().chain(plain).chain(std::iter::once(0)).collect()
 }
 
 /// Where an open file or folder really is, as Windows names it.
@@ -1082,6 +1087,28 @@ mod tests {
         drop(pin);
         std::fs::rename(&kit, games.join("aside")).unwrap();
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Deeper than 260 characters a plain path is "not found": a link there must still be seen.
+    #[test]
+    fn a_link_deep_down_is_found() {
+        let d = dir("deep");
+        let mut deep = d.clone();
+        for _ in 0..12 {
+            deep.push("a-folder-with-a-long-name");
+        }
+        std::fs::create_dir_all(&deep).unwrap();
+        assert!(deep.as_os_str().len() > 260);
+        assert_eq!(reparse_tag(&deep), 0);
+        assert!(links_inside(&d, &[]).is_empty());
+        let near = d.join("link");
+        if junction(&near, &d.join("a-folder-with-a-long-name")) {
+            // (mklink takes no path that long: a junction near the top, moved down)
+            std::fs::rename(&near, deep.join("link")).unwrap();
+            assert!(is_link(&deep.join("link")));
+            assert_eq!(links_inside(&d, &[]).len(), 1);
+        }
+        remove_tree(&d).unwrap();
     }
 
     #[test]

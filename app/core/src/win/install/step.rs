@@ -145,6 +145,18 @@ fn one(step: &str, a: &[String]) -> Result<String, String> {
         }
         "remove-certificates" => Ok(sign::remove_certificates().to_string()),
         "clean-player-name" => Ok(crate::health::clean_player_name(need(a, "--name")?)),
+        "engines-note" => Ok(steps::engines_note(Path::new(need(a, "--install-dir")?)).unwrap_or_default()),
+        "added-engines" => {
+            let e = steps::engines(Path::new(need(a, "--install-dir")?));
+            Ok(e.kept.into_iter().chain(e.off).collect::<Vec<_>>().join(";"))
+        }
+        "save-other-voice" => steps::save_other_voice(need(a, "--token-key")?)
+            .map(Option::unwrap_or_default)
+            .map_err(|e| e.to_string()),
+        "voice-can-speak" => Ok(tf(steps::voice_can_speak(need(a, "--token")?))),
+        "lost-voice-note" => Ok(steps::lost_voice_note(need(a, "--token-key")?)
+            .unwrap_or_default()
+            .into()),
         // The app's half of Download update: from the installed exe, as administrator already (a CI runner asks nothing)
         "can-update" => Ok(tf(fetch::updater().is_some())),
         "start-update" => io(fetch::start(Channel::parse(arg(a, "--channel")))),

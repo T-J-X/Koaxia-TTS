@@ -648,6 +648,67 @@ pub fn gave_up(health: &serde_json::Value) -> bool {
     !again || starts.unwrap_or(0) >= 3
 }
 
+/// The engine file of another voice's COM class (`InprocServer32`) when it names one by its full path on a drive:
+/// whether that is there says whether the voice can still speak (`Test-VoiceEngine`). `None` when it cannot tell (a
+/// bare name Windows looks up).
+pub fn engine_file(inproc_server: &str) -> Option<&str> {
+    let file = inproc_server.trim_matches(['"', ' ']);
+    let drive = file.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && file.get(1..3) == Some(r":\");
+    drive.then_some(file)
+}
+
+/// Whether a text is a COM class id (`{8-4-4-4-12}`).
+pub fn is_clsid(text: &str) -> bool {
+    let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
+    text.strip_prefix('{')
+        .and_then(|t| t.strip_suffix('}'))
+        .is_some_and(|t| {
+            let parts: Vec<&str> = t.split('-').collect();
+            parts.len() == 5 && parts.iter().zip([8, 4, 4, 4, 12]).all(|(p, n)| hex(p, n))
+        })
+}
+
+/// `Get-LostVoiceNote`: how to get the voicepack's own Kafka back when no copy of it is kept (`kept`: one that can still
+/// speak) though the voicepack is on this PC. Kits 0.12.3 to 0.13.4 lost the copy on an update. `voices`: every
+/// voice's token key, name and CLSID.
+pub fn lost_voice_note(token_key: &str, kept: bool, voices: &[(String, String, String)]) -> Option<&'static str> {
+    let theirs = |(key, name, clsid): &&(String, String, String)| {
+        let starts = |text: &str, with: &str| text.get(..with.len()).is_some_and(|t| t.eq_ignore_ascii_case(with));
+        (starts(key, "SpokenPlayers_") || starts(name, "Spoken Players "))
+            && !clsid.is_empty()
+            && !clsid.eq_ignore_ascii_case(super::names::CLSID)
+    };
+    (token_key == "SpokenPlayers_kafka" && !kept && voices.iter().any(|v| theirs(&v))).then_some(
+        "the voicepack's own Kafka is not on this PC any more (an earlier update could lose it). To have it back as the backup voice, run the voicepack's setup, then install Koaxia TTS again",
+    )
+}
+
+/// `Get-AddedEnginesNote`: what became of the voice engines the player added, for the end of the install (`None`:
+/// there are none). `left`: the ones that stayed in an earlier install folder, by path.
+pub fn engines_note(kept: &[String], off: &[String], left: &[String]) -> Option<String> {
+    let mut parts = Vec::new();
+    if !kept.is_empty() {
+        parts.push(format!("kept {}", kept.join(", ")));
+    }
+    if !off.is_empty() {
+        parts.push(format!(
+            "kept but turned off: {} (to use it, look through its files, then rename engine.json.off in it to engine.json)",
+            off.join(", ")
+        ));
+    }
+    if !left.is_empty() {
+        parts.push(format!("not moved: {} (the log says why)", left.join(", ")));
+    }
+    (!parts.is_empty()).then(|| parts.join("; "))
+}
+
+/// Whether an `engine.json` names a file in the folder `from` (`Write-EnginesOldPathNote`): its weights, say, by a full
+/// path that no longer holds once the install has moved.
+pub fn names_folder(engine_json: &str, from: &str) -> bool {
+    let plain = engine_json.replace(r"\\", r"\").replace('/', r"\").to_lowercase();
+    plain.contains(&format!(r"{}\", from.trim_end_matches('\\').to_lowercase()))
+}
+
 /// The free space an install needs on its disk, in GB, when the voice models are there already.
 pub const UPDATE_NEEDS_GB: u64 = 7;
 
@@ -1014,6 +1075,88 @@ mod tests {
         assert_eq!(role(r"C:\k\true_kafka_tts.exe --server"), Role::Server);
         assert_eq!(role(r"C:\k\true_kafka_tts.exe"), Role::App);
         assert_eq!(role(""), Role::App);
+    }
+
+    #[test]
+    fn what_became_of_the_engines_added_by_hand() {
+        let v = |names: &[&str]| names.iter().map(|n| (*n).to_string()).collect::<Vec<_>>();
+        assert_eq!(engines_note(&[], &[], &[]), None);
+        assert_eq!(
+            engines_note(&v(&["linked", "sovits", "tone"]), &[], &[]).unwrap(),
+            "kept linked, sovits, tone"
+        );
+        let off = engines_note(&[], &v(&["mine"]), &[]).unwrap();
+        assert!(
+            off.starts_with("kept but turned off: mine (to use it, look through its files"),
+            "{off}"
+        );
+        let all = engines_note(&v(&["a"]), &v(&["b"]), &v(&[r"C:\Old\server\engines\c"])).unwrap();
+        assert!(all.contains("; not moved: C:\\Old\\server\\engines\\c"), "{all}");
+        let json = r#"{"id": "sovits", "weights": "C:\\Program Files\\KafkaTTS\\server\\engines\\sovits\\v2.ckpt"}"#;
+        assert!(names_folder(json, r"C:\Program Files\KafkaTTS"));
+        assert!(names_folder(
+            r#"{"weights": "c:/program files/kafkatts/x"}"#,
+            r"C:\Program Files\KafkaTTS\"
+        ));
+        assert!(!names_folder(
+            r#"{"weights": "weights/v2.ckpt"}"#,
+            r"C:\Program Files\KafkaTTS"
+        ));
+        assert!(!names_folder(json, r"C:\Program Files\Kafka"));
+    }
+
+    #[test]
+    fn another_engines_voice() {
+        assert!(is_clsid("{0c4a3a5e-52a1-4b1e-9d1c-6f7a5e1b2c30}") && is_clsid(crate::install::names::CLSID));
+        for bad in [
+            "",
+            "{}",
+            "0c4a3a5e-52a1-4b1e-9d1c-6f7a5e1b2c30",
+            r"{..\..\x}",
+            "{0c4a3a5e-52a1-4b1e-9d1c-6f7a5e1b2c3}",
+        ] {
+            assert!(!is_clsid(bad), "{bad}");
+        }
+        assert_eq!(engine_file(r#""C:\Voices\engine.dll" "#), Some(r"C:\Voices\engine.dll"));
+        assert_eq!(engine_file("sapi.dll"), None);
+        assert_eq!(engine_file(""), None);
+        let voice = |key: &str, name: &str, clsid: &str| (key.to_string(), name.to_string(), clsid.to_string());
+        let orc = voice(
+            "SpokenPlayers_orc_male",
+            "Spoken Players Orc",
+            "{0c4a3a5e-52a1-4b1e-9d1c-6f7a5e1b2c30}",
+        );
+        let ours = voice(
+            "SpokenPlayers_kafka",
+            "Spoken Players Kafka",
+            crate::install::names::CLSID,
+        );
+        let zira = voice(
+            "TTS_MS_EN-US_ZIRA_11.0",
+            "Microsoft Zira",
+            "{C64501F6-E6E6-451f-A150-25D0839BC510}",
+        );
+        let note = |key: &str, kept: bool, voices: &[(String, String, String)]| lost_voice_note(key, kept, voices);
+        assert!(
+            note("SpokenPlayers_kafka", false, &[ours.clone(), orc.clone()])
+                .unwrap()
+                .contains("voicepack's setup")
+        );
+        assert_eq!(
+            note("SpokenPlayers_kafka", true, std::slice::from_ref(&orc)),
+            None,
+            "a copy is kept"
+        );
+        assert_eq!(
+            note("KafkaTTS_Mine", false, &[orc]),
+            None,
+            "a voice by a name of its own"
+        );
+        assert_eq!(
+            note("SpokenPlayers_kafka", false, &[ours, zira]),
+            None,
+            "no voicepack here"
+        );
     }
 
     #[test]

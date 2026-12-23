@@ -27,7 +27,9 @@ use serde_json::{Value, json};
 use super::{console, procs, python, run, sys};
 use crate::install::fetch::{self, Asset, HashSource, Hashes, Plan, Unpacked};
 use crate::install::names::{APP_EXE, PIPER_VOICE, SETTINGS_KEY, UPDATE_DIR, UPDATE_LOG};
-use crate::install::options::{self, EXIT_BUSY, EXIT_CANCELLED, EXIT_FAILED, EXIT_FULL_KIT, EXIT_OK, UpdateOptions};
+use crate::install::options::{
+    self, EXIT_BUSY, EXIT_CANCELLED, EXIT_FAILED, EXIT_FULL_KIT, EXIT_NO_FOLDER, EXIT_OK, UpdateOptions,
+};
 use crate::install::{folder, rules};
 use crate::update::Channel;
 use crate::win::job::Job;
@@ -73,6 +75,7 @@ pub fn start(channel: Channel) -> io::Result<()> {
         EXIT_OK => Ok(()),
         EXIT_BUSY => Err(io::Error::other("another update is already downloading on this PC")),
         EXIT_CANCELLED => Err(io::Error::other("the update was stopped")),
+        EXIT_NO_FOLDER => Err(python::no_safe_folder()),
         code => {
             // The updater wrote why; if it could not even do that, its exit code is all there is
             let why = crate::kit_progress::read_progress(&progress_file())
@@ -94,7 +97,7 @@ fn run_elevated(exe: &Path, params: &str) -> io::Result<OwnedHandle> {
     let _com = super::com::Com::init();
     let file = HSTRING::from(exe.as_os_str());
     let p = HSTRING::from(params);
-    let dir = HSTRING::from(exe.parent().map(Path::as_os_str).unwrap_or_default());
+    let dir = HSTRING::from(sys::system32("").as_os_str()); // never the install folder, which the installer may move
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS,
@@ -140,9 +143,9 @@ fn wait_for(process: &OwnedHandle) -> io::Result<i32> {
 pub fn main(o: &UpdateOptions) -> i32 {
     procs::may_end_any_program(); // the app can be another account's (an administrator's password at the prompt)
     let root = root();
-    // Without administrator rights these folders cannot be made admin-only, and nothing may be downloaded elsewhere
-    if !run::is_admin() || !root.parent().is_some_and(sys::admin_data_folder) || !sys::admin_data_folder(&root) {
-        return EXIT_FAILED;
+    // Nothing may be downloaded into any other folder
+    if !run::is_admin() || !sys::admin_data_folder(&python::kit_data()) || !sys::admin_data_folder(&root) {
+        return EXIT_NO_FOLDER;
     }
     let Some(_lock) = lock(&root) else {
         return EXIT_BUSY;

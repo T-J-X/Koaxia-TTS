@@ -120,12 +120,15 @@ pub fn temp_dir() -> io::Result<PathBuf> {
         made.then_some(tmp)
     })
     .clone()
-    .ok_or_else(|| {
-        io::Error::other(format!(
-            "{} cannot be made a folder only administrators can change (a program has it open?): restart the PC, delete that folder, and run the install again",
-            base.display()
-        ))
-    })
+    .ok_or_else(no_safe_folder)
+}
+
+/// Why nothing goes on without `%ProgramData%\KafkaTTS`.
+pub fn no_safe_folder() -> io::Error {
+    io::Error::other(format!(
+        "{} cannot be made a folder only administrators can change (a program has it open?): restart the PC, delete that folder and try again",
+        kit_data().display()
+    ))
 }
 
 /// What a program did: its exit code (-1 when it could not be run), what it printed, and what it said on its error
@@ -515,7 +518,7 @@ pub fn download_signed(url: &str, name: &str, publisher: &str) -> io::Result<Pat
 }
 
 fn check_publisher(file: &Path, publisher: &str) -> io::Result<()> {
-    let facts = crate::win::checks::signature(file);
+    let facts = crate::win::checks::signature_of_download(file);
     let signer = facts.signer.as_ref().map(|s| s.subject.clone()).unwrap_or_default();
     let org_ok = signer.split(", ").any(|part| part == publisher);
     if !facts.trust.valid() || !org_ok {

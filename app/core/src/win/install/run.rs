@@ -137,10 +137,9 @@ pub fn install(o: &InstallOptions) -> i32 {
             } else if course.began {
                 console::say(
                     Tone::Yellow,
-                    &format!(
-                        "  To try again: press Download update in Koaxia TTS, or run in PowerShell: {ONE_LINER}\n  Nothing is downloaded twice."
-                    ),
+                    "  To try again (nothing is downloaded twice): press Download update in Koaxia TTS, or run in PowerShell:",
                 );
+                console::say(Tone::Yellow, &format!("  {ONE_LINER}"));
             }
             console::say(
                 Tone::Gray,
@@ -168,7 +167,7 @@ fn check(o: &InstallOptions) -> i32 {
     match result {
         Ok(()) => EXIT_OK,
         Err(Stopped { code, why }) => {
-            println!("{CHECK_SAYS}{}", why.replace(['\r', '\n'], " "));
+            console::say(Tone::Plain, &format!("{CHECK_SAYS}{why}"));
             code
         }
     }
@@ -399,6 +398,12 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         .collect();
     course.user.clone_from(user);
     while procs::wow_running() {
+        if o.unattended {
+            // Nobody would see the question
+            return Err("World of Warcraft is running: close it completely, then try again."
+                .to_string()
+                .into());
+        }
         if console::ask(
             "World of Warcraft is running: close it completely, then press Enter (or Q to stop)",
             &["", "Q"],
@@ -914,14 +919,10 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     let token_key = rules::token_key_name(&o.voice_name);
     let token = format!(r"{VOICE_TOKENS}\{token_key}");
     let backup = format!(r"{BACKUP_TOKENS}\{token_key}");
-    let existing = crate::win::settings::read_string(sys::HKLM, &token, "CLSID");
-    if let Some(c) = existing
-        && !c.eq_ignore_ascii_case(CLSID)
-        && !sys::key_exists(sys::HKLM, &backup)
-    {
-        e(sys::copy_tree(sys::HKLM, &token, &backup))?;
+    // The voicepack's own Kafka, before this voice takes its place
+    if let Some(other) = e(steps::save_other_voice(&token_key))? {
         console::line(&format!(
-            "kept the previous '{}' ({c}) as the fallback voice",
+            "kept the previous '{}' ({other}) as the fallback voice",
             o.voice_name
         ));
     }
@@ -957,7 +958,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         })
         .collect();
     let backup_full = format!(r"HKEY_LOCAL_MACHINE\{backup}");
-    match rules::fallback_token(sys::key_exists(sys::HKLM, &backup), &backup_full, &voices, CLSID) {
+    match rules::fallback_token(steps::voice_can_speak(&backup), &backup_full, &voices, CLSID) {
         Some(f) => {
             ws(&token, "FallbackToken", &f)?;
             console::line(&format!("fallback voice: {f}"));
@@ -1160,18 +1161,11 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             o.voice_name
         ),
     );
-    let engines = steps::engines(&dir);
-    if !engines.on.is_empty() {
-        console::line(&format!("Your own voice engines are kept: {}", engines.on.join(", ")));
+    if let Some(engines) = steps::engines_note(&dir) {
+        console::line(&format!("Your voice engines: {engines}"));
     }
-    for name in &engines.off {
-        note(
-            false,
-            &format!(
-                "Your voice engine '{name}' is kept, turned off. {}.",
-                steps::turn_on(&dir.join(folder::ENGINES).join(name))
-            ),
-        );
+    if let Some(lost) = steps::lost_voice_note(&token_key) {
+        note(false, &format!("Backup voice: {lost}"));
     }
     course.look |= matches!(tested, Some(VoiceTest::NotReady(_) | VoiceTest::Failed(_)));
     match tested {
@@ -1676,17 +1670,22 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
     console::line("Removing the voice");
     let token = format!(r"{VOICE_TOKENS}\{token_key}");
     let backup = format!(r"{BACKUP_TOKENS}\{token_key}");
-    let ours =
-        crate::win::settings::read_string(sys::HKLM, &token, "CLSID").is_some_and(|c| c.eq_ignore_ascii_case(CLSID));
-    if sys::key_exists(sys::HKLM, &backup) {
+    let owner = crate::win::settings::read_string(sys::HKLM, &token, "CLSID").filter(|c| !c.is_empty());
+    let ours = owner.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(CLSID));
+    if owner.is_some() && !ours {
+        // The voicepack's setup has put its own voice back since: newer than the copy kept here
+        console::line(&format!(
+            "left {token_key} as it is: it is another voice engine's again"
+        ));
+    } else {
         if ours {
             let _ = sys::delete_tree(sys::HKLM, &token);
+            console::line(&format!("removed {token_key}"));
         }
-        e(sys::copy_tree(sys::HKLM, &backup, &token))?;
-        console::line(&format!("put back the previous voice under {token_key}"));
-    } else if ours {
-        let _ = sys::delete_tree(sys::HKLM, &token);
-        console::line(&format!("removed {token_key}"));
+        if steps::voice_can_speak(&backup) {
+            e(sys::copy_tree(sys::HKLM, &backup, &token))?;
+            console::line(&format!("put back the previous voice under {token_key}"));
+        }
     }
     let _ = sys::delete_tree(sys::HKLM, &format!(r"SOFTWARE\Classes\CLSID\{CLSID}"));
     sign::remove_certificates();

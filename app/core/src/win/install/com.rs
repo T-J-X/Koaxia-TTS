@@ -16,9 +16,9 @@ use windows::Win32::System::TaskScheduler::{
     IRegisteredTask, ITaskFolder, ITaskService, TASK_CREATE_OR_UPDATE, TASK_LOGON_INTERACTIVE_TOKEN,
     TASK_STATE_RUNNING, TaskScheduler,
 };
-use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::System::Variant::{VARIANT, VT_LPWSTR};
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
-use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+use windows::Win32::UI::Shell::{IShellLinkW, SHStrDupW, ShellLink};
 use windows::core::{BSTR, HSTRING, Interface};
 
 fn err(e: windows::core::Error) -> io::Error {
@@ -181,6 +181,20 @@ pub struct Shortcut<'a> {
     pub app_id: Option<&'a str>,
 }
 
+/// A text as the value of a property whose type is a string (`VT_LPWSTR`, which the AppUserModelID is; common.ps1's
+/// `Set-ShortcutAppId` writes the same). `PROPVARIANT::from` makes a `VT_BSTR`, which a reader may take for no id.
+fn text_value(text: &str) -> windows::core::Result<PROPVARIANT> {
+    // SAFETY: the copy is made for the value, which frees it when it is dropped (`PropVariantClear`).
+    unsafe {
+        let copy = SHStrDupW(&HSTRING::from(text))?;
+        let mut value = PROPVARIANT::default();
+        let inner = &mut *value.Anonymous.Anonymous;
+        inner.vt = VT_LPWSTR;
+        inner.Anonymous.pwszVal = copy;
+        Ok(value)
+    }
+}
+
 /// Makes (or replaces) a `.lnk`, with the AppUserModelID when given, so Windows shows the app's window as this
 /// entry.
 pub fn save_shortcut(lnk: &Path, s: &Shortcut<'_>) -> io::Result<()> {
@@ -198,7 +212,7 @@ pub fn save_shortcut(lnk: &Path, s: &Shortcut<'_>) -> io::Result<()> {
         if let Some(id) = s.app_id {
             let store: IPropertyStore = link.cast().map_err(err)?;
             store
-                .SetValue(&PKEY_APP_USER_MODEL_ID, &PROPVARIANT::from(id))
+                .SetValue(&PKEY_APP_USER_MODEL_ID, &text_value(id).map_err(err)?)
                 .map_err(err)?;
             store.Commit().map_err(err)?;
         }

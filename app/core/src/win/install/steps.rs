@@ -276,7 +276,7 @@ pub fn remove_kit_voice_registration() {
             }
             let _ = sys::delete_tree(sys::HKLM, &path);
             let backup = format!(r"{BACKUP_TOKENS}\{key}");
-            if root == VOICE_TOKENS && sys::key_exists(sys::HKLM, &backup) {
+            if root == VOICE_TOKENS && voice_can_speak(&backup) {
                 let _ = sys::copy_tree(sys::HKLM, &backup, &path);
             }
         }
@@ -287,6 +287,63 @@ pub fn remove_kit_voice_registration() {
     ] {
         let _ = sys::delete_tree(sys::HKLM, &key);
     }
+}
+
+/// Whether the voice under this key (of HKLM) can still speak (`Test-VoiceEngine`): its engine is registered, for
+/// everyone or for a user who is logged on, and the engine's file is there. False once its program was uninstalled,
+/// and for no voice at all.
+pub fn voice_can_speak(token: &str) -> bool {
+    use crate::win::settings::read_string;
+    use windows::Win32::System::Registry::HKEY_USERS;
+    let class = read_string(sys::HKLM, token, "CLSID").unwrap_or_default();
+    if !rules::is_clsid(&class) {
+        return false;
+    }
+    let users = sys::subkeys(HKEY_USERS, "")
+        .into_iter()
+        .filter(|user| user.ends_with("_Classes"))
+        .map(|user| (HKEY_USERS, format!(r"{user}\CLSID\{class}")));
+    std::iter::once((sys::HKLM, format!(r"SOFTWARE\Classes\CLSID\{class}")))
+        .chain(users)
+        .filter(|(hive, key)| sys::key_exists(*hive, key))
+        .any(|(hive, key)| {
+            let server = read_string(hive, &format!(r"{key}\InprocServer32"), "").unwrap_or_default();
+            rules::engine_file(&server).is_none_or(|file| Path::new(file).exists())
+        })
+}
+
+/// `Save-OtherVoice`: another engine's voice under the name this kit's voice takes (the voicepack's own Kafka), kept
+/// whole, as the backup voice and to put back on uninstall. What is registered now is the newest: the copy an earlier
+/// install kept ([`remove_kit_voice_registration`] has just put that back), or what the voicepack's setup has written
+/// since. Its CLSID, or `None` when there is no such voice.
+pub fn save_other_voice(token_key: &str) -> io::Result<Option<String>> {
+    let token = format!(r"{VOICE_TOKENS}\{token_key}");
+    let owner = crate::win::settings::read_string(sys::HKLM, &token, "CLSID");
+    let Some(owner) = owner.filter(|c| !c.is_empty() && !c.eq_ignore_ascii_case(CLSID)) else {
+        return Ok(None);
+    };
+    let backup = format!(r"{BACKUP_TOKENS}\{token_key}");
+    sys::delete_tree(sys::HKLM, &backup)?; // the copy below would only add to it
+    sys::copy_tree(sys::HKLM, &token, &backup)?;
+    Ok(Some(owner))
+}
+
+/// `Get-LostVoiceNote`.
+pub fn lost_voice_note(token_key: &str) -> Option<&'static str> {
+    use crate::win::settings::read_string;
+    let voices: Vec<(String, String, String)> = sys::subkeys(sys::HKLM, VOICE_TOKENS)
+        .into_iter()
+        .map(|key| {
+            let at = format!(r"{VOICE_TOKENS}\{key}");
+            let text = |name: &str| read_string(sys::HKLM, &at, name).unwrap_or_default();
+            (key, text(""), text("CLSID"))
+        })
+        .collect();
+    rules::lost_voice_note(
+        token_key,
+        voice_can_speak(&format!(r"{BACKUP_TOKENS}\{token_key}")),
+        &voices,
+    )
 }
 
 /// The DLL the bridge's COM class points at, when registered.
@@ -359,6 +416,17 @@ pub enum Protected {
     Changed,
 }
 
+/// While [`protect_install_folder`] has locked a folder and not yet dealt with what is in it, HKLM has this value
+/// (`Get-LockingName`: both installers write and read it). When it stops part way (a file in use, the window closed), the
+/// next run then does all of it, and does not take the locked folder for a safe one.
+fn locking(full: &str) -> String {
+    format!("Locking {}", folder::trim_dir(full))
+}
+
+fn lock_unfinished(full: &str) -> bool {
+    crate::win::settings::read_dword(sys::HKLM, SETTINGS_KEY, &locking(full)).is_some_and(|v| v != 0)
+}
+
 /// `Protect-InstallFolder`: a folder of the player's choosing outside Program Files gets Program Files' kind of
 /// permissions (one in Program Files keeps its own, unless users could change it). The folder is held in place
 /// ([`sys::pin_dir`]) while the returned value lives: nobody can put another in its place, nor rename a folder above it,
@@ -385,13 +453,15 @@ pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::
     let pin = sys::pin_dir(p)?;
     // Asked again now that it cannot be another folder any more
     refuse()?;
-    if in_pf && sys::only_admins_change(p) {
-        return Ok((Protected::ProgramFiles, Some(pin)));
-    }
-    if sys::admin_only_acl(p) {
-        let what = if made { Protected::Made } else { Protected::Already };
+    if code_is_kept(full) {
+        let what = match (made, sys::admin_only_acl(p)) {
+            (_, false) => Protected::ProgramFiles,
+            (true, true) => Protected::Made,
+            (false, true) => Protected::Already,
+        };
         return Ok((what, Some(pin)));
     }
+    crate::win::settings::write_dword(sys::HKLM, SETTINGS_KEY, &locking(full), 1)?;
     sys::set_admin_only(p)?;
     for d in ["venv", "python"] {
         let sub = p.join(d);
@@ -415,31 +485,40 @@ pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::
             let _ = std::fs::remove_file(l);
         }
     }
-    turn_off_engines(p);
+    turn_off_engines(p)?; // last, when nobody else can turn one on again
+    sys::delete_value(sys::HKLM, SETTINGS_KEY, &locking(full))?;
     Ok((Protected::Changed, Some(pin)))
 }
 
 // ---- Voice engines added by hand ----------------------------------------------------------------------
 
-/// The engines added by hand in an install: those that are on, and those turned off.
+/// The engines added by hand in an install, by name: those turned off ([`turn_off_engines`]), and all others.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Engines {
-    pub on: Vec<String>,
+    pub kept: Vec<String>,
     pub off: Vec<String>,
 }
 
-/// The engines in an install's `server\engines` (names only: nothing in them is read).
+/// `Get-AddedEngines`: the folders in an install's `server\engines`. Never looks behind a link: an engine that is one has
+/// only its name, and a `server\engines` that is one gives nothing.
 pub fn engines(install_dir: &Path) -> Engines {
+    let root = install_dir.join(folder::ENGINES);
     let mut found = Engines::default();
-    for entry in entries(&install_dir.join(folder::ENGINES)) {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if entry.path().join(folder::ENGINE_FILE).is_file() {
-            found.on.push(name);
-        } else if entry.path().join(folder::engine_off_name(|_| false)).is_file() {
-            found.off.push(name);
-        }
+    if !sys::no_link_on_way(&root) {
+        return found;
     }
-    found.on.sort();
+    for entry in entries(&root) {
+        let dir = entry.path();
+        let link = sys::is_link(&dir);
+        if !link && !dir.is_dir() {
+            continue;
+        }
+        let has = |name: &str| !link && dir.join(name).is_file();
+        let off = !has(folder::ENGINE_FILE) && has(&folder::engine_off_name(|_| false));
+        let list = if off { &mut found.off } else { &mut found.kept };
+        list.push(entry.file_name().to_string_lossy().into_owned());
+    }
+    found.kept.sort();
     found.off.sort();
     found
 }
@@ -448,43 +527,58 @@ fn entries(dir: &Path) -> impl Iterator<Item = std::fs::DirEntry> {
     std::fs::read_dir(dir).into_iter().flatten().flatten()
 }
 
-/// Turns off the engines in a folder other programs could change until now. They stay whole, but neither supervisor runs
-/// one without its `engine.json`: the player looks through it first, and gives the file its name back.
-fn turn_off_engines(install_dir: &Path) {
-    for entry in entries(&install_dir.join(folder::ENGINES)) {
-        let dir = entry.path();
+/// `Disable-AddedEngines`: turns off the engines in a folder other programs could change until now, and removes nothing:
+/// neither supervisor runs one without its `engine.json`. An engine's code runs with the server, so the player looks at
+/// it first, and gives the file its name back. An error when one cannot be turned off.
+fn turn_off_engines(install_dir: &Path) -> io::Result<()> {
+    let root = install_dir.join(folder::ENGINES);
+    let mut off = Vec::new();
+    for name in engines(install_dir).kept {
+        let dir = root.join(&name);
         let file = dir.join(folder::ENGINE_FILE);
-        if !file.is_file() {
+        if sys::is_link(&dir) || !file.is_file() {
             continue;
         }
-        let off = folder::engine_off_name(|name| std::fs::symlink_metadata(dir.join(name)).is_ok());
-        match std::fs::rename(&file, dir.join(&off)) {
-            Ok(()) => console::warn(&format!(
-                "turned off your voice engine '{}': other programs could change it until now. {}",
-                entry.file_name().to_string_lossy(),
-                turn_on(&dir)
-            )),
-            Err(e) => console::warn(&format!(
-                "other programs could change your voice engine in {} until now, and it could not be turned off ({e}): look through it",
+        let to = folder::engine_off_name(|n| std::fs::symlink_metadata(dir.join(n)).is_ok());
+        std::fs::rename(&file, dir.join(to)).map_err(|e| {
+            io::Error::other(format!(
+                "could not turn off the voice engine in {} ({e}): close what uses it and run the install again",
                 dir.display()
-            )),
-        }
+            ))
+        })?;
+        off.push(name);
+    }
+    if !off.is_empty() {
+        console::warn(&format!(
+            "voice engines kept but turned off: {} in {}. Other people or programs could change that folder, and a voice engine's code runs with the TTS server. To use one, look through its files, rename engine.json.off in it to engine.json (as administrator), then restart the TTS server.",
+            off.join(", "),
+            root.display()
+        ));
+    }
+    Ok(())
+}
+
+/// The engines [`move_earlier_folder`] left in an earlier install folder, by path, for the note at the end.
+static ENGINES_LEFT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn engine_stays(path: &Path) {
+    if let Ok(mut left) = ENGINES_LEFT.lock() {
+        left.push(path.display().to_string());
     }
 }
 
-/// How to turn an engine on again.
-pub fn turn_on(engine: &Path) -> String {
-    format!(
-        "Look through {}, then rename engine.json.off in it to engine.json (Windows asks for an administrator)",
-        engine.display()
-    )
+/// `Get-AddedEnginesNote`: what became of the player's voice engines, for the end of the install.
+pub fn engines_note(install_dir: &Path) -> Option<String> {
+    let here = engines(install_dir);
+    let left = ENGINES_LEFT.lock().map(|l| l.clone()).unwrap_or_default();
+    rules::engines_note(&here.kept, &here.off, &left)
 }
 
 /// Whether [`protect_install_folder`] leaves the code (the venv, the kit's Python) in this install folder: only
 /// administrators could change it.
 pub fn code_is_kept(full: &str) -> bool {
     let p = Path::new(full);
-    sys::admin_only_acl(p) || (in_program_files(full) && sys::only_admins_change(p))
+    !lock_unfinished(full) && (sys::admin_only_acl(p) || (in_program_files(full) && sys::only_admins_change(p)))
 }
 
 /// `Remove-KitCode`: the code of earlier kits in the install folder, each only when it is the kit's: `install\`,
@@ -544,7 +638,7 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)]) -> io::Result<(
                 sys::remove_tree(&child.path())?;
             }
             let yours = engines(p);
-            let names: Vec<String> = yours.on.into_iter().chain(yours.off).collect();
+            let names: Vec<String> = yours.kept.into_iter().chain(yours.off).collect();
             console::line(&match names.is_empty() {
                 true => format!("removed {} (lexicon.txt kept)", path.display()),
                 false => format!(
@@ -665,8 +759,7 @@ fn same_drive(a: &Path, b: &Path) -> bool {
 /// Whether only administrators could have changed an earlier kit's folder: then its code moves too, and what is in it
 /// cannot be swapped while it moves.
 pub fn trusted_folder(full: &str) -> bool {
-    let p = Path::new(full);
-    sys::only_admins_change(p) && sys::open_parent(full).is_none()
+    !lock_unfinished(full) && sys::only_admins_change(Path::new(full)) && sys::open_parent(full).is_none()
 }
 
 /// The Koaxia rename's migration (`Move-EarlierKitFolder`): an earlier install folder (the registered one, or
@@ -696,9 +789,11 @@ pub fn move_earlier_folder(from: &str, to: &str) -> bool {
     }
     if !trusted_folder(&src) {
         console::warn(&format!(
-            "leaving {src}: other programs could change it, so nothing in it is used. Delete it by hand once the install has finished (keep what is yours: {src}\\{} holds voice engines you added)",
-            folder::ENGINES
+            "leaving {src}: other programs could change it, so nothing in it is used. Copy what you need from it before you delete it by hand (look through a voice engine's files first: its code runs with the TTS server)"
         ));
+        if names_in(&sp.join(folder::ENGINES)).next().is_some() {
+            engine_stays(&sp.join(folder::ENGINES));
+        }
         return false;
     }
     if let Some(problem) = install_folder_problem(&dst) {
@@ -772,9 +867,10 @@ pub fn move_earlier_folder(from: &str, to: &str) -> bool {
             if target.exists() {
                 if engine {
                     console::warn(&format!(
-                        "your voice engine {} stays: {dst} has one of that name",
+                        "not moving the voice engine {}: {dst} has one of that name already, and neither replaces the other",
                         item.display()
                     ));
+                    engine_stays(&item);
                     not_moved.push(item.display().to_string());
                 }
                 continue;
@@ -785,8 +881,12 @@ pub fn move_earlier_folder(from: &str, to: &str) -> bool {
                 not_moved.push(item.display().to_string());
             } else if move_item(&item, &target) {
                 moved.push(rel);
+                continue;
             } else {
                 not_moved.push(item.display().to_string());
+            }
+            if engine {
+                engine_stays(&item);
             }
         }
         if !moved.is_empty() {
@@ -803,7 +903,7 @@ pub fn move_earlier_folder(from: &str, to: &str) -> bool {
         let foreign = folder::foreign_entries(&left);
         if !not_moved.is_empty() {
             console::warn(&format!(
-                "{src} stays (not everything in it could move: {}). Delete it by hand once the install has finished, if you no longer need it.",
+                "{src} stays, with what did not move: {}. Copy what you need from it before you delete it by hand.",
                 not_moved.join(", ")
             ));
         } else if !foreign.is_empty() {
@@ -838,6 +938,16 @@ pub fn move_earlier_folder(from: &str, to: &str) -> bool {
                     cfg.display()
                 )),
             }
+        }
+    }
+    // An engine.json may give a full path into the folder that moved (its weights): said, never changed
+    for name in engines(&dp).kept {
+        let file = dp.join(folder::ENGINES).join(&name).join(folder::ENGINE_FILE);
+        if std::fs::read_to_string(&file).is_ok_and(|text| rules::names_folder(&text, &src)) {
+            console::warn(&format!(
+                "the voice engine {name} names the folder that moved: in {}, change {src} to {dst}",
+                file.display()
+            ));
         }
     }
     // The voice's COM class at the bridge DLL in the new folder, now (step 5 writes it again)

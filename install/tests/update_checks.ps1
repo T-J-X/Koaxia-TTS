@@ -288,6 +288,11 @@ try {
     $left = @(Get-ChildItem -LiteralPath $data -Force | Where-Object { $_.Name -like 'setup-*' }) + @(Get-ChildItem -LiteralPath (Join-Path $data 'tmp') -Force -ErrorAction SilentlyContinue)
     Check "nothing is left in the installer's own temporary folders" ($left.Count -eq 0) (@($left | ForEach-Object { $_.FullName }) -join ', ')
     Check 'the kit it came from is left as it was (it is not the updater''s)' (Test-Path (Join-Path $kit "app\$exeName"))
+    $lnk = Join-Path $programs 'Koaxia TTS.lnk'
+    $copy = Join-Path $root 'copy.lnk'
+    Copy-Item -LiteralPath $lnk $copy
+    [void](Set-ShortcutAppId $copy 'x')   # (compiles common.ps1's reader)
+    Check 'the Start menu entry has the app''s id, as common.ps1 writes and reads it' ((Get-ShortcutAppId $lnk) -eq $AppUserModelId) "[$(Get-ShortcutAppId $lnk)]"
 
     # ---- 2. A fast update from the app ------------------------------------------------------------------------------
     Write-Host '==== 2. A fast update from the app'
@@ -310,7 +315,7 @@ try {
     Check 'the Python environment is the one from before' ("$(Get-Content -LiteralPath (Join-Path $home1 'venv\.kafka-ok') -Raw)" -match 'v0\.99\.0')
     $enginesNow = @(Get-ChildItem -LiteralPath (Join-Path $home1 'server\engines') -Recurse -File | ForEach-Object { "$($_.FullName) $((Get-FileHash -LiteralPath $_.FullName).Hash)" }) -join "`n"
     Check 'the engines added by hand are as they were, one named like the kit''s sample too' ($enginesNow -eq $engines) $enginesNow
-    Check 'the installer says so' ((Get-Log) -match 'Your own voice engines are kept: mine, tone')
+    Check 'the installer says so' ((Get-Log) -match 'Your voice engines: kept mine, tone')
     Check 'the lexicon keeps the edit, the old module is gone' ((Get-Content -LiteralPath (Join-Path $home1 'server\lexicon.txt') -Raw) -match 'Arthas AR-thus' -and -not (Test-Path (Join-Path $home1 'server\kafkatts\old_module.py')))
     $progress = Get-Content -LiteralPath (Join-Path $updates 'ui\progress.json') -Raw | ConvertFrom-Json
     Check 'the app''s bar reads that it is done' ($progress.done -eq $true -and -not $progress.error)
@@ -439,7 +444,13 @@ try {
     Check 'its Python environment was made again, its other models are kept' ((Get-Installed $custom 'torch') -eq '2.9.1+cu128' -and
         (Get-FileHash -LiteralPath (Join-Path $custom 'models\Another-Engine--voice\weights.bin')).Hash -eq $weights)
     Check 'an engine others could change is kept, turned off, and named' ((Test-Path (Join-Path $custom 'server\engines\mine\engine.json.off')) -and -not (Test-Path (Join-Path $custom 'server\engines\mine\engine.json')) -and
-        (Get-Log) -match "voice engine 'mine' is kept, turned off")
+        (Get-Log) -match 'Your voice engines: kept but turned off: mine ')
+    # A lock an earlier run did not finish (common.ps1 leaves the same note): the folder looks safe and is not
+    Set-ItemProperty -LiteralPath $SettingsKey -Name "Locking $custom" -Value 1
+    $r = Invoke-Exe (Join-Path $fast "app\$exeName") (@('--install', '--kit', $fast, '--fast-update') + $common)
+    Check 'a lock that was not finished is not taken for one' ($r.Code -eq 5) "exit $($r.Code) $($r.Said)"
+    $r = Invoke-Exe $exe0 (@('--install', '--kit', $kit) + $common)
+    Check 'and the next full install finishes it' ($r.Code -eq 0 -and $null -eq (Get-RegValue $SettingsKey "Locking $custom")) "exit $($r.Code) $($r.Said)"
     Check 'the app there does not start itself as administrator (its folder above can be renamed)' ((Invoke-Exe (Join-Path $custom $exeName) @('--install-step', 'can-update')).Said -match 'result=False')
     $r = Invoke-Exe $exe0 @('--uninstall', '--yes')
     Check 'the uninstall takes it away too' ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $custom) -and (Test-Path -LiteralPath $games)) "exit $($r.Code) $($r.Said)"
