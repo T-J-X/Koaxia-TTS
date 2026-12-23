@@ -1646,12 +1646,14 @@ function Remove-KitTree([string]$Path) {
 
 function Get-AddedEngines([string]$InstallDir) {
     # Each folder in $InstallDir\server\engines: its Name, whether it is On (it has an engine.json) and whether it was
-    # turned Off (Disable-AddedEngine). Nothing when server\engines is not there or is a link (never looked behind).
+    # turned Off (Disable-AddedEngine). Never looks behind a link: an engine that is one has only its name, and
+    # server\engines that is one gives nothing.
     $root = Join-Path $InstallDir 'server\engines'
     if (-not (Test-Path -LiteralPath $root -PathType Container) -or -not (Test-NoReparsePoint $root)) { return }
     foreach ($folder in @(Get-ChildItem -LiteralPath $root -Force -ErrorAction SilentlyContinue | Where-Object { $_.PSIsContainer })) {
-        $on = Test-Path -LiteralPath (Join-Path $folder.FullName 'engine.json') -PathType Leaf
-        $off = -not $on -and (Test-Path -LiteralPath (Join-Path $folder.FullName 'engine.json.off') -PathType Leaf)
+        $link = Test-LinkPath $folder.FullName
+        $on = -not $link -and (Test-Path -LiteralPath (Join-Path $folder.FullName 'engine.json') -PathType Leaf)
+        $off = -not $link -and -not $on -and (Test-Path -LiteralPath (Join-Path $folder.FullName 'engine.json.off') -PathType Leaf)
         [pscustomobject]@{ Name = $folder.Name; On = $on; Off = $off }
     }
 }
