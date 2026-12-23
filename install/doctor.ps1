@@ -31,6 +31,8 @@ function Tail([string]$Path, [int]$Lines) {
 
 $reinstall = $InstallAgain
 $sendIt = 'attach KafkaDoctor.txt to a new issue on GitHub (the last lines of this report say where)'
+# Too little free graphics memory has a known answer: no issue needed
+$noRoom = "close WoW and other programs that use the graphics card, and run Kafka Doctor again; if it still does not fit, pick a lighter model in the app's Models tab"
 Note "Kafka Doctor  $(Get-Date -Format 'yyyy-MM-dd HH:mm')  on $env:COMPUTERNAME, $([Environment]::OSVersion.VersionString), user $env:USERNAME"
 
 # ---- install folder ------------------------------------------------------------------------------
@@ -194,19 +196,16 @@ while (-not $dead -and (Get-Date) -lt $deadline) {
     Start-Sleep -Seconds 3
 }
 $ready = $false
+$loadFix = if ($health -and "$($health.error)" -match 'out of memory') { $noRoom } else { $sendIt }
 if ($health -and $health.PSObject.Properties['piper']) {
-    if ("$($health.piper.state)" -eq 'ready') { Good "Kafka's Piper fallback voice is ready (it speaks while the real voice cannot)" }
-    else { Bad "Kafka's Piper fallback voice is $($health.piper.state): $($health.piper.error)" $reinstall }
+    if ("$($health.piper.state)" -eq 'ready') { Good "Kafka's Piper voice is ready (it speaks while her real voice cannot)" }
+    else { Bad "Kafka's Piper voice is $($health.piper.state): $($health.piper.error)" $reinstall }
 }
 if ($health -and $health.state -eq 'ready') {
     Good "server ready: $($health.backend), $([Math]::Round($health.speed, 2))x real time"
-    if ($health.speed -gt 0 -and $health.speed -lt 1.3) {   # as the installer's own check
-        Note '  WARNING  at this speed lines can start late or stutter in game' 'Yellow'
-        Note "           -> lower Max Foreground FPS in WoW's graphics options, or pick a lighter model in the app's Models tab" 'Yellow'
-    }
     $ready = $true
 } elseif ($health -and $health.state -eq 'error') {
-    Bad "the server could not load the voice: $($health.error)" $sendIt
+    Bad "the server could not load the voice: $($health.error)" $loadFix
 } elseif ($health) {
     Bad "the server is still '$($health.state)' after $WaitSeconds s" "wait a minute and run Kafka Doctor again; if it stays so, $sendIt"
 } elseif (-not $dead) {
@@ -214,7 +213,7 @@ if ($health -and $health.state -eq 'ready') {
 }
 
 # ---- she speaks ----------------------------------------------------------------------------------
-# Whatever the server's state: the test says which voice answered (Kafka, her Piper fallback, or the
+# Whatever the server's state: the test says which voice answered (Kafka's real voice, her Piper voice, or the
 # backup voice), which is what WoW would hear now. She only says she is fine when nothing above is wrong.
 Section 'Speaking (turn your speakers up)'
 $tv = Join-Path $dir 'test-voice.ps1'
@@ -224,10 +223,19 @@ $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
 $said = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tv -Text $line 2>&1 | ForEach-Object { "$_" }
 $spoke = $LASTEXITCODE
 $ErrorActionPreference = $saved
-$said | Where-Object { "$_".Trim() -and "$_" -notmatch '^\s*=+\s*$' } | ForEach-Object { Info "$_".Trim() }
+# (without the test's own advice to run Kafka Doctor: this is it, and its advice follows)
+$said | Where-Object { "$_".Trim() -and "$_" -notmatch '^\s*=+\s*$' -and "$_" -notmatch "^\s*->.*'Kafka Doctor'" } | ForEach-Object { Info "$_".Trim() }
 switch ($spoke) {
-    0 { Good 'Kafka spoke through Windows, as WoW will hear her' }
-    2 { Bad "her Piper fallback spoke, not the real voice$(if ($health -and $health.error) { ": $($health.error)" })" $sendIt }
+    0 {
+        Good 'Kafka spoke through Windows, as WoW will hear her'
+        # After a line, as the installer's own check: right after a load the speed is only that of the warm-up
+        $now = Get-Health
+        if ($now -and $now.speed -gt 0 -and $now.speed -lt 1.3) {
+            Note "  WARNING  the graphics card makes speech at only $([Math]::Round($now.speed, 2))x real time: lines can start late or stutter in game" 'Yellow'
+            Note "           -> lower Max Foreground FPS in WoW's graphics options, or pick a lighter model in the app's Models tab" 'Yellow'
+        }
+    }
+    2 { Bad "her Piper voice spoke, not her real voice$(if ($health -and $health.error) { ": $($health.error)" })" $loadFix }
     3 { Bad "the backup voice spoke (a Windows voice, or the Voicepack's own Kafka): the TTS server brought no audio" $sendIt }
     default { Bad 'the voice did not speak through Windows' $sendIt }
 }
@@ -259,12 +267,13 @@ if ($problems.Count -eq 0) {
     Note "  $($problems.Count) problem(s):" 'Red'
     $problems | ForEach-Object { Note "   - $_" 'Yellow' }
 }
+# In the report itself, before it is saved: Notepad opens the file, and this window closes
+Note ''
+Note "  Still stuck? Attach KafkaDoctor.txt (on your desktop) to a new issue on GitHub: $ProjectGitHub/issues"
+Note '  Everyone can read an issue, so read the file first: it names your PC and your Windows user, and holds the last chat lines she read.'
 $file = Join-Path ([Environment]::GetFolderPath('Desktop')) 'KafkaDoctor.txt'
 try {
     [IO.File]::WriteAllLines($file, [string[]]$report)
-    Note ''
-    Note "  Saved to $file"
-    Note "  Still stuck? Attach that file to a new issue on GitHub: $ProjectGitHub/issues"
-    Note '  Read it first: it names your PC and your Windows user, and holds the last chat lines she read.'
+    Write-Host "  Saved to $file"
     Start-Process notepad.exe -ArgumentList "`"$file`"" -ErrorAction SilentlyContinue
 } catch { Write-Warning "could not save $file : $($_.Exception.Message)" }

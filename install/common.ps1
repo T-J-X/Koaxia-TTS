@@ -27,7 +27,7 @@ $ProjectAuthor = 'TJX'
 $ProjectGitHub = 'https://github.com/T-J-X/True-Kafka-TTS'
 # What repairs an install, in every tool's words. Most players never saw the kit: the one-line installer and the app's
 # Download update run its installer themselves, and after a fast update there is no 'Install Kafka' on the PC.
-$InstallAgain = "install Koaxia TTS again (the one-line installer from the Setup Guide, or 'Install Kafka' in the kit)"
+$InstallAgain = "install Koaxia TTS again (Start menu > Koaxia TTS guide has the install command to paste into PowerShell; or run 'Install Kafka' in the kit)"
 
 # 24-bit TrueColor ANSI palette matching tutorial.html:
 # Deep Storm Slate (#1E2638), Electric Magenta (#C82E86), Neon Cyan (#3EE6FF), Industrial Rust (#9B5334), HUD White (#F2F5F9)
@@ -228,7 +228,7 @@ function Show-ArchitecturePreview {
         '                +--> HTTP 127.0.0.1:41729 (TTS server)'
         '                       |-- [READY] Qwen3-TTS 1.7B GPU (~0.2 s)'
         '                       |-- [AMBER] Kafka Piper ONNX CPU (at once)'
-        '                       +-- [RED]   Windows backup (auto-wakes)'
+        '                       +-- [RED]   Backup voice (a line wakes the server)'
         ''
         'GitHub: https://github.com/T-J-X/True-Kafka-TTS'
     ) 'Cyan'

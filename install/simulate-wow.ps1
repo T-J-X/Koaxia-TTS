@@ -123,7 +123,7 @@ Write-Host '== What WoW needs' -ForegroundColor Cyan
 $all = @((New-Object -ComObject SAPI.SpVoice).GetVoices())
 $token = Get-VoiceToken
 Write-Check 'voice listed' ($null -ne $token) ("'{0}' among the {1} SAPI voices: {2}" -f $Voice, $all.Count, (($all | ForEach-Object { $_.GetDescription() }) -join ', '))
-if (-not $token) { Write-Host "Install Koaxia TTS first (the one-line installer from the Setup Guide, or 'Install Kafka' in the kit)."; exit 1 }
+if (-not $token) { Write-Host "Install Koaxia TTS first: https://github.com/T-J-X/True-Kafka-TTS has the line to paste into PowerShell (or run 'Install Kafka' in the kit)."; exit 1 }
 if ($all.Count -le 60) { Write-Check 'not too many voices' $true "$($all.Count) installed" }
 else {   # Kafka Doctor and the app warn about it too: the voice works, WoW only logs in slower
     Write-Host "[note] many voices: $($all.Count) installed. WoW walks the list at every login (about 5 s with 61 voices, 14 s with 189): uninstall Voicepack voices you do not use" -ForegroundColor Yellow
@@ -132,6 +132,10 @@ $tokenId = $token.Id -replace '^HKEY_LOCAL_MACHINE\\', 'HKLM:\' -replace '^HKEY_
 $engineClsid = (Get-Item -LiteralPath $tokenId).GetValue('CLSID')
 $ownPort = (Get-Item -LiteralPath $tokenId).GetValue('ServerPort')   # an install may have a port of its own
 if ($ownPort -and -not $PSBoundParameters.ContainsKey('Port')) { $Port = [int]$ownPort }
+if ($Voice -eq 'Spoken Players Kafka') {   # the Voicepack's setup puts its own Kafka back under this name (common.ps1 $Clsid)
+    $ours = $engineClsid -eq '{fb2427b7-6214-4ca4-8b52-aaf531bd0ae1}'
+    Write-Check 'the voice is Koaxia TTS''s' $ours $(if ($ours) { 'yes' } else { "the Voicepack's setup put its own Kafka back ($engineClsid): install Koaxia TTS again" })
+}
 $classKey = Get-Item -LiteralPath "Registry::HKEY_CLASSES_ROOT\CLSID\$engineClsid\InprocServer32" -ErrorAction SilentlyContinue
 $dllPath = if ($classKey) { $classKey.GetValue('') } else { $null }
 Write-Check 'engine registered' ([bool]$dllPath -and (Test-Path -LiteralPath $dllPath)) "$engineClsid -> $dllPath"
@@ -149,7 +153,9 @@ try {
     }
     Write-Check 'server ready' ("$($health.state)" -in @('ready', 'idle')) $detail
 } catch {
-    Write-Check 'server ready' $false "not answering on port $Port (the voice starts it: the first line may use the backup voice)"
+    $starts = if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'KafkaTTS\app-quit.flag')) { 'Koaxia TTS was quit, which keeps it off: open Koaxia TTS from the Start menu' }
+              else { 'the voice starts it: the first lines may use the backup voice' }
+    Write-Check 'server ready' $false "not answering on port $Port ($starts)"
 }
 
 # ---- 2. What the addon sends ------------------------------------------------------------------
@@ -230,11 +236,19 @@ if ($NoPlay) { Write-Host "WAV files: $OutDir" }
 Write-Host ''
 if ($failed.Count) {
     Write-Host "FAILED: $($failed -join ', ')" -ForegroundColor Red
+    $next = if ($failed.Count -eq 1 -and "$($health.state)" -eq 'loading') { "Kafka's real voice was still loading: run this again once the icon by the clock has no dot." }
+            else { "'Kafka Doctor' on the desktop finds the cause and says what to do." }
+    Write-Host $next -ForegroundColor Yellow
     exit 1
 }
 $backup = @($results | Where-Object { $_.Note -eq 'BACKUP voice' })
 if ($backup.Count) {
-    Write-Host ("Every line was said, but {0} of {1} in the backup voice, not Kafka's: the TTS server did not answer. 'Kafka Doctor' on the desktop finds out why." -f $backup.Count, $results.Count) -ForegroundColor Yellow
+    Write-Host ("Every line was said, but {0} of {1} in the backup voice, not this Kafka's: the TTS server brought no audio in time. 'Kafka Doctor' on the desktop finds out why." -f $backup.Count, $results.Count) -ForegroundColor Yellow
+    exit 0
+}
+$byPiper = @($serverLines | Where-Object { $_ -match ': piper, ' })   # after a rest, or while the model loads
+if ($byPiper.Count) {
+    Write-Host ("Every line was said, but {0} of {1} in her Piper voice: her real voice was not ready yet. Run this again once the icon by the clock has no dot." -f $byPiper.Count, $serverLines.Count) -ForegroundColor Yellow
     exit 0
 }
 if ($NoPlay) { Write-Host 'Everything WoW and the addon do with the voice worked.' -ForegroundColor Green }
