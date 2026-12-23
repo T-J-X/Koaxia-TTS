@@ -59,6 +59,7 @@ fn now_ms() -> u64 {
 
 /// `--setup ...`: the window until it is closed. The exit code is the installer's (3: closed before it began).
 pub fn main(options: Result<SetupOptions, String>) -> i32 {
+    win::harden();
     let (options, exe) = match (options, std::env::current_exe()) {
         (Ok(options), Ok(exe)) => (options, exe),
         (Err(why), _) => return cannot(&why),

@@ -52,6 +52,9 @@ fn views() -> Value {
     let mut busy = Session::watching(RUN, T0);
     busy.gone(Some(EXIT_BUSY));
     m.view("busy", &mut busy, T0);
+    let mut lost = Session::watching(RUN, T0);
+    lost.gone(None);
+    m.view("lost", &mut lost, T0);
 
     let into = |step: Step| {
         move |r: &mut Report| {
