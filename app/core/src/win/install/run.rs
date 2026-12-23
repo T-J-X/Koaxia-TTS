@@ -253,12 +253,12 @@ fn full(path: &str) -> R<String> {
     sys::full_path(path).map_err(|e| format!("{path} is not a usable path: {e}"))
 }
 
-/// The exe players get installs only the kit it came with: it is that kit's app (`folder::is_kits_app`), as the kit brings it, so
-/// not one that an install has signed. What Windows asks the player about is then what is installed.
+/// The exe players get installs only the kit it came with: it is that kit's app (`folder::is_kits_app`), as the kit brings it. That
+/// one has no signature, an installed one has. What Windows asks the player about is then what is installed.
 fn own_kit(kit: &str) -> R<()> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let me = sys::real_path(&me.display().to_string());
-    if cfg!(feature = "test-hooks") || (folder::is_kits_app(&me, kit) && !sign::signed_by_an_install(Path::new(&me))) {
+    if cfg!(feature = "test-hooks") || (folder::is_kits_app(&me, kit) && !sign::this_exe_is_signed()) {
         return Ok(());
     }
     Err(format!(

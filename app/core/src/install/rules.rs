@@ -466,6 +466,14 @@ pub fn not_a_kit(folder: &Path) -> Option<&'static str> {
         .find(|file| !folder.join(file).is_file())
 }
 
+/// Whether a 64-bit program carries a signature, by the start of its file: the fifth of its directories says how long that is.
+/// One that cannot be read counts as signed.
+pub fn carries_signature(program: &[u8]) -> bool {
+    let number = |at: usize| Some(u32::from_le_bytes(program.get(at..at + 4)?.try_into().ok()?) as usize);
+    let length = number(0x3C).and_then(|headers| number(headers + 24 + 112 + 4 * 8 + 4));
+    length != Some(0)
+}
+
 /// `Test-KitManifest`'s lines: `<size> <path>` with `/` separators.
 pub fn manifest_entries(text: &str) -> Vec<(u64, String)> {
     text.lines()
@@ -1480,6 +1488,19 @@ mod tests {
         assert_eq!(last_lines(said, 2), vec!["[31mthree".to_string(), "four".to_string()]);
         assert_eq!(last_lines(said, 9).len(), 4);
         assert_eq!(last_lines("", 3), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_program_says_in_its_headers_that_it_is_signed() {
+        let mut program = vec![0; 0x400];
+        program[0x3C] = 0x80;
+        assert!(!carries_signature(&program));
+        program[0x80 + 24 + 112 + 36] = 1;
+        assert!(carries_signature(&program));
+        assert!(
+            carries_signature(&[0; 0x40]) && carries_signature(b""),
+            "nobody can tell"
+        );
     }
 
     #[test]
