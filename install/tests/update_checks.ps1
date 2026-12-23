@@ -548,6 +548,15 @@ try {
     Write-Stub (Join-Path $custom 'venv\pyvenv.cfg') 'home = C:\nowhere'
     Write-Stub (Join-Path $custom 'venv\Scripts\python.exe') 'the player''s programs could change this'
     Write-Stub (Join-Path $custom 'venv\.kafka-ok') 'x'
+    # Python reads a pyvenv.cfg one folder above its exe too, isolated or not, and loads code from the folder that names
+    $theirHome = Join-Path $root 'their home'
+    Write-Stub (Join-Path $theirHome 'sitecustomize.py') "import sys; open(r'$marker', 'a').write(' '.join(sys.argv) + '\n')"
+    Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+    Write-Stub (Join-Path $kit 'pyvenv.cfg') "home = $theirHome"
+    [void](Invoke-Native { & (Join-Path $kit 'python\python.exe') -I -c 'pass' })
+    Check "setup: a pyvenv.cfg above a Python makes it run that folder's code, isolated too" (Test-Path -LiteralPath $marker)
+    Remove-Item -LiteralPath (Join-Path $kit 'pyvenv.cfg'), $marker -Force -ErrorAction SilentlyContinue
+    Write-Stub (Join-Path $custom 'pyvenv.cfg') "home = $theirHome"
     & icacls.exe $games /setowner '*S-1-5-32-545' /T /C /Q | Out-Null
     Confirm-Key $SettingsKey
     Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $custom
@@ -565,6 +574,8 @@ try {
         (Get-Log) -match 'Your voice engines: kept but turned off: mine ')
     Check 'code somebody else left there is gone, the lexicon keeps the edit' (-not (Test-Path (Join-Path $custom 'version.dll')) -and -not (Test-Path (Join-Path $custom 'server\argparse.py')) -and
         (Get-Content -LiteralPath (Join-Path $custom 'server\lexicon.txt') -Raw) -match 'Arthas AR-thus' -and (Test-Path (Join-Path $custom $exeName)))
+    $ran = @(Get-Content -LiteralPath $marker -ErrorAction SilentlyContinue)
+    Check 'the pyvenv.cfg somebody put above the kit''s Python is gone, and no Python read it' ($ran.Count -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $custom 'pyvenv.cfg'))) ($ran -join '; ')
     # Locked now, it takes a fast update like any other install
     $r = Invoke-Exe (Join-Path $fast "app\$exeName") (@('--install', '--kit', $fast, '--fast-update') + $common)
     Check 'then a fast update goes through there, with the Python environment kept' ($r.Code -eq 0 -and "$(Get-Content -LiteralPath (Join-Path $custom 'kit-version.txt'))" -like 'kit-v0.99.3*' -and

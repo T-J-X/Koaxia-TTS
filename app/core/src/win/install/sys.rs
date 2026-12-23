@@ -857,6 +857,11 @@ pub fn only_admins_change(path: &Path) -> bool {
     security(path).is_ok_and(|(owner, _, aces)| folder::admins_only_write(&owner, &aces))
 }
 
+/// Whether nobody but administrators may put a file into a folder ([`folder::admins_only_add_files`]).
+pub fn only_admins_add_files(path: &Path) -> bool {
+    security(path).is_ok_and(|(owner, _, aces)| folder::admins_only_add_files(&owner, &aces))
+}
+
 /// `Test-AdminOnlyAcl`.
 pub fn admin_only_acl(path: &Path) -> bool {
     security(path).is_ok_and(|(owner, protected, aces)| folder::admin_only(protected, &owner, &aces))

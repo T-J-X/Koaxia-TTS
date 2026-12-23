@@ -278,8 +278,10 @@ pub fn clear_temp() {
 
 /// Whether only administrators (and SYSTEM, TrustedInstaller) could change the interpreter: the file, its folder and
 /// the folders Python loads code from (`Lib`, `Lib\site-packages`, `DLLs`) let no one else add or change anything,
-/// and no folder above can be renamed by anyone else. `held`: the install folder, which the installer holds where it is
-/// while it runs anything in it (`sys::pin_dir`): what is above that one does not matter then, only that it is locked.
+/// and no folder above can be renamed by anyone else. An interpreter that is no venv's also has no `pyvenv.cfg` beside it
+/// or in the folder above, and nobody else could put one there: Python reads it even with `-I`, and takes code from the
+/// folder it names. `held`: the install folder, which the installer holds where it is while it runs anything in it
+/// (`sys::pin_dir`): what is above that one does not matter then, only that it is locked.
 pub fn trusted_interpreter(exe: &Path, held: Option<&Path>) -> bool {
     use sys::only_admins_change as locked;
     let Some(dir) = exe.parent() else { return false };
@@ -293,7 +295,14 @@ pub fn trusted_interpreter(exe: &Path, held: Option<&Path>) -> bool {
         dir
     };
     let code_dirs = [root.join("Lib"), root.join(r"Lib\site-packages"), root.join("DLLs")];
-    locked(exe)
+    let planted = |d: &Path| std::fs::symlink_metadata(d.join(folder::PYTHON_HOME_FILE)).is_ok();
+    let sent_elsewhere = root == dir
+        && (planted(dir)
+            || dir
+                .parent()
+                .is_some_and(|up| planted(up) || !sys::only_admins_add_files(up)));
+    !sent_elsewhere
+        && locked(exe)
         && locked(dir)
         && locked(root)
         && code_dirs
@@ -625,6 +634,38 @@ pub fn install_vc_runtime(kit: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Python reads a `pyvenv.cfg` beside its exe or one folder above it, `-I` or not, and what that calls `home` is on its
+    /// `sys.path`: somebody's `sitecustomize.py` in there would run as administrator.
+    #[test]
+    fn a_python_with_a_planted_pyvenv_cfg_is_not_run() {
+        if !super::super::run::is_admin() {
+            return; // (only an administrator can make a folder that nobody else can change)
+        }
+        sys::files_belong_to_administrators();
+        let dir = std::env::temp_dir().join(format!("kafka-pyvenv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        sys::create_admin_only_dir(&dir).unwrap();
+        let dir = sys::long_path(&dir);
+        let put = |file: &str| {
+            std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(file), r"home = C:\somebody's").unwrap();
+        };
+        let (base, venv) = (r"python\python.exe", r"venv\Scripts\python.exe");
+        for file in [base, venv, r"venv\pyvenv.cfg"] {
+            put(file);
+        }
+        let trusted = |exe: &str| trusted_interpreter(&dir.join(exe), Some(&dir));
+        assert!(trusted(base) && trusted(venv), "as an install leaves them");
+        for planted in ["pyvenv.cfg", r"python\pyvenv.cfg"] {
+            put(planted);
+            assert!(!trusted(base), "{planted}");
+            assert!(trusted(venv), "a venv has its own, and reads no other");
+            std::fs::remove_file(dir.join(planted)).unwrap();
+        }
+        assert!(trusted(base));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// `cmd` runs what `HKCU\Software\Microsoft\Command Processor` tells it to, and a Python's `platform` module starts one.
     #[test]
