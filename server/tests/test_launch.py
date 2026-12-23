@@ -249,6 +249,7 @@ def test_in_place_of_a_server_with_a_pipe_the_last_line_is_not_told(tmp_path, mo
         seen.update(sup.health())
         raise OSError("not in this test")
 
+    monkeypatch.setattr(kafka_server, "hand_over_to_rust", lambda *args: None)  # whatever this PC's switches say
     monkeypatch.setattr(kafka_server, "pipe_wanted", lambda: pipe)
     monkeypatch.setattr("kafkatts.supervisor.make_supervisor_server", no_port)
     voice = tmp_path / "voice.onnx"
