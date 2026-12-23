@@ -67,12 +67,10 @@ app only after those numbers and the owner's go. Until then `SOVITS_V2PRO.md` is
 
 - About 60 sentences in the server, the helper scripts and the app are wrong or hard to follow: one PR after 0.13.5.
 - Uninstall removes voice engines added by hand, with the rest of the install folder.
-- The Rust server: the hardware reading is not cached.
 - Pipe mode: Kafka Doctor cannot wake a resting model through it and calls that a fault (fixed in #101). With two
   accounts signed in, one on `pipe` and one on `http`, the second gets the backup voice. A server that runs without the
   port, because another account has it, is not seen by Kafka Doctor and Test Kafka Voice. A Python server started as
   administrator is not used over the port.
-- A watchdog for a WebView2 that starts but never draws.
 - LuxTTS on ONNX (`R4_LUXTTS_ONNX.md`) is built and tested, but nothing in the app uses it yet.
 - Ideas with a plan and no date: a faster reload from RAM (`RUST_PLAN.md` section 6), and suggesting LuxTTS when the
   graphics card cannot keep up with Qwen3-TTS (section 4).

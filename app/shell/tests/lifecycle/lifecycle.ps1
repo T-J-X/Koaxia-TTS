@@ -566,6 +566,25 @@ try {
     Write-Host 'ok: no WebView2: the app says so and stays in the tray'
     Stop-Leftovers
 
+    # ---- 6b. A window that does not come up in time (a WebView2 that is there but does not answer): the player is told ----
+    Assert-True ((Read-Log) -notmatch 'the window did not come up') 'no window so far was called late'
+    $env:KAFKA_APP_TEST_WINDOW_SECS = '0'
+    $a = Start-App
+    Wait-Until { (Read-Log) -match 'the window did not come up' } 30 'app.log: the window did not come up'
+    Remove-Item Env:KAFKA_APP_TEST_WINDOW_SECS
+    $box = 'Koaxia TTS'   # its title: the product's name (the window's own has more)
+    Wait-Until { [KafkaWindows]::Shown([uint32]$a.Id, $box) } 10 'a box says so'
+    Wait-Until { Test-WindowShown $a.Id } 60 'a window that comes up later is shown all the same'
+    Assert-True ([KafkaWindows]::Close([uint32]$a.Id, $box)) 'the box can be closed'
+    Wait-Until { -not [KafkaWindows]::Shown([uint32]$a.Id, $box) } 10 'the box is gone'
+    Assert-True (Test-Alive $a.Id) 'the app lives on'
+    $exit = [Threading.EventWaitHandle]::OpenExisting('Local\KafkaTTS-App-Exit')
+    [void]$exit.Set()
+    $exit.Dispose()
+    Assert-True ($a.WaitForExit(20000)) 'the exit event closes the app (6b)'
+    Write-Host 'ok: a window that does not come up in time is said'
+    Stop-Leftovers
+
     # ---- 7. The Rust supervisor cannot run: the Python server is started in its place at once ----
     $serverLog = Join-Path $dataDir 'server.log'
     $consoleLog = Join-Path $dataDir 'server_console.log'
