@@ -225,7 +225,10 @@ def test_get_kafka_takes_the_small_update_only_where_the_installer_will():
     assert rights in copy
     for line in ("InheritOnly", "-ne 'Allow'", "GetOwner("):
         assert line in ours and line in copy, line
-    assert GET_KAFKA.index("-not (Test-AdminsOnly $_)") < GET_KAFKA.index("$canFastUpdate = $hasVenvOk -and")
+    assert GET_KAFKA.index("-not (Test-AdminsOnly $_ -InstallFolder:($_ -eq $existingInstallDir))") < GET_KAFKA.index("$canFastUpdate = $hasVenvOk -and")
+    # the install folder by the installer's own rule for it, and what cannot be read is the installer's to judge: a wrong no is a 7 GB download
+    assert "Locking $($Path.TrimEnd('\\'))" in copy and "-not $acl.AreAccessRulesProtected" in copy and "-eq 'S-1-3-0'" in copy
+    assert copy.count("catch") == 1 and copy.index("GetAccessRules(") < copy.index("catch { return $true }") < copy.index("return $false")
     # whichever PowerShell runs it: PowerShell 7's folder has no powershell.exe
     assert "$PSHOME" not in code(GET_KAFKA) and "Sysnative" in GET_KAFKA
 

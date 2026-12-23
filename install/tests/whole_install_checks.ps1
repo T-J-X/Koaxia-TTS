@@ -162,8 +162,16 @@ for pin in sys.argv[2:]:
     $list = [scriptblock]::Create($getKafka.Find({ param($a) $a -is [Management.Automation.Language.AssignmentStatementAst] -and $a.Left.Extent.Text -eq '$runs' }, $true).Right.Extent.Text)
     $existingInstallDir = $dir; $venvDir = $venv; $venvHome = Get-VenvHome $venv
     $asked = @(& $list)
-    $open = @($asked | Where-Object { -not (Test-AdminsOnly $_) })
+    $open = @($asked | Where-Object { -not (Test-AdminsOnly $_ -InstallFolder:($_ -eq $dir)) })
     Check 'the first install: get-kafka.ps1 would take the small update for the next one' ($asked.Count -eq 8 -and $asked -contains $dir -and $open.Count -eq 0) "$($asked.Count) asked, open: $($open -join ', ')"
+    Set-ItemProperty -LiteralPath $SettingsKey -Name (Get-LockingName $dir) -Value 1
+    $stopped = Test-AdminsOnly $dir -InstallFolder
+    Clear-LockUnfinished $dir
+    Check 'get-kafka.ps1: not over a lock that stopped part way' (-not $stopped -and (Test-AdminsOnly $dir -InstallFolder))
+    function Get-Acl { throw 'the module could not be loaded' }
+    $unsaid = Test-AdminsOnly $dir -InstallFolder
+    Remove-Item function:Get-Acl
+    Check 'get-kafka.ps1: permissions that cannot be read do not cost the whole kit' $unsaid
 
     # ---- The small update, as get-kafka.ps1 has the installer window start it ---------------------------------------
     Set-SmallKit $true
@@ -181,6 +189,7 @@ for pin in sys.argv[2:]:
     Set-KitVersion '0.99.2'
     foreach ($opened in (Join-Path $venv 'Lib\site-packages'), $dir) {
         Invoke-Quiet { & (Join-Path $env:SystemRoot 'System32\icacls.exe') $opened /grant '*S-1-5-32-545:(OI)(CI)M' /Q } | Out-Null
+        Check "get-kafka.ps1 sees that $(Split-Path $opened -Leaf) is open to users" (-not (Test-AdminsOnly $opened -InstallFolder:($opened -eq $dir)))
         $code = Invoke-Script "install.ps1 of the small update, with $opened open to users" $installer $common
         Check "a small update with $(Split-Path $opened -Leaf) open to users stops, and nothing was changed" ($code -ne 0 -and $said -match 'Nothingwaschanged' -and
             (Get-InstalledVersion) -like 'kit-v0.99.1*' -and [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)) "exit $code"
