@@ -10,9 +10,9 @@ name: app
 on:
   push:
     branches: [main]
-    paths: ["app/**", "bridge/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   pull_request:
-    paths: ["app/**", "bridge/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   workflow_dispatch:
 
 concurrency:

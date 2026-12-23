@@ -332,6 +332,19 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
 - **2026-12-16. Alpha 0.13.4 ships R3 and the Koaxia rename.** Asked whether to publish 0.13.4 (R3, the installer in
   the exe behind `InstallerEngine`, default `ps`; the exe, Start menu and install folder renamed to Koaxia TTS, with the
   move from earlier kits), the owner said "Yes". Published from `main` 9cbd7fb.
+- **2026-12-22. The next stretch starts: SoVITS in Rust first, then the all-Rust defaults.** The owner installed Alpha
+  0.13.4 ("Installed the version on github now for the big time") and sent "Go" to the working sessions. The Manager
+  split the work by files: R6 SoVITS v2 Pro (stage 1, #83; it joins the app only after its numbers and the owner's
+  go), R2 the Rust server, the pipe and the bridge, R3 the Rust installer, Security the PowerShell installer, Design
+  `app/ui` and the rest of the Stage look, Docs the words.
+  - **The defaults stay `ServerEngine` python, `Transport` http and `InstallerEngine` ps.** An audit of 0.13.4 found
+    none of the three ready to change. Each needs its findings fixed, green Windows CI with all three switches on, the
+    owner's live check and the owner's OK. `get-kafka.ps1` on `main` changes its default only after a kit with the
+    fixed installer is out.
+  - **`Transport` pipe does not work in kits 0.13.2 to 0.13.4**: they carry the bridge from before R2 (fix: #94). The
+    first kit with the new bridge needs a WoW line on default settings on the owner's checklist.
+  - **An update keeps voice engines added by hand** in `server\engines`. Kits 0.13.0 to 0.13.4 delete them; fixed in
+    both installers before the next release.
 
 ## Rulings between clusters
 
