@@ -1,0 +1,83 @@
+name: r3 loop
+
+# Temporary: a quick Windows run of the installer's own checks while this branch is written. Not for the phase branch.
+
+on:
+  push:
+    branches: ["*/r3-rust-installer-2"]
+
+concurrency:
+  group: r3-loop
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/target
+          key: r3-loop-windows-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: |
+            r3-loop-windows-
+            app-windows-
+      - name: Test build (release, with the test-hooks feature)
+        working-directory: app
+        run: cargo build --release -p true_kafka_tts --features test-hooks --locked
+      - name: Bridge
+        working-directory: bridge
+        run: cargo build --release --locked
+      - name: Unit tests of the Windows side
+        working-directory: app
+        run: cargo test -p kafka_app_core --locked --lib win::
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item app\target\release\true_kafka_tts.exe, bridge\target\release\kafka_sapi.dll out
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: r3-build
+          path: out/*
+          retention-days: 1
+  checks:
+    needs: build
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [update, reinstall, migration]
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: r3-build
+          path: out
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - if: matrix.run == 'update'
+        shell: powershell
+        run: ./install/tests/update_checks.ps1 -StepExe (Resolve-Path out\true_kafka_tts.exe).Path -BridgeDll (Resolve-Path out\kafka_sapi.dll).Path
+      - if: matrix.run == 'reinstall'
+        shell: powershell
+        run: |
+          Copy-Item out\true_kafka_tts.exe "out\Koaxia TTS.exe"
+          ./install/tests/reinstall_checks.ps1 -Exe (Resolve-Path "out\Koaxia TTS.exe").Path -Python python -Engine rust -StepExe (Resolve-Path out\true_kafka_tts.exe).Path
+      - if: matrix.run == 'migration'
+        shell: powershell
+        run: |
+          Copy-Item out\true_kafka_tts.exe "out\Koaxia TTS.exe"
+          ./install/tests/migration_checks.ps1 -Engine rust -Exe (Resolve-Path "out\Koaxia TTS.exe").Path -Python python -StepExe (Resolve-Path out\true_kafka_tts.exe).Path -BridgeDll (Resolve-Path out\kafka_sapi.dll).Path

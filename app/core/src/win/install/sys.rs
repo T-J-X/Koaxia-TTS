@@ -1067,6 +1067,10 @@ mod tests {
         std::fs::create_dir_all(&kit).unwrap();
         let pin = pin_dir(&kit).unwrap();
         assert!(std::fs::rename(&kit, games.join("aside")).is_err(), "the folder itself");
+        if !in_wine() {
+            // What makes a folder the player could rename safe to install into while it is held
+            assert!(std::fs::rename(&games, d.join("aside")).is_err(), "a folder above it");
+        }
         assert!(std::fs::remove_dir(&kit).is_err());
         assert!(kit.is_dir());
         // The installer (and anyone) still works inside it

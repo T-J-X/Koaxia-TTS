@@ -5,8 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{com, procs, sign, steps, sys};
+use super::{com, fetch, procs, sign, steps, sys};
 use crate::install::rules;
+use crate::update::Channel;
 
 fn arg<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     args.iter()
@@ -144,6 +145,9 @@ fn one(step: &str, a: &[String]) -> Result<String, String> {
         }
         "remove-certificates" => Ok(sign::remove_certificates().to_string()),
         "clean-player-name" => Ok(crate::health::clean_player_name(need(a, "--name")?)),
+        // The app's half of Download update: from the installed exe, as administrator already (a CI runner asks nothing)
+        "can-update" => Ok(tf(fetch::updater().is_some())),
+        "start-update" => io(fetch::start(Channel::parse(arg(a, "--channel")))),
         "playing-user" => Ok(steps::playing_user()),
         "registered-dll" => Ok(steps::registered_dll().unwrap_or_default()),
         other => Err(format!("no step '{other}'")),

@@ -1,0 +1,459 @@
+<#
+.SYNOPSIS
+  The installer in the exe (R3) from end to end on Windows PowerShell 5.1: a full install with the kit's own Python and
+  packages, updates from the app (the exe's own updater against a stand-in for GitHub), installs that stop part way, a
+  custom folder inside a folder the player owns, and the uninstall. Administrator rights, a CI runner only (it installs
+  into the real Program Files, and refuses to run where the kit is installed).
+
+.DESCRIPTION
+  -StepExe is the test build (the test-hooks feature): it is the kit's "Koaxia TTS.exe" here, so that it can be told of
+  the stand-in GitHub (tools/tests/mock_release.py), to pass over the graphics card (a runner has none) and which package
+  versions a kept Python environment must have. Everything else is real: Windows' prompt aside (a runner's account asks
+  nothing), curl and tar, the venv, pip and its installs, the PyTorch probe (on a stand-in torch), signing, the tasks,
+  the registry, the voice test's task.
+
+  The kits are small stand-ins with a real kit's folders (tools/kit.py cuts them into parts): the runner's Python, wheels
+  of a few bytes under the names and versions the kit pins, pip's own wheel, a server that only answers /health.
+  Exits 1 on any failure.
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File install\tests\update_checks.ps1 -StepExe app\target\release\true_kafka_tts.exe -BridgeDll bridge\target\release\kafka_sapi.dll
+#>
+param(
+    [Parameter(Mandatory = $true)][string]$StepExe,
+    [Parameter(Mandatory = $true)][string]$BridgeDll,
+    [string]$Python = 'python',
+    [int]$Port = 41913,
+    [int]$ServerPort = 41767
+)
+$ErrorActionPreference = 'Stop'
+if ($env:CI -ne 'true') { throw 'this test installs into the real Program Files: run it on a CI runner' }
+$install = Split-Path $PSScriptRoot -Parent
+$repo = Split-Path $install -Parent
+$StepExe = (Resolve-Path -LiteralPath $StepExe).Path
+$BridgeDll = (Resolve-Path -LiteralPath $BridgeDll).Path
+$failed = 0
+function Check([string]$Name, $Ok, [string]$Detail = '') {
+    if ([bool]$Ok) { Write-Host "ok    $Name" } else { Write-Host "FAIL  $Name $Detail" -ForegroundColor Red; $script:failed++ }
+}
+. (Join-Path $install 'common.ps1')
+
+$pf = [Environment]::GetFolderPath('ProgramFiles')
+$home1 = Join-Path $pf 'Koaxia TTS'
+foreach ($d in $home1, (Join-Path $pf 'KafkaTTS')) { if (Test-Path -LiteralPath $d) { throw "$d exists: this test needs a PC without the kit" } }
+$drive = if (Test-Path 'D:\') { 'D:' } else { 'C:' }
+$root = "$drive\kafka_update"
+$games = "$drive\kafka_update_games"
+$custom = Join-Path $games 'Koaxia TTS'
+$releases = Join-Path $root 'releases'
+$requests = Join-Path $root 'requests.log'
+$data = Join-Path $env:ProgramData 'KafkaTTS'
+$log = Join-Path $data 'install-live.log'
+$updates = Join-Path $data 'update'
+$exeName = 'Koaxia TTS.exe'
+$voiceName = 'Update Test Voice'
+$programs = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Koaxia TTS'
+$hkcu = 'HKCU:\SOFTWARE\KafkaTTS'
+$savedName = Get-RegValue $hkcu 'PlayerName'
+$pythonPathKey = 'HKCU:\Software\Python\PythonCore'
+$pins = [ordered]@{ 'torch' = '2.9.1+cu128'; 'torchaudio' = '2.9.1+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
+$model = 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base'
+$mock = $null
+
+# ---- Helpers --------------------------------------------------------------------------------------------------------
+function Invoke-Native([scriptblock]$Command) {
+    $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { return @(& $Command 2>&1 | ForEach-Object { "$_" }) } finally { $ErrorActionPreference = $saved }
+}
+function Write-Stub([string]$Path, [string]$Text) {
+    New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
+    [IO.File]::WriteAllText($Path, $Text)
+}
+function Write-Random([string]$Path, [int]$Seed, [int]$Bytes = 65536) {
+    $b = New-Object byte[] $Bytes
+    (New-Object Random $Seed).NextBytes($b)
+    New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
+    [IO.File]::WriteAllBytes($Path, $b)
+}
+function Wait-Until([scriptblock]$Condition, [int]$Seconds) {
+    $until = (Get-Date).AddSeconds($Seconds)
+    while (-not (& $Condition) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 500 }
+    return [bool](& $Condition)
+}
+function Get-Exe([string]$Mode) {
+    @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { ($AppImageNames -contains "$($_.Name)") -and "$($_.CommandLine)" -match $Mode })
+}
+function Stop-Ours {
+    foreach ($p in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+        $line = "$($_.CommandLine)$($_.ExecutablePath)"
+        $_.ProcessId -ne $PID -and ($line -like "*$root*" -or $line -like "*$games*" -or $line -like "*$home1*" -or ($AppImageNames -contains "$($_.Name)")) })) {
+        try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch { }
+    }
+    Start-Sleep -Milliseconds 500
+}
+function Remove-Folder([string]$Path) {
+    if (Test-Path -LiteralPath $Path) {
+        & cmd.exe /d /c "rmdir /s /q `"$Path`"" 2>&1 | Out-Null
+        if (Test-Path -LiteralPath $Path) {   # a folder this test locked
+            & (Join-Path $env:SystemRoot 'System32\icacls.exe') $Path /reset /T /C /L /Q 2>&1 | Out-Null
+            & cmd.exe /d /c "rmdir /s /q `"$Path`"" 2>&1 | Out-Null
+        }
+    }
+}
+function Remove-Leftovers {
+    Stop-Ours
+    foreach ($t in $TaskName, $TrayTaskName, 'KafkaTTS Voice Test') { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath $programs -Recurse -Force -ErrorAction SilentlyContinue
+    foreach ($l in 'Test Kafka Voice.lnk', 'Kafka Doctor.lnk') { Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) $l) -Force -ErrorAction SilentlyContinue }
+    foreach ($d in $home1, $root, $games, $updates) { Remove-Folder $d }
+    Remove-Item -LiteralPath $SettingsKey -Recurse -Force -ErrorAction SilentlyContinue
+}
+# Runs an exe and waits for it: its exit code and output
+function Invoke-Exe([string]$Exe, [string[]]$Arguments, [int]$Seconds = 900) {
+    $out = Join-Path $root 'out.txt'; $err = Join-Path $root 'err.txt'
+    $quoted = $Arguments | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }
+    $p = Start-Process -FilePath $Exe -ArgumentList $quoted -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
+    $null = $p.Handle
+    if (-not $p.WaitForExit($Seconds * 1000)) { Stop-Process -Id $p.Id -Force; Write-Host "  $($Arguments[0]) did not end within $Seconds s" }
+    $text = @(Get-Content -LiteralPath $out, $err -ErrorAction SilentlyContinue) -join "`n"
+    return @{ Code = $p.ExitCode; Said = ($text -replace "$([char]27)\[[0-9;]*m", '') }
+}
+function Show-Log([string]$Path = $log) {
+    Write-Host "  ---- $Path ----"
+    Get-Content -LiteralPath $Path -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  | $_" }
+}
+function Get-Log { return (@(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue) -join "`n") }
+function Get-Version { return "$(Get-Content -LiteralPath (Join-Path $home1 'kit-version.txt') -ErrorAction SilentlyContinue | Select-Object -First 1)" }
+function Get-Installed([string]$Dir, [string]$Package) {
+    return @(Get-ChildItem -LiteralPath (Join-Path $Dir 'venv\Lib\site-packages') -Directory -Filter "$($Package -replace '-', '_')-*.dist-info" -ErrorAction SilentlyContinue | ForEach-Object { ($_.Name -replace '\.dist-info$', '') -replace '^[^-]+-', '' }) -join ','
+}
+function Get-Requests { return @(Get-Content -LiteralPath $requests -ErrorAction SilentlyContinue) }
+function Reset-Requests { Set-Content -LiteralPath $requests -Value $null }
+function Set-Faults([string]$Json = '{}') { [IO.File]::WriteAllText((Join-Path $releases 'faults.json'), $Json) }
+
+# ---- The stand-in kits ----------------------------------------------------------------------------------------------
+# A wheel of a few bytes: <name>-<version>-py3-none-any.whl with one module that says its version
+function New-Wheel([string]$Folder, [string]$Name, [string]$Version, [string]$Module, [string]$Code) {
+    & $Python (Join-Path $root 'wheel.py') $Folder $Name $Version $Module $Code
+    if ($LASTEXITCODE -ne 0) { throw "no wheel for $Name" }
+}
+$wheelMaker = @'
+import base64, hashlib, sys, zipfile
+from pathlib import Path
+folder, name, version, module, code = sys.argv[1:]
+dist = name.replace("-", "_")
+files = {f"{module}.py": code.replace("\\n", "\n"),
+         f"{dist}-{version}.dist-info/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n",
+         f"{dist}-{version}.dist-info/WHEEL": "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n"}
+record = "".join(f"{p},sha256={base64.urlsafe_b64encode(hashlib.sha256(t.encode()).digest()).rstrip(b'=').decode()},{len(t.encode())}\n" for p, t in files.items())
+files[f"{dist}-{version}.dist-info/RECORD"] = record + f"{dist}-{version}.dist-info/RECORD,,\n"
+Path(folder).mkdir(parents=True, exist_ok=True)
+with zipfile.ZipFile(Path(folder) / f"{dist}-{version}-py3-none-any.whl", "w") as z:
+    for p, t in files.items():
+        z.writestr(p, t)
+'@
+# The PyTorch the probe asks: one card that can count
+$torch = 'class T:\n    def __mul__(self, n): return self\n    def sum(self): return 16.0\nclass cuda:\n    is_available = staticmethod(lambda: True)\n    get_device_name = staticmethod(lambda i: \"Stand-in RTX\")\ndef ones(n, device=None): return T()\n__version__ = \"2.9.1+cu128\"'
+# A server that only says it is ready
+$server = @'
+import json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else 41729
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        body = json.dumps({"state": "ready", "speed": 2.5, "backend": "stand-in", "python": sys.version}).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+HTTPServer(("127.0.0.1", port), H).serve_forever()
+'@
+# What every kit has, full or fast: the program without the big things
+function New-Code([string]$Kit, [string]$Version) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $Kit 'app'), (Join-Path $Kit 'install'), (Join-Path $Kit 'bridge\dist'), (Join-Path $Kit 'server\kafkatts'), (Join-Path $Kit 'refs') | Out-Null
+    Write-Stub (Join-Path $Kit 'kit-version.txt') "kit-$Version (update test)`n"
+    Copy-Item -LiteralPath $StepExe (Join-Path $Kit "app\$exeName")
+    Copy-Item -LiteralPath $BridgeDll (Join-Path $Kit 'bridge\dist\kafka_sapi.dll')
+    Set-Content -LiteralPath (Join-Path $Kit 'bridge\dist\kafka_sapi.dll.sha256') -Value "$((Get-FileHash -LiteralPath $BridgeDll -Algorithm SHA256).Hash.ToLower())  kafka_sapi.dll"
+    Write-Stub (Join-Path $Kit 'server\kafka_server.py') $server
+    Write-Stub (Join-Path $Kit 'server\kafkatts\__init__.py') "# the kit stand-in $Version"
+    foreach ($f in 'requirements.txt', 'requirements-fast.txt', 'lexicon.txt') { Copy-Item -LiteralPath (Join-Path $repo "server\$f") (Join-Path $Kit "server\$f") }
+    Copy-Item -LiteralPath (Join-Path $repo 'server\engines') (Join-Path $Kit 'server\engines') -Recurse
+    foreach ($f in 'install.ps1', 'common.ps1', 'uninstall.ps1', 'test-voice.ps1', 'simulate-wow.ps1', 'Test Kafka Voice.cmd', 'doctor.ps1', 'Kafka Doctor.cmd',
+                   'Uninstall.cmd', 'kafka_tray.py', 'tray-helper.ps1', 'helper-ui.ps1', 'tutorial.html') {
+        Copy-Item -LiteralPath (Join-Path $install $f) (Join-Path $Kit "install\$f")
+    }
+    Write-Random (Join-Path $Kit 'refs\kafka_ref_clean.wav') 5
+    Write-Stub (Join-Path $Kit 'refs\kafka_ref_clean.txt') 'Everything is easier with a script.'
+}
+# A full kit: the code, the runner's Python, wheels at the pinned versions with their lock, Piper and the voice model
+function New-FullKit([string]$Kit, [string]$Version, [hashtable]$Change = @{}, [string]$Without = '') {
+    New-Code $Kit $Version
+    [void](Invoke-Native { & (Join-Path $env:SystemRoot 'System32\robocopy.exe') $script:pyBase (Join-Path $Kit 'python') /E /XD site-packages test tests __pycache__ Doc tcl /NFL /NDL /NJH /NJS /NP })
+    $wheels = Join-Path $Kit 'wheels'
+    New-Item -ItemType Directory -Force -Path $wheels | Out-Null
+    Copy-Item -Path (Join-Path $root 'pip\*.whl') $wheels
+    $lock = @()
+    foreach ($name in $pins.Keys) {
+        $v = if ($Change[$name]) { $Change[$name] } else { $pins[$name] }
+        New-Wheel $wheels $name $v ($name -replace '-', '_') $(if ($name -eq 'torch') { $torch } else { "v = '$v'" })
+        $lock += "$name==$v"
+    }
+    [IO.File]::WriteAllLines((Join-Path $wheels 'requirements-lock.txt'), [string[]]$lock)
+    if ($Without) { Move-Item -LiteralPath (Join-Path $wheels $Without) (Join-Path $root $Without) }
+    Write-Random (Join-Path $Kit 'piper\en_US-kafka-medium.onnx') 7
+    Write-Stub (Join-Path $Kit 'piper\en_US-kafka-medium.onnx.json') '{}'
+    Write-Stub (Join-Path $Kit "$model\config.json") '{"tts_model_type": "base"}'
+    Write-Stub (Join-Path $Kit "$model\speech_tokenizer\config.json") '{}'
+    Write-Random (Join-Path $Kit "$model\model.safetensors") 9 1000000
+    $files = Get-ChildItem -LiteralPath $Kit -Recurse -File | ForEach-Object { "$($_.Length) $($_.FullName.Substring($Kit.Length + 1).Replace('\', '/'))" }
+    [IO.File]::WriteAllLines((Join-Path $Kit 'kit-manifest.txt'), [string[]]$files)
+}
+function Compress-Kit([string]$Folder, [string]$Zip) {
+    & $Python -c "import shutil, sys, os; shutil.make_archive(sys.argv[2][:-4], 'zip', os.path.dirname(sys.argv[1]), os.path.basename(sys.argv[1]))" $Folder $Zip
+    if ($LASTEXITCODE -ne 0) { throw "no archive of $Folder" }
+}
+# A release: the full kit in parts with kit.json, and the fast update with its checksum, as kit.yml makes them
+function New-Release([string]$Version, [hashtable]$Change = @{}, [string]$Without = '') {
+    $out = Join-Path $releases "kit-$Version"
+    $src = Join-Path $root "src-$Version"
+    $full = Join-Path $src "KafkaTTS_$Version"
+    New-FullKit $full $Version $Change $Without
+    $zip = Join-Path $root "KafkaTTS_$Version.zip"
+    Compress-Kit $full $zip
+    & $Python (Join-Path $repo 'tools\kit.py') split $zip --out $out --part-bytes 12000000 --version $Version | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'kit.py split failed' }
+    $fast = Join-Path $src 'KafkaTTS_update'
+    New-Code $fast $Version
+    Compress-Kit $fast (Join-Path $out 'KafkaTTS_update.zip')
+    $hash = (Get-FileHash -LiteralPath (Join-Path $out 'KafkaTTS_update.zip') -Algorithm SHA256).Hash.ToLower()
+    [IO.File]::WriteAllText((Join-Path $out 'KafkaTTS_update.zip.sha256'), "$hash  KafkaTTS_update.zip`n")
+    Remove-Folder $src
+    Remove-Item -LiteralPath $zip -Force
+}
+# Download update, as the app does it: the installed exe starts itself as administrator with --update, waits, and says why
+# it stopped. Then waits for the kit's installer.
+function Update-FromApp([string]$Dir = $home1, [int]$Seconds = 900) {
+    $r = Invoke-Exe (Join-Path $Dir $exeName) @('--install-step', 'start-update', '--channel', 'alpha') $Seconds
+    if (-not (Wait-Until { @(Get-Exe '--install --kit').Count -eq 0 } $Seconds)) { Write-Host '  the installer did not end' }
+    return $r
+}
+
+# ---- Setup ----------------------------------------------------------------------------------------------------------
+Remove-Leftovers
+New-Item -ItemType Directory -Force -Path $root, $releases | Out-Null
+try {
+    [IO.File]::WriteAllText((Join-Path $root 'wheel.py'), $wheelMaker)
+    $pyBase = ([string](Invoke-Native { & $Python -c 'import sys; print(sys.base_prefix)' } | Select-Object -Last 1)).Trim()
+    # pip at the kit's own version: it is what runs everything after it
+    $pipPin = @(Select-String -Path (Join-Path $repo 'tools\kit-inputs\kit-files.sha256') -Pattern 'wheels/pip-([0-9.]+)-' | ForEach-Object { $_.Matches[0].Groups[1].Value })[0]
+    [void](Invoke-Native { & $Python -m pip download "pip==$pipPin" --no-deps -d (Join-Path $root 'pip') })
+    Check "setup: the kit's pip ($pipPin)" (Test-Path (Join-Path $root "pip\pip-$pipPin-py3-none-any.whl"))
+    $kit = Join-Path $root 'first\KafkaTTS_v0.99.0'
+    New-FullKit $kit 'v0.99.0'
+    $env:KAFKA_APP_TEST_SKIP_GPU = '1'
+    $env:KAFKA_APP_TEST_VOICE_WAIT = '90'
+    $env:KAFKA_APP_TEST_GITHUB = "http://127.0.0.1:$Port"
+    $env:KAFKA_APP_TEST_INSTALL_ARGS = "--yes --no-launch --no-voice-test --port $ServerPort --voice-name UpdateTestVoice"
+
+    # ---- 1. A full install on a PC without the kit, from a kit behind a junction ------------------------------------
+    Write-Host '==== 1. A full install'
+    $link = Join-Path $root 'link'
+    & cmd.exe /d /c "mklink /J `"$link`" `"$(Join-Path $root 'first')`"" | Out-Null
+    # A program of the player's puts a folder of its own on every Python's path, unless it runs isolated
+    $evil = Join-Path $root 'planted'
+    $marker = Join-Path $root 'planted-ran.txt'
+    Write-Stub (Join-Path $evil 'sitecustomize.py') "import sys; open(r'$marker', 'a').write(' '.join(sys.argv) + '\n')"
+    $pyVersion = ([string](Invoke-Native { & $Python -c 'import sys; print(sys.winver)' } | Select-Object -Last 1)).Trim()
+    $hadPythonKey = Test-Path -LiteralPath $pythonPathKey
+    New-Item -Path "$pythonPathKey\$pyVersion\PythonPath\planted" -Force | Out-Null
+    Set-ItemProperty -LiteralPath "$pythonPathKey\$pyVersion\PythonPath\planted" -Name '(default)' -Value $evil
+    [void](Invoke-Native { & (Join-Path $kit 'python\python.exe') -c 'pass' })
+    Check "setup: the planted folder reaches a Python that is not isolated" (Test-Path -LiteralPath $marker)
+    Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+    $r = Invoke-Exe (Join-Path $link "KafkaTTS_v0.99.0\app\$exeName") @('--install', '--kit', (Join-Path $link 'KafkaTTS_v0.99.0'), '--yes', '--no-launch', '--port', "$ServerPort", '--voice-name', $voiceName)
+    Show-Log
+    Check 'the install ends well' ($r.Code -eq 0) "exit $($r.Code)"
+    Check 'no Python the installer started read the planted folder' (-not (Test-Path -LiteralPath $marker)) "$(Get-Content -LiteralPath $marker -ErrorAction SilentlyContinue)"
+    Remove-Item -LiteralPath "$pythonPathKey\$pyVersion\PythonPath" -Recurse -Force -ErrorAction SilentlyContinue
+    if (-not $hadPythonKey) { Remove-Item -LiteralPath $pythonPathKey -Recurse -Force -ErrorAction SilentlyContinue }
+    $have = @($pins.Keys | Where-Object { (Get-Installed $home1 $_) -ne $pins[$_] } | ForEach-Object { "$_ $(Get-Installed $home1 $_)" })
+    Check "the kit's packages are in the venv, by pip $pipPin" ($have.Count -eq 0 -and (Get-Installed $home1 'pip') -eq $pipPin) "$($have -join ', '); pip $(Get-Installed $home1 'pip')"
+    Check 'the log has what pip said, and what the PyTorch probe found' ((Get-Log) -match 'Successfully installed .*torch-2\.9\.1' -and (Get-Log) -match 'PyTorch 2\.9\.1\+cu128 \| Stand-in RTX')
+    Check 'the kit is what is installed' ((Get-Version) -like 'kit-v0.99.0*') (Get-Version)
+    $dll = Join-Path $home1 'kafka_sapi.dll'
+    Check 'the bridge is signed, registered, and has no unsigned copy beside it' ((Get-AuthenticodeSignature -LiteralPath $dll).Status -eq 'Valid' -and
+        (Get-RegValue "HKLM:\SOFTWARE\Classes\CLSID\$Clsid\InprocServer32" '') -ieq $dll -and -not (Test-Path (Join-Path $home1 'kafka_sapi.new.dll')))
+    Check 'one certificate is trusted for it' (@(Get-ChildItem Cert:\LocalMachine\Root | Where-Object { $_.Subject -eq $CertSubject }).Count -eq 1)
+    Check 'the voice test asked the server, then spoke through the task (a runner has no sound device)' ((Get-Log) -match 'Test: .*(stand-in, 2\.50x real time|ended with code 1[01])') ((Get-Log) -split "`n" | Where-Object { $_ -match 'Test:' })
+    Check 'the kit brought no engine of its own' (-not (Test-Path (Join-Path $home1 'server\engines')))
+    $left = @(Get-ChildItem -LiteralPath $data -Force | Where-Object { $_.Name -like 'setup-*' }) + @(Get-ChildItem -LiteralPath (Join-Path $data 'tmp') -Force -ErrorAction SilentlyContinue)
+    Check "nothing is left in the installer's own temporary folders" ($left.Count -eq 0) (@($left | ForEach-Object { $_.FullName }) -join ', ')
+    Check 'the kit it came from is left as it was (it is not the updater''s)' (Test-Path (Join-Path $kit "app\$exeName"))
+
+    # ---- 2. A fast update from the app ------------------------------------------------------------------------------
+    Write-Host '==== 2. A fast update from the app'
+    $mock = Start-Process -FilePath $Python -ArgumentList "`"$(Join-Path $repo 'tools\tests\mock_release.py')`"", "`"$releases`"", "$Port", "`"$requests`"" -PassThru -WindowStyle Hidden
+    Write-Stub (Join-Path $home1 'server\engines\mine\engine.json') '{"id": "mine"}'
+    Write-Stub (Join-Path $home1 'server\engines\mine\__pycache__\mine.cpython-312.pyc') 'compiled'
+    Write-Stub (Join-Path $home1 'server\engines\tone\engine.json') '{"id": "tone", "mine": true}'
+    Write-Stub (Join-Path $home1 'server\kafkatts\old_module.py') '# gone in the next kit'
+    Add-Content -LiteralPath (Join-Path $home1 'server\lexicon.txt') -Value 'Arthas AR-thus'
+    $engines = @(Get-ChildItem -LiteralPath (Join-Path $home1 'server\engines') -Recurse -File | ForEach-Object { "$($_.FullName) $((Get-FileHash -LiteralPath $_.FullName).Hash)" }) -join "`n"
+    New-Release 'v0.99.1'
+    Check 'the installed exe may start its own update' ((Invoke-Exe (Join-Path $home1 $exeName) @('--install-step', 'can-update')).Said -match 'result=True')
+    Check 'a copy of it somewhere else may not' ((Invoke-Exe $StepExe @('--install-step', 'can-update')).Said -match 'result=False')
+    $r = Update-FromApp
+    Show-Log (Join-Path $updates 'update.log'); Show-Log
+    Check 'the update starts the kit''s installer' ($r.Code -eq 0) $r.Said
+    Check 'the newer kit is installed' ((Get-Version) -like 'kit-v0.99.1*') (Get-Version)
+    $asked = Get-Requests
+    Check 'it downloaded the small archive and its checksum, nothing else' (@($asked | Where-Object { $_ -match '/dl/' }).Count -eq 2 -and @($asked | Where-Object { $_ -match 'KafkaTTS_update\.zip' }).Count -eq 2) ($asked -join '; ')
+    Check 'the Python environment is the one from before' ("$(Get-Content -LiteralPath (Join-Path $home1 'venv\.kafka-ok') -Raw)" -match 'v0\.99\.0')
+    $enginesNow = @(Get-ChildItem -LiteralPath (Join-Path $home1 'server\engines') -Recurse -File | ForEach-Object { "$($_.FullName) $((Get-FileHash -LiteralPath $_.FullName).Hash)" }) -join "`n"
+    Check 'the engines added by hand are as they were, one named like the kit''s sample too' ($enginesNow -eq $engines) $enginesNow
+    Check 'the installer says so' ((Get-Log) -match 'Your own voice engines are kept: mine, tone')
+    Check 'the lexicon keeps the edit, the old module is gone' ((Get-Content -LiteralPath (Join-Path $home1 'server\lexicon.txt') -Raw) -match 'Arthas AR-thus' -and -not (Test-Path (Join-Path $home1 'server\kafkatts\old_module.py')))
+    $progress = Get-Content -LiteralPath (Join-Path $updates 'ui\progress.json') -Raw | ConvertFrom-Json
+    Check 'the app''s bar reads that it is done' ($progress.done -eq $true -and -not $progress.error)
+    $acl = Get-Acl -LiteralPath $updates
+    $writers = @($acl.Access | Where-Object { "$($_.IdentityReference)" -notmatch 'SYSTEM$|Administrators$' -and "$($_.FileSystemRights)" -match 'Write|Modify|FullControl|Delete|Create' })
+    Check 'only administrators can change the updater''s folder' ($acl.AreAccessRulesProtected -and $writers.Count -eq 0) $acl.Sddl
+    Check 'the unpacked kit is gone after its install' (-not (Test-Path (Join-Path $updates 'kit')) -and -not (Test-Path (Join-Path $updates 'unpacked.json')))
+    Check 'both tasks point at the install' (@(Get-ScheduledTask -TaskName 'KafkaTTS*' | Where-Object { "$($_.Actions[0].Execute)" -like "*$home1*" }).Count -eq 2)
+
+    # ---- 3. A kit with other packages: the full kit, in parts, over a bad connection ----------------------------------
+    Write-Host '==== 3. A kit that needs other packages'
+    New-Release 'v0.99.2' @{ 'transformers' = '5.16.0' }
+    $env:KAFKA_APP_TEST_VENV_PINS = 'torch=2.9.1+cu128;transformers=5.16.0'
+    $parts = @(Get-ChildItem -LiteralPath (Join-Path $releases 'kit-v0.99.2') -Filter '*.zip.0*' | Sort-Object Name | ForEach-Object { $_.Name })
+    Check 'setup: the full kit has several parts' ($parts.Count -ge 2) "$($parts.Count)"
+    Set-Faults (@{ drop = @($parts[1]) } | ConvertTo-Json)
+    Reset-Requests
+    $r = Update-FromApp
+    Show-Log (Join-Path $updates 'update.log'); Show-Log
+    Check 'the update goes through' ($r.Code -eq 0 -and (Get-Version) -like 'kit-v0.99.2*') "$($r.Said) $(Get-Version)"
+    $asked = Get-Requests
+    Check 'the new kit''s own installer said the small archive does not do, then the parts came' (@($asked | Where-Object { $_ -match '\.zip\.0' }).Count -ge $parts.Count) ($asked -join '; ')
+    Check 'the part that stopped half way was carried on, not started again' (@($asked | Where-Object { $_ -match [regex]::Escape($parts[1]) -and $_ -match 'range=bytes=[1-9]' }).Count -eq 1) ($asked -join '; ')
+    Check 'the Python environment has the new package' ((Get-Installed $home1 'transformers') -eq '5.16.0') (Get-Installed $home1 'transformers')
+    Check 'the engines are still there' (Test-Path (Join-Path $home1 'server\engines\mine\engine.json'))
+    Set-Faults
+
+    # ---- 4. Updates that cannot go ahead change nothing -------------------------------------------------------------
+    Write-Host '==== 4. Updates that cannot go ahead'
+    New-Release 'v0.99.3' @{ 'transformers' = '5.16.0' }
+    # (what a running Python compiles for itself aside)
+    function Get-Snapshot { return @(Get-ChildItem -LiteralPath $home1 -Recurse -File | Where-Object { $_.FullName -notmatch '__pycache__' } | ForEach-Object { "$($_.FullName) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" }) -join "`n" }
+    $before = Get-Snapshot
+    function Test-Untouched { return ((Get-Snapshot) -eq $before -and @(Get-ScheduledTask -TaskName 'KafkaTTS*' -ErrorAction SilentlyContinue).Count -eq 2) }
+    Set-Faults '{"corrupt": ["KafkaTTS_update.zip"]}'
+    $r = Update-FromApp
+    Check 'a file that comes damaged twice stops it, and the app is told why' ($r.Code -eq 1 -and $r.Said -match 'came down damaged twice') $r.Said
+    Check 'nothing was changed' (Test-Untouched)
+    Set-Faults
+    $lock = [IO.File]::Open((Join-Path $updates 'lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    $r = Update-FromApp
+    $lock.Close(); Remove-Item -LiteralPath (Join-Path $updates 'lock') -Force -ErrorAction SilentlyContinue
+    Check 'a second updater says that one runs' ($r.Code -eq 1 -and $r.Said -match 'another update is already downloading') $r.Said
+    Reset-Requests
+    $gone = Start-Process cmd.exe -ArgumentList '/c exit' -PassThru -WindowStyle Hidden; $gone.WaitForExit()
+    $r = Invoke-Exe (Join-Path $home1 $exeName) @('--update', '--channel', 'alpha', '--owner', "$($gone.Id)")
+    Check 'without the app that asked for it, it stops before it downloads anything' ($r.Code -eq 3 -and @(Get-Requests | Where-Object { $_ -match '/dl/' }).Count -eq 0) "exit $($r.Code); $((Get-Requests) -join '; ')"
+    $r = Invoke-Exe (Join-Path $home1 $exeName) @('--update', '--kit', $kit)
+    Check 'it takes no kit from its command line' ($r.Code -eq 1)
+    # The old kit's venv is not this kit's: a fast update started by get-kafka.ps1 stops before it takes anything apart
+    $env:KAFKA_APP_TEST_VENV_PINS = 'torch=9.9.9'
+    $fast = Join-Path $root 'fast\KafkaTTS_update'
+    New-Code $fast 'v0.99.3'
+    $r = Invoke-Exe (Join-Path $fast "app\$exeName") @('--install', '--kit', $fast, '--fast-update', '--yes', '--no-launch', '--port', "$ServerPort")
+    Check 'a fast update that cannot keep the Python environment asks for the full kit (exit 5)' ($r.Code -eq 5 -and $r.Said -match 'KAFKA_FULL_KIT') "exit $($r.Code) $($r.Said)"
+    Check 'and nothing was changed' (Test-Untouched)
+    $env:KAFKA_APP_TEST_VENV_PINS = 'torch=2.9.1+cu128;transformers=5.16.0'
+
+    # ---- 5. An install that stops part way, and the next try -------------------------------------------------------
+    Write-Host '==== 5. An install that stops part way'
+    # The full kit of a later version, with a package missing among its wheels
+    $wheel = 'transformers-5.17.0-py3-none-any.whl'
+    New-Release 'v0.99.4' @{ 'transformers' = '5.17.0' } $wheel
+    $env:KAFKA_APP_TEST_VENV_PINS = 'torch=2.9.1+cu128;transformers=5.17.0'
+    Reset-Requests
+    $r = Update-FromApp
+    Show-Log
+    Check 'the installer started, and stopped in pip' ($r.Code -eq 0 -and (Get-Log) -match 'STOPPED: installing the packages from the kit failed') "$($r.Said)"
+    Check 'the log says what pip said' ((Get-Log) -match 'No matching distribution found for transformers==5\.17\.0')
+    Check 'the stopped install does not pass for the new kit' ((Get-Version) -eq 'unfinished') (Get-Version)
+    Check 'there is an app to open: Start menu, tray task, exe' ((Test-Path (Join-Path $programs 'Koaxia TTS.lnk')) -and (Get-ScheduledTask -TaskName $TrayTaskName -ErrorAction SilentlyContinue) -and (Test-Path (Join-Path $home1 $exeName)))
+    Check 'WoW still has a voice engine it may load' ((Get-AuthenticodeSignature -LiteralPath $dll).Status -eq 'Valid' -and (Get-RegValue "HKLM:\SOFTWARE\Classes\CLSID\$Clsid\InprocServer32" '') -ieq $dll)
+    $first = @(Get-Requests | Where-Object { $_ -match '/dl/' }).Count
+    $kept = @(Get-ChildItem -LiteralPath (Join-Path $updates 'kit') -Recurse -Directory -Filter 'wheels' -ErrorAction SilentlyContinue) | Select-Object -First 1
+    Check 'the unpacked kit is kept for the next try' $kept
+    if ($kept) { Copy-Item -LiteralPath (Join-Path $root $wheel) $kept.FullName }
+    $r = Update-FromApp
+    Show-Log (Join-Path $updates 'update.log'); Show-Log
+    Check 'the next try installs it, without a second download' ($r.Code -eq 0 -and (Get-Version) -like 'kit-v0.99.4*' -and @(Get-Requests | Where-Object { $_ -match '/dl/' }).Count -eq $first) "$(Get-Version); $((Get-Requests) -join '; ')"
+    Check 'with its packages' ((Get-Installed $home1 'transformers') -eq '5.17.0') (Get-Installed $home1 'transformers')
+
+    # ---- 6. The uninstall, from the installed exe itself --------------------------------------------------------------
+    Write-Host '==== 6. The uninstall'
+    $r = Invoke-Exe (Join-Path $home1 $exeName) @('--uninstall', '--yes')
+    Write-Host $r.Said
+    Check 'it ends well' ($r.Code -eq 0) "exit $($r.Code)"
+    Check 'the install folder is gone at once' (-not (Test-Path -LiteralPath $home1))
+    Check 'tasks, Start menu, voice, certificate and settings are gone' (@(Get-ScheduledTask -TaskName 'KafkaTTS*' -ErrorAction SilentlyContinue).Count -eq 0 -and -not (Test-Path -LiteralPath $programs) -and
+        -not (Test-Path -LiteralPath "HKLM:\SOFTWARE\Classes\CLSID\$Clsid") -and -not (Test-Path -LiteralPath $SettingsKey) -and
+        @(Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\TrustedPublisher | Where-Object { $_.Subject -eq $CertSubject }).Count -eq 0)
+    Check 'the updater''s folder is gone' (-not (Test-Path -LiteralPath $updates))
+    $pending = @((Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue).PendingFileRenameOperations | Where-Object { "$_" -match 'Koaxia|KafkaTTS' })
+    Check 'at its next start Windows deletes only names nothing else will have' (@($pending | Where-Object { "$_" -notmatch 'KafkaTTS\\removed-\d+-\d+\.exe$' }).Count -eq 0 -and $pending.Count -ge 1) ($pending -join '; ')
+
+    # ---- 7. A custom folder inside a folder the player owns -----------------------------------------------------------
+    Write-Host '==== 7. A custom folder'
+    Remove-Item Env:KAFKA_APP_TEST_VENV_PINS -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $custom | Out-Null
+    & icacls.exe $games /setowner '*S-1-5-32-545' /T /C /Q | Out-Null
+    & icacls.exe $games /grant '*S-1-5-32-545:(OI)(CI)M' /T /C /Q | Out-Null
+    $common = @('--yes', '--no-launch', '--no-voice-test', '--port', "$ServerPort", '--voice-name', $voiceName)
+    $exe0 = Join-Path $kit "app\$exeName"
+    $r = Invoke-Exe $exe0 (@('--install', '--kit', $kit, '--install-dir', $custom) + $common)
+    Check 'one that is only named on the command line is refused' ($r.Code -eq 1 -and $r.Said -match 'can rename or replace') $r.Said
+    # What an earlier kit left there, as install.ps1 did before it locked such a folder: the player's, registered
+    Copy-Item -LiteralPath $BridgeDll (Join-Path $custom 'kafka_sapi.dll')
+    Write-Stub (Join-Path $custom 'kit-version.txt') 'kit-v0.12.2 (abc1234)'
+    Write-Stub (Join-Path $custom 'server\kafka_server.py') $server
+    Write-Stub (Join-Path $custom 'server\engines\mine\engine.json') '{"id": "mine"}'
+    Write-Random (Join-Path $custom 'models\Another-Engine--voice\weights.bin') 11
+    $weights = (Get-FileHash -LiteralPath (Join-Path $custom 'models\Another-Engine--voice\weights.bin')).Hash
+    Write-Stub (Join-Path $custom 'venv\pyvenv.cfg') 'home = C:\nowhere'
+    Write-Stub (Join-Path $custom 'venv\Scripts\python.exe') 'the player''s programs could change this'
+    Write-Stub (Join-Path $custom 'venv\.kafka-ok') 'x'
+    & icacls.exe $games /setowner '*S-1-5-32-545' /T /C /Q | Out-Null
+    Confirm-Key $SettingsKey
+    Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $custom
+    $r = Invoke-Exe (Join-Path $fast "app\$exeName") (@('--install', '--kit', $fast, '--fast-update') + $common)
+    Check 'a fast update there needs the full kit, and changes nothing' ($r.Code -eq 5 -and (Test-Path (Join-Path $custom 'venv\Scripts\python.exe'))) "exit $($r.Code) $($r.Said)"
+    $r = Invoke-Exe $exe0 (@('--install', '--kit', $kit) + $common)
+    Show-Log
+    Check 'the registered one is updated where it is' ($r.Code -eq 0 -and "$(Get-Content -LiteralPath (Join-Path $custom 'kit-version.txt'))" -like 'kit-v0.99.0*') "exit $($r.Code) $($r.Said)"
+    Check 'it is locked now' (Test-AdminOnlyAcl $custom) (Get-Acl -LiteralPath $custom).Sddl
+    $open = @(Get-ChildItem -LiteralPath $custom -Recurse -Force | Where-Object { "$((Get-Acl -LiteralPath $_.FullName).Access | Where-Object { "$($_.IdentityReference)" -match 'Users$' -and "$($_.FileSystemRights)" -match 'Write|Modify|FullControl' })" })
+    Check 'and everything in it' ($open.Count -eq 0) (@($open | Select-Object -First 5 | ForEach-Object { $_.FullName }) -join ', ')
+    Check 'its Python environment was made again, its other models are kept' ((Get-Installed $custom 'torch') -eq '2.9.1+cu128' -and
+        (Get-FileHash -LiteralPath (Join-Path $custom 'models\Another-Engine--voice\weights.bin')).Hash -eq $weights)
+    Check 'an engine others could change is kept, turned off, and named' ((Test-Path (Join-Path $custom 'server\engines\mine\engine.json.off')) -and -not (Test-Path (Join-Path $custom 'server\engines\mine\engine.json')) -and
+        (Get-Log) -match "voice engine 'mine' is kept, turned off")
+    Check 'the app there does not start itself as administrator (its folder above can be renamed)' ((Invoke-Exe (Join-Path $custom $exeName) @('--install-step', 'can-update')).Said -match 'result=False')
+    $r = Invoke-Exe $exe0 @('--uninstall', '--yes')
+    Check 'the uninstall takes it away too' ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $custom) -and (Test-Path -LiteralPath $games)) "exit $($r.Code) $($r.Said)"
+} catch {
+    Write-Host "FAIL  stopped: $_" -ForegroundColor Red
+    Write-Host $_.ScriptStackTrace
+    $failed++
+} finally {
+    if ($mock) { try { Stop-Process -Id $mock.Id -Force -ErrorAction Stop } catch { } }
+    foreach ($n in 'SKIP_GPU', 'VOICE_WAIT', 'GITHUB', 'INSTALL_ARGS', 'VENV_PINS') { Remove-Item "Env:KAFKA_APP_TEST_$n" -ErrorAction SilentlyContinue }
+    Remove-Leftovers
+    foreach ($k in 'UpdateTestVoice', ($voiceName -replace ' ', '_')) { Remove-Item -LiteralPath "$VoicesTokens\KafkaTTS_$k" -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($null -ne $savedName) { Set-ItemProperty $hkcu -Name 'PlayerName' -Value $savedName } else { Remove-ItemProperty $hkcu -Name 'PlayerName' -ErrorAction SilentlyContinue }
+}
+if ($failed) { Write-Host "$failed check(s) failed" -ForegroundColor Red; exit 1 }
+Write-Host 'all update checks passed'
+exit 0
