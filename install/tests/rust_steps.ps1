@@ -8,12 +8,11 @@ if (-not $StepExe) { throw '-Engine rust needs -StepExe (the test build, with th
 $StepExe = (Resolve-Path -LiteralPath $StepExe).Path
 Write-Host "engine: rust ($StepExe --install-step)"
 $script:RustNotes = @{}   # what the end of an install would say of what stayed behind and what was set aside, by the last step that had it
-# One step of the Rust installer: its result line, or a throw with its error (as the PowerShell function throws)
-function Invoke-RustStep([string]$Step, [string[]]$StepArgs = @()) {
-    $env:KAFKA_APP_TEST_VENV_PINS = (@($VenvPins.Keys | ForEach-Object { "$_=$($VenvPins[$_])" }) -join ';')
+function Invoke-RustExe([string[]]$ExeArgs) {
+    # The exe with these arguments: its exit code, the lines it said, and what it said on its error output
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $StepExe
-    $quoted = @('--install-step', $Step) + $StepArgs | ForEach-Object { if ($_ -match '[\s"]' -or $_ -eq '') { '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' } else { $_ } }
+    $quoted = $ExeArgs | ForEach-Object { if ($_ -match '[\s"]' -or $_ -eq '') { '"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' } else { $_ } }
     $psi.Arguments = $quoted -join ' '
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
@@ -22,15 +21,21 @@ function Invoke-RustStep([string]$Step, [string[]]$StepArgs = @()) {
     $out = $p.StandardOutput.ReadToEnd()
     $err = $p.StandardError.ReadToEnd()
     $p.WaitForExit()
-    $lines = @($out -split "`r?`n" | Where-Object { $_ })
+    return @{ Code = $p.ExitCode; Lines = @($out -split "`r?`n" | Where-Object { $_ }); Error = $err.Trim() }
+}
+# One step of the Rust installer: its result line, or a throw with its error (as the PowerShell function throws)
+function Invoke-RustStep([string]$Step, [string[]]$StepArgs = @()) {
+    $env:KAFKA_APP_TEST_VENV_PINS = (@($VenvPins.Keys | ForEach-Object { "$_=$($VenvPins[$_])" }) -join ';')
+    $r = Invoke-RustExe (@('--install-step', $Step) + $StepArgs)
+    $lines = $r.Lines
     foreach ($line in $lines) {
         if ($line -match '^(earlier|aside)-note=(.*)$') { $script:RustNotes[$Matches[1]] = $Matches[2] }
         elseif ($line -notmatch '^(result|error)=') { Write-Host "    [rust] $line" }
     }
-    if ($p.ExitCode -ne 0) { throw "rust step $Step failed: $($err.Trim())" }
-    $r = @($lines | Where-Object { $_ -match '^result=' } | Select-Object -Last 1)
-    if ($r.Count -eq 0) { return '' }
-    return ($r[0] -replace '^result=', '')
+    if ($r.Code -ne 0) { throw "rust step $Step failed: $($r.Error)" }
+    $result = @($lines | Where-Object { $_ -match '^result=' } | Select-Object -Last 1)
+    if ($result.Count -eq 0) { return '' }
+    return ($result[0] -replace '^result=', '')
 }
 function Remove-EarlierKits([string]$InstallDir, [string]$User) { return ((Invoke-RustStep 'remove-earlier-kits' @('--install-dir', $InstallDir, '--user', $User)) -eq 'True') }
 function Remove-KitVoiceRegistration { [void](Invoke-RustStep 'remove-voice-registration') }

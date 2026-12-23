@@ -83,10 +83,11 @@ function Invoke-Move([string]$From, [string]$To) {
 
 if (Test-Path -LiteralPath $root) { Remove-KitTree $root }
 try {
-    New-Item -ItemType Directory -Force -Path $root | Out-Null
+    [void][IO.Directory]::CreateDirectory($root, (New-AdminOnlyAcl))   # (a new install folder's parent must be nobody else's, for the exe)
     $env:ProgramFiles = $pf
     $env:KAFKA_APP_TEST_PROGRAM_FILES = $pf   # (the exe asks Windows, not the variable)
     [void][IO.Directory]::CreateDirectory($pf, (New-AdminOnlyAcl))
+    foreach ($name in 'Open', 'Games') { New-Item -ItemType Directory -Force -Path (Join-Path $root $name) | Out-Null; Open-Folder (Join-Path $root $name) }   # others can change what is in these
 
     # ---- Which folders may be installed into ----------------------------------------------------------------------
     $game = Join-Path $pf 'Some Game'
@@ -189,7 +190,7 @@ try {
     Add-Mine $open
     foreach ($rel in 'My Tool.exe', 'server\mine.py') { Write-Stub (Join-Path $open $rel) "my own $rel" }
     Write-Stub (Join-Path $open 'notes.txt') 'my notes'
-    Reset-Known
+    Reset-Known $open
     $said = @(Protect-InstallFolder $open 6>&1 3>&1) -join "`n"
     $aside = Join-Path $open $SetAsideName
     Check "Protect-InstallFolder: the player's program and everything of theirs beside the server's code is set aside, whole and named" ($said -match 'changed' -and
@@ -386,6 +387,23 @@ try {
     Save-StartWithWindows $false
     $answers += Get-StartWithWindows
     Check 'Start with Windows as it was: nothing installed, without the box, with it, turned off by hand, and after an install that stopped' (($answers -join '|') -eq '|off|on|off|off') ($answers -join '|')
+
+    # ---- The whole uninstall out of a game's folder, with an earlier one that was left for a clip in it --------------------
+    if ($Engine -eq 'rust') {   # (uninstall.ps1's: whole_install_checks.ps1)
+        foreach ($folder in $mixed, $old) { Remove-KitTree $folder; New-Kit $folder }
+        foreach ($rel in 'Game.exe', 'Data\maps.bin') { Write-Stub (Join-Path $mixed $rel) 'the game' }
+        Add-Mine $mixed
+        Write-Stub (Join-Path $old 'refs\mine.wav') 'my clip'
+        Reset-Known $mixed
+        $r = Invoke-RustExe @('--uninstall', '--yes')
+        $said = $r.Lines -join "`n"
+        $left = @(foreach ($folder in $mixed, $old) { Get-ChildItem -LiteralPath $folder -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($pf.Length + 1) } }) | Sort-Object
+        $expected = 'KafkaTTS\refs\mine.wav', 'Mixed Game\Data\maps.bin', 'Mixed Game\Game.exe', 'Mixed Game\models\My--Voice\model.safetensors', 'Mixed Game\refs\mine.wav',
+            'Mixed Game\server\engines\mine\engine.json', 'Mixed Game\server\lexicon - Copy.txt', 'Mixed Game\server\lexicon.txt' | Sort-Object
+        Check "uninstall takes only the kit's own out of both, and names what stays" ($r.Code -eq 0 -and ($left -join '|') -eq ($expected -join '|') -and
+            $said -match "Mixed Game stays, with what is not Koaxia TTS's: .*Game\.exe" -and $said -match 'KafkaTTS stays, because it still has things of yours: refs\\mine\.wav') "exit $($r.Code): $($left -join '|') $said $($r.Error)"
+        Check 'and leaves no settings behind' (-not (Test-Path -LiteralPath $SettingsKey))
+    }
 } finally {
     if ($substDrive) { Invoke-Quiet { & $substExe $substDrive /D } | Out-Null }
     $env:ProgramFiles = $savedProgramFiles

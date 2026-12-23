@@ -651,7 +651,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         console::line("keeping the existing Piper voice");
     } else {
         console::warn(
-            "the kit has no Piper voice (piper\\): while Kafka's model loads, lines go to the Windows backup voice",
+            "the kit has no Piper voice (piper\\): while Kafka's model loads, lines go to the backup voice",
         );
         piper_voice = None;
     }
@@ -863,7 +863,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
                 return Err("this graphics card is too old for the voice's PyTorch: it needs an NVIDIA RTX 20-series / GTX 16-series or newer".to_string().into());
             }
             return Err(
-                "PyTorch does not load (the red lines above say why). Run the install again; if it stops here again, send a photo of this window."
+                "PyTorch does not load (the red lines above say why). Run the install again; if it stops here again, attach a photo of this window to a new issue: https://github.com/T-J-X/True-Kafka-TTS/issues"
                     .to_string()
                     .into(),
             );
@@ -989,7 +989,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     // The voicepack's own Kafka, before this voice takes its place
     if let Some(other) = e(steps::save_other_voice(&token_key))? {
         console::line(&format!(
-            "kept the previous '{}' ({other}) as the fallback voice",
+            "kept the previous '{}' ({other}) as the backup voice",
             o.voice_name
         ));
     }
@@ -1028,11 +1028,11 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     match rules::fallback_token(steps::voice_can_speak(&backup), &backup_full, &voices, CLSID) {
         Some(f) => {
             ws(&token, "FallbackToken", &f)?;
-            console::line(&format!("fallback voice: {f}"));
+            console::line(&format!("backup voice (it speaks while the TTS server is off): {f}"));
         }
         None => {
             let _ = sys::delete_value(sys::HKLM, &token, "FallbackToken");
-            console::warn("no fallback voice found: lines are silent while the server is down");
+            console::warn("no backup voice found: lines are silent while the TTS server is off");
         }
     }
     for (k, v) in [
@@ -1155,7 +1155,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     }
     if let Some(first) = checks.iter().find(|c| c.level == crate::checks::Level::Problem) {
         return Err(format!(
-            "The voice is installed but WoW could not use it: {}: {}. Do this: {}. If it stops here again, double-click 'Kafka Doctor' on the desktop and send KafkaDoctor.txt.",
+            "The voice is installed but WoW could not use it: {}: {}. Do this: {}. If it stops here again, double-click 'Kafka Doctor' on the desktop: it says what to do next.",
             first.label, first.detail, first.fix
         )
         .into());
@@ -1632,11 +1632,11 @@ fn voice_test(user: &str, exe: Option<&Path>, voice: &str, player: &str, port: u
         Some(0) => match rules::who_spoke(before.as_ref(), answer().as_ref()) {
             rules::Spoke::Kafka => VoiceTest::Real(how),
             rules::Spoke::Piper => VoiceTest::Not(
-                "her Piper backup voice spoke the line, not her real one: say another in Koaxia TTS in a minute."
+                "her Piper voice spoke the line, not her real one: say another in Koaxia TTS in a minute."
                     .into(),
             ),
             rules::Spoke::NotTheServer => VoiceTest::Failed(
-                "the TTS server never got the line: a backup voice of Windows' spoke it, or nobody did".into(),
+                "the TTS server never got the line: the backup voice spoke it, or nobody did".into(),
             ),
             rules::Spoke::Unknown => VoiceTest::Not(
                 "the TTS server did not answer after the line, so who spoke it is not known: say one in Koaxia TTS."
