@@ -3380,7 +3380,13 @@ function Show-InstallDone {
     Set-ProgressBar 100 'done'
     (Find-El 'HeroTitle').Text = if ($script:isUpdate) { 'Koaxia TTS is up to date' } else { 'Koaxia TTS is installed' }
     (Find-El 'BarLabel').Text = 'Done: all 7 steps passed'
-    (Find-El 'StepSub').Text = "Restart WoW, type /sp, and pick '$($script:finalVoice)'. Open Koaxia TTS any time from the tray."
+    # What install.ps1 said about the voice engines the player added by hand, and about a backup voice that is gone
+    # (the log is folded)
+    $notes = @(foreach ($start in 'Your voice engines', 'Backup voice') {
+        $said = "$(@($script:logLines | Where-Object { $_ -match "^\s*${start}: " }) | Select-Object -Last 1)".Trim()
+        if ($said) { " $said." }
+    })
+    (Find-El 'StepSub').Text = "Restart WoW, type /sp, and pick '$($script:finalVoice)'. Open Koaxia TTS any time from the tray." + ($notes -join '')
     (Find-El 'StepSub').Foreground = Brush '#C9CCF2'
     (Find-El 'FailedDock').Visibility = 'Collapsed'
     (Find-El 'DoneDock').Visibility   = 'Visible'

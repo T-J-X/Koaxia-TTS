@@ -27,14 +27,17 @@
     it (the tray task at the old exe), the Start menu folder "Kafka voice" with "True Kafka TTS.lnk" and
     "Kafka voice guide.lnk", the bridge DLL (a stand-in file: nothing loads it), kit-version.txt, the old code
     (install\, server\ with a stand-in kafka_server.py that only sleeps), models of two engines, Piper, the reference
-    clips (random bytes), an edited lexicon, HKCU PlayerName, the voice's COM class (InprocServer32 at the old
-    folder's kafka_sapi.dll) and a voice token naming it.
+    clips (random bytes), an edited lexicon, a voice engine added by hand (server\engines) whose model is a link to
+    elsewhere, HKCU PlayerName, the voice's COM class (InprocServer32 at the old folder's kafka_sapi.dll) and a voice
+    token naming it.
   - The kit's Python: a full kit copies its relocatable Python into python\ and makes venv\ from it. Here python\ is
     a copy of the runner's Python (-Python) without its site-packages and tests, and venv\ is made from that copy,
     so pyvenv.cfg's home, executable and command name the old folder as on players' PCs. The kit's pins (PyTorch
     and the voice packages) are not on a runner: the pins are what this venv has (pip), as in reinstall_checks.ps1.
   Then a second, smaller earlier folder is moved into the new one that exists by then: what it lacks moves (model by
-  model), what the new one has stays as it is, and the rest of the old folder goes. Exits 1 on any failure.
+  model, voice engine by voice engine), what the new one has stays as it is, and the rest of the old folder goes. A
+  voice engine that does not move (the new folder has one of that name, or users could change the old folder) keeps
+  the old folder. Exits 1 on any failure.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File install\tests\migration_checks.ps1 -Engine ps -Exe "C:\a\Koaxia TTS.exe"
@@ -135,6 +138,14 @@ function Write-Random([string]$Path, [int]$Seed) {
     [IO.File]::WriteAllBytes($Path, $bytes)
     return (Get-FileHash -LiteralPath $Path).Hash
 }
+function Write-Engine([string]$InstallFolder, [string]$Name, [string]$Text = 'mine') {
+    # A voice engine as docs/ADD_AN_ENGINE.md has the player add one
+    $at = Join-Path $InstallFolder "server\engines\$Name"
+    Write-Stub (Join-Path $at 'engine.json') "{`"id`": `"$Name`", `"module`": `"backend`", `"class`": `"B`", `"enabled`": true, `"note`": `"$Text`"}"
+    Write-Stub (Join-Path $at 'backend.py') "# $Text"
+    Write-Stub (Join-Path $at 'deps\pkg\__init__.py') '# a package'
+    return $at
+}
 function Get-CfgValue([string]$Cfg, [string]$Name) {
     $line = @(Get-Content -LiteralPath $Cfg -ErrorAction SilentlyContinue | Where-Object { "$_" -match "^\s*$Name\s*=" }) | Select-Object -First 1
     return ("$line" -replace "^\s*$Name\s*=\s*", '').Trim()
@@ -204,6 +215,13 @@ try {
         $seed++
     }
     $kept['server\lexicon.txt'] = (Get-FileHash -LiteralPath (Join-Path $legacy 'server\lexicon.txt')).Hash
+    $elsewhere = Join-Path $root 'elsewhere'
+    Write-Stub (Join-Path $elsewhere 'voice.ckpt') 'a model the player keeps elsewhere'
+    $added = Write-Engine $legacy 'sovits'
+    New-Item -ItemType Junction -Path (Join-Path $added 'model') -Target $elsewhere | Out-Null
+    foreach ($m in 'engine.json', 'backend.py', 'deps\pkg\__init__.py') {
+        $kept["server\engines\sovits\$m"] = (Get-FileHash -LiteralPath (Join-Path $added $m)).Hash
+    }
     Confirm-Key $hkcu
     Set-ItemProperty $hkcu -Name 'PlayerName' -Value 'Migration Test'
     Confirm-Key $inproc
@@ -254,9 +272,11 @@ try {
     Check 'the old exe is gone (old folder and new)' (-not (Test-Path -LiteralPath $oldExe) -and -not (Test-Path -LiteralPath (Join-Path $newDir 'True Kafka TTS.exe')))
     Check 'the old code is gone: install\, start-server.cmd' (-not (Test-Path (Join-Path $newDir 'install')) -and -not (Test-Path (Join-Path $newDir 'start-server.cmd')))
     $serverLeft = @(Get-ChildItem -LiteralPath (Join-Path $newDir 'server') -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name } | Sort-Object)
-    Check 'server\ keeps only the lexicon' (($serverLeft -join ',') -eq 'lexicon.default.txt,lexicon.txt') ($serverLeft -join ',')
+    Check 'server\ keeps only the lexicon and the voice engine added by hand' (($serverLeft -join ',') -eq 'engines,lexicon.default.txt,lexicon.txt') ($serverLeft -join ',')
     $changed = @($kept.Keys | Where-Object { -not (Test-Path (Join-Path $newDir $_)) -or (Get-FileHash -LiteralPath (Join-Path $newDir $_)).Hash -ne $kept[$_] })
-    Check 'models of both engines, Piper, the reference clips and the lexicon edit are in the new folder, byte for byte' ($changed.Count -eq 0) ($changed -join ', ')
+    Check 'models of both engines, Piper, the reference clips, the lexicon edit and the voice engine are in the new folder, byte for byte' ($changed.Count -eq 0) ($changed -join ', ')
+    Check "the voice engine's link moved as a link, and what it points at stayed" ((Test-LinkPath (Join-Path $newDir 'server\engines\sovits\model')) -and
+        (Test-Path -LiteralPath (Join-Path $elsewhere 'voice.ckpt')))
     $cfg = Join-Path $newDir 'venv\pyvenv.cfg'
     $newHome = Get-CfgValue $cfg 'home'
     $newPython = Join-Path $newDir 'python'
@@ -315,11 +335,20 @@ try {
     $second = Join-Path $fakePF 'KafkaTTS'
     Write-Stub (Join-Path $second 'kit-version.txt') 'kit-v0.12.3 (def5678)'
     Write-Stub (Join-Path $second 'server\kafka_server.py') '# old code'
-    Write-Stub (Join-Path $second 'server\lexicon.txt') "an older lexicon`n"
+    foreach ($f in 'lexicon.txt', 'lexicon.default.txt') { Write-Stub (Join-Path $second "server\$f") "an older lexicon`n" }   # not edited
     $extraHash = Write-Random (Join-Path $second 'models\Extra-Engine--voice\weights.bin') 31
     [void](Write-Random (Join-Path $second 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors') 32)
+    # Its engine.json gives a full path into the folder that moves
+    [void](Write-Engine $second 'extra' ("$second\models\mine".Replace('\', '\\')))
     Set-StrictMode -Version 2
-    try { $movedSome = Move-EarlierKitFolder -From $second -To $newDir; $why = '' } catch { $movedSome = $null; $why = "$_" }
+    $warned = @()
+    try {
+        $said = @(Move-EarlierKitFolder -From $second -To $newDir 3>&1)
+        $warned = @($said | Where-Object { $_ -is [Management.Automation.WarningRecord] } | ForEach-Object { "$_" })
+        $movedSome = @($said | Where-Object { $_ -isnot [Management.Automation.WarningRecord] })
+        $movedSome = if ($movedSome.Count -eq 1) { $movedSome[0] } else { "$($movedSome.Count) values" }   # one, and nothing else, comes back
+        $why = ''
+    } catch { $movedSome = $null; $why = "$_" }
     Set-StrictMode -Off
     Check 'Move-EarlierKitFolder into an existing folder runs in strict mode, never throws, and says it moved' ($movedSome -eq $true) $why
     $extra = Join-Path $newDir 'models\Extra-Engine--voice\weights.bin'
@@ -327,7 +356,88 @@ try {
     $qwen = 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors'
     Check "a model the new folder has stays as it is" ((Get-FileHash -LiteralPath (Join-Path $newDir $qwen)).Hash -eq $kept[$qwen])
     Check 'the lexicon the new folder has stays as it is' ((Get-FileHash -LiteralPath (Join-Path $newDir 'server\lexicon.txt')).Hash -eq $kept['server\lexicon.txt'])
+    $newEngines = Join-Path $newDir 'server\engines'
+    Check 'a voice engine the new folder lacked moved whole, and stays on' ((Test-Path -LiteralPath (Join-Path $newEngines 'extra\engine.json')) -and
+        (Test-Path -LiteralPath (Join-Path $newEngines 'extra\deps\pkg\__init__.py')))
+    Check 'one that names the folder that moved is said, with what to change' (
+        @($warned | Where-Object { $_ -like '*voice engine extra names the folder that moved*' -and $_.Contains("change $second to $newDir") }).Count -eq 1) ($warned -join '; ')
     Check 'what was left of that folder is gone' (-not (Test-Path -LiteralPath $second))
+    # A voice engine the new folder has one of the same name for: neither goes, so the old folder stays
+    Write-Stub (Join-Path $second 'kit-version.txt') 'kit-v0.13.3 (abc1234)'
+    $clash = Write-Engine $second 'sovits' 'another one'
+    Set-StrictMode -Version 2
+    try { $movedClash = Move-EarlierKitFolder -From $second -To $newDir; $why = '' } catch { $movedClash = $null; $why = "$_" }
+    Set-StrictMode -Off
+    Check 'a voice engine of the same name in both folders: both stay, and so does the old folder' ($movedClash -eq $false -and
+        (Get-Content -LiteralPath (Join-Path $clash 'engine.json') -Raw) -like '*another one*' -and
+        (Get-FileHash -LiteralPath (Join-Path $newEngines 'sovits\engine.json')).Hash -eq $kept['server\engines\sovits\engine.json']) "$movedClash $why"
+    # A folder users could change (not in Program Files, permissions as they come): its models move, its voice engines
+    # stay there, untouched, and so does the folder
+    $openDir = Join-Path $root 'Open\KafkaTTS'
+    Write-Stub (Join-Path $openDir 'kit-version.txt') 'kit-v0.13.3 (abc1234)'
+    Write-Stub (Join-Path $openDir 'models\Open-Engine--voice\weights.bin') 'a model'
+    $openEngine = Write-Engine $openDir 'open'
+    Set-StrictMode -Version 2
+    try { $movedOpen = Move-EarlierKitFolder -From $openDir -To $newDir; $why = '' } catch { $movedOpen = $null; $why = "$_" }
+    Set-StrictMode -Off
+    Check 'a voice engine in a folder users could change is not moved or touched, and the folder stays' ($movedOpen -eq $true -and
+        (Test-Path -LiteralPath (Join-Path $openEngine 'engine.json')) -and (Test-Path -LiteralPath (Join-Path $openEngine 'deps\pkg\__init__.py')) -and
+        -not (Test-Path -LiteralPath (Join-Path $newEngines 'open')) -and (Test-Path -LiteralPath (Join-Path $newDir 'models\Open-Engine--voice\weights.bin'))) "$movedOpen $why"
+    $note = Get-AddedEnginesNote $newDir
+    Check 'the end of the install names the engines it kept and the ones it did not move' ($note -like 'kept extra, sovits; not moved: *' -and
+        $note.Contains($clash) -and $note.Contains((Join-Path $openDir 'server\engines'))) $note
+    # What an earlier update could not move (a file was in use) is still the player's. An item both folders have keeps the old
+    # one when something would be lost with it, and only then
+    $left = Join-Path $fakePF 'KafkaTTS left behind'
+    $extraModel = 'models\Extra-Engine--voice'
+    foreach ($case in @(@("a clip of the player's", 'refs\my_clip.wav'), @("lexicon edits", 'server\lexicon.txt'), @('the rest of a model that moved in part', "$extraModel\second.bin"),
+                        @('a file of a model whose copy here is cut short', "$extraModel\weights.bin"), @('', 'refs\kafka_ref_clean.txt'))) {
+        Write-Stub (Join-Path $left 'kit-version.txt') 'kit-v0.13.4 (abc1234)'
+        Write-Stub (Join-Path $left 'server\lexicon.default.txt') "the kit's`n"
+        $leftFile = Join-Path $left $case[1]
+        Write-Stub $leftFile 'left behind'
+        Set-StrictMode -Version 2
+        try { $said = @(Move-EarlierKitFolder -From $left -To $newDir 3>&1 | ForEach-Object { "$_" }) -join '; ' } catch { $said = "threw: $_" }
+        Set-StrictMode -Off
+        if ($case[0]) {
+            Check "left behind by an earlier update: $($case[0]) keeps the old folder, and is named" ((Test-Path -LiteralPath $leftFile) -and $said.Contains($leftFile)) $said
+        } else {
+            Check 'left behind by an earlier update: a folder with nothing that would be lost goes' (-not (Test-Path -LiteralPath $left)) $said
+        }
+        if (Test-Path -LiteralPath $left) { Remove-Item -LiteralPath $left -Recurse -Force }
+    }
+    # A model to another drive: whole or not at all (CI's second drive; a PC with one drive skips this)
+    $otherDrive = Join-Path $env:SystemDrive '\kafka_other_drive'
+    $farModel = Join-Path $newDir 'models\far-model'
+    if ([IO.Path]::GetPathRoot($otherDrive) -ine [IO.Path]::GetPathRoot($newDir)) {
+        try {
+            Write-Stub (Join-Path $otherDrive 'model\config.json') '{}'
+            Write-Stub (Join-Path $otherDrive 'model\sub\weights.bin') 'weights'
+            $inUse = [IO.File]::Open((Join-Path $otherDrive 'model\sub\weights.bin'), 'Open', 'Read', 'None')
+            try { $movedFar = Move-KitItem (Join-Path $otherDrive 'model') $farModel 3>$null } finally { $inUse.Dispose() }
+            Check 'Move-KitItem to another drive: a copy that stops leaves the old one whole and nothing here' (-not $movedFar -and (Test-Path -LiteralPath (Join-Path $otherDrive 'model\config.json')) -and
+                -not (Test-Path -LiteralPath $farModel) -and -not (Test-Path -LiteralPath "$farModel.copying"))
+            New-Item -ItemType Junction -Path (Join-Path $otherDrive 'model\link') -Target $elsewhere | Out-Null
+            $movedFar = Move-KitItem (Join-Path $otherDrive 'model') $farModel 3>$null
+            Check 'Move-KitItem to another drive: one with a link in it stays whole' (-not $movedFar -and (Test-Path -LiteralPath (Join-Path $otherDrive 'model\config.json')) -and -not (Test-Path -LiteralPath $farModel))
+            [IO.Directory]::Delete((Join-Path $otherDrive 'model\link'), $false)
+            $movedFar = Move-KitItem (Join-Path $otherDrive 'model') $farModel
+            Check 'Move-KitItem to another drive: then it moves whole' ($movedFar -and (Test-Path -LiteralPath (Join-Path $farModel 'sub\weights.bin')) -and -not (Test-Path -LiteralPath (Join-Path $otherDrive 'model')) -and
+                -not (Test-Path -LiteralPath "$farModel.copying"))
+        } finally { Remove-Item -LiteralPath $otherDrive -Recurse -Force -ErrorAction SilentlyContinue }
+    } else { Write-Host 'note: one drive only: the move to another drive is not checked here' }
+    # Across drives an engine is copied whole, then removed from the old folder; when the copy fails the old one stays whole
+    $copyFrom = Write-Engine (Join-Path $root 'Other drive') 'far'
+    $copyTo = Join-Path $newEngines 'far'
+    $part = Join-Path $newDir 'server\engines-copying'
+    $copied = Copy-EngineToDrive $copyFrom $copyTo $part
+    Check 'Copy-EngineToDrive: whole in its place, gone from the old one, nothing left between' ($copied -and
+        (Test-Path -LiteralPath (Join-Path $copyTo 'deps\pkg\__init__.py')) -and -not (Test-Path -LiteralPath $copyFrom) -and -not (Test-Path -LiteralPath $part))
+    $copyFrom = Write-Engine (Join-Path $root 'Other drive') 'stuck'
+    $inUse = [IO.File]::Open((Join-Path $copyFrom 'backend.py'), 'Open', 'Read', 'None')   # cannot be read, so not copied
+    try { $copied = Copy-EngineToDrive $copyFrom (Join-Path $newEngines 'stuck') $part } finally { $inUse.Dispose() }
+    Check 'Copy-EngineToDrive: one that cannot be copied stays whole where it is' (-not $copied -and (Test-Path -LiteralPath (Join-Path $copyFrom 'engine.json')) -and
+        (Test-Path -LiteralPath (Join-Path $copyFrom 'deps\pkg\__init__.py')) -and -not (Test-Path -LiteralPath (Join-Path $newEngines 'stuck')) -and -not (Test-Path -LiteralPath $part))
     # A folder that is not the kit's never moves
     $notKit = Join-Path $root 'NotKit'
     Write-Stub (Join-Path $notKit 'models\mine.bin') 'not the kit'
