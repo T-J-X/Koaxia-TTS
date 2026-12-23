@@ -4,7 +4,9 @@
   GitHub's releases (mock_release.py), with a small fake kit whose installer only leaves a mark:
   a fresh install with one part half-downloaded before and one dropping half way (both resumed); a
   second run that finds it installed; a newer kit with a part that always comes damaged (it stops,
-  naming it); then the same kit undamaged (it updates); and a pinned older version.
+  naming it); then the same kit undamaged (it updates); a pinned older version; Windows PowerShell (x86);
+  the Stable channel, before and after a first stable version; the download window's files; and World of
+  Warcraft open when the kit is ready.
   Used by CI (.github/workflows/kit-tools.yml).
 
 .EXAMPLE
@@ -31,6 +33,7 @@ function New-Kit([string]$Version) {
     Set-Content -LiteralPath (Join-Path $top 'install\install.ps1') -Value @'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 Set-Content -LiteralPath (Join-Path $root 'fake-installed.txt') -Value (Split-Path (Split-Path $PSScriptRoot) -Leaf)
+Set-Content -LiteralPath (Join-Path $root 'fake-wow.txt') -Value ([bool](Get-Process -Name Wow -ErrorAction SilentlyContinue))
 New-Item -Path 'HKCU:\Software\KafkaKitTest' -Force | Out-Null
 '@
     $bytes = New-Object byte[] 700000
@@ -53,21 +56,22 @@ function Set-GetEnv([hashtable]$Env = @{}) {
     $env:KAFKA_KIT_NONINTERACTIVE = '1'
     $env:KAFKA_KIT_SETTINGS_KEY = 'HKCU:\Software\KafkaKitTest'
     $env:KAFKA_KIT_VERSION = $null
+    $env:KAFKA_UPDATE_CHANNEL = $null
     foreach ($k in $Env.Keys) { Set-Item -Path "env:$k" -Value $Env[$k] }
 }
-function Invoke-Get([hashtable]$Env = @{}) {
+function Invoke-Get([hashtable]$Env = @{}, [string]$Exe = 'powershell.exe') {
     Set-GetEnv $Env
     $out = Join-Path $work 'run.out'
-    $p = Start-Process -FilePath powershell.exe -NoNewWindow -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError "$out.err" `
+    $p = Start-Process -FilePath $Exe -NoNewWindow -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError "$out.err" `
         -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $repo 'get-kafka.ps1')`""
     $text = (Get-Content $out, "$out.err" -ErrorAction SilentlyContinue) -join "`n"
     return @($p.ExitCode, $text)
 }
 # As users run it: irm hands iex the text as it came, with any byte-order mark still at the front.
-function Invoke-GetIex([hashtable]$Env = @{}) {
+function Invoke-GetIex([hashtable]$Env = @{}, [string]$First = '') {
     Set-GetEnv $Env
     $getPath = (Join-Path $repo 'get-kafka.ps1').Replace("'", "''")
-    $command = "Invoke-Expression ([Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes('$getPath')))"
+    $command = "${First}Invoke-Expression ([Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes('$getPath')))"
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
     $out = Join-Path $work 'run-iex.out'
     $p = Start-Process -FilePath powershell.exe -NoNewWindow -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError "$out.err" `
@@ -76,12 +80,15 @@ function Invoke-GetIex([hashtable]$Env = @{}) {
     return @($p.ExitCode, $text)
 }
 function Get-Requests { return @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue) }
+# Which releases GitHub marks as pre-releases
+function Set-PreReleases([string[]]$Tags) { Set-Content -LiteralPath (Join-Path $releases 'faults.json') -Value (@{ prerelease = $Tags } | ConvertTo-Json -Compress) }
 
 New-Item -ItemType Directory -Force -Path $releases, $root | Out-Null
 Remove-Item -Path 'HKCU:\Software\KafkaKitTest' -Recurse -Force -ErrorAction SilentlyContinue
 New-Kit 'vT1'
 $server = Start-Process -FilePath $Python -ArgumentList @("`"$PSScriptRoot\mock_release.py`"", "`"$releases`"", $Port, "`"$log`"") -PassThru -WindowStyle Hidden
 Start-Sleep -Seconds 2
+$wow = $null
 try {
     # 1. Fresh: part 2 half there from an earlier run, part 1 drops half way.
     $dl = Join-Path $root 'download-kit-vT1'
@@ -96,6 +103,7 @@ try {
     Check 'a download that drops half way carries on from where it stopped' (@($requests -match 'zip\.001 range=bytes=\d+-').Count -ge 1) ($requests -join "`n")
     Check 'the parts and the zip are deleted once unpacked' (-not (Test-Path $dl) -and (Test-Path (Join-Path $root 'kit\KafkaTTS_vT1\data.bin'))) ((Get-ChildItem -Recurse $root | ForEach-Object FullName) -join "`n")
     Check 'it remembers the installed kit' ((Get-Content (Join-Path $root 'installed.txt')) -eq 'kit-vT1')
+    Check 'it tells the icon by the clock as it is: a dot, no colours of its own' ($out -match 'no dot' -and $out -match 'amber dot' -and $out -match 'red dot' -and $out -notmatch 'Blue|Purple') $out
 
     # 2. Again: nothing to do.
     Clear-Content -LiteralPath $log
@@ -135,10 +143,97 @@ try {
     # 7. Through irm | iex, as users paste it: no error before it starts (a byte-order mark made one).
     $code, $out = Invoke-GetIex
     Check 'irm | iex: runs clean (already installed, no unknown command at the top)' ($code -eq 0 -and $out -match 'already installed' -and $out -notmatch 'is not recognized|CommandNotFoundException') "exit $code`n$out"
+
+    # 8. In Windows PowerShell (x86), which does not see the 64-bit settings: it stops before it asks GitHub for anything.
+    $x86 = Join-Path $env:SystemRoot 'SysWOW64\WindowsPowerShell\v1.0\powershell.exe'
+    Clear-Content -LiteralPath $log
+    $code, $out = Invoke-Get @{} $x86
+    Check 'Windows PowerShell (x86): stops at once and says which one to open (exit 1)' ($code -eq 1 -and $out -match 'open Windows PowerShell without \(x86\) and paste the line there' -and @(Get-Requests).Count -eq 0) "exit $code`n$out`n$((Get-Requests) -join "`n")"
+
+    # 9. The Stable channel with only Alphas on GitHub: there is no stable version yet, also while an old kit is not marked as
+    #    a pre-release (kit-v1 to kit-v8 were not; here kit-v11). With a newer Alpha installed, and on a PC with nothing.
+    $alphas = 'kit-v0.12.0', 'kit-v11', 'kit-vT1', 'kit-vT2'
+    $newPc = @{ KAFKA_UPDATE_CHANNEL = 'stable'; KAFKA_KIT_DIR = (Join-Path $work 'new pc'); KAFKA_KIT_SETTINGS_KEY = 'HKCU:\Software\KafkaKitTestNone' }
+    foreach ($marked in @('kit-v0.12.0'), $alphas) {
+        Set-PreReleases $marked
+        foreach ($pc in @{ KAFKA_UPDATE_CHANNEL = 'stable' }, $newPc) {
+            Clear-Content -LiteralPath $log
+            $code, $out = Invoke-Get $pc
+            $said = $code -eq 1 -and $out -match 'no stable version' -and $out -match "KAFKA_UPDATE_CHANNEL = 'alpha'; irm " -and $out -notmatch 'already installed'
+            Check "Stable, $($marked.Count) of 4 Alphas marked, $(if ($pc -eq $newPc) { 'nothing' } else { 'Alpha 0.12.0' }) installed: no stable version yet, and how to use Alpha (exit 1)" ($said -and @(Get-Requests | Where-Object { $_ -match '/dl/' }).Count -eq 0) "exit $code`n$out`n$((Get-Requests) -join "`n")"
+        }
+    }
+    $code, $out = Invoke-GetIex @{ KAFKA_UPDATE_CHANNEL = 'stable' } 'Set-StrictMode -Version Latest; '
+    Check 'Stable, pasted where strict mode is on: the same answer, not a fault of the network' ($code -eq 1 -and $out -match 'no stable version' -and $out -notmatch 'Could not reach GitHub') "exit $code`n$out"
+
+    # 10. With a stable version: Stable takes it and no newer pre-release, Alpha takes the newest. A kit older than the installed
+    #     one is never offered, on Stable or when a release was taken back.
+    New-Kit 'v1.0.0'
+    New-Kit 'v1.1.0'
+    Set-PreReleases ($alphas + 'kit-v1.1.0')
+    $code, $out = Invoke-Get @{ KAFKA_UPDATE_CHANNEL = 'stable' }
+    Check 'Stable takes 1.0.0, not the pre-release 1.1.0' ($code -eq 0 -and (Get-Content (Join-Path $root 'fake-installed.txt')) -eq 'KafkaTTS_v1.0.0') "exit $code`n$out"
+    $code, $out = Invoke-Get
+    Check 'Alpha takes 1.1.0' ($code -eq 0 -and (Get-Content (Join-Path $root 'fake-installed.txt')) -eq 'KafkaTTS_v1.1.0') "exit $code`n$out"
+    foreach ($channel in 'stable', 'alpha') {
+        if ($channel -eq 'alpha') { Remove-Item -LiteralPath (Join-Path $releases 'kit-v1.1.0') -Recurse -Force }
+        Clear-Content -LiteralPath $log
+        $code, $out = Invoke-Get @{ KAFKA_UPDATE_CHANNEL = $channel }
+        $said = $code -eq 0 -and $out -match '1\.1\.0 is installed' -and $out -match 'newest there is 1\.0\.0' -and $out -notmatch 'already installed|updates it'
+        Check "1.1.0 installed, 1.0.0 the newest on ${channel}: not offered" ($said -and (Get-Content (Join-Path $root 'fake-installed.txt')) -eq 'KafkaTTS_v1.1.0' -and @(Get-Requests | Where-Object { $_ -match '/dl/.*zip' }).Count -eq 0) "exit $code`n$out`n$((Get-Requests) -join "`n")"
+    }
+
+    # 11. The download window's own files. Its icon changed under the same name, so it is fetched every time; a picture that
+    #     is there stays. (Its two functions, taken out of the script, with nothing really fetched or started.)
+    $hudRoot = Join-Path $work 'hud'
+    $hudAssets = Join-Path $hudRoot 'ui\assets'
+    New-Item -ItemType Directory -Force -Path $hudAssets | Out-Null
+    foreach ($f in 'kafka_app.ico', 'koaxia_lockup.png') { Set-Content -LiteralPath (Join-Path $hudAssets $f) -Value 'old' }
+    $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'get-kafka.ps1'), [ref]$null, [ref]$null)
+    $hud = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and 'Set-DownloadHud', 'Start-DownloadHud' -contains $n.Name }, $true) | ForEach-Object { $_.Extent.Text }) -join "`n"
+    & {
+        $Root = $hudRoot; $Repo = 'T-J-X/True-Kafka-TTS'; $Unattended = $false; $WindowsPowerShell = 'none'
+        function Invoke-WebRequest { param($Uri, $OutFile, [switch]$UseBasicParsing, $TimeoutSec) Set-Content -LiteralPath $OutFile -Value "new: $Uri" }
+        function Start-Process { }
+        . ([scriptblock]::Create($hud))
+        Start-DownloadHud
+    }
+    $icon = "$(Get-Content -LiteralPath (Join-Path $hudAssets 'kafka_app.ico'))"
+    $lockup = "$(Get-Content -LiteralPath (Join-Path $hudAssets 'koaxia_lockup.png'))"
+    Check 'the download window: a new icon every time, the pictures it has stay' ($icon -match '^new: .*/assets/kafka_app\.ico$' -and $lockup -eq 'old' -and (Test-Path (Join-Path $hudRoot 'ui\progress.json'))) "icon: $icon`nlockup: $lockup"
+
+    # 12. World of Warcraft is open when the kit is ready: the install waits, and goes on by itself once the game is closed.
+    New-Kit 'v1.2.0'
+    Add-Type -TypeDefinition 'class Wow { static void Main() { System.Threading.Thread.Sleep(20000); } }' -OutputAssembly (Join-Path $work 'Wow.exe') -OutputType ConsoleApplication
+    $wow = Start-Process -FilePath (Join-Path $work 'Wow.exe') -PassThru -WindowStyle Hidden
+    [void]$wow.Handle   # keeps its times readable after it has ended
+    $code, $out = Invoke-Get
+    Check 'the stand-in for WoW was open meanwhile, and has ended by itself' ($wow.HasExited -and ($wow.ExitTime - $wow.StartTime).TotalSeconds -gt 15) "$($wow.StartTime) to $($wow.ExitTime)"
+    Check 'WoW open: it says so, waits, and installs once the game is closed, without a key' ($code -eq 0 -and $out -match 'World of Warcraft is running.*by itself.*click Yes' -and
+        (Get-Content (Join-Path $root 'fake-installed.txt')) -eq 'KafkaTTS_v1.2.0' -and (Get-Content (Join-Path $root 'fake-wow.txt')) -eq 'False') "exit $code, WoW open while it installed: $(Get-Content (Join-Path $root 'fake-wow.txt'))`n$out"
+
+    # 13. While it waits for WoW it says so again each minute. The app's update card takes a state that has not moved for
+    #     4 minutes for a window that wants a key. (The script's own lines, with a game that stays open for 10 minutes.)
+    $lines = [IO.File]::ReadAllText((Join-Path $repo 'get-kafka.ps1'))
+    $from = $lines.IndexOf("`n", $lines.IndexOf('# ---- 7. Install'))
+    $told = & {
+        $Unattended = $false; $states = New-Object Collections.Generic.List[string]; $gap = 0; $last = 0
+        $script:clock = 0
+        function Get-Process { if ($script:clock -lt 600) { 'Wow' } }
+        function Start-Sleep([int]$Seconds) { $script:clock += $Seconds }
+        function Read-Host { $script:clock = 600 }   # (a key, pressed when the game is closed)
+        function Say { }
+        function Set-DownloadHud([hashtable]$Data) { $states.Add("$($script:clock) $($Data.title), $($Data.sub)$(if ($Data.wow) { ' (wow)' })") }
+        . ([scriptblock]::Create($lines.Substring($from, $lines.IndexOf("Step 'Installing:", $from) - $from)))
+        foreach ($state in $states) { $at = [int]($state -split ' ')[0]; $gap = [Math]::Max($gap, $at - $last); $last = $at }
+        "$($script:clock) s, a state at least every $([Math]::Max($gap, $script:clock - $last)) s: $(if ($states.Count) { $states[-1] -replace '^\d+ ', '' })"
+    }
+    Check 'waiting for WoW: the app hears each minute what it waits for' ($told -match '^600 s, a state at least every (\d+) s: Close World of Warcraft, .*click Yes.* \(wow\)$' -and [int]$Matches[1] -le 60) $told
 } finally {
     Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+    if ($wow -and -not $wow.HasExited) { Stop-Process -Id $wow.Id -Force -ErrorAction SilentlyContinue }
     Remove-Item -Path 'HKCU:\Software\KafkaKitTest' -Recurse -Force -ErrorAction SilentlyContinue
-    foreach ($k in 'KAFKA_KIT_API', 'KAFKA_KIT_DIR', 'KAFKA_KIT_NONINTERACTIVE', 'KAFKA_KIT_SETTINGS_KEY', 'KAFKA_KIT_VERSION') { Set-Item -Path "env:$k" -Value $null }
+    foreach ($k in 'KAFKA_KIT_API', 'KAFKA_KIT_DIR', 'KAFKA_KIT_NONINTERACTIVE', 'KAFKA_KIT_SETTINGS_KEY', 'KAFKA_KIT_VERSION', 'KAFKA_UPDATE_CHANNEL') { Set-Item -Path "env:$k" -Value $null }
 }
 Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 if ($failed) { Write-Host "$failed check(s) failed" -ForegroundColor Red; exit 1 }

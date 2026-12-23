@@ -485,7 +485,7 @@ pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::
     sys::lock_folder(p)?;
     // Its Python goes now: no whole kit any more. And with a file in it that nobody else can delete, it stays a folder: an
     // empty one can be turned into a link by who has it open from before
-    mark_unfinished(p)?;
+    mark_unfinished(p, None)?;
     sys::is_in_place(&p.join("kit-version.txt"))?;
     for d in ["venv", "python"] {
         let sub = p.join(d);
@@ -509,13 +509,14 @@ pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::
     Ok((Protected::Changed, Some(pin)))
 }
 
-/// From here on no whole kit is in the folder: whatever stops the install leaves this, and the app offers the update again
-/// (`version::UNFINISHED`). Put in the old one's place, never written through a link others may have left there.
-pub fn mark_unfinished(install_dir: &Path) -> io::Result<()> {
+/// From here on no whole kit is in the folder: whatever stops the install leaves this, and the app offers `kit` again, or a
+/// newer one (`version::UNFINISHED`). Put in the old one's place, never written through a link others may have left there.
+pub fn mark_unfinished(install_dir: &Path, kit: Option<&str>) -> io::Result<()> {
     let version = install_dir.join("kit-version.txt");
     let new = install_dir.join("kit-version.txt.new");
     sys::remove_tree(&new)?;
-    std::fs::write(&new, format!("{}\r\n", crate::version::UNFINISHED))?;
+    let of = kit.and_then(|tag| tag.lines().next()).unwrap_or_default().trim();
+    std::fs::write(&new, format!("{}\r\n{of}\r\n", crate::version::UNFINISHED))?;
     sys::replace_file(&new, &version)
 }
 
@@ -644,6 +645,15 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)]) -> io::Result<(
     }
     // First: with it, a line spoken by any program starts the server from what goes below
     let _ = std::fs::remove_file(p.join("start-server.cmd"));
+    // No kit's, and the kit's Python would read it (`python::trusted_interpreter`)
+    let planted = p.join(folder::PYTHON_HOME_FILE);
+    if sys::is_file_or_link(&planted) {
+        sys::remove_user_tree(&planted)?;
+        console::warn(&format!(
+            "removed {}: no kit puts one there, and it would send the kit's Python to another folder's code",
+            planted.display()
+        ));
+    }
     let server = p.join("server");
     let kit_here = p.join("kafka_sapi.dll").is_file()
         || p.join("kit-version.txt").is_file()
@@ -819,8 +829,11 @@ fn move_item(item: &Path, target: &Path) -> bool {
 /// model an earlier update moved in part, a clip of theirs, lexicon edits). The kit's code does not count.
 fn lost_with_old(rel: &str, from: &Path, to: &Path) -> Option<PathBuf> {
     let old = from.join(rel);
-    let folder = rel.starts_with(r"models\") || rel == "piper" || rel == "refs";
-    if folder && old.is_dir() {
+    let model = rel.starts_with(r"models\");
+    if (model || rel == "piper" || rel == "refs") && old.is_dir() {
+        if model {
+            console::line(&format!("comparing the two copies of {rel}")); // (gigabytes, both read to their ends)
+        }
         return folder::lost_with(&old, &to.join(rel), &sys::is_link);
     }
     (rel == r"server\lexicon.txt" && folder::lexicon_lost(from, to)).then_some(old)
@@ -1190,6 +1203,7 @@ mod tests {
             r"Koaxia TTS.exe",
             r"version.dll",
             r"doctor.ps1",
+            r"pyvenv.cfg",
             r"server\argparse.py",
             r"server\kafka_server.py",
             r"server\kafkatts\httpd.py",
@@ -1214,6 +1228,21 @@ mod tests {
         remove_open_code(&dir).unwrap();
         assert!(!dir.join("server").exists());
         remove_open_code(&dir.join("nothing here")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A folder that was locked long ago can still hold what somebody put there before that.
+    #[test]
+    fn a_pyvenv_cfg_above_the_kits_python_goes_at_every_install() {
+        let dir = sys::long_path(&std::env::temp_dir()).join(format!("kafka-planted-cfg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for file in ["pyvenv.cfg", "kit-version.txt", r"models\pyvenv.cfg"] {
+            std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(file), "x").unwrap();
+        }
+        remove_kit_code(&dir.display().to_string(), &[]).unwrap();
+        assert!(!dir.join("pyvenv.cfg").exists());
+        assert!(dir.join("kit-version.txt").is_file() && dir.join(r"models\pyvenv.cfg").is_file());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1336,7 +1365,7 @@ mod tests {
         let items = [r"models\m", "refs", "python", r"server\lexicon.txt"];
         let lost = |rel: &str| lost_with_old(rel, &old, &new);
         assert_eq!(items.map(lost), [None, None, None, None]);
-        put(new.join(r"models\m\weights.bin"), "wh");
+        put(new.join(r"models\m\weights.bin"), "wh\0\0\0"); // cut short, but as large as it will be
         put(old.join(r"refs\my clip.wav"), "mine");
         put(old.join(r"python\extra.py"), "code is the kit's");
         put(old.join(r"server\lexicon.txt"), "edited since");

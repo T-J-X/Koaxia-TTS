@@ -6,7 +6,8 @@
 //! 2 downloading, 3 joining, 4 verifying, 5 unpacking), a percent or the bytes done and the total, and, while a
 //! part downloads, the part file's path (its length is the live byte count). The exe's own updater
 //! (`win::install::fetch`) writes the same file in its own folder, and in it also `wow` (it waits for the game to
-//! close), `retry` (for the connection to come back) and `full` (a fast update did not do).
+//! close), `retry` (for the connection to come back; `retryAt`: how long the part was then) and `full` (a fast update did
+//! not do).
 //! This module reads either, read-only, and says what the banner shows. Nothing here starts, stops or writes anything.
 
 use std::ffi::OsStr;
@@ -67,6 +68,8 @@ impl KitProgress {
 }
 
 const STOPPED: &str = "Download stopped";
+/// The banner promised a fast update, and the new kit needs all of it (`js/update.js` says why on the card).
+const FULL_KIT: &str = "Full kit";
 
 /// Of several progress files' snapshots, the one written last: the download that runs now.
 pub fn newest(all: impl IntoIterator<Item = Option<KitProgress>>) -> Option<KitProgress> {
@@ -183,10 +186,13 @@ pub fn progress_from(value: &Value, partial_len: Option<u64>, updated_ms: u64) -
     } else if flag("wow") {
         "Ready: close World of Warcraft to install it"
     } else {
+        // (it is written before the next try; once the part grows, the connection is back)
+        let still = number("retryAt").is_none_or(|at| partial_len.unwrap_or(0) as f64 <= at);
+        // One line on the card, before the amount: a longer one would push that out of sight
         match stage {
             1 => "Connecting",
-            2 if flag("retry") => "No connection: trying again",
-            2 if flag("full") => "Downloading the full kit: this version needs it",
+            2 if flag("retry") && still => "Reconnecting",
+            2 if flag("full") => FULL_KIT,
             2 => "Downloading",
             3 => "Joining the parts",
             4 => "Verifying",
@@ -304,21 +310,28 @@ mod tests {
     /// The banner promised a fast update; the new kit needs all of it. And a connection that is gone is waited for.
     #[test]
     fn a_long_download_says_why_it_is_long() {
-        let at = |more: Value| {
+        let at = |more: Value, part: u64| {
             let mut v = json!({ "stage": 2, "doneBytes": 10, "totalBytes": 100 });
             for (k, x) in more.as_object().unwrap() {
                 v[k.as_str()] = x.clone();
             }
-            progress_from(&v, None, 0).unwrap()
+            progress_from(&v, Some(part), 0).unwrap()
         };
-        assert_eq!(at(json!({})).label, "Downloading");
+        assert_eq!(at(json!({}), 0).label, "Downloading");
+        assert_eq!(at(json!({ "full": true }), 0).label, FULL_KIT);
+        let waits = at(json!({ "full": true, "retry": true, "retryAt": 20 }), 20);
+        assert_eq!(waits.label, "Reconnecting");
+        assert_eq!(waits.bytes, Some((30, 100)));
+        // It is back: the part grows, and nothing writes the file until the part is there
         assert_eq!(
-            at(json!({ "full": true })).label,
-            "Downloading the full kit: this version needs it"
+            at(json!({ "full": true, "retry": true, "retryAt": 20 }), 21).label,
+            FULL_KIT
         );
-        let waits = at(json!({ "full": true, "retry": true }));
-        assert_eq!(waits.label, "No connection: trying again");
-        assert_eq!(waits.bytes, Some((10, 100)));
+        // The page knows the word, and says why on the card
+        let page = include_str!("../../ui/js/update.js");
+        assert!(page.contains(&format!(
+            "p.label === '{FULL_KIT}' ? 'This version needs the full kit. '"
+        )));
     }
 
     #[test]

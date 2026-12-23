@@ -277,6 +277,16 @@ pub fn admins_only_write(owner_sid: &str, aces: &[Ace]) -> bool {
             .any(|a| a.applies_here && a.mask & WRITE_RIGHTS != 0 && !TRUSTED_SIDS.contains(&a.sid.as_str()))
 }
 
+/// Whether only administrators, SYSTEM and TrustedInstaller may put a file into a folder. (Into a drive's root others often
+/// may put folders, which is not that.)
+pub fn admins_only_add_files(owner_sid: &str, aces: &[Ace]) -> bool {
+    const ADD_FILE: u32 = 0x0002 | 0x0004_0000 | 0x0008_0000 | 0x4000_0000 | 0x1000_0000;
+    TRUSTED_SIDS.contains(&owner_sid)
+        && !aces
+            .iter()
+            .any(|a| a.applies_here && a.mask & ADD_FILE != 0 && !TRUSTED_SIDS.contains(&a.sid.as_str()))
+}
+
 /// `Test-AdminOnlyAcl` from facts: protected from inheritance, owned by Administrators, and nobody but
 /// Administrators and SYSTEM may change anything in it.
 pub fn admin_only(protected: bool, owner_sid: &str, aces: &[Ace]) -> bool {
@@ -371,8 +381,31 @@ const THE_KITS_OWN: [&str; 6] = [
     "kafka_ref_short.txt",
 ];
 
+/// Whether two files hold the same, compared to their ends: a copy that was cut short has the whole size already.
+pub fn same_file(one: &Path, other: &Path) -> bool {
+    use std::io::Read as _;
+    let open = |path: &Path| -> Option<(std::fs::File, u64)> {
+        let file = std::fs::File::open(path).ok()?;
+        let meta = file.metadata().ok()?;
+        meta.is_file().then_some((file, meta.len()))
+    };
+    let (Some((mut a, size)), Some((mut b, other_size))) = (open(one), open(other)) else {
+        return false;
+    };
+    let (mut left, mut right) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
+    let mut at = 0;
+    while size == other_size && at < size {
+        let n = usize::try_from(size - at).unwrap_or(usize::MAX).min(left.len());
+        if a.read_exact(&mut left[..n]).is_err() || b.read_exact(&mut right[..n]).is_err() || left[..n] != right[..n] {
+            return false;
+        }
+        at += n as u64;
+    }
+    size == other_size
+}
+
 /// `Get-LostWith`: the first file or link in the folder `old` that `new`, the same folder of this install, does not have
-/// by that path, or has in another size (a copy that stopped part way): it would be lost with `old`. A folder that cannot
+/// by that path, or has with something else in it (a copy that stopped part way): it would be lost with `old`. A folder that cannot
 /// be read counts too. The kit's own Piper voice and reference clips do not: every kit brings them.
 pub fn lost_with(old: &Path, new: &Path, is_link: &impl Fn(&Path) -> bool) -> Option<PathBuf> {
     let mut todo = vec![(old.to_path_buf(), new.to_path_buf())];
@@ -396,7 +429,7 @@ pub fn lost_with(old: &Path, new: &Path, is_link: &impl Fn(&Path) -> bool) -> Op
                 continue;
             }
             match std::fs::symlink_metadata(&there) {
-                Ok(same) if link || (!same.is_dir() && same.len() == meta.len()) => {}
+                Ok(same) if link || (!same.is_dir() && same_file(&path, &there)) => {}
                 _ => return Some(path),
             }
         }
@@ -419,11 +452,16 @@ const CODE_EXTENSIONS: [&str; 20] = [
     "pyw", "pyc", "pyd", "pth",
 ];
 
+/// What tells a Python where its code is, when it is beside its exe or one folder above it. In an install folder that is
+/// above the kit's Python, and no kit puts one there.
+pub const PYTHON_HOME_FILE: &str = "pyvenv.cfg";
+
 /// A file beside the app that goes when anyone could change the folder until now: code, whatever its name (the kit's own
 /// is copied again). Not the bridge DLL: it is WoW's voice until the new one is in its place.
 pub fn open_code(name: &str) -> bool {
     let extension = name.rsplit_once('.').map(|(_, x)| x.to_ascii_lowercase());
-    extension.is_some_and(|x| CODE_EXTENSIONS.contains(&x.as_str())) && !name.eq_ignore_ascii_case(BRIDGE)
+    let code = extension.is_some_and(|x| CODE_EXTENSIONS.contains(&x.as_str()));
+    (code && !name.eq_ignore_ascii_case(BRIDGE)) || name.eq_ignore_ascii_case(PYTHON_HOME_FILE)
 }
 
 /// What is the player's in `server\`: all else in it is the kit's code, or somebody's beside it.
@@ -847,6 +885,33 @@ mod tests {
         }
     }
 
+    /// The folder above a Python: one more file there (`pyvenv.cfg`) decides what that Python loads.
+    #[test]
+    fn a_folder_others_can_add_files_to_is_told_from_one_they_can_add_folders_to() {
+        let ace = |sid: &str, mask: u32, applies_here: bool| Ace {
+            sid: sid.into(),
+            mask,
+            applies_here,
+        };
+        // C:\ as Windows makes it: users may add folders, and files only in those
+        let system = [
+            ace("S-1-5-32-544", 0x1f01ff, true),
+            ace("S-1-5-32-545", 0x1200a9, true),
+            ace("S-1-5-11", 0x0004, true),
+            ace("S-1-5-32-545", 0x0002, false),
+            ace("S-1-5-11", 0x1301bf, false),
+        ];
+        assert!(admins_only_add_files("S-1-5-18", &system));
+        assert!(!admins_only_add_files("S-1-5-21-1-2-3-1001", &system), "its owner may");
+        // Any other disk: signed-in users may change everything
+        for mask in [0x1301bf, 0x0002, 0x4000_0000, 0x1000_0000, 0x0004_0000] {
+            assert!(
+                !admins_only_add_files("S-1-5-32-544", &[ace("S-1-5-11", mask, true)]),
+                "{mask:#x}"
+            );
+        }
+    }
+
     #[test]
     fn admin_only_acl_as_test_admin_only_acl() {
         let ace = |sid: &str, mask: u32| Ace {
@@ -960,6 +1025,12 @@ mod tests {
             Some(old.join("model/sub/weights.bin")),
             "cut short in the new folder"
         );
+        std::fs::write(new.join("model/sub/weights.bin"), "all the we\0\0\0\0\0").unwrap();
+        assert_eq!(
+            lost("model"),
+            Some(old.join("model/sub/weights.bin")),
+            "cut short, but as large as it will be"
+        );
         std::fs::write(new.join("model/sub/weights.bin"), "all the weights").unwrap();
         assert_eq!(lost("model"), None);
         std::fs::remove_file(new.join("model/config.json")).unwrap();
@@ -986,6 +1057,22 @@ mod tests {
         for d in [old, new] {
             std::fs::remove_dir_all(d).unwrap();
         }
+    }
+
+    /// Two copies are the same only by what is in them, over the edge of what is read at once too.
+    #[test]
+    fn a_file_is_compared_to_its_end() {
+        let dir = scratch("same", &[("a", "x"), ("empty", "")]);
+        let big = vec![7u8; (2 << 20) + 5];
+        let mut late = big.clone();
+        *late.last_mut().unwrap() = 8;
+        std::fs::write(dir.join("big"), &big).unwrap();
+        std::fs::write(dir.join("copy"), &big).unwrap();
+        std::fs::write(dir.join("late"), &late).unwrap();
+        let same = |one: &str, other: &str| same_file(&dir.join(one), &dir.join(other));
+        assert!(same("big", "copy") && same("empty", "empty"));
+        assert!(!same("big", "late") && !same("a", "empty") && !same("a", "gone") && !same("gone", "gone"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// `Test-LexiconLost`.
@@ -1031,6 +1118,7 @@ mod tests {
             "a.b.pyc",
             "kafka_sapi.new.dll",
             "python312._pth.pth",
+            "pyvenv.cfg",
         ] {
             assert!(open_code(goes), "{goes}");
         }

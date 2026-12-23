@@ -57,7 +57,7 @@ fn app_info(host: State<'_, HostState>) -> AppInfo {
         app_version: kafka_app_core::APP_VERSION,
         kit_version,
         kit_tag,
-        port: host.client.port(),
+        port: host.client().port(),
         data_dir: paths::data_dir(),
     }
 }
@@ -89,7 +89,7 @@ async fn server_call(
     timeout_ms: Option<u64>,
 ) -> Result<ServerAnswer, String> {
     let method = Method::parse(&method).ok_or_else(|| format!("unknown method {method}"))?;
-    let client = host.client;
+    let client = host.client();
     let timeout = timeout_ms
         .map(Duration::from_millis)
         .unwrap_or(server_api::DEFAULT_TIMEOUT);

@@ -89,9 +89,9 @@ function Get-VoiceText([string]$Key) { return "$(Get-RegValue $Key 'CLSID') $(Ge
 function Test-VoiceKept { return ((Get-RegValue $token 'CLSID') -eq $Clsid -and (Get-VoiceText $keptVoice) -eq $voicepack -and (Get-RegValue $token 'FallbackToken') -eq ($keptVoice -replace '^HKLM:\\', 'HKEY_LOCAL_MACHINE\')) }
 # Download update, as the app does it: the installed exe starts itself as administrator with --update, waits, and says why
 # it stopped. Then waits for the kit's installer (not for one whose window was open before).
-function Update-FromApp([string]$Dir = $home1, [int]$Seconds = 900) {
+function Update-FromApp([string]$Dir = $home1, [int]$Seconds = 900, [string]$Channel = 'alpha') {
     $open = @(Get-Exe '--install --kit' | ForEach-Object { $_.ProcessId })
-    $r = Invoke-Exe (Join-Path $Dir $exeName) @('--install-step', 'start-update', '--channel', 'alpha') $Seconds
+    $r = Invoke-Exe (Join-Path $Dir $exeName) @('--install-step', 'start-update', '--channel', $Channel) $Seconds
     if (-not (Wait-Until { @(Get-Exe '--install --kit' | Where-Object { $_.ProcessId -notin $open }).Count -eq 0 } $Seconds)) { Write-Host '  the installer did not end' }
     return $r
 }
@@ -113,6 +113,10 @@ try {
     Check "setup: the kit's pip ($pipPin)" (Test-Path (Join-Path $root "pip\pip-$pipPin-py3-none-any.whl"))
     $kit = Join-Path $root 'first\KafkaTTS_v0.99.0'
     New-FullKit $kit 'v0.99.0'
+    # GitHub itself, once: below, a server of this test stands in for it, over http. (Too many questions from this runner's
+    # address are answered with 403 or 429: https worked then too.)
+    $r = Invoke-Exe $StepExe @('--install-step', 'github') 120
+    Check "the updater's curl reaches GitHub over https, in the environment it is given" ($r.Said -match 'result=(200|403|429)') "exit $($r.Code) $($r.Said)"
     $env:KAFKA_APP_TEST_SKIP_GPU = '1'
     $env:KAFKA_APP_TEST_VOICE_WAIT = '90'
     $env:KAFKA_APP_TEST_GITHUB = "http://127.0.0.1:$Port"
@@ -285,10 +289,20 @@ try {
         Start-Sleep -Milliseconds 500
         Check "its window closed $ms ms after that began: there is an app to open" ($ended.Count -eq 1 -and (Get-Version) -eq 'unfinished' -and (Test-AppThere)) "$($ended.Count) ended after [$end]; $(Get-Version); $(@(Get-ChildItem -LiteralPath $programs -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) -join ', ')"
     }
-    Check 'what is installed then does not pass for a kit' ((Get-Version) -eq 'unfinished') (Get-Version)
+    $says = @(Get-Content -LiteralPath $versionFile)
+    Check 'what is installed then does not pass for a kit, and says which one was being installed' ($says[0] -eq 'unfinished' -and $says[1] -like 'kit-v0.99.3*') ($says -join ' | ')
     Check 'the app starts in the tray at the next logon too' (Get-ScheduledTask -TaskName $TrayTaskName -ErrorAction SilentlyContinue)
-    $r = Update-FromApp
-    Check 'and the next update finishes it' ($r.Code -eq 0 -and (Get-Version) -like 'kit-v0.99.3*') "$($r.Said) $(Get-Version)"
+    # On the stable channel, as GitHub has it today: every kit whose installer can finish this is a pre-release, and the newest
+    # that is none is from long before
+    Write-Stub (Join-Path $releases 'kit-v8\kit.json') '{"files": []}'
+    Write-Stub (Join-Path $releases 'kit-v8\KafkaTTS_v8.zip.001') 'an old kit'
+    Set-Faults (@{ prerelease = @(Get-ChildItem -LiteralPath $releases -Directory | Where-Object { $_.Name -ne 'kit-v8' } | ForEach-Object { $_.Name }) } | ConvertTo-Json)
+    Reset-Requests
+    $r = Update-FromApp -Channel 'stable'
+    Check 'and the next update finishes it, on the stable channel too, never with an older kit' ($r.Code -eq 0 -and (Get-Version) -like 'kit-v0.99.3*' -and
+        @(Get-Requests | Where-Object { $_ -match '/dl/kit-v8/' }).Count -eq 0) "$($r.Said) $(Get-Version)"
+    Set-Faults
+    Remove-Folder (Join-Path $releases 'kit-v8')
 
     # ---- 5. An install that stops part way, and the next try -------------------------------------------------------
     Write-Host '==== 5. An install that stops part way'
@@ -379,6 +393,15 @@ try {
     Write-Stub (Join-Path $custom 'venv\pyvenv.cfg') 'home = C:\nowhere'
     Write-Stub (Join-Path $custom 'venv\Scripts\python.exe') 'the player''s programs could change this'
     Write-Stub (Join-Path $custom 'venv\.kafka-ok') 'x'
+    # Python reads a pyvenv.cfg one folder above its exe too, isolated or not, and loads code from the folder that names
+    $theirHome = Join-Path $root 'their home'
+    Write-Stub (Join-Path $theirHome 'sitecustomize.py') "import sys; open(r'$marker', 'a').write(' '.join(sys.argv) + '\n')"
+    Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+    Write-Stub (Join-Path $kit 'pyvenv.cfg') "home = $theirHome"
+    [void](Invoke-Native { & (Join-Path $kit 'python\python.exe') -I -c 'pass' })
+    Check "setup: a pyvenv.cfg above a Python makes it run that folder's code, isolated too" (Test-Path -LiteralPath $marker)
+    Remove-Item -LiteralPath (Join-Path $kit 'pyvenv.cfg'), $marker -Force -ErrorAction SilentlyContinue
+    Write-Stub (Join-Path $custom 'pyvenv.cfg') "home = $theirHome"
     & icacls.exe $games /setowner '*S-1-5-32-545' /T /C /Q | Out-Null
     Confirm-Key $SettingsKey
     Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $custom
@@ -396,6 +419,8 @@ try {
         (Get-Log) -match 'Your voice engines: kept but turned off: mine ')
     Check 'code somebody else left there is gone, the lexicon keeps the edit' (-not (Test-Path (Join-Path $custom 'version.dll')) -and -not (Test-Path (Join-Path $custom 'server\argparse.py')) -and
         (Get-Content -LiteralPath (Join-Path $custom 'server\lexicon.txt') -Raw) -match 'Arthas AR-thus' -and (Test-Path (Join-Path $custom $exeName)))
+    $ran = @(Get-Content -LiteralPath $marker -ErrorAction SilentlyContinue)
+    Check 'the pyvenv.cfg somebody put above the kit''s Python is gone, and no Python read it' ($ran.Count -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $custom 'pyvenv.cfg'))) ($ran -join '; ')
     # Locked now, it takes a fast update like any other install
     $r = Invoke-Exe (Join-Path $fast "app\$exeName") (@('--install', '--kit', $fast, '--fast-update') + $common)
     Check 'then a fast update goes through there, with the Python environment kept' ($r.Code -eq 0 -and "$(Get-Content -LiteralPath (Join-Path $custom 'kit-version.txt'))" -like 'kit-v0.99.3*' -and

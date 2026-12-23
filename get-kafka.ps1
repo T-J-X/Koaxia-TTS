@@ -7,7 +7,7 @@
 # carries on where it was: finished downloads are kept, a part cut short is resumed.
 # Options, set before the line:  $env:KAFKA_KIT_VERSION = 'v0.12.0'   a given kit instead of the newest
 #                                $env:KAFKA_KIT_DIR = 'D:\KafkaKit'   where the kit goes (default: %LOCALAPPDATA%\KafkaKit)
-#                                $env:KAFKA_UPDATE_CHANNEL = 'stable'   skip Alpha pre-releases
+#                                $env:KAFKA_UPDATE_CHANNEL = 'stable'   stable versions only: 1.0.0 and later, no pre-release
 #                                $env:KAFKA_KIT_PAUSE = '1'   wait for Enter after a stop (the update buttons set it)
 # The installer that runs the kit: InstallerEngine in HKCU, then HKLM, SOFTWARE\KafkaTTS (the first one set) = 'rust'
 # runs the app's own installer (app\Koaxia TTS.exe --install); anything else, or nothing, the PowerShell one.
@@ -28,10 +28,13 @@ $SettingsKey = if ($TestRun -and $env:KAFKA_KIT_SETTINGS_KEY) { $env:KAFKA_KIT_S
 $Root = if ($env:KAFKA_KIT_DIR) { $env:KAFKA_KIT_DIR } else { Join-Path $env:LOCALAPPDATA 'KafkaKit' }
 $Unattended = $env:KAFKA_KIT_NONINTERACTIVE -eq '1'   # tests: no questions, no pauses
 $Again = 'Then paste the same line into PowerShell again: it carries on where it stopped.'
-# The app's own installer in the kit (app\Koaxia TTS.exe --install --kit <folder>): exit code 0 installed, 3 cancelled
-# before it began, anything else failed (its log is %ProgramData%\KafkaTTS\install-live.log)
+# The app's own installer in the kit (app\Koaxia TTS.exe --install --kit <folder>), and the installer window: exit code 0
+# installed, 3 cancelled before it began, anything else failed (the log is %ProgramData%\KafkaTTS\install-live.log)
 $RustInstallerExe = 'app\Koaxia TTS.exe'
 $RustInstallerCancelled = 3
+$RustInstallerNeedsFullKit = 5   # the small update cannot keep this PC's Python environment; nothing was changed
+# Windows PowerShell 5.1, 64-bit, by its own path: this may run in PowerShell 7, whose folder has no powershell.exe
+$WindowsPowerShell = Join-Path $env:SystemRoot "$(if ([Environment]::Is64BitProcess) { 'System32' } else { 'Sysnative' })\WindowsPowerShell\v1.0\powershell.exe"
 
 $script:Esc = [char]27
 function Cfg([int]$r, [int]$g, [int]$b) { return "$($script:Esc)[38;2;$r;$g;${b}m" }
@@ -123,14 +126,15 @@ function Start-DownloadHud {
         $fontsDir = Join-Path $assetsDir 'fonts'
         New-Item -ItemType Directory -Force -Path $fontsDir | Out-Null
         $rawBase = "https://raw.githubusercontent.com/$Repo/main/install"
-        # download-ui.ps1 and every file it shows (install/tests/test_ui_design.py checks the hero art against its HeroSpec)
+        # download-ui.ps1 and every file it shows (install/tests/test_ui_design.py checks the hero art against its HeroSpec).
+        # Always: fetched every time, because it changes under the same name; the others only when they are missing.
         $files = @(
             @{ Url = "$rawBase/download-ui.ps1"; Dst = (Join-Path $uiDir 'download-ui.ps1'); Always = $true },
             @{ Url = "$rawBase/assets/kafka_hero_lace_balcony.jpg"; Dst = (Join-Path $assetsDir 'kafka_hero_lace_balcony.jpg'); Always = $false },
             @{ Url = "$rawBase/assets/kafka_hero_lace_balcony_clean.jpg"; Dst = (Join-Path $assetsDir 'kafka_hero_lace_balcony_clean.jpg'); Always = $false },
             @{ Url = "$rawBase/assets/kafka_hero_lace_balcony_mask.png"; Dst = (Join-Path $assetsDir 'kafka_hero_lace_balcony_mask.png'); Always = $false },
             @{ Url = "$rawBase/assets/koaxia_lockup.png"; Dst = (Join-Path $assetsDir 'koaxia_lockup.png'); Always = $false },
-            @{ Url = "$rawBase/assets/kafka_app.ico"; Dst = (Join-Path $assetsDir 'kafka_app.ico'); Always = $false },
+            @{ Url = "$rawBase/assets/kafka_app.ico"; Dst = (Join-Path $assetsDir 'kafka_app.ico'); Always = $true },
             @{ Url = "$rawBase/assets/kafka_ring_green.png"; Dst = (Join-Path $assetsDir 'kafka_ring_green.png'); Always = $false },
             @{ Url = "$rawBase/assets/tjx_logo.png"; Dst = (Join-Path $assetsDir 'tjx_logo.png'); Always = $false },
             @{ Url = "$rawBase/assets/tjx_logo_cyan.png"; Dst = (Join-Path $assetsDir 'tjx_logo_cyan.png'); Always = $false },
@@ -150,11 +154,38 @@ function Start-DownloadHud {
         }
         $script:UiStateFile = Join-Path $uiDir 'progress.json'
         Set-DownloadHud @{ stage = 1; pct = 2; title = 'Connecting to GitHub'; sub = "Repository: $Repo"; detail = 'Finding the newest Koaxia TTS release' }
-        Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden `
+        Start-Process -FilePath $WindowsPowerShell -WindowStyle Hidden `
             -ArgumentList '-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $uiDir 'download-ui.ps1')`"", '-StateFile', "`"$($script:UiStateFile)`"", '-OwnerPid', "$PID"
     } catch {
         $script:UiStateFile = $null
     }
+}
+
+function Test-AdminsOnly([string]$Path, [switch]$InstallFolder) {
+    # Whether only administrators, SYSTEM and TrustedInstaller own $Path and may change it (a copy of install\common.ps1's
+    # Test-LockedPath; -InstallFolder: of Test-OnlyAdminsChange, which also asks about what is made in the folder and about a
+    # lock of it that stopped part way). When Windows does not say, the answer is yes: the installer looks again as
+    # administrator before it changes anything, and a wrong no costs the player the whole kit.
+    $trusted = 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+    $changes = [int][Security.AccessControl.FileSystemRights]'CreateFiles, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes, Delete, ChangePermissions, TakeOwnership' -bor 0x50000000
+    try {
+        $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
+        $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+        $all = (New-Object Security.AccessControl.RawSecurityDescriptor ($acl.GetSecurityDescriptorBinaryForm()), 0).DiscretionaryAcl
+        $rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+        $locking = $InstallFolder -and (Get-Item -LiteralPath $SettingsKey -ErrorAction Stop).GetValue("Locking $($Path.TrimEnd('\'))")
+    } catch { return $true }
+    if ($trusted -notcontains $owner -or $locking) { return $false }
+    if ($null -eq $all -or @($all | Where-Object { $_ -isnot [Security.AccessControl.CommonAce] }).Count) { return $false }
+    # Outside Program Files the installer gives its folder permissions of its own, not the drive's
+    $programs = @(@($env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ -and $Path.StartsWith("$($_.TrimEnd('\'))\", 'OrdinalIgnoreCase') })
+    if ($InstallFolder -and -not $programs.Count -and -not $acl.AreAccessRulesProtected) { return $false }
+    foreach ($rule in $rules) {
+        if ($rule.AccessControlType -ne 'Allow') { continue }
+        if (($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and (-not $InstallFolder -or $rule.IdentityReference.Value -eq 'S-1-3-0')) { continue }
+        if (([int]$rule.FileSystemRights -band $changes) -and $trusted -notcontains $rule.IdentityReference.Value) { return $false }
+    }
+    return $true
 }
 
 function Show-BootstrapBanner {
@@ -162,7 +193,8 @@ function Show-BootstrapBanner {
     $interactive = (-not $Unattended)
     try { if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { $interactive = $false } } catch { $interactive = $false }
     if ($interactive) {
-        try { $Host.UI.RawUI.WindowTitle = 'Koaxia TTS by TJX // Downloader'; Clear-Host } catch { }
+        # (a second run for the full kit keeps the line that says why)
+        try { $Host.UI.RawUI.WindowTitle = 'Koaxia TTS by TJX // Downloader'; if ($env:KAFKA_FULL_KIT -ne '1') { Clear-Host } } catch { }
     }
     $cMag  = Cfg 200 46 134; $cCyn = Cfg 62 230 255; $cWht = Cfg 242 245 249
     $cMut  = Cfg 155 168 194; $cRust = Cfg 244 185 157; $cGrn = Cfg 50 230 124
@@ -190,6 +222,8 @@ try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     Show-BootstrapBanner
     if (-not [Environment]::Is64BitOperatingSystem) { Fail 'This Windows is 32-bit.' 'the Kafka voice needs 64-bit Windows 10 or 11.' }
+    # Windows shows a 32-bit program other settings (WOW6432Node): from here an installed kit is not found
+    if (-not [Environment]::Is64BitProcess) { Fail 'This is the 32-bit PowerShell, "Windows PowerShell (x86)". The Kafka voice cannot be installed from it.' 'open Windows PowerShell without (x86) and paste the line there.' }
     Start-DownloadHud
 
     # ---- 1. Which kit ----------------------------------------------------------------------------
@@ -209,18 +243,26 @@ try {
             $release = Invoke-RestMethod -Uri "$Api/repos/$Repo/releases/tags/kit-$want" -Headers $headers -TimeoutSec 30
         } else {
             $all = @(Invoke-RestMethod -Uri "$Api/repos/$Repo/releases?per_page=50" -Headers $headers -TimeoutSec 30)
-            $release = @($all | ForEach-Object { $_ } | Where-Object {
+            $release = $all | ForEach-Object { $_ } | Where-Object {
                 $ra = @($_.assets)
                 $ready = (@($ra | Where-Object { $_.name -eq 'kit.json' -or $_.name -eq 'SHA256SUMS.txt' }).Count -gt 0)
-                (-not $_.draft) -and $ready -and ($_.tag_name -like 'kit-*') -and (($Channel -eq 'alpha') -or (-not $_.prerelease))
+                # Every 0.x is an Alpha (docs/VERSIONING.md), also where GitHub does not call it a pre-release (kit-v1 to kit-v8)
+                $stable = (-not $_.prerelease) -and ((Get-KitVersion "$($_.tag_name)").Major -ge 1)
+                (-not $_.draft) -and $ready -and ($_.tag_name -like 'kit-*') -and (($Channel -eq 'alpha') -or $stable)
             } | Sort-Object @{ Expression = { Get-KitVersion "$($_.tag_name)" }; Descending = $true },
-                            @{ Expression = { try { [datetime]$_.published_at } catch { [datetime]::MinValue } }; Descending = $true })[0]
+                            @{ Expression = { try { [datetime]$_.published_at } catch { [datetime]::MinValue } }; Descending = $true } |
+                Select-Object -First 1
         }
     } catch {
         $code = try { [int]$_.Exception.Response.StatusCode } catch { 0 }
         if ($code -eq 404) { Fail "No Kafka kit $(if ($env:KAFKA_KIT_VERSION) { "'$($env:KAFKA_KIT_VERSION)' " })was found on GitHub ($Repo)." 'ask whoever sent you this line: the kit may not be published yet, or the repository may still be private.' }
         if ($code -eq 403) { Fail 'GitHub refused to answer (too many tries from this network in the last hour).' "wait an hour. $Again" }
         Fail "Could not reach GitHub: $($_.Exception.Message)" "check the internet connection. $Again"
+    }
+    if (-not $release -and $Channel -eq 'stable') {
+        Fail 'There is no stable version of Koaxia TTS yet: every version so far is an Alpha.' ("paste this line, which gets the newest Alpha:`n" +
+            "    `$env:KAFKA_UPDATE_CHANNEL = 'alpha'; irm https://raw.githubusercontent.com/$Repo/main/get-kafka.ps1 | iex`n" +
+            "  In the app: click the download arrow at the top right, then 'Stable channel' on the card. That goes back to Alpha.")
     }
     if (-not $release) { Fail "No Kafka kit was found on GitHub ($Repo)." 'ask whoever sent you this line: the kit may not be published yet.' }
     $tag = "$($release.tag_name)"
@@ -277,11 +319,17 @@ try {
         }
     }
     if ($isAlreadyInstalled) {
-        Say "  The Kafka voice $kitLabel is already installed: nothing to download." 'Green'
-        $answer = if ($Unattended) { 'n' } else { Read-Host '  Install it again anyway (it repairs a broken install)? (y/n)' }
+        if ($instVer -gt $tagVer) {
+            # The installed one is newer (a release was taken back, or Stable is behind it): an older kit is never offered
+            Say "  $(Get-KitName $installedTag) is installed, and nothing newer is on the $Channel channel (the newest there is $kitName): nothing to download." 'Green'
+            $answer = 'n'
+        } else {
+            Say "  The Kafka voice $kitLabel is already installed: nothing to download." 'Green'
+            $answer = if ($Unattended) { 'n' } else { Read-Host '  Install it again anyway (it repairs a broken install)? (y/n)' }
+        }
         if ($answer -notmatch '^[yY]') {
             Set-DownloadHud @{ close = $true; current = $true }
-            Say "  To hear her: right-click the Kafka tray icon > Test voice. Problems: 'Kafka Doctor' on the desktop."
+            Say "  To hear her: right-click the Koaxia K by the clock > Test voice. Problems: 'Kafka Doctor' on the desktop."
             return
         }
     } elseif ($installedTag -and $hasVoice) {
@@ -319,6 +367,16 @@ try {
             foreach ($pair in $said.Split(';')) { $kv = $pair.Split('=', 2); if ($kv.Count -eq 2) { $have[$kv[0].Trim()] = $kv[1].Trim() } }
             foreach ($name in @($pins.Keys)) { if ($have[$name] -ne $pins[$name]) { $hasVenvOk = $false } }
             if (-not $hasVenvOk) { Say '  The installed Python packages are older than this kit needs: getting the full kit.' 'Yellow' }
+        }
+        if ($hasVenvOk) {
+            # The installer runs that Python as administrator, so it keeps only one that no other program can change
+            # (install\common.ps1 Test-TrustedVenv), in an install folder no other can change (Test-OnlyAdminsChange)
+            $venvDir = Join-Path $existingInstallDir 'venv'
+            $runs = @($existingInstallDir, $venvDir, "$venvDir\Scripts", "$venvDir\Scripts\python.exe", "$venvDir\Lib", "$venvDir\Lib\site-packages", $venvHome, (Join-Path $venvHome 'python.exe'))
+            if (@($runs | Where-Object { -not (Test-AdminsOnly $_ -InstallFolder:($_ -eq $existingInstallDir)) }).Count) {
+                $hasVenvOk = $false
+                Say '  Programs without administrator rights could change the installed Python: getting the full kit, which makes it again.' 'Yellow'
+            }
         }
         $hasModelOk = Test-Path -LiteralPath (Join-Path $existingInstallDir 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors')
         $hasPiperOk = Test-Path -LiteralPath (Join-Path $existingInstallDir 'piper\en_US-kafka-medium.onnx')
@@ -554,9 +612,16 @@ try {
         Remove-Item -Force -ErrorAction SilentlyContinue
 
     # ---- 7. Install (one "allow changes" question from Windows) --------------------------------------
-    while (Get-Process -Name 'Wow', 'WowT', 'WowB', 'WowClassic', 'WowClassicT', 'WowClassicB' -ErrorAction SilentlyContinue) {
-        if ($Unattended) { break }
-        Read-Host '  World of Warcraft is running: close it completely, then press Enter here' | Out-Null
+    $wow = 'Wow', 'WowT', 'WowB', 'WowClassic', 'WowClassicT', 'WowClassicB'
+    if (Get-Process -Name $wow -ErrorAction SilentlyContinue) {
+        # No key to press: the app's update card says that it installs once the game is closed (wow: so that a newer app knows
+        # it waits). The state is written again each minute, as the card takes one that has not moved for 4 minutes for a
+        # window that wants a key
+        Say '  World of Warcraft is running. Close it completely: the installer then opens by itself (click Yes when Windows asks).' 'Yellow'
+        for ($waited = 0; Get-Process -Name $wow -ErrorAction SilentlyContinue; $waited++) {
+            if ($waited % 60 -eq 0) { Set-DownloadHud @{ stage = 5; pct = 96; wow = $true; title = 'Close World of Warcraft'; sub = 'The installer then opens by itself: click Yes when Windows asks'; detail = 'The kit is downloaded and checked.' } }
+            Start-Sleep -Seconds 1
+        }
     }
     Step 'Installing: click Yes when Windows asks to allow changes. The Koaxia TTS installer opens its own window.'
     Set-DownloadHud @{ stage = 5; pct = 100; done = $true; title = 'Ready: opening the installer'; sub = 'Click Yes when Windows asks to allow changes'; detail = 'This window closes and the Koaxia TTS installer opens.' }
@@ -588,6 +653,12 @@ try {
             Say '  Installation was cancelled before starting.' 'Yellow'
             return
         }
+        if ($run.ExitCode -eq $RustInstallerNeedsFullKit -and $fastUpdateMode) {
+            Say '  This PC needs the full kit for this update (its Python cannot be kept): getting it now.' 'Yellow'
+            $env:KAFKA_FULL_KIT = '1'
+            try { & $MyInvocation.MyCommand.ScriptBlock } finally { $env:KAFKA_FULL_KIT = $null }   # this script again
+            return
+        }
         if ($run.ExitCode -ne 0) {
             # The exe's installer logs where only administrators write (it never writes as administrator in a folder the player can)
             $rustLog = Join-Path $env:ProgramData 'KafkaTTS\install-live.log'
@@ -598,7 +669,7 @@ try {
             try {
                 $uiArgs = @('-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$uiScript`"")
                 if ($fastUpdateMode) { $uiArgs += '-FastUpdate' }
-                $run = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -WindowStyle Hidden -Wait -PassThru `
+                $run = Start-Process -FilePath $WindowsPowerShell -Verb RunAs -WindowStyle Hidden -Wait -PassThru `
                     -ArgumentList $uiArgs
             } catch {
                 Fail 'The installer needs administrator rights, and Windows did not give them (No was clicked?).' "$Again Click Yes when Windows asks (on an account that is not an administrator, the PC's owner types their password there)."
@@ -613,15 +684,16 @@ try {
                        "$pause exit `$code"
             $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
             try {
-                $run = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -Wait -PassThru `
+                $run = Start-Process -FilePath $WindowsPowerShell -Verb RunAs -Wait -PassThru `
                     -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded
             } catch {
                 Fail 'The installer needs administrator rights, and Windows did not give them (No was clicked?).' "$Again Click Yes when Windows asks (on an account that is not an administrator, the PC's owner types their password there)."
             }
         }
         if ($run.ExitCode -ne 0) {
-            $statusWord = if (Test-Path -LiteralPath $instStatusFile) { (Get-Content -LiteralPath $instStatusFile -Raw -ErrorAction SilentlyContinue).Trim() } else { '' }
-            if ($statusWord -eq 'cancelled') {
+            # Kits up to 0.13.4 say it in a file only; when another account approved the install, that file is in its folder
+            $statusWord = if (Test-Path -LiteralPath $instStatusFile) { "$(Get-Content -LiteralPath $instStatusFile -Raw -ErrorAction SilentlyContinue)".Trim() } else { '' }
+            if ($statusWord -eq 'cancelled' -or $run.ExitCode -eq $RustInstallerCancelled) {
                 Say '  Installation was cancelled before starting.' 'Yellow'
                 return
             }
@@ -629,6 +701,9 @@ try {
             if ($errDetail) {
                 Fail "The installer failed to start: $errDetail" "check $instErrFile and run the same PowerShell line again."
             }
+            # Where only administrators write, or in kits up to 0.13.4 the player's folder: the newer one
+            $logs = @((Join-Path $env:ProgramData 'KafkaTTS\install-live.log'), $liveLog | Where-Object { Test-Path -LiteralPath $_ } | Sort-Object { (Get-Item -LiteralPath $_).LastWriteTime } -Descending)
+            if ($logs.Count) { $liveLog = $logs[0] }
             $hint = if (Test-Path -LiteralPath $liveLog) { "check the installer log ($liveLog). $Again" } else { "re-run the same PowerShell line, or launch $kitFolder\Install Kafka.cmd directly." }
             Fail "The installer stopped (exit code $($run.ExitCode))." $hint
         }
@@ -636,15 +711,18 @@ try {
     Set-Content -LiteralPath $installedFile -Value $tag
     Step 'KOAXIA TTS // DONE'
     Say "  Koaxia TTS $kitName by TJX is installed. Start WoW, type /sp and pick 'Spoken Players Kafka'." 'Green'
-    Say "  Kafka's avatar icon by the clock shows live status (Red = offline, Amber = Piper backup, Green/Blue/Purple = full Kafka); click it to open Koaxia TTS."
+    Say '  The Koaxia K by the clock opens the app. No dot: her real voice is ready. An amber dot: Piper speaks for now. A red dot: the TTS server is off or has a problem.'
     Say '  GitHub: https://github.com/T-J-X/True-Kafka-TTS' 'Cyan'
     if (-not $fastUpdateMode) {
         Say "  The kit stays in $kitFolder (about $(GB $unpacked) GB); you can delete that folder if you need the room."
     }
 } catch {
-    Set-DownloadHud @{ stage = 2; error = "$($_.Exception.Message)"; title = 'Download stopped'; detail = 'You can close this window and run the same PowerShell line again: it carries on where it stopped.' }
+    $said = "$($_.Exception.Message)"
+    # (a stop that says what to do may name another line than this one)
+    $next = if ($said -match 'Do this: ') { 'You can close this window: the PowerShell window says the same.' } else { 'You can close this window and run the same PowerShell line again: it carries on where it stopped.' }
+    Set-DownloadHud @{ stage = 2; error = $said; title = 'Download stopped'; detail = $next }
     Say ''
-    Say "  STOPPED: $($_.Exception.Message)" 'Red'
+    Say "  STOPPED: $said" 'Red'
     Say ''
     if ($Unattended) { exit 1 }   # tests: run as a file, the exit code tells
     if ($env:KAFKA_KIT_PAUSE -eq '1') {

@@ -54,14 +54,16 @@ not put at risk.
 - R2 design note (from a first read of R1, PR #45): R1's `http::Conn` and the supervisor's writer and hang-up
   watch are tied to `TcpStream`; the pipe server needs a stream trait (or a pipe `Conn`) so `/speak` is served
   over the pipe as well as TCP. R2, R3 and R5 are paused (owner, 2026-12-14, to save usage) until a leaner plan.
-- R2 as built: HTTP/1.1 over `\\.\pipe\KafkaTTS`, so every route, the guard and the bridge's `FrameParser` stay; the
-  pipe stays open after a clean line. The setting `Transport` (`HKCU`, then `HKLM\SOFTWARE\KafkaTTS`; `http` by
-  default) chooses `pipe` only together with `ServerEngine` `rust`: the Rust supervisor then serves the pipe and its
-  TCP port answers only `GET /health`, the app's `server_api` and the bridge use the pipe, and the bridge never
-  falls back to the port (shared by every account on the PC) once it has met the pipe or with `Transport` pipe.
-  The pipe allows only the signed-in user's SID (denies network and anonymous logons), is created as the first
-  instance and refuses remote clients; clients open it at the identification level and check that its server
-  runs as the same user. The default install is unchanged.
+- R2 as built (#82, #94, #99): HTTP/1.1 over `\\.\pipe\KafkaTTS-<the user's SID>`, one pipe for each account on the
+  PC, so every route, the guard and the bridge's `FrameParser` stay; the pipe stays open after a clean line. The
+  setting `Transport` (`HKCU`, then `HKLM\SOFTWARE\KafkaTTS`; `http` by default) chooses `pipe` only together with
+  `ServerEngine` `rust`: the Rust supervisor then serves the pipe, and its TCP port answers only `GET /health`,
+  without the last line spoken. The app's `server_api` and the bridge use the pipe. When there is none, or it does not
+  open, they use the port, but only if the server there runs as the same user, because every account on the PC shares
+  it. The pipe allows only that user's SID (denies network and anonymous logons), is created as the first instance and
+  refuses remote clients; clients open it at the identification level and check that its server runs as the same user.
+  The model worker's own port then answers only the server that started it (a random key for each start). By default
+  no pipe is looked for.
 - R1's contract: the existing HTTP tests in `server/tests` (`test_httpd.py`, `test_supervisor.py`,
   `test_guard.py`, `test_memory.py`, `test_hardware_hf.py`) run against both supervisors, Python and Rust,
   and both must pass before the switch's default changes.
@@ -70,7 +72,12 @@ not put at risk.
   (with `--server` alone it runs the install's `ServerPythonw` and `ServerArgs`). `ServerEngine` = `rust`
   (`HKCU`, then `HKLM\SOFTWARE\KafkaTTS`) makes the app start it, and `kafka_server.py` hands over to it, so
   `start-server.cmd`, the task and Kafka Doctor follow the switch with no installer change. Piper runs in its
-  own process (`server/kafkatts/piper_proc.py`). The server tests run against both supervisors in `app.yml`
+  own process (`server/kafkatts/piper_proc.py`). If the Rust supervisor fails within a minute of its start, the
+  Python one starts in its place: the app does this for the server it starts, and `kafka_server.py` for the voice and
+  the task (#99). Not when it ends with code 183: then a server of this user runs already, or the port is not to be
+  had. The bridge waits three seconds for that change of servers before it runs the start command, which would end the
+  new one. `server/tests/switch_vectors.txt` has the rules and defaults of both switches, and the tests of the
+  app, the launcher and the bridge all read it. The server tests run against both supervisors in `app.yml`
   (Linux: `kafka_supervisor`; Windows: the test build's `--server`). Left before the default changes: the
   owner's live checks with `ServerEngine` = `rust` on the RTX PC (WoW lines with Qwen3-TTS and LuxTTS, Piper
   while a model loads, Free VRAM and the idle unload, a model pick, a Hugging Face search and download through

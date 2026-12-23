@@ -594,6 +594,22 @@ async function main() {
     const before = await asked();
     await page.waitForTimeout(2500);
     if ((await asked()) < before + 2) problems.push(`[${label}] the card stops following a download after half an hour`);
+    // It is ready and the game still runs: written once, and then nothing for as long as the player plays.
+    await page.evaluate(() => { window.__kafkaMock.progress = { percent: 97, stage: 5, label: 'Ready: close World of Warcraft to install it', updated_ms: Date.now() }; });
+    const ready = () => document.getElementById('update-title').textContent === 'Close World of Warcraft to install';
+    await until('an update that is ready does not ask to close the game', ready);
+    await later(31);
+    const waits = await asked();
+    await page.waitForTimeout(2500);
+    c = await card();
+    if ((await asked()) < waits + 2 || c.title !== 'Close World of Warcraft to install' || c.offered) problems.push(`[${label}] an update that waits for the game for half an hour: ${JSON.stringify(c)}`);
+    // The full kit after all, and a connection that is gone: the amount is still there to read.
+    for (const words of ['Full kit', 'Reconnecting']) {
+      await host({ percent: 100, bytes: [7.3e9, 7.3e9], label: words });
+      await until(`"${words}" is not shown`, () => /7\.3 of 7\.3 GB/.test(document.getElementById('update-step').textContent));
+      const cut = await page.evaluate(() => { const el = document.getElementById('update-step'); return el.scrollWidth > el.clientWidth; });
+      if (cut) problems.push(`[${label}] the line of the download is cut after "${words}"`);
+    }
     // The pill never offers a second one while this one runs, however long ago it last moved.
     await page.click('#btn-update');
     c = await card();
@@ -640,6 +656,26 @@ async function main() {
       /^Could not reach GitHub/.test(document.getElementById('update-desc').textContent));
     c = await card();
     if (!c.offered || c.word !== 'Try again' || c.bar) problems.push(`[${label}] a page made again after a stop: ${JSON.stringify(c)}`);
+
+    // Its card is put away while it runs, and then its installer stops part way: the app that is opened next says so. Later
+    // on that puts it away in turn.
+    const again = async (query) => {
+      await page.goto(`${ORIGIN}/index.html?state=ready&tab=voice&shot=1&engine=rust&${query}`, { waitUntil: 'load' });
+      await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
+      await page.waitForFunction(() => document.getElementById('update-word').textContent, null, { timeout: 5000 });
+      await page.waitForTimeout(400);
+    };
+    await again('update=ready&updating=1&downloading=35');
+    await page.click('#btn-update');   // (by hand: the card that was put away above is here again)
+    await until('the running update has no card', () => !document.getElementById('update-banner').hidden && document.getElementById('update-download').disabled);
+    await page.click('#update-dismiss');
+    await again('update=unfinished');
+    c = await card();
+    if (c.hidden || !/^Install not finished/.test(c.title) || !c.offered) problems.push(`[${label}] an install that stopped part way after its card was put away: ${JSON.stringify(c)}`);
+    await page.click('#update-dismiss');
+    await again('update=unfinished');
+    c = await card();
+    if (!c.hidden || c.pill !== 'Update ready: 0.13.5') problems.push(`[${label}] Later on an install that is not finished: ${JSON.stringify(c)}`);
   }
 
   // No focus ring is cut: each control on the page is given the keyboard's focus, and its ring (its outline or the outer

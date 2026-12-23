@@ -41,6 +41,7 @@ try {
 
 if (-not $PreviewOnly) {
     Assert-Admin
+    Protect-InstallerEnvironment   # before anything here compiles or starts a program
 }
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms
@@ -85,12 +86,13 @@ function Get-EarlierInstalls([string]$Folder) {
     # The earlier install folders that move into $Folder (common.ps1 Get-EarlierKitFolders); none for a path that is not one
     try { return @(Get-EarlierKitFolders $Folder) } catch { return @() }
 }
-$existingInstall = (Test-Path (Join-Path $InstallDir 'server\kafka_server.py')) -or (@(Get-EarlierInstalls $InstallDir).Count -gt 0)
-$hasOfflineKit = Test-Path (Join-Path $Kit 'wheels\torch-*.whl')
+$existingInstall = (Test-Path -LiteralPath (Join-Path $InstallDir 'server\kafka_server.py')) -or (@(Get-EarlierInstalls $InstallDir).Count -gt 0)
+$hasOfflineKit = Test-KitWheels $Kit
 $savedPlayer = Get-RegValue 'HKCU:\SOFTWARE\KafkaTTS' 'PlayerName'
 if (-not $savedPlayer) { $savedPlayer = Get-RegValue $SettingsKey 'PlayerName' }
 if ($savedPlayer -and -not $PSBoundParameters.ContainsKey('PlayerName')) { $PlayerName = "$savedPlayer" }
-$sourceText = if ($FastUpdate -and $existingInstall) { 'Fast update: keeps the voice model and Python' } elseif ($hasOfflineKit) { 'All-in-one kit: installs without downloading' } else { 'Online setup: downloads what the kit does not carry' }
+$smallKit = Test-SmallKit $Kit
+$sourceText = if (($FastUpdate -or $smallKit) -and $existingInstall) { 'Fast update: keeps the voice model and Python' } elseif ($hasOfflineKit) { 'All-in-one kit: installs without downloading' } elseif ($smallKit) { 'Fast update: needs Koaxia TTS installed already' } else { 'Online setup: downloads what the kit does not carry' }
 # The kit's version for the badge (kit-version.txt, as Get-KitVersion reads it); none in a checkout of the repository
 $kitVersionText = ''
 try {
@@ -3156,18 +3158,15 @@ function Init-CompanionLogs {
 function Read-CompanionLogs {
     foreach ($src in $script:sideLogs) {
         if (-not (Test-Path -LiteralPath $src.Path)) { continue }
-        $fs = $null
         try {
-            $fs = New-Object IO.FileStream($src.Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
-            if ($fs.Length -lt $src.Offset) { $src.Offset = [int64]0; $src.Tail = '' }
-            if ($fs.Length -le $src.Offset) { continue }
-            [void]$fs.Seek($src.Offset, [IO.SeekOrigin]::Begin)
-            $len = [int][Math]::Min(65536, $fs.Length - $src.Offset)
-            $buf = New-Object byte[] $len
-            $got = $fs.Read($buf, 0, $len)
-            $src.Offset += $got
-            if ($got -le 0) { continue }
-            $chunk = $src.Tail + [Text.Encoding]::UTF8.GetString($buf, 0, $got)
+            # In the player's folder, and this window runs as administrator: never through a link (common.ps1)
+            $at = [long]$src.Offset
+            $buf = Read-UserFile $src.Path ([ref]$at)
+            if ($null -eq $buf) { continue }
+            if ($at -lt [long]$src.Offset + $buf.Length) { $src.Tail = '' }   # a new, shorter file: read from its start
+            $src.Offset = $at
+            if ($buf.Length -eq 0) { continue }
+            $chunk = $src.Tail + [Text.Encoding]::UTF8.GetString($buf)
             $parts = $chunk -split "`r?`n"
             if ($chunk -match "`n$") {
                 $src.Tail = ''
@@ -3181,9 +3180,7 @@ function Read-CompanionLogs {
                     Add-ConsoleLine "[$($src.Tag)] $clean" $true
                 }
             }
-        } catch { } finally {
-            if ($fs) { $fs.Dispose() }
-        }
+        } catch { }
     }
 }
 
@@ -3311,11 +3308,7 @@ function Open-LiveLogFile {
 (Find-El 'CopyLogBtn').Add_Click({ Copy-ConsoleToClipboard })
 (Find-El 'FailCopyLogBtn').Add_Click({ Copy-ConsoleToClipboard })
 (Find-El 'OpenLogBtn').Add_Click({ Open-LiveLogFile })
-(Find-El 'FailOpenLogsBtn').Add_Click({
-    $dir = Join-Path $env:LOCALAPPDATA 'KafkaTTS'
-    if (Test-SafeUserPath $dir) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
-    Open-AsUser $dir
-})
+(Find-El 'FailOpenLogsBtn').Add_Click({ Open-AsUser (Split-Path $script:logFile) })
 (Find-El 'RetryInstallBtn').Add_Click({
     (Find-El 'ProgressPanel').Visibility = 'Collapsed'
     (Find-El 'SetupPanel').Visibility = 'Visible'
@@ -3377,14 +3370,13 @@ $pollTimer.Add_Tick({
     Flush-ConsoleBox
     Set-StepUi 1 $script:stepLabels[1]
 
-    $logRoot = Join-Path $env:LOCALAPPDATA 'KafkaTTS'
+    # cmd writes the log as administrator all through the install: in C:\ProgramData\KafkaTTS, where only
+    # administrators may change a file and everyone can read it, or else in this run's own folder
+    $logRoot = Join-Path $env:ProgramData 'KafkaTTS'
+    if (-not (Get-AdminDataFolder $logRoot) -or -not (Remove-UserFile (Join-Path $logRoot 'install-live.log'))) { $logRoot = $env:TEMP }
     $script:logFile = Join-Path $logRoot 'install-live.log'
     $script:logOffset = [int64]0
-    # This window runs as administrator, and the folder is the player's: never written through a link (common.ps1)
-    if (-not (Write-UserFile $script:logFile '')) {
-        [Windows.MessageBox]::Show("$logRoot is a link to another folder. Remove the link (or the folder) and run Install Kafka again.", 'Koaxia TTS by TJX') | Out-Null
-        return
-    }
+    [IO.File]::WriteAllText($script:logFile, '')
     Init-CompanionLogs
 
     $instScript = Join-Path $PSScriptRoot 'install.ps1'
@@ -3400,7 +3392,7 @@ $pollTimer.Add_Tick({
     # such as  x" & calc & "  is text, never a command run as administrator.
     $psi = New-InstallerStartInfo -PsExe $psExe -Script $instScript -InstallDir $script:finalDir -VoiceName $script:finalVoice `
         -PlayerName $chosenName -Switches $switches -LogFile $script:logFile
-    $psi.WorkingDirectory = $PSScriptRoot
+    $psi.WorkingDirectory = [Environment]::SystemDirectory
 
     $p = New-Object System.Diagnostics.Process
     $p.StartInfo = $psi
@@ -3418,16 +3410,15 @@ $pollTimer.Add_Tick({
     # The installed Koaxia TTS.exe, opened as the signed-in user (this window runs as administrator): common.ps1
     Start-VoiceStudio $script:finalDir
 })
-(Find-El 'DoneTestBtn').Add_Click({
-    $cmd = Join-Path $script:finalDir 'Test Kafka Voice.cmd'
-    if (Test-Path -LiteralPath $cmd) { Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', "`"$cmd`"" -WorkingDirectory $script:finalDir }
-})
-(Find-El 'DoneSimBtn').Add_Click({
-    $sim = Join-Path $script:finalDir 'simulate-wow.ps1'
-    if (Test-Path -LiteralPath $sim) {
-        Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoExit', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$sim`""
+# Both open as the player, without administrator rights (this window has them)
+$startForPlayer = {
+    param([string]$Script, [string]$Rest, [bool]$StaysOpen)
+    if (-not (Start-KitWindow (Get-PlayingUser) $script:finalDir $Script $script:finalVoice $Rest -StaysOpen:$StaysOpen)) {
+        [Windows.MessageBox]::Show('It did not start. Use the Test Kafka Voice icon on the desktop.', 'Koaxia TTS by TJX') | Out-Null
     }
-})
+}
+(Find-El 'DoneTestBtn').Add_Click({ & $startForPlayer 'test-voice.ps1' '-StartServer -Interactive' $false })
+(Find-El 'DoneSimBtn').Add_Click({ & $startForPlayer 'simulate-wow.ps1' '' $true })
 
 $window.Add_Closing({
     param($sender, $e)
@@ -3547,7 +3538,9 @@ if ($env:KAFKA_UI_SHOT) {
 [void]$window.ShowDialog()
 if (-not $PreviewOnly -and -not $script:installSucceeded) {
     if (-not $script:installStarted) {
+        # get-kafka.ps1 reads either: the note (kits up to 0.13.4 only wrote that), or the exit code of the exe's installer
         try { [void](Write-UserFile (Join-Path (Join-Path $env:LOCALAPPDATA 'KafkaTTS') 'installer-status.txt') 'cancelled') } catch { }
+        exit 3
     }
     exit 1
 }
@@ -3555,4 +3548,6 @@ if (-not $PreviewOnly -and -not $script:installSucceeded) {
 } catch {
     Write-FatalInstallerError "$($_.Exception.Message)`n$($_.ScriptStackTrace)"
     exit 1
+} finally {
+    if (Get-Command Remove-InstallerTemp -ErrorAction SilentlyContinue) { Remove-InstallerTemp }
 }
