@@ -310,7 +310,7 @@ def test_what_is_in_use_is_taken_away_by_the_next_install():
 
 def test_another_programs_python_that_comes_along_is_set_aside():
     move = function(COMMON, "Move-EarlierKitFolder")
-    assert move.index("$theirPython = Test-TheirPython $src") < move.index("[IO.Directory]::Move($src, $dst)") < move.index("$script:TheirPython = $theirPython\n")
+    assert move.index("$theirPython = (Test-TheirPython $src) -and (Get-VenvHome (Join-Path $dst 'venv'))") < move.index("$theirVenv = -not (Test-KitsVenv $src)") < move.index("[IO.Directory]::Move($src, $dst)") < move.index("$script:TheirPython = $theirPython\n")
     assert "if ($script:TheirPython -and (Test-Path -LiteralPath $privatePython)) { Move-Aside $privatePython" in INSTALL
     # asked before anything moves or goes
     earlier = function(COMMON, "Remove-EarlierKits")

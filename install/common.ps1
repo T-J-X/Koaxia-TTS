@@ -3268,10 +3268,13 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
         }
         Write-Host "  moving the earlier install $src to $dst (voice models, voice engines added by hand, Python and lexicon kept)"
         $whole = $false
-        $theirPython = Test-TheirPython $src   # (asked while the environment that says so is still there)
-        # (what is left of the kit's own, once a file in it was in use, has no python.exe, and the new folder has all of it)
+        # Whose python\ and venv\ these are, asked while what says so is still there. (The environment that names the Python may be in
+        # the new folder by now. What is left of the kit's own, once a file in it was in use, has no python.exe, and the new folder
+        # has all of it)
         $python = Join-Path $src 'python'
-        if ($theirPython -and -not (Test-Path -LiteralPath (Join-Path $python 'python.exe')) -and -not @(Get-LostWith $python (Join-Path $dst 'python')).Count) { $theirPython = $false }
+        $theirPython = (Test-TheirPython $src) -and (Get-VenvHome (Join-Path $dst 'venv')).TrimEnd('\') -ine $python -and
+            ((Test-Path -LiteralPath (Join-Path $python 'python.exe')) -or @(Get-LostWith $python (Join-Path $dst 'python')).Count -gt 0)
+        $theirVenv = -not (Test-KitsVenv $src)
         # (the new folder may be in it already, and another earlier one that has not moved yet: that would go along, and out of sight)
         $inside = @(@($dst) + @(Get-MovedFrom) | Where-Object { $_.StartsWith("$src\", 'OrdinalIgnoreCase') })
         $kits = (Split-Path $src -Leaf) -in $DefaultInstallDirName, $LegacyInstallDirName -or
@@ -3314,7 +3317,7 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
             foreach ($rel in $KitKeptItems + @(if ($kits) { Get-ExtrasInside $src 'server' })) {
                 $item = Join-Path $src $rel
                 $target = Join-Path $dst $rel
-                if (-not (Test-Path -LiteralPath $item) -or ($rel -eq 'python' -and $theirPython) -or ($rel -eq 'venv' -and -not $kits -and -not (Test-KitsVenv $src))) { continue }
+                if (-not (Test-Path -LiteralPath $item) -or ($rel -eq 'python' -and $theirPython) -or ($rel -eq 'venv' -and $theirVenv -and -not $kits)) { continue }
                 if (($rel -eq 'venv' -or $rel -eq 'python') -and -not $trusted) {
                     Write-Host "  not moving $item (users could change it there): it is made again"
                     continue

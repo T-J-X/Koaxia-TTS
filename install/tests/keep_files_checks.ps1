@@ -710,10 +710,12 @@ try {
     New-Kit $new
     Write-Stub (Join-Path $new 'python\python.exe') 'half of it is gone'
     Write-Stub (Join-Path $new 'venv\pyvenv.cfg') "home = $earlier\python`r`n"
+    Write-Stub (Join-Path $earlier 'My notes.txt') 'my notes'   # (so whose python\ that is is not known from the folder alone)
     Reset-Known $earlier
     Invoke-Move $earlier $new
     Check 'the Python that the environment names takes the place of what a closed run left there' ((Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and
-        (Get-Text (Join-Path $new 'python\python.exe')) -eq "the kit's python\python.exe" -and -not (Test-Path -LiteralPath $earlier)) $said
+        (Get-Text (Join-Path $new 'python\python.exe')) -eq "the kit's python\python.exe" -and (@(Get-Contents $earlier) -join '|') -eq 'My notes.txt') $said
+    Remove-KitTree $earlier
     Remove-KitTree $new
     # Beside a game, once the kit has left: an environment that the game made is not the kit's
     Write-Stub (Join-Path $mixed 'Game.exe') 'the game'
