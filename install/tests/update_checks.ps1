@@ -574,6 +574,9 @@ try {
         (Get-Log) -match 'Your voice engines: kept but turned off: mine ')
     Check 'code somebody else left there is gone, the lexicon keeps the edit' (-not (Test-Path (Join-Path $custom 'version.dll')) -and -not (Test-Path (Join-Path $custom 'server\argparse.py')) -and
         (Get-Content -LiteralPath (Join-Path $custom 'server\lexicon.txt') -Raw) -match 'Arthas AR-thus' -and (Test-Path (Join-Path $custom $exeName)))
+    $aside = Join-Path $custom $SetAsideName
+    $there = @('version.dll', 'server\argparse.py', 'pyvenv.cfg' | Where-Object { Test-Path -LiteralPath (Join-Path $aside $_) -PathType Leaf })
+    Check 'it is set aside in there, and the end of the install says so' ($there.Count -eq 3 -and (Get-Log) -match "Set aside: .*version\.dll.* in $([regex]::Escape($aside)): not the kit's") "$($there -join ', ') $(@((Get-Log) -split "`n" | Where-Object { $_ -match 'Set aside' }) -join '; ')"
     $ran = @(Get-Content -LiteralPath $marker -ErrorAction SilentlyContinue)
     Check 'the pyvenv.cfg somebody put above the kit''s Python is gone, and no Python read it' ($ran.Count -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $custom 'pyvenv.cfg'))) ($ran -join '; ')
     # Locked now, it takes a fast update like any other install
@@ -595,6 +598,7 @@ try {
     Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $custom
     $r = Invoke-Exe (Join-Path $fast "app\$exeName") (@('--install', '--kit', $fast, '--fast-update') + $common)
     Check 'an install over what it kept goes through' ($r.Code -eq 0) "exit $($r.Code) $($r.Said)"
+    Remove-Item -LiteralPath $aside -Recurse -Force   # (the player has looked at it: with it there, the folder would stay)
     $r = Invoke-Exe (Join-Path $custom $exeName) @('--uninstall', '--yes')
     $around = @(Get-ChildItem -LiteralPath $games -Force)
     Check 'the uninstall takes the folder away at once' ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $custom) -and (Test-Path -LiteralPath $games)) "exit $($r.Code) $($r.Said)"
