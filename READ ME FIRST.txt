@@ -189,9 +189,9 @@ holds the last chat lines she read.
 - Lines start late or stutter: WoW is using the whole graphics card. Lower "Max
   Foreground FPS" in WoW's graphics options, or pick a lighter model. The top of
   the app's window shows her speed: below 1x realtime the card cannot keep up.
-- She says a name wrong: open Notepad as administrator (or Windows will not save
-  the file) and edit C:\Program Files\Koaxia TTS\server\lexicon.txt. One line
-  for each word, without brackets or quotes:
+- She says a name wrong: in the app, open the WoW tab and click "Edit lexicon"
+  (and Yes when Windows asks). Write one line for each word, without brackets or
+  quotes, and save:
      YourName = how it sounds
   It counts from the next chat line, for every voice.
 - The app's window does not open: install Microsoft's WebView2 Runtime from

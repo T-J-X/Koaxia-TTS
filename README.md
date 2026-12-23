@@ -45,7 +45,7 @@ The downloaded kit stays in `%LOCALAPPDATA%\KafkaKit\kit`, about 8 GB. Delete th
 
 After you sign in to Windows, her real voice takes 1 to 8 minutes to load. Until then her lighter Piper voice says the lines. After 10 minutes without a line the real voice leaves the graphics card, so that WoW gets the memory back: Piper says the next line while it loads again. That is normal, and you can [change it](#voice-models-and-memory).
 
-**She says a name wrong?** Open Notepad **as administrator** and edit `C:\Program Files\Koaxia TTS\server\lexicon.txt`. One line for each word, without brackets or quotes, such as `YourName = how it sounds` or `brb = be right back`. It counts from the next chat line, for every voice.
+**She says a name wrong?** In the app, open the **WoW** tab and click **Edit lexicon** (and **Yes** when Windows asks). Write one line for each word, without brackets or quotes, such as `YourName = how it sounds` or `brb = be right back`, and save. It counts from the next chat line, for every voice.
 
 ## The app
 
