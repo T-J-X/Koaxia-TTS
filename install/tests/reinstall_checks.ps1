@@ -561,6 +561,10 @@ try {
         # the engine's own): each next run still deals with everything in it, and does not take the locked folder for safe
         $openEngine = Write-Engine $chosen 'mine'
         $openBefore = Get-TreeText $openEngine
+        # Code somebody else left there: beside the server (which imports from its own folder first), and beside the app
+        Write-Stub (Join-Path $chosen 'server\argparse.py') 'planted'
+        Write-Stub (Join-Path $chosen 'server\lexicon.txt') 'Arthas AR-thus'
+        Write-Stub (Join-Path $chosen 'version.dll') 'planted'
         foreach ($stuck in (Join-Path $chosen 'venv\pyvenv.cfg'), (Join-Path $openEngine 'engine.json')) {
             $inUse = [IO.File]::Open($stuck, 'Open', 'Read', 'Read')
             $threw = ''
@@ -582,6 +586,8 @@ try {
         $offWanted = @(($openBefore -replace '\\engine\.json ', '\engine.json.off ') -split "`n" | Sort-Object) -join "`n"
         Check 'Protect-InstallFolder: a voice engine users could change is kept whole, but turned off' ((Get-TreeText $openEngine) -eq $offWanted) (Get-TreeText $openEngine)
         Check 'the end of the install says it is off' ((Get-AddedEnginesNote $chosen) -like 'kept but turned off: mine *') (Get-AddedEnginesNote $chosen)
+        Check 'Protect-InstallFolder: code left there is gone, the lexicon stays' (-not (Test-Path -LiteralPath (Join-Path $chosen 'server\argparse.py')) -and
+            -not (Test-Path -LiteralPath (Join-Path $chosen 'version.dll')) -and (Test-Path -LiteralPath (Join-Path $chosen 'server\lexicon.txt')))
         $lockedPaths += @($engineOff, (Join-Path $openEngine 'backend.py'))
     }
     $open = @(foreach ($p in $lockedPaths) {
@@ -594,7 +600,35 @@ try {
     Check 'Protect-InstallFolder: what was in it is owned by administrators' ($fileOwner -eq 'S-1-5-32-544') "owner $fileOwner"
     if ($keepsEngines) { [IO.File]::Move($engineOff, (Join-Path $openEngine 'engine.json')) }   # the player looked, and turned it on again
     Check 'Protect-InstallFolder: the folder keeps them, and a second run sees it' ((Test-AdminOnlyAcl $chosen) -and (Protect-InstallFolder $chosen) -eq 'already')
-    if ($keepsEngines) { Check 'a voice engine turned on again stays on' ((Get-TreeText $openEngine) -eq $openBefore) (Get-TreeText $openEngine) }
+    if ($keepsEngines) {
+        Check 'a voice engine turned on again stays on' ((Get-TreeText $openEngine) -eq $openBefore) (Get-TreeText $openEngine)
+        # A link made in the folder while it is being locked (the third look for links is the one after icacls)
+        $late = Join-Path $root 'custom-late'
+        Write-Stub (Join-Path $late 'kit-version.txt') 'kit-v0.12.2'
+        New-Item -ItemType Directory -Force -Path (Join-Path $late 'server\engines') | Out-Null
+        $evil = Join-Path $late 'server\engines\evil'
+        $realLinks = ${function:Get-LinksInside}
+        $script:looks = 0
+        function Get-LinksInside([string]$Folder, [string[]]$Skip = @()) {
+            $script:looks++
+            if ($script:looks -eq 3) { New-Item -ItemType Junction -Path $evil -Target $kept | Out-Null }
+            return (& $realLinks $Folder $Skip)
+        }
+        $threw = ''
+        try { [void](Protect-InstallFolder $late) } catch { $threw = "$_" } finally { Set-Item -Path function:Get-LinksInside -Value $realLinks }
+        Check 'Protect-InstallFolder: a link made while the folder is being locked stops it, unfinished' ($threw.Contains($evil) -and (Test-LockUnfinished $late)) $threw
+        Check 'Protect-InstallFolder: the next run takes that link away and finishes' ((Protect-InstallFolder $late) -eq 'changed' -and -not (Test-Path -LiteralPath $evil) -and
+            (Test-Path -LiteralPath (Join-Path $kept 'inside.txt')) -and -not (Test-LockUnfinished $late))
+        # The value of a run that stopped, for a folder that has gone since; and a folder with [ and ] in its name
+        $again = Join-Path $root 'custom-again'
+        Set-ItemProperty -LiteralPath $SettingsKey -Name (Get-LockingName $again) -Value 1
+        Check 'Protect-InstallFolder: a new folder is not half locked because an earlier one was' ((Protect-InstallFolder $again) -eq 'made' -and -not (Test-LockUnfinished $again) -and
+            (Protect-InstallFolder $again) -eq 'already')
+        $odd = Join-Path $root 'custom [1]'
+        Write-Stub (Join-Path $odd 'kit-version.txt') 'kit-v0.12.2'
+        $first = try { Protect-InstallFolder $odd } catch { "$_" }
+        Check 'Protect-InstallFolder: a folder with [ and ] in its name is locked and finished' ($first -eq 'changed' -and (Protect-InstallFolder $odd) -eq 'already') $first
+    }
     $fresh = Join-Path $root 'new-parent\KafkaTTS'
     # A folder above it that is not there yet: install.ps1 makes it with inherited permissions; the Rust installer makes
     # it admin-only too (a folder any user could rename would let them swap the install folder; R3 security review)

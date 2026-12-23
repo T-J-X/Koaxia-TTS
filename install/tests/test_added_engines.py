@@ -82,9 +82,18 @@ def test_engines_in_a_folder_users_could_change_are_turned_off_once_it_is_locked
     # a run that stops after the lock is not taken for a finished one: HKLM says so from before the lock to the end
     assert "(Test-AdminOnlyAcl $full) -and -not (Test-LockUnfinished $full)) { return 'already' }" in code
     begun = code.index("Set-ItemProperty -LiteralPath $SettingsKey -Name (Get-LockingName $full)")
-    done = code.index("Remove-ItemProperty -LiteralPath $SettingsKey")
-    assert begun < code.index("Set-Acl -LiteralPath $full") and off < done < code.index("return 'changed'")
+    done = code.index("Clear-LockUnfinished $full\n    return 'changed'")
+    assert begun < code.index("Set-Acl -LiteralPath $full") and off < done
     assert "return" not in code[begun:done]
+    # nothing made while it was being locked counts as the kit's: another look for links, and no code from before
+    late = code.index("$late = @(Get-LinksInside $full)")
+    assert code.index("/reset /T") < late < code.index("if ($late.Count) { throw") < code.index("foreach ($item in $code)") < off
+    assert "-notin 'lexicon.txt', 'lexicon.default.txt', 'engines'" in code and "-ne 'kafka_sapi.dll'" in code
+    for extension in (".dll", ".exe", ".py", ".ps1", ".cmd"):
+        assert f"'{extension}'" in COMMON[COMMON.index("$CodeExtensions = @("):].split("\n")[0], extension
+    # a value left for an earlier folder by the same name does not make a new one half locked
+    assert "Clear-LockUnfinished $full; return 'made'" in code
+    assert "Remove-ItemProperty -LiteralPath $SettingsKey -Name (Get-LockingName $Folder)" in function(COMMON, "Clear-LockUnfinished")
     # one mark per folder, and a move from a folder that was never finished trusts nothing in it either
     assert "\"Locking $($Folder.TrimEnd('\\'))\"" in COMMON
     assert "(Test-AdminOnlyAcl $src) -and -not (Test-LockUnfinished $src)" in function(COMMON, "Move-EarlierKitFolder")
@@ -108,6 +117,17 @@ def test_engines_move_one_by_one_and_one_that_cannot_move_keeps_the_old_folder()
     assert move.index("$notMoved += $engines.NotMoved") < move.index("if ($notMoved.Count)") < move.index("Remove-KitTree $src")
     # the new folder has its permissions before anything goes in
     assert move.index("[void](Protect-InstallFolder $dst)") < move.index("foreach ($rel in $KitKeptItems)")
+
+
+def test_what_an_earlier_update_left_behind_goes_only_when_nothing_is_lost_with_it():
+    """An update that could not move an item (a file in use) leaves the old folder and tells the player. The next one
+    deleted that folder, because the new one had an item of the same name by then."""
+    move = function(COMMON, "Move-EarlierKitFolder")
+    assert move.count("if ($lost) { $notMoved += $lost }") == 2 and "Get-LostWith $model.FullName $modelTarget" in move
+    assert "$rel -in 'piper', 'refs'" in move and "Test-LexiconLost $src $dst" in move
+    assert move.rindex("$notMoved += $lost") < move.index("if ($notMoved.Count)") < move.index("Remove-KitTree $src")
+    lost = function(COMMON, "Get-LostWith")
+    assert "catch { return $folder }" in lost and "$here.Length -ne $entry.Length" in lost  # unreadable or cut short counts too
 
 
 def test_the_end_of_the_install_names_the_engines():
