@@ -503,7 +503,7 @@ pub fn earlier_kit_folders(install_dir: &str, registered: Option<&str>) -> Vec<S
     found
 }
 
-/// The facts `Get-InstallFolderProblem` decides from.
+/// The facts `Get-InstallFolderProblem` decides from, but for the links in its tree ([`install_folder_problem`]).
 pub fn folder_facts(full: &str) -> FolderFacts {
     let p = Path::new(full);
     // The nearest folder there is, when it is still to be made
@@ -540,15 +540,22 @@ pub fn folder_facts(full: &str) -> FolderFacts {
         f.admin_only_acl = sys::admin_only_acl(p);
         if !f.admin_only_acl {
             f.other_folders = ours::other_folders(p);
-            f.links_inside = sys::links_inside(p, &["venv", "python"]); // (those two are made again)
         }
     }
     f
 }
 
-/// `Get-InstallFolderProblem`.
+/// `Get-InstallFolderProblem`. The whole tree is looked through only when nothing else speaks against the folder: all of a
+/// drive, or a game's folder, takes minutes.
 pub fn install_folder_problem(full: &str) -> Option<String> {
-    folder::install_folder_problem(full, &folder_facts(full))
+    let mut facts = folder_facts(full);
+    if let Some(problem) = folder::install_folder_problem(full, &facts) {
+        return Some(problem);
+    }
+    if facts.exists && !facts.in_program_files && !facts.admin_only_acl {
+        facts.links_inside = sys::links_inside(Path::new(full), &["venv", "python"]); // (those two are made again)
+    }
+    folder::install_folder_problem(full, &facts)
 }
 
 /// What `Protect-InstallFolder` did: left Program Files as it is, made the folder, found it protected already,
@@ -1667,6 +1674,14 @@ mod tests {
         assert!(!dir.join("server").exists());
         clear_open_code(&dir.join("nothing here")).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_drives_root_is_refused_without_looking_through_the_drive() {
+        let begun = std::time::Instant::now();
+        let why = install_folder_problem(&folder::path_root(&sys::windows_dir())).unwrap();
+        assert!(why.contains("a drive's root"), "{why}");
+        assert!(begun.elapsed().as_secs() < 20, "{:?}", begun.elapsed());
     }
 
     /// A folder that was locked long ago can still hold what somebody put there before that.
