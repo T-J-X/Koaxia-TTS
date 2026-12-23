@@ -283,7 +283,10 @@ mod tests {
             0,
         )
         .unwrap();
-        assert_eq!(p.error.as_deref(), Some("not enough room on C: Empty the [31mRecycle Bin"));
+        assert_eq!(
+            p.error.as_deref(),
+            Some("not enough room on C: Empty the [31mRecycle Bin")
+        );
         let long = progress_from(&json!({ "stage": 2, "error": "\u{e9}".repeat(2000) }), None, 0).unwrap();
         assert_eq!(long.error.unwrap().chars().count(), MAX_ERROR_CHARS);
         assert_eq!(progress_from(&json!({ "stage": 2 }), None, 0).unwrap().error, None);

@@ -595,11 +595,39 @@ pub fn torch_too_old(output: &str) -> bool {
 pub const TORCH_PROBE: &str = "import torch; ok = torch.cuda.is_available() and float((torch.ones(8, device='cuda') * 2).sum()) \
 == 16.0; print(torch.__version__, '|', torch.cuda.get_device_name(0) if ok else 'none')";
 
+/// The free space an install needs on its disk, in GB, when the voice models are there already.
+pub const UPDATE_NEEDS_GB: u64 = 7;
+
+/// The free space an install needs on its disk, in GB (install.ps1's `$checkInstallDir`).
+pub fn install_needs_gb(has_models: bool) -> u64 {
+    if has_models { UPDATE_NEEDS_GB } else { 13 }
+}
+
+/// What the voice test waits for, `waited` seconds in, from the server's `/health`.
+pub fn waiting_for(health: Option<&serde_json::Value>, waited: u64) -> String {
+    let Some(h) = health else {
+        return format!("the TTS server does not answer yet ({waited} s)");
+    };
+    match h.get("state").and_then(serde_json::Value::as_str).unwrap_or("?") {
+        "loading" => format!(
+            "loading Kafka's voice, ready in {} ({waited} s)",
+            crate::health::eta_text(health)
+        ),
+        other => format!("the TTS server says {other} ({waited} s)"),
+    }
+}
+
 /// The last `n` lines of a program's output that say something (for the log, after it failed).
 pub fn last_lines(text: &str, n: usize) -> Vec<String> {
     let lines: Vec<String> = text
         .split(['\r', '\n'])
-        .map(|l| l.chars().filter(|c| !c.is_control()).collect::<String>().trim().to_string())
+        .map(|l| {
+            l.chars()
+                .filter(|c| !c.is_control())
+                .collect::<String>()
+                .trim()
+                .to_string()
+        })
         .filter(|l| !l.is_empty())
         .collect();
     lines[lines.len().saturating_sub(n)..].to_vec()
@@ -903,6 +931,32 @@ mod tests {
     }
     const CLSID_T: &str = "{fb2427b7-6214-4ca4-8b52-aaf531bd0ae1}";
 
+    /// The voice test can wait ten minutes for the model: the window says every 15 s what it waits for.
+    #[test]
+    fn what_the_voice_test_waits_for() {
+        use serde_json::json;
+        let at = |h: serde_json::Value, s| waiting_for(Some(&h), s);
+        assert_eq!(waiting_for(None, 30), "the TTS server does not answer yet (30 s)");
+        assert_eq!(
+            at(json!({"state": "loading", "loading_s": 31, "last_load_s": 96}), 40),
+            "loading Kafka's voice, ready in about 1 minute (40 s)"
+        );
+        assert_eq!(
+            at(json!({"state": "loading", "loading_s": 31}), 75),
+            "loading Kafka's voice, ready in a few minutes (75 s)"
+        );
+        assert_eq!(
+            at(json!({"state": "stopping"}), 5),
+            "the TTS server says stopping (5 s)"
+        );
+    }
+
+    #[test]
+    fn room_for_the_install_itself() {
+        assert_eq!(install_needs_gb(true), UPDATE_NEEDS_GB);
+        assert_eq!((install_needs_gb(true), install_needs_gb(false)), (7, 13));
+    }
+
     #[test]
     fn the_end_of_what_a_program_said() {
         let said = "one\r\n\r\n  two  \n\u{1b}[31mthree\rfour\n\n";
@@ -920,7 +974,10 @@ mod tests {
         assert!(same_place(&p.to_uppercase(), &format!(r"\\?\{p}")));
         assert!(same_place(r"C:\K\", r"\\?\C:\K"));
         assert!(same_place(r"C:\", r"\\?\C:\"));
-        assert!(same_place(r"\\nas\home\Desktop\a.lnk", r"\\?\UNC\nas\home\Desktop\a.lnk"));
+        assert!(same_place(
+            r"\\nas\home\Desktop\a.lnk",
+            r"\\?\UNC\nas\home\Desktop\a.lnk"
+        ));
         assert!(same_place("C:/K/a", r"\\?\C:\K\a"));
         // Reached through a junction, a mounted folder or another drive letter
         assert!(!same_place(p, r"\\?\C:\Windows\System32\app-quit.flag"));

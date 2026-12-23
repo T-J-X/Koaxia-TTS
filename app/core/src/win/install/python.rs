@@ -13,15 +13,22 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use windows::Win32::UI::Shell::{
+    FOLDERID_ProgramData, FOLDERID_ProgramFiles, FOLDERID_ProgramFilesCommon, FOLDERID_ProgramFilesCommonX86,
+    FOLDERID_ProgramFilesX86, FOLDERID_Public,
+};
+
 use super::console::{self, Tone};
 use super::sys;
 use crate::install::rules::{self, PYTHON_PROBE};
 use crate::win::CREATE_NO_WINDOW;
 
 /// The environment every program the installer starts gets: nothing of the player's (their `PYTHONPATH`,
-/// `PYTHONHOME`, pip and curl settings, `%TEMP%`), only Windows' own folders, an admin-only `TEMP`, and pip told to
-/// read no config file, keep no cache and Python no user site-packages. The working folder is `System32`, never the
-/// kit's folder (Python puts its working folder first on `sys.path`). A finding of the R3 security review.
+/// `PYTHONHOME`, pip and curl settings, proxy, `%TEMP%`), only Windows' own folders as the shell names them, an
+/// admin-only `TEMP`, and pip told to read no config file, keep no cache and Python no user site-packages. No variable
+/// is copied from this process: a player's program can set any of them for the next elevated start. The working folder
+/// is `System32`, never the kit's folder (Python puts its working folder first on `sys.path`). A finding of the R3
+/// security review.
 pub fn hardened(exe: &Path) -> Command {
     let windows = sys::windows_dir();
     let sys32 = format!(r"{windows}\System32");
@@ -47,17 +54,29 @@ pub fn hardened(exe: &Path) -> Command {
         // Hugging Face would cache under the profile, which is not set here: the admin-only TEMP instead
         .env("HF_HOME", format!(r"{tmp}\hf"))
         .env("XDG_CACHE_HOME", &tmp)
+        .env("OS", "Windows_NT")
+        .env("PROCESSOR_ARCHITECTURE", "AMD64")
+        .env(
+            "NUMBER_OF_PROCESSORS",
+            std::thread::available_parallelism().map_or(1, |n| n.get()).to_string(),
+        )
         .current_dir(&sys32)
         .stdin(Stdio::null());
-    for keep in [
-        "NUMBER_OF_PROCESSORS",
-        "PROCESSOR_ARCHITECTURE",
-        "ProgramData",
-        "ProgramFiles",
-        "ALLUSERSPROFILE",
+    for (names, id) in [
+        (&["ProgramData", "ALLUSERSPROFILE"], &FOLDERID_ProgramData),
+        (&["ProgramFiles", "ProgramW6432"], &FOLDERID_ProgramFiles),
+        (&["ProgramFiles(x86)"; 2], &FOLDERID_ProgramFilesX86),
+        (
+            &["CommonProgramFiles", "CommonProgramW6432"],
+            &FOLDERID_ProgramFilesCommon,
+        ),
+        (&["CommonProgramFiles(x86)"; 2], &FOLDERID_ProgramFilesCommonX86),
+        (&["PUBLIC"; 2], &FOLDERID_Public),
     ] {
-        if let Ok(v) = std::env::var(keep) {
-            c.env(keep, v);
+        if let Ok(folder) = sys::known_folder(id) {
+            for name in names {
+                c.env(name, &folder);
+            }
         }
     }
     c
@@ -79,33 +98,96 @@ fn temp_dir() -> String {
     .clone()
 }
 
-/// Runs a program and returns its exit code and what it printed (stderr dropped), without a window.
-pub fn capture(exe: &Path, args: &[&str]) -> (i32, String) {
-    match hardened(exe)
-        .args(args)
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-    {
-        Ok(o) => (
-            o.status.code().unwrap_or(-1),
-            String::from_utf8_lossy(&o.stdout).into_owned(),
-        ),
-        Err(_) => (-1, String::new()),
+/// What a program did: its exit code (-1 when it could not be run), what it printed, and what it said on its error
+/// stream (there Python tells why something failed).
+pub struct Ran {
+    pub code: i32,
+    pub out: String,
+    pub err: String,
+}
+
+/// Runs a program without a window until it ends.
+pub fn ran(exe: &Path, args: &[&str]) -> Ran {
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    match hardened(exe).args(args).creation_flags(CREATE_NO_WINDOW).output() {
+        Ok(o) => Ran {
+            code: o.status.code().unwrap_or(-1),
+            out: text(&o.stdout),
+            err: text(&o.stderr),
+        },
+        Err(e) => Ran {
+            code: -1,
+            out: String::new(),
+            err: format!("{} could not be run: {e}", exe.display()),
+        },
     }
 }
 
+/// [`ran`], for a caller that only wants the exit code and what was printed.
+pub fn capture(exe: &Path, args: &[&str]) -> (i32, String) {
+    let r = ran(exe, args);
+    (r.code, r.out)
+}
+
 /// Runs a program with its output on the installer's console; an error names `what` and the exit code
-/// (`Assert-Exit`).
+/// (`Assert-Exit`), and the last of what the program said goes into the log.
 pub fn run_shown(exe: &Path, args: &[&str], what: &str) -> io::Result<()> {
-    let status = hardened(exe).args(args).status()?;
+    let mut child = hardened(exe).args(args).stderr(Stdio::piped()).spawn()?;
+    let said = child.stderr.take().map(pass_on).unwrap_or_default();
+    let status = child.wait()?;
     if status.success() {
-        Ok(())
-    } else {
-        Err(io::Error::other(format!(
-            "{what} failed (exit code {})",
-            status.code().unwrap_or(-1)
-        )))
+        return Ok(());
+    }
+    for line in rules::last_lines(&said, 12) {
+        console::to_log(&format!("    {line}"));
+    }
+    Err(io::Error::other(format!(
+        "{what} failed (exit code {})",
+        status.code().unwrap_or(-1)
+    )))
+}
+
+/// Shows what a program says on its error stream as it says it, and returns the end of it.
+fn pass_on(mut from: impl io::Read) -> String {
+    const KEEP: usize = 16 * 1024;
+    let (mut kept, mut waiting) = (Vec::new(), Vec::new());
+    let mut buf = [0u8; 4096];
+    while let Ok(n) = from.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        kept.extend_from_slice(&buf[..n]);
+        if kept.len() > 2 * KEEP {
+            kept.drain(..kept.len() - KEEP);
+        }
+        // Whole characters only: one cut at the end of a read waits for the rest of it
+        waiting.extend_from_slice(&buf[..n]);
+        let whole = match std::str::from_utf8(&waiting) {
+            Err(e) if e.error_len().is_none() => e.valid_up_to(),
+            _ => waiting.len(),
+        };
+        eprint!("{}", String::from_utf8_lossy(&waiting[..whole]));
+        waiting.drain(..whole);
+    }
+    String::from_utf8_lossy(&kept).into_owned()
+}
+
+/// Empties the installer's own `TEMP` ([`hardened`]) and its setup folders: pip's builds and Hugging Face's cache can
+/// leave gigabytes there.
+pub fn clear_temp() {
+    let base = PathBuf::from(sys::program_data()).join("KafkaTTS");
+    if !sys::admin_only_acl(&base) {
+        return;
+    }
+    for entry in std::fs::read_dir(&base).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("setup-") {
+            let _ = sys::remove_tree(&entry.path());
+        } else if name == "tmp" {
+            for old in std::fs::read_dir(entry.path()).into_iter().flatten().flatten() {
+                let _ = sys::remove_tree(&old.path());
+            }
+        }
     }
 }
 
@@ -113,19 +195,11 @@ pub fn run_shown(exe: &Path, args: &[&str], what: &str) -> io::Result<()> {
 /// the folders Python loads code from (`Lib`, `Lib\site-packages`, `DLLs`) let no one else add or change anything,
 /// and no folder above can be renamed by anyone else.
 pub fn trusted_interpreter(exe: &Path) -> bool {
-    use crate::install::folder::{TRUSTED_SIDS, WRITE_RIGHTS};
+    use sys::only_admins_change as locked;
     let Some(dir) = exe.parent() else { return false };
     if !sys::no_link_on_way(exe) {
         return false;
     }
-    let locked = |p: &Path| {
-        sys::security(p).is_ok_and(|(owner, _, aces)| {
-            TRUSTED_SIDS.contains(&owner.as_str())
-                && !aces
-                    .iter()
-                    .any(|a| a.applies_here && a.mask & WRITE_RIGHTS != 0 && !TRUSTED_SIDS.contains(&a.sid.as_str()))
-        })
-    };
     // A venv's Scripts\python.exe loads from the venv's Lib, one folder up
     let root = if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Scripts")) {
         dir.parent().unwrap_or(dir)
@@ -247,7 +321,7 @@ pub fn venv_base_ok(venv: &Path, python: &Path) -> bool {
     if !crate::install::folder::same_dir(&home, &want) {
         return false;
     }
-    capture(&venv.join(r"Scripts\python.exe"), &["-c", "import sys"]).0 == 0
+    capture(&venv.join(r"Scripts\python.exe"), &["-I", "-c", "import sys"]).0 == 0
 }
 
 /// `Test-KeptVenv`: whole (`.kafka-ok`), its base interpreter still there, and its packages the kit's pins. The
@@ -394,7 +468,8 @@ pub fn run_held(setup: &Path, args: &[&str]) -> io::Result<i32> {
         .read(true)
         .share_mode(FILE_SHARE_READ)
         .open(setup)?;
-    let status = Command::new(setup).args(args).status()?;
+    // The clean environment here too: these setups unpack themselves into TEMP and run from there
+    let status = hardened(setup).args(args).status()?;
     Ok(status.code().unwrap_or(-1))
 }
 

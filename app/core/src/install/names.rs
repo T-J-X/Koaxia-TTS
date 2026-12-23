@@ -116,5 +116,10 @@ pub const BASE_MODEL: &str = "Qwen/Qwen3-TTS-12Hz-1.7B-Base";
 pub const PIPER_VOICE: &str = "en_US-kafka-medium.onnx";
 /// The installer's own log, beside the app's logs.
 pub const INSTALL_LOG: &str = "install-live.log";
+/// Where the updater downloads, checks and unpacks a kit, under `%ProgramData%`: a folder only administrators can
+/// change, so what was checked is what runs.
+pub const UPDATE_DIR: &str = r"KafkaTTS\update";
+/// The updater's log, in that folder.
+pub const UPDATE_LOG: &str = "update.log";
 /// The settings value that chooses the installer (`ps` default, `rust`).
 pub const ENGINE_VALUE: &str = "InstallerEngine";

@@ -20,6 +20,8 @@ pub const STEP_ARG: &str = "--install-step";
 pub const EXIT_OK: i32 = 0;
 pub const EXIT_FAILED: i32 = 1;
 pub const EXIT_CANCELLED: i32 = 3;
+/// The updater: another one is downloading on this PC.
+pub const EXIT_BUSY: i32 = 4;
 /// The voice test spoke with the Piper backup (the real voice was not ready in time): installed, with a note.
 pub const EXIT_PIPER_ONLY: i32 = 0;
 

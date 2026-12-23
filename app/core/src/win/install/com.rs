@@ -26,10 +26,10 @@ fn err(e: windows::core::Error) -> io::Error {
 }
 
 /// COM for this thread while the value lives (single-threaded apartment, as the shell's objects want).
-struct Com(bool);
+pub struct Com(bool);
 
 impl Com {
-    fn init() -> Com {
+    pub fn init() -> Com {
         // SAFETY: balanced by CoUninitialize when it succeeded.
         Com(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok())
     }

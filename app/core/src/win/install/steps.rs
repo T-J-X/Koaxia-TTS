@@ -132,6 +132,16 @@ pub fn clear_user_files(data_dir: &Path) {
     }
 }
 
+/// The last lines of the player's `app.log`, for an app that did not start.
+pub fn app_log_end(user: &str, lines: usize) -> Vec<String> {
+    profile_dir(user)
+        .map(|p| crate::paths::app_log(&p.join(r"AppData\Local\KafkaTTS")))
+        .filter(|log| sys::no_link_on_way(log))
+        .and_then(|log| std::fs::read(log).ok())
+        .map(|raw| rules::last_lines(&String::from_utf8_lossy(&raw), lines))
+        .unwrap_or_default()
+}
+
 // ---- Shortcuts -------------------------------------------------------------------------------------
 
 /// `Get-KitShortcutFolders`: the Start menu and desktop folders a kit's shortcuts can be in (the PC's, this

@@ -1,5 +1,5 @@
-//! The in-app update's download, without PowerShell: what `get-kafka.ps1` steps 1 to 6 decide. The release is
-//! the one the update check chose; a PC whose venv, voice model and Piper voice are whole takes the release's
+//! The app's update without PowerShell (`--update`): what `get-kafka.ps1` steps 1 to 6 decide. The release is the
+//! newest on the player's channel, chosen as the update check chooses it; a PC whose venv, voice model and Piper voice are whole takes the release's
 //! small fast-update archive (checked against its `.sha256`), any other the full kit's parts (each and the
 //! joined zip checked against `kit.json`, else `SHA256SUMS.txt`). Never the source zipball, which nothing checks.
 
@@ -72,7 +72,7 @@ fn is_part(name: &str) -> bool {
 
 /// A name that can be a file or folder in the download folder and nothing else: letters, digits, `.`, `_`, `-` and
 /// `+`, not starting with a dot.
-fn plain_name(name: &str) -> bool {
+pub fn plain_name(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('.')
         && name
@@ -364,9 +364,18 @@ mod tests {
             (r"..\K.zip.001", format!("{own}K.zip.001")),
             ("a/K.zip.001", format!("{own}K.zip.001")),
             ("K.zip.001", "https://example.org/K.zip.001".to_string()),
-            ("K.zip.001", "http://github.com/T-J-X/True-Kafka-TTS/releases/download/kit-v0.14.0/K.zip.001".to_string()),
-            ("K.zip.001", "https://github.com/T-J-X/Other/releases/download/kit-v0.14.0/K.zip.001".to_string()),
-            ("K.zip.001", "https://github.com/T-J-X/True-Kafka-TTS/releases/download/kit-v0.1.0/K.zip.001".to_string()),
+            (
+                "K.zip.001",
+                "http://github.com/T-J-X/True-Kafka-TTS/releases/download/kit-v0.14.0/K.zip.001".to_string(),
+            ),
+            (
+                "K.zip.001",
+                "https://github.com/T-J-X/Other/releases/download/kit-v0.14.0/K.zip.001".to_string(),
+            ),
+            (
+                "K.zip.001",
+                "https://github.com/T-J-X/True-Kafka-TTS/releases/download/kit-v0.1.0/K.zip.001".to_string(),
+            ),
         ] {
             let why = plan(&of(name, &url), false, own_repo).unwrap_err();
             assert!(why.contains("no parts"), "{name} from {url}: {why}");
@@ -386,7 +395,10 @@ mod tests {
         assert_eq!(space_needed(7 * GB, 7 * GB, Some(14 * GB), Some(7 * GB)), 22 * GB);
         assert_eq!(no_room(30 * GB, 22 * GB, "C:"), None);
         let why = no_room(10 * GB, 22 * GB, "C:").unwrap();
-        assert!(why.contains("22 GB") && why.contains("10 GB") && why.contains("C:"), "{why}");
+        assert!(
+            why.contains("22 GB") && why.contains("10 GB") && why.contains("C:"),
+            "{why}"
+        );
     }
 
     #[test]
@@ -410,7 +422,14 @@ mod tests {
 
     #[test]
     fn older_downloads_go_and_this_ones_stays() {
-        let names = ["download-kit-v0.13.4", "download-kit-v0.14.0", "kit", "kit.new", "ui", "notes"];
+        let names = [
+            "download-kit-v0.13.4",
+            "download-kit-v0.14.0",
+            "kit",
+            "kit.new",
+            "ui",
+            "notes",
+        ];
         assert_eq!(stale_downloads(names, "kit-v0.14.0"), vec!["download-kit-v0.13.4"]);
         assert!(stale_downloads(["ui"], "kit-v0.14.0").is_empty());
     }

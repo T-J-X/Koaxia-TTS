@@ -240,6 +240,15 @@ pub fn parent_is_safe(owner_sid: &str, aces: &[Ace], is_root: bool) -> bool {
     })
 }
 
+/// Whether only administrators, SYSTEM and TrustedInstaller may change a file or folder: it is owned by one of them (an
+/// owner may always change the permissions) and no one else has a right that changes it.
+pub fn admins_only_write(owner_sid: &str, aces: &[Ace]) -> bool {
+    TRUSTED_SIDS.contains(&owner_sid)
+        && !aces
+            .iter()
+            .any(|a| a.applies_here && a.mask & WRITE_RIGHTS != 0 && !TRUSTED_SIDS.contains(&a.sid.as_str()))
+}
+
 /// `Test-AdminOnlyAcl` from facts: protected from inheritance, owned by Administrators, and nobody but
 /// Administrators and SYSTEM may change anything in it.
 pub fn admin_only(protected: bool, owner_sid: &str, aces: &[Ace]) -> bool {
@@ -415,10 +424,16 @@ mod tests {
             without_kit(all(), r"c:\program files\kafkatts\unzipped\KafkaTTS_0.14.0"),
             vec![r"D:\K".to_string()]
         );
-        assert_eq!(without_kit(all(), r"D:\K\"), vec![r"C:\Program Files\KafkaTTS".to_string()]);
+        assert_eq!(
+            without_kit(all(), r"D:\K\"),
+            vec![r"C:\Program Files\KafkaTTS".to_string()]
+        );
         // The other way round: an old install inside the unpacked kit
         assert_eq!(without_kit(vec![r"E:\kit\old".into()], r"E:\kit"), Vec::<String>::new());
-        assert_eq!(without_kit(vec![r"E:\kit2".into()], r"E:\kit"), vec![r"E:\kit2".to_string()]);
+        assert_eq!(
+            without_kit(vec![r"E:\kit2".into()], r"E:\kit"),
+            vec![r"E:\kit2".to_string()]
+        );
     }
 
     #[test]
@@ -544,6 +559,33 @@ mod tests {
             true
         ));
         assert!(!parent_is_safe("S-1-5-32-544", &[ace("S-1-1-0", 0x1f01ff)], true));
+    }
+
+    /// What the installer runs as administrator, or the app starts as one.
+    #[test]
+    fn only_administrators_can_change_a_program() {
+        let ace = |sid: &str, mask: u32, applies_here: bool| Ace {
+            sid: sid.into(),
+            mask,
+            applies_here,
+        };
+        // C:\Program Files: users read and run, CREATOR OWNER's entry is only a template
+        let program_files = [
+            ace("S-1-5-32-544", 0x1f01ff, true),
+            ace("S-1-5-32-545", 0x1200a9, true),
+            ace("S-1-3-0", 0x1000_0000, false),
+        ];
+        assert!(admins_only_write("S-1-5-32-544", &program_files));
+        assert!(admins_only_write("S-1-5-18", &program_files));
+        // Owned by the player: they may give themselves any right
+        assert!(!admins_only_write("S-1-5-21-1-2-3-1001", &program_files));
+        // Users may write it, or replace what is in it
+        for mask in [0x0002, 0x0040, 0x0001_0000, 0x4000_0000] {
+            assert!(
+                !admins_only_write("S-1-5-32-544", &[ace("S-1-5-32-545", mask, true)]),
+                "{mask:#x}"
+            );
+        }
     }
 
     #[test]

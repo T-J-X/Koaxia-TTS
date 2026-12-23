@@ -12,7 +12,7 @@ use windows::core::HSTRING;
 
 use super::console::{self, Tone};
 use super::steps::{self, note};
-use super::{com, procs, python, sign, sys};
+use super::{com, fetch, procs, python, sign, sys};
 use crate::install::folder;
 use crate::install::names::*;
 use crate::install::options::{EXIT_CANCELLED, EXIT_FAILED, EXIT_OK, InstallOptions, UninstallOptions};
@@ -67,7 +67,12 @@ pub fn install(o: &InstallOptions) -> i32 {
     let result = match InstallMutex::take() {
         Ok(_mutex) => {
             console::start_log();
-            install_inner(o)
+            let result = install_inner(o);
+            python::clear_temp();
+            if result == Ok(EXIT_OK) {
+                fetch::forget(Path::new(&o.kit));
+            }
+            result
         }
         Err(why) => Err(why),
     };
@@ -89,8 +94,9 @@ pub fn install(o: &InstallOptions) -> i32 {
                 Tone::Gray,
                 &format!("  The installer's log: {}", console::log_path().display()),
             );
-            // Unattended (the update, get-kafka.ps1's own tests): nobody is there to press Enter
-            if !o.yes {
+            // An update started from the app asks nothing, but someone is there to read this; only an unattended run
+            // (`--yes`: get-kafka.ps1's own tests, CI) has nobody to press Enter
+            if !o.unattended {
                 console::pause("Press Enter to close this window");
             }
             EXIT_FAILED
@@ -116,7 +122,10 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
     let pf = sys::program_files();
     let install_dir = folder::resolve_install_dir(requested.as_deref(), registered.as_deref(), &pf);
     // Never the folder this kit runs from
-    let earlier = folder::without_kit(folder::earlier_folders(&install_dir, registered.as_deref(), &pf), &kit_s);
+    let earlier = folder::without_kit(
+        folder::earlier_folders(&install_dir, registered.as_deref(), &pf),
+        &kit_s,
+    );
     let dir = PathBuf::from(&install_dir);
     let user = o.user.clone().unwrap_or_else(steps::playing_user);
     let player_name = match &o.player_name {
@@ -272,7 +281,7 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
     {
         if candidate.is_file() && dll_in_use(&candidate) {
             if studio_was_open {
-                reopen_app(&dir);
+                reopen_app(std::iter::once(&dir).cloned().chain(earlier.iter().map(PathBuf::from)));
             }
             return Err("kafka_sapi.dll is in use (WoW, or another program speaking with the voice, is still running?): close it and run the install again. Nothing was removed.".into());
         }
@@ -565,18 +574,23 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
         ))?;
     }
     if !skip_torch_probe() {
-        let (code, out) = python::capture(&venv_python, &["-I", "-c", rules::TORCH_PROBE]);
-        if code != 0 {
+        let probe = python::ran(&venv_python, &["-I", "-c", rules::TORCH_PROBE]);
+        if probe.code != 0 {
+            // Why is in what Python says on its error stream
+            let said = format!("{}\n{}", probe.out, probe.err);
+            for line in rules::last_lines(&said, 8) {
+                console::say(Tone::Red, &format!("    {line}"));
+            }
             let _ = std::fs::remove_file(&marker);
-            if rules::torch_too_old(&out) {
+            if rules::torch_too_old(&said) {
                 return Err("this graphics card is too old for the voice's PyTorch: it needs an NVIDIA RTX 20-series / GTX 16-series or newer".into());
             }
             return Err(
-                "PyTorch does not load. Run the install again; if it stops here again, send a photo of this window."
+                "PyTorch does not load (the red lines above say why). Run the install again; if it stops here again, send a photo of this window."
                     .into(),
             );
         }
-        let gpu = out.lines().rfind(|l| l.contains(" | ")).unwrap_or("").to_string();
+        let gpu = probe.out.lines().rfind(|l| l.contains(" | ")).unwrap_or("").to_string();
         if gpu.ends_with("| none") {
             console::warn(&format!(
                 "PyTorch ({gpu}) sees no CUDA GPU: the voice would run on the CPU, far too slowly for chat. Update the NVIDIA driver (nvidia.com/drivers) and restart the PC."
@@ -877,8 +891,11 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
         std::thread::sleep(Duration::from_secs(3));
         tray_state = if procs::app_processes().is_empty() {
             console::warn(
-                "Koaxia TTS did not start in the tray (the voice works without it): see app.log in %LOCALAPPDATA%\\KafkaTTS",
+                "Koaxia TTS did not start in the tray (the voice works without it). app.log in %LOCALAPPDATA%\\KafkaTTS says:",
             );
+            for line in steps::app_log_end(&user, 8) {
+                console::line(&format!("  {line}"));
+            }
             "did not start".into()
         } else {
             "running in the tray (bottom right of the taskbar; click ^ if it is hidden)".into()
@@ -949,7 +966,7 @@ fn install_inner(o: &InstallOptions) -> R<i32> {
     ));
     if studio_was_open && !o.no_launch {
         console::line("Opening Koaxia TTS again (it was open when the update started).");
-        reopen_app(&dir);
+        reopen_app([dir]);
     }
     let _ = start_menu;
     Ok(EXIT_OK)
@@ -996,7 +1013,7 @@ fn check_install_dir(install_dir: &str, kit: &str, earlier: &[String]) -> R<()> 
                 .filter(|d| folder::path_root(d).eq_ignore_ascii_case(&folder::path_root(install_dir))),
         )
         .any(|d| Path::new(d).join("models").exists());
-    let need_gb = if has_models { 7 } else { 13 };
+    let need_gb = rules::install_needs_gb(has_models);
     if free_gb < need_gb {
         return Err(format!(
             "Kafka needs about {need_gb} GB free on {root} and there is {free_gb} GB. Empty the Recycle Bin and delete the downloaded zip (the unzipped folder is enough), then run the install again."
@@ -1229,35 +1246,47 @@ enum VoiceTest {
 fn voice_test(user: &str, exe: Option<&Path>, voice: &str, player: &str, port: u16) -> VoiceTest {
     let _ = com::run_task(SERVER_TASK);
     let client = crate::server_api::Client::new(port);
-    let until = Instant::now() + Duration::from_secs(600);
-    let mut state = "not answering".to_string();
-    let mut how = String::new();
-    while Instant::now() < until {
-        if let Some(h) = client.health() {
-            state = h.get("state").and_then(|s| s.as_str()).unwrap_or("?").to_string();
-            if state == "ready" {
-                let backend = h.get("backend").and_then(|b| b.as_str()).unwrap_or("?");
-                let speed = h.get("speed").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
-                how = format!("{backend}, {:.2}x real time", speed);
+    let started = Instant::now();
+    let mut told = started;
+    let how = loop {
+        let health = client.health();
+        let word = |key: &str| health.as_ref()?.get(key)?.as_str().map(str::to_string);
+        match word("state").as_deref() {
+            Some("ready") => {
+                let speed = health.as_ref().and_then(|h| h.get("speed")?.as_f64()).unwrap_or(0.0);
                 if speed > 0.0 && speed < 1.3 {
                     console::warn(&format!(
                         "the graphics card makes speech at only {speed:.2}x real time: lines may stutter or start late in game. Update the NVIDIA driver, and lower WoW's graphics settings."
                     ));
                 }
-                break;
+                break format!(
+                    "{}, {speed:.2}x real time",
+                    word("backend").unwrap_or_else(|| "?".into())
+                );
             }
-            if state == "error" {
+            // It let its model go to free the memory: the test line wakes it
+            Some("idle") => break "resting, woken by the line".to_string(),
+            Some("error") => {
                 return VoiceTest::Failed(format!(
                     "the server says: {}",
-                    h.get("error").and_then(|e| e.as_str()).unwrap_or("error")
+                    word("error").unwrap_or_else(|| "error".into())
                 ));
             }
+            _ => {}
+        }
+        let waited = started.elapsed();
+        if waited >= voice_test_wait() {
+            return VoiceTest::NotReady(rules::waiting_for(health.as_ref(), waited.as_secs()));
+        }
+        if told.elapsed() >= Duration::from_secs(15) {
+            told = Instant::now();
+            console::line(&format!(
+                "... {}",
+                rules::waiting_for(health.as_ref(), waited.as_secs())
+            ));
         }
         std::thread::sleep(Duration::from_secs(2));
-    }
-    if state != "ready" {
-        return VoiceTest::NotReady(format!("{state} after 600 s"));
-    }
+    };
     let Some(exe) = exe else { return VoiceTest::Real(how) };
     let line = if player.is_empty() {
         "Hi there. Kafka is ready.".to_string()
@@ -1301,20 +1330,23 @@ fn voice_test(user: &str, exe: Option<&Path>, voice: &str, player: &str, port: u
     }
 }
 
-/// `Start-VoiceStudio`: through Explorer and the Start menu entry, so from an elevated installer it still opens as
-/// the signed-in user.
-fn reopen_app(dir: &Path) {
-    let lnk = steps::start_menu_dir()
-        .map(|d| d.join(APP_SHORTCUT))
-        .ok()
-        .filter(|l| l.is_file());
-    let target = match lnk {
-        Some(l) => l.display().to_string(),
-        None => dir.join(APP_EXE).display().to_string(),
+/// `Start-VoiceStudio`: through Explorer, so from an elevated installer it still opens as the signed-in user: the Start
+/// menu entry, else the exe in the first of `dirs` that has one, by today's name or an earlier kit's (an install that
+/// stopped before it moved).
+fn reopen_app(dirs: impl IntoIterator<Item = PathBuf>) {
+    let entry = steps::start_menu_dir().map(|d| d.join(APP_SHORTCUT)).ok();
+    let exes = dirs.into_iter().flat_map(|d| {
+        std::iter::once(APP_EXE)
+            .chain(LEGACY_APP_EXES)
+            .map(move |name| d.join(name))
+    });
+    let opened = match entry.into_iter().chain(exes).find(|p| p.is_file()) {
+        Some(target) => com::open_as_user(&target.display().to_string()).map_err(|e| e.to_string()),
+        None => Err("it was not found".into()),
     };
-    if let Err(err) = com::open_as_user(&target) {
+    if let Err(why) = opened {
         console::warn(&format!(
-            "could not open Koaxia TTS again ({err}): it is in the Start menu"
+            "could not open Koaxia TTS again ({why}): open it from the Start menu"
         ));
     }
 }
@@ -1329,6 +1361,18 @@ fn test_pins() -> Option<Vec<(String, String)>> {
     }
     #[allow(unreachable_code)]
     None
+}
+
+/// How long the voice test waits for the voice. A test build may wait less: `KAFKA_APP_TEST_VOICE_WAIT=<seconds>`.
+fn voice_test_wait() -> Duration {
+    #[cfg(feature = "test-hooks")]
+    if let Some(s) = std::env::var("KAFKA_APP_TEST_VOICE_WAIT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        return Duration::from_secs(s);
+    }
+    Duration::from_secs(600)
 }
 
 /// A test build may skip the graphics card check (CI's runners have no NVIDIA card): `KAFKA_APP_TEST_SKIP_GPU=1`.
@@ -1465,29 +1509,35 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
                 "kafka_sapi.dll is in use (WoW still running?): close it and delete {d} by hand ({err})"
             ));
         }
-        let running = me.as_ref().filter(|m| folder::is_within(&m.display().to_string(), d));
-        match running {
-            None => {
-                if let Err(err) = sys::remove_tree(dp) {
-                    console::warn(&format!("{err}"));
-                }
-            }
-            Some(me) => {
-                // This exe is inside: everything else goes now, the exe and the folder at the next restart
-                for entry in std::fs::read_dir(dp).into_iter().flatten().flatten() {
-                    if !folder::same_dir(&entry.path().display().to_string(), &me.display().to_string()) {
-                        let _ = sys::remove_tree(&entry.path());
-                    }
-                }
-                delete_at_restart(me);
-                delete_at_restart(dp);
-                console::line(&format!(
-                    "{d} goes when Windows restarts next (this uninstaller runs from it)"
-                ));
-            }
+        if remove_all_but(dp, me.as_deref().unwrap_or(Path::new(""))) {
+            console::line(&format!(
+                "{d} goes when Windows restarts next (this uninstaller runs from it)"
+            ));
         }
     }
     Ok(())
+}
+
+/// Removes a folder and what is in it, all but `keep`, this program's own exe, which cannot go while it runs: when it is
+/// in there, it and the folders round it go when Windows restarts next. Whether it was.
+pub fn remove_all_but(dir: &Path, keep: &Path) -> bool {
+    let holds_it = |p: &Path| folder::is_within(&keep.display().to_string(), &p.display().to_string());
+    if !holds_it(dir) {
+        if let Err(err) = sys::remove_tree(dir) {
+            console::warn(&err.to_string());
+        }
+        return false;
+    }
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = entry.path();
+        if p == keep || folder::same_dir(&p.display().to_string(), &keep.display().to_string()) {
+            delete_at_restart(&p);
+        } else {
+            remove_all_but(&p, keep);
+        }
+    }
+    delete_at_restart(dir); // after what is in it: Windows takes them in this order
+    true
 }
 
 /// Marks a file or an (empty by then) folder to be deleted when Windows restarts.
