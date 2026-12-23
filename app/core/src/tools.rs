@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::install::folder::same_dir;
 use crate::paths;
 
 /// A tool of the Health tab, by the name the page uses.
@@ -152,6 +153,25 @@ pub fn lexicon_launch(found: Option<PathBuf>, system_root: &Path) -> Result<Laun
     })
 }
 
+/// Whether Edit lexicon needs Notepad as administrator: `file` is the `server\lexicon.txt` of the installed kit, and
+/// the player's account may not write it. The installer lets only administrators change the install folder, so an
+/// ordinary Notepad opened the file and then could not save it. `installed` is the folder the installer registered,
+/// where only administrators can write: a copy of the app in any other folder never asks for more rights.
+pub fn lexicon_needs_admin(installed: Option<&Path>, file: &Path) -> bool {
+    let is_file = |dir: &Path| {
+        let own = dir.join("server").join(paths::LEXICON);
+        same_dir(&own.to_string_lossy(), &file.to_string_lossy())
+    };
+    installed.is_some_and(is_file) && write_refused(file)
+}
+
+/// Whether Windows refuses this account the right to write `file` (which is opened, never changed). A file that is
+/// gone, or that another program holds, is no matter of rights.
+fn write_refused(file: &Path) -> bool {
+    let opened = std::fs::OpenOptions::new().write(true).open(file);
+    matches!(opened, Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied)
+}
+
 /// `%SystemRoot%`, or `C:\Windows` when it is not set.
 pub fn system_root() -> PathBuf {
     std::env::var_os("SystemRoot")
@@ -283,5 +303,52 @@ mod tests {
             lexicon_launch(None, &root()).unwrap_err(),
             "lexicon.txt is not in the install folder's server folder"
         );
+    }
+
+    #[test]
+    fn notepad_is_administrator_only_for_the_installed_lexicon_the_player_may_not_write() {
+        let dir = std::env::temp_dir().join(format!("kafka-lexicon-{}", std::process::id()));
+        let (kit, copy) = (dir.join("kit"), dir.join("copy"));
+        let [own, elsewhere] = [&kit, &copy].map(|d| lexicon_candidates(d)[0].clone());
+        assert!(!lexicon_needs_admin(Some(&kit), &own), "no such file");
+        for file in [&own, &elsewhere] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "brb = be right back\n").unwrap();
+        }
+        assert!(!lexicon_needs_admin(Some(&kit), &own), "the player may write it");
+        assert_eq!(
+            std::fs::read_to_string(&own).unwrap(),
+            "brb = be right back\n",
+            "only looked at"
+        );
+
+        // Read-only stands in for a folder only administrators may change: the same refusal, here for every account
+        // on Windows, and on Linux for all but root.
+        read_only(&own, true);
+        read_only(&elsewhere, true);
+        let refused = std::fs::OpenOptions::new().write(true).open(&own).is_err();
+        assert!(refused || cfg!(unix), "Windows refuses to write a read-only file");
+        assert_eq!(lexicon_needs_admin(Some(&kit), &own), refused);
+        let again = PathBuf::from(format!("{}{}", kit.display(), std::path::MAIN_SEPARATOR));
+        assert_eq!(
+            lexicon_needs_admin(Some(&again), &own),
+            refused,
+            "the same folder, written another way"
+        );
+        assert!(
+            !lexicon_needs_admin(Some(&kit), &elsewhere),
+            "a copy of the app elsewhere"
+        );
+        assert!(!lexicon_needs_admin(None, &own), "nothing is installed");
+        read_only(&own, false);
+        read_only(&elsewhere, false);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn read_only(file: &Path, on: bool) {
+        let mut rights = std::fs::metadata(file).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)] // a file of this test's own, removed next
+        rights.set_readonly(on);
+        std::fs::set_permissions(file, rights).unwrap();
     }
 }
