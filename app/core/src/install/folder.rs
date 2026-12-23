@@ -381,8 +381,31 @@ const THE_KITS_OWN: [&str; 6] = [
     "kafka_ref_short.txt",
 ];
 
+/// Whether two files hold the same, compared to their ends: a copy that was cut short has the whole size already.
+pub fn same_file(one: &Path, other: &Path) -> bool {
+    use std::io::Read as _;
+    let open = |path: &Path| -> Option<(std::fs::File, u64)> {
+        let file = std::fs::File::open(path).ok()?;
+        let meta = file.metadata().ok()?;
+        meta.is_file().then_some((file, meta.len()))
+    };
+    let (Some((mut a, size)), Some((mut b, other_size))) = (open(one), open(other)) else {
+        return false;
+    };
+    let (mut left, mut right) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
+    let mut at = 0;
+    while size == other_size && at < size {
+        let n = usize::try_from(size - at).unwrap_or(usize::MAX).min(left.len());
+        if a.read_exact(&mut left[..n]).is_err() || b.read_exact(&mut right[..n]).is_err() || left[..n] != right[..n] {
+            return false;
+        }
+        at += n as u64;
+    }
+    size == other_size
+}
+
 /// `Get-LostWith`: the first file or link in the folder `old` that `new`, the same folder of this install, does not have
-/// by that path, or has in another size (a copy that stopped part way): it would be lost with `old`. A folder that cannot
+/// by that path, or has with something else in it (a copy that stopped part way): it would be lost with `old`. A folder that cannot
 /// be read counts too. The kit's own Piper voice and reference clips do not: every kit brings them.
 pub fn lost_with(old: &Path, new: &Path, is_link: &impl Fn(&Path) -> bool) -> Option<PathBuf> {
     let mut todo = vec![(old.to_path_buf(), new.to_path_buf())];
@@ -406,7 +429,7 @@ pub fn lost_with(old: &Path, new: &Path, is_link: &impl Fn(&Path) -> bool) -> Op
                 continue;
             }
             match std::fs::symlink_metadata(&there) {
-                Ok(same) if link || (!same.is_dir() && same.len() == meta.len()) => {}
+                Ok(same) if link || (!same.is_dir() && same_file(&path, &there)) => {}
                 _ => return Some(path),
             }
         }
@@ -1002,6 +1025,12 @@ mod tests {
             Some(old.join("model/sub/weights.bin")),
             "cut short in the new folder"
         );
+        std::fs::write(new.join("model/sub/weights.bin"), "all the we\0\0\0\0\0").unwrap();
+        assert_eq!(
+            lost("model"),
+            Some(old.join("model/sub/weights.bin")),
+            "cut short, but as large as it will be"
+        );
         std::fs::write(new.join("model/sub/weights.bin"), "all the weights").unwrap();
         assert_eq!(lost("model"), None);
         std::fs::remove_file(new.join("model/config.json")).unwrap();
@@ -1028,6 +1057,22 @@ mod tests {
         for d in [old, new] {
             std::fs::remove_dir_all(d).unwrap();
         }
+    }
+
+    /// Two copies are the same only by what is in them, over the edge of what is read at once too.
+    #[test]
+    fn a_file_is_compared_to_its_end() {
+        let dir = scratch("same", &[("a", "x"), ("empty", "")]);
+        let big = vec![7u8; (2 << 20) + 5];
+        let mut late = big.clone();
+        *late.last_mut().unwrap() = 8;
+        std::fs::write(dir.join("big"), &big).unwrap();
+        std::fs::write(dir.join("copy"), &big).unwrap();
+        std::fs::write(dir.join("late"), &late).unwrap();
+        let same = |one: &str, other: &str| same_file(&dir.join(one), &dir.join(other));
+        assert!(same("big", "copy") && same("empty", "empty"));
+        assert!(!same("big", "late") && !same("a", "empty") && !same("a", "gone") && !same("gone", "gone"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// `Test-LexiconLost`.

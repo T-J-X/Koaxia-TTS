@@ -829,8 +829,11 @@ fn move_item(item: &Path, target: &Path) -> bool {
 /// model an earlier update moved in part, a clip of theirs, lexicon edits). The kit's code does not count.
 fn lost_with_old(rel: &str, from: &Path, to: &Path) -> Option<PathBuf> {
     let old = from.join(rel);
-    let folder = rel.starts_with(r"models\") || rel == "piper" || rel == "refs";
-    if folder && old.is_dir() {
+    let model = rel.starts_with(r"models\");
+    if (model || rel == "piper" || rel == "refs") && old.is_dir() {
+        if model {
+            console::line(&format!("comparing the two copies of {rel}")); // (gigabytes, both read to their ends)
+        }
         return folder::lost_with(&old, &to.join(rel), &sys::is_link);
     }
     (rel == r"server\lexicon.txt" && folder::lexicon_lost(from, to)).then_some(old)
@@ -1362,7 +1365,7 @@ mod tests {
         let items = [r"models\m", "refs", "python", r"server\lexicon.txt"];
         let lost = |rel: &str| lost_with_old(rel, &old, &new);
         assert_eq!(items.map(lost), [None, None, None, None]);
-        put(new.join(r"models\m\weights.bin"), "wh");
+        put(new.join(r"models\m\weights.bin"), "wh\0\0\0"); // cut short, but as large as it will be
         put(old.join(r"refs\my clip.wav"), "mine");
         put(old.join(r"python\extra.py"), "code is the kit's");
         put(old.join(r"server\lexicon.txt"), "edited since");
