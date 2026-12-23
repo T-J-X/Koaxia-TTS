@@ -40,10 +40,6 @@ function Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
 
 . (Join-Path $install 'common.ps1')
 
-# The voice engines added by hand (server\engines) stay. install.ps1's side of it; $true for both once the Rust
-# installer does the same.
-$keepsEngines = $Engine -eq 'ps'
-
 if ($Engine -eq 'rust') {
     if (-not $StepExe) { throw '-Engine rust needs -StepExe (the test build, with the test-hooks feature)' }
     $StepExe = (Resolve-Path -LiteralPath $StepExe).Path
@@ -93,6 +89,8 @@ if ($Engine -eq 'rust') {
     function Protect-InstallFolder([string]$Folder) { return (Invoke-RustStep 'protect-folder' @('--install-dir', $Folder)) }
     function Get-InstallFolderProblem([string]$Folder) { return (Invoke-RustStep 'folder-problem' @('--install-dir', $Folder)) }
     function Test-AdminOnlyAcl([string]$Path) { return ((Invoke-RustStep 'admin-only' @('--path', $Path)) -eq 'True') }
+    function Get-AddedEngines([string]$InstallDir) { return @((Invoke-RustStep 'added-engines' @('--install-dir', $InstallDir)) -split ';' | Where-Object { $_ }) }
+    function Get-AddedEnginesNote([string]$InstallDir) { return (Invoke-RustStep 'engines-note' @('--install-dir', $InstallDir)) }
     function Get-ShortcutAppId([string]$Shortcut) { $r = Invoke-RustStep 'shortcut' @('--lnk', $Shortcut); return ($r -split '\|')[2] }
 }
 
@@ -222,15 +220,13 @@ try {
     }
     # Voice engines the player added: one whose model is a link to elsewhere, a copy of the kit's example they changed,
     # and one that is itself a link
-    if ($keepsEngines) {
-        $added = Write-Engine $dir 'sovits'
-        New-Item -ItemType Junction -Path (Join-Path $added 'model') -Target (Join-Path $root 'outside') | Out-Null
-        [void](Write-Engine $dir 'tone')
-        New-Item -ItemType Junction -Path (Join-Path $dir 'server\engines\linked') -Target (Join-Path $root 'outside') | Out-Null
-        $enginesBefore = Get-TreeText (Join-Path $dir 'server\engines')
-        Check 'setup: three voice engines added by hand, with two links' (@($enginesBefore -split "`n" | Where-Object { $_ -like 'link *' }).Count -eq 2 -and
-            @($enginesBefore -split "`n").Count -eq 14) $enginesBefore
-    }
+    $added = Write-Engine $dir 'sovits'
+    New-Item -ItemType Junction -Path (Join-Path $added 'model') -Target (Join-Path $root 'outside') | Out-Null
+    [void](Write-Engine $dir 'tone')
+    New-Item -ItemType Junction -Path (Join-Path $dir 'server\engines\linked') -Target (Join-Path $root 'outside') | Out-Null
+    $enginesBefore = Get-TreeText (Join-Path $dir 'server\engines')
+    Check 'setup: three voice engines added by hand, with two links' (@($enginesBefore -split "`n" | Where-Object { $_ -like 'link *' }).Count -eq 2 -and
+        @($enginesBefore -split "`n").Count -eq 14) $enginesBefore
     $downloaded = Join-Path $data 'models\reinstall-test--engine\weights.bin'
     Write-Stub $downloaded 'a model the Models tab downloaded'
     Write-Stub (Join-Path $data 'voice-settings.json') '{"idle_unload_minutes": 10}'
@@ -302,13 +298,11 @@ try {
     Check 'a junction inside the old code is removed as a link: what it points at stays' (Test-Path -LiteralPath $outsideFile)
     Check "a folder that only shares a name with the kit's is left alone" (Test-Path -LiteralPath (Join-Path $dir 'notkit\server\keep.txt'))
     $serverLeft = @(Get-ChildItem -LiteralPath (Join-Path $dir 'server') -Force | ForEach-Object { $_.Name } | Sort-Object)
-    $serverKept = @(if ($keepsEngines) { 'engines' }) + @('lexicon.default.txt', 'lexicon.txt')
+    $serverKept = @('engines', 'lexicon.default.txt', 'lexicon.txt')
     Check 'server\ keeps only the lexicon and the voice engines added by hand' (($serverLeft -join ',') -eq ($serverKept -join ',')) ($serverLeft -join ',')
-    if ($keepsEngines) {
-        $enginesNow = Get-TreeText (Join-Path $dir 'server\engines')
-        Check 'the voice engines added by hand are as they were: code, packages, weights and links' ($enginesNow -eq $enginesBefore) $enginesNow
-        Check 'the end of the install names them' ((Get-AddedEnginesNote $dir) -eq 'kept linked, sovits, tone') (Get-AddedEnginesNote $dir)
-    }
+    $enginesNow = Get-TreeText (Join-Path $dir 'server\engines')
+    Check 'the voice engines added by hand are as they were: code, packages, weights and links' ($enginesNow -eq $enginesBefore) $enginesNow
+    Check 'the end of the install names them' ((Get-AddedEnginesNote $dir) -eq 'kept linked, sovits, tone') (Get-AddedEnginesNote $dir)
     Check 'the lexicon edit is kept' ((Get-Content -LiteralPath (Join-Path $dir 'server\lexicon.txt') -Raw) -match 'Arthas AR-thus')
     $changed = @($models.Keys | Where-Object { -not (Test-Path (Join-Path $dir $_)) -or (Get-FileHash -LiteralPath (Join-Path $dir $_)).Hash -ne $models[$_] })
     Check 'the voice models of both engines, Piper and the reference clip are in place' ($changed.Count -eq 0) ($changed -join ', ')
@@ -388,9 +382,7 @@ try {
     Set-StrictMode -Off
     Check 'a second reinstall leaves no app running' (-not $why -and @(Get-AppProcesses).Count -eq 0) $why
     Check 'the venv is kept again' (Test-Path (Join-Path $dir 'venv\Scripts\python.exe'))
-    if ($keepsEngines) {
-        Check 'the voice engines added by hand are kept again' ((Get-TreeText (Join-Path $dir 'server\engines')) -eq $enginesBefore -and (Test-Path -LiteralPath $outsideFile))
-    }
+    Check 'the voice engines added by hand are kept again' ((Get-TreeText (Join-Path $dir 'server\engines')) -eq $enginesBefore -and (Test-Path -LiteralPath $outsideFile))
     # Half made (no marker), or made from an interpreter that has gone: removed and made again by the install
     Copy-Item -LiteralPath (Join-Path $dir 'venv') (Join-Path $root 'half-venv') -Recurse
     Remove-Item -LiteralPath (Join-Path $root 'half-venv\.kafka-ok')
@@ -419,18 +411,16 @@ try {
     Remove-KitCode $staleDir
     $VenvPins = $pinned
     Check 'Remove-KitCode removes a whole venv whose packages are not the pins' (-not (Test-Path (Join-Path $staleDir 'venv')))
-    if ($keepsEngines) {
-        # server\engines moved elsewhere with a link: the link stays, and nothing behind it is touched or listed
-        $linkedDir = Join-Path $root 'linked-engines'
-        Write-Stub (Join-Path $linkedDir 'server\kafka_server.py') '# old code'
-        Write-Stub (Join-Path $root 'my-engines\mine\engine.json') '{}'
-        New-Item -ItemType Junction -Path (Join-Path $linkedDir 'server\engines') -Target (Join-Path $root 'my-engines') | Out-Null
-        Remove-KitCode $linkedDir
-        Check 'Remove-KitCode leaves a server\engines that is a link, and what it points at' ((Test-LinkPath (Join-Path $linkedDir 'server\engines')) -and
-            (Test-Path (Join-Path $root 'my-engines\mine\engine.json')) -and -not (Test-Path (Join-Path $linkedDir 'server\kafka_server.py')) -and
-            @(Get-AddedEngines $linkedDir).Count -eq 0)
-        [IO.Directory]::Delete((Join-Path $linkedDir 'server\engines'), $false)
-    }
+    # server\engines moved elsewhere with a link: the link stays, and nothing behind it is touched or listed
+    $linkedDir = Join-Path $root 'linked-engines'
+    Write-Stub (Join-Path $linkedDir 'server\kafka_server.py') '# old code'
+    Write-Stub (Join-Path $root 'my-engines\mine\engine.json') '{}'
+    New-Item -ItemType Junction -Path (Join-Path $linkedDir 'server\engines') -Target (Join-Path $root 'my-engines') | Out-Null
+    Remove-KitCode $linkedDir
+    Check 'Remove-KitCode leaves a server\engines that is a link, and what it points at' ((Test-LinkPath (Join-Path $linkedDir 'server\engines')) -and
+        (Test-Path (Join-Path $root 'my-engines\mine\engine.json')) -and -not (Test-Path (Join-Path $linkedDir 'server\kafka_server.py')) -and
+        @(Get-AddedEngines $linkedDir).Count -eq 0)
+    [IO.Directory]::Delete((Join-Path $linkedDir 'server\engines'), $false)
     # A shortcut name reached through a junction in a Start menu folder is not followed
     $trap = Join-Path $root 'trap'
     Write-Stub (Join-Path $trap 'Kafka Doctor.lnk') 'not a shortcut of ours'
@@ -556,22 +546,20 @@ try {
     # The venv anyone could change goes (made again by install.ps1), a link in it never followed
     Write-Stub (Join-Path $chosen 'venv\pyvenv.cfg') 'home = C:\Python'
     New-Item -ItemType Junction -Path (Join-Path $chosen 'venv\Lib') -Target $kept | Out-Null
-    if ($keepsEngines) {
-        # A voice engine in it, and a run that stops after the folder is locked, because a file is in use (of the venv, then
-        # the engine's own): each next run still deals with everything in it, and does not take the locked folder for safe
-        $openEngine = Write-Engine $chosen 'mine'
-        $openBefore = Get-TreeText $openEngine
-        # Code somebody else left there: beside the server (which imports from its own folder first), and beside the app
-        Write-Stub (Join-Path $chosen 'server\argparse.py') 'planted'
-        Write-Stub (Join-Path $chosen 'server\lexicon.txt') 'Arthas AR-thus'
-        Write-Stub (Join-Path $chosen 'version.dll') 'planted'
-        foreach ($stuck in (Join-Path $chosen 'venv\pyvenv.cfg'), (Join-Path $openEngine 'engine.json')) {
-            $inUse = [IO.File]::Open($stuck, 'Open', 'Read', 'Read')
-            $threw = ''
-            try { [void](Protect-InstallFolder $chosen) } catch { $threw = "$_" } finally { $inUse.Dispose() }
-            Check "Protect-InstallFolder: stops when $(Split-Path $stuck -Leaf) is in use, the folder locked and the voice engine whole" (
-                $threw -and (Test-AdminOnlyAcl $chosen) -and (Get-TreeText $openEngine) -eq $openBefore) $threw
-        }
+    # A voice engine in it, and a run that stops after the folder is locked, because a file is in use (of the venv, then
+    # the engine's own): each next run still deals with everything in it, and does not take the locked folder for safe
+    $openEngine = Write-Engine $chosen 'mine'
+    $openBefore = Get-TreeText $openEngine
+    # Code somebody else left there: beside the server (which imports from its own folder first), and beside the app
+    Write-Stub (Join-Path $chosen 'server\argparse.py') 'planted'
+    Write-Stub (Join-Path $chosen 'server\lexicon.txt') 'Arthas AR-thus'
+    Write-Stub (Join-Path $chosen 'version.dll') 'planted'
+    foreach ($stuck in (Join-Path $chosen 'venv\pyvenv.cfg'), (Join-Path $openEngine 'engine.json')) {
+        $inUse = [IO.File]::Open($stuck, 'Open', 'Read', 'Read')
+        $threw = ''
+        try { [void](Protect-InstallFolder $chosen) } catch { $threw = "$_" } finally { $inUse.Dispose() }
+        Check "Protect-InstallFolder: stops when $(Split-Path $stuck -Leaf) is in use, the folder locked and the voice engine whole" (
+            $threw -and (Test-AdminOnlyAcl $chosen) -and (Get-TreeText $openEngine) -eq $openBefore) $threw
     }
     $changed = Protect-InstallFolder $chosen
     $keptAfter = (Get-Acl -LiteralPath $kept).Sddl + '|' + (Get-Acl -LiteralPath (Join-Path $kept 'inside.txt')).Sddl
@@ -581,15 +569,13 @@ try {
     # Only the bits that change something (Modify and FullControl include the read bits users keep)
     $writes = [Security.AccessControl.FileSystemRights]'CreateFiles, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes, Delete, ChangePermissions, TakeOwnership'
     $lockedPaths = @($chosen, (Join-Path $chosen 'old\file.txt'))
-    if ($keepsEngines) {
-        $engineOff = Join-Path $openEngine 'engine.json.off'
-        $offWanted = @(($openBefore -replace '\\engine\.json ', '\engine.json.off ') -split "`n" | Sort-Object) -join "`n"
-        Check 'Protect-InstallFolder: a voice engine users could change is kept whole, but turned off' ((Get-TreeText $openEngine) -eq $offWanted) (Get-TreeText $openEngine)
-        Check 'the end of the install says it is off' ((Get-AddedEnginesNote $chosen) -like 'kept but turned off: mine *') (Get-AddedEnginesNote $chosen)
-        Check 'Protect-InstallFolder: code left there is gone, the lexicon stays' (-not (Test-Path -LiteralPath (Join-Path $chosen 'server\argparse.py')) -and
-            -not (Test-Path -LiteralPath (Join-Path $chosen 'version.dll')) -and (Test-Path -LiteralPath (Join-Path $chosen 'server\lexicon.txt')))
-        $lockedPaths += @($engineOff, (Join-Path $openEngine 'backend.py'))
-    }
+    $engineOff = Join-Path $openEngine 'engine.json.off'
+    $offWanted = @(($openBefore -replace '\\engine\.json ', '\engine.json.off ') -split "`n" | Sort-Object) -join "`n"
+    Check 'Protect-InstallFolder: a voice engine users could change is kept whole, but turned off' ((Get-TreeText $openEngine) -eq $offWanted) (Get-TreeText $openEngine)
+    Check 'the end of the install says it is off' ((Get-AddedEnginesNote $chosen) -like 'kept but turned off: mine *') (Get-AddedEnginesNote $chosen)
+    Check 'Protect-InstallFolder: code left there is gone, the lexicon stays' (-not (Test-Path -LiteralPath (Join-Path $chosen 'server\argparse.py')) -and
+        -not (Test-Path -LiteralPath (Join-Path $chosen 'version.dll')) -and (Test-Path -LiteralPath (Join-Path $chosen 'server\lexicon.txt')))
+    $lockedPaths += @($engineOff, (Join-Path $openEngine 'backend.py'))
     $open = @(foreach ($p in $lockedPaths) {
         (Get-Acl -LiteralPath $p).Access | Where-Object {
             $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band $writes) -and
@@ -598,10 +584,10 @@ try {
     Check 'Protect-InstallFolder: users can no longer write the folder or what is in it' ($changed -eq 'changed' -and $open.Count -eq 0) "[$changed] $($open -join '; ')"
     $fileOwner = (Get-Acl -LiteralPath (Join-Path $chosen 'old\file.txt')).GetOwner([Security.Principal.SecurityIdentifier]).Value
     Check 'Protect-InstallFolder: what was in it is owned by administrators' ($fileOwner -eq 'S-1-5-32-544') "owner $fileOwner"
-    if ($keepsEngines) { [IO.File]::Move($engineOff, (Join-Path $openEngine 'engine.json')) }   # the player looked, and turned it on again
+    [IO.File]::Move($engineOff, (Join-Path $openEngine 'engine.json'))   # the player looked, and turned it on again
     Check 'Protect-InstallFolder: the folder keeps them, and a second run sees it' ((Test-AdminOnlyAcl $chosen) -and (Protect-InstallFolder $chosen) -eq 'already')
-    if ($keepsEngines) {
-        Check 'a voice engine turned on again stays on' ((Get-TreeText $openEngine) -eq $openBefore) (Get-TreeText $openEngine)
+    Check 'a voice engine turned on again stays on' ((Get-TreeText $openEngine) -eq $openBefore) (Get-TreeText $openEngine)
+    if ($Engine -eq 'ps') {   # (the Rust installer goes through the folder by handles, which no link leads astray: its unit tests)
         # A link made in the folder while it is being locked (the third look for links is the one after icacls)
         $late = Join-Path $root 'custom-late'
         Write-Stub (Join-Path $late 'kit-version.txt') 'kit-v0.12.2'
@@ -619,16 +605,16 @@ try {
         Check 'Protect-InstallFolder: a link made while the folder is being locked stops it, unfinished' ($threw.Contains($evil) -and (Test-LockUnfinished $late)) $threw
         Check 'Protect-InstallFolder: the next run takes that link away and finishes' ((Protect-InstallFolder $late) -eq 'changed' -and -not (Test-Path -LiteralPath $evil) -and
             (Test-Path -LiteralPath (Join-Path $kept 'inside.txt')) -and -not (Test-LockUnfinished $late))
-        # The value of a run that stopped, for a folder that has gone since; and a folder with [ and ] in its name
-        $again = Join-Path $root 'custom-again'
-        Set-ItemProperty -LiteralPath $SettingsKey -Name (Get-LockingName $again) -Value 1
-        Check 'Protect-InstallFolder: a new folder is not half locked because an earlier one was' ((Protect-InstallFolder $again) -eq 'made' -and -not (Test-LockUnfinished $again) -and
-            (Protect-InstallFolder $again) -eq 'already')
-        $odd = Join-Path $root 'custom [1]'
-        Write-Stub (Join-Path $odd 'kit-version.txt') 'kit-v0.12.2'
-        $first = try { Protect-InstallFolder $odd } catch { "$_" }
-        Check 'Protect-InstallFolder: a folder with [ and ] in its name is locked and finished' ($first -eq 'changed' -and (Protect-InstallFolder $odd) -eq 'already') $first
     }
+    # The value of a run that stopped, for a folder that has gone since; and a folder with [ and ] in its name
+    $again = Join-Path $root 'custom-again'
+    Set-ItemProperty -LiteralPath $SettingsKey -Name (Get-LockingName $again) -Value 1
+    Check 'Protect-InstallFolder: a new folder is not half locked because an earlier one was' ((Protect-InstallFolder $again) -eq 'made' -and -not (Test-LockUnfinished $again) -and
+        (Protect-InstallFolder $again) -eq 'already')
+    $odd = Join-Path $root 'custom [1]'
+    Write-Stub (Join-Path $odd 'kit-version.txt') 'kit-v0.12.2'
+    $first = try { Protect-InstallFolder $odd } catch { "$_" }
+    Check 'Protect-InstallFolder: a folder with [ and ] in its name is locked and finished' ($first -eq 'changed' -and (Protect-InstallFolder $odd) -eq 'already') $first
     $fresh = Join-Path $root 'new-parent\KafkaTTS'
     # A folder above it that is not there yet: install.ps1 makes it with inherited permissions; the Rust installer makes
     # it admin-only too (a folder any user could rename would let them swap the install folder; R3 security review)
@@ -655,7 +641,7 @@ try {
         -not (Get-InstallFolderProblem $chosen))
 
     # ---- The voicepack's own Kafka: kept through every update, and put back by uninstall ------------------------
-    # The Rust installer's own runs are in migration_checks_rust.ps1
+    # The Rust installer's own runs are in update_checks.ps1
     if ($Engine -eq 'ps') {
         # install.ps1's own lines, as they stand: its settings (step 4), then the COM class and the voice (step 5)
         $installText = [IO.File]::ReadAllText((Join-Path $install 'install.ps1'))
@@ -762,7 +748,7 @@ try {
         Check "uninstall: the bridge's class and the kit's settings are gone" (-not (Test-Path $classKey) -and -not (Test-Path $SettingsKey))
     }
     Check 'uninstall -KeepFiles: the models stay' (Test-Path (Join-Path $dir 'models\Another-Engine--voice\weights.bin'))
-    if ($keepsEngines) { Check 'uninstall -KeepFiles: the voice engines added by hand stay' ((Get-TreeText (Join-Path $dir 'server\engines')) -eq $enginesBefore) }
+    Check 'uninstall -KeepFiles: the voice engines added by hand stay' ((Get-TreeText (Join-Path $dir 'server\engines')) -eq $enginesBefore)
 } finally {
     Set-StrictMode -Off
     Stop-Ours

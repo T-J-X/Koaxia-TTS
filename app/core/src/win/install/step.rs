@@ -135,9 +135,6 @@ fn one(step: &str, a: &[String]) -> Result<String, String> {
             let e = steps::engines(Path::new(need(a, "--install-dir")?));
             Ok(e.kept.into_iter().chain(e.off).collect::<Vec<_>>().join(";"))
         }
-        "lost-voice-note" => Ok(steps::lost_voice_note(need(a, "--token-key")?)
-            .unwrap_or_default()
-            .into()),
         // The app's half of Download update: from the installed exe, as administrator already (a CI runner asks nothing)
         "can-update" => Ok(tf(fetch::updater().is_some())),
         "start-update" => io(fetch::start(Channel::parse(arg(a, "--channel")))),
