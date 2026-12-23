@@ -738,6 +738,7 @@ if ($tested -eq 0 -and $speed -gt 0 -and $speed -lt 1.3) {
                    "Update the NVIDIA driver, and lower WoW's graphics settings.")
 }
 
+$enginesNote = Get-AddedEnginesNote $InstallDir   # the voice engines the player added by hand
 Write-GlitchBox 'KOAXIA TTS // INSTALLATION COMPLETE' @(
     "Project    : $ProjectName by $ProjectAuthor"
     "GitHub     : $ProjectGitHub"
@@ -746,6 +747,7 @@ Write-GlitchBox 'KOAXIA TTS // INSTALLATION COMPLETE' @(
     "WoW Setup  : Close & restart WoW, type /sp, pick '$VoiceName'"
     "Logs       : %LOCALAPPDATA%\KafkaTTS (server.log, qwen.log, bridge.log, app.log)"
     "Lexicon    : $lexicon (live reload on next line)"
+    if ($enginesNote) { "Your engines: $enginesNote" }
 ) 'Green'
 if ($RestartNeeded) { Write-Host "  Restart the PC once to finish installing the Visual C++ runtime." -ForegroundColor Yellow }
 Write-Host "  Checked: the voice engine is signed (Valid) and trusted, '$VoiceName' is registered where WoW looks, and Windows lists it." -ForegroundColor Green

@@ -1500,8 +1500,9 @@ function Protect-InstallFolder([string]$Folder) {
     # permissions (often anyone may write a folder on D:\), and code planted there would run when the elevated
     # installer runs pip or the server. Program Files already has them. Makes the folder when it is not there, with
     # those permissions from the start. Returns '' (Program Files: left as it is), 'made', 'already' (it had them)
-    # or 'changed' (it had not: what is in it may have been changed by anyone, so its venv\ goes and is made again).
-    # Throws for a folder Get-InstallFolderProblem refuses.
+    # or 'changed' (it had not: what is in it may have been changed by anyone, so its venv\ goes and is made again, and
+    # the voice engines added by hand stay but are turned off, Disable-AddedEngine). Throws for a folder
+    # Get-InstallFolderProblem refuses.
     $full = [IO.Path]::GetFullPath($Folder).TrimEnd('\')
     $problem = Get-InstallFolderProblem $full
     if ($problem) { throw "$full $problem" }
@@ -1519,6 +1520,9 @@ function Protect-InstallFolder([string]$Folder) {
         if (Test-AdminOnlyAcl $full) { return 'made' }
     }
     if (Test-AdminOnlyAcl $full) { return 'already' }
+    # Before the folder is locked: when an engine cannot be turned off the install stops here, and the next run finds the
+    # folder as it was and starts over (once locked, it would count as 'already')
+    $enginesOff = @(Disable-AddedEngines $full)
     Set-Acl -LiteralPath $full -AclObject $acl
     # The venv anyone could change goes (rmdir does not follow a link in it), and a link made since
     # Get-InstallFolderProblem looked goes as a link: icacls /T below would follow it
@@ -1535,6 +1539,8 @@ function Protect-InstallFolder([string]$Folder) {
     if (@(Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue).Count -gt 0) {
         Invoke-Quiet { & $icacls (Join-Path $full '*') /reset /T /C /L /Q } | Out-Null
     }
+    $enginesOff += @(Disable-AddedEngines $full)   # one put there, or turned on again, while the folder was being locked
+    if ($enginesOff.Count) { Write-EnginesOffNote $full @($enginesOff | Select-Object -Unique) }
     return 'changed'
 }
 
@@ -1751,9 +1757,9 @@ function Remove-KitCode([string]$InstallDir) {
 
 # ---- Koaxia TTS: the install folder moves (the rename, after Alpha 0.13.3) ------------------------------------------
 # Earlier kits installed into Program Files\KafkaTTS; this one into Program Files\Koaxia TTS. An update moves the
-# earlier install folder there, so that it keeps the voice models (every engine's), Piper, the reference clips, the
-# kit's Python and a whole Python environment (no 3 GB rebuild) and server\lexicon.txt edits, and leaves no second
-# copy. A folder the player chose (D:\Games\KafkaTTS) stays where it is. The registry keys, the tasks' names, the
+# earlier install folder there, so that it keeps the voice models (every engine's), the voice engines added by hand,
+# Piper, the reference clips, the kit's Python and a whole Python environment (no 3 GB rebuild) and server\lexicon.txt
+# edits, and leaves no second copy. A folder the player chose (D:\Games\KafkaTTS) stays where it is. The registry keys, the tasks' names, the
 # SAPI voice and %LOCALAPPDATA%\KafkaTTS keep their names.
 
 function Get-DefaultInstallDir { return (Join-Path $env:ProgramFiles $DefaultInstallDirName) }
@@ -1882,7 +1888,8 @@ function Test-KitItemLinked([string]$Path) {
 }
 
 # What an update keeps from an earlier install folder, when the new folder has none of its own (models\ model by
-# model). The bridge DLL too: the voice keeps working if the install stops before it is copied again.
+# model; the voice engines added by hand are Move-AddedEngines'). The bridge DLL too: the voice keeps working if the
+# install stops before it is copied again.
 $KitKeptItems = @('models', 'piper', 'refs', 'python', 'venv', 'kafka_sapi.dll', 'server\lexicon.txt', 'server\lexicon.default.txt')
 # The folders and files an install of the kit has: anything else in an earlier install folder (a fine-tuned
 # checkpoint, the player's own files) keeps that folder from being removed.
@@ -1890,13 +1897,52 @@ $KitFolderNames = @('models', 'piper', 'refs', 'python', 'venv', 'server', 'inst
 $KitFileNames = @('kafka_sapi.dll', 'kit-version.txt', 'start-server.cmd', 'tutorial.html', 'kafka_tray.py')
 $KitFileExtensions = @('.ps1', '.cmd', '.exe')   # the kit's scripts (every kit's), its app and its launchers
 
+function Move-AddedEngines([string]$From, [string]$To, [bool]$Trusted) {
+    # The voice engines added by hand in an earlier install folder ($From) into this install's ($To), one by one, each
+    # with everything in it. What cannot move is never removed: it is returned in NotMoved, and $From then stays. That is
+    # an engine $To has one of the same name for, one that is in use, and one that is or holds a link when users could
+    # change $From (not $Trusted) or it would have to be copied to another drive (a rename follows no link). From a folder
+    # users could change an engine is turned off, before it moves and again once it is in $To.
+    $result = [pscustomobject]@{ Moved = @(); NotMoved = @() }
+    $old = Join-Path $From 'server\engines'
+    $new = Join-Path $To 'server\engines'
+    if (-not (Test-Path -LiteralPath $old)) { return $result }
+    if (-not (Test-NoReparsePoint $old) -or -not (Test-NoReparsePoint $new)) {
+        Write-Warning "not moving $($old): it, or $new, is a link to another folder"
+        $result.NotMoved = @($old)
+        return $result
+    }
+    $rename = [IO.Path]::GetPathRoot($old) -ieq [IO.Path]::GetPathRoot($new)
+    foreach ($engine in @(Get-ChildItem -LiteralPath $old -Force -ErrorAction Stop)) {
+        $target = Join-Path $new $engine.Name
+        $why = ''
+        if (Test-Path -LiteralPath $target) { $why = "$new has one called $($engine.Name) already, and neither replaces the other" }
+        elseif (-not ($Trusted -and $rename) -and (Test-KitItemLinked $engine.FullName)) { $why = 'it is, or holds, a link to another folder' }
+        elseif (-not $Trusted -and -not (Disable-AddedEngine $engine.FullName)) { $why = 'its engine.json is in use' }
+        if ($why) {
+            Write-Warning "not moving the voice engine $($engine.FullName): $why"
+        } elseif (Move-KitItem $engine.FullName $target -ResetAcl:(-not $Trusted)) {
+            $result.Moved += "server\engines\$($engine.Name)"
+            if (-not $Trusted -and -not (Disable-AddedEngine $target)) { Write-Warning "could not turn off the voice engine $($target): look through its files before you use it" }
+            continue
+        }
+        $result.NotMoved += $engine.FullName
+    }
+    if (-not $Trusted) {
+        $off = @(Get-AddedEngines $To | Where-Object { $_.Off -and $result.Moved -contains "server\engines\$($_.Name)" } | ForEach-Object { $_.Name })
+        if ($off.Count) { Write-EnginesOffNote $To $off }
+    }
+    return $result
+}
+
 function Move-EarlierKitFolder([string]$From, [string]$To) {
     # An earlier install folder ($From, the registered one or Program Files\KafkaTTS) into this install's ($To). Runs
     # in Remove-EarlierKits once nothing of an earlier kit runs, before Remove-KitCode. Only a folder that is the
     # kit's (Test-KitFolder) with no link on the way to it, into a folder the installer may install into.
     #  - $To not there: the whole folder is renamed (Program Files to Program Files on one drive; else as below).
-    #  - $To there: what it lacks of $KitKeptItems moves, then what is left of $From goes (Remove-KitTree, never
-    #    following a link), unless something could not move or $From holds folders that are not the kit's.
+    #  - $To there: what it lacks of $KitKeptItems moves, and the voice engines added by hand (Move-AddedEngines); then
+    #    what is left of $From goes (Remove-KitTree, never following a link), unless something could not move or $From
+    #    holds folders that are not the kit's.
     # The venv's pyvenv.cfg then names the new folder, and the voice's COM class points at the bridge DLL there, so
     # WoW's voice keeps working even if the install stops before step 5. Code (venv\, python\) moves only from a
     # folder users cannot change, and from any other folder nothing that is or holds a link moves (Test-KitItemLinked).
@@ -1915,7 +1961,7 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
         if ($problem) { Write-Warning "leaving $($src): the new folder $dst $problem"; return $false }
         # Program Files, or a folder with its permissions: nobody but administrators could change what runs from it
         $trusted = ((Test-InProgramFiles $src) -and (Test-AdminOwned $src)) -or (Test-AdminOnlyAcl $src)
-        Write-Host "  moving the earlier install $src to $dst (voice models, Python and lexicon kept)"
+        Write-Host "  moving the earlier install $src to $dst (voice models, voice engines added by hand, Python and lexicon kept)"
         $whole = $false
         if (-not (Test-Path -LiteralPath $dst) -and $trusted -and (Test-InProgramFiles $src) -and (Test-InProgramFiles $dst) -and
             ([IO.Path]::GetPathRoot($src) -ieq [IO.Path]::GetPathRoot($dst))) {
@@ -1963,6 +2009,9 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                 }
                 if (Move-KitItem $item $target -ResetAcl:(-not $trusted)) { $moved += $rel } else { $notMoved += $item }
             }
+            $engines = Move-AddedEngines -From $src -To $dst -Trusted $trusted
+            $moved += $engines.Moved
+            $notMoved += $engines.NotMoved
             if ($moved.Count) { Write-Host "  moved $($moved -join ', ') from $src to $dst" }
             # What is left of the earlier install (its old code, the old exe, models the new folder has too) goes
             $others = @(Get-ChildItem -LiteralPath $src -Force -ErrorAction SilentlyContinue | Where-Object {
@@ -2027,7 +2076,8 @@ function Remove-EarlierKits([string]$InstallDir, [string]$User, [string[]]$MoveF
     Clear-AppQuitFlag -User $User
     Clear-LoadTries -User $User
     # 4. Earlier install folders move into this one (Program Files\KafkaTTS to Program Files\Koaxia TTS), before
-    # anything in it is removed: the voice models, the Python environment and lexicon edits come along.
+    # anything in it is removed: the voice models, voice engines added by hand, the Python environment and lexicon
+    # edits come along.
     foreach ($from in @($MoveFrom | Where-Object { $_ })) { [void](Move-EarlierKitFolder -From $from -To $InstallDir) }
     # 5. Code in the install folder.
     Remove-KitCode $InstallDir
