@@ -180,17 +180,28 @@ function Wait-WowClosed {
     while (& $running) { Start-Sleep -Seconds 2 }
 }
 
-function Test-AdminsOnly([string]$Path) {
+function Test-AdminsOnly([string]$Path, [switch]$InstallFolder) {
     # Whether only administrators, SYSTEM and TrustedInstaller own $Path and may change it (a copy of install\common.ps1's
-    # Test-LockedPath)
+    # Test-LockedPath; -InstallFolder: of Test-OnlyAdminsChange, which also asks about what is made in the folder and about a
+    # lock of it that stopped part way). When Windows does not say, the answer is yes: the installer looks again as
+    # administrator before it changes anything, and a wrong no costs the player the whole kit.
     $trusted = 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
     $changes = [int][Security.AccessControl.FileSystemRights]'CreateFiles, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes, Delete, ChangePermissions, TakeOwnership' -bor 0x50000000
-    try { $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop } catch { return $false }
-    if ($trusted -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) { return $false }
-    try { $all = (New-Object Security.AccessControl.RawSecurityDescriptor ($acl.GetSecurityDescriptorBinaryForm()), 0).DiscretionaryAcl } catch { return $false }
+    try {
+        $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
+        $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+        $all = (New-Object Security.AccessControl.RawSecurityDescriptor ($acl.GetSecurityDescriptorBinaryForm()), 0).DiscretionaryAcl
+        $rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+        $locking = $InstallFolder -and (Get-Item -LiteralPath $SettingsKey -ErrorAction Stop).GetValue("Locking $($Path.TrimEnd('\'))")
+    } catch { return $true }
+    if ($trusted -notcontains $owner -or $locking) { return $false }
     if ($null -eq $all -or @($all | Where-Object { $_ -isnot [Security.AccessControl.CommonAce] }).Count) { return $false }
-    foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
-        if ($rule.AccessControlType -ne 'Allow' -or ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) { continue }
+    # Outside Program Files the installer gives its folder permissions of its own, not the drive's
+    $programs = @(@($env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ -and $Path.StartsWith("$($_.TrimEnd('\'))\", 'OrdinalIgnoreCase') })
+    if ($InstallFolder -and -not $programs.Count -and -not $acl.AreAccessRulesProtected) { return $false }
+    foreach ($rule in $rules) {
+        if ($rule.AccessControlType -ne 'Allow') { continue }
+        if (($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and (-not $InstallFolder -or $rule.IdentityReference.Value -eq 'S-1-3-0')) { continue }
         if (([int]$rule.FileSystemRights -band $changes) -and $trusted -notcontains $rule.IdentityReference.Value) { return $false }
     }
     return $true
@@ -365,7 +376,7 @@ try {
             # (install\common.ps1 Test-TrustedVenv), in an install folder no other can change (Test-OnlyAdminsChange)
             $venvDir = Join-Path $existingInstallDir 'venv'
             $runs = @($existingInstallDir, $venvDir, "$venvDir\Scripts", "$venvDir\Scripts\python.exe", "$venvDir\Lib", "$venvDir\Lib\site-packages", $venvHome, (Join-Path $venvHome 'python.exe'))
-            if (@($runs | Where-Object { -not (Test-AdminsOnly $_) }).Count) {
+            if (@($runs | Where-Object { -not (Test-AdminsOnly $_ -InstallFolder:($_ -eq $existingInstallDir)) }).Count) {
                 $hasVenvOk = $false
                 Say '  Programs without administrator rights could change the installed Python: getting the full kit, which makes it again.' 'Yellow'
             }
