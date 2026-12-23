@@ -52,13 +52,8 @@ pub fn run(args: &[String]) -> i32 {
     let rest = &args[1..];
     let result = one(step, rest);
     // (each step is a program of its own: what the end of an install would say goes with it)
-    for (name, note) in [
-        ("earlier-note", steps::earlier_note()),
-        ("aside-note", steps::aside_note()),
-    ] {
-        if let Some(note) = note {
-            println!("{name}={note}");
-        }
+    if let Some(note) = steps::earlier_note() {
+        println!("earlier-note={note}");
     }
     match result {
         Ok(result) => {
@@ -142,9 +137,25 @@ fn one(step: &str, a: &[String]) -> Result<String, String> {
         "clean-player-name" => Ok(crate::health::clean_player_name(need(a, "--name")?)),
         // What the keep-files checks ask (install/tests/keep_files_checks.ps1 -Engine rust)
         "kit-folder" => Ok(tf(steps::kit_folder(Path::new(need(a, "--path")?)))),
-        "kits-alone" => Ok(tf(ours::kits_alone(Path::new(need(a, "--path")?)))),
+        "their-python" => Ok(tf(ours::their_python(Path::new(need(a, "--path")?)))),
+        "aside-note" => {
+            let note = steps::aside_note(Path::new(need(a, "--install-dir")?));
+            Ok(note.map(|(note, _)| note).unwrap_or_default())
+        }
+        "move-aside" => io(steps::set_aside(
+            Path::new(need(a, "--path")?),
+            Path::new(need(a, "--install-dir")?),
+            need(a, "--why")?,
+        )),
+        "copy-voice-file" => io(steps::copy_voice_file(
+            Path::new(need(a, "--from")?),
+            Path::new(need(a, "--install-dir")?),
+            need(a, "--rel")?,
+        )),
+        "save-install-elsewhere" => io(steps::save_install_elsewhere()),
+        "save-start-with-windows" => io(steps::save_start_with_windows(need(a, "--on")? == "True")),
         "players-things" => Ok(ours::players_things(Path::new(need(a, "--path")?), &sys::is_link).join("|")),
-        "remove-kit-parts" => Ok(tf(steps::remove_kit_parts(Path::new(need(a, "--path")?), None))),
+        "remove-kit-parts" => Ok(tf(steps::remove_kit_parts(Path::new(need(a, "--path")?), None, None))),
         "resolve-dir" => {
             let registered = steps::registered_dir().map(steps::registered_really);
             Ok(folder::resolve_install_dir(

@@ -1,7 +1,8 @@
 //! What in an install folder is the kit's, by its name: an install, an update and an uninstall take away only that. Anything
-//! else in one is the player's or another program's, whatever kind of file it is. The names are every kit's, kit-v1 to today,
-//! and the same as in `install/common.ps1` (`$KitFolderNames` and the lists below it), whose tests hold them against every
-//! kit that was released.
+//! else in one is the player's or another program's, whatever kind of file it is. Where players put their own in the place of
+//! the kit's (a clip, a Piper voice, a voice model), its content says whose it is. The names and contents are every kit's,
+//! kit-v1 to today, and the same as in `install/common.ps1` (`$KitFolderNames` and the lists below it), whose tests hold them
+//! against every kit that was released.
 //!
 //! These functions only look. `is_link` says whether a path is a junction or link itself.
 
@@ -24,18 +25,61 @@ const KIT_SERVER: [&str; 6] = [
 ];
 /// `$KitServerKept`: in `server\` too, and the player's once they change it.
 const SERVER_KEPT: [&str; 3] = ["lexicon.txt", "lexicon.default.txt", "engines"];
-/// `$KitVoiceFiles`: the Piper voice and the reference clips every kit brings, in `piper\` and `refs\`.
-const VOICE_FILES: [&str; 6] = [
-    "en_US-kafka-medium.onnx",
-    "en_US-kafka-medium.onnx.json",
-    "kafka_ref_clean.wav",
-    "kafka_ref_clean.txt",
-    "kafka_ref_short.wav",
-    "kafka_ref_short.txt",
+/// `$KitContent`: what a kit brings that a player may put their own in the place of: its Piper voice, the clips Kafka is cloned
+/// from, and the voice model (its `model.safetensors`). Each with its size, and the SHA-256 of what is small enough to read each
+/// time. The same in every kit so far, the text files also with Windows' line ends.
+const KIT_CONTENT: [(&str, &[(u64, &str)]); 7] = [
+    (
+        r"piper\en_US-kafka-medium.onnx",
+        &[(
+            63_516_050,
+            "4e77730294ebd545f26aea4e3c3396c21c763fbd9be97a80492a67e73056e71c",
+        )],
+    ),
+    (
+        r"piper\en_US-kafka-medium.onnx.json",
+        &[
+            (5944, "c62411701a5a8c32cd775f273e111c754d0e52b79581d1db7f9690f84b5eb62b"),
+            (6523, "524626a2d85258745039a8154f03f2126bded219e79d1e169ea68c54505ae73b"),
+        ],
+    ),
+    (
+        r"refs\kafka_ref_clean.wav",
+        &[(
+            456_748,
+            "68b3569034f9291df6a9c6d86d3668f53840d5451f54f445de22ca3b30bbd980",
+        )],
+    ),
+    (
+        r"refs\kafka_ref_clean.txt",
+        &[
+            (113, "906560f237f6402d5a8d3e9613af812686d91d1224cc4beefe12fde3f01f1fef"),
+            (114, "c9d45b3b97fb2548a76187da08791ae15eb4a51056259186bfe18b69b3f326d2"),
+        ],
+    ),
+    (
+        r"refs\kafka_ref_short.wav",
+        &[(
+            228_046,
+            "0c137762483b3ffa7eb59a3df03c806c284bbd0772707d98222c64c2e057246b",
+        )],
+    ),
+    (
+        r"refs\kafka_ref_short.txt",
+        &[
+            (61, "3f4b9614d6798d46e4559870d731b845cea7923ef98870151120a0c179c9740b"),
+            (62, "5d022cd5649ed765a6a7cfd12b4ee2ac7ff04c27f1a0736d4b71543f35514ba0"),
+        ],
+    ),
+    (KIT_MODEL, &[(3_857_413_744, "")]),
 ];
+/// The voice model a kit brings, in an install folder.
+const KIT_MODEL: &str = r"models\Qwen--Qwen3-TTS-12Hz-1.7B-Base";
+/// The file with a voice model's weights.
+const WEIGHTS: &str = "model.safetensors";
 /// Explorer's own, in any folder.
 const WINDOWS_FILES: [&str; 2] = ["desktop.ini", "Thumbs.db"];
-/// `$SetAsideName`: where the player's code goes when a folder others could change is locked.
+/// `$SetAsideName`: where an install puts what must not run, or stay, where it is.
 pub const SET_ASIDE: &str = "set aside";
 /// What a stopped move to another drive leaves (`models.copying`, `models\X.copying`).
 pub const COPYING: &str = ".copying";
@@ -84,6 +128,11 @@ pub fn kit_file(name: &str) -> bool {
         || kit_left(name)
 }
 
+/// Explorer's own, in any folder.
+pub fn of_windows(name: &str) -> bool {
+    among(name, &WINDOWS_FILES)
+}
+
 /// The kit's code in `server\`.
 pub fn kit_server(name: &str) -> bool {
     among(whole_name(name), &KIT_SERVER)
@@ -94,18 +143,69 @@ pub fn server_kept(name: &str) -> bool {
     among(name, &SERVER_KEPT)
 }
 
-/// The kit's own in `piper\` and `refs\`.
-pub fn kit_voice_file(name: &str) -> bool {
-    among(whole_name(name), &VOICE_FILES)
+/// Whether a kit brings something by this path in an install folder that a player may have put their own in the place of.
+pub fn kit_brings(rel: &str) -> bool {
+    KIT_CONTENT.iter().any(|(name, _)| name.eq_ignore_ascii_case(rel))
 }
 
-/// `$KitModelNames`: in `models\`, the voice model the kit brings.
-fn kit_model(name: &str) -> bool {
-    starts(name, "Qwen--Qwen3-TTS-") && !name.contains('\\')
+/// `Test-KitContent`: whether `rel` in an install folder is what a kit brings by that name. With anything else in it, it is the
+/// player's own. A model folder without its weights is what a stopped install left.
+pub fn kit_content(folder: &Path, rel: &str) -> bool {
+    let Some((name, known)) = KIT_CONTENT.iter().find(|(name, _)| name.eq_ignore_ascii_case(rel)) else {
+        return false;
+    };
+    let path = match *name == KIT_MODEL {
+        true => under(folder, name).join(WEIGHTS),
+        false => under(folder, name),
+    };
+    // (a link by that name is the player's: no kit makes one)
+    let Ok(file) = std::fs::symlink_metadata(&path) else {
+        return *name == KIT_MODEL;
+    };
+    let size = file.is_file().then_some(file.len());
+    #[cfg(any(test, feature = "test-hooks"))]
+    if let Some(told) = stand_in::known(name, &path) {
+        return told;
+    }
+    let mut sum = None;
+    known.iter().any(|(kits, its)| {
+        size == Some(*kits) && (its.is_empty() || sum.get_or_insert_with(|| sha256(&path)).as_deref() == Some(*its))
+    })
+}
+
+/// A small file's SHA-256 in small letters (a clip, a Piper voice).
+fn sha256(path: &Path) -> Option<String> {
+    use sha2::{Digest as _, Sha256};
+    let sum = Sha256::digest(std::fs::read(path).ok()?);
+    Some(sum.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// What the tests have in the place of a kit's 4 GB.
+#[cfg(any(test, feature = "test-hooks"))]
+mod stand_in {
+    use std::path::Path;
+
+    /// `None`: ask the real sizes and sums. In the unit tests a file that says so is the kit's. The Windows checks name each in
+    /// `KAFKA_APP_TEST_KIT_CONTENT` (`rel=size sha256;rel=size`), as they change `$KitContent` for the PowerShell installer.
+    pub fn known(rel: &str, path: &Path) -> Option<bool> {
+        #[cfg(test)]
+        if std::fs::read(path).is_ok_and(|said| said.starts_with(b"the kit's")) {
+            return Some(true);
+        }
+        let table = std::env::var("KAFKA_APP_TEST_KIT_CONTENT").ok()?;
+        let said = table
+            .split(';')
+            .filter_map(|row| row.split_once('='))
+            .find(|(name, _)| name.eq_ignore_ascii_case(rel))?
+            .1;
+        let (size, sum) = said.split_once(' ').unwrap_or((said, ""));
+        let there = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len().to_string() == size);
+        Some(there && (sum.is_empty() || super::sha256(path).is_some_and(|s| s.eq_ignore_ascii_case(sum))))
+    }
 }
 
 /// `$ModelNames`: a model as the installer names any, owner--name.
-fn model_name(name: &str) -> bool {
+pub fn model_name(name: &str) -> bool {
     let plain = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.' | '-');
     let two = name.char_indices().skip(1).any(|(at, _)| {
         let rest = &name[at..];
@@ -199,7 +299,7 @@ pub fn others_inside(folder: &Path) -> Vec<String> {
         };
         match e.folder {
             true => among(whole, &KIT_FOLDERS) || (e.name.eq_ignore_ascii_case("install") && kit_scripts(&e.path)),
-            false => kit_file(&e.name) || among(&e.name, &WINDOWS_FILES),
+            false => kit_file(&e.name) || of_windows(&e.name),
         }
     };
     entries.into_iter().filter(|e| !kits(e)).map(|e| e.name).collect()
@@ -228,7 +328,7 @@ pub fn extras_inside(folder: &Path, dir: &str, is_link: &dyn Fn(&Path) -> bool) 
     if dir == "server" {
         return read_or_none(&path)
             .into_iter()
-            .filter(|e| !kit_server(&e.name) && !server_kept(&e.name) && !among(&e.name, &WINDOWS_FILES))
+            .filter(|e| !kit_server(&e.name) && !server_kept(&e.name) && !of_windows(&e.name))
             .map(|e| format!(r"{dir}\{}", e.name))
             .collect();
     }
@@ -244,7 +344,7 @@ pub fn extras_inside(folder: &Path, dir: &str, is_link: &dyn Fn(&Path) -> bool) 
                 _ => format!(r"{inner}\{}", entry.name),
             };
             let kits_folder = among(&name, &["voice", "fonts"]) && !is_link(&entry.path);
-            if !kits_folder && !kit_asset(&name) && !among(&entry.name, &WINDOWS_FILES) {
+            if !kits_folder && !kit_asset(&name) && !of_windows(&entry.name) {
                 found.push(format!(r"{dir}\{name}"));
             }
         }
@@ -258,9 +358,12 @@ pub fn extras_inside(folder: &Path, dir: &str, is_link: &dyn Fn(&Path) -> bool) 
 pub fn not_kept(folder: &Path) -> Vec<String> {
     let python = folder.join("venv").join(".kafka-ok").is_file();
     let kept = |e: &Entry| {
-        let all = |is: &dyn Fn(&str) -> bool| read_or_none(&e.path).iter().all(|inner| is(&inner.name));
+        let all = |is: &dyn Fn(&str) -> bool| {
+            let inside = read_or_none(&e.path);
+            inside.iter().all(|inner| is(&inner.name) || of_windows(&inner.name))
+        };
         match e.name.to_ascii_lowercase().as_str() {
-            _ if !e.folder => kit_file(&e.name) || among(&e.name, &WINDOWS_FILES),
+            _ if !e.folder => kit_file(&e.name) || of_windows(&e.name),
             "models" => all(&model_name),
             "server" => all(&|name| server_kept(name) || kit_server(name)),
             "python" | "venv" => python,
@@ -275,18 +378,10 @@ pub fn not_kept(folder: &Path) -> Vec<String> {
         .collect()
 }
 
-/// `Test-KitsAlone`: whether an install folder holds only what a kit or a player puts in one: nothing else right in it, and
-/// in `models\` nothing that is not named as the installer names a model. (Somebody who typed the folder of their other voice
-/// models has the kit among them.) Never a drive's root.
-pub fn kits_alone(folder: &Path) -> bool {
-    folder.parent().is_some()
-        && others_inside(folder).is_empty()
-        && read_or_none(&folder.join("models")).iter().all(|m| model_name(&m.name))
-}
-
 /// `Get-PlayersThings`: what in an install folder is not the kit's own, by its path in there: what no kit put in it, and among
-/// the kit's folders voice models, clips and Piper voices that are not the kit's, lexicon edits, voice engines, and other
-/// files in `server\`. A folder of those that is a link is named, never looked into.
+/// the kit's folders voice models, clips and Piper voices that are not the kit's (also one by the name of the kit's), lexicon
+/// edits, voice engines, and other files in `server\`. A folder of those that is a link is named, never looked into. With none
+/// of these, an uninstall takes the folder away whole.
 pub fn players_things(folder: &Path, is_link: &dyn Fn(&Path) -> bool) -> Vec<String> {
     let mut mine = others_inside(folder);
     mine.extend(extras_inside(folder, "server", is_link));
@@ -301,13 +396,13 @@ pub fn players_things(folder: &Path, is_link: &dyn Fn(&Path) -> bool) -> Vec<Str
             continue;
         }
         for entry in read_or_none(&path) {
-            let kits = match dir {
-                "models" => kit_model(&entry.name) || ends(&entry.name, COPYING), // (a copy that was stopped)
-                r"server\engines" => false,
-                _ => kit_voice_file(&entry.name),
-            };
-            if !kits {
-                mine.push(format!(r"{dir}\{}", entry.name));
+            let rel = format!(r"{dir}\{}", entry.name);
+            // (what a copy left when it was stopped)
+            let whole = whole_name(&entry.name);
+            let half = (dir == "models" && ends(&entry.name, COPYING))
+                || (whole != entry.name && kit_brings(&format!(r"{dir}\{whole}")));
+            if !half && !kit_content(folder, &rel) && !of_windows(&entry.name) {
+                mine.push(rel);
             }
         }
     }
@@ -348,41 +443,50 @@ pub fn contents(folder: &Path, is_link: &dyn Fn(&Path) -> bool) -> Vec<String> {
     found
 }
 
-/// Whether `python\` in an install folder is the kit's: the one its environment was made from, or nobody else has anything in
-/// the folder.
-pub fn kits_python(folder: &Path) -> bool {
-    let python = folder.join("python").display().to_string();
+/// `Test-TheirPython`: whether `python\` in an install folder may be another program's: there are other things than the kit's in
+/// the folder, and the kit's environment was not made from that Python.
+pub fn their_python(folder: &Path) -> bool {
+    let python = folder.join("python");
     let cfg = std::fs::read_to_string(folder.join("venv").join("pyvenv.cfg")).unwrap_or_default();
-    super::rules::venv_home(&cfg).is_some_and(|home| super::folder::same_dir(&home, &python))
-        || others_inside(folder).is_empty()
+    let from = super::rules::venv_home(&cfg).unwrap_or_default();
+    std::fs::symlink_metadata(&python).is_ok()
+        && !others_inside(folder).is_empty()
+        && !super::folder::same_dir(&from, &python.display().to_string())
 }
 
-/// `Remove-KitParts`' list: the kit's own in an install folder that stays, each thing by its name and only when it is the
-/// kit's. What [`players_things`] names is not in it, nor what is reached through a link.
-pub fn kit_parts(folder: &Path, is_link: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
+/// `Remove-KitParts`' list: the kit's own in an install folder that stays, each thing only when it is the kit's. What
+/// [`players_things`] names is not in it, nor what is reached through a link, nor what is in the folder `keep` in there. What
+/// marks the folder as the kit's comes last: when it is closed half way, the next run still knows it.
+pub fn kit_parts(folder: &Path, keep: Option<&str>, is_link: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
     let mine = players_things(folder, is_link);
     let others = others_inside(folder);
     let mut go: Vec<PathBuf> = Vec::new();
+    let mut marks: Vec<PathBuf> = Vec::new();
     for entry in read_or_none(folder) {
         let kits = match entry.folder {
             true => ends(&entry.name, COPYING) && !others.contains(&entry.name),
             false => kit_file(&entry.name),
         };
+        let list = if among(&entry.name, &MARKS) {
+            &mut marks
+        } else {
+            &mut go
+        };
         if kits {
-            go.push(entry.path);
+            list.push(entry.path);
         }
     }
     let venv = folder.join("venv");
-    if venv.join("pyvenv.cfg").is_file() {
+    if ["pyvenv.cfg", ".kafka-ok"].iter().any(|mark| venv.join(mark).is_file()) {
         go.push(venv);
     }
     let python = folder.join("python");
-    if python.is_dir() && kits_python(folder) {
+    if python.is_dir() && !their_python(folder) {
         go.push(python);
     }
     for dir in ["models", "piper", "refs", "server"] {
         let path = folder.join(dir);
-        if !path.is_dir() || !direct(&path, is_link) {
+        if !path.is_dir() || !direct(&path, is_link) || keep == Some(dir) {
             continue;
         }
         for entry in read_or_none(&path) {
@@ -411,8 +515,12 @@ pub fn kit_parts(folder: &Path, is_link: &dyn Fn(&Path) -> bool) -> Vec<PathBuf>
             }
         }
     }
+    go.extend(marks);
     go
 }
+
+/// What tells an install folder from any other, beside the server (`Test-KitFolder`).
+const MARKS: [&str; 2] = [BRIDGE, "kit-version.txt"];
 
 /// The kit's folders that go when they are empty, the innermost first.
 pub const EMPTIED: [&str; 8] = [
@@ -580,7 +688,11 @@ mod tests {
         assert!(kit_server("kafkatts") && kit_server("engines-copying") && kit_server("requirements.txt.new"));
         assert!(!kit_server("engines") && !kit_server("lexicon.txt") && !kit_server("my.py"));
         assert!(!kit_server("lexicon.txt.new"), "it may hold a player's edits");
-        assert!(kit_voice_file("KAFKA_REF_CLEAN.wav.new") && !kit_voice_file("mine.wav"));
+        assert!(
+            kit_brings(r"refs\KAFKA_REF_CLEAN.wav")
+                && !kit_brings(r"refs\mine.wav")
+                && !kit_brings("kafka_ref_clean.wav")
+        );
         assert!(server_kept("Lexicon.Default.txt") && server_kept("engines"));
     }
 
@@ -611,36 +723,106 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// With nothing of the player's or another program's in it, an uninstall takes the folder away whole.
     #[test]
-    fn uninstall_takes_a_folder_whole_only_when_it_is_the_kits_alone() {
+    fn an_install_as_a_kit_leaves_it_is_the_kits_alone() {
         let root = scratch("alone");
         let alone = root.join("Alone");
         new_kit(&alone);
-        add_mine(&alone);
-        assert!(kits_alone(&alone), "the player's own among the kit's");
-        let mixed = root.join("Mixed Game");
-        game(&mixed);
-        new_kit(&mixed);
-        assert!(!kits_alone(&mixed));
-        let models = root.join("Other voices");
-        new_kit(&models);
-        write(&models, r"models\checkpoints\big.safetensors", "of another program");
-        assert!(!kits_alone(&models));
-        assert!(!kits_alone(Path::new("/")), "a drive's root");
-        assert!(!kits_alone(&root.join("not there")), "it cannot be read");
-        assert_eq!(
-            others_inside(&root.join("not there")),
-            vec!["(it cannot be read)".to_string()]
-        );
+        let theirs = |folder: &Path| players_things(folder, &link);
+        for of_explorer in [r"models\desktop.ini", r"refs\desktop.ini", "Thumbs.db"] {
+            write(&alone, of_explorer, "of Explorer");
+        }
+        // What an install, or a move to another drive, leaves when it is stopped
+        for half in [
+            "kit-version.txt.new",
+            "kafka_sapi.new.dll",
+            "removed-4711-1766489000123.exe",
+            r"server\kafka_server.py.new",
+            r"assets\kafka_hero.png.new",
+            r"refs\kafka_ref_clean.wav.copying",
+            r"models\My--Voice.copying\half.bin",
+            r"models.copying\x\y.bin",
+        ] {
+            write(&alone, half, "half written");
+        }
+        assert_eq!(theirs(&alone), Vec::<String>::new());
         // The kit unpacked as it is in git has an install folder; any other program's is not the kit's
         write(&alone, r"install\setup.log", "theirs");
-        assert_eq!(others_inside(&alone), vec!["install".to_string()]);
-        write(&alone, r"install\install.ps1", "the kit's");
+        write(&alone, r"install\install.ps1", "theirs");
+        assert_eq!(theirs(&alone), vec!["install".to_string()]);
         write(&alone, r"install\common.ps1", "the kit's");
-        assert!(kits_alone(&alone));
-        // A move to another drive that was stopped
-        write(&alone, r"models.copying\x\y.bin", "half");
-        assert!(kits_alone(&alone));
+        assert!(theirs(&alone).is_empty());
+        assert_eq!(theirs(&root.join("not there")), vec!["(it cannot be read)".to_string()]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The player may put a clip, a Piper voice or a model of their own in the place of the kit's, by the same name.
+    #[test]
+    fn what_has_the_name_of_the_kits_and_something_else_in_it_is_the_players() {
+        let root = scratch("content");
+        new_kit(&root);
+        let model = |name: &str| format!(r"models\{name}\model.safetensors");
+        let named_alike = "Qwen--Qwen3-TTS-12Hz-1.7B-CustomVoice-mine";
+        write(&root, r"refs\kafka_ref_clean.wav", "my own voice");
+        write(&root, r"piper\en_US-kafka-medium.onnx", "my own Piper voice");
+        write(&root, &model("Qwen--Qwen3-TTS-12Hz-1.7B-Base"), "my own fine-tuned one");
+        write(&root, &model(named_alike), "another of mine");
+        let mine = [
+            KIT_MODEL.to_string(),
+            format!(r"models\{named_alike}"),
+            r"piper\en_US-kafka-medium.onnx".into(),
+            r"refs\kafka_ref_clean.wav".into(),
+        ];
+        assert_eq!(players_things(&root, &link), mine);
+        let parts = kit_parts(&root, None, &link);
+        assert!(mine.iter().all(|rel| !parts.contains(&under(&root, rel))));
+        assert!(parts.contains(&under(&root, r"refs\kafka_ref_clean.txt")));
+        // Without its weights a model is what a stopped install left, and a folder by a clip's name is no clip
+        std::fs::remove_file(under(&root, &model("Qwen--Qwen3-TTS-12Hz-1.7B-Base"))).unwrap();
+        assert!(kit_content(&root, KIT_MODEL));
+        std::fs::remove_file(under(&root, r"refs\kafka_ref_short.wav")).ok();
+        assert!(!kit_content(&root, r"refs\kafka_ref_short.wav"), "there is none");
+        write(&root, r"refs\kafka_ref_short.wav\x", "a folder");
+        assert!(!kit_content(&root, r"refs\kafka_ref_short.wav"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Against the voice files of this kit, as an install copies them.
+    #[test]
+    fn what_this_kit_brings_is_known_by_its_content() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for (name, _) in KIT_CONTENT.iter().filter(|(name, _)| *name != KIT_MODEL) {
+            assert!(
+                kit_content(&repo, name),
+                "{name} has changed: add its size and SHA-256, and keep the old ones"
+            );
+        }
+        let root = scratch("this-kit");
+        std::fs::create_dir_all(root.join("refs")).unwrap();
+        let clip = std::fs::read(repo.join("refs/kafka_ref_clean.wav")).unwrap();
+        let there = root.join("refs").join("kafka_ref_clean.wav");
+        let ours = |bytes: &[u8]| {
+            std::fs::write(&there, bytes).unwrap();
+            kit_content(&root, r"refs\kafka_ref_clean.wav")
+        };
+        let mut other = clip.clone();
+        *other.last_mut().unwrap() ^= 1;
+        assert!(ours(&clip) && !ours(&other) && !ours(&clip[1..]));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_python_beside_other_things_is_the_kits_when_its_environment_was_made_from_it() {
+        let root = scratch("python");
+        new_kit(&root);
+        assert!(!their_python(&root), "nobody else has anything in there");
+        write(&root, "Another.exe", "another program");
+        assert!(!their_python(&root));
+        write(&root, r"venv\pyvenv.cfg", "home = C:\\Python312\r\n");
+        assert!(their_python(&root));
+        std::fs::remove_dir_all(root.join("python")).unwrap();
+        assert!(!their_python(&root), "there is none");
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -675,7 +857,19 @@ mod tests {
             expected.push(r"piper\link".into());
         }
         assert_eq!(sorted(players_things(&mixed, &link)), sorted(expected));
-        for part in kit_parts(&mixed, &link) {
+        let parts = kit_parts(&mixed, None, &link);
+        let last = &parts[parts.len() - 2..];
+        assert!(
+            last.iter()
+                .all(|p| p.ends_with(BRIDGE) || p.ends_with("kit-version.txt")),
+            "until then the folder is still known as the kit's"
+        );
+        assert!(
+            !kit_parts(&mixed, Some("models"), &link)
+                .iter()
+                .any(|p| p.starts_with(mixed.join("models")))
+        );
+        for part in parts {
             if part.is_dir() && !part.is_symlink() {
                 std::fs::remove_dir_all(&part).unwrap();
             } else {
@@ -722,8 +916,8 @@ mod tests {
         game(&theirs);
         new_kit(&theirs);
         write(&theirs, r"venv\pyvenv.cfg", "home = C:\\Python312\r\n");
-        assert!(!kit_parts(&theirs, &link).contains(&theirs.join("python")));
-        assert!(kit_parts(&theirs, &link).contains(&theirs.join("venv")));
+        assert!(!kit_parts(&theirs, None, &link).contains(&theirs.join("python")));
+        assert!(kit_parts(&theirs, None, &link).contains(&theirs.join("venv")));
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -741,7 +935,7 @@ mod tests {
             std::os::unix::fs::symlink(&far, kit.join(dir)).unwrap();
         }
         assert_eq!(players_things(&kit, &link), vec!["models".to_string()]);
-        let parts = kit_parts(&kit, &link);
+        let parts = kit_parts(&kit, None, &link);
         assert!(
             parts
                 .iter()

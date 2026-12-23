@@ -544,13 +544,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     e(steps::stop_all())?;
     course.began = true;
     // The app's logon task goes until step 6: whether it was there is kept meanwhile
-    let on = if no_task { "off" } else { "on" };
-    e(crate::win::settings::write_string(
-        sys::HKLM,
-        SETTINGS_KEY,
-        steps::START_VALUE,
-        on,
-    ))?;
+    e(steps::save_start_with_windows(!no_task))?;
     let task_dirs = e(steps::take_over(install_dir, earlier))?;
     // Locked, and held where it is until the install ends, before anything in it is deleted
     let (protected, _pin) = e(steps::protect_install_folder(install_dir))?;
@@ -565,6 +559,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             let _ = steps::register_tray_task(user, exe);
         }
     }
+    let their_python = ours::their_python(&dir); // (asked while the environment that says so is still there)
     e(steps::clean(
         install_dir,
         user,
@@ -644,7 +639,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         for entry in e(std::fs::read_dir(&kit_piper))?.flatten() {
             let n = entry.file_name().to_string_lossy().to_string();
             if n.starts_with(PIPER_VOICE) {
-                e(sys::copy_file(&entry.path(), &dir.join("piper").join(&n)))?;
+                e(steps::copy_voice_file(&entry.path(), &dir, &format!(r"piper\{n}")))?;
             }
         }
     } else if piper_voice.as_ref().is_some_and(|p| p.is_file()) {
@@ -654,24 +649,17 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         piper_voice = None;
     }
     if clone {
-        let refs = dir.join("refs");
-        e(std::fs::create_dir_all(&refs))?;
-        let target = refs.join(ref_audio.file_name().unwrap_or_default());
-        if !folder::same_dir(&ref_audio.display().to_string(), &target.display().to_string()) {
-            e(sys::copy_file(&ref_audio, &target))?;
-        }
-        ref_audio = target;
-        if let Some(t) = ref_text.take() {
-            let tt = refs.join(t.file_name().unwrap_or_default());
-            if !folder::same_dir(&t.display().to_string(), &tt.display().to_string()) {
-                e(sys::copy_file(&t, &tt))?;
-            }
-            ref_text = Some(tt);
-        }
+        let place = |from: &Path| -> R<PathBuf> {
+            let rel = format!(r"refs\{}", from.file_name().unwrap_or_default().to_string_lossy());
+            e(steps::copy_voice_file(from, &dir, &rel))?;
+            Ok(ours::under(&dir, &rel))
+        };
+        ref_audio = place(&ref_audio)?;
+        ref_text = ref_text.as_deref().map(place).transpose()?;
         for name in ["kafka_ref_short.wav", "kafka_ref_short.txt"] {
-            let src = kit.join("refs").join(name);
-            if src.is_file() {
-                e(sys::copy_file(&src, &refs.join(name)))?;
+            let short = kit.join("refs").join(name);
+            if short.is_file() {
+                place(&short)?;
             }
         }
     }
@@ -739,7 +727,10 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         if py.is_none() && kit_python.is_file() {
             let private = dir.join("python");
             console::line(&format!("copying the kit's Python to {}", private.display()));
-            if private.exists() {
+            if private.exists() && their_python {
+                let why = "it may be another program's, and this kit brings a Python by that name";
+                e(steps::set_aside(&private, &dir, why))?;
+            } else if private.exists() {
                 e(sys::remove_tree(&private))?;
             }
             e(sys::copy_tree_files(&kit.join("python"), &private))?;
@@ -884,6 +875,12 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             {
                 console::line("The voice model is already installed");
             } else {
+                // A whole model by the kit's name with other weights in it is the player's
+                let rel = format!(r"models\{}", checkpoint.replace('/', "--"));
+                if checkpoint_problem(&model_dir, &o.speaker).is_none() && !ours::kit_content(&dir, &rel) {
+                    let why = "it is not the kit's own, which goes there now";
+                    e(steps::set_aside(&model_dir, &dir, why))?;
+                }
                 console::line(
                     "Copying the model that came with the kit (4.5 GB, a few minutes; the window may look still)",
                 );
@@ -1241,9 +1238,9 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         note(false, &format!("Earlier folder: {left}"));
         course.look = true;
     }
-    if let Some(aside) = steps::aside_note() {
+    if let Some((aside, now)) = steps::aside_note(&dir) {
         note(false, &format!("Set aside: {aside}"));
-        course.look = true;
+        course.look |= now; // (one from an earlier install has been read)
     }
     if let Some(lost) = steps::lost_voice_note(&token_key) {
         note(false, &format!("Backup voice: {lost}"));
@@ -1718,9 +1715,10 @@ fn skip_torch_probe() -> bool {
 
 /// `--uninstall` (uninstall.ps1): the app, both tasks, the old tray and the server stopped; the shortcuts and
 /// Start menu folders gone; the voice removed (the voicepack's put back); the certificate and the settings key
-/// removed; the exe removed (even with `--keep-files`); and unless `--keep-files`, the install folder: whole when nothing
-/// else is in it, else only the kit's own things, by name. An earlier folder that an update left because something of the
-/// player's was in it keeps that.
+/// removed; the exe removed (even with `--keep-files`); and unless `--keep-files`, what the kit put in the install folder, and
+/// with nothing else in it the folder too. What is the player's (edits to the lexicon, voice engines, clips and voice models of
+/// their own) or another program's stays where it is, and is named. The same goes for earlier folders that an update had to
+/// leave.
 pub fn uninstall(o: &UninstallOptions) -> i32 {
     procs::may_end_any_program();
     console::open("Koaxia TTS by TJX - uninstalling");
@@ -1759,7 +1757,8 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
     let main = steps::registered_dir().or_else(|| Some(usual(INSTALL_DIR_NAME)).filter(there));
     let mut dirs: Vec<String> = main.clone().into_iter().collect();
     let earlier = [usual(INSTALL_DIR_NAME), usual(LEGACY_INSTALL_DIR_NAME)];
-    for d in earlier.into_iter().chain(steps::moved_from()).filter(there) {
+    let moved_from = steps::moved_from(); // where an update left something
+    for d in earlier.into_iter().chain(moved_from.clone()).filter(there) {
         if !dirs.iter().any(|known| folder::same_dir(known, &d)) {
             dirs.push(d);
         }
@@ -1775,14 +1774,6 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
     procs::stop_server();
     steps::clear_quit_flag_and_tries(&user);
     steps::remove_kit_shortcuts(&user, None, false);
-    if let Ok(d) = steps::start_menu_dir() {
-        let _ = sys::remove_tree(&d);
-        if let Some(parent) = d.parent() {
-            for l in LEGACY_START_MENU_FOLDERS {
-                let _ = sys::remove_tree(&parent.join(l));
-            }
-        }
-    }
     console::line("Removing the voice");
     let token = format!(r"{VOICE_TOKENS}\{token_key}");
     let backup = format!(r"{BACKUP_TOKENS}\{token_key}");
@@ -1808,42 +1799,65 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
     console::line("removed the certificate the voice was signed with");
     let left: Vec<&String> = dirs
         .iter()
-        .filter(|d| !remove_install(d, !o.keep_files, main.as_ref() == Some(d)))
+        .filter(|d| {
+            let whose = match main.as_ref() {
+                Some(install) if install == *d => Whose::ThisInstall,
+                install => Whose::Earlier {
+                    left_by_an_update: moved_from.iter().any(|m| folder::same_dir(m, d)),
+                    install: install.map_or("", String::as_str),
+                },
+            };
+            !remove_install(d, !o.keep_files, whose)
+        })
         .collect();
-    let _ = sys::delete_tree(sys::HKLM, SETTINGS_KEY);
+    fetch::remove_all();
+    python::clear_temp();
+    let _ = sys::delete_tree(sys::HKLM, SETTINGS_KEY); // (last: closed before this, it can run again)
     if let Some(d) = left.first() {
         // Where it is stays known: the next install takes it again
         let _ = crate::win::settings::write_string(sys::HKLM, SETTINGS_KEY, "InstallDir", d);
     }
-    fetch::remove_all();
-    python::clear_temp();
     Ok(())
 }
 
-/// Takes a kit out of its folder: the app, and with `all` the rest. Whole when nothing else is in it (the install's own
-/// folder, `main`: models, clips and lexicon edits go with it, as the read-me says; an earlier one only when nothing of the
-/// player's is in it), else only the kit's own things. The folder is held where it is first and only then looked at, so what
-/// goes is what was looked at, whoever may rename a folder above it, and no link in it is followed. False when something of
-/// the kit's stays in it (a file in use). One that is not the kit's, or that cannot be held, is done with too: no install
-/// could use it again.
-fn remove_install(d: &str, all: bool, main: bool) -> bool {
+/// Which install folder an uninstall is at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Whose<'a> {
+    ThisInstall,
+    /// One an earlier kit was in. `left_by_an_update`: HKLM `MovedFrom` has it. `install`: this install's folder, which may be
+    /// in there.
+    Earlier {
+        left_by_an_update: bool,
+        install: &'a str,
+    },
+}
+
+/// Takes a kit out of its folder: the app, and with `all` the rest: the folder whole when nothing in it is the player's or
+/// another program's, else only the kit's own things, and what stays is named. The folder is held where it is first and only
+/// then looked at, so what goes is what was looked at, whoever may rename a folder above it, and no link in it is followed.
+/// False when something of the kit's stays in it (a file in use). One that is not the kit's, or that cannot be held, is done
+/// with too: no install could use it again.
+fn remove_install(d: &str, all: bool, whose: Whose) -> bool {
     let dir = Path::new(d);
     if !dir.exists() {
         return true;
     }
     let held = sys::pin_dir(dir).map_err(|e| e.to_string()).and_then(|pin| {
         // A folder this has emptied in part before has no mark of the kit's left, but still its permissions
-        let ours = steps::kit_folder(dir) || (main && steps::code_is_kept(d));
+        let ours = steps::kit_folder(dir) || (whose == Whose::ThisInstall && steps::code_is_kept(d));
         if ours {
             Ok(pin)
         } else {
-            Err("it does not look like the kit's".into())
+            Err("it does not look like the kit's any more".into())
         }
     });
     let pin = match held {
         Ok(pin) => pin,
         Err(why) => {
-            console::warn(&format!("{d} is left in place ({why}): delete it by hand"));
+            steps::say_left(
+                &format!("leaving {d}: {why}. Delete it by hand once you no longer need this in it:"),
+                &ours::contents(dir, &sys::is_link),
+            );
             return true;
         }
     };
@@ -1870,22 +1884,31 @@ fn remove_install(d: &str, all: bool, main: bool) -> bool {
     if !all {
         return true;
     }
-    let yours = ours::players_things(dir, &sys::is_link);
-    let whole = if main { ours::kits_alone(dir) } else { yours.is_empty() };
-    if !whole || folder::is_drive_root(d) {
+    let (keep, but, may_be) = match whose {
+        Whose::ThisInstall => (None, "", "is, or may be, yours or another program's"),
+        // (a voice model in one that an update left may be the reason why: it stays, by the kit's name too)
+        Whose::Earlier {
+            left_by_an_update,
+            install,
+        } => {
+            let models = std::fs::read_dir(dir.join("models")).is_ok_and(|mut inside| inside.next().is_some());
+            (
+                (left_by_an_update && models).then_some("models"),
+                install,
+                "may be yours",
+            )
+        }
+    };
+    let whole = keep.is_none() && ours::players_things(dir, &sys::is_link).is_empty() && !folder::is_drive_root(d);
+    if !whole {
         console::line(&format!("Removing Koaxia TTS from {d}"));
-        let all = steps::remove_kit_parts(dir, Some(pin));
-        let stays = ours::contents(dir, &sys::is_link);
-        if !main && !yours.is_empty() {
-            console::warn(&format!(
-                "{d} stays, because it still has things of yours: {}. Delete it by hand once you no longer need them.",
-                ours::join_names(&yours, 40)
-            ));
-        } else if !stays.is_empty() {
-            console::warn(&format!(
-                "{d} stays, with what is not Koaxia TTS's: {}",
-                ours::join_names(&stays, 40)
-            ));
+        let all = steps::remove_kit_parts(dir, keep, Some(pin));
+        let stays = steps::what_stays(dir, but);
+        if !stays.is_empty() {
+            steps::say_left(
+                &format!("{d} stays, because this in it {may_be}. Delete what you no longer need by hand:"),
+                &stays,
+            );
         }
         return all;
     }

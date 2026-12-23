@@ -92,9 +92,10 @@ pub fn resolve_install_dir(requested: Option<&str>, registered: Option<&str>, pr
     }
 }
 
-/// `Get-EarlierKitFolders`: earlier kits' folders an install into `target` takes over: the registered one, the old default
-/// under Program Files, and those a move left something in (`moved_from`, HKLM `MovedFrom`). Not `target` itself, and never
-/// a drive's root. One may be inside the other: a player may choose a folder inside the one the kit is in now.
+/// `Get-EarlierKitFolders`: earlier kits' folders an install into `target` takes over: the registered one and the folder around
+/// it (the installer's window of 0.13.4 and 0.13.5 made a second install in there), the old default under Program Files, and
+/// those a move left something in (`moved_from`, HKLM `MovedFrom`). Not `target` itself, and never a drive's root. One may be
+/// inside the other: a player may choose a folder inside the one the kit is in now.
 pub fn earlier_folders(
     target: &str,
     registered: Option<&str>,
@@ -102,9 +103,11 @@ pub fn earlier_folders(
     program_files: &str,
 ) -> Vec<String> {
     let legacy_default = format!(r"{}\{LEGACY_INSTALL_DIR_NAME}", trim_dir(program_files));
+    let around = registered.and_then(|r| ancestors(r.trim()).into_iter().next());
     let mut out: Vec<String> = Vec::new();
     for f in registered
         .into_iter()
+        .chain(around.as_deref())
         .chain([legacy_default.as_str()])
         .chain(moved_from.iter().map(String::as_str))
         .map(str::trim)
@@ -159,6 +162,9 @@ pub struct FolderFacts {
     /// It is the folder an earlier kit installed into (HKLM `InstallDir`, which only an administrator writes) or the usual
     /// one, not one that is only named on the command line.
     pub known: bool,
+    /// It is the one HKLM `InstallDir` names: an install writes that before the first thing moves into the folder, so one that
+    /// stopped then goes on, whatever is in it by then.
+    pub registered: bool,
     /// On another computer, which says itself who owns what.
     pub remote: bool,
     /// `NTFS`, `ReFS`, `FAT32`, `exFAT`... (empty when unknown).
@@ -167,8 +173,7 @@ pub struct FolderFacts {
     pub exists: bool,
     /// Owned by Administrators, SYSTEM or TrustedInstaller (`sys::admin_owned`).
     pub admin_owned: bool,
-    /// The kit's own files are in it (`kafka_sapi.dll`, `kit-version.txt`, `server\kafka_server.py`,
-    /// `install\install.ps1`).
+    /// The kit's own files are in it (`Test-KitFolder`: `kafka_sapi.dll`, `kit-version.txt` or `server\kafka_server.py`).
     pub kit_marks: bool,
     /// Without the kit's files in it: the names in it that are not what an install keeps ([`ours::not_kept`]).
     pub not_kept: Vec<String>,
@@ -221,10 +226,7 @@ pub fn install_folder_problem(full: &str, f: &FolderFacts) -> Option<String> {
             "is inside {outer}, where Koaxia TTS is installed: choose that folder, or one outside it"
         ));
     }
-    // (nobody else could have put anything into a registered one that is locked: an uninstall left it, with a file that was
-    // in use)
-    let left = f.known && (f.admin_only_acl || f.in_program_files);
-    if f.exists && !f.kit_marks && !left && !kits_name(&full) && !f.not_kept.is_empty() {
+    if f.exists && !f.kit_marks && !f.registered && !kits_name(&full) && !f.not_kept.is_empty() {
         return Some(format!(
             r"has other things in it ({}): choose a new or empty folder (for example {full}\{INSTALL_DIR_NAME})",
             ours::join_names(&f.not_kept, 3)
@@ -411,12 +413,31 @@ pub fn same_file(one: &Path, other: &Path) -> bool {
     size == other_size
 }
 
-/// `Get-LostWith`: what would be lost with the folder `old`: each file, link or folder in it that `new`, the same folder of
+/// `Get-LostWith`: what would be lost with `old`, a file or a folder: each file, link or folder in it that `new`, the same one of
 /// this install, does not have by that path, or has with something else in it. What `new` has through a link does not count:
-/// that may lead back into `old`. A folder that cannot be read counts as lost. The kit's own Piper voice and reference clips
-/// do not: every kit brings them.
+/// that may lead back into `old`. A folder that cannot be read counts as lost.
 pub fn lost_with(old: &Path, new: &Path, is_link: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
     let direct = |path: &Path| !path.ancestors().any(|p| !p.as_os_str().is_empty() && is_link(p));
+    // (a link in `old` goes as a link: what it points at stays)
+    let same = |path: &Path, there: &Path| match is_link(path) {
+        true => std::fs::symlink_metadata(there).is_ok(),
+        false => direct(there) && same_file(path, there),
+    };
+    if is_link(old) || !old.is_dir() {
+        return if same(old, new) {
+            Vec::new()
+        } else {
+            vec![old.to_path_buf()]
+        };
+    }
+    // What huggingface_hub keeps beside a model it downloaded is not the player's: here, beside the kit's own
+    let name = old
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let folder = old.parent().and_then(Path::parent);
+    let kits_model = folder.is_some_and(|f| ours::kit_content(f, &format!(r"models\{name}")));
+    let left_by_a_download = |name: &str| kits_model && [".cache", ".gitattributes", "README.md"].contains(&name);
     let mut lost = Vec::new();
     let mut todo = vec![(old.to_path_buf(), new.to_path_buf())];
     while let Some((folder, here)) = todo.pop() {
@@ -431,20 +452,13 @@ pub fn lost_with(old: &Path, new: &Path, is_link: &dyn Fn(&Path) -> bool) -> Vec
         }
         for entry in entries {
             let (path, there) = (entry.path(), here.join(entry.file_name()));
-            let link = is_link(&path);
-            if !link && entry.file_type().is_ok_and(|t| t.is_dir()) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if ours::of_windows(&name) || (folder == *old && left_by_a_download(&name)) {
+                continue;
+            }
+            if !is_link(&path) && entry.file_type().is_ok_and(|t| t.is_dir()) {
                 todo.push((path, there));
-                continue;
-            }
-            if folder == *old && ours::kit_voice_file(&entry.file_name().to_string_lossy()) {
-                continue;
-            }
-            // (a link in `old` goes as a link: what it points at stays)
-            let same = match link {
-                true => std::fs::symlink_metadata(&there).is_ok(),
-                false => direct(&there) && same_file(&path, &there),
-            };
-            if !same {
+            } else if !same(&path, &there) {
                 lost.push(path);
             }
         }
@@ -561,9 +575,10 @@ mod tests {
     #[test]
     fn earlier_folders_are_the_registered_and_the_old_default() {
         let to = r"C:\Program Files\Koaxia TTS";
+        let around = r"C:\Program Files".to_string(); // (with no kit right in it, `steps::earlier_kit_folders` passes it by)
         assert_eq!(
             earlier_folders(to, Some(r"C:\Program Files\KafkaTTS"), &[], PF),
-            vec![r"C:\Program Files\KafkaTTS".to_string()]
+            vec![r"C:\Program Files\KafkaTTS".to_string(), around.clone()]
         );
         assert_eq!(
             earlier_folders(to, Some(r"D:\K"), &[], PF),
@@ -571,7 +586,13 @@ mod tests {
         );
         assert_eq!(
             earlier_folders(to, Some(to), &[], PF),
-            vec![r"C:\Program Files\KafkaTTS".to_string()]
+            vec![around, r"C:\Program Files\KafkaTTS".to_string()]
+        );
+        // The installer's window of 0.13.4 and 0.13.5 made a second install inside the one there was
+        let second = r"D:\My Kafka\Koaxia TTS";
+        assert_eq!(
+            earlier_folders(second, Some(second), &[], PF),
+            vec![r"D:\My Kafka".to_string(), r"C:\Program Files\KafkaTTS".into()]
         );
         assert!(earlier_folders(r"C:\Program Files\KafkaTTS", None, &[], PF).is_empty());
         // One inside the other: the player chose a folder inside the one the kit is in now
@@ -724,17 +745,18 @@ mod tests {
                 .unwrap()
                 .starts_with("has other things in it (_retail_, Game.exe)")
         );
-        // An install that is in one already can still be updated, and what an uninstall left there is no stranger's
+        // An install that is in one already can still be updated, and one that stopped goes on: HKLM names the folder before the
+        // first thing moves into it
         let kit = FolderFacts {
             kit_marks: true,
             ..game.clone()
         };
         assert_eq!(problem(r"C:\Program Files\Some Game", &kit), None);
-        let left = FolderFacts {
-            known: true,
+        let stopped = FolderFacts {
+            registered: true,
             ..game.clone()
         };
-        assert_eq!(problem(r"C:\Program Files\Some Game", &left), None);
+        assert_eq!(problem(r"C:\Program Files\Some Game", &stopped), None);
         // One by the kit's own name is the kit's, whatever an uninstall left in it
         for name in ["Koaxia TTS", "kafkatts"] {
             assert_eq!(problem(&format!(r"C:\Program Files\{name}"), &game), None);
@@ -828,21 +850,12 @@ mod tests {
             ..full.clone()
         };
         assert!(problem(&other).unwrap().contains("another account"));
-        // Locked: what an uninstall could not take away is no stranger's
-        let left = FolderFacts {
-            admin_only_acl: true,
+        // An install that stopped goes on in the folder HKLM names by then, whatever is in it
+        let stopped = FolderFacts {
+            registered: true,
             ..full.clone()
         };
-        assert_eq!(problem(&left), None);
-        assert!(
-            problem(&FolderFacts {
-                known: false,
-                open_parent: None,
-                ..left
-            })
-            .unwrap()
-            .contains("other things")
-        );
+        assert_eq!(problem(&stopped), None);
         let links = FolderFacts {
             links_inside: vec![r"D:\Games\Koaxia TTS\models".into()],
             ..theirs.clone()
@@ -1100,9 +1113,7 @@ mod tests {
             &[
                 ("model/config.json", "{}"),
                 ("model/sub/weights.bin", "all the weights"),
-                ("refs/kafka_ref_clean.wav", "the kit's"),
-                ("refs/KAFKA_REF_SHORT.txt", "the kit's"),
-                ("piper/en_US-kafka-medium.onnx.json", "the kit's"),
+                ("refs/desktop.ini", "of Explorer"),
             ],
         );
         let new = scratch(
@@ -1130,14 +1141,29 @@ mod tests {
         std::fs::write(new.join(weights), "all the weights").unwrap();
         std::fs::create_dir(new.join("model/config.json")).unwrap();
         assert_eq!(lost("model"), vec![old.join("model/config.json")], "a folder is not it");
-        // Every kit brings these; a clip of the player's beside them is theirs
+        // One file, and what Explorer puts anywhere
         std::fs::create_dir_all(new.join("refs")).unwrap();
-        std::fs::create_dir_all(new.join("piper")).unwrap();
-        assert!(lost("refs").is_empty() && lost("piper").is_empty());
-        for mine in ["refs/my_clip.wav", "refs/kafka_ref_mine.wav"] {
-            std::fs::write(old.join(mine), "mine").unwrap();
-            assert_eq!(lost("refs"), vec![old.join(mine)]);
-            std::fs::remove_file(old.join(mine)).unwrap();
+        assert!(lost("refs").is_empty() && lost(weights).is_empty());
+        std::fs::write(old.join("refs/my_clip.wav"), "mine").unwrap();
+        assert_eq!(lost("refs"), vec![old.join("refs/my_clip.wav")]);
+        assert_eq!(lost("refs/my_clip.wav"), lost("refs"));
+        std::fs::remove_file(old.join("refs/my_clip.wav")).unwrap();
+        // What huggingface_hub keeps beside a model it downloaded is not the player's, beside the kit's own
+        for (model, lost_with_it) in [("Qwen--Qwen3-TTS-12Hz-1.7B-Base", 0), ("My--Voice", 3)] {
+            let model = format!("models/{model}");
+            for (rel, text) in [
+                ("model.safetensors", "the kit's"),
+                (".cache/huggingface/x.metadata", "x"),
+                (".gitattributes", "x"),
+                ("README.md", "x"),
+            ] {
+                let file = old.join(&model).join(rel);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, text).unwrap();
+            }
+            std::fs::create_dir_all(new.join(&model)).unwrap();
+            std::fs::write(new.join(&model).join("model.safetensors"), "the kit's").unwrap();
+            assert_eq!(lost(&model).len(), lost_with_it, "{:?}", lost(&model));
         }
         assert_eq!(lost("gone"), vec![old.join("gone")], "what cannot be read counts");
         #[cfg(unix)]
