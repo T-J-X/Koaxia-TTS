@@ -410,7 +410,7 @@ pub fn folder_facts(full: &str) -> FolderFacts {
         f.has_entries = std::fs::read_dir(p).is_ok_and(|mut d| d.next().is_some());
         f.admin_only_acl = sys::admin_only_acl(p);
         if !f.admin_only_acl {
-            f.links_inside = sys::links_inside(p, &["venv"]);
+            f.links_inside = sys::links_inside(p, &["venv", "python"]); // (those two are made again)
         }
     }
     f
@@ -498,6 +498,10 @@ pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::
             "removed {}: a link made while anyone could change the folder",
             link.display()
         ));
+    })
+    .map_err(|e| {
+        let what = "the install folder could not be locked for everyone but administrators";
+        io::Error::other(format!("{what} ({e}): close what uses it and run the install again"))
     })?;
     remove_open_code(p)?;
     turn_off_engines(p)?; // last, when nobody else can turn one on again

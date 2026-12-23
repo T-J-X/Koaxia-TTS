@@ -983,20 +983,24 @@ pub fn lock_folder(path: &Path) -> io::Result<()> {
 pub fn lock_tree(top: &Path, gone: &mut dyn FnMut(&Path)) -> io::Result<()> {
     for entry in std::fs::read_dir(top)? {
         let path = entry?.path();
-        let held = Held::open(&path, TO_SECURE, SHARE_ALL)?;
-        if held.leads_away()? {
+        let named = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", path.display()));
+        let held = match Held::open(&path, TO_SECURE, SHARE_ALL) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue, // gone since
+            held => held.map_err(named)?,
+        };
+        if held.leads_away().map_err(named)? {
             drop(held);
-            remove_user_file(&path)?;
+            remove_user_file(&path).map_err(named)?;
             gone(&path);
-        } else if held.is_folder()? {
-            held.secure(folder::INHERITED_FOLDER_SDDL)?;
+        } else if held.is_folder().map_err(named)? {
+            held.secure(folder::INHERITED_FOLDER_SDDL).map_err(named)?;
             drop(held);
             lock_tree(&path, gone)?;
-            if std::fs::read_dir(&path)?.next().is_none() {
-                remove_user_file(&path)?;
+            if std::fs::read_dir(&path).map_err(named)?.next().is_none() {
+                remove_user_file(&path).map_err(named)?;
             }
         } else {
-            held.secure(folder::INHERITED_FILE_SDDL)?;
+            held.secure(folder::INHERITED_FILE_SDDL).map_err(named)?;
         }
     }
     Ok(())
