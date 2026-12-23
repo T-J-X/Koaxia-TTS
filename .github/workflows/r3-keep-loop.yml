@@ -80,8 +80,9 @@ jobs:
           $ErrorActionPreference = 'Continue'
           $said = cargo test -p kafka_app_core --locked --lib an_earlier_folder_swapped 2>&1 | ForEach-Object { "$_" }
           $said | Select-Object -Last 25
-          if ($said -match 'error(\[|:) ' -and $said -notmatch 'test result: FAILED') { throw 'it does not compile' }
-          if (-not ($said -match 'test result: FAILED')) { throw 'the test passes with the old order too' }
+          $said = $said -join "`n"
+          if ($said -notmatch 'test result: ') { throw 'it does not compile' }
+          if ($said -notmatch 'test result: FAILED') { throw 'the test passes with the old order too' }
           cd ..
           git checkout -- app/core/src/win/install/steps.rs
           exit 0
