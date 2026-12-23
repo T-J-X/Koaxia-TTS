@@ -361,10 +361,10 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   or sheen on every page get rid of this". It was missed then and is in 0.13.5: the sweep across the window, the one on
   the version badge (window and tray) and those in the installer and download screens go. Still highlights on the glass
   stay. This replaces the baseline's one shared sheen.
-- **2026-12-23. The penthouse picture joins the app; the public page says Koaxia TTS.** Asked both, the owner said "yes
-  to both". The penthouse scene takes turns with the microphone scene on the Voice tab, in the build after 0.13.5. On
-  GitHub, the About text now says Koaxia TTS, and kits v1 to v8 are marked as pre-releases, so an old kit no longer
-  shows as Latest and the Stable channel stays empty until a stable release.
+- **2026-12-23. The penthouse picture joins the app; the public page is to say Koaxia TTS.** Asked both, the owner said
+  "yes to both". The penthouse scene takes turns with the microphone scene on the Voice tab, in the build after 0.13.5.
+  On GitHub, the About text changes to Koaxia TTS, and kits v1 to v8 become pre-releases, so an old kit no longer shows
+  as Latest. Not done yet: only the owner's own account can change these, so they do it by hand.
 
 ## Rulings between clusters
 
