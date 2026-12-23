@@ -483,7 +483,10 @@ pub fn model_switched(answer: &Answer) -> ModelAction {
         return ModelAction {
             ok: false,
             panel: None,
-            note: Some(Line::new("TTS server offline - click Start above first", Tone::Bad)),
+            note: Some(Line::new(
+                "TTS server offline - click Start at the bottom left first",
+                Tone::Bad,
+            )),
         };
     }
     if answer.ok() {
@@ -498,7 +501,7 @@ pub fn model_switched(answer: &Answer) -> ModelAction {
         panel,
         note: Some(Line::new(
             format!(
-                "Could not switch: {}. Try again in a moment; if it keeps failing, press Restart above.",
+                "Could not switch: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left.",
                 answer.error_text()
             ),
             Tone::Bad,
@@ -516,7 +519,10 @@ pub fn model_removed(answer: &Answer) -> ModelAction {
         return ModelAction {
             ok: false,
             panel: None,
-            note: Some(Line::new("TTS server offline - click Start above first", Tone::Bad)),
+            note: Some(Line::new(
+                "TTS server offline - click Start at the bottom left first",
+                Tone::Bad,
+            )),
         };
     }
     if answer.ok() {
@@ -740,11 +746,14 @@ pub fn stability_set(answer: &Answer, previous: Option<&Value>) -> SettingsChang
         return SettingsChange { ok: true, view, line };
     }
     let line = if !answer.answered() {
-        Line::new("The TTS server did not answer. Click Start above first.", Tone::Bad)
+        Line::new(
+            "The TTS server did not answer. Click Start at the bottom left first.",
+            Tone::Bad,
+        )
     } else {
         Line::new(
             format!(
-                "Not saved: {}. Try again in a moment; if it keeps failing, press Restart above.",
+                "Not saved: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left.",
                 answer.error_text()
             ),
             Tone::Bad,
@@ -796,7 +805,7 @@ pub fn vram_freed(answer: &Answer) -> Line {
     } else {
         Line::new(
             format!(
-                "Could not free VRAM: {}. Try again in a moment; if it keeps failing, press Restart above.",
+                "Could not free VRAM: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left.",
                 answer.error_text()
             ),
             Tone::Bad,
@@ -1133,7 +1142,7 @@ impl HfSearch {
         let (failed, failed_tip) = if !answer.answered() {
             (
                 Line::new(
-                    "The TTS server did not answer. Click Start above first, then search again.",
+                    "The TTS server did not answer. Click Start at the bottom left first, then search again.",
                     Tone::Bad,
                 ),
                 String::new(),
@@ -1210,7 +1219,10 @@ impl HfSearch {
                 Tone::Warn,
             )
         } else if !answer.answered() {
-            Line::new("The TTS server did not answer. Click Start above first.", Tone::Bad)
+            Line::new(
+                "The TTS server did not answer. Click Start at the bottom left first.",
+                Tone::Bad,
+            )
         } else {
             Line::new(format!("Download failed: {}", answer.error_text()), Tone::Bad)
         };
@@ -1333,11 +1345,14 @@ pub fn hf_used(answer: &Answer) -> Line {
             Line::new("Switching models. Piper speaks while the new one loads.", Tone::Ok)
         }
     } else if !answer.answered() {
-        Line::new("The TTS server did not answer. Click Start above first.", Tone::Bad)
+        Line::new(
+            "The TTS server did not answer. Click Start at the bottom left first.",
+            Tone::Bad,
+        )
     } else {
         Line::new(
             format!(
-                "Could not switch: {}. Try again in a moment; if it keeps failing, press Restart above.",
+                "Could not switch: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left.",
                 answer.error_text()
             ),
             Tone::Bad,

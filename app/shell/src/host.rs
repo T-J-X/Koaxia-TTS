@@ -443,7 +443,7 @@ pub fn setup<R: Runtime>(
             log(&format!("the quit flag could not be removed: {e}"));
         }
         let where_ = if life.minimized_start { " in the tray" } else { "" };
-        log(&format!("True Kafka TTS opened{where_} (pid {})", std::process::id()));
+        log(&format!("Koaxia TTS opened{where_} (pid {})", std::process::id()));
     }
     start_poll(&handle);
     rest::start(&handle);

@@ -13,11 +13,11 @@
   },
   "piper": {
    "health": {"state": "error", "error": "CUDA out of memory while loading Qwen3-TTS; starting it again in 40 s", "backend": "qwen3-tts", "model_id": "qwen-1.7b", "model_name": "Qwen3-TTS 1.7B", "downloading_model": null, "sample_rate": 24000, "voice": "piper", "piper": {"state": "ready", "error": null}, "lines_by_voice": {"qwen": 0, "piper": 9}, "last_line": null, "consistency": "balanced", "seed": 1234, "idle_unload_minutes": 30},
-   "status": {"cache_hits": 0, "colour": "amber", "greeting": "Hi there, take your time, relax, and the TTS server will be on in about 1 minute.", "online": true, "piper_lines": "9", "qwen_lines": "0", "server_button": "Restart", "speaker": {"colour": "amber", "engine": "Piper CPU"}, "state": "error", "state_line": "Kafka Piper CPU Backup Active", "stats_line": "Qwen 0  ·  Piper 9", "tray_tip": "TTS server on the Piper backup"}
+   "status": {"cache_hits": 0, "colour": "amber", "greeting": "Hi there, my real voice stopped, so my Piper voice is covering. It tries again in about 1 minute.", "online": true, "piper_lines": "9", "qwen_lines": "0", "server_button": "Restart", "speaker": {"colour": "amber", "engine": "Piper CPU"}, "state": "error", "state_line": "Kafka Piper CPU Backup Active", "stats_line": "Qwen 0  ·  Piper 9", "tray_tip": "TTS server on the Piper backup"}
   },
   "offline": {
    "health": null,
-   "status": {"cache_hits": 0, "colour": "red", "greeting": "Hi there, the TTS server is not running yet. Click Start above or wait a moment for it to warm up.", "online": false, "piper_lines": "0", "qwen_lines": "0", "server_button": "Start", "speaker": {"colour": "red", "engine": "Backup voice"}, "state": "offline", "state_line": "TTS server offline (port 41729)", "stats_line": "Qwen 0  ·  Piper 0", "tray_tip": "TTS server offline"}
+   "status": {"cache_hits": 0, "colour": "red", "greeting": "Hi there, the TTS server is not running yet. Click Start at the bottom left, or wait a moment for it to warm up.", "online": false, "piper_lines": "0", "qwen_lines": "0", "server_button": "Start", "speaker": {"colour": "red", "engine": "Backup voice"}, "state": "offline", "state_line": "TTS server offline (port 41729)", "stats_line": "Qwen 0  ·  Piper 0", "tray_tip": "TTS server offline"}
   }
  }
 }

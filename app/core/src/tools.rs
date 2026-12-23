@@ -142,7 +142,7 @@ pub fn tool_launch(
 
 /// Notepad on the lexicon (`found`: the first of [`lexicon_candidates`] that exists).
 pub fn lexicon_launch(found: Option<PathBuf>, system_root: &Path) -> Result<Launch, String> {
-    let file = found.ok_or("lexicon.txt is not in the install folder's server folder")?;
+    let file = found.ok_or("lexicon.txt is missing: install Koaxia TTS again")?;
     Ok(Launch {
         program: system_program(system_root, &["System32", "notepad.exe"]),
         args: vec![file.to_string_lossy().into_owned()],
@@ -281,7 +281,7 @@ mod tests {
         assert_eq!(launch.args, [lex.to_string_lossy()]);
         assert_eq!(
             lexicon_launch(None, &root()).unwrap_err(),
-            "lexicon.txt is not in the install folder's server folder"
+            "lexicon.txt is missing: install Koaxia TTS again"
         );
     }
 }

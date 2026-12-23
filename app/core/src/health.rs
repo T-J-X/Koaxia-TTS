@@ -267,12 +267,13 @@ pub fn clean_player_name(raw: &str) -> String {
 pub struct BridgeSummary {
     /// "WoW: waiting", or "WoW: voice loaded" once the bridge was loaded into WoW.
     pub wow: String,
-    /// "Last: none yet", or "Last: Kafka (12:34)" / "Last: Backup (12:34)" (the log's UTC time).
+    /// "Last: none yet", or "Last: Kafka (12:34 UTC)" / "Last: Backup (12:34 UTC)" (the log's time).
     pub last: String,
 }
 
-/// How many of the log's last lines are read (`Get-Content -Tail 80`).
-pub const BRIDGE_LOG_TAIL: usize = 80;
+/// How many of the log's last lines count: all of the 64 KB that are read. WoW's voice logs that it was loaded once,
+/// when WoW starts, so with the PowerShell window's 80 lines a busy chat soon read as "WoW: waiting".
+pub const BRIDGE_LOG_TAIL: usize = 10_000;
 
 /// `Read-BridgeSummary` over the bridge log's lines (oldest first; only the last [`BRIDGE_LOG_TAIL`] count).
 pub fn bridge_summary(lines: &[&str]) -> BridgeSummary {
@@ -288,7 +289,7 @@ pub fn bridge_summary(lines: &[&str]) -> BridgeSummary {
             } else {
                 "Kafka"
             };
-            last = Some(format!("Last: {who} ({time})"));
+            last = Some(format!("Last: {who} ({time} UTC)"));
         }
         wow = wow || loaded_into_wow(&lower);
         if last.is_some() && wow {
@@ -301,7 +302,7 @@ pub fn bridge_summary(lines: &[&str]) -> BridgeSummary {
     }
 }
 
-/// Reads the bridge's log (`%LOCALAPPDATA%\KafkaTTS\bridge.log`): its last 64 KB are more than 80 lines.
+/// Reads the bridge's log (`%LOCALAPPDATA%\KafkaTTS\bridge.log`), its last 64 KB.
 /// No log (WoW never spoke) reads as waiting.
 pub fn read_bridge_summary(log: &std::path::Path) -> BridgeSummary {
     use std::io::{Read, Seek, SeekFrom};
@@ -389,7 +390,7 @@ pub fn eta_text(health: Option<&Value>) -> String {
 pub fn greeting(health: Option<&Value>, who: &str) -> String {
     let Some(h) = health else {
         return format!(
-            "Hi {who}, the TTS server is not running yet. Click Start above or wait a moment for it to warm up."
+            "Hi {who}, the TTS server is not running yet. Click Start at the bottom left, or wait a moment for it to warm up."
         );
     };
     let st = text(h.get("state"));
@@ -409,16 +410,28 @@ pub fn greeting(health: Option<&Value>, who: &str) -> String {
             "Hi {who}, my voice model is resting so your graphics card has its memory back. The next line wakes it; Piper says that one."
         );
     }
-    let err = match h.get("error").filter(|v| truthy(v)) {
-        Some(e) => text(Some(e)),
-        None => "warming up".into(),
+    // An error: the TTS server answered, so it runs, and its Piper voice covers unless that failed too. The error's
+    // own words are for the logs and the state line; this line is also read aloud.
+    let Some(err) = h.get("error").filter(|v| truthy(v)) else {
+        return format!("Hi {who}, take your time, relax, and the TTS server will be on in a few minutes.");
     };
-    if let Some(secs) = restart_seconds(&err) {
+    let piper = text(h.get("voice")).eq_ignore_ascii_case("piper");
+    if let Some(secs) = restart_seconds(&text(Some(err))) {
         let mins = secs.div_ceil(60).max(1);
         let unit = if mins == 1 { "minute" } else { "minutes" };
-        return format!("Hi {who}, take your time, relax, and the TTS server will be on in about {mins} {unit}.");
+        let what = if piper {
+            "my real voice stopped, so my Piper voice is covering"
+        } else {
+            "my voice stopped"
+        };
+        return format!("Hi {who}, {what}. It tries again in about {mins} {unit}.");
     }
-    format!("Hi {who}, the TTS server is not running yet. It needs attention ({err}).")
+    let what = if piper {
+        "my real voice could not load, so my Piper voice is covering"
+    } else {
+        "my voice could not load"
+    };
+    format!("Hi {who}, {what}. Click Restart at the bottom left to try again, or run Kafka Doctor on the Health tab.")
 }
 
 /// `Get-TrayTip`: the tray icon's tip (Windows takes at most 63 characters). It names the TTS server's state, not
@@ -535,7 +548,7 @@ mod tests {
         assert_eq!(s.tray_tip, "TTS server offline");
         assert_eq!(
             s.greeting,
-            "Hi Player, the TTS server is not running yet. Click Start above or wait a moment for it to warm up."
+            "Hi Player, the TTS server is not running yet. Click Start at the bottom left, or wait a moment for it to warm up."
         );
     }
 
@@ -640,7 +653,7 @@ mod tests {
         assert_eq!(s.stats_line, "Qwen 0  \u{b7}  Piper 9");
         assert_eq!(
             s.greeting,
-            "Hi Player, take your time, relax, and the TTS server will be on in about 1 minute."
+            "Hi Player, my real voice stopped, so my Piper voice is covering. It tries again in about 1 minute."
         );
     }
 
@@ -653,20 +666,20 @@ mod tests {
         assert_eq!(s.tray_tip, "TTS server has a problem");
         assert_eq!(
             s.greeting,
-            "Hi Player, the TTS server is not running yet. It needs attention (no GPU)."
+            "Hi Player, my voice could not load. Click Restart at the bottom left to try again, or run Kafka Doctor on the Health tab."
         );
 
         let s = status(json!({"state": "starting", "voice": "none"}));
         assert_eq!(s.state_line, "TTS server issue: warming up");
         assert_eq!(
             s.greeting,
-            "Hi Player, the TTS server is not running yet. It needs attention (warming up)."
+            "Hi Player, take your time, relax, and the TTS server will be on in a few minutes."
         );
 
         let s = status(json!({"error": "Starting It Again In 125s"}));
         assert_eq!(
             s.greeting,
-            "Hi Player, take your time, relax, and the TTS server will be on in about 3 minutes."
+            "Hi Player, my voice stopped. It tries again in about 3 minutes."
         );
     }
 
@@ -813,10 +826,10 @@ mod tests {
         ];
         let s = bridge_summary(&log);
         assert_eq!(s.wow, "WoW: voice loaded");
-        assert_eq!(s.last, "Last: Backup (09:14)");
+        assert_eq!(s.last, "Last: Backup (09:14 UTC)");
 
         let s = bridge_summary(&log[..2]);
-        assert_eq!(s.last, "Last: Kafka (09:00)");
+        assert_eq!(s.last, "Last: Kafka (09:00 UTC)");
 
         // Not a said line: no stamp, no space after "said", no closing quote, or "not said" with no quote.
         for line in [
@@ -830,7 +843,7 @@ mod tests {
         }
         assert_eq!(
             bridge_summary(&["09:00:05Z [1] SAID   \"x\" ok"]).last,
-            "Last: Kafka (09:00)"
+            "Last: Kafka (09:00 UTC)"
         );
         // The app's own speak mode loading the voice is not WoW, even from a folder named WoW.
         let app = "09:00:01Z [7] Kafka voice 0.12.2 loaded into D:\\WoW\\KafkaTTS\\True Kafka TTS.exe";
@@ -844,7 +857,7 @@ mod tests {
             "WoW: waiting"
         );
 
-        // Only the last 80 lines count.
+        // Only the last lines count, and a whole evening of chat is fewer: WoW logs "loaded into" once, at its start.
         let mut many = vec!["09:00:01Z [1] loaded into C:\\Games\\Wow.exe"];
         many.extend(std::iter::repeat_n("09:00:02Z [1] filler", BRIDGE_LOG_TAIL));
         assert_eq!(bridge_summary(&many).wow, "WoW: waiting");
@@ -868,7 +881,7 @@ mod tests {
             s,
             BridgeSummary {
                 wow: "WoW: waiting".into(),
-                last: "Last: Kafka (21:47)".into()
+                last: "Last: Kafka (21:47 UTC)".into()
             }
         );
         std::fs::remove_dir_all(&dir).unwrap();
