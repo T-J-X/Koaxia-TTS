@@ -215,6 +215,8 @@ try {
     $psSig = Get-AuthenticodeSignature -LiteralPath (Join-Path $newDir 'common.ps1')
     Check 'the scripts are signed and Valid' ("$($psSig.Status)" -eq 'Valid') "$($psSig.Status)"
     Check 'HKLM InstallDir is the new folder' ((Get-RegValue $SettingsKey 'InstallDir') -eq $newDir) (Get-RegValue $SettingsKey 'InstallDir')
+    $who = Invoke-Step @('playing-user')
+    Check 'who plays is who Get-PlayingUser says' ($who -ieq "exit 0: result=$(Get-PlayingUser)") "$who, not $(Get-PlayingUser)"
     Check 'HKLM ServerPythonw is the new venv' ((Get-RegValue $SettingsKey 'ServerPythonw') -ieq (Join-Path $newDir 'venv\Scripts\pythonw.exe'))
     Check "the voice's token is made, starting the new start-server.cmd" ((Get-RegValue $token 'StartCommand') -like "*$newDir\start-server.cmd*") (Get-RegValue $token 'StartCommand')
     Check "the player's name is kept" ((Get-RegValue $hkcu 'PlayerName') -eq 'Migration Test')

@@ -722,10 +722,33 @@ fn item_linked(p: &Path) -> bool {
     sys::is_link(p) || (p.is_dir() && !sys::links_inside(p, &[]).is_empty())
 }
 
+/// `Copy-FolderWhole`: a folder copied to another drive with everything in it, or an error (the caller deletes `from`
+/// next). robocopy's exit code alone does not say so: one that is ended part way (Task Manager) gives 1, as a finished copy
+/// does, and the file it was at has its whole size already. So it runs twice, and only a second run that found nothing left
+/// to copy (0) counts. `/XJ`: a junction made meanwhile is left out, and then missed below.
+fn copy_whole(from: &Path, to: &Path) -> io::Result<()> {
+    let (src, dst) = (from.display().to_string(), to.display().to_string());
+    let how = "/E /XJ /COPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP";
+    let args: Vec<&str> = [src.as_str(), dst.as_str()].into_iter().chain(how.split(' ')).collect();
+    let mut code = 0;
+    for _ in 0..2 {
+        code = python::capture(&sys::system32("robocopy.exe"), &args).0;
+        if !(0..8).contains(&code) {
+            return Err(io::Error::other(format!(
+                "robocopy stopped (exit code {code}): is the disk full?"
+            )));
+        }
+    }
+    if code != 0 || sys::tree_sizes(from) != sys::tree_sizes(to) {
+        return Err(io::Error::other("the copy was stopped part way"));
+    }
+    Ok(())
+}
+
 /// `Move-KitItem`: one file or folder of an earlier install into this one: renamed on the same drive (a link moves as
-/// a link, never followed). To another drive it is copied under another name first (robocopy, junctions left out) and
-/// gets its own only when all of it is there, then the old one goes: a move cut short (a full disk, the PC switched off)
-/// leaves the old one whole, and nothing that passes for the new one. Never throws: false when it did not move.
+/// a link, never followed). To another drive it is copied under another name first ([`copy_whole`]) and gets its own only
+/// when all of it is there, then the old one goes: a move cut short (a full disk, the PC switched off) leaves the old one
+/// whole, and nothing that passes for the new one. Never throws: false when it did not move.
 fn move_item(item: &Path, target: &Path) -> bool {
     let r = (|| -> io::Result<()> {
         if let Some(parent) = target.parent() {
@@ -742,32 +765,16 @@ fn move_item(item: &Path, target: &Path) -> bool {
         let part = PathBuf::from(format!("{}.moving", target.display()));
         sys::remove_tree(&part)?;
         if item.is_dir() {
-            let (src, dst) = (item.display().to_string(), part.display().to_string());
-            let args = [
-                "/E",
-                "/XJ",
-                "/COPY:DAT",
-                "/R:1",
-                "/W:1",
-                "/NFL",
-                "/NDL",
-                "/NJH",
-                "/NJS",
-                "/NP",
-            ];
-            let all: Vec<&str> = [src.as_str(), dst.as_str()].into_iter().chain(args).collect();
-            let (code, _) = python::capture(&sys::system32("robocopy.exe"), &all);
-            if !(0..8).contains(&code) || sys::tree_sizes(item) != sys::tree_sizes(&part) {
+            if let Err(why) = copy_whole(item, &part) {
                 let _ = sys::remove_tree(&part);
-                return Err(io::Error::other(format!(
-                    "robocopy stopped (exit code {code}): is the disk full?"
-                )));
+                return Err(why);
             }
         } else {
             sys::copy_file(item, &part)?;
         }
         std::fs::rename(&part, target)?;
-        sys::remove_tree(item)
+        let _ = sys::remove_tree(item); // what is in use there stays until the old folder goes
+        Ok(())
     })();
     match r {
         Ok(()) => true,
@@ -1065,8 +1072,8 @@ pub fn take_over(install_dir: &str, earlier: &[String]) -> io::Result<Vec<String
     Ok(task_dirs)
 }
 
-/// Its second step: every kit shortcut, the quit flag and the restarts record go, then the earlier kits' code in the
-/// install folder.
+/// Its second step: every kit shortcut but `entry` (the new app's, in the Start menu already), the quit flag and the
+/// restarts record go, then the earlier kits' code in the install folder.
 pub fn clean(
     install_dir: &str,
     user: &str,
@@ -1176,6 +1183,62 @@ mod tests {
         assert!(!dir.join(r"server\kafkatts").exists());
         remove_open_code(&dir.join("nothing here")).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The move to another drive deletes what it copied. Ended part way, robocopy says what it says after a whole copy.
+    #[test]
+    fn a_copy_that_was_ended_part_way_does_not_count() {
+        use crate::win::process;
+        use std::io::Write as _;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let root = std::env::temp_dir().join(format!("kafka-copy-whole-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (from, to) = (root.join("from"), root.join("to"));
+        let weights = r"sub\weights.bin";
+        std::fs::create_dir_all(from.join("sub")).unwrap();
+        std::fs::write(from.join("config.json"), "{}").unwrap();
+        // 512 MB, not zeros: long enough on its way to be ended in the middle
+        let mut x = 7u32;
+        let mut some = || {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            x.to_le_bytes()
+        };
+        let block: Vec<u8> = (0..(4 << 20)).flat_map(|_| some()).collect();
+        let mut file = std::fs::File::create(from.join(weights)).unwrap();
+        for _ in 0..32 {
+            file.write_all(&block).unwrap();
+        }
+        drop(file);
+        // Too fast for that once: again
+        let ended = (0..5).any(|_| {
+            let _ = std::fs::remove_dir_all(&to);
+            let done = AtomicBool::new(false);
+            std::thread::scope(|s| {
+                let ender = s.spawn(|| {
+                    while !done.load(Ordering::Relaxed) {
+                        let copying = to.join(weights).exists();
+                        let robocopy = |p: &process::ProcessEntry| p.name.eq_ignore_ascii_case("robocopy.exe");
+                        if copying && let Some(p) = process::list().into_iter().find(robocopy) {
+                            return process::terminate(p.pid);
+                        }
+                    }
+                    false
+                });
+                let said = copy_whole(&from, &to);
+                done.store(true, Ordering::Relaxed);
+                let ended = ender.join().unwrap();
+                assert!(
+                    !ended || said.is_err(),
+                    "robocopy was ended, and its copy counts as whole"
+                );
+                ended
+            })
+        });
+        assert!(ended, "robocopy was never ended part way");
+        let _ = std::fs::remove_dir_all(&to);
+        copy_whole(&from, &to).unwrap();
+        assert!(std::fs::read(from.join(weights)).unwrap() == std::fs::read(to.join(weights)).unwrap());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
