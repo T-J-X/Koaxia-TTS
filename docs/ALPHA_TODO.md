@@ -28,6 +28,10 @@ over this file.
 - **The tools and the app give a next step that works** (#115). Kafka Doctor's report holds the address to send it to, a
   second model download says to wait for the first, a failed download shows only at its own model and says when the drive
   is full, Simulate WoW says which voice spoke, and the Setup Guide says where to paste the install line.
+- **The installer in the exe keeps what is not the kit's** (#118), by the rules the PowerShell installer has since #106:
+  the player's own files and another program's stay, are set aside or come along, and are named. A stop at any moment
+  leaves whole files, and the next install finishes the work. It stays switched off.
+- **Its Start menu entry is whole at every moment** (#117): a stop no longer leaves one that opens nothing.
 
 It needs the owner's OK for that release, and every check green on the exact commit released. What Alpha 0.13.6 brought
 is in this file's history (5447634) and in the pull requests #99 to #111.
