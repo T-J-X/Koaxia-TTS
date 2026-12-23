@@ -240,6 +240,13 @@ try {
     Remove-MarkedFolder (Join-Path $root 'Anybody\Link') $KitMarks
     Remove-MarkedFolder $sits $KitMarks
     Check 'Remove-MarkedFolder: all of it goes, and of a link only the link' (-not (Test-Path -LiteralPath $sits) -and -not (Test-Path -LiteralPath (Join-Path $root 'Anybody\Link')) -and (Get-Text (Join-Path $far 'one.txt')) -eq 'far away')
+    New-Kit $sits
+    $lib = Join-Path $sits 'venv\Lib\torch.pyd'
+    Write-Stub $lib 'in use'
+    $held = [IO.File]::Open($lib, 'Open', 'Read', 'None')
+    try { Remove-MarkedFolder (Join-Path $sits 'venv') '.kafka-ok'; $threw = '' } catch { $threw = "$_" } finally { $held.Dispose() }
+    Check "with a file of an environment in use the rest of it goes: it is no whole one then, and still known as the kit's" ($threw -match 'Lib is still in use' -and (Test-Path -LiteralPath $lib) -and
+        -not (Test-Path -LiteralPath (Join-Path $sits 'venv\Scripts')) -and -not (Test-Path -LiteralPath (Join-Path $sits 'venv\pyvenv.cfg')) -and (Test-KitsVenv $sits)) $threw
     # An uninstall deletes in an earlier folder only while nobody can put another in its place
     $in = Join-Path $root 'Anybody\Locked'
     New-Item -ItemType Directory -Force -Path (Split-Path $in) | Out-Null
