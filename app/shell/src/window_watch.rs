@@ -44,6 +44,7 @@ static NOW: Mutex<Option<Arc<Making>>> = Mutex::new(None);
 /// own: making the window can hold up every other.
 pub fn begun<R: Runtime>(app: &AppHandle<R>) {
     let making = Arc::new(Making::default());
+    over(); // (of an earlier window, which this one takes the place of)
     *host::lock(&NOW) = Some(making.clone());
     let app = app.clone();
     let spawned = std::thread::Builder::new().name("window-watch".into()).spawn(move || {
