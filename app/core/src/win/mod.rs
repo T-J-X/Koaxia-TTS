@@ -1,12 +1,11 @@
 //! Windows-only calls, each in its own file: the app's settings in the registry and the speak mode (C3); the
 //! mutex and events, the Job Object, processes and the tray balloon (C2); the voice checks (WinVerifyTrust, the
-//! certificate stores, SAPI's voice list) and where WoW is (C4); the update check's HTTPS request (C6); the
-//! window's page suspended at rest (C2); the supervisor's Hugging Face downloads and hardware readout (R1); the
-//! named pipe the supervisor serves and the app opens, and whose process is at the other end (R2).
+//! certificate stores, SAPI's voice list) and where WoW is (C4); the HTTPS requests of the update check (C6) and of
+//! the supervisor's Hugging Face downloads (R1); the window's page suspended at rest (C2); the supervisor's hardware
+//! readout (R1); the named pipe the supervisor serves and the app opens, and whose process is at the other end (R2).
 
 pub mod checks;
 pub mod hardware;
-pub mod http;
 pub mod install;
 pub mod instance;
 pub mod job;

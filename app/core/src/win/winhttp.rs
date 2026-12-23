@@ -1,30 +1,34 @@
-//! Hugging Face downloads through WinHTTP (the system's TLS and proxy): the Windows side of
-//! `server/hf_http.rs`.
+//! One `GET` through WinHTTP: Windows' own TLS, certificate store and proxy settings, and no TLS library in the exe.
+//! The update check reads GitHub's list of releases with it (`update.rs`), and the TTS server Hugging Face's search
+//! and files (`server/hf_http.rs`). Blocking; the caller runs it off the UI thread. Redirects are followed as WinHTTP
+//! does by default (never from HTTPS to plain HTTP).
 
-use std::ffi::c_void;
 use std::io::{self, Read};
-use std::time::Duration;
+use std::ptr::{null, null_mut};
+use std::time::{Duration, Instant};
 
-use windows::Win32::Networking::WinHttp::{
-    ERROR_WINHTTP_TIMEOUT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE,
-    WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle,
-    WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
-    WinHttpSendRequest, WinHttpSetTimeouts,
+use windows_sys::Win32::Networking::WinHttp::{
+    ERROR_WINHTTP_CANNOT_CONNECT, ERROR_WINHTTP_CONNECTION_ERROR, ERROR_WINHTTP_NAME_NOT_RESOLVED,
+    ERROR_WINHTTP_SECURE_FAILURE, ERROR_WINHTTP_TIMEOUT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER,
+    WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen,
+    WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+    WinHttpSetTimeouts,
 };
-use windows::core::{HRESULT, HSTRING, PCWSTR};
 
-use crate::server::hf_http::{HttpError, Response, USER_AGENT, parse_url, reason_phrase};
+use super::wide;
+use crate::server::hf_http::Url;
 
 /// A WinHTTP handle, closed when dropped.
-struct Handle(*mut c_void);
+struct Handle(*mut core::ffi::c_void);
 
 // SAFETY: WinHTTP handles may be used from any thread; each is used by one thread at a time here.
 unsafe impl Send for Handle {}
 
 impl Handle {
-    fn new(raw: *mut c_void) -> Result<Handle, HttpError> {
+    fn new(raw: *mut core::ffi::c_void, what: &str) -> io::Result<Handle> {
         if raw.is_null() {
-            Err(last_error())
+            Err(last_error(what))
         } else {
             Ok(Handle(raw))
         }
@@ -34,111 +38,167 @@ impl Handle {
 impl Drop for Handle {
     fn drop(&mut self) {
         // SAFETY: the handle is open and owned by this value alone.
-        let _ = unsafe { WinHttpCloseHandle(self.0) };
+        unsafe { WinHttpCloseHandle(self.0) };
     }
 }
 
-fn last_error() -> HttpError {
-    win_error(&windows::core::Error::from_thread())
-}
-
-fn win_error(err: &windows::core::Error) -> HttpError {
-    if err.code() == HRESULT::from_win32(ERROR_WINHTTP_TIMEOUT) {
-        return HttpError::Timeout;
-    }
-    let code = err.code().0 as u32 & 0xFFFF;
-    let message = err.message();
-    if message.trim().is_empty() {
-        HttpError::Connect(format!("WinHTTP error {code}"))
-    } else {
-        HttpError::Connect(format!("WinHTTP error {code}: {}", message.trim()))
-    }
-}
-
-/// The body: the request handle, with its connection and session (dropped in this order).
-struct Body {
+/// An answer: its status (after redirects), and its body, read as it arrives.
+pub(crate) struct Reply {
+    pub status: u16,
+    // Closed in this order: the request, then its connection, then the session.
     request: Handle,
     _connect: Handle,
     _session: Handle,
 }
 
-impl Read for Body {
+impl Read for Reply {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let len = u32::try_from(buf.len()).unwrap_or(u32::MAX);
         let mut read: u32 = 0;
         // SAFETY: WinHTTP writes at most `len` bytes into `buf`, which outlives the call.
-        unsafe { WinHttpReadData(self.request.0, buf.as_mut_ptr().cast(), len, &mut read) }.map_err(|err| {
-            match win_error(&err) {
-                HttpError::Timeout => io::Error::new(io::ErrorKind::TimedOut, "timed out"),
-                other => io::Error::other(other.to_string()),
-            }
-        })?;
+        if unsafe { WinHttpReadData(self.request.0, buf.as_mut_ptr().cast(), len, &mut read) } == 0 {
+            return Err(last_error("reading the answer"));
+        }
         Ok(read as usize)
     }
 }
 
-pub fn get(url: &str, timeout: Duration) -> Result<Response, HttpError> {
-    let u = parse_url(url)?;
-    let agent = HSTRING::from(USER_AGENT);
-    // SAFETY: the strings outlive the calls; each handle is checked and closed by `Handle`.
-    unsafe {
-        let mut session = WinHttpOpen(
-            &agent,
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            0,
-        );
-        if session.is_null() {
-            // Before Windows 8.1: the proxy from `netsh winhttp`.
-            session = WinHttpOpen(
-                &agent,
-                WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                PCWSTR::null(),
-                PCWSTR::null(),
-                0,
-            );
+impl Reply {
+    /// The whole body: an error when it is longer than `max_bytes` or still going at `deadline`.
+    pub fn read_all(mut self, max_bytes: usize, deadline: Instant) -> io::Result<Vec<u8>> {
+        let mut body = Vec::new();
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            if Instant::now() > deadline {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "the answer took too long"));
+            }
+            match self.read(&mut buf)? {
+                0 => return Ok(body),
+                n if body.len() + n > max_bytes => {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "the answer is too long"));
+                }
+                n => body.extend_from_slice(&buf[..n]),
+            }
         }
-        let session = Handle::new(session)?;
-        let ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
-        WinHttpSetTimeouts(session.0, ms, ms, ms, ms).map_err(|e| win_error(&e))?;
-        let connect = Handle::new(WinHttpConnect(session.0, &HSTRING::from(u.host.as_str()), u.port, 0))?;
-        let flags = if u.secure {
-            WINHTTP_FLAG_SECURE
-        } else {
-            WINHTTP_OPEN_REQUEST_FLAGS(0)
-        };
-        let request = Handle::new(WinHttpOpenRequest(
-            connect.0,
-            &HSTRING::from("GET"),
-            &HSTRING::from(u.target.as_str()),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            std::ptr::null(),
-            flags,
-        ))?;
-        WinHttpSendRequest(request.0, None, None, 0, 0, 0).map_err(|e| win_error(&e))?;
-        WinHttpReceiveResponse(request.0, std::ptr::null_mut()).map_err(|e| win_error(&e))?;
+    }
+}
+
+/// `GET url` with `user_agent` and `headers` (each `Name: value`). Each of WinHTTP's phases (finding the host,
+/// connecting, sending, and every read) may take `timeout`; an error of that is of the kind `TimedOut`.
+pub(crate) fn get(url: &Url, user_agent: &str, headers: &[&str], timeout: Duration) -> io::Result<Reply> {
+    let ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
+    let (agent, host, target, verb) = (wide(user_agent), wide(&url.host), wide(&url.target), wide("GET"));
+    // SAFETY: every string outlives the calls that read it; each handle is checked, and closed by its `Handle`.
+    unsafe {
+        // The system's proxy settings (Windows 8.1 and later), else WinHTTP's own (netsh winhttp).
+        let mut raw = WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0);
+        if raw.is_null() {
+            raw = WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, null(), null(), 0);
+        }
+        let session = Handle::new(raw, "opening WinHTTP")?;
+        if WinHttpSetTimeouts(session.0, ms, ms, ms, ms) == 0 {
+            return Err(last_error("setting the timeouts"));
+        }
+        let connect = Handle::new(WinHttpConnect(session.0, host.as_ptr(), url.port, 0), "connecting")?;
+        let flags = if url.secure { WINHTTP_FLAG_SECURE } else { 0 };
+        let request = Handle::new(
+            WinHttpOpenRequest(connect.0, verb.as_ptr(), target.as_ptr(), null(), null(), null(), flags),
+            "opening the request",
+        )?;
+        for header in headers {
+            if WinHttpAddRequestHeaders(request.0, wide(header).as_ptr(), u32::MAX, WINHTTP_ADDREQ_FLAG_ADD) == 0 {
+                return Err(last_error("adding a header"));
+            }
+        }
+        if WinHttpSendRequest(request.0, null(), 0, null(), 0, 0, 0) == 0 {
+            return Err(last_error("sending the request"));
+        }
+        if WinHttpReceiveResponse(request.0, null_mut()) == 0 {
+            return Err(last_error("reading the answer"));
+        }
         let mut status: u32 = 0;
         let mut size = size_of::<u32>() as u32;
-        WinHttpQueryHeaders(
+        if WinHttpQueryHeaders(
             request.0,
             WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            PCWSTR::null(),
-            Some((&raw mut status).cast()),
+            null(),
+            (&raw mut status).cast(),
             &mut size,
-            std::ptr::null_mut(),
-        )
-        .map_err(|e| win_error(&e))?;
-        let status = u16::try_from(status).map_err(|_| HttpError::Protocol(format!("bad status {status}")))?;
-        Ok(Response {
-            status,
-            reason: reason_phrase(status).to_string(),
-            body: Box::new(Body {
-                request,
-                _connect: connect,
-                _session: session,
-            }),
+            null_mut(),
+        ) == 0
+        {
+            return Err(last_error("reading the status"));
+        }
+        Ok(Reply {
+            status: u16::try_from(status).unwrap_or(0),
+            request,
+            _connect: connect,
+            _session: session,
         })
+    }
+}
+
+/// The last WinHTTP error, in words for the common ones (Windows' own message table does not know them).
+fn last_error(what: &str) -> io::Error {
+    let err = io::Error::last_os_error();
+    let words = match err.raw_os_error().map(|code| code as u32) {
+        Some(ERROR_WINHTTP_TIMEOUT) => return io::Error::new(io::ErrorKind::TimedOut, format!("{what}: timed out")),
+        Some(ERROR_WINHTTP_NAME_NOT_RESOLVED) => "the name could not be resolved (offline?)",
+        Some(ERROR_WINHTTP_CANNOT_CONNECT | ERROR_WINHTTP_CONNECTION_ERROR) => "the connection failed",
+        Some(ERROR_WINHTTP_SECURE_FAILURE) => "the secure connection failed (certificate or TLS)",
+        _ => return io::Error::new(err.kind(), format!("{what}: {err}")),
+    };
+    io::Error::new(err.kind(), format!("{what}: {words}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::server::hf_http::parse_url;
+
+    /// The real thing, on Windows CI: GitHub's releases list over WinHTTP, or GitHub's own refusal when the
+    /// runner's address is rate limited (403 or 429): either way TLS, the proxy and the request work.
+    #[test]
+    fn githubs_releases_list_is_read() {
+        let (status, body) = crate::update::get_releases().expect("api.github.com answers");
+        assert!(matches!(status, 200 | 403 | 429), "status {status}");
+        if status == 200 {
+            let list = crate::update::read_releases(status, &body).unwrap();
+            assert!(list.as_array().is_some_and(|l| !l.is_empty()), "no releases");
+        }
+    }
+
+    #[test]
+    fn a_name_that_does_not_resolve_is_an_error_not_a_hang() {
+        let started = Instant::now();
+        let url = parse_url("https://no-such-host.invalid/").unwrap();
+        let err = get(&url, "True-Kafka-TTS-App", &[], Duration::from_secs(5))
+            .err()
+            .unwrap();
+        assert!(started.elapsed() < Duration::from_secs(40), "{err}");
+    }
+
+    #[test]
+    fn a_body_has_a_limit_and_a_deadline() {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = parse_url(&format!("http://{}/x", listener.local_addr().unwrap())).unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let _ = stream.read(&mut [0u8; 2048]);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3000\r\nConnection: close\r\n\r\n");
+                let _ = stream.write_all(&[7u8; 3000]);
+            }
+        });
+        let ask = || get(&url, "test", &["Accept: */*"], Duration::from_secs(5)).unwrap();
+        let soon = Instant::now() + Duration::from_secs(5);
+        assert_eq!(ask().read_all(3000, soon).unwrap(), [7u8; 3000]);
+        assert_eq!(
+            ask().read_all(2999, soon).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        let past = Instant::now() - Duration::from_millis(1);
+        assert_eq!(ask().read_all(3000, past).unwrap_err().kind(), io::ErrorKind::TimedOut);
     }
 }
