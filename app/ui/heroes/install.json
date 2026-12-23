@@ -5,6 +5,7 @@
  "mask": "kafka_hero_lace_walk_mask.png",
  "size": [1920, 1080],
  "focus": [0.7, 0.15],
+ "box": [954, 58, 1674, 1080],
  "threads": [
   {
    "id": "install-1",

@@ -1,4 +1,4 @@
-// The Health tab: the three ways a line gets spoken (the live one raised, with its ACTIVE word, from the status the
+// The Health tab: the three ways a line gets spoken (the live one a clear glass card with its Active word, from the status the
 // frame polls), the six checks of this PC's Windows voice (voice_checks: each a tick or an exclamation mark, a word
 // for a screen reader, and what was found), the path a chat line takes with the server's real port, and the four
 // tools (run_tool: Kafka Doctor, the voice console, the logs folder, Simulate WoW).
@@ -8,18 +8,18 @@
 // words are the WPF app's (helper-ui.ps1, PanelTools, Update-PcHealthChecks).
 
 import { errorText } from '../api.js';
+import { hint } from './hint.js';
 
 export const id = 'health';
 export const title = 'Health';
 
-// The voices, each keyed to the state colour that means it speaks (Update-LiveStatus): the cards are also the key
-// to the rings round Kafka.
+// The voices, each keyed to the state colour that means it speaks (Update-LiveStatus).
 const TIERS = [
   // The GPU voice names the model the server has (engines are data: docs/PHASE2_DECISIONS.md, 14 Dec) and the
   // card the frame's readout reads (DXGI); while either is unknown it says so plainly.
-  { key: 'qwen', colour: 'green', title: "Kafka's voice (GPU)", text: "Kafka's neural voice on the GPU. Blue-violet ring.", model: true },
-  { key: 'piper', colour: 'amber', title: 'Piper voice (CPU)', text: 'Piper speaks while Kafka warms up. Amber ring.' },
-  { key: 'wake', colour: 'red', title: 'Auto-wake', text: 'The Windows backup voice speaks while the TTS server wakes. Red ring.' },
+  { key: 'qwen', colour: 'green', title: 'Kafka (GPU)', text: "Kafka's neural voice on the GPU.", model: true },
+  { key: 'piper', colour: 'amber', title: 'Piper (CPU)', text: 'Speaks while Kafka warms up.' },
+  { key: 'wake', colour: 'red', title: 'Auto-wake', text: 'The Windows backup voice speaks while the TTS server wakes.' },
 ];
 
 // The rows before the first answer (the WPF window's first words).
@@ -83,7 +83,7 @@ export function mount(panel, frameApi) {
   el.tiers = TIERS.map((tier) => make('li', { class: 'tier', dataTier: tier.key, ariaLabelledby: `tier-${tier.key}-title` },
     make('div', { class: 'tier-top' },
       make('span', { class: 'tier-dot', ariaHidden: 'true' }),
-      make('h3', { class: 'tier-title', id: `tier-${tier.key}-title`, text: tier.title }),
+      make('h4', { class: 'tier-title', id: `tier-${tier.key}-title`, text: tier.title }),
       make('span', { class: 'tier-tag', text: 'Active', hidden: true })),
     make('p', { class: 'k-meta tier-text', text: tier.text })));
 
@@ -98,17 +98,23 @@ export function mount(panel, frameApi) {
     return row;
   });
   el.list = make('ul', { class: 'checks', ariaLabelledby: 'health-title', ariaBusy: 'true' }, ...el.rows);
+  // The tick beside "All 6 checks passed" (the words carry the result; it shows only then).
+  el.allOk = mark();
+  el.allOk.querySelector('path').setAttribute('d', MARKS.ok);
+  el.allOk.classList.add('summary-mark');
   el.pipeline = make('p', { class: 'k-meta pipeline', id: 'pipeline', text: pipeline(41729) });
 
   el.tools = TOOLS.map((t) => make('button', { type: 'button', class: `btn ${t.kind} tool-btn`, dataTool: t.tool, title: t.tip, text: t.label }));
 
   panel.append(
     make('h2', { class: 'k-title health-title', text: 'Bridge and health' }),
-    make('ul', { class: 'tiers', ariaLabel: 'The three voices' }, ...el.tiers),
+    make('section', { class: 'health-voices', ariaLabelledby: 'health-voices-title' },
+      make('h3', { class: 'health-sub', id: 'health-voices-title', text: 'Which voice is speaking' }),
+      make('ul', { class: 'tiers', ariaLabelledby: 'health-voices-title' }, ...el.tiers)),
     make('section', { class: 'health-card', ariaLabelledby: 'health-title' },
       make('div', { class: 'health-head' },
-        make('h3', { class: 'tier-title', id: 'health-title', text: 'Windows voice health' }),
-        el.summary),
+        make('h3', { class: 'health-sub', id: 'health-title', text: 'Windows voice health' }),
+        el.allOk, el.summary),
       el.list,
       el.pipeline),
     make('div', { class: 'tools', role: 'group', ariaLabel: 'Tools' }, ...el.tools),
@@ -138,6 +144,7 @@ export function mount(panel, frameApi) {
 export function show() {
   if (!open) {
     open = true;
+    showModel();   // (its text is measured while the tab is open)
     check();
   }
 }
@@ -178,7 +185,9 @@ function showModel() {
     if (!tier.model) return;
     const voice = model || "Kafka's neural voice";
     const card = gpuName || 'the GPU';
-    setText(el.tiers[i].querySelector('.tier-text'), `${voice} on ${card}. Blue-violet ring.`);
+    const text = el.tiers[i].querySelector('.tier-text');
+    setText(text, `${voice} on ${card}`);
+    if (open) hint(text);   // a very long GPU name is cut after three lines
   });
 }
 
@@ -197,6 +206,7 @@ async function check() {
     } catch (err) {
       setText(el.summary, `The checks did not run: ${errorText(err)}`);
       el.summary.className = 'k-meta health-summary tone-warn';
+      hint(el.summary);
       // Nothing of the last run stays: no tick, no detail, no hint.
       for (const row of el.rows) {
         row.dataset.level = 'none';
@@ -205,6 +215,7 @@ async function check() {
         setText(row.querySelector('.check-detail'), '');
         setText(row.querySelector('.check-fix'), '');
         delete row.dataset.tip;
+        row.removeAttribute('tabindex');
       }
     } finally {
       el.list.setAttribute('aria-busy', 'false');
@@ -235,15 +246,26 @@ function showChecks({ checks, summary, pipeline: line }) {
     setText(row.querySelector('.check-detail'), level === 'ok' ? shortDetail(c.detail) : shortFix(c.fix));
     setText(row.querySelector('.check-fix'), level === 'ok' ? c.detail : `${c.detail}. ${fix}`);
     row.dataset.tip = level === 'ok' ? `Passed: ${c.detail}` : `Failed: ${c.detail}. ${fix}`;
+    // The row says less than its hint (a failed one's reason, a short form, a cut line): the keyboard reaches it.
+    const shown = row.querySelector('.check-detail');
+    if (shown.textContent.toLowerCase() !== c.detail.toLowerCase() || shown.scrollHeight > shown.clientHeight + 1) row.tabIndex = 0;
+    else row.removeAttribute('tabindex');
   });
   setText(el.summary, summary.text);
   el.summary.className = `k-meta health-summary tone-${summary.tone}`;
+  hint(el.summary);
   setText(el.pipeline, line);
 }
 
-/** A detail as the row shows it: a certificate's 40-digit thumbprint as its first and last 8. */
+/** A detail as the row shows it, one line where it can be: the voice without its registry key, the certificate's
+ *  stores without its thumbprint, the voice list without the name its label already says. The hint has it all. */
 function shortDetail(detail) {
-  return detail.replace(/\b([0-9A-F]{8})[0-9A-F]{24}([0-9A-F]{8})\b/g, '$1…$2');
+  const short = detail
+    .replace(/^('.*') \([^()]*\)$/, '$1')
+    .replace(/^certificate [0-9A-F]{40} in /i, 'in ')
+    .replace(/^as '.*', (one of )/, '$1')
+    .replace(/\b([0-9A-F]{8})[0-9A-F]{24}([0-9A-F]{8})\b/g, '$1…$2');
+  return short.charAt(0).toUpperCase() + short.slice(1);
 }
 
 /** A fix as the row shows it: its action, without the reason after a colon ("...from the kit again: it signs..."). */
@@ -259,6 +281,6 @@ async function runTool(tool) {
     await api.call('run_tool', { tool: tool.tool });
     api.notify(tool.done, 'ok');
   } catch (err) {
-    api.notify(`${tool.label} did not start: ${errorText(err)}`, 'bad');
+    api.notify(errorText(err), 'bad');   // (it names the tool)
   }
 }

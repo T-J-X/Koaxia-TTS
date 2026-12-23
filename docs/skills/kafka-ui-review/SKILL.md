@@ -1,59 +1,60 @@
 ---
 name: kafka-ui-review
-description: Visual, design and accessibility review of the True Kafka TTS app UI (app/ui) from screenshots, against the WPF app it replaces. Use after any UI change, before a PR leaves draft, or when asked to check how the app looks.
+description: Visual, design and accessibility review of the Koaxia TTS app UI (app/ui) from screenshots, against the design the owner approved. Use after any UI change, before a PR leaves draft, or when asked to check how the app looks.
 ---
 
-# UI review for the True Kafka TTS app
+# UI review for the Koaxia TTS app
+
+The design is `docs/REDESIGN.md` (direction "Stage"); its section 1 is the owner's own decisions. It replaced the WPF
+app's look: the KIT and HERO blocks of `install/helper-ui.ps1` are no longer what the app should look like.
 
 ## 1. Take the shots
 
 ```
-node tools/shot_app.js --state all --tab all --scale 2 --out <scratch>/shots
+node tools/shot_app.js --state all --tab all --out <scratch>/shots
 ```
 
-Each picture is `<state>-<tab>.png` at 1224x700 (the window). The tool fails on any console error, failed
-request or missing file: fix those first. Look at every shot yourself (open the PNGs); do not review from code
-alone. For motion, also run one shot with reduced motion and one with a voice level set (see the tool's
-options and `dev/mock.js`).
+Each picture is `<state>-<tab>.png`, the window at 1224x700. The tool fails on any console error, failed request, missing
+file or broken behaviour: fix those first. Take them again with `--scale 1.25` and `--scale 1.5` (Windows display scaling)
+when you touched sizes or hairlines. Look at every shot yourself (open the PNGs); never review from code alone. The WPF
+installer screens are rendered by the `ui screens` workflow: `python tools/ui_shots.py`.
 
-## 2. Compare with the app it replaces
+## 2. Compare with the approved design
 
-The WPF screens are rendered by the `ui screens` workflow (`.github/workflows/ui.yml`, artifact `ui-shots`).
-Fetch the latest successful run's artifact:
+Put each shot beside its twin in `docs/design/shots/`. Flag anything that is clipped, cut short with "...", wrapped by
+accident, unevenly spaced, or lying over Kafka's face. A shot that differs because the owner decided something later is
+right: the dated decisions win (`docs/PHASE2_DECISIONS.md`, then section 1 of the spec).
 
-```
-gh api "repos/T-J-X/True-Kafka-TTS/actions/artifacts?name=ui-shots&per_page=1" --jq '.artifacts[0].archive_download_url'
-gh api <that url> > ui-shots.zip
-```
+## 3. The owner's rules (each one came from a complaint)
 
-Put each new shot beside its WPF twin. The owner wants "an improved version of how it does now": same layout,
-same art and colours, same words, but crisper glass, smoother motion and modern controls. Flag anything that
-moved, vanished, got renamed, or reads as a different app.
-
-## 3. Check the design
-
-- The 676 px frosted column on the left blurs a live copy of the stage; text on it is readable at every state.
-- Kafka is on the right, uncovered; the art fills and is right-aligned.
-- Spacing on the kit's grid (cards 18,14 padding, 12 between); one primary action per card; type scale from
-  `kit.css` (Exo 2 for display, JetBrains Mono for text).
-- State colours with words: blue-violet ready, amber Piper or resting, red offline, grey checking.
-- Every state renders sensibly: ready, loading, piper, offline, empty lists, long names, long errors, a
-  1.0 voice level.
-- Words match the WPF app unless `docs/PHASE2_DECISIONS.md` says otherwise ("Voice Studio" is not shown).
+- What you click is a pill; what holds content is a rounded rectangle. No chamfers.
+- Icon-only buttons are bare icons that glow on hover. No circle round an icon.
+- No accent stripe on the side or top of a card, row or callout. The selected item is a clear glass tile with an even rim,
+  and a word such as "Active".
+- No pink buttons. Magenta is Kafka's voice level and the logo's K, nothing else.
+- Buttons read as glass: a sheen, a rim, a light catch along the bottom, refraction where something bright is behind.
+- Orbits belong to the logo only. Nothing circles Kafka's portrait.
+- Kafka is never dimmed, tinted or covered; the scrim lies under her.
+- The rail does not animate. At rest only the logo, the BY TJX burst and the stage move.
+- The bottom line is one quiet line of text.
+- Sentence case. No letter-spaced capitals except the logo's "TTS". Nothing under 12 px outside the logo.
+- No old art (the desk scene, the first download picture), and never mature art in the repo or the kit.
+- Every state renders sensibly: ready, loading, piper, offline, empty lists, long names, long errors, no GPU counters.
 
 ## 4. Check accessibility
 
-- Contrast: body text 4.5:1 and large text 3:1 against the glass behind it at its darkest and lightest.
-- Every control has a name (visible label or `aria-label`), a role and a visible focus ring; tab order follows
-  reading order; tabs use `role="tablist"`/`tab`/`tabpanel` with arrow keys.
-- Status changes are announced politely (`aria-live`), not by colour alone.
-- `prefers-reduced-motion` stops the hero, the threads and the equaliser; `forced-colors` keeps controls usable.
-- Hit targets at least 24x24 px.
+- Contrast, measured on the picture: `node tools/ui_contrast.js` (add `--voice 0.9` and `--update`). No line under its limit.
+- Every control has a name, a role and a visible focus ring; tab order follows reading order; the rail's tabs answer the
+  arrow keys; Esc closes what opened, and the focus goes back to what opened it.
+- Status changes are announced politely (`aria-live`), once, and never told by colour alone.
+- `prefers-reduced-motion` stops everything that moves; `forced-colors` keeps every control and state visible.
+- Hit targets are at least 24x24 px.
 
 ## 5. Check the weight (owner: lightweight)
 
-- No framework or bundler; one WebGL context; nothing animates or polls while hidden.
-- In the shot run, note the page's JS heap and any long tasks if the tool reports them.
+- No framework or bundler; one WebGL context; nothing animates or polls while the window is hidden.
+- A `backdrop-filter` re-runs whenever what is behind it changes, and the stage changes every frame: keep them to the few
+  glass buttons and the open tab. Never one inside another (the inner one sees nothing).
 
 Write findings as: shot name, what is wrong, why it matters, the fix. Fix them, take the shots again and look
 again before the PR leaves draft. Use the platform's design-critique and accessibility-review skills too when

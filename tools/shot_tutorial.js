@@ -42,11 +42,11 @@ const HEALTH = {
 };
 
 const SECTIONS = [
-  { id: 'wow', name: '01-wow' },
-  { id: 'bridge', name: '02-bridge' },
-  { id: 'certs', name: '03-certs' },
-  { id: 'tools', name: '04-tools' },
-  { id: 'models', name: '05-models' },
+  { id: 'wow', name: '01-wow', hero: 'studio_wow' },
+  { id: 'bridge', name: '02-bridge', hero: 'install' },
+  { id: 'certs', name: '03-certs', hero: 'studio' },
+  { id: 'tools', name: '04-tools', hero: 'studio_health' },
+  { id: 'models', name: '05-models', hero: 'studio_models' },
 ];
 
 function parseArgs(argv) {
@@ -108,24 +108,50 @@ async function main() {
 
     await page.goto(PAGE_URL, { waitUntil: 'load' });
     await page.evaluate(() => document.fonts.ready);
-    await page.waitForFunction(() => document.getElementById('statusPill').textContent !== 'SCANNING');
+    await page.waitForFunction(() => document.getElementById('statusPill').textContent !== 'Scanning');
     await settle(page);
     return { context, page };
   }
 
-  // Wait for the scene that was asked for to be loaded and for its crossfade to finish.
+  // Wait for the scene that was asked for to be drawn, alone (its crossfade over).
   async function settle(page) {
     await page.waitForFunction(() => {
-      const img = document.querySelector('.scene.is-active');
+      const scenes = document.querySelectorAll('.scene');
       const dot = document.querySelector('.scene-dot[aria-pressed="true"]');
-      return img && dot && img.complete && img.naturalWidth > 0 &&
-        img.getAttribute('data-scene') === dot.getAttribute('data-scene');
+      return scenes.length === 1 && dot && scenes[0].classList.contains('is-active') &&
+        scenes[0].getAttribute('data-scene') === dot.getAttribute('data-scene');
     });
-    await page.waitForTimeout(950);
+    await page.waitForTimeout(500);
   }
 
-  // The looping effects (logo glitch, scene drift, packets) are held at their first frame so two
-  // runs give the same picture; the threads are drawn by script and show as they are.
+  // Kafka is in the picture: her art goes through a mask, which a browser may refuse for a page opened from disk.
+  // Her cheek (the scene's focus in the app's own layout) is bright; the scene behind it is dark.
+  async function kafkaShows(page, section) {
+    const layout = JSON.parse(fs.readFileSync(path.join(ROOT, 'app', 'ui', 'heroes', `${section.hero}.json`), 'utf8'));
+    const box = await page.locator('#heroArt').boundingBox();
+    const scale = Math.max(box.width / layout.size[0], box.height / layout.size[1]);
+    const x = box.x + box.width - (1 - layout.focus[0]) * layout.size[0] * scale;
+    const y = box.y + layout.focus[1] * layout.size[1] * scale;
+    const png = await page.screenshot({ clip: { x: x - 20, y: y - 20, width: 40, height: 40 }, animations: 'disabled' });
+    const light = await page.evaluate(async (data) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${data}`;
+      await img.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = img.width; canvas.height = img.height;
+      const c = canvas.getContext('2d');
+      c.drawImage(img, 0, 0);
+      const px = c.getImageData(0, 0, img.width, img.height).data;
+      let sum = 0;
+      for (let i = 0; i < px.length; i += 4) sum += 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+      return (4 * sum) / px.length;
+    }, png.toString('base64'));
+    if (light < 70) problems.push(`[${section.name}] Kafka is not in the picture (her face is at ${Math.round(light)} of 255)`);
+    return light;
+  }
+
+  // What moves (the logo, the light on her threads, the packets in the drawing) is held at its first frame, so two
+  // runs give the same picture.
   async function shot(target, name) {
     const file = path.join(out, `${name}.png`);
     await target.screenshot({ path: file, animations: 'disabled' });
@@ -151,6 +177,7 @@ async function main() {
         await page.click(`#tab-${section.id}`);
         await settle(page);
         await page.evaluate(() => window.scrollTo(0, 0));
+        console.log(`${section.name}: her face at ${Math.round(await kafkaShows(page, section))} of 255`);
         await shot(page, `desktop-${section.name}`);
       }
       await page.click('#tab-wow');
@@ -176,7 +203,7 @@ async function main() {
       await context.close();
     }
 
-    // Ambient FX switched off by hand.
+    // Motion switched off by hand.
     {
       const { context, page } = await open({ width: 1440, height: 900, label: 'fx-off' });
       await page.click('#fxBtn');
@@ -186,7 +213,7 @@ async function main() {
       await context.close();
     }
 
-    // prefers-reduced-motion: the page starts with FX off.
+    // prefers-reduced-motion: the page starts with motion off.
     {
       const { context, page } = await open({ width: 1440, height: 900, reducedMotion: 'reduce', label: 'reduced-motion' });
       await shot(page, 'desktop-reduced-motion');

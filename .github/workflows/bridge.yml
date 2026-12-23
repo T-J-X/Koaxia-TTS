@@ -2,10 +2,17 @@ name: bridge and server
 
 on:
   push:
+    branches: [main]
     paths: ["bridge/**", "rustfmt.toml", "server/**", "install/**", "piper/**", ".github/workflows/bridge.yml"]
   pull_request:
     paths: ["bridge/**", "rustfmt.toml", "server/**", "install/**", "piper/**", ".github/workflows/bridge.yml"]
   workflow_dispatch:
+
+# A newer push to a pull request ends the run of the commit it replaces. On main every run is a group of its own, so
+# nothing there is ever cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   server:
@@ -56,7 +63,19 @@ jobs:
           command -v x86_64-w64-mingw32-gcc
           rustup target add x86_64-pc-windows-gnu
           cargo clippy --release --target x86_64-pc-windows-gnu -- -D warnings
-          cargo build --release --target x86_64-pc-windows-gnu
+          cargo build --release --locked --target x86_64-pc-windows-gnu
+      # The kit ships the committed bridge/dist/kafka_sapi.dll; this is that file for the source as it is now
+      # (tools/bridge_dll.py take <it>, then commit), there even when the check after it fails.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kafka_sapi-dll-dist
+          path: bridge/target/x86_64-pc-windows-gnu/release/kafka_sapi.dll
+      # Shown, not required: the check below compares the source each was built from, and two builds of the same
+      # source on different machines need not be the same bytes.
+      - name: SHA-256 of this build and of the DLL the kit ships
+        run: sha256sum bridge/target/x86_64-pc-windows-gnu/release/kafka_sapi.dll bridge/dist/kafka_sapi.dll
+      - name: The DLL the kit ships (bridge/dist) is built from this source
+        run: python tools/bridge_dll.py check
 
   bridge-windows:
     runs-on: windows-latest
@@ -76,9 +95,10 @@ jobs:
       - name: Per-run transport overhead, TCP against the kept named pipe (R2)
         working-directory: bridge
         run: cargo test --release --lib pipe::tests::overhead -- --ignored --nocapture
-      - name: SAPI end to end (stub server)
+      # With the file players get, not the one built above (bridge-linux checks that it is current)
+      - name: SAPI end to end with the DLL the kit ships (stub server)
         shell: powershell
-        run: ./bridge/tests/sapi_smoke.ps1 -Dll bridge/target/release/kafka_sapi.dll -Python python
+        run: ./bridge/tests/sapi_smoke.ps1 -Dll bridge/dist/kafka_sapi.dll -Python python
       - name: Logon session and boot time (a restart resets the server's failed loads)
         run: python server/tests/check_windows_session.py
       - name: Server HTTP, Piper fallback, request guard, launch and memory tests on Windows

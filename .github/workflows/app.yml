@@ -230,6 +230,10 @@ jobs:
           $env:KAFKA_TTS_RUST_SUPERVISOR = (Resolve-Path '..\app\target\release\true_kafka_tts.exe').Path
           python -m pytest -q -rs tests/test_supervisor.py tests/test_guard.py tests/test_memory.py tests/test_hardware_hf.py tests/test_models.py tests/test_launch.py tests/test_httpd.py tests/test_textnorm.py tests/test_pipe.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # After the step above: it installs the server's Python packages. Windows PowerShell 5.1, as players have it.
+      - name: Pipe mode end to end (the DLL the kit ships and the exe players get, over the real pipe, by the real settings)
+        shell: powershell
+        run: ./bridge/tests/sapi_pipe.ps1 -Dll bridge/dist/kafka_sapi.dll -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -Python python
       - uses: actions/upload-artifact@v7
         with:
           name: true-kafka-tts-exe
