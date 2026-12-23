@@ -36,8 +36,8 @@ description: How to build, change and test the True Kafka TTS Rust app (app/: Ta
 ## UI rules
 
 - Static files only: no framework, no bundler, no npm dependency at runtime. ES modules, plain CSS.
-- Glass stays; controls, text and motion are modern (`docs/PHASE2_DECISIONS.md`). Reuse `kit.css` tokens and
-  components; do not invent new colours. State colours: blue-violet ready, amber Piper or resting, red offline,
+- The look is `docs/REDESIGN.md`; the owner's rules are its section 1 and the `kafka-ui-review` skill. Reuse `kit.css`
+  tokens and components; do not invent new colours. State colours: blue ready, amber Piper or resting, red offline,
   grey checking, always with a word, never colour alone.
 - Nothing animates or polls while the window is hidden or minimised (`app://visibility`,
   `visibilitychange`), or with `prefers-reduced-motion`. One WebGL context (the hero stage).

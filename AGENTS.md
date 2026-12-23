@@ -26,8 +26,8 @@ A Windows text-to-speech kit for World of Warcraft.
 4. `docs/ALPHA_TODO.md`: what is left, the repo rules ("Start here") and the release checklist (section 10).
 5. `docs/VERSIONING.md`: the version rule (`kit-v0.MINOR.PATCH`, shown as "Alpha 0.x.y").
 
-The feature reference for the Rust app is `install/helper-ui.ps1`; the look is its `KIT:BEGIN..KIT:END`
-and `HERO:BEGIN..HERO:END` blocks, made better, not replaced.
+The feature reference for the Rust app is `install/helper-ui.ps1`. The look is `docs/REDESIGN.md` (the owner's
+redesign of 2026-12-15, "Stage"), not that file's `KIT` and `HERO` blocks.
 
 ## Rules (the owner's; no exceptions)
 

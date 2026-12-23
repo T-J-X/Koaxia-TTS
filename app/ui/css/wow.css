@@ -1,14 +1,20 @@
 /* The WoW tab (docs/REDESIGN.md, section 7): the heading with its line and Copy /sp, three steps with round
-   markers joined by a line, then Custom pronunciations. No cards: the text sits on the column's scrim. */
+   markers joined by a line, then Custom pronunciations with Edit lexicon beside its heading. No cards: the text
+   sits on the column's scrim, in lines that end before her hand and arm and the chair. */
 
-/* The panel reaches 4px past its slot all round and pads it back, so the focus ring of an edge control is not
-   cut by the panel's scroll box. */
-#panel-wow { display: flex; flex-direction: column; margin: -4px; padding: 4px; }
+/* The panel reaches 6px past its slot all round and pads it back, so the focus ring of an edge control is not
+   cut by the panel's scroll box. The gaps round the steps give way first when step 1 has more to say. */
+#panel-wow {
+  --line: 460px;   /* the longest line of text: in from the column's right edge, where her arm is */
+  inset: -6px; padding: 6px;
+  display: grid; grid-template-columns: minmax(0, 1fr); align-content: start;
+  grid-template-rows: auto minmax(10px, 22px) auto minmax(10px, 22px) auto;
+}
 #panel-wow[hidden] { display: none; }
 
 /* ---- Heading ---- */
-.wow-head { flex: none; margin-bottom: 16px; }
-.wow-heading { margin-bottom: 10px; }
+.wow-head { grid-row: 1; }
+.wow-heading { margin-bottom: 9px; }
 .wow-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
 .wow-sub-text { color: var(--muted); font: 400 14px/1.45 var(--sans); }
 .wow-copy { flex: none; height: 34px; padding: 0 14px; min-width: 104px; font-size: 13.5px; }
@@ -17,16 +23,16 @@
 .wow-copy.is-done, .wow-copy.is-done:hover:not(:disabled) { color: #7FE6BC; }
 
 /* ---- The three steps: round markers joined by a line ---- */
-.wow-steps { flex: none; display: flex; flex-direction: column; margin-bottom: 16px; }
+.wow-steps { grid-row: 3; display: flex; flex-direction: column; }
 .wow-step {
   position: relative;
   display: grid; grid-template-columns: 30px minmax(0, 1fr); column-gap: 14px;
-  padding-bottom: 12px; min-width: 0;
+  padding-bottom: 14px; min-width: 0;
 }
 .wow-step:last-child { padding-bottom: 0; }
 /* The line from this marker down to the next one. */
 .wow-step:not(:last-child)::before {
-  content: ""; position: absolute; left: 14.5px; top: 34px; bottom: 4px; width: 1px;
+  content: ""; position: absolute; left: 14.5px; top: 35px; bottom: 5px; width: 1px;
   background: linear-gradient(180deg, rgba(79, 178, 255, 0.5), rgba(173, 179, 217, 0.22));
 }
 .wow-marker {
@@ -54,24 +60,33 @@
 .wow-badge.tone-warn { color: var(--amber); background: rgba(255, 184, 77, 0.1); box-shadow: inset 0 0 0 1px rgba(255, 184, 77, 0.42); }
 .wow-badge.tone-bad { color: var(--red-soft); background: rgba(255, 92, 119, 0.12); box-shadow: inset 0 0 0 1px rgba(255, 92, 119, 0.45); }
 .wow-badge.tone-muted { color: var(--muted); }
-.wow-step-text { grid-column: 2; margin-top: 1px; color: var(--text); font: 400 13.5px/1.48 var(--sans); }
-.wow-step-action { grid-column: 2; margin-top: 8px; align-self: flex-start; max-width: 100%; }
-.wow-curse svg { width: 14px; height: 14px; }
-/* Step 3's tag: the exact voice to look for in WoW's list, as a pill. */
-.wow-voice {
-  display: inline-flex; align-items: center; max-width: 100%; height: 30px; padding: 0 14px;
-  border-radius: var(--r-pill);
-  background: rgba(10, 12, 30, 0.62);
-  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  color: var(--white); font: 400 13px/1 var(--mono);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top;
+.wow-step-text { grid-column: 2; max-width: var(--line); margin-top: 1px; color: var(--text); font: 400 13.5px/20px var(--sans); }
+/* What was found (or why this PC was not searched): four lines at most, the whole of it in its hint. */
+#addon-text {
+  overflow: hidden; overflow-wrap: anywhere; border-radius: 4px;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4;
 }
+.wow-step-action { grid-column: 2; margin-top: 7px; align-self: flex-start; max-width: 100%; }
+/* The addon's page: once the addon is there, a quiet link, its icon in line with the text above it (its padding
+   pulled back). */
+.wow-curse.btn-quiet { margin: -3px 0 -3px -10px; padding: 0 10px; color: var(--muted); font-weight: 500; }
+.wow-curse.btn-quiet:hover:not(:disabled) { color: var(--white); }
+.wow-curse svg { width: 15px; height: 15px; }
+/* Step 3's pill: the exact voice to look for in WoW's list; pressing it copies the name. */
+.wow-voice { max-width: 100%; height: 30px; padding: 0 12px 0 14px; gap: 10px; justify-content: space-between; color: var(--white); }
+.wow-voice-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 400 13px/1.4 var(--mono); }
+.wow-voice svg { flex: none; width: 14px; height: 14px; color: var(--muted); }
+.wow-voice:hover svg { color: var(--white); }
+.wow-voice svg:last-child { display: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.wow-voice.is-done, .wow-voice.is-done svg, .wow-voice.is-done:hover:not(:disabled), .wow-voice.is-done:hover svg { color: #7FE6BC; }
+.wow-voice.is-done svg { display: none; }
+.wow-voice.is-done svg:last-child { display: block; }
 
 /* ---- Custom pronunciations: its heading with Edit lexicon beside it, then its line ---- */
-.wow-lexicon { flex: none; display: flex; align-items: flex-start; gap: 16px; }
-.wow-lexicon-text { flex: 1; min-width: 0; }
-.wow-lexicon .wow-step-text { margin-top: 4px; }
-.wow-lexicon .btn { flex: none; margin-top: 2px; }
+.wow-lexicon { grid-row: 5; }
+.wow-lexicon-top { display: flex; align-items: center; gap: 14px; }
+.wow-lexicon .wow-step-text { max-width: 490px; margin-top: 5px; }
+.wow-lexicon .btn { flex: none; height: 34px; padding: 0 14px; font-size: 13.5px; }
 .wow-lexicon .btn svg { width: 14px; height: 14px; }
 
 @media (forced-colors: active) {
