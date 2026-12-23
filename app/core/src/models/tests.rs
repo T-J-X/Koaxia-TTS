@@ -311,6 +311,17 @@ fn cards_follow_the_server_list() {
             Tone::Warn
         )
     );
+    // A full drive is not the connection's doing.
+    for err in [
+        "ValueError: insufficient disk space: need ~2.90 GB (including 512 MB buffer), have 1.00 GB free",
+        "OSError: [Errno 28] No space left on device",
+    ] {
+        list[1]["download_error"] = json!(err);
+        assert_eq!(
+            models_panel(Some(&list)).cards[1].progress.as_ref().unwrap().text,
+            format!("Download error: {err}. Make room on that drive, then press Download again.")
+        );
+    }
     // A status-less download names the model.
     list[1]["downloading"] = json!(true);
     list[1]["download_status"] = json!("");
@@ -359,15 +370,37 @@ fn a_card_switch_says_what_went_wrong() {
     let off = model_switched(&Answer::no_answer("connection refused"));
     assert_eq!(
         off.note.unwrap().text,
-        "TTS server offline - click Start at the bottom left first"
+        "TTS server offline - click Start server at the top first"
     );
+    // (the 0.6B downloads in this list)
     let busy = model_switched(&Answer::reply(
         409,
-        json!({"ok": false, "error": "another download is running"}),
+        json!({"ok": false, "error": "wait for qwen-0.6b to finish downloading first", "models": f["models"]["models"]}),
+    ));
+    let note = busy.note.unwrap();
+    assert_eq!(
+        (note.text.as_str(), note.tone),
+        (
+            "Another model is still downloading. Press the button again once it is done.",
+            Tone::Warn
+        )
+    );
+    assert!(busy.panel.is_some_and(|p| p.downloading));
+    // Refused for another reason: its own words say what to do, and a Restart is not it
+    let mut quiet = f["models"]["models"].clone();
+    quiet[1]["downloading"] = json!(false);
+    let by_hand = model_switched(&Answer::reply(
+        409,
+        json!({"ok": false, "error": "My engine is an engine added by hand: put its model files in its folder", "models": quiet}),
     ));
     assert_eq!(
-        busy.note.unwrap().text,
-        "Could not switch: another download is running. Try again in a moment; if it keeps failing, press Restart at the bottom left."
+        by_hand.note.unwrap().text,
+        "Could not switch: My engine is an engine added by hand: put its model files in its folder."
+    );
+    let broken = model_switched(&Answer::reply(500, json!({"ok": false, "error": "boom"})));
+    assert_eq!(
+        broken.note.unwrap().text,
+        "Could not switch: boom. Try again in a moment; if it keeps failing, press Restart at the bottom left of this window."
     );
     let gone = model_removed(&Answer::reply(
         400,
@@ -433,7 +466,7 @@ fn stability_change_says_how_it_went() {
     assert_eq!(
         r.line,
         Line::new(
-            "The TTS server did not answer. Click Start at the bottom left first.",
+            "The TTS server did not answer. Click Start server at the top first.",
             Tone::Bad
         )
     );
@@ -450,7 +483,7 @@ fn stability_change_says_how_it_went() {
     );
     assert_eq!(
         r.line.text,
-        "Not saved: unknown consistency preset. Try again in a moment; if it keeps failing, press Restart at the bottom left."
+        "Not saved: unknown consistency preset. Try again in a moment; if it keeps failing, press Restart at the bottom left of this window."
     );
 }
 
@@ -482,7 +515,7 @@ fn idle_and_free_vram_say_how_it_went() {
     );
     assert_eq!(
         vram_freed(&Answer::reply(500, json!({"error": "boom"}))).text,
-        "Could not free VRAM: boom. Try again in a moment; if it keeps failing, press Restart at the bottom left."
+        "Could not free VRAM: boom. Try again in a moment; if it keeps failing, press Restart at the bottom left of this window."
     );
     assert_eq!(idle_chip(10.0), Some(10));
     assert_eq!(idle_chip(7.0), None);
@@ -513,7 +546,7 @@ fn a_failed_search_says_why() {
     assert_eq!(
         off.failed.unwrap(),
         Line::new(
-            "The TTS server did not answer. Click Start at the bottom left first, then search again.",
+            "The TTS server did not answer. Click Start server at the top first, then search again.",
             Tone::Bad
         )
     );
@@ -656,7 +689,7 @@ fn a_download_that_cannot_start_says_why() {
     assert_eq!(
         status(&mut hf, Answer::no_answer("x")),
         Line::new(
-            "The TTS server did not answer. Click Start at the bottom left first.",
+            "The TTS server did not answer. Click Start server at the top first.",
             Tone::Bad
         )
     );
@@ -684,7 +717,7 @@ fn use_says_what_happens_next() {
     assert_eq!(hf_used(&Answer::no_answer("x")).tone, Tone::Bad);
     assert_eq!(
         hf_used(&Answer::reply(400, json!({"ok": false, "error": "not downloaded"}))).text,
-        "Could not switch: not downloaded. Try again in a moment; if it keeps failing, press Restart at the bottom left."
+        "Could not switch: not downloaded. Try again in a moment; if it keeps failing, press Restart at the bottom left of this window."
     );
     assert_eq!(active_id(Some(&json!({"model_id": "luxtts"}))), "luxtts");
     assert_eq!(active_id(None), "");

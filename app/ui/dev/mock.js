@@ -80,15 +80,15 @@ function updateInfo() {
 const ADDON = {
   installed: {
     badge: 'INSTALLED', tone: 'ok', title: 'Addon ready', button: 'ADDON PAGE',
-    text: 'Spoken Players is installed (retail, classic). Restart WoW, then pick Kafka in /sp. After you install or update the Voicepack, re-run the Koaxia TTS installer once.',
+    text: 'Spoken Players is installed (retail, classic). Restart WoW, then pick Kafka in /sp. After you install or update the Voicepack, install Koaxia TTS again.',
   },
   wow: {
     badge: 'ADDON MISSING', tone: 'warn', title: 'Install the addon', button: 'INSTALL ADDON',
-    text: 'WoW (retail) is here, but Spoken Players is not in Interface\\AddOns yet. Install it from CurseForge (Voicepack first if you use it), then restart WoW.',
+    text: 'WoW (retail) is here, but Spoken Players is not in Interface\\AddOns yet. Install it from CurseForge, then restart WoW. After you install or update the Voicepack, install Koaxia TTS again.',
   },
   none: {
     badge: 'ADDON NEEDED', tone: 'muted', title: 'Install the addon', button: 'CURSEFORGE',
-    text: 'Install Spoken Players - Chat TTS from CurseForge. Already have it? Go to step 02, and re-run the Koaxia TTS installer once after you install or update the Voicepack.',
+    text: 'Install Spoken Players - Chat TTS from CurseForge. Already have it? Go to step 2, and install Koaxia TTS again after you install or update the Voicepack.',
   },
 };
 const WOW_FOUND = {
@@ -100,7 +100,7 @@ const WOW_FOUND = {
 
 // The Health tab (C4): the six checks as core's evaluate() words them, passing on a healthy PC; each state
 // breaks some, so every look of a row is in the shots.
-const AGAIN = 'install Koaxia TTS again (the Setup Guide has the line to paste): it signs and registers the voice again';
+const AGAIN = 'install Koaxia TTS again (copy the line in Guide, paste it into PowerShell): it signs and registers the voice again';
 const THUMB = '3F9A1C27B04E58D6A2C19E7F40B35D8C6E21A09B';
 function voiceChecks(broken) {
   const name = registry.voiceName;

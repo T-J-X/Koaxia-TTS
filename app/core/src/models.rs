@@ -346,7 +346,14 @@ fn card(m: &Value) -> Card {
         if !err.is_empty() {
             card.progress = Some(Progress {
                 pct: 0.0,
-                text: format!("Download error: {err}. Check the connection, then press Download again."),
+                text: format!(
+                    "Download error: {err}. {}, then press Download again.",
+                    if no_room(&err) {
+                        "Make room on that drive"
+                    } else {
+                        "Check the connection"
+                    }
+                ),
                 tone: Tone::Warn,
             });
         }
@@ -359,6 +366,18 @@ fn card(m: &Value) -> Card {
         card.button_tip = PACK_ONLY_TIP.into();
     }
     card
+}
+
+/// Whether a download stopped for want of room: the check before it, or the drive that filled up during it (Python's
+/// words, and Windows' own).
+fn no_room(err: &str) -> bool {
+    [
+        "insufficient disk space",
+        "No space left",
+        "not enough space on the disk",
+    ]
+    .iter()
+    .any(|words| err.contains(words))
 }
 
 fn hf_locked() -> Option<&'static str> {
@@ -484,7 +503,7 @@ pub fn model_switched(answer: &Answer) -> ModelAction {
             ok: false,
             panel: None,
             note: Some(Line::new(
-                "TTS server offline - click Start at the bottom left first",
+                "TTS server offline - click Start server at the top first",
                 Tone::Bad,
             )),
         };
@@ -496,16 +515,27 @@ pub fn model_switched(answer: &Answer) -> ModelAction {
             note: None,
         };
     }
+    let why = answer.error_text();
+    // 409: the server says what has to come first. No Restart helps, and it would end the download that runs.
+    let note = if answer.code == 409 && panel.as_ref().is_some_and(|p| p.downloading) {
+        Line::new(
+            "Another model is still downloading. Press the button again once it is done.",
+            Tone::Warn,
+        )
+    } else if answer.code == 409 {
+        Line::new(format!("Could not switch: {why}."), Tone::Bad)
+    } else {
+        Line::new(
+            format!(
+                "Could not switch: {why}. Try again in a moment; if it keeps failing, press Restart at the bottom left of this window."
+            ),
+            Tone::Bad,
+        )
+    };
     ModelAction {
         ok: false,
         panel,
-        note: Some(Line::new(
-            format!(
-                "Could not switch: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left.",
-                answer.error_text()
-            ),
-            Tone::Bad,
-        )),
+        note: Some(note),
     }
 }
 
@@ -520,7 +550,7 @@ pub fn model_removed(answer: &Answer) -> ModelAction {
             ok: false,
             panel: None,
             note: Some(Line::new(
-                "TTS server offline - click Start at the bottom left first",
+                "TTS server offline - click Start server at the top first",
                 Tone::Bad,
             )),
         };
@@ -744,13 +774,13 @@ pub fn stability_set(answer: &Answer, previous: Option<&Value>) -> SettingsChang
     }
     let line = if !answer.answered() {
         Line::new(
-            "The TTS server did not answer. Click Start at the bottom left first.",
+            "The TTS server did not answer. Click Start server at the top first.",
             Tone::Bad,
         )
     } else {
         Line::new(
             format!(
-                "Not saved: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left.",
+                "Not saved: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left of this window.",
                 answer.error_text()
             ),
             Tone::Bad,
@@ -802,7 +832,7 @@ pub fn vram_freed(answer: &Answer) -> Line {
     } else {
         Line::new(
             format!(
-                "Could not free VRAM: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left.",
+                "Could not free VRAM: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left of this window.",
                 answer.error_text()
             ),
             Tone::Bad,
@@ -1139,7 +1169,7 @@ impl HfSearch {
         let (failed, failed_tip) = if !answer.answered() {
             (
                 Line::new(
-                    "The TTS server did not answer. Click Start at the bottom left first, then search again.",
+                    "The TTS server did not answer. Click Start server at the top first, then search again.",
                     Tone::Bad,
                 ),
                 String::new(),
@@ -1217,7 +1247,7 @@ impl HfSearch {
             )
         } else if !answer.answered() {
             Line::new(
-                "The TTS server did not answer. Click Start at the bottom left first.",
+                "The TTS server did not answer. Click Start server at the top first.",
                 Tone::Bad,
             )
         } else {
@@ -1343,13 +1373,13 @@ pub fn hf_used(answer: &Answer) -> Line {
         }
     } else if !answer.answered() {
         Line::new(
-            "The TTS server did not answer. Click Start at the bottom left first.",
+            "The TTS server did not answer. Click Start server at the top first.",
             Tone::Bad,
         )
     } else {
         Line::new(
             format!(
-                "Could not switch: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left.",
+                "Could not switch: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left of this window.",
                 answer.error_text()
             ),
             Tone::Bad,

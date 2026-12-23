@@ -155,7 +155,9 @@ pub fn checking_step() -> AddonStep {
         badge: "CHECKING",
         tone: "muted",
         title: "Install the addon",
-        text: "Install Spoken Players - Chat TTS from CurseForge. If you use the Voicepack, install that first.".into(),
+        text: "Install Spoken Players - Chat TTS from CurseForge. After you install or update the Voicepack, install \
+               Koaxia TTS again."
+            .into(),
         button: "CURSEFORGE",
     }
 }
@@ -180,8 +182,8 @@ pub fn addon_step(found: &Detection) -> AddonStep {
             tone: "warn",
             title: "Install the addon",
             text: format!(
-                "WoW ({}) is here, but Spoken Players is not in Interface\\AddOns yet. Install it from CurseForge \
-                 (Voicepack first if you use it), then restart WoW.",
+                "WoW ({}) is here, but Spoken Players is not in Interface\\AddOns yet. Install it from CurseForge, \
+                 then restart WoW. After you install or update the Voicepack, install Koaxia TTS again.",
                 found.wow_flavours.join(", ")
             ),
             button: "INSTALL ADDON",
@@ -392,7 +394,7 @@ mod tests {
         assert_eq!(
             step.text,
             "WoW (classic, retail) is here, but Spoken Players is not in Interface\\AddOns yet. Install it from \
-             CurseForge (Voicepack first if you use it), then restart WoW."
+             CurseForge, then restart WoW. After you install or update the Voicepack, install Koaxia TTS again."
         );
     }
 
