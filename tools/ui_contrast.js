@@ -175,15 +175,18 @@ async function main() {
     process.exit(failed ? 1 : 0);
   }
 
+  // (the Voice tab has two hero scenes, which take turns in the app: both are measured, by the note js/hero/turns.js keeps)
+  const views = opts.tabs.flatMap((tab) => (tab === 'voice' ? [[tab, 'studio', ''], [tab, 'studio_penthouse', '-penthouse']] : [[tab, 'studio', '']]));
   for (const state of opts.states) {
-    for (const tab of opts.tabs) {
+    for (const [tab, scene, name] of views) {
       const page = await context.newPage();
+      await page.addInitScript((id) => localStorage.setItem('koaxia-scene', JSON.stringify({ id, since: Date.now() })), scene);
       await page.goto(`http://tauri.localhost/index.html?state=${state}&tab=${tab}&shot=1${opts.update ? '&update=ready' : ''}`, { waitUntil: 'load' });
       await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
       await page.evaluate(() => document.fonts.ready);
       await page.waitForTimeout(900);   // the panel's entrance and the first readings
       if (opts.voice) await page.evaluate((level) => window.__kafkaHero.voice(level), opts.voice);
-      await report(page, `${state}-${tab}`);
+      await report(page, `${state}-${tab}${name}`);
     }
   }
   await browser.close();

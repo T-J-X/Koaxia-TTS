@@ -18,9 +18,11 @@
 import { Stage } from './hero/stage.js';
 import { lightOf } from './hero/look.js';
 
-// Screens to scenes, as in $HeroSpec: the art each scene shows (the static picture) and its layout.
+// The scenes the tabs show, each with its art (the static picture); its layout is heroes/<id>.json. The Voice tab has
+// two, which take turns (js/hero/turns.js).
 export const SCENES = {
   studio: 'assets/kafka_hero_lace_mic.jpg',
+  studio_penthouse: 'assets/kafka_hero_penthouse.jpg',
   studio_wow: 'assets/kafka_hero_lace_finger.jpg',
   studio_health: 'assets/kafka_hero_lace_exam.jpg',
   studio_models: 'assets/kafka_hero_lace_runway.jpg',
