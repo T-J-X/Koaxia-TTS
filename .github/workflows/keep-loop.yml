@@ -1,0 +1,23 @@
+# Temporary, on a branch of its own: how often the PowerShell installer's signing says "not trusted" on a busy PC
+name: keep loop
+on:
+  push:
+    branches: [claude/p2-keep-loop]
+concurrency:
+  group: keep-loop
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  powershell:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Measure
+        shell: powershell
+        run: ./install/tests/measure_sign.ps1 -Minutes 22
