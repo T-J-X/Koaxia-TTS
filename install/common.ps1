@@ -1633,12 +1633,70 @@ function Remove-KitTree([string]$Path) {
     if (Test-Path -LiteralPath $Path) { throw "could not remove $Path (a file in it is in use?): close what uses it and run Install Kafka again" }
 }
 
+# Voice engines the player added by hand: one folder each in server\engines, with its engine.json, code, packages and
+# often its weights (docs/ADD_AN_ENGINE.md). An install or update keeps all of them (owner, 2026-12-22). No kit puts an
+# engine of its own there: the example the kits carry (server\engines\tone) stays in the kit, so a folder by that name
+# is the player's copy.
+
+function Get-AddedEngines([string]$InstallDir) {
+    # Each folder in $InstallDir\server\engines: its Name, whether it is On (it has an engine.json) and whether it was
+    # turned Off (Disable-AddedEngine). Nothing when server\engines is not there or is a link (never looked behind).
+    $root = Join-Path $InstallDir 'server\engines'
+    if (-not (Test-Path -LiteralPath $root -PathType Container) -or -not (Test-NoReparsePoint $root)) { return }
+    foreach ($folder in @(Get-ChildItem -LiteralPath $root -Force -ErrorAction SilentlyContinue | Where-Object { $_.PSIsContainer })) {
+        $on = Test-Path -LiteralPath (Join-Path $folder.FullName 'engine.json') -PathType Leaf
+        $off = -not $on -and (Test-Path -LiteralPath (Join-Path $folder.FullName 'engine.json.off') -PathType Leaf)
+        [pscustomobject]@{ Name = $folder.Name; On = $on; Off = $off }
+    }
+}
+
+function Disable-AddedEngine([string]$Folder) {
+    # Turns off the voice engine in $Folder and removes nothing: its engine.json becomes engine.json.off, and the TTS
+    # server skips a folder without engine.json. For an engine from a folder that users could change: its code runs
+    # with the server, so someone looks at it first. $true when no engine.json is left in it.
+    $manifest = Join-Path $Folder 'engine.json'
+    if (-not (Test-Path -LiteralPath $manifest)) { return $true }
+    $to = "$manifest.off"
+    for ($n = 2; Test-Path -LiteralPath $to; $n++) { $to = "$manifest.off$n" }
+    try { [IO.File]::Move($manifest, $to) } catch { return $false }
+    return $true
+}
+
+function Disable-AddedEngines([string]$InstallDir) {
+    # Turns off every voice engine in $InstallDir (Disable-AddedEngine) and returns their names; throws when one
+    # cannot be turned off, so that the install stops rather than leave it on.
+    foreach ($engine in @(Get-AddedEngines $InstallDir | Where-Object { $_.On })) {
+        $folder = Join-Path $InstallDir "server\engines\$($engine.Name)"
+        if (-not (Disable-AddedEngine $folder)) {
+            throw "could not turn off the voice engine in $folder (its engine.json is in use?): close what uses it and run Install Kafka again"
+        }
+        $engine.Name
+    }
+}
+
+function Write-EnginesOffNote([string]$InstallDir, [string[]]$Names) {
+    Write-Warning ("kept but turned off: $($Names -join ', ') in $(Join-Path $InstallDir 'server\engines'). Other people or programs could change " +
+                   "that folder, and a voice engine's code runs with the TTS server. To use it, look through its files, rename engine.json.off " +
+                   "in it to engine.json (as administrator), then restart the TTS server.")
+}
+
+function Get-AddedEnginesNote([string]$InstallDir) {
+    # What became of the player's voice engines, for the end of the install ('' when there are none)
+    $engines = @(Get-AddedEngines $InstallDir)
+    $off = @($engines | Where-Object { $_.Off } | ForEach-Object { $_.Name })
+    $kept = @($engines | Where-Object { -not $_.Off } | ForEach-Object { $_.Name })
+    $parts = @()
+    if ($kept.Count) { $parts += "kept $($kept -join ', ')" }
+    if ($off.Count) { $parts += "kept but turned off: $($off -join ', ') (the log says how to turn it on)" }
+    return ($parts -join '; ')
+}
+
 function Remove-KitCode([string]$InstallDir) {
     # The code of earlier kits in the folder this install goes into, each only when it is the kit's (its own
     # files are in it): install\ (install.ps1 and common.ps1), server\ (kafka_server.py; all but lexicon.txt and
-    # lexicon.default.txt, so edits are kept), venv\ (pyvenv.cfg; only a half-made or broken one, see
-    # Test-KeptVenv), and start-server.cmd (written again). Not models\, piper\, refs\, python\ or anything else.
-    # Never a drive's root.
+    # lexicon.default.txt, so edits are kept, and engines\, the voice engines added by hand, left as it is and not
+    # looked into: one may hold a link), venv\ (pyvenv.cfg; only a half-made or broken one, see Test-KeptVenv), and
+    # start-server.cmd (written again). Not models\, piper\, refs\, python\ or anything else. Never a drive's root.
     if (-not $InstallDir -or -not (Test-Path -LiteralPath $InstallDir -PathType Container)) { return }
     $full = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
     if ("$full\" -eq [IO.Path]::GetPathRoot("$full\")) { throw "$InstallDir is a drive's root: install Koaxia TTS into a folder of its own (for example $($full)\$DefaultInstallDirName)" }
@@ -1659,13 +1717,17 @@ function Remove-KitCode([string]$InstallDir) {
         if ($dir -eq 'venv' -and (Test-KeptVenv $path)) { Write-Host '  keeping the Python environment (complete; nothing runs from it now)'; continue }
         if ($dir -eq 'server') {
             foreach ($child in @(Get-ChildItem -LiteralPath $path -Force -ErrorAction SilentlyContinue)) {
-                if ($child.Name -in 'lexicon.txt', 'lexicon.default.txt') { continue }
+                if ($child.Name -in 'lexicon.txt', 'lexicon.default.txt', 'engines') { continue }
                 if ($child.PSIsContainer) { Remove-KitTree $child.FullName } else { Remove-Item -LiteralPath $child.FullName -Force -ErrorAction Stop }
             }
         } else {
             Remove-KitTree $path
         }
         Write-Host "  removed $path$(if ($dir -eq 'server') { ' (lexicon.txt kept)' })"
+        if ($dir -eq 'server') {
+            $engines = @(Get-AddedEngines $full | ForEach-Object { $_.Name })
+            if ($engines.Count) { Write-Host "  keeping the voice engines added by hand: $($engines -join ', ') (server\engines)" }
+        }
     }
     Remove-Item -LiteralPath (Join-Path $full 'start-server.cmd') -Force -ErrorAction SilentlyContinue
     # The app under the names of earlier kits (True Kafka TTS.exe; true_kafka_tts.exe, cargo's): no second copy of it.

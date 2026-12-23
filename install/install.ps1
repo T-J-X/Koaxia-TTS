@@ -43,7 +43,8 @@
   tray, both tasks, every kit shortcut (the Start menu folder Kafka voice too), the voice's
   registration, the quit flag, and the old code in the install folder. An earlier install folder
   (Program Files\KafkaTTS) moves into this one first (common.ps1 Move-EarlierKitFolder). The voice
-  models, the player's settings, server\lexicon.txt edits and the logs stay.
+  models, the voice engines added by hand (server\engines), the player's settings, server\lexicon.txt
+  edits and the logs stay.
 
   At the end the install proves itself: the voice checks (signed and Valid, the certificate trusted,
   the voice registered where 64-bit WoW reads it and listed by Windows) stop it with the fix if one
@@ -339,7 +340,8 @@ try {
 }
 Copy-Item (Join-Path $Kit 'server\kafka_server.py'), (Join-Path $Kit 'server\requirements.txt'), (Join-Path $Kit 'server\requirements-fast.txt') (Join-Path $InstallDir 'server') -Force
 Copy-Item (Join-Path $Kit 'server\kafkatts') (Join-Path $InstallDir 'server') -Recurse -Force
-Get-ChildItem (Join-Path $InstallDir 'server') -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
+# Only in what was just copied: server\engines\ is the player's, and one of their engines may hold a link
+Get-ChildItem (Join-Path $InstallDir 'server\kafkatts') -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
 $lexicon = Join-Path $InstallDir 'server\lexicon.txt'
 $lexiconDefault = Join-Path $InstallDir 'server\lexicon.default.txt'
 if (Test-Path $lexicon) {
