@@ -112,10 +112,18 @@ try {
     # 4. Undamaged now: the same line updates, keeping the parts it had.
     Set-Content -LiteralPath (Join-Path $releases 'faults.json') -Value '{}'
     Clear-Content -LiteralPath $log
+    # Things of the player's in KAFKA_KIT_DIR, by names like the downloads' own
+    New-Item -ItemType Directory -Force -Path (Join-Path $root 'download-mine') | Out-Null
+    foreach ($f in 'download-mine\keep.txt', 'unpacked-mine.txt') { Set-Content -LiteralPath (Join-Path $root $f) -Value 'mine' }
     $code, $out = Invoke-Get
     Check 'the same line updates to the newer kit' ($code -eq 0 -and $out -match 'updates it to kit-vT2' -and (Get-Content (Join-Path $root 'fake-installed.txt')) -eq 'KafkaTTS_vT2') "exit $code`n$out"
     Check 'parts already downloaded are not downloaded again' (@(Get-Requests | Where-Object { $_ -match 'zip\.00[12] ' }).Count -eq 0) ((Get-Requests) -join "`n")
     Check 'one kit folder, the newest' (@(Get-ChildItem (Join-Path $root 'kit') -Directory).Name -join ',' -eq 'KafkaTTS_vT2')
+    Check "the player's own things there stay" ((Test-Path (Join-Path $root 'download-mine\keep.txt')) -and (Test-Path (Join-Path $root 'unpacked-mine.txt')))
+    Set-Content -LiteralPath (Join-Path $root 'kit\mine.txt') -Value 'mine'
+    $code, $out = Invoke-Get @{ KAFKA_KIT_VERSION = 'vT1' }
+    Check 'a kit folder with something else in it: left, and said (exit 1)' ($code -eq 1 -and $out -match 'mine\.txt' -and (Test-Path (Join-Path $root 'kit\mine.txt')) -and (Test-Path (Join-Path $root 'kit\KafkaTTS_vT2'))) "exit $code`n$out"
+    Remove-Item -LiteralPath (Join-Path $root 'kit\mine.txt')
 
     # 5. A pinned version.
     $code, $out = Invoke-Get @{ KAFKA_KIT_VERSION = 'vT1' }

@@ -253,7 +253,6 @@ try {
     $to = Join-Path $root 'Elsewhere\Kafka'
     New-Kit $from
     Add-Mine $from
-    [void](Protect-InstallFolder $from 6>$null 3>$null)
     Reset-Known $from
     $realMove = ${function:Move-KitItem}
     $script:stopAt = 0
@@ -270,6 +269,8 @@ try {
     Invoke-Move $from $to
     Check 'and the rest moves: nothing is left in the old folder or in the list' ((Get-Text (Join-Path $to 'models\My--Voice\model.safetensors')) -eq 'my voice' -and (Get-Text (Join-Path $to 'refs\mine.wav')) -eq 'my clip' -and
         -not (Test-Path -LiteralPath $from) -and @(Get-MovedFrom).Count -eq 0) $said
+    Check 'what was set aside in the old folder came along, and is named where it is now' ((Get-Text (Join-Path $to 'set aside\server\lexicon - Copy.txt')) -eq "mine=myne`n" -and
+        (Get-MovedAsideNote).Contains((Join-Path $to $SetAsideName)) -and (Test-Path -LiteralPath (Join-Path $to 'server\engines\mine\engine.json.off'))) (Get-MovedAsideNote)
 
     # ---- An install folder that is a link ------------------------------------------------------------------------------
     $real = Join-Path $root 'Big drive\KafkaTTS'

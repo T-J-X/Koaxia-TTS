@@ -211,3 +211,12 @@ def test_get_kafka_waits_for_the_game_by_itself():
     after = code(GET_KAFKA)
     assert after.index("if (-not $Unattended) { Wait-WowClosed }") < after.index("Step 'Installing: click Yes")
     assert "World of Warcraft is running: close it completely, then press Enter" not in GET_KAFKA
+
+
+def test_get_kafka_deletes_only_its_own_folders():
+    """KAFKA_KIT_DIR may be a folder the player keeps other things in (Downloads, say)."""
+    src = code(GET_KAFKA)
+    assert "-Filter 'download-kit-*'" in src and "-Filter 'unpacked-kit-*.txt'" in src and "-Filter 'download-*'" not in src
+    drop = function(GET_KAFKA, "Remove-KitDir")
+    assert drop.index("Fail ") < drop.index("Remove-Item -LiteralPath $Dir")
+    assert "Remove-Item -LiteralPath $kitDir" not in src and src.count("Remove-KitDir $kitDir") == 2

@@ -2523,8 +2523,9 @@ function Remove-KitParts([string]$Folder, [string[]]$Keep = @()) {
     $go = @($KitFileNames | Where-Object { $Keep -notcontains $_ } | ForEach-Object { Join-Path $full $_ })
     if (Test-Path -LiteralPath (Join-Path $venv 'pyvenv.cfg')) {
         $go += $venv
-        if ((Get-VenvHome $venv).TrimEnd('\') -ieq $python) { $go += $python }   # the kit's own Python: the environment was made from it
     }
+    # python\ beside other programs' things may be theirs: the kit's own is the one its environment was made from
+    if ((Get-VenvHome $venv).TrimEnd('\') -ieq $python -or -not @(Get-OthersInside $full).Count) { $go += $python }
     $go += @($KitFolderNames | ForEach-Object { Join-Path $full "$_.copying" })
     foreach ($dir in 'models', 'piper', 'refs', 'server', 'install') {
         $path = Join-Path $full $dir
@@ -3001,6 +3002,9 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
             $moved += $engines.Moved
             $notMoved += $engines.NotMoved
             if ($moved.Count) { Write-Host "  moved $($moved -join ', ') from $src to $dst" }
+            if ($moved -contains $SetAsideName) {
+                $script:MovedAside = @($script:MovedAside | ForEach-Object { if ($_.StartsWith("$src\", 'OrdinalIgnoreCase')) { $dst + $_.Substring($src.Length) } else { $_ } })
+            }
             # What is left of the earlier install (its old code, the old exe, models the new folder has too) goes
             if ($notMoved.Count) {
                 $script:EarlierLeft += $src
@@ -3072,6 +3076,7 @@ function Remove-EarlierKits([string]$InstallDir, [string]$User, [string[]]$MoveF
     # anything in it is removed: the voice models, voice engines added by hand, the Python environment and lexicon
     # edits come along.
     foreach ($from in @($MoveFrom | Where-Object { $_ })) { [void](Move-EarlierKitFolder -From $from -To $InstallDir) }
+    Set-MovedFrom ([IO.Path]::GetFullPath($InstallDir).TrimEnd('\')) $false   # (an earlier one that is the install folder again)
     # 5. Code in the install folder, once nobody else can change it: things go by their path, and others could put a link
     # to another folder on the way.
     [void](Protect-InstallFolder $InstallDir)
