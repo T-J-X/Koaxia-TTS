@@ -2745,8 +2745,9 @@ function Get-KitParts([string]$Folder, [string[]]$Keep = @(), [switch]$KitsPytho
         $go += @(Get-ChildItem -LiteralPath $assets -Recurse -File -Force -ErrorAction SilentlyContinue |
             Where-Object { ($_.FullName.Substring($assets.Length + 1) -replace '\.new$', '') -match $KitAssetNames } | ForEach-Object { $_.FullName })
     }
-    $marks = @($KitMarks | ForEach-Object { Join-Path $Folder $_ })
-    return @(@($go | Where-Object { $marks -notcontains $_ }) + @($go | Where-Object { $marks -contains $_ }) | Where-Object { Test-Path -LiteralPath $_ })   # callers take it with @()
+    # (just before them what an uninstall runs from: one that was closed can be started again)
+    $marks = @(@('Uninstall.cmd', 'uninstall.ps1', 'common.ps1') + $KitMarks | ForEach-Object { Join-Path $Folder $_ })
+    return @(@($go | Where-Object { $marks -notcontains $_ }) + @($marks | Where-Object { $go -contains $_ }) | Where-Object { Test-Path -LiteralPath $_ })   # callers take it with @()
 }
 
 function Remove-KitParts([string]$Folder, [string[]]$Keep = @(), [switch]$KitsPython, [switch]$Again) {
@@ -2782,7 +2783,12 @@ function Remove-MarkedFolder([string]$Folder, [string[]]$Marks = @()) {
     # It is held in place meanwhile: where others can rename it, they could put a link to another folder there.
     Import-UserFileCode
     $held = [KafkaKit.UserFile]::Hold($Folder)
-    if (-not $held) { Remove-KitTree $Folder; return }   # (as a link, when it is one)
+    if (-not $held) {
+        # (it is a link, which goes as one, or it cannot be held; but never through a link that is above it by now)
+        if (-not (Test-LinkPath $Folder) -and -not (Test-NoReparsePoint $Folder)) { throw "$Folder is reached through a link now" }
+        Remove-KitTree $Folder
+        return
+    }
     try {
         foreach ($turn in 'first', 'then', 'last') {
             $now = @(Get-ChildItem -LiteralPath $Folder -Force -ErrorAction SilentlyContinue |
@@ -2957,7 +2963,8 @@ function Invoke-Again([scriptblock]$Do) {
 }
 
 function Write-Whole([string]$Path, [string]$Text, [Text.Encoding]$Encoding) {
-    # A file in the install folder that is whole at every moment: written beside its place, then put there
+    # A file in the install folder that is whole at every moment: written beside its place, as a new file, then put there
+    [IO.File]::Delete("$Path.new")
     [IO.File]::WriteAllText("$Path.new", $Text, $Encoding)
     Invoke-Again { if (Test-Path -LiteralPath $Path) { [IO.File]::Replace("$Path.new", $Path, [NullString]::Value) } else { [IO.File]::Move("$Path.new", $Path) } }
 }
@@ -3243,17 +3250,17 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
         Write-Left "leaving $($src), with the earlier Koaxia TTS in it: $Why.$(if ($mine.Count) { ' Copy over what you need of yours in it:' })" $mine
     }
     $venvMoved = {
-        # The venv in $In names the folder it was made in, and the kit's Python it was made from. (Another earlier folder may be on
-        # a drive that is not there, and others may be able to change it: it has not been locked yet. One inside this one has a
-        # Python of its own)
+        # The venv in $In names the folder it was made in, and the kit's Python it was made from. One that a stopped run left in
+        # another earlier folder is told only when it names the Python that has just moved: one with a Python of its own stays as it
+        # is. (That folder may be on a drive that is not there, and others may be able to change it: it has not been locked yet)
         param([string]$In)
         $venv = "$In\venv"
-        if ($In -notin $src, $dst -and (-not (Test-Path -LiteralPath $venv) -or -not (Test-NoReparsePoint $venv) -or -not (Test-OnlyAdminsChange $In) -or (Get-VenvHome $venv).TrimEnd('\') -ine "$src\python")) { return }
+        if ($In -notin $src, $dst -and (-not (Test-Path -LiteralPath $venv) -or -not (Test-NoReparsePoint $venv) -or -not (Test-OnlyAdminsChange $In) -or
+            (Get-VenvHome $venv).TrimEnd('\') -ine "$src\python")) { return }
         try { if (Update-MovedVenv $venv $src $dst) { Write-Host "  the Python environment now names $dst (it is kept, not made again)" } } catch {
             Write-Warning "could not update $venv\pyvenv.cfg ($($_.Exception.Message)): the Python environment may be made again"
         }
     }
-    # (a run before this one may have left the venv of the Python that is in $src now in another earlier folder)
     $tellVenvs = { foreach ($in in @($src, $dst) + @(Get-MovedFrom)) { & $venvMoved $in } }
     $driveThere = { Test-Path -LiteralPath ([IO.Path]::GetPathRoot($src)) }
     try {

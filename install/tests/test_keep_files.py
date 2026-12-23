@@ -200,7 +200,9 @@ def test_only_the_kits_own_goes_from_a_folder_that_stays():
     assert "foreach ($path in @(Get-KitParts $full $Keep -KitsPython:$KitsPython)) {" in away and away.count("Test-NoReparsePoint") >= 2
     assert "[IO.Directory]::Delete($path, $false)" in away  # an empty folder only
     # what marks the folder as the kit's goes last: closed half way, the next run still knows it
-    assert parts.index("@($go | Where-Object { $marks -notcontains $_ })") < parts.index("@($go | Where-Object { $marks -contains $_ })")
+    assert parts.index("@($go | Where-Object { $marks -notcontains $_ })") < parts.index("@($marks | Where-Object { $go -contains $_ })")
+    # and just before that what Uninstall.cmd starts: one that was closed can be started again
+    assert "$marks = @(@('Uninstall.cmd', 'uninstall.ps1', 'common.ps1') + $KitMarks |" in parts
     # the player's own is asked for in every folder a kit makes
     mine = function(COMMON, "Get-PlayersThings")
     for asked in ("Get-OthersInside $Folder", "Get-ExtrasInside $Folder 'server'", "Get-ExtrasInside $Folder 'assets'", "'models', 'piper', 'refs', 'server\\engines'", "Test-LexiconEdited $Folder"):
@@ -268,10 +270,6 @@ def test_a_move_that_stops_is_picked_up_again():
     # the environment names its new place, and its Python's, as soon as they are there. One that an earlier run left elsewhere too
     assert "$tellVenvs = { foreach ($in in @($src, $dst) + @(Get-MovedFrom)) { & $venvMoved $in } }" in move
     assert "'python' { $tellVenvs } 'venv' { { & $venvMoved $dst } }" in move
-    whole = move.index("[IO.Directory]::Move($src, $dst)")
-    assert whole < move.index("& $tellVenvs\n", whole) < move.index("$script:TheirPython = $theirPython\n")
-    # there only when it is the one of the Python that has moved
-    assert "(Get-VenvHome $venv).TrimEnd('\\') -ine \"$src\\python\")) { return }" in move
     assert "if (Move-KitItem $item $target -ResetAcl:$wasOpen -Placed $tell) { $moved += $rel } else { $notMoved += $item }" in move
     # before the old one goes, which takes a while
     item = function(COMMON, "Move-KitItem")
@@ -392,6 +390,27 @@ def test_the_environment_stays_with_its_python():
     assert INSTALL.index("The Python environment is still in $($still[0])") < INSTALL.index("could not be kept. $fullKitHow")
 
 
+def test_an_environment_with_a_python_of_its_own_is_not_told():
+    """D:\\Games\\Kafka TTS counted as a place in D:\\Games\\Kafka: its environment named a Python that never was, and went."""
+    move = function(COMMON, "Move-EarlierKitFolder")
+    told = move[move.index("$venvMoved = {"):move.index("$driveThere = {")]
+    assert "if ($In -notin $src, $dst -and (" in told and "(Get-VenvHome $venv).TrimEnd('\\') -ine \"$src\\python\")) { return }" in told
+    # one that names the Python of a folder that moves as a whole is, wherever a run that stopped left it
+    whole = move.index("[IO.Directory]::Move($src, $dst)")
+    assert whole < move.index("& $tellVenvs\n", whole) < move.index("$script:TheirPython = $theirPython\n")
+
+
+def test_get_kafka_asks_who_can_change_a_python_before_it_runs():
+    get = text("get-kafka.ps1")
+    assert get.index("-not (Test-AdminsOnly $_ -InstallFolder:") < get.index("-c $probe @($pins.Keys)")
+
+
+def test_an_install_that_stopped_is_not_the_installed_one():
+    """Moved to another drive and closed half way: the new folder has no version yet, and the note said the kit is installed already."""
+    get = text("get-kafka.ps1")
+    assert get.index("$installedFile -Force -ErrorAction SilentlyContinue") < get.index("Set-Content -LiteralPath $installedFile -Value $tag")
+
+
 def test_one_around_another_does_not_take_it_along():
     move = function(COMMON, "Move-EarlierKitFolder")
     assert move.index("$inside = @(@($dst) + @(Get-MovedFrom) | Where-Object { $_.StartsWith(") < move.index("-and -not $inside.Count -and") < move.index("[IO.Directory]::Move($src, $dst)")
@@ -401,7 +420,7 @@ def test_one_around_another_does_not_take_it_along():
 
 def test_what_an_install_writes_again_is_whole_at_every_moment():
     whole = function(COMMON, "Write-Whole")
-    assert whole.index('WriteAllText("$Path.new"') < whole.index("Invoke-Again {") < whole.index('Replace("$Path.new", $Path, [NullString]::Value)')
+    assert whole.index('[IO.File]::Delete("$Path.new")') < whole.index('WriteAllText("$Path.new"') < whole.index("Invoke-Again {") < whole.index('Replace("$Path.new", $Path, [NullString]::Value)')
     assert "Write-Whole $cfg" in function(COMMON, "Update-MovedVenv") and "Write-Whole $Path" in function(COMMON, "Write-StartServerCmd")
 
 

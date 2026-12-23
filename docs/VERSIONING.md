@@ -50,8 +50,9 @@ The rule:
    - It is written only after the installer window closes, so it can lag behind or go stale. The app
      once showed V9 with v11 installed because it read this file first.
    - Never prefer it over `kit-version.txt`.
-   - `get-kafka.ps1` asks it only where an install has finished once (`TokenKey` under `HKLM\SOFTWARE\KafkaTTS`): a first
-     install that stopped has its folder there already, and the note may be of one that has been uninstalled since.
+   - `get-kafka.ps1` deletes it before the installer starts and writes it again once that has finished, so an install that
+     stopped does not count. It asks it only where an install has finished once (`TokenKey` under
+     `HKLM\SOFTWARE\KafkaTTS`): the note may be of one that has been uninstalled since.
 
 `installed_kit_tag` (`version.rs`), `Get-InstalledKitTag` (`common.ps1`), `installed_kit_version()`
 (`kafka_tray.py`) and the "Already there?" step of `get-kafka.ps1` all use this order.

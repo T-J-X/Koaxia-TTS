@@ -382,6 +382,16 @@ try {
             if (-not $venvHome -or -not (Test-Path -LiteralPath "$venvHome\python.exe")) { $hasVenvOk = $false }
         }
         if ($hasVenvOk) {
+            # The installer runs that Python as administrator, so it keeps only one that no other program can change
+            # (install\common.ps1 Test-TrustedVenv), in an install folder no other can change (Test-OnlyAdminsChange). Asked before it
+            # runs here
+            $runs = @((Split-Path $venvDir), $venvDir, "$venvDir\Scripts", "$venvDir\Scripts\python.exe", "$venvDir\Lib", "$venvDir\Lib\site-packages", $venvHome, "$venvHome\python.exe")
+            if (@($runs | Where-Object { -not (Test-AdminsOnly $_ -InstallFolder:($_ -eq (Split-Path $venvDir))) }).Count) {
+                $hasVenvOk = $false
+                Say '  Programs without administrator rights could change the installed Python: getting the full kit, which makes it again.' 'Yellow'
+            }
+        }
+        if ($hasVenvOk) {
             # The installer keeps the venv only when its packages are the kit's pins (install\common.ps1
             # $VenvPins, Test-KeptVenv; this is its copy): an older one is made again, from the full kit's wheels.
             $pins = [ordered]@{ 'torch' = '2.9.1+cu128'; 'torchaudio' = '2.9.1+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
@@ -393,15 +403,6 @@ try {
             foreach ($pair in $said.Split(';')) { $kv = $pair.Split('=', 2); if ($kv.Count -eq 2) { $have[$kv[0].Trim()] = $kv[1].Trim() } }
             foreach ($name in @($pins.Keys)) { if ($have[$name] -ne $pins[$name]) { $hasVenvOk = $false } }
             if (-not $hasVenvOk) { Say '  The installed Python packages are older than this kit needs: getting the full kit.' 'Yellow' }
-        }
-        if ($hasVenvOk) {
-            # The installer runs that Python as administrator, so it keeps only one that no other program can change
-            # (install\common.ps1 Test-TrustedVenv), in an install folder no other can change (Test-OnlyAdminsChange)
-            $runs = @((Split-Path $venvDir), $venvDir, "$venvDir\Scripts", "$venvDir\Scripts\python.exe", "$venvDir\Lib", "$venvDir\Lib\site-packages", $venvHome, "$venvHome\python.exe")
-            if (@($runs | Where-Object { -not (Test-AdminsOnly $_ -InstallFolder:($_ -eq (Split-Path $venvDir))) }).Count) {
-                $hasVenvOk = $false
-                Say '  Programs without administrator rights could change the installed Python: getting the full kit, which makes it again.' 'Yellow'
-            }
         }
         $hasModelOk = @($places | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors') }).Count -gt 0
         $hasPiperOk = @($places | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'piper\en_US-kafka-medium.onnx') }).Count -gt 0
@@ -657,7 +658,7 @@ try {
     $instErrFile = Join-Path $instLogRoot 'installer-error.log'
     $instStatusFile = Join-Path $instLogRoot 'installer-status.txt'
     $liveLog = Join-Path $instLogRoot 'install-live.log'
-    Remove-Item -LiteralPath $instErrFile, $instStatusFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $instErrFile, $instStatusFile, $installedFile -Force -ErrorAction SilentlyContinue   # (the last is written again at the end)
     $rustExe = Join-Path $kitFolder $RustInstallerExe
     $useRust = $false
     if ((Get-InstallerEngine) -eq 'rust') {

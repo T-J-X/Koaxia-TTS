@@ -171,7 +171,7 @@ try {
     & $whose "the kit's weights" $true
     foreach ($rel in 'speech_tokenizer\model.safetensors', '.cache\huggingface\download\x.bin', 'README.md') { Write-Stub (Join-Path $alone "$model\$rel") 'of the model' }
     & $whose "the kit's weights and all that comes with them" $true
-    foreach ($rel in 'my-lora.safetensors', 'last.ckpt', 'checkpoint-500\model.safetensors') {
+    foreach ($rel in 'my-lora.safetensors', 'last.ckpt', 'checkpoint-500\model.safetensors', 'my run\checkpoint-500\model.safetensors') {
         $theirs = Join-Path $alone "$model\$rel"
         Write-Stub $theirs 'a fine-tune of mine'
         & $whose "the kit's weights and $rel" $false $true
@@ -753,6 +753,34 @@ try {
     foreach ($folder in $earlier, $old) { Invoke-Move $folder $new }
     Check 'an environment in one earlier folder and its Python in another find each other in the new one' ((Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and (Test-Path -LiteralPath (Join-Path $new 'python\python.exe')) -and
         (Test-Path -LiteralPath (Join-Path $new 'venv\.kafka-ok')) -and -not (Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $earlier)) (Get-VenvHome (Join-Path $new 'venv'))
+    Remove-KitTree $new
+    # ... also when the one with the Python moves as a whole
+    New-Kit $earlier
+    New-Kit $old
+    Remove-KitTree (Join-Path $old 'python')
+    Remove-KitTree (Join-Path $earlier 'venv')
+    Write-Stub (Join-Path $old 'venv\pyvenv.cfg') "home = $earlier\python`r`n"
+    Reset-Known $earlier
+    Set-MovedFrom $old $true
+    Invoke-Move $earlier $new
+    $whole = $said -match 'in one go'
+    Invoke-Move $old $new
+    Check 'and when the folder with the Python is renamed as a whole' ($whole -and (Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and (Test-Path -LiteralPath (Join-Path $new 'python\python.exe')) -and
+        (Test-Path -LiteralPath (Join-Path $new 'venv\.kafka-ok')) -and -not (Test-Path -LiteralPath $old)) "whole: $whole; $(Get-VenvHome (Join-Path $new 'venv'))"
+    Remove-KitTree $new
+    # One with a Python of its own is not touched, also in a folder that has the name of the one that moves and more
+    $longer = "$earlier too"
+    New-Kit $earlier
+    Remove-KitTree (Join-Path $earlier 'venv')
+    New-Kit $longer
+    New-Item -ItemType Directory -Force -Path $new | Out-Null
+    Reset-Known $earlier
+    Set-MovedFrom $longer $true
+    Invoke-Move $earlier $new
+    $own = (Get-VenvHome (Join-Path $longer 'venv')) -ieq (Join-Path $longer 'python')
+    Invoke-Move $longer $new
+    Check 'an environment with a Python of its own keeps that while another folder moves, and comes with it' ($own -and (Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and
+        (Test-Path -LiteralPath (Join-Path $new 'python\python.exe')) -and (Test-Path -LiteralPath (Join-Path $new 'venv\.kafka-ok')) -and -not (Test-Path -LiteralPath $longer)) "its own: $own; $(Get-VenvHome (Join-Path $new 'venv'))"
     Remove-KitTree $new
     # Back to the old folder after a run that was closed while its Python went: the environment there names the one that comes back
     New-Kit $earlier
