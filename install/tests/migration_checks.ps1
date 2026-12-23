@@ -361,7 +361,9 @@ try {
     Write-Stub (Join-Path $second 'server\kafka_server.py') '# old code'
     foreach ($f in 'lexicon.txt', 'lexicon.default.txt') { Write-Stub (Join-Path $second "server\$f") "an older lexicon`n" }   # not edited
     $extraHash = Write-Random (Join-Path $second 'models\Extra-Engine--voice\weights.bin') 31
-    [void](Write-Random (Join-Path $second 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors') 32)
+    $qwen = 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors'   # the same in both (another one would keep the old folder)
+    New-Item -ItemType Directory -Force -Path (Split-Path (Join-Path $second $qwen)) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $newDir $qwen) -Destination (Join-Path $second $qwen)
     # Its engine.json gives a full path into the folder that moves
     [void](Write-Engine $second 'extra' ("$second\models\mine".Replace('\', '\\')))
     Set-StrictMode -Version 2
@@ -377,7 +379,6 @@ try {
     Check 'Move-EarlierKitFolder into an existing folder runs in strict mode, never throws, and says it moved' ($movedSome -eq $true) $why
     $extra = Join-Path $newDir 'models\Extra-Engine--voice\weights.bin'
     Check 'a model the new folder lacked moved' ((Test-Path -LiteralPath $extra) -and (Get-FileHash -LiteralPath $extra).Hash -eq $extraHash)
-    $qwen = 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors'
     Check "a model the new folder has stays as it is" ((Get-FileHash -LiteralPath (Join-Path $newDir $qwen)).Hash -eq $kept[$qwen])
     Check 'the lexicon the new folder has stays as it is' ((Get-FileHash -LiteralPath (Join-Path $newDir 'server\lexicon.txt')).Hash -eq $kept['server\lexicon.txt'])
     $newEngines = Join-Path $newDir 'server\engines'

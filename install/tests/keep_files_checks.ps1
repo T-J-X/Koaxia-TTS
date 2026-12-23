@@ -340,7 +340,7 @@ try {
     Disable-ScheduledTask -TaskName $TrayTaskName | Out-Null
     $answers += Get-StartWithWindows
     foreach ($t in $TaskName, $TrayTaskName) { Unregister-ScheduledTask -TaskName $t -Confirm:$false }
-    Set-ItemProperty -LiteralPath $SettingsKey -Name 'StartWithWindows' -Value 'off'
+    Save-StartWithWindows $false
     $answers += Get-StartWithWindows
     Check 'Start with Windows as it was: nothing installed, without the box, with it, turned off by hand, and after an install that stopped' (($answers -join '|') -eq '|off|on|off|off') ($answers -join '|')
 

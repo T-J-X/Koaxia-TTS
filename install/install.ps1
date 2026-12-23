@@ -336,9 +336,8 @@ foreach ($dllFolder in @($InstallDir) + $moveFrom) {
     }
 }
 # Then whatever earlier kits left goes, and an earlier install folder moves into this one (common.ps1 Remove-EarlierKits). The
-# app's logon task goes too, until step 6: whether it starts with Windows is kept here meanwhile (Get-StartWithWindows)
-Confirm-Key $SettingsKey
-Set-ItemProperty $SettingsKey -Name 'StartWithWindows' -Value $(if ($NoTask) { 'off' } else { 'on' })
+# app's logon task goes too, until step 6: whether it starts with Windows is kept meanwhile
+Save-StartWithWindows (-not $NoTask)
 if (Remove-EarlierKits -InstallDir $InstallDir -User $User -MoveFrom $moveFrom) { $studioWasOpen = $true }
 # A -Checkpoint, -RefAudio or -RefText inside a folder that moved is in the new folder now
 foreach ($earlier in $moveFrom) {

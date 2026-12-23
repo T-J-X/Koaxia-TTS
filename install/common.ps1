@@ -2257,6 +2257,12 @@ function Get-StartWithWindows {
     return ''
 }
 
+function Save-StartWithWindows([bool]$On) {
+    # The answer Get-StartWithWindows gives while an install has the app's logon task taken away
+    Confirm-Key $SettingsKey
+    Set-ItemProperty -LiteralPath $SettingsKey -Name 'StartWithWindows' -Value $(if ($On) { 'on' } else { 'off' })
+}
+
 function Remove-KitTasks([string]$Note = ' (it is made again below)') {
     # The kit's scheduled tasks by name (and one a stopped install left, Invoke-AsPlayer), whatever their triggers and
     # actions: stopped, then removed (the install registers them again with today's definitions). Returns the folders

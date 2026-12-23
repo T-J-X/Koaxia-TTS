@@ -204,7 +204,7 @@ def test_an_update_leaves_the_players_shortcuts_and_start_with_windows():
     assert "(Find-El 'ChkTasks').IsChecked = ((Get-StartWithWindows) -ne 'off')" in UI
     assert "if ((Find-El 'ChkTasks').IsChecked) { '-StartWithWindows' } else { '-NoTask' }" in UI
     asked = INSTALL.index("if (-not $StartWithWindows -and (Get-StartWithWindows) -eq 'off') { $NoTask = $true }")
-    kept = INSTALL.index("Set-ItemProperty $SettingsKey -Name 'StartWithWindows'")
+    kept = INSTALL.index("Save-StartWithWindows (-not $NoTask)")
     assert asked < kept < INSTALL.index("Remove-EarlierKits -InstallDir") < INSTALL.index("Remove-ItemProperty -LiteralPath $SettingsKey -Name 'StartWithWindows'")
 
 
