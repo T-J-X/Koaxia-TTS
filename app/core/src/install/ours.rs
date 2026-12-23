@@ -454,15 +454,17 @@ pub fn contents(folder: &Path, is_link: &dyn Fn(&Path) -> bool) -> Vec<String> {
     found
 }
 
+/// Whether the Python environment in an install folder was made from `python\` in there, which is the kit's then.
+pub fn own_python(folder: &Path) -> bool {
+    let cfg = std::fs::read_to_string(folder.join("venv").join("pyvenv.cfg")).unwrap_or_default();
+    let from = super::rules::venv_home(&cfg).unwrap_or_default();
+    super::folder::same_dir(&from, &folder.join("python").display().to_string())
+}
+
 /// `Test-TheirPython`: whether `python\` in an install folder may be another program's: there are other things than the kit's in
 /// the folder, and the kit's environment was not made from that Python.
 pub fn their_python(folder: &Path) -> bool {
-    let python = folder.join("python");
-    let cfg = std::fs::read_to_string(folder.join("venv").join("pyvenv.cfg")).unwrap_or_default();
-    let from = super::rules::venv_home(&cfg).unwrap_or_default();
-    std::fs::symlink_metadata(&python).is_ok()
-        && !others_inside(folder).is_empty()
-        && !super::folder::same_dir(&from, &python.display().to_string())
+    std::fs::symlink_metadata(folder.join("python")).is_ok() && !others_inside(folder).is_empty() && !own_python(folder)
 }
 
 /// [`their_python`] for the folder an install goes into, also when that is not there yet: one of the `earlier` ones may become
@@ -495,13 +497,13 @@ pub fn kit_parts(folder: &Path, keep: Option<&str>, is_link: &dyn Fn(&Path) -> b
             list.push(entry.path);
         }
     }
+    let python = folder.join("python");
+    if python.is_dir() && !their_python(folder) {
+        go.push(python); // (before the environment that says whose it is)
+    }
     let venv = folder.join("venv");
     if ["pyvenv.cfg", ".kafka-ok"].iter().any(|mark| venv.join(mark).is_file()) {
         go.push(venv);
-    }
-    let python = folder.join("python");
-    if python.is_dir() && !their_python(folder) {
-        go.push(python);
     }
     for dir in ["models", "piper", "refs", "server"] {
         let path = folder.join(dir);
