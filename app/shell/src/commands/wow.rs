@@ -39,14 +39,44 @@ async fn wow_setup() -> Result<WowSetup, String> {
     .map_err(|e| e.to_string())
 }
 
-/// Opens the lexicon in Notepad.
-#[tauri::command(async)]
-fn edit_lexicon(host: State<'_, HostState>) -> Result<(), String> {
-    let found = tools::lexicon_candidates(&host.install_dir)
-        .into_iter()
-        .find(|p| p.is_file());
-    let launch = tools::lexicon_launch(found, &tools::system_root())?;
-    super::health::start(&launch).map_err(|e| format!("Notepad did not open: {e}"))
+/// Opens the lexicon in Notepad: as administrator when the player may not write the file, which Windows asks about
+/// first. That question stays open as long as the player likes, so all of it runs on a blocking thread.
+#[tauri::command]
+async fn edit_lexicon(host: State<'_, HostState>) -> Result<(), String> {
+    let install_dir = host.install_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let found = tools::lexicon_candidates(&install_dir)
+            .into_iter()
+            .find(|p| p.is_file());
+        if let Some(file) = &found
+            && tools::lexicon_needs_admin(&install_dir, file)
+        {
+            return notepad_as_administrator(file);
+        }
+        let launch = tools::lexicon_launch(found, &tools::system_root())?;
+        super::health::start(&launch).map_err(|e| format!("Notepad did not open: {e}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Notepad from Windows' own folder (not `%SystemRoot%`, which any program of the player's can change).
+#[cfg(windows)]
+fn notepad_as_administrator(file: &std::path::Path) -> Result<(), String> {
+    use kafka_app_core::win::{elevate, install::sys};
+    match elevate::start(&sys::system32("notepad.exe"), &format!("\"{}\"", file.display())) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(
+            "Windows did not get a Yes, and only an administrator can change this file. Click Edit lexicon again, then Yes"
+                .into(),
+        ),
+        Err(e) => Err(format!("Notepad did not open as administrator: {e}")),
+    }
+}
+
+#[cfg(not(windows))]
+fn notepad_as_administrator(_file: &std::path::Path) -> Result<(), String> {
+    Err("needs Windows".into())
 }
 
 #[cfg(windows)]
