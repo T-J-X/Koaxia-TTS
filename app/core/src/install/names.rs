@@ -15,6 +15,10 @@ pub const LEGACY_APP_EXES: [&str; 2] = ["True Kafka TTS.exe", "true_kafka_tts.ex
 /// Every image name the app runs under, lower case (processes are found by it).
 pub const APP_IMAGES_LOWER: [&str; 3] = ["koaxia tts.exe", "true kafka tts.exe", "true_kafka_tts.exe"];
 
+/// The voice engine WoW loads, in the install folder; the kit's new one beside it until it is signed.
+pub const BRIDGE: &str = "kafka_sapi.dll";
+pub const BRIDGE_NEW: &str = "kafka_sapi.new.dll";
+
 /// The install folder's name under Program Files.
 pub const INSTALL_DIR_NAME: &str = "Koaxia TTS";
 /// Earlier kits' folder name under Program Files.

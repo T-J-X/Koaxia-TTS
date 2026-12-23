@@ -159,6 +159,30 @@ pub fn refusal(status: u16) -> Option<String> {
     }
 }
 
+/// Why a file's download stopped at `have` of `size` bytes: `status` and `code` are curl's (its last HTTP status and
+/// exit code), `words` its own message.
+pub fn stopped_at(status: u16, code: i32, words: &str, have: u64, size: u64) -> String {
+    let words = words.trim();
+    let detail = if words.is_empty() {
+        String::new()
+    } else {
+        format!(" ({words})")
+    };
+    if code == WRITE_FAILED {
+        return format!("the download could not be written{detail}: is the disk full?");
+    }
+    match refusal(status) {
+        Some(why) if status >= 400 => why,
+        _ => format!(
+            "the download stopped at {have} of {size} bytes{detail}: check the internet connection and try again, it carries on where it stopped"
+        ),
+    }
+}
+
+/// curl's exit codes this looks at: it could not write the file; the server does not carry on a file from its middle.
+pub const WRITE_FAILED: i32 = 23;
+pub const NO_RANGES: i32 = 33;
+
 /// The download for `release` (`fast`: the PC can take the fast update). Only files with a plain name whose address
 /// passes `ours` count ([`own_repo`]). `Err` says why there is no download.
 pub fn plan(release: &Value, fast: bool, ours: impl Fn(&str, &str) -> bool) -> Result<Plan, String> {
@@ -262,12 +286,6 @@ pub fn parse_sums(text: &str, zip_name: &str) -> Result<Hashes, String> {
         return Err("SHA256SUMS.txt has no SHA-256 for the kit".into());
     }
     Ok(h)
-}
-
-/// The fast update needs a whole venv with the kit's pins, the base voice model and the Piper voice in the
-/// install folder (`$canFastUpdate`).
-pub fn can_fast_update(venv_whole: bool, pins_match: bool, has_model: bool, has_piper: bool) -> bool {
-    venv_whole && pins_match && has_model && has_piper
 }
 
 /// The unpacked kit's folder in the staging folder: the zip's name without `.zip` (full kit) or the archive's
@@ -462,10 +480,25 @@ mod tests {
     }
 
     #[test]
-    fn fast_update_needs_everything_whole() {
-        assert!(can_fast_update(true, true, true, true));
-        assert!(!can_fast_update(true, false, true, true));
-        assert!(!can_fast_update(true, true, false, true));
+    fn a_stopped_download_says_what_stopped_it() {
+        let cut = stopped_at(206, 18, "transfer closed with 5 bytes remaining", 7, 12);
+        assert!(
+            cut.contains("7 of 12 bytes") && cut.contains("5 bytes remaining"),
+            "{cut}"
+        );
+        assert!(
+            cut.contains("internet connection") && cut.contains("carries on"),
+            "{cut}"
+        );
+        let full = stopped_at(200, WRITE_FAILED, "client returned ERROR on write", 7, 12);
+        assert!(full.contains("disk") && !full.contains("internet"), "{full}");
+        assert!(stopped_at(403, 22, "The requested URL returned error: 403", 0, 12).contains("wait an hour"));
+        assert!(stopped_at(0, 6, "Could not resolve host: github.com", 0, 12).contains("resolve host"));
+        assert!(!stopped_at(0, 28, "", 0, 12).contains("()"));
+    }
+
+    #[test]
+    fn the_release_with_a_tag() {
         assert!(release(&json!([rel()]), "kit-v0.14.0").is_some());
         assert!(release(&json!([rel()]), "kit-v9").is_none());
     }

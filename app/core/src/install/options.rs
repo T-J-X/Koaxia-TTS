@@ -22,6 +22,8 @@ pub const EXIT_FAILED: i32 = 1;
 pub const EXIT_CANCELLED: i32 = 3;
 /// The updater: another one is downloading on this PC.
 pub const EXIT_BUSY: i32 = 4;
+/// A fast update cannot keep this PC's Python environment: nothing was changed, and the full kit installs.
+pub const EXIT_FULL_KIT: i32 = 5;
 /// The voice test spoke with the Piper backup (the real voice was not ready in time): installed, with a note.
 pub const EXIT_PIPER_ONLY: i32 = 0;
 
@@ -73,8 +75,11 @@ pub struct InstallOptions {
     pub no_task: bool,
     /// No questions (the update, CI).
     pub yes: bool,
-    /// Nobody watches (`--yes` itself, not the update's `--fast-update`): a stop does not wait for Enter.
+    /// Nobody watches (`--yes` itself, not the update's `--fast-update` or `--no-questions`): a stop does not wait for
+    /// Enter.
     pub unattended: bool,
+    /// Only the checks that come before anything is changed, without a window: whether the install can go ahead.
+    pub check: bool,
     /// Do not start the server and speak the test line at the end.
     pub no_voice_test: bool,
     /// Do not open the app at the end (tests).
@@ -100,6 +105,7 @@ impl Default for InstallOptions {
             no_task: false,
             yes: false,
             unattended: false,
+            check: false,
             no_voice_test: false,
             no_launch: false,
         }
@@ -130,6 +136,42 @@ pub enum Command {
     Uninstall(UninstallOptions),
     Update(UpdateOptions),
 }
+
+/// What the updater starts a kit's own installer with. `check`: only whether it can go ahead ([`why_not`] says why it
+/// cannot). The updater of one kit runs the installer of a later one: what is here keeps its meaning.
+pub fn installer_args(kit: &str, fast: bool, check: bool) -> Vec<String> {
+    let mut a = vec![INSTALL_ARG, "--kit", kit, "--no-questions"];
+    if fast {
+        a.push("--fast-update");
+    }
+    if check {
+        a.push("--check");
+    }
+    a.into_iter().map(str::to_string).collect()
+}
+
+/// What `--check` puts before the reason it cannot go ahead.
+pub const CHECK_SAYS: &str = "cannot install: ";
+
+/// The reason in what `--check` printed.
+pub fn why_not(said: &str) -> Option<String> {
+    said.lines()
+        .rev()
+        .find_map(|l| l.trim().strip_prefix(CHECK_SAYS))
+        .map(|why| why.trim().to_string())
+}
+
+/// `--install`'s options that only a build with the `test-hooks` feature takes. The exe players get runs as
+/// administrator at a click, and any program of theirs can start it with a command line of its own: it takes nothing
+/// that names a Python to run, a file to copy where everyone can read it, or packages to fetch. install.ps1 has them.
+const TEST_BUILD_OPTIONS: [&str; 6] = [
+    "--python",
+    "--ref-audio",
+    "--ref-text",
+    "--checkpoint",
+    "--speaker",
+    "--standard",
+];
 
 /// The arguments the app starts the updater with (`owner`: its own process id).
 pub fn update_params(channel: Channel, owner: u32) -> String {
@@ -198,6 +240,9 @@ where
         Ok(v)
     };
     while i < rest.len() {
+        if TEST_BUILD_OPTIONS.contains(&rest[i].as_str()) && !cfg!(feature = "test-hooks") {
+            return Err(format!("only a test build takes {} (install.ps1 has it)", rest[i]));
+        }
         match rest[i].as_str() {
             "--kit" => o.kit = value(&mut i, "--kit")?,
             "--install-dir" => o.install_dir = Some(value(&mut i, "--install-dir")?),
@@ -236,6 +281,8 @@ where
                 o.yes = true;
             }
             "--skip-python" => o.skip_python = true,
+            "--no-questions" => o.yes = true,
+            "--check" => o.check = true,
             "--standard" => o.standard = true,
             "--no-task" => o.no_task = true,
             "--yes" => {
@@ -302,6 +349,56 @@ mod tests {
         assert!(of(&["--yes"]).unattended);
         assert!(of(&["--fast-update", "--yes"]).unattended);
         assert!(!of(&[]).unattended);
+    }
+
+    /// The updater of one kit starts the installer of a later one: these arguments and exit codes stay as they are.
+    #[test]
+    fn what_the_updater_starts_the_kits_installer_with() {
+        let of =
+            |fast, check| match parse(installer_args(r"C:\ProgramData\KafkaTTS\update\kit\K", fast, check)).unwrap() {
+                Some(Command::Install(o)) => o,
+                other => panic!("{other:?}"),
+            };
+        for fast in [true, false] {
+            for check in [true, false] {
+                let o = of(fast, check);
+                assert_eq!(o.kit, r"C:\ProgramData\KafkaTTS\update\kit\K");
+                assert_eq!((o.skip_python, o.check), (fast, check));
+                // The player pressed Download update: nothing more to ask, but a stop waits to be read
+                assert!(o.yes && !o.unattended);
+            }
+        }
+        assert_eq!((EXIT_OK, EXIT_FAILED, EXIT_CANCELLED, EXIT_FULL_KIT), (0, 1, 3, 5));
+    }
+
+    #[test]
+    fn a_check_says_why_not_on_its_last_line() {
+        let out = format!("  disk: 90 GB free on C:\\\r\n{CHECK_SAYS}no NVIDIA graphics card found\r\n");
+        assert_eq!(why_not(&out).as_deref(), Some("no NVIDIA graphics card found"));
+        assert_eq!(why_not("  kit complete\r\n"), None);
+        assert_eq!(why_not(""), None);
+    }
+
+    /// The exe players get runs as administrator at a click, and any program can start it: it takes nothing that names a
+    /// Python to run, a file to copy where everyone can read it, or packages to fetch from the internet.
+    #[test]
+    fn options_that_only_a_test_build_takes() {
+        for a in [
+            vec!["--python", r"C:\x\python.exe"],
+            vec!["--ref-audio", r"C:\x.wav"],
+            vec!["--ref-text", r"C:\x.txt"],
+            vec!["--checkpoint", r"C:\x"],
+            vec!["--speaker", "x"],
+            vec!["--standard"],
+        ] {
+            let line = ["--install", "--kit", "k"].into_iter().chain(a.iter().copied());
+            let r = parse(line);
+            if cfg!(feature = "test-hooks") {
+                assert!(r.is_ok(), "{a:?}");
+            } else {
+                assert!(r.unwrap_err().contains(a[0]), "{a:?}");
+            }
+        }
     }
 
     #[test]

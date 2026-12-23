@@ -122,6 +122,11 @@ pub struct FolderFacts {
     /// The folder or a folder on the way to it is a junction or link (or could not be read).
     pub link_on_way: bool,
     pub in_program_files: bool,
+    /// It is the folder an earlier kit installed into (HKLM `InstallDir`, which only an administrator writes), not one
+    /// named on the command line.
+    pub registered: bool,
+    /// On another computer, which says itself who owns what.
+    pub remote: bool,
     /// `NTFS`, `ReFS`, `FAT32`, `exFAT`... (empty when unknown).
     pub drive_format: String,
     pub is_file: bool,
@@ -141,7 +146,21 @@ pub struct FolderFacts {
     pub open_parent: Option<String>,
 }
 
+/// The registered install folder when its disk is still there (`disk_there` gets the drive's root, `D:\`): an earlier
+/// kit's folder on a disk that was replaced or unplugged is no place to install into, nor one to move from.
+pub fn registered_here(registered: Option<&str>, disk_there: impl Fn(&str) -> bool) -> Option<&str> {
+    registered.filter(|r| {
+        let root = path_root(r);
+        !root.is_empty() && disk_there(&root)
+    })
+}
+
 /// `Get-InstallFolderProblem`: why the installer must not install into `full` ('' when it may), from its facts.
+///
+/// The folder an earlier kit registered is taken where it is, as install.ps1 takes it: with a folder above it that the
+/// player could rename, or made by the player's own account. The installer holds it in place while it works in it,
+/// gives it Program Files' permissions first, and keeps no code it finds there (`steps::protect_install_folder`). One
+/// that is only named on the command line gets none of that: any program can start the installer with it.
 pub fn install_folder_problem(full: &str, f: &FolderFacts) -> Option<String> {
     let full = trim_dir(full);
     if is_drive_root(&full) {
@@ -152,20 +171,23 @@ pub fn install_folder_problem(full: &str, f: &FolderFacts) -> Option<String> {
     if f.link_on_way {
         return Some("is, or is inside, a link to another folder: choose another folder".into());
     }
+    // The deferred item of PR #57: a folder above it that its user could rename would let them put a link in its
+    // place after these checks.
+    if let Some(parent) = f.open_parent.as_ref().filter(|_| !f.registered) {
+        return Some(format!(
+            "is inside {parent}, which a user who is not an administrator can rename or replace: choose a folder in Program Files or one at a drive's root"
+        ));
+    }
     if f.in_program_files {
         return None;
+    }
+    if f.remote && !f.registered {
+        return Some("is on another computer: choose a folder on this PC".into());
     }
     if !f.drive_format.is_empty() && !matches!(f.drive_format.as_str(), "NTFS" | "ReFS") {
         return Some(format!(
             "is on a {} drive, which keeps no permissions: choose a folder on an NTFS drive (Program Files is best)",
             f.drive_format
-        ));
-    }
-    // The deferred item of PR #57: a folder above it that its user could rename would let them put a link in its
-    // place after these checks.
-    if let Some(parent) = &f.open_parent {
-        return Some(format!(
-            "is inside {parent}, which a user who is not an administrator can rename or replace: choose a folder in Program Files or one at a drive's root"
         ));
     }
     if f.is_file {
@@ -174,7 +196,7 @@ pub fn install_folder_problem(full: &str, f: &FolderFacts) -> Option<String> {
     if !f.exists {
         return None;
     }
-    if !f.admin_owned {
+    if !f.admin_owned && !(f.registered && f.kit_marks) {
         return Some("was made by another account, which could change what runs from it: choose a new folder (Program Files is best)".into());
     }
     if !f.kit_marks && f.has_entries {
@@ -272,6 +294,24 @@ pub fn kept_items() -> Vec<&'static str> {
     v
 }
 
+/// Voice engines added by hand (docs/ADD_AN_ENGINE.md), in an install: the player's, never the kit's. No installer has
+/// put one there, so an update keeps the folder whole and looks at nothing in it.
+pub const ENGINES: &str = r"server\engines";
+/// What makes a folder in it an engine: without this file both supervisors pass the folder by.
+pub const ENGINE_FILE: &str = "engine.json";
+
+/// The name `engine.json` gets to turn an engine off: the first of `engine.json.off`, `engine.json.off2`... that is
+/// not `taken`.
+pub fn engine_off_name(taken: impl Fn(&str) -> bool) -> String {
+    (1..)
+        .map(|n| match n {
+            1 => format!("{ENGINE_FILE}.off"),
+            n => format!("{ENGINE_FILE}.off{n}"),
+        })
+        .find(|name| !taken(name))
+        .unwrap_or_default()
+}
+
 /// The folders and files an install of the kit holds (`$KitFolderNames`, `$KitFileNames`, `$KitFileExtensions`):
 /// anything else in an earlier folder is the player's, and the folder then stays.
 pub const KIT_FOLDER_NAMES: [&str; 11] = [
@@ -324,11 +364,6 @@ pub fn whole_move_allowed(
     to: &str,
 ) -> bool {
     !to_exists && trusted && from_in_pf && to_in_pf && path_root(from).eq_ignore_ascii_case(&path_root(to))
-}
-
-/// Code (the venv, the kit's Python) moves only from a trusted folder; from any other it is made again.
-pub fn may_move_item(item: &str, trusted: bool) -> bool {
-    trusted || !(item.eq_ignore_ascii_case("venv") || item.eq_ignore_ascii_case("python"))
 }
 
 /// What is left of the earlier folder goes only when everything that should move did and nothing in it is the
@@ -518,6 +553,124 @@ mod tests {
         assert_eq!(install_folder_problem(r"D:\K", &locked), None);
     }
 
+    /// A folder an earlier kit installed into is updated where it is: install.ps1 took it with the player's own folder
+    /// above it, or as a folder they had made. What it holds is not believed; the installer locks it first.
+    #[test]
+    fn the_registered_install_folder_is_kept_where_the_player_put_it() {
+        let games = FolderFacts {
+            drive_format: "NTFS".into(),
+            registered: true,
+            exists: true,
+            kit_marks: true,
+            has_entries: true,
+            admin_owned: true,
+            admin_only_acl: true,
+            open_parent: Some(r"D:\Games".into()),
+            ..Default::default()
+        };
+        let problem = |f: &FolderFacts| install_folder_problem(r"D:\Games\Koaxia TTS", f);
+        assert_eq!(problem(&games), None);
+        // Made with New folder in Explorer: the player's account owns it (kits before 0.13.0 left it so)
+        let theirs = FolderFacts {
+            admin_owned: false,
+            admin_only_acl: false,
+            ..games.clone()
+        };
+        assert_eq!(problem(&theirs), None);
+        // Deleted since: it is made again there
+        let gone = FolderFacts {
+            exists: false,
+            kit_marks: false,
+            has_entries: false,
+            ..games.clone()
+        };
+        assert_eq!(problem(&gone), None);
+        // The same folder, only named on a command line: any program can start the installer with one
+        for f in [&games, &theirs, &gone] {
+            let given = FolderFacts {
+                registered: false,
+                ..f.clone()
+            };
+            assert!(problem(&given).unwrap().contains("rename or replace"));
+        }
+        // Registered or not, what is not the kit's is not taken over, and links are not followed
+        let other = FolderFacts {
+            kit_marks: false,
+            ..theirs.clone()
+        };
+        assert!(problem(&other).unwrap().contains("another account"));
+        let links = FolderFacts {
+            links_inside: vec![r"D:\Games\Koaxia TTS\models".into()],
+            ..theirs.clone()
+        };
+        assert!(problem(&links).unwrap().contains("links"));
+        let link = FolderFacts {
+            link_on_way: true,
+            ..games.clone()
+        };
+        assert!(problem(&link).unwrap().contains("link"));
+    }
+
+    /// A folder in Program Files is only as safe as what is above it: some games let every user change theirs.
+    #[test]
+    fn a_new_folder_inside_a_game_that_users_can_change_is_refused() {
+        let game = FolderFacts {
+            in_program_files: true,
+            open_parent: Some(r"C:\Program Files (x86)\Game".into()),
+            ..Default::default()
+        };
+        let problem = |f: &FolderFacts| install_folder_problem(r"C:\Program Files (x86)\Game\K", f);
+        assert!(problem(&game).unwrap().contains("rename or replace"));
+        let registered = FolderFacts {
+            registered: true,
+            ..game
+        };
+        assert_eq!(problem(&registered), None);
+        // Right in Program Files, where only an administrator makes one: whoever owns it now, it is locked first
+        let odd = FolderFacts {
+            in_program_files: true,
+            exists: true,
+            has_entries: true,
+            ..Default::default()
+        };
+        assert_eq!(install_folder_problem(r"C:\Program Files\Koaxia TTS", &odd), None);
+    }
+
+    #[test]
+    fn a_new_folder_on_another_computer_is_refused() {
+        let share = FolderFacts {
+            drive_format: "NTFS".into(),
+            remote: true,
+            ..Default::default()
+        };
+        assert!(
+            install_folder_problem(r"\\nas\games\K", &share)
+                .unwrap()
+                .contains("another computer")
+        );
+    }
+
+    /// The disk an earlier kit was on can be gone (replaced, unplugged, another letter): the kit goes to its usual place.
+    #[test]
+    fn a_registered_folder_on_a_disk_that_is_gone_is_forgotten() {
+        let there = |root: &str| root.eq_ignore_ascii_case(r"C:\");
+        assert_eq!(registered_here(Some(r"D:\Games\K"), there), None);
+        assert_eq!(registered_here(Some(r"c:\K"), there), Some(r"c:\K"));
+        assert_eq!(registered_here(None, there), None);
+        assert_eq!(registered_here(Some("K"), there), None, "not a full path");
+    }
+
+    /// An engine other programs could change stays, turned off: both supervisors pass by a folder without engine.json.
+    #[test]
+    fn an_engine_is_turned_off_under_a_name_nothing_has() {
+        assert_eq!(engine_off_name(|_| false), "engine.json.off");
+        assert_eq!(engine_off_name(|n| n == "engine.json.off"), "engine.json.off2");
+        assert_eq!(
+            engine_off_name(|n| ["engine.json.off", "engine.json.off2"].contains(&n)),
+            "engine.json.off3"
+        );
+    }
+
     #[test]
     fn parents_a_user_could_rename_are_refused() {
         let ace = |sid: &str, mask: u32| Ace {
@@ -628,8 +781,6 @@ mod tests {
             !whole_move_allowed(false, true, true, false, from, r"D:\Koaxia"),
             "only into Program Files on one drive"
         );
-        assert!(may_move_item("models", false) && may_move_item("venv", true));
-        assert!(!may_move_item("venv", false) && !may_move_item("Python", false));
         assert!(kept_items().contains(&"kafka_sapi.dll") && kept_items().contains(&r"server\lexicon.txt"));
         let e = |n: &str, d: bool| (n.to_string(), d);
         let entries = [

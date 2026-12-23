@@ -72,6 +72,10 @@ pub fn format_kit_version(tag: &str) -> String {
     if v.0 == 0 { format!("Alpha {num}") } else { num }
 }
 
+/// What the installer in the exe writes into `kit-version.txt` while it works; the kit's version comes only at the end. An
+/// install that stopped part way is then no version, older than any kit: Download update offers the newest one again.
+pub const UNFINISHED: &str = "unfinished";
+
 /// What is installed: the install folder's `kit-version.txt` (install.ps1 writes it while installing),
 /// else get-kafka.ps1's note `<local_appdata>\KafkaKit\installed.txt` (written only once the installer
 /// window closes, so it lags behind an update). The first line, trimmed, without a byte-order mark;
@@ -262,6 +266,25 @@ mod tests {
             select_kit_update(&releases, "kit-v9", "stable").as_deref(),
             Some("kit-v11")
         );
+    }
+
+    /// An install that stopped part way must not pass for the new kit, or the app would have nothing to offer.
+    #[test]
+    fn an_unfinished_install_is_older_than_any_kit() {
+        let releases = json!([{"tag_name": "kit-v0.13.5", "draft": false, "prerelease": false,
+            "published_at": "2026-12-20T00:00:00Z", "assets": [{"name": "kit.json"}]}]);
+        assert_eq!(
+            select_kit_update(&releases, UNFINISHED, "stable").as_deref(),
+            Some("kit-v0.13.5")
+        );
+        assert_eq!(select_kit_update(&releases, "kit-v0.13.5", "stable"), None);
+        // The note get-kafka.ps1 keeps in the player's folder does not speak for it
+        let d = std::env::temp_dir().join(format!("kafka-unfinished-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("KafkaKit")).unwrap();
+        std::fs::write(d.join("KafkaKit").join("installed.txt"), "kit-v0.13.5").unwrap();
+        std::fs::write(d.join("kit-version.txt"), format!("{UNFINISHED}\r\n")).unwrap();
+        assert_eq!(installed_kit_tag(&d, &d), UNFINISHED);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

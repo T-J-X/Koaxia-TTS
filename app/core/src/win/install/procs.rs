@@ -12,7 +12,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadPr
 
 use super::com;
 use crate::install::names::{APP_EXIT_EVENT, APP_IMAGES_LOWER, SERVER_TASK, TRAY_TASK};
-use crate::install::rules::command_line_names;
+use crate::install::rules::{Role, command_line_names, role};
 use crate::win::process::{command_line, terminate};
 use crate::win::{OwnedHandle, instance};
 
@@ -51,24 +51,64 @@ fn is_powershell(name: &str) -> bool {
     matches!(name.to_ascii_lowercase().as_str(), "powershell.exe" | "pwsh.exe")
 }
 
-/// The app: the exe by its program's name, old or new (its speak mode too), and `helper-ui.ps1` under Windows
-/// PowerShell or pwsh. Never this process, nor an installer run of the exe.
-pub fn app_processes() -> Vec<Proc> {
+/// Lets this administrator see and end programs of every account on the PC (`SeDebugPrivilege`, which an elevated
+/// process holds, turned off). Without it an installer that another account's password started can neither read what the
+/// player's app and server are, nor end them. PowerShell turns it on for itself.
+pub fn may_end_any_program() {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{
+        AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_DEBUG_NAME, SE_PRIVILEGE_ENABLED,
+        TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
+    };
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    // SAFETY: this process's own token, closed below; the structure outlives the call. Refused, nothing changes.
+    unsafe {
+        let mut token = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut token).is_err() {
+            return;
+        }
+        let mut on = TOKEN_PRIVILEGES {
+            PrivilegeCount: 1,
+            Privileges: [LUID_AND_ATTRIBUTES {
+                Attributes: SE_PRIVILEGE_ENABLED,
+                ..Default::default()
+            }],
+        };
+        if LookupPrivilegeValueW(None, SE_DEBUG_NAME, &mut on.Privileges[0].Luid).is_ok() {
+            let _ = AdjustTokenPrivileges(token, false, Some(&on), 0, None, None);
+        }
+        let _ = CloseHandle(token);
+    }
+}
+
+/// This exe's other processes, by its program's name, old or new, that are there for `what`.
+fn of_the_exe(what: Role) -> Vec<Proc> {
     let me = std::process::id();
     snapshot()
         .into_iter()
-        .filter(|p| p.pid != me)
-        .filter(|p| {
-            let lower = p.name.to_ascii_lowercase();
-            if APP_IMAGES_LOWER.contains(&lower.as_str()) {
-                let cmd = command_line(p.pid).unwrap_or_default();
-                return !cmd
-                    .split_whitespace()
-                    .any(|a| a == "--install" || a == "--uninstall" || a == "--install-step");
-            }
-            is_powershell(&p.name) && command_line(p.pid).is_some_and(|c| command_line_names(&c, "helper-ui.ps1"))
-        })
+        .filter(|p| p.pid != me && APP_IMAGES_LOWER.contains(&p.name.to_ascii_lowercase().as_str()))
+        .filter(|p| role(&command_line(p.pid).unwrap_or_default()) == what)
         .collect()
+}
+
+/// The app: the exe (its speak mode too), and `helper-ui.ps1` under Windows PowerShell or pwsh. Never the server in
+/// Rust, an installer or the updater, which are the exe too.
+pub fn app_processes() -> Vec<Proc> {
+    let script = snapshot().into_iter().filter(|p| {
+        is_powershell(&p.name) && command_line(p.pid).is_some_and(|c| command_line_names(&c, "helper-ui.ps1"))
+    });
+    of_the_exe(Role::App).into_iter().chain(script).collect()
+}
+
+/// Waits for the updater that started this installer to end (it does so by itself, within seconds): it runs from the
+/// installed exe, which is replaced below. One that stays is ended.
+pub fn updater_gone() {
+    if !wait_until(20.0, || of_the_exe(Role::Updater).is_empty()) {
+        for p in of_the_exe(Role::Updater) {
+            terminate(p.pid);
+        }
+        wait_until(3.0, || of_the_exe(Role::Updater).is_empty());
+    }
 }
 
 /// The old tray: `helper-ui.ps1` under PowerShell, `kafka_tray.py` under Python, and the Python processes they

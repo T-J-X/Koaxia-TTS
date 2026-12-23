@@ -24,15 +24,21 @@ use crate::install::rules::{self, PYTHON_PROBE};
 use crate::win::CREATE_NO_WINDOW;
 
 /// The environment every program the installer starts gets: nothing of the player's (their `PYTHONPATH`,
-/// `PYTHONHOME`, pip and curl settings, proxy, `%TEMP%`), only Windows' own folders as the shell names them, an
-/// admin-only `TEMP`, and pip told to read no config file, keep no cache and Python no user site-packages. No variable
-/// is copied from this process: a player's program can set any of them for the next elevated start. The working folder
-/// is `System32`, never the kit's folder (Python puts its working folder first on `sys.path`). A finding of the R3
-/// security review.
+/// `PYTHONHOME`, pip and curl settings, `%TEMP%`), only Windows' own folders as the shell names them, an admin-only
+/// `TEMP` and profile, and pip told to read no config file, keep no cache and Python no user site-packages. No variable
+/// is copied from this process: a player's program can set any of them for the next elevated start. Nor the proxy or the
+/// root certificates in the player's own settings, which a program of theirs can point at itself: pip would take both
+/// (`NO_PROXY`, and its own list of certificates). The working folder is `System32`, never the kit's folder (Python puts
+/// its working folder first on `sys.path`). A finding of the R3 security review.
 pub fn hardened(exe: &Path) -> Command {
     let windows = sys::windows_dir();
     let sys32 = format!(r"{windows}\System32");
-    let tmp = temp_dir();
+    // Without its folder a program finds none and fails: never one that others can write
+    let tmp = temp_dir()
+        .unwrap_or_else(|_| kit_data().join("tmp"))
+        .display()
+        .to_string();
+    let profile = format!(r"{tmp}\profile");
     let mut c = Command::new(exe);
     c.env_clear()
         .env("SystemRoot", &windows)
@@ -49,9 +55,16 @@ pub fn hardened(exe: &Path) -> Command {
         .env("PIP_CONFIG_FILE", "nul")
         .env("PIP_NO_CACHE_DIR", "1")
         .env("PIP_DISABLE_PIP_VERSION_CHECK", "1")
+        .env("PIP_USE_DEPRECATED", "legacy-certs")
+        .env("NO_PROXY", "*")
+        // pip asks for the folder of its cache when it starts, whether it keeps one or not
+        .env("USERPROFILE", &profile)
+        .env("APPDATA", format!(r"{profile}\AppData\Roaming"))
+        .env("LOCALAPPDATA", format!(r"{profile}\AppData\Local"))
         .env("PYTHONNOUSERSITE", "1")
         .env("PYTHONIOENCODING", "utf-8")
-        // Hugging Face would cache under the profile, which is not set here: the admin-only TEMP instead
+        // Its output goes through a pipe into the window and the log: line by line, not when 8 KB are full
+        .env("PYTHONUNBUFFERED", "1")
         .env("HF_HOME", format!(r"{tmp}\hf"))
         .env("XDG_CACHE_HOME", &tmp)
         .env("OS", "Windows_NT")
@@ -62,6 +75,9 @@ pub fn hardened(exe: &Path) -> Command {
         )
         .current_dir(&sys32)
         .stdin(Stdio::null());
+    // What a test build's own steps are told (a kit's installer is asked in this environment too)
+    #[cfg(feature = "test-hooks")]
+    c.envs(std::env::vars_os().filter(|(name, _)| name.to_string_lossy().starts_with("KAFKA_APP_TEST_")));
     for (names, id) in [
         (&["ProgramData", "ALLUSERSPROFILE"], &FOLDERID_ProgramData),
         (&["ProgramFiles", "ProgramW6432"], &FOLDERID_ProgramFiles),
@@ -82,20 +98,34 @@ pub fn hardened(exe: &Path) -> Command {
     c
 }
 
-/// The admin-only `%ProgramData%\KafkaTTS\tmp` the installer's programs use as `TEMP` (pip builds and unpacks there),
-/// made once; the system's `TEMP` when it cannot be made.
-fn temp_dir() -> String {
-    static DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+/// `%ProgramData%\KafkaTTS`, the installer's own folder.
+pub fn kit_data() -> PathBuf {
+    PathBuf::from(sys::program_data()).join("KafkaTTS")
+}
+
+/// The admin-only `%ProgramData%\KafkaTTS\tmp` the installer's programs use as `TEMP` (pip builds and unpacks there) and
+/// for the profile they see, made once. An error when it cannot be made: the installer then stops before it changes
+/// anything, for there is no other folder these programs may write as administrator.
+pub fn temp_dir() -> io::Result<PathBuf> {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    let base = kit_data();
     DIR.get_or_init(|| {
-        let base = PathBuf::from(sys::program_data()).join("KafkaTTS");
         let tmp = base.join("tmp");
-        if sys::admin_data_folder(&base) && sys::admin_data_folder(&tmp) {
-            tmp.display().to_string()
-        } else {
-            format!(r"{}\Temp", sys::windows_dir())
-        }
+        let ours = sys::admin_data_folder(&base) && sys::admin_data_folder(&tmp);
+        let profile = tmp.join("profile").join("AppData");
+        let made = ours
+            && ["Roaming", "Local"]
+                .iter()
+                .all(|d| std::fs::create_dir_all(profile.join(d)).is_ok());
+        made.then_some(tmp)
     })
     .clone()
+    .ok_or_else(|| {
+        io::Error::other(format!(
+            "{} cannot be made a folder only administrators can change (a program has it open?): restart the PC, delete that folder, and run the install again",
+            base.display()
+        ))
+    })
 }
 
 /// What a program did: its exit code (-1 when it could not be run), what it printed, and what it said on its error
@@ -129,59 +159,97 @@ pub fn capture(exe: &Path, args: &[&str]) -> (i32, String) {
     (r.code, r.out)
 }
 
-/// Runs a program with its output on the installer's console; an error names `what` and the exit code
-/// (`Assert-Exit`), and the last of what the program said goes into the log.
+/// Runs a program with its output on the installer's console and, line by line, in its log; an error names `what`, the
+/// exit code (`Assert-Exit`) and the last thing the program said.
 pub fn run_shown(exe: &Path, args: &[&str], what: &str) -> io::Result<()> {
-    let mut child = hardened(exe).args(args).stderr(Stdio::piped()).spawn()?;
-    let said = child.stderr.take().map(pass_on).unwrap_or_default();
+    let mut child = hardened(exe)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let (out, err) = (child.stdout.take(), child.stderr.take());
+    let said = std::thread::scope(|s| {
+        s.spawn(|| out.map(|o| pass_on(o, &mut io::stdout())));
+        err.map(|e| pass_on(e, &mut io::stderr())).unwrap_or_default()
+    });
     let status = child.wait()?;
     if status.success() {
         return Ok(());
     }
-    for line in rules::last_lines(&said, 12) {
-        console::to_log(&format!("    {line}"));
-    }
+    let last = rules::last_lines(&said, 1).pop().map(|l| format!(": {l}"));
     Err(io::Error::other(format!(
-        "{what} failed (exit code {})",
-        status.code().unwrap_or(-1)
+        "{what} failed (exit code {}){}",
+        status.code().unwrap_or(-1),
+        last.unwrap_or_default()
     )))
 }
 
-/// Shows what a program says on its error stream as it says it, and returns the end of it.
-fn pass_on(mut from: impl io::Read) -> String {
+/// Shows what a program says as it says it, puts each whole line into the log, and returns the end of it.
+fn pass_on(mut from: impl io::Read, to: &mut impl io::Write) -> String {
     const KEEP: usize = 16 * 1024;
-    let (mut kept, mut waiting) = (Vec::new(), Vec::new());
+    let (mut kept, mut line, mut waiting) = (Vec::new(), Vec::new(), Vec::new());
     let mut buf = [0u8; 4096];
     while let Ok(n) = from.read(&mut buf) {
         if n == 0 {
             break;
         }
-        kept.extend_from_slice(&buf[..n]);
-        if kept.len() > 2 * KEEP {
-            kept.drain(..kept.len() - KEEP);
-        }
-        // Whole characters only: one cut at the end of a read waits for the rest of it
+        // Whole characters only (the console takes nothing else): half of one waits for the rest of it
         waiting.extend_from_slice(&buf[..n]);
         let whole = match std::str::from_utf8(&waiting) {
             Err(e) if e.error_len().is_none() => e.valid_up_to(),
             _ => waiting.len(),
         };
-        eprint!("{}", String::from_utf8_lossy(&waiting[..whole]));
+        let _ = to.write_all(String::from_utf8_lossy(&waiting[..whole]).as_bytes());
+        let _ = to.flush();
         waiting.drain(..whole);
+        kept.extend_from_slice(&buf[..n]);
+        if kept.len() > 2 * KEEP {
+            kept.drain(..kept.len() - KEEP);
+        }
+        for &b in &buf[..n] {
+            if b == b'\n' {
+                log_line(&line);
+                line.clear();
+            } else {
+                line.push(b);
+            }
+        }
+        // A progress bar draws itself again over the same line for minutes: only its last state is kept
+        if let Some(again) = line[..line.len().saturating_sub(1)].iter().rposition(|&b| b == b'\r') {
+            line.drain(..=again);
+        }
     }
+    log_line(&line);
     String::from_utf8_lossy(&kept).into_owned()
 }
 
-/// Empties the installer's own `TEMP` ([`hardened`]) and its setup folders: pip's builds and Hugging Face's cache can
-/// leave gigabytes there.
+fn log_line(line: &[u8]) {
+    for text in rules::last_lines(&String::from_utf8_lossy(line), 1) {
+        console::to_log(&format!("    {text}"));
+    }
+}
+
+/// Makes the virtual environment. Its pip is put in by a Python of its own, isolated (`-I`), as everything here runs:
+/// `venv` alone starts that Python without it, and then every folder a program of the player's wrote into
+/// `HKCU\Software\Python\PythonCore\<version>\PythonPath` is on `sys.path` of an administrator's Python.
+pub fn make_venv(python: &Path, venv: &Path) -> io::Result<()> {
+    let at = venv.display().to_string();
+    let what = "creating the virtual environment";
+    run_shown(python, &["-I", "-m", "venv", "--without-pip", &at], what)?;
+    let own = venv.join(r"Scripts\python.exe");
+    run_shown(&own, &["-I", "-m", "ensurepip", "--upgrade", "--default-pip"], what)
+}
+
+/// Empties the installer's own `TEMP` ([`hardened`]), its setup folders and an earlier installer's own exe
+/// (`run::set_aside`): pip's builds and Hugging Face's cache can leave gigabytes there.
 pub fn clear_temp() {
-    let base = PathBuf::from(sys::program_data()).join("KafkaTTS");
+    let base = kit_data();
     if !sys::admin_only_acl(&base) {
         return;
     }
     for entry in std::fs::read_dir(&base).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with("setup-") {
+        if name.starts_with("setup-") || name.starts_with(super::run::ASIDE) {
             let _ = sys::remove_tree(&entry.path());
         } else if name == "tmp" {
             for old in std::fs::read_dir(entry.path()).into_iter().flatten().flatten() {
@@ -390,7 +458,7 @@ pub fn base_pythonw(venv_pythonw: &Path) -> Option<PathBuf> {
 /// A fresh admin-only folder for a downloaded setup (`%ProgramData%\KafkaTTS\setup-<pid>-<n>`), never `%TEMP%`, which a
 /// program the player runs could write. A name that is taken is never reused or emptied: the next one is made.
 fn setup_dir() -> io::Result<PathBuf> {
-    let base = PathBuf::from(sys::program_data()).join("KafkaTTS");
+    let base = kit_data();
     if !sys::admin_data_folder(&base) {
         return Err(io::Error::other(format!(
             "{} is not a folder only administrators can change",

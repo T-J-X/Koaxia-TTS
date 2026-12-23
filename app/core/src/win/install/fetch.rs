@@ -24,10 +24,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-use super::{console, python, run, sys};
+use super::{console, procs, python, run, sys};
 use crate::install::fetch::{self, Asset, HashSource, Hashes, Plan, Unpacked};
 use crate::install::names::{APP_EXE, PIPER_VOICE, SETTINGS_KEY, UPDATE_DIR, UPDATE_LOG};
-use crate::install::options::{self, EXIT_BUSY, EXIT_CANCELLED, EXIT_FAILED, EXIT_OK, UpdateOptions};
+use crate::install::options::{self, EXIT_BUSY, EXIT_CANCELLED, EXIT_FAILED, EXIT_FULL_KIT, EXIT_OK, UpdateOptions};
 use crate::install::{folder, rules};
 use crate::update::Channel;
 use crate::win::job::Job;
@@ -138,6 +138,7 @@ fn wait_for(process: &OwnedHandle) -> io::Result<i32> {
 /// `--update`. It has no window: how far it is and why it stopped are in the progress file (the app's banner) and in
 /// `update.log` beside it.
 pub fn main(o: &UpdateOptions) -> i32 {
+    procs::may_end_any_program(); // the app can be another account's (an administrator's password at the prompt)
     let root = root();
     // Without administrator rights these folders cannot be made admin-only, and nothing may be downloaded elsewhere
     if !run::is_admin() || !root.parent().is_some_and(sys::admin_data_folder) || !sys::admin_data_folder(&root) {
@@ -221,28 +222,45 @@ fn hud(root: &Path, data: &Value) {
     }
 }
 
-/// Runs one of Windows' own programs without a window and in the clean environment, until it ends or the app has
-/// closed; its exit code and what it printed (a line at most is asked of it).
-fn run_tool(exe: &str, args: &[&str], stop: &Stop) -> io::Result<(i32, String)> {
+/// Runs a program without a window and in the clean environment, until it ends or the app has closed; its exit code and
+/// what it printed.
+fn run_quietly(exe: &Path, args: &[&str], stop: &Stop) -> io::Result<(i32, String)> {
     let job = Job::kill_on_close()?;
-    let mut cmd = python::hardened(&sys::system32(exe));
+    let mut cmd = python::hardened(exe);
     cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::null());
     let (mut child, _) = job.spawn(&mut cmd, CREATE_NO_WINDOW)?;
-    loop {
-        if let Some(status) = child.try_wait()? {
-            let mut said = String::new();
-            if let Some(mut out) = child.stdout.take() {
-                let _ = out.read_to_string(&mut said);
+    let out = child.stdout.take();
+    // Read while it runs: a full pipe would stop it
+    std::thread::scope(|s| {
+        let said = s.spawn(move || {
+            let mut said = Vec::new();
+            if let Some(mut out) = out {
+                let _ = out.read_to_end(&mut said);
             }
-            return Ok((status.code().unwrap_or(-1), said));
+            String::from_utf8_lossy(&said).into_owned()
+        });
+        loop {
+            if let Some(status) = child.try_wait()? {
+                return Ok((status.code().unwrap_or(-1), said.join().unwrap_or_default()));
+            }
+            if let Err(e) = stop.check() {
+                let _ = job.terminate();
+                let _ = child.wait();
+                return Err(e);
+            }
+            std::thread::sleep(Duration::from_millis(200));
         }
-        if let Err(e) = stop.check() {
-            let _ = job.terminate();
-            let _ = child.wait();
-            return Err(e);
-        }
+    })
+}
+
+/// Waits, unless the app closes.
+fn pause(time: Duration, stop: &Stop) -> io::Result<()> {
+    let until = Instant::now() + time;
+    while Instant::now() < until {
+        stop.check()?;
         std::thread::sleep(Duration::from_millis(200));
     }
+    stop.check()
 }
 
 /// What curl made of a request: the last HTTP status (0: no answer), its exit code, and its own words for an error.
@@ -260,7 +278,7 @@ fn curl(url: &str, to: &Path, more: &[&str], stop: &Stop) -> io::Result<Got> {
     args.extend(["--connect-timeout", "30", "-H", "User-Agent: kafka-kit-installer"]);
     args.extend_from_slice(more);
     args.extend(["-w", "%{http_code} %{errormsg}", "-o", &to, url]);
-    let (code, said) = run_tool("curl.exe", &args, stop)?;
+    let (code, said) = run_quietly(&sys::system32("curl.exe"), &args, stop)?;
     let (status, words) = said.trim().split_once(' ').unwrap_or((said.trim(), ""));
     Ok(Got {
         status: status.parse().unwrap_or(0),
@@ -307,11 +325,23 @@ fn partial_of(file: &Path) -> PathBuf {
     PathBuf::from(format!("{}.partial", file.display()))
 }
 
+/// How often in a row a download may stop without having got any further, and the pause after a stop.
+const TRIES: u32 = 6;
+const PAUSE: Duration = Duration::from_secs(5);
+
 /// Downloads `asset` into `file`, carrying on from a `.partial` left by a stop, and checks its SHA-256. A file from
 /// an earlier try is used only once its SHA-256 has been checked again.
 fn download(asset: &Asset, file: &Path, sha: &str, at: &Progress<'_>, stop: &Stop) -> io::Result<()> {
     let want = sha.to_ascii_uppercase();
+    // Checking 2 GB takes a while: the bar stands where this file is all there
+    let checking = || {
+        hud(
+            at.root,
+            &json!({ "stage": 2, "doneBytes": at.done + asset.size, "totalBytes": at.total }),
+        )
+    };
     if file.is_file() {
+        checking();
         if length(file) == asset.size && run::file_sha256(file)? == want {
             console::line(&format!("{} is here already", asset.name));
             return Ok(());
@@ -324,44 +354,8 @@ fn download(asset: &Asset, file: &Path, sha: &str, at: &Progress<'_>, stop: &Sto
             at.root,
             &json!({ "stage": 2, "doneBytes": at.done, "totalBytes": at.total, "partialPath": partial.display().to_string() }),
         );
-        if length(&partial) > asset.size {
-            std::fs::remove_file(&partial)?;
-        }
-        let mut have = length(&partial);
-        let mut last = String::new();
-        // -C - carries on from the end of the file; tried again while it gets further
-        for _ in 0..6 {
-            if have == asset.size {
-                break;
-            }
-            let resume = [
-                "--retry",
-                "5",
-                "--retry-delay",
-                "5",
-                "--speed-limit",
-                "1024",
-                "--speed-time",
-                "60",
-                "-C",
-                "-",
-            ];
-            let got = curl(&asset.url, &partial, &resume, stop)?;
-            last = format!("HTTP {}, curl {} {}", got.status, got.code, got.words);
-            let now = length(&partial);
-            if now <= have {
-                break;
-            }
-            have = now;
-        }
-        if have != asset.size {
-            console::line(&format!("{}: {last}", asset.name));
-            return Err(io::Error::other(format!(
-                "the download stopped at {have} of {} bytes: check the internet connection and try again, it carries on where it stopped",
-                asset.size
-            )));
-        }
-        hud(at.root, &json!({ "stage": 4, "pct": 82 }));
+        fill(asset, &partial, stop)?;
+        checking();
         if run::file_sha256(&partial)? == want {
             std::fs::rename(&partial, file)?;
             console::line(&format!("{}: downloaded and checked", asset.name));
@@ -376,12 +370,49 @@ fn download(asset: &Asset, file: &Path, sha: &str, at: &Progress<'_>, stop: &Sto
     )))
 }
 
+/// Downloads until `partial` has all of `asset`'s bytes. Each try is a curl of its own that carries on (`-C -`) from the
+/// end of the file. Never curl's `--retry` here: it first throws away what its own run had downloaded.
+fn fill(asset: &Asset, partial: &Path, stop: &Stop) -> io::Result<()> {
+    let mut tries = 0;
+    loop {
+        let have = length(partial);
+        if have == asset.size {
+            return Ok(());
+        }
+        if have > asset.size {
+            std::fs::remove_file(partial)?;
+            continue;
+        }
+        // A connection that has gone silent for a minute is ended, and made again
+        let more = ["--speed-limit", "1024", "--speed-time", "60", "-C", "-"];
+        let got = curl(&asset.url, partial, &more, stop)?;
+        let now = length(partial);
+        if now == asset.size {
+            continue;
+        }
+        console::line(&format!(
+            "{}: {now} of {} bytes, then HTTP {}, curl {} {}",
+            asset.name, asset.size, got.status, got.code, got.words
+        ));
+        if got.code == fetch::NO_RANGES && have > 0 {
+            std::fs::remove_file(partial)?; // something on the way serves whole files only
+        }
+        tries = if now > have { 0 } else { tries + 1 };
+        let refused = (400..500).contains(&got.status);
+        if tries == TRIES || refused || got.code == fetch::WRITE_FAILED {
+            let why = fetch::stopped_at(got.status, got.code, &got.words, now, asset.size);
+            return Err(io::Error::other(why));
+        }
+        pause(PAUSE, stop)?;
+    }
+}
+
 /// Unpacks a zip with Windows' `tar.exe` into a fresh folder.
 fn unpack(zip: &Path, into: &Path, stop: &Stop) -> io::Result<()> {
     sys::remove_tree(into)?;
     std::fs::create_dir_all(into)?;
     let (from, to) = (zip.display().to_string(), into.display().to_string());
-    let (code, _) = run_tool("tar.exe", &["-xf", &from, "-C", &to], stop)?;
+    let (code, _) = run_quietly(&sys::system32("tar.exe"), &["-xf", &from, "-C", &to], stop)?;
     if code != 0 {
         return Err(io::Error::other(format!(
             "unpacking {} failed (tar {code}): make room on the disk and try again",
@@ -391,31 +422,17 @@ fn unpack(zip: &Path, into: &Path, stop: &Stop) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether this PC can take the fast update (`$canFastUpdate`): a whole venv with the kit's pins, the voice
-/// model and the Piper voice in the install folder.
-fn can_fast_update(install_dir: &Path) -> bool {
-    let venv = install_dir.join("venv");
-    let venv_whole = venv.join(".kafka-ok").is_file()
-        && venv.join(r"Scripts\python.exe").is_file()
-        && std::fs::read_to_string(venv.join("pyvenv.cfg"))
-            .ok()
-            .and_then(|c| rules::venv_home(&c))
-            .is_some_and(|h| Path::new(&h).join("python.exe").is_file());
-    // The packages from the venv's own folders (as the installer reads them), without running its Python
-    let pins_ok = venv_whole
-        && rules::pin_mismatch(
-            &python::installed_packages(&venv.join(r"Lib\site-packages")),
-            rules::kit_pins(),
-        )
-        .is_none();
-    fetch::can_fast_update(
-        venv_whole,
-        pins_ok,
-        install_dir
-            .join(r"models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors")
-            .is_file(),
-        install_dir.join("piper").join(PIPER_VOICE).is_file(),
-    )
+/// Whether a fast update could do for this PC (`$canFastUpdate`): a finished venv, the voice model and the Piper voice in
+/// the install folder. Whether the new kit can keep that venv only its own installer knows ([`fits`]).
+fn may_be_fast(install_dir: &Path) -> bool {
+    [
+        r"venv\.kafka-ok",
+        r"venv\Scripts\python.exe",
+        r"models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors",
+    ]
+    .iter()
+    .all(|f| install_dir.join(f).is_file())
+        && install_dir.join("piper").join(PIPER_VOICE).is_file()
 }
 
 /// The update: which kit, its files, its installer.
@@ -434,27 +451,65 @@ fn update(root: &Path, channel: Channel, stop: &Stop) -> io::Result<()> {
         .ok_or_else(|| io::Error::other("there is no newer kit on this channel"))?;
     let release =
         fetch::release(&releases, &tag).ok_or_else(|| io::Error::other(format!("GitHub did not list {tag}")))?;
-    let fast = can_fast_update(&install_dir);
-    let plan = fetch::plan(release, fast, |tag, url| source.ours(tag, url)).map_err(io::Error::other)?;
-    let kind = if matches!(plan, Plan::Fast { .. }) {
-        "fast"
-    } else {
-        "full"
-    };
-    console::line(&format!(
-        "{installed} -> {tag} ({kind} update, {} channel)",
-        channel.as_str()
-    ));
     clear_others(root, &tag);
-    let kit = match unpacked_before(root, &tag, fast) {
-        Some(kit) => {
-            console::line("this kit was downloaded, checked and unpacked before: nothing to download");
-            kit
+    let mut fast = may_be_fast(&install_dir);
+    loop {
+        let plan = fetch::plan(release, fast, |tag, url| source.ours(tag, url)).map_err(io::Error::other)?;
+        console::line(&format!(
+            "{installed} -> {tag} ({} update, {} channel)",
+            if matches!(plan, Plan::Fast { .. }) {
+                "fast"
+            } else {
+                "full"
+            },
+            channel.as_str()
+        ));
+        let kit = match unpacked_before(root, &tag, fast) {
+            Some(kit) => {
+                console::line("this kit was downloaded, checked and unpacked before: nothing to download");
+                kit
+            }
+            None => get_kit(root, &tag, plan, &install_dir, stop)?,
+        };
+        if fits(root, &kit, stop)? {
+            wait_for_the_game(root, stop)?;
+            return start_installer(root, &kit);
         }
-        None => get_kit(root, &tag, plan, &install_dir, stop)?,
-    };
-    stop.check()?;
-    start_installer(root, &kit)
+        fast = false; // once: the full kit has no such answer
+    }
+}
+
+/// Asks the kit's own installer whether it can go ahead, before anything of this PC's is touched and while the reason
+/// can still be shown in the app. False when it is a fast update and this PC needs the full kit: the new kit decides
+/// that, by its own Python packages, not the old one that runs here.
+fn fits(root: &Path, kit: &Unpacked, stop: &Stop) -> io::Result<bool> {
+    hud(root, &json!({ "stage": 5, "pct": 96 }));
+    let folder = kit_dir(root, kit);
+    let args = options::installer_args(&folder.display().to_string(), kit.fast, true);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (code, said) = run_quietly(&folder.join("app").join(APP_EXE), &args, stop)?;
+    let why = options::why_not(&said).unwrap_or_else(|| format!("the kit's installer cannot run here (code {code})"));
+    match code {
+        EXIT_OK => Ok(true),
+        EXIT_FULL_KIT if kit.fast => {
+            console::line(&format!("{why} Downloading it."));
+            Ok(false)
+        }
+        _ => Err(io::Error::other(why)),
+    }
+}
+
+/// The installer takes over the screen and needs World of Warcraft closed (it holds the voice's engine): it is not
+/// started into a running game.
+fn wait_for_the_game(root: &Path, stop: &Stop) -> io::Result<()> {
+    if procs::wow_running() {
+        console::line("World of Warcraft is running: waiting until it is closed");
+        hud(root, &json!({ "stage": 5, "pct": 97, "wow": true }));
+    }
+    while procs::wow_running() {
+        pause(Duration::from_secs(2), stop)?;
+    }
+    stop.check()
 }
 
 /// The kit's folder in `kit\<tag>\`.
@@ -585,11 +640,27 @@ fn get_kit(root: &Path, tag: &str, plan: Plan, install_dir: &Path, stop: &Stop) 
     let at = root.join("kit").join(tag);
     sys::remove_tree(&at)?;
     std::fs::create_dir_all(root.join("kit"))?;
-    std::fs::rename(&staging, &at)?;
+    rename_folder(&staging, &at, stop)?;
     std::fs::write(mark_file(root), kit.text())?;
     let _ = sys::remove_tree(&downloads);
     console::line(&format!("unpacked to {}", kit_dir(root, &kit).display()));
     Ok(kit)
+}
+
+/// Gives a folder just unpacked its name. An antivirus that still reads a file in it keeps Windows from doing that for a
+/// moment.
+fn rename_folder(from: &Path, to: &Path, stop: &Stop) -> io::Result<()> {
+    for _ in 0..15 {
+        if std::fs::rename(from, to).is_ok() {
+            return Ok(());
+        }
+        pause(Duration::from_secs(1), stop)?;
+    }
+    std::fs::rename(from, to).map_err(|e| {
+        io::Error::other(format!(
+            "the unpacked kit is in use (an antivirus that checks it?): try again in a few minutes ({e})"
+        ))
+    })
 }
 
 /// The full kit's parts, each downloaded and checked, joined into `zip`, and that checked too.
@@ -651,10 +722,7 @@ fn room(root: &Path, need: u64) -> io::Result<()> {
 fn start_installer(root: &Path, kit: &Unpacked) -> io::Result<()> {
     let folder = kit_dir(root, kit);
     let mut cmd = std::process::Command::new(folder.join("app").join(APP_EXE));
-    cmd.arg(options::INSTALL_ARG).arg("--kit").arg(&folder);
-    if kit.fast {
-        cmd.arg("--fast-update");
-    }
+    cmd.args(options::installer_args(&folder.display().to_string(), kit.fast, false));
     #[cfg(feature = "test-hooks")]
     cmd.args(Source::installer_args());
     cmd.current_dir(sys::system32(""));
@@ -680,17 +748,27 @@ fn start_installer(root: &Path, kit: &Unpacked) -> io::Result<()> {
     Ok(())
 }
 
-/// After an install from the updater's folder: the unpacked kit (up to 14 GB) is not needed again. What is in use (this
-/// installer's own exe, in it) goes at the next restart, or with the next update.
+/// After an install from the updater's folder: the unpacked kit (up to 14 GB) is not needed again. This installer's own
+/// exe is in it, and goes at the next restart.
 pub fn forget(kit: &Path) {
     let root = root();
     let kits = root.join("kit");
-    if !folder::is_within(&kit.display().to_string(), &kits.display().to_string()) {
+    let in_kits = |p: &Path| folder::is_within(&p.display().to_string(), &kits.display().to_string());
+    if !in_kits(kit) {
         return;
     }
     let _ = std::fs::remove_file(mark_file(&root));
-    let me = std::env::current_exe().unwrap_or_default();
-    run::remove_all_but(&kits, &me);
+    if let Ok(me) = std::env::current_exe()
+        && in_kits(&me)
+    {
+        run::set_aside(&me);
+    }
+    let _ = sys::remove_tree(&kits);
+}
+
+/// Everything the updater keeps, with the uninstall.
+pub fn remove_all() {
+    let _ = sys::remove_tree(&root());
 }
 
 // ---- GitHub -----------------------------------------------------------------------------------------------

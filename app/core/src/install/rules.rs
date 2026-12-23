@@ -595,6 +595,59 @@ pub fn torch_too_old(output: &str) -> bool {
 pub const TORCH_PROBE: &str = "import torch; ok = torch.cuda.is_available() and float((torch.ones(8, device='cuda') * 2).sum()) \
 == 16.0; print(torch.__version__, '|', torch.cuda.get_device_name(0) if ok else 'none')";
 
+/// What a process of the app's exe is there for, from its command line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// The app (its speak mode too).
+    App,
+    /// The server in Rust, headless.
+    Server,
+    /// An installer or uninstaller.
+    Installer,
+    /// The updater: it starts an installer and then ends by itself.
+    Updater,
+}
+
+/// Its first argument decides, as it does in `main`.
+pub fn role(command_line: &str) -> Role {
+    use super::options::{INSTALL_ARG, STEP_ARG, UNINSTALL_ARG, UPDATE_ARG};
+    let line = command_line.trim_start();
+    let rest = match line.strip_prefix('"') {
+        Some(quoted) => quoted.split_once('"').map_or("", |(_, rest)| rest),
+        None => line.split_once(char::is_whitespace).map_or("", |(_, rest)| rest),
+    };
+    match rest.split_whitespace().next().unwrap_or("") {
+        UPDATE_ARG => Role::Updater,
+        INSTALL_ARG | UNINSTALL_ARG | STEP_ARG => Role::Installer,
+        crate::launch::SERVER_ARG => Role::Server,
+        _ => Role::App,
+    }
+}
+
+/// The graphics cards when `nvidia-smi` named none (it is missing, or fails because the driver is broken or the card is
+/// gone): `Err` stops the install, `Ok` is a warning. `cards`: what Windows lists.
+pub fn no_gpu_line(cards: &[String]) -> Result<String, String> {
+    let list = cards.join(", ");
+    if cards.iter().any(|c| c.to_ascii_uppercase().contains("NVIDIA")) {
+        Ok(format!(
+            "the NVIDIA driver's nvidia-smi says nothing of a card ({list}): if the voice stays silent, install the latest driver from nvidia.com/drivers"
+        ))
+    } else {
+        Err(format!(
+            "No NVIDIA graphics card found ({list}). The Kafka voice runs on an NVIDIA card (RTX 20-series or newer). If there is one, install its latest driver from nvidia.com/drivers (or the NVIDIA app), restart the PC and run the install again."
+        ))
+    }
+}
+
+/// Whether the server's `error` is its last word (test-voice.ps1's `Test-QwenSettled`): it starts its worker again by
+/// itself and says so, which is only waited for, unless the worker has stopped three times without ever loading.
+pub fn gave_up(health: &serde_json::Value) -> bool {
+    let says = health.get("error").and_then(serde_json::Value::as_str).unwrap_or("");
+    let again = says.contains("starting it again in") || says.contains("trying again at");
+    let starts = health.pointer("/worker/starts").and_then(serde_json::Value::as_u64);
+    !again || starts.unwrap_or(0) >= 3
+}
+
 /// The free space an install needs on its disk, in GB, when the voice models are there already.
 pub const UPDATE_NEEDS_GB: u64 = 7;
 
@@ -631,6 +684,14 @@ pub fn last_lines(text: &str, n: usize) -> Vec<String> {
         .filter(|l| !l.is_empty())
         .collect();
     lines[lines.len().saturating_sub(n)..].to_vec()
+}
+
+/// The plain path of an open folder from what Windows says of its handle (`\\?\D:\K` is `D:\K`); `None` when it is on
+/// another computer (`\\?\UNC\...`), which then keeps the path it was given by.
+pub fn plain_place(opened: &str) -> Option<String> {
+    let plain = opened.strip_prefix(r"\\?\")?;
+    let drive = plain.get(1..3) == Some(r":\");
+    drive.then(|| plain.to_string())
 }
 
 /// Whether an open file or folder is where the path it was opened by says: `opened` is the path Windows gives for the
@@ -931,6 +992,59 @@ mod tests {
     }
     const CLSID_T: &str = "{fb2427b7-6214-4ca4-8b52-aaf531bd0ae1}";
 
+    /// With ServerEngine rust the server is this exe too: it is no app that was open, nor one that started in the tray.
+    #[test]
+    fn what_a_process_of_the_exe_is() {
+        let exe = r#""C:\Program Files\Koaxia TTS\Koaxia TTS.exe""#;
+        for (args, want) in [
+            ("", Role::App),
+            (" --minimized", Role::App),
+            (
+                " --speak --voice \"Spoken Players Kafka\" --text \"the --server is up\"",
+                Role::App,
+            ),
+            (" --server --python x k.py", Role::Server),
+            (" --install --kit C:\\k", Role::Installer),
+            (" --uninstall", Role::Installer),
+            (" --install-step stop-app", Role::Installer),
+            (" --update --channel alpha --owner 12", Role::Updater),
+        ] {
+            assert_eq!(role(&format!("{exe}{args}")), want, "{args}");
+        }
+        assert_eq!(role(r"C:\k\true_kafka_tts.exe --server"), Role::Server);
+        assert_eq!(role(r"C:\k\true_kafka_tts.exe"), Role::App);
+        assert_eq!(role(""), Role::App);
+    }
+
+    #[test]
+    fn no_card_from_nvidia_smi() {
+        let cards = |names: &[&str]| names.iter().map(|n| (*n).to_string()).collect::<Vec<_>>();
+        let gone = no_gpu_line(&cards(&["AMD Radeon RX 7800 XT", "Microsoft Basic Render Driver"])).unwrap_err();
+        assert!(gone.contains("No NVIDIA graphics card found (AMD Radeon RX 7800 XT"));
+        let broken = no_gpu_line(&cards(&["NVIDIA GeForce RTX 3060"])).unwrap();
+        assert!(broken.contains("driver") && broken.contains("RTX 3060"));
+        assert!(no_gpu_line(&[]).is_err());
+    }
+
+    #[test]
+    fn a_server_that_starts_its_worker_again_has_not_given_up() {
+        use serde_json::json;
+        let again = "the model worker stopped (exit code 1); starting it again in 5 s";
+        assert!(!gave_up(
+            &json!({"state": "error", "error": again, "worker": {"starts": 1}})
+        ));
+        assert!(!gave_up(
+            &json!({"state": "error", "error": "no memory; trying again at 14:02"})
+        ));
+        assert!(gave_up(
+            &json!({"state": "error", "error": again, "worker": {"starts": 3}})
+        ));
+        assert!(gave_up(
+            &json!({"state": "error", "error": "the checkpoint is not a model"})
+        ));
+        assert!(gave_up(&json!({"state": "error"})));
+    }
+
     /// The voice test can wait ten minutes for the model: the window says every 15 s what it waits for.
     #[test]
     fn what_the_voice_test_waits_for() {
@@ -963,6 +1077,15 @@ mod tests {
         assert_eq!(last_lines(said, 2), vec!["[31mthree".to_string(), "four".to_string()]);
         assert_eq!(last_lines(said, 9).len(), 4);
         assert_eq!(last_lines("", 3), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_kit_behind_a_junction_is_read_from_where_it_is() {
+        assert_eq!(plain_place(r"\\?\D:\KafkaKit\kit").as_deref(), Some(r"D:\KafkaKit\kit"));
+        assert_eq!(plain_place(r"\\?\UNC\nas\share\kit"), None);
+        assert_eq!(plain_place(r"\\?\Volume{0}\kit"), None);
+        assert_eq!(plain_place(r"D:\kit"), None);
+        assert_eq!(plain_place(""), None);
     }
 
     /// `GetFinalPathNameByHandleW`'s answer beside the path that was opened: any difference is a link on the way.

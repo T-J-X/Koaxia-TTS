@@ -473,10 +473,16 @@ pub fn pin_dir(path: &Path) -> io::Result<Held> {
 }
 
 /// Removes a pinned folder and what is in it: emptied while the pin keeps it in place, then the folder itself (a link
-/// put there in the last moment goes as a link).
+/// put there in the last moment goes as a link). Something in use does not keep the rest; the first such is the error.
 pub fn remove_pinned(path: &Path, pin: Held) -> io::Result<()> {
+    let mut stays = None;
     for entry in std::fs::read_dir(path)? {
-        remove_tree(&entry?.path())?;
+        if let Err(e) = entry.and_then(|entry| remove_tree(&entry.path())) {
+            stays.get_or_insert(e);
+        }
+    }
+    if let Some(e) = stays {
+        return Err(e);
     }
     drop(pin);
     remove_user_file(path).map(|_| ())
@@ -550,19 +556,37 @@ pub fn links_inside(folder: &Path, skip: &[&str]) -> Vec<String> {
     found
 }
 
-/// Copies a folder's tree (the kit's), skipping any link in it: the elevated installer never reads through a
-/// link someone put in the kit's folder.
+/// Every file in a folder's tree by its path in it, with its size (links are not followed).
+pub fn tree_sizes(dir: &Path) -> Vec<(String, u64)> {
+    let mut v = Vec::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                todo.push(p);
+            } else if let Ok(m) = e.metadata() {
+                v.push((
+                    p.strip_prefix(dir).map(|r| r.display().to_string()).unwrap_or_default(),
+                    m.len(),
+                ));
+            }
+        }
+    }
+    v.sort();
+    v
+}
+
+/// Copies a folder's tree (the kit's). A link in it is an error: a kit has none, and the elevated installer never reads
+/// through one someone put there. (A OneDrive placeholder is no link: it reads as the file it stands for.)
 pub fn copy_tree_files(from: &Path, to: &Path) -> io::Result<u64> {
     std::fs::create_dir_all(to)?;
     let mut n = 0;
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
         let p = entry.path();
-        if reparse_tag(&p) != 0 || !no_link_on_way(&p) {
-            continue;
-        }
         let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
+        if !is_link(&p) && p.is_dir() {
             n += copy_tree_files(&p, &target)?;
         } else {
             copy_file(&p, &target)?;
@@ -572,8 +596,10 @@ pub fn copy_tree_files(from: &Path, to: &Path) -> io::Result<u64> {
     Ok(n)
 }
 
-/// Copies one file over another (a read-only target is replaced). Nothing on the way to the source may be a link (a
-/// junction in the kit's folder would let the elevated copy read another account's file into the install folder).
+/// Copies one file over another (a read-only target is replaced): under another name beside it first, then by that name,
+/// so half a file never has it, and it is a new file: nobody who owned the old one, or has it open, can change it. Nothing
+/// on the way to the source may be a link (a junction in the kit's folder would let the elevated copy read another
+/// account's file into the install folder).
 pub fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
     if !no_link_on_way(from) {
         return Err(io::Error::other(format!(
@@ -581,8 +607,24 @@ pub fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
             from.display()
         )));
     }
-    clear_readonly(to);
-    std::fs::copy(from, to).map(|_| ())
+    let mut part = to.as_os_str().to_owned();
+    part.push(".new");
+    let part = PathBuf::from(part);
+    remove_tree(&part)?;
+    let done = std::fs::copy(from, &part).and_then(|_| {
+        clear_readonly(&part);
+        replace_file(&part, to)
+    });
+    if done.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    done
+}
+
+/// Gives a file another's name, in its place (a read-only one too).
+pub fn replace_file(new: &Path, old: &Path) -> io::Result<()> {
+    clear_readonly(old);
+    std::fs::rename(new, old)
 }
 
 // ---- Permissions ---------------------------------------------------------------------------------------
@@ -890,7 +932,7 @@ pub fn full_path(path: &str) -> io::Result<String> {
 }
 
 /// Makes the folders above a custom install folder that are not there yet, each with Program Files' kind of
-/// permissions (one made with inherited ones could be renamed by any user), then checks the whole way again.
+/// permissions (one made with inherited ones could be renamed by any user).
 pub fn create_parents_admin_only(path: &str) -> io::Result<()> {
     let mut missing: Vec<String> = folder::ancestors(path)
         .into_iter()
@@ -904,12 +946,48 @@ pub fn create_parents_admin_only(path: &str) -> io::Result<()> {
             return Err(e);
         }
     }
-    match open_parent(path) {
-        Some(p) => Err(io::Error::other(format!(
-            "{p} can be renamed or replaced by a user who is not an administrator"
-        ))),
-        None => Ok(()),
-    }
+    Ok(())
+}
+
+/// Whether a path is on another computer (a share, or a drive letter that stands for one).
+pub fn is_remote(path: &str) -> bool {
+    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+    const DRIVE_REMOTE: u32 = 4;
+    let root = folder::path_root(path);
+    // SAFETY: the string outlives the call.
+    root.starts_with(r"\\") || unsafe { GetDriveTypeW(&HSTRING::from(root)) } == DRIVE_REMOTE
+}
+
+/// Whether a drive's root (`D:\`) is there: a disk that was replaced or unplugged is not.
+pub fn drive_there(root: &str) -> bool {
+    Path::new(root).is_dir()
+}
+
+/// Where a folder really is, by its own path: one reached through a junction (an AppData moved to another disk), a
+/// mounted folder or a substituted drive reads as the folder it stands for. As it is when that cannot be told, or when
+/// it is on another computer.
+pub fn real_path(path: &str) -> String {
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+    let wide = wide_path(Path::new(path));
+    // SAFETY: a NUL-terminated string that outlives the call; the handle, for attributes only, is owned.
+    let handle = OwnedHandle::new(unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            std::ptr::null_mut(),
+        )
+    });
+    handle
+        .and_then(|h| place_of(&h).ok())
+        .and_then(|place| rules::plain_place(&place))
+        .unwrap_or_else(|| path.to_string())
 }
 
 #[cfg(test)]
