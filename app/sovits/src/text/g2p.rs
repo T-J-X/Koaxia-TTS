@@ -7,6 +7,9 @@
 //! verb-or-noun pairs such as "record", "use", "close"). `tests/packages.rs` scores both on 151 lines.
 
 use std::collections::HashMap;
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use super::segment::Segmenter;
 use crate::{Error, Result};
@@ -215,8 +218,9 @@ fn parse_homographs(text: &str) -> HashMap<String, Homograph> {
 }
 
 /// The tokens of nltk's `TweetTokenizer` for a normalised line (letters, spaces and `'.,?!-` only): words
-/// with inner apostrophes or hyphens, runs of word characters, "..." with optional spaces, single others.
-/// A web address, which nltk keeps whole, comes apart at its stops; the recipe's `cut4` splits it there first.
+/// with inner apostrophes or hyphens, runs of word characters, "..." with optional spaces, single others; and what
+/// looks like a web address, whole. That is not only "wowhead.com": the normaliser makes patch "11.0.5" into "eleven
+/// point zero.five", and a stop between two words is a pause unless the pair is one token.
 pub fn tokenize(text: &str) -> Vec<String> {
     // HANG_RE: a non-alphanumeric character repeated four or more times becomes three.
     let chars: Vec<char> = {
@@ -236,6 +240,9 @@ pub fn tokenize(text: &str) -> Vec<String> {
         }
         out
     };
+    /// nltk's naked domain, from the start of a token.
+    static DOMAIN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(?i)[a-z0-9]+(?:[.\-][a-z0-9]+)*\.[a-z]{2,13}\b").expect("a fixed pattern"));
     let is_letter = |c: char| c.is_alphabetic();
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
     let mut tokens = Vec::new();
@@ -245,6 +252,15 @@ pub fn tokenize(text: &str) -> Vec<String> {
         if c.is_whitespace() {
             i += 1;
             continue;
+        }
+        if c.is_ascii_alphanumeric() {
+            let in_domain = |c: &&char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-');
+            let run: String = chars[i..].iter().take_while(in_domain).collect();
+            if let Some(m) = DOMAIN.find(&run) {
+                tokens.push(m.as_str().to_string());
+                i += m.len();
+                continue;
+            }
         }
         if is_letter(c) {
             let mut j = i + 1;
@@ -402,6 +418,10 @@ impl EnglishG2p {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.cmu.is_empty()
+    }
+
     fn letter(&self, w: &str) -> Vec<String> {
         self.cmu.get(w).cloned().unwrap_or_else(|| self.gru.predict(w))
     }
@@ -518,6 +538,14 @@ mod tests {
         assert_eq!(tokenize("wait . . . now"), vec!["wait", ". . .", "now"]);
         assert_eq!(tokenize("no!!!!!"), vec!["no", "!", "!", "!"]);
         assert_eq!(tokenize("'tis"), vec!["'", "tis"]);
+        assert_eq!(
+            tokenize("point zero.five today."),
+            vec!["point", "zero.five", "today", "."]
+        );
+        assert_eq!(
+            tokenize("see wowhead.com, a.b"),
+            vec!["see", "wowhead.com", ",", "a", ".", "b"]
+        );
     }
 
     #[test]

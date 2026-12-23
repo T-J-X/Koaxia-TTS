@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 
 use kafka_sovits::text::g2p::{Gru, homograph_reading, tokenize};
+use kafka_sovits::text::normalize::expand;
 use kafka_sovits::text::numbers;
 use kafka_sovits::text::segment::Segmenter;
 use serde_json::Value;
@@ -49,6 +50,18 @@ fn numbers_read_as_inflect_reads_them() {
     );
     let digits = |n: &str| numbers::ordinal_from_digits(n.trim_end_matches(|c: char| c.is_ascii_alphabetic()));
     assert_eq!(differing(&all["ordinal_from_digits"], digits), none);
+}
+
+#[test]
+fn accented_letters_are_the_ones_unicode_takes_apart() {
+    let all = cases();
+    let table = all["unicodedata"].as_object().unwrap();
+    assert!(table.len() > 40);
+    for (plain, accented) in table {
+        for c in accented.as_str().unwrap().chars() {
+            assert_eq!(expand(&c.to_string()), *plain, "U+{:04X}", c as u32);
+        }
+    }
 }
 
 #[test]

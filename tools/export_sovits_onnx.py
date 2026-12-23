@@ -67,6 +67,11 @@ OPSET = 17
 STOPS = "，。？！,.?!~:：—…"
 VOICE_GRAPHS = ("hubert", "vq_encode", "sv", "ref_ge")
 CONFIG = "sovits-onnx.json"
+# How far the int8 GPT's logits may be from PyTorch's (RMS over RMS). The public weights give 0.03; with one of the 24
+# layers zeroed, 0.06 to 0.15.
+INT8_DRIFT = 0.05
+ROOT = Path(__file__).resolve().parents[1]
+KIT_CLIP, KIT_WORDS = ROOT / "refs" / "kafka_ref_short.wav", ROOT / "refs" / "kafka_ref_short.txt"
 # The line the checks say, and the kit's clip's transcript, as ARPAbet: `LINE_TEXT` and "Before I joined the Stellaron
 # Hunters, the nature of my work."
 LINE_TEXT = "Hello there, Trailblazer. Shall we take a little walk?"
@@ -108,9 +113,14 @@ class Hubert(nn.Module):
         super().__init__()
         from transformers import HubertModel
 
+        model, loading = HubertModel.from_pretrained(str(folder), local_files_only=True, attn_implementation="eager",
+                                                     output_loading_info=True)
+        # transformers fills what a file lacks with random numbers and only prints a table.
+        wrong = sorted(map(str, [*loading["missing_keys"], *loading["mismatched_keys"]]))
+        if wrong:
+            raise ValueError(f"not whole: {len(wrong)} tensors are missing or of another size ({wrong[0]}, ...)")
         # Stored as float16, which transformers keeps: the CPU wants float32, as GPT-SoVITS runs it with is_half off.
-        self.model = HubertModel.from_pretrained(str(folder), local_files_only=True, attn_implementation="eager")
-        self.model = self.model.float().eval().requires_grad_(False)
+        self.model = model.float().eval().requires_grad_(False)
 
     def forward(self, wav16k):
         return self.model(wav16k)["last_hidden_state"].transpose(1, 2)
@@ -277,8 +287,10 @@ def package_folder(name: str) -> Path:
     return Path(spec.submodule_search_locations[0])
 
 
-def write_text_data(text: Path, out: Path) -> list[str]:
-    symbols = read_symbols((text / "symbols2.py").read_text(encoding="utf-8"))
+TEXT_PACKAGES = ("g2p_en", "wordsegment")
+
+
+def write_text_data(text: Path, symbols: list[str], out: Path) -> None:
     (out / "symbols.txt").write_text("\n".join(symbols) + "\n", encoding="utf-8", newline="\n")
 
     # english.get_dict: the cached dictionary (or CMUdict and the fast list it is built from), then the hot words.
@@ -313,10 +325,10 @@ def write_text_data(text: Path, out: Path) -> list[str]:
     shutil.copyfile(ws / "unigrams.txt", out / "en_unigrams.txt")
     shutil.copyfile(ws / "bigrams.txt", out / "en_bigrams.txt")
     (out / "LICENSES.txt").write_text(LICENSES, encoding="utf-8", newline="\n")
-    return symbols
 
 
-LICENSES = """The files in this folder, and where they come from.
+LICENSES = """The files in this folder, and where they come from. This is a list, not the licences: whoever passes the
+folder on has to add their full texts and copyright lines.
 
 - t2s.onnx, vits.onnx, vq_encode.onnx, ref_ge.onnx, voice.json: converted from GPT-SoVITS v2 Pro weights
   (RVC-Boss/GPT-SoVITS; lj1995/GPT-SoVITS on Hugging Face), MIT, or from weights trained with it.
@@ -369,31 +381,33 @@ def pick(logits: np.ndarray, tokens: list[int], step: int, eos: int) -> int:
 
 
 def greedy(call, prompt: list[int], phones: list[int], eos: int, longest: int) -> tuple[list[int], np.ndarray]:
-    """GPT-SoVITS's decoding loop with top_k 1: the line's tokens, and the first call's logits."""
-    tokens = list(prompt)
+    """GPT-SoVITS's decoding loop with top_k 1: the line's tokens, and the first call's logits. A line that never
+    ends loses its first token, as GPT-SoVITS counts one fewer than it made."""
+    tokens, n = list(prompt), len(prompt)
     first = logits = call(phones, prompt, 0)
     for step in range(1500):
         if step:
             logits = call([], tokens[-1:], len(tokens) - 1)
         token = pick(logits, tokens, step, eos)
         if token == eos:
-            break
+            return tokens[n:], first
         tokens.append(token)
-        if len(tokens) - len(prompt) > longest:
+        if len(tokens) - n > longest:
             break
-    return tokens[len(prompt):], first
+    return tokens[n + 1:], first
 
 
-def same_history(call, prompt: list[int], phones: list[int], eos: int, line: list[int]) -> float:
-    """The share of the line's tokens `call` would not have picked, given the ones before each."""
-    tokens, other = list(prompt), 0
-    logits = call(phones, prompt, 0)
+def side_by_side(ours, theirs, prompt: list[int], phones: list[int], eos: int, line: list[int]) -> tuple[float, float]:
+    """Two GPTs led along the same line: the share of its steps they would pick another token at, and the second's
+    logits' RMS distance from the first's, over the first's RMS."""
+    tokens, other, apart2, size2 = list(prompt), 0, 0.0, 0.0
     for step, token in enumerate(line):
-        if step:
-            logits = call([], tokens[-1:], len(tokens) - 1)
-        other += pick(logits, tokens, step, eos) != token
+        said = (phones, prompt, 0) if step == 0 else ([], tokens[-1:], len(tokens) - 1)
+        a, b = ours(*said).astype(np.float64), theirs(*said).astype(np.float64)
+        other += pick(a, tokens, step, eos) != pick(b, tokens, step, eos)
+        apart2, size2 = apart2 + float(((a - b) ** 2).mean()), size2 + float((a ** 2).mean())
         tokens.append(token)
-    return other / len(line)
+    return other / len(line), math.sqrt(apart2 / size2)
 
 
 class TorchT2s:
@@ -459,8 +473,9 @@ def verify(nets: Networks, names: list[str], clip: dict | None, voice: dict, sym
     report.check("the first call's logits", apart(first, first_onnx), 1e-2)
     report.check(f"greedy tokens that differ, of {len(want)}", differing(want, got), 0)
     if (out / "t2s_int8.onnx").is_file():
-        call = OnnxT2s(session("t2s_int8"), nets.gpt)
-        report.check("int8: the share of those tokens it would not pick", same_history(call, *said[:3], want), 0.4)
+        share, drift = side_by_side(TorchT2s(nets.gpt), OnnxT2s(session("t2s_int8"), nets.gpt), *said[:3], want)
+        report.check("int8: the share of those tokens it would not pick", share, 0.2)
+        report.check("int8: its logits' distance, as a share of their size", drift, INT8_DRIFT)
 
     ge = torch.tensor(voice["ge"]).view(1, -1, 1)
     vits, channels = session("vits"), nets.sovits.model["inter_channels"]
@@ -480,6 +495,9 @@ def write_fixtures(nets: Networks, clip: dict, voice: dict, symbols: list[str], 
     """The clip and the line through these networks, laid out as `tools/sovits_reference.py` lays out GPT-SoVITS's run."""
     import soundfile as sf
 
+    there = folder / "lines.json"
+    if there.is_file() and "source" not in json.loads(there.read_text(encoding="utf-8")):
+        raise SystemExit(f"{folder} holds a run of GPT-SoVITS itself (tools/sovits_reference.py): not written over")
     folder.mkdir(parents=True, exist_ok=True)
     speaker = nets.speaker(clip["fbank"])
     ref = {"wav16k": clip["wav16k"], "ssl": nets.hubert(clip["heard"]).numpy(), "prompt": np.array(voice["prompt"]),
@@ -508,6 +526,8 @@ def against_reference(nets: Networks, clip: dict, voice: dict, folder: Path) -> 
     import soundfile as sf
 
     summary = json.loads((folder / "lines.json").read_text(encoding="utf-8"))
+    if "source" in summary:
+        raise SystemExit(f"{folder} was written by {summary['source']}: these networks would be held to themselves")
     if summary["top_k"] != 1:
         raise SystemExit("the reference must be a greedy run (--top-k 1)")
     ref = np.load(folder / "ref.npz", allow_pickle=False)
@@ -549,24 +569,26 @@ def checkout_around(folder: Path) -> Path | None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--gpt-sovits", type=Path, required=True, help="a GPT-SoVITS install or checkout (its data is read)")
+    ap.add_argument("--gpt-sovits", type=Path, required=True, help="a GPT-SoVITS install or checkout, for its data")
     ap.add_argument("--weights", type=Path, help="the pretrained folder (default: GPT_SoVITS/pretrained_models in it)")
     ap.add_argument("--gpt", type=Path, help="GPT weights (default: the pretrained s1v3.ckpt)")
     ap.add_argument("--sovits", type=Path, help="SoVITS weights (default: the pretrained v2Pro/s2Gv2Pro.pth)")
     ap.add_argument("--out", type=Path, required=True, help="where the graphs go: outside this repository")
-    ap.add_argument("--ref-wav", type=Path, default=Path("refs/kafka_ref_short.wav"), help="the reference clip, 3 to 10 s")
-    ap.add_argument("--ref-text", type=Path, default=Path("refs/kafka_ref_short.txt"), help="its exact transcript, a file")
+    ap.add_argument("--ref-wav", type=Path, default=KIT_CLIP, help="the reference clip, 3 to 10 s (default: the kit's)")
+    ap.add_argument("--ref-text", type=Path, default=KIT_WORDS, help="its exact transcript, a file")
     ap.add_argument("--aux-wav", type=Path, action="append", default=[], help="a clip for the timbre only (repeatable)")
     ap.add_argument("--voice-graphs", action="store_true", help="also write the graphs that encode clips")
     ap.add_argument("--int8", action="store_true", help="also write the GPT with int8 weights")
     ap.add_argument("--verify", action="store_true", help="hold every graph to PyTorch; exit code 1 if one is off")
     ap.add_argument("--fixtures", type=Path, help="write the Rust parity test's fixtures there")
-    ap.add_argument("--reference", type=Path, help="hold these networks to GPT-SoVITS's own run (tools/sovits_reference.py)")
+    ap.add_argument("--reference", type=Path, help="hold these networks to a run of tools/sovits_reference.py")
     args = ap.parse_args(argv)
     for folder in filter(None, (args.out, args.fixtures)):
         if checkout := checkout_around(folder):
             raise SystemExit(f"{folder} is inside {checkout}, a checkout of a public repository: a trained voice is "
                              "private, so choose a folder outside it")
+    if args.fixtures and (args.aux_wav or args.ref_wav != KIT_CLIP or args.ref_text != KIT_WORDS):
+        raise SystemExit("--fixtures is for the kit's own clip: the Rust parity test knows no other")
 
     torch.set_grad_enabled(False)
     weights = args.weights or args.gpt_sovits / "GPT_SoVITS" / "pretrained_models"
@@ -575,13 +597,9 @@ def main(argv: list[str] | None = None) -> int:
     if data["win_length"] != data["filter_length"]:
         raise SystemExit("this SoVITS checkpoint's window is not its FFT's length")
 
-    # What an earlier export left would be mixed with this one's (an int8 GPT of other weights, say). The settings
-    # file is written last: without it the engine does not load the folder.
-    args.out.mkdir(parents=True, exist_ok=True)
-    for name in (CONFIG, "voice.json", *(f"{g}.onnx" for g in ("t2s", "t2s_int8", "vits", *VOICE_GRAPHS))):
-        (args.out / name).unlink(missing_ok=True)
-
-    symbols = write_text_data(args.gpt_sovits / "GPT_SoVITS" / "text", args.out)
+    # Everything a wrong path or file could stop, before anything of an earlier export goes.
+    text = args.gpt_sovits / "GPT_SoVITS" / "text"
+    symbols = read_symbols((text / "symbols2.py").read_text(encoding="utf-8"))
     known = nets.sovits.enc_p.text_embedding.num_embeddings
     if len(symbols) != known or nets.gpt.phoneme_vocab < known:
         raise SystemExit(f"the symbol table has {len(symbols)} entries; the weights were trained on {known}")
@@ -589,6 +607,15 @@ def main(argv: list[str] | None = None) -> int:
     clips = [read_clip(p, data["sampling_rate"], data["filter_length"], data["hop_length"])
              for p in [args.ref_wav, *args.aux_wav]]
     voice = encode_voice(nets, clips, args.ref_text.read_text(encoding="utf-8").strip())
+    for package in TEXT_PACKAGES:
+        package_folder(package)
+
+    # What an earlier export left would be mixed with this one's (an int8 GPT of other weights, say). The settings
+    # file is written last: without it the engine does not load the folder.
+    args.out.mkdir(parents=True, exist_ok=True)
+    for name in (CONFIG, "voice.json", *(f"{g}.onnx" for g in ("t2s", "t2s_int8", "vits", *VOICE_GRAPHS))):
+        (args.out / name).unlink(missing_ok=True)
+    write_text_data(text, symbols, args.out)
     (args.out / "voice.json").write_text(json.dumps(voice), encoding="utf-8", newline="\n")
     print(f"voice.json: {voice['clips']} clip(s), {len(voice['prompt'])} tokens")
 

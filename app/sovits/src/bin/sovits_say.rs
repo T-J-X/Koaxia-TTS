@@ -10,12 +10,13 @@
 //! ```
 //!
 //! The voice is the folder's `voice.json` unless `--voice` names another, or `--ref` encodes clips (which
-//! needs a folder exported with `--voice-graphs`). The settings default to the recipe's
-//! (`docs/SOVITS_V2PRO.md`). Each line is said once (to `<out>/line<i>.wav` at 32 kHz), then `--bench N` more
+//! needs a folder exported with `--voice-graphs`). `--save-voice` writes that to a `voice.json`. Neither it nor the
+//! takes may go into a checkout of this repository, which is public: a trained voice is private. The settings default
+//! to the recipe's (`docs/SOVITS_V2PRO.md`). Each line is said once (to `<out>/line<i>.wav` at 32 kHz), then `--bench N` more
 //! times; the report gives the time to the first audio, the real-time factor, each stage's time, the take's
 //! length, loudness and pauses and, on Linux, peak memory. `--phones` only prints the phonemes.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -45,6 +46,35 @@ const USAGE: &str = "usage: sovits-say --model <folder> [--voice file | --ref cl
                      [--runtime lib] [--seed N] [--top-k N] [--top-p F] [--temperature F] [--speed F] \
                      [--split cut0|cut3|cut4] [--interval S] [--bench N] [--json file] [--out folder] [--phones] \
                      \"text\" [\"text\" ...]";
+
+/// The checkout of this repository that `path` is in, or would be made in: this one, another clone or a worktree.
+fn checkout_around(path: &Path) -> Option<PathBuf> {
+    let full = std::path::absolute(path).ok()?;
+    // Resolved from the nearest folder that exists, so a link into a checkout counts as inside it.
+    let there = full.ancestors().find_map(|p| p.canonicalize().ok())?;
+    there
+        .ancestors()
+        .find(|f| f.join("tools").join("make_kit.sh").is_file())
+        .map(Path::to_path_buf)
+}
+
+/// Refuses to put a voice where git or a kit could pick it up: they know a voice by the name `voice.json`.
+fn keep_private(save_voice: Option<&Path>, out: Option<&Path>) -> Result<(), String> {
+    if save_voice.is_some_and(|p| p.file_name() != Some("voice.json".as_ref())) {
+        return Err("--save-voice writes a voice.json: end the path with that name".into());
+    }
+    for path in [save_voice, out].into_iter().flatten() {
+        if let Some(checkout) = checkout_around(path) {
+            return Err(format!(
+                "{} is inside {}, a checkout of a public repository: a trained voice is private, so choose a folder \
+                 outside it",
+                path.display(),
+                checkout.display()
+            ));
+        }
+    }
+    Ok(())
+}
 
 fn number<T: std::str::FromStr>(name: &str, value: String) -> Result<T, String> {
     value
@@ -97,6 +127,7 @@ fn parse() -> Result<Args, String> {
         return Err("--ref needs --ref-text (a file with the clip's exact words), and not --voice".into());
     }
     a.clips.extend(aux);
+    keep_private(a.save_voice.as_deref(), a.out.as_deref())?;
     Ok(a)
 }
 
@@ -145,7 +176,7 @@ fn median(mut v: Vec<f64>) -> f64 {
     }
 }
 
-fn write(path: &std::path::Path, data: &[u8]) -> Result<(), String> {
+fn write(path: &Path, data: &[u8]) -> Result<(), String> {
     std::fs::write(path, data).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
@@ -304,6 +335,31 @@ mod tests {
         assert!((pauses[0]["at_s"].as_f64().unwrap() - 1.5).abs() < 0.03, "{v}");
         assert!((v["seconds"].as_f64().unwrap() - 4.0).abs() < 1e-3);
         assert!(levels(&[], rate)["pauses"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_voice_stays_out_of_a_checkout() {
+        let dir = std::env::temp_dir().join(format!("kafka-sovits-say-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("clone/tools")).unwrap();
+        std::fs::write(dir.join("clone/tools/make_kit.sh"), b"").unwrap();
+        let refused = |voice: Option<&str>, out: Option<&str>| {
+            let at = |p: &str| dir.join(p);
+            keep_private(voice.map(at).as_deref(), out.map(at).as_deref()).is_err()
+        };
+        assert!(refused(Some("clone/server/engines/mine/voice.json"), None));
+        assert!(refused(None, Some("clone/outputs/mine")));
+        assert!(refused(Some("my_voice.json"), None));
+        assert!(!refused(Some("mine/voice.json"), Some("takes")));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.join("clone"), dir.join("link")).unwrap();
+            assert!(refused(None, Some("link/takes")));
+        }
+        assert!(
+            checkout_around(Path::new("some/takes")).is_some(),
+            "these tests run inside one"
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

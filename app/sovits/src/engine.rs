@@ -106,8 +106,9 @@ pub struct SovitsEngine {
     lines: u64,
 }
 
-/// The named graphs of a folder on the first device the provider choice allows. With `int8`, a graph that has
-/// an int8 version (`<name>_int8.onnx`) is loaded from it.
+/// The named graphs of a folder on the first device the provider choice allows that can load them. Nothing is run:
+/// a device that loads the graphs and then fails on a line stays chosen (`docs/R6_SOVITS_ONNX.md`, stage 2). With
+/// `int8`, a graph that has an int8 version (`<name>_int8.onnx`) is loaded from it.
 pub(crate) fn open(model_dir: &Path, graphs: &[&str], opts: &EngineOptions) -> Result<(Vec<Session>, Device)> {
     let env = runtime(opts.runtime.as_deref())?;
     let file = |name: &str| {
@@ -157,6 +158,13 @@ impl SovitsEngine {
     /// Loads an exported folder with another voice: a voice file read elsewhere, or [`Voice::encode`]'s.
     pub fn load_with_voice(model_dir: &Path, voice: Voice, opts: &EngineOptions) -> Result<Self> {
         let cfg = SovitsConfig::load(model_dir)?;
+        // The decoder has no int8 version, so `open` takes full precision where there is none: not for the GPT.
+        if opts.int8 && !model_dir.join("t2s_int8.onnx").is_file() {
+            return Err(Error::Format(format!(
+                "{} has no t2s_int8.onnx: export the model again with --int8",
+                model_dir.display()
+            )));
+        }
         voice.check(&cfg)?;
         let front = FrontEnd::load(model_dir)?;
         let transcript_ids = front.phones(&with_stop(voice.transcript.trim())).ids;
@@ -331,5 +339,19 @@ mod tests {
     fn a_missing_folder_is_a_clear_error() {
         let e = SovitsEngine::load(Path::new("/nonexistent"), &EngineOptions::default());
         assert!(matches!(e, Err(Error::Io(..))), "{:?}", e.err());
+    }
+
+    #[test]
+    fn int8_is_not_full_precision_in_silence() {
+        let dir = std::env::temp_dir().join(format!("kafka-sovits-int8-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("sovits-onnx.json"), crate::config::tests::V2PRO).unwrap();
+        let opts = EngineOptions {
+            int8: true,
+            ..EngineOptions::default()
+        };
+        let e = SovitsEngine::load_with_voice(&dir, crate::voice::tests::voice(), &opts).err();
+        assert!(e.as_ref().is_some_and(|e| e.to_string().contains("--int8")), "{e:?}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -71,7 +71,7 @@ def test_known_commits_are_full_shas():
 
 # A name for every kind of file a trained voice can be in, wherever it is put.
 WEIGHTS = ("app/sovits/t2s.onnx", "server/engines/mine/vits.onnx.data", "server/engines/mine/kafka_e8_s248.pth", "kafka-e10.ckpt",
-           "x/model.safetensors", "x/VOICE.PTH", "x/a.pt", "x/a.gguf", "x/ref.npz", "server/engines/mine/voice.json", "voice.json")
+           "x/model.safetensors", "x/VOICE.PTH", "x/a.pt", "x/a.gguf", "x/ref.npz", "refs/fx/ge.f32", "server/engines/mine/voice.json", "voice.json")
 NOT_WEIGHTS = ("piper/en_US-kafka-medium.onnx", "piper/en_US-kafka-medium.onnx.json", "app/sovits/src/voice.rs", "server/voices.json",
                "docs/R4_LUXTTS_ONNX.md", "refs/kafka_ref_short.wav", "tools/export_sovits_onnx.py")
 

@@ -3,7 +3,7 @@
     python -I tools/sovits_text_cases.py app/sovits/tests/data/english_packages.json
 
 The port (`app/sovits/src/text`) replaces four packages: inflect (number words), nltk's TweetTokenizer, wordsegment and
-g2p_en's network for unknown words. `app/sovits/tests/packages.rs` holds it to this file. For words with two readings
+g2p_en's network for unknown words; and Python's `unicodedata`, for accented letters. `app/sovits/tests/packages.rs` holds it to this file. For words with two readings
 GPT-SoVITS asks nltk's part-of-speech tagger, which the port replaces with a rule of thumb; the file has the right
 reading and the tagger's of each, so the test can score both. Needs the four packages and nltk's
 `averaged_perceptron_tagger_eng` and `cmudict` data. Nothing of GPT-SoVITS is used.
@@ -15,6 +15,7 @@ import json
 import random
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 # Names and chat words no dictionary has.
@@ -47,6 +48,10 @@ LINES = [
     "Oh , no . Not again !", "ends with a dash-", "'", "...", "? ! . ,", "can't won't shan't 'cause", "o'clock",
     "Kel'Thuzad and Gul'dan's plan", "ding ding ding,,,,,, level up", "hm.... .. . ....", "so--so--so", "no-one's-land",
     "LF tank and healer, then G T G", "stop. right. there.", "bring potions,food,and flasks!", "good game-well played",
+    # What nltk takes for a web address, which the normaliser makes of patch 11.0.5, "2.whisper" and lvl.80.
+    "Updated for patch eleven point zero.five today.", "two.whisper me", "lvl.eighty", "see wowhead.com, please",
+    "www.wowhead.com", "e.g.this", "a.b.c", "x.yy", "one.two.three.four", "well-known.site-name.org now",
+    "wait.what", "zero.five.", "no.-way", "it's.fine", "yes.no's",
 ]
 
 # Lines a player might write, each with a word g2p_en has two readings for ("live" and "lead", say, have one there).
@@ -124,6 +129,16 @@ def numbers() -> dict:
     }
 
 
+def accented() -> dict:
+    """Every character that comes to one ASCII letter once its marks are dropped, by that letter."""
+    out = {}
+    for c in map(chr, [*range(0xA0, 0xD800), *range(0xE000, 0x110000)]):
+        plain = "".join(x for x in unicodedata.normalize("NFD", c) if unicodedata.category(x) != "Mn")
+        if len(plain) == 1 and plain.isascii() and plain.isalpha():
+            out[plain] = out.get(plain, "") + c
+    return dict(sorted(out.items()))
+
+
 def homographs() -> list:
     """[line, the word's place among the tokens, its table entry's part of speech, whether the entry's first reading is
     the right one, whether it is the tagger's]"""
@@ -160,9 +175,13 @@ def main() -> int:
         "wordsegment": [[w, wordsegment.segment(w)] for w in WORDS],
         "g2p_en": [[w, " ".join(g2p.predict(w))] for w in WORDS],
         "homographs": homographs(),
+        "unicodedata": accented(),
     }
-    rows = ",\n".join(f" {json.dumps(k)}: " + (json.dumps(v) if isinstance(v, list) else
-                      "{\n" + ",\n".join(f"  {json.dumps(a)}: {json.dumps(b)}" for a, b in v.items()) + "}")
+    def dump(v):
+        return json.dumps(v, ensure_ascii=False)
+
+    rows = ",\n".join(f" {dump(k)}: " + (dump(v) if isinstance(v, list) else
+                      "{\n" + ",\n".join(f"  {dump(a)}: {dump(b)}" for a, b in v.items()) + "}")
                       for k, v in cases.items())
     Path(sys.argv[1]).write_text("{\n" + rows + "\n}\n", encoding="utf-8", newline="\n")
     print({k: len(v) if isinstance(v, list) else sum(map(len, v.values())) for k, v in cases.items()})

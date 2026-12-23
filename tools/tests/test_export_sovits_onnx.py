@@ -6,6 +6,7 @@ and its own checks. The real weights are checked the same way by hand and in the
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import types
@@ -13,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+np = pytest.importorskip("numpy")
 torch = pytest.importorskip("torch")
 pytest.importorskip("onnx")
 pytest.importorskip("onnxruntime")
@@ -194,6 +196,38 @@ def test_graphs_of_other_weights_fail(nets, exported):
         assert what in failed, failed
 
 
+def test_a_damaged_int8_gpt_fails(nets, exported, tmp_path):
+    import onnx
+    from onnx import numpy_helper
+
+    model = onnx.load(str(exported / "t2s_int8.onnx"))
+    weights = max((t for t in model.graph.initializer if t.name.endswith("_quantized")), key=lambda t: len(t.raw_data))
+    weights.CopyFrom(numpy_helper.from_array(0 * numpy_helper.to_array(weights), weights.name))
+    for name in ("t2s.onnx", "vits.onnx"):
+        (tmp_path / name).write_bytes((exported / name).read_bytes())
+    onnx.save(model, str(tmp_path / "t2s_int8.onnx"))
+    failed = tool.verify(nets, ["t2s", "vits"], None, voice(), SYMBOLS, tmp_path).failed
+    assert failed and all("int8" in what for what in failed), failed
+
+
+def test_a_line_that_never_ends_loses_its_first_token_as_in_gpt_sovits():
+    def never(phones, tokens, start):
+        row = np.zeros(1025, np.float32)
+        row[-1], row[len(phones) and 5 or (start % 900) + 6] = -9, 9
+        return row
+
+    made, _ = tool.greedy(never, [1, 2], [3], 1024, 50)
+    assert len(made) == 50 and 5 not in made  # 51 were made, 5 the first
+    assert len(tool.greedy(never, [1, 2], [3], 1024, 9999)[0]) == 1499
+
+    def ends(phones, tokens, start):
+        row = np.zeros(1025, np.float32)
+        row[1024 if start > 12 else start + 7] = 9
+        return row
+
+    assert len(tool.greedy(ends, [1, 2], [3], 1024, 50)[0]) == 12
+
+
 def test_a_number_that_is_not_one_fails():
     report = tool.Report("a check")
     report.check("nan", float("nan"), 1)
@@ -218,6 +252,50 @@ def test_nothing_is_written_inside_a_checkout(option, tmp_path):
             tool.main(["--gpt-sovits", str(tmp_path), *(x for pair in folders.items() for x in pair)])
         assert not folder.exists()
     assert tool.checkout_around(tmp_path / "out") is None
+
+
+def test_a_wrong_path_leaves_the_last_export_alone(nets, tmp_path, monkeypatch):
+    for package in ("soundfile", "torchaudio", "resampy"):
+        pytest.importorskip(package)
+    text = tmp_path / "GPT_SoVITS" / "text"
+    text.mkdir(parents=True)
+    (text / "symbols2.py").write_text("")
+    monkeypatch.setattr(tool.Networks, "load", lambda *_: nets)
+    monkeypatch.setattr(tool, "read_symbols", lambda _: SYMBOLS)
+    out = tmp_path / "out"
+    out.mkdir()
+    for name in ("sovits-onnx.json", "voice.json", "t2s.onnx", "symbols.txt"):
+        (out / name).write_text("the last export")
+    with pytest.raises(Exception, match="missing.wav"):
+        tool.main(["--gpt-sovits", str(tmp_path), "--out", str(out), "--ref-wav", str(tmp_path / "missing.wav")])
+    assert {p.name: p.read_text() for p in out.iterdir()} == dict.fromkeys(
+        ("sovits-onnx.json", "voice.json", "t2s.onnx", "symbols.txt"), "the last export")
+
+
+def test_a_run_of_gpt_sovits_is_not_written_over_and_fixtures_are_no_reference(tmp_path):
+    (tmp_path / "lines.json").write_text(json.dumps({"top_k": 1, "lines": []}))
+    with pytest.raises(SystemExit, match="not written over"):
+        tool.write_fixtures(None, None, None, SYMBOLS, tmp_path)
+    (tmp_path / "lines.json").write_text(json.dumps({"top_k": 1, "lines": [], "source": "tools/x.py --fixtures"}))
+    with pytest.raises(SystemExit, match="held to themselves"):
+        tool.against_reference(None, None, None, tmp_path)
+    with pytest.raises(SystemExit, match="the kit's own clip"):
+        tool.main(["--gpt-sovits", str(tmp_path), "--out", str(tmp_path / "o"), "--fixtures", str(tmp_path / "f"),
+                   "--aux-wav", "x.wav"])
+
+
+def test_hubert_with_tensors_missing_is_refused(tmp_path):
+    transformers = pytest.importorskip("transformers")
+    config = transformers.HubertConfig(hidden_size=16, num_hidden_layers=2, num_attention_heads=2, intermediate_size=16,
+                                       conv_dim=(8, 8), conv_stride=(5, 2), conv_kernel=(10, 3), num_feat_extract_layers=2,
+                                       num_conv_pos_embeddings=4, num_conv_pos_embedding_groups=2)
+    whole = transformers.HubertModel(config)
+    whole.save_pretrained(tmp_path / "whole")
+    tool.Hubert(tmp_path / "whole")
+    kept = {k: v for k, v in whole.state_dict().items() if not k.startswith("encoder.layers.1.")}
+    whole.save_pretrained(tmp_path / "cut", state_dict=kept)
+    with pytest.raises(ValueError, match="not whole"):
+        tool.Hubert(tmp_path / "cut")
 
 
 def test_a_missing_or_wrong_weights_file_is_named(tiny, tmp_path):

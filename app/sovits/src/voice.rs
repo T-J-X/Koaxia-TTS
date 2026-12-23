@@ -41,7 +41,9 @@ impl Voice {
         std::fs::write(path, text).map_err(|e| Error::Io(format!("cannot write {}", path.display()), e))
     }
 
-    /// Refuses a voice another model made: the graphs would fail on it, or index out of their tables.
+    /// Refuses a voice whose sizes or tokens do not fit this model: the graphs would fail on it, or index out of
+    /// their tables. A voice made with other weights of the same version fits, and would have the wrong timbre: a
+    /// voice belongs with the graphs it was exported with.
     pub fn check(&self, cfg: &SovitsConfig) -> Result<()> {
         let wrong = if self.format != 1 {
             format!("its format is {} and this build reads 1", self.format)
@@ -148,6 +150,12 @@ pub struct Clip {
 impl Clip {
     /// `TTS._get_ref_spec` and the resampling of `_set_prompt_semantic`.
     pub fn prepare(wav: &Wav, cfg: &SovitsConfig) -> Result<Self> {
+        if !(8_000..=192_000).contains(&wav.sample_rate) {
+            return Err(Error::Format(format!(
+                "the clip says it has {} samples a second",
+                wav.sample_rate
+            )));
+        }
         if wav.samples.iter().any(|s| !s.is_finite()) {
             return Err(Error::Format("the clip has samples that are not numbers".into()));
         }
@@ -177,22 +185,27 @@ impl Clip {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn cfg() -> SovitsConfig {
         crate::config::tests::v2pro()
     }
 
-    #[test]
-    fn a_voice_file_reads_back_and_is_checked() {
-        let voice = Voice {
+    /// A voice that fits the public v2 Pro model's sizes.
+    pub fn voice() -> Voice {
+        Voice {
             format: 1,
             transcript: "Before I joined".into(),
             clips: 2,
             prompt: vec![3, 1023],
             ge: vec![0.5; 1024],
-        };
+        }
+    }
+
+    #[test]
+    fn a_voice_file_reads_back_and_is_checked() {
+        let voice = voice();
         let path = std::env::temp_dir().join(format!("kafka-sovits-voice-{}.json", std::process::id()));
         voice.write(&path).unwrap();
         assert_eq!(Voice::read(&path).unwrap(), voice);
@@ -241,6 +254,13 @@ mod tests {
         assert_eq!(clip.fbank.len() % 80, 0);
         assert_eq!(clip.heard(&cfg()).len(), 64000 + 9600);
         assert!(Clip::prepare(&tone(10), &cfg()).is_err());
+        for sample_rate in [0, 100, 4_000_000] {
+            let damaged = Wav {
+                sample_rate,
+                ..tone(4 * 24000)
+            };
+            assert!(Clip::prepare(&damaged, &cfg()).is_err(), "{sample_rate}");
+        }
         let mut bad = tone(4 * 24000);
         bad.samples[7] = f32::NAN;
         assert!(Clip::prepare(&bad, &cfg()).is_err());
