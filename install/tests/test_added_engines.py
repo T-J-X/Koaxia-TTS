@@ -113,8 +113,10 @@ def test_engines_move_one_by_one_and_one_that_cannot_move_keeps_the_old_folder()
 def test_the_end_of_the_install_names_the_engines():
     said = 'if ($enginesNote) { Write-Host "  Your voice engines: $enginesNote" }'
     assert "$enginesNote = Get-AddedEnginesNote $InstallDir" in INSTALL and said in INSTALL
-    # the window repeats that line (its log is folded), so what the install did with them is said once
+    # the window repeats that line (its log is folded), and the one about a backup voice that is gone
     done = INSTALLER_UI[INSTALLER_UI.index("function Show-InstallDone"):INSTALLER_UI.index("function Show-InstallFailed")]
-    assert "$script:logLines | Where-Object { $_ -match '^\\s*Your voice engines: ' }" in done and '" $enginesNote."' in done
+    assert "foreach ($start in 'Your voice engines', 'Backup voice')" in done and "($notes -join '')" in done
+    assert '$script:logLines | Where-Object { $_ -match "^\\s*${start}: " }' in done
+    assert 'if ($lostVoice) { Write-Host "  Backup voice: $lostVoice"' in INSTALL
     note = function(COMMON, "Get-AddedEnginesNote")
     assert "rename engine.json.off in it to engine.json" in note and "$script:EnginesLeft" in note

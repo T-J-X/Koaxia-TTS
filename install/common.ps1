@@ -755,9 +755,47 @@ function Copy-RegistryKey([string]$From, [string]$To) {
     Assert-Exit "copying $From to $To"
 }
 
-# The fallback voice's token id: the kept voicepack voice, else a Windows voice.
+function Test-VoiceEngine([string]$Token) {
+    # Whether the voice under this key can still speak: its engine is registered (for everyone, or for a user who is
+    # logged on) and the engine's file is there. False once its program has been uninstalled, and for no voice at all.
+    $class = "$(Get-RegValue -Path $Token -Name 'CLSID')"
+    if ($class -notmatch '^\{[0-9A-Fa-f-]{36}\}$') { return $false }
+    foreach ($key in @(Get-Item -Path "HKLM:\SOFTWARE\Classes\CLSID\$class", "Registry::HKEY_USERS\*_Classes\CLSID\$class" -ErrorAction SilentlyContinue)) {
+        $file = "$(Get-RegValue -Path "Registry::$($key.Name)\InprocServer32" -Name '')".Trim('" ')
+        if ($file -notmatch '^[A-Za-z]:\\' -or (Test-Path -LiteralPath $file)) { return $true }
+    }
+    return $false
+}
+
+function Save-OtherVoice([string]$TokenKey) {
+    # Another engine's voice under the name this kit's voice takes (the voicepack's own Kafka): kept whole, as the
+    # backup voice and to put back on uninstall. What is registered now is the newest: the copy an earlier install
+    # kept (Remove-KitVoiceRegistration has just put that back), or what the voicepack's setup has written since.
+    # Its CLSID, or $null when there is no such voice.
+    $token = "$VoicesTokens\$TokenKey"
+    $owner = Get-RegValue -Path $token -Name 'CLSID'
+    if (-not $owner -or $owner -eq $Clsid) { return $null }
+    $backup = "$BackupRoot\Tokens\$TokenKey"
+    Confirm-Key "$BackupRoot\Tokens"
+    if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force }   # reg copy would only add to it
+    Copy-RegistryKey -From $token -To $backup
+    return $owner
+}
+
+function Get-LostVoiceNote([string]$TokenKey) {
+    # How to get the voicepack's own Kafka back when no copy of it is kept though the voicepack is on this PC (its
+    # other voices are registered): kits 0.12.3 to 0.13.4 lost the copy on an update. '' when there is nothing to say.
+    if ($TokenKey -ne 'SpokenPlayers_kafka' -or (Test-VoiceEngine "$BackupRoot\Tokens\$TokenKey")) { return '' }
+    $others = @(Get-ChildItem -LiteralPath $VoicesTokens -ErrorAction SilentlyContinue | Where-Object {
+        ($_.PSChildName -like 'SpokenPlayers_*' -or "$($_.GetValue(''))" -like 'Spoken Players *') -and
+        "$($_.GetValue('CLSID'))" -and $_.GetValue('CLSID') -ne $Clsid })
+    if (-not $others.Count) { return '' }
+    return "the voicepack's own Kafka is not on this PC any more (an earlier update could lose it). To have it back as the backup voice, run the voicepack's setup, then install Koaxia TTS again"
+}
+
+# The fallback voice's token id: the kept voicepack voice (while its engine is there), else a Windows voice.
 function Find-FallbackToken([string]$BackupToken) {
-    if ($BackupToken -and (Test-Path $BackupToken)) {
+    if ($BackupToken -and (Test-VoiceEngine $BackupToken)) {
         return ($BackupToken -replace '^HKLM:\\', 'HKEY_LOCAL_MACHINE\')
     }
     foreach ($key in 'TTS_MS_EN-US_ZIRA_11.0', 'TTS_MS_EN-GB_HAZEL_11.0', 'TTS_MS_EN-US_DAVID_11.0') {
@@ -1877,7 +1915,7 @@ function Remove-KitVoiceRegistration {
             $path = "$root\$($token.PSChildName)"
             Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue
             $backup = "$BackupRoot\Tokens\$($token.PSChildName)"
-            if ($root -eq $VoicesTokens -and (Test-Path -LiteralPath $backup)) { Copy-RegistryKey -From $backup -To $path }
+            if ($root -eq $VoicesTokens -and (Test-VoiceEngine $backup)) { Copy-RegistryKey -From $backup -To $path }
         }
     }
     foreach ($key in $classKeys) { Remove-Item -LiteralPath $key -Recurse -Force -ErrorAction SilentlyContinue }

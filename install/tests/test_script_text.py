@@ -123,3 +123,18 @@ def test_what_the_player_sees_never_says_voice_studio(path):
             if "Voice Studio" in shown and not shown.endswith(".lnk"):
                 found.append(f"line {n}: {shown.strip()[:80]}")
     assert not found, "\n".join(found)
+
+
+def test_the_installer_never_waits_for_an_answer_nobody_can_give():
+    """The installer window runs install.ps1 with no console: a Read-Host there would wait for ever. (It did, when World
+    of Warcraft was open.) Each one is behind Test-InteractiveConsole, itself or through $interactiveInstall."""
+    src = (ROOT / "install" / "install.ps1").read_bytes().decode("ascii")
+    assert "$interactiveInstall = (Test-InteractiveConsole) -and (-not $Yes)" in src
+    asks = [m.start() for m in re.finditer(r"Read-(Host|GlitchChoice)\b", src)]
+    wow = src.index("while (Test-WowRunning) {")
+    guard = src.index("if (-not (Test-InteractiveConsole)) { throw 'World of Warcraft is running", wow)
+    assert wow < guard < asks[0]
+    blocks = []   # each "if ($interactiveInstall) {" up to the line that closes it
+    for m in re.finditer(r"^( *)if \(\$interactiveInstall\) \{$", src, re.M):
+        blocks.append((m.start(), src.index(f"\n{m.group(1)}}}\n", m.end())))
+    assert blocks and all(any(a < at < b for a, b in blocks) for at in asks[1:])
