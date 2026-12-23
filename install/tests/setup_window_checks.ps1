@@ -49,6 +49,9 @@ Copy-Item -LiteralPath $StepExe $exe
 [IO.File]::WriteAllText((Join-Path $kit 'kit-version.txt'), "kit-v0.14.0 (window test)`n")
 [IO.File]::WriteAllText($no, '')
 
+. (Join-Path (Split-Path (Split-Path $PSScriptRoot)) 'app\shell\tests\windows.ps1')
+$title = 'Koaxia TTS Setup'   # (setup.rs)
+function Test-Shown($Process) { return [KafkaWindows]::Shown([uint32]$Process.Id, $title) }
 function Get-Ours { return @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { "$($_.ExecutablePath)" -eq $exe }) }
 function Start-Setup([string[]]$More = @()) {
     $p = Start-Process -FilePath $exe -ArgumentList (@('--setup', '--kit', "`"$kit`"") + $More) -PassThru
@@ -115,7 +118,7 @@ try {
     Check 'it shows the kit''s version' ($now.version -eq '0.14.0') $now.version
     Check 'it says what this PC has: the card, the free space, the game' (@($now.probes).Count -eq 3) ($now.probes -join '; ')
     Check 'it offers the usual folder' ($now.folder -eq (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Koaxia TTS')) $now.folder
-    Check 'the window is on the screen' (Wait-Until { (Get-Process -Id $p.Id).MainWindowTitle -eq 'Koaxia TTS Setup' } 10) (Get-Process -Id $p.Id).MainWindowTitle
+    Check 'the window is on the screen' (Wait-Until { Test-Shown $p } 10)
     $offer = Invoke-Page "window.__TAURI__.core.invoke('setup_use_folder', { path: 'Q:\\nowhere\\Koaxia TTS' }).then((c) => JSON.stringify(c.folder))" | ConvertFrom-Json
     Check 'a drive that is not there is refused in words' (-not $offer.ok -and $offer.why) ($offer | ConvertTo-Json -Compress)
 
@@ -134,7 +137,7 @@ try {
     # ---- Closed on the Setup screen ----------------------------------------------------------------------------------
     $p = Start-Setup
     Check 'it opens again' (Wait-Screen 'setup' 60) ($now | ConvertTo-Json -Compress)
-    [void]$p.CloseMainWindow()
+    [void][KafkaWindows]::Close([uint32]$p.Id, $title)
     Check 'closed as with Alt+F4 on the Setup screen it ends with 3' ($p.WaitForExit(20000) -and $p.ExitCode -eq 3) "ended $($p.HasExited), code $($p.ExitCode)"
     Check 'nothing of it runs on' (Wait-Until { -not (Get-Ours) } 15) (@(Get-Ours | ForEach-Object { $_.CommandLine }) -join '; ')
     Check 'nothing was installed' (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Koaxia TTS')))
@@ -181,10 +184,10 @@ try {
     Copy-Item -LiteralPath (Join-Path $root $wheel) (Join-Path $kit "wheels\$wheel")
     [void](Invoke-Page "document.getElementById('retry').click()")
     Check 'Try again installs again' (Wait-Until { [void](Wait-Screen 'installing' 5); $now.screen -eq 'installing' -and $now.step -match 'Python' } 300) ($now | ConvertTo-Json -Compress)
-    [void]$p.CloseMainWindow()
+    [void][KafkaWindows]::Close([uint32]$p.Id, $title)
     Check 'closing it asks first' (Wait-Until { Invoke-Page "document.getElementById('ask').open" } 15)
     [void](Invoke-Page "document.getElementById('ask-close').click()")
-    Check 'then the window goes, and the install carries on' (Wait-Until { (Get-Process -Id $p.Id).MainWindowHandle -eq 0 } 15) "$((Get-Process -Id $p.Id).MainWindowHandle)"
+    Check 'then the window goes, and the install carries on' (Wait-Until { -not (Test-Shown $p) } 8)
     Check 'the installer still runs then' (@(Get-Ours | Where-Object { "$($_.CommandLine)" -match '--install ' }).Count -eq 1)
     $ended = $p.WaitForExit(900000)
     Show-Log
