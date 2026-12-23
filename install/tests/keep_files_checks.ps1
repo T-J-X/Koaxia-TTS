@@ -324,7 +324,11 @@ try {
     Check 'one that leads to the app where it is stays as it is' ([Convert]::ToBase64String([IO.File]::ReadAllBytes($mineLnk)) -eq $bytes)
     Check 'one by an earlier name becomes the new one' (-not (Test-Path -LiteralPath (Join-Path $desktop 'Kafka voice guide.lnk')) -and
         $shell.CreateShortcut((Join-Path $desktop $GuideShortcutName)).TargetPath -ieq "$to\tutorial.html")
+    # Made while the app was there, as a player's is
+    Remove-Item -LiteralPath $mineLnk -Force
+    Write-Stub (Join-Path $from $AppExeName) 'the app, before it moved'
     $lnk = $shell.CreateShortcut($mineLnk); $lnk.TargetPath = "$from\$AppExeName"; $lnk.Save()
+    Remove-KitTree $from
     Update-DesktopShortcuts "$env:USERDOMAIN\$env:USERNAME" $to
     Check 'one that leads to the folder the app moved out of leads to the new one' ($shell.CreateShortcut($mineLnk).TargetPath -ieq $app) $shell.CreateShortcut($mineLnk).TargetPath
     [void](Remove-KitShortcuts "$env:USERDOMAIN\$env:USERNAME")
