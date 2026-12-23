@@ -140,12 +140,13 @@ async function main() {
   // part of the look.
   const browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
 
-  // mode: 'menu' or 'confirm' (the tray menu window), or 'update' (the window with an update ready, then the
-  // update banner driven through its buttons).
+  // mode: 'menu' or 'confirm' (the tray menu window), or 'update' (the window with an update ready, then the update
+  // card driven through its buttons; 'update-rust': with the installer in the exe, which has no window of its own
+  // while it downloads).
   async function shoot(state, tab, mode) {
-    const update = mode === 'update';
+    const update = mode === 'update' || mode === 'update-rust';
     const tray = Boolean(mode) && !update;
-    const label = tray ? (mode === 'confirm' ? 'tray-confirm' : `tray-${state}`) : update ? `${state}-update` : `${state}-${tab}`;
+    const label = tray ? (mode === 'confirm' ? 'tray-confirm' : `tray-${state}`) : update ? `${state}-${mode}` : `${state}-${tab}`;
     const context = await browser.newContext({
       viewport: tray ? { width: 460, height: 640 } : { width: WIDTH, height: HEIGHT },
       deviceScaleFactor: opts.scale,
@@ -191,7 +192,7 @@ async function main() {
         saved.push(file);
         return;
       }
-      await page.goto(`${ORIGIN}/index.html?state=${state}&tab=${tab}&shot=1${update ? '&update=ready' : ''}`, { waitUntil: 'load' });
+      await page.goto(`${ORIGIN}/index.html?state=${state}&tab=${tab}&shot=1${update ? '&update=ready' : ''}${mode === 'update-rust' ? '&engine=rust' : ''}`, { waitUntil: 'load' });
       await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
       await page.evaluate(() => document.fonts.ready);
       const report = await page.evaluate(() => window.__kafkaMock.ready);
@@ -270,7 +271,8 @@ async function main() {
       const picture = await page.screenshot({ path: file, animations: 'disabled', omitBackground: true });
       saved.push(file);
       await cornerColours(context, picture, label);
-      if (update) await updateScenes(page, label);
+      if (mode === 'update-rust') await rustUpdateScenes(page, label);
+      else if (update) await updateScenes(page, label);
       else {
         if (tab === 'voice') await voiceScenes(page, state, label);
         if (tab === 'voice') await frameScenes(page, state, label);
@@ -432,7 +434,26 @@ async function main() {
     await page.screenshot({ path: loading, animations: 'disabled', omitBackground: true });
     saved.push(loading);
 
-    // A check by hand offers Download update again, whatever the card said.
+    // The update runs: put away, its card comes back from the pill as it was, and nothing starts again.
+    const starts = () => page.evaluate(() => window.__kafkaMock.windowActions.filter((c) => c === 'download_update').length);
+    const running = await starts();
+    await page.click('#update-dismiss');
+    await gone();
+    check((await banner()).pill === 'Downloading 35%', 'Later took the running download from the pill');
+    await page.click('#btn-update');
+    await still();
+    b = await banner();
+    check(!b.hidden && !b.download && b.title === 'Downloading 0.13.5' && b.pill === 'Downloading 35%' && await starts() === running &&
+      await page.evaluate(() => !document.getElementById('update-progress').hidden), `the pill of a running update: ${JSON.stringify(b)}`);
+    // The game still runs when the kit is ready: the card says what to do, in words that fit the pill too.
+    await at({ percent: 97, stage: 5, label: 'Ready: close World of Warcraft to install it' });
+    await page.waitForFunction(() => document.getElementById('update-title').textContent === 'Close World of Warcraft to install', null, { timeout: 5000 })
+      .catch(() => problems.push(`[${label}] an update that waits for the game does not say so`));
+    check((await banner()).pill === 'Ready: close WoW', `the pill while it waits for the game: ${JSON.stringify(await banner())}`);
+
+    const saysNow = (title, what) => page.waitForFunction((t) => document.getElementById('update-title').textContent === t, title, { timeout: 5000 })
+      .catch(() => problems.push(`[${label}] an update that ${what} does not say "${title}"`));
+    // Once it has ended (or not moved for a while: its window closed without a word), a check by hand offers it as new.
     const again = async (what) => {
       await page.click('#btn-update');
       const back = await page.waitForFunction(() => document.getElementById('update-download').textContent === 'Download update' &&
@@ -444,17 +465,25 @@ async function main() {
       check(b.download && b.pill === offered && await page.evaluate(() => document.getElementById('update-progress').hidden),
         `after a check by hand (${what}): ${JSON.stringify(b)}`);
     };
-    const saysNow = (title, what) => page.waitForFunction((t) => document.getElementById('update-title').textContent === t, title, { timeout: 5000 })
-      .catch(() => problems.push(`[${label}] an update that ${what} does not say "${title}"`));
-    await again('while it downloads');
+    await page.evaluate(() => {
+      const progress = window.__kafkaMock.progress;
+      window.__kafkaMock.progress = { ...progress, updated_ms: Date.now() };   // (written now, and never again)
+      const now = Date.now.bind(Date);
+      Date.now = () => now() + window.__later;
+      window.__later = 0;
+    });
+    await page.waitForTimeout(900);
+    await page.evaluate(() => { window.__later = 2 * 60 * 1000; });
+    await again('it has not moved for two minutes');
+
     // Each way it can stop: the card says why and stays (a check on its own does not take it away) with Try again,
     // which starts it once more. Once the kit is ready its installer has the next word: Windows told No is one of them.
     const ready = { percent: 100, stage: 5, label: 'Ready to install', done: true };
-    const no = 'The installer needs administrator rights, and Windows did not give them (No was clicked?).';
+    const no = 'the installer needs administrator rights, and Windows did not give them (No was clicked?)';
     for (const [what, first, end, title, why] of [
-      ['stopped', null, { percent: 40, stage: 2, label: 'Download stopped', failed: true }, 'Download stopped', /download window says why/],
-      ['was closed', null, { percent: 40, stage: 2, label: 'Closed', closed: true }, 'Download closed', /kept for the next try/],
-      ['was declined', ready, { percent: 100, stage: 5, label: 'Download stopped', failed: true, reason: no }, 'Update not installed', /administrator rights/],
+      ['failed', null, { percent: 40, stage: 2, label: 'Download stopped', failed: true }, 'Update stopped', /download window says why/],
+      ['was closed', null, { percent: 40, stage: 2, label: 'Closed', closed: true }, 'Update stopped', /window was closed before it finished/],
+      ['was declined', ready, { percent: 100, stage: 5, label: 'Download stopped', failed: true, error: no }, 'Update not installed', /^The installer needs administrator rights.*\.$/],
     ]) {
       await at(first || end);
       await page.click('#update-download');
@@ -469,12 +498,11 @@ async function main() {
       }
       await saysNow(title, what);
       await still();
-      const over = () => page.evaluate(() => ({ word: document.getElementById('update-download').textContent, off: document.getElementById('update-download').disabled,
-        why: document.getElementById('update-desc').textContent, bar: !document.getElementById('update-progress').hidden,
-        pill: document.getElementById('update-word').textContent, card: !document.getElementById('update-banner').hidden }));
       await page.evaluate(() => window.__kafkaUpdateCheck(false));
       await page.waitForTimeout(150);
-      const now = await over();
+      const now = await page.evaluate(() => ({ word: document.getElementById('update-download').textContent, off: document.getElementById('update-download').disabled,
+        why: document.getElementById('update-desc').textContent, bar: !document.getElementById('update-progress').hidden,
+        pill: document.getElementById('update-word').textContent, card: !document.getElementById('update-banner').hidden }));
       check(now.card && now.word === 'Try again' && !now.off && !now.bar && why.test(now.why) && now.pill === offered,
         `an update that ${what}: ${JSON.stringify(now)}`);
       if (first) {
@@ -482,13 +510,14 @@ async function main() {
         await page.screenshot({ path: declined, animations: 'disabled', omitBackground: true });
         saved.push(declined);
       }
-      const starts = () => page.evaluate(() => window.__kafkaMock.windowActions.filter((c) => c === 'download_update').length);
       const before = await starts();
       await at({ percent: 41, stage: 2, label: 'Downloading' });
       await page.focus('#update-download');
       await page.keyboard.press('Enter');
       await saysNow('Downloading 0.13.5', `${what} and is tried again`);
       check(await starts() === before + 1, `Try again after an update that ${what} started ${await starts() - before} download(s)`);
+      await at({ percent: 41, stage: 2, label: 'Closed', closed: true });
+      await saysNow('Update stopped', 'was tried again and closed');
       await again(what);
     }
     // With reduced motion the card goes at once, with no slide.
@@ -498,6 +527,80 @@ async function main() {
       return document.getElementById('update-banner').hidden && !document.querySelector('.update-slot.is-sliding');
     });
     check(atOnce, 'with reduced motion the card still slides');
+  }
+
+  // Download update with the installer in the exe (InstallerEngine rust): it has no download window, so the card is the
+  // only place that says how it goes. window.__kafkaMock.progress is what the host answers to update_progress.
+  async function rustUpdateScenes(page, label) {
+    const card = () => page.evaluate(() => {
+      const button = document.getElementById('update-download');
+      return { hidden: document.getElementById('update-banner').hidden, title: document.getElementById('update-title').textContent,
+        desc: document.getElementById('update-desc').textContent, step: document.getElementById('update-step').textContent,
+        pill: document.getElementById('update-word').textContent, bar: !document.getElementById('update-progress').hidden, word: button.textContent,
+        offered: getComputedStyle(button).display !== 'none' && !button.disabled };
+    });
+    const until = (what, test) => page.waitForFunction(test, null, { timeout: 5000 })
+      .catch(async () => problems.push(`[${label}] ${what}: ${JSON.stringify(await card())}`));
+    const host = (progress) => page.evaluate((p) => { window.__kafkaMock.progress = p && { percent: 0, stage: 2, label: 'Downloading', ...p }; }, progress);
+    const asked = () => page.evaluate(() => window.__kafkaMock.calls.filter((c) => c === 'update_progress').length);
+    const later = (minutes) => page.evaluate((m) => {
+      const now = Date.now.bind(Date);
+      Date.now = () => now() + m * 60 * 1000;
+    }, minutes);
+
+    await host(null);   // nothing is written yet: Windows asks
+    await page.click('#update-download');
+    await until('Download update does not say to click Yes when Windows asks', () => document.getElementById('update-title').textContent === 'Update starting' &&
+      /Click Yes when Windows asks/.test(document.getElementById('update-desc').textContent));
+    let c = await card();
+    if (/window/i.test(c.desc.replace('Windows', '')) || !c.bar || c.offered) problems.push(`[${label}] a started update: ${JSON.stringify(c)}`);
+    await host({ percent: 40, bytes: [3.1e9, 7.3e9] });
+    await until('the download is not followed', () => /3\.1 of 7\.3 GB/.test(document.getElementById('update-step').textContent) &&
+      !/Click Yes/.test(document.getElementById('update-desc').textContent));
+    // A full kit takes longer than half an hour on many connections.
+    await later(45);
+    const before = await asked();
+    await page.waitForTimeout(2500);
+    if ((await asked()) < before + 2) problems.push(`[${label}] the card stops following a download after half an hour`);
+    // The pill never offers a second one while this one runs, however long ago it last moved.
+    await page.click('#btn-update');
+    c = await card();
+    if (c.offered || c.hidden || !/^Downloading/.test(c.title)) problems.push(`[${label}] the pill of a running update: ${JSON.stringify(c)}`);
+
+    // It stops: why, and Try again.
+    const why = 'not enough room on C: the update needs about 16 GB free and there is 9 GB. Empty the Recycle Bin or delete what you do not need, then try again: it carries on where it stopped';
+    await host({ failed: true, label: 'Download stopped', error: why });
+    await until('a stopped update does not say why', () => /^Not enough room on C:.*stopped\.$/.test(document.getElementById('update-desc').textContent));
+    c = await card();
+    if (c.title !== 'Update stopped' || !c.offered || c.word !== 'Try again' || c.bar || /internet|own window/i.test(`${c.desc} ${c.step}`)) {
+      problems.push(`[${label}] a stopped update must say only why, and offer Try again: ${JSON.stringify(c)}`);
+    }
+    await page.waitForFunction(() => !document.querySelector('.update-slot.is-sliding'));
+    const file = path.join(opts.out, `${label}-stopped.png`);
+    await page.screenshot({ path: file, animations: 'disabled', omitBackground: true });
+    saved.push(file);
+    await host(null);
+    await page.click('#update-download');
+    await until('Try again does not start it again', () => document.getElementById('update-title').textContent === 'Update starting' &&
+      window.__kafkaMock.windowActions.filter((a) => a === 'download_update').length === 2);
+
+    // Its installer has started. It closes this app; if it stops before that, the update is offered again.
+    await host({ percent: 100, stage: 5, label: 'Ready to install', done: true });
+    await until('the finished download does not say the installer opens', () => document.getElementById('update-title').textContent === 'Update downloaded');
+    c = await card();
+    if (c.offered || /Click Yes/.test(c.desc)) problems.push(`[${label}] while its installer opens: ${JSON.stringify(c)}`);
+    await later(2);
+    await until('Try again does not come when the installer did not close the app', () => !document.getElementById('update-download').disabled &&
+      document.getElementById('update-title').textContent === 'Update not installed');
+
+    // The page is made again (five minutes in the tray let it go) while the update runs: it is followed at once.
+    await page.goto(`${ORIGIN}/index.html?state=ready&tab=voice&shot=1&update=ready&engine=rust&updating=1`, { waitUntil: 'load' });
+    await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
+    await host({ percent: 60, bytes: [5.5e9, 7.3e9] });
+    await until('a page made again forgets the running update', () => /5\.5 of 7\.3 GB/.test(document.getElementById('update-step').textContent) &&
+      document.getElementById('update-title').textContent === 'Downloading 0.13.5');
+    c = await card();
+    if (c.offered || c.hidden || c.pill !== 'Downloading 60%') problems.push(`[${label}] a running update on a page made again: ${JSON.stringify(c)}`);
   }
 
   // The frame round the tabs, on the Voice tab: the status chip, the footer's one line, the rail's popovers and
@@ -1185,6 +1288,7 @@ async function main() {
       await shoot(state, null, 'menu');
     }
     await shoot(opts.states[0], 'voice', 'update');
+    await shoot(opts.states[0], 'voice', 'update-rust');
     await shoot(opts.states[0], null, 'confirm');
     await stillWithoutGpu();
     await heroRecovers();
