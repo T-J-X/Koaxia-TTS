@@ -8,38 +8,34 @@
 <link rel="icon" href="assets/kafka_app.ico">
 <script>document.documentElement.className = 'js';</script>
 <style>
-  @font-face { font-family: 'Exo 2'; src: url("assets/fonts/Exo2-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: swap; }
-  @font-face { font-family: 'Exo 2'; src: url("assets/fonts/Exo2-ExtraBold.ttf") format("truetype"); font-weight: 800; font-style: normal; font-display: swap; }
-  @font-face { font-family: 'Exo 2'; src: url("assets/fonts/Exo2-Black.ttf") format("truetype"); font-weight: 900; font-style: normal; font-display: swap; }
-  @font-face { font-family: 'JetBrains Mono'; src: url("assets/fonts/JetBrainsMono-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
-  @font-face { font-family: 'JetBrains Mono'; src: url("assets/fonts/JetBrainsMono-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: swap; }
+  /* The app's faces: Sora for headings, Geist for text, Geist Mono for commands, paths and numbers. OFL. */
+  @font-face { font-family: 'Sora'; src: url("assets/fonts/Sora-SemiBold.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; }
+  @font-face { font-family: 'Geist'; src: url("assets/fonts/Geist-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+  @font-face { font-family: 'Geist'; src: url("assets/fonts/Geist-Medium.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; }
+  @font-face { font-family: 'Geist'; src: url("assets/fonts/Geist-SemiBold.woff2") format("woff2"); font-weight: 600 700; font-style: normal; font-display: swap; }
+  @font-face { font-family: 'Geist Mono'; src: url("assets/fonts/GeistMono-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+  @font-face { font-family: 'Geist Mono'; src: url("assets/fonts/GeistMono-Medium.woff2") format("woff2"); font-weight: 500 700; font-style: normal; font-display: swap; }
 
-  /* ---- TOKENS: matched directly to KIT:BEGIN..KIT:END in helper-ui.ps1, installer-ui.ps1 and download-ui.ps1 ---- */
+  /* ---- TOKENS: the app's (app/ui/css/kit.css) ---- */
   :root {
-    --void: #070A14;
-    --shell: #0C111D;
-    --white: #F5F7FC;
-    --text: #D5DCEB;
-    --body: #D5DCEB;
-    --muted: #93A0BC;
-    --faint: #64718F;
-    --cyan: #5EE1FF;
-    --cyan-soft: #5EE1FF;
-    --blue: #2B9BFF;
-    --indigo: #6378FF;
-    --violet: #8B3FE8;
-    --violet-hi: #C084FC;
-    --magenta: #DB2F8C;
-    --magenta-hi: #EC5AA8;
+    --void: #080A1A;
+    --white: #FFFFFF;
+    --text: #EEF0FF;
+    --muted: #ADB3D9;
+    --faint: #8C93C2;
+    --cyan: #4FB2FF;      /* information and focus */
+    --blue: #3D7BFF;
+    --violet: #8B5CF6;    /* ambient light only, never text */
+    --violet-hi: #A98BFF;
+    --magenta: #F0509F;   /* Kafka's voice level and the logo's K only */
     --green: #4FD8A0;
-    --amber: #F5B544;
-    --red: #FF6B81;
+    --amber: #FFB84D;
+    --red: #FF5C77;
     --red-soft: #FF8FA3;
 
-    /* one radius scale and one spacing scale for the whole page (KCard 18, KWellCard/KInput 12, Shell 20) */
     --r-1: 6px;
     --r-2: 12px;
-    --r-3: 18px;
+    --r-3: 16px;
     --r-4: 20px;
     --r-pill: 999px;
     --s-1: 4px;
@@ -48,726 +44,645 @@
     --s-4: 16px;
     --s-5: 24px;
     --s-6: 32px;
-    --s-7: 48px;
+    --s-7: 56px;
 
-    /* the glass recipe (KGlass / KGlassRaised / KEdge / KHairline) */
-    --edge: rgba(255, 255, 255, 0.18);
-    --edge-soft: rgba(255, 255, 255, 0.12);
-    --shine: rgba(255, 255, 255, 0.36);
-    --fill-a: rgba(21, 29, 53, 0.56);
-    --fill-b: rgba(13, 20, 39, 0.56);
-    --glass-raised-a: rgba(34, 44, 74, 0.66);
-    --glass-raised-b: rgba(20, 28, 51, 0.66);
-    --well-bg: rgba(7, 11, 22, 0.72);
-    --blur: 22px;
-    --shadow: 0 20px 48px rgba(2, 5, 14, 0.46), 0 2px 8px rgba(2, 5, 14, 0.30);
+    --fill-a: rgba(14, 16, 40, 0.62);
+    --fill-b: rgba(10, 12, 32, 0.66);
+    --hair: rgba(173, 179, 217, 0.16);
+    --well-bg: rgba(5, 6, 15, 0.6);
 
-    --display: "Exo 2", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
-    --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    --display: "Sora", "Geist", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+    --sans: "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --mono: "Geist Mono", "Cascadia Code", Consolas, monospace;
     --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+    --ring: 0 0 0 3px var(--void), 0 0 0 5px var(--cyan);   /* the focus ring, also round pill shapes */
   }
 
   *, *::before, *::after { box-sizing: border-box; }
-  html { scrollbar-color: rgba(139, 168, 224, 0.42) #070A14; scrollbar-width: thin; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  html { background: var(--void); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  @supports not selector(::-webkit-scrollbar) {
+    html { scrollbar-color: rgba(139, 168, 224, 0.42) var(--void); scrollbar-width: thin; }
+  }
   ::-webkit-scrollbar { width: 10px; height: 10px; }
-  ::-webkit-scrollbar-track { background: #070A14; }
-  ::-webkit-scrollbar-thumb { background: rgba(139, 168, 224, 0.36); border-radius: 999px; border: 2px solid #070A14; }
-  ::-webkit-scrollbar-thumb:hover { background: rgba(62, 230, 255, 0.67); }
-  ::selection { background: rgba(155, 77, 255, 0.55); color: #fff; }
+  ::-webkit-scrollbar-track { background: var(--void); }
+  ::-webkit-scrollbar-thumb { background: rgba(139, 168, 224, 0.36); border-radius: 999px; border: 2px solid var(--void); }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(79, 178, 255, 0.67); }
+  ::selection { background: rgba(82, 112, 250, 0.6); color: #fff; }
 
   body {
     margin: 0;
     min-height: 100vh;
     background: var(--void);
     color: var(--text);
-    font: 400 14px/1.65 var(--mono);
+    font: 400 15px/1.6 var(--sans);
+    -webkit-font-smoothing: antialiased;
   }
   h1, h2, h3, p, ol, dl, dd { margin: 0; }
+  h1, h2, h3 { text-wrap: balance; }
   ol { padding: 0; list-style: none; }
-  a { color: var(--cyan-soft); }
+  a { color: var(--cyan); text-decoration-color: rgba(79, 178, 255, 0.45); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+  a:hover { text-decoration-color: currentColor; }
   button, input { font: inherit; color: inherit; }
   button { cursor: pointer; }
-  strong { color: var(--white); font-weight: 700; }
+  strong { color: var(--white); font-weight: 600; }
+  img { -webkit-user-drag: none; user-select: none; }
   [hidden] { display: none !important; }
 
-  :focus-visible { outline: 2px solid var(--cyan-soft); outline-offset: 3px; }
+  :focus { outline: none; }
+  :focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
 
   .sr-only {
     position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
     overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
   }
+  .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
   .skip {
     position: absolute; left: var(--s-4); top: var(--s-3); z-index: 20;
-    padding: 10px 16px; border-radius: var(--r-pill);
-    background: #101830; border: 1px solid var(--cyan); color: var(--white);
-    font: 700 0.8rem var(--display); text-decoration: none;
+    padding: 10px 18px; border-radius: var(--r-pill);
+    background: #101430; box-shadow: inset 0 0 0 1px var(--cyan); color: var(--white);
+    font: 600 14px/1.2 var(--sans); text-decoration: none;
     transform: translateY(-200%);
   }
   .skip:focus { transform: none; }
 
-  /* ---- AMBIENT BACKDROP: a blurred, dimmed copy of the current scene behind the whole page ---- */
-  .ambient {
-    position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none;
-    background: var(--void);
-  }
+  /* ---- BACKDROP: the open scene's empty plate, far out of focus, under the app's edge light ---- */
+  .ambient { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; background: var(--void); }
   .ambient-art {
-    position: absolute; inset: -70px;
+    position: absolute; inset: -80px;
     background: 72% 20% / cover no-repeat;
-    filter: blur(46px) saturate(1.45);
+    filter: blur(52px) saturate(1.3);
     opacity: 0;
   }
-  .ambient-art.is-on { opacity: 0.6; }
-  .fx-on .ambient-art { transition: opacity 0.9s ease; }
+  .ambient-art.is-on { opacity: 0.5; }
+  .fx-on .ambient-art { transition: opacity 0.5s ease; }
   .ambient-tint {
     position: absolute; inset: 0;
     background:
-      radial-gradient(1100px 600px at 6% -10%, rgba(224, 59, 157, 0.18), transparent 60%),
-      radial-gradient(1000px 560px at 96% -4%, rgba(62, 230, 255, 0.13), transparent 58%),
-      radial-gradient(900px 560px at 50% 108%, rgba(154, 60, 245, 0.15), transparent 62%),
-      linear-gradient(180deg, rgba(7, 10, 20, 0.34) 0%, rgba(7, 10, 20, 0.62) 55%, rgba(7, 10, 20, 0.80) 100%);
+      radial-gradient(900px 620px at 0 0, rgba(240, 80, 159, 0.10), transparent 68%),
+      radial-gradient(900px 620px at 100% 0, rgba(79, 178, 255, 0.12), transparent 68%),
+      radial-gradient(1200px 640px at 50% 112%, rgba(120, 100, 250, 0.26), transparent 66%),
+      linear-gradient(180deg, rgba(8, 10, 26, 0.36), rgba(8, 10, 26, 0.62));
+    box-shadow: inset 6px 0 170px -60px rgba(240, 80, 159, 0.5), inset -6px 0 170px -60px rgba(79, 178, 255, 0.55);
   }
 
   .shell {
     position: relative; z-index: 1;
     max-width: 1248px; margin: 0 auto;
-    padding: 20px var(--s-5) 72px;
+    padding: 20px var(--s-5) 64px;
   }
 
-  /* ---- GLASS: translucent indigo fill, backdrop blur, 1px light border, 1px inner top highlight ---- */
-  .glass {
-    position: relative;
-    border: 1px solid var(--edge);
+  /* ---- CARDS: the app's smoked glass. The backdrop is already out of focus, so there is no second blur, and
+     the glass buttons on a card bend and lift what is behind them. ---- */
+  .card {
+    position: relative; min-width: 0;
+    padding: 20px 22px;
+    border: 1px solid transparent;
     border-radius: var(--r-3);
-    background:
-      linear-gradient(90deg, rgba(255, 255, 255, 0), var(--shine) 22%, var(--shine) 78%, rgba(255, 255, 255, 0)) 50% 0 / calc(100% - 28px) 1px no-repeat,
-      linear-gradient(165deg, var(--fill-a), var(--fill-b));
-    -webkit-backdrop-filter: blur(var(--blur)) saturate(165%);
-    backdrop-filter: blur(var(--blur)) saturate(165%);
-    box-shadow: var(--shadow);
+    background: linear-gradient(180deg, var(--fill-a), var(--fill-b)) padding-box;
+    box-shadow: 0 18px 40px -22px rgba(2, 4, 14, 0.8);
   }
-  /* The same material set into a glass panel: no second blur, a deeper tint. */
-  .well {
-    border: 1px solid var(--edge-soft);
-    border-radius: var(--r-2);
-    background:
-      linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.20) 22%, rgba(255, 255, 255, 0.20) 78%, rgba(255, 255, 255, 0)) 50% 0 / calc(100% - 24px) 1px no-repeat,
-      linear-gradient(165deg, rgba(10, 16, 34, 0.46), rgba(6, 10, 24, 0.56));
+  /* The edge: light at the top, fading down; a ring of its own, so it never shows through the fill. */
+  .card::before {
+    content: ""; position: absolute; inset: -1px; padding: 1px; border-radius: inherit; pointer-events: none;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0.12) 90px, rgba(255, 255, 255, 0.08));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
   }
-  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-    :root { --fill-a: rgba(24, 34, 66, 0.94); --fill-b: rgba(12, 18, 38, 0.96); }
-  }
+  .card h3 { margin-bottom: 6px; color: var(--white); font: 600 17px/1.35 var(--display); letter-spacing: -0.01em; }
+  .card p { color: var(--text); font-size: 14.5px; }
+  .card p + p { margin-top: var(--s-3); }
 
-  /* ---- CAPSULE BUTTONS (aligned to KBtnPrimary / KBtnGlass / KBtnGhost in the Windows kit) ---- */
+  /* ---- LIQUID GLASS BUTTONS (app/ui/css/kit.css, without its lens script): a light blur, saturation and lift of
+     what is behind, a curved sheen, a two-tone rim. Primary is violet to blue, ghost is clear, quiet is bare
+     words. --tb is the dark base that keeps white text readable over the brightest backdrop. ---- */
   .btn {
-    position: relative;
+    position: relative; isolation: isolate;
     display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2);
-    height: 36px; min-height: 36px; padding: 0 16px;
-    border: 1px solid transparent; border-radius: 18px;
-    font: 700 12px/1 var(--display); letter-spacing: 0.04em;
-    text-decoration: none; white-space: nowrap;
-    transition: transform 0.14s var(--ease), box-shadow 0.18s ease, background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
-  }
-  .btn:active { transform: scale(0.97); opacity: 0.88; }
-  .btn-primary {
-    padding: 0 20px;
-    font-weight: 800;
-    color: #FFFFFF;
-    background: linear-gradient(135deg, #DB2F8C 0%, #8B3FE8 100%);
-    border-color: rgba(255, 255, 255, 0.32);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 6px 20px rgba(139, 63, 232, 0.40);
-  }
-  .btn-primary:hover {
-    background: linear-gradient(135deg, #E34199 0%, #9850EE 100%);
-    border-color: rgba(255, 255, 255, 0.52);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 8px 24px rgba(139, 63, 232, 0.56);
-  }
-  .btn-ghost {
-    color: #F5F7FC;
-    background: linear-gradient(180deg, var(--glass-raised-a), var(--glass-raised-b));
-    border-color: rgba(255, 255, 255, 0.22);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
-  }
-  .btn-ghost:hover {
-    color: #FFFFFF;
-    background: linear-gradient(180deg, rgba(48, 60, 96, 0.78), rgba(30, 40, 68, 0.78));
-    border-color: rgba(255, 255, 255, 0.38);
-  }
-  .btn-accent {
-    height: 32px; min-height: 32px; padding: 0 14px; border-radius: 16px;
-    color: #F5F7FC; font-size: 12px; font-weight: 700; letter-spacing: 0.04em;
-    background: linear-gradient(180deg, var(--glass-raised-a), var(--glass-raised-b));
-    border-color: rgba(255, 255, 255, 0.24);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
-  }
-  .btn-accent:hover {
-    color: #FFFFFF;
-    background: linear-gradient(180deg, rgba(50, 64, 102, 0.82), rgba(30, 40, 68, 0.82));
-    border-color: rgba(94, 225, 255, 0.55);
-  }
-  .btn-quiet {
-    height: 28px; min-height: 28px; padding: 0 12px; border-radius: 14px;
-    color: var(--text); font-size: 12px; font-weight: 700; letter-spacing: 0.04em;
+    height: 38px; padding: 0 16px;
+    border: 0; border-radius: var(--r-pill);
     background: transparent;
-    border-color: transparent;
+    font: 600 14px/1 var(--sans); letter-spacing: -0.01em;
+    text-decoration: none; white-space: nowrap;
+    transition: transform 0.2s var(--ease), filter 0.2s var(--ease), background-color 0.14s var(--ease), color 0.14s var(--ease);
   }
-  .btn-quiet:hover { color: #FFFFFF; background: rgba(213, 220, 235, 0.12); }
-  .btn-quiet[aria-pressed="true"] { color: var(--cyan); background: rgba(94, 225, 255, 0.10); }
-
-  .pane-caption {
-    display: inline-block;
-    color: var(--muted);
-    font: 700 10px/1.4 var(--display);
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
+  .btn:focus-visible, .tab:focus-visible { outline: none; box-shadow: var(--ring); }
+  .btn .ic { width: 15px; height: 15px; }
+  .btn-sm { height: 34px; padding: 0 14px; font-size: 13.5px; }
+  .btn-primary, .btn-ghost {
+    --ta: 0.08; --tb: 0.4;
+    color: #FFFFFF;
+    text-shadow: 0 0 1px rgba(4, 4, 22, 0.95), 0 1px 2px rgba(0, 0, 10, 0.7), 0 0 10px rgba(0, 0, 20, 0.45);
+    background:
+      radial-gradient(90% 60% at 50% -10%, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0) 70%),
+      linear-gradient(180deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.08) 46%, rgba(255, 255, 255, 0.015) 52%, rgba(255, 255, 255, 0.04) 100%),
+      radial-gradient(70% 55% at 50% 118%, rgba(180, 215, 255, 0.34), rgba(180, 215, 255, 0) 70%),
+      linear-gradient(120deg, rgb(150 96 255 / var(--ta)), rgb(82 112 250 / var(--ta))),
+      rgb(10 12 32 / var(--tb));
+    -webkit-backdrop-filter: blur(2.2px) saturate(1.8) brightness(1.04);
+    backdrop-filter: blur(2.2px) saturate(1.8) brightness(1.04);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.85),
+      inset 1.5px 1.5px 1px -1px rgba(255, 255, 255, 0.9),
+      inset -1.5px -1.5px 1px -1px rgba(255, 255, 255, 0.5),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.16),
+      inset 0 0 14px rgba(255, 255, 255, 0.08),
+      inset 0 -8px 14px -10px rgba(170, 210, 255, 0.55),
+      0 1px 1px rgba(0, 0, 0, 0.3), 0 14px 28px -14px rgba(0, 0, 0, 0.75);
   }
+  .btn-primary {
+    --ta: 0.5; --tb: 0.3;
+    height: 42px; padding: 0 22px; font-size: 15px;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.9),
+      inset 1.5px 1.5px 1px -1px rgba(255, 255, 255, 0.95),
+      inset -1.5px -1.5px 1px -1px rgba(255, 255, 255, 0.55),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.2),
+      inset 0 0 16px rgba(255, 255, 255, 0.08),
+      inset 0 -8px 14px -10px rgba(170, 210, 255, 0.6),
+      0 1px 1px rgba(0, 0, 0, 0.3), 0 10px 26px -10px rgba(110, 96, 255, 0.65), 0 16px 30px -16px rgba(0, 0, 0, 0.7);
+  }
+  .btn-primary::before, .btn-ghost::before {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.3px; pointer-events: none; z-index: 1;
+    background: conic-gradient(from 210deg at 50% 50%, #fff, rgba(255, 180, 230, 0.55) 10%, rgba(255, 255, 255, 0.06) 26%,
+      rgba(150, 200, 255, 0.85) 48%, rgba(120, 170, 255, 0.35) 56%, rgba(255, 255, 255, 0.05) 72%, rgba(255, 190, 235, 0.4) 88%, #fff);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+    opacity: 0.9; transition: opacity 0.2s var(--ease);
+  }
+  .btn-ghost::before { opacity: 0.7; }
+  .btn-primary:hover, .btn-ghost:hover { filter: brightness(1.1) saturate(1.1); }
+  .btn-primary:hover::before, .btn-ghost:hover::before { opacity: 1; }
+  .btn-primary:active, .btn-ghost:active { filter: brightness(1.16); transform: scale(0.97); }
+  .btn-primary:focus-visible, .btn-ghost:focus-visible { box-shadow: var(--ring), inset 0 0 0 1px rgba(255, 255, 255, 0.3); }
+  .btn-quiet { padding: 0 12px; color: var(--text); }
+  .btn-quiet:hover { color: #FFFFFF; background-color: rgba(173, 179, 217, 0.12); }
+  .btn-quiet:active { background-color: rgba(173, 179, 217, 0.07); }
+  .ic { display: block; flex: none; width: 16px; height: 16px; fill: currentColor; }
 
   code {
-    font-family: var(--mono); font-size: 0.86em;
-    padding: 2px 6px; border-radius: var(--r-1);
-    background: rgba(154, 60, 245, 0.18);
-    border: 1px solid rgba(192, 132, 252, 0.34);
+    font-family: var(--mono); font-size: 0.92em;
+    padding: 1px 5px; border-radius: var(--r-1);
+    background: rgba(150, 160, 255, 0.11);
     color: var(--white);
     overflow-wrap: anywhere;
+    -webkit-box-decoration-break: clone; box-decoration-break: clone;
   }
 
-  /* ---- HERO: full-bleed scene, Kafka on the right, frosted pane on the left ---- */
-  .hero {
-    --px: 0; --py: 0;
-    --art-h: clamp(250px, 70vw, 430px);
-    position: relative; isolation: isolate;
-    display: flex; min-height: 420px; padding: var(--s-3);
-    border: 1px solid rgba(62, 230, 255, 0.28);
+  /* ---- THE STAGE: the scene behind, Kafka on the right, the words on a scrim that lies under her ---- */
+  .stage {
+    position: relative; isolation: isolate; z-index: 0;
+    display: flex; min-height: 420px;
     border-radius: var(--r-4);
-    background:
-      radial-gradient(700px 420px at 82% 30%, rgba(154, 60, 245, 0.22), transparent 70%),
-      var(--shell);
-    box-shadow: 0 30px 80px rgba(1, 3, 10, 0.72), 0 0 0 1px rgba(3, 5, 12, 0.55);
+    background: radial-gradient(700px 420px at 82% 30%, rgba(139, 92, 246, 0.16), transparent 70%), #0A0816;
+    box-shadow: 0 26px 60px -22px rgba(1, 3, 10, 0.9);
     overflow: hidden;
-    overflow: clip;   /* clip, not hidden: the moving layers must never make this box scrollable */
+    overflow: clip;
   }
-  .hero-art {
-    position: absolute; inset: -6px -12px; z-index: 0;
-    transform: translate3d(calc(var(--px) * -9px), calc(var(--py) * -5px), 0);
+  /* A hairline of light over everything, brightest at the top. */
+  .stage::after {
+    content: ""; position: absolute; inset: 0; z-index: 5; pointer-events: none; border-radius: inherit;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 0 0 1px rgba(173, 179, 217, 0.14);
   }
-  .scene {
-    position: absolute; inset: 0; width: 100%; height: 100%;
-    object-fit: cover; object-position: 100% 0%;
-    opacity: 0; transform-origin: 74% 20%;
-    -webkit-user-drag: none; user-select: none;
-  }
-  .scene.is-active { opacity: 1; z-index: 2; }
+  .stage-art { position: absolute; inset: 0; z-index: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
+  /* A scene is a stack of drawings on the same 1920x1080 picture, back to front: the empty plate with the scrim,
+     the edge light, the threads behind her, Kafka through her mask, the threads in front of her. The two still
+     pictures are drawings of their own, so the lights that move never make the browser paint them again. */
+  .scene { position: absolute; inset: 0; opacity: 0; }
   .scene.is-prev { opacity: 1; z-index: 1; }
-  .fx-on .scene.is-active { transition: opacity 0.7s ease; }
-  .fx-on .scene.is-active, .fx-on .scene.is-prev { animation: scene-drift 38s ease-in-out infinite alternate; }
-  @keyframes scene-drift {
-    from { transform: scale(1.012) translate3d(0, 0, 0); }
-    to   { transform: scale(1.055) translate3d(-0.5%, 0.3%, 0); }
-  }
+  .scene.is-active { opacity: 1; z-index: 2; }
+  .fx-on .scene.is-active { transition: opacity 0.35s ease; }
+  .scene svg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+  .scene .plate, .scene .her { will-change: transform; }
+  .scene path { fill: none; stroke-linecap: butt; stroke-linejoin: round; }
+  .scene .light { stroke-linecap: round; }
+  .fx-on .scene .light { animation: thread-run var(--t) linear infinite; }
+  @keyframes thread-run { from { stroke-dashoffset: var(--a); } to { stroke-dashoffset: var(--b); } }
 
-  /* storm: thin rain over the art only, moved on the compositor */
-  .hero-rain { position: absolute; inset: 0 -60px; z-index: 3; overflow: hidden; transform: skewX(-5deg); opacity: 0; }
-  .hero-rain::before {
-    content: ""; position: absolute; left: 0; right: 0; top: -360px; bottom: 0;
-    background-image:
-      radial-gradient(1.5px 12px at 14% 22%, rgba(62, 230, 255, 0.40), transparent),
-      radial-gradient(1.5px 16px at 31% 68%, rgba(242, 245, 249, 0.26), transparent),
-      radial-gradient(1.5px 14px at 58% 18%, rgba(192, 132, 252, 0.36), transparent),
-      radial-gradient(1.5px 18px at 79% 46%, rgba(62, 230, 255, 0.30), transparent),
-      radial-gradient(1.5px 12px at 91% 78%, rgba(242, 245, 249, 0.22), transparent);
-    background-size: 360px 360px;
-  }
-  .fx-on .hero-rain { opacity: 0.55; }
-  .fx-on .hero-rain::before { animation: rain-fall 7s linear infinite; }
-  @keyframes rain-fall { to { transform: translate3d(0, 360px, 0); } }
-
-  /* VHS: faint still scanlines on the art and one slow light sweep; neither touches the text */
-  .hero-art::after {
-    content: ""; position: absolute; inset: 0; z-index: 4; opacity: 0;
-    background: repeating-linear-gradient(0deg, rgba(242, 245, 249, 0.028) 0 1px, transparent 1px 3px);
-  }
-  .fx-on .hero-art::after { opacity: 1; }
-  .hero-beam {
-    position: absolute; inset: 0; z-index: 2; pointer-events: none; opacity: 0;
-    background: linear-gradient(180deg, transparent 42%, rgba(62, 230, 255, 0.10) 49%, rgba(155, 77, 255, 0.12) 51%, transparent 58%);
-    transform: translate3d(0, -62%, 0);
-  }
-  .fx-on .hero-beam { animation: beam-sweep 13s linear infinite; }
-  @keyframes beam-sweep {
-    0%   { transform: translate3d(0, -62%, 0); opacity: 0; }
-    3%   { opacity: 1; }
-    42%  { opacity: 1; }
-    46%  { transform: translate3d(0, 62%, 0); opacity: 0; }
-    100% { transform: translate3d(0, 62%, 0); opacity: 0; }
-  }
-
-  .hero-scrim {
-    position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  /* The neon edge light: magenta left, blue right, violet along the bottom. Under her, like the scrim. */
+  .edge {
+    position: absolute; inset: 0; border-radius: inherit;
+    box-shadow:
+      inset 6px 0 150px -46px rgba(240, 80, 159, 0.66), inset -6px 0 150px -46px rgba(79, 178, 255, 0.75),
+      inset 0 -6px 130px -50px rgba(120, 100, 250, 0.66), inset 0 6px 90px -60px rgba(169, 139, 255, 0.3);
     background:
-      linear-gradient(90deg, rgba(10, 16, 34, 0.80) 0%, rgba(14, 22, 46, 0.68) 44%, rgba(18, 27, 54, 0.30) 54%, rgba(12, 17, 29, 0) 62%),
-      linear-gradient(180deg, rgba(10, 14, 25, 0.30) 0%, rgba(10, 14, 25, 0) 16%, rgba(10, 14, 25, 0) 76%, rgba(10, 14, 25, 0.52) 100%);
+      radial-gradient(260px 200px at 0 0, rgba(240, 80, 159, 0.2), transparent 70%),
+      radial-gradient(300px 260px at 0 100%, rgba(110, 100, 255, 0.16), transparent 70%),
+      radial-gradient(200px 130px at 100% 0, rgba(79, 178, 255, 0.14), transparent 70%),
+      radial-gradient(320px 260px at 100% 100%, rgba(110, 100, 255, 0.22), transparent 70%);
   }
-  .threads {
-    position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%;
-    pointer-events: none; opacity: 0;
-    transform: translate3d(calc(var(--px) * -16px), calc(var(--py) * -9px), 0);
-  }
-  .fx-on .threads { opacity: 1; transition: opacity 0.6s ease; }
 
-  .hero-pane {
-    --blur: 26px;
-    --fill-a: rgba(24, 34, 68, 0.50);
-    --fill-b: rgba(9, 14, 32, 0.62);
-    z-index: 3;
-    display: flex; flex-direction: column; justify-content: space-between; gap: var(--s-4);
-    width: min(53%, 620px);
-    padding: 16px var(--s-5) 14px;
-    transform: translate3d(calc(var(--px) * 4px), calc(var(--py) * 3px), 0);
+  .stage-text {
+    position: relative; z-index: 3;
+    display: flex; flex-direction: column; align-items: flex-start;
+    width: 47%; min-width: 0;
+    padding: 22px 0 18px 30px;
   }
-  .pane-top { display: flex; flex-wrap: wrap; gap: var(--s-2); }
-  .kicker {
-    color: var(--cyan-soft);
-    font: 700 0.7rem/1.5 var(--mono); letter-spacing: 0.16em; text-transform: uppercase;
+  .logo { display: inline-flex; align-items: center; gap: 9px; height: 48px; padding: 0 13px 0 9px; border-radius: var(--r-pill);
+    background: linear-gradient(150deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.02) 45%), rgba(10, 12, 32, 0.55);
+    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 10px 26px -14px rgba(0, 0, 0, 0.7);
   }
-  .title {
-    margin-top: var(--s-1);
-    color: var(--white);
-    font: 900 clamp(2rem, 4.1vw, 3.3rem)/1.04 var(--display); letter-spacing: 0.02em;
-    text-shadow: -1px 0 0 rgba(62, 230, 255, 0.40), 1px 0 0 rgba(224, 59, 157, 0.42), 0 6px 24px rgba(4, 6, 14, 0.85);
+  .logo-name { display: inline-flex; align-items: center; gap: 7px; }
+  .logo-name img { display: block; height: 36px; width: auto; }
+  /* The mark's orbits turn inside its own file, so with motion off its still picture stands in. */
+  .logo-still { display: none !important; }
+  .js body:not(.fx-on) .logo-still { display: block !important; }
+  .js body:not(.fx-on) .logo-live { display: none; }
+  .logo-tts { margin-left: -2px; color: rgba(201, 204, 242, 0.9); font: 600 9.5px/1 var(--sans); letter-spacing: 0.2em; transform: translateY(2.5px); }
+  .holo {
+    position: relative; isolation: isolate; overflow: hidden;
+    display: inline-flex; align-items: center; height: 20px; padding: 0 9px; border-radius: 10px;
+    color: #140A26; font: 600 12px/1 var(--sans);
+    background: linear-gradient(115deg, #FF8AD0, #C7A6FF 14%, #7CC4FF 28%, #7FF5E4 42%, #FFE3A8 52%, #FF9AD6 64%, #A98BFF 78%, #7CC4FF 90%, #FF8AD0) 12% 50% / 300% 100%;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), inset 0 -1px 0 rgba(60, 20, 90, 0.25), 0 0 12px rgba(169, 139, 255, 0.35);
   }
-  .wave-rule { display: flex; align-items: center; gap: 10px; margin: var(--s-3) 0; }
-  .wave-rule .bar-line {
-    flex: 1; height: 2px; border-radius: var(--r-pill);
-    background: linear-gradient(90deg, var(--cyan), rgba(154, 60, 245, 0.55) 70%, rgba(154, 60, 245, 0));
-    box-shadow: 0 0 12px rgba(62, 230, 255, 0.50);
+  .holo::before {
+    content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; mix-blend-mode: soft-light;
+    background: repeating-linear-gradient(115deg, rgba(255, 255, 255, 0) 0 2px, rgba(255, 255, 255, 0.55) 2px 3px, rgba(60, 20, 120, 0.25) 3px 4px);
   }
-  .wave-rule svg { width: 150px; height: 22px; flex: none; }
-  .lede { color: var(--text); font-size: 0.82rem; }
-  .cta-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: var(--s-4); }
 
-  .pane-foot {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-4);
-    padding-top: var(--s-3);
-    border-top: 1px solid rgba(255, 255, 255, 0.10);
-  }
-  .scene-picker { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
-  .scene-label {
-    color: var(--muted);
-    font: 700 0.66rem/1.5 var(--mono); letter-spacing: 0.14em; text-transform: uppercase;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .scene-dots { display: flex; align-items: center; flex: none; }
-  .scene-dot {
-    display: grid; place-items: center;
-    width: 26px; height: 26px; padding: 0;
-    border: 0; border-radius: 50%; background: transparent;
-  }
+  .title { margin-top: 22px; color: var(--white); font: 600 46px/1.08 var(--display); letter-spacing: -0.02em; }
+  .lede { max-width: 520px; margin-top: 10px; color: var(--text); font-size: 15.5px; line-height: 1.55; text-wrap: pretty; }
+  .cta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 4px; margin: 18px -48px 0 0; }
+  .cta-row .btn-primary { margin-right: 4px; padding: 0 19px; }
+  .cta-links { display: flex; flex-wrap: wrap; gap: 4px; }
+  .cta-row .btn-quiet { padding: 0 10px; }
+
+  .stage-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 18px; align-self: stretch; margin-top: auto; padding-top: 14px; }
+  .scene-picker { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .scene-label { order: 2; color: var(--muted); font-size: 13.5px; white-space: nowrap; }
+  .scene-dots { display: flex; align-items: center; margin-left: -4px; }
+  .scene-dot { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--r-pill); background: transparent; }
   .scene-dot::before {
-    content: ""; width: 9px; height: 9px; border-radius: var(--r-pill);
-    background: rgba(214, 223, 238, 0.42);
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.30);
-    transition: width 0.25s var(--ease), background 0.2s ease, box-shadow 0.2s ease;
+    content: ""; width: 7px; height: 7px; border-radius: var(--r-pill);
+    background: rgba(173, 179, 217, 0.62);
+    transition: width 0.2s var(--ease), background-color 0.2s ease;
   }
-  .scene-dot:hover::before { background: rgba(255, 255, 255, 0.85); }
-  .scene-dot[aria-pressed="true"]::before {
-    width: 20px;
-    background: linear-gradient(90deg, var(--cyan), #B159FF);
-    box-shadow: 0 0 12px rgba(62, 230, 255, 0.65);
-  }
-  .scene-dot:disabled { cursor: not-allowed; opacity: 0.35; }
+  .scene-dot:hover::before { background: #FFFFFF; box-shadow: 0 0 8px rgba(150, 190, 255, 0.85); }
+  .scene-dot[aria-pressed="true"]::before { width: 18px; background: var(--cyan); box-shadow: 0 0 8px rgba(79, 178, 255, 0.6); }
+  .scene-dot:disabled { cursor: not-allowed; opacity: 0.4; }
+  .stage-foot .btn-quiet { height: 28px; margin-left: -4px; padding: 0 10px; color: var(--muted); font-weight: 500; font-size: 13.5px; }
+  .stage-foot .btn-quiet:hover { color: #FFFFFF; }
 
-  /* ---- BY TJX: frosted bottom-right lockup with a brief chromatic glitch ---- */
-  .lockup {
-    position: absolute; right: var(--s-4); bottom: var(--s-4); z-index: 4;
-    display: inline-flex; align-items: center; gap: var(--s-2);
-    padding: 5px 13px;
-    border: 1px solid rgba(255, 255, 255, 0.22); border-radius: var(--r-3);
-    background:
-      linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.30) 22%, rgba(255, 255, 255, 0.30) 78%, rgba(255, 255, 255, 0)) 50% 0 / calc(100% - 28px) 1px no-repeat,
-      rgba(9, 14, 28, 0.62);
-    -webkit-backdrop-filter: blur(14px) saturate(150%);
-    backdrop-filter: blur(14px) saturate(150%);
-    box-shadow: 0 6px 22px rgba(0, 0, 0, 0.55);
+  /* ---- BY TJX: the app's signature, bottom right over the art, with its glitch burst (0.26 s every 3.77 s) ---- */
+  .tjx-badge {
+    position: absolute; right: 20px; bottom: 12px; z-index: 4;
+    display: flex; align-items: center; gap: 10px; padding: 2px 4px; border-radius: var(--r-2);
     text-decoration: none;
-    transition: border-color 0.2s ease, box-shadow 0.2s ease;
   }
-  .lockup:hover { border-color: rgba(62, 230, 255, 0.67); box-shadow: 0 6px 22px rgba(0, 0, 0, 0.55), 0 0 18px rgba(62, 230, 255, 0.30); }
-  .lockup-by { color: #D4E2FA; font: 800 0.68rem var(--display); letter-spacing: 0.14em; }
-  .tjx { position: relative; display: block; width: 134px; height: 54px; }
+  .tjx-badge .by { color: #FFFFFF; font: italic 600 15px/1 var(--display); transform: skewX(-10deg); text-shadow: 0 0 3px rgba(0, 0, 0, 0.9), 0 2px 14px rgba(0, 0, 0, 0.92); }
+  .tjx { position: relative; display: block; width: 100px; height: 40px; transition: filter 0.14s var(--ease); }
+  .tjx-badge:hover .tjx { filter: drop-shadow(0 0 7px rgba(150, 190, 255, 0.85)); }
   .tjx img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
-  .tjx-base { z-index: 2; filter: drop-shadow(0 0 16px rgba(154, 60, 245, 0.42)); }
-  .tjx-cyan, .tjx-mag { z-index: 3; opacity: 0; mix-blend-mode: screen; }
-  .fx-on .tjx-base { animation: tjx-base 7s steps(1, end) infinite; }
-  .fx-on .tjx-cyan { animation: tjx-cyan 7s steps(1, end) infinite; }
-  .fx-on .tjx-mag  { animation: tjx-mag 7s steps(1, end) infinite; }
+  .tjx-cyan, .tjx-mag { z-index: 1; opacity: 0; }
+  .tjx-base { z-index: 2; filter: drop-shadow(0 0 8px rgba(124, 107, 255, 0.72)); }
+  .tjx-tear { z-index: 3; opacity: 0; }
+  .tjx.is-pulsing img { animation: 0.26s steps(1, end) 1; }
+  .tjx.is-pulsing .tjx-base { animation-name: tjx-base; }
+  .tjx.is-pulsing .tjx-cyan { animation-name: tjx-cyan; }
+  .tjx.is-pulsing .tjx-mag { animation-name: tjx-mag; }
+  .tjx.is-pulsing .tjx-tear { animation-name: tjx-tear; }
   @keyframes tjx-base {
-    0%, 94.4%, 100% { transform: none; }
-    90%   { transform: translate(-2px, 0) skewX(-4deg); }
-    91.5% { transform: translate(3px, 0) skewX(3deg); }
-    93%   { transform: translate(-1px, 0); }
+    0% { transform: translateX(-2px) skewX(-4deg); }
+    25% { transform: translateX(3px) skewX(3deg); }
+    50% { transform: translateX(-1px); }
+    75%, 100% { transform: none; }
   }
   @keyframes tjx-cyan {
-    0%, 94.4%, 100% { opacity: 0; transform: none; clip-path: inset(0); }
-    90%   { opacity: 0.92; transform: translate(-8px, -1px) skewX(-5deg); clip-path: inset(8% 0 52% 0); }
-    91.5% { opacity: 0.88; transform: translate(7px, 1px) skewX(4deg);    clip-path: inset(44% 0 16% 0); }
-    93%   { opacity: 0.70; transform: translate(-4px, 0);                 clip-path: inset(22% 0 24% 0); }
+    0% { opacity: 0.92; transform: translate(-8px, -1px) skewX(-5deg); clip-path: inset(7.4% 0 51.9% 0); }
+    25% { opacity: 0.88; transform: translate(7px, 1px) skewX(4deg); clip-path: inset(44.4% 0 14.8% 0); }
+    50% { opacity: 0.65; transform: translateX(-5px); clip-path: inset(22.2% 0 22.2% 0); }
+    75%, 100% { opacity: 0; transform: none; clip-path: inset(0); }
   }
   @keyframes tjx-mag {
-    0%, 94.4%, 100% { opacity: 0; transform: none; clip-path: inset(0); }
-    90%   { opacity: 0.92; transform: translate(8px, 1px) skewX(4deg);    clip-path: inset(52% 0 4% 0); }
-    91.5% { opacity: 0.88; transform: translate(-7px, -1px) skewX(-4deg); clip-path: inset(12% 0 44% 0); }
-    93%   { opacity: 0.70; transform: translate(5px, 0);                  clip-path: inset(30% 0 22% 0); }
+    0% { opacity: 0.92; transform: translate(8px, 1px) skewX(4deg); clip-path: inset(51.9% 0 3.7% 0); }
+    25% { opacity: 0.88; transform: translate(-7px, -1px) skewX(-4deg); clip-path: inset(11.1% 0 44.4% 0); }
+    50% { opacity: 0.65; transform: translateX(5px); clip-path: inset(29.6% 0 22.2% 0); }
+    75%, 100% { opacity: 0; transform: none; clip-path: inset(0); }
   }
-  .hero-off .scene, .hero-off .hero-rain::before, .hero-off .hero-beam, .hero-off .tjx img { animation-play-state: paused !important; }
+  @keyframes tjx-tear {
+    0% { opacity: 0.85; transform: translateX(10px); clip-path: inset(33.3% 0 46.3% 0); }
+    25% { opacity: 0.78; transform: translateX(-9px); clip-path: inset(66.7% 0 14.8% 0); }
+    50%, 100% { opacity: 0; transform: none; clip-path: inset(0); }
+  }
+  .stage-off .light { animation-play-state: paused !important; }   /* scrolled away: the lights wait */
 
-  /* ---- CONSOLE ROW: live status + sample deck ---- */
+  /* ---- CONSOLE ROW: the server's live state and four clips ---- */
   .console { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-4); margin-top: var(--s-4); }
-  .status { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s-4); align-items: start; padding: 18px 20px; }
-
-  .avatar-ring {
-    --ring: conic-gradient(from 0deg, #5A6B8C, #9FB0D0, #5A6B8C, #9FB0D0, #5A6B8C);
-    --glow: rgba(140, 160, 200, 0.26);
-    position: relative; flex: none; width: 72px; height: 72px; border-radius: 50%;
-  }
-  .avatar-ring::before {
-    content: ""; position: absolute; inset: 0; border-radius: 50%;
-    background: var(--ring); box-shadow: 0 0 22px var(--glow);
-  }
-  .fx-on .avatar-ring::before { animation: ring-spin 16s linear infinite; }
-  @keyframes ring-spin { to { transform: rotate(1turn); } }
-  .avatar-ring.green { --ring: conic-gradient(from 0deg, #3EE6FF, #6C7CFF, #A855F7, #E03B9D, #3EE6FF); --glow: rgba(108, 124, 255, 0.60); }
-  .avatar-ring.amber { --ring: conic-gradient(from 0deg, #F59E0B, #FFD166, #D97706, #FFD166, #F59E0B); --glow: rgba(245, 183, 38, 0.52); }
-  .avatar-ring.red   { --ring: conic-gradient(from 0deg, #FF2648, #FF6B81, #B81D38, #FF6B81, #FF2648); --glow: rgba(255, 38, 72, 0.52); }
-  .avatar-ring img {
-    position: absolute; inset: 3px; width: calc(100% - 6px); height: calc(100% - 6px);
-    border-radius: 50%; object-fit: cover; display: block;
-    background: var(--void); border: 2px solid #0A0F1E;
-  }
-  .avatar-dot {
-    position: absolute; right: 1px; bottom: 1px; width: 15px; height: 15px; border-radius: 50%;
-    background: #8B98B4; border: 2.5px solid #0C1222;
-  }
-  .avatar-ring.green .avatar-dot { background: var(--green); box-shadow: 0 0 10px var(--green); }
-  .avatar-ring.amber .avatar-dot { background: var(--amber); box-shadow: 0 0 10px var(--amber); }
-  .avatar-ring.red   .avatar-dot { background: var(--red);   box-shadow: 0 0 10px var(--red); }
-
+  .status { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: start; }
+  .portrait { display: block; width: 88px; height: 88px; margin: -2px 0 0 -4px; }
   .status-main { min-width: 0; }
-  .status-top { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-1) 10px; }
   .status-pill {
-    display: inline-flex; align-items: center; gap: 6px;
-    padding: 2px 10px; border-radius: var(--r-pill);
-    border: 1px solid rgba(160, 180, 220, 0.38);
-    background: rgba(140, 160, 200, 0.14);
-    color: #CCD7EA; font: 700 0.68rem/1.6 var(--mono); letter-spacing: 0.1em; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 9px;
+    height: 28px; padding: 0 13px 0 11px; border-radius: var(--r-pill);
+    background: rgba(10, 12, 32, 0.55);
+    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+    color: var(--ink, var(--muted)); font: 600 13px/1 var(--sans); white-space: nowrap;
   }
-  .status-pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; }
-  .status-pill.green { color: var(--green); background: rgba(50, 230, 124, 0.12); border-color: rgba(50, 230, 124, 0.44); }
-  .status-pill.amber { color: var(--amber); background: rgba(245, 183, 38, 0.13); border-color: rgba(245, 183, 38, 0.46); }
-  .status-pill.red   { color: var(--red-soft); background: rgba(255, 66, 101, 0.15); border-color: rgba(255, 66, 101, 0.50); }
-  .status-pill.glow  { color: #8CEBFF; background: rgba(99, 120, 255, 0.20); border-color: rgba(168, 85, 247, 0.58); }
-  .status-title { color: var(--white); font: 700 1.02rem/1.35 var(--display); overflow-wrap: anywhere; }
-  .status-quote {
-    margin-top: var(--s-2); padding-left: 10px;
-    border-left: 2px solid var(--magenta);
-    color: var(--text); font-size: 0.82rem; overflow-wrap: anywhere;
-    min-height: 3.28em; min-height: 2lh;   /* two lines from the start, so the first answer does not push the page down */
+  .status-pill::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; }
+  .status-pill.blue { --ink: #7CC4FF; }
+  .status-pill.amber { --ink: var(--amber); }
+  .status-pill.red { --ink: var(--red-soft); }
+  .status-title { display: block; margin-top: 10px; color: var(--white); font: 600 17px/1.35 var(--display); letter-spacing: -0.01em; overflow-wrap: anywhere; }
+  .card .status-quote {
+    margin-top: 4px; color: var(--text); overflow-wrap: anywhere;
+    min-height: 3.2em; min-height: 2lh;   /* two lines from the start, so the first answer does not push the page down */
   }
-  .eta-track { margin-top: var(--s-2); height: 6px; border-radius: var(--r-pill); background: rgba(242, 245, 249, 0.10); overflow: hidden; }
-  .eta-fill { height: 100%; width: 10%; border-radius: var(--r-pill); background: linear-gradient(90deg, var(--magenta), var(--violet), var(--cyan)); transition: width 0.5s ease; }
+  .eta-track { margin-top: var(--s-3); height: 10px; border-radius: 5px; background: rgba(150, 160, 255, 0.1); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.14), inset 0 1px 2px rgba(0, 0, 0, 0.4); overflow: hidden; }
+  .eta-fill {
+    height: 100%; width: 10%; border-radius: inherit; transition: width 0.5s ease;
+    background: linear-gradient(180deg, rgba(200, 232, 255, 0.95) 0 1.5px, rgba(150, 205, 255, 0.55) 2.5px, rgba(96, 150, 255, 0.7) 40%, rgba(112, 96, 250, 0.8) 75%, rgba(139, 92, 246, 0.85));
+    box-shadow: 0 0 12px rgba(96, 150, 255, 0.5);
+  }
+  .stats { display: flex; flex-wrap: wrap; gap: 2px 20px; margin-top: var(--s-3); font-size: 13.5px; }
+  .stat { display: flex; align-items: baseline; gap: 7px; }
+  .stat dt { color: var(--faint); }
+  .stat dd { color: var(--text); font-family: var(--mono); font-variant-numeric: tabular-nums; }
 
-  .status-meta { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2) var(--s-4); margin-top: var(--s-3); }
-  .eq { display: flex; align-items: flex-end; gap: 3px; height: 18px; flex: none; }
-  .eq span { width: 3px; height: 100%; border-radius: var(--r-pill); transform-origin: 50% 100%; transform: scaleY(0.22); opacity: 0.32; transition: transform 0.3s ease, opacity 0.3s ease; }
-  .eq span:nth-child(1), .eq span:nth-child(11) { background: #3EE6FF; }
-  .eq span:nth-child(2), .eq span:nth-child(10) { background: #48C9FF; }
-  .eq span:nth-child(3), .eq span:nth-child(9)  { background: #639BFF; }
-  .eq span:nth-child(4), .eq span:nth-child(8)  { background: #8B6EFF; }
-  .eq span:nth-child(5), .eq span:nth-child(7)  { background: #A855F7; }
-  .eq span:nth-child(6) { background: #E03B9D; }
-  .eq.live span { opacity: 0.85; transform: scaleY(0.55); }
-  .eq.live span:nth-child(3n) { transform: scaleY(0.85); }
-  .eq.live span:nth-child(4n + 1) { transform: scaleY(0.38); }
-  .fx-on .eq.live span { animation: eq-wave 1.9s ease-in-out infinite alternate; }
-  .fx-on .eq.live span:nth-child(2n) { animation-delay: -0.5s; }
-  .fx-on .eq.live span:nth-child(3n) { animation-delay: -1.1s; }
-  .fx-on .eq.live span:nth-child(5n) { animation-delay: -1.6s; }
-  @keyframes eq-wave { from { transform: scaleY(0.3); } to { transform: scaleY(0.95); } }
-
-  .stats { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-4); }
-  .stat { display: flex; align-items: baseline; gap: 6px; }
-  .stat dt { color: var(--muted); font-size: 0.64rem; letter-spacing: 0.12em; text-transform: uppercase; }
-  .stat dd { color: var(--cyan-soft); font: 800 0.92rem var(--display); font-variant-numeric: tabular-nums; letter-spacing: 0.03em; }
-
-  .name-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-1) var(--s-2); margin-top: var(--s-3); font-size: 0.72rem; color: var(--muted); }
-  .name-row label { color: var(--cyan-soft); font-weight: 700; letter-spacing: 0.08em; }
+  .name-row { margin-top: var(--s-4); padding-top: 14px; border-top: 1px solid rgba(173, 179, 217, 0.12); }
+  .name-row label { display: block; margin-bottom: 7px; font: 600 13.5px/1.3 var(--sans); color: var(--text); }
   .name-input {
-    width: 124px; padding: 4px 12px;
-    border: 1px solid rgba(255, 255, 255, 0.20); border-radius: var(--r-pill);
-    background: rgba(8, 12, 26, 0.62);
-    color: var(--white); font: 400 0.78rem var(--mono); caret-color: var(--cyan);
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    display: block; width: min(100%, 320px); height: 40px; padding: 0 16px;
+    border: 1px solid rgba(173, 179, 217, 0.42); border-radius: var(--r-pill);
+    background: var(--well-bg);
+    color: var(--white); font: 400 14px/1 var(--sans); caret-color: var(--cyan);
+    transition: border-color 0.14s var(--ease), box-shadow 0.14s var(--ease);
   }
-  .name-input:hover { border-color: rgba(62, 230, 255, 0.50); }
-  .name-input:focus-visible { outline: 2px solid var(--cyan-soft); outline-offset: 2px; border-color: var(--cyan); }
+  .name-input::placeholder { color: var(--muted); opacity: 1; }
+  .name-input:hover { border-color: rgba(173, 179, 217, 0.6); }
+  .name-input:focus-visible { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px var(--cyan); }
+  .name-hint { display: block; margin-top: 7px; color: var(--muted); font-size: 13px; line-height: 1.45; }
 
-  .deck { display: flex; flex-direction: column; gap: var(--s-3); padding: 16px 18px 18px; }
-  .deck-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 2px var(--s-3); }
-  .deck-title { color: var(--white); font: 800 1.02rem/1.3 var(--display); letter-spacing: 0.02em; }
-  .deck-note { color: var(--muted); font-size: 0.72rem; }
-  .clips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-2); flex: 1; }
+  .deck { display: flex; flex-direction: column; }
+  .deck .deck-title { margin: 0; color: var(--white); font: 600 17px/1.35 var(--display); letter-spacing: -0.01em; }
+  .card .deck-note { margin-top: 2px; color: var(--muted); font-size: 13.5px; line-height: 1.45; }
+  .clips { display: grid; gap: var(--s-2); margin-top: 14px; }
   .clip {
-    display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; grid-template-rows: auto auto;
-    column-gap: 10px; row-gap: 3px; align-items: center;
-    padding: 9px 12px 9px 9px; text-align: left;
-    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    display: grid; grid-template-columns: 16px minmax(0, 118px) minmax(0, 1fr) auto; align-items: center; column-gap: 14px;
+    width: 100%; height: 46px; padding: 0 18px;
+    border: 0; border-radius: var(--r-pill); text-align: left;
+    background: rgba(10, 12, 30, 0.62);
+    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.16);
+    transition: background-color 0.14s var(--ease), box-shadow 0.14s var(--ease);
   }
-  .clip:hover { border-color: rgba(62, 230, 255, 0.55); }
-  .clip.is-playing { border-color: rgba(62, 230, 255, 0.70); box-shadow: 0 0 18px rgba(62, 230, 255, 0.22); }
-  .clip-play {
-    grid-row: 1 / span 2;
-    display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%;
-    border: 1px solid transparent;
-    background:
-      linear-gradient(135deg, rgba(40, 150, 190, 0.40), rgba(110, 60, 200, 0.46)) padding-box,
-      linear-gradient(135deg, rgba(62, 230, 255, 0.85), rgba(180, 76, 255, 0.85)) border-box;
-    color: #E8F9FF;
+  .clip:hover { background: rgba(150, 160, 255, 0.13); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.14); }
+  .clip:focus-visible { outline: none; box-shadow: var(--ring); }
+  .clip.is-playing {
+    background: linear-gradient(150deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.03)), rgba(79, 120, 255, 0.16);
+    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 0 14px rgba(99, 120, 255, 0.3);
   }
-  .clip-play svg { width: 12px; height: 12px; fill: currentColor; }
+  .clip-play { color: var(--text); }
+  .clip:hover .clip-play, .clip.is-playing .clip-play { color: #FFFFFF; filter: drop-shadow(0 0 6px rgba(150, 190, 255, 0.85)); }
   .clip-play .i-pause { display: none; }
   .clip.is-playing .clip-play .i-play { display: none; }
   .clip.is-playing .clip-play .i-pause { display: block; }
-  .clip-title { grid-column: 2 / span 2; color: var(--white); font: 700 0.8rem/1.3 var(--display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .clip-wave { grid-column: 2; display: block; min-width: 0; height: 20px; }
-  .clip-time { grid-column: 3; min-width: 4ch; color: var(--muted); font-size: 0.68rem; line-height: 20px; text-align: right; font-variant-numeric: tabular-nums; }
+  .clip-title { color: var(--white); font: 500 14.5px/1.3 var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .clip-wave { display: block; min-width: 0; height: 24px; }
   .clip-wave svg { display: block; width: 100%; height: 100%; }
-  .clip-wave rect { fill: rgba(176, 192, 226, 0.46); }
-  .clip-wave rect.on { fill: var(--c, #3EE6FF); }
-  .clip.is-error { border-color: rgba(255, 66, 101, 0.50); }
+  .clip-wave rect { fill: rgba(173, 179, 217, 0.5); }
+  .clip-wave rect.on { fill: var(--magenta); }   /* her voice: the one place her colour is a level */
+  .clip-time { min-width: 4ch; color: var(--muted); font: 400 13px/1 var(--mono); text-align: right; font-variant-numeric: tabular-nums; }
+  .clip.is-error { box-shadow: inset 0 0 0 1px rgba(255, 92, 119, 0.45); }
   .clip.is-error .clip-time { color: var(--red-soft); }
 
-  /* ---- TABS ---- */
-  .tabbar { display: flex; align-items: center; gap: var(--s-2); margin-top: var(--s-4); padding: 5px; border-radius: 26px; scroll-margin-top: var(--s-3); }
-  .tablist { display: flex; flex: 1; flex-wrap: wrap; gap: var(--s-1); min-width: 0; }
+  /* ---- SECTION TABS: one segmented track, words only, the open one clear glass ---- */
+  .tabbar {
+    display: flex; align-items: center; gap: 4px; margin-top: var(--s-5); padding: 4px;
+    border-radius: 24px; scroll-margin-top: var(--s-3);
+    background: rgba(10, 12, 30, 0.66); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.16);
+  }
+  .tablist { display: flex; flex: 1; gap: 4px; min-width: 0; }
   .tab {
-    display: inline-flex; align-items: center; gap: var(--s-2);
-    min-height: 40px; padding: 0 16px 0 8px;
-    border: 1px solid transparent; border-radius: var(--r-pill);
+    height: 40px; padding: 0 20px; border: 0; border-radius: var(--r-pill);
     background: transparent; color: var(--muted);
-    font: 700 0.82rem/1 var(--display); letter-spacing: 0.02em; white-space: nowrap;
-    transition: color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+    font: 500 14.5px/1 var(--sans); white-space: nowrap;
+    transition: color 0.14s var(--ease), background-color 0.14s var(--ease);
   }
-  .tab-idx {
-    display: grid; place-items: center; min-width: 30px; height: 24px; padding: 0 6px;
-    border-radius: var(--r-pill);
-    border: 1px solid rgba(62, 230, 255, 0.30);
-    background: rgba(62, 230, 255, 0.10);
-    color: var(--cyan-soft); font: 800 0.72rem/1 var(--display); font-variant-numeric: tabular-nums; letter-spacing: 0.05em;
-  }
-  .tab:hover { color: #fff; background: rgba(255, 255, 255, 0.09); }
+  .tab:hover { color: var(--text); background-color: rgba(150, 160, 255, 0.08); }
   .tab[aria-selected="true"] {
-    color: #fff;
-    background:
-      linear-gradient(135deg, rgba(190, 50, 132, 0.46), rgba(126, 52, 204, 0.44) 55%, rgba(38, 110, 214, 0.42)) padding-box,
-      linear-gradient(135deg, rgba(255, 255, 255, 0.50), rgba(62, 230, 255, 0.62)) border-box;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 4px 18px rgba(120, 80, 255, 0.30);
+    color: var(--white);
+    background: linear-gradient(150deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.03)), rgba(79, 120, 255, 0.16);
+    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 0 14px rgba(99, 120, 255, 0.3);
   }
-  .tab[aria-selected="true"] .tab-idx { color: #fff; background: linear-gradient(135deg, #D12E8E, #8F35EA); border-color: rgba(255, 255, 255, 0.42); }
-  .show-all .tab[aria-selected="true"] { background: rgba(255, 255, 255, 0.09); box-shadow: none; border-color: rgba(255, 255, 255, 0.16); }
-  .tabbar .btn-quiet { flex: none; min-height: 40px; }
+  .tab[aria-selected="true"]:focus-visible { box-shadow: var(--ring); }
+  .show-all .tab[aria-selected="true"] { background: rgba(150, 160, 255, 0.08); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.2); }
+  .tabbar .btn-quiet { flex: none; height: 40px; padding: 0 18px; color: var(--muted); font-weight: 500; }
+  .tabbar .btn-quiet:hover { color: #FFFFFF; }
 
   /* ---- PANELS ---- */
-  .panel { margin-top: var(--s-5); border-radius: var(--r-3); }
-  .panel:focus-visible { outline-offset: 6px; }
+  .panel { margin-top: 28px; border-radius: var(--r-3); }
+  .panel:focus-visible { outline-offset: 8px; }
   .js .panel { display: none; }
   .js .panel.is-active, .js .show-all .panel { display: block; }
   .show-all .panel + .panel { margin-top: var(--s-7); }
-  .fx-on .panel.is-active { animation: panel-in 0.26s var(--ease); }
+  .fx-on .panel.is-active { animation: panel-in 0.2s var(--ease); }
   .fx-on.show-all .panel { animation: none; }
-  @keyframes panel-in { from { transform: translate3d(0, 10px, 0); } to { transform: none; } }
+  @keyframes panel-in { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: none; } }
 
-  .sec-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--s-1) var(--s-4); margin-bottom: var(--s-4); }
-  .sec-head h2 {
-    color: var(--white);
-    font: 800 1.45rem/1.25 var(--display); letter-spacing: 0.005em;
-    text-shadow: 0 2px 14px rgba(4, 6, 14, 0.9);
-  }
-  .sec-tag {
-    color: var(--cyan-soft);
-    font: 700 0.7rem/1.5 var(--mono); letter-spacing: 0.16em; text-transform: uppercase;
-    text-shadow: 0 1px 10px rgba(4, 6, 14, 0.9);
-  }
+  .sec-head { margin-bottom: var(--s-4); }
+  .sec-head h2 { color: var(--white); font: 600 26px/1.25 var(--display); letter-spacing: -0.02em; text-shadow: 0 2px 14px rgba(4, 6, 14, 0.8); }
 
-  .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: var(--s-4); }
   .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: var(--s-4); }
   .stack { margin-top: var(--s-4); }
-  .card { padding: 20px 22px; transition: border-color 0.2s ease, transform 0.2s var(--ease), box-shadow 0.2s ease; }
-  .card:hover { border-color: rgba(62, 230, 255, 0.42); }
-  .fx-on .card:hover { transform: translate3d(0, -2px, 0); }
-  .card h3 { margin-bottom: var(--s-2); color: var(--white); font: 700 1.06rem/1.3 var(--display); }
-  .card p { color: var(--body); font-size: 0.845rem; }
-  .card a { text-decoration: none; }
-  .card a:hover { text-decoration: underline; }
-  .step-num {
-    display: inline-grid; place-items: center;
-    min-width: 46px; height: 34px; padding: 0 10px; margin-bottom: var(--s-3);
-    border: 1px solid transparent; border-radius: var(--r-2);
-    background:
-      linear-gradient(135deg, rgba(190, 50, 132, 0.36), rgba(60, 120, 220, 0.30)) padding-box,
-      linear-gradient(135deg, rgba(255, 255, 255, 0.42), rgba(62, 230, 255, 0.55)) border-box;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
-    color: var(--white); font: 900 1.25rem/1 var(--display); font-variant-numeric: tabular-nums; letter-spacing: 0.05em;
-    text-shadow: 0 0 14px rgba(62, 230, 255, 0.50);
-  }
+  .aside { margin: var(--s-5) 2px 0; color: var(--text); }
 
-  /* command rows: the same glass, a deeper tint, a capsule copy button */
+  /* ---- STEPS: the app's round markers joined by a line, one card for the four of them ---- */
+  .steps { display: grid; }
+  .step { position: relative; display: grid; grid-template-columns: 30px minmax(0, 1fr); column-gap: 14px; padding-bottom: 20px; }
+  .step:last-child { padding-bottom: 0; }
+  .step:not(:last-child)::before {
+    content: ""; position: absolute; left: 14.5px; top: 35px; bottom: 5px; width: 1px;
+    background: linear-gradient(180deg, rgba(79, 178, 255, 0.5), rgba(173, 179, 217, 0.22));
+  }
+  .step-num {
+    grid-row: 1 / span 2; display: grid; place-items: center;
+    width: 30px; height: 30px; border-radius: 50%;
+    background: rgba(10, 12, 30, 0.62);
+    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+    color: var(--text); font: 600 14px/1 var(--display);
+  }
+  .step h3 { grid-column: 2; margin: 0 0 4px; padding-top: 3px; }
+  .step p { grid-column: 2; }
+
+  /* ---- COMMANDS: a dark well with a copy pill ---- */
   .cmd {
-    --fill-a: rgba(12, 18, 40, 0.58);
-    --fill-b: rgba(6, 10, 24, 0.66);
-    display: flex; align-items: center; gap: var(--s-2) var(--s-3);
-    margin-top: var(--s-3); padding: 9px 9px 9px 16px; min-height: 54px;
+    display: flex; align-items: center; gap: var(--s-2) var(--s-4);
+    margin-top: var(--s-3); padding: 9px 10px 9px 18px; min-height: 54px;
+    border-radius: var(--r-3);
+    background: rgba(5, 6, 15, 0.72);
+    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.16), inset 0 2px 8px rgba(0, 0, 0, 0.35);
   }
-  .card .cmd {
-    border: 1px solid var(--edge-soft); border-radius: var(--r-2);
-    background:
-      linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.20) 22%, rgba(255, 255, 255, 0.20) 78%, rgba(255, 255, 255, 0)) 50% 0 / calc(100% - 24px) 1px no-repeat,
-      linear-gradient(165deg, rgba(10, 16, 34, 0.46), rgba(6, 10, 24, 0.56));
-  }
-  .cmd-label { flex: none; color: var(--muted); font: 700 0.64rem/1.5 var(--mono); letter-spacing: 0.14em; text-transform: uppercase; }
+  .card .cmd { padding-left: 14px; border-radius: var(--r-2); }
+  .cmd-label { flex: none; min-width: 92px; color: var(--muted); font: 500 13.5px/1.5 var(--sans); }
   .cmd-text {
-    flex: 1; min-width: 0; padding: 0; border: 0; border-radius: 0; background: none;
-    color: var(--cyan-soft); font: 400 0.82rem/1.5 var(--mono);
+    flex: 1; min-width: 0; padding: 0; border-radius: 0; background: none;
+    color: var(--white); font: 400 14px/1.5 var(--mono);
     overflow-wrap: anywhere; -webkit-user-select: all; user-select: all;
   }
   .cmd .btn { flex: none; margin-left: auto; }
 
   /* ---- ARCHITECTURE DIAGRAM ---- */
-  .diagram { padding: var(--s-4) var(--s-4) var(--s-3); margin-bottom: var(--s-4); }
+  .diagram { padding: var(--s-4) var(--s-4) 14px; margin-bottom: var(--s-4); }
   .dg { display: block; width: 100%; height: auto; }
-  .dg-tall { display: none; max-width: 430px; margin: 0 auto; }
-  .dg text { font-family: var(--mono); fill: var(--text); }
-  .dg .t-title { font-family: var(--display); font-weight: 800; }
+  .dg-wide { display: none; }
+  .dg-tall { max-width: 440px; margin: 0 auto; }
+  .dg text { font: 400 12px var(--sans); fill: var(--text); text-anchor: middle; }
+  .dg-tall text { font-size: 14px; }
+  .dg .t-title { font-family: var(--display); font-weight: 600; font-size: 13.5px; letter-spacing: -0.01em; }
+  .dg-tall .t-title { font-size: 15px; }
+  .dg .t-strong { font-weight: 600; }
+  .dg .t-start { text-anchor: start; }
+  .dg .t-mono { font-family: var(--mono); }
   .dg .t-white { fill: var(--white); }
   .dg .t-muted { fill: var(--muted); }
-  .dg .t-cyan { fill: var(--cyan-soft); }
-  .dg .t-mag { fill: var(--magenta-hi); }
-  .dg .t-green { fill: var(--green); }
+  .dg .t-blue { fill: #7CC4FF; }
+  .dg .t-green { fill: #7FE6BC; }
   .dg .t-amber { fill: var(--amber); }
   .dg .t-red { fill: var(--red-soft); }
-  .dg .node { fill: rgba(22, 32, 64, 0.52); stroke: rgba(255, 255, 255, 0.20); stroke-width: 1; transition: fill 0.3s ease, stroke 0.3s ease; }
-  .dg .node-frame { fill: rgba(8, 12, 28, 0.38); stroke: rgba(255, 255, 255, 0.14); }
-  .dg .shine { stroke: rgba(255, 255, 255, 0.34); stroke-width: 1; fill: none; }
-  .dg .wire { fill: none; stroke: rgba(150, 172, 222, 0.50); stroke-width: 1.5; }
-  .dg .arrow { fill: rgba(170, 190, 235, 0.85); }
-  .dg .packet { fill: none; stroke: var(--cyan); stroke-width: 4; stroke-linecap: round; opacity: 0; filter: drop-shadow(0 0 3px rgba(62, 230, 255, 0.9)); }
+  .dg .node { fill: rgba(150, 160, 255, 0.08); stroke: rgba(173, 179, 217, 0.26); stroke-width: 1; transition: fill 0.3s ease, stroke 0.3s ease; }
+  .dg .node-frame { fill: rgba(5, 6, 15, 0.4); stroke: rgba(173, 179, 217, 0.18); }
+  .dg .node-bridge { fill: rgba(79, 120, 255, 0.14); stroke: rgba(124, 196, 255, 0.6); }
+  .dg .wire { fill: none; stroke: rgba(173, 179, 217, 0.5); stroke-width: 1.5; }
+  .dg .arrow { fill: var(--muted); }
+  .dg .packet { fill: none; stroke: var(--cyan); stroke-width: 4; stroke-linecap: round; opacity: 0; }
   .dg .packet.p2 { stroke-dasharray: 0.1 49.9; }
-  .dg .packet.p4 { stroke-dasharray: 0.1 24.9; stroke: #FF8FA3; filter: drop-shadow(0 0 3px rgba(255, 110, 140, 0.9)); }
+  .dg .packet.p4 { stroke-dasharray: 0.1 24.9; stroke: var(--red-soft); }
   .fx-on .dg .packet { opacity: 1; animation: packet-run 1.5s linear infinite; }
   .fx-on .dg .packet.p4 { animation-duration: 3.2s; }
   @keyframes packet-run { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
-  .dg .tier { transition: opacity 0.3s ease; }
   .dg .badge { display: none; }
-  .dg .badge rect { stroke-width: 1; }
-  .dg .badge text { font-weight: 700; letter-spacing: 0.08em; }
-  .diagram[data-live] .tier { opacity: 0.82; }
-  .diagram[data-live="qwen"] .tier[data-tier="qwen"],
-  .diagram[data-live="piper"] .tier[data-tier="piper"],
-  .diagram[data-live="backup"] .tier[data-tier="backup"] { opacity: 1; }
+  .dg .badge rect { fill: #161A3C; stroke: var(--ink); stroke-width: 1; }
+  .dg .badge text { font-size: 12px; font-weight: 600; fill: var(--ink); }
+  .dg-tall .badge text { font-size: 13.5px; }
+  .tier[data-tier="qwen"] { --ink: #7CC4FF; --lit: rgba(79, 120, 255, 0.22); }
+  .tier[data-tier="piper"] { --ink: var(--amber); --lit: rgba(255, 184, 77, 0.12); }
+  .tier[data-tier="backup"] { --ink: var(--red-soft); --lit: rgba(255, 92, 119, 0.12); }
   .diagram[data-live="qwen"] .tier[data-tier="qwen"] .badge,
   .diagram[data-live="piper"] .tier[data-tier="piper"] .badge,
   .diagram[data-live="backup"] .tier[data-tier="backup"] .badge { display: block; }
-  .diagram[data-live="qwen"] .tier[data-tier="qwen"] .node { fill: rgba(70, 110, 255, 0.22); stroke: #7C8CFF; stroke-width: 1.6; filter: drop-shadow(0 0 10px rgba(108, 124, 255, 0.60)); }
-  .diagram[data-live="piper"] .tier[data-tier="piper"] .node { fill: rgba(245, 183, 38, 0.14); stroke: var(--amber); stroke-width: 1.6; filter: drop-shadow(0 0 10px rgba(245, 183, 38, 0.45)); }
-  .diagram[data-live="backup"] .tier[data-tier="backup"] .node { fill: rgba(255, 66, 101, 0.14); stroke: var(--red); stroke-width: 1.6; filter: drop-shadow(0 0 10px rgba(255, 66, 101, 0.45)); }
+  .diagram[data-live="qwen"] .tier[data-tier="qwen"] .node,
+  .diagram[data-live="piper"] .tier[data-tier="piper"] .node,
+  .diagram[data-live="backup"] .tier[data-tier="backup"] .node { fill: var(--lit); stroke: var(--ink); }
   /* packets only run on the route that is carrying speech right now */
   .diagram[data-live="qwen"] .packet[data-wire="fallback"],
   .diagram[data-live="piper"] .packet[data-wire="fallback"],
   .diagram[data-live="backup"] .packet[data-wire="http"] { display: none; }
-  .route {
-    display: flex; align-items: center; gap: var(--s-2);
-    margin-top: var(--s-3); padding-top: var(--s-3);
-    border-top: 1px solid rgba(255, 255, 255, 0.10);
-    color: var(--text); font-size: 0.78rem;
+  .card .route {
+    display: flex; align-items: center; gap: 10px;
+    margin-top: 14px; padding: var(--s-3) 6px 0;
+    border-top: 1px solid rgba(173, 179, 217, 0.12);
   }
-  .route .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #8B98B4; }
-  .diagram[data-live="qwen"] .route .dot { background: #7C8CFF; box-shadow: 0 0 10px #7C8CFF; }
-  .diagram[data-live="piper"] .route .dot { background: var(--amber); box-shadow: 0 0 10px var(--amber); }
-  .diagram[data-live="backup"] .route .dot { background: var(--red); box-shadow: 0 0 10px var(--red); }
+  .route .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .diagram[data-live="qwen"] .route .dot { background: var(--cyan); box-shadow: 0 0 8px var(--cyan); }
+  .diagram[data-live="piper"] .route .dot { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
+  .diagram[data-live="backup"] .route .dot { background: var(--red); box-shadow: 0 0 8px var(--red); }
 
-  /* ---- STATUS TIERS (section 03) ---- */
-  .tier-list { display: grid; gap: var(--s-3); margin-top: var(--s-4); }
-  .tier-row { display: flex; align-items: flex-start; gap: var(--s-2) var(--s-4); padding: 14px 18px; border-radius: var(--r-2); transition: border-color 0.3s ease, box-shadow 0.3s ease; }
-  .tier-row .status-pill { margin-top: 2px; }
-  .tier-body { flex: 1; min-width: 0; }
-  .tier-row strong { display: block; color: var(--white); font: 700 1rem/1.35 var(--display); }
-  .tier-quote { margin-top: var(--s-1); color: var(--text); font-size: 0.84rem; overflow-wrap: anywhere; }
+  /* ---- TIERS AND SIZES: one card, a row each; the live row is a clear glass tile ---- */
+  .tier-list { display: grid; gap: 4px; margin-top: var(--s-4); padding: 10px; }
+  .tier-row { display: flex; align-items: flex-start; gap: var(--s-2) 18px; padding: 13px 14px; border-radius: var(--r-2); }
+  .tier-row .status-pill { min-width: 150px; }
+  .status-pill.size { min-width: 86px; justify-content: center; padding: 0 12px; color: var(--text); font: 500 13px/1 var(--mono); }
+  .tier-row .status-pill.size { min-width: 86px; }
+  .status-pill.size::before { display: none; }
+  .tier-body { flex: 1; min-width: 0; padding-top: 2px; }
+  .tier-row strong { display: block; color: var(--white); font: 600 15.5px/1.4 var(--display); letter-spacing: -0.01em; }
+  .tier-row p { margin-top: 2px; color: var(--text); overflow-wrap: anywhere; }
   .now-chip {
-    display: none; flex: none; margin-top: 2px; padding: 2px 10px; border-radius: var(--r-pill);
-    border: 1px solid rgba(62, 230, 255, 0.55); background: rgba(62, 230, 255, 0.12);
-    color: var(--cyan-soft); font: 700 0.64rem/1.6 var(--mono); letter-spacing: 0.12em; white-space: nowrap;
+    display: none; flex: none; align-items: center; height: 26px; padding: 0 12px; border-radius: var(--r-pill);
+    background: rgba(79, 178, 255, 0.14); box-shadow: inset 0 0 0 1px rgba(79, 178, 255, 0.5);
+    color: var(--white); font: 600 12.5px/1 var(--sans); white-space: nowrap;
   }
-  .tier-row.is-live { border-color: rgba(62, 230, 255, 0.50); box-shadow: var(--shadow), 0 0 22px rgba(62, 230, 255, 0.14); }
-  .tier-row.is-live .now-chip { display: inline-block; }
+  .tier-row.is-live {
+    background: linear-gradient(150deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.02) 60%), rgba(79, 120, 255, 0.1);
+    box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.34);
+  }
+  .tier-row.is-live .now-chip { display: inline-flex; }
 
   footer {
     display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s-2) var(--s-4);
-    margin-top: var(--s-7); padding-top: var(--s-5);
-    border-top: 1px solid rgba(255, 255, 255, 0.12);
-    color: var(--muted); font-size: 0.76rem;
-    text-shadow: 0 1px 10px rgba(4, 6, 14, 0.9);
+    margin-top: var(--s-7); padding-top: 20px;
+    border-top: 1px solid rgba(173, 179, 217, 0.16);
+    color: var(--muted); font-size: 13.5px;
   }
-  footer a { text-decoration: none; overflow-wrap: anywhere; }
-  footer a:hover { text-decoration: underline; }
+  footer a { overflow-wrap: anywhere; }
 
-  /* ---- RESPONSIVE ---- */
+  /* ---- LAYOUT BY WIDTH ---- */
   @media (min-width: 1024px) {
-    .console { grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr); }
-    .clips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .console { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+    .dg-wide { display: block; }
+    .dg-tall { display: none; }
+    /* four steps side by side, the line running from marker to marker */
+    .steps { grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 28px; }
+    .step { display: block; padding: 0; }
+    .step:not(:last-child)::before { left: 40px; right: -18px; top: 14.5px; bottom: auto; width: auto; height: 1px; background: linear-gradient(90deg, rgba(79, 178, 255, 0.5), rgba(173, 179, 217, 0.22)); }
+    .step h3 { margin: 12px 0 4px; padding: 0; }
+    /* the long card reads in two columns, never one line across the page */
+    .prose-text { columns: 2; column-gap: 44px; }
   }
-  @media (max-width: 959.98px) {
-    /* portrait hero: the scene sits on top so Kafka stays clear, the pane becomes a sheet below it */
-    .hero { display: block; min-height: 0; padding: 0 10px 10px; }
-    .hero-art { inset: -6px -10px auto -10px; height: calc(var(--art-h) + 6px); -webkit-mask-image: linear-gradient(180deg, #000 64%, transparent 100%); mask-image: linear-gradient(180deg, #000 64%, transparent 100%); }
-    .hero-scrim, .threads, .hero-beam { inset: 0 0 auto 0; height: var(--art-h); }
-    .hero-scrim { background: linear-gradient(180deg, rgba(10, 14, 25, 0.26) 0%, rgba(10, 14, 25, 0) 22%, rgba(10, 14, 25, 0) 52%, rgba(12, 17, 29, 0.82) 100%); }
-    .hero-pane { width: auto; margin-top: calc(var(--art-h) - 48px); padding: 14px 18px; }
-    .title { font-size: clamp(1.5rem, 6.9vw, 3.3rem); }
-    .lockup { right: var(--s-3); bottom: auto; top: calc(var(--art-h) - 60px); transform: translateY(-100%); }
-    .tjx { width: 104px; height: 42px; }
+  @media (max-width: 1099.98px) {
+    .title { font-size: 40px; margin-top: 16px; }
+    .lede { font-size: 15px; line-height: 1.5; }
+    .tab { padding: 0 15px; font-size: 14px; }
   }
-  @media (max-width: 859.98px) {
-    .dg-wide { display: none; }
-    .dg-tall { display: block; }
-    .clips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .tabbar { flex-wrap: wrap; border-radius: var(--r-4); }
-    .tablist { flex: 1 1 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .tab { padding-right: 10px; white-space: normal; text-align: left; line-height: 1.2; }
-    .tabbar .btn-quiet { flex: 1 1 100%; }
+  @media (max-width: 899.98px) {
+    /* the picture on top, nothing over it but the signature; the words below it */
+    .stage { --art-h: clamp(250px, 58vw, 440px); display: block; min-height: 0; padding-top: var(--art-h); }
+    .stage-art { inset: 0 0 auto; height: var(--art-h); border-radius: var(--r-4) var(--r-4) 0 0; }
+    .scene .scrim { display: none; }
+    .stage-text { width: auto; padding: 18px 22px 16px; border-top: 1px solid rgba(173, 179, 217, 0.14); }
+    .stage-foot { margin-top: 0; }
+    .tjx-badge { right: 12px; bottom: auto; top: calc(var(--art-h) - 8px); transform: translateY(-100%); }
+    .tabbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tablist { display: contents; }
+    .tab, .tabbar .btn-quiet { width: 100%; padding: 0 8px; }
   }
   @media (max-width: 719.98px) {
-    .cmd { flex-wrap: wrap; padding: 12px; }
+    .cmd, .card .cmd { flex-wrap: wrap; padding: 12px 14px 14px; }
+    .cmd-label { flex-basis: 100%; }
     .cmd-text { flex-basis: 100%; }
+    .cmd .btn { margin-left: 0; }
     .tier-row { flex-wrap: wrap; }
-    .tier-body { flex-basis: 100%; }
+    .tier-row .status-pill { min-width: 0; }
+    .tier-body { flex-basis: 100%; order: 3; }
+    .sizes .tier-row { flex-wrap: nowrap; }
+    .sizes .tier-body { flex-basis: 0; }
+    .now-chip { margin-left: auto; }
   }
   @media (max-width: 599.98px) {
-    .shell { padding: var(--s-3) var(--s-3) 56px; }
-    .status { grid-template-columns: minmax(0, 1fr); padding: 16px; }
-    .sec-head h2 { font-size: 1.25rem; }
+    .shell { padding: var(--s-4) var(--s-4) 48px; }
     .card { padding: 18px; }
-    .cta-row .btn { flex: 1 1 auto; }
-  }
-  @media (max-width: 439.98px) {
-    .clips { grid-template-columns: minmax(0, 1fr); }
-    .kicker { letter-spacing: 0.1em; }
-    .scene-word { display: none; }   /* the name alone fits beside the dots on a phone */
-    .scene-label { letter-spacing: 0.08em; }
+    .diagram { padding: var(--s-3) var(--s-2); }
+    .tier-list { padding: 8px; }
+    .status { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+    .portrait { width: 72px; height: 72px; }
+    .stage-text { padding: 16px 18px 14px; }
+    .title { font-size: 34px; }
+    .cta-row { margin-right: 0; }
+    .cta-row .btn-primary { flex: 1 1 100%; margin-right: 0; }
+    .stage-foot { justify-content: space-between; }
+    .cta-links { margin-left: -6px; }
+    .scene-label { display: none; }
+    .sec-head h2 { font-size: 22px; }
+    .name-input { width: 100%; }
   }
 
-  /* Reduced motion: the effects start off (see the FX toggle in the script) and, while they are off,
-     nothing eases or slides either. Turning the toggle on is an explicit opt-in for this visit. */
+  /* Reduced motion: the page starts with motion off (see the switch in the script) and, while it is off,
+     nothing eases or slides either. Turning it on is an explicit opt-in for this visit. */
   @media (prefers-reduced-motion: reduce) {
     body:not(.fx-on) *, body:not(.fx-on) *::before, body:not(.fx-on) *::after {
       animation: none !important; transition: none !important;
     }
+  }
+  /* Contrast themes drop shadows and fills: real borders and outlines there. */
+  @media (forced-colors: active) {
+    .card, .cmd, .tabbar, .clip, .status-pill, .now-chip, .step-num, .stage, .btn-primary, .btn-ghost { border: 1px solid CanvasText; }
+    .card::before, .btn::before, .edge, .ambient { display: none; }
+    .stage-text { background: Canvas; }
+    .btn:focus-visible, .tab:focus-visible, .clip:focus-visible, .name-input:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+    .tab[aria-selected="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; }
+    .scene-dot::before { forced-color-adjust: none; background: CanvasText; }
+    .scene-dot[aria-pressed="true"]::before { background: Highlight; }
+    .step:not(:last-child)::before { background: CanvasText; }
   }
 </style>
 </head>
@@ -777,135 +692,120 @@
   <div class="ambient-art"></div>
   <div class="ambient-tint"></div>
 </div>
+<!-- The app's icons (Phosphor, MIT) -->
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-copy" viewBox="0 0 256 256"><path d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z"/></symbol>
+  <symbol id="i-out" viewBox="0 0 256 256"><path d="M224,104a8,8,0,0,1-16,0V59.32l-66.33,66.34a8,8,0,0,1-11.32-11.32L196.68,48H152a8,8,0,0,1,0-16h64a8,8,0,0,1,8,8Zm-40,24a8,8,0,0,0-8,8v72H48V80h72a8,8,0,0,0,0-16H48A16,16,0,0,0,32,80V208a16,16,0,0,0,16,16H176a16,16,0,0,0,16-16V136A8,8,0,0,0,184,128Z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 256 256"><path d="M232.4,114.49,88.32,26.35a16,16,0,0,0-16.2-.3A15.86,15.86,0,0,0,64,39.87V216.13A15.94,15.94,0,0,0,80,232a16.07,16.07,0,0,0,8.36-2.35L232.4,141.51a15.81,15.81,0,0,0,0-27ZM80,215.94V40l143.83,88Z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 256 256"><path d="M200,32H160a16,16,0,0,0-16,16V208a16,16,0,0,0,16,16h40a16,16,0,0,0,16-16V48A16,16,0,0,0,200,32Zm0,176H160V48h40ZM96,32H56A16,16,0,0,0,40,48V208a16,16,0,0,0,16,16H96a16,16,0,0,0,16-16V48A16,16,0,0,0,96,32Zm0,176H56V48H96Z"/></symbol>
+</svg>
 <a class="skip" href="#sections">Skip to the setup steps</a>
 <div id="liveRegion" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
 <div class="shell">
 
-  <!-- HERO: five scenes, Kafka's threads, the title pane -->
-  <header class="hero" id="hero">
-    <div class="hero-art" id="heroArt" aria-hidden="true">
-      <img class="scene is-active" data-scene="wow" src="assets/kafka_hero_lace_finger.jpg" alt="" decoding="async" fetchpriority="high">
-      <div class="hero-rain"></div>
-    </div>
-    <div class="hero-scrim" aria-hidden="true"></div>
-    <div class="hero-beam" aria-hidden="true"></div>
-    <canvas class="threads" id="threads" aria-hidden="true"></canvas>
+  <!-- THE STAGE: five scenes with Kafka's threads (built by the script), the title, the install command -->
+  <header class="stage" id="hero">
+    <div class="stage-art" id="heroArt" aria-hidden="true"></div>
 
-    <div class="hero-pane glass">
-      <div class="pane-top">
-        <span class="pane-caption" id="heroChip">SETUP GUIDE &middot; ALPHA &middot; SPOKEN PLAYERS SAPI-5</span>
+    <div class="stage-text">
+      <div class="logo">
+        <span class="logo-name" role="img" aria-label="KOAXIA TTS">
+          <img class="logo-live" src="assets/koaxia_lockup.svg" alt="">
+          <img class="logo-still" src="assets/koaxia_lockup.png" alt="">
+          <span class="logo-tts">TTS</span>
+        </span>
+        <span class="holo" id="heroChip">Alpha</span>
       </div>
 
-      <div class="pane-main">
-        <p class="kicker">POWERED BY QWEN3-TTS 1.7B &middot; CUSTOM RUST SAPI-5 BRIDGE</p>
-        <h1 class="title">KOAXIA TTS</h1>
-        <div class="wave-rule" aria-hidden="true">
-          <div class="bar-line"></div>
-          <svg viewBox="0 0 150 22" xmlns="http://www.w3.org/2000/svg" focusable="false">
-            <defs>
-              <linearGradient id="waveInk" x1="0" y1="0" x2="1" y2="0">
-                <stop offset="0" stop-color="#3EE6FF"/><stop offset="1" stop-color="#B159FF"/>
-              </linearGradient>
-            </defs>
-            <path d="M2 11 L14 11 L18 7 L22 15 L26 4 L31 18 L36 6 L41 16 L46 2 L52 20 L58 5 L64 17 L70 3 L76 19 L82 6 L88 16 L94 8 L100 14 L106 5 L112 17 L118 9 L124 13 L130 11 L148 11"
-                  fill="none" stroke="url(#waveInk)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </div>
-        <p class="lede">
-          <strong>WOW ADDON: SPOKEN PLAYERS CHAT TTS</strong> &middot; NVIDIA GPU streaming with instant <strong>Kafka Piper</strong> CPU fallback and per-PC signed Rust SAPI engine.
-        </p>
-        <div class="cta-row">
-          <button class="btn btn-primary" type="button" data-copy="irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex">Copy 1-Line Installer</button>
-          <a class="btn btn-ghost" href="https://github.com/T-J-X/True-Kafka-TTS" target="_blank" rel="noopener">GitHub &middot; T-J-X</a>
-          <a class="btn btn-ghost" href="https://www.curseforge.com/wow/addons/spoken-players-chat-tts" target="_blank" rel="noopener">Spoken Players</a>
-        </div>
+      <h1 class="title">Setup guide</h1>
+      <p class="lede">
+        The World of Warcraft addon <strong>Spoken Players Chat TTS</strong> speaks with Kafka's voice: Qwen3-TTS 1.7B streams it from your NVIDIA GPU, <strong>Kafka Piper</strong> on the CPU steps in instantly, and a custom Rust SAPI 5 bridge, signed on each PC, hands it to the game.
+      </p>
+      <div class="cta-row">
+        <button class="btn btn-primary" type="button" data-copy="irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy the install command</span></button>
+        <span class="cta-links">
+          <a class="btn btn-quiet" href="https://github.com/T-J-X/True-Kafka-TTS" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="#i-out"/></svg>GitHub &middot; T-J-X</a>
+          <a class="btn btn-quiet" href="https://www.curseforge.com/wow/addons/spoken-players-chat-tts" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="#i-out"/></svg>Spoken Players</a>
+        </span>
       </div>
 
-      <div class="pane-foot">
+      <div class="stage-foot">
         <div class="scene-picker" role="group" aria-label="Background scene">
-          <span class="scene-label" aria-hidden="true"><span class="scene-word">SCENE &middot; </span><span id="sceneLabel">WOW SETUP</span></span>
+          <span class="scene-label" id="sceneLabel" aria-hidden="true">WoW setup</span>
           <div class="scene-dots">
-            <button class="scene-dot" type="button" data-scene="wow" aria-pressed="true" aria-label="Scene: WoW Setup" title="WoW Setup"></button>
-            <button class="scene-dot" type="button" data-scene="bridge" aria-pressed="false" aria-label="Scene: Rust SAPI Bridge" title="Rust SAPI Bridge"></button>
-            <button class="scene-dot" type="button" data-scene="certs" aria-pressed="false" aria-label="Scene: Signed Certs and Tray" title="Signed Certs &amp; Tray"></button>
+            <button class="scene-dot" type="button" data-scene="wow" aria-pressed="true" aria-label="Scene: WoW Setup" title="WoW setup"></button>
+            <button class="scene-dot" type="button" data-scene="bridge" aria-pressed="false" aria-label="Scene: Rust SAPI Bridge" title="Rust SAPI bridge"></button>
+            <button class="scene-dot" type="button" data-scene="certs" aria-pressed="false" aria-label="Scene: Signed Certs and Tray" title="Signed certs &amp; tray"></button>
             <button class="scene-dot" type="button" data-scene="tools" aria-pressed="false" aria-label="Scene: Lexicon and Doctor" title="Lexicon &amp; Doctor"></button>
-            <button class="scene-dot" type="button" data-scene="models" aria-pressed="false" aria-label="Scene: Models and Memory" title="Models &amp; Memory"></button>
-            <button class="scene-dot" type="button" data-scene="classic" aria-pressed="false" aria-label="Scene: Classic" title="Classic"></button>
+            <button class="scene-dot" type="button" data-scene="models" aria-pressed="false" aria-label="Scene: Models and Memory" title="Models &amp; memory"></button>
           </div>
         </div>
-        <button class="btn btn-quiet" id="fxBtn" type="button" aria-pressed="false">AMBIENT FX: OFF</button>
+        <button class="btn btn-quiet" id="fxBtn" type="button" aria-pressed="false">Motion: off</button>
       </div>
     </div>
 
-    <a class="lockup" href="https://github.com/T-J-X/True-Kafka-TTS" target="_blank" rel="noopener" aria-label="By TJX on GitHub">
-      <span class="lockup-by">BY</span>
-      <span class="tjx">
+    <a class="tjx-badge" href="https://github.com/T-J-X/True-Kafka-TTS" target="_blank" rel="noopener" aria-label="By TJX on GitHub">
+      <span class="by">BY</span>
+      <span class="tjx" id="tjx">
         <img class="tjx-cyan" src="assets/tjx_logo_cyan.png" alt="">
         <img class="tjx-mag" src="assets/tjx_logo_mag.png" alt="">
         <img class="tjx-base" src="assets/tjx_logo.png" alt="TJX">
+        <img class="tjx-tear" src="assets/tjx_logo.png" alt="">
       </span>
     </a>
   </header>
 
   <!-- CONSOLE ROW: live status + Hear Kafka -->
   <div class="console">
-    <section class="status glass" id="statusCard" aria-labelledby="statusHeading">
+    <section class="status card" id="statusCard" aria-labelledby="statusHeading">
       <h2 class="sr-only" id="statusHeading">Live server status</h2>
-      <div class="avatar-ring" id="avatarRing">
-        <img src="assets/kafka_avatar.png" alt="Kafka avatar" width="72" height="72">
-        <span class="avatar-dot"></span>
-      </div>
+      <img class="portrait" id="avatarRing" src="assets/kafka_avatar_frame.png" alt="Kafka avatar" width="88" height="88">
       <div class="status-main">
         <div class="status-top" aria-live="polite" aria-atomic="true">
-          <span class="status-pill" id="statusPill">SCANNING</span>
+          <span class="status-pill" id="statusPill">Scanning</span>
           <span class="status-title" id="statusTitle">Checking the TTS server (127.0.0.1:41729)...</span>
         </div>
         <p class="status-quote" id="statusQuote">"Hi there, checking the TTS server..."</p>
         <div class="eta-track" id="etaTrack" role="progressbar" aria-label="GPU model loading" aria-valuemin="0" aria-valuemax="100" hidden><div class="eta-fill" id="etaFill"></div></div>
-        <div class="status-meta">
-          <div class="eq" id="eqBars" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
-          <dl class="stats">
-            <div class="stat"><dt>Voice</dt><dd id="mVoice">--</dd></div>
-            <div class="stat"><dt>Speed</dt><dd id="mSpeed">--</dd></div>
-            <div class="stat"><dt>Qwen</dt><dd id="mQwen">0</dd></div>
-            <div class="stat"><dt>Piper</dt><dd id="mPiper">0</dd></div>
-          </dl>
-        </div>
+        <dl class="stats">
+          <div class="stat"><dt>Voice</dt><dd id="mVoice">--</dd></div>
+          <div class="stat"><dt>Speed</dt><dd id="mSpeed">--</dd></div>
+          <div class="stat"><dt>Qwen</dt><dd id="mQwen">0</dd></div>
+          <div class="stat"><dt>Piper</dt><dd id="mPiper">0</dd></div>
+        </dl>
         <div class="name-row">
-          <label for="guideNameInput">YOUR NAME:</label>
+          <label for="guideNameInput">Your name</label>
           <input id="guideNameInput" class="name-input" type="text" value="" placeholder="Your name" autocomplete="off" spellcheck="false">
-          <span class="name-hint">(updates preview &mdash; edit permanently inside Koaxia TTS)</span>
+          <span class="name-hint">Updates preview &mdash; edit permanently inside Koaxia TTS</span>
         </div>
       </div>
     </section>
 
-    <section class="deck glass" aria-labelledby="deckTitle">
-      <div class="deck-head">
-        <h2 class="deck-title" id="deckTitle">Hear Kafka</h2>
-        <p class="deck-note">Four clips from Kafka's live lexicon &amp; pacing pipeline. No server needed.</p>
-      </div>
+    <section class="deck card" aria-labelledby="deckTitle">
+      <h2 class="deck-title" id="deckTitle">Hear Kafka</h2>
+      <p class="deck-note">Four clips from Kafka's live lexicon &amp; pacing pipeline. No server needed.</p>
       <div class="clips" id="clipList">
-        <button class="clip well" type="button" data-clip="0" aria-label="Play Dungeon run, 5 seconds">
-          <span class="clip-play" aria-hidden="true"><svg class="i-play" viewBox="0 0 12 12" focusable="false"><path d="M3 1.2v9.6L10.6 6z"/></svg><svg class="i-pause" viewBox="0 0 12 12" focusable="false"><path d="M2.4 1.5h2.6v9H2.4zM7 1.5h2.6v9H7z"/></svg></span>
+        <button class="clip" type="button" data-clip="0" aria-label="Play Dungeon run, 5 seconds">
+          <span class="clip-play" aria-hidden="true"><svg class="ic i-play"><use href="#i-play"/></svg><svg class="ic i-pause"><use href="#i-pause"/></svg></span>
           <span class="clip-title">Dungeon run</span>
           <span class="clip-wave" aria-hidden="true"></span>
           <span class="clip-time">0:05</span>
         </button>
-        <button class="clip well" type="button" data-clip="1" aria-label="Play Boss was brutal, 4 seconds">
-          <span class="clip-play" aria-hidden="true"><svg class="i-play" viewBox="0 0 12 12" focusable="false"><path d="M3 1.2v9.6L10.6 6z"/></svg><svg class="i-pause" viewBox="0 0 12 12" focusable="false"><path d="M2.4 1.5h2.6v9H2.4zM7 1.5h2.6v9H7z"/></svg></span>
+        <button class="clip" type="button" data-clip="1" aria-label="Play Boss was brutal, 4 seconds">
+          <span class="clip-play" aria-hidden="true"><svg class="ic i-play"><use href="#i-play"/></svg><svg class="ic i-pause"><use href="#i-pause"/></svg></span>
           <span class="clip-title">Boss was brutal</span>
           <span class="clip-wave" aria-hidden="true"></span>
           <span class="clip-time">0:04</span>
         </button>
-        <button class="clip well" type="button" data-clip="2" aria-label="Play Molten Core, 5 seconds">
-          <span class="clip-play" aria-hidden="true"><svg class="i-play" viewBox="0 0 12 12" focusable="false"><path d="M3 1.2v9.6L10.6 6z"/></svg><svg class="i-pause" viewBox="0 0 12 12" focusable="false"><path d="M2.4 1.5h2.6v9H2.4zM7 1.5h2.6v9H7z"/></svg></span>
+        <button class="clip" type="button" data-clip="2" aria-label="Play Molten Core, 5 seconds">
+          <span class="clip-play" aria-hidden="true"><svg class="ic i-play"><use href="#i-play"/></svg><svg class="ic i-pause"><use href="#i-pause"/></svg></span>
           <span class="clip-title">Molten Core</span>
           <span class="clip-wave" aria-hidden="true"></span>
           <span class="clip-time">0:05</span>
         </button>
-        <button class="clip well" type="button" data-clip="3" aria-label="Play GG everyone, 3 seconds">
-          <span class="clip-play" aria-hidden="true"><svg class="i-play" viewBox="0 0 12 12" focusable="false"><path d="M3 1.2v9.6L10.6 6z"/></svg><svg class="i-pause" viewBox="0 0 12 12" focusable="false"><path d="M2.4 1.5h2.6v9H2.4zM7 1.5h2.6v9H7z"/></svg></span>
+        <button class="clip" type="button" data-clip="3" aria-label="Play GG everyone, 3 seconds">
+          <span class="clip-play" aria-hidden="true"><svg class="ic i-play"><use href="#i-play"/></svg><svg class="ic i-pause"><use href="#i-pause"/></svg></span>
           <span class="clip-title">GG everyone</span>
           <span class="clip-wave" aria-hidden="true"></span>
           <span class="clip-time">0:03</span>
@@ -916,206 +816,185 @@
   </div>
 
   <!-- SECTION TABS -->
-  <nav class="tabbar glass" id="sections" aria-label="Setup guide">
+  <nav class="tabbar" id="sections" aria-label="Setup guide">
     <div class="tablist" role="tablist" aria-label="Setup guide sections">
-      <button class="tab" type="button" role="tab" id="tab-wow" data-tab="wow" aria-controls="panel-wow" aria-selected="true"><span class="tab-idx">01</span>WoW Setup</button>
-      <button class="tab" type="button" role="tab" id="tab-bridge" data-tab="bridge" aria-controls="panel-bridge" aria-selected="false"><span class="tab-idx">02</span>Rust SAPI Bridge</button>
-      <button class="tab" type="button" role="tab" id="tab-certs" data-tab="certs" aria-controls="panel-certs" aria-selected="false"><span class="tab-idx">03</span>Signed Certs &amp; Tray</button>
-      <button class="tab" type="button" role="tab" id="tab-tools" data-tab="tools" aria-controls="panel-tools" aria-selected="false"><span class="tab-idx">04</span>Lexicon &amp; Doctor</button>
-      <button class="tab" type="button" role="tab" id="tab-models" data-tab="models" aria-controls="panel-models" aria-selected="false"><span class="tab-idx">05</span>Models &amp; Memory</button>
+      <button class="tab" type="button" role="tab" id="tab-wow" data-tab="wow" aria-controls="panel-wow" aria-selected="true">WoW setup</button>
+      <button class="tab" type="button" role="tab" id="tab-bridge" data-tab="bridge" aria-controls="panel-bridge" aria-selected="false">Rust SAPI bridge</button>
+      <button class="tab" type="button" role="tab" id="tab-certs" data-tab="certs" aria-controls="panel-certs" aria-selected="false">Signed certs &amp; tray</button>
+      <button class="tab" type="button" role="tab" id="tab-tools" data-tab="tools" aria-controls="panel-tools" aria-selected="false">Lexicon &amp; Doctor</button>
+      <button class="tab" type="button" role="tab" id="tab-models" data-tab="models" aria-controls="panel-models" aria-selected="false">Models &amp; memory</button>
     </div>
-    <button class="btn btn-quiet" id="allBtn" type="button" aria-pressed="false">Expand All</button>
+    <button class="btn btn-quiet" id="allBtn" type="button" aria-pressed="false">Show all</button>
   </nav>
 
   <!-- 01: WOW SETUP -->
   <section class="panel is-active" id="panel-wow" role="tabpanel" aria-labelledby="tab-wow" tabindex="0">
     <div class="sec-head">
       <h2>Using Koaxia TTS with Spoken Players - Chat TTS</h2>
-      <span class="sec-tag">WORLD OF WARCRAFT QUICKSTART</span>
     </div>
-    <ol class="grid-4">
-      <li class="card glass">
-        <div class="step-num" aria-hidden="true">01</div>
+    <ol class="steps card">
+      <li class="step">
+        <span class="step-num" aria-hidden="true">1</span>
         <h3>Install Spoken Players</h3>
-        <p>Install <a href="https://www.curseforge.com/wow/addons/spoken-players-chat-tts" target="_blank" rel="noopener">Spoken Players - Chat TTS</a> on CurseForge (or search <code>Spoken Players Chat TTS</code> in the CurseForge app). <strong>Already installed?</strong> Skip to Step 03 and restart WoW.</p>
+        <p>Install <a href="https://www.curseforge.com/wow/addons/spoken-players-chat-tts" target="_blank" rel="noopener">Spoken Players - Chat TTS</a> on CurseForge (or search <code>Spoken Players Chat TTS</code> in the CurseForge app). <strong>Already installed?</strong> Skip to step 3 and restart WoW.</p>
       </li>
-      <li class="card glass">
-        <div class="step-num" aria-hidden="true">02</div>
-        <h3>Voicepack &amp; New Installs</h3>
+      <li class="step">
+        <span class="step-num" aria-hidden="true">2</span>
+        <h3>Voicepack &amp; new installs</h3>
         <p>Using the <a href="https://spokenplayers.sahnet.ee" target="_blank" rel="noopener">Spoken Players Voicepack</a> for other races? Install it <em>before</em> Koaxia TTS &mdash; and if you ever do a fresh install or update of the Voicepack later, simply re-run the <strong>Koaxia TTS</strong> installer once after so Kafka stays registered.</p>
       </li>
-      <li class="card glass">
-        <div class="step-num" aria-hidden="true">03</div>
-        <h3>Restart WoW Fully</h3>
+      <li class="step">
+        <span class="step-num" aria-hidden="true">3</span>
+        <h3>Restart WoW fully</h3>
         <p>World of Warcraft only reads Windows 64-bit SAPI voices when the game launches. Close and restart WoW after installing.</p>
       </li>
-      <li class="card glass">
-        <div class="step-num" aria-hidden="true">04</div>
-        <h3>Type <code>/sp</code> &amp; Pick Kafka</h3>
+      <li class="step">
+        <span class="step-num" aria-hidden="true">4</span>
+        <h3>Type <code>/sp</code> &amp; pick Kafka</h3>
         <p>In WoW chat, type <code>/sp</code> and select <code>Spoken Players Kafka</code> for a player, channel, or yourself (also under <code>Options &rarr; Accessibility &rarr; Text to Speech</code>).</p>
       </li>
     </ol>
 
-    <div class="cmd glass">
+    <div class="cmd">
       <span class="cmd-label">WoW chat</span>
       <code class="cmd-text">/sp</code>
-      <button class="btn btn-accent" type="button" data-copy="/sp">COPY /sp</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-copy="/sp"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy /sp</span></button>
     </div>
-    <div class="cmd glass">
+    <div class="cmd">
       <span class="cmd-label">PowerShell</span>
       <code class="cmd-text">irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex</code>
-      <button class="btn btn-accent" type="button" data-copy="irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex">COPY 1-LINE INSTALLER</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-copy="irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy 1-line installer</span></button>
     </div>
   </section>
 
   <!-- 02: RUST SAPI BRIDGE -->
   <section class="panel" id="panel-bridge" role="tabpanel" aria-labelledby="tab-bridge" tabindex="0">
     <div class="sec-head">
-      <h2>Rust SAPI 5 Bridge &amp; 3-Tier Voice Fallback</h2>
-      <span class="sec-tag">LIVE SIGNAL ARCHITECTURE</span>
+      <h2>Rust SAPI 5 bridge &amp; 3-tier voice fallback</h2>
     </div>
-    <div class="diagram glass" id="diagram">
+    <div class="diagram card" id="diagram">
       <!-- wide layout -->
-      <svg class="dg dg-wide" viewBox="0 0 940 272" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="dgTitleW dgDescW">
+      <svg class="dg dg-wide" viewBox="0 0 940 278" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="dgTitleW dgDescW">
         <title id="dgTitleW">Koaxia TTS architecture diagram</title>
         <desc id="dgDescW">World of Warcraft with the Spoken Players addon speaks through 64-bit SAPI 5 into kafka_sapi.dll, the Rust bridge. The bridge streams over HTTP on port 41729 to the TTS server, which runs tier 1, Qwen3-TTS 1.7B on the NVIDIA GPU, and tier 2, Kafka Piper ONNX on the CPU. If the server is down for more than 6 seconds the bridge speaks with tier 3, the Windows or Voicepack backup voice, and wakes the server.</desc>
-        <defs>
-          <linearGradient id="dgBridgeW" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stop-color="#E03B9D"/><stop offset="1" stop-color="#3EE6FF"/>
-          </linearGradient>
-          <linearGradient id="dgQwenW" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stop-color="#3EE6FF"/><stop offset="1" stop-color="#A855F7"/>
-          </linearGradient>
-        </defs>
 
         <!-- World of Warcraft -->
-        <rect class="node" x="12" y="86" width="172" height="98" rx="14"/>
-        <path class="shine" d="M26 87.5 H170"/>
-        <text class="t-title t-white" x="98" y="118" font-size="13" text-anchor="middle">WORLD OF WARCRAFT</text>
-        <text class="t-cyan" x="98" y="139" font-size="10.5" text-anchor="middle">Spoken Players Addon</text>
-        <text class="t-muted" x="98" y="158" font-size="10.5" text-anchor="middle">64-bit SAPI 5</text>
+        <rect class="node" x="8" y="86" width="176" height="98" rx="14"/>
+        <text class="t-title t-white" x="96" y="118">World of Warcraft</text>
+        <text class="t-blue" x="96" y="140">Spoken Players addon</text>
+        <text class="t-muted" x="96" y="160">64-bit SAPI 5</text>
 
         <path class="wire" d="M184 135 H232"/>
         <path class="arrow" d="M240 135 l-9 -4.5 v9 z"/>
         <path class="packet p2" data-wire="in" pathLength="100" d="M184 135 H238"/>
 
         <!-- Rust bridge -->
-        <rect class="node" x="240" y="62" width="222" height="146" rx="14" stroke="url(#dgBridgeW)" style="stroke: url(#dgBridgeW); stroke-width: 1.4"/>
-        <path class="shine" d="M254 63.5 H448"/>
-        <text class="t-title t-mag" x="351" y="91" font-size="13.5" text-anchor="middle">kafka_sapi.dll (RUST)</text>
-        <text x="351" y="113" font-size="10.5" text-anchor="middle">ISpTTSEngine COM Engine</text>
-        <text class="t-green" x="351" y="133" font-size="10.5" text-anchor="middle">Signed on this PC (Valid)</text>
-        <text class="t-muted" x="351" y="153" font-size="10.5" text-anchor="middle">{sp:N} &middot; spmap &middot; spwho</text>
-        <text class="t-cyan" x="351" y="173" font-size="10.5" text-anchor="middle">Streams 24 kHz PCM</text>
+        <rect class="node node-bridge" x="240" y="62" width="222" height="146" rx="14"/>
+        <text class="t-title t-white" x="351" y="98">kafka_sapi.dll (Rust)</text>
+        <text x="351" y="121">ISpTTSEngine COM engine</text>
+        <text class="t-green" x="351" y="142">Signed on this PC (Valid)</text>
+        <text class="t-muted t-mono" x="351" y="163">{sp:N} &middot; spmap &middot; spwho</text>
+        <text class="t-blue" x="351" y="184">Streams 24 kHz PCM</text>
 
         <path class="wire" d="M462 112 H512"/>
         <path class="arrow" d="M520 112 l-9 -4.5 v9 z"/>
         <path class="packet p2" data-wire="http" pathLength="100" d="M462 112 H518"/>
-        <text class="t-cyan" x="490" y="101" font-size="10.5" text-anchor="middle">HTTP</text>
-        <text class="t-muted" x="490" y="129" font-size="10" text-anchor="middle">:41729</text>
+        <text class="t-blue" x="490" y="101">HTTP</text>
+        <text class="t-muted t-mono" x="490" y="131">:41729</text>
 
         <!-- Local supervisor -->
-        <rect class="node node-frame" x="520" y="16" width="408" height="162" rx="14"/>
-        <path class="shine" d="M534 17.5 H914"/>
-        <text class="t-white" x="724" y="39" font-size="10.5" font-weight="700" text-anchor="middle">TTS SERVER (127.0.0.1:41729, STARTED BY THE APP)</text>
+        <rect class="node node-frame" x="520" y="12" width="412" height="170" rx="16"/>
+        <text class="t-white t-strong" x="726" y="36">TTS server (127.0.0.1:41729, started by the app)</text>
 
         <g class="tier" data-tier="qwen">
-          <rect class="node" x="534" y="58" width="184" height="106" rx="12"/>
-          <text class="t-title t-cyan" x="626" y="84" font-size="12.5" text-anchor="middle">1. QWEN3-TTS 1.7B</text>
-          <text x="626" y="105" font-size="10" text-anchor="middle">NVIDIA GPU (CUDA Graphs)</text>
-          <text class="t-muted" x="626" y="124" font-size="10" text-anchor="middle">True Kafka voice (~150 ms)</text>
-          <text class="t-green" x="626" y="147" font-size="10" font-weight="700" text-anchor="middle">TRAY: BLUE-VIOLET</text>
-          <g class="badge"><rect x="660" y="49" width="52" height="18" rx="9" fill="#1B2350" stroke="#9BA8FF"/><text x="686" y="61.5" font-size="8.5" text-anchor="middle" fill="#DDE3FF">ACTIVE</text></g>
+          <rect class="node" x="532" y="58" width="188" height="112" rx="12"/>
+          <text class="t-title t-blue" x="626" y="87">1. Qwen3-TTS 1.7B</text>
+          <text x="626" y="109">NVIDIA GPU (CUDA Graphs)</text>
+          <text class="t-muted" x="626" y="130">True Kafka voice (~150 ms)</text>
+          <text class="t-blue t-strong" x="626" y="153">Tray: blue-violet</text>
+          <g class="badge"><rect x="654" y="48" width="58" height="21" rx="10.5"/><text x="683" y="62.5">Active</text></g>
         </g>
         <g class="tier" data-tier="piper">
-          <rect class="node" x="730" y="58" width="184" height="106" rx="12"/>
-          <text class="t-title t-amber" x="822" y="84" font-size="12.5" text-anchor="middle">2. KAFKA PIPER ONNX</text>
-          <text x="822" y="105" font-size="10" text-anchor="middle">CPU Fallback (~75 ms)</text>
-          <text class="t-muted" x="822" y="124" font-size="10" text-anchor="middle">Covers GPU warmup/errors</text>
-          <text class="t-amber" x="822" y="147" font-size="10" font-weight="700" text-anchor="middle">TRAY: AMBER</text>
-          <g class="badge"><rect x="856" y="49" width="52" height="18" rx="9" fill="#3A2C0C" stroke="#F5B726"/><text x="882" y="61.5" font-size="8.5" text-anchor="middle" fill="#FFE7A8">ACTIVE</text></g>
+          <rect class="node" x="732" y="58" width="188" height="112" rx="12"/>
+          <text class="t-title t-amber" x="826" y="87">2. Kafka Piper ONNX</text>
+          <text x="826" y="109">CPU fallback (~75 ms)</text>
+          <text class="t-muted" x="826" y="130">Covers GPU warmup/errors</text>
+          <text class="t-amber t-strong" x="826" y="153">Tray: amber</text>
+          <g class="badge"><rect x="854" y="48" width="58" height="21" rx="10.5"/><text x="883" y="62.5">Active</text></g>
         </g>
 
         <!-- Tier 3: the bridge's own backup -->
-        <path class="wire" d="M351 208 V234 H512"/>
-        <path class="arrow" d="M520 234 l-9 -4.5 v9 z"/>
-        <path class="packet p4" data-wire="fallback" pathLength="100" d="M351 208 V234 H518"/>
-        <text class="t-red" x="434" y="226" font-size="10" text-anchor="middle">if server down (&gt;6s)</text>
+        <path class="wire" d="M351 208 V236 H512"/>
+        <path class="arrow" d="M520 236 l-9 -4.5 v9 z"/>
+        <path class="packet p4" data-wire="fallback" pathLength="100" d="M351 208 V236 H518"/>
+        <text class="t-red" x="436" y="227">if server down (&gt;6s)</text>
 
         <g class="tier" data-tier="backup">
-          <rect class="node" x="520" y="196" width="408" height="66" rx="12"/>
-          <text class="t-title t-red" x="724" y="222" font-size="12.5" text-anchor="middle">3. WINDOWS / VOICEPACK BACKUP (IN RUST BRIDGE)</text>
-          <text x="724" y="244" font-size="10" text-anchor="middle">Speaks immediately &amp; auto-wakes the server &middot; <tspan class="t-red" font-weight="700">TRAY: RED</tspan></text>
-          <g class="badge"><rect x="870" y="187" width="52" height="18" rx="9" fill="#3D0F1C" stroke="#FF4265"/><text x="896" y="199.5" font-size="8.5" text-anchor="middle" fill="#FFD2DC">ACTIVE</text></g>
+          <rect class="node" x="520" y="200" width="412" height="70" rx="14"/>
+          <text class="t-title t-red" x="726" y="230">3. Windows / Voicepack backup (in Rust bridge)</text>
+          <text x="726" y="252">Speaks immediately &amp; auto-wakes the server &middot; <tspan class="t-red t-strong">Tray: red</tspan></text>
+          <g class="badge"><rect x="866" y="190" width="58" height="21" rx="10.5"/><text x="895" y="204.5">Active</text></g>
         </g>
       </svg>
 
       <!-- tall layout for narrow windows -->
-      <svg class="dg dg-tall" viewBox="0 0 360 644" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="dgTitleT dgDescT">
+      <svg class="dg dg-tall" viewBox="0 0 360 704" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="dgTitleT dgDescT">
         <title id="dgTitleT">Koaxia TTS architecture diagram</title>
         <desc id="dgDescT">World of Warcraft with the Spoken Players addon speaks through 64-bit SAPI 5 into kafka_sapi.dll, the Rust bridge. The bridge streams over HTTP on port 41729 to the TTS server, which runs tier 1, Qwen3-TTS 1.7B on the NVIDIA GPU, and tier 2, Kafka Piper ONNX on the CPU. If the server is down for more than 6 seconds the bridge speaks with tier 3, the Windows or Voicepack backup voice, and wakes the server.</desc>
-        <defs>
-          <linearGradient id="dgBridgeT" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stop-color="#E03B9D"/><stop offset="1" stop-color="#3EE6FF"/>
-          </linearGradient>
-        </defs>
 
-        <rect class="node" x="34" y="8" width="316" height="74" rx="14"/>
-        <path class="shine" d="M48 9.5 H336"/>
-        <text class="t-title t-white" x="192" y="38" font-size="14" text-anchor="middle">WORLD OF WARCRAFT</text>
-        <text x="192" y="60" font-size="11" text-anchor="middle"><tspan class="t-cyan">Spoken Players Addon</tspan><tspan class="t-muted"> &middot; 64-bit SAPI 5</tspan></text>
+        <rect class="node" x="30" y="6" width="322" height="76" rx="14"/>
+        <text class="t-title t-white" x="191" y="37">World of Warcraft</text>
+        <text x="191" y="61"><tspan class="t-blue">Spoken Players addon</tspan><tspan class="t-muted"> &middot; 64-bit SAPI 5</tspan></text>
 
-        <path class="wire" d="M192 82 V106"/>
-        <path class="arrow" d="M192 114 l-4.5 -9 h9 z"/>
-        <path class="packet p2" data-wire="in" pathLength="100" d="M192 82 V112"/>
+        <path class="wire" d="M191 82 V106"/>
+        <path class="arrow" d="M191 114 l-4.5 -9 h9 z"/>
+        <path class="packet p2" data-wire="in" pathLength="100" d="M191 82 V112"/>
 
-        <rect class="node" x="34" y="114" width="316" height="124" rx="14" style="stroke: url(#dgBridgeT); stroke-width: 1.4"/>
-        <path class="shine" d="M48 115.5 H336"/>
-        <text class="t-title t-mag" x="192" y="142" font-size="14" text-anchor="middle">kafka_sapi.dll (RUST)</text>
-        <text x="192" y="163" font-size="11" text-anchor="middle">ISpTTSEngine COM Engine</text>
-        <text class="t-green" x="192" y="182" font-size="11" text-anchor="middle">Signed on this PC (Valid)</text>
-        <text class="t-muted" x="192" y="201" font-size="11" text-anchor="middle">{sp:N} &middot; spmap &middot; spwho</text>
-        <text class="t-cyan" x="192" y="220" font-size="11" text-anchor="middle">Streams 24 kHz PCM</text>
+        <rect class="node node-bridge" x="30" y="114" width="322" height="138" rx="14"/>
+        <text class="t-title t-white" x="191" y="144">kafka_sapi.dll (Rust)</text>
+        <text x="191" y="168">ISpTTSEngine COM engine</text>
+        <text class="t-green" x="191" y="190">Signed on this PC (Valid)</text>
+        <text class="t-muted t-mono" x="191" y="212">{sp:N} &middot; spmap &middot; spwho</text>
+        <text class="t-blue" x="191" y="234">Streams 24 kHz PCM</text>
 
-        <path class="wire" d="M192 238 V278"/>
-        <path class="arrow" d="M192 286 l-4.5 -9 h9 z"/>
-        <path class="packet p2" data-wire="http" pathLength="100" d="M192 238 V284"/>
-        <text x="204" y="266" font-size="11"><tspan class="t-cyan">HTTP</tspan><tspan class="t-muted"> :41729</tspan></text>
+        <path class="wire" d="M191 252 V292"/>
+        <path class="arrow" d="M191 300 l-4.5 -9 h9 z"/>
+        <path class="packet p2" data-wire="http" pathLength="100" d="M191 252 V298"/>
+        <text class="t-start" x="205" y="281"><tspan class="t-blue">HTTP</tspan><tspan class="t-muted t-mono"> :41729</tspan></text>
 
-        <rect class="node node-frame" x="34" y="286" width="316" height="238" rx="14"/>
-        <path class="shine" d="M48 287.5 H336"/>
-        <text class="t-white" x="192" y="308" font-size="11" font-weight="700" text-anchor="middle">TTS SERVER</text>
-        <text class="t-muted" x="192" y="324" font-size="10.5" text-anchor="middle">(127.0.0.1:41729, LOGON AUTO-START)</text>
+        <rect class="node node-frame" x="30" y="300" width="322" height="266" rx="16"/>
+        <text class="t-white t-strong" x="191" y="325">TTS server</text>
+        <text class="t-muted" x="191" y="345">(127.0.0.1:41729, logon auto-start)</text>
 
         <g class="tier" data-tier="qwen">
-          <rect class="node" x="46" y="338" width="292" height="86" rx="12"/>
-          <text class="t-title t-cyan" x="192" y="361" font-size="13" text-anchor="middle">1. QWEN3-TTS 1.7B</text>
-          <text x="192" y="380" font-size="10.5" text-anchor="middle">NVIDIA GPU (CUDA Graphs)</text>
-          <text class="t-muted" x="192" y="397" font-size="10.5" text-anchor="middle">True Kafka voice (~150 ms)</text>
-          <text class="t-green" x="192" y="414" font-size="10.5" font-weight="700" text-anchor="middle">TRAY: BLUE-VIOLET</text>
-          <g class="badge"><rect x="278" y="329" width="54" height="18" rx="9" fill="#1B2350" stroke="#9BA8FF"/><text x="305" y="341.5" font-size="9" text-anchor="middle" fill="#DDE3FF">ACTIVE</text></g>
+          <rect class="node" x="42" y="362" width="298" height="96" rx="12"/>
+          <text class="t-title t-blue" x="191" y="387">1. Qwen3-TTS 1.7B</text>
+          <text x="191" y="407">NVIDIA GPU (CUDA Graphs)</text>
+          <text class="t-muted" x="191" y="426">True Kafka voice (~150 ms)</text>
+          <text class="t-blue t-strong" x="191" y="446">Tray: blue-violet</text>
+          <g class="badge"><rect x="272" y="352" width="60" height="22" rx="11"/><text x="302" y="367.5">Active</text></g>
         </g>
         <g class="tier" data-tier="piper">
-          <rect class="node" x="46" y="432" width="292" height="84" rx="12"/>
-          <text class="t-title t-amber" x="192" y="455" font-size="13" text-anchor="middle">2. KAFKA PIPER ONNX</text>
-          <text x="192" y="474" font-size="10.5" text-anchor="middle">CPU Fallback (~75 ms)</text>
-          <text class="t-muted" x="192" y="491" font-size="10.5" text-anchor="middle">Covers GPU warmup/errors</text>
-          <text class="t-amber" x="192" y="508" font-size="10.5" font-weight="700" text-anchor="middle">TRAY: AMBER</text>
-          <g class="badge"><rect x="278" y="423" width="54" height="18" rx="9" fill="#3A2C0C" stroke="#F5B726"/><text x="305" y="435.5" font-size="9" text-anchor="middle" fill="#FFE7A8">ACTIVE</text></g>
+          <rect class="node" x="42" y="466" width="298" height="92" rx="12"/>
+          <text class="t-title t-amber" x="191" y="490">2. Kafka Piper ONNX</text>
+          <text x="191" y="509">CPU fallback (~75 ms)</text>
+          <text class="t-muted" x="191" y="528">Covers GPU warmup/errors</text>
+          <text class="t-amber t-strong" x="191" y="548">Tray: amber</text>
+          <g class="badge"><rect x="272" y="456" width="60" height="22" rx="11"/><text x="302" y="471.5">Active</text></g>
         </g>
 
-        <path class="wire" d="M34 176 H14 V592 H26"/>
-        <path class="arrow" d="M34 592 l-9 -4.5 v9 z"/>
-        <path class="packet p4" data-wire="fallback" pathLength="100" d="M34 176 H14 V592 H32"/>
-        <text class="t-red" x="192" y="542" font-size="10.5" text-anchor="middle">if server down (&gt;6s)</text>
+        <path class="wire" d="M30 183 H12 V648 H22"/>
+        <path class="arrow" d="M30 648 l-9 -4.5 v9 z"/>
+        <path class="packet p4" data-wire="fallback" pathLength="100" d="M30 183 H12 V648 H28"/>
+        <text class="t-red" x="191" y="586">if server down (&gt;6s)</text>
 
         <g class="tier" data-tier="backup">
-          <rect class="node" x="34" y="552" width="316" height="86" rx="12"/>
-          <text class="t-title t-red" x="192" y="575" font-size="13" text-anchor="middle">3. WINDOWS / VOICEPACK BACKUP</text>
-          <text class="t-title t-red" x="192" y="592" font-size="11.5" text-anchor="middle">(IN RUST BRIDGE)</text>
-          <text x="192" y="611" font-size="10.5" text-anchor="middle">Speaks immediately &amp; auto-wakes the server</text>
-          <text class="t-red" x="192" y="628" font-size="10.5" font-weight="700" text-anchor="middle">TRAY: RED</text>
-          <g class="badge"><rect x="290" y="543" width="54" height="18" rx="9" fill="#3D0F1C" stroke="#FF4265"/><text x="317" y="555.5" font-size="9" text-anchor="middle" fill="#FFD2DC">ACTIVE</text></g>
+          <rect class="node" x="30" y="600" width="322" height="98" rx="14"/>
+          <text class="t-title t-red" x="191" y="626">3. Windows / Voicepack backup</text>
+          <text class="t-red t-strong" x="191" y="645">(in Rust bridge)</text>
+          <text x="191" y="665">Speaks immediately &amp; auto-wakes the server</text>
+          <text class="t-red t-strong" x="191" y="685">Tray: red</text>
+          <g class="badge"><rect x="284" y="590" width="60" height="22" rx="11"/><text x="314" y="605.5">Active</text></g>
         </g>
       </svg>
 
@@ -1123,12 +1002,12 @@
     </div>
 
     <div class="grid-2">
-      <div class="card glass">
-        <h3>Native Spoken Players Protocol</h3>
+      <div class="card">
+        <h3>Native Spoken Players protocol</h3>
         <p><code>kafka_sapi.dll</code> strips <code>{sp:N}</code> prefixes, caches <code>spmap:</code> raid voice maps silently, routes <code>spwho:</code> hidden boss-fight chat to muted or delegated player voices, and wakes the server on silent volume-0 warm-ups.</p>
       </div>
-      <div class="card glass">
-        <h3>Ultra-Low Latency Streaming &amp; Cache</h3>
+      <div class="card">
+        <h3>Ultra-low latency streaming &amp; cache</h3>
         <p>Speech begins streaming after just 2 codec frames (~150 ms). Repeated raid callouts replay instantly from the 64 MB in-memory phrase cache, and skipping a line aborts GPU work immediately.</p>
       </div>
     </div>
@@ -1137,62 +1016,63 @@
   <!-- 03: SIGNED CERTS & TRAY -->
   <section class="panel" id="panel-certs" role="tabpanel" aria-labelledby="tab-certs" tabindex="0">
     <div class="sec-head">
-      <h2>Signed Certificates, One App &amp; Live Greetings</h2>
-      <span class="sec-tag">TRUST &amp; LIVE STATUS</span>
+      <h2>Signed certificates, one app &amp; live greetings</h2>
     </div>
     <div class="grid-2">
-      <div class="card glass">
-        <h3>Per-PC Authenticode Signing</h3>
+      <div class="card">
+        <h3>Per-PC Authenticode signing</h3>
         <p>WoW silently mutes unsigned SAPI engines. During install, Koaxia TTS creates a unique RSA-3072 SHA-256 certificate for <em>this PC only</em>, trusts it in <strong>Trusted Root</strong> and <strong>Trusted Publishers</strong>, signs <code>kafka_sapi.dll</code>, the app (<code>Koaxia TTS.exe</code>) and the PowerShell helper scripts, then <strong>deletes the private key immediately</strong>.</p>
       </div>
-      <div class="card glass">
-        <h3>Starts at Logon, Waits in the Tray</h3>
+      <div class="card">
+        <h3>Starts at logon, waits in the tray</h3>
         <p>When you sign in to Windows, <strong>Koaxia TTS</strong> starts hidden in the tray and makes sure the TTS server is running (Piper is ready in &lt;1 s while the GPU model warms up). Kafka's avatar icon sits by your clock: <strong>Red</strong> when offline, <strong>Amber</strong> for Piper fallback, and <strong>Blue-violet</strong> when the full neural voice is live. The scheduled task <strong>KafkaTTS Tray</strong> runs <code>Koaxia TTS.exe --minimized</code>; the server's task (<strong>KafkaTTS Server</strong>) has no trigger and only runs on demand.</p>
       </div>
     </div>
 
-    <div class="card glass stack">
-      <h3>One App: Koaxia TTS Is the Window and the Tray Icon</h3>
-      <p>Koaxia TTS is the new name of <strong>True Kafka TTS</strong>. Its program file is <code>Koaxia TTS.exe</code>, its Start menu folder <strong>Koaxia TTS</strong> and its install folder <code>C:\Program Files\Koaxia TTS</code>: an update moves an install in <code>C:\Program Files\KafkaTTS</code> there, with its voice models, Python and lexicon. Your settings and the voice <strong>Spoken Players Kafka</strong> keep their names, so WoW keeps working.</p>
-      <p><strong>Koaxia TTS</strong> is <strong>one app</strong>: its main window and its tray icon by the clock are the same program (there is no separate tray program). Since <strong>Alpha 0.13.0</strong> it is <code>Koaxia TTS.exe</code>, a native Rust program (Tauri 2) whose window is drawn by Microsoft Edge WebView2; it replaces the old PowerShell window with the same four tabs (<strong>Voice</strong>, <strong>WoW</strong>, <strong>Health</strong>, <strong>Models</strong>) and the same look. Left-click the tray icon or the <strong>Koaxia TTS</strong> Start menu entry (<strong>Koaxia TTS</strong> folder) to open it; opening it also starts the TTS server if it is not running. In its window you can test any sentence live through the real Rust SAPI bridge (<code>Enter</code> to speak, <code>Up</code> arrow to recall your last line, <code>Esc</code> to stop), change your greeting name without admin prompts, copy <code>/sp</code> in one click, pick and download voice models, and inspect all 6 live Windows SAPI &amp; certificate trust checks.</p>
-      <p>Closing the window with <strong>X</strong> only hides it to the tray; Kafka keeps talking. Right-click the tray icon for the menu: <strong>Open Koaxia TTS</strong>, <strong>Test voice</strong>, <strong>Start TTS server</strong> (<strong>Restart TTS server</strong> while it runs), <strong>Free VRAM now</strong>, <strong>Check for updates</strong>, <strong>Run Kafka Doctor</strong>, <strong>Open logs folder</strong> and <strong>Quit Koaxia TTS</strong>. Quit exits the app <em>and</em> stops the TTS server and the model worker: nothing is left in Task Manager and the VRAM is freed. Until you open Koaxia TTS again nothing starts the TTS server, so WoW uses the backup voice. If WoW is running, the app asks before quitting (tick <strong>Don't ask again</strong> to skip that question next time).</p>
+    <div class="card stack">
+      <h3>One app: Koaxia TTS is the window and the tray icon</h3>
+      <div class="prose-text">
+        <p>Koaxia TTS is the new name of <strong>True Kafka TTS</strong>. Its program file is <code>Koaxia TTS.exe</code>, its Start menu folder <strong>Koaxia TTS</strong> and its install folder <code>C:\Program Files\Koaxia TTS</code>: an update moves an install in <code>C:\Program Files\KafkaTTS</code> there, with its voice models, Python and lexicon. Your settings and the voice <strong>Spoken Players Kafka</strong> keep their names, so WoW keeps working.</p>
+        <p><strong>Koaxia TTS</strong> is <strong>one app</strong>: its main window and its tray icon by the clock are the same program (there is no separate tray program). Since <strong>Alpha 0.13.0</strong> it is <code>Koaxia TTS.exe</code>, a native Rust program (Tauri 2) whose window is drawn by Microsoft Edge WebView2; it replaces the old PowerShell window with the same four tabs (<strong>Voice</strong>, <strong>WoW</strong>, <strong>Health</strong>, <strong>Models</strong>) and the same look. Left-click the tray icon or the <strong>Koaxia TTS</strong> Start menu entry (<strong>Koaxia TTS</strong> folder) to open it; opening it also starts the TTS server if it is not running. In its window you can test any sentence live through the real Rust SAPI bridge (<code>Enter</code> to speak, <code>Up</code> arrow to recall your last line, <code>Esc</code> to stop), change your greeting name without admin prompts, copy <code>/sp</code> in one click, pick and download voice models, and inspect all 6 live Windows SAPI &amp; certificate trust checks.</p>
+        <p>Closing the window with <strong>X</strong> only hides it to the tray; Kafka keeps talking. Right-click the tray icon for the menu: <strong>Open Koaxia TTS</strong>, <strong>Test voice</strong>, <strong>Start TTS server</strong> (<strong>Restart TTS server</strong> while it runs), <strong>Free VRAM now</strong>, <strong>Check for updates</strong>, <strong>Run Kafka Doctor</strong>, <strong>Open logs folder</strong> and <strong>Quit Koaxia TTS</strong>. Quit exits the app <em>and</em> stops the TTS server and the model worker: nothing is left in Task Manager and the VRAM is freed. Until you open Koaxia TTS again nothing starts the TTS server, so WoW uses the backup voice. If WoW is running, the app asks before quitting (tick <strong>Don't ask again</strong> to skip that question next time).</p>
+      </div>
     </div>
 
     <div class="grid-2 stack">
-      <div class="card glass">
-        <h3>Updates, Built In</h3>
+      <div class="card">
+        <h3>Updates, built in</h3>
         <p>The app checks GitHub Releases at start, every 30 minutes while its window is visible, and when you ask (the download-arrow button at the top right, or <strong>Check for updates</strong> in the tray menu). A banner says <strong>Update ready</strong>, <strong>Up to date</strong> or <strong>Update check failed</strong>. The <strong>Channel: Alpha</strong> button in the update banner switches to Stable and back (Alpha includes pre-releases). <strong>Download update</strong> runs the one-line installer in its own window, and its installer closes the app first. <strong>&times;</strong> hides an update banner until you next check by hand.</p>
       </div>
-      <div class="card glass">
-        <h3>Clean Reinstall &amp; WebView2</h3>
+      <div class="card">
+        <h3>Clean reinstall &amp; WebView2</h3>
         <p>Every install and update first closes Koaxia TTS, then removes what earlier kits left (found by task name, process and shortcut name): the old PowerShell window and Python tray, the server, both scheduled tasks, old shortcuts, the voice's registration (made fresh) and the old code. It <strong>keeps</strong> your downloaded voice models, your name and settings, your <code>lexicon.txt</code> edits and the logs. The window needs the <strong>Microsoft Edge WebView2 Runtime</strong> (built into Windows 11 and most Windows 10 PCs); if it is missing the installer offers it. The voice in WoW works without it; <a href="https://go.microsoft.com/fwlink/p/?LinkId=2124703" target="_blank" rel="noopener">install the runtime</a> and open Koaxia TTS again.</p>
       </div>
     </div>
 
-    <div class="tier-list">
-      <div class="tier-row glass" data-tier="qwen">
-        <span class="status-pill glow">BLUE-VIOLET GLOW</span>
+    <div class="tier-list card">
+      <div class="tier-row" data-tier="qwen">
+        <span class="status-pill blue">Blue-violet glow</span>
         <div class="tier-body">
           <strong>Full Qwen3-TTS 1.7B warm &amp; online on GPU</strong>
           <p class="tier-quote" id="tierQuoteGreen">"Hi there, I've been waiting for you. This is the real Kafka using a bridge and not Piper, ready to use with World of Warcraft."</p>
         </div>
-        <span class="now-chip">LIVE NOW</span>
+        <span class="now-chip">Live now</span>
       </div>
-      <div class="tier-row glass" data-tier="piper">
-        <span class="status-pill amber">AMBER</span>
+      <div class="tier-row" data-tier="piper">
+        <span class="status-pill amber">Amber</span>
         <div class="tier-body">
           <strong>Kafka Piper CPU fallback active (the GPU voice warms up for 1 to 8 minutes after you log in)</strong>
           <p class="tier-quote" id="tierQuoteAmber">"Hi there, take your time, relax, and the TTS server will be on in about 2 minutes."</p>
         </div>
-        <span class="now-chip">LIVE NOW</span>
+        <span class="now-chip">Live now</span>
       </div>
-      <div class="tier-row glass" data-tier="backup">
-        <span class="status-pill red">RED</span>
+      <div class="tier-row" data-tier="backup">
+        <span class="status-pill red">Red</span>
         <div class="tier-body">
           <strong>Not working / server offline, or a WoW voice check failed</strong>
           <p class="tier-quote" id="tierQuoteRed">"Hi there, the TTS server is not running yet. It needs a quick start from the Kafka tray icon."</p>
         </div>
-        <span class="now-chip">LIVE NOW</span>
+        <span class="now-chip">Live now</span>
       </div>
     </div>
   </section>
@@ -1200,73 +1080,71 @@
   <!-- 04: LEXICON & DOCTOR -->
   <section class="panel" id="panel-tools" role="tabpanel" aria-labelledby="tab-tools" tabindex="0">
     <div class="sec-head">
-      <h2>Pronunciation Lexicon, WoW Simulator &amp; Kafka Doctor</h2>
-      <span class="sec-tag">OPERATOR TOOLS</span>
+      <h2>Pronunciation lexicon, WoW simulator &amp; Kafka Doctor</h2>
     </div>
     <div class="grid-2">
-      <div class="card glass">
-        <h3>Live Pronunciation Lexicon</h3>
+      <div class="card">
+        <h3>Live pronunciation lexicon</h3>
         <p>Edit <code>lexicon.txt</code> (Notepad as admin) to fix guild names or shorthand (<code>&lt;YourName&gt; = &lt;how it sounds&gt;</code>, <code>gg = good game</code>, <code>brb = be right back</code>). Re-reads automatically on the very next chat line.</p>
         <div class="cmd">
           <code class="cmd-text">C:\Program Files\Koaxia TTS\server\lexicon.txt</code>
-          <button class="btn btn-accent" type="button" data-copy="C:\Program Files\Koaxia TTS\server\lexicon.txt" aria-label="Copy the lexicon file path">COPY</button>
+          <button class="btn btn-ghost btn-sm" type="button" data-copy="C:\Program Files\Koaxia TTS\server\lexicon.txt" aria-label="Copy the lexicon file path"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy</span></button>
         </div>
       </div>
-      <div class="card glass">
-        <h3>Kafka Doctor &amp; Logs</h3>
+      <div class="card">
+        <h3>Kafka Doctor &amp; logs</h3>
         <p>Right-click Kafka's tray icon &rarr; <strong>Run Kafka Doctor</strong> to verify SAPI registration, Authenticode trust, the leftover Wine registry key that hides every Windows voice from WoW, GPU/PyTorch, and write <code>KafkaDoctor.txt</code> on Desktop. The logs (<code>app.log</code>, <code>server.log</code>, <code>qwen.log</code>, <code>bridge.log</code>, <code>start.log</code>) are in:</p>
         <div class="cmd">
           <code class="cmd-text">%LOCALAPPDATA%\KafkaTTS</code>
-          <button class="btn btn-accent" type="button" data-copy="%LOCALAPPDATA%\KafkaTTS" aria-label="Copy the KafkaTTS folder path">COPY</button>
+          <button class="btn btn-ghost btn-sm" type="button" data-copy="%LOCALAPPDATA%\KafkaTTS" aria-label="Copy the KafkaTTS folder path"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy</span></button>
         </div>
       </div>
     </div>
-    <p>To check what WoW does with the voice without the game, open Koaxia TTS &rarr; <strong>Health</strong> &rarr; <strong>Simulate WoW</strong>. Or paste this into PowerShell:</p>
-    <div class="cmd glass">
+    <p class="aside">To check what WoW does with the voice without the game, open Koaxia TTS &rarr; <strong>Health</strong> &rarr; <strong>Simulate WoW</strong>. Or paste this into PowerShell:</p>
+    <div class="cmd">
       <span class="cmd-label">WoW simulator</span>
       <code class="cmd-text">powershell -ExecutionPolicy Bypass -File "C:\Program Files\Koaxia TTS\simulate-wow.ps1"</code>
-      <button class="btn btn-accent" type="button" data-copy="powershell -ExecutionPolicy Bypass -File &quot;C:\Program Files\Koaxia TTS\simulate-wow.ps1&quot;">COPY SIMULATOR CMD</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-copy="powershell -ExecutionPolicy Bypass -File &quot;C:\Program Files\Koaxia TTS\simulate-wow.ps1&quot;"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy simulator cmd</span></button>
     </div>
   </section>
 
   <!-- 05: MODELS & MEMORY -->
   <section class="panel" id="panel-models" role="tabpanel" aria-labelledby="tab-models" tabindex="0">
     <div class="sec-head">
-      <h2>Models Tab: Find More Voices, Memory &amp; Stability</h2>
-      <span class="sec-tag">VOICE MODELS &amp; VRAM</span>
+      <h2>Models tab: find more voices, memory &amp; stability</h2>
     </div>
     <div class="grid-2">
-      <div class="card glass">
-        <h3>Find More Voices (Hugging Face)</h3>
+      <div class="card">
+        <h3>Find more voices (Hugging Face)</h3>
         <p>Open Koaxia TTS &rarr; <strong>Models</strong> &rarr; <strong>Find more voices</strong> to search Hugging Face for text-to-speech models. The panel shows your GPU, VRAM, CPU and RAM, and gives every result a fit badge: <strong>Runs great</strong>, <strong>Runs</strong>, <strong>Too big</strong> or <strong>Needs login</strong>. Downloads show their progress and can be cancelled at any time.</p>
       </div>
-      <div class="card glass">
-        <h3>What Can Be Used</h3>
+      <div class="card">
+        <h3>What can be used</h3>
         <p>Only models the engine can run can be switched on: <strong>Qwen3-TTS</strong> and <strong>LuxTTS</strong> today. Everything else is <strong>download only</strong>. Gated repositories need a Hugging Face login first. Every voice clones Kafka from the same reference clip (<code>refs/kafka_ref_clean.wav</code>), so a model that cannot clone a voice is no use here.</p>
       </div>
     </div>
 
     <div class="grid-2 stack">
-      <div class="card glass">
-        <h3>Memory: One Model at a Time</h3>
+      <div class="card">
+        <h3>Memory: one model at a time</h3>
         <p>Only one voice model is loaded at a time; switching models frees the old one completely. <strong>Free VRAM now</strong> ends the model&rsquo;s process at once (handy before a raid), so its VRAM and RAM go back to zero, and <strong>Unload when idle</strong> (Never, 5, 10 or 30 min) does the same for you (default <strong>10 min</strong> for Qwen3-TTS on a GPU, <strong>Never</strong> for LuxTTS). While a model reloads, Kafka's Piper voice says the line, so nothing goes silent.</p>
       </div>
-      <div class="card glass">
-        <h3>Voice Stability</h3>
+      <div class="card">
+        <h3>Voice stability</h3>
         <p>Pick how alike Kafka sounds from line to line: <strong>Steady</strong> (the same delivery every time), <strong>Balanced</strong> (the default) or <strong>Expressive</strong> (more variety and emotion). Qwen3-TTS 1.7B and 0.6B read the reference clip a little differently, so each model has its own colour.</p>
       </div>
     </div>
 
-    <div class="tier-list">
-      <div class="tier-row glass"><span class="status-pill">0 GB</span><div class="tier-body"><strong>Rust SAPI bridge &middot; Kafka Piper (CPU)</strong><p>No video memory at all.</p></div></div>
-      <div class="tier-row glass"><span class="status-pill">~0.5 GB</span><div class="tier-body"><strong>LuxTTS Turbo</strong><p>Fastest neural voice, kindest to WoW on small cards.</p></div></div>
-      <div class="tier-row glass"><span class="status-pill">~2.2 GB</span><div class="tier-body"><strong>Qwen3-TTS 0.6B</strong><p>The Qwen voice at about half the memory, for 8 GB cards.</p></div></div>
-      <div class="tier-row glass"><span class="status-pill">~4.2 GB</span><div class="tier-body"><strong>Qwen3-TTS 1.7B</strong><p>The richest Kafka (bundled default). A bare CUDA context already takes 400&ndash;500 MB of these figures.</p></div></div>
+    <div class="tier-list sizes card">
+      <div class="tier-row"><span class="status-pill size">0 GB</span><div class="tier-body"><strong>Rust SAPI bridge &middot; Kafka Piper (CPU)</strong><p>No video memory at all.</p></div></div>
+      <div class="tier-row"><span class="status-pill size">~0.5 GB</span><div class="tier-body"><strong>LuxTTS Turbo</strong><p>Fastest neural voice, kindest to WoW on small cards.</p></div></div>
+      <div class="tier-row"><span class="status-pill size">~2.2 GB</span><div class="tier-body"><strong>Qwen3-TTS 0.6B</strong><p>The Qwen voice at about half the memory, for 8 GB cards.</p></div></div>
+      <div class="tier-row"><span class="status-pill size">~4.2 GB</span><div class="tier-body"><strong>Qwen3-TTS 1.7B</strong><p>The richest Kafka (bundled default). A bare CUDA context already takes 400&ndash;500 MB of these figures.</p></div></div>
     </div>
   </section>
 
   <footer>
-    <span>KOAXIA TTS &middot; ALPHA &middot; BY TJX &middot; QWEN3-TTS + PIPER CPU FALLBACK</span>
+    <span>Koaxia TTS &middot; Alpha &middot; by TJX &middot; Qwen3-TTS + Piper CPU fallback</span>
     <span><a href="https://github.com/T-J-X/True-Kafka-TTS" target="_blank" rel="noopener">https://github.com/T-J-X/True-Kafka-TTS</a></span>
   </footer>
 
@@ -1297,19 +1175,17 @@
     liveRegion.textContent = message + (liveFlip ? '' : '\u00A0');   // always a change, so a repeat is read again
   }
 
-  /* ---- ambient FX toggle (remembered; starts off under reduced motion) ---- */
+  /* ---- the motion switch (remembered; starts off under reduced motion) ---- */
   var FX_KEY = 'kafka_guide_fx';
   var motionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
   var fxBtn = $('fxBtn');
   var fxOn = false;
-  var fxWatchers = [];
   function prefersReduced() { return !!(motionQuery && motionQuery.matches); }
   function setFx(on) {
     fxOn = !!on;
     body.classList.toggle('fx-on', fxOn);
-    fxBtn.textContent = 'AMBIENT FX: ' + (fxOn ? 'ON' : 'OFF');
+    fxBtn.textContent = 'Motion: ' + (fxOn ? 'on' : 'off');
     fxBtn.setAttribute('aria-pressed', fxOn ? 'true' : 'false');
-    fxWatchers.forEach(function (fn) { fn(fxOn); });
   }
   fxBtn.addEventListener('click', function () {
     setFx(!fxOn);
@@ -1321,48 +1197,174 @@
     else if (motionQuery.addListener) motionQuery.addListener(onMotionChange);
   }
 
-  /* ---- scenes: one illustration per section, loaded when first needed ---- */
+  /* ---- Kafka's threads: the app's own layouts (app/ui/heroes/<scene>.json), packed as numbers in art pixels.
+     A thread is [rings, motion, front, ...]. rings: [cx, cy, rx, ry, tilt], one for a ring, the stations of a
+     climbing helix otherwise. motion: seconds for one round, direction, the light's share of the thread, width,
+     where the light rests. front: the stretches in front of her, as pairs of shares of the way round. Then a
+     ring's outline in thousandths of its radius, or a helix's turns and its number of lights. ---- */
+  var THREADS = {
+    wow: [[[[1411,699.9,426.4,70,-6]],[12,1,0.34,4.4,0.2],[0,0.4986],[995,992,992,996,1004,1019,1038,1061,1087,1112,1136,1155,1168,1174,1171,1161,1145,1123,1097,1070,1044,1019,997,978,962,948,936,925,914,904,893,884,875,869,867,869,875,886,900,918,937,955,972,985,994,999,1000,998]],[[[1378,470.8,378,61.3,-2]],[15,-1,0.28,4,0.3],[0.0056,0.1444,0.2611,0.3556,0.3958,0.5556,0.5917,0.6056],[1043,1050,1058,1069,1079,1087,1093,1096,1095,1091,1085,1077,1071,1067,1066,1069,1075,1083,1091,1097,1098,1092,1078,1055,1023,984,940,896,854,818,791,780,780,780,800,829,863,899,935,966,992,1012,1025,1032,1035,1036,1037,1039]],[[[1082,420,39.8,12.1,0.5]],[7,1,0.5,2.8,0.4],[0,0.5,0.9972,1],[]]],
+    bridge: [[[[1389,438.7,276.6,45.5,-3]],[14,1,0.32,4.4,0.2],[0.1681,0.4972],[1085,1109,1120,1120,1109,1092,1071,1052,1036,1027,1026,1034,1048,1067,1088,1107,1121,1129,1129,1121,1106,1086,1064,1043,1023,1008,997,990,985,981,975,966,951,930,903,874,843,816,795,783,784,798,825,862,908,957,1006,1050]],[[[1355,299.8,209,36.8,2]],[18,-1,0.26,3.6,0.3],[0.0056,0.5236],[910,943,973,996,1013,1022,1027,1030,1034,1041,1053,1070,1092,1115,1137,1152,1157,1150,1129,1094,1048,994,940,891,852,829,825,841,876,924,981,1039,1092,1133,1157,1162,1146,1112,1065,1010,954,903,863,837,826,832,850,878]],[[[1478,292,38,11,-20]],[9,-1,0.45,2.6,0.4],[0,0.5],[]]],
+    certs: [[[[1353.9,571.9,321.3,52.2,8]],[13,1,0.32,4.4,0.2],[0.0458,0.1278,0.1861,0.3194,0.3264,0.3542,0.4014,0.5486],[793,780,780,780,780,797,841,900,971,1052,1138,1226,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1194,1091,989,893,809,780,780,780,780,780,780,780,803,856,908,953,988,1012,1022,1019,1003,977,943,905,864,826]],[[[1434.7,412,183.2,31.7,-4]],[17,-1,0.26,3.6,0.3],[0.0014,0.0944,0.2111,0.4903],[1053,1111,1164,1211,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1227,1200,1176,1155,1138,1122,1106,1088,1066,1037,999,953,898,836,780,780,780,780,780,780,780,780,780,780,780,780,780,780,852,922,990]],[[[1605,445,70,20,-80]],[9,1,0.45,2.8,0.4],[0,0.5],[]],[[[1191.9,319.2,38.5,9.2,9.6]],[6,-1,0.5,2.6,0.5],[0,0.4958,0.9889,1],[]]],
+    tools: [[[[1488.9,657.7,310.9,54.5,4]],[14,1,0.32,4.4,0.2],[0.0042,0.1306,0.1917,0.6167],[780,798,828,853,875,894,913,935,963,1003,1054,1117,1191,1250,1250,1250,1250,1250,1250,1250,1250,1250,1250,1239,1138,1042,959,894,850,827,824,835,856,878,896,906,903,888,861,827,789,780,780,780,780,780,780,780]],[[[1445,480.2,271.4,46.2,-1]],[18,-1,0.26,3.6,0.3],[0,0.1236,0.1861,0.325,0.3958,0.4986],[1014,1022,1030,1039,1047,1055,1062,1067,1070,1069,1066,1059,1049,1038,1026,1013,1003,995,990,989,991,997,1004,1011,1018,1022,1024,1021,1014,1004,991,975,960,945,933,924,918,917,920,927,936,946,957,969,979,989,998,1006]],[[[1290,378,50,15,10]],[9,-1,0.45,2.8,0.4],[0,0.5],[]]],
+    models: [[[[1397.1,625,298.3,50.7,5],[1403.4,605,298.3,50.7,5],[1407.7,585,293.9,50,5],[1411.1,565,288,49,5],[1413.2,545,283.2,48.1,5],[1417.8,525,278.7,47.4,5],[1422.3,505,274.2,46.6,5],[1424,485,271.8,46.2,5],[1425.1,465,272.9,46.4,5],[1427.4,445,268.9,45.7,4.7],[1429.2,425,256.4,43.6,3.2],[1430.3,405,238.7,40.6,3.2],[1431,385,220.8,37.5,4.4],[1431.1,365,203.9,34.7,4.3],[1431.4,345,188.4,32,4.2],[1432.8,325,178.9,30.4,4.4],[1437.4,305,177.1,30.1,4.9],[1439.6,285,177.4,30.2,5]],[12,1,0.3,4.2,0.35],[0,0.1741,0.3759,0.4292,0.4384,0.5097,0.6611,0.7046,0.7116,0.763,0.7755,0.8338],3,2]]
+  };
+  var TAU = Math.PI * 2;
+  function outlineAt(outline, angle) {
+    if (!outline.length) return 1;
+    var f = ((angle / TAU) % 1) * outline.length;
+    var i = Math.floor(f) % outline.length;
+    var k = f - Math.floor(f);
+    return (outline[i] * (1 - k) + outline[(i + 1) % outline.length] * k) / 1000;
+  }
+  function ringAt(rings, share) {
+    if (rings.length === 1) return rings[0];
+    var f = Math.min(Math.max(share, 0), 1) * (rings.length - 1);
+    var i = Math.min(Math.floor(f), rings.length - 2);
+    return rings[i].map(function (value, q) { return value * (1 - f + i) + rings[i + 1][q] * (f - i); });
+  }
+  /* The points of a thread, with one exactly at every change between behind her and in front of her:
+     [x, y, share of the way round, length so far]. */
+  function threadPoints(thread) {
+    var helix = thread[0].length > 1;
+    var turns = helix ? thread[3] : 1;
+    var count = Math.ceil(150 * turns);
+    var shares = thread[2].slice();
+    for (var i = 0; i <= count; i++) shares.push(i / count);
+    shares.sort(function (a, b) { return a - b; });
+    var length = 0;
+    var last = null;
+    return shares.filter(function (s, n) { return !n || s > shares[n - 1]; }).map(function (share) {
+      var angle = share * TAU * turns;
+      var ring = ringAt(thread[0], share);
+      var reach = helix ? 1 : outlineAt(thread[3], angle);
+      var dx = reach * ring[2] * Math.cos(angle);
+      var dy = reach * ring[3] * Math.sin(angle);
+      var tilt = ring[4] * Math.PI / 180;
+      var x = ring[0] + dx * Math.cos(tilt) - dy * Math.sin(tilt);
+      var y = ring[1] + dx * Math.sin(tilt) + dy * Math.cos(tilt);
+      if (last) length += Math.hypot(x - last[0], y - last[1]);
+      last = [x, y, share, length];
+      return last;
+    });
+  }
+  function isFront(front, share) {
+    for (var i = 0; i < front.length; i += 2) if (front[i] <= share && share < front[i + 1]) return true;
+    return false;
+  }
+  function pathData(points) {
+    return 'M' + points.map(function (p) { return p[0].toFixed(1) + ' ' + p[1].toFixed(1); }).join('L');
+  }
+  /* One scene's threads as markup: [behind her, in front of her]. Behind her they are thinner and softer. */
+  function threadMarkup(threads, ink) {
+    var back = '';
+    var front = '';
+    threads.forEach(function (thread) {
+      var points = threadPoints(thread);
+      var length = points[points.length - 1][3];
+      var motion = thread[1];
+      var width = motion[3];
+      var lights = thread[0].length > 1 ? thread[4] : 1;
+      var tail = Math.max(70, motion[2] * length * 0.55);
+      // A helix has two ends: its lights run off one and come in at the other.
+      var lap = (length + (lights > 1 ? tail : 0)) / lights;
+      // a crisp head and a tail that fades in three steps: [length, distance behind the head, brightness, colour]
+      var parts = [[14, 0, 1, '#FFFFFF'], [tail * 0.25, 14, 0.62, '#E9DDFF'], [tail * 0.3, 14 + tail * 0.25, 0.32, '#D9CCFF'], [tail * 0.45, 14 + tail * 0.55, 0.13, '#D9CCFF']];
+      function light(d, start, w, strength) {
+        return parts.map(function (part) {
+          var head = motion[4] * lap;
+          var from = start - head + (motion[1] > 0 ? part[0] + part[1] : -part[1]);
+          return '<path class="light" d="' + d + '" stroke="' + part[3] + '" stroke-width="' + w.toFixed(1) + '" opacity="' + (part[2] * strength).toFixed(2) +
+            '" stroke-dasharray="' + part[0].toFixed(1) + ' ' + (lap - part[0]).toFixed(1) + '" stroke-dashoffset="' + from.toFixed(1) +
+            '" style="--t:' + motion[0] / lights + 's;--a:' + from.toFixed(1) + ';--b:' + (from - motion[1] * lap).toFixed(1) + '"/>';
+        }).join('');
+      }
+      var runs = [];
+      for (var i = 1; i < points.length; i++) {
+        var near = isFront(thread[2], (points[i - 1][2] + points[i][2]) / 2);
+        var run = runs[runs.length - 1];
+        if (run && run.near === near) run.points.push(points[i]);
+        else runs.push({ near: near, points: [points[i - 1], points[i]] });
+      }
+      runs.forEach(function (run) {
+        var d = pathData(run.points);
+        var w = run.near ? width : width * 0.7;
+        var glow = run.near ? [[w * 5.5, 0.09], [w * 2.8, 0.22], [w, 1]] : [[w * 3, 0.08], [w, 0.5]];
+        var line = glow.map(function (g) {
+          return '<path d="' + d + '" stroke="url(#' + ink + ')" stroke-width="' + g[0].toFixed(1) + '" opacity="' + g[1] + '"/>';
+        }).join('');
+        if (run.near) front += line + light(d, run.points[0][3], width * 0.9, 1);
+        else back += line;
+      });
+      // Behind her the light runs the whole way round: where it crosses in front, the near one covers it.
+      back += light(pathData(points), 0, width * 0.6, 0.5);
+    });
+    return [back, front];
+  }
+
+  /* ---- scenes: one picture per section, built when first needed. scrim: where the shade under the words ends,
+     40 px before her outline at face height (in the app's 1200 px window). ---- */
   var SCENES = {
-    wow:     { label: 'WoW Setup',           src: 'assets/kafka_hero_lace_finger.jpg' },
-    bridge:  { label: 'Rust SAPI Bridge',    src: 'assets/kafka_hero_lace_walk.jpg' },
-    certs:   { label: 'Signed Certs & Tray', src: 'assets/kafka_hero_lace_mic.jpg' },
-    tools:   { label: 'Lexicon & Doctor',    src: 'assets/kafka_hero_lace_exam.jpg' },
-    models:  { label: 'Models & Memory',     src: 'assets/kafka_hero_lace_runway.jpg' },
-    classic: { label: 'Classic',             src: 'assets/kafka_hero.png' }
+    wow:    { label: 'WoW setup',           art: 'finger', scrim: 610 },
+    bridge: { label: 'Rust SAPI bridge',    art: 'walk',   scrim: 614 },
+    certs:  { label: 'Signed certs & tray', art: 'mic',    scrim: 708 },
+    tools:  { label: 'Lexicon & Doctor',    art: 'exam',   scrim: 807 },
+    models: { label: 'Models & memory',     art: 'runway', scrim: 835 }
   };
   var heroArt = $('heroArt');
   var sceneLabel = $('sceneLabel');
   var sceneDots = all('.scene-dot');
   var ambientLayers = all('.ambient-art');
   var ambientIndex = 0;
-  var sceneKey = 'wow';
+  var sceneKey = null;
   var sceneToken = 0;
   var scenePrevTimer = 0;
 
-  all('.scene', heroArt).forEach(function (img) { SCENES[img.getAttribute('data-scene')].img = img; });
-
+  function sceneFile(key, part) { return 'assets/kafka_hero_lace_' + SCENES[key].art + part; }
+  function picture(cls, inner) {
+    return '<svg class="' + cls + '" viewBox="0 0 1920 1080" preserveAspectRatio="xMaxYMin slice" focusable="false">' + inner + '</svg>';
+  }
+  /* The shade's falloff: a long ease with no visible edge ([place, strength] in percent). */
+  var EASE = [[0, 100], [8, 94.5], [15, 88.3], [22, 81.5], [29, 74.3], [35, 66.7], [41, 58.9], [46, 50.9], [52, 42.9], [57, 34.8], [63, 26.9], [69, 19.3], [75, 12.1], [83, 5.9], [91, 1.5], [100, 0]];
+  function buildScene(key) {
+    var scene = SCENES[key];
+    var end = scene.scrim * 1.6;
+    var start = Math.min(640, scene.scrim - 140) * 1.6;
+    var image = function (file, more) { return '<image href="' + file + '" width="1920" height="1080" preserveAspectRatio="none"' + (more || '') + '/>'; };
+    var stops = EASE.map(function (e) { return '<stop offset="' + e[0] + '%" stop-color="#0A0816" stop-opacity="' + (e[1] * 0.009).toFixed(3) + '"/>'; }).join('');
+    var ink = 'ink-' + key;
+    var threads = threadMarkup(THREADS[key], ink);
+    var el = doc.createElement('div');
+    el.className = 'scene';
+    el.setAttribute('data-scene', key);
+    el.innerHTML =
+      picture('plate', '<defs><linearGradient id="shade-' + key + '" gradientUnits="userSpaceOnUse" x1="' + start + '" x2="' + end + '" y1="0" y2="0">' + stops + '</linearGradient></defs>' +
+        image(sceneFile(key, '_clean.jpg')) + '<rect class="scrim" width="1920" height="1080" fill="url(#shade-' + key + ')"/>') +
+      '<div class="edge"></div>' +
+      picture('behind', '<defs><linearGradient id="' + ink + '" gradientUnits="userSpaceOnUse" x1="950" x2="1900" y1="0" y2="0">' +
+        '<stop offset="0" stop-color="#FF5FB4"/><stop offset="0.55" stop-color="#B48CFF"/><stop offset="1" stop-color="#4FC3FF"/></linearGradient></defs>' + threads[0]) +
+      picture('her', '<defs><mask id="mask-' + key + '" maskUnits="userSpaceOnUse" x="0" y="0" width="1920" height="1080">' + image(sceneFile(key, '_mask.png')) + '</mask></defs>' +
+        image(sceneFile(key, '.jpg'), ' mask="url(#mask-' + key + ')"')) +
+      picture('before', threads[1]);
+    return el;
+  }
+  function loadImage(src) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      img.onload = function () { resolve(img); };
+      img.onerror = function () { reject(new Error('scene image missing: ' + src)); };
+      img.src = src;
+    });
+  }
   function loadScene(key) {
     var scene = SCENES[key];
-    if (scene.ready) return scene.ready;
-    var img = scene.img;
-    if (!img) {
-      img = doc.createElement('img');
-      img.className = 'scene';
-      img.alt = '';
-      img.decoding = 'async';
-      img.setAttribute('data-scene', key);
-      scene.img = img;
+    if (!scene.ready) {
+      scene.ready = Promise.all(['_clean.jpg', '_mask.png', '.jpg'].map(function (part) { return loadImage(sceneFile(key, part)); })).then(function (images) {
+        scene.images = images;   // kept, so the pictures stay decoded for the drawing
+        scene.el = buildScene(key);
+        return scene.el;
+      });
     }
-    scene.ready = new Promise(function (resolve, reject) {
-      function settle() { if (img.naturalWidth) resolve(img); else reject(new Error('scene image missing: ' + scene.src)); }
-      if (img.getAttribute('src') && img.complete) { settle(); return; }
-      img.addEventListener('load', settle, { once: true });
-      img.addEventListener('error', settle, { once: true });
-      if (!img.getAttribute('src')) {
-        img.src = scene.src;
-        heroArt.insertBefore(img, heroArt.firstChild);
-      }
-    });
     return scene.ready;
   }
 
@@ -1370,50 +1372,50 @@
     sceneDots.forEach(function (dot) {
       dot.setAttribute('aria-pressed', dot.getAttribute('data-scene') === key ? 'true' : 'false');
     });
-    setText(sceneLabel, SCENES[key].label.toUpperCase());
+    setText(sceneLabel, SCENES[key].label);
   }
 
   function setAmbient(src) {
     var next = ambientLayers[ambientIndex = 1 - ambientIndex];
     var prev = ambientLayers[1 - ambientIndex];
-    if (!next) return;
     next.style.backgroundImage = 'url("' + src + '")';
     next.classList.add('is-on');
-    if (prev) prev.classList.remove('is-on');
+    prev.classList.remove('is-on');
   }
 
   function showScene(key) {
     if (!SCENES[key]) return;
     var token = ++sceneToken;
     markScene(key);
-    loadScene(key).then(function (img) {
+    loadScene(key).then(function (el) {
       if (token !== sceneToken || key === sceneKey) return;
-      var prev = SCENES[sceneKey].img;
+      var prev = sceneKey && SCENES[sceneKey].el;
+      // Only the open scene and the one it fades over are in the page: nothing hidden is drawn or moved.
       Object.keys(SCENES).forEach(function (k) {
-        var other = SCENES[k].img;
-        if (other && other !== img && other !== prev) other.classList.remove('is-active', 'is-prev');
+        var other = SCENES[k].el;
+        if (other && other !== el && other !== prev && other.parentNode) heroArt.removeChild(other);
       });
-      prev.classList.remove('is-active');
-      prev.classList.add('is-prev');
-      img.classList.remove('is-prev');
-      img.classList.add('is-active');
+      if (prev) { prev.classList.remove('is-active'); prev.classList.add('is-prev'); }
+      el.classList.remove('is-prev', 'is-active');
+      heroArt.appendChild(el);
+      void el.offsetWidth;   // the fade starts from the scene's first, invisible frame
+      el.classList.add('is-active');
       sceneKey = key;
       window.clearTimeout(scenePrevTimer);
-      scenePrevTimer = window.setTimeout(function () { prev.classList.remove('is-prev'); }, 780);
-      setAmbient(SCENES[key].src);
+      if (prev) scenePrevTimer = window.setTimeout(function () { prev.classList.remove('is-prev'); if (prev.parentNode) heroArt.removeChild(prev); }, 400);
+      setAmbient(sceneFile(key, '_clean.jpg'));
     }, function () {
-      // The image is not in this install: keep the scene that is showing.
+      // The picture is not in this install: keep the scene that is showing.
       sceneDots.forEach(function (dot) { if (dot.getAttribute('data-scene') === key) dot.disabled = true; });
-      if (token === sceneToken) markScene(sceneKey);
+      if (token === sceneToken && sceneKey) markScene(sceneKey);
     });
   }
 
   sceneDots.forEach(function (dot) {
     dot.addEventListener('click', function () { showScene(dot.getAttribute('data-scene')); });
   });
-  loadScene(sceneKey).then(function () { setAmbient(SCENES[sceneKey].src); }, function () {});
 
-  /* ---- sections as tabs: roving focus, hash deep links, Expand All ---- */
+  /* ---- sections as tabs: roving focus, hash deep links, Show all ---- */
   var TAB_IDS = ['wow', 'bridge', 'certs', 'tools', 'models'];
   var tabbar = $('sections');
   var allBtn = $('allBtn');
@@ -1443,7 +1445,7 @@
   function setShowAll(on) {
     showAll = !!on;
     body.classList.toggle('show-all', showAll);
-    allBtn.textContent = showAll ? 'Tabbed View' : 'Expand All';
+    allBtn.textContent = showAll ? 'Tabbed view' : 'Show all';
     allBtn.setAttribute('aria-pressed', showAll ? 'true' : 'false');
     syncPanels();
   }
@@ -1509,15 +1511,16 @@
     return Promise.resolve(legacyCopy(text));
   }
   all('[data-copy]').forEach(function (btn) {
-    var label = btn.textContent;
+    var word = btn.querySelector('.btn-text');
+    var label = word.textContent;
     var timer = 0;
     btn.addEventListener('click', function () {
       copyText(btn.getAttribute('data-copy')).then(function (ok) {
         if (!btn.style.minWidth) btn.style.minWidth = btn.offsetWidth + 'px';
-        btn.textContent = ok ? 'COPIED' : 'PRESS CTRL+C';
+        word.textContent = ok ? 'Copied' : 'Press Ctrl+C';
         announce(ok ? 'Copied' : 'Copy failed. Select the text and press Control C.');
         window.clearTimeout(timer);
-        timer = window.setTimeout(function () { btn.textContent = label; }, 1500);
+        timer = window.setTimeout(function () { word.textContent = label; }, 1500);
       });
     });
   });
@@ -1543,11 +1546,9 @@
 
   /* ---- live status: GET /health every 3 s (the only request this page makes) ---- */
   var HEALTH_URL = 'http://127.0.0.1:41729/health';
-  var ring = $('avatarRing');
   var pill = $('statusPill');
   var statusTitle = $('statusTitle');
   var statusQuote = $('statusQuote');
-  var eq = $('eqBars');
   var etaTrack = $('etaTrack');
   var etaFill = $('etaFill');
   var heroChip = $('heroChip');
@@ -1567,11 +1568,9 @@
     setText(routeText, ROUTES[tier] || 'Checking which tier is speaking right now...');
     tierRows.forEach(function (row) { row.classList.toggle('is-live', row.getAttribute('data-tier') === tier); });
   }
-  function setState(colour, pillText, live, tier) {
-    ring.className = 'avatar-ring' + (colour ? ' ' + colour : '');
+  function setState(colour, pillText, tier) {
     pill.className = 'status-pill' + (colour ? ' ' + colour : '');
     setText(pill, pillText);
-    eq.className = live ? 'eq live' : 'eq';
     heroChip.setAttribute('data-state', colour || '');
     setLiveTier(tier);
   }
@@ -1583,15 +1582,16 @@
     setText($('mQwen'), counts.qwen != null ? counts.qwen : (h.lines || 0));
     setText($('mPiper'), counts.piper != null ? counts.piper : 0);
     setText($('mSpeed'), h.speed ? (Number(h.speed).toFixed(1) + 'x') : '--');
-    setText($('mVoice'), (h.voice || (h.state === 'ready' ? 'qwen' : 'none')).toUpperCase());
+    var voice = String(h.voice || (h.state === 'ready' ? 'qwen' : 'none'));
+    setText($('mVoice'), voice.charAt(0).toUpperCase() + voice.slice(1));
 
     if (h.state === 'ready' || h.state === 'idle') {
-      setState('green', 'ONLINE \u00B7 GPU', true, 'qwen');
+      setState('blue', 'Online \u00B7 GPU', 'qwen');
       setText(statusTitle, 'Qwen3-TTS 1.7B warm & ready (' + (h.backend || 'qwen3-tts') + ')');
       setText(statusQuote, '"Hi ' + who + ', I\'ve been waiting for you. This is the real Kafka using a bridge and not Piper, ready to use with World of Warcraft."');
       hideEta();
     } else if (h.state === 'loading') {
-      setState('amber', 'WARMING \u00B7 PIPER', true, 'piper');
+      setState('amber', 'Warming \u00B7 Piper', 'piper');
       var eta = 'a few minutes';
       if (h.last_load_s && h.loading_s != null) {
         var left = Number(h.last_load_s) - Number(h.loading_s);
@@ -1611,7 +1611,7 @@
       setText(statusQuote, '"Hi ' + who + ', take your time, relax, and the TTS server will be on in ' + eta + '."');
     } else {
       var piperUp = h.voice === 'piper';
-      setState(piperUp ? 'amber' : 'red', piperUp ? 'PIPER BACKUP' : 'ERROR', piperUp, piperUp ? 'piper' : 'backup');
+      setState(piperUp ? 'amber' : 'red', piperUp ? 'Piper backup' : 'Error', piperUp ? 'piper' : 'backup');
       setText(statusTitle, String(h.error || 'Voice model could not load'));
       setText(statusQuote, '"Hi ' + who + ', the TTS server is not running yet. It needs a check with Kafka Doctor because the voice model could not load on the graphics card."');
       hideEta();
@@ -1619,11 +1619,11 @@
   }
   function renderOffline() {
     var who = guidePlayerName || 'there';
-    setState('red', 'OFFLINE', false, 'backup');
+    setState('red', 'Offline', 'backup');
     setText(statusTitle, 'TTS server not running yet (open Koaxia TTS, or right-click its tray icon -> Start TTS server)');
     setText(statusQuote, '"Hi ' + who + ', the TTS server is not running yet. It needs a quick start from the Kafka tray icon or a check with Kafka Doctor."');
     hideEta();
-    setText($('mVoice'), 'BACKUP');
+    setText($('mVoice'), 'Backup');
     setText($('mSpeed'), '--');
   }
   function renderLast() {
@@ -1672,7 +1672,6 @@
     var s = Math.max(0, Math.floor(seconds));
     return Math.floor(s / 60) + ':' + (s % 60 < 10 ? '0' : '') + (s % 60);
   }
-  function mix(a, b, t) { return Math.round(a + (b - a) * t); }
   function buildWave(btn, index) {
     var ns = 'http://www.w3.org/2000/svg';
     var peaks = CLIPS[index].peaks;
@@ -1684,15 +1683,12 @@
     svg.setAttribute('focusable', 'false');
     peaks.forEach(function (peak, i) {
       var h = Math.max(2, Math.round(peak / 99 * height * 10) / 10);
-      var t = i / (peaks.length - 1);
       var rect = doc.createElementNS(ns, 'rect');
       rect.setAttribute('x', String(i * 3));
       rect.setAttribute('y', String((height - h) / 2));
       rect.setAttribute('width', '2');
       rect.setAttribute('height', String(h));
       rect.setAttribute('rx', '1');
-      // cyan -> violet across the clip, the same ramp as Kafka's threads
-      rect.style.setProperty('--c', 'rgb(' + mix(62, 192, t) + ',' + mix(230, 132, t) + ',' + mix(255, 252, t) + ')');
       svg.appendChild(rect);
       bars.push(rect);
     });
@@ -1789,162 +1785,25 @@
   });
   audio.addEventListener('error', function () { failClip(activeClip); });
 
-  /* ---- Kafka's threads + pointer parallax (one requestAnimationFrame loop) ---- */
-  var hero = $('hero');
-  var canvas = $('threads');
-  var ctx = canvas.getContext ? canvas.getContext('2d') : null;
-  var STRANDS = [   // start, two control points, end (fractions of the scene), then how it moves
-    { p: [-0.04, 0.74, 0.30, 0.50, 0.62, 1.00, 1.04, 0.58], sway: 0.070, speed: 0.21, phase: 0.0, ink: 0, bead: 0.075 },
-    { p: [-0.04, 0.93, 0.28, 1.06, 0.66, 0.48, 1.04, 0.80], sway: 0.060, speed: 0.17, phase: 1.9, ink: 1, bead: 0.058 },
-    { p: [-0.04, 0.60, 0.36, 0.90, 0.70, 0.58, 1.04, 0.93], sway: 0.075, speed: 0.14, phase: 3.4, ink: 1, bead: 0.066 },
-    { p: [ 0.08, 1.06, 0.40, 0.66, 0.72, 1.00, 1.04, 0.67], sway: 0.060, speed: 0.19, phase: 5.1, ink: 0, bead: 0.085 },
-    { p: [ 0.38, 1.06, 0.60, 0.86, 0.84, 0.58, 1.04, 0.52], sway: 0.050, speed: 0.12, phase: 2.6, ink: 0, bead: 0.050 }
-  ];
-  var view = { w: 0, h: 0, dpr: 1, inks: [] };
-  var pointer = { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5, cx: 0.5, cy: 0.5, tcx: 0.5, tcy: 0.5, on: 0, target: 0 };
-  var heroVisible = true;
-  var threadFrame = 0;
-  var threadLast = 0;
-  var threadClock = 0;
-  var parallaxX = '';
-  var parallaxY = '';
+  /* ---- the TJX mark's glitch: a 0.26 s burst every 3.77 s, as in the app ---- */
+  var tjx = $('tjx');
+  var stageVisible = true;
+  window.setInterval(function () {
+    if (!fxOn || doc.hidden || !stageVisible) return;
+    tjx.classList.add('is-pulsing');
+    window.setTimeout(function () { tjx.classList.remove('is-pulsing'); }, 300);
+  }, 3770);
 
-  function sizeThreads() {
-    if (!ctx) return;
-    var box = canvas.getBoundingClientRect();
-    view.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    view.w = Math.max(1, canvas.clientWidth || box.width);
-    view.h = Math.max(1, canvas.clientHeight || box.height);
-    canvas.width = Math.round(view.w * view.dpr);
-    canvas.height = Math.round(view.h * view.dpr);
-    var a = ctx.createLinearGradient(0, 0, view.w, 0);
-    a.addColorStop(0, 'rgba(62,230,255,0)');
-    a.addColorStop(0.16, 'rgba(62,230,255,0.95)');
-    a.addColorStop(0.55, 'rgba(124,140,255,0.95)');
-    a.addColorStop(0.86, 'rgba(192,132,252,0.85)');
-    a.addColorStop(1, 'rgba(224,59,157,0)');
-    var b = ctx.createLinearGradient(0, 0, view.w, 0);
-    b.addColorStop(0, 'rgba(154,60,245,0)');
-    b.addColorStop(0.2, 'rgba(177,120,255,0.95)');
-    b.addColorStop(0.62, 'rgba(62,230,255,0.90)');
-    b.addColorStop(1, 'rgba(62,230,255,0)');
-    view.inks = [a, b];
-  }
-  function lean(point, mx, my, pull, reach) {
-    var dx = mx - point[0];
-    var dy = my - point[1];
-    var weight = pull * Math.exp(-(dx * dx + dy * dy) / reach);
-    point[0] += dx * weight;
-    point[1] += dy * weight;
-  }
-  function cubic(a, b, c, d, t) {
-    var u = 1 - t;
-    return u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d;
-  }
-  function drawThreads(time) {
-    var w = view.w;
-    var h = view.h;
-    ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.lineCap = 'round';
-    var mx = pointer.cx * w;
-    var my = pointer.cy * h;
-    var pull = 0.42 * pointer.on;
-    var reach = 2 * Math.pow(0.36 * w, 2);
-    for (var i = 0; i < STRANDS.length; i++) {
-      var s = STRANDS[i];
-      var p = s.p;
-      var x0 = p[0] * w, y0 = p[1] * h;
-      var x3 = p[6] * w, y3 = p[7] * h;
-      var c1 = [p[2] * w, (p[3] + Math.sin(time * s.speed + s.phase) * s.sway) * h];
-      var c2 = [p[4] * w, (p[5] + Math.sin(time * s.speed * 0.83 + s.phase + 1.7) * s.sway * 1.2) * h];
-      if (pull > 0.002) { lean(c1, mx, my, pull, reach); lean(c2, mx, my, pull, reach); }
-      ctx.beginPath();
-      ctx.moveTo(x0, y0);
-      ctx.bezierCurveTo(c1[0], c1[1], c2[0], c2[1], x3, y3);
-      ctx.strokeStyle = view.inks[s.ink];
-      ctx.globalAlpha = 0.10; ctx.lineWidth = 8; ctx.stroke();
-      ctx.globalAlpha = 0.22; ctx.lineWidth = 2.8; ctx.stroke();
-      ctx.globalAlpha = 0.85; ctx.lineWidth = 1.1; ctx.stroke();
-      // one bead of light travelling along each thread
-      var t = (time * s.bead + s.phase * 0.137) % 1;
-      var bx = cubic(x0, c1[0], c2[0], x3, t);
-      var by = cubic(y0, c1[1], c2[1], y3, t);
-      var glow = Math.sin(Math.PI * t);
-      ctx.fillStyle = s.ink ? '#C9B6FF' : '#BFF6FF';
-      ctx.globalAlpha = 0.16 * glow; ctx.beginPath(); ctx.arc(bx, by, 6, 0, 6.2832); ctx.fill();
-      ctx.globalAlpha = 0.90 * glow; ctx.beginPath(); ctx.arc(bx, by, 1.5, 0, 6.2832); ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-  }
-  function setParallax(x, y) {
-    var sx = x.toFixed(3);
-    var sy = y.toFixed(3);
-    if (sx !== parallaxX) { parallaxX = sx; hero.style.setProperty('--px', sx); }
-    if (sy !== parallaxY) { parallaxY = sy; hero.style.setProperty('--py', sy); }
-  }
-  function threadsShouldRun() { return fxOn && heroVisible && !doc.hidden; }
-  function threadTick(now) {
-    threadFrame = 0;
-    if (!threadsShouldRun()) return;
-    var dt = Math.min(0.05, Math.max(0, (now - threadLast) / 1000));
-    threadLast = now;
-    threadClock += dt;
-    var ease = 1 - Math.pow(0.02, dt);
-    pointer.x += (pointer.tx - pointer.x) * ease;
-    pointer.y += (pointer.ty - pointer.y) * ease;
-    pointer.cx += (pointer.tcx - pointer.cx) * ease;
-    pointer.cy += (pointer.tcy - pointer.cy) * ease;
-    pointer.on += (pointer.target - pointer.on) * ease;
-    setParallax((pointer.x - 0.5) * 2 * pointer.on, (pointer.y - 0.5) * 2 * pointer.on);
-    if (ctx) drawThreads(threadClock);
-    threadFrame = window.requestAnimationFrame(threadTick);
-  }
-  function wakeThreads() {
-    if (threadFrame || !threadsShouldRun()) return;
-    threadLast = window.performance.now();
-    threadFrame = window.requestAnimationFrame(threadTick);
-  }
-  function restThreads() {
-    if (threadFrame) { window.cancelAnimationFrame(threadFrame); threadFrame = 0; }
-    pointer.on = 0;
-    pointer.target = 0;
-    setParallax(0, 0);
-    if (ctx) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height); }
-  }
-  function unit(value) { return Math.max(0, Math.min(1, value)); }
-
-  hero.addEventListener('pointermove', function (event) {
-    if (!fxOn) return;
-    var box = hero.getBoundingClientRect();
-    var art = canvas.getBoundingClientRect();
-    pointer.tx = unit((event.clientX - box.left) / box.width);
-    pointer.ty = unit((event.clientY - box.top) / box.height);
-    pointer.tcx = (event.clientX - art.left) / Math.max(1, art.width);
-    pointer.tcy = (event.clientY - art.top) / Math.max(1, art.height);
-    pointer.target = 1;
-  }, { passive: true });
-  hero.addEventListener('pointerleave', function () { pointer.target = 0; }, { passive: true });
-
-  if (window.ResizeObserver) new ResizeObserver(sizeThreads).observe(canvas);
-  else window.addEventListener('resize', sizeThreads);
+  /* ---- the stage rests while it is scrolled away ---- */
   if (window.IntersectionObserver) {
     new IntersectionObserver(function (entries) {
-      heroVisible = entries[entries.length - 1].isIntersecting;
-      body.classList.toggle('hero-off', !heroVisible);
-      wakeThreads();
-    }).observe(hero);
+      stageVisible = entries[entries.length - 1].isIntersecting;
+      body.classList.toggle('stage-off', !stageVisible);
+    }).observe($('hero'));
   }
-  fxWatchers.push(function (on) { if (on) wakeThreads(); else restThreads(); });
-  doc.addEventListener('visibilitychange', function () {
-    if (doc.hidden) return;
-    wakeThreads();
-    updateLiveStatus();
-  });
+  doc.addEventListener('visibilitychange', function () { if (!doc.hidden) updateLiveStatus(); });
 
   /* ---- start ---- */
-  sizeThreads();
   setFx(!prefersReduced() && store.get(FX_KEY) !== 'off');
   syncTierQuotes();
   renderLast();
