@@ -10,9 +10,9 @@ name: app
 on:
   push:
     branches: [main]
-    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "tools/kit.py", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "install/tests/switches_checks.ps1", "install/tests/kit_stand_in.ps1", "tools/kit.py", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   pull_request:
-    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "tools/kit.py", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "install/tests/switches_checks.ps1", "install/tests/kit_stand_in.ps1", "tools/kit.py", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -230,6 +230,9 @@ jobs:
       - name: The installer and the updater in the exe from end to end (a full install, updates from the app, stops part way, a custom folder, the uninstall)
         shell: powershell
         run: ./install/tests/update_checks.ps1 -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -BridgeDll (Resolve-Path 'bridge\dist\kafka_sapi.dll').Path -Python python
+      - name: All three Rust switches on (server, pipe, installer) on top of the published kit, from the first update to the uninstall
+        shell: powershell
+        run: ./install/tests/switches_checks.ps1 -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -BridgeDll (Resolve-Path 'bridge\dist\kafka_sapi.dll').Path
       - name: Rounded transparent window (the desktop shows in its corners) and its idle cost against the old opaque one
         shell: powershell
         run: ./tools/app_window_check.ps1 -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -TestExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -OutDir "$env:RUNNER_TEMP\app-window"
