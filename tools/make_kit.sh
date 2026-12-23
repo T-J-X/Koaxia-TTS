@@ -46,6 +46,12 @@ for item in "READ ME FIRST.txt" install bridge/dist server refs piper outputs; d
   cp -r "$item" "$STAGE/KafkaTTS/$item"
 done
 rm -rf "$STAGE/KafkaTTS/server/tests" "$STAGE/KafkaTTS/install/tests"
+# The folders above are copied as they are on this PC, ignored files too, and kits are public: stop on a voice model
+# or a voice that is not the kit's own (the list in .gitignore and tools/hygiene.py), rather than pack someone's.
+STRAY="$(cd "$STAGE/KafkaTTS" && find -L . -type f \( -iname '*.onnx' -o -iname '*.onnx.data' -o -iname '*.onnx_data' \
+  -o -iname '*.pth' -o -iname '*.pt' -o -iname '*.ckpt' -o -iname '*.safetensors' -o -iname '*.gguf' -o -iname '*.npz' \
+  -o -iname 'voice.json' \) ! -path './piper/en_US-kafka-medium.onnx' -printf '  %P\n')"
+[ -z "$STRAY" ] || { printf 'not making a kit: voice models or voices that are not the kit'"'"'s own are in the way (move them out):\n%s\n' "$STRAY" >&2; exit 1; }
 # The first thing anyone sees in the unzipped folder: double-click to install. Run from inside the
 # zip, it is alone in a temp folder: it says to extract first.
 cat > "$STAGE/KafkaTTS/Install Kafka.cmd" <<'CMD'
