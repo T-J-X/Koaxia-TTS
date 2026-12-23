@@ -9,6 +9,7 @@
 
 use std::io;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{GetLastError, SYSTEMTIME};
 use windows::Win32::Security::Cryptography::{
@@ -42,6 +43,10 @@ const ENCODING: CERT_QUERY_ENCODING_TYPE = X509_ASN_ENCODING;
 
 /// How the name of every signing key starts, in the machine's key store.
 const KEY_NAME: &str = "KafkaTTS-sign-";
+
+/// The longest wait for Windows to notice, in this process, that a certificate came or went. It takes a busy PC up to half a
+/// second, and until then what a new certificate signed is not trusted. (CertResyncCertificateChainEngine does not help.)
+const NOTICED: Duration = Duration::from_secs(10);
 
 /// A certificate store, closed when dropped.
 struct Store(HCERTSTORE);
@@ -251,7 +256,12 @@ pub fn sign_and_trust(targets: &[&Path]) -> io::Result<String> {
     drop(key); // the private key goes whatever happened
     let thumb = result?;
     for t in targets {
-        let facts = crate::win::checks::signature(t);
+        let mut facts = crate::win::checks::signature(t);
+        let from = Instant::now();
+        while !facts.trust.valid() && from.elapsed() < NOTICED {
+            std::thread::sleep(Duration::from_millis(50));
+            facts = crate::win::checks::signature(t);
+        }
         if !facts.trust.valid() {
             let (status, msg) = facts.trust.status();
             return Err(io::Error::other(format!(
@@ -565,7 +575,19 @@ mod tests {
                 let second = sign_and_trust(&[&next]).unwrap();
                 assert!(second != thumb && valid(&target) && valid(&next));
                 assert!(remove_certificates_but(&second) >= 2);
-                assert!(!valid(&target) && valid(&next));
+                let from = Instant::now();
+                while valid(&target) && from.elapsed() < NOTICED {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                assert!(
+                    !valid(&target),
+                    "still trusted {:?} after its certificate went",
+                    from.elapsed()
+                );
+                assert!(
+                    valid(&next),
+                    "the next install's file went with the last one's certificate"
+                );
                 assert!(remove_certificates() >= 2);
                 assert_eq!(remove_certificates(), 0);
             }
