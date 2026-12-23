@@ -494,9 +494,9 @@ def test_ci_shows_her_speaking():
     assert "'-PreviewVoice', '0.9'" in checks and "'ui-info: speech meter ready'" in checks
 
 
-# ---- One sheen (in the KIT block) ------------------------------------------------------------------------
+# ---- The sheen: the primary button's hover pass, and none across a screen (in the KIT block) ----------------
 
-SHEEN_KEYS = ["KSheenFrom", "KSheenTo", "KSheenLight", "KSheenClear", "KSheenPass", "KSheenEvery", "KSheenLayer"]
+SHEEN_KEYS = ["KSheenFrom", "KSheenTo", "KSheenLight", "KSheenClear", "KSheenPass"]
 
 
 def raw_kit_of(name):
@@ -515,14 +515,14 @@ def outside_kit(name):
 
 
 def test_the_kit_holds_the_one_sheen():
-    """Angle, strength and speed are named once in the kit, and every sheen in it (the primary button's hover pass
-    and the screen-wide layer) is drawn and timed from those names, never from numbers of its own."""
+    """Angle, strength and speed are named once in the kit, and the one sheen in it (the primary button's hover pass)
+    is drawn and timed from those names, never from numbers of its own."""
     kit = raw_kit_of(SCREENS[0])
     for key in SHEEN_KEYS:
         assert kit.count(f'x:Key="{key}"') == 1, f"the kit should define {key} once"
     tree = kit_tree()
     parts = [el for el in tree.iter() if el.get(X + "Name") == "sheen"]
-    assert len(parts) >= 2, "the primary button and the screen layer should both draw the kit's sheen"
+    assert len(parts) == 1, "only the primary button should draw the kit's sheen"
     drawn = set()
     for part in parts:
         brush = part.find(f"{WPF}Border.Background/{WPF}LinearGradientBrush")
@@ -536,19 +536,18 @@ def test_the_kit_holds_the_one_sheen():
                    tuple((stop.get("Color"), stop.get("Offset")) for stop in brush.iter(WPF + "GradientStop"))))
     assert len(drawn) == 1, "the sheen bands differ"
     runs = [a for a in tree.iter(WPF + "DoubleAnimation") if "GradientStop" in a.get("Storyboard.TargetProperty", "")]
-    assert len(runs) >= 6, "both sheens should move their band"
+    assert len(runs) == 3, "the sheen should move its band"
     for run in runs:
         assert run.get("Storyboard.TargetName") == "sheen", "only the sheen part may move a gradient"
         assert run.get("Duration") == "{StaticResource KSheenPass}", f"a sheen at a speed of its own: {run.get('Duration')}"
 
 
 def test_endless_storyboards_in_the_kit_stop_when_their_element_is_not_visible():
-    """A screen stops the screen-wide sheen by collapsing its layer, so every endless storyboard in the kit must
-    start on IsVisible and be stopped when it goes."""
+    """A screen stops a moving part of the kit by collapsing it, so an endless storyboard there must start on IsVisible
+    and be stopped when it goes. (There is none today.)"""
     tree = kit_tree()
     parent = {child: el for el in tree.iter() for child in el}
     endless = [sb for sb in tree.iter(WPF + "Storyboard") if sb.get("RepeatBehavior") == "Forever"]
-    assert endless, "the screen-wide sheen should repeat"
     for sb in endless:
         begin = parent[sb]
         enter = parent[begin]
@@ -561,14 +560,13 @@ def test_endless_storyboards_in_the_kit_stop_when_their_element_is_not_visible()
 
 
 @pytest.mark.parametrize("name", SCREENS)
-def test_no_screen_tunes_its_own_sheen(name):
-    """Outside the kit a screen only places the kit's layer: no sheen values, no moving gradients, no light beam
-    of its own (the old timer-driven beam, TrackY, is gone)."""
+def test_no_shine_crosses_a_screen(name):
+    """The owner's note of 2026-12-15: no shine or sheen on every page. No layer over a whole screen, no sheen values
+    outside the kit, no moving gradients, no light beam of a screen's own (the old timer-driven beam, TrackY, is
+    gone)."""
     own = outside_kit(name)
-    assert set(re.findall(r"KSheen\w*", own)) == {"KSheenLayer"}, f"{name}: names sheen values outside the kit"
-    assert own.count("{StaticResource KSheenLayer}") == 1, f"{name}: should place the kit's sheen layer once"
-    assert re.search(r'<ContentControl x:Name="SheenLayer" Style="\{StaticResource KSheenLayer\}" Visibility="Collapsed"/>', own), \
-        f"{name}: should place the kit's sheen layer once, collapsed until the HERO block shows it"
+    assert "SheenLayer" not in script(name) and "HeroSheen" not in script(name), f"{name}: a shine over the whole screen"
+    assert not re.findall(r"KSheen\w*", own), f"{name}: names sheen values outside the kit"
     for marker in ("GradientStop.Offset", "GradientStops)[", "GradientStop]::OffsetProperty", "TrackY"):
         assert marker not in own, f"{name}: moves a light of its own ({marker})"
     own_xaml = xaml_of(name).replace(raw_kit_of(name), "")
@@ -637,12 +635,10 @@ def test_endless_animations_stop_while_nobody_can_see_the_window(name):
     suspend = function_body(block, "Suspend-Hero")
     resume = function_body(block, "Resume-Hero")
     for needed in ("$script:heroTimers", "$showTimer.Stop()", "$script:heroSpins", "BeginAnimation($spin[1], $null)",
-                   "Update-HeroSheen", "Stop-HeroClocks $slot", "Stop-HeroDrift $slot", "'Dust', 'Back', 'Front', 'Near'"):
+                   "Stop-HeroClocks $slot", "Stop-HeroDrift $slot", "'Dust', 'Back', 'Front', 'Near'"):
         assert needed in suspend, f"Suspend-Hero no longer does: {needed}"
-    for needed in ("$showTimer.Start()", "BeginAnimation($spin[1], $spin[2])", "Update-HeroSheen", "Set-HeroSlot $script:heroTop (Get-HeroPick $script:heroShown) $true"):
+    for needed in ("$showTimer.Start()", "BeginAnimation($spin[1], $spin[2])", "Set-HeroSlot $script:heroTop (Get-HeroPick $script:heroShown) $true"):
         assert needed in resume, f"Resume-Hero no longer does: {needed}"
-    sheen = function_body(block, "Update-HeroSheen")
-    assert "Find-El 'SheenLayer'" in sheen and "$script:heroAwake -and $script:heroMotion" in sheen
 
 
 def test_the_window_is_watched_whether_or_not_the_hero_moves():
