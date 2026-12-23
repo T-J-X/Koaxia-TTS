@@ -230,7 +230,7 @@ pub fn parse_start_command(command: &str) -> Option<(String, String)> {
 
 /// `Get-KafkaServerProcesses`: a Python process (`python%`) whose command line names `kafka_server.py`,
 /// both without regard to case as WMI and `-like` compare; or the app's exe run as the server
-/// (`True Kafka TTS.exe --server`, the supervisor in Rust).
+/// (`Koaxia TTS.exe --server`, the supervisor in Rust).
 pub fn is_server_process(image_name: &str, command_line: &str) -> bool {
     let image = image_name.to_ascii_lowercase();
     (image.starts_with("python") && command_line.to_ascii_lowercase().contains(SERVER_SCRIPT))
@@ -255,7 +255,7 @@ pub const SERVER_ENGINE_VALUE: &str = "ServerEngine";
 pub enum Engine {
     /// `kafka_server.py --piper ...` (server/kafkatts/supervisor.py): the default until the owner's live checks.
     Python,
-    /// `True Kafka TTS.exe --server` (app/core/src/server).
+    /// `Koaxia TTS.exe --server` (app/core/src/server).
     Rust,
 }
 

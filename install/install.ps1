@@ -348,7 +348,7 @@ foreach ($earlier in $moveFrom) {
 # anything, and this makes sure of it before anything new goes in
 [void](Protect-InstallFolder $InstallDir)
 New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'server') | Out-Null
-# What Voice Studio and the tray show as the installed version (Alpha 0.x.y): this kit's, or none
+# What the app shows as the installed version (Alpha 0.x.y): this kit's, or none
 if (Test-Path -LiteralPath $versionFile) { Copy-Item -LiteralPath $versionFile (Join-Path $InstallDir 'kit-version.txt') -Force }
 else { Remove-Item -LiteralPath (Join-Path $InstallDir 'kit-version.txt') -Force -ErrorAction SilentlyContinue }
 $dllTarget = Join-Path $InstallDir 'kafka_sapi.dll'

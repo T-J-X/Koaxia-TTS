@@ -163,9 +163,9 @@ pub fn clean_id(raw: &str) -> Option<String> {
 // it lists, in its order, with its own name, badge, tagline and sizes. A model the server adds shows up with no
 // change here.
 
-// ---- Only the voices True Kafka TTS ships, for now (owner, 2026-12-15, Alpha 0.13.1) ----------------------------
+// ---- Only the voices Koaxia TTS ships, for now (owner, 2026-12-15, Alpha 0.13.1) --------------------------------
 
-/// The voice models the tab lets the player use for now, by id and repo: the ones True Kafka TTS ships (owner:
+/// The voice models the tab lets the player use for now, by id and repo: the ones Koaxia TTS ships (owner:
 /// "qwen 1.7b and 0.6 should not be greyed out as these are what we ship"; "Allow LuxTTS too"): Qwen3-TTS 1.7B,
 /// which the kit carries (`MODEL_REPO` in `tools/kit.py`), Qwen3-TTS 0.6B and LuxTTS, whose Download, Use and
 /// Remove all work. Engines added by hand are allowed as well. Any other model stays in view with its Download or

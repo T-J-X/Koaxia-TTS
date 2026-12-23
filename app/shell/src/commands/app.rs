@@ -162,7 +162,7 @@ async fn restart_server<R: Runtime>(app: AppHandle<R>) -> Result<RestartAnswer, 
         .map_err(|e| e.to_string())
 }
 
-/// Quit True Kafka TTS: the app and the server it runs. While WoW runs it asks first (`{ asked: true }`: the
+/// Quit Koaxia TTS: the app and the server it runs. While WoW runs it asks first (`{ asked: true }`: the
 /// question is shown, and its Quit calls this again with `confirmed`); `dont_ask_again` with a confirmed quit
 /// stops it asking.
 #[tauri::command(async)]

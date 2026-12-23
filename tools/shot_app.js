@@ -1208,12 +1208,12 @@ async function main() {
     check(!(await page.isVisible('#settings-hint')), 'the standing hint shows under what a change did');
     check(await focusedId() === 'btn-free-vram', `Free VRAM dropped the keyboard to ${await focusedId()}`);
 
-    // The voices True Kafka TTS ships are all usable (owner, 2026-12-15): none of their cards is greyed out, and
+    // The voices Koaxia TTS ships are all usable (owner, 2026-12-15): none of their cards is greyed out, and
     // Qwen3-TTS 0.6B's Download works. (A model from another repo would be greyed out: the core tests cover it,
     // as the server lists none.)
     for (const id of ['qwen-1.7b', 'qwen-0.6b', 'luxtts']) {
       const greyed = await page.evaluate((i) => document.querySelector(`.model-card[data-id="${i}"] .model-act`).getAttribute('aria-disabled'), id);
-      check(greyed === null, `${id}, a voice True Kafka TTS ships, is greyed out`);
+      check(greyed === null, `${id}, a voice Koaxia TTS ships, is greyed out`);
     }
     const half = '.model-card[data-id="qwen-0.6b"] .model-act';
     // The download's size is on its button, for a screen reader too, and gone from the spec.

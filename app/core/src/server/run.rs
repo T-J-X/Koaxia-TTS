@@ -1,4 +1,4 @@
-//! `True Kafka TTS.exe --server ...`: headless (no window, no tray), one server per port. A port of
+//! `Koaxia TTS.exe --server ...`: headless (no window, no tray), one server per port. A port of
 //! `run_supervisor` in `kafka_server.py`.
 
 use std::net::TcpListener;
