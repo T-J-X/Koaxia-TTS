@@ -1302,7 +1302,7 @@ fn move_earlier(src: &str, dst: &str) -> io::Result<bool> {
     ] {
         for name in names {
             let file = dp.join(folder::ENGINES).join(&name).join(&file);
-            if std::fs::read_to_string(&file).is_ok_and(|text| rules::names_folder(&text, src)) {
+            if std::fs::read_to_string(&file).is_ok_and(|text| rules::names_folder(&text, src, dst)) {
                 console::warn(&format!(
                     "the voice engine {name} names the folder that moved: in {}, change {src} to {dst}",
                     file.display()
@@ -1312,7 +1312,7 @@ fn move_earlier(src: &str, dst: &str) -> io::Result<bool> {
     }
     // The voice's COM class at the bridge DLL in the new folder, now (step 5 writes it again)
     if let Some(dll) = registered_dll() {
-        let new_exists = rules::under_dir(&dll, src).is_some_and(|rest| Path::new(&format!("{dst}{rest}")).is_file());
+        let new_exists = rules::moved_path(&dll, src, dst).is_some_and(|new| Path::new(&new).is_file());
         if let Some(new_dll) = folder::com_repoint(&dll, src, dst, new_exists, Path::new(&dll).is_file()) {
             let key = format!(r"SOFTWARE\Classes\CLSID\{CLSID}\InprocServer32");
             if crate::win::settings::write_string(sys::HKLM, &key, "", &new_dll).is_ok() {

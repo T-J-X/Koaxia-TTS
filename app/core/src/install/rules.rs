@@ -357,24 +357,39 @@ pub fn under_dir<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
     (rest.is_empty() || rest.starts_with('\\')).then_some(rest)
 }
 
+/// Whether `path` is in the new folder already. That may be inside the old one, where a player chose it: then everything in it
+/// is in the old one too, and must not move with it once more.
+fn there_already(path: &str, old_dir: &str, new_dir: &str) -> bool {
+    under_dir(new_dir, old_dir).is_some_and(|rest| !rest.is_empty()) && under_dir(path, new_dir).is_some()
+}
+
+/// Where a path in the old folder is once that has moved to the new one. `None` for any other path.
+pub fn moved_path(path: &str, old_dir: &str, new_dir: &str) -> Option<String> {
+    let rest = under_dir(path, old_dir)?;
+    (!there_already(path, old_dir, new_dir)).then(|| format!("{}{rest}", new_dir.trim_end_matches('\\')))
+}
+
 /// `Update-MovedVenv`: after an install folder moves, `pyvenv.cfg` with every path inside the old folder in its
 /// `home`, `executable` and `command` values naming the new folder instead (a kit Python copied into `python\` moved
 /// with it); only a value that starts with the old folder is changed (a Python installed for the PC stays). `None`
-/// when nothing changed.
+/// when nothing changed: it is asked twice in a move, once the Python has moved and once the environment has.
 pub fn rewrite_venv_cfg(cfg: &str, old_dir: &str, new_dir: &str) -> Option<String> {
     let old = old_dir.trim_end_matches('\\');
     let new = new_dir.trim_end_matches('\\');
     // Each place the old folder starts a path: at the value's start or after a space, then a backslash, a space or the
-    // end (never C:\KafkaTTS2 for C:\KafkaTTS)
+    // end (never C:\KafkaTTS2 for C:\KafkaTTS), and not where it is the new folder's already
+    let starts_a_path = |v: &str, dir: &str| {
+        let rest = strip_prefix_ci(v, dir);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('\\') || rest.starts_with(' '))
+    };
+    let new_inside = under_dir(new, old).is_some_and(|rest| !rest.is_empty());
+    let to_change = |v: &str| starts_a_path(v, old) && !(new_inside && starts_a_path(v, new));
     let replace_all = |v: &str| -> String {
         let mut out = String::with_capacity(v.len());
         let mut i = 0;
         while i < v.len() {
             let starts = i == 0 || v.as_bytes()[i - 1] == b' ';
-            if starts
-                && let Some(rest) = strip_prefix_ci(&v[i..], old)
-                && (rest.is_empty() || rest.starts_with('\\') || rest.starts_with(' '))
-            {
+            if starts && v.is_char_boundary(i) && to_change(&v[i..]) {
                 out.push_str(new);
                 i += old.len();
                 continue;
@@ -395,11 +410,7 @@ pub fn rewrite_venv_cfg(cfg: &str, old_dir: &str, new_dir: &str) -> Option<Strin
             }
             let value = v.trim_start();
             let lead = &v[..v.len() - value.len()];
-            let rest = strip_prefix_ci(value, old)?;
-            if !(rest.is_empty() || rest.starts_with('\\') || rest.starts_with(' ')) {
-                return None;
-            }
-            Some(format!("{k}={lead}{}", replace_all(value)))
+            to_change(value).then(|| format!("{k}={lead}{}", replace_all(value)))
         });
         match rewritten {
             Some(l) => {
@@ -844,10 +855,14 @@ pub fn names_a_kit(lnk: &[u8]) -> bool {
 }
 
 /// Whether an `engine.json` names a file in the folder `from` (`Write-EnginesOldPathNote`): its weights, say, by a full
-/// path that no longer holds once the install has moved.
-pub fn names_folder(engine_json: &str, from: &str) -> bool {
+/// path that no longer holds once the install has moved to `to`.
+pub fn names_folder(engine_json: &str, from: &str, to: &str) -> bool {
     let plain = engine_json.replace(r"\\", r"\").replace('/', r"\").to_lowercase();
-    plain.contains(&format!(r"{}\", from.trim_end_matches('\\').to_lowercase()))
+    let from = format!(r"{}\", from.trim_end_matches('\\').to_lowercase());
+    let to = format!(r"{}\", to.trim_end_matches('\\').to_lowercase());
+    // (the new folder may be inside the old one: a path in there holds)
+    let there = |rest: &str| to.starts_with(&from) && rest.starts_with(&to);
+    plain.match_indices(&from).any(|(at, _)| !there(&plain[at..]))
 }
 
 /// The free space an install needs on its disk, in GB, when the voice models are there already.
@@ -1267,16 +1282,17 @@ mod tests {
         let all = engines_note(&v(&["a"]), &v(&["b"]), &v(&[r"C:\Old\server\engines\c"])).unwrap();
         assert!(all.contains("; not moved: C:\\Old\\server\\engines\\c"), "{all}");
         let json = r#"{"id": "sovits", "weights": "C:\\Program Files\\KafkaTTS\\server\\engines\\sovits\\v2.ckpt"}"#;
-        assert!(names_folder(json, r"C:\Program Files\KafkaTTS"));
-        assert!(names_folder(
+        let names = |json: &str, from: &str| names_folder(json, from, r"C:\Program Files\Koaxia TTS");
+        assert!(names(json, r"C:\Program Files\KafkaTTS"));
+        assert!(names(
             r#"{"weights": "c:/program files/kafkatts/x"}"#,
             r"C:\Program Files\KafkaTTS\"
         ));
-        assert!(!names_folder(
+        assert!(!names(
             r#"{"weights": "weights/v2.ckpt"}"#,
             r"C:\Program Files\KafkaTTS"
         ));
-        assert!(!names_folder(json, r"C:\Program Files\Kafka"));
+        assert!(!names(json, r"C:\Program Files\Kafka"));
     }
 
     #[test]
@@ -1592,6 +1608,35 @@ mod move_tests {
         assert_eq!(under_dir(r"C:\KafkaTTS2\a", r"C:\KafkaTTS"), None);
         assert_eq!(under_dir(r"C:\KafkaTTS", r"C:\KafkaTTS"), Some(""));
         assert_eq!(strip_prefix_ci("İabc", "i"), None);
+    }
+
+    /// A player may choose a folder inside the one the kit is in now, and what moves is asked about more than once.
+    #[test]
+    fn what_is_in_the_new_folder_already_does_not_move_again() {
+        let (old, new) = (r"C:\Program Files\KafkaTTS", r"C:\Program Files\KafkaTTS\Koaxia TTS");
+        let cfg =
+            |dir: &str| format!("home = {dir}\\python\r\ncommand = {dir}\\python\\python.exe -m venv {dir}\\venv\r\n");
+        assert_eq!(rewrite_venv_cfg(&cfg(old), old, new), Some(cfg(new)));
+        assert_eq!(rewrite_venv_cfg(&cfg(new), old, new), None);
+        let half = format!("command = {new}\\python\\python.exe -m venv {old}\\venv\n");
+        assert_eq!(rewrite_venv_cfg(&half, old, new), None, "it starts with the new one");
+        // Out of a folder into the one around it: everything in the old one moves
+        assert_eq!(rewrite_venv_cfg(&cfg(new), new, old), Some(cfg(old)));
+        assert_eq!(
+            moved_path(&format!("{old}\\a.dll"), old, new),
+            Some(format!("{new}\\a.dll"))
+        );
+        assert_eq!(moved_path(&format!("{new}\\a.dll"), old, new), None);
+        assert_eq!(
+            moved_path(&format!("{new}\\a.dll"), new, old),
+            Some(format!("{old}\\a.dll"))
+        );
+        assert_eq!(moved_path(r"D:\a.dll", old, new), None);
+        let engine = |dir: &str| format!(r#"{{"weights": "{}/w.bin"}}"#, dir.replace('\\', "/"));
+        assert!(names_folder(&engine(old), old, new) && !names_folder(&engine(new), old, new));
+        assert!(names_folder(&engine(new), new, old));
+        let both = engine(new) + &engine(old);
+        assert!(names_folder(&both, old, new));
     }
 }
 

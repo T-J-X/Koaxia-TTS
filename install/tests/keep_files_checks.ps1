@@ -362,6 +362,10 @@ try {
     Check 'a new folder inside the old install: everything moves in, and only the new one is left' ((Get-Text (Join-Path $inside 'models\My--Voice\model.safetensors')) -eq 'my voice' -and
         (Get-Text (Join-Path $inside "$model\model.safetensors")) -like "the kit's*" -and (Test-Path -LiteralPath (Join-Path $inside 'server\engines\mine\engine.json')) -and
         (@(Get-ChildItem -LiteralPath $chosen -Force | ForEach-Object { $_.Name }) -join '|') -eq 'Koaxia TTS') (@(Get-ChildItem -LiteralPath $chosen -Force | ForEach-Object { $_.Name }) -join '|')
+    if ($Engine -eq 'rust') {   # (the script's names the new folder twice in there: Update-MovedVenv)
+        $home_ = Get-VenvHome (Join-Path $inside 'venv')
+        Check 'and its Python environment finds its Python there' ($home_ -ieq (Join-Path $inside 'python') -and (Test-Path -LiteralPath (Join-Path $home_ 'python.exe'))) $home_
+    }
     Remove-KitTree $chosen
     Remove-KitTree $mixed
     # (it has models and a Piper of its own, in folders that have the names of the kit's)

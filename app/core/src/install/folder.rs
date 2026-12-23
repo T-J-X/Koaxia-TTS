@@ -517,8 +517,7 @@ pub fn whole_move_allowed(
 /// The voice's COM class after a move: the same file under the new folder, when the registered DLL was in the old
 /// folder and the new one exists (or the old one is gone). `None`: leave it.
 pub fn com_repoint(dll: &str, from: &str, to: &str, new_exists: bool, old_exists: bool) -> Option<String> {
-    let rest = crate::install::rules::under_dir(dll, from)?;
-    let moved = format!("{}{rest}", trim_dir(to));
+    let moved = crate::install::rules::moved_path(dll, from, to)?;
     (new_exists || !old_exists).then_some(moved)
 }
 
