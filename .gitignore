@@ -36,5 +36,6 @@ app/shell/gen/
 *.safetensors
 *.gguf
 *.npz
+*.f32
 voice.json
 !piper/en_US-kafka-medium.onnx

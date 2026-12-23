@@ -32,9 +32,10 @@ static TIME: LazyLock<Regex> = LazyLock::new(|| re(r"\b([01]?[0-9]|2[0-3]):([0-5
 static MEASUREMENT: LazyLock<Regex> =
     LazyLock::new(|| re(r"\b([0-9]+(\.[0-9]+)?(m|km|km/h|ft|L|tbsp|tsp|h|min|s|°C|°F))\b"));
 static POUNDS_START: LazyLock<Regex> = LazyLock::new(|| re(r"£([0-9.,]*[0-9]+)"));
-static POUNDS_END: LazyLock<Regex> = LazyLock::new(|| re(r"([0-9.,]*[0-9]+)£"));
+static POUNDS_END: LazyLock<Regex> = LazyLock::new(|| re(r"(\.?[0-9](?:[0-9.,]*[0-9])?)£"));
 static DOLLARS_START: LazyLock<Regex> = LazyLock::new(|| re(r"\$([0-9.,]*[0-9]+)"));
-static DOLLARS_END: LazyLock<Regex> = LazyLock::new(|| re(r"([(0-9.,]*[0-9]+)\$"));
+// Upstream's own pattern also takes a "(" or a "," before the amount, which its `int()` then fails on.
+static DOLLARS_END: LazyLock<Regex> = LazyLock::new(|| re(r"(\.?[0-9](?:[0-9.,]*[0-9])?)\$"));
 static DECIMAL: LazyLock<Regex> = LazyLock::new(|| re(r"([0-9]+\.\s*[0-9]+)"));
 static FRACTION: LazyLock<Regex> = LazyLock::new(|| re(r"([0-9]+/[0-9]+)"));
 static ORDINAL: LazyLock<Regex> = LazyLock::new(|| re(r"[0-9]+(st|nd|rd|th)"));
@@ -62,20 +63,25 @@ fn measurement_words(sign: &str) -> Option<[&'static str; 2]> {
     })
 }
 
-/// Python's `int()` of a digit string that may be empty or overflow a u64: (value, ok).
-fn int(s: &str) -> u128 {
-    s.parse::<u128>().unwrap_or(0)
+/// Python's `int()`: `None` where that raises an error, or past 128 bits.
+fn int(s: &str) -> Option<u128> {
+    s.parse().ok()
 }
 
-fn money(m: &str, unit: [&str; 2], sub: [&str; 2], zero: &str) -> String {
+/// An amount with its sign, in words. One that is not a number stays as it was written.
+fn money(c: &Captures, unit: [&str; 2], sub: [&str; 2], zero: &str) -> String {
+    let m = &c[1];
     let parts: Vec<&str> = m.split('.').collect();
     if parts.len() > 2 {
         return format!("{m} {}", unit[1]);
     }
-    let whole = int(parts[0]);
+    let whole = if parts[0].is_empty() { Some(0) } else { int(parts[0]) };
     let frac = match parts.get(1) {
         Some(p) if !p.is_empty() => int(&format!("{p:0<2}")),
-        _ => 0,
+        _ => Some(0),
+    };
+    let (Some(whole), Some(frac)) = (whole, frac) else {
+        return c[0].to_string();
     };
     fn u(n: u128, w: [&str; 2]) -> &str {
         if n == 1 { w[0] } else { w[1] }
@@ -110,7 +116,7 @@ fn expand_measurement(c: &Captures) -> String {
         return whole.to_string();
     };
     let num = int(&whole.replace(sign, "").replace('.', ""));
-    let singular = c.get(2).is_none() && num == 1;
+    let singular = c.get(2).is_none() && num == Some(1);
     whole.replace(sign, &format!(" {}", words[if singular { 0 } else { 1 }]))
 }
 
@@ -132,12 +138,12 @@ fn expand_fraction(c: &Captures) -> String {
     let (num, den) = (int(a), int(b));
     let numerator = cardinal(a, "and");
     let denominator = match den {
-        1 => return numerator,
-        2 if num == 1 => "half".to_string(),
-        2 => "halves".to_string(),
+        Some(1) => return numerator,
+        Some(2) if num == Some(1) => "half".to_string(),
+        Some(2) => "halves".to_string(),
         _ => {
             let mut d = ordinal_words(&cardinal(b, "and"));
-            if num > 1 {
+            if num.is_none_or(|n| n > 1) {
                 d.push('s');
             }
             d
@@ -146,23 +152,75 @@ fn expand_fraction(c: &Captures) -> String {
     format!("{numerator} {denominator}")
 }
 
-/// NFD then dropping the combining marks, for the Latin letters a chat line can carry. Anything else
-/// outside ASCII is dropped by the filter that follows, as upstream's filter drops it.
+/// Every letter that Unicode's canonical decomposition takes to an ASCII letter and marks, by that letter
+/// (`tools/sovits_text_cases.py` checks it against Python's `unicodedata`).
+#[rustfmt::skip]
+const ACCENTED: &[(char, &str)] = &[
+    ('A', "ÀÁÂÃÄÅĀĂĄǍǞǠǺȀȂȦḀẠẢẤẦẨẪẬẮẰẲẴẶÅ"),
+    ('B', "ḂḄḆ"),
+    ('C', "ÇĆĈĊČḈ"),
+    ('D', "ĎḊḌḎḐḒ"),
+    ('E', "ÈÉÊËĒĔĖĘĚȄȆȨḔḖḘḚḜẸẺẼẾỀỂỄỆ"),
+    ('F', "Ḟ"),
+    ('G', "ĜĞĠĢǦǴḠ"),
+    ('H', "ĤȞḢḤḦḨḪ"),
+    ('I', "ÌÍÎÏĨĪĬĮİǏȈȊḬḮỈỊ"),
+    ('J', "Ĵ"),
+    ('K', "ĶǨḰḲḴK"),
+    ('L', "ĹĻĽḶḸḺḼ"),
+    ('M', "ḾṀṂ"),
+    ('N', "ÑŃŅŇǸṄṆṈṊ"),
+    ('O', "ÒÓÔÕÖŌŎŐƠǑǪǬȌȎȪȬȮȰṌṎṐṒỌỎỐỒỔỖỘỚỜỞỠỢ"),
+    ('P', "ṔṖ"),
+    ('R', "ŔŖŘȐȒṘṚṜṞ"),
+    ('S', "ŚŜŞŠȘṠṢṤṦṨ"),
+    ('T', "ŢŤȚṪṬṮṰ"),
+    ('U', "ÙÚÛÜŨŪŬŮŰŲƯǓǕǗǙǛȔȖṲṴṶṸṺỤỦỨỪỬỮỰ"),
+    ('V', "ṼṾ"),
+    ('W', "ŴẀẂẄẆẈ"),
+    ('X', "ẊẌ"),
+    ('Y', "ÝŶŸȲẎỲỴỶỸ"),
+    ('Z', "ŹŻŽẐẒẔ"),
+    ('a', "àáâãäåāăąǎǟǡǻȁȃȧḁạảấầẩẫậắằẳẵặ"),
+    ('b', "ḃḅḇ"),
+    ('c', "çćĉċčḉ"),
+    ('d', "ďḋḍḏḑḓ"),
+    ('e', "èéêëēĕėęěȅȇȩḕḗḙḛḝẹẻẽếềểễệ"),
+    ('f', "ḟ"),
+    ('g', "ĝğġģǧǵḡ"),
+    ('h', "ĥȟḣḥḧḩḫẖ"),
+    ('i', "ìíîïĩīĭįǐȉȋḭḯỉị"),
+    ('j', "ĵǰ"),
+    ('k', "ķǩḱḳḵ"),
+    ('l', "ĺļľḷḹḻḽ"),
+    ('m', "ḿṁṃ"),
+    ('n', "ñńņňǹṅṇṉṋ"),
+    ('o', "òóôõöōŏőơǒǫǭȍȏȫȭȯȱṍṏṑṓọỏốồổỗộớờởỡợ"),
+    ('p', "ṕṗ"),
+    ('r', "ŕŗřȑȓṙṛṝṟ"),
+    ('s', "śŝşšșṡṣṥṧṩ"),
+    ('t', "ţťțṫṭṯṱẗ"),
+    ('u', "ùúûüũūŭůűųưǔǖǘǚǜȕȗṳṵṷṹṻụủứừửữự"),
+    ('v', "ṽṿ"),
+    ('w', "ŵẁẃẅẇẉẘ"),
+    ('x', "ẋẍ"),
+    ('y', "ýÿŷȳẏẙỳỵỷỹ"),
+    ('z', "źżžẑẓẕ"),
+];
+
+/// NFD, then the combining marks dropped, for text that ends in the final filter: what decomposes to anything
+/// but an ASCII letter is dropped there, as upstream's filter drops it.
 fn strip_accents(text: &str) -> String {
-    const FROM: &str = "ÀÁÂÃÄÅàáâãäåÇçÈÉÊËèéêëÌÍÎÏìíîïÑñÒÓÔÕÖòóôõöÙÚÛÜùúûüÝýÿĀāĂăĄąĆćĈĉĊċČčĎďĒēĔĕĖėĘęĚěĜĝĞğĠġĢģĤĥĨĩĪīĬĭĮįİĴĵĶķĹĺĻļĽľŃńŅņŇňŌōŎŏŐőŔŕŖŗŘřŚśŜŝŞşŠšŢţŤťŨũŪūŬŭŮůŰűŲųŴŵŶŷŸŹźŻżŽž";
-    const TO: &str = "AAAAAAaaaaaaCcEEEEeeeeIIIIiiiiNnOOOOOoooooUUUUuuuuYyyAaAaAaCcCcCcCcDdEeEeEeEeEeGgGgGgGgHhIiIiIiIiIJjKkLlLlLlNnNnNnOoOoOoRrRrRrSsSsSsSsTtTtUuUuUuUuUuUuWwYyYZzZzZz";
     text.chars()
-        .filter_map(|ch| {
+        .filter(|ch| !('\u{300}'..='\u{36f}').contains(ch))
+        .map(|ch| {
             if ch.is_ascii() {
-                return Some(ch);
+                return ch;
             }
-            if ('\u{300}'..='\u{36f}').contains(&ch) {
-                return None;
-            }
-            match FROM.chars().position(|f| f == ch) {
-                Some(i) => TO.chars().nth(i),
-                None => Some(ch),
-            }
+            ACCENTED
+                .iter()
+                .find(|(_, from)| from.contains(ch))
+                .map_or(ch, |(to, _)| *to)
         })
         .collect()
 }
@@ -194,10 +252,10 @@ pub fn expand(text: &str) -> String {
         .into_owned();
     t = TIME.replace_all(&t, expand_time).into_owned();
     t = MEASUREMENT.replace_all(&t, expand_measurement).into_owned();
-    let pounds = |c: &Captures| money(&c[1], ["pound", "pounds"], ["penny", "pence"], "zero pounds");
+    let pounds = |c: &Captures| money(c, ["pound", "pounds"], ["penny", "pence"], "zero pounds");
     t = POUNDS_START.replace_all(&t, pounds).into_owned();
     t = POUNDS_END.replace_all(&t, pounds).into_owned();
-    let dollars = |c: &Captures| money(&c[1], ["dollar", "dollars"], ["cent", "cents"], "zero dollars");
+    let dollars = |c: &Captures| money(c, ["dollar", "dollars"], ["cent", "cents"], "zero dollars");
     t = DOLLARS_START.replace_all(&t, dollars).into_owned();
     t = DOLLARS_END.replace_all(&t, dollars).into_owned();
     t = DECIMAL.replace_all(&t, expand_decimal).into_owned();
@@ -263,6 +321,24 @@ mod tests {
             "thirty-one thousand, two hundred thirty-four gold"
         );
         assert_eq!(expand("2.5km"), "two point five kilometers");
+    }
+
+    #[test]
+    fn a_price_is_its_number_whatever_stands_before_it() {
+        assert_eq!(expand("cost (100$) or less"), "cost one hundred dollars or less");
+        assert_eq!(expand("(1,000$)"), "one thousand dollars");
+        assert_eq!(expand("mount,500$ firm"), "mount,five hundred dollars firm");
+        assert_eq!(expand("5$ or .50$"), "five dollars or fifty cents");
+        assert_eq!(expand("£3 (4£)"), "three pounds four pounds");
+        // No amount this can hold: the digits are read instead of a wrong price.
+        assert!(!expand("$999999999999999999999999999999999999999999").contains("zero"));
+    }
+
+    #[test]
+    fn accented_letters_keep_their_letter() {
+        assert_eq!(expand("Mulțumesc, Ștefan"), "Multumesc, Stefan");
+        assert_eq!(expand("Cảm ơn bạn"), "Cam on ban");
+        assert_eq!(expand("e\u{301}te\u{301}"), "ete");
     }
 
     #[test]

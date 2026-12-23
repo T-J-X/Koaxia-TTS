@@ -57,6 +57,11 @@ impl FrontEnd {
             &read_text(&folder.join("en_unigrams.txt"))?,
             &read_text(&folder.join("en_bigrams.txt"))?,
         );
+        if segmenter.is_empty() {
+            return Err(Error::Format(
+                "en_unigrams.txt has no words: export the model again".into(),
+            ));
+        }
         let g2p = EnglishG2p::new(
             &read_text(&folder.join("en_dict.txt"))?,
             &read_text(&folder.join("en_names.txt"))?,
@@ -64,6 +69,10 @@ impl FrontEnd {
             gru,
             segmenter,
         );
+        // A cut-off copy would load, and spell out every word.
+        if g2p.is_empty() {
+            return Err(Error::Format("en_dict.txt has no words: export the model again".into()));
+        }
         Self::with_symbols(g2p, &symbols)
     }
 
@@ -155,8 +164,31 @@ impl std::str::FromStr for Split {
     }
 }
 
+/// The most characters in one fragment (`split_big_text`): a longer one is cut at its punctuation.
+const LONGEST: usize = 510;
+
+/// `split_big_text`: segments between punctuation, packed into pieces of up to [`LONGEST`] characters. A segment
+/// longer than that stays whole, as upstream leaves it.
+fn split_big(text: String) -> Vec<String> {
+    if text.chars().count() <= LONGEST {
+        return vec![text];
+    }
+    let (mut out, mut piece, mut length) = (Vec::new(), String::new(), 0);
+    for segment in text.split_inclusive(|c| SPLITS.contains(c)) {
+        let n = segment.chars().count();
+        if length + n > LONGEST && !piece.is_empty() {
+            out.push(std::mem::take(&mut piece));
+            length = 0;
+        }
+        piece.push_str(segment);
+        length += n;
+    }
+    out.push(piece);
+    out
+}
+
 /// `TextPreprocessor.preprocess`'s text half for English: collapse repeated punctuation, cut, merge pieces
-/// under five characters into the one before, and end each fragment with a stop.
+/// under five characters into the one before, end each fragment with a stop, and cut the very long ones.
 pub fn fragments(text: &str, split: Split) -> Vec<String> {
     // replace_consecutive_punctuation over ! ? … , . -
     let punct = |c: char| "!?…,.-".contains(c);
@@ -240,6 +272,7 @@ pub fn fragments(text: &str, split: Split) -> Vec<String> {
                 format!("{p}.")
             }
         })
+        .flat_map(split_big)
         .collect()
 }
 
@@ -267,6 +300,17 @@ mod tests {
         );
         assert_eq!(fragments("Wait!!! Now...", Split::None), vec!["Wait! Now."]);
         assert!(fragments("...", Split::Periods).is_empty());
+    }
+
+    #[test]
+    fn a_very_long_line_comes_apart_at_its_punctuation() {
+        let line = "we need wood, ".repeat(80); // 1,120 characters without a full stop
+        let made = fragments(&line, Split::Periods);
+        assert_eq!(made.len(), 3, "{made:?}");
+        assert!(made.iter().all(|p| p.chars().count() <= LONGEST));
+        assert_eq!(made.concat().trim_end_matches('.').trim_end(), line.trim_end());
+        // Nothing to cut at: one piece, as upstream leaves it.
+        assert_eq!(fragments(&"a".repeat(600), Split::Periods).len(), 1);
     }
 
     #[test]

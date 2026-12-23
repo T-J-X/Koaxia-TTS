@@ -50,7 +50,7 @@ rm -rf "$STAGE/KafkaTTS/server/tests" "$STAGE/KafkaTTS/install/tests"
 # or a voice that is not the kit's own (the list in .gitignore and tools/hygiene.py), rather than pack someone's.
 STRAY="$(cd "$STAGE/KafkaTTS" && find -L . -type f \( -iname '*.onnx' -o -iname '*.onnx.data' -o -iname '*.onnx_data' \
   -o -iname '*.pth' -o -iname '*.pt' -o -iname '*.ckpt' -o -iname '*.safetensors' -o -iname '*.gguf' -o -iname '*.npz' \
-  -o -iname 'voice.json' \) ! -path './piper/en_US-kafka-medium.onnx' -printf '  %P\n')"
+  -o -iname '*.f32' -o -iname 'voice.json' \) ! -path './piper/en_US-kafka-medium.onnx' -printf '  %P\n')"
 [ -z "$STRAY" ] || { printf 'not making a kit: voice models or voices that are not the kit'"'"'s own are in the way (move them out):\n%s\n' "$STRAY" >&2; exit 1; }
 # The first thing anyone sees in the unzipped folder: double-click to install. Run from inside the
 # zip, it is alone in a temp folder: it says to extract first.

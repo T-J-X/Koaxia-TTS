@@ -5,6 +5,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::voice::Voice;
 use crate::{Error, Result, read_text};
 
 /// The graphs every line runs: the GPT and the decoder.
@@ -98,7 +99,8 @@ pub struct OnnxStatus {
 }
 
 /// What `GET /models` shows for a folder of exported graphs. Ready means the line graphs, the front end's
-/// data and the config are there, and either a voice file or the graphs that encode the clips.
+/// data and a config this build reads are there, and either a voice file that fits it or the graphs that encode
+/// the clips.
 pub fn onnx_status(folder: &Path) -> OnnxStatus {
     let file = |f: &str| folder.join(f).is_file();
     let mut missing: Vec<String> = LINE_GRAPHS
@@ -114,7 +116,14 @@ pub fn onnx_status(folder: &Path) -> OnnxStatus {
     }
     missing.sort();
     let error = if missing.is_empty() {
-        SovitsConfig::load(folder).err().map(|e| e.to_string())
+        let check = || {
+            let cfg = SovitsConfig::load(folder)?;
+            if voice_file {
+                Voice::read(&folder.join(VOICE_FILE))?.check(&cfg)?;
+            }
+            Ok(())
+        };
+        check().err().map(|e: Error| e.to_string())
     } else {
         None
     };
@@ -131,7 +140,7 @@ pub fn onnx_status(folder: &Path) -> OnnxStatus {
 pub(crate) mod tests {
     use super::*;
 
-    const V2PRO: &str = r#"{"format":2,"version":"v2Pro","sample_rate":32000,"filter_length":2048,"hop_length":640,
+    pub const V2PRO: &str = r#"{"format":2,"version":"v2Pro","sample_rate":32000,"filter_length":2048,"hop_length":640,
         "win_length":2048,"vocab":1025,"layers":24,"heads":16,"hidden":512,"inter_channels":192,"gin_channels":1024,
         "max_sec":57}"#;
 
@@ -156,6 +165,9 @@ pub(crate) mod tests {
         assert!(!without.ready && !without.voice_file);
         assert_eq!(without.missing.len(), VOICE_GRAPHS.len(), "{:?}", without.missing);
         std::fs::write(dir.join(VOICE_FILE), b"{}").unwrap();
+        let broken = onnx_status(&dir);
+        assert!(!broken.ready && broken.error.is_some(), "{broken:?}");
+        crate::voice::tests::voice().write(&dir.join(VOICE_FILE)).unwrap();
         let with = onnx_status(&dir);
         assert!(with.ready && with.voice_file, "{with:?}");
         let cfg = SovitsConfig::load(&dir).unwrap();

@@ -49,9 +49,9 @@ jobs:
           python-version: "3.12"
       - name: Install (CPU PyTorch, ONNX, onnxruntime; g2p_en and wordsegment for their data files only)
         run: |
-          pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
-          pip install onnx onnxruntime soundfile numpy transformers resampy pytest
-          pip install --no-deps g2p_en wordsegment
+          pip install torch==2.16.0 torchaudio==2.11.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install onnx==1.24.0 onnxruntime==1.32.0 transformers==5.27.1 resampy==0.4.3 soundfile numpy pytest
+          pip install --no-deps g2p_en==2.1.0 wordsegment==1.3.1
           echo "ORT_DYLIB_PATH=$(python -c "import glob, os, onnxruntime as o; print(sorted(glob.glob(os.path.join(os.path.dirname(o.__file__), 'capi', 'libonnxruntime.so*')))[0])")" >> "$GITHUB_ENV"
       - name: Export matches PyTorch (tiny random weights; other versions and planted code refused)
         run: python -m pytest -q -rs tools/tests/test_export_sovits_onnx.py
@@ -69,7 +69,7 @@ jobs:
         run: |
           python tools/fetch_sovits_weights.py ~/gpt-sovits
           python -I tools/export_sovits_onnx.py --gpt-sovits ~/gpt-sovits --out "$RUNNER_TEMP/sovits-onnx" --voice-graphs \
-            --int8 --verify --fixtures "$RUNNER_TEMP/sovits-fixtures" 2>/dev/null | tee "$RUNNER_TEMP/export.txt"
+            --int8 --verify --fixtures "$RUNNER_TEMP/sovits-fixtures" | tee "$RUNNER_TEMP/export.txt"
           ls -l "$RUNNER_TEMP/sovits-onnx"
       - name: Rust held to PyTorch on the real weights, and the front end to its packages
         working-directory: app
@@ -128,7 +128,7 @@ jobs:
           python-version: "3.12"
       - name: Install (onnxruntime, for its DLL)
         run: |
-          pip install onnxruntime
+          pip install onnxruntime==1.32.0
           $dll = python -c "import os, onnxruntime as o; print(os.path.join(os.path.dirname(o.__file__), 'capi', 'onnxruntime.dll'))"
           "ORT_DYLIB_PATH=$dll" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           '{0}: {1:N1} MB' -f $dll, ((Get-Item $dll).Length / 1MB)
