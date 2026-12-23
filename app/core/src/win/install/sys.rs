@@ -714,7 +714,8 @@ pub fn remove_user_tree_in_order(path: &Path, last: &[&str]) -> io::Result<()> {
 }
 
 /// Empties a folder. Something in use does not keep the rest; the first such is the error. What is named in `last`, right in the
-/// folder, tells what the folder is: it goes when nothing else is left, in this order, so until then the next run still knows it.
+/// folder, tells what the folder is: it goes when nothing else is left, in this order, and one in use keeps those after it. So
+/// the next run knows the folder as long as anything is in it.
 fn empty(path: &Path, last: &[&str], remove: fn(&Path) -> io::Result<()>) -> io::Result<()> {
     let entries = std::fs::read_dir(path)?.collect::<io::Result<Vec<_>>>()?;
     let place = |entry: &std::fs::DirEntry| {
@@ -723,14 +724,12 @@ fn empty(path: &Path, last: &[&str], remove: fn(&Path) -> io::Result<()>) -> io:
     };
     let (mut last, first): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| place(entry).is_some());
     last.sort_by_key(place);
-    for part in [first, last] {
-        let mut stays = Ok(());
-        for entry in part {
-            stays = stays.and(remove(&entry.path()));
-        }
-        stays?;
+    let mut stays = Ok(());
+    for entry in first {
+        stays = stays.and(remove(&entry.path()));
     }
-    Ok(())
+    stays?;
+    last.iter().try_for_each(|entry| remove(&entry.path()))
 }
 
 /// Everything written to the disk `path` is on so far is on it, no longer only in Windows' memory: a power cut takes none
@@ -1792,16 +1791,21 @@ pub(super) mod tests {
         for file in ["Kafka_SAPI.dll", "a.txt", "kit-version.txt", r"venv\in use.pyd"] {
             std::fs::write(kit.join(file), "x").unwrap();
         }
-        let in_use = std::fs::OpenOptions::new()
-            .read(true)
-            .share_mode(0)
-            .open(kit.join(r"venv\in use.pyd"))
-            .unwrap();
+        let open = |file: &Path| {
+            let mut how = std::fs::OpenOptions::new();
+            how.read(true).share_mode(0).open(file).unwrap()
+        };
+        let in_use = open(&kit.join(r"venv\in use.pyd"));
         let clear = || remove_pinned(&kit, pin_dir(&kit).unwrap(), &["kafka_sapi.dll", "kit-version.txt"]);
         assert!(clear().is_err());
         let mut left: Vec<String> = tree_sizes(&kit).into_iter().map(|(file, _)| file).collect();
         left.sort();
         assert_eq!(left, ["Kafka_SAPI.dll", "kit-version.txt", r"venv\in use.pyd"]);
+        drop(in_use);
+        // One of them in use keeps those that go after it
+        let in_use = open(&kit.join("Kafka_SAPI.dll"));
+        assert!(clear().is_err());
+        assert_eq!(tree_sizes(&kit).len(), 2);
         drop(in_use);
         clear().unwrap();
         assert!(!kit.exists());

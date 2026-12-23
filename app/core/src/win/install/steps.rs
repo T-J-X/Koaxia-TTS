@@ -1191,7 +1191,8 @@ fn move_item(item: &Path, target: &Path) -> bool {
         }
         there?;
         let _ = sys::flush_copy(target); // (that it has its name now, too)
-        let _ = sys::remove_tree(item); // what is in use there stays until the old folder goes
+        // What is in use there stays until the old folder goes, an environment with what tells whose it is
+        let _ = sys::remove_user_tree_in_order(item, &ours::VENV_MARKS);
         Ok(())
     })();
     match r {
@@ -2208,6 +2209,7 @@ mod tests {
     /// Moves an engine (with a read-only file in it, as Git makes them), a model and a file from `old` to `there`, on another
     /// drive, and says what is wrong then.
     fn goes_there(old: &Path, there: &Path) -> Result<(), String> {
+        use std::os::windows::fs::OpenOptionsExt as _;
         let files = [
             r"server\engines\mine\engine.json",
             r"server\engines\mine\deps\pkg\a.py",
@@ -2233,6 +2235,19 @@ mod tests {
             if std::fs::read_to_string(there.join(file)).unwrap_or_default() != file {
                 return Err(format!("{file} is not whole"));
             }
+        }
+        // A running program can be read, and not deleted
+        let venv = [r"venv\Lib\a.py", r"venv\pyvenv.cfg", r"venv\Scripts\python.exe"];
+        for file in venv {
+            put(old.join(file), file);
+        }
+        let mut how = std::fs::OpenOptions::new();
+        let runs = how.read(true).share_mode(1).open(old.join(venv[2])).unwrap();
+        let moved = move_item(&old.join("venv"), &there.join("venv"));
+        let (here, whole) = (sys::tree_sizes(old), venv.map(|file| there.join(file).is_file()));
+        drop(runs);
+        if !moved || whole != [true; 3] || here.iter().map(|(file, _)| file.as_str()).ne([venv[2], venv[1]]) {
+            return Err(format!("an environment in use: {moved}, {whole:?}, {here:?}"));
         }
         let names = |dir: &str| names_in(&there.join(dir)).collect::<Vec<_>>();
         if (names("models"), names(r"server\engines"), names("server").len())
