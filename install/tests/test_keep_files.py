@@ -269,8 +269,8 @@ def test_a_move_that_stops_is_picked_up_again():
     # half a copy that no run went on with goes, and the version is written last: until then there is none to be "installed already"
     assert "Remove-HalfCopies $InstallDir" in function(COMMON, "Remove-EarlierKits")
     assert INSTALL.index("The voice is installed but WoW could not use it") < INSTALL.index("(Join-Path $InstallDir 'kit-version.txt') -Force }") < INSTALL.index("Register-StudioTrayTask")
-    # and so is the python.exe of the kit's Python
-    assert "Sort-Object { $_.Name -eq 'python.exe' } | Copy-Item -Destination $privatePython" in INSTALL
+    # and the kit's Python is whole before it takes the place of the one that is there
+    assert INSTALL.index('-Destination "$privatePython.copying" -Recurse') < INSTALL.index("Remove-MarkedFolder $privatePython") < INSTALL.index('Move-ByName "$privatePython.copying" $privatePython')
 
 
 def test_every_earlier_folder_is_remembered_before_the_first_one_moves():

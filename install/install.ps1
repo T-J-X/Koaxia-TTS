@@ -453,11 +453,14 @@ if (-not $SkipPython -or -not (Test-Path -LiteralPath $venvPython)) {
     if (-not $Python -and (Test-Path -LiteralPath $kitPython)) {
         $privatePython = Join-Path $InstallDir 'python'
         Write-Host "  copying the kit's Python to $privatePython"
+        # Beside its place first: the one that is there stays until this one is whole (a run that stops leaves no half a Python)
+        Remove-KitTree "$privatePython.copying"
+        Copy-Item -LiteralPath (Join-Path $Kit 'python') -Destination "$privatePython.copying" -Recurse -Force
         if ($script:TheirPython -and (Test-Path -LiteralPath $privatePython)) { Move-Aside $privatePython $InstallDir "it may be another program's, and this kit brings a Python by that name" }
         Remove-MarkedFolder $privatePython
-        New-Item -ItemType Directory -Force -Path $privatePython | Out-Null
-        # (python.exe goes first and comes last: half of one, of a run that was stopped, does not pass for a Python)
-        Get-ChildItem -LiteralPath (Join-Path $Kit 'python') -Force | Sort-Object { $_.Name -eq 'python.exe' } | Copy-Item -Destination $privatePython -Recurse -Force
+        try { Move-ByName "$privatePython.copying" $privatePython } catch {   # (an antivirus has a file in it open, say)
+            Copy-Item -LiteralPath (Join-Path $Kit 'python') -Destination $privatePython -Recurse -Force
+        }
         Set-AdminOwner $privatePython
         $Python = Join-Path $privatePython 'python.exe'
     } elseif (-not $Python -and $fullKit) {
