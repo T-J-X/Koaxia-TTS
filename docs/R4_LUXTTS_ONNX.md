@@ -27,7 +27,8 @@ engine also runs upstream's `text_encoder.onnx` and `fm_decoder.onnx` (Vocos mus
   result are allowed; keep the licence and a notice of the change with the files.
 - ZipVoice architecture (k2-fsa, in `server/kafkatts/zipvoice_arch/`): Apache-2.0.
 - The 24 kHz Vocos head: MIT.
-- `ort` (MIT or Apache-2.0), `rustfft` (MIT or Apache-2.0), ONNX Runtime and its DirectML build (MIT).
+- `ort` (MIT or Apache-2.0), `rustfft` (MIT or Apache-2.0), ONNX Runtime (MIT). `DirectML.dll`, which its DirectML
+  build brings, is under Microsoft's own terms, not MIT: read them before a kit ships it.
 - espeak-ng (GPL-3.0): only in its own process, as today (the helper runs on the kit's Python with piper's
   bundled copy). The exe links nothing of it.
 
@@ -149,7 +150,7 @@ R1 calls, behind its own switch (the ServerEngine switch, default `python`; an `
 
 Where the files come from (to decide with R1): the kit already has PyTorch, so the installer or the first switch
 to `onnx` can run `tools/export_luxtts_onnx.py --checkpoint <LuxTTS folder> --out <LuxTTS folder>/onnx` once (about
-10 s plus loading). ONNX Runtime: the DirectML build (`onnxruntime.dll` and `DirectML.dll`, MIT, about 20 MB) beside
+10 s plus loading). ONNX Runtime: the DirectML build (`onnxruntime.dll` and `DirectML.dll`, 40 MB; see "Licences") beside
 the exe covers any DirectX 12 GPU and the CPU (the engine loads `onnxruntime.dll` with `LOAD_WITH_ALTERED_SEARCH_PATH`, so its
 dependencies, `DirectML.dll` among them, come from its own folder and not System32; one ONNX Runtime per process, so switching builds takes a restart); the kit's Python already carries the CPU build (piper depends on
 `onnxruntime`), which `ORT_DYLIB_PATH` can point at.
