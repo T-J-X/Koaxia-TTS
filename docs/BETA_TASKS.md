@@ -29,7 +29,7 @@ window is in a kit.
 - [x] **B1.1 Guards first.** *After: M1.* Bring only the private-voice guards of PR #83 to the phase branch.
   - Files: `.gitignore`, `tools/hygiene.py`, `tools/kit.py`, `tools/make_kit.sh`, their tests.
   - Done when: a PR that adds a `voice.json` or an `.onnx` file fails CI.
-- [ ] **B1.2 Merge the engine.** *After: B1.1.* Bring PR #83 up to the phase branch and land it. Nothing uses it yet.
+- [x] **B1.2 Merge the engine.** *After: B1.1.* Bring PR #83 up to the phase branch and land it. Nothing uses it yet.
   - Done when: all checks are green with `app/sovits` in the workspace.
 - [ ] **B1.3 Measuring mode.** *After: B1.2.* `sovits-say` writes one JSON for each run: device and card, driver, ONNX
   Runtime version, load time, time for a token (middle and 95th percentile), start of line, decoder, first sound,

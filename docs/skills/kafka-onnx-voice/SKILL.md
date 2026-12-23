@@ -5,10 +5,6 @@ description: Export, check, measure and change the Koaxia TTS voices that run on
 
 # Voices on ONNX Runtime
 
-Until PR #83 has landed (tasks B1.1 and B1.2 in `docs/BETA_TASKS.md`), `app/sovits`, the `*sovits*` tools,
-`docs/R6_SOVITS_ONNX.md` and the guards below are only on that PR's branch. Until the guards land, no check stops a
-voice file from being committed: look at your own diff.
-
 ## Private voices: read this first
 
 - Trained weights, reference clips and takes of a private voice never go into a commit, a PR, an artifact, a log or a
