@@ -2871,7 +2871,8 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
     # An earlier install folder ($From, one of Get-EarlierKitFolders) into this install's ($To). Runs in Remove-EarlierKits once
     # nothing of an earlier kit runs, before Remove-KitCode. Only a folder that is the kit's (Test-KitFolder) with no link on
     # the way to it, into a folder the installer may install into.
-    #  - $To not there: the whole folder is renamed (Program Files to Program Files on one drive; else as below).
+    #  - $To not there: the whole folder is renamed (Program Files to Program Files on one drive; else as below). Not one with
+    #    other things in it, unless it has the kit's own name: a game's folder with the kit in it stays the game's.
     #  - $To there: what it lacks of $KitKeptItems moves, other files in server\ and the voice engines added by hand
     #    (Move-AddedEngines). Then what is left of $From goes: whole (Remove-KitTree, never following a link), or only the kit's
     #    own (Remove-KitParts) when something in it is not the kit's. When something of the player's could not move, or $To has
@@ -2917,7 +2918,8 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
         }
         Write-Host "  moving the earlier install $src to $dst (voice models, voice engines added by hand, Python and lexicon kept)"
         $whole = $false
-        if (-not $around -and -not (Test-Path -LiteralPath $dst) -and $trusted -and (Test-InProgramFiles $src) -and (Test-InProgramFiles $dst) -and
+        $kits = (Split-Path $src -Leaf) -in $DefaultInstallDirName, $LegacyInstallDirName -or -not @(Get-OthersInside $src).Count
+        if ($kits -and -not $around -and -not (Test-Path -LiteralPath $dst) -and $trusted -and (Test-InProgramFiles $src) -and (Test-InProgramFiles $dst) -and
             ([IO.Path]::GetPathRoot($src) -ieq [IO.Path]::GetPathRoot($dst))) {
             $parent = Split-Path $dst -Parent
             if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }

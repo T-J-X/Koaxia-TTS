@@ -241,6 +241,12 @@ try {
     Check "out of a game's folder: the kit and the player's things move, the game stays" ((@(Get-ChildItem -LiteralPath $mixed -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($mixed.Length + 1) } | Sort-Object) -join '|') -eq 'Data\maps.bin|Game.exe' -and
         (Get-Text (Join-Path $new 'models\My--Voice\model.safetensors')) -eq 'my voice' -and $said -match "What is not the kit's stays there:.*Game\.exe") (@(Get-ChildItem -LiteralPath $mixed -Force | ForEach-Object { $_.Name }) -join '|')
     Remove-KitTree $new
+    New-Kit $old
+    Write-Stub (Join-Path $old 'my clips\one.wav') 'my clip'
+    Reset-Known $old
+    Invoke-Move $old $new
+    Check "a folder by the kit's own name moves whole, with the player's folder in it" ((Get-Text (Join-Path $new 'my clips\one.wav')) -eq 'my clip' -and -not (Test-Path -LiteralPath $old)) $said
+    Remove-KitTree $new
 
     # ---- A move that stops part way is picked up again -----------------------------------------------------------------
     $from = Join-Path $root 'Games\Kafka'
