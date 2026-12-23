@@ -5,8 +5,8 @@ record of how it was built. Read these changes with it:
 
 - The look in decision 5 gave way to the Stage redesign (`REDESIGN.md`), in kits since 0.13.3.
 - The exe is `Koaxia TTS.exe` since 0.13.4.
-- Of "everything in Rust that can be" below, R1 to R4 are in the phase branch behind their switches. SoVITS in Rust
-  (R6) comes first now, and R5 may fold into it. What is left is in `ALPHA_TODO.md`.
+- Of "everything in Rust that can be" below, R1 to R4 are in the phase branch, each behind a switch or not used yet.
+  Finishing them comes first; SoVITS in Rust (R6) follows, and R5 may fold into it. What is left is in `ALPHA_TODO.md`.
 
 `docs/RUST_PLAN.md` section 2 decides what phase 2 is. This file says how it is built: the layout, the
 decisions every cluster shares, and the clusters in order. Each cluster was built, reviewed and merged on

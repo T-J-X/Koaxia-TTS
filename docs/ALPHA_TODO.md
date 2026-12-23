@@ -1,6 +1,7 @@
 # Koaxia TTS: what is left (Alpha)
 
-As of 2026-12-22, after Alpha 0.13.4. The owner's dated decisions in `PHASE2_DECISIONS.md` win over this file.
+As of 2026-12-23, after Alpha 0.13.4 and before 0.13.5. The owner's dated decisions in `PHASE2_DECISIONS.md` win over
+this file.
 
 ## Start here
 
@@ -22,17 +23,21 @@ As of 2026-12-22, after Alpha 0.13.4. The owner's dated decisions in `PHASE2_DEC
     (administrator). Both take `-Engine ps` or `-Engine rust`.
   - `bridge\tests\sapi_smoke.ps1 -Dll <kafka_sapi.dll>`: Windows speaking through the voice (administrator).
 
-## 1. First: SoVITS in Rust (R6, PR #83)
+## 1. Next: Alpha 0.13.5
 
-GPT-SoVITS v2 Pro running inside the app, with no Python and no second server. Stage 1 measures its quality, first
-audio, speed, memory and size against the Python original. It joins the app only after those numbers and the owner's
-go. Until then, `SOVITS_V2PRO.md` is how to add it by hand.
+The owner said on 23 December to publish it as soon as it is ready, for 0.13.5 only. Ready means that all of these
+have landed, are reviewed, and every check is green on the exact commit released:
 
-## 2. Then: the all-Rust defaults
+- the new bridge (#94), the first new `kafka_sapi.dll` since the 0.12 kits;
+- an installer that keeps voice engines added by hand and the Voicepack's own voice;
+- the finished look (#95) and the documents (#96).
 
-Three settings under `SOFTWARE\KafkaTTS` choose what runs. An audit of 0.13.4 found none of the three ready to change,
-so the defaults stay. Each one needs its findings fixed, green Windows CI with all three on, the owner's live check
-and the owner's OK.
+The three settings below stay at their defaults in it.
+
+## 2. Then: the full Rust build
+
+Three settings under `SOFTWARE\KafkaTTS` choose what runs. An audit of 0.13.4 found none of the three ready to change.
+Each one needs its findings fixed, green Windows CI with all three on, the owner's live check and the owner's OK.
 
 | Setting | Default | The Rust value | What is in the way |
 | :-- | :-- | :-- | :-- |
@@ -41,6 +46,10 @@ and the owner's OK.
 | `InstallerEngine` | `ps` | `rust` | Bugs found in 0.13.4's installer, and it works in a console window: `REDESIGN.md` section 12 has the window it needs |
 
 `get-kafka.ps1` on `main` changes its default only after a kit with the fixed installer is out.
+
+**SoVITS follows** (R6, PR #83): GPT-SoVITS v2 Pro inside the app, with no Python and no second server. It finishes
+measuring quality, first audio, speed, memory and size against the Python original, at a lower priority. It joins the
+app only after those numbers and the owner's go. Until then `SOVITS_V2PRO.md` is how to add it by hand.
 
 ## 3. The rest of the look
 
@@ -101,9 +110,10 @@ what they find goes into the next one.
   Opening the app brings Kafka back.
 - [ ] 7. The Health tab says "All 6 checks passed".
 
-**With the next kit**
+**With Alpha 0.13.5**
 
-- [ ] 8. WoW speaks on the normal settings. That kit has the first new `kafka_sapi.dll` since 10 December.
+- [ ] 8. First of all: WoW speaks on the normal settings. This kit has the first new `kafka_sapi.dll` since the 0.12
+  kits.
 - [ ] 9. A voice engine added by hand in `server\engines` is still there after the update.
 - [ ] 10. Start the update while a line is being spoken: the line stops, and the app does not hold up the install.
 - [ ] 11. Right-click the tray icon: the menu highlights what the mouse is on, in dark and in light Windows mode.
