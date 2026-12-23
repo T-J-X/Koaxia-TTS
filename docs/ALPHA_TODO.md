@@ -1,13 +1,13 @@
 # Koaxia TTS: what is left (Alpha)
 
-As of 2026-12-23, after Alpha 0.13.4 and before 0.13.5. The owner's dated decisions in `PHASE2_DECISIONS.md` win over
-this file.
+As of 2026-12-23, with everything for Alpha 0.13.5 in the phase branch. The owner's dated decisions in
+`PHASE2_DECISIONS.md` win over this file.
 
 ## Start here
 
-- **Where things are.** `main` is the last release, Alpha 0.13.4 (`kit-v0.13.4`, 2026-12-16). Work for the next one
-  goes into the phase branch by PR. The one-line installer reads `get-kafka.ps1`, its download screen and its art
-  straight from `main`, so a push there reaches players at once. Everything else reaches them with a kit.
+- **Where things are.** `main` is the last release. Work for the next one goes into the phase branch by PR. The
+  one-line installer reads `get-kafka.ps1`, its download screen and its art straight from `main`, so a push there
+  reaches players at once. Everything else reaches them with a kit.
 - **Rules, layout and commands** are in `AGENTS.md`, reviews in `SKILLS.md`, versions and releasing in
   `VERSIONING.md`.
 - **On an installed PC**, the tests that need PyTorch use the installed Python. Program Files is read-only, so put
@@ -23,18 +23,21 @@ this file.
     (administrator). Both take `-Engine ps` or `-Engine rust`.
   - `bridge\tests\sapi_smoke.ps1 -Dll <kafka_sapi.dll>`: Windows speaking through the voice (administrator).
 
-## 1. Next: Alpha 0.13.5
+## 1. Alpha 0.13.5: what is in it
 
-The owner said on 23 December to publish it as soon as it is ready, for 0.13.5 only. Ready means that all of these
-have landed, are reviewed, and every check is green on the exact commit released:
+- **A new bridge** (#94): the first new `kafka_sapi.dll` since the 0.12 kits. CI now checks that the file in the kit
+  was built from the source beside it.
+- **An installer that keeps what is the player's** (#97): voice engines added by hand in `server\engines` and the
+  Voicepack's own Kafka, which kits 0.13.0 to 0.13.4 and 0.12.3 to 0.13.4 lost. It no longer waits for ever when WoW
+  is open.
+- **The finished look** (#95): the stage, the tabs, the update card, the Setup Guide and the app's icon.
+- **Edit lexicon can save** (#98): Notepad starts as administrator, after Windows asks.
+- **The documents** (#96).
 
-- the new bridge (#94), the first new `kafka_sapi.dll` since the 0.12 kits;
-- an installer that keeps voice engines added by hand and the Voicepack's own voice;
-- the finished look (#95) and the documents (#96).
+The three settings below stay at their defaults in it. The owner said on 23 December to publish it as soon as it is
+ready, for this release only. Ready means that every check is green on the exact commit released.
 
-The three settings below stay at their defaults in it.
-
-## 2. Then: the full Rust build
+## 2. Next: the full Rust build
 
 Three settings under `SOFTWARE\KafkaTTS` choose what runs. An audit of 0.13.4 found none of the three ready to change.
 Each one needs its findings fixed, green Windows CI with all three on, the owner's live check and the owner's OK.
@@ -42,8 +45,8 @@ Each one needs its findings fixed, green Windows CI with all three on, the owner
 | Setting | Default | The Rust value | What is in the way |
 | :-- | :-- | :-- | :-- |
 | `ServerEngine` | `python` | `rust` | Never tried on a real PC with WoW |
-| `Transport` | `http` | `pipe` | Does not work in kits 0.13.2 to 0.13.4: they carry the bridge from before the pipe (fix: #94) |
-| `InstallerEngine` | `ps` | `rust` | Bugs found in 0.13.4's installer, and it works in a console window: `REDESIGN.md` section 12 has the window it needs |
+| `Transport` | `http` | `pipe` | The same. It needs a kit from 0.13.5 on: the ones before carry a bridge without the pipe |
+| `InstallerEngine` | `ps` | `rust` | Bugs found in 0.13.4's installer, and it works in a console: `REDESIGN.md` section 12 has its window |
 
 `get-kafka.ps1` on `main` changes its default only after a kit with the fixed installer is out.
 
@@ -53,12 +56,14 @@ app only after those numbers and the owner's go. Until then `SOVITS_V2PRO.md` is
 
 ## 3. The rest of the look
 
-The Stage redesign shipped its first pass in 0.13.3. `REDESIGN.md` section 16 lists the parts, section 15 the questions
-for the owner. The Setup Guide still has the old look.
+- The window for the installer in the exe (`REDESIGN.md` section 12). It is designed, not built.
+- What waits for the owner in `REDESIGN.md` section 15: how mature art reaches players, a streamer mode, whether the
+  stage stands still at rest, and whether players see the engine switch.
 
 ## 4. Smaller things
 
-- An update keeps voice engines added by hand in `server\engines`. Kits 0.13.0 to 0.13.4 delete them.
+- About 60 sentences in the server, the helper scripts and the app are wrong or hard to follow: one PR after 0.13.5.
+- Uninstall removes voice engines added by hand, with the rest of the install folder.
 - The Rust server: slow to quit while Piper starts; Piper's first-sentence window; the hardware reading is not cached;
   two WinHTTP modules where one would do.
 - Pipe mode: `/health` leaves details out, and Kafka Doctor cannot wake the server through it.
@@ -96,52 +101,49 @@ rest is in this file's history before 2026-12-22.
 Only the owner can run these: they need a Windows PC with an RTX card and WoW. They run on the published Alpha, and
 what they find goes into the next one.
 
-**Now, on 0.13.4 with the normal settings**
+**On Alpha 0.13.5, with the normal settings**
 
-- [ ] 1. WoW speaks a chat line with Spoken Players Kafka (`/sp` shows the voice).
-- [ ] 2. The update downloaded no voice model again. The models, the edits to `lexicon.txt` and the saved name are
-  still there.
-- [ ] 3. Task Manager, the Start menu (Koaxia TTS > Koaxia TTS), the window and the tray all say Koaxia TTS.
+- [ ] 1. First of all: WoW speaks a chat line with Spoken Players Kafka (`/sp` shows the voice). The bridge is new.
+- [ ] 2. The update downloaded no voice model again. The models, the edits to `lexicon.txt`, the saved name and a voice
+  engine added by hand in `server\engines` are still there.
+- [ ] 3. Task Manager, the Start menu (Koaxia TTS > Koaxia TTS), the window and the tray all say Koaxia TTS, and the
+  icon is the K everywhere: desktop, Start menu, taskbar, tray.
 - [ ] 4. The old names are gone: no `C:\Program Files\KafkaTTS`, no "Kafka voice" folder in the Start menu, no
   `True Kafka TTS.exe`. There is one tray icon, and Task Scheduler has two KafkaTTS tasks ("KafkaTTS Server" with no
   trigger, "KafkaTTS Tray" at logon).
-- [ ] 5. Sign out and in: one tray icon, the window stays hidden, the TTS server starts.
+- [ ] 5. Sign out and in: one tray icon, the window stays hidden, the TTS server starts. The icon has an amber dot while
+  her real voice loads and no dot when it is ready.
 - [ ] 6. Quit from the tray: no `Koaxia TTS.exe` and no Python left in Task Manager. A WoW line uses the backup voice.
   Opening the app brings Kafka back.
 - [ ] 7. The Health tab says "All 6 checks passed".
-
-**With Alpha 0.13.5**
-
-- [ ] 8. First of all: WoW speaks on the normal settings. This kit has the first new `kafka_sapi.dll` since the 0.12
-  kits.
-- [ ] 9. A voice engine added by hand in `server\engines` is still there after the update.
-- [ ] 10. Start the update while a line is being spoken: the line stops, and the app does not hold up the install.
-- [ ] 11. Right-click the tray icon: the menu highlights what the mouse is on, in dark and in light Windows mode.
-- [ ] 12. The window's rounded edge looks clean on the desktop, and clicks just outside it do nothing in the app.
-- [ ] 13. Voice tab: the bars in the Stop button follow her voice. Stop, Esc, X and Alt+F4 each stop the line.
-- [ ] 14. Kafka moves smoothly while she speaks. At rest, minimised or in the tray, Task Manager shows next to no GPU
+- [ ] 8. WoW tab, **Edit lexicon**: Windows asks in front of the app, Notepad opens, and a saved line counts from the
+  next chat line. Click No once: the app says why the file did not open.
+- [ ] 9. Start the update while a line is being spoken: the line stops, and the app does not hold up the install.
+- [ ] 10. Right-click the tray icon: the menu highlights what the mouse is on, in dark and in light Windows mode.
+- [ ] 11. The window's rounded edge looks clean on the desktop, and clicks just outside it do nothing in the app.
+- [ ] 12. Voice tab: the bars in the Stop button follow her voice. Stop, Esc, X and Alt+F4 each stop the line.
+- [ ] 13. Kafka moves smoothly while she speaks. At rest, minimised or in the tray, Task Manager shows next to no GPU
   or CPU use.
-- [ ] 15. After five minutes in the tray the window opens within about a second. After five minutes minimised it comes
+- [ ] 14. After five minutes in the tray the window opens within about a second. After five minutes minimised it comes
   back from the taskbar.
-- [ ] 16. With LuxTTS, a line with commas starts sooner and never stops in the middle of a sentence.
+- [ ] 15. With LuxTTS, a line with commas starts sooner and never stops in the middle of a sentence.
 
 **Once, when it suits**
 
-- [ ] 17. Uninstall removes the app, its Start menu folder and both tasks, and the voicepack's own Kafka is back.
-- [ ] 18. (Optional) On a PC without WebView2, the installer offers it and the app opens afterwards.
+- [ ] 16. Uninstall removes the app, its Start menu folder and both tasks. The Voicepack's own Kafka is back, unless an
+  earlier kit had lost it (the end of the install says so).
+- [ ] 17. (Optional) On a PC without WebView2, the installer offers it and the app opens afterwards.
 
-**Not yet.** These wait for the kit with their fixes:
+**Not yet.** These wait for their fixes and for the owner's OK:
 
-- `Transport` `pipe`: no kit out today has a bridge that can use it.
 - `InstallerEngine` `rust`: the installer's fixes ship first.
-- `ServerEngine` `rust`: WoW lines with Qwen3-TTS and LuxTTS, Piper while a model loads, Free VRAM, the idle unload, a
-  model switch, Quit, Restart and a reboot.
+- `ServerEngine` `rust`, alone and with `Transport` `pipe`: WoW lines with Qwen3-TTS and LuxTTS, Piper while a model
+  loads, Free VRAM, the idle unload, a model switch, Quit, Restart and a reboot.
 
 A setting is switched on in a terminal with `reg add HKCU\SOFTWARE\KafkaTTS /v ServerEngine /d rust /f`, and back with
 `reg delete HKCU\SOFTWARE\KafkaTTS /v ServerEngine /f`. After either, quit Koaxia TTS from its tray menu and open it
 again.
 
-**Passed on 0.13.1 (15 December), and the code behind them has not changed since:** the update check and the channel
-button; Free VRAM and switching between the three voices; the CPU and GPU numbers against Task Manager; the taskbar
-icon's ring; the tray's Check for updates after a logon; browser shortcuts off; the WoW tab's addon check, Copy /sp and
-Edit lexicon; the six Health checks and their tools; LuxTTS with its short clip.
+**Passed on 0.13.1 (15 December):** the update check and the channel button; Free VRAM and switching between the three
+voices; the CPU and GPU numbers against Task Manager; the tray's Check for updates after a logon; browser shortcuts
+off; the WoW tab's addon check and Copy /sp; the six Health checks and their tools; LuxTTS with its short clip.
