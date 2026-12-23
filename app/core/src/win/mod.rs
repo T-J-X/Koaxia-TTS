@@ -63,10 +63,10 @@ unsafe impl Send for OwnedHandle {}
 unsafe impl Sync for OwnedHandle {}
 
 impl OwnedHandle {
-    /// Takes `handle` (null or `INVALID_HANDLE_VALUE`: `None`).
+    /// Takes `handle` (null or `INVALID_HANDLE_VALUE`: `None`, and `GetLastError` still says why).
     pub(crate) fn new(handle: HANDLE) -> Option<OwnedHandle> {
         (!handle.is_null() && handle != windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE)
-            .then_some(OwnedHandle(handle))
+            .then(|| OwnedHandle(handle)) // (`then_some` would make one of a null too, and close it)
     }
 
     pub fn raw(&self) -> HANDLE {
