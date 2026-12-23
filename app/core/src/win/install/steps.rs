@@ -1672,19 +1672,20 @@ pub fn remove_earlier_kits(
 }
 
 /// The app (asked to close first), the old tray and the server are ended. An error when something stays: then nothing
-/// has been changed yet, and the tasks still start it all at the next logon.
+/// has been changed yet, and the tasks still start it all at the next logon. An app that the player opens just then is no
+/// reason to stop the install half way.
 pub fn stop_all() -> io::Result<()> {
-    procs::stop_app();
-    procs::stop_tray();
-    procs::stop_server();
-    let left = procs::leftovers();
-    if left.is_empty() {
-        return Ok(());
-    }
-    Err(io::Error::other(format!(
-        "an earlier Koaxia TTS is still running ({}) and could not be ended: restart the PC, then run the install again.",
-        left.join(", ")
-    )))
+    let stop = || {
+        procs::stop_app();
+        procs::stop_tray();
+        procs::stop_server();
+    };
+    rules::until_nothing_runs(stop, procs::leftovers).map_err(|left| {
+        io::Error::other(format!(
+            "an earlier Koaxia TTS is still running ({}) and could not be ended: restart the PC, then run the install again.",
+            left.join(", ")
+        ))
+    })
 }
 
 /// The clean reinstall's first change: the kit's tasks go, and an earlier kit's folder moves into `install_dir`. The

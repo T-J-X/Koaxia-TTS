@@ -640,6 +640,25 @@ pub fn no_gpu_line(cards: &[String]) -> Result<String, String> {
     }
 }
 
+/// Ends what runs, with `stop`, until nothing is `left`: a program that was opened while the others were being ended goes the
+/// next time round. What is still there after a whole try of its own cannot be ended, and is the error; so is something that
+/// comes back each time.
+pub fn until_nothing_runs(mut stop: impl FnMut(), mut left: impl FnMut() -> Vec<String>) -> Result<(), Vec<String>> {
+    let mut before = Vec::new();
+    for _ in 0..5 {
+        stop();
+        let now = left();
+        if now.is_empty() {
+            return Ok(());
+        }
+        if now.iter().any(|one| before.contains(one)) {
+            return Err(now);
+        }
+        before = now;
+    }
+    Err(before)
+}
+
 /// Whether the server's `error` is its last word (test-voice.ps1's `Test-QwenSettled`): it starts its worker again by
 /// itself and says so, which is only waited for, unless the worker has stopped three times without ever loading.
 pub fn gave_up(health: &serde_json::Value) -> bool {
@@ -927,6 +946,39 @@ pub fn dist_info_name(folder: &str) -> Option<(String, String)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_is_opened_while_the_rest_is_ended_goes_the_next_time() {
+        let runs = |rounds: &[&[&str]]| {
+            let mut stops = 0;
+            let mut rounds = rounds.iter();
+            let result = super::until_nothing_runs(
+                || stops += 1,
+                || {
+                    rounds
+                        .next()
+                        .map_or(vec![], |r| r.iter().map(|one| one.to_string()).collect())
+                },
+            );
+            (result.map_err(|left| left.join(", ")), stops)
+        };
+        assert_eq!(runs(&[&[]]), (Ok(()), 1));
+        // The player opened the app just then: it has ended by the next look, or is ended
+        assert_eq!(runs(&[&["Koaxia TTS.exe 7260"], &[]]), (Ok(()), 2));
+        assert_eq!(runs(&[&["Koaxia TTS.exe 7260"], &["server 12"], &[]]), (Ok(()), 3));
+        // One that stays cannot be ended
+        let stuck = &["Koaxia TTS.exe 7260", "server 12"][..];
+        assert_eq!(runs(&[stuck, &["server 12"], &[]]), (Err("server 12".into()), 2));
+        let again: [&[&str]; 6] = [
+            &["server 1"],
+            &["server 2"],
+            &["server 3"],
+            &["server 4"],
+            &["server 5"],
+            &[],
+        ];
+        assert_eq!(runs(&again), (Err("server 5".into()), 5));
+    }
+
     use super::*;
 
     #[test]
