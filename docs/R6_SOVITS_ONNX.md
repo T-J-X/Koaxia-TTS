@@ -104,7 +104,7 @@ The owner's listening line ("Imagine getting accepted like L G D, ..."), beside 
 The CI runners (`sovits` workflow), the six lines after a warm-up, the recipe's settings. Each cell: first audio, whole
 line, real-time factor (time spent over the audio's length, pauses included):
 
-| Line (sentences) | Linux, full precision | Linux, int8 GPT | WINDOWS_HEAD |
+| Line (sentences) | Linux, full precision | Linux, int8 GPT | Windows |
 | :-- | :-- | :-- | :-- |
 | Hello there, Trailblazer. Shall we take a little walk? (2) | 0.59 s, 1.12 s, 0.30 | 0.45 s, 0.85 s, 0.19 | |
 | Keep your voice down. The guards at the gate are watching us. (2) | 0.54 s, 1.48 s, 0.31 | 0.34 s, 0.84 s, 0.19 | |
@@ -118,7 +118,7 @@ line, real-time factor (time spent over the audio's length, pauses included):
 | Peak memory | 1064 MB | 905 MB | |
 
 Linux: AMD EPYC 9V45, 4 vCPUs. An earlier run of the same workflow landed on a Xeon 6975P-C, 4 vCPUs: 0.50 and 0.30.
-WINDOWS_CPU
+Windows: still running when this was written; the numbers are in the workflow's summary.
 
 This session's container (4 vCPUs of a Xeon at 2.1 GHz, shared, so runs vary by about 40 %): 0.41 to 0.45 at full
 precision, 0.28 to 0.41 with the int8 GPT, and 0.46 with the int8 GPT held to two threads. On the older Xeon it had the
