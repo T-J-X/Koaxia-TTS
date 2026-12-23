@@ -3533,16 +3533,15 @@ $pollTimer.Add_Tick({
     # The installed Koaxia TTS.exe, opened as the signed-in user (this window runs as administrator): common.ps1
     Start-VoiceStudio $script:finalDir
 })
-(Find-El 'DoneTestBtn').Add_Click({
-    $cmd = Join-Path $script:finalDir 'Test Kafka Voice.cmd'
-    if (Test-Path -LiteralPath $cmd) { Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', "`"$cmd`"" -WorkingDirectory $script:finalDir }
-})
-(Find-El 'DoneSimBtn').Add_Click({
-    $sim = Join-Path $script:finalDir 'simulate-wow.ps1'
-    if (Test-Path -LiteralPath $sim) {
-        Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoExit', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$sim`""
+# Both open as the player, without administrator rights (this window has them)
+$startForPlayer = {
+    param([string]$Script, [string]$Rest, [bool]$StaysOpen)
+    if (-not (Start-KitWindow (Get-PlayingUser) $script:finalDir $Script $script:finalVoice $Rest -StaysOpen:$StaysOpen)) {
+        [Windows.MessageBox]::Show('It did not start. Use the Test Kafka Voice icon on the desktop.', 'Koaxia TTS by TJX') | Out-Null
     }
-})
+}
+(Find-El 'DoneTestBtn').Add_Click({ & $startForPlayer 'test-voice.ps1' '-StartServer -Interactive' $false })
+(Find-El 'DoneSimBtn').Add_Click({ & $startForPlayer 'simulate-wow.ps1' '' $true })
 
 $window.Add_Closing({
     param($sender, $e)

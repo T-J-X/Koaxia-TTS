@@ -3,7 +3,7 @@
   Test voice: speaks a live status message for the player through the installed Windows voice, the way
   WoW speaks (SAPI), and then prints a short report saying whether everything is installed right,
   whether the server runs, how long until it is fully started, which voice spoke and how fast.
-  No administrator rights needed.
+  No administrator rights needed; the installer runs it as the player.
 
   When -Text is not given, the spoken line matches the server's live state:
     - server down:      "Hi <name>, the TTS server is not running yet. It needs ..."
@@ -42,27 +42,17 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
 $logDir = Get-LogDir
-# The installer runs this elevated, maybe as another account than the player's: the player's own
-# folder gets the result too (the tray shows it), and the player's record of failed loads is cleared.
-$player = Get-RegValue $SettingsKey 'User'
 if (-not $PlayerName) {
     $savedName = Get-RegValue 'HKCU:\SOFTWARE\KafkaTTS' 'PlayerName'
     if (-not $savedName) { $savedName = Get-RegValue $SettingsKey 'PlayerName' }
     $PlayerName = if ($savedName) { "$savedName" } else { '' }
 }
-$playerDir = if ($player -and -not $env:KAFKA_TTS_LOG_DIR) { Get-UserProfileDir $player } else { $null }
-$playerLogDir = if ($playerDir) { Join-Path $playerDir 'AppData\Local\KafkaTTS' } else { $null }
 $bridgeLog = Join-Path $logDir 'bridge.log'   # as bridge/src/log.rs: this process's lines carry [PID]
 
 function Save-Result([string]$Result, [string]$Headline, [string]$Why, [string]$Fix) {
-    # The installer runs this as administrator: the files go into the players' folders only where no link leads
-    # elsewhere (common.ps1 Write-UserFile)
     try {
         $json = [ordered]@{ at = (Get-Date).ToString('s'); result = $Result; headline = $Headline; why = $Why; fix = $Fix } | ConvertTo-Json
         [void](Write-UserFile (Join-Path $logDir 'last-test.json') $json)
-        if ($playerLogDir -and $playerLogDir -ne $logDir -and (Test-Path -LiteralPath $playerLogDir)) {
-            [void](Write-UserFile (Join-Path $playerLogDir 'last-test.json') $json)
-        }
     } catch { }
 }
 
@@ -356,13 +346,13 @@ if ($StartServer) {
         # that this test shows what happens today.
         Write-Host "  it had failed: $($health.error)" -ForegroundColor Yellow
         Write-Host '  starting it again'
-        Clear-LoadTries -User $player
+        Clear-LoadTries
         Stop-KafkaServer
         $health = $null
     }
     if (-not $health) {
-        Clear-LoadTries -User $player   # it loads at once, without waiting after earlier failed tries
-        Clear-AppQuitFlag -User $player # testing the voice asks for it, even after Quit in Koaxia TTS
+        Clear-LoadTries     # it loads at once, without waiting after earlier failed tries
+        Clear-AppQuitFlag   # testing the voice asks for it, even after Quit in Koaxia TTS
         Start-VoiceServer
         [void](Wait-Until ${function:Test-Answers} 90 'starting the server')
     }

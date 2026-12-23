@@ -17,8 +17,6 @@ $TorchProbe = 'import sys, torch; ok = torch.cuda.is_available(); print(sys.vers
 # (with commas in it) instead, while a card with a warning (a corrupted infoROM: exit code 14) still
 # prints its line.
 $GpuLinePattern = '^[^,]+,\s*\d+(\.\d+)+\s*,'
-# The installed version of each package named after the code (name=version;...; '' when it is not there).
-$VenvPinsProbe = 'import importlib.metadata as m, sys; d = {x.metadata[''Name''].lower().replace(''_'', ''-''): x.version for x in m.distributions() if x.metadata[''Name'']}; print('';''.join(p + ''='' + d.get(p, '''') for p in sys.argv[1:]))'
 # What a kept venv must have, exactly (Alpha 0.13.0's pins: tools/kit-inputs/requirements-lock.txt). get-kafka.ps1
 # keeps its own copy for choosing a fast update; install/tests/test_clean_reinstall.py checks the three agree.
 $VenvPins = [ordered]@{ 'torch' = '2.9.1+cu128'; 'torchaudio' = '2.9.1+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
@@ -290,11 +288,93 @@ function Get-NvidiaGpus {
         Where-Object { $_ -match $GpuLinePattern })
 }
 
-function Assert-Admin {
+function Test-Elevated {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
-    if (-not (New-Object Security.Principal.WindowsPrincipal $id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        throw 'Run this as administrator: double-click "Install Kafka" and click Yes.'
+    return (New-Object Security.Principal.WindowsPrincipal $id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Assert-Admin {
+    if (-not (Test-Elevated)) { throw 'Run this as administrator: double-click "Install Kafka" and click Yes.' }
+}
+
+# ---- What a script that runs as administrator starts with -------------------------------------------------------------
+# An elevated program still gets the environment variables the player's account set, and its %TEMP% is a folder that any
+# program of the player's can change. install.ps1, installer-ui.ps1 and uninstall.ps1 call Protect-InstallerEnvironment
+# first thing after Assert-Admin.
+
+function New-AdminFolder {
+    # A new folder in C:\ProgramData that only administrators can change, under a name nobody can have made first.
+    # Nothing here compiles C# (Add-Type): Protect-InstallerEnvironment makes TEMP with it.
+    $path = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) "KafkaTTS-$([Guid]::NewGuid().ToString('N'))"
+    [void][IO.Directory]::CreateDirectory($path, (New-AdminOnlyAcl))
+    if (-not (Test-AdminOnlyAcl $path)) { throw "$path could not be made a folder only administrators can change" }
+    return $path
+}
+
+function Test-AdminFolder([string]$Path) {
+    # True for a folder New-AdminFolder made: by its place and name, itself (not a link), and with its permissions.
+    if (-not $Path) { return $false }
+    try {
+        return ((Split-Path $Path -Parent) -ieq [Environment]::GetFolderPath('CommonApplicationData') -and
+            (Split-Path $Path -Leaf) -match '^KafkaTTS-[0-9a-f]{32}$' -and
+            -not ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint) -and (Test-AdminOnlyAcl $Path))
+    } catch { return $false }
+}
+
+$script:InstallerTemp = ''
+
+function Protect-InstallerEnvironment {
+    # Windows' own folders come from Windows, not from variables; programs and PowerShell modules are looked for only in
+    # Windows' folders; and TEMP is a new folder only administrators can change (PowerShell compiles C# there, setups and
+    # Python unpack there). Nothing that uses Add-Type may run before this. The other variables stay as they are:
+    # PowerShell keeps -ExecutionPolicy in one, and Python gets a short list of its own (Invoke-InstallerPython).
+    $system = [Environment]::SystemDirectory
+    $windows = [IO.Path]::GetDirectoryName($system)
+    $set = [ordered]@{
+        'PSModulePath' = "$system\WindowsPowerShell\v1.0\Modules"
+        'SystemRoot' = $windows; 'windir' = $windows; 'SystemDrive' = [IO.Path]::GetPathRoot($windows).TrimEnd('\')
+        'ComSpec' = "$system\cmd.exe"; 'PATHEXT' = '.COM;.EXE;.BAT;.CMD'; 'NoDefaultCurrentDirectoryInExePath' = '1'
+        'PATH' = "$system;$windows;$system\Wbem;$system\WindowsPowerShell\v1.0"
     }
+    foreach ($name in @($set.Keys)) { [Environment]::SetEnvironmentVariable($name, $set[$name]) }
+    # After %SystemDrive%, which GetFolderPath may expand
+    $folders = @{
+        'ProgramFiles' = 'ProgramFiles'; 'ProgramW6432' = 'ProgramFiles'; 'ProgramFiles(x86)' = 'ProgramFilesX86'
+        'CommonProgramFiles' = 'CommonProgramFiles'; 'CommonProgramW6432' = 'CommonProgramFiles'; 'CommonProgramFiles(x86)' = 'CommonProgramFilesX86'
+        'ProgramData' = 'CommonApplicationData'; 'ALLUSERSPROFILE' = 'CommonApplicationData'
+    }
+    foreach ($name in @($folders.Keys)) { [Environment]::SetEnvironmentVariable($name, [Environment]::GetFolderPath($folders[$name])) }
+    # What makes .NET load another library into the PowerShell and the setups this starts
+    foreach ($name in @([Environment]::GetEnvironmentVariables().Keys)) {
+        if ($name -match '^(COR_|CORECLR_|COMPLUS_|DOTNET_|__COMPAT_LAYER)') { [Environment]::SetEnvironmentVariable($name, $null) }
+    }
+    # install.ps1, started by the installer window, has the window's folder already
+    if (-not (Test-AdminFolder $env:TEMP)) {
+        $script:InstallerTemp = New-AdminFolder
+        $env:TEMP = $script:InstallerTemp
+    }
+    $env:TMP = $env:TEMP
+    # Folders of runs that could not remove theirs (the window was closed)
+    foreach ($old in @(Get-ChildItem -LiteralPath $env:ProgramData -Filter 'KafkaTTS-*' -Force -ErrorAction SilentlyContinue)) {
+        if ($old.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddDays(-2) -and (Test-AdminFolder $old.FullName)) { try { Remove-KitTree $old.FullName } catch { } }
+    }
+}
+
+function Remove-InstallerTemp {
+    # At the end of the script that made it (not of one it started)
+    if ($script:InstallerTemp) { try { Remove-KitTree $script:InstallerTemp } catch { }; $script:InstallerTemp = '' }
+}
+
+function Start-Program([string]$Exe, [string]$Arguments = '', [string]$WorkingDirectory = '', [switch]$Hidden) {
+    # Starts a program by its full path and returns its process. Start-Process would ask the shell how to open an .exe, and
+    # the player's own settings answer that, for an administrator too.
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $Exe
+    $psi.Arguments = $Arguments
+    $psi.WorkingDirectory = if ($WorkingDirectory) { $WorkingDirectory } else { [Environment]::SystemDirectory }
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = [bool]$Hidden
+    return [Diagnostics.Process]::Start($psi)
 }
 
 # Creates a registry key if it is missing. (New-Item -Force on a key that exists empties it,
@@ -316,6 +396,16 @@ function Invoke-Quiet([scriptblock]$Command) {
     $saved = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try { & $Command 2>$null } finally { $ErrorActionPreference = $saved }
+}
+
+function Set-AdminOwner([string]$Folder) {
+    # What the installer has just made in the install folder belongs to the administrators group, so that the next update
+    # trusts it. Windows sees to that for an administrator's files, unless a policy of the PC gives them to the account.
+    $files = @(Get-ChildItem -LiteralPath $Folder -File -Force | Select-Object -First 1 | ForEach-Object { $_.FullName })
+    if (@(@($Folder) + $files | Where-Object { -not (Test-LockedPath $_) }).Count -eq 0) { return }
+    $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+    Invoke-Quiet { & $icacls $Folder /setowner '*S-1-5-32-544' /T /C /L /Q } | Out-Null
+    Invoke-Quiet { & $icacls $Folder /reset /T /C /L /Q } | Out-Null
 }
 
 function Assert-Exit([string]$what) {
@@ -356,96 +446,157 @@ function Test-Checkpoint([string]$Folder, [string]$Speaker) {
     return $null
 }
 
-# The bridge DLL: built here, or the prebuilt one in the kit, newest first.
+# The bridge DLL: a kit's prebuilt one (install.ps1 checks it against its SHA-256), or in a checkout of the repository
+# the newest of that and the ones built there. It is not built here: this runs as administrator, and cargo is in the
+# player's profile.
 function Find-BridgeDll([string]$Kit) {
-    $paths = @(
-        'bridge\target\x86_64-pc-windows-msvc\release\kafka_sapi.dll',
-        'bridge\target\release\kafka_sapi.dll',
-        'bridge\target\x86_64-pc-windows-gnu\release\kafka_sapi.dll',
-        'bridge\dist\kafka_sapi.dll'
-    ) | ForEach-Object { Join-Path $Kit $_ }
-    $candidates = @($paths | Where-Object { Test-Path $_ })
-    if ($candidates.Count -eq 0 -and (Get-Command cargo -ErrorAction SilentlyContinue)) {
-        Push-Location (Join-Path $Kit 'bridge')
-        try { & cargo build --release; Assert-Exit 'building the bridge' } finally { Pop-Location }
-        $candidates = @($paths | Where-Object { Test-Path $_ })
-    }
-    if ($candidates.Count -eq 0) { throw "no kafka_sapi.dll in $Kit\bridge (dist\ or a cargo build)" }
+    $built = 'bridge\target\x86_64-pc-windows-msvc\release\kafka_sapi.dll', 'bridge\target\release\kafka_sapi.dll',
+        'bridge\target\x86_64-pc-windows-gnu\release\kafka_sapi.dll'
+    if (Test-Path -LiteralPath (Join-Path $Kit 'kit-version.txt')) { $built = @() }
+    $candidates = @(@('bridge\dist\kafka_sapi.dll') + $built | ForEach-Object { Join-Path $Kit $_ } | Where-Object { Test-Path -LiteralPath $_ })
+    if ($candidates.Count -eq 0) { throw "no kafka_sapi.dll in $Kit\bridge\dist (in a checkout of the repository, run 'cargo build --release' in bridge\ first)" }
     return ($candidates | Get-Item | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
 }
 
-# A Python 3.10-3.13 (PyTorch's CUDA builds support those), installing 3.12 with winget if allowed.
+# Runs Python as administrator ($Exe passed Test-TrustedPython), isolated: -I leaves out the current folder, the PYTHON*
+# variables and the player's own packages. It starts in System32 and gets only the variables in $keep and those set
+# here, because pip, PyTorch, OpenSSL and Hugging Face read others of their own (python.rs hardened() has the same list).
+# A statement: its output is Python's, and $LASTEXITCODE its exit code.
+function Invoke-InstallerPython([string]$Exe, [string[]]$Arguments) {
+    $keep = 'SystemRoot', 'windir', 'SystemDrive', 'ComSpec', 'PATH', 'PATHEXT', 'TEMP', 'TMP', 'ProgramData', 'ALLUSERSPROFILE', 'ProgramFiles', 'ProgramFiles(x86)',
+        'ProgramW6432', 'CommonProgramFiles', 'CommonProgramFiles(x86)', 'CommonProgramW6432', 'OS', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE',
+        'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY'
+    $set = @{
+        'USERPROFILE' = $env:TEMP; 'APPDATA' = $env:TEMP; 'LOCALAPPDATA' = $env:TEMP   # where PyTorch and pip would look for the player's
+        'PIP_CONFIG_FILE' = 'nul'; 'PIP_NO_CACHE_DIR' = '1'; 'PIP_DISABLE_PIP_VERSION_CHECK' = '1'   # 'nul': no pip.ini, C:\ProgramData's neither
+        'PYTHONNOUSERSITE' = '1'; 'PYTHONIOENCODING' = 'utf-8'; 'HF_HOME' = "$env:TEMP\hf"; 'XDG_CACHE_HOME' = $env:TEMP
+    }
+    $had = [Environment]::GetEnvironmentVariables()
+    Push-Location -LiteralPath ([Environment]::SystemDirectory)
+    try {
+        foreach ($name in @($had.Keys)) { if ($keep -notcontains $name) { [Environment]::SetEnvironmentVariable($name, $null) } }
+        foreach ($name in @($set.Keys)) { [Environment]::SetEnvironmentVariable($name, $set[$name]) }
+        & $Exe -I @Arguments
+    } finally {
+        foreach ($name in @($set.Keys)) { [Environment]::SetEnvironmentVariable($name, $null) }
+        foreach ($name in @($had.Keys)) { [Environment]::SetEnvironmentVariable($name, "$($had[$name])") }
+        Pop-Location
+    }
+}
+
+# A Python 3.10-3.13 (PyTorch's CUDA builds support those) that only administrators can change; python.org's 3.12 is
+# offered when $AllowInstall. It runs as administrator, so it is looked for only where installs for every user are:
+# HKLM's PythonCore keys (python.org writes them) and Program Files. Not the py launcher, PATH, HKCU or the player's
+# profile, which any program of the player's can change, nor winget, which is an alias in that profile.
 function Find-Python([switch]$AllowInstall) {
-    $probe = $PythonProbe
-    if (Get-Command py -ErrorAction SilentlyContinue) {
-        foreach ($v in '3.12', '3.13', '3.11', '3.10') {
-            $exe = Invoke-Quiet { & py "-$v" -c $probe }
-            if ($LASTEXITCODE -eq 0 -and $exe) { return $exe.Trim() }
-        }
-    }
-    foreach ($cmd in Get-Command python, python3 -All -ErrorAction SilentlyContinue) {
-        if ($cmd.Source -like '*\WindowsApps\*') { continue }  # the Store's placeholder
-        $exe = Invoke-Quiet { & $cmd.Source -c $probe }
-        if ($LASTEXITCODE -eq 0 -and $exe) { return $exe.Trim() }
-    }
-    # Installs the py launcher and PATH miss: the registry (python.org writes PythonCore keys for
-    # every install), then the default folders, the playing user's own included (this runs elevated).
+    $versions = '3.12', '3.13', '3.11', '3.10'
     $found = @()
-    foreach ($root in 'HKLM:\SOFTWARE\Python\PythonCore', 'HKCU:\SOFTWARE\Python\PythonCore', 'HKLM:\SOFTWARE\WOW6432Node\Python\PythonCore') {
-        foreach ($v in '3.12', '3.13', '3.11', '3.10') {
-            $key = "$root\$v\InstallPath"
-            $exe = Get-RegValue $key 'ExecutablePath'
-            if (-not $exe) { $dir = Get-RegValue $key ''; if ($dir) { $exe = Join-Path $dir 'python.exe' } }  # '' is the key's default value
+    foreach ($root in 'HKLM:\SOFTWARE\Python\PythonCore', 'HKLM:\SOFTWARE\WOW6432Node\Python\PythonCore') {
+        foreach ($v in $versions) {
+            $exe = "$(Get-RegValue "$root\$v\InstallPath" 'ExecutablePath')"
+            $dir = "$(Get-RegValue "$root\$v\InstallPath" '')"   # '' is the key's default value
+            if (-not $exe -and $dir) { $exe = $dir.TrimEnd('\') + '\python.exe' }
             if ($exe) { $found += $exe }
         }
     }
-    $profiles = @($env:LOCALAPPDATA)
-    $player = (Get-PlayingUser) -replace '^.*\\', ''
-    if ($player) { $profiles += "$env:SystemDrive\Users\$player\AppData\Local" }
-    foreach ($v in '312', '313', '311', '310') {
-        $found += "$env:ProgramFiles\Python$v\python.exe"
-        foreach ($p in $profiles) { $found += "$p\Programs\Python\Python$v\python.exe" }
+    foreach ($v in $versions) { $found += "$env:ProgramFiles\Python$($v.Replace('.', ''))\python.exe" }
+    $refused = @()
+    foreach ($exe in @($found | Select-Object -Unique)) {
+        if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { continue }
+        if (-not (Test-TrustedPython $exe)) { $refused += $exe; continue }
+        $version = "$(Invoke-Quiet { Invoke-InstallerPython $exe @('-c', $PythonProbe) } | Select-Object -Last 1)"
+        if ($LASTEXITCODE -eq 0 -and $version.Trim()) { return $exe }
     }
-    foreach ($exe in $found) {
-        if (-not (Test-Path $exe)) { continue }
-        $ok = Invoke-Quiet { & $exe -c $probe }
-        if ($LASTEXITCODE -eq 0 -and $ok) { return $ok.Trim() }
+    if ($refused.Count) {
+        Write-Warning "not using $($refused -join ', '): programs without administrator rights could change it, and the installer runs it as administrator"
     }
-    $manual = "Install Python 3.12 yourself: python.org/downloads/windows, 'Python 3.12.10 Windows installer (64-bit)'. " +
-              "Tick 'Add python.exe to PATH', click Install Now (or Repair, if it offers that), then run Install Kafka again."
-    if (-not $AllowInstall) { throw "No Python 3.10-3.13 found. $manual Or pass -Python <python.exe>." }
-    $answer = Read-Host '  No Python 3.10-3.13 found. Install Python 3.12 now? (y/n)'
+    $manual = "Install Python 3.12 for all users: python.org/downloads/windows, 'Python 3.12.10 Windows installer (64-bit)', " +
+              "Customize installation, Next, tick 'Install Python 3.12 for all users'. Then run Install Kafka again."
+    if (-not $AllowInstall) { throw "No Python 3.10-3.13 installed for all users was found. $manual" }
+    $answer = Read-Host '  No Python 3.10-3.13 installed for all users was found. Install Python 3.12 now? (y/n)'
     if ($answer -notmatch '^[yY]') { throw "Python is needed for the server. $manual" }
-    if (Get-Command winget -ErrorAction SilentlyContinue) {
-        # Out-Host: winget's text goes to the screen, not into this function's return value (the path).
-        & winget install -e --id Python.Python.3.12 --scope machine --silent --accept-package-agreements --accept-source-agreements | Out-Host
-        if ($LASTEXITCODE -eq 0) { return Find-Python }
-        Write-Warning "winget could not install Python (exit code $LASTEXITCODE); trying python.org's installer directly"
-    }
     # python.org's own installer. 3.12.10 is the last 3.12 with a Windows installer.
-    $url = 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe'
-    $setup = Join-Path $env:TEMP 'python-3.12.10-amd64.exe'
     try {
-        Write-Host "  downloading $url"
-        Invoke-WebRequest -Uri $url -OutFile $setup -UseBasicParsing
-    } catch { throw "Downloading Python failed ($($_.Exception.Message)). $manual" }
-    $run = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList '/quiet', 'InstallAllUsers=1', 'PrependPath=1', 'Include_launcher=1', 'Include_test=0'
-    if ($run.ExitCode -ne 0 -and $run.ExitCode -ne 3010) {
-        throw "Python's installer failed (exit code $($run.ExitCode); its log is in $env:TEMP, named 'Python 3.12.10*.log'). $manual"
-    }
-    if (Test-Path "$env:ProgramFiles\Python312\python.exe") { return "$env:ProgramFiles\Python312\python.exe" }
-    return Find-Python
+        $code = Invoke-Setup 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' 'python-3.12.10-amd64.exe' 'Python Software Foundation' `
+            '/quiet InstallAllUsers=1 PrependPath=1 Include_launcher=1 Include_test=0'
+    } catch { throw "Installing Python failed ($($_.Exception.Message)). $manual" }
+    if ($code -ne 0 -and $code -ne 3010) { throw "Python's installer failed (exit code $code). $manual" }
+    $exe = "$env:ProgramFiles\Python312\python.exe"
+    if (-not (Test-TrustedPython $exe)) { throw "Python's installer finished, but $exe is not there or not an administrator's. $manual" }
+    return $exe
 }
 
-# Whether a venv was made from this Python (pyvenv.cfg's home is its folder) and still runs.
+# Whether a venv was made from this Python (pyvenv.cfg's home is its folder) and still runs. The caller has checked that
+# only administrators can change it (Test-TrustedVenv).
 function Test-VenvBase([string]$Venv, [string]$Python) {
-    $cfg = Join-Path $Venv 'pyvenv.cfg'
-    if (-not (Test-Path $cfg)) { return $false }
-    $home_ = (Get-Content $cfg | Where-Object { $_ -match '^\s*home\s*=' } | Select-Object -First 1) -replace '^\s*home\s*=\s*', ''
+    $home_ = Get-VenvHome $Venv
     $want = Split-Path ([IO.Path]::GetFullPath($Python)) -Parent
     if (-not $home_ -or ($home_.TrimEnd('\') -ne $want.TrimEnd('\'))) { return $false }
-    Invoke-Quiet { & (Join-Path $Venv 'Scripts\python.exe') -c 'import sys' } | Out-Null
+    Invoke-Quiet { Invoke-InstallerPython (Join-Path $Venv 'Scripts\python.exe') @('-c', 'import sys') } | Out-Null
     return ($LASTEXITCODE -eq 0)
+}
+
+function Get-PublisherProblem([string]$File, [string]$Publisher) {
+    # Why $File is not a setup by $Publisher that this PC trusts, or ''. The name is the certificate's organisation,
+    # read as a field of its own: a name such as CN="x, O=Microsoft Corporation, y" does not pass.
+    $sig = Get-AuthenticodeSignature -LiteralPath $File
+    if ("$($sig.Status)" -ne 'Valid' -or -not $sig.SignerCertificate) { return "is not signed by $Publisher ($($sig.Status))" }
+    $fields = @($sig.SignerCertificate.SubjectName.Format($true) -split "`r?`n" | ForEach-Object { ($_ -replace '^\s*([\w.]+)\s*=\s*', '$1=').Trim() })
+    if ($fields -cnotcontains "O=$Publisher") { return "is not signed by $Publisher ($($sig.SignerCertificate.Subject))" }
+    # Valid counts the roots this Windows account trusts too, and any program of the player's can add one. The root must
+    # be one the PC trusts. A chain that does not end in a root here (offline, say) is left to the check above.
+    $chain = New-Object Security.Cryptography.X509Certificates.X509Chain
+    try {
+        try {
+            $inFile = New-Object Security.Cryptography.X509Certificates.X509Certificate2Collection
+            $inFile.Import($File)
+            $chain.ChainPolicy.ExtraStore.AddRange($inFile)
+        } catch { }
+        $chain.ChainPolicy.RevocationMode = [Security.Cryptography.X509Certificates.X509RevocationMode]::NoCheck
+        [void]$chain.Build($sig.SignerCertificate)
+        $root = $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate
+        if ($root.Subject -eq $root.Issuer -and -not (Test-Path -LiteralPath "Cert:\LocalMachine\Root\$($root.Thumbprint)") -and
+            -not (Test-Path -LiteralPath "Cert:\LocalMachine\AuthRoot\$($root.Thumbprint)")) {
+            return "is signed in the name of $Publisher, but with a certificate only this Windows account trusts ($($root.Subject))"
+        }
+    } finally { $chain.Reset() }
+    return ''
+}
+
+function Invoke-SignedSetup([string]$Path, [string]$Publisher, [string]$Arguments) {
+    # Runs the setup $Path as administrator and returns its exit code; throws when it is not signed by $Publisher. It is
+    # held open, readable but not writable, from the check until it has run: what runs is what was checked.
+    $hold = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $why = Get-PublisherProblem $Path $Publisher
+        if ($why) { throw "$(Split-Path $Path -Leaf) $why" }
+        $run = Start-Program $Path $Arguments (Split-Path $Path -Parent)
+        $run.WaitForExit()
+        return $run.ExitCode
+    } finally { $hold.Dispose() }
+}
+
+function Invoke-Setup([string]$Source, [string]$Name, [string]$Publisher, [string]$Arguments) {
+    # A setup from its https address, or the kit's copy of it, run from a new folder of its own that only administrators
+    # can change: no other program can put a file in its place or a DLL beside it. Returns its exit code, or throws.
+    $dir = New-AdminFolder
+    try {
+        $file = Join-Path $dir $Name
+        if ($Source -match '^https://') {
+            Write-Host "  downloading $Source"
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            Invoke-WebRequest -Uri $Source -OutFile $file -UseBasicParsing -TimeoutSec 600
+        } else {
+            if (-not (Test-NoReparsePoint $Source)) { throw "$Source is, or is reached through, a link" }
+            [IO.File]::Copy($Source, $file)
+        }
+        for ($try = 1; $true; $try++) {
+            $code = Invoke-SignedSetup $file $Publisher $Arguments
+            if ($code -ne 1618 -or $try -ge 5) { return $code }   # 1618: another installer (Windows Update) is busy
+            Write-Host "  another installation is running: waiting 30 s"
+            Start-Sleep -Seconds 30
+        }
+    } finally { try { Remove-KitTree $dir } catch { } }
 }
 
 # PyTorch on Windows needs the Microsoft Visual C++ 2015-2022 runtime. A full kit carries its
@@ -454,40 +605,29 @@ function Install-VCRuntime([string]$Kit) {
     $sys = Join-Path $env:SystemRoot 'System32'
     $setup = Join-Path $Kit 'vcredist\vc_redist.x64.exe'
     # The kit's copy always runs: an older runtime left by an old game can stop PyTorch loading.
-    if (-not (Test-Path $setup) -and (Test-Path "$sys\msvcp140.dll") -and (Test-Path "$sys\vcruntime140_1.dll")) { return }
-    if (-not (Test-Path $setup)) {
-        $setup = Join-Path $env:TEMP 'vc_redist.x64.exe'
-        try {
-            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-            Invoke-WebRequest -Uri 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile $setup -UseBasicParsing
-        } catch {
-            Write-Warning "could not download the Visual C++ runtime ($($_.Exception.Message)); if PyTorch fails to load, install 'vc_redist.x64.exe' from Microsoft"
-            return
-        }
+    if (-not (Test-Path -LiteralPath $setup)) {
+        if ((Test-Path "$sys\msvcp140.dll") -and (Test-Path "$sys\vcruntime140_1.dll")) { return }
+        $setup = 'https://aka.ms/vs/17/release/vc_redist.x64.exe'
     }
     Write-Host "  installing the Microsoft Visual C++ runtime (PyTorch needs it)"
-    for ($try = 1; $try -le 5; $try++) {
-        $run = Start-Process -FilePath $setup -ArgumentList '/install', '/quiet', '/norestart' -Wait -PassThru
-        if ($run.ExitCode -ne 1618) { break }  # another installer (Windows Update) is busy: wait
-        Write-Host "  another installation is running: waiting 30 s"
-        Start-Sleep -Seconds 30
+    try { $code = Invoke-Setup $setup 'vc_redist.x64.exe' 'Microsoft Corporation' '/install /quiet /norestart' } catch {
+        Write-Warning "could not install the Visual C++ runtime ($($_.Exception.Message)); if PyTorch fails to load, install 'vc_redist.x64.exe' from Microsoft"
+        return
     }
-    if ($run.ExitCode -in 3010, 1641) { $script:RestartNeeded = $true }
-    elseif ($run.ExitCode -notin 0, 1638) { Write-Warning "the Visual C++ runtime installer returned $($run.ExitCode)" }
+    if ($code -in 3010, 1641) { $script:RestartNeeded = $true }
+    elseif ($code -notin 0, 1638) { Write-Warning "the Visual C++ runtime installer returned $code" }
 }
 
 function Stop-KafkaServer {
     if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
         Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     }
-    $find = { @(Get-CimInstance Win32_Process -Filter "Name LIKE 'python%'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -like '*kafka_server.py*' }) }
-    foreach ($p in (& $find)) {
+    foreach ($p in @(Get-KafkaServerProcesses)) {
         # Stopping the task ends the server a moment later: it may be gone by now ("Not found"), which is fine.
         try { Invoke-CimMethod -InputObject $p -MethodName Terminate -ErrorAction Stop | Out-Null } catch { }
     }
-    # Until it has exited it holds the venv's DLLs, which a reinstall replaces.
-    for ($i = 0; $i -lt 30 -and @(& $find).Count -gt 0; $i++) { Start-Sleep -Milliseconds 500 }  # @(): one result is not an array
+    # Until it has exited it holds the venv's DLLs (and the app's exe), which a reinstall replaces.
+    for ($i = 0; $i -lt 30 -and @(Get-KafkaServerProcesses).Count -gt 0; $i++) { Start-Sleep -Milliseconds 500 }
 }
 
 # start-server.cmd, which the voice runs when a line finds the server down: it starts the server's
@@ -1018,13 +1158,16 @@ $KitShortcutNames = @('Koaxia TTS.lnk', 'Koaxia TTS guide.lnk', 'True Kafka TTS.
 $WebView2ClientId = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
 $WebView2Bootstrapper = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'
 
+# The app's exe when it is not the app: the TTS server in Rust, and the exe's own installer
+$AppOtherModes = '(?i)(^|\s)--(server|install|uninstall|install-step)(\s|$)'
+
 function Get-VoiceStudioProcesses {
-    # The app: Koaxia TTS.exe by its program's name (its speak mode too), and helper-ui.ps1 under Windows
-    # PowerShell or pwsh.
+    # The app: Koaxia TTS.exe by its program's name (its speak mode too, but not when it runs as the server or the
+    # installer), and helper-ui.ps1 under Windows PowerShell or pwsh.
     return @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
         Where-Object {
             $_.ProcessId -ne $PID -and (
-                ($AppImageNames -contains "$($_.Name)") -or
+                ($AppImageNames -contains "$($_.Name)" -and "$($_.CommandLine)" -notmatch $AppOtherModes) -or
                 (($PowerShellImageNames -contains "$($_.Name)") -and (Test-CommandLineNames "$($_.CommandLine)" 'helper-ui.ps1')))
         })
 }
@@ -1054,16 +1197,18 @@ function Stop-VoiceStudio {
 
 function Start-VoiceStudio([string[]]$InstallDir) {
     # Through Explorer and the Start menu entry when there is one, so that from an elevated installer it still
-    # opens as the signed-in user (not as administrator); else the exe straight from the install folder: the first
+    # opens as the signed-in user (not as administrator); else the exe from the install folder: the first
     # of the folders given that has it, by today's name or an earlier kit's (an install that stopped before it moved).
     $lnk = Join-Path (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) $StartMenuFolderName) $AppShortcutName
     if (Test-Path -LiteralPath $lnk) {
-        try { Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList "`"$lnk`""; return } catch { }
+        try { Open-AsUser $lnk; return } catch { }
     }
     foreach ($dir in @($InstallDir | Where-Object { $_ })) {
         foreach ($name in @($AppExeName) + $LegacyAppExeNames) {
             $exe = Join-Path $dir $name
-            if (Test-Path -LiteralPath $exe) { Start-Process -FilePath $exe -WorkingDirectory $dir; return }
+            if (-not (Test-Path -LiteralPath $exe)) { continue }
+            if (Test-Elevated) { [void](Invoke-AsPlayer (Get-PlayingUser) $exe '' $dir) } else { [void](Start-Program $exe '' $dir) }
+            return
         }
     }
 }
@@ -1122,25 +1267,12 @@ function Test-WebView2Runtime {
 function Install-WebView2Runtime {
     # Microsoft's Evergreen bootstrapper: downloaded, checked (signed by Microsoft, and the signature Valid), run
     # silently. Returns '' when the runtime is there afterwards, else what went wrong.
-    $setup = Join-Path ([IO.Path]::GetTempPath()) "MicrosoftEdgeWebview2Setup_$PID.exe"
-    $hold = $null
     try {
-        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -Uri $WebView2Bootstrapper -OutFile $setup -UseBasicParsing -TimeoutSec 120
-        # Held open, readable but not writable, from the check until it has run: what runs is what was checked.
-        $hold = [IO.File]::Open($setup, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
-        $sig = Get-AuthenticodeSignature -LiteralPath $setup
-        if ($sig.Status -ne 'Valid' -or "$($sig.SignerCertificate.Subject)" -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
-            return "the downloaded setup is not signed by Microsoft ($($sig.Status))"
-        }
-        $run = Start-Process -FilePath $setup -ArgumentList '/silent', '/install' -Wait -PassThru
+        $code = Invoke-Setup $WebView2Bootstrapper 'MicrosoftEdgeWebview2Setup.exe' 'Microsoft Corporation' '/silent /install'
         if (Test-WebView2Runtime) { return '' }
-        return "its setup ended with code $($run.ExitCode)"
+        return "its setup ended with code $code"
     } catch {
         return $_.Exception.Message
-    } finally {
-        if ($hold) { $hold.Dispose() }
-        Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -1330,10 +1462,98 @@ function Write-UserFile([string]$Path, [string]$Text) {
 
 function Open-AsUser([string]$Path) {
     # A page, file, folder or https address opened as the signed-in user, not as administrator: through Explorer,
-    # which hands it to the running desktop (as Start-VoiceStudio opens the app).
+    # which hands it to the running desktop. When another account than the player's approved the install, Explorer is
+    # started as the player too.
     if (-not $Path) { return }
     if ($Path -notmatch '^https://[^"\s]+$' -and -not (Test-Path -LiteralPath $Path)) { return }
-    Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList "`"$Path`""
+    $explorer = Join-Path $env:SystemRoot 'explorer.exe'
+    if (Test-Elevated) {
+        $player = Get-PlayingUser
+        $sid = Get-UserSid $player
+        if ($sid -and $sid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value -and
+            $null -ne (Invoke-AsPlayer $player $explorer "`"$Path`"" $env:SystemRoot)) { return }
+    }
+    [void](Start-Program $explorer "`"$Path`"" $env:SystemRoot)
+}
+
+$VoiceTestTaskName = 'KafkaTTS Voice Test'   # app/core/src/install/names.rs VOICE_TEST_TASK
+
+function Invoke-AsPlayer([string]$User, [string]$Exe, [string]$Arguments, [string]$WorkingDirectory, [int]$WaitSeconds = 0, [scriptblock]$WhileWaiting) {
+    # Runs a program as the player and without administrator rights, also when the installer is another account: a
+    # scheduled task of theirs, run once and removed (which does not end what it started). Returns the program's exit
+    # code; without -WaitSeconds, 0 once it runs. $null when it did not start, or did not end in time (it is ended then).
+    $code = $null
+    try {
+        $action = if ($Arguments) { New-ScheduledTaskAction -Execute "`"$Exe`"" -Argument $Arguments -WorkingDirectory $WorkingDirectory }
+                  else { New-ScheduledTaskAction -Execute "`"$Exe`"" -WorkingDirectory $WorkingDirectory }
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) `
+            -MultipleInstances IgnoreNew -Priority 4
+        $principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited
+        Register-ScheduledTask -TaskName $VoiceTestTaskName -Action $action -Settings $settings -Principal $principal `
+            -Description 'Koaxia TTS: one of its programs, run as you by the installer (removed at once).' -Force | Out-Null
+        Start-ScheduledTask -TaskName $VoiceTestTaskName
+        $until = (Get-Date).AddSeconds(30)   # to start; $WaitSeconds counts from then
+        $started = $false
+        while ((Get-Date) -lt $until) {
+            Start-Sleep -Milliseconds 300
+            $state = "$((Get-ScheduledTask -TaskName $VoiceTestTaskName).State)"
+            if ($state -eq 'Running') {
+                if (-not $WaitSeconds) { $code = 0; break }
+                if (-not $started) { $started = $true; $until = (Get-Date).AddSeconds($WaitSeconds) }
+                if ($WhileWaiting) { & $WhileWaiting | Out-Null }
+                continue
+            }
+            $last = [int64](Get-ScheduledTaskInfo -TaskName $VoiceTestTaskName).LastTaskResult
+            if ($state -eq 'Queued' -or $last -in 267009, 267011, 267045) { continue }   # running, not run yet, queued
+            $code = $last
+            break
+        }
+        if ($null -eq $code) { Stop-ScheduledTask -TaskName $VoiceTestTaskName -ErrorAction SilentlyContinue }
+    } catch { Write-Warning "could not run $(Split-Path $Exe -Leaf) as $($User): $($_.Exception.Message)" } finally {
+        Unregister-ScheduledTask -TaskName $VoiceTestTaskName -Confirm:$false -ErrorAction SilentlyContinue
+    }
+    return $code
+}
+
+function Get-KitScriptArguments([string]$InstallDir, [string]$Script, [string]$VoiceName, [string]$Rest = '') {
+    # powershell.exe's arguments for one of the kit's scripts and a voice: no quote or trailing backslash of the name can
+    # end its argument, and no leading dash can make it a switch (as New-InstallerStartInfo)
+    $voice = (("$VoiceName" -replace '"', '') -replace '^[\s-]+|[\s\\]+$', '')
+    return "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $InstallDir $Script)`" -Voice `"$voice`" $Rest".TrimEnd()
+}
+
+function Start-KitWindow([string]$User, [string]$InstallDir, [string]$Script, [string]$VoiceName, [string]$Rest = '', [switch]$StaysOpen) {
+    # One of the kit's scripts in a console window of the player's own. $true when it started.
+    $first = if ($StaysOpen) { '-NoExit ' } else { '' }
+    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    return ($null -ne (Invoke-AsPlayer $User $powershell ($first + (Get-KitScriptArguments $InstallDir $Script $VoiceName $Rest)) $InstallDir))
+}
+
+function Get-ServerSays([int]$Port) {
+    # What the TTS server's /health says, as text for the screen: '' when nothing answers. Another program may hold the
+    # port, so a field may be missing or hold anything.
+    $health = try { Invoke-RestMethod -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 3 } catch { $null }
+    $said = @(foreach ($name in 'state', 'error') {
+        if ($health -and $health.PSObject.Properties[$name]) { ("$($health.PSObject.Properties[$name].Value)" -replace '[\x00-\x1F\x7F]', ' ').Trim() }
+    } ) | Where-Object { $_ }
+    $text = @($said) -join ': '
+    return $text.Substring(0, [Math]::Min(300, $text.Length))
+}
+
+function Invoke-VoiceTest([string]$InstallDir, [string]$VoiceName, [string]$User, [int]$Port) {
+    # test-voice.ps1 as the player, through Windows as WoW speaks: it starts the server when it is down, says the line in
+    # her Piper voice while the real one loads (up to 10 minutes), then again in the real one. Says how far the server is
+    # meanwhile. Returns the test's exit code (0 Kafka, 2 Piper, 3 Windows' voice), or $null when it did not run.
+    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $arguments = '-WindowStyle Hidden ' + (Get-KitScriptArguments $InstallDir 'test-voice.ps1' $VoiceName '-StartServer -WaitSeconds 600')
+    $script:voiceTestSaid = Get-Date
+    return (Invoke-AsPlayer $User $powershell $arguments $InstallDir -WaitSeconds 800 -WhileWaiting {
+        if (((Get-Date) - $script:voiceTestSaid).TotalSeconds -ge 15) {
+            $script:voiceTestSaid = Get-Date
+            $says = Get-ServerSays $Port
+            Write-Host "  ... the TTS server: $(if ($says) { $says } else { 'not answering yet' })"
+        }
+    })
 }
 
 function Get-CleanPlayerName([string]$Raw) {
@@ -1449,19 +1669,68 @@ function Get-InstallFolderProblem([string]$Folder) {
     return ''
 }
 
+# The rights that change something. Generic write and all (0x40000000, 0x10000000) too: an inherit-only entry keeps
+# them as they are
+$ChangeRights = [int][Security.AccessControl.FileSystemRights]'CreateFiles, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes, Delete, ChangePermissions, TakeOwnership' -bor 0x50000000
+# SYSTEM, the administrators group, TrustedInstaller
+$TrustedSids = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+
 function Test-AdminOnlyAcl([string]$Path) {
     # True when $Path already has the permissions Protect-InstallFolder gives: not inherited, owned by
     # administrators, and nobody but administrators and SYSTEM may change anything in it.
     try { $acl = Get-Acl -LiteralPath $Path } catch { return $false }
     if (-not $acl.AreAccessRulesProtected) { return $false }
     if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544') { return $false }
-    # Generic write and all (0x40000000, 0x10000000) too: an inherit-only entry keeps them as they are
-    $writes = [int][Security.AccessControl.FileSystemRights]'CreateFiles, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes, Delete, ChangePermissions, TakeOwnership' -bor 0x50000000
     foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
-        if ($rule.AccessControlType -eq 'Allow' -and ([int]$rule.FileSystemRights -band $writes) -and
+        if ($rule.AccessControlType -eq 'Allow' -and ([int]$rule.FileSystemRights -band $ChangeRights) -and
             $rule.IdentityReference.Value -notin @('S-1-5-18', 'S-1-5-32-544')) { return $false }
     }
     return $true
+}
+
+function Test-LockedPath([string]$Path) {
+    # True when only administrators, SYSTEM and TrustedInstaller own $Path and may change it, however it got its
+    # permissions (Program Files' are inherited). The account running the installer does not count: elevated, it is the
+    # player's, whose other programs are not elevated. An inherit-only entry says nothing about $Path itself.
+    try { $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop } catch { return $false }
+    if ($TrustedSids -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) { return $false }
+    foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ($rule.AccessControlType -ne 'Allow' -or ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) { continue }
+        if (([int]$rule.FileSystemRights -band $ChangeRights) -and $TrustedSids -notcontains $rule.IdentityReference.Value) { return $false }
+    }
+    return $true
+}
+
+function Test-TrustedPython([string]$Exe) {
+    # Whether the installer may run this python.exe as administrator: nobody else can change it, its folder or the folders
+    # it loads code from, and no link is on the way. A venv's Scripts\python.exe loads from the venv's Lib, one folder up.
+    if (-not $Exe -or $Exe -notmatch '^[A-Za-z]:\\') { return $false }
+    try { $full = [IO.Path]::GetFullPath($Exe) } catch { return $false }
+    if (-not (Test-Path -LiteralPath $full -PathType Leaf) -or -not (Test-NoReparsePoint $full)) { return $false }
+    $dir = Split-Path $full -Parent
+    $base = if ((Split-Path $dir -Leaf) -ieq 'Scripts') { Split-Path $dir -Parent } else { $dir }
+    foreach ($path in $full, $dir, $base) { if (-not (Test-LockedPath $path)) { return $false } }
+    foreach ($rel in 'Lib', 'Lib\site-packages', 'DLLs') {
+        $code = Join-Path $base $rel
+        if ((Test-Path -LiteralPath $code) -and (-not (Test-NoReparsePoint $code) -or -not (Test-LockedPath $code))) { return $false }
+    }
+    return $true
+}
+
+function Get-VenvHome([string]$Venv) {
+    # The folder of the Python a venv was made from (pyvenv.cfg's home), or ''
+    foreach ($line in @(Get-Content -LiteralPath (Join-Path $Venv 'pyvenv.cfg') -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+        if ("$line" -match '^\s*home\s*=\s*(.*?)\s*$') { return $Matches[1] }
+    }
+    return ''
+}
+
+function Test-TrustedVenv([string]$Venv) {
+    # Whether the installer may run this venv as administrator: its python.exe and the one it was made from pass
+    # Test-TrustedPython, and nothing in it is a link.
+    $home_ = Get-VenvHome $Venv
+    return [bool]($home_ -and (Test-TrustedPython (Join-Path $Venv 'Scripts\python.exe')) -and
+        (Test-TrustedPython ($home_.TrimEnd('\') + '\python.exe')) -and @(Get-LinksInside $Venv).Count -eq 0)
 }
 
 function New-AdminOnlyAcl {
@@ -1579,14 +1848,16 @@ function Remove-KitShortcuts([string]$User) {
 }
 
 function Remove-KitTasks([string]$Note = ' (it is made again below)') {
-    # The kit's two scheduled tasks by name, whatever their triggers and actions: stopped, then removed (the
-    # install registers them again with today's definitions). Returns the folders their actions ran from.
+    # The kit's scheduled tasks by name (and one a stopped install left, Invoke-AsPlayer), whatever their triggers and
+    # actions: stopped, then removed (the install registers them again with today's definitions). Returns the folders
+    # of this PC their actions ran from (any account can make a task by that name, with a folder on another PC in it).
     $from = @()
-    foreach ($name in $TaskName, $TrayTaskName) {
+    foreach ($name in $TaskName, $TrayTaskName, $VoiceTestTaskName) {
         $task = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
         if (-not $task) { continue }
         foreach ($a in @($task.Actions)) {
-            if ($a.PSObject.Properties['WorkingDirectory'] -and $a.WorkingDirectory) { $from += "$($a.WorkingDirectory)".Trim('"') }
+            $dir = if ($a.PSObject.Properties['WorkingDirectory']) { "$($a.WorkingDirectory)".Trim('"') } else { '' }
+            if ($dir -match '^[A-Za-z]:\\') { $from += $dir }
         }
         Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
         Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
@@ -1612,27 +1883,31 @@ function Remove-KitVoiceRegistration {
     foreach ($key in $classKeys) { Remove-Item -LiteralPath $key -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
+function Get-VenvPackages([string]$Venv) {
+    # The version of each package in a venv by its name, read from its <name>-<version>.dist-info folders. A package that is
+    # there twice has no version that matches a pin.
+    $have = @{}
+    foreach ($info in @(Get-ChildItem -LiteralPath (Join-Path $Venv 'Lib\site-packages') -Force -ErrorAction SilentlyContinue)) {
+        if ($info.Name -notmatch '^([^-]+)-(.+)\.dist-info$') { continue }
+        $version = $Matches[2]
+        $name = ($Matches[1] -replace '[-_.]+', '-').ToLowerInvariant()
+        $have[$name] = if ($have.ContainsKey($name)) { "$($have[$name]) and $version" } else { $version }
+    }
+    return $have
+}
+
 function Test-KeptVenv([string]$Venv) {
     # A Python environment is kept (owner, 2026-12-14) when it is whole (.kafka-ok: every package went in), the
     # interpreter it was made from is still there (pyvenv.cfg's home), and its packages are this kit's pins
     # ($VenvPins), whichever kit made it: a fast update then reuses it instead of a 3 GB online rebuild. Its
     # processes were ended by command line already, so nothing of an earlier kit runs from it. A stale, half made
-    # or broken one goes (get-kafka.ps1 gives that PC the full kit).
-    if (-not (Test-Path -LiteralPath (Join-Path $Venv '.kafka-ok'))) { return $false }
-    $cfg = Join-Path $Venv 'pyvenv.cfg'
-    $python = Join-Path $Venv 'Scripts\python.exe'
-    if (-not (Test-Path -LiteralPath $cfg) -or -not (Test-Path -LiteralPath $python)) { return $false }
-    $line = @(Get-Content -LiteralPath $cfg -ErrorAction SilentlyContinue | Where-Object { "$_" -match '^\s*home\s*=' }) | Select-Object -First 1
-    $home_ = "$line" -replace '^\s*home\s*=\s*', ''
-    if (-not $home_ -or -not (Test-Path -LiteralPath (Join-Path $home_.Trim() 'python.exe'))) { return $false }
-    $names = @($VenvPins.Keys)
-    $said = "$(@(Invoke-Quiet { & $python -c $VenvPinsProbe @names }) | Select-Object -Last 1)"
-    $have = @{}
-    foreach ($pair in $said.Split(';')) {
-        $kv = $pair.Split('=', 2)
-        if ($kv.Count -eq 2) { $have[$kv[0].Trim()] = $kv[1].Trim() }
-    }
-    foreach ($name in $names) {
+    # or broken one goes (get-kafka.ps1 gives that PC the full kit). Read only, its Python never started: this comes
+    # before the folder is made admin-only (Protect-InstallFolder), and anyone may have changed it until then.
+    foreach ($rel in '.kafka-ok', 'Scripts\python.exe') { if (-not (Test-Path -LiteralPath (Join-Path $Venv $rel) -PathType Leaf)) { return $false } }
+    $home_ = Get-VenvHome $Venv
+    if (-not $home_ -or -not (Test-Path -LiteralPath ($home_.TrimEnd('\') + '\python.exe') -PathType Leaf)) { return $false }
+    $have = Get-VenvPackages $Venv
+    foreach ($name in @($VenvPins.Keys)) {
         if ($have[$name] -ne $VenvPins[$name]) {
             Write-Host "  the Python environment has $name $(if ($have[$name]) { $have[$name] } else { '(none)' }), this kit needs $($VenvPins[$name]): it is made again"
             return $false
@@ -2190,8 +2465,11 @@ function Get-BasePythonw([string]$VenvPythonw) {
 }
 
 function Get-KafkaServerProcesses {
-    return @(Get-CimInstance Win32_Process -Filter "Name LIKE 'python%'" -ErrorAction SilentlyContinue |
-        Where-Object { "$($_.CommandLine)" -like '*kafka_server.py*' })
+    # The TTS server and what it runs, whichever supervisor it is (app/core/src/launch.rs is_server_process): Python on
+    # kafka_server.py (the server or its model worker), or the app's exe with --server and the Python of its Piper voice.
+    return @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+        ("$($_.Name)" -like 'python*' -and ("$($_.CommandLine)" -like '*kafka_server.py*' -or "$($_.CommandLine)" -like '*kafkatts.piper_proc*')) -or
+        ($AppImageNames -contains "$($_.Name)" -and "$($_.CommandLine)" -match '(?i)(^|\s)--server(\s|$)') })
 }
 
 function Start-KafkaServerDirect([string]$TokenKey = 'SpokenPlayers_kafka') {
