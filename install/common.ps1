@@ -1762,7 +1762,7 @@ function Get-ServerSays([int]$Port) {
 function Invoke-VoiceTest([string]$InstallDir, [string]$VoiceName, [string]$User, [int]$Port) {
     # test-voice.ps1 as the player, through Windows as WoW speaks: it starts the server when it is down, says the line in
     # her Piper voice while the real one loads (up to 10 minutes), then again in the real one. Says how far the server is
-    # meanwhile. Returns the test's exit code (0 Kafka, 2 Piper, 3 Windows' voice), or $null when it did not run.
+    # meanwhile. Returns the test's exit code (0 Kafka, 2 Piper, 3 the backup voice, 5 unknown), or $null when it did not run.
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $arguments = '-WindowStyle Hidden ' + (Get-KitScriptArguments $InstallDir 'test-voice.ps1' $VoiceName '-StartServer -WaitSeconds 600')
     $script:voiceTestSaid = Get-Date

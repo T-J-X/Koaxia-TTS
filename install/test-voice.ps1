@@ -23,7 +23,7 @@
     the backup voice a Windows voice, or the Voicepack's own Kafka: the bridge uses it when the server
                      brings no audio.
   Exit code (of the last line said): 0 real, 2 Piper, 3 backup, 4 nothing was heard,
-  1 the test could not run. The result also goes to last-test.json next to the logs.
+  5 a voice spoke but the logs do not say which, 1 the test could not run. The result also goes to last-test.json next to the logs.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File test-voice.ps1 -StartServer
@@ -130,6 +130,9 @@ function Get-StatusTestLine($h, [bool]$TriedStart = $false, [string]$Name = '') 
     if (-not $h) {
         if ($TriedStart) {
             return "Hi $Name, the TTS server is not running yet. Open Koaxia TTS to start it, or run Kafka Doctor to see why."
+        }
+        if (Test-Path -LiteralPath (Get-AppQuitFlagPath)) {   # until the app opens again, no line starts it
+            return "Hi $Name, the TTS server is off, because Koaxia TTS was quit. Open Koaxia TTS to start it."
         }
         return "Hi $Name, the TTS server is not running yet. It needs a few minutes to start up, so I am waking it for you now."
     }
@@ -259,12 +262,18 @@ function Say([string]$Line) {
             $r.Fix = "open Koaxia TTS from the Start menu: it starts the TTS server. If its icon by the clock keeps the red dot, double-click 'Kafka Doctor'"
         }
     } elseif ((Get-Count $after 'piper') -gt (Get-Count $before 'piper')) {
-        $r.Code = 2; $r.Who = 'KAFKA, in her PIPER VOICE on the processor'; $r.Why = $why
-        $r.Fix = "wait until the icon by the clock has no dot (her real voice is ready) and test again; if the dot stays for 10 minutes, double-click 'Kafka Doctor'"
+        $r.Code = 2; $r.Who = 'KAFKA, in her PIPER VOICE on the processor'
+        if ($state -eq 'ready' -and "$(Get-Field $before 'state')" -eq 'ready') {   # no audio in time: the server let Piper say the line
+            $r.Why = 'her real voice is loaded, but brought no audio in time'
+            $r.Fix = "close other programs that use the graphics card and test again; if Piper still speaks, pick a lighter model in the app's Models tab"
+        } else {
+            $r.Why = $why
+            $r.Fix = "wait until the icon by the clock has no dot (her real voice is ready) and test again; if the dot stays for 10 minutes, double-click 'Kafka Doctor'"
+        }
     } elseif ((Get-Count $after 'qwen') -gt (Get-Count $before 'qwen') -or ($new -match 'said ' -and $state -eq 'ready')) {
         $r.Code = 0; $r.Who = 'KAFKA, her real voice'
     } else {
-        $r.Code = 2; $r.Who = 'a voice spoke, but the logs do not say which'; $r.Why = "server: $why; bridge.log: $new"
+        $r.Code = 5; $r.Who = 'a voice spoke, but the logs do not say which'; $r.Why = "server: $why; bridge.log: $new"
         $r.Fix = "double-click 'Kafka Doctor' on the desktop"
     }
     if (-not $NoPlay -and $seconds -ge 0.2) {
@@ -310,7 +319,7 @@ function Show-Report($r) {
     } else {
         $state = "$($h.state)"
         $piper = Get-Field $h 'piper'
-        $piperNote = if ($piper -and "$($piper.state)" -eq 'ready') { "; her Piper voice is ready" } elseif ($piper) { "; her Piper voice is $($piper.state)" } else { '' }
+        $piperNote = if ($piper -and "$($piper.state)" -eq 'ready') { "; her Piper voice is ready" } elseif ($piper) { "; her Piper voice is not ready ($($piper.state))" } else { '' }
         switch ($state) {
             'ready' {
                 Write-Line 'Server' 'OK' "running$piperNote"
@@ -344,7 +353,7 @@ function Show-Report($r) {
     }
     Write-Host '  //=====================================================================//' -ForegroundColor DarkMagenta
     Write-Host ''
-    $headline = switch ($r.Code) { 0 { 'KAFKA spoke the test line: the voice works.' } 2 { 'Her PIPER VOICE spoke: Kafka''s real voice is not ready yet.' } 3 { "The BACKUP voice spoke (a Windows voice, or the Voicepack's own Kafka)." } 4 { 'Nothing was heard.' } default { 'A voice spoke, but the logs do not say which.' } }
+    $headline = switch ($r.Code) { 0 { 'KAFKA spoke the test line: the voice works.' } 2 { 'Her PIPER VOICE spoke, not Kafka''s real voice.' } 3 { "The BACKUP voice spoke (a Windows voice, or the Voicepack's own Kafka)." } 4 { 'Nothing was heard.' } default { 'A voice spoke, but the logs do not say which.' } }
     Write-Host "  RESULT: $headline" -ForegroundColor $(switch ($r.Code) { 0 { 'Green' } 2 { 'Yellow' } default { 'Red' } })
     Save-Result $(switch ($r.Code) { 0 { 'kafka' } 2 { 'piper' } 3 { 'windows' } 4 { 'silent' } default { 'unknown' } }) $headline $r.Why $r.Fix
 }
@@ -380,7 +389,7 @@ Write-Host "Kafka says: `"$lineToSay`" (turn your speakers up)"
 $result = Say $lineToSay
 Show-Report $result
 $h = Get-Health
-if ($StartServer -and $result.Code -eq 2 -and $h -and ("$($h.state)" -in @('loading', 'error')) -and -not (Test-QwenSettled $h)) {
+if ($StartServer -and $result.Code -in @(2, 5) -and $h -and ("$($h.state)" -in @('loading', 'error')) -and -not (Test-QwenSettled $h)) {
     # Her Piper voice spoke while the real one loads: wait for it, then say the ready line in her real voice.
     Write-Host ''
     Write-Host "  Kafka's real voice is still loading: this window will say the line again in her real voice once it is warm." -ForegroundColor Yellow
@@ -391,6 +400,11 @@ if ($StartServer -and $result.Code -eq 2 -and $h -and ("$($h.state)" -in @('load
         Write-Host "Kafka's real voice is warm. Kafka says: `"$readyLine`""
         $result = Say $readyLine
         Show-Report $result
+    } else {   # it failed, or it takes longer than this window waits
+        $why = if (-not $h) { 'the TTS server stopped' } elseif ("$(Get-Field $h 'error')") { "$($h.error)" } else { "the TTS server says '$($h.state)'" }
+        Write-Host ''
+        Write-Host "  Kafka's real voice is not ready: $why" -ForegroundColor Yellow
+        Write-Host "  -> double-click 'Kafka Doctor' on the desktop: it finds the cause and says what to do" -ForegroundColor Yellow
     }
 }
 if ($Interactive) {

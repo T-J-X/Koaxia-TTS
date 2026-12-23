@@ -800,6 +800,7 @@ switch ("$tested") {
     '0' { Write-Host "  Test: KAFKA spoke the test line through the real Windows voice. Everything works." -ForegroundColor Green }
     '2' { Write-Host "  Test: her Piper voice spoke; her real voice was not ready in time (the TTS server: $serverSays). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Yellow }
     '3' { Write-Host "  Test: the backup voice spoke (a Windows voice, or the Voicepack's own Kafka), not this Kafka: $(if ($serverSays) { "the TTS server had no voice ready in time ($serverSays)" } else { 'the TTS server is not running' }). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Red }
+    '5' { Write-Host "  Test: a voice spoke the test line, but the logs do not say which. 'Kafka Doctor' on the desktop finds out." -ForegroundColor Yellow }
     '' { Write-Host "  Test: the voice test did not run as $User. Double-click 'Test Kafka Voice' on the desktop to hear her." -ForegroundColor Yellow }
     default { Write-Host "  Test: Kafka did not speak the test line. 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Red }
 }

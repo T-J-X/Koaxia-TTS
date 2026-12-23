@@ -134,7 +134,7 @@ $ownPort = (Get-Item -LiteralPath $tokenId).GetValue('ServerPort')   # an instal
 if ($ownPort -and -not $PSBoundParameters.ContainsKey('Port')) { $Port = [int]$ownPort }
 if ($Voice -eq 'Spoken Players Kafka') {   # the Voicepack's setup puts its own Kafka back under this name (common.ps1 $Clsid)
     $ours = $engineClsid -eq '{fb2427b7-6214-4ca4-8b52-aaf531bd0ae1}'
-    Write-Check 'the voice is Koaxia TTS''s' $ours $(if ($ours) { 'yes' } else { "the Voicepack's setup put its own Kafka back ($engineClsid): install Koaxia TTS again" })
+    Write-Check 'voice by Koaxia TTS' $ours $(if ($ours) { 'yes' } else { "the Voicepack's setup put its own Kafka back ($engineClsid): install Koaxia TTS again" })
 }
 $classKey = Get-Item -LiteralPath "Registry::HKEY_CLASSES_ROOT\CLSID\$engineClsid\InprocServer32" -ErrorAction SilentlyContinue
 $dllPath = if ($classKey) { $classKey.GetValue('') } else { $null }
@@ -143,19 +143,26 @@ if ($dllPath -and (Test-Path -LiteralPath $dllPath)) {
     $signature = Get-AuthenticodeSignature -LiteralPath $dllPath
     Write-Check 'engine signed and trusted' ($signature.Status -eq 'Valid') ("{0} (WoW keeps the voice silent unless this is Valid)" -f $signature.Status)
 }
+$again = ''   # the next step when the server is all that failed
 try {
     $health = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 3
     $detail = switch ("$($health.state)") {
         'ready' { "$($health.backend), $($health.speed)x real time so far" }
-        'idle' { 'resting, so its graphics memory is free: the first line wakes it, and Piper says that one' }
+        'idle' { "resting, so its graphics memory is free: the first line wakes it, and $(if ("$($health.voice)" -eq 'piper') { 'Piper' } else { 'the backup voice' }) says that one" }
         'loading' { "Kafka's real voice is still loading: run this again once it is ready" }
         default { "$($health.state) $($health.error)".Trim() }
     }
     Write-Check 'server ready' ("$($health.state)" -in @('ready', 'idle')) $detail
+    if ("$($health.state)" -eq 'loading') { $again = "Kafka's real voice was still loading: run this again once the icon by the clock has no dot." }
 } catch {
-    $starts = if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'KafkaTTS\app-quit.flag')) { 'Koaxia TTS was quit, which keeps it off: open Koaxia TTS from the Start menu' }
-              else { 'the voice starts it: the first lines may use the backup voice' }
-    Write-Check 'server ready' $false "not answering on port $Port ($starts)"
+    if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'KafkaTTS\app-quit.flag')) {   # until the app opens again, no line starts it
+        $off = 'Koaxia TTS was quit, which keeps it off'
+        $again = 'Open Koaxia TTS from the Start menu, and run this again once its icon by the clock has no dot.'
+    } else {
+        $off = 'the voice starts it: the first lines may use the backup voice'
+        $again = "The first line asked for the TTS server to be started: run this again in a few minutes. If it fails again, 'Kafka Doctor' on the desktop finds out why."
+    }
+    Write-Check 'server ready' $false "not answering on port $Port ($off)"
 }
 
 # ---- 2. What the addon sends ------------------------------------------------------------------
@@ -236,19 +243,21 @@ if ($NoPlay) { Write-Host "WAV files: $OutDir" }
 Write-Host ''
 if ($failed.Count) {
     Write-Host "FAILED: $($failed -join ', ')" -ForegroundColor Red
-    $next = if ($failed.Count -eq 1 -and "$($health.state)" -eq 'loading') { "Kafka's real voice was still loading: run this again once the icon by the clock has no dot." }
-            else { "'Kafka Doctor' on the desktop finds the cause and says what to do." }
+    $next = if ($failed.Count -eq 1 -and $failed[0] -eq 'server ready' -and $again) { $again } else { "'Kafka Doctor' on the desktop finds the cause and says what to do." }
     Write-Host $next -ForegroundColor Yellow
     exit 1
 }
 $backup = @($results | Where-Object { $_.Note -eq 'BACKUP voice' })
 if ($backup.Count) {
-    Write-Host ("Every line was said, but {0} of {1} in the backup voice, not this Kafka's: the TTS server brought no audio in time. 'Kafka Doctor' on the desktop finds out why." -f $backup.Count, $results.Count) -ForegroundColor Yellow
+    $said = @($results | Where-Object { $_.Note -or $null -ne $_.FirstAudioMs }).Count   # not the ones that are silent on purpose
+    Write-Host ("Every line was said, but {0} of {1} in the backup voice, not this Kafka's: the TTS server brought no audio in time. 'Kafka Doctor' on the desktop finds out why." -f $backup.Count, $said) -ForegroundColor Yellow
     exit 0
 }
-$byPiper = @($serverLines | Where-Object { $_ -match ': piper, ' })   # after a rest, or while the model loads
+$byPiper = @($serverLines | Where-Object { $_ -match ': piper, ' })
 if ($byPiper.Count) {
-    Write-Host ("Every line was said, but {0} of {1} in her Piper voice: her real voice was not ready yet. Run this again once the icon by the clock has no dot." -f $byPiper.Count, $serverLines.Count) -ForegroundColor Yellow
+    $why = if ("$($health.state)" -eq 'ready') { "her real voice is loaded, but brought no audio in time. Close other programs that use the graphics card and run this again, or pick a lighter model in the app's Models tab." }
+           else { 'her real voice was not ready yet. Run this again once the icon by the clock has no dot.' }
+    Write-Host ("Every line was said, but {0} of {1} in her Piper voice: {2}" -f $byPiper.Count, $serverLines.Count, $why) -ForegroundColor Yellow
     exit 0
 }
 if ($NoPlay) { Write-Host 'Everything WoW and the addon do with the voice worked.' -ForegroundColor Green }
