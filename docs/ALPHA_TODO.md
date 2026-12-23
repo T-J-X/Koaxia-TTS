@@ -54,7 +54,7 @@ Each one needs its findings fixed, green Windows CI with all three on, the owner
 | :-- | :-- | :-- | :-- |
 | `ServerEngine` | `python` | `rust` | Never tried on a real PC with WoW: the owner's check in section 10. The audit's findings are fixed in 0.13.6 |
 | `Transport` | `http` | `pipe` | The same. Only from 0.13.6 on: the bridge up to 0.13.4 has no pipe, and with 0.13.5 a Rust server that cannot run leaves only the backup voice |
-| `InstallerEngine` | `ps` | `rust` | It does not keep what is not the kit's yet, as #106 does for `ps` (written, in review), and it works in a console: `REDESIGN.md` section 12 has its window |
+| `InstallerEngine` | `ps` | `rust` | From the kit after 0.13.6 on it keeps what is not the kit's, as `ps` does. Never tried on a real PC, and it works in a console: `REDESIGN.md` section 12 has its window |
 
 `get-kafka.ps1` on `main` changes its default only after a kit with the fixed installer is out.
 
@@ -186,7 +186,8 @@ what they find goes into the next one.
   earlier kit had lost it (the end of the install says so). What is yours in the install folder stays, and is named.
 - [ ] 17. (Optional) On a PC without WebView2, the installer offers it and the app opens afterwards.
 
-**Not yet:** `InstallerEngine` `rust`. It waits for #106's rules in the installer in the exe, and for the owner's OK.
+**Not yet:** `InstallerEngine` `rust`. It waits for the kit after 0.13.6, which has #106's rules in the installer in the
+exe, and for the owner's OK.
 
 **Passed on 0.13.1 (15 December):** the update check and the channel button; Free VRAM and switching between the three
 voices; the CPU and GPU numbers against Task Manager; the tray's Check for updates after a logon; browser shortcuts
