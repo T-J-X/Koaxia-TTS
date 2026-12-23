@@ -212,14 +212,15 @@ try {
             $release = Invoke-RestMethod -Uri "$Api/repos/$Repo/releases/tags/kit-$want" -Headers $headers -TimeoutSec 30
         } else {
             $all = @(Invoke-RestMethod -Uri "$Api/repos/$Repo/releases?per_page=50" -Headers $headers -TimeoutSec 30)
-            $release = @($all | ForEach-Object { $_ } | Where-Object {
+            $release = $all | ForEach-Object { $_ } | Where-Object {
                 $ra = @($_.assets)
                 $ready = (@($ra | Where-Object { $_.name -eq 'kit.json' -or $_.name -eq 'SHA256SUMS.txt' }).Count -gt 0)
                 # Every 0.x is an Alpha (docs/VERSIONING.md), also where GitHub does not call it a pre-release (kit-v1 to kit-v8)
                 $stable = (-not $_.prerelease) -and ((Get-KitVersion "$($_.tag_name)").Major -ge 1)
                 (-not $_.draft) -and $ready -and ($_.tag_name -like 'kit-*') -and (($Channel -eq 'alpha') -or $stable)
             } | Sort-Object @{ Expression = { Get-KitVersion "$($_.tag_name)" }; Descending = $true },
-                            @{ Expression = { try { [datetime]$_.published_at } catch { [datetime]::MinValue } }; Descending = $true })[0]
+                            @{ Expression = { try { [datetime]$_.published_at } catch { [datetime]::MinValue } }; Descending = $true } |
+                Select-Object -First 1
         }
     } catch {
         $code = try { [int]$_.Exception.Response.StatusCode } catch { 0 }
@@ -572,11 +573,12 @@ try {
     # ---- 7. Install (one "allow changes" question from Windows) --------------------------------------
     $wow = 'Wow', 'WowT', 'WowB', 'WowClassic', 'WowClassicT', 'WowClassicB'
     if (Get-Process -Name $wow -ErrorAction SilentlyContinue) {
-        # No key to press: the app's update card says that it installs once the game is closed. The state is written again each
-        # minute, as the card takes one that has not moved for 4 minutes for a window that wants a key
-        Say '  World of Warcraft is running. Close it completely: the install then goes on by itself.' 'Yellow'
+        # No key to press: the app's update card says that it installs once the game is closed (wow: so that a newer app knows
+        # it waits). The state is written again each minute, as the card takes one that has not moved for 4 minutes for a
+        # window that wants a key
+        Say '  World of Warcraft is running. Close it completely: the installer then opens by itself (click Yes when Windows asks).' 'Yellow'
         for ($waited = 0; Get-Process -Name $wow -ErrorAction SilentlyContinue; $waited++) {
-            if ($waited % 60 -eq 0) { Set-DownloadHud @{ stage = 5; pct = 96; title = 'Close World of Warcraft'; sub = 'The install then goes on by itself'; detail = 'The kit is downloaded and checked.' } }
+            if ($waited % 60 -eq 0) { Set-DownloadHud @{ stage = 5; pct = 96; wow = $true; title = 'Close World of Warcraft'; sub = 'The installer then opens by itself: click Yes when Windows asks'; detail = 'The kit is downloaded and checked.' } }
             Start-Sleep -Seconds 1
         }
     }

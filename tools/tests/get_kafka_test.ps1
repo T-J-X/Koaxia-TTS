@@ -68,10 +68,10 @@ function Invoke-Get([hashtable]$Env = @{}, [string]$Exe = 'powershell.exe') {
     return @($p.ExitCode, $text)
 }
 # As users run it: irm hands iex the text as it came, with any byte-order mark still at the front.
-function Invoke-GetIex([hashtable]$Env = @{}) {
+function Invoke-GetIex([hashtable]$Env = @{}, [string]$First = '') {
     Set-GetEnv $Env
     $getPath = (Join-Path $repo 'get-kafka.ps1').Replace("'", "''")
-    $command = "Invoke-Expression ([Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes('$getPath')))"
+    $command = "${First}Invoke-Expression ([Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes('$getPath')))"
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
     $out = Join-Path $work 'run-iex.out'
     $p = Start-Process -FilePath powershell.exe -NoNewWindow -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError "$out.err" `
@@ -163,6 +163,8 @@ try {
             Check "Stable, $($marked.Count) of 4 Alphas marked, $(if ($pc -eq $newPc) { 'nothing' } else { 'Alpha 0.12.0' }) installed: no stable version yet, and how to use Alpha (exit 1)" ($said -and @(Get-Requests | Where-Object { $_ -match '/dl/' }).Count -eq 0) "exit $code`n$out`n$((Get-Requests) -join "`n")"
         }
     }
+    $code, $out = Invoke-GetIex @{ KAFKA_UPDATE_CHANNEL = 'stable' } 'Set-StrictMode -Version Latest; '
+    Check 'Stable, pasted where strict mode is on: the same answer, not a fault of the network' ($code -eq 1 -and $out -match 'no stable version' -and $out -notmatch 'Could not reach GitHub') "exit $code`n$out"
 
     # 10. With a stable version: Stable takes it and no newer pre-release, Alpha takes the newest. A kit older than the installed
     #     one is never offered, on Stable or when a release was taken back.
@@ -207,7 +209,7 @@ try {
     [void]$wow.Handle   # keeps its times readable after it has ended
     $code, $out = Invoke-Get
     Check 'the stand-in for WoW was open meanwhile, and has ended by itself' ($wow.HasExited -and ($wow.ExitTime - $wow.StartTime).TotalSeconds -gt 15) "$($wow.StartTime) to $($wow.ExitTime)"
-    Check 'WoW open: it says so, waits, and installs once the game is closed, without a key' ($code -eq 0 -and $out -match 'World of Warcraft is running' -and $out -match 'by itself' -and
+    Check 'WoW open: it says so, waits, and installs once the game is closed, without a key' ($code -eq 0 -and $out -match 'World of Warcraft is running.*by itself.*click Yes' -and
         (Get-Content (Join-Path $root 'fake-installed.txt')) -eq 'KafkaTTS_v1.2.0' -and (Get-Content (Join-Path $root 'fake-wow.txt')) -eq 'False') "exit $code, WoW open while it installed: $(Get-Content (Join-Path $root 'fake-wow.txt'))`n$out"
 
     # 13. While it waits for WoW it says so again each minute. The app's update card takes a state that has not moved for
@@ -221,12 +223,12 @@ try {
         function Start-Sleep([int]$Seconds) { $script:clock += $Seconds }
         function Read-Host { $script:clock = 600 }   # (a key, pressed when the game is closed)
         function Say { }
-        function Set-DownloadHud([hashtable]$Data) { $states.Add("$($script:clock) $($Data.title)") }
+        function Set-DownloadHud([hashtable]$Data) { $states.Add("$($script:clock) $($Data.title), $($Data.sub)$(if ($Data.wow) { ' (wow)' })") }
         . ([scriptblock]::Create($lines.Substring($from, $lines.IndexOf("Step 'Installing:", $from) - $from)))
         foreach ($state in $states) { $at = [int]($state -split ' ')[0]; $gap = [Math]::Max($gap, $at - $last); $last = $at }
         "$($script:clock) s, a state at least every $([Math]::Max($gap, $script:clock - $last)) s: $(if ($states.Count) { $states[-1] -replace '^\d+ ', '' })"
     }
-    Check 'waiting for WoW: the app hears each minute what it waits for' ($told -match '^600 s, a state at least every (\d+) s: Close World of Warcraft$' -and [int]$Matches[1] -le 60) $told
+    Check 'waiting for WoW: the app hears each minute what it waits for' ($told -match '^600 s, a state at least every (\d+) s: Close World of Warcraft, .*click Yes.* \(wow\)$' -and [int]$Matches[1] -le 60) $told
 } finally {
     Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
     if ($wow -and -not $wow.HasExited) { Stop-Process -Id $wow.Id -Force -ErrorAction SilentlyContinue }
