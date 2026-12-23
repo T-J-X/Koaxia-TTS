@@ -2908,6 +2908,7 @@ $syncNameHint = { (Find-El 'PlayerNameHint').Visibility = if ((Find-El 'PlayerNa
 (Find-El 'InstallDirBox').Text = $InstallDir
 $script:isUpdate = $false
 Update-DirTelemetry $InstallDir
+(Find-El 'ChkTasks').IsChecked = ((Get-StartWithWindows) -ne 'off')   # an update keeps what was chosen
 
 foreach ($dragName in 'DragBar', 'DragArea') {
     (Find-El $dragName).Add_MouseLeftButtonDown({ try { $window.DragMove() } catch { } })
@@ -2933,7 +2934,8 @@ foreach ($dragName in 'DragBar', 'DragArea') {
     }
     if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.SelectedPath) {
         $picked = $dlg.SelectedPath.TrimEnd('\')
-        if (@($DefaultInstallDirName, $LegacyInstallDirName) -notcontains (Split-Path $picked -Leaf)) { $picked = Join-Path $picked $DefaultInstallDirName }
+        # A folder of its own in the one picked, unless that is one: by its name, or because Koaxia TTS is in it already
+        if (@($DefaultInstallDirName, $LegacyInstallDirName) -notcontains (Split-Path $picked -Leaf) -and -not (Test-KitFolder $picked)) { $picked = Join-Path $picked $DefaultInstallDirName }
         (Find-El 'InstallDirBox').Text = $picked
         Update-DirTelemetry $picked
     }
@@ -3259,9 +3261,9 @@ function Show-InstallDone {
     Set-ProgressBar 100 'done'
     (Find-El 'HeroTitle').Text = if ($script:isUpdate) { 'Koaxia TTS is up to date' } else { 'Koaxia TTS is installed' }
     (Find-El 'BarLabel').Text = 'Done: all 7 steps passed'
-    # What install.ps1 said about the voice engines the player added by hand, and about a backup voice that is gone
-    # (the log is folded)
-    $notes = @(foreach ($start in 'Your voice engines', 'Backup voice') {
+    # What install.ps1 said about the voice engines the player added by hand, a backup voice that is gone, and things of
+    # theirs that did not move or were set aside (the log is folded)
+    $notes = @(foreach ($start in 'Your voice engines', 'Backup voice', 'Earlier folder', 'Set aside') {
         $said = "$(@($script:logLines | Where-Object { $_ -match "^\s*${start}: " }) | Select-Object -Last 1)".Trim()
         if ($said) { " $said." }
     })
@@ -3381,7 +3383,7 @@ $pollTimer.Add_Tick({
 
     $instScript = Join-Path $PSScriptRoot 'install.ps1'
     $switches = @('-Yes')
-    if (-not (Find-El 'ChkTasks').IsChecked) { $switches += '-NoTask' }
+    $switches += if ((Find-El 'ChkTasks').IsChecked) { '-StartWithWindows' } else { '-NoTask' }
     # The venv may still be in an earlier install folder that moves here first (install.ps1 makes it when it is not)
     $venvHomes = @($script:finalDir) + @(Get-EarlierInstalls $script:finalDir)
     $venvKept = @($venvHomes | Where-Object { (Test-Path -LiteralPath (Join-Path $_ 'venv\.kafka-ok')) -and (Test-Path -LiteralPath (Join-Path $_ 'venv\Scripts\python.exe')) })
