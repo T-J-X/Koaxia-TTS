@@ -240,9 +240,9 @@ function New-Release([string]$Version, [hashtable]$Change = @{}, [string]$Withou
 }
 # Download update, as the app does it: the installed exe starts itself as administrator with --update, waits, and says why
 # it stopped. Then waits for the kit's installer (not for one whose window was open before).
-function Update-FromApp([string]$Dir = $home1, [int]$Seconds = 900) {
+function Update-FromApp([string]$Dir = $home1, [int]$Seconds = 900, [string]$Channel = 'alpha') {
     $open = @(Get-Exe '--install --kit' | ForEach-Object { $_.ProcessId })
-    $r = Invoke-Exe (Join-Path $Dir $exeName) @('--install-step', 'start-update', '--channel', 'alpha') $Seconds
+    $r = Invoke-Exe (Join-Path $Dir $exeName) @('--install-step', 'start-update', '--channel', $Channel) $Seconds
     if (-not (Wait-Until { @(Get-Exe '--install --kit' | Where-Object { $_.ProcessId -notin $open }).Count -eq 0 } $Seconds)) { Write-Host '  the installer did not end' }
     return $r
 }
@@ -268,6 +268,10 @@ try {
     Check "setup: the kit's pip ($pipPin)" (Test-Path (Join-Path $root "pip\pip-$pipPin-py3-none-any.whl"))
     $kit = Join-Path $root 'first\KafkaTTS_v0.99.0'
     New-FullKit $kit 'v0.99.0'
+    # GitHub itself, once: below, a server of this test stands in for it, over http. (Too many questions from this runner's
+    # address are answered with 403 or 429: https worked then too.)
+    $r = Invoke-Exe $StepExe @('--install-step', 'github') 120
+    Check "the updater's curl reaches GitHub over https, in the environment it is given" ($r.Said -match 'result=(200|403|429)') "exit $($r.Code) $($r.Said)"
     $env:KAFKA_APP_TEST_SKIP_GPU = '1'
     $env:KAFKA_APP_TEST_VOICE_WAIT = '90'
     $env:KAFKA_APP_TEST_GITHUB = "http://127.0.0.1:$Port"
@@ -440,10 +444,20 @@ try {
         Start-Sleep -Milliseconds 500
         Check "its window closed $ms ms after that began: there is an app to open" ($ended.Count -eq 1 -and (Get-Version) -eq 'unfinished' -and (Test-AppThere)) "$($ended.Count) ended after [$end]; $(Get-Version); $(@(Get-ChildItem -LiteralPath $programs -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) -join ', ')"
     }
-    Check 'what is installed then does not pass for a kit' ((Get-Version) -eq 'unfinished') (Get-Version)
+    $says = @(Get-Content -LiteralPath $versionFile)
+    Check 'what is installed then does not pass for a kit, and says which one was being installed' ($says[0] -eq 'unfinished' -and $says[1] -like 'kit-v0.99.3*') ($says -join ' | ')
     Check 'the app starts in the tray at the next logon too' (Get-ScheduledTask -TaskName $TrayTaskName -ErrorAction SilentlyContinue)
-    $r = Update-FromApp
-    Check 'and the next update finishes it' ($r.Code -eq 0 -and (Get-Version) -like 'kit-v0.99.3*') "$($r.Said) $(Get-Version)"
+    # On the stable channel, as GitHub has it today: every kit whose installer can finish this is a pre-release, and the newest
+    # that is none is from long before
+    Write-Stub (Join-Path $releases 'kit-v8\kit.json') '{"files": []}'
+    Write-Stub (Join-Path $releases 'kit-v8\KafkaTTS_v8.zip.001') 'an old kit'
+    Set-Faults (@{ prerelease = @(Get-ChildItem -LiteralPath $releases -Directory | Where-Object { $_.Name -ne 'kit-v8' } | ForEach-Object { $_.Name }) } | ConvertTo-Json)
+    Reset-Requests
+    $r = Update-FromApp -Channel 'stable'
+    Check 'and the next update finishes it, on the stable channel too, never with an older kit' ($r.Code -eq 0 -and (Get-Version) -like 'kit-v0.99.3*' -and
+        @(Get-Requests | Where-Object { $_ -match '/dl/kit-v8/' }).Count -eq 0) "$($r.Said) $(Get-Version)"
+    Set-Faults
+    Remove-Folder (Join-Path $releases 'kit-v8')
 
     # ---- 5. An install that stops part way, and the next try -------------------------------------------------------
     Write-Host '==== 5. An install that stops part way'

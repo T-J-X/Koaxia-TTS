@@ -319,15 +319,18 @@ const ANSWERS = {
       const banner = { state: 'failed', title: 'Update check failed', desc: 'Could not read GitHub Releases just now. Try again in a moment.' };
       return { channel: ch, banner: manual ? banner : null, available: null, tooltip, installed: APP_INFO.kit_version, failed: true };
     }
-    if (mode === 'ready') {
+    if (mode === 'ready' || mode === 'unfinished') {   // unfinished: the exe's installer stopped part way
       const tag = 'kit-v0.13.5';
-      const show = manual || dismissed !== tag;
+      const half = mode === 'unfinished';
+      const offer = half ? `unfinished ${tag}` : tag;
+      const show = manual || dismissed !== offer;
       const banner = {
         state: 'ready',
-        title: 'Update ready  ·  Alpha 0.13.5',
-        desc: `You have ${APP_INFO.kit_version}. A fast update from the ${ch} channel keeps your voice model and settings.`,
+        title: `${half ? 'Install not finished' : 'Update ready'}  ·  Alpha 0.13.5`,
+        desc: half ? 'The last install stopped part way. Download update finishes it.'
+          : `You have ${APP_INFO.kit_version}. A fast update from the ${ch} channel keeps your voice model and settings.`,
       };
-      return { channel: ch, banner: show ? banner : null, available: tag, tooltip: 'Update ready: Alpha 0.13.5 (click to see it)', installed: APP_INFO.kit_version, failed: false };
+      return { channel: ch, banner: show ? banner : null, available: tag, offer, tooltip: 'Update ready: Alpha 0.13.5 (click to see it)', installed: half ? '' : APP_INFO.kit_version, failed: false };
     }
     const banner = { state: 'current', title: `Up to date  ·  ${APP_INFO.kit_version}`, desc: `Nothing newer is ready on the ${ch} channel.` };
     return { channel: ch, banner: manual ? banner : null, available: null, tooltip, installed: APP_INFO.kit_version, failed: false };

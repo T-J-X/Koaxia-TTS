@@ -27,6 +27,10 @@ super::area_commands![
 /// windows of the page asking at once) makes one request to GitHub, not two.
 const REUSE: Duration = Duration::from_secs(10);
 
+/// The channel the last check's update is on. After an install that stopped part way that may not be the chosen one, and
+/// get-kafka.ps1 is told the channel (the exe's own updater chooses as the check did).
+static OFFERED: Mutex<Option<Channel>> = Mutex::new(None);
+
 /// The last answer from GitHub, and when; one request at a time (the lock is held while it runs).
 static LAST: Mutex<Option<(Instant, Result<Value, String>)>> = Mutex::new(None);
 
@@ -107,7 +111,7 @@ fn set_update_channel(channel: String) -> Result<UpdateInfo, String> {
 }
 
 /// One check: GitHub's releases list (off the UI thread, with a User-Agent and a 45 s limit), and what the
-/// banner says. `manual`: asked for by hand. `dismissed`: the update whose banner the player closed.
+/// banner says. `manual`: asked for by hand. `dismissed`: the offer whose banner the player closed.
 #[tauri::command]
 async fn check_updates(
     host: State<'_, HostState>,
@@ -118,7 +122,7 @@ async fn check_updates(
     let manual = manual.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
         let channel = sys::channel();
-        let installed = version::installed_kit_tag(&install_dir, &paths::local_appdata());
+        let installed = version::installed_kit(&install_dir, &paths::local_appdata());
         let releases = releases();
         if let Err(e) = &releases {
             host::log(&format!("update check: {e}"));
@@ -133,8 +137,11 @@ async fn check_updates(
         if let Some(tag) = &view.available {
             host::log(&format!(
                 "update check: {tag} is ready on the {} channel",
-                channel.as_str()
+                view.on.as_str()
             ));
+        }
+        if !view.failed {
+            *lock(&OFFERED) = view.available.is_some().then_some(view.on);
         }
         view
     })
@@ -198,6 +205,7 @@ fn download_update() -> Result<Started, String> {
             "download update: this exe is not the installed one, or other programs could change its folder: get-kafka.ps1 gets the kit",
         );
     }
+    let channel = lock(&OFFERED).unwrap_or(channel);
     host::log(&format!(
         "download update: get-kafka.ps1 on the {} channel",
         channel.as_str()

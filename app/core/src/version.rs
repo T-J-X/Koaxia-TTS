@@ -11,6 +11,8 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::update::Channel;
+
 /// (major, minor, patch). Tuples compare in that order, as `[version]` does.
 pub type KitVersion = (u32, u32, u32);
 
@@ -72,15 +74,47 @@ pub fn format_kit_version(tag: &str) -> String {
     if v.0 == 0 { format!("Alpha {num}") } else { num }
 }
 
-/// What the installer in the exe writes into `kit-version.txt` while it works; the kit's version comes only at the end. An
-/// install that stopped part way is then no version, older than any kit: Download update offers the newest one again.
+/// What the installer in the exe writes into `kit-version.txt` while it works, with the kit it installs on the second line;
+/// the kit's version comes only at the end. An install that stopped part way is then no version: [`kit_to_offer`] offers one
+/// that finishes it.
 pub const UNFINISHED: &str = "unfinished";
+/// The first kit whose installer writes that: none before it could finish such an install.
+const FIRST_UNFINISHED: KitVersion = (0, 13, 6);
+
+/// What is installed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Installed {
+    /// The kit's tag, [`UNFINISHED`], or "" when nothing says.
+    pub tag: String,
+    /// The kit whose install stopped part way.
+    pub stopped: Option<String>,
+}
+
+impl Installed {
+    pub fn unfinished(&self) -> bool {
+        self.tag == UNFINISHED
+    }
+}
+
+impl From<&str> for Installed {
+    fn from(tag: &str) -> Installed {
+        Installed {
+            tag: tag.trim().into(),
+            stopped: None,
+        }
+    }
+}
+
+/// [`installed_kit`]'s tag.
+pub fn installed_kit_tag(install_dir: &Path, local_appdata: &Path) -> String {
+    installed_kit(install_dir, local_appdata).tag
+}
 
 /// What is installed: the install folder's `kit-version.txt` (install.ps1 writes it while installing),
 /// else get-kafka.ps1's note `<local_appdata>\KafkaKit\installed.txt` (written only once the installer
 /// window closes, so it lags behind an update). The first line, trimmed, without a byte-order mark;
 /// "" when neither says anything.
-pub fn installed_kit_tag(install_dir: &Path, local_appdata: &Path) -> String {
+pub fn installed_kit(install_dir: &Path, local_appdata: &Path) -> Installed {
     for candidate in [
         install_dir.join("kit-version.txt"),
         local_appdata.join("KafkaKit").join("installed.txt"),
@@ -88,12 +122,32 @@ pub fn installed_kit_tag(install_dir: &Path, local_appdata: &Path) -> String {
         let Ok(raw) = fs::read(&candidate) else { continue };
         let text = String::from_utf8_lossy(&raw);
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-        let line = text.split(['\r', '\n']).next().unwrap_or("").trim();
-        if !line.is_empty() {
-            return line.to_string();
+        let mut lines = text.lines().map(str::trim);
+        let first = lines.next().unwrap_or_default();
+        if !first.is_empty() {
+            let of = lines.next().filter(|second| first == UNFINISHED && !second.is_empty());
+            return Installed {
+                tag: first.into(),
+                stopped: of.map(str::to_string),
+            };
         }
     }
-    String::new()
+    Installed::default()
+}
+
+/// The kit the app offers and its updater downloads, and the channel it is on: [`select_kit_update`]'s. For an install that
+/// stopped part way it is never older than the kit that install was of: the newest on the stable channel may be from long
+/// before, and has no installer that could finish it. When the chosen channel has none, the alpha channel's.
+pub fn kit_to_offer(releases: &Value, installed: &Installed, channel: Channel) -> Option<(String, Channel)> {
+    if !installed.unfinished() {
+        return Some((select_kit_update(releases, &installed.tag, channel.as_str())?, channel));
+    }
+    let of = installed.stopped.as_deref().map(parse_kit_version).unwrap_or_default();
+    let least = of.max(FIRST_UNFINISHED);
+    [channel, Channel::Alpha].into_iter().find_map(|on| {
+        let tag = select_kit_update(releases, UNFINISHED, on.as_str())?;
+        (parse_kit_version(&tag) >= least).then_some((tag, on))
+    })
 }
 
 /// `Select-KitUpdate`: the tag of the newest ready kit in GitHub's releases list that is newer than
@@ -270,21 +324,66 @@ mod tests {
 
     /// An install that stopped part way must not pass for the new kit, or the app would have nothing to offer.
     #[test]
-    fn an_unfinished_install_is_older_than_any_kit() {
-        let releases = json!([{"tag_name": "kit-v0.13.5", "draft": false, "prerelease": false,
-            "published_at": "2026-12-20T00:00:00Z", "assets": [{"name": "kit.json"}]}]);
-        assert_eq!(
-            select_kit_update(&releases, UNFINISHED, "stable").as_deref(),
-            Some("kit-v0.13.5")
-        );
-        assert_eq!(select_kit_update(&releases, "kit-v0.13.5", "stable"), None);
-        // The note get-kafka.ps1 keeps in the player's folder does not speak for it
-        let d = std::env::temp_dir().join(format!("kafka-unfinished-{}", std::process::id()));
+    fn an_unfinished_install_is_offered_its_own_kit_again_or_a_newer_one() {
+        let release = |tag: &str, prerelease: bool| {
+            json!({"tag_name": tag, "draft": false, "prerelease": prerelease,
+                "published_at": "2026-12-20T00:00:00Z", "assets": [{"name": "kit.json"}]})
+        };
+        let stopped = |of: Option<&str>| Installed {
+            tag: UNFINISHED.into(),
+            stopped: of.map(str::to_string),
+        };
+        let offer = |releases: &[Value], of: Option<&str>, channel: Channel| {
+            kit_to_offer(&json!(releases), &stopped(of), channel)
+        };
+        let of = Some("kit-v0.13.7 (abc1234)");
+        // As GitHub has them today: every kit with an installer that can finish it is a pre-release
+        let today = [release("kit-v8", false), release("kit-v0.13.7", true)];
+        for channel in [Channel::Alpha, Channel::Stable] {
+            let same = Some(("kit-v0.13.7".to_string(), Channel::Alpha));
+            assert_eq!(offer(&today, of, channel), same);
+            assert_eq!(offer(&today, None, channel), same);
+        }
+        // Once the stable channel has one that is new enough, that
+        let later = [release("kit-v0.14.0", false), release("kit-v0.14.1", true)];
+        let on_stable = Some(("kit-v0.14.0".to_string(), Channel::Stable));
+        assert_eq!(offer(&later, of, Channel::Stable), on_stable);
+        // Never an older one: its kit was withdrawn
+        let older = [release("kit-v0.13.6", true), release("kit-v0.13.5", false)];
+        assert_eq!(offer(&older, of, Channel::Alpha), None);
+        assert_eq!(offer(&older[1..], None, Channel::Stable), None);
+        // An install that is whole is asked of its own channel alone
+        let whole = |channel| kit_to_offer(&json!(today), &"kit-v0.13.6".into(), channel);
+        assert_eq!(whole(Channel::Stable), None);
+        assert_eq!(whole(Channel::Alpha), Some(("kit-v0.13.7".to_string(), Channel::Alpha)));
+    }
+
+    #[test]
+    fn what_is_installed_is_read_from_the_install_folder_first() {
+        let d = std::env::temp_dir().join(format!("kafka-installed-{}", std::process::id()));
         std::fs::create_dir_all(d.join("KafkaKit")).unwrap();
+        let says = |text: &str| {
+            std::fs::write(d.join("kit-version.txt"), text).unwrap();
+            installed_kit(&d, &d)
+        };
+        // The note get-kafka.ps1 keeps in the player's folder does not speak for it
         std::fs::write(d.join("KafkaKit").join("installed.txt"), "kit-v0.13.5").unwrap();
-        std::fs::write(d.join("kit-version.txt"), format!("{UNFINISHED}\r\n")).unwrap();
-        assert_eq!(installed_kit_tag(&d, &d), UNFINISHED);
+        let of = |kit: Option<&str>| Installed {
+            tag: UNFINISHED.into(),
+            stopped: kit.map(str::to_string),
+        };
+        assert_eq!(says("unfinished\r\n"), of(None));
+        assert_eq!(
+            says("unfinished\r\nkit-v0.13.7 (abc1234)\r\n"),
+            of(Some("kit-v0.13.7 (abc1234)"))
+        );
+        assert_eq!(
+            says("\u{feff}kit-v0.13.6 (abc)\r\nmore\r\n"),
+            "kit-v0.13.6 (abc)".into()
+        );
+        assert_eq!(says("\r\n"), "kit-v0.13.5".into(), "an empty file says nothing");
         std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(installed_kit(&d, &d), Installed::default());
     }
 
     #[test]

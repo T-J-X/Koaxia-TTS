@@ -291,6 +291,19 @@ fn get_text(url: &str, root: &Path, stop: &Stop) -> io::Result<String> {
     Ok(text)
 }
 
+/// The HTTP status of GitHub's releases list, asked for as the updater does: over https, from the clean environment.
+#[cfg(feature = "test-hooks")]
+pub fn github_status() -> io::Result<u16> {
+    let answer = std::env::temp_dir().join(format!("kafka-github-{}.json", std::process::id()));
+    let got = curl(&Source::get().releases(), &answer, &["--max-time", "60"], &Stop::Never);
+    let _ = std::fs::remove_file(&answer);
+    let got = got?;
+    match got.status {
+        0 => Err(io::Error::other(format!("curl {}: {}", got.code, got.words))),
+        status => Ok(status),
+    }
+}
+
 /// Where a download stands in the whole update, for the bar.
 struct Progress<'a> {
     root: &'a Path,
@@ -355,7 +368,7 @@ fn fill(asset: &Asset, partial: &Path, at: &Progress<'_>, stop: &Stop) -> io::Re
     let told = |retry: bool| {
         hud(
             at.root,
-            &json!({ "stage": 2, "doneBytes": at.done, "totalBytes": at.total, "retry": retry, "partialPath": partial.display().to_string() }),
+            &json!({ "stage": 2, "doneBytes": at.done, "totalBytes": at.total, "retry": retry, "retryAt": length(partial), "partialPath": partial.display().to_string() }),
         )
     };
     let mut tries = 0;
@@ -454,10 +467,11 @@ fn update(root: &Path, channel: Channel, stop: &Stop) -> io::Result<()> {
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::other("no installed Koaxia TTS was found to update"))?;
     // Only what the install folder says is installed, never the note in the player's own folder
-    let installed = crate::version::installed_kit_tag(&install_dir, root);
-    let tag = crate::version::select_kit_update(&releases, &installed, channel.as_str())
-        .filter(|t| fetch::plain_name(t))
+    let installed = crate::version::installed_kit(&install_dir, root);
+    let (tag, channel) = crate::version::kit_to_offer(&releases, &installed, channel)
+        .filter(|(tag, _)| fetch::plain_name(tag))
         .ok_or_else(|| io::Error::other("there is no newer kit on this channel"))?;
+    let installed = installed.tag;
     let release =
         fetch::release(&releases, &tag).ok_or_else(|| io::Error::other(format!("GitHub did not list {tag}")))?;
     let mut before = remembered(root).filter(|k| k.tag == tag);
