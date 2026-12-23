@@ -2235,6 +2235,7 @@ mod tests {
             assert!(held.is_empty(), "{held:?}");
         });
         let (swaps, believed) = (swaps.into_inner(), believed.into_inner());
+        println!("{swaps} swaps, {believed} times ours");
         assert!(swaps > 20 && believed > 20, "{swaps} swaps, {believed} times ours");
         std::fs::remove_dir_all(&root).unwrap();
     }
