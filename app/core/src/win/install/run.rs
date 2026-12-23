@@ -1206,16 +1206,13 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     if let Some(lost) = steps::lost_voice_note(&token_key) {
         note(false, &format!("Backup voice: {lost}"));
     }
-    course.look |= matches!(tested, Some(VoiceTest::NotReady(_) | VoiceTest::Failed(_)));
+    course.look |= matches!(tested, Some(VoiceTest::Not(_) | VoiceTest::Failed(_)));
     match tested {
         Some(VoiceTest::Real(how)) => note(
             true,
             &format!("Test: KAFKA spoke the test line through the real Windows voice ({how}). Everything works."),
         ),
-        Some(VoiceTest::NotReady(why)) => note(
-            false,
-            &format!("Test: her real voice was not ready in time ({why}); she speaks once the model has loaded."),
-        ),
+        Some(VoiceTest::Not(why)) => note(false, &format!("Test: {why}")),
         Some(VoiceTest::Failed(why)) => console::say(
             Tone::Red,
             &format!("  Test: Kafka did not speak the test line ({why}). Run 'Kafka Doctor' from the desktop."),
@@ -1492,8 +1489,10 @@ fn backup_and_remove_wine_key(path_under_users: &str) {
 }
 
 enum VoiceTest {
+    /// Kafka spoke: how fast.
     Real(String),
-    NotReady(String),
+    /// She did not, and it is no fault: why.
+    Not(String),
     Failed(String),
 }
 
@@ -1534,7 +1533,10 @@ fn voice_test(user: &str, exe: Option<&Path>, voice: &str, player: &str, port: u
         }
         let waited = started.elapsed();
         if waited >= voice_test_wait() {
-            return VoiceTest::NotReady(rules::waiting_for(health.as_ref(), waited.as_secs()));
+            return VoiceTest::Not(format!(
+                "her real voice was not ready in time ({}); she speaks once the model has loaded.",
+                rules::waiting_for(health.as_ref(), waited.as_secs())
+            ));
         }
         if told.elapsed() >= Duration::from_secs(15) {
             told = Instant::now();
@@ -1545,7 +1547,11 @@ fn voice_test(user: &str, exe: Option<&Path>, voice: &str, player: &str, port: u
         }
         std::thread::sleep(Duration::from_secs(2));
     };
-    let Some(exe) = exe else { return VoiceTest::Real(how) };
+    let Some(exe) = exe else {
+        return VoiceTest::Not(format!(
+            "the TTS server is ready ({how}); this kit has no app to speak a line with."
+        ));
+    };
     let line = if player.is_empty() {
         "Hi there. Kafka is ready.".to_string()
     } else {
@@ -1566,25 +1572,37 @@ fn voice_test(user: &str, exe: Option<&Path>, voice: &str, player: &str, port: u
         priority: 4,
         restart_on_failure: false,
     };
+    let before = client.health();
     if com::register_task(VOICE_TEST_TASK, &spec.xml(), user).is_err() || com::run_task(VOICE_TEST_TASK).is_err() {
         let _ = com::delete_task(VOICE_TEST_TASK);
         return VoiceTest::Failed("the test could not be started as you".into());
     }
-    std::thread::sleep(Duration::from_secs(2));
-    let until = Instant::now() + Duration::from_secs(60);
-    while com::task_running(VOICE_TEST_TASK) && Instant::now() < until {
+    let until = Instant::now() + Duration::from_secs(90);
+    let code = loop {
         std::thread::sleep(Duration::from_millis(500));
-    }
-    if com::task_running(VOICE_TEST_TASK) {
-        let _ = com::delete_task(VOICE_TEST_TASK);
-        return VoiceTest::Failed("the speak test did not finish within 60 s".into());
-    }
-    let code = com::task_last_result(VOICE_TEST_TASK);
+        let ended = com::task_ended(VOICE_TEST_TASK);
+        if ended.is_some() || Instant::now() >= until {
+            break ended;
+        }
+    };
     let _ = com::delete_task(VOICE_TEST_TASK);
     match code {
-        Some(0) => VoiceTest::Real(how),
+        Some(0) => match rules::who_spoke(before.as_ref(), client.health().as_ref()) {
+            rules::Spoke::Kafka => VoiceTest::Real(how),
+            rules::Spoke::Piper => VoiceTest::Not(
+                "her Piper backup voice spoke the line, not her real one: say another in Koaxia TTS in a minute."
+                    .into(),
+            ),
+            rules::Spoke::Windows => {
+                VoiceTest::Failed("a backup voice of Windows' spoke the line, not the TTS server".into())
+            }
+        },
+        // Windows could not start it at all: its own reason
+        Some(c) if (c as u32) >> 16 == 0x8007 => {
+            VoiceTest::Failed(io::Error::from_raw_os_error(c & 0xFFFF).to_string())
+        }
         Some(c) => VoiceTest::Failed(format!("the speak test ended with code {c}")),
-        None => VoiceTest::Failed("no result".into()),
+        None => VoiceTest::Failed("the speak test did not finish within 90 s".into()),
     }
 }
 
