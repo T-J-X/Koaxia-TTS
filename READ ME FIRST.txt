@@ -177,17 +177,21 @@ the TTS server if it is off, says what to do, and saves KafkaDoctor.txt on the
 desktop.
 
 Still stuck? Open an issue at https://github.com/T-J-X/True-Kafka-TTS/issues and
-attach that file. Everyone can read an issue, so read the file first: it names
-your PC and your Windows user, and holds the last chat lines she read.
+attach that file. Everyone can read an issue, so read the file first and delete
+what you do not want to share: it names your PC and your Windows user, and holds
+the last chat lines she read.
 
 - Kafka is not in WoW's list of voices: close WoW completely and start it again.
   Still missing: run Kafka Doctor. It also finds the registry key some game
   tools leave behind (HKEY_CURRENT_USER\Software\Wine), which hides every
   Windows voice from WoW, and offers to remove it.
-- Kafka is in the list but silent: Health tab > Simulate WoW must say "engine
-  signed and trusted". If it does not, run "Install Kafka" again.
+- Kafka is in the list but silent: open Health tab > Simulate WoW. If it says
+  [FAIL] before "engine registered" or "engine signed and trusted", run "Install
+  Kafka" again.
 - The backup voice speaks (a Windows voice, or the Voicepack's own Kafka): the
-  TTS server is off. Open Koaxia TTS from the Start menu.
+  TTS server is off. Open Koaxia TTS from the Start menu. If you installed or
+  updated the Voicepack after Koaxia TTS, run "Install Kafka" again instead: the
+  Voicepack puts its own Kafka voice back.
 - She sounds flatter than usual: that is Piper, while the real voice loads or
   rests. If it stays that way, run Kafka Doctor.
 - Lines start late or stutter: WoW is using the whole graphics card. Lower "Max

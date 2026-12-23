@@ -885,6 +885,7 @@
       <code class="cmd-text">irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex</code>
       <button class="btn btn-ghost btn-sm" type="button" data-copy="irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy 1-line installer</span></button>
     </div>
+    <p class="aside">If you have the newest version already, the PowerShell window asks whether to install it again. To repair it, type <code>y</code> and press Enter.</p>
   </section>
 
   <!-- 02: RUST SAPI BRIDGE -->
@@ -1114,7 +1115,7 @@
       </div>
       <div class="card">
         <h3>Kafka Doctor and the logs</h3>
-        <p>Right-click the tray icon &rarr; <strong>Run Kafka Doctor</strong>. It checks the voice, its signature, the leftover Wine registry key that hides every Windows voice from WoW, the graphics card and the TTS server, says what to do, and saves <code>KafkaDoctor.txt</code> on your desktop. Still stuck? Attach that file to a <a href="https://github.com/T-J-X/True-Kafka-TTS/issues" target="_blank" rel="noopener">new issue on GitHub</a>. Everyone can read an issue, so read the file first: it names your PC and your Windows user, and holds the last chat lines she read.</p>
+        <p>Right-click the tray icon &rarr; <strong>Run Kafka Doctor</strong>. It checks the voice, its signature, the leftover Wine registry key that hides every Windows voice from WoW, the graphics card and the TTS server, says what to do, and saves <code>KafkaDoctor.txt</code> on your desktop. Still stuck? Attach that file to a <a href="https://github.com/T-J-X/True-Kafka-TTS/issues" target="_blank" rel="noopener">new issue on GitHub</a>. Everyone can read an issue, so read the file first and delete what you do not want to share: it names your PC and your Windows user, and holds the last chat lines she read.</p>
         <p>The logs: <code>server.log</code> has every chat line and which voice said it, <code>qwen.log</code> her real voice (loading, speed, errors), <code>bridge.log</code> what WoW asked for (in UTC), <code>app.log</code> the app, and <code>start.log</code> when a line from WoW started the server. They are in:</p>
         <div class="cmd">
           <code class="cmd-text">%LOCALAPPDATA%\KafkaTTS</code>
@@ -1607,10 +1608,11 @@
     var voice = String(h.voice || (h.state === 'ready' ? 'qwen' : 'none'));
     setText($('mVoice'), voice.charAt(0).toUpperCase() + voice.slice(1));
 
+    var piperUp = h.voice === 'piper';   // else the backup voice speaks meanwhile
     if (h.state === 'idle') {
-      setState('amber', 'Resting \u00B7 Piper', 'piper');
+      setState('amber', piperUp ? 'Resting \u00B7 Piper' : 'Resting', piperUp ? 'piper' : 'backup');
       setText(statusTitle, 'Her real voice is resting: the next line wakes it');
-      setText(statusQuote, '"Hi ' + who + ', my voice model is resting so your graphics card has its memory back. The next line wakes it; Piper says that one."');
+      setText(statusQuote, '"Hi ' + who + ', my voice model is resting so your graphics card has its memory back. The next line wakes it' + (piperUp ? '; Piper says that one' : '') + '."');
       hideEta();
     } else if (h.state === 'ready') {
       setState('blue', 'Online \u00B7 GPU', 'qwen');
@@ -1619,7 +1621,7 @@
       setText(statusQuote, '"Hi ' + who + ', I\'ve been waiting for you. This is the real Kafka using a bridge and not Piper, ready to use with World of Warcraft."');
       hideEta();
     } else if (h.state === 'loading') {
-      setState('amber', 'Warming \u00B7 Piper', 'piper');
+      setState('amber', piperUp ? 'Warming \u00B7 Piper' : 'Warming', piperUp ? 'piper' : 'backup');
       var eta = 'a few minutes';
       if (h.last_load_s && h.loading_s != null) {
         var left = Number(h.last_load_s) - Number(h.loading_s);
@@ -1635,13 +1637,12 @@
       } else {
         hideEta();
       }
-      setText(statusTitle, 'Loading her real voice, ready in ' + eta + (h.voice === 'piper' ? ' (Piper speaks meanwhile)' : ''));
+      setText(statusTitle, 'Loading her real voice, ready in ' + eta + (piperUp ? ' (Piper speaks meanwhile)' : ''));
       setText(statusQuote, '"Hi ' + who + ', take your time, relax, and the TTS server will be on in ' + eta + '."');
     } else {
-      var piperUp = h.voice === 'piper';
       setState(piperUp ? 'amber' : 'red', piperUp ? 'Piper backup' : 'Error', piperUp ? 'piper' : 'backup');
       setText(statusTitle, String(h.error || 'Voice model could not load'));
-      setText(statusQuote, '"Hi ' + who + ', my real voice could not load, so my backup voice is covering. Run Kafka Doctor to see why."');
+      setText(statusQuote, '"Hi ' + who + ', my real voice could not load, so my ' + (piperUp ? 'Piper' : 'backup') + ' voice is covering. Run Kafka Doctor to see why."');
       hideEta();
     }
   }
