@@ -158,9 +158,10 @@ It removes the app, its icons, the voice, the model that came with the kit and
 both scheduled tasks, and puts the Voicepack's own Kafka back. If she is not
 back, an earlier kit had lost her: run the Voicepack's setup again.
 
-The rest of that folder goes too. Copy out first what you want to keep: your
-lexicon.txt (in server), voice engines you added by hand (server\engines), and
-clips (refs) and models (models) of your own.
+What is your own in that folder stays there, and the uninstall names it: changes
+to lexicon.txt (in server), voice engines you added by hand (server\engines), and
+clips (refs) and models (models) of your own. With nothing of yours in it, the
+folder goes too.
 
 Two folders stay. To remove them too, paste each into the Explorer address bar
 and delete what is in it:

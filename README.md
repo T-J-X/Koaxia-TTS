@@ -101,7 +101,7 @@ Koaxia TTS was called **True Kafka TTS** up to Alpha 0.13.3. An update from ther
 
 ## Uninstall
 
-Close WoW, open `C:\Program Files\Koaxia TTS` and double-click **Uninstall.cmd**. (Koaxia TTS is not in Windows' own list of apps.) It removes the app, its icons, the voice, the model that came with the kit, both scheduled tasks and the certificate, and puts the Voicepack's own Kafka back if you had it. If she is not back, an earlier kit had lost her (0.12.3 to 0.13.4 could): run the Voicepack's setup again. The rest of that folder goes too, so copy out first what you want to keep: your `server\lexicon.txt`, voice engines you added by hand (`server\engines`), and clips (`refs`) and models (`models`) of your own.
+Close WoW, open `C:\Program Files\Koaxia TTS` and double-click **Uninstall.cmd**. (Koaxia TTS is not in Windows' own list of apps.) It removes the app, its icons, the voice, the model that came with the kit, both scheduled tasks and the certificate, and puts the Voicepack's own Kafka back if you had it. If she is not back, an earlier kit had lost her (0.12.3 to 0.13.4 could): run the Voicepack's setup again. What is your own in that folder stays there, and the uninstall names it: changes to `server\lexicon.txt`, voice engines you added by hand (`server\engines`), and clips (`refs`) and models (`models`) of your own. With nothing of yours in it, the folder goes too.
 
 Two folders stay, and you can delete them:
 
