@@ -66,6 +66,14 @@ pub fn installed_port() -> Option<u16> {
         .filter(|&p| p != 0)
 }
 
+/// The folder the kit is installed in (`HKLM\SOFTWARE\KafkaTTS\InstallDir`, which only administrators can write).
+pub fn installed_dir() -> Option<std::path::PathBuf> {
+    read_string(HKEY_LOCAL_MACHINE, SETTINGS_KEY, "InstallDir")
+        .map(|dir| dir.trim().to_string())
+        .filter(|dir| !dir.is_empty())
+        .map(Into::into)
+}
+
 /// How the install says to start the server (`ServerPythonw`, `ServerArgs`, `ServerDir` under
 /// `HKLM\SOFTWARE\KafkaTTS`, written by `install.ps1`), and the voice token's `StartCommand`.
 pub fn installed_server() -> (ServerSettings, Option<String>) {
