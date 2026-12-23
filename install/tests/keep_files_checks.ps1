@@ -17,6 +17,7 @@ function Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
     if ($Ok) { Write-Host "ok    $Name" } else { Write-Host "FAIL  $Name $Detail" -ForegroundColor Red; $script:failed++ }
 }
 . (Join-Path $install 'common.ps1')
+Set-StrictMode -Version 2   # as install.ps1 and uninstall.ps1 run these functions
 if (Get-RegValue $SettingsKey 'InstallDir') { throw 'Koaxia TTS is installed here: these checks change its settings, tasks and shortcuts' }
 
 $root = if (Test-Path 'D:\') { 'D:\kafka_keep' } else { 'C:\kafka_keep' }
@@ -66,7 +67,7 @@ function Reset-Known([string]$InstallDir = '') {
 }
 function Invoke-Move([string]$From, [string]$To) {
     # Move-EarlierKitFolder, its words in $script:said
-    $script:said = ''
+    $script:said = ''; $script:moved = $false
     $lines = @(Move-EarlierKitFolder -From $From -To $To 3>&1 6>&1 | ForEach-Object { if ($_ -is [bool]) { $script:moved = $_ } else { "$_" } })
     $script:said = $lines -join "`n"
     $lines | ForEach-Object { Write-Host "    $_" }
@@ -272,6 +273,20 @@ try {
     Check 'what was set aside in the old folder came along, and is named where it is now' ((Get-Text (Join-Path $to 'set aside\server\lexicon - Copy.txt')) -eq "mine=myne`n" -and
         (Get-MovedAsideNote).Contains((Join-Path $to $SetAsideName)) -and (Test-Path -LiteralPath (Join-Path $to 'server\engines\mine\engine.json.off'))) (Get-MovedAsideNote)
 
+    # ---- An old folder that others can change, with other programs' folders in it: it cannot be locked -------------------
+    Remove-KitTree $to
+    New-Kit $from
+    Add-Mine $from
+    Write-Stub (Join-Path $from 'Other program\its.dat') 'its own'
+    Open-Folder $from
+    Reset-Known $from
+    Invoke-Move $from $to
+    Check "an old folder that cannot be locked stays whole and is named; a copy of the player's lexicon comes along" ((Get-Text (Join-Path $from 'Other program\its.dat')) -eq 'its own' -and (Get-Text (Join-Path $from 'refs\mine.wav')) -eq 'my clip' -and
+        (Get-Text (Join-Path $to 'server\lexicon.txt')) -match 'myne' -and (Test-AdminOnlyAcl $to) -and (Get-EarlierLeftNote).Contains($from) -and $said -match 'mine\.wav') $said
+    Remove-KitTree $from
+    Remove-KitTree $to
+    New-Kit $to
+
     # ---- An install folder that is a link ------------------------------------------------------------------------------
     $real = Join-Path $root 'Big drive\KafkaTTS'
     New-Kit $real
@@ -286,6 +301,7 @@ try {
     Invoke-Move $old $new
     Check 'it is left as it is, and what is in it is named, for the end of the install too' ((Test-LinkPath $old) -and (Get-Text (Join-Path $real 'refs\mine.wav')) -eq 'my clip' -and
         $said -match 'mine\.wav' -and $said -match 'My--Voice' -and (Get-EarlierLeftNote).Contains($old)) $said
+    Check 'but a copy of the edited lexicon comes along' ((Get-Text (Join-Path $new 'server\lexicon.txt')) -match 'myne' -and (Get-Text (Join-Path $real 'server\lexicon.txt')) -match 'myne' -and $said -notmatch 'Yours in it:[^.]*lexicon\.txt') $said
     [IO.Directory]::Delete($old, $false)
 
     # ---- The player's own desktop shortcuts, and Start with Windows -------------------------------------------------------

@@ -2868,6 +2868,23 @@ function Write-EnginesOldPathNote([string]$From, [string]$To) {
 
 $script:EarlierLeft = @()   # earlier install folders that still have something of the player's, by path
 
+function Copy-EditedLexicon([string]$From, [string]$To) {
+    # The player's word list out of an earlier folder that nothing may move from (others can change it, or a link leads to it),
+    # into the install folder $To that has none. It is only text, and is read through a handle, so nobody can put a link to
+    # another file in its place. $true when it came along; never throws.
+    try {
+        $target = Join-Path $To 'server\lexicon.txt'
+        if ((Test-Path -LiteralPath $target) -or -not (Test-LexiconEdited $From)) { return $false }
+        $at = [long]0
+        $bytes = Read-UserFile (Join-Path $From 'server\lexicon.txt') ([ref]$at) 1048577
+        if (-not $bytes -or $bytes.Length -gt 1048576 -or $bytes -contains 0) { return $false }
+        [void](Protect-InstallFolder $To)
+        New-Item -ItemType Directory -Force -Path (Split-Path $target -Parent) | Out-Null
+        [IO.File]::WriteAllBytes($target, $bytes)
+        return $true
+    } catch { return $false }
+}
+
 function Move-EarlierKitFolder([string]$From, [string]$To) {
     # An earlier install folder ($From, one of Get-EarlierKitFolders) into this install's ($To). Runs in Remove-EarlierKits once
     # nothing of an earlier kit runs, before Remove-KitCode. Only a folder that is the kit's (Test-KitFolder) with no link on
@@ -2892,7 +2909,12 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
     } catch { Write-Warning "not moving $From to $($To): $($_.Exception.Message)"; return $false }
     $stays = {
         param([string]$Why)
-        $mine = @(Get-PlayersThings (Get-RealPath $src))
+        $real = Get-RealPath $src
+        $mine = @(Get-PlayersThings $real)
+        if (Copy-EditedLexicon $real $dst) {
+            Write-Host "  copied your lexicon.txt from $src to $dst"
+            $mine = @($mine | Where-Object { $_ -ne 'server\lexicon.txt' })
+        }
         if ($mine.Count) { $script:EarlierLeft += $src }
         Write-Warning "leaving $($src): $Why.$(if ($mine.Count) { " Yours in it: $(Join-Names $mine 40). Copy over what you need." })"
     }
