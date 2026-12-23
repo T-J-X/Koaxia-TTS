@@ -115,7 +115,7 @@ def test_engines_move_one_by_one_and_one_that_cannot_move_keeps_the_old_folder()
     assert code.index("Test-KitItemLinked $engine.FullName") < code.index("Copy-EngineToDrive")
     copy = function(COMMON, "Copy-EngineToDrive")
     assert copy.index("Remove-KitTree $Part") < copy.index("New-Item")  # what a stopped run left is no part of this copy
-    assert "/MOVE" not in copy and copy.index("robocopy stopped") < copy.index("[IO.Directory]::Move($copy, $Target)") < copy.index("Remove-KitTree $Item")
+    assert copy.index("Copy-FolderWhole $Item $copy") < copy.index("[IO.Directory]::Move($copy, $Target)") < copy.index("Remove-KitTree $Item")
     move = function(COMMON, "Move-EarlierKitFolder")
     assert "$notMoved += $engines.NotMoved" in move
     assert move.index("$notMoved += $engines.NotMoved") < move.index("if ($notMoved.Count)") < move.index("Remove-KitTree $src")
@@ -125,6 +125,17 @@ def test_engines_move_one_by_one_and_one_that_cannot_move_keeps_the_old_folder()
     assert lock < move.index("[IO.Directory]::Move($src, $dst)") < move.index("Move-KitItem")
     left = move[lock:move.index("return $false", lock)]
     assert "leaving $($src)" in left and "$script:EnginesLeft += " in left  # one that cannot be locked stays whole, and is named
+
+
+def test_a_copy_to_another_drive_counts_only_when_nothing_was_left_to_copy():
+    """robocopy that is ended part way (Task Manager, the installer's window closed) gives 1, as a finished copy does. Taken
+    for finished, half a model was put in place and the whole one deleted."""
+    copy = function(COMMON, "Copy-FolderWhole")
+    again = copy.index("for ($run = 1; $run -le 2; $run++) {")
+    assert again < copy.index("$robocopy $From $To") < copy.index("if ($LASTEXITCODE -ne 0) { throw")
+    assert "$LASTEXITCODE -lt 0 -or $LASTEXITCODE -ge 8" in copy  # one that crashed or was ended with Ctrl+C gives less than 0
+    assert "/XJ" in copy and "/MOVE" not in copy and "Remove-" not in copy
+    assert COMMON.count("robocopy.exe") == 1, "every copy to another drive goes through Copy-FolderWhole"
 
 
 def test_what_an_earlier_update_left_behind_goes_only_when_nothing_is_lost_with_it():

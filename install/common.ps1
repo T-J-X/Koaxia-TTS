@@ -2349,6 +2349,19 @@ function Update-MovedVenv([string]$Venv, [string]$From, [string]$To) {
     return $true
 }
 
+function Copy-FolderWhole([string]$From, [string]$To) {
+    # The folder $From copied to $To, on another drive, with everything in it, or it throws: the caller deletes $From next.
+    # robocopy's exit code alone does not say so. One that is ended part way (Task Manager, the installer's window closed)
+    # gives 1, as a finished copy does. So it runs twice, and only a second run that found nothing left to copy (0) counts.
+    # /XJ: a junction made meanwhile is left out.
+    $robocopy = Join-Path $env:SystemRoot 'System32\robocopy.exe'
+    for ($run = 1; $run -le 2; $run++) {
+        Invoke-Quiet { & $robocopy $From $To /E /XJ /COPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP } | Out-Null
+        if ($LASTEXITCODE -lt 0 -or $LASTEXITCODE -ge 8) { throw "robocopy stopped (exit code $LASTEXITCODE): is the disk full?" }
+    }
+    if ($LASTEXITCODE -ne 0) { throw 'the copy was stopped part way' }
+}
+
 function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
     # One file or folder of an earlier install into this one: renamed on the same drive (a link is moved as a link,
     # never followed), else copied whole beside its place, put there, and only then removed: a copy that stops part way
@@ -2368,10 +2381,7 @@ function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
             if ($links.Count) { throw "it holds a link, which cannot go to another drive: $($links[0])" }
             $part = "$Target.copying"
             Remove-KitTree $part   # of a run that stopped
-            # /XJ: a junction made since is left out; robocopy's exit codes under 8 mean it copied
-            $robocopy = Join-Path $env:SystemRoot 'System32\robocopy.exe'
-            Invoke-Quiet { & $robocopy $Item $part /E /XJ /COPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP } | Out-Null
-            if ($LASTEXITCODE -ge 8) { $code = $LASTEXITCODE; try { Remove-KitTree $part } catch { }; throw "robocopy stopped (exit code $code): is the disk full?" }
+            try { Copy-FolderWhole $Item $part } catch { $why = $_.Exception.Message; try { Remove-KitTree $part } catch { }; throw $why }
             [IO.Directory]::Move($part, $Target)
             try { Remove-KitTree $Item } catch { }   # what is in use there stays until the old folder goes
         } else {
@@ -2498,9 +2508,7 @@ function Copy-EngineToDrive([string]$Item, [string]$Target, [string]$Part) {
         Remove-KitTree $Part   # of a run that stopped
         New-Item -ItemType Directory -Force -Path $Part, (Split-Path $Target) | Out-Null
         if (Test-Path -LiteralPath $Item -PathType Container) {
-            $robocopy = Join-Path $env:SystemRoot 'System32\robocopy.exe'
-            Invoke-Quiet { & $robocopy $Item $copy /E /XJ /COPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP } | Out-Null
-            if ($LASTEXITCODE -ge 8) { throw "robocopy stopped (exit code $LASTEXITCODE): is the disk full?" }
+            Copy-FolderWhole $Item $copy
             [IO.Directory]::Move($copy, $Target)
         } else {
             Copy-Item -LiteralPath $Item -Destination $copy

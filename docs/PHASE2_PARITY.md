@@ -1,5 +1,8 @@
 # Phase 2: parity of the exe with the WPF app
 
+**Finished on 2026-12-15, before Alpha 0.13.0.** It is the record of that check. The redesign (0.13.3) has replaced the
+look since, and the exe is `Koaxia TTS.exe` since 0.13.4.
+
 C8's feature-by-feature audit of `install/helper-ui.ps1` (and the `install/common.ps1` functions it calls) against
 `True Kafka TTS.exe` (`app/`). It is a rolling audit (decision 2026-12-14): this pass covers what is merged on the
 phase branch (C1, C2, C3, C5, C7 and its follow-up) plus the open cluster PRs read from their branches (C3's rounded
@@ -144,7 +147,7 @@ WoW and Health checks run when their tab opens or on F5 rather than at start (li
 
 ### Live checks for the owner
 
-They are in `docs/ALPHA_TODO.md` section 10, one numbered list: C6's nine (the update over 0.12.2, WoW speaks, sign-out and
+They went into `docs/ALPHA_TODO.md` section 10 (rewritten since, on 2026-12-22), one numbered list: C6's nine (the update over 0.12.2, WoW speaks, sign-out and
 in, Quit, Check for updates and the channel, WebView2 offered, VRAM on a swap and Free VRAM, the tray hover, uninstall) and
 the others the clusters reported (10 to 22: the rounded window, the Voice tab and Alt+F4, the hero at the refresh rate, the
 readout against Task Manager, the taskbar icon colour, the tray's update check after a logon start, the browser keys and

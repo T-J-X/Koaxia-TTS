@@ -48,8 +48,6 @@ use crate::server::http::{self, Duplex, Handler, Watch};
 
 /// Each direction's buffer in the pipe: more than a few frames of audio.
 const BUFFER: u32 = 64 * 1024;
-/// How often a wait looks whether the pipe was shut meanwhile.
-const STOP_EVERY: Duration = Duration::from_millis(250);
 /// How often the hang-up watch looks whether the client is still there (a skip is heard within this).
 const WATCH_EVERY: Duration = Duration::from_millis(20);
 
@@ -97,6 +95,11 @@ fn event() -> io::Result<OwnedHandle> {
 /// Starts an overlapped operation with `start` and waits for it at most `wait_ms`: the bytes it moved, or the
 /// Windows error it ended with (`ERROR_SEM_TIMEOUT` when it was given up). A timed-out operation is cancelled
 /// and waited for, so nothing writes to the buffer or the `OVERLAPPED` after this returns.
+///
+/// `stop` says whether the pipe was shut. [`Duplex::shutdown`] sets that first and then cancels what is pending on
+/// the handle, and this starts the operation first and then asks. So whichever comes second sees the other: a
+/// shutdown after the start finds the operation pending and cancels it, and one before it is seen here. No timer
+/// is needed, and an idle pipe wakes nobody.
 fn overlapped(
     handle: HANDLE,
     wait_ms: u32,
@@ -113,20 +116,9 @@ fn overlapped(
         if code != ERROR_IO_PENDING {
             return Err(code);
         }
-        // Waits in slices, so that a `shutdown` that came just before the operation started still ends it.
-        let until = (wait_ms != INFINITE).then(|| Instant::now() + Duration::from_millis(u64::from(wait_ms)));
-        let signalled = loop {
-            let left = until.map_or(STOP_EVERY, |u| {
-                u.saturating_duration_since(Instant::now()).min(STOP_EVERY)
-            });
-            // SAFETY: the event is open; `ov` lives on this frame until the operation has ended.
-            if unsafe { WaitForSingleObject(done.raw(), ms(Some(left))) } == WAIT_OBJECT_0 {
-                break true;
-            }
-            if stop() || until.is_some_and(|u| Instant::now() >= u) {
-                break false;
-            }
-        };
+        let wait_ms = if stop() { 0 } else { wait_ms };
+        // SAFETY: the event is open; `ov` lives on this frame until the operation has ended.
+        let signalled = unsafe { WaitForSingleObject(done.raw(), wait_ms) } == WAIT_OBJECT_0;
         if !signalled {
             // SAFETY: cancels this operation only; then waits for it to end, as it must before `ov` goes.
             unsafe { CancelIoEx(handle, &ov) };
@@ -765,6 +757,63 @@ mod tests {
         .join()
         .unwrap();
         assert_eq!(code, ERROR_ACCESS_DENIED);
+    }
+
+    /// A client and the server's end for it.
+    fn pair(tag: &str) -> (Pipe, Pipe) {
+        let name = unique(tag);
+        let mut listener = Listener::bind(&name).unwrap();
+        let accepted = std::thread::spawn(move || listener.accept().unwrap());
+        let client = connect(&name, Duration::from_secs(2)).unwrap();
+        (client, accepted.join().unwrap())
+    }
+
+    /// Ends the test when `done` has not come within 5 s (a wait that never ends would hang the whole run).
+    fn soon<T: Send + 'static>(done: impl FnOnce() -> T + Send + 'static) -> (T, Duration) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let started = Instant::now();
+        std::thread::spawn(move || {
+            let _ = tx.send(done());
+        });
+        let out = rx.recv_timeout(Duration::from_secs(5)).expect("it still waits");
+        (out, started.elapsed())
+    }
+
+    #[test]
+    fn a_shutdown_ends_a_wait_whenever_it_comes() {
+        // While a read waits with no deadline (a kept pipe between two lines): at once, not at a timer's next tick
+        let (client, server) = pair("shut-during");
+        let mut reading = server.clone();
+        let reader = std::thread::spawn(move || {
+            let result = reading.read(&mut [0u8; 8]);
+            (result, Instant::now())
+        });
+        std::thread::sleep(Duration::from_millis(120));
+        let asked = Instant::now();
+        server.shutdown(Shutdown::Both).unwrap();
+        let ((result, ended), _) = soon(move || reader.join().unwrap());
+        assert_eq!(result.unwrap(), 0);
+        assert!(
+            ended.duration_since(asked) < Duration::from_millis(60),
+            "{:?}",
+            ended - asked
+        );
+        drop(client);
+
+        // Just before the operation starts (the read had looked, and the cancel found nothing to cancel)
+        let (client, server) = pair("shut-before");
+        let handle = server.clone();
+        let (result, took) = soon(move || {
+            let mut buf = [0u8; 8];
+            let ptr = buf.as_mut_ptr();
+            overlapped(handle.raw(), INFINITE, &|| true, |ov| {
+                // SAFETY: `buf` outlives the operation (`overlapped` waits for it to end).
+                unsafe { ReadFile(handle.raw(), ptr, 8, null_mut(), ov) }
+            })
+        });
+        assert_eq!(result, Err(ERROR_OPERATION_ABORTED));
+        assert!(took < Duration::from_millis(100), "{took:?}");
+        drop(client);
     }
 
     #[test]

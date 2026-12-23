@@ -363,8 +363,8 @@ Copy-Item (Join-Path $Kit 'server\kafkatts') (Join-Path $InstallDir 'server') -R
 Get-ChildItem (Join-Path $InstallDir 'server\kafkatts') -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
 $lexicon = Join-Path $InstallDir 'server\lexicon.txt'
 $lexiconDefault = Join-Path $InstallDir 'server\lexicon.default.txt'
-if (Test-Path $lexicon) {
-    $uneditedLexicon = (Test-Path $lexiconDefault) -and ((Get-FileHash -LiteralPath $lexicon -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $lexiconDefault -Algorithm SHA256).Hash)
+if (Test-Path -LiteralPath $lexicon) {   # (the folder's name may hold [ and ])
+    $uneditedLexicon = (Test-Path -LiteralPath $lexiconDefault) -and ((Get-FileHash -LiteralPath $lexicon -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $lexiconDefault -Algorithm SHA256).Hash)
     if ($uneditedLexicon) {
         Copy-Item (Join-Path $Kit 'server\lexicon.txt') $lexicon -Force
         Write-Host "  updated lexicon.txt with new pronunciations"

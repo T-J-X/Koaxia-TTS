@@ -1,16 +1,15 @@
 ---
 name: kafka-rust-app
-description: How to build, change and test the True Kafka TTS Rust app (app/: Tauri 2 host, WebView2 UI). Use before writing any code in app/, adding a Tauri command, a UI tab feature, a Windows API call, or a test for the app.
+description: How to build, change and test the Koaxia TTS Rust app (app/: Tauri 2 host, WebView2 UI). Use before writing any code in app/, adding a Tauri command, a UI tab feature, a Windows API call, or a test for the app.
 ---
 
-# Building the True Kafka TTS app (app/)
+# Building the Koaxia TTS app (app/)
 
 ## Before you write code
 
-1. Read `AGENTS.md`, `docs/PHASE2_DECISIONS.md` and your cluster's section of `docs/PHASE2_PLAN.md`.
-2. Find the behaviour in `install/helper-ui.ps1` (and `install/common.ps1` for anything it calls). Port the
-   behaviour, the names and the user-visible text; improve the look, not the meaning. Note the line numbers
-   in your PR body so a reviewer can compare.
+1. Read `AGENTS.md`, `docs/PHASE2_DECISIONS.md` and, for a cluster, its section of `docs/PHASE2_PLAN.md`.
+2. If `install/helper-ui.ps1` (or `install/common.ps1`) has the behaviour, port it: what it does, its names and the
+   text people see. Note the line numbers in your PR body so a reviewer can compare.
 3. Decide where each piece goes:
    - Logic that can be tested without Windows or a window: `app/core/src/<area>.rs`, with unit tests in the
      same file or `app/core/tests/`.
@@ -36,8 +35,8 @@ description: How to build, change and test the True Kafka TTS Rust app (app/: Ta
 ## UI rules
 
 - Static files only: no framework, no bundler, no npm dependency at runtime. ES modules, plain CSS.
-- Glass stays; controls, text and motion are modern (`docs/PHASE2_DECISIONS.md`). Reuse `kit.css` tokens and
-  components; do not invent new colours. State colours: blue-violet ready, amber Piper or resting, red offline,
+- The look is `docs/REDESIGN.md`; the owner's rules are its section 1 and the `kafka-ui-review` skill. Reuse `kit.css`
+  tokens and components; do not invent new colours. State colours: blue ready, amber Piper or resting, red offline,
   grey checking, always with a word, never colour alone.
 - Nothing animates or polls while the window is hidden or minimised (`app://visibility`,
   `visibilitychange`), or with `prefers-reduced-motion`. One WebGL context (the hero stage).
@@ -49,6 +48,7 @@ description: How to build, change and test the True Kafka TTS Rust app (app/: Ta
 
 ```
 cd app
+cargo fmt --all
 cargo test -p kafka_app_core --locked
 cargo clippy -p kafka_app_core --all-targets --locked -- -D warnings
 cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu --locked -- -D warnings
@@ -56,8 +56,7 @@ cargo build --release -p true_kafka_tts --target x86_64-pc-windows-gnu --locked
 cd .. && node tools/shot_app.js && python -m pytest install/tests -q
 ```
 
-Format new files with `rustfmt --edition 2024 <file>`; do not reformat files other clusters are editing
-(the tree is formatted in one go in C8).
+CI fails on any file `cargo fmt` would change, in `app/` and `bridge/`.
 
 Then let CI's `windows` job prove the MSVC build, the Windows tests and the smoke start
 (see the `kafka-windows-ci` skill). Write the test first when you port a rule from PowerShell: take its

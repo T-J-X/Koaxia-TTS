@@ -281,7 +281,7 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   then sessions follow the project skills and run the same reviews as agents.
 
 - **2026-12-15. A full UI redesign, design first; everything about the look is open.** After the 0.13.1 live checks
-  (28 of 29 steps passed) the owner wrote: "Overall look is bad but that's can be reworked heavily", "this ui needs big
+  (29 of 31 steps passed, one failed, one left blank) the owner wrote: "Overall look is bad but that's can be reworked heavily", "this ui needs big
   research and dev", "get a much better design team for this job", the update banner "could look much better and
   modern", the installer "looked like the old", the rounded window "needs to be way more modern and it feels ... dense",
   the blue outline "looks stupid I think gradients to the edges would look better", and Health's scrolling "maybe
@@ -345,6 +345,21 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
     first kit with the new bridge needs a WoW line on default settings on the owner's checklist.
   - **An update keeps voice engines added by hand** in `server\engines`. Kits 0.13.0 to 0.13.4 delete them; fixed in
     both installers before the next release.
+- **2026-12-23. The full Rust build comes first; SoVITS follows.** Owner: "Resume all", then "Sovits isn't added yet it
+  will be later so continue the full rust build". The Rust server, the pipe and the installer (R2, R3) go ahead of R6,
+  which replaces the order in the entry above. R6 finishes its stage 1 measurements at a lower priority; stage 2 still
+  waits for the owner's go. The owner adds their own SoVITS later, so the fix that keeps hand-added engines lands before
+  the next release.
+- **2026-12-23. Alpha 0.13.5 is published as soon as it is ready.** Owner: "Yes publish 0.13.5 as soon as it's ready".
+  This covers 0.13.5 only, as a pre-release. Ready means: the new bridge (#94), the installer that keeps hand-added
+  engines and the voicepack voice's backup, the finished look (#95) and the docs have landed; their reviews are done;
+  and every check is green on the exact commit released. The Rust server, pipe and installer fixes go in if they are
+  ready, and otherwise in the build after. All three switches stay off by default. The owner's first check on it: WoW
+  speaks on the default settings, since it carries the first new bridge since the 0.12 kits.
+- **2026-12-23. No moving sheen anywhere.** Owner, in the general note of the 0.13.1 checklist (15 Dec): "also the shine
+  or sheen on every page get rid of this". It was missed then and is in 0.13.5: the sweep across the window, the one on
+  the version badge (window and tray) and those in the installer and download screens go. Still highlights on the glass
+  stay. This replaces the baseline's one shared sheen.
 
 ## Rulings between clusters
 
