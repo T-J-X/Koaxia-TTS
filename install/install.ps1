@@ -553,11 +553,11 @@ if ($isRepoId) {
     $bundled = Join-Path $Kit ('models\' + ($Checkpoint -replace '/', '--'))
     if (-not (Test-Checkpoint -Folder $bundled -Speaker $Speaker)) {
         $sizes = { param($d) if (Test-Path -LiteralPath $d) { @(Get-ChildItem -LiteralPath $d -Recurse -File | ForEach-Object { "$($_.FullName.Substring($d.Length)) $($_.Length)" } | Sort-Object) -join '|' } }
-        if ((-not (Test-Checkpoint -Folder $modelDir -Speaker $Speaker)) -and ((& $sizes $modelDir) -eq (& $sizes $bundled))) {
+        if ((-not (Test-Checkpoint -Folder $modelDir -Speaker $Speaker)) -and ((& $sizes $modelDir) -eq (& $sizes $bundled)) -and -not (Test-HalfCopy (Join-Path $modelDir 'model.safetensors'))) {
             Write-Step "The voice model is already installed"
         } else {
-            # A whole model by the kit's name with other weights in it is the player's
-            if (-not (Test-Checkpoint -Folder $modelDir -Speaker $Speaker) -and -not (Test-KitContent $InstallDir "models\$(Split-Path $modelDir -Leaf)")) {
+            # A model by the kit's name with other weights in it is the player's, also one that could not speak here
+            if ((Test-Path -LiteralPath $modelDir) -and -not (Test-KitContent $InstallDir "models\$(Split-Path $modelDir -Leaf)")) {
                 Move-Aside $modelDir $InstallDir "it is not the kit's own, which goes there now"
             }
             Write-Step "Copying the model that came with the kit (4.5 GB, a few minutes; the window may look still)"
@@ -566,7 +566,7 @@ if ($isRepoId) {
             $why = Test-Checkpoint -Folder $modelDir -Speaker $Speaker
             if ($why) { throw "copying the model to $modelDir failed: $why" }
         }
-    } elseif (-not (Test-Checkpoint -Folder $modelDir -Speaker $Speaker)) {
+    } elseif (-not (Test-Checkpoint -Folder $modelDir -Speaker $Speaker) -and -not (Test-HalfCopy (Join-Path $modelDir 'model.safetensors'))) {
         Write-Step "The voice model is already installed"
     } else {
         Write-Step "Downloading $Checkpoint (about 4.5 GB the first time)"

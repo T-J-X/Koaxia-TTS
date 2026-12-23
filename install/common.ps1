@@ -1881,8 +1881,8 @@ $KitFileNames = @($AppExeName) + $LegacyAppExeNames + @('kafka_sapi.dll', 'kit-v
 $KitServerNames = @('kafka_server.py', 'kafkatts', 'requirements.txt', 'requirements-fast.txt', '__pycache__', 'engines-copying')
 $KitServerKept = @('lexicon.txt', 'lexicon.default.txt', 'engines')   # in server\ too, and the player's once they change it
 # What a kit brings that a player may put their own in the place of: its Piper voice, the clips Kafka is cloned from, and the voice
-# model (its model.safetensors). Each with its size in bytes, and the SHA-256 of what is small enough to read each time.
-# The same in every kit so far, the text files also with Windows' line ends; those of a new one are added (test_keep_files.py).
+# model (its model.safetensors: a fine-tuned one has the same size). Each with its size in bytes and its SHA-256
+# (tools/kit-inputs/kit-files.sha256). The same in every kit so far, the text files also with Windows' line ends; those of a new one are added (test_keep_files.py).
 $KitContent = @{
     'piper\en_US-kafka-medium.onnx'         = @('63516050 4e77730294ebd545f26aea4e3c3396c21c763fbd9be97a80492a67e73056e71c')
     'piper\en_US-kafka-medium.onnx.json'    = @('5944 c62411701a5a8c32cd775f273e111c754d0e52b79581d1db7f9690f84b5eb62b',
@@ -1893,7 +1893,7 @@ $KitContent = @{
     'refs\kafka_ref_short.wav'              = @('228046 0c137762483b3ffa7eb59a3df03c806c284bbd0772707d98222c64c2e057246b')
     'refs\kafka_ref_short.txt'              = @('61 3f4b9614d6798d46e4559870d731b845cea7923ef98870151120a0c179c9740b',
         '62 5d022cd5649ed765a6a7cfd12b4ee2ac7ff04c27f1a0736d4b71543f35514ba0')
-    'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base' = @('3857413744')
+    'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base' = @('3857413744 38fc7fc51c5e776e840414b6fd443962e9411b9654888fd7913e4da643cb857c')
 }
 $ModelNames = '^(?!(models|datasets)--)[\w.-]+--[\w.-]+$'   # as the installer names any model: owner--name
 $KitAssetNames = '^((kafka|koaxia|tjx)_[^\\]+\.(png|jpg|ico|svg)|voice\\Kafka_[^\\]+\.wav|fonts\\((JetBrainsMono|Exo2|Sora|Geist|GeistMono)-[^\\]+\.(ttf|woff2)|OFL-[^\\]+\.txt))$'
@@ -1915,18 +1915,49 @@ function Test-KitName([string]$Name, [string[]]$Names) {
     return [bool]($Names -contains ($Name -replace '\.(new|copying)$', '') -or $Name -match $KitLeftNames)
 }
 
+$WeightsNames = '\.(safetensors|bin|pt|pth|gguf|onnx)$'   # what a voice model's weights are saved in
+$script:Sums = @{}
+
+function Get-Sum([string]$Path) {
+    # The SHA-256 of a file, worked out once: the voice model has 4 GB, and is asked about more than once
+    $file = Get-Item -LiteralPath $Path -Force
+    $key = "$($file.FullName)|$($file.Length)|$($file.LastWriteTimeUtc.Ticks)"
+    if (-not $script:Sums.ContainsKey($key)) {
+        if ($file.Length -gt 1GB) { Write-Host "  reading $Path to know whose it is (it has $([Math]::Round($file.Length / 1GB, 1)) GB: a moment)" }
+        $script:Sums[$key] = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+    }
+    return $script:Sums[$key]
+}
+
+function Test-HalfCopy([string]$Path) {
+    # Whether a file is a copy that was stopped: Windows gives a copy its whole size at the start, so its end is all zeros
+    try { $file = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite) } catch { return $false }
+    try {
+        $end = New-Object byte[] ([int][Math]::Min([long]65536, $file.Length))
+        [void]$file.Seek(-$end.Length, [IO.SeekOrigin]::End)
+        [void]$file.Read($end, 0, $end.Length)
+    } finally { $file.Dispose() }
+    return ($end.Length -gt 0 -and [BitConverter]::ToString($end) -notmatch '[1-9A-F]')
+}
+
 function Test-KitContent([string]$Folder, [string]$Rel) {
-    # Whether $Rel in an install folder is what a kit brings by that name ($KitContent). With anything else in it, it is the
-    # player's own. A model folder without its weights is what a stopped install left.
+    # Whether $Rel in an install folder is what a kit brings by that name ($KitContent), or a copy of it that was stopped. With
+    # anything else in it, it is the player's own. So is a model folder with other weights beside its model.safetensors, or in the
+    # place of it (saved in parts); one with no weights at all is what a stopped install left.
     if (-not $KitContent.ContainsKey($Rel)) { return $false }
     $path = Join-Path $Folder $Rel
-    if ($Rel -like 'models\*') { $path = Join-Path $path 'model.safetensors' }
+    if ($Rel -like 'models\*') {
+        if (@(Get-ChildItem -LiteralPath $path -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $WeightsNames -and $_.Name -ne 'model.safetensors' }).Count) { return $false }
+        $path = Join-Path $path 'model.safetensors'
+    }
     $file = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
     if (-not $file) { return ($Rel -like 'models\*') }
     foreach ($known in $KitContent[$Rel]) {
         $size, $sum = $known -split ' '
         if ($file.PSIsContainer -or $file.Length -ne [long]$size) { continue }
-        if (-not $sum -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -eq $sum) { return $true }
+        # (a small one is never half there; one that cannot be read is not known to be the kit's)
+        if ($file.Length -gt 1MB -and (Test-HalfCopy $path)) { return $true }
+        if ($(try { Get-Sum $path } catch { '' }) -eq $sum) { return $true }
     }
     return $false
 }
@@ -2607,7 +2638,7 @@ function Test-TheirPython([string]$Folder) {
     # Whether python\ in an install folder may be another program's: there are other things than the kit's in the folder, and
     # the kit's environment was not made from that Python
     $python = Join-Path $Folder 'python'
-    return [bool]((Test-Path -LiteralPath $python) -and @(Get-OthersInside $Folder).Count -and (Get-VenvHome (Join-Path $Folder 'venv')).TrimEnd('\') -ine $python)
+    return [bool]((Test-Path -LiteralPath $python) -and @(Get-OthersInside $Folder | Where-Object { $_ -ne $SetAsideName }).Count -and (Get-VenvHome (Join-Path $Folder 'venv')).TrimEnd('\') -ine $python)
 }
 
 function Get-Contents([string]$Folder) {
@@ -2843,6 +2874,15 @@ function Copy-FolderWhole([string]$From, [string]$To) {
     if ($LASTEXITCODE -ne 0) { throw 'the copy was stopped part way' }
 }
 
+function Move-ByName([string]$From, [string]$To) {
+    # A file or folder (a link as a link) to another place on the same drive. An antivirus may hold a file in it for a moment:
+    # tried for some 3 seconds
+    for ($try = 1; $true; $try++) {
+        try { if (Test-Path -LiteralPath $From -PathType Container) { [IO.Directory]::Move($From, $To) } else { [IO.File]::Move($From, $To) }; return }
+        catch { if ($try -ge 5) { throw }; Start-Sleep -Milliseconds 600 }
+    }
+}
+
 function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
     # One file or folder of an earlier install into this one: renamed on the same drive (a link is moved as a link,
     # never followed), else copied whole beside its place, put there, and only then removed: a copy that stops part way
@@ -2853,11 +2893,7 @@ function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
         if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
         $isDir = Test-Path -LiteralPath $Item -PathType Container
         if ([IO.Path]::GetPathRoot($Item) -ieq [IO.Path]::GetPathRoot($Target)) {
-            # (an antivirus may hold a file in it for a moment)
-            for ($try = 1; $true; $try++) {
-                try { if ($isDir) { [IO.Directory]::Move($Item, $Target) } else { [IO.File]::Move($Item, $Target) }; break }
-                catch { if ($try -ge 5) { throw }; Start-Sleep -Milliseconds 600 }
-            }
+            Move-ByName $Item $Target
         } elseif (Test-LinkPath $Item) {
             Write-Warning "not moving $($Item): it is a link to another folder, which cannot go to another drive (what it points at stays)"
             return $false
@@ -2866,12 +2902,11 @@ function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
             if ($links.Count) { throw "it holds a link, which cannot go to another drive: $($links[0])" }
             $part = "$Target.copying"
             Remove-KitTree $part   # of a run that stopped
-            try { Copy-FolderWhole $Item $part } catch { $why = $_.Exception.Message; try { Remove-KitTree $part } catch { }; throw $why }
-            [IO.Directory]::Move($part, $Target)
+            try { Copy-FolderWhole $Item $part; Move-ByName $part $Target } catch { $why = $_.Exception.Message; try { Remove-KitTree $part } catch { }; throw $why }
             try { Remove-KitTree $Item } catch { }   # what is in use there stays until the old folder goes
         } else {
             Copy-Item -LiteralPath $Item -Destination "$Target.copying" -Force
-            [IO.File]::Move("$Target.copying", $Target)
+            Move-ByName "$Target.copying" $Target
             Remove-Item -LiteralPath $Item -Force
         }
         if ($ResetAcl) {
@@ -2898,14 +2933,15 @@ function Test-SameFile([string]$One, [string]$Other) {
     # Whether two files hold the same. (Not by their sizes alone: a copy that was stopped part way has the whole size already.)
     $files = @(Get-Item -LiteralPath $One, $Other -Force -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer })
     if ($files.Count -ne 2 -or $files[0].Length -ne $files[1].Length) { return $false }
-    return ((Get-FileHash -LiteralPath $One -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $Other -Algorithm SHA256).Hash)
+    return ((Get-Sum $One) -eq (Get-Sum $Other))
 }
 
 function Get-LostWith([string]$Old, [string]$New) {
     # What would be lost with $Old, a file or a folder: each file, link or folder in it that $New, the same one of this install,
     # does not have by that path (or has with something else in it), by its full path. What $New has through a link does not
     # count: that may lead back into $Old. A folder that cannot be read counts as lost.
-    if (Test-LinkPath $Old) { if (Test-Path -LiteralPath $New) { return }; return $Old }   # (what a link points at stays)
+    $sameLink = { param([string]$One, [string]$Other) $leads = Get-RealPath $One; (Test-LinkPath $Other) -and $leads -and $leads -ieq (Get-RealPath $Other) }
+    if (Test-LinkPath $Old) { if (& $sameLink $Old $New) { return }; return $Old }   # (what a link points at stays, but not the way to it)
     if (-not (Test-Path -LiteralPath $Old -PathType Container)) { if ((Test-NoReparsePoint $New) -and (Test-SameFile $Old $New)) { return }; return $Old }
     # (what huggingface_hub keeps beside a model it downloaded is not the player's: here, beside the kit's own)
     $skip = if (Test-KitContent (Split-Path (Split-Path $Old -Parent) -Parent) "models\$(Split-Path $Old -Leaf)") { @('.cache', '.gitattributes', 'README.md') } else { @() }
@@ -2924,8 +2960,7 @@ function Get-LostWith([string]$Old, [string]$New) {
             if ($skip -contains $rel -or $WindowsFileNames -contains $entry.Name) { continue }
             if ($entry.PSIsContainer -and -not $link) { $todo.Enqueue($rel); continue }
             $here = Join-Path $New $rel
-            # (a link in $Old goes as a link: what it points at stays)
-            $same = if ($link) { Test-Path -LiteralPath $here } else { (Test-NoReparsePoint $here) -and (Test-SameFile $entry.FullName $here) }
+            $same = if ($link) { & $sameLink $entry.FullName $here } else { (Test-NoReparsePoint $here) -and (Test-SameFile $entry.FullName $here) }
             if (-not $same) { $lost.Add($entry.FullName) }
         }
     }
@@ -3006,11 +3041,10 @@ function Copy-EngineToDrive([string]$Item, [string]$Target, [string]$Part) {
         New-Item -ItemType Directory -Force -Path $Part, (Split-Path $Target) | Out-Null
         if (Test-Path -LiteralPath $Item -PathType Container) {
             Copy-FolderWhole $Item $copy
-            [IO.Directory]::Move($copy, $Target)
         } else {
             Copy-Item -LiteralPath $Item -Destination $copy
-            [IO.File]::Move($copy, $Target)
         }
+        Move-ByName $copy $Target
     } catch {
         Write-Warning "could not copy the voice engine $Item to $($Target): $($_.Exception.Message) (it stays where it is)"
         return $false

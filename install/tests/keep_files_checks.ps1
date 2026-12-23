@@ -58,7 +58,7 @@ foreach ($rel in @($KitContent.Keys)) {
     # What it writes is the kit's here, by its size and SHA-256
     $bytes = [Text.Encoding]::UTF8.GetBytes("the kit's $rel$(if ($rel -like 'models\*') { '\model.safetensors' })")
     $sum = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)).Replace('-', '')
-    $KitContent[$rel] = @($(if ($rel -like 'models\*') { "$($bytes.Length)" } else { "$($bytes.Length) $sum" }))
+    $KitContent[$rel] = @("$($bytes.Length) $sum")
 }
 function Add-Mine([string]$Folder) {
     # What a player may have in one
@@ -155,6 +155,36 @@ try {
     $mine = @(Get-PlayersThings $alone | Sort-Object) -join '|'
     $expected = @($model, 'models\Qwen--Qwen3-TTS-12Hz-1.7B-CustomVoice-mine', 'piper\en_US-kafka-medium.onnx', 'refs\kafka_ref_clean.wav' | Sort-Object) -join '|'
     Check "Get-PlayersThings: a clip, a Piper voice and a model of the player's by the names of the kit's" ($mine -eq $expected) $mine
+    if ($Engine -eq 'ps') {   # (the exe: its unit tests)
+    # Whose voice model it is: a fine-tuned one has the same size, and one saved in parts has no model.safetensors
+    $weights = Join-Path $alone "$model\model.safetensors"
+    $kits = @($KitContent[$model])
+    $whose = {
+        param([string]$What, [bool]$Kits)
+        Check "Test-KitContent: a model folder with $What is $(if ($Kits) { "the kit's" } else { "the player's" })" ((Test-KitContent $alone $model) -eq $Kits)
+    }
+    $bytes = New-Object byte[] 2097152
+    (New-Object Random 7).NextBytes($bytes)
+    [IO.File]::WriteAllBytes($weights, $bytes)
+    $KitContent[$model] = @("$($bytes.Length) $((Get-FileHash -LiteralPath $weights -Algorithm SHA256).Hash)")
+    & $whose "the kit's weights" $true
+    Write-Stub (Join-Path $alone "$model\my-lora.safetensors") 'a fine-tune of mine'
+    & $whose "the kit's weights and others beside them" $false
+    Remove-Item -LiteralPath (Join-Path $alone "$model\my-lora.safetensors") -Force
+    $bytes[1000000] = $bytes[1000000] -bxor 1
+    [IO.File]::WriteAllBytes($weights, $bytes)
+    & $whose 'other weights of the same size' $false
+    [Array]::Clear($bytes, 1048576, 1048576)
+    [IO.File]::WriteAllBytes($weights, $bytes)
+    & $whose "the kit's weights, half copied" $true
+    Remove-Item -LiteralPath $weights -Force
+    & $whose 'no weights in it' $true
+    Write-Stub (Join-Path $alone "$model\model-00001-of-00002.safetensors") 'mine, in parts'
+    & $whose 'weights in parts' $false
+    Remove-Item -LiteralPath (Join-Path $alone "$model\model-00001-of-00002.safetensors") -Force
+    $KitContent[$model] = $kits
+    Write-Stub $weights 'my own fine-tuned one'
+    }
     Remove-KitParts $alone
     $left = @(Get-Contents $alone | Sort-Object) -join '|'
     Check 'Remove-KitParts: all four stay' ((Get-Text (Join-Path $alone 'refs\kafka_ref_clean.wav')) -eq 'my own voice' -and (Get-Text (Join-Path $alone "$model\model.safetensors")) -eq 'my own fine-tuned one' -and

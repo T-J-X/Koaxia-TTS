@@ -88,15 +88,21 @@ def test_what_a_kit_brings_is_known_by_its_content():
         plain = data.replace(b"\r\n", b"\n")
         for form in {plain, plain.replace(b"\n", b"\r\n")} if rel.endswith((".txt", ".json")) else {data}:
             assert (str(len(form)), hashlib.sha256(form).hexdigest()) in known[rel], f"{rel} has changed: add its size and SHA-256 to $KitContent, and keep the old ones"
-    sizes = dict((rel, size) for _, size, rel in re.findall(r"^([0-9a-f]{64}) +(\d+)  (.+)$", text("tools/kit-inputs/kit-files.sha256"), re.M))
-    assert (sizes["models/Qwen--Qwen3-TTS-12Hz-1.7B-Base/model.safetensors"], "") in known["models\\Qwen--Qwen3-TTS-12Hz-1.7B-Base"]
+    weights = dict((rel, (size, sha)) for sha, size, rel in re.findall(r"^([0-9a-f]{64}) +(\d+)  (.+)$", text("tools/kit-inputs/kit-files.sha256"), re.M))
+    # (not by the size alone: a fine-tuned model has the same)
+    assert weights["models/Qwen--Qwen3-TTS-12Hz-1.7B-Base/model.safetensors"] in known["models\\Qwen--Qwen3-TTS-12Hz-1.7B-Base"]
+    asked = function(COMMON, "Test-KitContent")
+    assert asked.index("-match $WeightsNames -and $_.Name -ne 'model.safetensors'") < asked.index("return ($Rel -like 'models\\*')")
+    assert asked.index("Test-HalfCopy $path") < asked.index("Get-Sum $path")
     # asked for before anything is copied over it, and where an uninstall and a move decide whose it is
     copy = function(COMMON, "Copy-VoiceFile")
     assert copy.index("-not (Test-KitContent $InstallDir $Rel)") < copy.index("Move-Aside $to $InstallDir") < copy.index("Copy-Item -LiteralPath $From")
     voices = INSTALL[INSTALL.index("$piperVoice = "):INSTALL.index('Write-Host "  bridge: ')]
     assert voices.count("Copy-VoiceFile ") == 4 and "Copy-Item" not in voices
     model = INSTALL[INSTALL.index("The voice model is already installed"):INSTALL.index("Copying the model that came with the kit")]
-    assert "-not (Test-KitContent $InstallDir" in model and "Move-Aside $modelDir $InstallDir" in model
+    assert "if ((Test-Path -LiteralPath $modelDir) -and -not (Test-KitContent $InstallDir" in model and "Move-Aside $modelDir $InstallDir" in model
+    # a copy that was stopped is not a model that is installed
+    assert INSTALL.count("-not (Test-HalfCopy (Join-Path $modelDir 'model.safetensors'))) {") == 2
     assert "Test-KitContent $Folder $rel" in function(COMMON, "Get-PlayersThings")
 
 
@@ -290,7 +296,10 @@ def test_the_environment_stays_with_its_python():
     assert move.index("foreach ($rel in $KitKeptItems") < stays < move.index("Move-KitItem $item $target")
     kept = COMMON[COMMON.index("$KitKeptItems = @("):].split("\n")[0]
     assert kept.index("'python'") < kept.index("'venv'")
-    assert "if ($try -ge 5) { throw }; Start-Sleep" in function(COMMON, "Move-KitItem")
+    assert "if ($try -ge 5) { throw }; Start-Sleep" in function(COMMON, "Move-ByName") and "Move-ByName $Item $Target" in function(COMMON, "Move-KitItem")
+    # a copy to another drive that cannot take its place goes again: it may have gigabytes
+    item = function(COMMON, "Move-KitItem")
+    assert item.index("Copy-FolderWhole $Item $part; Move-ByName $part $Target") < item.index("Remove-KitTree $part } catch { }; throw $why")
     # the small update says that it goes on from there, and not that the full kit is needed
     assert INSTALL.index("The Python environment is still in $($still[0])") < INSTALL.index("could not be kept. $fullKitHow")
 

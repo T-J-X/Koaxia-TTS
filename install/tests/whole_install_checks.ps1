@@ -90,7 +90,7 @@ try {
     # line ends of the text files too)
     $content = @(foreach ($rel in @($KitContent.Keys)) {
         $file = Get-Item -LiteralPath (Join-Path $kit "$rel$(if ($rel -like 'models\*') { '\model.safetensors' })") -ErrorAction SilentlyContinue
-        if ($file) { "`$KitContent['$rel'] = @('$($file.Length)$(if ($rel -notlike 'models\*') { " $((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash)" })')" }
+        if ($file) { "`$KitContent['$rel'] = @('$($file.Length) $((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash)')" }
     }) -join "`r`n"
     $text = [IO.File]::ReadAllText((Join-Path $install 'common.ps1')) + "`r`n$content`r`n"
     [IO.File]::WriteAllText((Join-Path $kit 'install\common.ps1'), $text + @'
@@ -225,11 +225,17 @@ for pin in sys.argv[2:]:
     Set-ItemProperty $SettingsKey -Name 'InstallDir' -Value $legacy
     Remove-KitTree (Join-Path $legacy 'python')
     foreach ($rel in 'Another.exe', 'python\its.txt') { Write-Stub (Join-Path $legacy $rel) 'another program' }
+    # and a voice model of the player's in the place of the kit's, which this install could not use (another speaker)
+    $mineToo = 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base'
+    Write-Stub (Join-Path $legacy "$mineToo\config.json") '{"tts_model_type": "custom_voice", "talker_config": {"spk_id": {"somebody": 1}}}'
+    Write-Stub (Join-Path $legacy "$mineToo\model.safetensors") 'the fine-tuned model of the player'
     Set-KitVersion '0.99.4'
     $code = Invoke-Script 'install.ps1, whole, where the earlier folder has another program with a Python of its own' $installer $common
     Check "the other program's Python is set aside, the kit's goes in its place, and the end of the install says so" ($code -eq 0 -and $said -match 'inonego' -and $said -match 'Setaside:[^:]*python' -and
         [IO.File]::ReadAllText((Join-Path $dir 'set aside\python\its.txt')) -eq 'another program' -and (Test-Path -LiteralPath (Join-Path $dir 'python\python.exe')) -and (Test-TrustedVenv $venv) -and
         -not (Test-Path -LiteralPath $legacy)) "exit $code"
+    Check "a voice model of the player's in the kit's place is set aside, also one that could not speak here" ([IO.File]::ReadAllText((Join-Path $dir "set aside\$mineToo\model.safetensors")) -eq 'the fine-tuned model of the player' -and
+        (Get-FileHash -LiteralPath (Join-Path $dir "$mineToo\model.safetensors")).Hash -eq (Get-FileHash -LiteralPath (Join-Path $kit "$mineToo\model.safetensors")).Hash)
 
     # ---- Uninstall, from the install folder as Uninstall.cmd runs it, once nothing of the player's is in it any more ----
     Remove-Item -LiteralPath (Join-Path $dir 'Another.exe') -Force
