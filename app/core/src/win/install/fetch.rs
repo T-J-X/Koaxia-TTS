@@ -31,6 +31,8 @@ use crate::install::options::{
     self, EXIT_BUSY, EXIT_CANCELLED, EXIT_FAILED, EXIT_FULL_KIT, EXIT_NO_FOLDER, EXIT_OK, UpdateOptions,
 };
 use crate::install::{folder, rules};
+use crate::setup::choices::{self, SETUP_MARK};
+use crate::setup::progress::is_run;
 use crate::update::Channel;
 use crate::win::job::Job;
 use crate::win::{CREATE_NO_WINDOW, OwnedHandle};
@@ -73,7 +75,18 @@ pub fn start(channel: Channel) -> io::Result<()> {
     let updater = crate::win::elevate::launch(&exe, &options::update_params(channel, std::process::id()))
         .map_err(|e| io::Error::other(format!("Windows could not start the update as administrator: {e}")))?
         .ok_or_else(|| io::Error::other("Windows was not given a Yes, so nothing was changed"))?;
-    match wait_for(&updater)? {
+    let mut handed_over = false;
+    let code = loop {
+        if let Some(code) = ended_within(&updater, 250)? {
+            break code;
+        }
+        if !handed_over && let Some(window) = handover(&progress_file(), since) {
+            handed_over = true;
+            // Without it the updater gives the installer a console, as it does when this app has closed
+            let _ = open_window(&window);
+        }
+    };
+    match code {
         EXIT_OK => Ok(()),
         EXIT_BUSY => Err(io::Error::other("another update is already downloading on this PC")),
         EXIT_CANCELLED => Err(io::Error::other("the update was stopped")),
@@ -90,21 +103,65 @@ pub fn start(channel: Channel) -> io::Result<()> {
     }
 }
 
-/// Waits for a process to end; its exit code.
-fn wait_for(process: &OwnedHandle) -> io::Result<i32> {
-    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
-    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
+/// The exit code of a process that ends within `ms`.
+fn ended_within(process: &OwnedHandle, ms: u32) -> io::Result<Option<i32>> {
+    use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
     // SAFETY: an open process handle with SYNCHRONIZE and query rights (ShellExecuteExW's).
     unsafe {
-        if WaitForSingleObject(process.raw(), INFINITE) != WAIT_OBJECT_0 {
-            return Err(io::Error::last_os_error());
+        match WaitForSingleObject(process.raw(), ms) {
+            WAIT_OBJECT_0 => {}
+            WAIT_TIMEOUT => return Ok(None),
+            _ => return Err(io::Error::last_os_error()),
         }
         let mut code = 0u32;
         if GetExitCodeProcess(process.raw(), &mut code) == 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok(code.cast_signed())
+        Ok(Some(code.cast_signed()))
     }
+}
+
+/// The installer's window that the updater asks this app for: a kit in the updater's own folder, and the install's name.
+struct Window {
+    kit: PathBuf,
+    fast: bool,
+    run: String,
+}
+
+/// What the updater's progress file asks for, when it was written since `since` (an earlier update's says nothing).
+fn handover(file: &Path, since: u64) -> Option<Window> {
+    let written = std::fs::metadata(file).ok()?.modified().ok()?;
+    if written.duration_since(UNIX_EPOCH).ok()?.as_millis() < u128::from(since) {
+        return None;
+    }
+    let said: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    let asked = said.get("window")?;
+    let run = asked.get("run")?.as_str().filter(|run| is_run(run))?.to_string();
+    // Only a folder's name: where the updater's kits are is known here
+    let name = asked.get("kit")?.as_str().filter(|name| fetch::plain_name(name))?;
+    Some(Window {
+        kit: root().join("kit").join(name),
+        fast: asked.get("fast")?.as_bool()?,
+        run,
+    })
+}
+
+/// Opens it, as the player this app is.
+fn open_window(window: &Window) -> io::Result<()> {
+    let exe = window.kit.join("app").join(APP_EXE);
+    if !sys::only_admins_change(&exe) || !sys::no_link_on_way(&exe) {
+        return Err(io::Error::other("the kit is not one the updater has checked"));
+    }
+    let mut cmd = Command::new(exe);
+    cmd.args(choices::watch_args(
+        &window.kit.display().to_string(),
+        window.fast,
+        &window.run,
+    ));
+    #[cfg(feature = "test-hooks")]
+    cmd.env_remove(crate::launch::TEST_BROWSER_ARGS_ENV); // (the port in it is this app's)
+    cmd.current_dir(sys::system32("")).spawn().map(drop)
 }
 
 // ---- The updater, as administrator ----------------------------------------------------------------------
@@ -791,8 +848,13 @@ fn room(at: &Path, need: u64) -> io::Result<()> {
 /// Starts the kit's own installer (as administrator, as this is; it makes its own console window) and sees it through
 /// its first seconds: one that Windows or antivirus stops at once is said, not lost.
 fn start_installer(root: &Path, kit: &Kit) -> io::Result<()> {
-    let mut cmd = Command::new(kit.dir.join("app").join(APP_EXE));
+    let exe = kit.dir.join("app").join(APP_EXE);
+    let window = ask_for_window(root, kit, &exe);
+    let mut cmd = Command::new(&exe);
     cmd.args(options::installer_args(&kit.dir.display().to_string(), kit.fast, false));
+    if let Some(run) = &window {
+        cmd.args([choices::WINDOW_ARG, run]);
+    }
     #[cfg(feature = "test-hooks")]
     cmd.args(Source::installer_args());
     cmd.current_dir(sys::system32(""));
@@ -816,6 +878,24 @@ fn start_installer(root: &Path, kit: &Kit) -> io::Result<()> {
     hud(root, &json!({ "close": true, "done": true }));
     console::line("the kit's installer runs now: its log is install-live.log");
     Ok(())
+}
+
+/// Has the app, which is not elevated, open the kit's own window for the installer, when that kit has one
+/// ([`SETUP_MARK`]); the install's name once the window is there. `None`: the installer gets a console, as before there
+/// was a window.
+fn ask_for_window(root: &Path, kit: &Kit, exe: &Path) -> Option<String> {
+    if !kit.dir.join(SETUP_MARK).is_file() {
+        return None;
+    }
+    let run = crate::win::setup::new_run().ok()?;
+    let name = kit.dir.file_name()?.to_string_lossy();
+    let window = json!({ "run": run, "kit": name, "fast": kit.fast });
+    hud(root, &json!({ "stage": 5, "pct": 97, "window": window }));
+    let there = procs::wait_until(15.0, || procs::window_of(exe, &run));
+    if !there {
+        console::line("no window came for the installer: it opens a console");
+    }
+    there.then_some(run)
 }
 
 /// Whether a kit is one the updater unpacked.
@@ -891,6 +971,29 @@ impl Source {
 mod tests {
     use super::*;
     use std::os::windows::process::CommandExt;
+
+    #[test]
+    fn the_app_opens_only_the_window_the_updater_asks_for() {
+        let file = std::env::temp_dir().join(format!("kafka-handover-{}.json", std::process::id()));
+        let asks = |text: &str, since: u64| {
+            std::fs::write(&file, text).unwrap();
+            handover(&file, since)
+        };
+        let good = r#"{"stage":5,"pct":97,"window":{"run":"0123456789abcdef","kit":"kit-v0.14.0","fast":true}}"#;
+        let window = asks(good, 0).unwrap();
+        assert!(window.fast && window.run == "0123456789abcdef");
+        assert_eq!(window.kit, root().join("kit").join("kit-v0.14.0"));
+        assert!(asks(good, u64::MAX).is_none(), "an earlier update's");
+        for bad in [
+            r#"{"stage":5,"pct":98}"#,
+            r#"{"window":{"run":"0123456789abcdef","kit":"..\\elsewhere","fast":true}}"#,
+            r#"{"window":{"run":"--install","kit":"kit-v0.14.0","fast":true}}"#,
+            r#"{"window":{"run":"0123456789abcdef","#,
+        ] {
+            assert!(asks(bad, 0).is_none(), "{bad}");
+        }
+        std::fs::remove_file(&file).unwrap();
+    }
 
     /// An installer that has stopped waits for Enter in its window, and runs from the kit that has to go.
     #[test]

@@ -2,31 +2,44 @@
 .SYNOPSIS
   The installer's window (the exe's --setup) in the real WebView2, driven by its own buttons: the Setup screen says what
   this PC has, a declined permission changes nothing and offers Try again, closing it before anything began ends with 3,
-  and as an administrator there is no window at all. Windows PowerShell 5.1, a CI runner only.
+  and as an administrator there is no window at all. Then a real install through it: cancelled while the game runs,
+  stopped half way, and carried on with the window closed. Windows PowerShell 5.1, a CI runner only.
 
 .DESCRIPTION
   -StepExe is the test build. CI's runner is an administrator with nobody to ask, so it is told with
   KAFKA_APP_TEST_SETUP_ELEVATED to open the window all the same, and with KAFKA_APP_TEST_SETUP_SAYS_NO that the answer to
-  Windows' question is No. Nothing is installed here. Exits 1 on any failure.
+  Windows' question is No. The kit is a small stand-in (kit_stand_in.ps1), installed into the real Program Files and
+  taken off again. Exits 1 on any failure.
 #>
 param(
     [Parameter(Mandatory = $true)][string]$StepExe,
-    [int]$PagePort = 41917
+    [Parameter(Mandatory = $true)][string]$BridgeDll,
+    [string]$Python = 'python',
+    [int]$PagePort = 41917,
+    [int]$ServerPort = 41768
 )
 $ErrorActionPreference = 'Stop'
 if ($env:CI -ne 'true') { throw 'this test starts the installer: run it on a CI runner' }
+$install = Split-Path $PSScriptRoot -Parent
+$repo = Split-Path $install -Parent
 $StepExe = (Resolve-Path -LiteralPath $StepExe).Path
+$BridgeDll = (Resolve-Path -LiteralPath $BridgeDll).Path
 $failed = 0
 function Check([string]$Name, $Ok, [string]$Detail = '') {
     if ([bool]$Ok) { Write-Host "ok    $Name" } else { Write-Host "FAIL  $Name $Detail" -ForegroundColor Red; $script:failed++ }
 }
-function Wait-Until([scriptblock]$Condition, [int]$Seconds) {
-    $until = (Get-Date).AddSeconds($Seconds)
-    while (-not (& $Condition) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 300 }
-    return [bool](& $Condition)
-}
-
+. (Join-Path $install 'common.ps1')
+$home1 = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Koaxia TTS'
+if (Test-Path -LiteralPath $home1) { throw "$home1 exists: this test needs a PC without the kit" }
 $root = Join-Path $env:RUNNER_TEMP 'kafka setup & co'
+$exeName = 'Koaxia TTS.exe'
+$log = Join-Path $env:ProgramData 'KafkaTTS\install-live.log'
+$progress = Join-Path $env:ProgramData 'KafkaTTS\install-progress.json'
+$pins = [ordered]@{ 'torch' = '2.9.1+cu128'; 'torchaudio' = '2.9.1+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
+$model = 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base'
+$hkcu = 'HKCU:\SOFTWARE\KafkaTTS'
+$savedName = Get-RegValue $hkcu 'PlayerName'
+. (Join-Path $PSScriptRoot 'kit_stand_in.ps1')
 $kit = Join-Path $root 'kit [1]'
 $exe = Join-Path $kit 'app\Koaxia TTS.exe'
 $no = Join-Path $root 'says-no'
@@ -37,8 +50,8 @@ Copy-Item -LiteralPath $StepExe $exe
 [IO.File]::WriteAllText($no, '')
 
 function Get-Ours { return @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { "$($_.ExecutablePath)" -eq $exe }) }
-function Start-Setup {
-    $p = Start-Process -FilePath $exe -ArgumentList '--setup', '--kit', "`"$kit`"" -PassThru
+function Start-Setup([string[]]$More = @()) {
+    $p = Start-Process -FilePath $exe -ArgumentList (@('--setup', '--kit', "`"$kit`"") + $More) -PassThru
     $null = $p.Handle
     return $p
 }
@@ -74,7 +87,7 @@ function Invoke-Page([string]$Expression) {
     } catch [Net.WebSockets.WebSocketException] { return $null } finally { $socket.Dispose() }
 }
 function Get-Screen {
-    return (Invoke-Page "JSON.stringify({ ready: document.body.classList.contains('is-ready'), screen: document.body.dataset.screen, title: document.getElementById('title').textContent, line: document.getElementById('line').textContent, version: document.getElementById('version').textContent, probes: [...document.querySelectorAll('.probe')].map((p) => p.textContent), folder: document.getElementById('folder-path').textContent, why: document.getElementById('folder-why').textContent, drawn: document.getElementById('stage').dataset.drawn })") | ConvertFrom-Json
+    return (Invoke-Page "JSON.stringify({ ready: document.body.classList.contains('is-ready'), screen: document.body.dataset.screen, title: document.getElementById('title').textContent, step: document.getElementById('run-step').textContent, notes: document.getElementById('notes').textContent, retry: !document.getElementById('retry').hidden, cancel: !document.getElementById('cancel').hidden, line: document.getElementById('line').textContent, version: document.getElementById('version').textContent, probes: [...document.querySelectorAll('.probe')].map((p) => p.textContent), folder: document.getElementById('folder-path').textContent, why: document.getElementById('folder-why').textContent, drawn: document.getElementById('stage').dataset.drawn })") | ConvertFrom-Json
 }
 function Wait-Screen([string]$Name, [int]$Seconds = 30) { return Wait-Until { $script:now = Get-Screen; $script:now.ready -and $script:now.screen -eq $Name } $Seconds }
 
@@ -117,12 +130,90 @@ try {
     Check 'closed as with Alt+F4 on the Setup screen it ends with 3' ($p.WaitForExit(20000) -and $p.ExitCode -eq 3) "ended $($p.HasExited), code $($p.ExitCode)"
     Check 'nothing of it runs on' (Wait-Until { -not (Get-Ours) } 15) (@(Get-Ours | ForEach-Object { $_.CommandLine }) -join '; ')
     Check 'nothing was installed' (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Koaxia TTS')))
+
+    # ---- A real install: the game runs, and it is cancelled ------------------------------------------------------------
+    Write-Host '==== A real install through the window'
+    Remove-Item -LiteralPath $no -Force
+    [void](Initialize-StandIn)
+    $script:kit = Join-Path $root 'full\KafkaTTS_v0.99.0'
+    $script:exe = Join-Path $kit "app\$exeName"
+    $wheel = 'transformers-5.15.1-py3-none-any.whl'
+    New-FullKit $kit 'v0.99.0' @{} $wheel   # (this one is not among its wheels yet)
+    $env:KAFKA_APP_TEST_SKIP_GPU = '1'
+    $env:KAFKA_APP_TEST_KIT_CONTENT = Get-KitContent $kit
+    $env:KAFKA_APP_TEST_INSTALL_ARGS = "--no-launch --no-voice-test --port $ServerPort --voice-name SetupTestVoice"
+    $wow = Join-Path $root 'game\Wow.exe'
+    New-Item -ItemType Directory -Force -Path (Split-Path $wow) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') $wow
+    $game = Start-Process -FilePath $wow -ArgumentList '-n', '900', '127.0.0.1' -PassThru -WindowStyle Hidden
+    $p = Start-Setup
+    Check 'the window of a whole kit opens' (Wait-Screen 'setup' 60) ($now | ConvertTo-Json -Compress)
+    [void](Invoke-Page "(() => { const n = document.getElementById('name'); n.value = 'Thrall'; n.dispatchEvent(new Event('input', { bubbles: true })); if (document.getElementById('start').getAttribute('aria-checked') === 'true' || document.getElementById('start').checked) document.getElementById('start').click(); document.getElementById('install').click(); })()")
+    Check 'while the game runs it asks to close it' (Wait-Screen 'game' 90) ($now | ConvertTo-Json -Compress)
+    Check 'Cancel is offered there' $now.cancel
+    Check 'the installer it started has no window of its own' (@(Get-Ours | Where-Object { "$($_.CommandLine)" -match '--install ' } | Where-Object { (Get-Process -Id $_.ProcessId).MainWindowHandle -ne 0 }).Count -eq 0)
+    # The player's account may read where it is, and change nothing of it (an administrator's runs this: the list says it)
+    $rules = @((Get-Acl -LiteralPath $progress).Access | Where-Object { "$($_.IdentityReference)" -notmatch 'SYSTEM$|Administrators$' -and "$($_.FileSystemRights)" -match 'Write|Modify|FullControl|Delete|Create' })
+    Check 'only administrators can write the file it reads' ($rules.Count -eq 0) (Get-Acl -LiteralPath $progress).Sddl
+    [void](Invoke-Page "document.getElementById('cancel').click()")
+    Check 'Cancel ends it before anything changed' (Wait-Screen 'cancelled' 30) ($now | ConvertTo-Json -Compress)
+    Check 'nothing is installed' (-not (Test-Path -LiteralPath $home1) -and -not (Test-Path -LiteralPath $SettingsKey))
+
+    # ---- The game closes, and it stops half way ----------------------------------------------------------------------
+    [void](Invoke-Page "document.getElementById('retry').click()")
+    Check 'Try again waits for the game again' (Wait-Screen 'game' 90) ($now | ConvertTo-Json -Compress)
+    Stop-Process -Id $game.Id -Force
+    Check 'it goes on by itself once the game has closed' (Wait-Screen 'installing' 30) ($now | ConvertTo-Json -Compress)
+    $stopped = Wait-Screen 'stopped' 600
+    Show-Log
+    Check 'a package that is missing stops it, and it says so' ($stopped -and $now.line -match 'packages' -and $now.retry) ($now | ConvertTo-Json -Compress)
+    Write-Host "      $($now | ConvertTo-Json -Compress)"
+
+    # ---- Try again, and the window closed half way --------------------------------------------------------------------
+    Copy-Item -LiteralPath (Join-Path $root $wheel) (Join-Path $kit "wheels\$wheel")
+    [void](Invoke-Page "document.getElementById('retry').click()")
+    Check 'Try again installs again' (Wait-Until { [void](Wait-Screen 'installing' 5); $now.screen -eq 'installing' -and $now.step -match 'Python' } 300) ($now | ConvertTo-Json -Compress)
+    [void]$p.CloseMainWindow()
+    Check 'closing it asks first' (Wait-Until { Invoke-Page "document.getElementById('ask').open" } 15)
+    [void](Invoke-Page "document.getElementById('ask-close').click()")
+    Check 'then the window goes, and the install carries on' (Wait-Until { (Get-Process -Id $p.Id).MainWindowHandle -eq 0 } 15) "$((Get-Process -Id $p.Id).MainWindowHandle)"
+    Check 'the installer still runs then' (@(Get-Ours | Where-Object { "$($_.CommandLine)" -match '--install ' }).Count -eq 1)
+    $ended = $p.WaitForExit(900000)
+    Show-Log
+    Check 'it ends with 0 when the install is done' ($ended -and $p.ExitCode -eq 0) "ended $ended, code $($p.ExitCode)"
+    Check 'the kit is installed' ("$(Get-Content -LiteralPath (Join-Path $home1 'kit-version.txt') -ErrorAction SilentlyContinue)" -like 'kit-v0.99.0*' -and (Get-Installed $home1 'transformers') -eq '5.15.1')
+    Check 'with the name that was typed' ((Get-RegValue $hkcu 'PlayerName') -eq 'Thrall') (Get-RegValue $hkcu 'PlayerName')
+    Check 'and without the logon start that was turned off' (-not (Get-ScheduledTask -TaskName $TrayTaskName -ErrorAction SilentlyContinue))
+
+    # ---- Once more, to the end ---------------------------------------------------------------------------------------
+    $script:kit = Join-Path $root 'fast\KafkaTTS_update'
+    $script:exe = Join-Path $kit "app\$exeName"
+    New-Code $kit 'v0.99.1'
+    $p = Start-Setup '--fast-update'
+    Check 'the window fills in the earlier answers' ((Wait-Screen 'setup' 60) -and (Invoke-Page "document.getElementById('name').value") -eq 'Thrall') ($now | ConvertTo-Json -Compress)
+    [void](Invoke-Page "document.getElementById('install').click()")
+    Check 'it says that it is installed' (Wait-Screen 'done' 300) ($now | ConvertTo-Json -Compress)
+    Show-Log
+    Check 'the later kit is there' ("$(Get-Content -LiteralPath (Join-Path $home1 'kit-version.txt'))" -like 'kit-v0.99.1*')
+    [void](Invoke-Page "document.getElementById('finish').click()")
+    Check 'Finish ends it with 0' ($p.WaitForExit(20000) -and $p.ExitCode -eq 0) "ended $($p.HasExited), code $($p.ExitCode)"
+    $r = Invoke-Exe (Join-Path $home1 $exeName) @('--uninstall', '--yes')
+    Check 'and it comes off again' ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $home1)) "exit $($r.Code) $($r.Said)"
 } catch {
     Check 'the run' $false "$_ $($_.ScriptStackTrace)"
 } finally {
     Get-Ours | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    if ($game) { Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue }
+    foreach ($t in $TaskName, $TrayTaskName) { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $home1) {
+        @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { "$($_.ExecutablePath)" -like "$home1\*" }) | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        Remove-Folder $home1
+        Remove-Item -LiteralPath $SettingsKey -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($null -ne $savedName) { Set-ItemProperty -LiteralPath $hkcu -Name 'PlayerName' -Value $savedName } else { Remove-ItemProperty -LiteralPath $hkcu -Name 'PlayerName' -ErrorAction SilentlyContinue }
+    Remove-Folder $root
     if ($failed) { Get-Content -LiteralPath $appLog -Tail 40 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  | $_" } }
-    'KAFKA_APP_TEST_BROWSER_ARGS', 'KAFKA_APP_TEST_SETUP_SAYS_NO', 'KAFKA_APP_TEST_SETUP_ELEVATED' | ForEach-Object { Remove-Item "Env:\$_" -ErrorAction SilentlyContinue }
+    'KAFKA_APP_TEST_BROWSER_ARGS', 'KAFKA_APP_TEST_SETUP_SAYS_NO', 'KAFKA_APP_TEST_SETUP_ELEVATED', 'KAFKA_APP_TEST_SKIP_GPU', 'KAFKA_APP_TEST_KIT_CONTENT', 'KAFKA_APP_TEST_INSTALL_ARGS' | ForEach-Object { Remove-Item "Env:\$_" -ErrorAction SilentlyContinue }
 }
 if ($failed) { Write-Host "$failed check(s) failed" -ForegroundColor Red; exit 1 }
 'the installer''s window: every check passed'

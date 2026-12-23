@@ -334,6 +334,49 @@ mod tests {
     }
 
     #[test]
+    fn what_the_window_starts_the_installer_with() {
+        use crate::setup::choices::{Answers, install_params};
+        // (as Windows splits this line: no value here has a quote or ends in a backslash)
+        let split = |line: &str| -> Vec<String> {
+            let mut words = Vec::new();
+            for (i, part) in line.split('"').enumerate() {
+                if i % 2 == 1 {
+                    words.push(part.to_string());
+                } else {
+                    words.extend(part.split_whitespace().map(str::to_string));
+                }
+            }
+            words
+        };
+        let read = |line: String| match parse(split(&line)) {
+            Ok(Some(Command::Install(o))) => *o,
+            other => panic!("{line}: {other:?}"),
+        };
+        let mut answers = Answers {
+            dir: r"D:\Games and voices\Koaxia TTS".into(),
+            name: "Thrall".into(),
+            start_with_windows: true,
+        };
+        let o = read(install_params(r"C:\k 1", false, "0123456789abcdef", Some(&answers)));
+        assert_eq!(
+            (o.kit.as_str(), o.window.as_deref()),
+            (r"C:\k 1", Some("0123456789abcdef"))
+        );
+        assert_eq!(o.install_dir.as_deref(), Some(answers.dir.as_str()));
+        assert_eq!(o.player_name.as_deref(), Some("Thrall"));
+        assert!(o.yes && !o.unattended && !o.skip_python && o.start_with_windows && !o.no_task);
+        answers.name.clear();
+        answers.start_with_windows = false;
+        let o = read(install_params(r"C:\k", true, "0123456789abcdef", Some(&answers)));
+        assert_eq!(o.player_name.as_deref(), Some(""));
+        assert!(o.skip_python && o.no_task && !o.start_with_windows);
+        // Nothing else passes for an install's name
+        for run in ["", "short", r"..\..\elsewhere", "0123456789abcde\u{e9}"] {
+            assert!(parse(["--install", "--kit", "k", "--window", run]).is_err(), "{run}");
+        }
+    }
+
+    #[test]
     fn install_options_as_get_kafka_passes_them() {
         let c = parse([
             "--install",

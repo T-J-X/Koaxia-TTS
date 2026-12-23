@@ -1191,6 +1191,7 @@ mod tests {
             (" --install --kit C:\\k", Role::Installer),
             (" --uninstall", Role::Installer),
             (" --install-step stop-app", Role::Installer),
+            (" --setup --kit C:\\k", Role::Installer),
             (" --update --channel alpha --owner 12", Role::Updater),
         ] {
             assert_eq!(role(&format!("{exe}{args}")), want, "{args}");
