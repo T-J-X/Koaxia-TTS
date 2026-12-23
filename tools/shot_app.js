@@ -271,6 +271,7 @@ async function main() {
       const picture = await page.screenshot({ path: file, animations: 'disabled', omitBackground: true });
       saved.push(file);
       await cornerColours(context, picture, label);
+      await wholeRings(page, label);
       if (mode === 'update-rust') await rustUpdateScenes(page, label);
       else if (update) await updateScenes(page, label);
       else {
@@ -520,6 +521,22 @@ async function main() {
       await saysNow('Update stopped', 'was tried again and closed');
       await again(what);
     }
+    // The page is made again (five minutes in the tray let it go). The card that was put away stays away, and an update
+    // that runs in its own window is still followed.
+    await page.click('#update-dismiss');
+    await gone();
+    await page.evaluate(() => localStorage.setItem('koaxia-update', JSON.stringify({ ...JSON.parse(localStorage.getItem('koaxia-update')), started: performance.timeOrigin + performance.now() })));   // (the clock itself: Date.now is moved on above)
+    await page.goto(`${ORIGIN}/index.html?state=ready&tab=voice&shot=1&update=ready&downloading=35`, { waitUntil: 'load' });
+    await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
+    await page.waitForFunction(() => document.getElementById('update-word').textContent === 'Downloading 35%', null, { timeout: 5000 })
+      .catch(() => problems.push(`[${label}] a page made again forgets the update that runs`));
+    b = await banner();
+    check(b.hidden && b.pill === 'Downloading 35%', `a page made again brings the card back, or loses the download: ${JSON.stringify(b)}`);
+    await page.click('#btn-update');
+    await still();
+    b = await banner();
+    check(!b.hidden && !b.download && b.title === 'Downloading 0.13.5', `the pill of an update followed again: ${JSON.stringify(b)}`);
+
     // With reduced motion the card goes at once, with no slide.
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const atOnce = await page.evaluate(() => {
@@ -601,6 +618,44 @@ async function main() {
       document.getElementById('update-title').textContent === 'Downloading 0.13.5');
     c = await card();
     if (c.offered || c.hidden || c.pill !== 'Downloading 60%') problems.push(`[${label}] a running update on a page made again: ${JSON.stringify(c)}`);
+  }
+
+  // No focus ring is cut: each control on the page is given the keyboard's focus, and its ring (its outline or the outer
+  // shadows that draw one) must fit inside every box round it that clips. (A box that scrolls brings a control into view
+  // up and down by itself.)
+  async function wholeRings(page, label) {
+    await page.keyboard.press('Shift');   // (the focus is the keyboard's from here)
+    const cut = await page.evaluate(() => {
+      const had = document.activeElement;
+      const found = [];
+      for (const el of document.querySelectorAll('button, input, a[href], [tabindex="0"]')) {
+        if (!el.offsetWidth || el.disabled || el.closest('[hidden], [inert], .sr-only')) continue;
+        el.focus({ preventScroll: true });
+        const style = getComputedStyle(el);
+        let reach = style.outlineStyle === 'none' ? 0 : parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+        for (const shadow of style.boxShadow.split(/,(?![^(]*\))/)) {
+          const [x, y, blur, spread] = (shadow.match(/-?[\d.]+px/g) || []).map(parseFloat);
+          if (!/inset/.test(shadow) && x === 0 && y === 0 && blur === 0) reach = Math.max(reach, spread);
+        }
+        const r = el.getBoundingClientRect();
+        for (let box = el.parentElement; box && reach > 0 && box !== document.body; box = box.parentElement) {
+          const c = getComputedStyle(box);
+          if (c.overflowX === 'visible' && c.overflowY === 'visible') continue;
+          const b = box.getBoundingClientRect();
+          const room = c.overflowX === 'clip' ? parseFloat(c.overflowClipMargin) || 0 : 0;
+          const scrolls = c.overflowY !== 'clip' && box.scrollHeight > box.clientHeight + 1;
+          const over = [b.left - room - (r.left - reach), r.right + reach - (b.right + room),
+            scrolls ? 0 : b.top - room - (r.top - reach), scrolls ? 0 : r.bottom + reach - (b.bottom + room)].map((n) => Math.round(n * 10) / 10);
+          if (over.some((n) => n > 0.5)) {
+            found.push(`${el.id || el.textContent.trim().slice(0, 24) || el.className} by ${box.id || box.className}: left ${over[0]}, right ${over[1]}, top ${over[2]}, bottom ${over[3]}`);
+            break;
+          }
+        }
+      }
+      if (had && had.focus) had.focus({ preventScroll: true });
+      return found;
+    });
+    for (const what of cut) problems.push(`[${label}] a focus ring is cut: ${what}`);
   }
 
   // The frame round the tabs, on the Voice tab: the status chip, the footer's one line, the rail's popovers and

@@ -37,7 +37,7 @@
         <img class="rail-portrait" src="assets/kafka_avatar_frame.png" alt="">
         <span class="rail-name">Kafka</span>
       </button>
-      <span class="rail-slots" aria-hidden="true"><span class="rail-slot ico-lock"></span><span class="rail-slot ico-lock"></span></span>
+      <span class="rail-slots" aria-hidden="true" title="More voices come later"><span class="rail-slot ico-lock"></span><span class="rail-slot ico-lock"></span></span>
     </div>
     <div class="rail-tabs" role="tablist" aria-label="Sections" aria-orientation="vertical" id="tabbar">
       <button type="button" class="tab ico-voice" role="tab" id="tab-voice" data-tab="voice" aria-controls="panel-voice" aria-selected="true" aria-keyshortcuts="Control+1" data-what="Hear Kafka, test lines" data-keys="Ctrl 1">Voice</button>
@@ -77,22 +77,22 @@
     <div class="set-row">
       <label class="set-label" for="player-name">Your name</label>
       <div class="set-name">
-        <input class="field" id="player-name" type="text" maxlength="40" autocomplete="off" spellcheck="false" placeholder="Your name"
+        <input class="field" id="player-name" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Your name"
                aria-describedby="player-name-hint">
         <svg class="name-saved" id="name-saved" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5,8.5 L6.5,11.5 L12.5,4.5"/></svg>
       </div>
-      <p class="set-hint" id="player-name-hint">Kafka greets you by name. Spell it the way it sounds, then press Enter. Leave it empty and she says Hi there.</p>
+      <p class="set-hint" id="player-name-hint">Kafka greets you by name. Spell it the way it sounds, then press Enter.</p>
     </div>
     <div class="set-row">
       <span class="set-label" id="art-label">Hero art</span>
       <div class="seg" role="group" aria-labelledby="art-label">
         <button type="button" class="seg-opt" aria-pressed="true">Standard</button>
-        <button type="button" class="seg-opt" aria-pressed="false" disabled title="No mature hero art is installed yet">Mature (18+)</button>
+        <button type="button" class="seg-opt" aria-pressed="false" disabled title="Coming later: only the standard art for now">Mature (18+)</button>
       </div>
-      <p class="set-hint">Mature art shows here once its art pack is installed. Heroes without one keep their standard art.</p>
+      <p class="set-hint">Only Kafka's standard art comes with this version.</p>
     </div>
     <div class="set-links">
-      <span>Server engine and checks</span>
+      <span>Voice checks and tools</span>
       <button type="button" class="btn btn-sm btn-quiet" id="settings-health">Open Health</button>
     </div>
     <div class="set-links">
@@ -183,7 +183,7 @@
       <button type="button" class="icon-btn icon-btn-quiet" id="btn-minimize" aria-label="Minimize" title="Minimize">
         <svg viewBox="0 0 10 10" aria-hidden="true"><rect x="0" y="4.25" width="10" height="1.5" rx="0.75" fill="currentColor"/></svg>
       </button>
-      <button type="button" class="icon-btn icon-btn-quiet icon-btn-close" id="btn-close" aria-label="Close to the tray" title="Close (Alt+F4)">
+      <button type="button" class="icon-btn icon-btn-quiet icon-btn-close" id="btn-close" aria-label="Close to the tray" title="Close to the tray (Alt+F4)">
         <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1,1 L9,9 M9,1 L1,9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/></svg>
       </button>
     </div>

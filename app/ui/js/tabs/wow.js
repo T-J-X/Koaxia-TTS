@@ -98,14 +98,17 @@ export function mount(panel, frameApi) {
     make('section', { class: 'wow-lexicon', ariaLabelledby: 'lexicon-title' },
       make('div', { class: 'wow-lexicon-top' },
         make('h3', { class: 'wow-step-title', id: 'lexicon-title', text: 'Custom pronunciations' }), el.lexicon),
-      make('p', { class: 'wow-step-text', text: 'Teach Kafka how to say guild, raid and player names (<YourName> = <how it sounds>) in lexicon.txt. It applies from the next spoken line.' })),
+      make('p', { class: 'wow-step-text', text: 'Teach Kafka how to say guild, raid and player names in lexicon.txt, one line each: YourName = how it sounds. It applies from the next spoken line.' })),
     el.found,
   );
 
   el.copy.addEventListener('click', () => copy('/sp', el.copy, document.getElementById('copy-sp-label'), 'paste it into WoW chat'));
   el.voice.addEventListener('click', () => copy(voiceName, el.voice, el.voiceLabel, "find it in WoW's list of voices"));
   el.curse.addEventListener('click', () => {
-    api.call('open_link', { url: CURSEFORGE }).catch((err) => api.notify(`CurseForge did not open: ${errorText(err)}`, 'bad'));
+    api.call('open_link', { url: CURSEFORGE }).catch((err) => {
+      console.warn('open_link', err);
+      api.notify('The browser did not open. Search CurseForge for "Spoken Players - Chat TTS".', 'bad');
+    });
   });
   el.lexicon.addEventListener('click', () => {
     api.call('edit_lexicon').catch((err) => api.notify(`The lexicon did not open: ${errorText(err)}`, 'warn'));

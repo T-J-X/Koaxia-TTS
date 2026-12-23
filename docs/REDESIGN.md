@@ -402,7 +402,7 @@ The tab headings stay as 0.13.2 has them.
 ## 8. Settings and the voice picker
 
 - **Settings** is a glass popover from the rail's foot (`window-settings.webp`).
-  - **Your name.** An empty field with the placeholder "Your name". Below it: "Kafka greets you by name. Leave
+  - **Your name.** An empty field with the placeholder "Your name". Below it: "Kafka greets you by name. Spell
     it empty and she says Hi there."
   - **Hero art.** Standard or Mature (18+).
     - Choosing Mature asks inline first: "Show mature hero art? Only for adults. You can switch back any time."

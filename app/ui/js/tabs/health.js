@@ -281,6 +281,6 @@ async function runTool(tool) {
     await api.call('run_tool', { tool: tool.tool });
     api.notify(tool.done, 'ok');
   } catch (err) {
-    api.notify(`${tool.label} did not start: ${errorText(err)}`, 'bad');
+    api.notify(errorText(err), 'bad');   // (it names the tool)
   }
 }

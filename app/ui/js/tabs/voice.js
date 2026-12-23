@@ -56,7 +56,7 @@ function make(tag, props = {}, ...children) {
 
 export function mount(panel, frameApi) {
   api = frameApi;
-  el.greeting = make('p', { class: 'greeting', id: 'greeting-text', text: 'Checking Kafka TTS status...' });
+  el.greeting = make('p', { class: 'greeting', id: 'greeting-text', text: 'Checking the TTS server...' });
   el.greet = make('button', { type: 'button', class: 'btn btn-ghost', id: 'btn-greet', title: "Hear this greeting in Kafka's voice", html: `${PLAY_ICON}<span>Play greeting</span>` });
   // Beside Play greeting: the name she greets, which opens Settings at the name box (the frame's #btn-settings).
   el.nameLink = make('button', {
@@ -164,7 +164,7 @@ export function mount(panel, frameApi) {
   listen('voice://level', onLevel);
   listen('voice://done', onDone);
   // Kafka's first line, as the WPF app opens (helper-ui.ps1, after the window's start).
-  const intro = addBubble({ player: false, sender: 'Kafka', text: 'Type a sentence below and press Enter to hear my voice through Spoken Players, or click Play greeting above.' });
+  const intro = addBubble({ player: false, sender: 'Kafka', text: 'Type a line below and press Enter to hear it in my voice, as WoW would, or click Play greeting above.' });
   intro.classList.add('is-intro');
   api.voiceInfo.then((info) => {
     voiceName = info.voice_name || voiceName;
@@ -245,9 +245,9 @@ function onDone(done) {
   const secs = Number(done.secs).toFixed(1);
   const words = {
     spoken: [`spoken in ${secs}s`, `Spoken in ${secs}s`, 'ok'],
-    default_voice: [`spoken in ${secs}s, Windows voice`, `Spoken in ${secs}s with the Windows default voice: '${voiceName}' is not installed`, 'warn'],
+    default_voice: [`spoken in ${secs}s, Windows voice`, "Kafka's voice is not installed: Windows' own voice spoke. The Health tab has the fix.", 'warn'],
     stopped: ['stopped', 'Speech stopped', 'muted'],
-    failed: ['not spoken', 'Kafka could not speak: Windows speech failed. Kafka Doctor (Health tab) can find out why.', 'bad'],
+    failed: ['not spoken', 'Kafka could not speak. Run Kafka Doctor (Health tab).', 'bad'],
   }[done.outcome] || ['not spoken', 'Kafka could not speak', 'bad'];
   // Its bubble may be gone (Clear while she spoke); the tab still leaves the speaking state.
   if (reply.isConnected) setReplyState(reply, words[0]);

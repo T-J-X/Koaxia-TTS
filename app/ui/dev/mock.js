@@ -62,6 +62,8 @@ let downloadStarted = 0;   // when the preview's Download update was pressed (up
 // index.html?engine=rust: the update runs in the exe itself (InstallerEngine rust), without a window of its own;
 // ?updating=1: one runs already when the page is made
 const rustUpdate = params.get('engine') === 'rust';
+// ?downloading=35: get-kafka.ps1 is at 35% (for a page made again while it runs)
+const downloadingAt = Number(params.get('downloading')) || 0;
 function updateInfo() {
   const title = updateChannel === 'stable' ? 'Stable' : 'Alpha';
   return {
@@ -104,7 +106,7 @@ function voiceChecks(broken) {
   const rows = [
     ['64-bit SAPI registered (WoW)', `'${name}' (${registry.tokenKey})`],
     ['Rust COM engine (kafka_sapi.dll)', 'C:\\Program Files\\Koaxia TTS\\kafka_sapi.dll'],
-    ['Authenticode signature valid', 'Valid, CN=Kafka TTS Local Signing'],
+    ['Authenticode signature valid', 'Valid, CN=Kafka TTS voice (signed on this PC only)'],
     ['Per-PC signing cert trusted', `certificate ${THUMB} in Trusted Root and Trusted Publishers`],
     [`Windows lists '${name}'`, `as '${name}', one of 4 voices`],
     ['WoW allowed to list voices', 'no Wine key'],
@@ -341,6 +343,7 @@ const ANSWERS = {
   // (tools/shot_app.js holds one for a picture).
   update_progress() {
     if (log.progress !== undefined) return log.progress && { bytes: null, done: false, failed: false, closed: false, current: false, error: null, updated_ms: Date.now(), ...log.progress };
+    if (!downloadStarted && downloadingAt) return { percent: downloadingAt, stage: 2, label: 'Downloading', bytes: [1_420_000_000, 3_330_000_000], done: false, failed: false, closed: false, current: false, error: null, updated_ms: Date.now() };
     if (!downloadStarted) return null;
     const t = (Date.now() - downloadStarted) / 1000;
     const total = 3_330_000_000;

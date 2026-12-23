@@ -1,7 +1,7 @@
 /* The tray menu window (tray.html), docs/REDESIGN.md section 10 (docs/design/shots/tray.webp).
    The window is its own small transparent window, so a backdrop-filter would see nothing: the glass is faked
    (a dark tint with a 150-degree sheen, a 1.2px prismatic rim, an inner top highlight, two faint seams at 100
-   degrees with one slice faintly hue-shifted, an echo outline, a soft shadow inside the window's 12px margin).
+   degrees with one slice faintly hue-shifted, an echo outline, a soft shadow inside the window's 10px margin).
    The menu is the WPF one (New-TrayMenu): the logo and version, the current voice and the TTS server's state,
    then 36px rows with icons and access keys in small groups, Quit apart at the bottom. The quit question is
    Confirm-QuitWhileWow. */
@@ -12,7 +12,7 @@ body { margin: 0; user-select: none; cursor: default; }
 /* The shell takes its card's size (the window is sized to it, tray.js), so it sits in the flow, not inset.
    It draws nothing itself here: no clip (the echo outline and the shadow sit outside the card). */
 .tray-shell {
-  position: relative; inset: auto; display: inline-block; vertical-align: top; margin: var(--shell-margin);
+  position: relative; inset: auto; display: inline-block; vertical-align: top; margin: 10px;   /* the host's own (tray.rs, layout) */
   overflow: visible; background: transparent; box-shadow: none;
   --shell-radius: 16px;
 }

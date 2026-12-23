@@ -36,6 +36,27 @@ let awake = document.visibilityState === 'visible';
 let pendingWrite = 0;    // the frame that writes a just-shown banner's words
 let progress = null;     // { words, percent } while a download runs: the pill shows them
 
+// What a page made again must still know (the host lets the page go after five minutes in the tray): the update whose
+// card was put away, for the rest of the day, and when an update in a window of its own was started.
+const NOTES = 'koaxia-update';
+const LATER_MS = 20 * 60 * 60 * 1000;
+function notes() {
+  try {
+    return JSON.parse(localStorage.getItem(NOTES)) || {};
+  } catch {
+    return {};
+  }
+}
+function note(change) {
+  try {
+    localStorage.setItem(NOTES, JSON.stringify({ ...notes(), ...change }));
+  } catch { /* no storage: only this page knows */ }
+}
+function putAway(tag) {
+  dismissed = tag;
+  note({ later: tag, laterAt: Date.now() });
+}
+
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const SLIDE_MS = 250;
 let sliding = null;      // the slide on its way (a Web Animation)
@@ -193,7 +214,7 @@ export function check(manual = false) {
     return Promise.resolve();
   }
   if (manual) {
-    dismissed = null;
+    putAway(null);
     if (checking) showBanner(checking);
   }
   if (running) {
@@ -252,14 +273,19 @@ const INSTALL_EVERY = 2000;
 const QUIET_MS = 30 * 60 * 1000;   // nothing has moved for this long: it is over
 const STALE_MS = 90 * 1000;        // nothing has moved for this long: a check by hand may offer it again
 const CLOSES_APP_MS = 60 * 1000;   // the exe's own installer closes this app within that
-const MEANWHILE = 'Keep playing while it downloads. This app closes when it installs.';
+const MEANWHILE = 'Keep playing while it downloads. It installs once World of Warcraft is closed.';
 let ownWindow = true;    // it runs in a window of its own (get-kafka.ps1), which also says how it goes
 let progressTimer = 0;
 let progressFrom = 0;    // when it started, 0 while none runs: what was written before that is about an earlier one
 let progressSeen = '';   // the last answer, to tell whether anything moves
 let movedAt = 0;         // when it last did
 let installingAt = 0;    // when the kit was ready: its installer has the next word
-const gb = (bytes) => (bytes / 1e9).toFixed(1);
+
+/** "1.4 of 3.3 GB", or "7.2 of 19.4 MB" for an update of the app alone. */
+function amount([done, total]) {
+  const [unit, name] = total < 1e9 ? [1e6, 'MB'] : [1e9, 'GB'];
+  return `${(done / unit).toFixed(1)} of ${(total / unit).toFixed(1)} ${name}`;
+}
 
 /** The update has ended without installing (one that is ready stays so when its download window closes behind it). */
 const isOver = (p) => Boolean(p.failed || p.current || (p.closed && !p.done));
@@ -300,7 +326,7 @@ function showProgress(p) {
   bar.style.setProperty('--p', `${percent.toFixed(1)}%`);
   bar.setAttribute('aria-valuenow', String(Math.round(percent)));
   const parts = [p.label];
-  if (p.bytes) parts.push(`${gb(p.bytes[0])} of ${gb(p.bytes[1])} GB`);
+  if (p.bytes) parts.push(amount(p.bytes));
   parts.push(whole);
   $('update-step').textContent = waits ? '' : parts.join(' \u00b7 ');
   // A screen reader hears each stage once, not every percent (those are the bar's and the pill's).
@@ -314,23 +340,48 @@ function showProgress(p) {
   showControl();
 }
 
-/** An update runs: started just now, or before this page was made again (update_info). `run` is the host's {window,
- *  since_ms}; a host that says nothing runs get-kafka.ps1. */
-function follow(run) {
+/** An update runs: started just now, or before this page was made again. `run` is the host's {window, since_ms}; a host
+ *  that says nothing runs get-kafka.ps1. `quiet`: its card was put away, so only the pill says it. */
+function follow(run, quiet = false) {
   ownWindow = !run || run.window !== false;
   ended = false;
   setDownloading(true);
-  progressFrom = ownWindow ? Date.now() - 2000 : run.since_ms;
+  const since = (run && run.since_ms) || Date.now();
+  progressFrom = ownWindow ? since - 2000 : since;   // (a file's time may be a little coarser than the clock)
+  note({ started: ownWindow ? since : 0 });
   movedAt = Date.now();
   progressSeen = '';
   installingAt = 0;
-  showBanner({ state: 'ready', title: 'Update starting', desc: ownWindow ? MEANWHILE : `Click Yes when Windows asks. ${MEANWHILE}` },
+  if (quiet) showProgress({ percent: 0, label: 'Starting', bytes: null });
+  else showBanner({ state: 'ready', title: 'Update starting', desc: ownWindow ? MEANWHILE : `Click Yes when Windows asks. ${MEANWHILE}` },
     () => showProgress({ percent: 0, label: 'Starting', bytes: null }));
   pollProgress();
 }
 
+/** Goes on with an update that ran before this page was made again: the host names one it runs itself; for
+ *  get-kafka.ps1 this page's own note says when it was started, and its progress file whether it is still at it. */
+async function pickUp(run) {
+  const quiet = Boolean(dismissed);
+  if (run) {
+    follow(run, quiet);
+    return;
+  }
+  const { started } = notes();
+  if (!started) return;
+  let p = null;
+  try {
+    p = await call('update_progress');
+  } catch (err) {
+    console.warn('update_progress', err);
+  }
+  if (downloading) return;
+  if (p && p.updated_ms >= started - 2000 && !p.done && !isOver(p)) follow({ window: true, since_ms: started }, quiet);
+  else note({ started: 0 });
+}
+
 function stopProgress() {
   clearTimeout(progressTimer);
+  note({ started: 0 });
   progressTimer = 0;
   progressFrom = 0;
   installingAt = 0;
@@ -398,7 +449,7 @@ function wire() {
     try {
       showChannel(await call('set_update_channel', { channel: channel === 'alpha' ? 'stable' : 'alpha' }));
     } catch (err) {
-      showBanner({ state: 'failed', title: 'Channel not changed', desc: `${errorText(err)} Press the channel again to retry.` });
+      showBanner({ state: 'failed', title: 'Channel not changed', desc: `Windows did not save it: ${errorText(err)}. Press the channel to try again.` });
       return;
     }
     check(true);
@@ -416,7 +467,7 @@ function wire() {
 
   $('update-dismiss').addEventListener('click', () => {
     ended = false;
-    dismissed = available;
+    putAway(available);
     hideBanner();
     $('btn-update').focus();
   });
@@ -434,9 +485,11 @@ export function init() {
 
 async function start() {
   try {
+    const { later, laterAt } = notes();
+    if (later && Date.now() - laterAt < LATER_MS) dismissed = later;
     const info = await call('update_info');
     showChannel(info);
-    if (info.updating && !downloading) follow(info.updating);   // (this page was made again while it runs)
+    if (!downloading) await pickUp(info.updating);
   } catch (err) {
     console.warn('update_info', err);
   }

@@ -10,7 +10,7 @@
    sides, and no focus ring is cut by the panel's scroll box. Its sections are grid rows with flexible gaps between
    them: the gaps give way first when a message takes a second line, so nothing is pushed out of the window. */
 #panel-models {
-  inset: -6px -16px -4px; padding: 6px 16px 4px;
+  inset: -6px -20px -6px; padding: 6px 20px 6px;
   display: grid; grid-template-columns: minmax(0, 1fr); align-content: start;
   grid-template-rows: auto minmax(5px, 22px) auto minmax(3px, 14px) auto minmax(3px, 16px) auto minmax(0, 9px) auto auto;
 }

@@ -29,8 +29,8 @@ const DOT = '·';
 // Tab order is the tab bar's; the caption and hero scene follow the WPF app (the caption in sentence case, shown in capitals by .k-label like every top-bar label; headings in sentence case).
 const TABS = [
   { module: voice, caption: 'Voice', scene: 'studio' },
-  { module: wow, caption: 'WoW setup', scene: 'studio_wow' },
-  { module: health, caption: 'Bridge & health', scene: 'studio_health' },
+  { module: wow, caption: 'World of Warcraft setup', scene: 'studio_wow' },
+  { module: health, caption: 'Bridge and health', scene: 'studio_health' },
   { module: models, caption: 'Voice model swapper', scene: 'studio_models' },
 ];
 
@@ -451,7 +451,7 @@ async function restartServer() {
     // The host may have ended without its done event: nothing is starting the server any more.
     serverOps = 0;
     endServerBusy();
-    notify(`The TTS server did not ${action.toLowerCase()}: ${errorText(err)}`, 'bad');
+    notify(`The TTS server did not ${action.toLowerCase()}. Run Kafka Doctor (Health tab). ${errorText(err)}`, 'bad');
   } finally {
     serverClick = false;
     syncServerButtons();
@@ -498,7 +498,7 @@ function onServerEvent({ action, phase, how }) {
   serverOps = Math.max(0, serverOps - 1);
   syncServerButtons();
   if (how === '') {
-    notify(`Nothing could ${action.toLowerCase()} the TTS server: neither its start command nor its scheduled task is there. Kafka Doctor (Health tab) can find out why.`, 'bad');
+    notify(`Nothing could ${action.toLowerCase()} the TTS server. Run Kafka Doctor (Health tab). Neither its start command nor its scheduled task is there.`, 'bad');
   }
   if (serverOps > 0) return;
   serverBusy = false;
