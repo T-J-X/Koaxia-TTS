@@ -1109,6 +1109,24 @@ pub fn move_earlier_folder(from: &str, to: &str) -> bool {
     }
 }
 
+/// Takes hold of an earlier install folder until everything has moved out of it, and only then asks who could change it: so
+/// the answer is about the folder that is held, whoever may rename one above it and put another in its place. One that others
+/// could change is locked first ([`protect_install_folder`]). The hold, and whether nobody else can change the folder, which
+/// on a drive without permissions is never so. An error is why the folder has to stay.
+fn hold_earlier(src: &str) -> Result<(sys::Held, bool), String> {
+    let pin = sys::pin_dir(Path::new(src))
+        .map_err(|e| format!("it could not be held in place while things move out of it ({e})"))?;
+    if code_is_kept(src) {
+        return Ok((pin, true));
+    }
+    if !matches!(sys::drive_format(src).as_str(), "NTFS" | "ReFS") {
+        return Ok((pin, false));
+    }
+    let (_, locked) = protect_install_folder(src)
+        .map_err(|e| format!("others could change it, and it could not be locked first ({e})"))?;
+    Ok((locked.unwrap_or(pin), true))
+}
+
 fn move_earlier(src: &str, dst: &str) -> io::Result<bool> {
     let (sp, dp) = (Path::new(src), Path::new(dst));
     // One folder by two paths (a drive made with subst, a short name), or one inside the other
@@ -1147,43 +1165,33 @@ fn move_earlier(src: &str, dst: &str) -> io::Result<bool> {
     if let Some(problem) = install_folder_problem(dst) {
         return stays(&format!("the new folder {dst} {problem}"));
     }
-    let was_open = !code_is_kept(src);
-    let keeps_permissions = matches!(sys::drive_format(src).as_str(), "NTFS" | "ReFS");
-    let held = match was_open && keeps_permissions {
-        // (a folder above it that others could rename does not matter while it is held)
-        false => sys::pin_dir(sp).map(Some),
-        true => protect_install_folder(src).map(|(_, pin)| pin),
-    };
-    let held = match held {
+    let (pin, trusted) = match hold_earlier(src) {
         Ok(held) => held,
-        Err(e) => {
+        Err(why) => {
             if names_in(&sp.join(folder::ENGINES)).next().is_some() {
                 engine_stays(&sp.join(folder::ENGINES));
             }
-            let why = match was_open {
-                true => "others could change it, and it could not be locked first",
-                false => "it could not be held in place while things move out of it",
-            };
-            return stays(&format!("{why} ({e})"));
+            return stays(&why);
         }
     };
-    let trusted = !was_open || keeps_permissions;
     console::line(&format!(
         "moving the earlier install {src} to {dst} (voice models, voice engines added by hand, Python and lexicon kept)"
     ));
     let kits = folder::kits_name(src) || ours::others_inside(sp).is_empty();
+    // (a folder that is held cannot be renamed: only where nobody else could take its place meanwhile)
+    let stays_itself = trusted && sys::open_parent(src).is_none();
     let in_one_go = folder::whole_move_allowed(
         kits,
         dp.exists(),
-        trusted,
+        stays_itself,
         in_program_files(src),
         in_program_files(dst),
         src,
         dst,
     );
-    let mut held = held;
+    let mut held = Some(pin);
     if in_one_go {
-        held = None; // (a folder that is held cannot be renamed)
+        held = None;
     }
     let whole = in_one_go && move_whole(sp, dp);
     let mut moved: Vec<String> = Vec::new();
@@ -1950,6 +1958,53 @@ mod tests {
         assert!(!moved.iter().any(|m| m == "venv" || m == "python"), "{moved:?}");
         assert_eq!(stayed, paths(&[r"server\lexicon - Copy.txt", r"server\engines\mine"]));
         assert_eq!(text(next.join(r"models\My--Voice\model.safetensors")), MINE[0]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Whoever can change the folder above an earlier install can put another in its place at any moment: what the installer
+    /// believes of it is what it holds. (Asked before it was held, the folder swapped in was believed after some tries.)
+    #[test]
+    fn an_earlier_folder_swapped_for_another_is_never_believed() {
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+        if !super::super::run::is_admin() {
+            return; // (only an administrator can make a folder that nobody else can change)
+        }
+        sys::files_belong_to_administrators();
+        let root = scratch("swapped");
+        let (src, ours, theirs) = (root.join("KafkaTTS"), root.join("ours"), root.join("theirs"));
+        sys::create_admin_only_dir(&src).unwrap();
+        put(src.join("kit-version.txt"), "ours");
+        put(theirs.join("kit-version.txt"), "theirs"); // (in a user's own %TEMP%: theirs to change)
+        let (done, swaps, believed) = (AtomicBool::new(false), AtomicU32::new(0), AtomicU32::new(0));
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let rename = |from: &Path, to: &Path| {
+                    while std::fs::rename(from, to).is_err() && !done.load(Relaxed) {
+                        std::hint::spin_loop(); // (it is held just now)
+                    }
+                };
+                while !done.load(Relaxed) {
+                    rename(&src, &ours);
+                    rename(&theirs, &src);
+                    rename(&src, &theirs);
+                    rename(&ours, &src);
+                    swaps.fetch_add(1, Relaxed);
+                }
+            });
+            let begun = std::time::Instant::now();
+            let mut held = Vec::new();
+            while begun.elapsed().as_secs() < 5 {
+                if let Ok((_hold, trusted)) = hold_earlier(&src.display().to_string()) {
+                    believed.fetch_add(1, Relaxed);
+                    held.push((trusted, text(src.join("kit-version.txt"))));
+                }
+            }
+            done.store(true, Relaxed);
+            held.retain(|(trusted, whose)| !trusted || whose != "ours");
+            assert!(held.is_empty(), "{held:?}");
+        });
+        let (swaps, believed) = (swaps.into_inner(), believed.into_inner());
+        assert!(swaps > 20 && believed > 20, "{swaps} swaps, {believed} times ours");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
