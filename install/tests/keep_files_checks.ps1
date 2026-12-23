@@ -269,9 +269,20 @@ try {
     Remove-Item -LiteralPath $busy -Force
     Open-Folder $open
     Write-Stub (Join-Path $open 'My Tool.exe') 'a second one'
+    $weights = Join-Path $root 'Anybody\weights.bin'
+    $linked = 'models\Linked--Voice\model.safetensors'
+    if ($Engine -eq 'rust') {   # (the script leaves such a file where it is)
+        Write-Stub $weights 'my other voice'
+        New-Item -ItemType Directory -Force -Path (Split-Path (Join-Path $open $linked)) | Out-Null
+        New-Item -ItemType HardLink -Path (Join-Path $open $linked) -Target $weights | Out-Null
+    }
     Check "a folder that was opened again is locked again, its 'set aside' folder with it" ((Get-InstallFolderProblem $open) -eq '') (Get-InstallFolderProblem $open)
     [void](Protect-InstallFolder $open 6>$null 3>$null)
     Check 'Protect-InstallFolder: a second one by the same name replaces neither' ((Get-Text (Join-Path $aside 'My Tool.exe')) -eq 'my own My Tool.exe' -and (Get-Text (Join-Path $aside 'My Tool.exe (2)')) -eq 'a second one')
+    if ($Engine -eq 'rust') {
+        Check "Protect-InstallFolder: a voice's file with a second name elsewhere (a hard link) is set aside, not deleted" ((Get-Text (Join-Path $aside $linked)) -eq 'my other voice' -and (Get-Text $weights) -eq 'my other voice' -and
+            -not (Test-Path -LiteralPath (Split-Path (Join-Path $open $linked))) -and (Get-MovedAsideNote $open) -match 'model') (Get-MovedAsideNote $open)
+    }
 
     # ---- An update into a folder that exists: links between the two ---------------------------------------------------
     $old = Join-Path $pf 'KafkaTTS'
@@ -346,6 +357,16 @@ try {
     Check 'edits to the lexicon take the place of one that has none' ((Get-Text (Join-Path $new 'server\lexicon.txt')) -match 'myne') (Get-Text (Join-Path $new 'server\lexicon.txt'))
     Check 'a voice engine and a file that the player copied over, and what a model download leaves, keep nothing back' (-not (Test-Path -LiteralPath $old) -and @(Get-MovedFrom).Count -eq 0 -and (Get-EarlierLeftNote) -eq '' -and
         (Test-Path -LiteralPath (Join-Path $new 'server\engines\mine\engine.json'))) $said
+    if ($Engine -eq 'rust') {   # (the script takes away first what tells that the folder is the kit's)
+        New-Kit $old
+        Reset-Known $new
+        $held = [IO.File]::Open((Join-Path $old 'venv\Scripts\python.exe'), 'Open', 'Read', 'None')
+        try { Invoke-Move $old $new } finally { $held.Dispose() }
+        Check 'with a file in use in the old folder the rest of it goes, and the next install still knows whose it is' ((Test-KitFolder $old) -and -not (Test-Path -LiteralPath (Join-Path $old 'server')) -and
+            @(Get-EarlierKitFolders $new) -contains $old -and (Get-EarlierLeftNote).Contains($old)) "$said [$(@(Get-MovedFrom) -join '|')]"
+        Invoke-Move $old $new
+        Check 'and takes the last of it away' (-not (Test-Path -LiteralPath $old) -and @(Get-MovedFrom).Count -eq 0) $said
+    }
     Remove-KitTree $new
 
     # ---- A new install inside the old one, and an old one in a game's folder ------------------------------------------
@@ -443,7 +464,34 @@ try {
     Check 'and it moves with the next one' ((Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and (Test-Path -LiteralPath (Join-Path $new 'venv\.kafka-ok')) -and -not (Test-Path -LiteralPath $old)) $said
     Remove-KitTree $new
 
-    # ---- An old folder that others can change, with other programs' folders in it: it cannot be locked -------------------
+    if ($Engine -eq 'rust') {   # (install.ps1 forgets the outer one)
+        # Two earlier installs, one inside the other, as 0.13.4 and 0.13.5 could make them, and the move of the first stops
+        $user = "$env:USERDOMAIN\$env:USERNAME"
+        foreach ($folder in $chosen, $inside) { New-Kit $folder }
+        Write-Stub (Join-Path $chosen 'refs\mine.wav') 'my clip'
+        Write-Stub (Join-Path $inside 'refs\second.wav') 'my second clip'
+        Write-Stub (Join-Path $new 'kit-version.txt') 'kit-v0.13.5'
+        Reset-Known $inside
+        $env:KAFKA_APP_TEST_STOP_MOVE = '1'
+        try { [void](Remove-EarlierKits -InstallDir $new -User $user -MoveFrom @(Get-EarlierKitFolders $new)) } catch { }
+        Remove-Item Env:KAFKA_APP_TEST_STOP_MOVE
+        $known = @(Get-EarlierKitFolders $new)
+        Check 'two earlier installs, and the move of the first stops: the next install finds both' (($known -join '|') -ieq "$inside|$chosen") ($known -join '|')
+        [void](Remove-EarlierKits -InstallDir $new -User $user -MoveFrom $known)
+        Check 'and everything in both moves' ((Get-Text (Join-Path $new 'refs\mine.wav')) -eq 'my clip' -and (Get-Text (Join-Path $new 'refs\second.wav')) -eq 'my second clip' -and
+            -not (Test-Path -LiteralPath $chosen) -and @(Get-MovedFrom).Count -eq 0) (@(Get-MovedFrom) -join '|')
+        Remove-KitTree $new
+    }
+
+    # ---- An old folder that others can change ----------------------------------------------------------------------------
+    New-Kit $from
+    Write-Stub (Join-Path $from 'My notes.txt') 'my notes'
+    Reset-Known $from
+    Invoke-Move $from $to
+    Check "one that stays for a file of the player's is locked by now, and they are told" ((Get-Text (Join-Path $from 'My notes.txt')) -eq 'my notes' -and (Test-AdminOnlyAcl $from) -and
+        $said.Contains("$from now has Program Files' permissions") -and ($Engine -eq 'ps' -or $said -match 'you need administrator rights')) $said
+    Remove-KitTree $from
+    # With other programs' folders in it, it cannot be locked
     Remove-KitTree $to
     New-Kit $from
     Add-Mine $from
@@ -571,6 +619,13 @@ try {
             $said -match "Mixed Game stays, because this in it is, or may be, yours or another program's" -and $said -match "`n    Game\.exe" -and
             $said -match 'KafkaTTS stays, because this in it may be yours' -and $said -match "`n    refs\\mine\.wav") "exit $($r.Code): $($left -join '|') $said $($r.Error)"
         Check 'and leaves no settings behind' (-not (Test-Path -LiteralPath $SettingsKey))
+        foreach ($folder in $new, $chosen) { if (Test-Path -LiteralPath $folder) { Remove-KitTree $folder }; New-Kit $folder }
+        Reset-Known $new
+        Set-MovedFrom $chosen $true
+        $held = [IO.File]::Open((Join-Path $chosen 'venv\Scripts\python.exe'), 'Open', 'Read', 'None')
+        try { $r = Invoke-RustExe @('--uninstall', '--yes') } finally { $held.Dispose() }
+        Check 'with a file in use in an earlier one the next install looks into that again, and does not go there' ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $new) -and (Test-KitFolder $chosen) -and
+            -not (Get-RegValue $SettingsKey 'InstallDir') -and @(Get-EarlierKitFolders $new) -contains $chosen) "exit $($r.Code): $($r.Lines -join "`n") [$(Get-RegValue $SettingsKey 'InstallDir')] [$(@(Get-MovedFrom) -join '|')]"
     }
 } finally {
     if ($substDrive) { Invoke-Quiet { & $substExe $substDrive /D } | Out-Null }
