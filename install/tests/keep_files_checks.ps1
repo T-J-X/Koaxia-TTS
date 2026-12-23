@@ -503,6 +503,10 @@ try {
         [void](Remove-EarlierKits -InstallDir $new -User $user -MoveFrom $known)
         Check 'and everything in both moves' ((Get-Text (Join-Path $new 'refs\mine.wav')) -eq 'my clip' -and (Get-Text (Join-Path $new 'refs\second.wav')) -eq 'my second clip' -and
             -not (Test-Path -LiteralPath $chosen) -and @(Get-MovedFrom).Count -eq 0) (@(Get-MovedFrom) -join '|')
+        Set-MovedFrom $chosen $true
+        [void](Remove-EarlierKits -InstallDir $new -User $user -MoveFrom @())
+        Check 'an earlier folder that is not there stays known: another disk may have its letter today' (@(Get-MovedFrom) -contains $chosen) (@(Get-MovedFrom) -join '|')
+        Set-MovedFrom $chosen $false
         Remove-KitTree $new
     }
 

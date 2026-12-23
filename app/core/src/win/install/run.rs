@@ -345,6 +345,9 @@ fn prepare(o: &InstallOptions) -> Result<Plan, Stopped> {
     }
     check_bridge(kit)?;
     check_install_dir(install_dir, &kit_s, &plan.earlier)?;
+    if let Some(why) = own_model_in_the_way(Path::new(install_dir), o) {
+        return Err(why.into());
+    }
     if o.skip_python
         && let Some(why) = kept_python_problem(&plan)
     {
@@ -570,6 +573,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             let _ = steps::register_tray_task(user, exe);
         }
     }
+    let python_comes = !o.skip_python && o.python.is_none() && kit.join(r"python\python.exe").is_file();
     e(steps::clean(
         install_dir,
         user,
@@ -577,6 +581,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         &task_dirs,
         &pins,
         entry.as_deref(),
+        python_comes,
     ))?;
     // A checkpoint or reference clip given inside a folder that just moved is followed to where it is now
     let follow = |p: &str| -> String {
@@ -709,7 +714,6 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     let venv = dir.join("venv");
     let venv_python = venv.join(r"Scripts\python.exe");
     let venv_pythonw = venv.join(r"Scripts\pythonw.exe");
-    let kit_python = kit.join(r"python\python.exe");
     let kit_wheels = kit.join("wheels");
     let offline = has_torch_wheel(&kit_wheels) && !o.standard;
     let marker = venv.join(".kafka-ok");
@@ -750,8 +754,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         // The kit's Python is whole before it has its name, and the one that is there stays until then. (The next install may
         // have an earlier folder's environment go on with what is here by that name)
         let (private, coming) = (dir.join("python"), dir.join(format!("python{}", ours::COPYING)));
-        let comes = o.python.is_none() && kit_python.is_file();
-        if comes {
+        if python_comes {
             console::line(&format!("copying the kit's Python to {}", private.display()));
             e(sys::remove_tree(&coming))?;
             e(sys::copy_tree_files(&kit.join("python"), &coming))?;
@@ -762,7 +765,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         let finished = marker.is_file();
         let _ = std::fs::remove_file(&marker);
         let mut py: Option<PathBuf> = o.python.clone().map(PathBuf::from);
-        if comes {
+        if python_comes {
             if private.exists() && their_python {
                 let why = "it may be another program's, and this kit brings a Python by that name";
                 e(steps::set_aside(&private, &dir, why))?;
@@ -906,7 +909,10 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         }
     }
     if is_repo {
-        let rel = format!(r"models\{}", checkpoint.replace('/', "--"));
+        if let Some(why) = own_model_in_the_way(&dir, o) {
+            return Err(why.into()); // (it came with an earlier folder)
+        }
+        let rel = model_place(&checkpoint);
         let (model_dir, bundled) = (ours::under(&dir, &rel), ours::under(kit, &rel));
         let half = rel.eq_ignore_ascii_case(ours::KIT_MODEL) && ours::half_model(&dir);
         let whole = !half && checkpoint_problem(&model_dir, &o.speaker).is_none();
@@ -918,13 +924,6 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         // Weights that no kit brought are the player's, also when something else that a voice needs is missing
         let own = !installed && ours::own_model(&dir, &rel);
         let kept = own && steps::stays_behind_a_link(&model_dir);
-        if kept && !whole {
-            return Err(format!(
-                "the voice model in {} is no whole one for this voice. Move it away, then run the install again",
-                model_dir.display()
-            )
-            .into());
-        }
         if own && !kept {
             let why = "it is not the kit's own, which goes there now";
             e(steps::set_aside(&model_dir, &dir, why))?;
@@ -1427,6 +1426,29 @@ fn check_gpu() -> R<()> {
         }
     }
     Ok(())
+}
+
+/// Where a voice model of Hugging Face's is, by its path in an install folder.
+fn model_place(repo: &str) -> String {
+    format!(r"models\{}", repo.replace('/', "--"))
+}
+
+/// Why the voice model in an install folder stops the install: it is the player's own and lacks something this voice needs, and
+/// it is behind a link, so it cannot be set aside for the kit's.
+fn own_model_in_the_way(dir: &Path, o: &InstallOptions) -> Option<String> {
+    let repo = o.checkpoint.as_deref().unwrap_or(BASE_MODEL);
+    let rel = model_place(repo);
+    let model = ours::under(dir, &rel);
+    let stops = rules::is_repo_id(repo)
+        && checkpoint_problem(&model, &o.speaker).is_some()
+        && !sys::no_link_on_way(&model)
+        && ours::own_model(dir, &rel);
+    stops.then(|| {
+        format!(
+            "the voice model in {} is no whole one for this voice. Move it away, then run the install again",
+            model.display()
+        )
+    })
 }
 
 fn checkpoint_problem(folder: &Path, speaker: &str) -> Option<String> {
@@ -2002,4 +2024,43 @@ pub fn set_aside(exe: &Path) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::win::install::sys::tests::junction;
+
+    /// A voice model of the player's that lacks something and is behind a link is asked for before anything changes. One that can
+    /// be set aside stops nothing, nor does a whole one, nor what is left of the kit's.
+    #[test]
+    fn only_a_model_that_can_go_nowhere_stops_the_install() {
+        let root = sys::long_path(&std::env::temp_dir()).join(format!("kafka-own-model-{}", std::process::id()));
+        let _ = sys::remove_tree(&root);
+        let (plain, linked, far) = (root.join("plain"), root.join("linked"), root.join("far"));
+        let write = |models: &Path, file: &str, text: &str| {
+            let to = models.join("Qwen--Qwen3-TTS-12Hz-1.7B-Base").join(file);
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::write(to, text).unwrap();
+        };
+        let whole = r#"{"tts_model_type":"base"}"#;
+        for models in [&plain.join("models"), &far] {
+            write(models, "model.safetensors", "mine");
+            write(models, "config.json", whole);
+        }
+        std::fs::create_dir_all(&linked).unwrap();
+        if junction(&linked.join("models"), &far) {
+            let o = InstallOptions::default();
+            let why = own_model_in_the_way(&linked, &o).expect("it has no speech_tokenizer");
+            assert!(why.contains(&linked.display().to_string()), "{why}");
+            assert_eq!(own_model_in_the_way(&plain, &o), None);
+            write(&far, r"speech_tokenizer\config.json", "{}");
+            assert_eq!(own_model_in_the_way(&linked, &o), None);
+            write(&far, "config.json", "");
+            assert!(own_model_in_the_way(&linked, &o).is_some());
+            write(&far, "model.safetensors", "the kit's");
+            assert_eq!(own_model_in_the_way(&linked, &o), None);
+        }
+        sys::remove_tree(&root).unwrap();
+    }
 }

@@ -116,11 +116,13 @@ install folder is the player's or another program's:
 - **The kit's files going in.** A clip, Piper voice or model of the player's in the place where the kit's goes is moved
   to `set aside\` in the same folder first (`steps::copy_voice_file`, `steps::set_aside`), a model also when something
   is missing that a voice needs, or when it is saved in parts (`ours::own_model`). Behind a link it stays, and the kit's
-  does not go there. A `pyvenv.cfg` right in the folder goes there too: the Python in there would follow it to another
-  one. So does a file by the name of one of the kit's folders (`models`, say), and a `python\` that may be another
-  program's: other things are in the folder, and the kit's environment was not made from it (`ours::their_python`).
+  does not go there; when it lacks something, the install stops for it before anything changes
+  (`run::own_model_in_the_way`). A `pyvenv.cfg` right in the folder goes there too: the Python in there would follow it
+  to another one. So does a file by the name of one of the kit's folders (`models`, say), and a `python\` that may be
+  another program's: other things are in the folder, and the kit's environment was not made from it
+  (`ours::their_python`).
 - **The old kit's code** goes by name. Other files in `server\`, such as a copy of the lexicon, stay
-  (`steps::remove_kit_code`).
+  (`steps::remove_kit_code`). An environment that is not kept goes after its `python\`, whose owner it names.
 - **A folder others could change** is locked, and code in it that is not the kit's goes to `set aside\`, where nothing runs
   it (`steps::clear_open_code`). So does a file with a second name elsewhere on the disk (a hard link, by which others could
   still change it), with the voice model or the voice engine it belongs to (`steps::set_second_names_aside`).
@@ -130,10 +132,10 @@ install folder is the player's or another program's:
   it is named, and HKLM `MovedFrom` has the next install look into the folder again (`steps::moved_from`), also after a
   move that was stopped half way. Two copies are compared by what is in them (`folder::lost_with`), and one that is, or
   is reached through, a link is none; nor is a folder one of a link, which may be all that leads to the player's voices.
-  An install on a drive that is not plugged in is remembered in the same way (`steps::save_install_elsewhere`). Of
-  several earlier folders each is remembered before the first one moves. A Python environment stays with its Python when
-  something in that is in use: without it, it would be thrown away, and a fast update brings no other. The next try
-  moves both.
+  An install on a drive that is not plugged in is remembered in the same way (`steps::save_install_elsewhere`), and a
+  folder that is not there stays known: another disk may have its letter today. Of several earlier folders each is
+  remembered before the first one moves. A Python environment stays with its Python when something in that is in use:
+  without it, it would be thrown away, and a fast update brings no other. The next try moves both.
 - **What is left of an earlier folder** then goes, and last of it the uninstaller and what tells that the folder is the
   kit's (`ours::LAST`: with the bridge DLL and `kit-version.txt`). With a file in there in use they stay too, so the
   next install knows the folder and takes the rest away. A folder that was locked on the way and stays for something of
@@ -142,11 +144,11 @@ install folder is the player's or another program's:
   the installer names one. What else is in `models\`, `piper\`, `refs\` and `server\` may be the game's: it stays, and is
   named.
 - **An uninstall** takes the folder away whole only when nothing in it is the player's (`ours::players_things`: lexicon
-  edits, voice engines, clips, Piper voices and models of their own, any other file). Else only the kit's own goes
-  (`steps::remove_kit_parts`), and what stays is named. In an earlier folder that an update left, the voice models stay
-  whatever their names: they may be why it was left. When a file in use keeps this install's folder, HKLM `InstallDir` still
-  names it; an earlier one goes back into `MovedFrom`. Neither passes for a whole kit. An install on a drive that is not
-  there is named.
+  edits, voice engines, clips, Piper voices and models of their own, weights of their own beside the kit's voice model,
+  any other file). Else only the kit's own goes (`steps::remove_kit_parts`), and what stays is named. In an earlier
+  folder that an update left, the voice models stay whatever their names: they may be why it was left. When a file in
+  use keeps this install's folder, HKLM `InstallDir` still names it; an earlier one goes back into `MovedFrom`. Neither
+  passes for a whole kit. An install on a drive that is not there is named.
 - **Shortcuts and start.** The player's own shortcuts on a desktop stay, and lead to the app where it is now
   (`steps::update_desktop_shortcuts`). The app starts with Windows after an update when it did before
   (`steps::start_with_windows`, HKLM `StartWithWindows` while the installer has the logon task taken away).
