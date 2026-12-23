@@ -180,13 +180,20 @@ pub fn shortcut_folders(user: &str) -> Vec<PathBuf> {
     out
 }
 
-/// `Remove-KitShortcuts`: every shortcut any kit made, by name, then the kit's Start menu folders (new and old)
-/// when nothing else is in them. Returns how many went.
-pub fn remove_kit_shortcuts(user: &str) -> usize {
+/// `Remove-KitShortcuts`: every shortcut any kit made, by name, but `keep` (the app's new Start menu entry), then the
+/// kit's Start menu folders (new and old) when nothing else is in them. Returns how many went.
+pub fn remove_kit_shortcuts(user: &str, keep: Option<&Path>) -> usize {
+    let keep = keep.map(|k| k.display().to_string());
     let mut removed = 0;
     for f in shortcut_folders(user) {
         for name in KIT_SHORTCUTS {
             let lnk = f.join(name);
+            if keep
+                .as_deref()
+                .is_some_and(|k| folder::same_dir(k, &lnk.display().to_string()))
+            {
+                continue;
+            }
             match sys::remove_user_file(&lnk) {
                 Ok(true) => removed += 1,
                 Ok(false) => {}
@@ -381,7 +388,10 @@ pub fn folder_facts(full: &str) -> FolderFacts {
     let mut f = FolderFacts {
         link_on_way: !sys::no_link_on_way(p),
         in_program_files: in_pf,
-        registered: registered_dir().is_some_and(|r| folder::same_dir(&r, full)),
+        known: registered_dir()
+            .into_iter()
+            .chain([folder::resolve_install_dir(None, None, &sys::program_files())])
+            .any(|d| folder::same_dir(&d, full)),
         remote: sys::is_remote(full),
         open_parent: sys::open_parent(full),
         drive_format: sys::drive_format(full),
@@ -432,8 +442,8 @@ fn lock_unfinished(full: &str) -> bool {
 /// ([`sys::pin_dir`]) while the returned value lives: nobody can put another in its place, nor rename a folder above it,
 /// so what the checks said about it stays true while the installer works in it. When it had to be changed, anyone could
 /// have changed what is in it: its `venv\` and `python\` go (the PowerShell kept `python\`, a deferred item of the
-/// 0.13.1 review), links in it go as links, and engines added by hand are turned off. Nothing else in it is deleted
-/// before this has run.
+/// 0.13.1 review), links in it go as links, code goes whatever its name ([`remove_open_code`]), and engines added by hand
+/// are turned off. Nothing else in it is deleted before this has run.
 pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::Held>)> {
     let refuse = || match install_folder_problem(full) {
         Some(problem) => Err(io::Error::other(format!("{full} {problem}"))),
@@ -453,6 +463,9 @@ pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::
     let pin = sys::pin_dir(p)?;
     // Asked again now that it cannot be another folder any more
     refuse()?;
+    if made {
+        sys::delete_value(sys::HKLM, SETTINGS_KEY, &locking(full))?; // of an earlier folder by this name
+    }
     if code_is_kept(full) {
         let what = match (made, sys::admin_only_acl(p)) {
             (_, false) => Protected::ProgramFiles,
@@ -463,31 +476,63 @@ pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::
     }
     crate::win::settings::write_dword(sys::HKLM, SETTINGS_KEY, &locking(full), 1)?;
     sys::set_admin_only(p)?;
+    if kit_folder(p) {
+        mark_unfinished(p)?; // its Python goes now
+    }
     for d in ["venv", "python"] {
         let sub = p.join(d);
         if sub.exists() {
             sys::remove_tree(&sub)?;
         }
     }
-    // What is in it already: owned by administrators, then the folder's permissions (/L: a link is changed, not
-    // followed). Only then are links looked for: nobody else can make one any more.
+    // A link in it goes as a link: before icacls, which could follow one and change what it points at, and again after,
+    // when nobody else can make one any more
+    let unlink = || {
+        for link in sys::links_inside(p, &[]) {
+            let l = Path::new(&link);
+            if sys::is_link(l) {
+                console::warn(&format!(
+                    "removing {link}: a link made while anyone could change the folder"
+                ));
+                let _ = sys::remove_tree(l);
+            }
+        }
+    };
+    unlink();
+    // What is in it already: owned by administrators, then the folder's permissions
     let icacls = sys::system32("icacls.exe");
     let _ = python::capture(&icacls, &[full, "/setowner", "*S-1-5-32-544", "/T", "/C", "/L", "/Q"]);
     if std::fs::read_dir(p).is_ok_and(|mut d| d.next().is_some()) {
         let _ = python::capture(&icacls, &[&format!(r"{full}\*"), "/reset", "/T", "/C", "/L", "/Q"]);
     }
-    for link in sys::links_inside(p, &[]) {
-        console::warn(&format!(
-            "removing {link}: a link made while anyone could change the folder"
-        ));
-        let l = Path::new(&link);
-        if std::fs::remove_dir(l).is_err() {
-            let _ = std::fs::remove_file(l);
-        }
-    }
+    unlink();
+    remove_open_code(p)?;
     turn_off_engines(p)?; // last, when nobody else can turn one on again
     sys::delete_value(sys::HKLM, SETTINGS_KEY, &locking(full))?;
     Ok((Protected::Changed, Some(pin)))
+}
+
+/// From here on no whole kit is in the folder: whatever stops the install leaves this, and the app offers the update again
+/// (`version::UNFINISHED`). Put in the old one's place, never written through a link others may have left there.
+pub fn mark_unfinished(install_dir: &Path) -> io::Result<()> {
+    let version = install_dir.join("kit-version.txt");
+    let new = install_dir.join("kit-version.txt.new");
+    sys::remove_tree(&new)?;
+    std::fs::write(&new, format!("{}\r\n", crate::version::UNFINISHED))?;
+    sys::replace_file(&new, &version)
+}
+
+/// Code in a folder anyone could change until now: beside the app, and beside the server (which imports from its own
+/// folder first). The kit's own is copied again.
+fn remove_open_code(p: &Path) -> io::Result<()> {
+    let beside_app = entries(p)
+        .filter(|e| !e.file_type().is_ok_and(|t| t.is_dir()) && folder::open_code(&e.file_name().to_string_lossy()));
+    let server = p.join("server");
+    let beside_server = entries(&server).filter(|e| !folder::kept_in_server(&e.file_name().to_string_lossy()));
+    for found in beside_app.chain(beside_server) {
+        sys::remove_tree(&found.path())?;
+    }
+    Ok(())
 }
 
 // ---- Voice engines added by hand ----------------------------------------------------------------------
@@ -597,6 +642,8 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)]) -> io::Result<(
             r"{full} is a drive's root: install Kafka into a folder of its own (for example {full}\{INSTALL_DIR_NAME})"
         )));
     }
+    // First: with it, a line spoken by any program starts the server from what goes below
+    let _ = std::fs::remove_file(p.join("start-server.cmd"));
     let server = p.join("server");
     let kit_here = p.join("kafka_sapi.dll").is_file()
         || p.join("kit-version.txt").is_file()
@@ -619,7 +666,11 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)]) -> io::Result<(
             marked = false;
         }
         if !marked {
-            console::warn(&format!("leaving {}: it does not look like the kit's", path.display()));
+            // (a server\ that has only the player's own things left is no news)
+            let only_yours = |e: std::fs::DirEntry| folder::kept_in_server(&e.file_name().to_string_lossy());
+            if dir != "server" || !entries(&path).all(only_yours) {
+                console::warn(&format!("leaving {}: it does not look like the kit's", path.display()));
+            }
             continue;
         }
         if dir == "venv" && python::kept_venv(&path, pins) {
@@ -628,14 +679,9 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)]) -> io::Result<(
         }
         if dir == "server" {
             for child in std::fs::read_dir(&path)?.flatten() {
-                let name = child.file_name().to_string_lossy().to_string();
-                if ["lexicon.txt", "lexicon.default.txt", "engines"]
-                    .iter()
-                    .any(|kept| name.eq_ignore_ascii_case(kept))
-                {
-                    continue;
+                if !folder::kept_in_server(&child.file_name().to_string_lossy()) {
+                    sys::remove_tree(&child.path())?;
                 }
-                sys::remove_tree(&child.path())?;
             }
             let yours = engines(p);
             let names: Vec<String> = yours.kept.into_iter().chain(yours.off).collect();
@@ -652,7 +698,6 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)]) -> io::Result<(
             console::line(&format!("removed {}", path.display()));
         }
     }
-    let _ = std::fs::remove_file(p.join("start-server.cmd"));
     for old in LEGACY_APP_EXES {
         let exe = p.join(old);
         if exe.is_file() && !p.join(APP_EXE).exists() && std::fs::rename(&exe, p.join(APP_EXE)).is_ok() {
@@ -691,10 +736,33 @@ fn item_linked(p: &Path) -> bool {
     sys::is_link(p) || (p.is_dir() && !sys::links_inside(p, &[]).is_empty())
 }
 
+/// `Copy-FolderWhole`: a folder copied to another drive with everything in it, or an error (the caller deletes `from`
+/// next). robocopy's exit code alone does not say so: one that is ended part way (Task Manager) gives 1, as a finished copy
+/// does, and the file it was at has its whole size already. So it runs twice, and only a second run that found nothing left
+/// to copy (0) counts. `/XJ`: a junction made meanwhile is left out, and then missed below.
+fn copy_whole(from: &Path, to: &Path) -> io::Result<()> {
+    let (src, dst) = (from.display().to_string(), to.display().to_string());
+    let how = "/E /XJ /COPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP";
+    let args: Vec<&str> = [src.as_str(), dst.as_str()].into_iter().chain(how.split(' ')).collect();
+    let mut code = 0;
+    for _ in 0..2 {
+        code = python::capture(&sys::system32("robocopy.exe"), &args).0;
+        if !(0..8).contains(&code) {
+            return Err(io::Error::other(format!(
+                "robocopy stopped (exit code {code}): is the disk full?"
+            )));
+        }
+    }
+    if code != 0 || sys::tree_sizes(from) != sys::tree_sizes(to) {
+        return Err(io::Error::other("the copy was stopped part way"));
+    }
+    Ok(())
+}
+
 /// `Move-KitItem`: one file or folder of an earlier install into this one: renamed on the same drive (a link moves as
-/// a link, never followed). To another drive it is copied under another name first (robocopy, junctions left out) and
-/// gets its own only when all of it is there, then the old one goes: a move cut short (a full disk, the PC switched off)
-/// leaves the old one whole, and nothing that passes for the new one. Never throws: false when it did not move.
+/// a link, never followed). To another drive it is copied under another name first ([`copy_whole`]) and gets its own only
+/// when all of it is there, then the old one goes: a move cut short (a full disk, the PC switched off) leaves the old one
+/// whole, and nothing that passes for the new one. Never throws: false when it did not move.
 fn move_item(item: &Path, target: &Path) -> bool {
     let r = (|| -> io::Result<()> {
         if let Some(parent) = target.parent() {
@@ -708,35 +776,31 @@ fn move_item(item: &Path, target: &Path) -> bool {
                 "it is, or holds, a link to another folder, which cannot go to another drive",
             ));
         }
-        let part = PathBuf::from(format!("{}.moving", target.display()));
+        // An engine where no server looks for one: half of it there would be started
+        let engines = target.parent().filter(|p| p.ends_with(folder::ENGINES));
+        let aside = engines.map(|e| e.with_file_name("engines-copying"));
+        let part = match (&aside, target.file_name()) {
+            (Some(aside), Some(name)) => aside.join(name),
+            _ => PathBuf::from(format!("{}.copying", target.display())),
+        };
+        if let Some(aside) = &aside {
+            std::fs::create_dir_all(aside)?;
+        }
         sys::remove_tree(&part)?;
         if item.is_dir() {
-            let (src, dst) = (item.display().to_string(), part.display().to_string());
-            let args = [
-                "/E",
-                "/XJ",
-                "/COPY:DAT",
-                "/R:1",
-                "/W:1",
-                "/NFL",
-                "/NDL",
-                "/NJH",
-                "/NJS",
-                "/NP",
-            ];
-            let all: Vec<&str> = [src.as_str(), dst.as_str()].into_iter().chain(args).collect();
-            let (code, _) = python::capture(&sys::system32("robocopy.exe"), &all);
-            if !(0..8).contains(&code) || sys::tree_sizes(item) != sys::tree_sizes(&part) {
+            if let Err(why) = copy_whole(item, &part) {
                 let _ = sys::remove_tree(&part);
-                return Err(io::Error::other(format!(
-                    "robocopy stopped (exit code {code}): is the disk full?"
-                )));
+                return Err(why);
             }
         } else {
             sys::copy_file(item, &part)?;
         }
         std::fs::rename(&part, target)?;
-        sys::remove_tree(item)
+        if let Some(aside) = &aside {
+            let _ = std::fs::remove_dir(aside); // (only when it is empty)
+        }
+        let _ = sys::remove_tree(item); // what is in use there stays until the old folder goes
+        Ok(())
     })();
     match r {
         Ok(()) => true,
@@ -751,6 +815,17 @@ fn move_item(item: &Path, target: &Path) -> bool {
     }
 }
 
+/// The new folder has this item of an earlier one too: what of the player's would be lost with the old one all the same (a
+/// model an earlier update moved in part, a clip of theirs, lexicon edits). The kit's code does not count.
+fn lost_with_old(rel: &str, from: &Path, to: &Path) -> Option<PathBuf> {
+    let old = from.join(rel);
+    let folder = rel.starts_with(r"models\") || rel == "piper" || rel == "refs";
+    if folder && old.is_dir() {
+        return folder::lost_with(&old, &to.join(rel), &sys::is_link);
+    }
+    (rel == r"server\lexicon.txt" && folder::lexicon_lost(from, to)).then_some(old)
+}
+
 fn same_drive(a: &Path, b: &Path) -> bool {
     let root = |p: &Path| folder::path_root(&p.display().to_string());
     root(a).eq_ignore_ascii_case(&root(b))
@@ -759,7 +834,9 @@ fn same_drive(a: &Path, b: &Path) -> bool {
 /// Whether only administrators could have changed an earlier kit's folder: then its code moves too, and what is in it
 /// cannot be swapped while it moves.
 pub fn trusted_folder(full: &str) -> bool {
-    !lock_unfinished(full) && sys::only_admins_change(Path::new(full)) && sys::open_parent(full).is_none()
+    !lock_unfinished(full)
+        && sys::only_admins_change(Path::new(full))
+        && (in_program_files(full) || sys::open_parent(full).is_none())
 }
 
 /// The Koaxia rename's migration (`Move-EarlierKitFolder`): an earlier install folder (the registered one, or
@@ -872,6 +949,8 @@ pub fn move_earlier_folder(from: &str, to: &str) -> bool {
                     ));
                     engine_stays(&item);
                     not_moved.push(item.display().to_string());
+                } else if let Some(lost) = lost_with_old(&rel, &sp, &dp) {
+                    not_moved.push(lost.display().to_string());
                 }
                 continue;
             }
@@ -987,7 +1066,7 @@ pub fn remove_earlier_kits(
     let app_was_open = procs::stop_app();
     stop_all()?;
     let task_dirs = take_over(install_dir, earlier)?;
-    clean(install_dir, user, earlier, &task_dirs, pins)?;
+    clean(install_dir, user, earlier, &task_dirs, pins, None)?;
     Ok(app_was_open)
 }
 
@@ -1019,16 +1098,17 @@ pub fn take_over(install_dir: &str, earlier: &[String]) -> io::Result<Vec<String
     Ok(task_dirs)
 }
 
-/// Its second step: every kit shortcut, the quit flag and the restarts record go, then the earlier kits' code in the
-/// install folder.
+/// Its second step: every kit shortcut but `entry` (the new app's, in the Start menu already), the quit flag and the
+/// restarts record go, then the earlier kits' code in the install folder.
 pub fn clean(
     install_dir: &str,
     user: &str,
     earlier: &[String],
     task_dirs: &[String],
     pins: &[(&str, &str)],
+    entry: Option<&Path>,
 ) -> io::Result<()> {
-    let shortcuts = remove_kit_shortcuts(user);
+    let shortcuts = remove_kit_shortcuts(user, entry);
     if shortcuts > 0 {
         console::line(&format!("removed {shortcuts} shortcut(s) of earlier kits"));
     }
@@ -1071,6 +1151,7 @@ pub fn install_app_exe(kit: &Path, install_dir: &Path) -> io::Result<Option<Path
         io::Error::new(e.kind(), format!("cannot replace {} (is Koaxia TTS still open? Quit it from its tray icon and run the install again): {e}", to.display()))
     })?;
     strip_zone(&to);
+    let _ = sys::flush_file(&to); // after a power cut it is the one there is to open
     Ok(Some(to))
 }
 
@@ -1084,4 +1165,185 @@ pub fn strip_zone(path: &Path) {
 /// Speaks a line in the console's colours for the outcome of a step (Write-Host -ForegroundColor).
 pub fn note(ok: bool, text: &str) {
     console::say(if ok { Tone::Green } else { Tone::Yellow }, &format!("  {text}"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Protect-InstallFolder` once the folder is locked: what others may have put there is gone, what is the player's is
+    /// not, and WoW keeps its voice.
+    #[test]
+    fn code_others_left_goes_and_what_is_the_players_stays() {
+        let dir = std::env::temp_dir().join(format!("kafka-open-code-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let stays = [
+            r"kafka_sapi.dll",
+            r"kit-version.txt",
+            r"models\one\weights.bin",
+            r"models\one\tool.py",
+            r"server\engines\mine\backend.py",
+            r"server\engines\mine\engine.json",
+            r"server\lexicon.txt",
+        ];
+        let goes = [
+            r"Koaxia TTS.exe",
+            r"version.dll",
+            r"doctor.ps1",
+            r"server\argparse.py",
+            r"server\kafka_server.py",
+            r"server\kafkatts\httpd.py",
+            r"server\notes.txt",
+        ];
+        for file in stays.iter().chain(&goes) {
+            let file = dir.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "x").unwrap();
+        }
+        remove_open_code(&dir).unwrap();
+        for file in stays {
+            assert!(dir.join(file).is_file(), "{file} is gone");
+        }
+        for file in goes {
+            assert!(!dir.join(file).exists(), "{file} is still there");
+        }
+        assert!(!dir.join(r"server\kafkatts").exists());
+        remove_open_code(&dir.join("nothing here")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The move to another drive deletes what it copied. Ended part way, robocopy says what it says after a whole copy.
+    #[test]
+    fn a_copy_that_was_ended_part_way_does_not_count() {
+        use crate::win::process;
+        use std::io::Write as _;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let root = std::env::temp_dir().join(format!("kafka-copy-whole-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (from, to) = (root.join("from"), root.join("to"));
+        let weights = r"sub\weights.bin";
+        std::fs::create_dir_all(from.join("sub")).unwrap();
+        std::fs::write(from.join("config.json"), "{}").unwrap();
+        // 512 MB, not zeros: long enough on its way to be ended in the middle
+        let mut x = 7u32;
+        let mut some = || {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            x.to_le_bytes()
+        };
+        let block: Vec<u8> = (0..(4 << 20)).flat_map(|_| some()).collect();
+        let mut file = std::fs::File::create(from.join(weights)).unwrap();
+        for _ in 0..32 {
+            file.write_all(&block).unwrap();
+        }
+        drop(file);
+        // Too fast for that once: again
+        let ended = (0..5).any(|_| {
+            let _ = std::fs::remove_dir_all(&to);
+            let done = AtomicBool::new(false);
+            std::thread::scope(|s| {
+                let ender = s.spawn(|| {
+                    while !done.load(Ordering::Relaxed) {
+                        let copying = to.join(weights).exists();
+                        let robocopy = |p: &process::ProcessEntry| p.name.eq_ignore_ascii_case("robocopy.exe");
+                        if copying && let Some(p) = process::list().into_iter().find(robocopy) {
+                            return process::terminate(p.pid);
+                        }
+                    }
+                    false
+                });
+                let said = copy_whole(&from, &to);
+                done.store(true, Ordering::Relaxed);
+                let ended = ender.join().unwrap();
+                assert!(
+                    !ended || said.is_err(),
+                    "robocopy was ended, and its copy counts as whole"
+                );
+                ended
+            })
+        });
+        assert!(ended, "robocopy was never ended part way");
+        let _ = std::fs::remove_dir_all(&to);
+        copy_whole(&from, &to).unwrap();
+        assert!(std::fs::read(from.join(weights)).unwrap() == std::fs::read(to.join(weights)).unwrap());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn what_goes_to_another_drive_is_whole_there_and_gone_here() {
+        let root = std::env::temp_dir().join(format!("kafka-other-drive-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (old, new) = (root.join("old"), root.join("new"));
+        let files = [
+            r"server\engines\mine\engine.json",
+            r"server\engines\mine\deps\pkg\a.py",
+            r"models\m\sub\weights.bin",
+            r"server\lexicon.txt",
+        ];
+        for file in files {
+            std::fs::create_dir_all(old.join(file).parent().unwrap()).unwrap();
+            std::fs::write(old.join(file), file).unwrap();
+        }
+        std::fs::create_dir_all(&new).unwrap();
+        // A letter that stands for a folder is another drive to every program
+        let subst = |args: &[&str]| {
+            std::process::Command::new(sys::system32("subst.exe"))
+                .args(args)
+                .status()
+                .is_ok_and(|s| s.success())
+        };
+        let letter = ('G'..='Z')
+            .rev()
+            .map(|c| format!("{c}:"))
+            .find(|d| {
+                let there = || Path::new(&format!(r"{d}\")).exists();
+                !there() && subst(&[d, &new.display().to_string()]) && there()
+            })
+            .expect("a free drive letter");
+        let there = PathBuf::from(format!(r"{letter}\"));
+        let items = [r"server\engines\mine", r"models\m", r"server\lexicon.txt"];
+        let moved = items.map(|item| move_item(&old.join(item), &there.join(item)));
+        let whole = files.map(|file| std::fs::read_to_string(there.join(file)).unwrap_or_default() == file);
+        subst(&[&letter, "/d"]);
+        assert_eq!((moved, whole), ([true; 3], [true; 4]));
+        assert!(items.iter().all(|item| !old.join(item).exists()));
+        let names = |dir: &str| names_in(&new.join(dir)).collect::<Vec<_>>();
+        assert_eq!(names("models"), ["m"]);
+        assert_eq!(names(r"server\engines"), ["mine"]);
+        assert!(!names("server").contains(&"engines-copying".to_string()));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_old_folder_stays_for_what_only_it_has() {
+        let root = std::env::temp_dir().join(format!("kafka-lost-with-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (old, new) = (root.join("old"), root.join("new"));
+        let put = |file: PathBuf, text: &str| {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        for dir in [&old, &new] {
+            put(dir.join(r"models\m\weights.bin"), "whole");
+            put(dir.join(r"refs\kafka_ref_clean.wav"), "the kit's");
+            put(dir.join(r"python\python.exe"), "the kit's");
+            put(dir.join(r"server\lexicon.txt"), "mine");
+        }
+        let items = [r"models\m", "refs", "python", r"server\lexicon.txt"];
+        let lost = |rel: &str| lost_with_old(rel, &old, &new);
+        assert_eq!(items.map(lost), [None, None, None, None]);
+        put(new.join(r"models\m\weights.bin"), "wh");
+        put(old.join(r"refs\my clip.wav"), "mine");
+        put(old.join(r"python\extra.py"), "code is the kit's");
+        put(old.join(r"server\lexicon.txt"), "edited since");
+        assert_eq!(
+            items.map(lost),
+            [
+                Some(old.join(r"models\m\weights.bin")),
+                Some(old.join(r"refs\my clip.wav")),
+                None,
+                Some(old.join(r"server\lexicon.txt"))
+            ]
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

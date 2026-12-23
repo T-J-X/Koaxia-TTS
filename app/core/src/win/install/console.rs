@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use windows::Win32::System::Console::{
     ATTACH_PARENT_PROCESS, AllocConsole, AttachConsole, CONSOLE_MODE, ENABLE_EXTENDED_FLAGS, ENABLE_PROCESSED_OUTPUT,
     ENABLE_QUICK_EDIT_MODE, ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE,
-    STD_OUTPUT_HANDLE, SetConsoleMode, SetConsoleTitleW,
+    STD_OUTPUT_HANDLE, SetConsoleCtrlHandler, SetConsoleMode, SetConsoleTitleW,
 };
 use windows::core::HSTRING;
 
@@ -30,13 +30,15 @@ pub fn log_path() -> PathBuf {
 }
 
 /// A console for this process: its parent's when it was started from one, else a new window. Colours on, and QuickEdit
-/// off (`Disable-QuickEdit`): with it, a click in the window stops the install until a key is pressed.
+/// off (`Disable-QuickEdit`): with it, a click in the window stops the install until a key is pressed. Ctrl+C, pressed to
+/// copy a line, does not end the install, nor what it runs.
 pub fn open(title: &str) {
     // SAFETY: plain console calls on this process.
     unsafe {
         if AttachConsole(ATTACH_PARENT_PROCESS).is_err() {
             let _ = AllocConsole();
         }
+        let _ = SetConsoleCtrlHandler(None, true);
         let _ = SetConsoleTitleW(&HSTRING::from(title));
         if let Ok(out) = GetStdHandle(STD_OUTPUT_HANDLE) {
             let mut mode = CONSOLE_MODE::default();

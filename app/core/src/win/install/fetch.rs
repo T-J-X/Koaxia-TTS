@@ -19,7 +19,7 @@
 use std::io::{self, Read as _};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
@@ -358,6 +358,7 @@ fn fill(asset: &Asset, partial: &Path, at: &Progress<'_>, stop: &Stop) -> io::Re
         )
     };
     let mut tries = 0;
+    let mut furthest = length(partial);
     loop {
         let have = length(partial);
         if have == asset.size {
@@ -375,6 +376,13 @@ fn fill(asset: &Asset, partial: &Path, at: &Progress<'_>, stop: &Stop) -> io::Re
         if now == asset.size {
             continue;
         }
+        if now > asset.size {
+            std::fs::remove_file(partial)?;
+            return Err(io::Error::other(format!(
+                "GitHub sent another {} than its list names (it is being replaced?): try again in a few minutes",
+                asset.name
+            )));
+        }
         console::line(&format!(
             "{}: {now} of {} bytes, then HTTP {}, curl {} {}",
             asset.name, asset.size, got.status, got.code, got.words
@@ -382,7 +390,9 @@ fn fill(asset: &Asset, partial: &Path, at: &Progress<'_>, stop: &Stop) -> io::Re
         if got.code == fetch::NO_RANGES && have > 0 {
             std::fs::remove_file(partial)?; // something on the way serves whole files only
         }
-        tries = if now > have { 0 } else { tries + 1 };
+        // (a server that starts over each time gets as far as before, and no further)
+        tries = if now > furthest { 0 } else { tries + 1 };
+        furthest = furthest.max(now);
         let refused = (400..500).contains(&got.status);
         if tries == TRIES || refused || got.code == fetch::WRITE_FAILED {
             let why = fetch::stopped_at(got.status, got.code, &got.words, now, asset.size);
@@ -393,7 +403,7 @@ fn fill(asset: &Asset, partial: &Path, at: &Progress<'_>, stop: &Stop) -> io::Re
 }
 
 /// Unpacks a zip with Windows' `tar.exe` into a fresh folder.
-fn unpack(zip: &Path, into: &Path, stop: &Stop) -> io::Result<()> {
+fn untar(zip: &Path, into: &Path, stop: &Stop) -> io::Result<()> {
     sys::remove_tree(into)?;
     std::fs::create_dir_all(into)?;
     let (from, to) = (zip.display().to_string(), into.display().to_string());
@@ -420,9 +430,22 @@ fn may_be_fast(install_dir: &Path) -> bool {
         && install_dir.join("piper").join(PIPER_VOICE).is_file()
 }
 
+/// An unpacked kit of the updater's.
+struct Kit {
+    dir: PathBuf,
+    /// It is the fast update's archive, not the full kit.
+    fast: bool,
+}
+
 /// The update: which kit, its files, its installer.
 fn update(root: &Path, channel: Channel, stop: &Stop) -> io::Result<()> {
     hud(root, &json!({ "stage": 1, "pct": 2 }));
+    if run::installer_runs() {
+        // What it installs from may be here, and goes below
+        return Err(io::Error::other(
+            "the installer is already at work in a window of its own: let it finish first",
+        ));
+    }
     let source = Source::get();
     let list = get_text(&source.releases(), root, stop)?;
     let releases = crate::update::read_releases(200, list.as_bytes()).map_err(io::Error::other)?;
@@ -436,7 +459,8 @@ fn update(root: &Path, channel: Channel, stop: &Stop) -> io::Result<()> {
         .ok_or_else(|| io::Error::other("there is no newer kit on this channel"))?;
     let release =
         fetch::release(&releases, &tag).ok_or_else(|| io::Error::other(format!("GitHub did not list {tag}")))?;
-    clear_others(root, &tag);
+    let mut before = remembered(root).filter(|k| k.tag == tag);
+    clear_others(root, &tag, before.as_ref());
     let mut fast = may_be_fast(&install_dir);
     loop {
         let plan = fetch::plan(release, fast, |tag, url| source.ours(tag, url)).map_err(io::Error::other)?;
@@ -449,18 +473,19 @@ fn update(root: &Path, channel: Channel, stop: &Stop) -> io::Result<()> {
             },
             channel.as_str()
         ));
-        let kit = match unpacked_before(root, &tag, fast) {
-            Some(kit) => {
-                console::line("this kit was downloaded, checked and unpacked before: nothing to download");
-                kit
-            }
-            None => get_kit(root, &tag, plan, &install_dir, stop)?,
-        };
+        let kit = get_kit(root, &tag, plan, before.take(), &install_dir, stop)?;
         if fits(root, &kit, stop)? {
             wait_for_the_game(root, stop)?;
+            if let Some(why) = not_whole(&kit.dir, kit.fast) {
+                return Err(io::Error::other(why)); // an antivirus has looked at it since: it is unpacked again next time
+            }
+            if !kit.fast {
+                let _ = sys::remove_tree(&downloads(root, &tag));
+            }
             return start_installer(root, &kit);
         }
         fast = false; // once: the full kit has no such answer
+        before = remembered(root).filter(|k| k.tag == tag);
         FULL_AFTER_ALL.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
@@ -468,12 +493,11 @@ fn update(root: &Path, channel: Channel, stop: &Stop) -> io::Result<()> {
 /// Asks the kit's own installer whether it can go ahead, before anything of this PC's is touched and while the reason
 /// can still be shown in the app. False when it is a fast update and this PC needs the full kit: the new kit decides
 /// that, by its own Python packages, not the old one that runs here.
-fn fits(root: &Path, kit: &Unpacked, stop: &Stop) -> io::Result<bool> {
+fn fits(root: &Path, kit: &Kit, stop: &Stop) -> io::Result<bool> {
     hud(root, &json!({ "stage": 5, "pct": 96 }));
-    let folder = kit_dir(root, kit);
-    let args = options::installer_args(&folder.display().to_string(), kit.fast, true);
+    let args = options::installer_args(&kit.dir.display().to_string(), kit.fast, true);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let (code, said) = run_quietly(&folder.join("app").join(APP_EXE), &args, stop)?;
+    let (code, said) = run_quietly(&kit.dir.join("app").join(APP_EXE), &args, stop)?;
     let why = options::why_not(&said).unwrap_or_else(|| format!("the kit's installer cannot run here (code {code})"));
     match code {
         EXIT_OK => Ok(true),
@@ -498,75 +522,89 @@ fn wait_for_the_game(root: &Path, stop: &Stop) -> io::Result<()> {
     stop.check()
 }
 
-/// The kit's folder in `kit\<tag>\`.
-fn kit_dir(root: &Path, kit: &Unpacked) -> PathBuf {
-    root.join("kit").join(&kit.tag).join(&kit.folder)
-}
-
 fn mark_file(root: &Path) -> PathBuf {
     root.join("unpacked.json")
 }
 
-/// The kit an earlier try left whole and checked, when its install did not finish: only of this release, and not a
-/// fast update's archive when this PC now needs the full kit.
-fn unpacked_before(root: &Path, tag: &str, fast: bool) -> Option<Unpacked> {
-    let kit = Unpacked::read(&std::fs::read_to_string(mark_file(root)).ok()?)?;
-    let whole = kit.tag == tag && (fast || !kit.fast) && missing_file(&kit_dir(root, &kit), kit.fast).is_none();
-    whole.then_some(kit)
+/// The full kit an earlier try left here, when its install did not finish.
+fn remembered(root: &Path) -> Option<Unpacked> {
+    Unpacked::read(&std::fs::read_to_string(mark_file(root)).ok()?)
 }
 
-/// The first file an unpacked kit lacks, or has cut short (`kit-manifest.txt`; a fast update has none).
-fn missing_file(kit: &Path, fast: bool) -> Option<String> {
+/// Why an unpacked kit cannot be installed from: a file antivirus took away, or a full disk cut short
+/// (`kit-manifest.txt`; a fast update has none).
+fn not_whole(kit: &Path, fast: bool) -> Option<String> {
     let exe = format!(r"app\{APP_EXE}");
-    for needed in [exe.as_str(), r"install\install.ps1", "kit-version.txt"] {
-        if !kit.join(needed).is_file() {
-            return Some(needed.to_string());
-        }
+    let mut needed = [exe.as_str(), r"install\install.ps1", "kit-version.txt"].into_iter();
+    let missing = needed
+        .find(|f| !kit.join(f).is_file())
+        .map(|f| format!("{f} is missing"))
+        .or_else(|| {
+            (!fast)
+                .then(|| run::kit_manifest_missing(kit).into_iter().next())
+                .flatten()
+        });
+    match missing {
+        Some(what) => Some(format!(
+            "the unpacked kit is not whole: {what} (antivirus, or a full disk): allow it or make room, then try again"
+        )),
+        None => run::check_bridge(kit).err(),
     }
-    if fast {
-        return None;
-    }
-    let Ok(manifest) = std::fs::read_to_string(kit.join("kit-manifest.txt")) else {
-        return Some("kit-manifest.txt".into());
-    };
-    rules::manifest_entries(&manifest)
-        .into_iter()
-        .find(|(size, path)| !std::fs::metadata(kit.join(path.replace('/', "\\"))).is_ok_and(|m| m.len() == *size))
-        .map(|(_, path)| path)
 }
 
-/// What earlier updates left goes: other releases' downloads and kits, and anything half unpacked.
-fn clear_others(root: &Path, tag: &str) {
-    let names = |dir: &Path| -> Vec<String> {
-        std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect()
-    };
-    let here = names(root);
+/// Where a release's files are downloaded to.
+fn downloads(root: &Path, tag: &str) -> PathBuf {
+    root.join(format!("download-{tag}"))
+}
+
+/// Deletes an unpacked kit. Its installer may still run from it (it waits for Enter in its window, and has no more use for
+/// the kit): a running exe can be renamed, not deleted, so it is set aside and goes at the next restart.
+fn remove_kit(kit: &Path) {
+    if sys::remove_tree(kit).is_err() && run::set_aside(&kit.join("app").join(APP_EXE)) {
+        let _ = sys::remove_tree(kit);
+    }
+}
+
+fn names_in(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+/// What earlier updates left goes: other releases' downloads, every unpacked kit but `keep`, and anything half unpacked.
+fn clear_others(root: &Path, tag: &str, keep: Option<&Unpacked>) {
+    let here = names_in(root);
     for old in fetch::stale_downloads(here.iter().map(String::as_str), tag) {
         let _ = sys::remove_tree(&root.join(old));
     }
     let _ = sys::remove_tree(&root.join("kit.new"));
     let kits = root.join("kit");
-    for old in names(&kits).iter().filter(|n| *n != tag) {
-        let _ = sys::remove_tree(&kits.join(old));
+    for old in names_in(&kits).iter().filter(|n| keep.is_none_or(|k| k.folder != **n)) {
+        remove_kit(&kits.join(old));
     }
 }
 
-/// Downloads, checks and unpacks the kit, and remembers that it did.
-fn get_kit(root: &Path, tag: &str, plan: Plan, install_dir: &Path, stop: &Stop) -> io::Result<Unpacked> {
-    let _ = std::fs::remove_file(mark_file(root));
-    let downloads = root.join(format!("download-{tag}"));
-    std::fs::create_dir_all(&downloads)?;
-    let staging = root.join("kit.new");
-    let (folder, fast) = match plan {
+/// The kit, unpacked: the full one an earlier try left here (`before`), when it is still what GitHub has and is whole, else
+/// downloaded and checked. A full kit is remembered.
+fn get_kit(
+    root: &Path,
+    tag: &str,
+    plan: Plan,
+    before: Option<Unpacked>,
+    install_dir: &Path,
+    stop: &Stop,
+) -> io::Result<Kit> {
+    let downloads = downloads(root, tag);
+    let kits = root.join("kit");
+    match plan {
         Plan::Fast { zip, sha_url } => {
             room(root, fetch::space_needed(zip.size, 0, Some(zip.size * 8), None))?;
             let sha = rules::sha256_from_text(&get_text(&sha_url, root, stop)?)
                 .ok_or_else(|| io::Error::other("the fast update's checksum could not be read"))?;
+            std::fs::create_dir_all(&downloads)?;
             let file = downloads.join(&zip.name);
             let at = Progress {
                 root,
@@ -574,18 +612,9 @@ fn get_kit(root: &Path, tag: &str, plan: Plan, install_dir: &Path, stop: &Stop) 
                 total: zip.size.max(1),
             };
             download(&zip, &file, &sha, &at, stop)?;
-            hud(root, &json!({ "stage": 5, "pct": 92 }));
-            unpack(&file, &staging, stop)?;
-            let top = std::fs::read_dir(&staging)?
-                .flatten()
-                .find(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .ok_or_else(|| io::Error::other("the fast update archive is empty"))?;
-            let version = staging.join(&top).join("kit-version.txt");
-            if !version.is_file() {
-                std::fs::write(version, tag)?;
-            }
-            (top, true)
+            // The archive stays until an install has finished: another try unpacks it again
+            let dir = unpack(root, &file, tag, true, stop)?;
+            Ok(Kit { dir, fast: true })
         }
         Plan::Full {
             parts,
@@ -598,39 +627,80 @@ fn get_kit(root: &Path, tag: &str, plan: Plan, install_dir: &Path, stop: &Stop) 
                 HashSource::Sums(u) => fetch::parse_sums(&get_text(&u, root, stop)?, &zip_name),
             }
             .map_err(io::Error::other)?;
+            if let Some(kit) = before {
+                let dir = kits.join(&kit.folder);
+                hud(root, &json!({ "stage": 4, "pct": 90 }));
+                let why = if kit.sha == h.zip {
+                    not_whole(&dir, false)
+                } else {
+                    Some("GitHub has a newer one of the same version".into())
+                };
+                let Some(why) = why else {
+                    console::line("this kit was downloaded, checked and unpacked before: nothing to download");
+                    return Ok(Kit { dir, fast: false });
+                };
+                console::warn(&format!("the kit unpacked before is not used again: {why}"));
+                let _ = std::fs::remove_file(mark_file(root));
+                remove_kit(&dir);
+            }
+            std::fs::create_dir_all(&downloads)?;
             let zip = downloads.join(&zip_name);
             let of_parts = parts.iter().map(|p| downloads.join(&p.name));
             let have = length(&zip) + of_parts.map(|f| length(&f) + length(&partial_of(&f))).sum::<u64>();
             // The installer itself wants room on the install folder's disk; without it, it would stop after all this
             let root_of = |p: &Path| folder::path_root(&p.display().to_string());
             let same_disk = root_of(install_dir).eq_ignore_ascii_case(&root_of(root));
-            let install = same_disk.then_some(rules::UPDATE_NEEDS_GB << 30);
-            room(root, fetch::space_needed(zip_size, have, h.unpacked, install))?;
+            let install = rules::install_needs_gb(install_dir.join("models").exists()) << 30;
+            if !same_disk {
+                room(install_dir, install)?;
+            }
+            room(
+                root,
+                fetch::space_needed(zip_size, have, h.unpacked, same_disk.then_some(install)),
+            )?;
             join_parts(root, &downloads, &zip, &parts, zip_size, &h, stop)?;
-            hud(root, &json!({ "stage": 5, "pct": 92 }));
-            unpack(&zip, &staging, stop)?;
-            (fetch::kit_folder_name(&zip_name), false)
+            let dir = unpack(root, &zip, tag, false, stop)?;
+            // On the disk, not only in Windows' memory: after a power cut its files would have their sizes and nothing in them
+            let _ = sys::flush_disk(&dir);
+            let kit = Unpacked {
+                tag: tag.to_string(),
+                folder: dir.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+                sha: h.zip,
+            };
+            std::fs::write(mark_file(root), kit.text())?;
+            Ok(Kit { dir, fast: false })
         }
-    };
-    if let Some(file) = missing_file(&staging.join(&folder), fast) {
-        let _ = sys::remove_tree(&staging);
-        return Err(io::Error::other(format!(
-            "the unpacked kit has no whole {file} (antivirus, or the disk is full): make room, allow it, and try again"
-        )));
     }
-    let kit = Unpacked {
-        tag: tag.to_string(),
-        folder,
-        fast,
-    };
-    let at = root.join("kit").join(tag);
-    sys::remove_tree(&at)?;
-    std::fs::create_dir_all(root.join("kit"))?;
-    rename_folder(&staging, &at, stop)?;
-    std::fs::write(mark_file(root), kit.text())?;
-    let _ = sys::remove_tree(&downloads);
-    console::line(&format!("unpacked to {}", kit_dir(root, &kit).display()));
-    Ok(kit)
+}
+
+/// Unpacks a checked archive into a folder of its own in `kit\`, whole.
+fn unpack(root: &Path, zip: &Path, tag: &str, fast: bool, stop: &Stop) -> io::Result<PathBuf> {
+    hud(root, &json!({ "stage": 5, "pct": 92 }));
+    let staging = root.join("kit.new");
+    untar(zip, &staging, stop)?;
+    let top = std::fs::read_dir(&staging)?
+        .flatten()
+        .find(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path())
+        .ok_or_else(|| io::Error::other("the kit's archive is empty"))?;
+    let version = top.join("kit-version.txt");
+    if fast && !version.is_file() {
+        std::fs::write(version, tag)?;
+    }
+    if let Some(why) = not_whole(&top, fast) {
+        let _ = sys::remove_tree(&staging);
+        return Err(io::Error::other(why));
+    }
+    let kits = root.join("kit");
+    std::fs::create_dir_all(&kits)?;
+    let there = names_in(&kits);
+    let dir = kits.join(fetch::kit_place(tag, |n| {
+        there.iter().any(|t| t.eq_ignore_ascii_case(n))
+    }));
+    rename_folder(&top, &dir, stop)?;
+    let _ = sys::remove_tree(&staging);
+    console::line(&format!("unpacked to {}", dir.display()));
+    Ok(dir)
 }
 
 /// Gives a folder just unpacked its name. An antivirus that still reads a file in it keeps Windows from doing that for a
@@ -693,9 +763,9 @@ fn join_parts(
     Ok(())
 }
 
-/// Stops when the disk has less than `need` bytes free.
-fn room(root: &Path, need: u64) -> io::Result<()> {
-    let drive = folder::path_root(&root.display().to_string());
+/// Stops when the disk `at` is on has less than `need` bytes free.
+fn room(at: &Path, need: u64) -> io::Result<()> {
+    let drive = folder::path_root(&at.display().to_string());
     let free = crate::win::hardware::disk_free(Path::new(&drive)).unwrap_or(u64::MAX);
     match fetch::no_room(free, need, drive.trim_end_matches('\\')) {
         Some(why) => Err(io::Error::other(why)),
@@ -705,10 +775,9 @@ fn room(root: &Path, need: u64) -> io::Result<()> {
 
 /// Starts the kit's own installer (as administrator, as this is; it makes its own console window) and sees it through
 /// its first seconds: one that Windows or antivirus stops at once is said, not lost.
-fn start_installer(root: &Path, kit: &Unpacked) -> io::Result<()> {
-    let folder = kit_dir(root, kit);
-    let mut cmd = std::process::Command::new(folder.join("app").join(APP_EXE));
-    cmd.args(options::installer_args(&folder.display().to_string(), kit.fast, false));
+fn start_installer(root: &Path, kit: &Kit) -> io::Result<()> {
+    let mut cmd = Command::new(kit.dir.join("app").join(APP_EXE));
+    cmd.args(options::installer_args(&kit.dir.display().to_string(), kit.fast, false));
     #[cfg(feature = "test-hooks")]
     cmd.args(Source::installer_args());
     cmd.current_dir(sys::system32(""));
@@ -734,26 +803,26 @@ fn start_installer(root: &Path, kit: &Unpacked) -> io::Result<()> {
     Ok(())
 }
 
-/// After an install from the updater's folder: the unpacked kit (up to 14 GB) is not needed again. This installer's own
-/// exe is in it, and goes at the next restart.
-pub fn forget(kit: &Path) {
+/// Whether a kit is one the updater unpacked.
+pub fn is_ours(kit: &Path) -> bool {
+    folder::is_within(&kit.display().to_string(), &root().join("kit").display().to_string())
+}
+
+/// Once a kit is installed, wherever it came from: what the updater downloaded and unpacked (up to 14 GB) is not needed
+/// again. Not while an updater is at work there.
+pub fn forget() {
     let root = root();
-    let kits = root.join("kit");
-    let in_kits = |p: &Path| folder::is_within(&p.display().to_string(), &kits.display().to_string());
-    if !in_kits(kit) {
+    if !root.is_dir() || !sys::admin_data_folder(&root) {
         return;
     }
+    let Some(_lock) = lock(&root) else { return };
     let _ = std::fs::remove_file(mark_file(&root));
-    if let Ok(me) = std::env::current_exe()
-        && in_kits(&me)
-    {
-        run::set_aside(&me);
-    }
-    let _ = sys::remove_tree(&kits);
+    clear_others(&root, "", None);
 }
 
 /// Everything the updater keeps, with the uninstall.
 pub fn remove_all() {
+    forget();
     let _ = sys::remove_tree(&root());
 }
 
@@ -797,5 +866,35 @@ impl Source {
         std::env::var("KAFKA_APP_TEST_INSTALL_ARGS")
             .map(|a| a.split_whitespace().map(str::to_string).collect())
             .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::windows::process::CommandExt;
+
+    /// An installer that has stopped waits for Enter in its window, and runs from the kit that has to go.
+    #[test]
+    fn a_kit_goes_while_its_installers_window_is_open() {
+        if !run::is_admin() {
+            return; // (as the updater and the installer are, and CI's runner)
+        }
+        let kit = std::env::temp_dir().join(format!("kafka-kit-{}", std::process::id()));
+        let app = kit.join("app");
+        let _ = std::fs::remove_dir_all(&kit);
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(kit.join("wheel"), "x").unwrap();
+        std::fs::copy(sys::system32("cmd.exe"), app.join(APP_EXE)).unwrap();
+        let mut window = Command::new(app.join(APP_EXE))
+            .args(["/d", "/c", "ping -n 60 127.0.0.1 >nul"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .unwrap();
+        let in_use = sys::remove_tree(&kit).is_err();
+        remove_kit(&kit);
+        let gone = !kit.exists();
+        let _ = window.kill().and_then(|()| window.wait());
+        assert!(in_use && gone, "in use: {in_use}, gone: {gone}");
     }
 }

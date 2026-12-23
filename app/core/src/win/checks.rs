@@ -9,11 +9,12 @@ use std::path::Path;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Media::Speech::{ISpObjectTokenCategory, SPCAT_VOICES, SpObjectTokenCategory};
 use windows::Win32::Security::Cryptography::{
-    CERT_CONTEXT, CERT_FIND_SHA1_HASH, CERT_NAME_RDN_TYPE, CERT_NAME_STR_REVERSE_FLAG, CERT_OPEN_STORE_FLAGS,
-    CERT_QUERY_ENCODING_TYPE, CERT_SHA1_HASH_PROP_ID, CERT_STORE_OPEN_EXISTING_FLAG, CERT_STORE_PROV_SYSTEM_W,
-    CERT_STORE_READONLY_FLAG, CERT_SYSTEM_STORE_LOCAL_MACHINE, CERT_X500_NAME_STR, CRYPT_INTEGER_BLOB, CertCloseStore,
-    CertFindCertificateInStore, CertFreeCertificateContext, CertGetCertificateContextProperty, CertGetNameStringW,
-    CertOpenStore, PKCS_7_ASN_ENCODING, X509_ASN_ENCODING,
+    CERT_CONTEXT, CERT_FIND_SHA1_HASH, CERT_NAME_ATTR_TYPE, CERT_NAME_RDN_TYPE, CERT_NAME_STR_REVERSE_FLAG,
+    CERT_OPEN_STORE_FLAGS, CERT_QUERY_ENCODING_TYPE, CERT_SHA1_HASH_PROP_ID, CERT_STORE_OPEN_EXISTING_FLAG,
+    CERT_STORE_PROV_SYSTEM_W, CERT_STORE_READONLY_FLAG, CERT_SYSTEM_STORE_LOCAL_MACHINE, CERT_X500_NAME_STR,
+    CRYPT_INTEGER_BLOB, CertCloseStore, CertFindCertificateInStore, CertFreeCertificateContext,
+    CertGetCertificateContextProperty, CertGetNameStringW, CertOpenStore, PKCS_7_ASN_ENCODING, X509_ASN_ENCODING,
+    szOID_ORGANIZATION_NAME,
 };
 use windows::Win32::Security::WinTrust::{
     WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_DATA_PROVIDER_FLAGS,
@@ -89,16 +90,44 @@ fn engine() -> EngineFacts {
 /// The file's embedded Authenticode signature, as `Get-AuthenticodeSignature` checks it (no revocation
 /// check and nothing fetched from the network), and the certificate that signed it.
 pub fn signature(path: &Path) -> SignatureFacts {
-    signature_with(path, WTD_CACHE_ONLY_URL_RETRIEVAL)
+    // SAFETY: the certificates live until `verify` closes the state, after this has read them.
+    let (trust, signer) = verify(path, WTD_CACHE_ONLY_URL_RETRIEVAL, |chain| unsafe {
+        first_signer(*chain.first()?)
+    });
+    SignatureFacts { trust, signer }
 }
 
-/// The same for a file from the internet. Windows may fetch a root certificate it trusts but has not needed on this PC
+/// Who signed a file from the internet (`Get-PublisherProblem`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Publisher {
+    /// The certificate's organisation, a field of its own: one named `x, O=Microsoft Corporation, y` is not Microsoft's.
+    pub organization: String,
+    /// The certificate it all rests on is one this PC trusts for everyone. `WinVerifyTrust` also takes those only this
+    /// Windows account trusts, and any program of the player's can add one to them.
+    pub trusted_by_the_pc: bool,
+}
+
+/// The signature of a file from the internet. Windows may fetch a root certificate it trusts but has not needed on this PC
 /// yet: without that, a genuine setup would read as signed by nobody it knows.
-pub fn signature_of_download(path: &Path) -> SignatureFacts {
-    signature_with(path, WINTRUST_DATA_PROVIDER_FLAGS::default())
+pub fn publisher(path: &Path) -> (Trust, Option<Publisher>) {
+    verify(path, WINTRUST_DATA_PROVIDER_FLAGS::default(), |chain| {
+        let (first, last) = (*chain.first()?, *chain.last()?);
+        // SAFETY: both certificates live until `verify` closes the state, after this has read them.
+        let (organization, root) = unsafe { (organization(first), sha1(last)?) };
+        Some(Publisher {
+            organization,
+            trusted_by_the_pc: ["Root", "AuthRoot"].iter().any(|store| in_machine_store(store, &root)),
+        })
+    })
 }
 
-fn signature_with(path: &Path, flags: WINTRUST_DATA_PROVIDER_FLAGS) -> SignatureFacts {
+/// Has Windows check a file's embedded signature, then reads what `read` wants of the first signer's certificates: its own
+/// first, the root that is trusted last.
+fn verify<T>(
+    path: &Path,
+    flags: WINTRUST_DATA_PROVIDER_FLAGS,
+    read: impl FnOnce(&[*const CERT_CONTEXT]) -> Option<T>,
+) -> (Trust, Option<T>) {
     let wide = HSTRING::from(path.as_os_str());
     let mut file = WINTRUST_FILE_INFO {
         cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
@@ -117,50 +146,57 @@ fn signature_with(path: &Path, flags: WINTRUST_DATA_PROVIDER_FLAGS) -> Signature
     };
     let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
     // SAFETY: `data` points at `file`, which points at `wide`; all three outlive both calls. The state the
-    // first call keeps (and the signer read from it) is used before the second call frees it.
+    // first call keeps (and the certificates read from it) is used before the second call frees it.
     unsafe {
         let code = WinVerifyTrust(HWND::default(), &mut action, (&raw mut data).cast::<c_void>());
-        let signer = if data.hWVTStateData.is_invalid() {
+        let found = if data.hWVTStateData.is_invalid() {
             None
         } else {
-            first_signer(&data)
+            read(&certificates(&data))
         };
         data.dwStateAction = WTD_STATEACTION_CLOSE;
         WinVerifyTrust(HWND::default(), &mut action, (&raw mut data).cast::<c_void>());
-        SignatureFacts {
-            trust: Trust(code),
-            signer,
-        }
+        (Trust(code), found)
     }
 }
 
-/// The leaf certificate of the first signer in a verified file's trust state.
+/// The first signer's certificate chain in a verified file's trust state, its own certificate first.
 ///
 /// # Safety
-/// `data` holds the state of a `WinVerifyTrust` verify call that has not been closed yet.
-unsafe fn first_signer(data: &WINTRUST_DATA) -> Option<Signer> {
-    // SAFETY: the provider data and its signer live until the state is closed; each pointer is checked.
+/// `data` holds the state of a `WinVerifyTrust` verify call that has not been closed yet; the certificates live as long.
+unsafe fn certificates(data: &WINTRUST_DATA) -> Vec<*const CERT_CONTEXT> {
+    // SAFETY: the provider data and its signer live until the state is closed; each pointer is checked, and the chain
+    // has as many entries as its count says.
     unsafe {
         let provider = WTHelperProvDataFromStateData(data.hWVTStateData);
         if provider.is_null() {
-            return None;
+            return Vec::new();
         }
         let signer = WTHelperGetProvSignerFromChain(provider, 0, false, 0);
-        if signer.is_null() || (*signer).csCertChain == 0 || (*signer).pasCertChain.is_null() {
-            return None;
+        if signer.is_null() || (*signer).pasCertChain.is_null() {
+            return Vec::new();
         }
-        let cert = (*(*signer).pasCertChain).pCert;
-        if cert.is_null() {
-            return None;
-        }
-        let thumbprint = sha1(cert)?;
-        Some(Signer {
-            subject: subject(cert),
-            in_root: in_machine_store("Root", &thumbprint),
-            in_trusted_publisher: in_machine_store("TrustedPublisher", &thumbprint),
-            thumbprint: thumbprint.iter().map(|b| format!("{b:02X}")).collect(),
-        })
+        std::slice::from_raw_parts((*signer).pasCertChain, (*signer).csCertChain as usize)
+            .iter()
+            .map(|c| c.pCert)
+            .take_while(|c| !c.is_null())
+            .collect()
     }
+}
+
+/// What the voice checks look at of the certificate that signed the engine.
+///
+/// # Safety
+/// `cert` is a valid certificate context.
+unsafe fn first_signer(cert: *const CERT_CONTEXT) -> Option<Signer> {
+    // SAFETY: the caller's certificate, read while it lives.
+    let (thumbprint, subject) = unsafe { (sha1(cert)?, subject(cert)) };
+    Some(Signer {
+        subject,
+        in_root: in_machine_store("Root", &thumbprint),
+        in_trusted_publisher: in_machine_store("TrustedPublisher", &thumbprint),
+        thumbprint: thumbprint.iter().map(|b| format!("{b:02X}")).collect(),
+    })
 }
 
 /// The certificate's SHA-1 thumbprint.
@@ -185,12 +221,27 @@ unsafe fn sha1(cert: *const CERT_CONTEXT) -> Option<[u8; 20]> {
 unsafe fn subject(cert: *const CERT_CONTEXT) -> String {
     // CN first, as .NET's Subject (which Get-AuthenticodeSignature shows) writes it.
     let format = CERT_X500_NAME_STR.0 | CERT_NAME_STR_REVERSE_FLAG;
-    let para = Some((&raw const format).cast::<c_void>());
+    // SAFETY: the caller's certificate; the format outlives the call.
+    unsafe { name(cert, CERT_NAME_RDN_TYPE, (&raw const format).cast()) }
+}
+
+/// The organisation (`O`) in the certificate's subject, `""` when it names none.
+///
+/// # Safety
+/// `cert` is a valid certificate context.
+unsafe fn organization(cert: *const CERT_CONTEXT) -> String {
+    // SAFETY: the caller's certificate; the object identifier is a constant.
+    unsafe { name(cert, CERT_NAME_ATTR_TYPE, szOID_ORGANIZATION_NAME.0.cast()) }
+}
+
+/// # Safety
+/// `cert` is a valid certificate context, and `para` what `CertGetNameStringW` takes for this `kind`.
+unsafe fn name(cert: *const CERT_CONTEXT, kind: u32, para: *const c_void) -> String {
     // SAFETY: the first call asks for the length in characters (with its NUL); the second writes at most that.
     unsafe {
-        let len = CertGetNameStringW(cert, CERT_NAME_RDN_TYPE, 0, para, None);
+        let len = CertGetNameStringW(cert, kind, 0, Some(para), None);
         let mut buf = vec![0u16; len as usize];
-        let written = CertGetNameStringW(cert, CERT_NAME_RDN_TYPE, 0, para, Some(&mut buf)) as usize;
+        let written = CertGetNameStringW(cert, kind, 0, Some(para), Some(&mut buf)) as usize;
         String::from_utf16_lossy(&buf[..written.saturating_sub(1).min(buf.len())])
     }
 }
@@ -311,6 +362,73 @@ mod tests {
                 .thumbprint
                 .bytes()
                 .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_lowercase())
+        );
+    }
+
+    #[test]
+    fn who_signed_a_setup() {
+        let kernel = crate::tools::system_root().join("System32").join("ntoskrnl.exe");
+        let (trust, publisher) = publisher(&kernel);
+        assert!(trust.valid(), "{:?}", trust.status());
+        let publisher = publisher.expect("a publisher");
+        assert_eq!(publisher.organization, "Microsoft Corporation");
+        assert!(publisher.trusted_by_the_pc);
+        let (trust, publisher) = super::publisher(&std::env::current_exe().unwrap());
+        assert!(!trust.valid() && publisher.is_none());
+    }
+
+    /// A certificate can have any text in its common name, also one that reads like an organisation.
+    #[test]
+    fn an_organisation_is_read_as_a_field_of_its_own() {
+        use windows::Win32::Security::Cryptography::{
+            CERT_CREATE_SELFSIGN_NO_KEY_INFO, CERT_CREATE_SELFSIGN_NO_SIGN, CertCreateSelfSignCertificate,
+            CertStrToNameW,
+        };
+        let of = |subject: &str| {
+            let text = HSTRING::from(subject);
+            // SAFETY: the buffers outlive the calls and are passed with their lengths; the certificate, one with no key and
+            // no signature, is freed after it was read.
+            unsafe {
+                let mut len = 0u32;
+                CertStrToNameW(X509_ASN_ENCODING, &text, CERT_X500_NAME_STR, None, None, &mut len, None).unwrap();
+                let mut buf = vec![0u8; len as usize];
+                CertStrToNameW(
+                    X509_ASN_ENCODING,
+                    &text,
+                    CERT_X500_NAME_STR,
+                    None,
+                    Some(buf.as_mut_ptr()),
+                    &mut len,
+                    None,
+                )
+                .unwrap();
+                let blob = CRYPT_INTEGER_BLOB {
+                    cbData: len,
+                    pbData: buf.as_mut_ptr(),
+                };
+                let cert = CertCreateSelfSignCertificate(
+                    None,
+                    &blob,
+                    CERT_CREATE_SELFSIGN_NO_KEY_INFO | CERT_CREATE_SELFSIGN_NO_SIGN,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                );
+                assert!(!cert.is_null(), "{:?}", windows::core::Error::from_thread());
+                let read = (super::subject(cert), super::organization(cert));
+                let _ = CertFreeCertificateContext(Some(cert));
+                read
+            }
+        };
+        let (subject, organization) = of(r#"CN="x, O=Microsoft Corporation, y", O=Somebody"#);
+        assert!(subject.contains(", O=Microsoft Corporation, "), "{subject}");
+        assert_eq!(organization, "Somebody");
+        assert_eq!(of(r#"CN="x, O=Microsoft Corporation, y""#).1, "");
+        assert_eq!(
+            of("CN=Microsoft Corporation, O=Microsoft Corporation, C=US").1,
+            "Microsoft Corporation"
         );
     }
 

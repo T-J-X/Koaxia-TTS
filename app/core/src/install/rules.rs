@@ -648,6 +648,45 @@ pub fn gave_up(health: &serde_json::Value) -> bool {
     !again || starts.unwrap_or(0) >= 3
 }
 
+/// Who spoke the line said between two answers of the server's `/health`: it counts its lines by voice, and the bridge
+/// speaks with a backup voice of Windows' by itself when the server does not (then SAPI too says that all went well).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spoke {
+    /// Her real voice, or a server that does not say.
+    Kafka,
+    Piper,
+    Windows,
+}
+
+pub fn who_spoke(before: Option<&serde_json::Value>, after: Option<&serde_json::Value>) -> Spoke {
+    let lines = |health: Option<&serde_json::Value>, voice: &str| {
+        health?
+            .get("lines_by_voice")?
+            .get(voice)
+            .and_then(serde_json::Value::as_u64)
+    };
+    let more = |voice: &str| lines(after, voice).unwrap_or(0) > lines(before, voice).unwrap_or(0);
+    if more("qwen") {
+        Spoke::Kafka
+    } else if more("piper") {
+        Spoke::Piper
+    } else if lines(after, "qwen").is_some() || after.is_none() {
+        Spoke::Windows
+    } else {
+        Spoke::Kafka
+    }
+}
+
+/// The exit code of a scheduled task's run once it has ended, from its state and its last result; `None` while it is
+/// queued, not started yet, or running. (Task Scheduler takes its time: right after the start all three happen.)
+pub fn task_ended(state: i32, last_result: i32) -> Option<i32> {
+    const QUEUED: i32 = 2; // TASK_STATE_QUEUED
+    const RUNNING: i32 = 4; // TASK_STATE_RUNNING
+    // SCHED_S_TASK_RUNNING, SCHED_S_TASK_HAS_NOT_RUN, SCHED_S_TASK_QUEUED
+    let not_yet = [0x0004_1301, 0x0004_1303, 0x0004_1325];
+    (!matches!(state, QUEUED | RUNNING) && !not_yet.contains(&last_result)).then_some(last_result)
+}
+
 /// The engine file of another voice's COM class (`InprocServer32`) when it names one by its full path on a drive:
 /// whether that is there says whether the voice can still speak (`Test-VoiceEngine`). `None` when it cannot tell (a
 /// bare name Windows looks up).
@@ -1206,6 +1245,44 @@ mod tests {
             at(json!({"state": "stopping"}), 5),
             "the TTS server says stopping (5 s)"
         );
+    }
+
+    #[test]
+    fn who_spoke_the_test_line() {
+        let health = |qwen: u64, piper: u64| serde_json::json!({ "lines_by_voice": { "qwen": qwen, "piper": piper } });
+        let (none, kafka, piper) = (health(3, 1), health(4, 1), health(3, 2));
+        assert_eq!(who_spoke(Some(&none), Some(&kafka)), Spoke::Kafka);
+        assert_eq!(who_spoke(Some(&none), Some(&piper)), Spoke::Piper);
+        assert_eq!(
+            who_spoke(Some(&none), Some(&none)),
+            Spoke::Windows,
+            "the server said no line"
+        );
+        assert_eq!(who_spoke(Some(&none), None), Spoke::Windows, "the server has gone");
+        let old = serde_json::json!({ "state": "ready" });
+        assert_eq!(
+            who_spoke(Some(&old), Some(&old)),
+            Spoke::Kafka,
+            "a server that does not count"
+        );
+    }
+
+    #[test]
+    fn a_task_that_has_not_started_yet_has_not_ended() {
+        const READY: i32 = 3;
+        for (state, result) in [
+            (READY, 267_011),
+            (READY, 267_009),
+            (READY, 267_045),
+            (2, 0),
+            (4, 0),
+            (4, 267_009),
+        ] {
+            assert_eq!(task_ended(state, result), None, "{state} {result}");
+        }
+        assert_eq!(task_ended(READY, 0), Some(0));
+        assert_eq!(task_ended(READY, 11), Some(11));
+        assert_eq!(task_ended(READY, -2_147_024_894), Some(-2_147_024_894));
     }
 
     #[test]

@@ -123,10 +123,18 @@ pub fn temp_dir() -> io::Result<PathBuf> {
 
 /// Why nothing goes on without `%ProgramData%\KafkaTTS`.
 pub fn no_safe_folder() -> io::Error {
-    io::Error::other(format!(
-        "{} cannot be made a folder only administrators can change (a program has it open?): restart the PC, delete that folder and try again",
-        kit_data().display()
-    ))
+    let named = sys::program_data_by_name();
+    let real = sys::real_path(&named);
+    io::Error::other(if sys::no_link_on_way(Path::new(&named)) {
+        format!(
+            "{} cannot be made a folder only administrators can change (a program has it open?): restart the PC, delete that folder and try again",
+            kit_data().display()
+        )
+    } else {
+        format!(
+            "{named} is a link to {real}, which other programs could rename: let only administrators change that folder and those above it, then try again"
+        )
+    })
 }
 
 /// What a program did: its exit code (-1 when it could not be run), what it printed, and what it said on its error
@@ -360,7 +368,7 @@ pub fn find_python(allow_install: bool) -> io::Result<PathBuf> {
     let setup = download_signed(
         "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe",
         "python-3.12.10-amd64.exe",
-        "O=Python Software Foundation",
+        "Python Software Foundation",
     )?;
     let code = run_held(
         &setup,
@@ -517,19 +525,23 @@ pub fn download_signed(url: &str, name: &str, publisher: &str) -> io::Result<Pat
     Ok(file)
 }
 
+/// Stops unless `file` is signed by `publisher`, with a certificate this PC trusts for everyone (`Get-PublisherProblem`).
 fn check_publisher(file: &Path, publisher: &str) -> io::Result<()> {
-    let facts = crate::win::checks::signature_of_download(file);
-    let signer = facts.signer.as_ref().map(|s| s.subject.clone()).unwrap_or_default();
-    let org_ok = signer.split(", ").any(|part| part == publisher);
-    if !facts.trust.valid() || !org_ok {
-        return Err(io::Error::other(format!(
-            "{} is not signed by {} ({})",
-            file.display(),
-            publisher.trim_start_matches("O="),
-            facts.trust.status().0
-        )));
-    }
-    Ok(())
+    let (trust, signer) = crate::win::checks::publisher(file);
+    let why = match signer {
+        Some(s) if trust.valid() && s.organization == publisher => {
+            if s.trusted_by_the_pc {
+                return Ok(());
+            }
+            "with a certificate only this Windows account trusts".to_string()
+        }
+        Some(s) if trust.valid() => format!("by {}", s.organization),
+        _ => trust.status().0.to_string(),
+    };
+    Err(io::Error::other(format!(
+        "{} is not signed by {publisher} ({why})",
+        file.display()
+    )))
 }
 
 /// Runs a checked setup while holding it open against writes (what runs is what was checked); its exit code.
@@ -555,7 +567,7 @@ pub fn install_vc_runtime(kit: &Path) -> bool {
         match setup_dir().and_then(|d| {
             let to = d.join("vc_redist.x64.exe");
             sys::copy_file(&kit_setup, &to)?;
-            check_publisher(&to, "O=Microsoft Corporation")?;
+            check_publisher(&to, "Microsoft Corporation")?;
             Ok(to)
         }) {
             Ok(p) => p,
@@ -574,7 +586,7 @@ pub fn install_vc_runtime(kit: &Path) -> bool {
         match download_signed(
             "https://aka.ms/vs/17/release/vc_redist.x64.exe",
             "vc_redist.x64.exe",
-            "O=Microsoft Corporation",
+            "Microsoft Corporation",
         ) {
             Ok(p) => p,
             Err(e) => {

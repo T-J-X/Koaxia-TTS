@@ -60,7 +60,7 @@ jobs:
           New-Item -ItemType Directory -Force out | Out-Null
           Copy-Item app\target\release\true_kafka_tts.exe, bridge\dist\kafka_sapi.dll out
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: ${{ !cancelled() }}
         with:
           name: r3-build
           path: out/*

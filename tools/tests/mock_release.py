@@ -8,6 +8,7 @@ kit-v2 after kit-v1, is a newer release); GET /dl/<tag>/<file> serves a file, wi
 request goes to <log>. Faults, read from <folder>/faults.json at each request:
     {"drop": ["<file>"]}     the first full download of that file stops half way (the connection drops)
     {"corrupt": ["<file>"]}  that file comes with one byte changed (same size), every time
+    {"longer": ["<file>"]}   that file comes with more bytes than the list says (replaced since the list was read)
 """
 
 import json
@@ -73,6 +74,8 @@ class Handler(BaseHTTPRequestHandler):
             data = bytearray(file.read_bytes())
             if name in faults().get("corrupt", []):
                 data[len(data) // 2] ^= 0xFF
+            if name in faults().get("longer", []):
+                data += b"x" * 1000
             start = 0
             ranged = self.headers.get("Range", "")
             if ranged.startswith("bytes="):

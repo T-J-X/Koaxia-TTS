@@ -493,6 +493,23 @@ pub fn remove_pinned(path: &Path, pin: Held) -> io::Result<()> {
     remove_user_file(path).map(|_| ())
 }
 
+/// Everything written to the disk `path` is on so far is on it, no longer only in Windows' memory: a power cut takes none
+/// of it back.
+pub fn flush_disk(path: &Path) -> io::Result<()> {
+    let root = crate::install::folder::path_root(&path.display().to_string());
+    let volume = format!(r"\\.\{}", root.trim_end_matches('\\'));
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(volume)?
+        .sync_all()
+}
+
+/// One file just written is on the disk ([`flush_disk`]).
+pub fn flush_file(path: &Path) -> io::Result<()> {
+    std::fs::OpenOptions::new().write(true).open(path)?.sync_all()
+}
+
 /// `Remove-KitTree`: a folder and what is in it, never following a junction or link (each is removed as a link): a
 /// link in the folder's place is removed as a link, and the rest goes with `std::fs::remove_dir_all`, which on
 /// Windows works from handles relative to the folder it opened and never follows a reparse point inside (the fix of
@@ -814,8 +831,12 @@ pub fn set_admin_only(path: &Path) -> io::Result<()> {
 /// `Get-AdminDataFolder`: true when the elevated installer may write a file in `folder` (such as
 /// `C:\ProgramData\KafkaTTS`, which any user could make first, as a link). One a user made first (owned by them, or
 /// a link on the way) is put aside by a rename (nothing in it is followed or written) and a fresh one is made with
-/// Program Files' kind of permissions; one already there and owned by administrators is given them.
+/// Program Files' kind of permissions; one already there and owned by administrators is given them. A link above it is not
+/// cured by that: nothing is made or put aside then.
 pub fn admin_data_folder(folder: &Path) -> bool {
+    if folder.parent().is_some_and(|up| !no_link_on_way(up)) {
+        return false;
+    }
     // Whether anything has the name, a link to nowhere included (`exists` follows a link and says no)
     let taken = || std::fs::symlink_metadata(folder).is_ok();
     if taken() && (!no_link_on_way(folder) || !admin_owned(folder)) {
@@ -898,8 +919,25 @@ pub fn program_files() -> String {
     known_folder(&windows::Win32::UI::Shell::FOLDERID_ProgramFiles).unwrap_or_else(|_| r"C:\Program Files".into())
 }
 
+/// `C:\ProgramData`, or where it really is ([`past_a_link`]).
 pub fn program_data() -> String {
+    past_a_link(program_data_by_name())
+}
+
+/// `C:\ProgramData` as Windows names it, a junction there or not.
+pub fn program_data_by_name() -> String {
     known_folder(&windows::Win32::UI::Shell::FOLDERID_ProgramData).unwrap_or_else(|_| r"C:\ProgramData".into())
+}
+
+/// Where a folder of Windows' really is when the PC's owner has put a junction in its place (moved to another disk): only
+/// an administrator could. Not when what it points at could be renamed by others, who could then put another in its place.
+fn past_a_link(named: String) -> String {
+    let real = real_path(&named);
+    if folder::same_dir(&real, &named) || open_parent(&format!(r"{real}\x")).is_some() {
+        named
+    } else {
+        real
+    }
 }
 
 pub fn windows_dir() -> String {
@@ -1162,5 +1200,48 @@ mod tests {
             let _ = std::fs::remove_dir(e.path());
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// `C:\ProgramData` moved to another disk, with a junction in its place: putting `KafkaTTS` aside cures nothing.
+    #[test]
+    fn under_a_link_no_data_folder_is_made_or_put_aside() {
+        let d = dir("data-behind");
+        let (named, real) = (d.join("ProgramData"), d.join("moved"));
+        std::fs::create_dir(&real).unwrap();
+        if junction(&named, &real) {
+            for _ in 0..2 {
+                assert!(!admin_data_folder(&named.join("KafkaTTS")));
+                assert_eq!(std::fs::read_dir(&real).unwrap().count(), 0);
+            }
+            // %TEMP% is the player's: a program of theirs could put another folder where the junction points
+            let by_name = named.display().to_string();
+            assert_eq!(past_a_link(by_name.clone()), by_name);
+            std::fs::remove_dir(&named).unwrap();
+        }
+        assert_eq!(past_a_link(windows_dir()), windows_dir());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn where_only_administrators_can_change_it_a_moved_program_data_is_followed() {
+        if !crate::win::install::run::is_admin() {
+            return; // (CI's runner is one)
+        }
+        let top = PathBuf::from(folder::path_root(&windows_dir())).join(format!("kafka-moved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        create_admin_only_dir(&top).unwrap();
+        let (named, real) = (top.join("ProgramData"), top.join("moved"));
+        std::fs::create_dir(&real).unwrap();
+        if junction(&named, &real) {
+            let safe = open_parent(&top.display().to_string()).is_none();
+            let followed = past_a_link(named.display().to_string());
+            assert_eq!(
+                folder::same_dir(&followed, &real.display().to_string()),
+                safe,
+                "{followed}"
+            );
+            std::fs::remove_dir(&named).unwrap();
+        }
+        std::fs::remove_dir_all(&top).unwrap();
     }
 }
