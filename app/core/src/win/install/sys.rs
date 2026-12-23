@@ -243,6 +243,11 @@ pub fn is_link(path: &Path) -> bool {
     reparse_tag(path) & NAME_SURROGATE != 0
 }
 
+/// Whether something that is no folder itself has this path: a file, or a link to a file, a folder or nowhere.
+pub fn is_file_or_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| !m.is_dir())
+}
+
 const NAME_SURROGATE: u32 = 0x2000_0000;
 
 /// What others may do meanwhile with a file that is open here: everything.

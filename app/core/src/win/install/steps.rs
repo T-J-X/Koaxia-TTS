@@ -647,7 +647,8 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)]) -> io::Result<(
     let _ = std::fs::remove_file(p.join("start-server.cmd"));
     // No kit's, and the kit's Python would read it (`python::trusted_interpreter`)
     let planted = p.join(folder::PYTHON_HOME_FILE);
-    if sys::remove_user_file(&planted)? {
+    if sys::is_file_or_link(&planted) {
+        sys::remove_user_tree(&planted)?;
         console::warn(&format!(
             "removed {}: no kit puts one there, and it would send the kit's Python to another folder's code",
             planted.display()

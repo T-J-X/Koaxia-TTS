@@ -295,7 +295,7 @@ pub fn trusted_interpreter(exe: &Path, held: Option<&Path>) -> bool {
         dir
     };
     let code_dirs = [root.join("Lib"), root.join(r"Lib\site-packages"), root.join("DLLs")];
-    let planted = |d: &Path| std::fs::symlink_metadata(d.join(folder::PYTHON_HOME_FILE)).is_ok();
+    let planted = |d: &Path| sys::is_file_or_link(&d.join(folder::PYTHON_HOME_FILE));
     let sent_elsewhere = root == dir
         && (planted(dir)
             || dir
