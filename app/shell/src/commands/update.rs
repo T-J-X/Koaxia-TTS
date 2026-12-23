@@ -5,7 +5,7 @@
 //! (`app://check-updates`), and when the channel changes. Not the Tauri updater plugin (plan decision 10).
 
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kafka_app_core::update::{self, Banner, Channel, UpdateView};
 use kafka_app_core::{kit_progress, paths, version};
@@ -39,6 +39,37 @@ pub struct UpdateInfo {
     tooltip: String,
     /// How often the page checks on its own while the window can be seen.
     check_every_ms: u64,
+    /// The update that runs now without a window of its own: a page made again shows it at once.
+    updating: Option<Started>,
+}
+
+/// An update that has started.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Started {
+    /// It runs in a window of its own (get-kafka.ps1), which says how it goes. Else only the banner does.
+    window: bool,
+    /// When (milliseconds since 1970): what was written about an update before that is an earlier one's.
+    since_ms: u64,
+}
+
+/// The exe's own update (`InstallerEngine` `rust`), as this app started it.
+struct Updater {
+    /// The one that runs now: one at a time, whatever the page thinks (a page made again has forgotten it).
+    running: Option<Started>,
+    /// Why the last one stopped. The updater writes that too, but not when it never started (No in the Windows
+    /// prompt) or was ended.
+    stopped: Option<kit_progress::KitProgress>,
+}
+
+static UPDATER: Mutex<Updater> = Mutex::new(Updater {
+    running: None,
+    stopped: None,
+});
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 fn info(channel: Channel) -> UpdateInfo {
@@ -47,6 +78,7 @@ fn info(channel: Channel) -> UpdateInfo {
         checking: update::checking_banner(channel),
         tooltip: update::idle_tooltip(channel),
         check_every_ms: update::CHECK_EVERY.as_millis() as u64,
+        updating: lock(&UPDATER).running,
     }
 }
 
@@ -115,48 +147,70 @@ fn releases() -> Result<Value, String> {
     answer
 }
 
-/// Download update. With `InstallerEngine` `rust` (R3) the app downloads and checks the kit itself and starts
-/// the kit's own exe elevated with `--install`: no PowerShell. Otherwise (the default until the owner's live
-/// check) Windows PowerShell runs get-kafka.ps1 in its own window (the channel and `KAFKA_KIT_PAUSE` set), as the
-/// WPF app's button does. Either installer closes this app before it replaces the files.
+/// Download update. With `InstallerEngine` `rust` (R3) this app starts the installed exe as administrator with
+/// `--update` (Windows asks, at the click): that downloads and checks the kit in a folder only administrators can
+/// change, then starts the kit's own installer. No PowerShell, and no window until the installer's. Otherwise (the
+/// default until the owner's live check) Windows PowerShell runs get-kafka.ps1 in its own window (the channel and
+/// `KAFKA_KIT_PAUSE` set), as the WPF app's button does. Either installer closes this app before it replaces the files.
 #[tauri::command(async)]
-fn download_update() -> Result<(), String> {
+fn download_update() -> Result<Started, String> {
     let channel = sys::channel();
     if sys::rust_installer() {
-        // One download at a time, whatever the page thinks (a reload resets its own flag)
-        static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        if RUNNING.swap(true, std::sync::atomic::Ordering::AcqRel) {
-            return Err("an update is already downloading".into());
+        let mut updater = lock(&UPDATER);
+        if let Some(running) = updater.running {
+            return Ok(running); // the page follows the one that runs
         }
-        host::log(&format!(
-            "download update: the Rust installer on the {} channel",
-            channel.as_str()
-        ));
-        std::thread::spawn(move || {
-            if let Err(e) = sys::run_rust_update(channel) {
-                host::log(&format!("download update stopped: {e}"));
-            }
-            RUNNING.store(false, std::sync::atomic::Ordering::Release);
-        });
-        return Ok(());
+        if sys::can_update_itself() {
+            host::log(&format!(
+                "download update: the Rust installer on the {} channel",
+                channel.as_str()
+            ));
+            let started = Started {
+                window: false,
+                since_ms: now_ms(),
+            };
+            updater.running = Some(started);
+            updater.stopped = None;
+            std::thread::spawn(move || {
+                let result = sys::run_rust_update(channel);
+                let mut updater = lock(&UPDATER);
+                updater.running = None;
+                if let Err(e) = result {
+                    host::log(&format!("download update stopped: {e}"));
+                    updater.stopped = Some(kit_progress::KitProgress::stopped(&e.to_string(), now_ms()));
+                }
+            });
+            return Ok(started);
+        }
+        // get-kafka.ps1 reads InstallerEngine too: the kit's own exe still installs, started from its window
+        host::log("download update: other programs could change this app's folder, so get-kafka.ps1 gets the kit");
     }
     host::log(&format!(
         "download update: get-kafka.ps1 on the {} channel",
         channel.as_str()
     ));
-    sys::run_update(channel).map_err(|e| format!("the update did not start: {e}"))
+    let since_ms = now_ms();
+    sys::run_update(channel).map_err(|e| format!("the update did not start: {e}"))?;
+    Ok(Started { window: true, since_ms })
 }
 
-/// How far the update download is, for the banner's liquid bar: get-kafka.ps1's own progress file for its
-/// download screen (`<kit dir>\ui\progress.json`), read-only (`kafka_app_core::kit_progress`). None until a
-/// download has written one. The page asks only while a download it started runs and the window can be seen.
+/// How far the update download is, for the banner's liquid bar: the progress file of what downloads, read-only
+/// (`kafka_app_core::kit_progress`): get-kafka.ps1's own for its download screen (`<kit dir>\ui\progress.json`) or
+/// the exe's updater's, whichever was written last. None until a download has written one. The page asks only while
+/// an update runs and the window can be seen.
 #[tauri::command(async)]
 fn update_progress() -> Option<kit_progress::KitProgress> {
-    let path = kit_progress::progress_file(
+    let script = kit_progress::progress_file(
         std::env::var_os("KAFKA_KIT_DIR").as_deref(),
         std::env::var_os("LOCALAPPDATA").as_deref(),
-    )?;
-    kit_progress::read_progress(&path)
+    );
+    let stopped = lock(&UPDATER).stopped.clone();
+    kit_progress::newest(
+        [script, sys::updater_progress_file()]
+            .into_iter()
+            .map(|file| kit_progress::read_progress(&file?))
+            .chain([stopped]),
+    )
 }
 
 #[cfg(windows)]
@@ -164,6 +218,7 @@ mod sys {
     use std::path::PathBuf;
 
     use kafka_app_core::update::{self, Channel};
+    use kafka_app_core::win::install::fetch;
     use kafka_app_core::win::settings;
 
     pub fn channel() -> Channel {
@@ -179,8 +234,19 @@ mod sys {
         settings::installer_engine() == kafka_app_core::install::options::Engine::Rust
     }
 
+    /// This exe is the installed one and only administrators can change it and what lies round it: it may be started
+    /// as administrator to update itself.
+    pub fn can_update_itself() -> bool {
+        fetch::updater().is_some()
+    }
+
+    /// Runs the exe's own update until its installer has started, or says why it stopped.
     pub fn run_rust_update(channel: Channel) -> std::io::Result<()> {
-        kafka_app_core::win::install::fetch::run_update(channel)
+        fetch::start(channel)
+    }
+
+    pub fn updater_progress_file() -> Option<PathBuf> {
+        Some(fetch::progress_file())
     }
 
     /// Windows PowerShell by its full path (never whatever `powershell.exe` the PATH finds first), in a
@@ -217,8 +283,16 @@ mod sys {
         false
     }
 
+    pub fn can_update_itself() -> bool {
+        false
+    }
+
     pub fn run_rust_update(_: Channel) -> std::io::Result<()> {
         Err(std::io::Error::other("updates run on Windows"))
+    }
+
+    pub fn updater_progress_file() -> Option<std::path::PathBuf> {
+        None
     }
 
     pub fn run_update(_: Channel) -> std::io::Result<()> {

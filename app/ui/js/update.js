@@ -10,7 +10,7 @@
 
 import { call, errorText, inApp, listen } from './api.js';
 
-// What to do after a failed check or download start.
+// What to do after a failed check.
 const NEXT = 'Check your internet connection, then press the update button (the down arrow) to try again.';
 
 const $ = (id) => document.getElementById(id);
@@ -23,7 +23,8 @@ let dismissed = null;    // the tag whose banner was closed
 let running = null;      // the check under way (a promise)
 let manualAgain = false; // a check by hand asked for while one on its own ran
 let lastCheck = 0;
-let downloading = false; // Download update was started: its button rests until a check by hand says again
+let downloading = false; // Download update was started: its button rests until it stopped, or a check by hand says again
+let ownWindow = true;    // it runs in a window of its own (get-kafka.ps1), which says how it goes; else only the banner does
 let timer = 0;
 let awake = document.visibilityState === 'visible';
 
@@ -33,6 +34,7 @@ function showBanner(banner) {
   const el = $('update-banner');
   if (!banner) return;
   el.dataset.state = banner.state;
+  el.toggleAttribute('data-retry', Boolean(banner.retry));   // an update that stopped: Download again
   // Shown first, written a frame later: a live region that appears with its words already in it is not read.
   const wasHidden = el.hidden;
   el.hidden = false;
@@ -95,6 +97,11 @@ function setDownloading(on) {
 
 /** One check. manual: asked for by hand (it shows "checking" at once, and always says how it went). */
 export function check(manual = false) {
+  // An update that shows here goes on, and its banner is the answer (dismissed or not)
+  if (manual && downloading && !ownWindow) {
+    $('update-banner').hidden = false;
+    return Promise.resolve();
+  }
   if (manual) {
     dismissed = null;
     if (checking) showBanner(checking);
@@ -143,14 +150,20 @@ function wake(on) {
 }
 
 // ---- The download's progress: the banner's liquid bar (docs/REDESIGN.md, section 9) ----
-// The host reads get-kafka.ps1's own progress file for its download screen (update_progress). The page asks
-// only after Download update was pressed here, only while the window can be seen, and stops when the kit is
-// ready, the download stopped or its window closed (or after 30 minutes).
+// The host reads the progress file of what downloads (update_progress): get-kafka.ps1 in a window of its own, or the
+// exe's own updater (InstallerEngine rust), which has none, so there the banner also says why it stopped. The page asks
+// only while an update runs and the window can be seen, and stops when it has ended (get-kafka.ps1's window may have
+// been closed without a word: after 30 minutes in which nothing moved).
 
 const PROGRESS_EVERY = 700;
+const QUIET = 30 * 60 * 1000;
+const CLOSES_APP = 60 * 1000;   // the installer closes this app within that; if not, it stopped
 let progressTimer = 0;
 let progressFrom = 0;    // when this download started: a file written before it is from an earlier one
 let progressUntil = 0;
+let lastPercent = -1;
+let said = '';           // what the banner says of the exe's own update: 'yes' (click it), 'download' or 'installer'
+let readyAt = 0;         // when the installer was started
 const gb = (bytes) => (bytes / 1e9).toFixed(1);
 
 function showProgress(p) {
@@ -169,9 +182,27 @@ function showProgress(p) {
   box.classList.toggle('is-closed', Boolean(p.closed));
 }
 
-function startProgress() {
-  progressFrom = Date.now() - 2000;
-  progressUntil = Date.now() + 30 * 60 * 1000;
+/** An update runs: started just now, or before this page was made again (update_info). run: its window (or not), and
+ * when it started. */
+function follow(run) {
+  ownWindow = !run || run.window !== false;
+  setDownloading(true);
+  showBanner(ownWindow ? {
+    // Still the ready banner (green, as in the WPF app), saying what happens now; a check by hand brings Download back
+    // if the update did not go through.
+    state: 'ready',
+    title: 'Update starting',
+    desc: 'The update runs in its own window, and closes this app when it installs.',
+  } : {
+    state: 'ready',
+    title: 'Updating',
+    desc: 'Click Yes when Windows asks to allow changes. The download shows here, then the installer opens and closes this app.',
+  });
+  progressFrom = ownWindow ? Date.now() - 2000 : run.since_ms;
+  progressUntil = Date.now() + QUIET;
+  lastPercent = -1;
+  said = 'yes';
+  readyAt = 0;
   showProgress({ percent: 0, label: 'Starting', bytes: null });
   pollProgress();
 }
@@ -180,6 +211,52 @@ function stopProgress() {
   clearTimeout(progressTimer);
   progressTimer = 0;
   progressFrom = 0;
+}
+
+/** The update is not going on: Download is offered again. */
+function endUpdate(title, desc) {
+  setDownloading(false);
+  stopProgress();
+  $('update-progress').hidden = true;
+  showBanner({ state: 'failed', retry: true, title, desc });
+}
+
+/** The host's words as a sentence of the banner. */
+function sentence(text) {
+  const t = String(text || '').trim();
+  return t && `${t[0].toUpperCase()}${t.slice(1)}${/[.!?]$/.test(t) ? '' : '.'}`;
+}
+
+/** What get-kafka.ps1's download has come to; true when there is nothing more to follow. */
+function endedInItsWindow(p) {
+  if (!(p.done || p.failed || p.closed || p.current)) return false;
+  if (p.failed) $('update-step').textContent = 'The download stopped: its own window says why. Press the update button to try again.';
+  else if (p.current) $('update-step').textContent = 'Already up to date: the newest kit is installed.';
+  else if (p.closed && !p.done) $('update-step').textContent = 'The download window was closed. Press the update button to try again.';
+  stopProgress();
+  return true;
+}
+
+/** What the exe's own update has come to; true when there is nothing more to follow. */
+function endedHere(p) {
+  if (p.failed || (p.closed && !p.done)) {
+    endUpdate('Update stopped', sentence(p.error) || 'It did not say why. Press Download update to try again.');
+    return true;
+  }
+  const now = p.done ? 'installer' : 'download';
+  if (said !== now) {
+    said = now;
+    readyAt = Date.now();
+    showBanner({
+      state: 'ready',
+      title: 'Updating',
+      desc: p.done ? 'The installer opens in its own window and closes this app.'
+        : 'Kafka keeps talking meanwhile. When the download is done, the installer opens and closes this app.',
+    });
+  }
+  if (!p.done || Date.now() - readyAt < CLOSES_APP) return false;
+  endUpdate('The installer did not finish', 'Its window says why. Press Download update to try again: nothing is downloaded twice.');
+  return true;
 }
 
 async function pollProgress() {
@@ -193,16 +270,14 @@ async function pollProgress() {
   }
   if (!progressFrom) return;
   if (p && p.updated_ms >= progressFrom) {
-    showProgress(p);
-    if (p.done || p.failed || p.closed || p.current) {
-      if (p.failed) $('update-step').textContent = 'The download stopped: its own window says why. Press the update button to try again.';
-      else if (p.current) $('update-step').textContent = 'Already up to date: the newest kit is installed.';
-      else if (p.closed && !p.done) $('update-step').textContent = 'The download window was closed. Press the update button to try again.';
-      stopProgress();
-      return;
+    if (p.percent !== lastPercent) {
+      lastPercent = p.percent;
+      progressUntil = Date.now() + QUIET;
     }
+    showProgress(p);
+    if (ownWindow ? endedInItsWindow(p) : endedHere(p)) return;
   }
-  if (Date.now() > progressUntil) {
+  if (ownWindow && Date.now() > progressUntil) {
     stopProgress();
     return;
   }
@@ -230,20 +305,9 @@ function wire() {
     if (downloading) return;
     setDownloading(true);   // at once, before the call: a double click does not start two
     try {
-      await call('download_update');
-      // Still the ready banner (green, as in the WPF app), saying what happens now; a check by hand brings Download
-      // back if the update did not go through.
-      showBanner({
-        state: 'ready',
-        title: 'Update starting',
-        desc: 'The update runs in its own window, and closes this app when it installs.',
-      });
-      startProgress();
+      follow(await call('download_update'));
     } catch (err) {
-      setDownloading(false);
-      stopProgress();
-      $('update-progress').hidden = true;
-      showBanner({ state: 'failed', title: 'Update did not start', desc: `${errorText(err)} ${NEXT}` });
+      endUpdate('Update did not start', sentence(errorText(err)));
     }
   });
 
@@ -266,7 +330,9 @@ export function init() {
 
 async function start() {
   try {
-    showChannel(await call('update_info'));
+    const info = await call('update_info');
+    showChannel(info);
+    if (info.updating && !downloading) follow(info.updating);
   } catch (err) {
     console.warn('update_info', err);
   }

@@ -4,8 +4,9 @@
 //! already tells its own download screen how far it is: it writes a small JSON file, `ui\progress.json` in
 //! the kit folder (`KAFKA_KIT_DIR`, else `%LOCALAPPDATA%\KafkaKit`), with the stage (1 connecting,
 //! 2 downloading, 3 joining, 4 verifying, 5 unpacking), a percent or the bytes done and the total, and, while a
-//! part downloads, the part file's path (its length is the live byte count). This module reads that same
-//! file, read-only, and says what the banner shows. Nothing here starts, stops or writes anything.
+//! part downloads, the part file's path (its length is the live byte count). The exe's own updater
+//! (`win::install::fetch`) writes the same file in its own folder, and `wow` while it waits for the game to close.
+//! This module reads either, read-only, and says what the banner shows. Nothing here starts, stops or writes anything.
 
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
@@ -178,6 +179,8 @@ pub fn progress_from(value: &Value, partial_len: Option<u64>, updated_ms: u64) -
         "Already up to date"
     } else if done {
         "Ready to install"
+    } else if flag("wow") {
+        "Ready: close World of Warcraft to install it"
     } else {
         match stage {
             1 => "Connecting",
@@ -293,6 +296,13 @@ mod tests {
         // An error with no words is still a stop
         let p = progress_from(&json!({ "stage": 2, "error": "" }), None, 0).unwrap();
         assert!(p.failed && p.error.is_none());
+    }
+
+    #[test]
+    fn an_update_that_waits_for_the_game_says_so() {
+        let p = progress_from(&json!({ "stage": 5, "pct": 97, "wow": true }), None, 0).unwrap();
+        assert_eq!(p.label, "Ready: close World of Warcraft to install it");
+        assert!(!p.done && !p.failed && p.percent == 97.0);
     }
 
     #[test]

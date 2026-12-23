@@ -59,6 +59,9 @@ const BRIDGE = {
 // The update channel as the preview has it (HKCU UpdateChannel).
 let updateChannel = 'alpha';
 let downloadStarted = 0;   // when the preview's Download update was pressed (update_progress)
+// index.html?engine=rust: the update runs in the exe (InstallerEngine rust), without a window of its own;
+// ?updating=1: it runs already when the page is made
+const rustUpdate = params.get('engine') === 'rust';
 function updateInfo() {
   const title = updateChannel === 'stable' ? 'Stable' : 'Alpha';
   return {
@@ -66,6 +69,7 @@ function updateInfo() {
     checking: { state: 'checking', title: `Checking for updates  ·  ${title} channel`, desc: 'Asking GitHub Releases for the newest kit...' },
     tooltip: `Check for updates (${updateChannel} channel)`,
     check_every_ms: 30 * 60 * 1000,
+    updating: params.get('updating') === '1' ? { window: false, since_ms: Date.now() - 60000 } : null,
   };
 }
 
@@ -327,17 +331,18 @@ const ANSWERS = {
   download_update() {
     log.windowActions.push('download_update');
     downloadStarted = Date.now();
-    return null;
+    return { window: !rustUpdate, since_ms: downloadStarted };
   },
   // get-kafka.ps1's progress file as kafka_app_core::kit_progress reads it: none until Download update, then
   // a kit download that runs through its stages over about 30 seconds (the same in every server state: the
-  // download does not need the TTS server).
+  // download does not need the TTS server). window.__kafkaMock.progress, once set, is the answer instead.
   update_progress() {
+    if (log.progress !== undefined) return log.progress;
     if (!downloadStarted) return null;
     const t = (Date.now() - downloadStarted) / 1000;
     const total = 3_330_000_000;
     const at = (stage, label, percent, extra = {}) => ({
-      percent, stage, label, bytes: null, done: false, failed: false, closed: false, current: false, updated_ms: Date.now(), ...extra,
+      percent, stage, label, bytes: null, done: false, failed: false, closed: false, current: false, error: null, updated_ms: Date.now(), ...extra,
     });
     if (t < 2) return at(1, 'Connecting', 2);
     if (t < 22) {

@@ -136,11 +136,12 @@ async function main() {
   const browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
 
   // mode: 'menu' or 'confirm' (the tray menu window), or 'update' (the window with an update ready, then the
-  // update banner driven through its buttons).
+  // update banner driven through its buttons; 'update-rust': with the installer in the exe, which has no window of
+  // its own while it downloads).
   async function shoot(state, tab, mode) {
-    const update = mode === 'update';
+    const update = mode === 'update' || mode === 'update-rust';
     const tray = Boolean(mode) && !update;
-    const label = tray ? (mode === 'confirm' ? 'tray-confirm' : `tray-${state}`) : update ? `${state}-update` : `${state}-${tab}`;
+    const label = tray ? (mode === 'confirm' ? 'tray-confirm' : `tray-${state}`) : update ? `${state}-${mode}` : `${state}-${tab}`;
     const context = await browser.newContext({
       viewport: tray ? { width: 460, height: 640 } : { width: WIDTH, height: HEIGHT },
       deviceScaleFactor: opts.scale,
@@ -186,7 +187,7 @@ async function main() {
         saved.push(file);
         return;
       }
-      await page.goto(`${ORIGIN}/index.html?state=${state}&tab=${tab}&shot=1${update ? '&update=ready' : ''}`, { waitUntil: 'load' });
+      await page.goto(`${ORIGIN}/index.html?state=${state}&tab=${tab}&shot=1${update ? '&update=ready' : ''}${mode === 'update-rust' ? '&engine=rust' : ''}`, { waitUntil: 'load' });
       await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
       await page.evaluate(() => document.fonts.ready);
       const report = await page.evaluate(() => window.__kafkaMock.ready);
@@ -264,7 +265,8 @@ async function main() {
       const file = path.join(opts.out, `${label}.png`);
       await page.screenshot({ path: file, animations: 'disabled', omitBackground: true });
       saved.push(file);
-      if (update) await updateScenes(page, label);
+      if (mode === 'update-rust') await rustUpdateScenes(page, label);
+      else if (update) await updateScenes(page, label);
       else {
         if (tab === 'voice') await voiceScenes(page, state, label);
         if (tab === 'voice' && state === 'ready') await cornerSheet(label);
@@ -339,6 +341,82 @@ async function main() {
     const back = await page.waitForFunction(() => !document.getElementById('update-download').disabled &&
       /ready/i.test(document.getElementById('update-title').textContent), null, { timeout: 5000 }).then(() => true, () => false);
     if (!back) problems.push(`[${label}] a check by hand did not offer Download update again`);
+  }
+
+  // Download update with the installer in the exe (InstallerEngine rust): there is no download window, so the banner is
+  // the only place that says how it goes. window.__kafkaMock.progress is what the host answers to update_progress.
+  async function rustUpdateScenes(page, label) {
+    const banner = () => page.evaluate(() => {
+      const el = document.getElementById('update-banner');
+      const button = document.getElementById('update-download');
+      return { hidden: el.hidden, state: el.dataset.state, title: document.getElementById('update-title').textContent,
+        desc: document.getElementById('update-desc').textContent, step: document.getElementById('update-step').textContent,
+        bar: !document.getElementById('update-progress').hidden,
+        offered: getComputedStyle(button).display !== 'none' && !button.disabled };
+    });
+    const until = (text, test) => page.waitForFunction(test, null, { timeout: 5000 })
+      .catch(async () => problems.push(`[${label}] ${text}: ${JSON.stringify(await banner())}`));
+    const host = (progress) => page.evaluate((p) => {
+      window.__kafkaMock.progress = p && { percent: 0, stage: 2, label: 'Downloading', bytes: null, done: false, failed: false,
+        closed: false, current: false, error: null, ...p, updated_ms: Date.now() };
+    }, progress);
+    const asked = () => page.evaluate(() => window.__kafkaMock.calls.filter((c) => c === 'update_progress').length);
+    const later = (minutes) => page.evaluate((m) => {
+      const now = Date.now.bind(Date);
+      Date.now = () => now() + m * 60 * 1000;
+    }, minutes);
+    const shot = async (name) => {
+      const file = path.join(opts.out, `${label}-${name}.png`);
+      await page.screenshot({ path: file, animations: 'disabled', omitBackground: true });
+      saved.push(file);
+    };
+
+    await host(null);   // nothing written yet: Windows asks
+    await page.click('#update-download');
+    await until('Download update does not say to click Yes in the Windows prompt', () =>
+      document.getElementById('update-title').textContent === 'Updating' && /Click Yes/.test(document.getElementById('update-desc').textContent));
+    let b = await banner();
+    if (/own window says|runs in its own window/i.test(b.desc) || !b.bar || b.offered) problems.push(`[${label}] a started update: ${JSON.stringify(b)}`);
+    await host({ percent: 40, bytes: [3.1e9, 7.3e9] });
+    await until('the download is not followed', () => /3\.1 of 7\.3 GB/.test(document.getElementById('update-step').textContent) &&
+      !/Click Yes/.test(document.getElementById('update-desc').textContent));
+    // A full kit takes longer than half an hour on many connections
+    await later(45);
+    const before = await asked();
+    await page.waitForTimeout(2500);
+    if ((await asked()) < before + 2) problems.push(`[${label}] the banner stops following a download after half an hour`);
+    await shot('downloading');
+
+    // It stops: why, and Download again
+    const why = 'not enough room on C: the update needs about 16 GB free and there is 9 GB. Empty the Recycle Bin or delete what you do not need, then try again: it carries on where it stopped';
+    await host({ failed: true, label: 'Download stopped', error: why });
+    await until('a stopped update does not say why', () => document.getElementById('update-banner').dataset.state === 'failed' &&
+      /not enough room on C:/i.test(document.getElementById('update-desc').textContent));
+    b = await banner();
+    if (b.title !== 'Update stopped' || !b.offered || b.bar || /internet|own window/i.test(`${b.desc} ${b.step}`)) {
+      problems.push(`[${label}] a stopped update must say only why, and offer Download again: ${JSON.stringify(b)}`);
+    }
+    await shot('stopped');
+    await host(null);
+    await page.click('#update-download');
+    await until('Download update after a stop does not start again', () => document.getElementById('update-title').textContent === 'Updating' &&
+      window.__kafkaMock.windowActions.filter((a) => a === 'download_update').length === 2);
+
+    // The installer has started. It closes this app; if it stops before that, Download is offered again
+    await host({ percent: 100, stage: 5, label: 'Ready to install', done: true });
+    await until('the finished download does not say the installer opens', () => /installer opens in its own window/i.test(document.getElementById('update-desc').textContent));
+    if ((await banner()).offered) problems.push(`[${label}] Download is offered while the installer opens`);
+    await later(2);
+    await until('Download is not offered again when the installer did not close the app', () => !document.getElementById('update-download').disabled);
+
+    // The page is made again (five minutes in the tray let it go) while the update runs: it is followed at once
+    await page.goto(`${ORIGIN}/index.html?state=ready&tab=voice&shot=1&update=ready&engine=rust&updating=1`, { waitUntil: 'load' });
+    await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
+    await host({ percent: 60, bytes: [5.5e9, 7.3e9] });
+    await until('a page made again forgets the running update', () => /5\.5 of 7\.3 GB/.test(document.getElementById('update-step').textContent) &&
+      document.getElementById('update-title').textContent === 'Updating');
+    b = await banner();
+    if (b.offered || b.state !== 'ready') problems.push(`[${label}] a running update on a page made again: ${JSON.stringify(b)}`);
   }
 
   // The rounded shell at 2x: its four corners over a dark and a light desktop, and checks on the alpha.
@@ -798,6 +876,7 @@ async function main() {
       await shoot(state, null, 'menu');
     }
     await shoot(opts.states[0], 'voice', 'update');
+    await shoot(opts.states[0], 'voice', 'update-rust');
     await shoot(opts.states[0], null, 'confirm');
     await stillWithoutGpu();
     await heroRecovers();
