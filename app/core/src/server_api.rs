@@ -159,8 +159,8 @@ impl Client {
     }
 
     /// Requests over the pipe `name` (Windows), which only the signed-in user's processes can open. When no server
-    /// serves it (the Python one had to step in for the Rust one, or the setting is newer than the server), over the
-    /// port, which is there for every account on the PC: so only to a server that runs as this user.
+    /// serves it (the Python one had to step in for the Rust one, or the setting is newer than the server), or it does
+    /// not open, over the port, which is there for every account on the PC: so only to a server that runs as this user.
     pub fn with_pipe(self, name: &'static str) -> Self {
         Client {
             pipe: Some(name),
@@ -224,28 +224,38 @@ impl Client {
             use crate::win::{owner, pipe};
             return match pipe::connect(name, timeout) {
                 Ok(pipe) => exchange(pipe, &request, deadline),
-                Err(pipe::OpenError::Failed(e)) => Err(io_error(e)),
                 Err(no_pipe) => {
-                    let stream = self.connect(timeout)?;
-                    owner::peer_is_mine(&stream).map_err(|why| {
+                    // Both reasons, for the log
+                    let neither = |kind, why: String| {
                         ApiError::Connect(io::Error::new(
-                            io::ErrorKind::PermissionDenied,
-                            format!(
-                                "{no_pipe}, and the server on port {} is not this user's: {why}",
-                                self.port
-                            ),
+                            kind,
+                            format!("{no_pipe}, and port {}: {why}", self.port),
                         ))
+                    };
+                    let stream = self.connect(deadline).map_err(|e| match e {
+                        ApiError::Connect(e) => neither(e.kind(), e.to_string()),
+                        late => late,
+                    })?;
+                    owner::peer_is_mine(&stream).map_err(|why| {
+                        neither(
+                            io::ErrorKind::PermissionDenied,
+                            format!("its server is not this user's: {why}"),
+                        )
                     })?;
                     exchange(stream, &request, deadline)
                 }
             };
         }
-        exchange(self.connect(timeout)?, &request, deadline)
+        exchange(self.connect(deadline)?, &request, deadline)
     }
 
-    fn connect(&self, timeout: Duration) -> Result<TcpStream, ApiError> {
+    fn connect(&self, deadline: Instant) -> Result<TcpStream, ApiError> {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(ApiError::Timeout);
+        }
         let addr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, self.port));
-        let stream = TcpStream::connect_timeout(&addr, timeout).map_err(|e| match e.kind() {
+        let stream = TcpStream::connect_timeout(&addr, left).map_err(|e| match e.kind() {
             io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => ApiError::Timeout,
             _ => ApiError::Connect(e),
         })?;

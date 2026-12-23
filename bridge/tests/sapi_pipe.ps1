@@ -179,7 +179,7 @@ try {
     }
     Test-Line 'a line goes to this user''s server on the port' 'The Python server says this line instead.'
     if ($other) { $other.Dispose() }
-    Check 'the bridge says why, once' (@(Get-Content $BridgeLog | Where-Object { $_ -match 'until it is there runs go over port' }).Count -eq 1) (@(Get-Content $BridgeLog)[-2, -1] -join ' | ')
+    Check 'the bridge says why, once' (@(Get-Content $BridgeLog | Where-Object { $_ -match 'until it opens runs go over port' }).Count -eq 1) (@(Get-Content $BridgeLog)[-2, -1] -join ' | ')
     Try-Check 'with the exe back the pipe is used again' {
         Stop-Server
         Start-Server

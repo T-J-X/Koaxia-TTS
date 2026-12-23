@@ -621,6 +621,7 @@ mod tests {
     use std::io::{BufRead, BufReader};
     use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
     use windows_sys::Win32::Security::{ImpersonateAnonymousToken, RevertToSelf};
+    use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_INBOUND;
     use windows_sys::Win32::System::Threading::GetCurrentThread;
 
     fn unique(tag: &str) -> String {
@@ -794,36 +795,59 @@ mod tests {
             "a call went to the port"
         );
 
-        // No such pipe: the server on the port gets the call, when it is seen to run as this user (this process does)
+        // No such pipe, or one that lets nobody in: the server on the port gets the call, when it is seen to run as
+        // this user (this process does)
         let gone: &'static str = unique("client-gone").leak();
+        let shut: &'static str = unique("client-shut").leak();
+        // SAFETY: an instance that only takes what a client writes, so that opening it to read is refused.
+        let _shut = OwnedHandle::new(unsafe {
+            CreateNamedPipeW(
+                wide(shut).as_ptr(),
+                PIPE_ACCESS_INBOUND,
+                PIPE_TYPE_BYTE,
+                1,
+                4096,
+                4096,
+                0,
+                null(),
+            )
+        })
+        .unwrap();
+        assert!(matches!(
+            connect(shut, Duration::from_secs(1)),
+            Err(OpenError::Failed(_))
+        ));
         port.set_nonblocking(false).unwrap();
-        let heard = std::thread::spawn(move || {
-            let (mut stream, _) = port.accept().unwrap();
-            let mut request = Vec::new();
-            let mut buf = [0u8; 1024];
-            while !request.ends_with(b"\r\n\r\n") {
-                match stream.read(&mut buf).unwrap() {
-                    0 => break,
-                    n => request.extend_from_slice(&buf[..n]),
+        for name in [gone, shut] {
+            let port = port.try_clone().unwrap();
+            let heard = std::thread::spawn(move || {
+                let (mut stream, _) = port.accept().unwrap();
+                let mut request = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !request.ends_with(b"\r\n\r\n") {
+                    match stream.read(&mut buf).unwrap() {
+                        0 => break,
+                        n => request.extend_from_slice(&buf[..n]),
+                    }
                 }
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
+                request
+            });
+            let answer = client.with_pipe(name).get_json("/models", Duration::from_secs(5));
+            let request = String::from_utf8(heard.join().unwrap()).unwrap();
+            match answer {
+                Ok((status, _)) => {
+                    assert_eq!(status, 200);
+                    assert!(request.starts_with("GET /models "), "{request}");
+                }
+                // Wine does not say whose process it is: then not a byte is sent
+                Err(ApiError::Connect(why)) => {
+                    assert!(std::env::var_os("CI").is_none(), "{why}");
+                    assert!(why.to_string().contains("is not this user's"), "{why}");
+                    assert_eq!(request, "");
+                }
+                other => panic!("{other:?}"),
             }
-            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
-            request
-        });
-        let answer = client.with_pipe(gone).get_json("/models", Duration::from_secs(5));
-        let request = String::from_utf8(heard.join().unwrap()).unwrap();
-        match answer {
-            Ok((status, _)) => {
-                assert_eq!(status, 200);
-                assert!(request.starts_with("GET /models "), "{request}");
-            }
-            // Wine does not say whose process it is: then not a byte is sent
-            Err(ApiError::Connect(why)) => {
-                assert!(std::env::var_os("CI").is_none(), "{why}");
-                assert!(why.to_string().contains("is not this user's"), "{why}");
-                assert_eq!(request, "");
-            }
-            other => panic!("{other:?}"),
         }
     }
 
