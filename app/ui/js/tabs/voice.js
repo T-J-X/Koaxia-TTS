@@ -30,6 +30,7 @@ let el = {};
 let status = null;          // the last 'kafka:status' status
 let playerName = '';
 let voiceName = 'Spoken Players Kafka';
+let resting = true;         // the line above the chat says what it says before anything happened (showReady)
 const history = [];
 let historyAt = 0;
 let pinned = true;          // the chat shows its newest line (the player has not scrolled up)
@@ -168,7 +169,7 @@ export function mount(panel, frameApi) {
   intro.classList.add('is-intro');
   api.voiceInfo.then((info) => {
     voiceName = info.voice_name || voiceName;
-    if (!current) setFeedback(`Ready through '${voiceName}'`);
+    if (resting) showReady();
   });
   syncEmpty();
 }
@@ -183,6 +184,7 @@ export function hide() {}
 function applyStatus(next) {
   status = next;
   if (el.greeting.textContent !== next.greeting) el.greeting.textContent = next.greeting;
+  if (resting) showReady();
 }
 
 /** A frame button's outcome (the name saved, Guide, Restart), in the feedback line. */
@@ -384,7 +386,15 @@ function syncEmpty() {
   el.clear.disabled = empty;
 }
 
+/** The line above the chat before anything is said: the voice a line goes through, or that there is no server. */
+function showReady() {
+  const text = status && !status.online ? 'TTS server offline' : `Ready through '${voiceName}'`;
+  if (el.feedback.textContent !== text) setFeedback(text);
+  resting = true;
+}
+
 function setFeedback(text, tone = 'muted') {
+  resting = false;
   el.feedback.textContent = text;
   el.feedback.className = `k-meta feedback tone-${tone}`;
   el.feedback.title = text;

@@ -122,18 +122,22 @@ function showCaption() {
 
 const popovers = [];   // each { pop, button, open }
 
-/** A glass popover its rail button opens and closes: the keyboard goes to `first` as it opens and back to the
- *  button as it closes. Esc, a press outside it and tabbing out of it close it; one is open at a time. */
+/** A glass popover its rail button opens and closes: the keyboard goes to `first` as it opens and, as it closes, back
+ *  to what opened it (the button, or "Your name" on the Voice tab). Esc, a press outside it and tabbing out of it
+ *  close it; one is open at a time. */
 function popover(button, pop, first) {
+  let from = button;
   const open = (on, focus = true) => {
     if (on === !pop.hidden) return;
+    const had = document.activeElement;
+    if (on) from = had && had !== document.body && !had.closest('.pop') ? had : button;
     if (on) for (const other of popovers) other.open(false, false);
     const inside = pop.contains(document.activeElement);
     pop.hidden = !on;
     button.setAttribute('aria-expanded', String(on));
     button.classList.toggle('is-open', on);
     if (on && focus) first.focus();
-    else if (!on && focus && (inside || document.activeElement === document.body)) button.focus();
+    else if (!on && focus && (inside || document.activeElement === document.body)) (from.isConnected && from.offsetParent ? from : button).focus();
   };
   button.addEventListener('click', () => open(pop.hidden));
   pop.addEventListener('focusout', (e) => {
@@ -163,8 +167,10 @@ function wirePopovers() {
   });
 }
 
+let openSettings = () => {};   // (on, focus) as popover() returns it
+
 function wireSettings() {
-  const open = popover($('btn-settings'), $('settings'), $('player-name'));
+  const open = openSettings = popover($('btn-settings'), $('settings'), $('player-name'));
   $('settings-health').addEventListener('click', () => {
     open(false, false);
     selectTab(tabIndex('health'), 'click');
@@ -437,6 +443,7 @@ function wireUtilities() {
     if (e.key !== 'Enter') return;
     e.preventDefault();
     await savePlayerName();
+    openSettings(false);   // done here: what the tab has to say, and its message box, are under it
     TABS[current].module.show({ focus: true });
   });
   box.addEventListener('blur', savePlayerName);

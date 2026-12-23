@@ -403,15 +403,17 @@ The tab headings stay as 0.13.2 has them.
 
 - **Settings** is a glass popover from the rail's foot (`window-settings.webp`).
   - **Your name.** An empty field with the placeholder "Your name". Below it: "Kafka greets you by name. Spell
-    it empty and she says Hi there."
-  - **Hero art.** Standard or Mature (18+).
+    it the way it sounds, then press Enter." Enter saves it, closes Settings and puts the cursor in the message bar.
+  - **Hero art.** Standard or Mature (18+). Only the standard art is in the app: Mature is greyed and a line under it says
+    so. The rest of this is for when the owner adds a mature set.
     - Choosing Mature asks inline first: "Show mature hero art? Only for adults. You can switch back any time."
       The buttons are "Show mature art" and "Cancel".
     - It applies to every hero that has a mature set; heroes without one keep their standard art.
     - It is stored per user (HKCU) and defaults to Standard. The installer never pre-selects it.
-  - **Hide hero art when sharing my screen or streaming.** It shows the clean plate without her. See section 15
-    for how to detect it.
-  - **Server engine.** "Server engine: Python", with a "Change in Health" link.
+  - **Hide hero art when sharing my screen or streaming** (not built yet). It shows the clean plate without her. See
+    section 15 for how to detect it.
+  - **Voice checks and tools**, with "Open Health". If the owner allows the engine switch (section 15), this row becomes
+    "Server engine: Python" with "Change in Health".
   - **About.** "Koaxia TTS · Alpha 0.13.x" with "Check for updates", and a "Source on GitHub" link.
 - **The voice picker** opens from the rail portrait (`window-voices.webp`).
   - Kafka is the only voice today: marked "In use", with her model and "Spoken Players Kafka". Two locked rows stand for the

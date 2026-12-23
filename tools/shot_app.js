@@ -741,6 +741,21 @@ async function main() {
     saved.push(settings);
     await page.mouse.click(700, 660);
     check(await open() === '', 'a press outside Settings does not close it');
+    // "Your name" on the Voice tab opens it too: Esc gives the keyboard back to that, and Enter in the field saves the
+    // name, closes Settings and goes on to the message bar, which it would cover.
+    await page.focus('#btn-name');
+    await page.keyboard.press('Enter');
+    check(await open() === 'settings' && await active() === 'player-name', `Your name opens ${await open() || 'nothing'}, the keyboard on ${await active()}`);
+    await page.keyboard.press('Escape');
+    check(await open() === '' && await active() === 'btn-name', `Esc after Your name leaves the keyboard on ${await active()}`);
+    for (const name of ['Bo', '']) {   // (and back to no name, which the next checks count on)
+      await page.click('#btn-name');
+      await page.fill('#player-name', name);
+      await page.keyboard.press('Enter');
+      await page.waitForFunction((n) => document.querySelector('#btn-name .name-text').textContent === (n || 'Your name')
+        && document.getElementById('settings').hidden && document.activeElement.id === 'speak-input', name, { timeout: 3000 })
+        .catch(async () => problems.push(`[${label}] Enter in the name field ("${name}") leaves ${await open() || 'nothing'} open, the keyboard on ${await active()}`));
+    }
 
     // Settings' Check for updates is the top bar's: the card says what it found.
     await page.click('#btn-settings');
@@ -882,6 +897,8 @@ async function main() {
     check(name === '', `the name field shows "${name}" with no name saved`);
     check((await page.getAttribute('#player-name', 'placeholder')) === 'Your name', 'the empty name field has no "Your name" placeholder');
     check((await page.textContent('#greeting-text')).startsWith('Hi there,'), 'the greeting does not say "Hi there" with no name saved');
+    const resting = await page.textContent('#speak-feedback');
+    check(resting === (state === 'offline' ? 'TTS server offline' : "Ready through 'Spoken Players Kafka'"), `before anything is said, the line above the chat says: "${resting}"`);
     // The chat opens with Kafka's first line, as the WPF app does.
     check((await page.$$('.bubble.is-intro')).length === 1, 'the chat does not open with Kafka\'s first line');
     check(!(await page.isVisible('#chat-empty')), 'the empty hint shows over Kafka\'s first line');

@@ -53,12 +53,13 @@
 .meter { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; align-items: center; gap: 7px 8px; min-width: 0; border-radius: 4px; }
 .meter-key { grid-row: 1; grid-column: 1; color: var(--muted); font: 500 13px/16px var(--sans); }
 .meter-value { grid-row: 1; grid-column: 2; justify-self: end; color: var(--white); font: 500 12.5px/16px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-/* Ticks: the bar is cut into short segments, so the track and its fill both read as a row of ticks. */
+/* Ticks: the bar is cut into thirteen segments, so the track and its fill both read as a row of ticks; the last one
+   ends where the bar does, whatever its width. */
 .meter-bar {
   grid-row: 2; grid-column: 1 / -1; position: relative; height: 6px; overflow: hidden;
   background: rgba(173, 179, 217, 0.16);
-  -webkit-mask-image: repeating-linear-gradient(90deg, #000 0 11px, transparent 11px 14px);
-  mask-image: repeating-linear-gradient(90deg, #000 0 11px, transparent 11px 14px);
+  -webkit-mask: linear-gradient(90deg, #000 calc(100% - 3px), transparent 0) 0 0 / calc((100% + 3px) / 13) 100% repeat-x;
+  mask: linear-gradient(90deg, #000 calc(100% - 3px), transparent 0) 0 0 / calc((100% + 3px) / 13) 100% repeat-x;
 }
 .meter-fill, .progress-fill {
   position: absolute; inset: 0; transform-origin: 0 50%; transform: scaleX(0);
