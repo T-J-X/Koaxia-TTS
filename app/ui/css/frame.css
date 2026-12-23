@@ -246,7 +246,7 @@ html.fg-lite .tab[aria-selected="true"], html.fg-lite .rail-btn.is-open { -webki
    tab takes the system's own selection colours; the logo's white letters keep the dark they are made for. */
 @media (forced-colors: active) {
   .tab::before, .rail-btn::before, .rail-slot::before, .voice-lock::before { forced-color-adjust: none; background: CanvasText; }
-  html .tab[aria-selected="true"], html.fg-lite .tab[aria-selected="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; box-shadow: none; }
+  html .tab[aria-selected="true"], html.fg-lite .tab[aria-selected="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; box-shadow: none; outline-color: CanvasText; }
   html .tab[aria-selected="true"]::before { background: SelectedItemText; filter: none; }
   .tab[aria-selected="true"]::after { display: none; }
   .rail { border: 1px solid CanvasText; }
@@ -323,7 +323,7 @@ html.fg-lite .pop { -webkit-backdrop-filter: none; backdrop-filter: none; backgr
 .seg-opt:disabled { cursor: default; opacity: 0.5; }
 @media (forced-colors: active) {
   .seg { border: 1px solid CanvasText; }
-  .seg-opt[aria-pressed="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; }
+  .seg-opt[aria-pressed="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; box-shadow: none; outline-color: CanvasText; }
 }
 .set-links {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 34px;

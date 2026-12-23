@@ -238,7 +238,7 @@
 @media (forced-colors: active) {
   .meter-fill, .progress-fill { forced-color-adjust: none; background: Highlight; }
   .meter-bar, .progress-track { border: 1px solid CanvasText; }
-  .seg-track .btn-chip[aria-pressed="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; }
+  .seg-track .btn-chip[aria-pressed="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; box-shadow: none; }
   .model-card[data-state="active"] { outline: 1px solid CanvasText; }
   .model-card[data-state="active"] .model-act { border: 0; }
   .model-dot { forced-color-adjust: none; border: 1px solid CanvasText; }
