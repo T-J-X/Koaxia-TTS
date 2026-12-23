@@ -467,15 +467,6 @@ pub fn their_python(folder: &Path) -> bool {
     std::fs::symlink_metadata(folder.join("python")).is_ok() && !others_inside(folder).is_empty() && !own_python(folder)
 }
 
-/// [`their_python`] for the folder an install goes into, also when that is not there yet: one of the `earlier` ones may become
-/// it whole, with all in it.
-pub fn their_python_comes(dir: &Path, earlier: &[String]) -> bool {
-    match dir.exists() {
-        true => their_python(dir),
-        false => earlier.iter().any(|from| their_python(Path::new(from))),
-    }
-}
-
 /// `Remove-KitParts`' list: the kit's own in an install folder that stays, each thing only when it is the kit's. What
 /// [`players_things`] names is not in it, nor what is reached through a link, nor what is in the folder `keep` in there. What
 /// marks the folder as the kit's comes last: when it is closed half way, the next run still knows it.
@@ -916,11 +907,6 @@ mod tests {
         assert!(!their_python(&root));
         write(&root, r"venv\pyvenv.cfg", "home = C:\\Python312\r\n");
         assert!(their_python(&root));
-        // An earlier folder with one may become the install folder, but not one that is there
-        let earlier = [root.display().to_string()];
-        assert!(their_python_comes(&root.join("not there"), &earlier));
-        assert!(!their_python_comes(&root.join("venv"), &earlier));
-        assert!(their_python_comes(&root, &[]));
         std::fs::remove_dir_all(root.join("python")).unwrap();
         assert!(!their_python(&root), "there is none");
         std::fs::remove_dir_all(root).unwrap();

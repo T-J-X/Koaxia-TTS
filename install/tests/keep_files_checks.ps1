@@ -366,6 +366,17 @@ try {
             @(Get-EarlierKitFolders $new) -contains $old -and (Get-EarlierLeftNote).Contains($old)) "$said [$(@(Get-MovedFrom) -join '|')]"
         Invoke-Move $old $new
         Check 'and takes the last of it away' (-not (Test-Path -LiteralPath $old) -and @(Get-MovedFrom).Count -eq 0) $said
+        # The kit's Python in use, and none in the new folder yet
+        Remove-KitTree $new
+        New-Kit $old
+        New-Item -ItemType Directory -Force -Path $new | Out-Null
+        Reset-Known $old
+        $held = [IO.File]::Open((Join-Path $old 'python\python.exe'), 'Open', 'Read', 'None')
+        try { Invoke-Move $old $new } finally { $held.Dispose() }
+        $stayed = (Get-VenvHome (Join-Path $old 'venv')) -ieq (Join-Path $old 'python') -and -not (Test-Path -LiteralPath (Join-Path $new 'venv'))
+        Invoke-Move $old $new
+        Check 'a Python environment whose Python is in use stays with it, and the next install moves both' ($stayed -and (Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and
+            (Test-Path -LiteralPath (Join-Path $new 'python\python.exe')) -and -not (Test-Path -LiteralPath $old)) "stayed: $stayed; $said"
     }
     Remove-KitTree $new
 

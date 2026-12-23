@@ -1092,7 +1092,7 @@ fn move_item(item: &Path, target: &Path) -> bool {
             std::fs::create_dir_all(parent)?;
         }
         if same_drive(item, target) {
-            return std::fs::rename(item, target);
+            return sys::patiently(|| std::fs::rename(item, target)); // (an antivirus may look at a file in it)
         }
         if item_linked(item) {
             return Err(io::Error::other(
@@ -1576,8 +1576,14 @@ fn move_items(from: &Path, to: &Path, trusted: bool, kits: bool) -> io::Result<M
             } else if many || !kept.contains(&rel) {
                 now.not_moved.extend(lost(&item, &target));
             } else if rel == "python" {
-                let _ = sys::remove_user_tree(&item); // (now: nothing says whose it is once its environment has moved)
+                // The environment goes on with the new folder's. This one goes now: nothing else says whose it is
+                venv_moved(from, &src, &dst);
+                let _ = sys::remove_user_tree(&item);
             }
+            continue;
+        }
+        if rel == "venv" && ours::own_python(from) && there(&from.join("python")) {
+            now.not_moved.push(item); // (its Python could not move: without it, it would be thrown away)
             continue;
         }
         if !move_item(&item, &target) {
@@ -1666,26 +1672,25 @@ fn clear_earlier(from: &Path, to: &Path, around: bool, held: sys::Held) -> io::R
         console::line(&format!("removed what was left of {name}"));
         return set_moved_from(&name, false);
     }
-    // (said first: wherever this stops, it has been said)
-    let stays = what_stays(from, None, &to.display().to_string());
-    if !stays.is_empty() {
-        say_left(
-            &format!("the earlier Koaxia TTS goes out of {name}. What no kit put there stays:"),
-            &stays,
-        );
-        say_locked(&name);
-    }
     let all = remove_kit_parts(from, None, Some(held));
+    let stays = what_stays(from, None, &to.display().to_string());
     if stays.is_empty() && all {
         console::line(&format!("removed the earlier kit from {name}"));
     } else {
         left().folders.push(name.clone());
     }
+    if !stays.is_empty() {
+        say_left(
+            &format!("the earlier Koaxia TTS is out of {name}. What no kit put there stays:"),
+            &stays,
+        );
+        say_locked(&name);
+    }
     set_moved_from(&name, !all) // (what is in use of the kit's: the next install looks again)
 }
 
-/// What is in a folder besides the kit's own ([`ours::kit_parts`], but for the folder `keep`), and but for the install in `but`,
-/// which may be in there when the player chose a folder inside the old one.
+/// What is in a folder that the kit's own has gone from: not what of that is still in use ([`ours::kit_parts`], but for the
+/// folder `keep`), nor the install in `but`, which may be in there when the player chose a folder inside the old one.
 pub fn what_stays(folder: &Path, keep: Option<&str>, but: &str) -> Vec<String> {
     let kits: Vec<String> = ours::kit_parts(folder, keep, &sys::is_link)
         .iter()
@@ -2252,6 +2257,24 @@ mod tests {
         std::fs::remove_dir_all(new.join(ours::SET_ASIDE)).unwrap();
         move_items(&old, &new, true, true).unwrap();
         assert!(!old.join("python").exists() && !old.join("venv").exists() && ours::own_python(&new));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Without its Python the environment would be thrown away, and a fast update has no other.
+    #[test]
+    fn an_environment_stays_with_a_python_that_cannot_move() {
+        let root = scratch("python-in-use");
+        let (old, new) = (root.join("old"), root.join("new"));
+        an_install(&old);
+        std::fs::create_dir(&new).unwrap();
+        let in_use = sys::pin_dir(&old.join("python")).unwrap();
+        let now = move_items(&old, &new, true, true).unwrap();
+        assert_eq!(now.not_moved, [old.join("python"), old.join("venv")]);
+        assert!(ours::own_python(&old) && !new.join("venv").exists());
+        drop(in_use);
+        let now = move_items(&old, &new, true, true).unwrap();
+        assert!(now.not_moved.is_empty() && ours::own_python(&new), "{now:?}");
+        assert!(new.join(r"python\python.exe").is_file());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

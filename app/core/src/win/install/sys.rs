@@ -873,7 +873,7 @@ pub fn replace_file(new: &Path, old: &Path) -> io::Result<()> {
 
 /// Puts a file in its place, for up to 3 s: a program that only looks at the one that is there (Explorer, the search index, an
 /// antivirus) may let nobody replace it for a moment.
-fn patiently(put: impl Fn() -> io::Result<()>) -> io::Result<()> {
+pub fn patiently(put: impl Fn() -> io::Result<()>) -> io::Result<()> {
     use std::time::{Duration, Instant};
     let from = Instant::now();
     loop {
