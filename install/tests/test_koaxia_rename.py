@@ -129,6 +129,10 @@ def test_which_folders_move():
     assert "Test-KitFolder $full" in found and "GetPathRoot" in found
     # the same folder never, but one inside the other may move: a player chose a folder in the one it is in now
     assert "if ($full -ieq $to -or $found -contains $full) { continue }" in found and "StartsWith" not in found
+    # the newest first, then in the order they were remembered: what the first one brings stays
+    assert "@($registered, $around) + @(Get-MovedFrom) + @(Get-LegacyDefaultInstallDir)" in found
+    assert "if ($folder -and $list -notcontains $folder) { $list += $folder }" in function(COMMON, "Save-MovedFrom")
+    assert "Save-MovedFrom (@(Get-MovedFrom) + $Folder)" in function(COMMON, "Set-MovedFrom")
     # and one that a move to another drive was stopped in, or could not take something from
     assert "@(Get-MovedFrom)" in found
     kit = function(COMMON, "Test-KitFolder")
@@ -150,14 +154,14 @@ def test_the_move_is_safe():
     assert "$KitKeptItems" in code and "($rel -eq 'venv' -or $rel -eq 'python') -and -not $trusted" in code
     for item in ("'models'", "'piper'", "'refs'", "'python'", "'venv'", "'server\\lexicon.txt'", "'server\\lexicon.default.txt'"):
         assert item in COMMON[COMMON.index("$KitKeptItems = @("):].split("\n")[0], item
-    # what is left goes only through Remove-KitTree (never following a link), and only when everything moved
-    assert "Remove-KitTree $src" in code and "Remove-Item" not in code
-    assert code.index("if ($notMoved.Count)") < code.index("Remove-KitTree $src")
+    # what is left goes only through Remove-MarkedFolder (Remove-KitTree, never following a link), and only when everything moved
+    assert "Remove-MarkedFolder $src $KitMarks" in code and "Remove-KitTree" not in code and "Remove-Item" not in code
+    assert code.index("if ($notMoved.Count)") < code.index("Remove-MarkedFolder $src $KitMarks")
     # anything that is not the kit's, a folder or a file at its root, keeps the old folder
     assert "$others = @(Get-OthersInside $src) + " in code
     others = code_only(function(COMMON, "Get-OthersInside"))
     assert "$KitFolderNames -notcontains " in others and "-not (Test-KitName $_.Name $KitFileNames)" in others
-    assert code.index("if (-not $around -and -not $others.Count) {") < code.index("Remove-KitTree $src") < code.index("Remove-KitParts $src")
+    assert code.index("if (-not $around -and -not $others.Count) {") < code.index("Remove-MarkedFolder $src $KitMarks") < code.index("Remove-KitParts $src")
     # it never throws: every step is caught and said
     assert move.count("Write-Warning") >= 5 and "throw" not in code
     # the venv and the voice follow; InstallDir is the new folder at once
@@ -165,9 +169,9 @@ def test_the_move_is_safe():
     assert "HKLM:\\SOFTWARE\\Classes\\CLSID\\$Clsid\\InprocServer32" in code and "$dll -ieq (Join-Path $src 'kafka_sapi.dll')" in code
     assert "Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $dst" in code
     item = code_only(function(COMMON, "Move-KitItem"))
-    assert "[IO.Directory]::Move($Item, $Target)" in item and "throw" in item
+    assert "Move-ByName $Item $Target" in item and "throw" in item
     # to another drive: copied whole beside its place, put there, and only then removed; never moved file by file
-    assert item.index("Copy-FolderWhole $Item $part") < item.index("[IO.Directory]::Move($part, $Target)") < item.index("Remove-KitTree $Item")
+    assert item.index("Copy-FolderWhole $Item $part") < item.index("Move-ByName $part $Target") < item.index("Remove-MarkedFolder $Item")
     assert "return $false" in item  # a failure is said and returned, not thrown
 
 

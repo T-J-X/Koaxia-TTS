@@ -73,7 +73,7 @@ const KIT_CONTENT: [(&str, &[(u64, &str)]); 7] = [
     ),
     (
         KIT_MODEL,
-        // (common.ps1 goes by the size alone. A model trained further has the same)
+        // (a model trained further has the same size)
         &[(
             3_857_413_744,
             "38fc7fc51c5e776e840414b6fd443962e9411b9654888fd7913e4da643cb857c",
@@ -1052,11 +1052,7 @@ mod tests {
         let contents: Vec<String> = KIT_CONTENT
             .iter()
             .flat_map(|(name, known)| {
-                // (the script goes by the voice model's size alone)
-                let known = known.iter().map(|(size, sum)| match *name == KIT_MODEL {
-                    true => size.to_string(),
-                    false => format!("{size} {sum}"),
-                });
+                let known = known.iter().map(|(size, sum)| format!("{size} {sum}"));
                 std::iter::once(name.to_string()).chain(known)
             })
             .collect();
