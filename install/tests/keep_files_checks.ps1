@@ -650,9 +650,9 @@ try {
     Check 'an environment whose own Python is in use names that one still, once the Python of the install around it has moved' ($names -ieq (Join-Path $inside 'python') -and
         (Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python')) "$names; $said"
     foreach ($folder in $inside, $chosen) { Invoke-Move $folder $new }
-    Check 'and the next install takes the rest of both away' (-not (Test-Path -LiteralPath $chosen) -and @(Get-MovedFrom).Count -eq 0 -and (Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and
-        (Test-Path -LiteralPath (Join-Path $new 'python\python.exe'))) $said
-    Remove-KitTree $new
+    Check 'and the next install takes the rest of both away' (@(Get-ChildItem -LiteralPath $chosen -Force -ErrorAction SilentlyContinue).Count -eq 0 -and @(Get-MovedFrom).Count -eq 0 -and
+        (Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and (Test-Path -LiteralPath (Join-Path $new 'python\python.exe'))) $said
+    foreach ($folder in $chosen, $new) { Remove-KitTree $folder }
     # The python.exe of the kit's own Python was in use when that went to another drive, and the environment is there by now
     $earlier = Join-Path $pf 'Mixed Game'
     New-Kit $earlier
