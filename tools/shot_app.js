@@ -1018,8 +1018,8 @@ async function main() {
   }
 
   // The page as the app runs it (not a screenshot run) where WebGL is really the CPU (headless Chromium's
-  // SwiftShader): the hero stage must stand still, leave the glass to the CSS blur, and leave the main
-  // thread idle (no task over 50 ms, no frame drawn for 2 s once the page is up).
+  // SwiftShader): the hero stage must stand still, the page's glass must drop its lenses and blur (html.fg-lite),
+  // and the main thread must be idle (no task over 50 ms, no frame drawn for 2 s once the page is up).
   async function stillWithoutGpu() {
     const label = 'no-gpu';
     const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT } });
@@ -1045,15 +1045,15 @@ async function main() {
         const seen = canvas.dataset.motion;
         setTimeout(() => {
           watch.disconnect();
-          resolve({ motion: seen, lens: document.querySelector('.lens').dataset.hero, longTasks });
+          resolve({ motion: seen, plain: document.documentElement.classList.contains('fg-lite'), longTasks });
         }, 2000);
       }));
       if (!r) problems.push(`[${label}] no hero canvas`);
       else {
         if (r.motion !== 'still') problems.push(`[${label}] the hero stage moves on a software renderer`);
-        if (r.lens !== 'picture') problems.push(`[${label}] the GPU draws the glass on a software renderer`);
+        if (!r.plain) problems.push(`[${label}] the glass keeps its lenses and blur on a software renderer (no html.fg-lite)`);
         if (r.longTasks) problems.push(`[${label}] ${r.longTasks} long task(s) on the main thread in 2 s`);
-        console.log(`${label}: stage ${r.motion}, glass ${r.lens}, ${r.longTasks} long tasks in 2 s`);
+        console.log(`${label}: stage ${r.motion}, glass ${r.plain ? 'plain' : 'full'}, ${r.longTasks} long tasks in 2 s`);
       }
     } catch (error) {
       problems.push(`[${label}] ${error.message.split('\n')[0]}`);
