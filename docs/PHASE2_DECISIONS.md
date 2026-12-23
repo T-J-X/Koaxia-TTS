@@ -345,6 +345,11 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
     first kit with the new bridge needs a WoW line on default settings on the owner's checklist.
   - **An update keeps voice engines added by hand** in `server\engines`. Kits 0.13.0 to 0.13.4 delete them; fixed in
     both installers before the next release.
+- **2026-12-23. The full Rust build comes first; SoVITS follows.** Owner: "Resume all", then "Sovits isn't added yet it
+  will be later so continue the full rust build". The Rust server, the pipe and the installer (R2, R3) go ahead of R6,
+  which replaces the order in the entry above. R6 finishes its stage 1 measurements at a lower priority; stage 2 still
+  waits for the owner's go. The owner adds their own SoVITS later, so the fix that keeps hand-added engines lands before
+  the next release.
 
 ## Rulings between clusters
 
