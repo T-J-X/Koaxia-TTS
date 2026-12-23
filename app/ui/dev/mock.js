@@ -48,7 +48,7 @@ const APP_INFO = {
 // The registry as the preview has it.
 const registry = { playerName: '', voiceName: 'Spoken Players Kafka', tokenKey: 'SpokenPlayers_kafka' };
 
-// What the footer says in each state (what core's bridge_summary reads from bridge.log).
+// What the footer says in each state (what core's BridgeLog makes of bridge.log).
 const BRIDGE = {
   ready: { wow: 'WoW: voice loaded', last: 'Last: Kafka (21:47)' },
   loading: { wow: 'WoW: voice loaded', last: 'Last: Kafka (21:12)' },

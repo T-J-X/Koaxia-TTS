@@ -317,7 +317,9 @@ impl BridgeLog {
                 }
             }
             if last.is_none() && says_a_line(words) {
-                let backup = words.to_ascii_lowercase().contains("fallback voice");
+                // (told after the line itself, which stands in quotes and may hold these words too)
+                let how = words.rsplit('"').next().unwrap_or_default();
+                let backup = how.to_ascii_lowercase().contains("fallback voice");
                 last = Some((if backup { "Backup" } else { "Kafka" }, minute));
             }
         }
@@ -843,6 +845,7 @@ mod tests {
             "09:00:05Z [1] SAID   \"x\" ok",
             "09:00:05Z [1] said \"she said pull\" in 1s",
             "09:00:05Z [1] no server (he said so): said \"x\" in 1s",
+            "09:00:05Z [1] said \"that was the fallback voice\" in 1s",
         ] {
             assert_eq!(footer(&[line], &[]).last, "Last: Kafka (09:00)", "{line}");
         }

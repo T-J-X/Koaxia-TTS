@@ -1380,8 +1380,9 @@ async function main() {
       check(await scene() === penthouse, `the page made again after half an hour shows ${await scene()}`);
       await later(-600);   // the clock set back ten hours
       check(await visit() === microphone, `a clock set back holds the scene: ${await scene()}`);
-      for (const note of ['{', '{"id":"studio_gone","since":1}', '{"id":"studio","since":"x"}', 'null']) {
-        await page.evaluate((text) => localStorage.setItem('koaxia-scene', text), note);
+      // A note that cannot be read counts as none (each of these would show another scene, or nothing, if it were used)
+      for (const note of ['{', 'null', '{"id":"studio_gone","since":NOW}', '{"id":"studio_penthouse","since":"x"}']) {
+        await page.evaluate((text) => localStorage.setItem('koaxia-scene', text.replace('NOW', Date.now())), note);
         await open();
         check(await scene() === penthouse, `with the note ${note} it shows ${await scene()}`);
       }
@@ -1401,7 +1402,7 @@ async function main() {
   //   draws that scene again, not a still picture for good;
   // - tabs opened for the first time in quick succession: the last one's scene is not dropped as the others load;
   // - picture mode (no WebGL2), pictures slow to decode, scenes changed three times at once: the newest
-  //   picture is on the stage, alone.
+  //   picture is on the stage, alone, with Kafka out of it over the scrim.
   async function heroRecovers() {
     const label = 'hero-recovers';
     const up = async (page, query) => {
@@ -1478,9 +1479,12 @@ async function main() {
         hero.setScene('studio_wow');
       }));
       await page.waitForTimeout(1500);
-      const pictures = await page.evaluate(() => [...document.querySelectorAll('img.stage-art')]
-        .map((img) => `${img.dataset.scene}${img.classList.contains('is-on') ? ' (on)' : ''}`));
-      if (pictures.length !== 1 || pictures[0] !== 'studio_wow (on)') {
+      const pictures = await page.evaluate(() => [...document.querySelectorAll('.stage img')].map((img) => {
+        const her = img.matches('.stage-her');
+        const cut = her && getComputedStyle(img).maskImage.includes('kafka_hero_lace_finger_mask.png');
+        return `${her ? `her${cut ? ' cut out' : ''} from ` : ''}${img.dataset.scene}${img.classList.contains('is-on') ? ' (on)' : ''}`;
+      }));
+      if (pictures.join() !== 'studio_wow (on),her cut out from studio_wow (on)') {
         problems.push(`[${label}] fast scene changes in picture mode leave ${JSON.stringify(pictures)}`);
       }
       console.log(`${label}: context lost while loading -> ${lost.probe ? `${lost.probe.mode} ${lost.probe.scene}` : 'none'}; picture mode after three fast changes -> ${pictures.join(', ') || 'blank'}`);

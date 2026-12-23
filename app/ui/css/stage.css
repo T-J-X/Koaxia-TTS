@@ -3,18 +3,24 @@
    behind the text column is drawn by the stage itself, under Kafka; only the still picture needs one here. */
 
 .stage { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
-.stage-art {
+.stage-art, .stage-her {
   position: absolute; inset: 0; width: 100%; height: 100%;
   object-fit: cover; object-position: 100% 0%;   /* UniformToFill, right-aligned */
   opacity: 0;
   transition: opacity 0.6s ease;
 }
-.stage-art.is-on { opacity: 1; }
+.stage-art.is-on, .stage-her.is-on { opacity: 1; }
 
 /* The still picture (no WebGL2): Health and Models stand 90 px further right, as on the GPU, and the text gets
-   the scrim's curve where the scene has it (--scrim-from and --scrim-to, from js/hero.js). The art is one flat picture
-   here, so the scrim cannot go behind her. */
-.stage.has-sheet > img.stage-art { transform: translateX(90px); }
+   the scrim's curve where the scene has it (--scrim-from and --scrim-to, from js/hero.js). Over the scrim she is drawn
+   once more, cut out by her mask (.stage-her), so it lies behind her as it does there. */
+.stage.has-sheet > img { transform: translateX(90px); }
+.stage-her {
+  z-index: 2;
+  -webkit-mask-size: cover; mask-size: cover;
+  -webkit-mask-position: 100% 0%; mask-position: 100% 0%;
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+}
 .stage[data-drawn="picture"]::after {
   content: ""; position: absolute; inset: 0; z-index: 1;
   --at: var(--scrim-from, 464px); --run: calc(var(--scrim-to, 599px) - var(--at));
@@ -58,6 +64,6 @@
 .load-line.is-on { width: var(--p, 0%); transition: width 2s linear; }   /* (done, or off: it is gone at once) */
 
 @media (prefers-reduced-motion: reduce) {
-  .sheet, .stage-art, .load-line.is-on { transition: none; }
+  .sheet, .stage-art, .stage-her, .load-line.is-on { transition: none; }
 }
 @media (forced-colors: active) { .sheet, .stage[data-drawn="picture"]::after { display: none; } .load-line { background: Highlight; } }

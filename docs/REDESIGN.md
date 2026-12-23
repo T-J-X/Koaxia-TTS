@@ -308,6 +308,7 @@ The desk scene and `kafka_download_hero.jpg` are not used.
    - It is rgb(10,8,22) at 90% over the text column.
    - It eases off over 16 Larsen stops to zero, 40 px before her silhouette at face height (`SCENE_LIGHT` in
      `js/hero/look.js` has each scene's numbers, its key light and its shift).
+   - Without WebGL2 the still picture has the same order: the art, a scrim in CSS, and her cut-out over it.
 3. **The far parts of the threads.**
 4. **Her cut-out.**
 5. **The near parts of the threads.**
