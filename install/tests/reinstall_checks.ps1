@@ -302,8 +302,9 @@ try {
     Check 'a junction inside the old code is removed as a link: what it points at stays' (Test-Path -LiteralPath $outsideFile)
     Check "a folder that only shares a name with the kit's is left alone" (Test-Path -LiteralPath (Join-Path $dir 'notkit\server\keep.txt'))
     $serverLeft = @(Get-ChildItem -LiteralPath (Join-Path $dir 'server') -Force | ForEach-Object { $_.Name } | Sort-Object)
-    $serverKept = @('engines', 'lexicon.default.txt', 'lexicon.txt')
-    Check 'server\ keeps only the lexicon and the voice engines added by hand' (($serverLeft -join ',') -eq ($serverKept -join ',')) ($serverLeft -join ',')
+    # What no kit put there stays (keep_files_checks.ps1), here a link
+    $serverKept = @('engines', 'lexicon.default.txt', 'lexicon.txt', 'linked')
+    Check "server\ keeps the lexicon, the voice engines added by hand and what is not the kit's" (($serverLeft -join ',') -eq ($serverKept -join ',')) ($serverLeft -join ',')
     $enginesNow = Get-TreeText (Join-Path $dir 'server\engines')
     Check 'the voice engines added by hand are as they were: code, packages, weights and links' ($enginesNow -eq $enginesBefore) $enginesNow
     Check 'the end of the install names them' ((Get-AddedEnginesNote $dir) -eq 'kept linked, sovits, tone') (Get-AddedEnginesNote $dir)
@@ -563,7 +564,7 @@ try {
     foreach ($stuck in (Join-Path $chosen 'venv\pyvenv.cfg'), (Join-Path $openEngine 'engine.json')) {
         $inUse = [IO.File]::Open($stuck, 'Open', 'Read', 'Read')
         $threw = ''
-        try { Protect-InstallFolder $chosen 3>&1 | ForEach-Object { $lockSaid.Add("$_") } } catch { $threw = "$_" } finally { $inUse.Dispose() }
+        try { Protect-InstallFolder $chosen 3>&1 6>&1 | ForEach-Object { $lockSaid.Add("$_") } } catch { $threw = "$_" } finally { $inUse.Dispose() }
         Check "Protect-InstallFolder: stops when $(Split-Path $stuck -Leaf) is in use, the folder locked and the voice engine whole" (
             $threw -and (Test-AdminOnlyAcl $chosen) -and (Get-TreeText $openEngine) -eq $openBefore) $threw
     }
@@ -581,12 +582,11 @@ try {
     Check 'the end of the install says it is off' ((Get-AddedEnginesNote $chosen) -like 'kept but turned off: mine *') (Get-AddedEnginesNote $chosen)
     Check 'Protect-InstallFolder: code left there is gone, the lexicon stays' (-not (Test-Path -LiteralPath (Join-Path $chosen 'server\argparse.py')) -and
         -not (Test-Path -LiteralPath (Join-Path $chosen 'version.dll')) -and (Test-Path -LiteralPath (Join-Path $chosen 'server\lexicon.txt')))
-    if ($Engine -eq 'ps') {
-        $named = @($lockSaid | Where-Object { $_ -like "removed code that is not the kit's*" })
-        Check "Protect-InstallFolder: names the code it removed that is not the kit's, and only that" ($named.Count -eq 1 -and
-            $named[0].Contains((Join-Path $chosen 'version.dll')) -and $named[0].Contains((Join-Path $chosen 'server\argparse.py')) -and
-            -not $named[0].Contains('doctor.ps1')) ($lockSaid -join '; ')
-    }
+    $named = @($lockSaid | Where-Object { $_ -like "*moved what is not the kit's*" })
+    $aside = @('version.dll', 'server\argparse.py' | ForEach-Object { Join-Path (Join-Path $chosen $SetAsideName) $_ })
+    Check "Protect-InstallFolder: sets aside the code that is not the kit's, names it, and only that" ($named.Count -eq 1 -and
+        @($aside | Where-Object { $named[0].Contains($_) -and [IO.File]::ReadAllText($_) -eq 'planted' }).Count -eq 2 -and
+        -not $named[0].Contains('doctor.ps1') -and -not (Test-Path -LiteralPath (Join-Path $chosen 'doctor.ps1'))) ($lockSaid -join '; ')
     $lockedPaths += @($engineOff, (Join-Path $openEngine 'backend.py'))
     $open = @(foreach ($p in $lockedPaths) {
         (Get-Acl -LiteralPath $p).Access | Where-Object {

@@ -44,7 +44,8 @@
   registration, the quit flag, and the old code in the install folder. An earlier install folder
   (Program Files\KafkaTTS) moves into this one first (common.ps1 Move-EarlierKitFolder). The voice
   models, the voice engines added by hand (server\engines), the player's settings, server\lexicon.txt
-  edits and the logs stay.
+  edits and the logs stay, and so does anything else in the install folder that no kit put there. What
+  could not move, or was set aside, is named at the end.
 
   At the end the install proves itself: the voice checks (signed and Valid, the certificate trusted,
   the voice registered where 64-bit WoW reads it and listed by Windows) stop it with the fix if one
@@ -76,7 +77,8 @@ param(
     [string]$User,
     [switch]$SkipPython,
     [switch]$Standard,
-    [switch]$NoTask,
+    [switch]$NoTask,             # the app does not start with Windows
+    [switch]$StartWithWindows,   # it does; with neither, as it was before
     [switch]$Yes
 )
 
@@ -99,6 +101,7 @@ if (-not $PSBoundParameters.ContainsKey('PlayerName')) {
     $PlayerName = "$savedName"
 }
 $PlayerName = Get-CleanPlayerName $PlayerName   # as the app keeps it (no quotes, no markup)
+if (-not $StartWithWindows -and (Get-StartWithWindows) -eq 'off') { $NoTask = $true }
 
 Disable-QuickEdit
 try { $Host.UI.RawUI.WindowTitle = 'Koaxia TTS by TJX - working, do not close this window' } catch { }
@@ -142,13 +145,12 @@ $checkInstallDir = {
     if ("$InstallDir\" -eq [IO.Path]::GetPathRoot("$InstallDir\")) {
         throw "The install folder $InstallDir is a drive's root: choose a folder of its own, such as $($InstallDir.TrimEnd('\'))\$DefaultInstallDirName."
     }
+    $kitProblem = Get-KitPlaceProblem $Kit $InstallDir
+    if ($kitProblem) { throw $kitProblem }
     # A folder the installer must not install into (a link, another account's, one with other things in it, a
     # drive without permissions) is refused before anything is removed or changed (common.ps1)
     $folderProblem = Get-InstallFolderProblem $InstallDir
     if ($folderProblem) { throw "The install folder $InstallDir $folderProblem" }
-    if ($Kit -ieq $InstallDir -or $Kit.StartsWith("$InstallDir\", 'OrdinalIgnoreCase') -or $InstallDir.StartsWith("$Kit\", 'OrdinalIgnoreCase')) {
-        throw "The kit was unzipped into $InstallDir. Unzip it somewhere else (Downloads is fine) and run Install Kafka from there."
-    }
     $drive = [IO.Path]::GetPathRoot($InstallDir)
     $freeGB = [Math]::Floor((New-Object IO.DriveInfo $drive).AvailableFreeSpace / 1GB)
     $hasModels = Test-Path -LiteralPath (Join-Path $InstallDir 'models')
@@ -333,7 +335,9 @@ foreach ($dllFolder in @($InstallDir) + $moveFrom) {
         throw "kafka_sapi.dll is in use (WoW, or another program speaking with the voice, is still running?): close it and run Install Kafka again. Nothing was removed."
     }
 }
-# Then whatever earlier kits left goes, and an earlier install folder moves into this one (common.ps1 Remove-EarlierKits).
+# Then whatever earlier kits left goes, and an earlier install folder moves into this one (common.ps1 Remove-EarlierKits). The
+# app's logon task goes too, until step 6: whether it starts with Windows is kept meanwhile
+Save-StartWithWindows (-not $NoTask)
 if (Remove-EarlierKits -InstallDir $InstallDir -User $User -MoveFrom $moveFrom) { $studioWasOpen = $true }
 # A -Checkpoint, -RefAudio or -RefText inside a folder that moved is in the new folder now
 foreach ($earlier in $moveFrom) {
@@ -677,6 +681,7 @@ try {
         if (Test-Path -LiteralPath $appIco) { $glnk.IconLocation = "$appIco,0" }
         $glnk.Save()
     }
+    Update-DesktopShortcuts $User $InstallDir
 } catch { Write-Warning "could not add 'Koaxia TTS' to the Start menu: $($_.Exception.Message)" }
 
 # The app's window is WebView2 (built into Windows 11; most Windows 10 PCs have it from Edge). Without it the
@@ -737,7 +742,7 @@ if ($problems.Count) {
            "Do this: $($first.Fix). If it stops here again, double-click 'Kafka Doctor' on the desktop and send KafkaDoctor.txt.")
 }
 
-$trayState = 'not set up (-NoTask)'
+$trayState = 'does not start with Windows (it is in the Start menu)'
 if (-not $appExe) {
     $trayState = 'not in this kit'
 } elseif (-not $NoTask) {
@@ -761,6 +766,7 @@ if (-not $appExe) {
     }
     Write-Host "  Koaxia TTS: $trayState"
 }
+Remove-ItemProperty -LiteralPath $SettingsKey -Name 'StartWithWindows' -ErrorAction SilentlyContinue   # the task, or its absence, says it now
 
 # ---- 7. Prove it: start the server, wait, and speak through the real voice ---------------------------------
 Write-GlitchStep 7 7 'LIVE VOICE TEST // WARMING MODEL & SPEAKING PERSONAL STATUS LINE'
@@ -800,7 +806,11 @@ Write-Host "  Pronunciations: $lexicon (applies on the next line, no restart)"
 $enginesNote = Get-AddedEnginesNote $InstallDir
 if ($enginesNote) { Write-Host "  Your voice engines: $enginesNote" }   # the installer window repeats this line at the end
 $lostVoice = Get-LostVoiceNote $tokenKey
-if ($lostVoice) { Write-Host "  Backup voice: $lostVoice" -ForegroundColor Yellow }   # and this one
+if ($lostVoice) { Write-Host "  Backup voice: $lostVoice" -ForegroundColor Yellow }   # and these
+$leftNote = Get-EarlierLeftNote
+if ($leftNote) { Write-Host "  Earlier folder: $leftNote" -ForegroundColor Yellow }
+$asideNote = Get-MovedAsideNote
+if ($asideNote) { Write-Host "  Set aside: $asideNote" -ForegroundColor Yellow }
 if ($studioWasOpen) {
     Write-Host '  Opening Koaxia TTS again (it was open when the update started).'
     try { Start-VoiceStudio $InstallDir } catch { Write-Warning "could not open Koaxia TTS again ($($_.Exception.Message)): it is in the Start menu" }

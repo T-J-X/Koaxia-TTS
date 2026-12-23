@@ -4,6 +4,11 @@
   voicepack's Piper Kafka if install.ps1 replaced it), the COM class and the installed files.
   The checkpoint, wherever it is, is not touched. Run as administrator.
 
+.DESCRIPTION
+  The install folder goes whole, with the lexicon, voice engines, clips and models in it, when nothing else is in it. From one
+  that has other things in it too (another program's folder, say) only the kit's own files go, by name. An earlier install
+  folder that an update left because something of the player's was in it keeps that: only the kit's own files go from there.
+
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File "C:\Program Files\Koaxia TTS\uninstall.ps1"
 #>
@@ -19,6 +24,7 @@ Protect-InstallerEnvironment
 $settings = Get-ItemProperty $SettingsKey -ErrorAction SilentlyContinue
 $installDir = if ($settings -and $settings.PSObject.Properties['InstallDir']) { $settings.InstallDir } else { $null }
 $tokenKey = if ($settings -and $settings.PSObject.Properties['TokenKey']) { $settings.TokenKey } else { 'SpokenPlayers_kafka' }
+$earlierDirs = @(Get-LegacyDefaultInstallDir) + @(Get-MovedFrom)   # where an update may have left something (read before the settings go)
 
 Write-Step 'Stopping Koaxia TTS and the server'
 Suspend-ServerTask | Out-Null
@@ -69,9 +75,23 @@ if ($installDir) {
     }
 }
 
+# This script may be running from inside the folder: its last step then waits until it has ended (ping waits about 3 seconds)
+$here = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\')
+$system = [Environment]::SystemDirectory
 if (-not $KeepFiles -and $installDir -and (Test-Path -LiteralPath $installDir) -and
     -not ((Test-KitFolder $installDir) -and (Test-NoReparsePoint $installDir))) {
     Write-Warning "leaving $($installDir): it does not look like the kit's any more, or a link leads to it. Delete it by hand if you no longer need it."
+} elseif (-not $KeepFiles -and $installDir -and (Test-Path -LiteralPath $installDir) -and -not (Test-KitsAlone $installDir)) {
+    # Only the kit's own, by name: the rest is another program's, or the player's
+    Write-Step "Removing Koaxia TTS from $installDir"
+    # (cmd is still reading Uninstall.cmd when that started this script)
+    Remove-KitParts $installDir -Keep $(if ($here -ieq $installDir.TrimEnd('\')) { 'Uninstall.cmd' })
+    $left = @(Get-Contents $installDir | Where-Object { $_ -ne 'Uninstall.cmd' })
+    if ($left.Count) { Write-Warning "$installDir stays, with what is not Koaxia TTS's: $(Join-Names $left 40)" }
+    if ($here -ieq $installDir.TrimEnd('\')) {
+        $env:KTTS_REMOVE = Join-Path $here 'Uninstall.cmd'
+        [void](Start-Program "$system\cmd.exe" "/v:on /d /c `"`"$system\ping.exe`" -n 4 127.0.0.1 >nul & del `"!KTTS_REMOVE!`"`"" -Hidden)
+    }
 } elseif (-not $KeepFiles -and $installDir -and (Test-Path -LiteralPath $installDir)) {
     Write-Step "Removing $installDir"
     $dll = Join-Path $installDir 'kafka_sapi.dll'
@@ -80,10 +100,7 @@ if (-not $KeepFiles -and $installDir -and (Test-Path -LiteralPath $installDir) -
     } catch {
         Write-Warning "kafka_sapi.dll is in use (WoW still running?): close it and delete $installDir by hand"
     }
-    # This script may be running from inside the folder: remove the rest after it exits (ping waits about 3 seconds).
-    $here = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\')
-    if ($here -eq $installDir.TrimEnd('\')) {
-        $system = [Environment]::SystemDirectory
+    if ($here -ieq $installDir.TrimEnd('\')) {
         $env:KTTS_REMOVE = $installDir   # put in after cmd has read the command (common.ps1 Remove-KitTree)
         [void](Start-Program "$system\cmd.exe" "/v:on /d /c `"`"$system\ping.exe`" -n 4 127.0.0.1 >nul & rmdir /s /q `"!KTTS_REMOVE!`"`"" -Hidden)
     } else {
@@ -91,14 +108,21 @@ if (-not $KeepFiles -and $installDir -and (Test-Path -LiteralPath $installDir) -
         try { Remove-KitTree $installDir } catch { Write-Warning "could not remove all of $($installDir): $($_.Exception.Message)" }
     }
 }
-# Earlier kits' install folder (Program Files\KafkaTTS) when an update could not move it and it is still the kit's:
-# removed without following a link in it
-$legacyDir = Get-LegacyDefaultInstallDir
-if (-not $KeepFiles -and (Test-Path -LiteralPath $legacyDir -PathType Container) -and
-    -not ($installDir -and ([IO.Path]::GetFullPath($installDir).TrimEnd('\') -ieq $legacyDir)) -and
-    (Test-KitFolder $legacyDir) -and (Test-NoReparsePoint $legacyDir)) {
-    Write-Step "Removing $legacyDir (where earlier kits installed)"
-    try { Remove-KitTree $legacyDir } catch { Write-Warning "could not remove $($legacyDir): $($_.Exception.Message)" }
+# Earlier install folders that an update could not move, while they are still the kit's. One with something of the player's in
+# it was left for them, and the update said so: only the kit's own files go from it
+foreach ($earlierDir in @($earlierDirs | Select-Object -Unique)) {
+    if ($KeepFiles -or -not (Test-KitFolder $earlierDir)) { continue }
+    if ($installDir -and [IO.Path]::GetFullPath($installDir).TrimEnd('\') -ieq $earlierDir) { continue }
+    if (-not (Test-NoReparsePoint $earlierDir)) { Write-Warning "leaving $($earlierDir): it is, or is inside, a link to another folder"; continue }
+    Write-Step "Removing Koaxia TTS from $earlierDir (where an earlier one was)"
+    $mine = @(Get-PlayersThings $earlierDir)
+    if ($mine.Count) {
+        Remove-KitParts $earlierDir
+        Write-Warning "$earlierDir stays, because it still has things of yours: $(Join-Names $mine 40). Delete it by hand once you no longer need them."
+        continue
+    }
+    try { Remove-KitTree $earlierDir } catch { Write-Warning "could not remove $($earlierDir): $($_.Exception.Message)" }
 }
+Remove-InstallerData
 Remove-InstallerTemp
 Write-Step 'Done'

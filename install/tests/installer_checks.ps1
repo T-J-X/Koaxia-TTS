@@ -259,10 +259,11 @@ Remove-Item -Recurse -Force $adminBase -ErrorAction SilentlyContinue
 
 Remove-Item -Recurse -Force $kit, $kit2 -ErrorAction SilentlyContinue
 
-# What the installer runs as administrator (not where Koaxia TTS is installed: it takes away the certificate that voice is
-# signed with), then the installer whole (into the real Program Files, so on CI only): each in a PowerShell of its own
-$moreChecks = @(if ($env:CI -eq 'true' -or -not (Get-RegValue $SettingsKey 'InstallDir')) { 'elevated_checks.ps1' }) + @(if ($env:CI -eq 'true') { 'whole_install_checks.ps1' })
-if (-not $moreChecks.Count) { Write-Host 'note: Koaxia TTS is installed here, so elevated_checks.ps1 was not run' }
+# What the installer runs as administrator, and what it keeps (not where Koaxia TTS is installed: they take away the
+# certificate that voice is signed with, and change its settings), then the installer whole (into the real Program Files, so
+# on CI only): each in a PowerShell of its own
+$moreChecks = @(if ($env:CI -eq 'true' -or -not (Get-RegValue $SettingsKey 'InstallDir')) { 'elevated_checks.ps1', 'keep_files_checks.ps1' }) + @(if ($env:CI -eq 'true') { 'whole_install_checks.ps1' })
+if (-not $moreChecks.Count) { Write-Host 'note: Koaxia TTS is installed here, so elevated_checks.ps1 and keep_files_checks.ps1 were not run' }
 foreach ($more in $moreChecks) {
     Write-Host "==== $more"
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $more)

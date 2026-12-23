@@ -344,7 +344,7 @@ function showProgress(p) {
   const now = p.stage === 2 || waits ? '' : p.label;
   if ($('update-stage').textContent !== now) $('update-stage').textContent = now;
   if (ownWindow && p.stage > 2 && !p.done && Date.now() - movedAt > WAITS_MS) {
-    say('Look at the download window', 'It may be waiting for World of Warcraft: close the game, then press Enter in that window.');
+    say('Look at the download window', 'It may be waiting for World of Warcraft: close the game, and it goes on by itself.');
   } else if (waits) say('Close World of Warcraft to install', 'The update is ready. It installs by itself once the game is closed.');
   else if (p.done) say('Update downloaded', `Its installer opens now.${ownWindow ? ' Click Yes when Windows asks.' : ''} This app closes while it installs.`);
   else if (p.stage >= 1) say(p.stage >= 2 ? `Downloading ${versionOf(available)}`.trim() : 'Update starting', `${p.label === 'Full kit' ? 'This version needs the full kit. ' : ''}${MEANWHILE}`);
