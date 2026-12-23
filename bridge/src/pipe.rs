@@ -6,7 +6,8 @@
 //! this process), and before a byte is sent the server process must run as this process's user
 //! (anyone may make a pipe by that name while the server's is not there). Port 41729 is open to
 //! every account on the PC, so once this process has met the server's pipe, or when `Transport`
-//! says pipe, a run never goes to the port instead: it goes to the fallback voice.
+//! says pipe, a run never goes to the port instead: it goes to the fallback voice. Otherwise (the
+//! default setting) no pipe is even looked for, and a run goes over the port as before R2.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -55,15 +56,17 @@ fn seen(name: &str) -> bool {
     state().seen.iter().any(|n| n == name)
 }
 
-/// Whether the port may be used when the pipe cannot: only when `Transport` is http and this
-/// process never met the server's pipe.
-fn port_allowed(cfg: &ServerConfig) -> bool {
+/// Whether runs go over the port, and nobody's pipe is touched: when `Transport` is http (the
+/// default) and this process never met the server's pipe.
+fn over_the_port(cfg: &ServerConfig) -> bool {
     cfg.transport == Transport::Http && !seen(&cfg.pipe)
 }
 
-/// Says `text` over the pipe. `None`: no pipe to use, and the port may be (`Transport` http, the
-/// pipe not met yet): the caller goes over TCP as before R2.
+/// Says `text` over the pipe. `None`: this run goes over the port, as before R2.
 pub fn speak(cfg: &ServerConfig, text: &str, rate: i32, sink: &mut dyn AudioSink) -> Option<Outcome> {
+    if over_the_port(cfg) {
+        return None;
+    }
     let started = Instant::now();
     let request = client::request_with(cfg, text, rate, "keep-alive");
     // A kept pipe the server has since closed fails before any reply: then once more on a new one.
@@ -75,9 +78,7 @@ pub fn speak(cfg: &ServerConfig, text: &str, rate: i32, sink: &mut dyn AudioSink
             Some(conn) => conn,
             None => match open(cfg) {
                 Ok(conn) => conn,
-                Err(why) => {
-                    return (!port_allowed(cfg)).then_some(Outcome::Unavailable(why));
-                }
+                Err(why) => return Some(Outcome::Unavailable(why)),
             },
         };
         if let Err(e) = conn.write_all(&request, Duration::from_secs(2)) {
@@ -116,6 +117,9 @@ pub fn speak(cfg: &ServerConfig, text: &str, rate: i32, sink: &mut dyn AudioSink
 /// live pipe the port is asked even when lines may not go to it: a server that serves only the port
 /// now (`Transport` set back to http) is not restarted over and over.
 pub fn reachable(cfg: &ServerConfig) -> Option<bool> {
+    if over_the_port(cfg) {
+        return None;
+    }
     if let Some(conn) = take_kept(&cfg.pipe).filter(Conn::alive) {
         put_kept(&cfg.pipe, conn);
         return Some(true);
@@ -123,9 +127,7 @@ pub fn reachable(cfg: &ServerConfig) -> Option<bool> {
     match open(cfg) {
         Ok(_) => Some(true),
         Err(_) => {
-            if !port_allowed(cfg) {
-                log::write("the TTS server's pipe is not there: lines go to the fallback voice until it is back");
-            }
+            log::write("the TTS server's pipe is not there: lines go to the fallback voice until it is back");
             None
         }
     }
@@ -147,7 +149,7 @@ fn put_kept(name: &str, conn: Conn) {
 }
 
 /// Opens the server's pipe and checks its server's user. An error says why, for the log; a pipe
-/// that belongs to someone else is noted once and, with `Transport` http, passed over.
+/// that belongs to someone else is also noted once, for warm-up lines, which log no error.
 fn open(cfg: &ServerConfig) -> Result<Conn, String> {
     match Conn::open(&cfg.pipe, cfg.connect_timeout) {
         Ok(conn) => {
@@ -604,7 +606,7 @@ mod tests {
     fn runs_share_one_pipe() {
         let name = name("share");
         let stub = stub(&name, reply(&[vec![1, 2, 3], vec![4]]));
-        let cfg = cfg(&name, Transport::Http);
+        let cfg = cfg(&name, Transport::Pipe);
         for _ in 0..3 {
             let mut out = sink();
             let outcome = speak(&cfg, "hi", 0, &mut out).expect("over the pipe");
@@ -614,6 +616,23 @@ mod tests {
         assert_eq!(stub.requests.load(Ordering::SeqCst), 3);
         assert_eq!(stub.connections.load(Ordering::SeqCst), 1, "one pipe for every run");
         assert_eq!(reachable(&cfg), Some(true));
+    }
+
+    #[test]
+    fn with_the_default_setting_no_pipe_is_even_looked_for() {
+        // One is there, and it is this user's: nothing opens it, so a pipe that someone made by the
+        // server's name can neither take a line nor hold one up
+        let name = name("default");
+        let stub = stub(&name, reply(&[vec![1]]));
+        let http = cfg(&name, Transport::Http);
+        assert!(speak(&http, "hi", 0, &mut sink()).is_none(), "over the port");
+        assert_eq!(reachable(&http), None);
+        assert!(speak(&cfg(&name, Transport::Pipe), "hi", 0, &mut sink()).is_some());
+        assert_eq!(
+            stub.connections.load(Ordering::SeqCst),
+            1,
+            "only the run with the setting on pipe"
+        );
     }
 
     #[test]
@@ -636,16 +655,19 @@ mod tests {
     #[test]
     fn once_the_pipe_was_met_the_port_is_never_used() {
         let name = name("met");
-        let _stub = stub(&name, reply(&[vec![5]]));
-        let cfg = cfg(&name, Transport::Http);
+        let stub = stub(&name, reply(&[vec![5]]));
         assert!(!seen(&name));
-        assert!(speak(&cfg, "hi", 0, &mut sink()).is_some());
+        assert!(speak(&cfg(&name, Transport::Pipe), "hi", 0, &mut sink()).is_some());
         assert!(seen(&name));
+        // Set back to http while the program runs: its runs stay on the pipe it has met.
+        let http = cfg(&name, Transport::Http);
+        assert!(speak(&http, "hi", 0, &mut sink()).is_some());
+        assert_eq!(stub.requests.load(Ordering::SeqCst), 2);
         // Should that pipe go (the stand-in's cannot, so the kept one is dropped and the name taken
         // to be met with no server behind it), a run goes to the fallback voice, not the port.
         let gone = ServerConfig {
             pipe: format!("{name}-gone"),
-            ..cfg
+            ..http
         };
         state().seen.push(gone.pipe.clone());
         let outcome = speak(&gone, "hi", 0, &mut sink());
