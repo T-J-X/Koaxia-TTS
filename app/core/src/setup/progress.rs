@@ -99,12 +99,12 @@ impl Step {
         }
     }
 
-    /// The words on the bar. `kept`: the Python environment that is there stays.
-    pub fn doing(self, kept: bool) -> &'static str {
+    /// The words on the bar. `fast`: a fast update keeps the Python environment that is there.
+    pub fn doing(self, fast: bool) -> &'static str {
         match self {
             Step::Check => "Checking this PC",
             Step::Files => "Copying and signing",
-            Step::Python if kept => "Python: already installed",
+            Step::Python if fast => "Python: already installed",
             Step::Python => "Python: installing packages",
             Step::Server => "Registering the TTS server",
             Step::Voice => "Registering the Windows voice",
@@ -193,14 +193,17 @@ pub enum Note {
     AppNotStarted,
     /// The Visual C++ runtime needs a restart.
     Restart,
+    /// Files that are not the kit's are still where they were, or in a folder of their own.
+    FilesKept,
 }
 
 impl Note {
-    const ALL: [(Note, &'static str); 4] = [
+    const ALL: [(Note, &'static str); 5] = [
         (Note::NotReady, "not-ready"),
         (Note::NotHeard, "not-heard"),
         (Note::AppNotStarted, "app-not-started"),
         (Note::Restart, "restart"),
+        (Note::FilesKept, "files-kept"),
     ];
 
     fn word(self) -> &'static str {
@@ -219,6 +222,7 @@ impl Note {
             }
             Note::AppNotStarted => "Koaxia TTS did not start in the tray. Open it here or from the Start menu.",
             Note::Restart => "Restart the PC once to finish the install.",
+            Note::FilesKept => "Files that are not Koaxia TTS's own were kept. The log says where they are.",
         }
     }
 }
@@ -248,8 +252,6 @@ pub struct Report {
     since_ms: u64,
     /// The part of the step that is known to be done, 0 to 1.
     within: f64,
-    /// The Python environment that is there stays.
-    kept: bool,
     /// Something on the PC has changed: cancel comes too late.
     changed: bool,
     why: Option<String>,
@@ -267,7 +269,6 @@ impl Report {
             step: Step::Check,
             since_ms: now_ms,
             within: 0.0,
-            kept: fast,
             changed: false,
             why: None,
             full_kit: false,
@@ -289,11 +290,6 @@ impl Report {
         if done.is_finite() {
             self.within = done.clamp(self.within, 1.0);
         }
-    }
-
-    /// Whether the Python environment that is there stays.
-    pub fn keeps_python(&mut self, kept: bool) {
-        self.kept = kept;
     }
 
     /// World of Warcraft runs, or has closed. The step's time starts again after a wait, which is no work.
@@ -341,7 +337,6 @@ impl Report {
             "written_ms": now_ms,
             "within": self.within,
             "fast": self.fast,
-            "kept": self.kept,
             "changed": self.changed,
             "why": self.why,
             "full_kit": self.full_kit,
@@ -372,7 +367,6 @@ pub struct Reading {
     pub state: State,
     pub step: Step,
     pub fast: bool,
-    pub kept: bool,
     pub changed: bool,
     pub why: Option<String>,
     pub full_kit: bool,
@@ -396,7 +390,6 @@ impl Reading {
             state: State::parse(get("state")?.as_str()?)?,
             step: Step::from_number(get("step")?.as_u64()?)?,
             fast: flag("fast"),
-            kept: flag("kept"),
             changed: flag("changed"),
             why: get("why").and_then(Value::as_str).and_then(one_line),
             full_kit: flag("full_kit"),

@@ -79,11 +79,6 @@ pub fn step(index: usize) {
     }
 }
 
-/// Whether the Python environment that is there stays.
-pub fn keeps_python(kept: bool) {
-    tell(|report, _| report.keeps_python(kept));
-}
-
 /// World of Warcraft runs, or has closed.
 pub fn game(runs: bool) {
     tell(|report, now| report.game(runs, now));
