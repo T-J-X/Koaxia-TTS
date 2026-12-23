@@ -47,8 +47,9 @@ pub fn begun<R: Runtime>(app: &AppHandle<R>) {
     *host::lock(&NOW) = Some(making.clone());
     let app = app.clone();
     let spawned = std::thread::Builder::new().name("window-watch".into()).spawn(move || {
-        let wait = host::window_wait().unwrap_or(WAIT);
-        if making.over_within(wait) || making.over_within(ONCE_MORE) || app.state::<HostState>().life.ending() {
+        // (a test's own wait stands for both)
+        let (wait, once_more) = host::window_wait().map_or((WAIT, ONCE_MORE), |wait| (wait, wait));
+        if making.over_within(wait) || making.over_within(once_more) || app.state::<HostState>().life.ending() {
             return;
         }
         host::log("the window did not come up: the WebView2 Runtime is there and does not answer");
