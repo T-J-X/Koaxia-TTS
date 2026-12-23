@@ -22,24 +22,11 @@
   <div class="stage" id="stage" aria-hidden="true"></div>
   <div class="edge" aria-hidden="true"></div>
 
-  <main class="setup-card" id="card">
-    <i class="seams" aria-hidden="true"></i>
-    <div class="setup-brand">
-      <p class="logo-pill">
-        <img class="logo-lockup" src="assets/koaxia_lockup.svg" alt="Koaxia">
-        <span class="logo-tts" aria-hidden="true">TTS</span>
-        <span class="holo" id="version"></span>
-      </p>
-      <p class="setup-tagline">Voices for World of Warcraft &#x00B7; built by <a href="https://github.com/T-J-X/True-Kafka-TTS" data-open="project">TJX</a></p>
-    </div>
-
+  <main class="setup" id="setup">
     <h1 class="setup-title" id="title" tabindex="-1">Koaxia TTS</h1>
     <!-- What the screen says, read out once as it changes. -->
     <div class="setup-said" id="said" role="status" aria-live="polite">
-      <div class="setup-lead">
-        <img class="setup-face" src="assets/kafka_avatar.png" alt="" width="28" height="28">
-        <p class="setup-line" id="line"></p>
-      </div>
+      <p class="setup-line" id="line"></p>
       <p class="setup-more" id="more"></p>
       <ul class="setup-notes" id="notes"></ul>
     </div>
@@ -47,30 +34,43 @@
     <!-- Setup: this PC, and the three questions. -->
     <form class="setup-form" id="form" hidden>
       <ul class="probes" id="probes" aria-label="This PC"></ul>
-      <label class="set-label" for="name">Your name</label>
-      <input class="field" id="name" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Your name" aria-describedby="name-hint">
-      <p class="set-hint" id="name-hint">Kafka greets you by name. Leave it empty and she says Hi there.</p>
-      <div class="folder" id="folder">
-        <p class="folder-line"><span class="folder-word">Install folder:</span> <span class="folder-path" id="folder-path"></span></p>
-        <button type="button" class="btn btn-sm btn-quiet" id="change" aria-describedby="folder-path">Change</button>
+      <div class="rows">
+        <div class="row">
+          <div class="row-words">
+            <label class="row-name" for="name">Your name</label>
+            <p class="row-hint" id="name-hint">Optional. Kafka greets you by it.</p>
+          </div>
+          <input class="field" id="name" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Your name" aria-describedby="name-hint">
+        </div>
+        <div class="row" id="folder">
+          <div class="row-words">
+            <p class="row-name">Install folder</p>
+            <p class="folder-path" id="folder-path"></p>
+            <p class="probe row-hint" id="folder-free"></p>
+            <p class="folder-why" id="folder-why" role="status" aria-live="polite"></p>
+          </div>
+          <button type="button" class="btn btn-sm btn-ghost" id="change" aria-describedby="folder-path"><span>Change</span></button>
+          <div class="folder-drives" id="drives" role="group" aria-label="Drives with enough room"></div>
+        </div>
+        <label class="row" for="start">
+          <span class="row-words">
+            <span class="row-name">Start with Windows</span>
+            <span class="row-hint">Koaxia TTS waits in the tray.</span>
+          </span>
+          <input class="switch" type="checkbox" role="switch" id="start">
+        </label>
       </div>
-      <p class="folder-why" id="folder-why" role="status" aria-live="polite"></p>
-      <div class="folder-drives" id="drives" role="group" aria-label="Drives with enough room"></div>
-      <label class="tick"><input type="checkbox" id="start"> <span>Start with Windows (in the tray)</span></label>
       <div class="setup-actions">
         <button type="submit" class="btn btn-primary btn-big" id="install"><span>Install</span></button>
       </div>
     </form>
 
-    <!-- Installing: the seven steps, the bar and the log. -->
+    <!-- Installing: what it does, the bar, the seven steps and the log. -->
     <section class="run" id="run" aria-label="Progress" hidden>
-      <ol class="steps" id="steps"></ol>
-      <div class="liquid big" id="bar" role="progressbar" aria-label="Install" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-        <i aria-hidden="true"></i>
-        <span class="bar-word" id="bar-word"></span>
-        <span class="bar-percent" id="bar-percent" aria-hidden="true"></span>
-      </div>
       <p class="run-step"><span id="run-step"></span><span class="run-time" id="run-time"></span></p>
+      <p class="run-now"><span class="bar-word" id="bar-word"></span><span class="bar-percent" id="bar-percent" aria-hidden="true"></span></p>
+      <div class="liquid" id="bar" role="progressbar" aria-label="Install" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i aria-hidden="true"></i></div>
+      <ol class="steps" id="steps"></ol>
       <p class="sr-only" id="step-said" role="status" aria-live="polite"></p>
     </section>
 
@@ -88,8 +88,14 @@
     </section>
   </main>
 
+  <p class="footer setup-tagline">Voices for World of Warcraft</p>
+
   <div class="drag-bar" id="drag-bar" role="banner" aria-label="Window" data-tauri-drag-region>
-    <span class="setup-word" data-tauri-drag-region>Setup</span>
+    <p class="logo-pill" data-tauri-drag-region>
+      <img class="logo-lockup" src="assets/koaxia_lockup.svg" alt="Koaxia">
+      <span class="logo-tts" aria-hidden="true">TTS</span>
+      <span class="holo" id="version"></span>
+    </p>
     <div class="window-buttons">
       <button type="button" class="icon-btn icon-btn-quiet" id="btn-minimize" aria-label="Minimize" title="Minimize">
         <svg viewBox="0 0 10 10" aria-hidden="true"><rect x="0" y="4.25" width="10" height="1.5" rx="0.75" fill="currentColor"/></svg>
