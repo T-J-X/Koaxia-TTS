@@ -63,6 +63,10 @@ jobs:
         with:
           name: kafka_sapi-dll-dist
           path: bridge/target/x86_64-pc-windows-gnu/release/kafka_sapi.dll
+      # Shown, not required: the check below compares the source each was built from, and two builds of the same
+      # source on different machines need not be the same bytes.
+      - name: SHA-256 of this build and of the DLL the kit ships
+        run: sha256sum bridge/target/x86_64-pc-windows-gnu/release/kafka_sapi.dll bridge/dist/kafka_sapi.dll
       - name: The DLL the kit ships (bridge/dist) is built from this source
         run: python tools/bridge_dll.py check
 

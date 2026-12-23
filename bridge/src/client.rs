@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 /// `SOFTWARE\KafkaTTS`, `pipe` only with `ServerEngine` `rust` (the app reads them the same way).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transport {
-    /// HTTP on the port, as before R2; the pipe is used instead if one is there and is the server's.
+    /// HTTP on the port, as before R2; no pipe is looked for.
     Http,
     /// The pipe only: without it the line goes to the fallback voice, never to the port.
     Pipe,

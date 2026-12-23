@@ -52,6 +52,14 @@ Check 'signed and trusted (DLL + script)' ((Get-AuthenticodeSignature -LiteralPa
 $keyLeft = @(Get-ChildItem Cert:\CurrentUser\My, Cert:\LocalMachine\My | Where-Object { $_.Thumbprint -eq $thumbprint }).Count
 Check 'signing key deleted' ($keyLeft -eq 0) 'no private key left to sign anything else with'
 $Dll = $signedDll
+# This run sets no Transport, so it is what every player gets by default: each line over the port. All the while
+# there is a pipe with the name the TTS server's would have, which takes a caller and never answers: no line may
+# go near it.
+$decoy = $null
+try {
+    $decoy = New-Object IO.Pipes.NamedPipeServerStream('KafkaTTS', [IO.Pipes.PipeDirection]::InOut, 1, [IO.Pipes.PipeTransmissionMode]::Byte, [IO.Pipes.PipeOptions]::Asynchronous)
+    $decoyMet = $decoy.BeginWaitForConnection($null, $null)
+} catch { Write-Host "[skip] the pipe's name is taken on this PC (a TTS server in pipe mode?): $($_.Exception.Message)" }
 try {
     Register-TestVoice $Dll
 
@@ -345,7 +353,9 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
     $log = Get-Content (Join-Path $Work 'bridge.log') -Raw -ErrorAction SilentlyContinue
     Check 'bridge log written' ([bool]($log -match 'loaded into')) 'bridge.log'
+    if ($decoy) { Check 'by default no line goes near a pipe' (-not $decoyMet.IsCompleted) "one with the TTS server's pipe name was there all the time" }
 } finally {
+    if ($decoy) { $decoy.Dispose() }
     Remove-BridgeCertificates
     Unregister-ScheduledTask -TaskName 'KafkaTTS_Smoke' -Confirm:$false -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName 'KafkaTTS_SmokeTray' -Confirm:$false -ErrorAction SilentlyContinue
