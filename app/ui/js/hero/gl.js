@@ -35,8 +35,8 @@ export function program(gl, vertex, fragment, attribs) {
   return { prog, u: uniforms };
 }
 
-/** A texture from a decoded picture, with mipmaps (the art is drawn at about two thirds of its size). The
- *  picture's alpha is kept as it is (not premultiplied): the masks are white with Kafka's outline in alpha. */
+/** A texture from a decoded picture, read at its own size (the stage bakes its layers from it once per scene).
+ *  The picture's alpha is kept as it is (not premultiplied): the masks are white with Kafka's outline in alpha. */
 export function imageTexture(gl, image) {
   const tex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -44,8 +44,7 @@ export function imageTexture(gl, image) {
   gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-  gl.generateMipmap(gl.TEXTURE_2D);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -58,7 +57,7 @@ export function target(gl, width, height, { mips = false } = {}) {
   gl.bindTexture(gl.TEXTURE_2D, tex);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
   // A mipmapped target has its smaller levels from the start, so it is complete (readable) before the
-  // first generateMipmap after drawing
+  // generateMipmap after drawing
   if (mips) gl.generateMipmap(gl.TEXTURE_2D);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);

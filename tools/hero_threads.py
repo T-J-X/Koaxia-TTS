@@ -26,7 +26,8 @@ tool carries them over and goes further, from the mask:
 The JSON format (art pixels; angles in degrees, clockwise; the far half of a ring is its upper half before
 tilt):
 
-    {"scene", "art", "clean", "mask", "size": [W, H], "focus": [fx, fy] (share of W and H),
+    {"scene", "art", "clean", "mask", "size": [W, H], "focus": [fx, fy] (share of W and H), "box": [x0, y0, x1, y1] (what
+     of the picture she fills),
      "threads": [
        {"id", "kind": "ring", "cx", "cy", "rx", "ry", "tilt", "period" (seconds per turn), "dir" (1 or -1),
         "share" (of one turn), "width", "phase" (where a still frame shows the light, share of the ring),
@@ -138,6 +139,7 @@ class Mask:
             alpha = im.getchannel("A")
             self.size = alpha.size
             self.data = alpha.tobytes()
+            self.bounds = alpha.getbbox() or (0, 0, *alpha.size)
 
     def with_scene(self, art: Path, occluders: dict[str, list[float]], round_: dict[str, list[str]] = None) -> "Mask":
         """Adds what lies in front of her body (polygons, art px) and the art's brightness, slightly blurred
@@ -822,7 +824,7 @@ def make_scene(scene: str) -> dict:
             raise ValueError(f"{scene}: thread {t['id']}: {'; '.join(problems)}")
     out = {
         "scene": scene, "art": art, "clean": clean, "mask": mask_name,
-        "size": list(SIZE), "focus": list(spec["focus"]), "threads": threads,
+        "size": list(SIZE), "focus": list(spec["focus"]), "box": box_round(mask), "threads": threads,
     }
     if spec.get("occluders"):
         out["occluders"] = [{"name": name, "points": [pts[i:i + 2] for i in range(0, len(pts), 2)],
@@ -835,6 +837,14 @@ def make_scene(scene: str) -> dict:
         out["spot"] = {"x": x, "y": y, "r": r, "path": [path[i:i + 2] for i in range(0, len(path) - 1, 2)],
                        "beat": 1.0}
     return out
+
+
+def box_round(mask: Mask) -> list[int]:
+    """The part of the picture she fills [x0, y0, x1, y1], a few pixels more all round (her soft edge): the stage
+    draws only that much of her layer."""
+    x0, y0, x1, y1 = mask.bounds
+    w, h = mask.size
+    return [max(0, x0 - 6), max(0, y0 - 6), min(w, x1 + 6), min(h, y1 + 6)]
 
 
 def render(data: dict) -> str:

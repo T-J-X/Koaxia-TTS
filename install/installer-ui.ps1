@@ -268,56 +268,6 @@ $xamlRaw = @'
       </Setter>
     </Style>
 
-    <!-- Sheen: the kit's one moving light, a soft white band that crosses a surface at one angle, strength and speed.
-         The primary button runs it once on hover; KSheenLayer runs it over a whole screen (the hero, the glass cards
-         and their buttons catch the same light) once every KSheenEvery while the layer can be seen. No screen
-         tunes its own: change these values and every sheen changes with them. -->
-    <Point x:Key="KSheenFrom">0,0</Point>
-    <Point x:Key="KSheenTo">1,0.35</Point>
-    <Color x:Key="KSheenLight">#38FFFFFF</Color>
-    <Color x:Key="KSheenClear">#00FFFFFF</Color>
-    <Duration x:Key="KSheenPass">0:0:0.9</Duration>
-    <Duration x:Key="KSheenEvery">0:0:14</Duration>
-    <!-- The screen-wide sheen. It runs only while it is visible: a screen collapses it to stop it (when its window is
-         hidden or minimised, or Windows' animations are off), and the light starts again with a pass when it shows.
-         Its corners match the screens' glass shell (19). -->
-    <Style x:Key="KSheenLayer" TargetType="ContentControl">
-      <Setter Property="IsHitTestVisible" Value="False"/>
-      <Setter Property="Focusable" Value="False"/>
-      <Setter Property="IsTabStop" Value="False"/>
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="ContentControl">
-            <Border x:Name="sheen" CornerRadius="19" IsHitTestVisible="False">
-              <Border.Background>
-                <LinearGradientBrush StartPoint="{StaticResource KSheenFrom}" EndPoint="{StaticResource KSheenTo}">
-                  <GradientStop Color="{StaticResource KSheenClear}" Offset="-0.3"/>
-                  <GradientStop Color="{StaticResource KSheenLight}" Offset="-0.15"/>
-                  <GradientStop Color="{StaticResource KSheenClear}" Offset="0"/>
-                </LinearGradientBrush>
-              </Border.Background>
-            </Border>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsVisible" Value="True">
-                <Trigger.EnterActions>
-                  <BeginStoryboard Name="sweep">
-                    <Storyboard Duration="{StaticResource KSheenEvery}" RepeatBehavior="Forever">
-                      <DoubleAnimation Storyboard.TargetName="sheen" Storyboard.TargetProperty="(Panel.Background).(GradientBrush.GradientStops)[0].(GradientStop.Offset)" From="-0.3" To="1" Duration="{StaticResource KSheenPass}"/>
-                      <DoubleAnimation Storyboard.TargetName="sheen" Storyboard.TargetProperty="(Panel.Background).(GradientBrush.GradientStops)[1].(GradientStop.Offset)" From="-0.15" To="1.15" Duration="{StaticResource KSheenPass}"/>
-                      <DoubleAnimation Storyboard.TargetName="sheen" Storyboard.TargetProperty="(Panel.Background).(GradientBrush.GradientStops)[2].(GradientStop.Offset)" From="0" To="1.3" Duration="{StaticResource KSheenPass}"/>
-                    </Storyboard>
-                  </BeginStoryboard>
-                </Trigger.EnterActions>
-                <Trigger.ExitActions>
-                  <StopStoryboard BeginStoryboardName="sweep"/>
-                </Trigger.ExitActions>
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-
     <!-- Buttons. Every one has the same states: hover and press are a veil of the button's own text colour
          (matching the dark glass kit), press also sinks 3%, disabled fades, Tab shows the ring.
          KBtnPrimary: the one main action of a screen. KBtnGlass: other actions. KBtnGhost: quiet actions
@@ -352,15 +302,6 @@ $xamlRaw = @'
                   </LinearGradientBrush>
                 </Border.Background>
               </Border>
-              <Border x:Name="sheen" CornerRadius="18" Opacity="0" IsHitTestVisible="False">
-                <Border.Background>
-                  <LinearGradientBrush StartPoint="{StaticResource KSheenFrom}" EndPoint="{StaticResource KSheenTo}">
-                    <GradientStop Color="{StaticResource KSheenClear}" Offset="-0.3"/>
-                    <GradientStop Color="{StaticResource KSheenLight}" Offset="-0.15"/>
-                    <GradientStop Color="{StaticResource KSheenClear}" Offset="0"/>
-                  </LinearGradientBrush>
-                </Border.Background>
-              </Border>
               <Border x:Name="hov" CornerRadius="18" Background="{TemplateBinding Foreground}" Opacity="0" IsHitTestVisible="False"/>
               <Border CornerRadius="18" BorderThickness="1" IsHitTestVisible="False">
                 <Border.BorderBrush>
@@ -380,10 +321,6 @@ $xamlRaw = @'
                     <Storyboard>
                       <DoubleAnimation Storyboard.TargetName="hov" Storyboard.TargetProperty="Opacity" To="0.10" Duration="0:0:0.12"/>
                       <DoubleAnimation Storyboard.TargetName="lift" Storyboard.TargetProperty="Opacity" To="0.6" Duration="0:0:0.2"/>
-                      <DoubleAnimation Storyboard.TargetName="sheen" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.05"/>
-                      <DoubleAnimation Storyboard.TargetName="sheen" Storyboard.TargetProperty="(Panel.Background).(GradientBrush.GradientStops)[0].(GradientStop.Offset)" From="-0.3" To="1" Duration="{StaticResource KSheenPass}"/>
-                      <DoubleAnimation Storyboard.TargetName="sheen" Storyboard.TargetProperty="(Panel.Background).(GradientBrush.GradientStops)[1].(GradientStop.Offset)" From="-0.15" To="1.15" Duration="{StaticResource KSheenPass}"/>
-                      <DoubleAnimation Storyboard.TargetName="sheen" Storyboard.TargetProperty="(Panel.Background).(GradientBrush.GradientStops)[2].(GradientStop.Offset)" From="0" To="1.3" Duration="{StaticResource KSheenPass}"/>
                     </Storyboard>
                   </BeginStoryboard>
                 </Trigger.EnterActions>
@@ -392,7 +329,6 @@ $xamlRaw = @'
                     <Storyboard>
                       <DoubleAnimation Storyboard.TargetName="hov" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.18"/>
                       <DoubleAnimation Storyboard.TargetName="lift" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.18"/>
-                      <DoubleAnimation Storyboard.TargetName="sheen" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.1"/>
                     </Storyboard>
                   </BeginStoryboard>
                 </Trigger.ExitActions>
@@ -1677,19 +1613,6 @@ $xamlRaw = @'
                       </LinearGradientBrush>
                     </Border.Background>
                   </Border>
-                  <Border CornerRadius="13">
-                    <Border.Background>
-                      <LinearGradientBrush StartPoint="0,0.3" EndPoint="1,0.7">
-                        <LinearGradientBrush.RelativeTransform>
-                          <TranslateTransform x:Name="HoloSheenTx" X="-1.5"/>
-                        </LinearGradientBrush.RelativeTransform>
-                        <GradientStop Color="#00FFFFFF" Offset="0.35"/>
-                        <GradientStop Color="#D9FFFFFF" Offset="0.48"/>
-                        <GradientStop Color="#99BEF0FF" Offset="0.52"/>
-                        <GradientStop Color="#00BEF0FF" Offset="0.65"/>
-                      </LinearGradientBrush>
-                    </Border.Background>
-                  </Border>
                   <Border CornerRadius="13" BorderThickness="0,1,0,1">
                     <Border.BorderBrush>
                       <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
@@ -1705,7 +1628,7 @@ $xamlRaw = @'
                 </Grid>
               </StackPanel>
             </Border>
-            <TextBlock Style="{StaticResource KxHelp}" Margin="9,10,0,0">
+            <TextBlock Style="{StaticResource KxHelp}" Margin="0,10,0,0">
               <Run Text="Voices for World of Warcraft &#x00B7; built by "/><Hyperlink x:Name="TaglineTjx" Foreground="#E6EEF0FF" TextDecorations="{x:Null}" Cursor="Hand"
                 ToolTip="TJX on GitHub"><Run Text="T J X" FontWeight="SemiBold"/></Hyperlink>
             </TextBlock>
@@ -1854,7 +1777,7 @@ $xamlRaw = @'
                 </Grid>
               </UniformGrid>
 
-              <!-- The progress bar: dark glass with a liquid fill (glossy surface line, violet-blue body, a slow shimmer,
+              <!-- The progress bar: dark glass with a liquid fill (glossy surface line, violet-blue body,
                    rising bubbles and a leading edge of two waves moving at different speeds) -->
               <Grid x:Name="ProgTrack" Grid.Row="1" Height="60">
                 <Border CornerRadius="30" Background="#B3161A33" BorderBrush="#26ADB3D9" BorderThickness="1"/>
@@ -1882,21 +1805,6 @@ $xamlRaw = @'
                         </PathGeometry>
                       </Path.Data>
                     </Path>
-                    <Rectangle x:Name="LiquidShine" Margin="0,0,14,0">
-                      <Rectangle.Fill>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.3">
-                          <LinearGradientBrush.RelativeTransform>
-                            <TransformGroup>
-                              <ScaleTransform ScaleX="2.5"/>
-                              <TranslateTransform x:Name="LiquidShineTx" X="-0.9"/>
-                            </TransformGroup>
-                          </LinearGradientBrush.RelativeTransform>
-                          <GradientStop Color="#00FFFFFF" Offset="0.35"/>
-                          <GradientStop Color="#47FFFFFF" Offset="0.5"/>
-                          <GradientStop Color="#00FFFFFF" Offset="0.65"/>
-                        </LinearGradientBrush>
-                      </Rectangle.Fill>
-                    </Rectangle>
                     <Canvas x:Name="LiquidBubbles" Opacity="0.85">
                       <Canvas.RenderTransform>
                         <TranslateTransform x:Name="LiquidBubblesTx" Y="0"/>
@@ -2019,9 +1927,6 @@ $xamlRaw = @'
           </Grid>
         </StackPanel>
       </Border>
-      <!-- The kit's sheen over the whole screen (KSheenLayer): the hero, the glass card and its buttons catch the same
-           light. The HERO block shows it only while the window can be seen and Windows' animations are on. -->
-      <ContentControl x:Name="SheenLayer" Style="{StaticResource KSheenLayer}" Visibility="Collapsed"/>
     </Grid>
   </Grid>
 </Window>
@@ -2090,8 +1995,8 @@ $script:heroTilt = @(0.0, 0.0)
 $script:heroTimer = $null
 $script:heroVoice = 0.0
 # Whether anyone can see the window. While nobody can (hidden to the tray, or minimised) everything that moves only
-# for show is stopped: the hero, the screen's own show timers (Add-HeroTimer), its endless spins (Add-HeroSpin) and
-# the kit's sheen layer, so an idle app costs next to nothing (Suspend-Hero, Resume-Hero).
+# for show is stopped: the hero, the screen's own show timers (Add-HeroTimer) and its endless spins (Add-HeroSpin), so
+# an idle app costs next to nothing (Suspend-Hero, Resume-Hero).
 $script:heroAwake = $true
 $script:heroWatching = $false
 $script:heroTimers = New-Object Collections.ArrayList
@@ -2679,7 +2584,6 @@ function Show-Hero([string]$Id) {
             Start-HeroLens
             Start-HeroParallax
             Watch-HeroWindow
-            Update-HeroSheen
         }
         $old = $script:heroTop
         $new = if ([object]::ReferenceEquals($old, $script:heroSlots[0])) { $script:heroSlots[1] } else { $script:heroSlots[0] }
@@ -2861,20 +2765,11 @@ function Remove-HeroSpin($Target) {
     }
 }
 
-function Update-HeroSheen {
-    # The kit's sheen (KSheenLayer) runs while its layer is visible: it shows only while the window can be seen and
-    # Windows' animations are on (so the screenshot runs, which turn motion off, stay still)
-    $layer = Find-El 'SheenLayer'
-    if ($null -eq $layer) { return }
-    $layer.Visibility = if ($script:heroAwake -and $script:heroMotion) { [Windows.Visibility]::Visible } else { [Windows.Visibility]::Collapsed }
-}
-
 function Suspend-Hero {
     if (-not $script:heroAwake) { return }
     $script:heroAwake = $false
     foreach ($showTimer in @($script:heroTimers)) { try { $showTimer.Stop() } catch { } }
     foreach ($spin in @($script:heroSpins)) { try { $spin[0].BeginAnimation($spin[1], $null) } catch { } }
-    try { Update-HeroSheen } catch { }
     try {
         if ($script:heroTimer) { $script:heroTimer.Stop() }
         if ($script:heroMotion) {
@@ -2892,7 +2787,6 @@ function Resume-Hero {
     $script:heroAwake = $true
     foreach ($spin in @($script:heroSpins)) { try { $spin[0].BeginAnimation($spin[1], $spin[2]) } catch { } }
     foreach ($showTimer in @($script:heroTimers)) { try { $showTimer.Start() } catch { } }
-    try { Update-HeroSheen } catch { }
     try {
         # The same scene again (an alternate stays itself), rebuilt moving
         if ($script:heroMotion -and $script:heroTop -and $script:heroShown) {
@@ -2938,20 +2832,12 @@ function Start-ShowMotion($Target, $Property, $Animation) {
     } catch { Write-HeroNote 'warn' "show motion: $($_.Exception.Message)" }
 }
 
-# The version badge: holographic foil drifting slowly, with a sheen that passes now and then
+# The version badge: holographic foil drifting slowly
 if ($kitVersionText) {
     (Find-El 'VersionText').Text = $kitVersionText
     (Find-El 'VersionBadge').Visibility = 'Visible'
     $drift = New-Object Windows.Media.Animation.DoubleAnimation(0.0, -3.0, [TimeSpan]::FromSeconds(12))
     Start-ShowMotion (Find-El 'HoloDriftTx') ([Windows.Media.TranslateTransform]::XProperty) $drift
-    $pass = New-Object Windows.Media.Animation.DoubleAnimationUsingKeyFrames
-    $pass.Duration = [TimeSpan]::FromSeconds(4.8)
-    [void]$pass.KeyFrames.Add((New-Object Windows.Media.Animation.DiscreteDoubleKeyFrame(-1.5, [Windows.Media.Animation.KeyTime]::FromTimeSpan([TimeSpan]::Zero))))
-    [void]$pass.KeyFrames.Add((New-Object Windows.Media.Animation.LinearDoubleKeyFrame(-1.5, [Windows.Media.Animation.KeyTime]::FromTimeSpan([TimeSpan]::FromSeconds(2.64)))))
-    $sweep = New-Object Windows.Media.Animation.EasingDoubleKeyFrame(1.5, [Windows.Media.Animation.KeyTime]::FromTimeSpan([TimeSpan]::FromSeconds(4.8)))
-    $sweep.EasingFunction = New-HeroEase 'Sine'
-    [void]$pass.KeyFrames.Add($sweep)
-    Start-ShowMotion (Find-El 'HoloSheenTx') ([Windows.Media.TranslateTransform]::XProperty) $pass
 }
 
 # ::new, not New-Object: the resource indexer takes an object, and New-Object's PSObject wrapper would reach WPF as is
@@ -3115,16 +3001,12 @@ $script:stepLabels = @('', 'Check: pre-flight checks', 'Sign: signing the Rust v
     'Server: the TTS server task', 'Voice: the 64-bit SAPI 5 voice', 'Tray: WoW check and the tray', 'Test: a live voice test')
 
 function Start-LiquidMotion {
-    # The liquid fill moves while it fills: its two wave edges at different speeds, the shimmer and the bubbles
+    # The liquid fill moves while it fills: its two wave edges at different speeds and the bubbles
     # (Start-ShowMotion: still under reduced motion, off while nobody can see the window)
     if ($script:liquidMoving) { return }
     $script:liquidMoving = $true
     Start-ShowMotion (Find-El 'LiquidWaveATx') ([Windows.Media.TranslateTransform]::YProperty) (New-Object Windows.Media.Animation.DoubleAnimation(-80.0, 0.0, [TimeSpan]::FromSeconds(2.4)))
     Start-ShowMotion (Find-El 'LiquidWaveBTx') ([Windows.Media.TranslateTransform]::YProperty) (New-Object Windows.Media.Animation.DoubleAnimation(0.0, -84.0, [TimeSpan]::FromSeconds(2.4)))
-    $shine = New-Object Windows.Media.Animation.DoubleAnimation(-1.5, 0.0, [TimeSpan]::FromSeconds(1.9))
-    $shine.AutoReverse = $true
-    $shine.EasingFunction = New-HeroEase 'Sine'
-    Start-ShowMotion (Find-El 'LiquidShineTx') ([Windows.Media.TranslateTransform]::XProperty) $shine
     Start-ShowMotion (Find-El 'LiquidBubblesTx') ([Windows.Media.TranslateTransform]::YProperty) (New-Object Windows.Media.Animation.DoubleAnimation(16.0, -30.0, [TimeSpan]::FromSeconds(3.2)))
     $fade = New-Object Windows.Media.Animation.DoubleAnimationUsingKeyFrames
     $fade.Duration = [TimeSpan]::FromSeconds(3.2)
@@ -3137,7 +3019,7 @@ function Start-LiquidMotion {
 function Stop-LiquidMotion {
     # Done or stopped: the liquid settles (and stays still when the window shows again)
     $script:liquidMoving = $false
-    foreach ($partName in 'LiquidWaveATx', 'LiquidWaveBTx', 'LiquidShineTx', 'LiquidBubblesTx', 'LiquidBubbles') { Remove-HeroSpin (Find-El $partName) }
+    foreach ($partName in 'LiquidWaveATx', 'LiquidWaveBTx', 'LiquidBubblesTx', 'LiquidBubbles') { Remove-HeroSpin (Find-El $partName) }
 }
 
 function Set-ProgressBar([double]$pct, [string]$mode = 'running') {
