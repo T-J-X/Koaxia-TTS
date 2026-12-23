@@ -692,9 +692,21 @@ try {
     Write-Stub (Join-Path $old 'venv\pyvenv.cfg') "home = $earlier\python`r`n"
     New-Item -ItemType Directory -Force -Path $new | Out-Null
     Reset-Known $earlier
-    [void](Remove-EarlierKits -InstallDir $new -User $user -MoveFrom @(Get-EarlierKitFolders $new))
+    Set-MovedFrom $old $true
+    foreach ($folder in $earlier, $old) { Invoke-Move $folder $new }
     Check 'an environment in one earlier folder and its Python in another find each other in the new one' ((Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and (Test-Path -LiteralPath (Join-Path $new 'python\python.exe')) -and
         (Test-Path -LiteralPath (Join-Path $new 'venv\.kafka-ok')) -and -not (Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $earlier)) (Get-VenvHome (Join-Path $new 'venv'))
+    Remove-KitTree $new
+    # Back to the old folder after a run that was closed while its Python went: the environment there names the one that comes back
+    New-Kit $earlier
+    Remove-KitTree (Join-Path $earlier 'venv')
+    New-Kit $new
+    Write-Stub (Join-Path $new 'python\python.exe') 'half of it is gone'
+    Write-Stub (Join-Path $new 'venv\pyvenv.cfg') "home = $earlier\python`r`n"
+    Reset-Known $earlier
+    Invoke-Move $earlier $new
+    Check 'the Python that the environment names takes the place of what a closed run left there' ((Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and
+        (Get-Text (Join-Path $new 'python\python.exe')) -eq "the kit's python\python.exe" -and -not (Test-Path -LiteralPath $earlier)) $said
     Remove-KitTree $new
     # Beside a game, once the kit has left: an environment that the game made is not the kit's
     Write-Stub (Join-Path $mixed 'Game.exe') 'the game'

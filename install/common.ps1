@@ -3176,18 +3176,19 @@ function Copy-EditedLexicon([string]$From, [string]$To) {
 }
 
 function Clear-VenvPlaces([string]$From, [string]$To) {
-    # Before the environment in $From and the Python it was made from (its pyvenv.cfg says so) move to $To: they come together, so
-    # without a whole environment there what has their places gives way: what is left of one, the kit's own python\, and another
-    # program's, which is set aside. When they do not come, only what is left of a python\ gives way to a whole one.
+    # Before things move from $From to $To: an environment and the Python that its pyvenv.cfg names belong together. When $To has no
+    # whole environment, what is left of one gives way to the one that comes. When the environment that is there then names the
+    # Python in $From, that one has to come: the kit's own python\ gives way, and another program's is set aside. In any other case
+    # only what is left of a python\ gives way to a whole one.
     $python = Join-Path $From 'python'
     $there = Join-Path $To 'python'
     $comes = (Test-Path -LiteralPath (Join-Path $From 'venv\.kafka-ok')) -and -not (Test-Path -LiteralPath (Join-Path $To 'venv\.kafka-ok'))
     if ($comes) { Remove-KitTree (Join-Path $To 'venv') }
     if (-not (Test-Path -LiteralPath $there) -or -not (Test-Path -LiteralPath (Join-Path $python 'python.exe'))) { return }
-    $both = $comes -and (Get-VenvHome (Join-Path $From 'venv')).TrimEnd('\') -ieq $python
+    $needed = (Get-VenvHome (Join-Path $(if ($comes) { $From } else { $To }) 'venv')).TrimEnd('\') -ieq $python
     if (Test-TheirPython $To) {
-        if ($both) { Move-Aside $there $To "it may be another program's, and the kit's own goes there"; $script:TheirPython = $false }
-    } elseif ($both -or -not (Test-Path -LiteralPath (Join-Path $there 'python.exe'))) { Remove-KitTree $there }
+        if ($needed) { Move-Aside $there $To "it may be another program's, and the kit's own goes there"; $script:TheirPython = $false }
+    } elseif ($needed -or -not (Test-Path -LiteralPath (Join-Path $there 'python.exe'))) { Remove-KitTree $there }
 }
 
 function Move-EarlierKitFolder([string]$From, [string]$To) {
@@ -3387,6 +3388,7 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                 $others = @(Get-OthersInside $src) + @(Get-ExtrasInside $src 'assets')
                 if (-not $around -and -not $others.Count) {
                     try { Remove-MarkedFolder $src $KitMarks; Write-Host "  removed what was left of $src" } catch {
+                        $script:EarlierLeft += $src
                         Write-Warning "could not remove what is left of $($src): $($_.Exception.Message). Delete it by hand once the install has finished, or let the next one do it."
                     }
                 } else {
@@ -3394,10 +3396,9 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                     $kitsLeft = @(Get-KitParts $src -KitsPython:(-not $theirPython))   # (it was in use, and has been named)
                     # (the new install itself is in there when the player chose a folder inside the old one)
                     $left = @(Get-Contents $src | Where-Object { $kitsLeft -notcontains (Join-Path $src $_) -and -not "$dst\".StartsWith("$src\$_\", 'OrdinalIgnoreCase') })
-                    if ($left.Count) {
-                        $script:EarlierLeft += $src
-                        Write-Left "the earlier Koaxia TTS is out of $src. What no kit put there stays:" $left
-                    } else { Write-Host "  removed the earlier kit from $src" }
+                    if ($left.Count -or $kitsLeft.Count) { $script:EarlierLeft += $src }
+                    if ($left.Count) { Write-Left "the earlier Koaxia TTS is out of $src. What no kit put there stays:" $left }
+                    elseif (-not $kitsLeft.Count) { Write-Host "  removed the earlier kit from $src" }
                 }
                 # (last: closed before that, or with something of the kit's in use, the next install still knows it and finishes it)
                 if ((& $driveThere) -and -not (Test-KitFolder $src)) { Set-MovedFrom $src $false }
