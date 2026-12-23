@@ -456,6 +456,16 @@ pub fn kit_pins() -> &'static [(&'static str, &'static str)] {
     &VENV_PINS
 }
 
+/// What a folder lacks to be an unpacked kit. Each says which one it is and has the server, and the one that brings Python, the
+/// full kit, lists its files.
+pub fn not_a_kit(folder: &Path) -> Option<&'static str> {
+    let lists = folder.join("python").exists().then_some("kit-manifest.txt");
+    ["kit-version.txt", "server/kafka_server.py"]
+        .into_iter()
+        .chain(lists)
+        .find(|file| !folder.join(file).is_file())
+}
+
 /// `Test-KitManifest`'s lines: `<size> <path>` with `/` separators.
 pub fn manifest_entries(text: &str) -> Vec<(u64, String)> {
     text.lines()
@@ -1470,6 +1480,28 @@ mod tests {
         assert_eq!(last_lines(said, 2), vec!["[31mthree".to_string(), "four".to_string()]);
         assert_eq!(last_lines(said, 9).len(), 4);
         assert_eq!(last_lines("", 3), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_kit_says_which_one_it_is_and_a_full_one_lists_its_files() {
+        let root = std::env::temp_dir().join(format!("kafka-a-kit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let put = |file: &str| {
+            let to = root.join(file);
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::write(to, "x").unwrap();
+        };
+        put("server/requirements.txt");
+        assert_eq!(not_a_kit(&root), Some("kit-version.txt"));
+        put("kit-version.txt");
+        assert_eq!(not_a_kit(&root), Some("server/kafka_server.py"));
+        put("server/kafka_server.py");
+        assert_eq!(not_a_kit(&root), None);
+        put("python/python.exe");
+        assert_eq!(not_a_kit(&root), Some("kit-manifest.txt"));
+        put("kit-manifest.txt");
+        assert_eq!(not_a_kit(&root), None);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

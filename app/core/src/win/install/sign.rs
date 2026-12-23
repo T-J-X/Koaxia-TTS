@@ -121,6 +121,12 @@ fn is_ours(subject: &str) -> bool {
     subject.replace('"', "") == CERT_SUBJECT
 }
 
+/// Whether an install has signed this file, on this PC or another one ([`sign_and_trust`]).
+pub fn signed_by_an_install(file: &Path) -> bool {
+    let signer = crate::win::checks::signature(file).signer;
+    signer.is_some_and(|signer| is_ours(&signer.subject))
+}
+
 /// `Remove-BridgeCertificates`: every certificate with the kit's subject, from the machine's Trusted Root,
 /// Trusted Publishers and personal stores and this account's personal store, and every signing key this installer made.
 /// The key a certificate names is not looked at (`Remove-Item -DeleteKey` does): anyone can put one in the player's own
@@ -562,8 +568,10 @@ mod tests {
         for t in [&target, &next] {
             std::fs::copy(r"C:\Windows\System32\where.exe", t).unwrap();
         }
+        assert!(!signed_by_an_install(&target) && !signed_by_an_install(Path::new(r"C:\Windows\explorer.exe")));
         match sign_and_trust(&[&target]) {
             Ok(thumb) => {
+                assert!(signed_by_an_install(&target));
                 assert_eq!(thumb.len(), 40, "{thumb}");
                 let facts = crate::win::checks::signature(&target);
                 assert!(facts.trust.valid(), "{:?}", facts.trust.status());
@@ -590,6 +598,7 @@ mod tests {
                 );
                 assert!(remove_certificates() >= 2);
                 assert_eq!(remove_certificates(), 0);
+                assert!(signed_by_an_install(&target), "also when nothing trusts it any more");
             }
             Err(e) if e.to_string().contains("ccess") => eprintln!("not an administrator: skipped ({e})"),
             Err(e) => panic!("{e}"),

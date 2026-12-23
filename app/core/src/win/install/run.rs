@@ -230,7 +230,7 @@ fn close_again(course: &mut Course) -> R<()> {
 /// What the checks before any change have settled.
 struct Plan {
     kit: PathBuf,
-    version_text: Option<String>,
+    version_text: String,
     kit_version: String,
     full_kit: bool,
     install_dir: String,
@@ -253,17 +253,17 @@ fn full(path: &str) -> R<String> {
     sys::full_path(path).map_err(|e| format!("{path} is not a usable path: {e}"))
 }
 
-/// The exe players get installs only the kit it came in (`<kit>\app\Koaxia TTS.exe`): a program of the player's could
-/// else start it with a folder of its own, and what Windows asks about would be Koaxia TTS while that folder's Python
-/// runs as administrator.
+/// The exe players get installs only the kit it came with: it is that kit's app (`folder::is_kits_app`), as the kit brings it, so
+/// not one that an install has signed. What Windows asks the player about is then what is installed.
 fn own_kit(kit: &str) -> R<()> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let me = sys::real_path(&me.display().to_string());
-    if folder::is_within(&me, kit) || cfg!(feature = "test-hooks") {
+    if cfg!(feature = "test-hooks") || (folder::is_kits_app(&me, kit) && !sign::signed_by_an_install(Path::new(&me))) {
         return Ok(());
     }
     Err(format!(
-        r"this Koaxia TTS.exe is not that kit's: run {kit}\app\{APP_EXE} instead, or the one-line installer"
+        "this Koaxia TTS.exe did not come with that kit: use the one-line installer, or {} as the kit's zip has it",
+        Path::new(kit).join("app").join(APP_EXE).display()
     ))
 }
 
@@ -278,8 +278,8 @@ fn prepare(o: &InstallOptions) -> Result<Plan, Stopped> {
     // below that refuses a link on the way means one in the kit
     let kit_s = sys::real_path(&full(&o.kit)?);
     let kit = PathBuf::from(&kit_s);
-    if !kit.join("kit-version.txt").is_file() && !kit.join("server").is_dir() {
-        return Err(format!("{kit_s} is not an unpacked kit (no server folder)").into());
+    if let Some(lacks) = rules::not_a_kit(&kit) {
+        return Err(format!("{kit_s} is not an unpacked kit (it has no {lacks})").into());
     }
     own_kit(&kit_s)?;
     let named = steps::registered_dir();
@@ -294,9 +294,9 @@ fn prepare(o: &InstallOptions) -> Result<Plan, Stopped> {
         Some(n) => n.clone(),
         None => crate::win::settings::player_name().unwrap_or_default(),
     };
-    let version_text = std::fs::read_to_string(kit.join("kit-version.txt")).ok();
+    let version_text = e(std::fs::read_to_string(kit.join("kit-version.txt")))?;
     let plan = Plan {
-        kit_version: rules::kit_version_label(version_text.as_deref()),
+        kit_version: rules::kit_version_label(Some(&version_text)),
         version_text,
         full_kit: kit.join("kit-manifest.txt").is_file(),
         install_dir,
@@ -562,7 +562,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     let their_python = ours::their_python(&dir);
     // Locked, and held where it is until the install ends, before anything in it is deleted
     let (protected, _pin) = e(steps::protect_install_folder(install_dir))?;
-    e(steps::mark_unfinished(&dir, version_text.as_deref()))?;
+    e(steps::mark_unfinished(&dir, Some(version_text)))?;
     // The app first, in the Start menu and in the tray at logon: whatever stops the rest (an error, this window closed,
     // the power gone), there is one to open. The old entries go only then
     let app_exe = e(steps::install_app_exe(kit, &dir))?;
@@ -1209,11 +1209,10 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     // WoW can use the voice, and nothing below stops the install: from now on this kit is what is installed (the app reads
     // it when it starts below), after a power cut too
     let _ = sys::flush_disk(&dir);
-    let version = dir.join("kit-version.txt");
-    match version_text {
-        Some(_) => e(sys::copy_file(&kit.join("kit-version.txt"), &version))?,
-        None => e(std::fs::remove_file(&version))?,
-    }
+    e(sys::copy_file(
+        &kit.join("kit-version.txt"),
+        &dir.join("kit-version.txt"),
+    ))?;
     // Nothing below needs the kit again, and this window may be closed during the voice test
     fetch::forget();
     course.app_closed = None;

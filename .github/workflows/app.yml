@@ -199,6 +199,9 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\app-exe" | Out-Null
           Copy-Item 'app\target\release\true_kafka_tts.exe' "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe"
+      - name: The exe players get installs only the kit it came with
+        shell: powershell
+        run: ./install/tests/kit_exe_checks.ps1 -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe"
       # The lifecycle test runs a build with the test hooks (a stub server, the DevTools port); the exe above,
       # the one players get, was copied out first.
       - name: Test build (release, with the test-hooks feature)

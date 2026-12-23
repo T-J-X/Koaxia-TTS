@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::names::{BRIDGE, INSTALL_DIR_NAME, KEPT_FOLDERS, LEGACY_INSTALL_DIR_NAME};
+use super::names::{APP_EXE, BRIDGE, INSTALL_DIR_NAME, KEPT_FOLDERS, LEGACY_INSTALL_DIR_NAME};
 use super::ours;
 
 /// A path without a trailing backslash (a drive's root keeps its own: `C:\`).
@@ -27,6 +27,11 @@ pub fn is_within(inner: &str, outer: &str) -> bool {
     let i = trim_dir(inner).to_lowercase();
     let o = trim_dir(outer).to_lowercase();
     i == o || i.starts_with(&format!("{}\\", o.trim_end_matches('\\')))
+}
+
+/// `exe` is the app of the kit in this folder: `<kit>\app\Koaxia TTS.exe`.
+pub fn is_kits_app(exe: &str, kit: &str) -> bool {
+    same_dir(exe, &format!(r"{}\app\{APP_EXE}", kit.trim_end_matches('\\')))
 }
 
 /// `C:\` for `C:\a\b`, `\\server\share\` for a UNC path.
@@ -526,6 +531,23 @@ mod tests {
         assert_eq!(trim_dir(r"C:\"), r"C:\");
         assert!(same_dir(r"c:\program files\kafkatts\", r"C:\Program Files\KafkaTTS"));
         assert!(is_within(r"C:\K\models", r"C:\K"));
+        // A kit may be in any folder, or at a drive's root (a USB stick)
+        assert!(is_kits_app(r"c:\kits\K\APP\koaxia tts.exe", r"C:\Kits\K\"));
+        assert!(is_kits_app(r"E:\app\Koaxia TTS.exe", r"E:\"));
+        for (exe, kit) in [
+            (r"C:\Program Files\Koaxia TTS\Koaxia TTS.exe", r"C:\"),
+            (
+                r"C:\Program Files\Koaxia TTS\Koaxia TTS.exe",
+                r"C:\Program Files\Koaxia TTS",
+            ),
+            (r"D:\Koaxia TTS\Koaxia TTS.exe", r"D:\"),
+            (r"D:\K\app\Koaxia TTS.exe", r"D:\"),
+            (r"D:\K\app\Koaxia TTS.exe", r"D:\K\app"),
+            (r"D:\K2\app\Koaxia TTS.exe", r"D:\K"),
+            (r"D:\K\app\setup.exe", r"D:\K"),
+        ] {
+            assert!(!is_kits_app(exe, kit), "{exe} for {kit}");
+        }
         assert!(!is_within(r"C:\K2", r"C:\K"));
         assert_eq!(path_root(r"D:\Games\K"), r"D:\");
         assert_eq!(path_root(r"\\nas\share\K"), r"\\nas\share\");
