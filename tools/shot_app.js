@@ -18,6 +18,9 @@
  * and the quit question as DIR/tray-confirm.png.
  * The Models tab also gets DIR/<state>-models-settings.png and DIR/<state>-models-search.png (a search, all rows),
  * and its buttons are pressed: DIR/ready-models-actions.png.
+ * The frame's own scenes run on the Voice tab: DIR/<state>-frame-voices.png (the voice picker, with a rail hint)
+ * and DIR/<state>-frame-settings.png; the update card gets a picture ready, starting and downloading. In every
+ * picture the shell's corners must not look like the magenta desktop tools/app_window_check.ps1 tests with.
  *
  * The page is served the way the exe serves it: from http://tauri.localhost/, with app/ui at the root and the
  * art listed in app/shell/ui-assets.txt from install/assets under assets/ (as app/shell/build.rs stages it).
@@ -262,11 +265,13 @@ async function main() {
         console.log(`${label}: threads light ${rest} px at rest, ${loud} px speaking; ${seen.join('; ')}`);
       }
       const file = path.join(opts.out, `${label}.png`);
-      await page.screenshot({ path: file, animations: 'disabled', omitBackground: true });
+      const picture = await page.screenshot({ path: file, animations: 'disabled', omitBackground: true });
       saved.push(file);
+      await cornerColours(context, picture, label);
       if (update) await updateScenes(page, label);
       else {
         if (tab === 'voice') await voiceScenes(page, state, label);
+        if (tab === 'voice') await frameScenes(page, state, label);
         if (tab === 'voice' && state === 'ready') await cornerSheet(label);
         if (tab === 'voice' && state === 'ready') await hiddenStart(label);
         if (tab === 'models') {
@@ -281,44 +286,118 @@ async function main() {
     }
   }
 
-  // The update banner (C6): an update found by the check at start shows it ready with Download update; Dismiss
-  // hides it; the top bar's button asks again by hand and it is back; the channel button switches to Stable.
+  // The shell just inside each corner, at (32, 32) from the window's: tools/app_window_check.ps1 puts a magenta
+  // desktop behind the real window and fails when that pixel looks like it (R > 70, B > 70, G < 60). Here it must
+  // stay clear of that by a margin, so an edge light too strong fails now and not on Windows CI.
+  async function cornerColours(context, png, label) {
+    const sheet = await context.newPage();
+    try {
+      const pixels = await sheet.evaluate(async ({ data, w, h }) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${data}`;
+        await img.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width; canvas.height = img.height;
+        const x = canvas.getContext('2d');
+        x.drawImage(img, 0, 0);
+        const k = img.width / w;
+        return [['top left', 32, 32], ['top right', w - 33, 32], ['bottom left', 32, h - 33], ['bottom right', w - 33, h - 33]]
+          .map(([name, px, py]) => [name, ...x.getImageData(Math.round(px * k), Math.round(py * k), 1, 1).data.slice(0, 3)]);
+      }, { data: png.toString('base64'), w: WIDTH, h: HEIGHT });
+      for (const [name, r, g, b] of pixels) {
+        if (!(r <= 62 || b <= 62 || g >= 68)) {
+          problems.push(`[${label}] the ${name} corner at (32, 32) is ${r},${g},${b}: too close to the magenta desktop of tools/app_window_check.ps1`);
+        }
+      }
+    } finally {
+      await sheet.close();
+    }
+  }
+
+  // The update card and the top bar's update control (C6). An update found by the check at start shows the card
+  // ready with Download update, in the column above the tab (nothing under it), and a pill that names the version.
+  // Later puts it away and leaves the pill; the pill asks again by hand and the card is back; the channel button
+  // switches to Stable. Download update fills the pill and the card's bar; every way it can end says so.
   async function updateScenes(page, label) {
+    const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
+    const text = (id) => page.evaluate((i) => document.getElementById(i).textContent, id);
     const banner = () => page.evaluate(() => {
       const el = document.getElementById('update-banner');
+      const control = document.getElementById('btn-update');
       return { hidden: el.hidden, state: el.dataset.state, title: document.getElementById('update-title').textContent,
         dot: !document.getElementById('update-ready-dot').hidden,
-        download: getComputedStyle(document.getElementById('update-download')).display !== 'none' };
+        download: getComputedStyle(document.getElementById('update-download')).display !== 'none',
+        later: document.getElementById('update-dismiss').textContent, version: document.getElementById('update-version').textContent,
+        pill: document.getElementById('update-word').hidden ? '' : document.getElementById('update-word').textContent,
+        name: control.getAttribute('aria-label') };
     });
+    const still = () => page.waitForFunction(() => !document.querySelector('.update-slot.is-sliding'), null, { timeout: 5000 });
+    const gone = () => page.waitForFunction(() => document.getElementById('update-banner').hidden, null, { timeout: 5000 })
+      .catch(() => problems.push(`[${label}] Later does not close the card`));
+    const offered = 'Update ready: 0.13.5';
     let b = await banner();
     if (b.hidden || b.state !== 'ready' || !b.download || !b.dot) {
       problems.push(`[${label}] an update at start did not show ready with Download update: ${JSON.stringify(b)}`);
     }
+    check(b.pill === offered && b.name === offered, `the update control does not say "${offered}": ${JSON.stringify(b)}`);
+    check(b.version === '0.13.5' && b.later === 'Later', `the card's badge or its Later: ${JSON.stringify(b)}`);
+    // In the flow: the card is the column's width and the tab starts below it.
+    const place = await page.evaluate(() => {
+      const box = (s) => document.querySelector(s).getBoundingClientRect();
+      const [card, panels, column, dock] = ['.update-banner', '#panels', '#column', '.dock'].map(box);
+      const gap = [...document.querySelectorAll('.update-actions button')].filter((e) => e.offsetWidth).map((e) => e.getBoundingClientRect());
+      return { width: card.width - column.width, below: panels.top - card.bottom, dock: column.bottom - dock.bottom,
+        gaps: gap.slice(1).map((r, i) => Math.round(r.left - gap[i].right)) };
+    });
+    check(Math.abs(place.width) < 1 && place.below >= 8 && place.dock >= -1, `the card does not sit above the tab: ${JSON.stringify(place)}`);
+    check(place.gaps.length === 2 && place.gaps.every((g) => g >= 12), `the card's buttons are ${place.gaps} px apart (want 12 or more)`);
+    const maps = () => page.evaluate(() => document.querySelectorAll('.lens-defs filter').length);
+
     await page.click('#update-dismiss');
+    await gone();
     b = await banner();
-    if (!b.hidden || !b.dot) problems.push(`[${label}] Dismiss left the banner, or took the top bar's dot: ${JSON.stringify(b)}`);
+    if (!b.hidden || !b.dot) problems.push(`[${label}] Later left the card, or took the top bar's dot: ${JSON.stringify(b)}`);
+    check(b.pill === offered, 'the pill went with the card');
+    check(await page.evaluate(() => document.activeElement.id) === 'btn-update', 'Later does not hand the keyboard to the update control');
+    // Typing goes on while the card opens over the tab (a check on its own finds the update again).
+    const before = await maps();
+    await page.focus('#speak-input');
+    await page.keyboard.type('For the');
     await page.click('#btn-update');
     await page.waitForFunction(() => !document.getElementById('update-banner').hidden);
+    await page.focus('#speak-input');
+    await page.keyboard.type(' Horde!', { delay: 25 });
+    await still();
+    check(await page.evaluate(() => document.activeElement.id === 'speak-input' && document.activeElement.value === 'For the Horde!'),
+      'the card opening disturbed typing in the message box');
+    await page.fill('#speak-input', '');
+    check(await maps() === before, `opening the card and typing built ${await maps() - before} button lens map(s) again`);
+
     await page.click('#update-channel');
     await page.waitForFunction(() => /Stable/i.test(document.getElementById('update-channel').textContent));
     await page.waitForFunction(() => window.__kafkaMock.calls.filter((c) => c === 'check_updates').length >= 3);
+    await page.waitForFunction(() => /ready/i.test(document.getElementById('update-title').textContent));
     b = await banner();
     if (b.state !== 'ready') problems.push(`[${label}] a check by hand on the stable channel: ${JSON.stringify(b)}`);
-    // By keyboard: the button disables itself, and the keyboard stays in the banner (not on <body>)
+    await still();
+    // By keyboard: the button rests, and the keyboard stays on the card (not on <body>)
     await page.focus('#update-download');
     await page.keyboard.press('Enter');
     const started = await page.waitForFunction(() => window.__kafkaMock.windowActions.includes('download_update') &&
       document.getElementById('update-download').disabled, null, { timeout: 5000 }).then(() => true, () => false);
     if (!started) problems.push(`[${label}] Download update did not call download_update and rest its button`);
+    await page.waitForFunction(() => document.getElementById('update-title').textContent === 'Update starting', null, { timeout: 5000 }).catch(() => {});
     const focused = await page.evaluate(() => document.activeElement && document.activeElement.id);
     if (focused !== 'update-channel') problems.push(`[${label}] after Download update the keyboard went to ${focused || 'the page'}`);
     b = await banner();
     const said = await page.evaluate(() => ({ title: document.getElementById('update-title').textContent,
-      desc: document.getElementById('update-desc').textContent,
+      desc: document.getElementById('update-desc').textContent, bar: !document.getElementById('update-progress').hidden,
       tip: document.getElementById('update-desc').title || document.getElementById('update-desc').dataset.tip || '' }));
-    if (b.state !== 'ready' || !b.download || said.title !== 'Update starting' || said.tip !== said.desc) {
-      problems.push(`[${label}] after Download update: the ready banner titled 'Update starting', its tooltip the new line: ${JSON.stringify({ ...b, ...said })}`);
+    // The bar stands where Download was (approved): the button is not there to press, and stays disabled too.
+    if (b.state !== 'ready' || b.download || !said.bar || said.title !== 'Update starting' || said.tip !== said.desc) {
+      problems.push(`[${label}] after Download update: the card titled 'Update starting' with its bar, its tooltip the new line: ${JSON.stringify({ ...b, ...said })}`);
     }
+    await still();
     const file = path.join(opts.out, `${label}-started.png`);
     await page.screenshot({ path: file, animations: 'disabled', omitBackground: true });
     saved.push(file);
@@ -330,15 +409,159 @@ async function main() {
     // A check on its own (the 30-minute timer) does not offer Download again while the update starts
     await page.evaluate(() => window.__kafkaUpdateCheck(false));
     await page.waitForTimeout(200);
-    const still = await page.evaluate(() => ({ disabled: document.getElementById('update-download').disabled,
+    const same = await page.evaluate(() => ({ disabled: document.getElementById('update-download').disabled,
       title: document.getElementById('update-title').textContent }));
-    if (!still.disabled || still.title !== 'Update starting') {
-      problems.push(`[${label}] a check on its own offered Download again while the update starts: ${JSON.stringify(still)}`);
+    if (!same.disabled || same.title !== 'Update starting') {
+      problems.push(`[${label}] a check on its own offered Download again while the update starts: ${JSON.stringify(same)}`);
     }
-    await page.click('#btn-update');
-    const back = await page.waitForFunction(() => !document.getElementById('update-download').disabled &&
-      /ready/i.test(document.getElementById('update-title').textContent), null, { timeout: 5000 }).then(() => true, () => false);
-    if (!back) problems.push(`[${label}] a check by hand did not offer Download update again`);
+    // While it downloads the pill says how far it is, and so does its name.
+    const at = (progress) => page.evaluate((p) => { window.__kafkaMock.progress = p; }, progress);
+    await at({ percent: 35, stage: 2, label: 'Downloading', bytes: [1_420_000_000, 3_330_000_000] });
+    await page.waitForFunction(() => /35%/.test(document.getElementById('update-word').textContent), null, { timeout: 5000 })
+      .catch(() => problems.push(`[${label}] the pill does not follow the download`));
+    b = await banner();
+    check(b.pill === 'Downloading 35%' && b.name === 'Downloading 35%', `the pill while downloading: ${JSON.stringify(b)}`);
+    check(b.title === 'Downloading 0.13.5' && /1\.4 of 3\.3 GB/.test(await text('update-step')), `the card while downloading: ${JSON.stringify(b)}`);
+    await page.waitForTimeout(700);   // the bar's own move
+    await page.mouse.move(700, 660);
+    const loading = path.join(opts.out, `${label}-downloading.png`);
+    await page.screenshot({ path: loading, animations: 'disabled', omitBackground: true });
+    saved.push(loading);
+
+    // Each way it can end: the card's title says it, and the pill offers the update again (or that it is ready).
+    // Pressing the pill then checks by hand, which offers Download update again.
+    const again = async (what) => {
+      await page.click('#btn-update');
+      const back = await page.waitForFunction(() => !document.getElementById('update-download').disabled &&
+        /ready/i.test(document.getElementById('update-title').textContent), null, { timeout: 5000 }).then(() => true, () => false);
+      if (!back) problems.push(`[${label}] a check by hand did not offer Download update again (${what})`);
+      await still();
+      b = await banner();
+      check(b.download && b.pill === offered && await page.evaluate(() => document.getElementById('update-progress').hidden),
+        `after a check by hand (${what}): ${JSON.stringify(b)}`);
+    };
+    await again('while it downloads');
+    for (const [what, end, title, pill] of [
+      ['stopped', { percent: 40, stage: 2, label: 'Download stopped', failed: true }, 'Download stopped', offered],
+      ['closed', { percent: 40, stage: 2, label: 'Closed', closed: true }, 'Download closed', offered],
+      ['done', { percent: 100, stage: 5, label: 'Ready to install', done: true }, 'Update downloaded', 'Ready to install'],
+    ]) {
+      await at(end);
+      await page.click('#update-download');
+      await page.waitForFunction((t) => document.getElementById('update-title').textContent === t, title, { timeout: 5000 })
+        .catch(() => problems.push(`[${label}] a download that ${what} does not say "${title}"`));
+      b = await banner();
+      check(b.pill === pill && b.name === pill, `a download that ${what}: the pill says ${JSON.stringify(b.pill)}, not "${pill}"`);
+      await again(what);
+    }
+    // With reduced motion the card goes at once, with no slide.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const atOnce = await page.evaluate(() => {
+      document.getElementById('update-dismiss').click();
+      return document.getElementById('update-banner').hidden && !document.querySelector('.update-slot.is-sliding');
+    });
+    check(atOnce, 'with reduced motion the card still slides');
+  }
+
+  // The frame round the tabs, on the Voice tab: the status chip, the footer's one line, the rail's popovers and
+  // hints, and offline the chip's Start server.
+  async function frameScenes(page, state, label) {
+    const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
+    const active = () => page.evaluate(() => (document.activeElement ? document.activeElement.id : ''));
+    const chip = await page.evaluate(() => {
+      const line = document.getElementById('state-line');
+      const live = line.closest('[role="status"]');
+      return { text: line.textContent, main: line.querySelector('.state-main').textContent, inside: live.querySelectorAll('button').length,
+        refresh: document.getElementById('status-chip').contains(document.getElementById('btn-refresh')),
+        start: !document.getElementById('btn-start').hidden, clipped: line.scrollWidth > line.clientWidth };
+    });
+    check(chip.inside === 0 && chip.refresh, `the chip's buttons: ${JSON.stringify(chip)}`);
+    check(chip.text.startsWith(chip.main) && !chip.main.includes('\u00b7') && !chip.clipped, `the chip's words: ${JSON.stringify(chip)}`);
+    check(chip.start === (state === 'offline'), `Start server in the chip, ${state}: ${chip.start}`);
+
+    // The footer: one line, no model in it (the hint and the description name it), VRAM labelled, clear of her leg.
+    const foot = await page.evaluate(() => {
+      const stats = document.getElementById('sys-stats');
+      return { text: stats.textContent, about: stats.getAttribute('aria-description') || '', hint: stats.title || stats.dataset.tip || '',
+        right: document.getElementById('footer').getBoundingClientRect().right, height: document.getElementById('footer').offsetHeight,
+        on: document.getElementById('footer-dot').classList.contains('is-on'), wow: document.getElementById('meta-wow').textContent };
+    });
+    check(/CPU \d+%/.test(foot.text) && /GPU \d+%/.test(foot.text) && /VRAM [\d.]+ \/ [\d.]+ GB/.test(foot.text) && !/Qwen|model/i.test(foot.text),
+      `the footer's readout says ${JSON.stringify(foot.text)}`);
+    check(/Voice model:/.test(foot.about) && foot.about === foot.hint, `the readout's hint and description do not name the model: ${JSON.stringify(foot)}`);
+    check(foot.right <= 640 && foot.height <= 20, `the footer is not one line left of 640: ${JSON.stringify(foot)}`);
+    check(foot.on === /loaded/.test(foot.wow), `the footer's dot does not follow "${foot.wow}"`);
+
+    // The voice picker: her portrait opens it, Esc gives the keyboard back, one popover at a time.
+    const open = () => page.evaluate(() => ['voices', 'settings'].filter((id) => !document.getElementById(id).hidden).join());
+    await page.focus('#btn-voices');
+    await page.keyboard.press('Enter');
+    check(await open() === 'voices' && await active() === 'voice-kafka', `the portrait opens ${await open() || 'nothing'}, the keyboard on ${await active()}`);
+    check(await page.getAttribute('#btn-voices', 'aria-expanded') === 'true', 'the portrait does not say it is expanded');
+    const words = await page.textContent('#voices');
+    check(/Kafka/.test(words) && /Spoken Players Kafka/.test(words) && /In use/.test(words) && /Coming soon/.test(words) && /Locked slot/.test(words),
+      `the voice picker says ${JSON.stringify(words)}`);
+    // A rail hint opens beside the rail, level with its item.
+    await page.hover('#tab-models');
+    await page.waitForFunction(() => !document.querySelector('.tip').hidden, null, { timeout: 3000 })
+      .catch(() => problems.push(`[${label}] a rail item shows no hint`));
+    const hint = await page.evaluate(() => {
+      const [tip, item, rail] = ['.tip', '#tab-models', '#rail'].map((s) => document.querySelector(s).getBoundingClientRect());
+      return { text: document.querySelector('.tip').textContent, right: tip.left >= rail.right, off: Math.abs((tip.top + tip.bottom) - (item.top + item.bottom)) / 2 };
+    });
+    check(hint.right && hint.off <= 2 && /^Models.*Ctrl 4$/.test(hint.text), `the rail's hint: ${JSON.stringify(hint)}`);
+    const voices = path.join(opts.out, `${state}-frame-voices.png`);
+    await page.screenshot({ path: voices, animations: 'disabled', omitBackground: true });
+    saved.push(voices);
+    await page.mouse.move(700, 660);
+    await page.keyboard.press('Escape');
+    check(await open() === '' && await active() === 'btn-voices', `Esc leaves ${await open() || 'nothing'} open, the keyboard on ${await active()}`);
+    await page.click('#btn-voices');
+    await page.click('#voice-kafka');
+    check(await open() === '', 'choosing Kafka does not close the voice picker');
+    await page.click('#btn-voices');
+    await page.click('#btn-settings');
+    check(await open() === 'settings' && await active() === 'player-name', `with the picker open, Settings opens ${await open()}, the keyboard on ${await active()}`);
+    const settings = path.join(opts.out, `${state}-frame-settings.png`);
+    await page.screenshot({ path: settings, animations: 'disabled', omitBackground: true });
+    saved.push(settings);
+    await page.mouse.click(700, 660);
+    check(await open() === '', 'a press outside Settings does not close it');
+
+    // Settings' Check for updates is the top bar's: the card says what it found.
+    await page.click('#btn-settings');
+    await page.click('#settings-update');
+    await page.waitForFunction(() => /^Up to date/.test(document.getElementById('update-title').textContent), null, { timeout: 5000 })
+      .catch(() => problems.push(`[${label}] Check for updates in Settings finds nothing out`));
+    check(await open() === '' && await page.textContent('#update-dismiss') === 'Close', 'after Check for updates, Settings stays open or the card has no Close');
+    await page.click('#update-dismiss');
+    await page.waitForFunction(() => document.getElementById('update-banner').hidden, null, { timeout: 5000 })
+      .catch(() => problems.push(`[${label}] Close does not close the card`));
+
+    // The open tab and the lenses: going through the tabs again builds no map a second time.
+    const maps = () => page.evaluate(() => document.querySelectorAll('.lens-defs filter').length);
+    const tour = async () => {
+      for (const key of ['Digit2', 'Digit3', 'Digit4', 'Digit1']) await page.keyboard.press(`Control+${key}`);
+      await page.waitForTimeout(200);
+    };
+    await tour();
+    const built = await maps();
+    await tour();
+    check(await maps() === built, `going through the tabs again built ${await maps() - built} button lens map(s)`);
+
+    if (state !== 'offline') return;
+    // Start server does what the rail's Start does, once, and both rest until the host is done.
+    await page.evaluate(() => { window.__kafkaMock.serverMs = 500; });
+    const starts = () => page.evaluate(() => window.__kafkaMock.calls.filter((c) => c === 'restart_server').length);
+    const was = await starts();
+    await page.focus('#btn-start');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => /^Starting TTS server/.test(document.getElementById('state-line').textContent));
+    check(await page.isDisabled('#btn-start') && await page.isDisabled('#btn-server'), 'a Start button is on while a start runs');
+    await page.waitForFunction(() => !document.getElementById('btn-start').disabled, null, { timeout: 5000 })
+      .catch(() => problems.push(`[${label}] Start server never came back`));
+    check(await starts() === was + 1 && await active() === 'btn-start', `Start server called restart_server ${await starts() - was} time(s), the keyboard on ${await active()}`);
+    await page.evaluate(() => { delete window.__kafkaMock.serverMs; });
   }
 
   // The rounded shell at 2x: its four corners over a dark and a light desktop, and checks on the alpha.
@@ -509,12 +732,12 @@ async function main() {
     await page.keyboard.press('Control+Digit1');
     check(await page.getAttribute('#tab-voice', 'aria-selected') === 'true', 'Ctrl+1 does not open the Voice tab');
 
-    // Restart: the words and dot say so (the rings keep the state), and a start nothing could make is told.
+    // Restart: the words and dot say so (the stage keeps the state), and a start nothing could make is told.
     await page.evaluate(() => { window.__kafkaMock.startHow = ''; });
     const rings = await page.evaluate(() => document.body.dataset.state);
     await page.click('#btn-server');
     await page.waitForFunction(() => /TTS server\.\.\.$/.test(document.getElementById('state-line').textContent));
-    check(await page.evaluate(() => document.body.dataset.state) === rings, 'Restart changed the rings\' state colour');
+    check(await page.evaluate(() => document.body.dataset.state) === rings, 'Restart changed the state\'s colour');
     await page.waitForFunction(() => /^Nothing could restart/.test(document.getElementById('speak-feedback').textContent));
     await page.evaluate(() => { delete window.__kafkaMock.startHow; });
 

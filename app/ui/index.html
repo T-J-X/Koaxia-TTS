@@ -29,27 +29,49 @@
   <div class="edge" aria-hidden="true"></div>
 
   <!-- The rail: Kafka's portrait, the tabs, then Guide, Restart and Settings at its foot. -->
-  <nav class="rail glass-rail" id="rail" aria-label="Koaxia TTS">
-    <div class="rail-hero" aria-hidden="true">
-      <img class="rail-portrait" src="assets/kafka_avatar_frame.png" alt="">
-      <span class="rail-name">Kafka</span>
-      <span class="rail-slots"><span class="rail-slot ico-lock"></span><span class="rail-slot ico-lock"></span></span>
+  <nav class="rail" id="rail" aria-label="Koaxia TTS">
+    <div class="rail-hero">
+      <!-- Her portrait and name are one button: it opens the voice picker. -->
+      <button type="button" class="rail-voice" id="btn-voices" aria-label="Voice: Kafka. Choose a voice" aria-haspopup="dialog" aria-expanded="false" aria-controls="voices" data-name="Kafka" data-what="Choose a voice">
+        <img class="rail-portrait" src="assets/kafka_avatar_frame.png" alt="">
+        <span class="rail-name">Kafka</span>
+      </button>
+      <span class="rail-slots" aria-hidden="true"><span class="rail-slot ico-lock"></span><span class="rail-slot ico-lock"></span></span>
     </div>
     <div class="rail-tabs" role="tablist" aria-label="Sections" aria-orientation="vertical" id="tabbar">
-      <button type="button" class="tab ico-voice" role="tab" id="tab-voice" data-tab="voice" aria-controls="panel-voice" aria-selected="true" aria-keyshortcuts="Control+1" title="Voice (Ctrl+1)">Voice</button>
-      <button type="button" class="tab ico-wow" role="tab" id="tab-wow" data-tab="wow" aria-controls="panel-wow" aria-selected="false" aria-keyshortcuts="Control+2" tabindex="-1" title="WoW setup (Ctrl+2)">WoW</button>
-      <button type="button" class="tab ico-health" role="tab" id="tab-health" data-tab="health" aria-controls="panel-health" aria-selected="false" aria-keyshortcuts="Control+3" tabindex="-1" title="Bridge &amp; health (Ctrl+3)">Health</button>
-      <button type="button" class="tab ico-models" role="tab" id="tab-models" data-tab="models" aria-controls="panel-models" aria-selected="false" aria-keyshortcuts="Control+4" tabindex="-1" title="Voice model swapper (Ctrl+4)">Models</button>
+      <button type="button" class="tab ico-voice" role="tab" id="tab-voice" data-tab="voice" aria-controls="panel-voice" aria-selected="true" aria-keyshortcuts="Control+1" data-what="Hear Kafka, test lines" data-keys="Ctrl 1">Voice</button>
+      <button type="button" class="tab ico-wow" role="tab" id="tab-wow" data-tab="wow" aria-controls="panel-wow" aria-selected="false" aria-keyshortcuts="Control+2" tabindex="-1" data-what="Set up Spoken Players" data-keys="Ctrl 2">WoW</button>
+      <button type="button" class="tab ico-health" role="tab" id="tab-health" data-tab="health" aria-controls="panel-health" aria-selected="false" aria-keyshortcuts="Control+3" tabindex="-1" data-what="Windows voice checks" data-keys="Ctrl 3">Health</button>
+      <button type="button" class="tab ico-models" role="tab" id="tab-models" data-tab="models" aria-controls="panel-models" aria-selected="false" aria-keyshortcuts="Control+4" tabindex="-1" data-what="Swap voice models" data-keys="Ctrl 4">Models</button>
     </div>
     <div class="rail-foot">
-      <button type="button" class="rail-btn ico-guide" id="btn-guide" title="Open the Setup Guide">Guide</button>
-      <button type="button" class="rail-btn ico-restart" id="btn-server" title="Start or restart the TTS server">Restart</button>
-      <button type="button" class="rail-btn ico-settings" id="btn-settings" aria-expanded="false" aria-controls="settings" title="Settings: your name, hero art and more">Settings</button>
+      <button type="button" class="rail-btn ico-guide" id="btn-guide" data-what="Open the Setup Guide">Guide</button>
+      <button type="button" class="rail-btn ico-restart" id="btn-server" data-what="Start or restart the TTS server">Restart</button>
+      <button type="button" class="rail-btn ico-settings" id="btn-settings" aria-haspopup="dialog" aria-expanded="false" aria-controls="settings" data-what="Your name, hero art, updates">Settings</button>
     </div>
   </nav>
 
+  <!-- The voice picker: a glass popover from her portrait. One voice so far, so choosing it only closes this;
+       the locked rows are the voices to come. -->
+  <section class="pop voices" id="voices" role="dialog" aria-modal="false" aria-labelledby="voices-title" hidden>
+    <h2 class="settings-title" id="voices-title">Voices</h2>
+    <button type="button" class="voice-row is-on" id="voice-kafka" aria-pressed="true">
+      <img class="voice-portrait" src="assets/kafka_avatar_frame.png" alt="">
+      <span class="voice-words">
+        <span class="voice-name">Kafka</span>
+        <span class="voice-about" id="voice-model"></span>
+        <span class="voice-about" id="voice-token">Spoken Players Kafka</span>
+      </span>
+      <span class="voice-now"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5,8.5 L6.5,11.5 L12.5,4.5"/></svg>In use</span>
+    </button>
+    <ul class="voice-locked" aria-label="Voices to come">
+      <li class="voice-row"><span class="voice-lock ico-lock" aria-hidden="true"></span><span class="voice-words"><span class="voice-name">Coming soon</span><span class="sr-only">: </span><span class="voice-about">A new voice with its own scenes and greeting</span></span></li>
+      <li class="voice-row"><span class="voice-lock ico-lock" aria-hidden="true"></span><span class="voice-words"><span class="voice-name">Locked slot</span><span class="sr-only">: </span><span class="voice-about">Arrives in a later alpha</span></span></li>
+    </ul>
+  </section>
+
   <!-- Settings: a glass popover from the rail's foot. -->
-  <section class="settings glass-pop" id="settings" role="dialog" aria-modal="false" aria-labelledby="settings-title" hidden>
+  <section class="pop settings" id="settings" role="dialog" aria-modal="false" aria-labelledby="settings-title" hidden>
     <h2 class="settings-title" id="settings-title">Settings</h2>
     <div class="set-row">
       <label class="set-label" for="player-name">Your name</label>
@@ -74,39 +96,41 @@
     </div>
     <div class="set-links">
       <span>Koaxia TTS <span class="set-version" id="settings-version"></span></span>
+      <button type="button" class="btn btn-sm btn-quiet" id="settings-update">Check for updates</button>
+    </div>
+    <div class="set-links">
+      <span>Project page</span>
       <a href="https://github.com/T-J-X/True-Kafka-TTS" id="footer-github" title="Open github.com/T-J-X/True-Kafka-TTS">Source on GitHub</a>
     </div>
   </section>
 
   <main class="column" id="column">
-    <!-- Kept for the scripts and screen readers: the old header's title, equaliser and glow are not drawn. -->
     <h1 class="sr-only" id="title">Koaxia TTS</h1>
-    <div class="legacy" aria-hidden="true">
-      <span class="spin-glow"></span>
-      <span class="eq" id="eq"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span>
-    </div>
     <p class="k-meta stats-line" id="stats-line">Qwen 0  &#x00B7;  Piper 0</p>
 
-    <!-- The update toast (C6 shows it and wires its buttons): it opens on the left, clear of her face. -->
-    <section class="update-banner" id="update-banner" data-state="ready" aria-labelledby="update-title" hidden>
-      <span class="update-dot" aria-hidden="true"></span>
-      <div class="update-text" role="status" aria-live="polite">
-        <p class="update-title" id="update-title">Update ready</p>
-        <p class="update-desc" id="update-desc">A new Koaxia TTS release is ready on GitHub.</p>
+    <!-- The update card (js/update.js shows it and wires its buttons): in the column's flow, so the open tab moves
+         down below it and nothing is covered. The slot is what opens and closes. -->
+    <div class="update-slot" id="update-slot">
+      <section class="update-banner" id="update-banner" data-state="ready" aria-labelledby="update-title" hidden>
+        <i class="seams" aria-hidden="true"></i>
+        <p class="update-brand" aria-hidden="true"><img class="logo-lockup" src="assets/koaxia_lockup.svg" alt=""><span class="logo-tts">TTS</span><span class="holo" id="update-version"></span></p>
+        <div class="update-text" role="status" aria-live="polite">
+          <p class="update-title" id="update-title">Update ready</p>
+          <p class="update-desc" id="update-desc">A new Koaxia TTS release is ready on GitHub.</p>
+        </div>
         <!-- The download's progress (js/update.js): a liquid bar, shown once Download update has started. -->
         <div class="update-progress" id="update-progress" hidden>
           <div class="liquid" id="update-bar" role="progressbar" aria-label="Update download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
-          <p class="update-step" id="update-step" aria-live="polite"></p>
         </div>
-      </div>
-      <div class="update-actions">
-        <button type="button" class="btn btn-sm btn-quiet" id="update-channel" aria-label="Update channel: Alpha. Switch to Stable" title="Current update channel (click to switch between Alpha and Stable)">Alpha</button>
-        <button type="button" class="btn btn-sm btn-primary" id="update-download" title="Download and install the newest Koaxia TTS update from GitHub">Download update</button>
-        <button type="button" class="icon-btn icon-btn-sm icon-btn-quiet" id="update-dismiss" aria-label="Dismiss the update banner" title="Dismiss">
-          <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5,1.5 L8.5,8.5 M8.5,1.5 L1.5,8.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/></svg>
-        </button>
-      </div>
-    </section>
+        <div class="update-actions">
+          <button type="button" class="update-channel" id="update-channel" aria-label="Alpha channel. Switch to Stable" title="The update channel (click to switch between Alpha and Stable)">Alpha channel</button>
+          <p class="update-step" id="update-step"></p>
+          <p class="sr-only" id="update-stage" role="status" aria-live="polite"></p>
+          <button type="button" class="btn btn-sm btn-quiet" id="update-dismiss">Later</button>
+          <button type="button" class="btn btn-primary" id="update-download" title="Download and install the newest Koaxia TTS update from GitHub">Download update</button>
+        </div>
+      </section>
+    </div>
 
     <!-- One empty panel per tab: js/tabs/<tab>.js builds its markup into its own section. -->
     <div class="panels" id="panels">
@@ -117,15 +141,16 @@
     </div>
   </main>
 
-  <!-- The footer: one quiet line (owner: no stacked chips): what WoW last did, then the live CPU, GPU and model. -->
+  <!-- The footer: one quiet line (owner: no stacked chips): what WoW last did, then the live CPU, GPU and VRAM. -->
   <footer class="footer" id="footer">
-    <span class="footer-dot" aria-hidden="true"></span>
-    <span class="footer-meta"><span id="meta-wow">WoW: waiting</span><span class="footer-sep" aria-hidden="true">&#x00B7;</span><span id="meta-last">Last: none yet</span></span>
-    <!-- C5 fills this: live CPU, GPU and the loaded model, on every tab (docs/PHASE2_DECISIONS.md). -->
-    <div class="sys-stats" id="sys-stats" role="group" aria-label="CPU, GPU and the loaded model"></div>
+    <span class="footer-dot" id="footer-dot" aria-hidden="true"></span>
+    <span class="footer-meta"><span id="meta-wow">WoW: waiting</span><span aria-hidden="true">&#x00B7;</span><span id="meta-last">Last: none yet</span></span>
+    <!-- js/sysstats.js fills this, on every tab (docs/PHASE2_DECISIONS.md); Models shows them as meters instead. -->
+    <div class="sys-stats" id="sys-stats" role="group" aria-label="CPU, GPU and VRAM in use"></div>
   </footer>
 
-  <!-- The top bar: drag the window here. The logo and the TTS server's state left, the window buttons right.
+  <!-- The top bar: drag the window here. The logo and the TTS server's state left; the update control
+       and the window buttons right.
        After the column in the markup so that keyboard focus starts in the rail, not on a window button. -->
   <div class="drag-bar" id="drag-bar" role="banner" aria-label="Window" data-tauri-drag-region>
     <div class="logo-pill" data-tauri-drag-region>
@@ -133,18 +158,26 @@
       <span class="logo-tts" aria-hidden="true" data-tauri-drag-region>TTS</span>
       <span class="holo" id="logo-version" data-tauri-drag-region></span>
     </div>
-    <p class="state-row status-chip" role="status" aria-live="polite">
-      <span class="state-dot" aria-hidden="true"></span>
-      <span class="state-line" id="state-line">Checking TTS server...</span>
-    </p>
+    <!-- The server's state. Only its words are a live region: the buttons stand beside it. -->
+    <div class="status-chip" id="status-chip" data-tauri-drag-region>
+      <p class="state-row" role="status" aria-live="polite" data-tauri-drag-region>
+        <span class="state-dot" aria-hidden="true"></span>
+        <span class="state-line" id="state-line" data-tauri-drag-region>Checking TTS server...</span>
+      </p>
+      <!-- Offline only: the same action as the rail's Start. -->
+      <button type="button" class="chip-start" id="btn-start" title="Start the TTS server" hidden>Start server</button>
+      <button type="button" class="icon-btn chip-refresh" id="btn-refresh" aria-label="Refresh the live status" aria-keyshortcuts="F5" title="Refresh live status (F5)">
+        <svg viewBox="4 4 16 16" aria-hidden="true"><path fill="currentColor" d="M17.65,6.35A7.958,7.958 0 0,0 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z"/></svg>
+      </button>
+    </div>
     <span class="sr-only" id="studio-caption">Voice</span>
     <div class="window-buttons" id="window-buttons">
+      <!-- The one update control: a bare icon; with an update found or downloading, a glass pill that says so. -->
       <button type="button" class="icon-btn" id="btn-update" aria-label="Check for updates" title="Check GitHub for updates">
+        <span class="update-fill" aria-hidden="true"></span>
         <svg viewBox="5 2 14 15" aria-hidden="true"><path fill="currentColor" d="M11,2 L13,2 L13,9.5 L15.5,7 L17,8.5 L12,13.5 L7,8.5 L8.5,7 L11,9.5 Z M5,15 H19 V17 H5 Z"/></svg>
+        <span class="update-word" id="update-word" hidden></span>
         <span class="update-ready-dot" id="update-ready-dot" hidden></span>
-      </button>
-      <button type="button" class="icon-btn" id="btn-refresh" aria-label="Refresh the live status" aria-keyshortcuts="F5" title="Refresh live status (F5)">
-        <svg viewBox="4 4 16 16" aria-hidden="true"><path fill="currentColor" d="M17.65,6.35A7.958,7.958 0 0,0 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z"/></svg>
       </button>
       <button type="button" class="icon-btn icon-btn-quiet" id="btn-minimize" aria-label="Minimize" title="Minimize">
         <svg viewBox="0 0 10 10" aria-hidden="true"><rect x="0" y="4.25" width="10" height="1.5" rx="0.75" fill="currentColor"/></svg>
@@ -168,9 +201,6 @@
 
   <!-- What a frame button did, when the Voice tab (whose feedback line says it otherwise) is not open. -->
   <p class="toast k-meta" id="frame-toast" role="status" aria-live="polite"></p>
-
-  <!-- The kit's one moving light, over the whole window (KSheenLayer): a pass every 14 s while it can be seen. -->
-  <div class="sheen" aria-hidden="true"></div>
 </div>
 </body>
 </html>

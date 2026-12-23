@@ -1,8 +1,8 @@
 /* The window frame (1224x700, frameless and transparent): the rounded shell (.window.shell, kit.css) is
    1200x676 inside a 12px margin. Koaxia TTS, direction "Stage" (docs/REDESIGN.md, section 4): the hero stage
    full-bleed, a scrim under the column (never over her), a static neon edge light, the top bar (logo, the TTS
-   server's state, window buttons), the left rail (Kafka, the tabs, Guide, Restart, Settings), the column with
-   the open tab, and a one-line footer. Each tab's own look lives in css/<tab>.css. */
+   server's state, the update control, minimise and close), the left rail (Kafka, the tabs, Guide, Restart,
+   Settings), the column with the update card and the open tab, and a one-line footer. Each tab's own look lives in css/<tab>.css. */
 
 html, body { width: 100%; height: 100%; overflow: hidden; }
 
@@ -43,52 +43,53 @@ body[data-tab="health"] .scrim, body[data-tab="models"] .scrim {
 }
 
 /* ---- The neon edge light: static; magenta left, blue right, purple along the bottom, light in the corners.
-   It replaces the blue outline round the window (owner, 2026-12-15). ---- */
+   No outline round the window (owner, 2026-12-15). ---- */
 .edge {
   position: absolute; inset: 0; z-index: 3; border-radius: inherit; pointer-events: none;
   box-shadow:
-    inset 6px 0 150px -46px rgba(240, 80, 159, 0.66), inset -6px 0 150px -46px rgba(79, 178, 255, 0.75),
-    inset 0 -6px 130px -50px rgba(120, 100, 250, 0.66), inset 0 6px 90px -60px rgba(169, 139, 255, 0.3),
+    inset 6px 0 150px -46px rgba(240, 80, 159, 0.8), inset -6px 0 150px -46px rgba(79, 178, 255, 0.75),
+    inset 0 -6px 130px -50px rgba(139, 92, 246, 0.75), inset 0 6px 90px -60px rgba(169, 139, 255, 0.3),
     inset 0 0 60px 8px rgba(4, 5, 14, 0.55);
   background:
-    radial-gradient(260px 200px at 0 0, rgba(240, 80, 159, 0.2), transparent 70%),
-    radial-gradient(300px 260px at 0 100%, rgba(110, 100, 255, 0.16), transparent 70%),
-    radial-gradient(200px 130px at 100% 0, rgba(79, 178, 255, 0.14), transparent 70%),
-    radial-gradient(320px 260px at 100% 100%, rgba(110, 100, 255, 0.22), transparent 70%);
+    radial-gradient(260px 200px at 0 0, rgba(240, 80, 159, 0.22), transparent 70%),
+    radial-gradient(300px 260px at 0 100%, rgba(200, 70, 210, 0.22), transparent 70%),
+    radial-gradient(200px 130px at 100% 0, rgba(79, 178, 255, 0.16), transparent 70%),
+    radial-gradient(320px 260px at 100% 100%, rgba(110, 100, 255, 0.24), transparent 70%);
 }
 .edge::before {
   content: ""; position: absolute; left: 6%; right: 6%; top: 0; height: 1px;
   background: linear-gradient(90deg, transparent, rgba(240, 80, 159, 0.75) 20%, rgba(169, 139, 255, 0.6) 50%, rgba(79, 178, 255, 0.75) 80%, transparent);
 }
-/* A touch of shade in the two left corners (the magenta side), so each corner reads as the window's own
-   dark glass and never as the magenta of a desktop behind it (tools/app_window_check.ps1 checks it). */
+/* The two right corners have nothing over them, so the electric blue is strongest there: each reads as the window's
+   own blue light and never as the magenta of a desktop behind it (tools/app_window_check.ps1 and tools/shot_app.js
+   check the pixel at (32, 32) of every corner; on the left the logo pill and the rail are over it). */
 .edge::after {
-  content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
   background:
-    radial-gradient(110px 110px at 0 100%, rgba(4, 5, 14, 0.42), transparent 72%),
-    radial-gradient(90px 90px at 0 0, rgba(4, 5, 14, 0.3), transparent 72%);
+    radial-gradient(130px 110px at 100% 0, rgba(50, 170, 255, 0.24), transparent 76%),
+    radial-gradient(150px 130px at 100% 100%, rgba(50, 160, 255, 0.24), transparent 76%);
 }
 @media (forced-colors: active) { .edge, .scrim { display: none; } }
 
-/* ---- Top bar: 60 high; the logo pill and the server's state left, the window buttons right ---- */
+/* ---- Top bar: the logo pill and the server's state left; the update control, minimise and close right ---- */
 .drag-bar {
   position: absolute; left: 0; right: 0; top: 0; height: 62px; z-index: 20;
   display: flex; align-items: center; gap: 12px;
-  padding: 10px 14px 0 12px;
+  padding: 8px 14px 0 12px;
 }
 .logo-pill {
-  display: inline-flex; align-items: center; gap: 7px; flex: none;
-  height: 46px; padding: 0 12px 0 8px; border-radius: var(--r-pill);
-  background: linear-gradient(150deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.02) 45%), rgba(10, 12, 32, 0.55);
+  display: inline-flex; align-items: center; gap: 8px; flex: none;
+  height: 50px; padding: 0 13px 0 9px; border-radius: var(--r-pill);
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.02) 45%), rgba(10, 12, 32, 0.72);
   box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 10px 26px -14px rgba(0, 0, 0, 0.7);
 }
-.logo-lockup { display: block; height: 34px; width: auto; pointer-events: none; }
-.logo-tts { font: 600 9.5px/1 var(--sans); letter-spacing: 0.2em; color: rgba(201, 204, 242, 0.9); margin-left: -2px; transform: translateY(2.5px); }
+.logo-lockup { display: block; height: 40px; width: auto; pointer-events: none; }
+.logo-tts { font: 600 10.5px/1 var(--sans); letter-spacing: 0.2em; color: rgba(201, 204, 242, 0.9); margin-left: -2px; transform: translateY(3px); }
 /* The version: a small holographic badge (drifting foil, diffraction lines, a passing sheen); still while hidden
    (body.is-asleep, kit.css) and for reduced motion. */
 .holo {
   position: relative; isolation: isolate; overflow: hidden;
-  display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 9px;
+  display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 10px;
   font: 500 12px/1 var(--mono); color: #140A26;
   background: linear-gradient(115deg, #FF8AD0, #C7A6FF 14%, #7CC4FF 28%, #7FF5E4 42%, #FFE3A8 52%, #FF9AD6 64%, #A98BFF 78%, #7CC4FF 90%, #FF8AD0) 0 50% / 300% 100%;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), inset 0 -1px 0 rgba(60, 20, 90, 0.25), 0 0 12px rgba(169, 139, 255, 0.35);
@@ -107,12 +108,15 @@ body[data-tab="health"] .scrim, body[data-tab="models"] .scrim {
 @keyframes holo-sheen { 0%, 55% { background-position: -150% 0; } 100% { background-position: 250% 0; } }
 .holo:empty { display: none; }
 
+/* The chip: the state's words (what it is bright, the rest quieter), then a small bare Refresh at its end, and
+   offline a Start pill before it. */
 .status-chip {
-  display: inline-flex; align-items: center; gap: 9px; min-width: 0; max-width: 520px;
-  height: 32px; margin: 0; padding: 0 14px 0 12px; border-radius: var(--r-pill);
-  background: rgba(10, 12, 32, 0.55);
-  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  display: inline-flex; align-items: center; min-width: 0; max-width: 620px;
+  height: 34px; padding: 0 6px 0 13px; border-radius: var(--r-pill);
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.015) 45%), rgba(10, 12, 32, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
+.state-row { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
 .state-dot {
   flex: none; width: 8px; height: 8px; border-radius: 50%;
   background: var(--state-ink); box-shadow: 0 0 0 3px color-mix(in srgb, var(--state-ink) 20%, transparent), 0 0 10px var(--state-ink);
@@ -123,47 +127,62 @@ body[data-tab="health"] .scrim, body[data-tab="models"] .scrim {
   font: 500 13.5px/1.3 var(--sans);
   white-space: pre; overflow: hidden; text-overflow: ellipsis;
 }
-.window-buttons { display: flex; gap: 6px; margin-left: auto; align-self: flex-start; padding-top: 6px; }
-#btn-update { position: relative; }
+.state-more { color: var(--muted); }
+.chip-refresh { flex: none; width: 24px; height: 24px; margin-left: 6px; }
+.chip-refresh svg { width: 11px; height: 11px; }
+/* The action tint of the buttons, small: no backdrop pass inside the chip. */
+.chip-start {
+  flex: none; height: 24px; margin-left: 12px; padding: 0 11px; border: 0; border-radius: var(--r-pill);
+  color: var(--white); font: 600 12.5px/1 var(--sans); white-space: nowrap;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.03) 52%),
+    linear-gradient(120deg, rgba(140, 86, 246, 0.6), rgba(82, 112, 250, 0.6));
+  box-shadow: inset 0 0 0 1px rgba(200, 210, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  transition: filter 0.14s var(--ease), opacity 0.14s var(--ease);
+}
+.chip-start:hover:not(:disabled) { filter: brightness(1.18); }
+.chip-start:active:not(:disabled) { filter: brightness(0.94); }
+.chip-start:disabled { cursor: default; opacity: 0.45; }
+.chip-start + .chip-refresh { margin-left: 8px; }
+
+.window-buttons { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+
+/* The update control. At rest a bare icon; with an update found or downloading (.is-pill, js/update.js), a glass
+   pill with its words. While downloading the pill fills like water, as the card's bar does. */
+#btn-update { position: relative; isolation: isolate; }
 .update-ready-dot {
   position: absolute; right: 3px; top: 3px; width: 6px; height: 6px; border-radius: 50%;
   background: var(--green); box-shadow: 0 0 6px rgba(79, 216, 160, 0.8);
 }
+.update-fill { display: none; }
+#btn-update.is-pill {
+  display: inline-flex; align-items: center; gap: 9px; flex: none;
+  width: auto; height: 34px; margin-right: 6px; padding: 0 15px 0 13px; border-radius: var(--r-pill); overflow: hidden;
+  color: var(--white); font: 500 13px/1 var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap;
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.03) 42%), rgba(12, 14, 36, 0.74);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34), inset 0 0 0 1px rgba(173, 189, 240, 0.3),
+    inset 0 -8px 14px -10px rgba(170, 210, 255, 0.4), 0 10px 26px -14px rgba(0, 0, 0, 0.8);
+}
+#btn-update.is-pill:hover:not(:disabled) { filter: brightness(1.14); }
+#btn-update.is-pill:active:not(:disabled) { transform: scale(0.97); }
+#btn-update.is-pill:focus-visible { box-shadow: var(--ring); }
+#btn-update.is-pill svg { flex: none; color: var(--cyan); }
+#btn-update.is-pill .update-ready-dot { display: none; }
+#btn-update.is-downloading svg { color: var(--white); }
+#btn-update.is-downloading .update-word { text-shadow: 0 0 1px rgba(4, 4, 22, 0.95), 0 1px 2px rgba(0, 0, 10, 0.7); }
+#btn-update.is-downloading .update-fill { display: block; z-index: -1; --wv: 10px; --wh1: 24px; --wh2: 17px; border-radius: 0; }
 
-/* The state colours of the words, the dot and the portrait's rings (Set-RingStateTheme in helper-ui.ps1). */
-body {
-  --state-ink: var(--state-grey);
-  --ring-a: #8B94A8; --ring-b: #6B7489; --ring-c: #4B5266;
-  --ring-d: #A3ACBF; --ring-e: #6B7489; --ring-f: #8B94A8;
-  --ring-glow: rgba(147, 160, 188, 0.50); --ring-glow-2: rgba(147, 160, 188, 0.40);
-}
-body[data-state="green"] {
-  --state-ink: var(--state-ready);
-  --ring-a: #3EE6FF; --ring-b: #6C7CFF; --ring-c: #B44CFF;
-  --ring-d: #C084FC; --ring-e: #3EE6FF; --ring-f: #E03B9D;
-  --ring-glow: rgba(62, 230, 255, 0.85); --ring-glow-2: rgba(168, 85, 247, 0.80);
-}
-body[data-state="amber"] {
-  --state-ink: var(--state-amber);
-  --ring-a: #FFD166; --ring-b: #F5B726; --ring-c: #D97706;
-  --ring-d: #F59E0B; --ring-e: #FFE08A; --ring-f: #C2663F;
-  --ring-glow: rgba(245, 183, 38, 0.85); --ring-glow-2: rgba(255, 159, 28, 0.80);
-}
-body[data-state="red"] {
-  --state-ink: var(--state-red);
-  --ring-a: #FF4265; --ring-b: #E11D48; --ring-c: #9F1239;
-  --ring-d: #FF6B86; --ring-e: #FF4265; --ring-f: #C82E86;
-  --ring-glow: rgba(255, 66, 101, 0.85); --ring-glow-2: rgba(225, 29, 72, 0.80);
-}
+/* The state colour of the words' dot. */
+body { --state-ink: var(--state-grey); }
+body[data-state="green"] { --state-ink: var(--state-ready); }
+body[data-state="amber"] { --state-ink: var(--state-amber); }
+body[data-state="red"] { --state-ink: var(--state-red); }
 
-/* Starting or restarting the server: the words and the dot turn amber, as the WPF Restart button did; the
-   portrait's rings and the stage keep the last state until the server answers. */
-body.is-starting-server .state-line { color: var(--state-amber); }
+/* Starting or restarting the server: the words and the dot turn amber, as the WPF Restart button did; the stage
+   keeps the last state until the server answers. */
+body.is-starting-server .state-line, body.is-starting-server .state-more { color: var(--state-amber); }
 body.is-starting-server .state-dot { background: var(--state-amber); box-shadow: 0 0 10px rgba(245, 181, 68, 0.85); }
-
-/* Starting or restarting the server: the words and the dot turn amber, as the WPF Restart button did. */
-body.is-starting-server .state-line { color: var(--state-amber); }
-body.is-starting-server .state-dot { background: var(--state-amber); }
 
 /* ---- The rail: a glass panel on the left (a rounded rectangle, not a capsule: owner, too circular). The open
    tab is a Liquid Glass tile with tight corners; hover draws no shape. No motion on the rail at all (owner). ---- */
@@ -174,10 +193,17 @@ body.is-starting-server .state-dot { background: var(--state-amber); }
   background: linear-gradient(170deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.015) 40%), rgba(10, 12, 32, 0.6);
   box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 18px 40px -18px rgba(0, 0, 0, 0.8);
 }
-.rail-hero { display: flex; flex-direction: column; align-items: center; gap: 4px; padding-bottom: 10px; }
+.rail-hero { display: flex; flex-direction: column; align-items: center; padding-bottom: 10px; }
+/* Her portrait and name: one button, no shape of its own; hover lights the name and her frame's own glow. */
+.rail-voice {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  width: 66px; padding: 3px 0 5px; border: 0; border-radius: 14px; background: transparent;
+}
+.rail-voice:hover .rail-portrait, .rail-voice[aria-expanded="true"] .rail-portrait { filter: drop-shadow(0 0 9px rgba(150, 170, 255, 0.85)); }
+.rail-voice:hover .rail-name { text-shadow: 0 0 10px rgba(150, 190, 255, 0.9); }
 .rail-portrait { width: 56px; height: 56px; object-fit: contain; filter: drop-shadow(0 0 6px rgba(139, 92, 246, 0.45)); }
 .rail-name { font: 600 12.5px/1 var(--sans); color: var(--white); }
-.rail-slots { display: flex; gap: 6px; margin-top: 4px; }
+.rail-slots { display: flex; gap: 6px; margin-top: 3px; }
 .rail-slot {
   display: grid; place-items: center;
   width: 22px; height: 22px; border-radius: 50%; color: var(--faint);
@@ -236,7 +262,7 @@ body.is-starting-server .state-dot { background: var(--state-amber); }
 }
 .tab[aria-selected="true"]::before { filter: drop-shadow(-1.5px 0 0 rgba(240, 80, 159, 0.7)) drop-shadow(1.5px 0 0 rgba(79, 178, 255, 0.85)); }
 html.fg-lite .tab[aria-selected="true"], html.fg-lite .rail-btn.is-open { -webkit-backdrop-filter: none; backdrop-filter: none; background-color: rgba(30, 36, 80, 0.9); }
-.tab:focus-visible, .rail-btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; box-shadow: none; }
+.tab:focus-visible, .rail-btn:focus-visible, .rail-voice:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; box-shadow: none; }
 @media (forced-colors: active) {
   .tab[aria-selected="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; }
   .rail { border: 1px solid CanvasText; }
@@ -244,16 +270,45 @@ html.fg-lite .tab[aria-selected="true"], html.fg-lite .rail-btn.is-open { -webki
 /* With no server the button starts one, and only then does it carry a colour (amber: this needs doing). */
 #btn-server.is-start { color: var(--amber); }
 
-/* ---- Settings: a glass popover from the rail's foot ---- */
-.settings {
-  position: absolute; left: 100px; bottom: 14px; z-index: 45; width: 352px;
-  padding: 18px 18px 14px; border-radius: 20px;
+/* ---- The rail's popovers: Settings from its foot, the voice picker from her portrait ---- */
+.pop {
+  position: absolute; left: 100px; z-index: 45; border-radius: 20px;
   background: linear-gradient(150deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.02) 40%), rgba(14, 16, 40, 0.94);
   -webkit-backdrop-filter: blur(16px) saturate(1.5); backdrop-filter: blur(16px) saturate(1.5);
   box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 24px 60px -16px rgba(0, 0, 0, 0.85);
 }
-html.fg-lite .settings { -webkit-backdrop-filter: none; backdrop-filter: none; }
+.settings { bottom: 14px; width: 352px; padding: 18px 18px 14px; }
+@media (forced-colors: active) { .pop { border: 1px solid CanvasText; } }
+html.fg-lite .pop { -webkit-backdrop-filter: none; backdrop-filter: none; background-color: #0F112A; }
 .settings-title { font: 600 17px/1.2 var(--display); color: var(--white); margin-bottom: 14px; }
+.voices { top: 72px; width: 344px; padding: 16px 12px 12px; }
+.voices .settings-title { margin: 0 8px 12px; }
+.voice-row {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 8px 12px 8px 8px;
+  border: 0; border-radius: 14px; background: none; text-align: left; color: var(--text);
+}
+/* The voice in use: a clear glass tile with an even rim all round; the words say so. */
+.voice-row.is-on {
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.03) 45%), rgba(110, 130, 255, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(173, 189, 240, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 8px 22px -12px rgba(99, 120, 255, 0.6);
+}
+.voice-row.is-on:hover { background-color: rgba(120, 140, 255, 0.2); }
+.voice-row.is-on:focus-visible { outline-offset: 2px; }
+.voice-portrait { flex: none; width: 52px; height: 52px; object-fit: contain; filter: drop-shadow(0 0 5px rgba(139, 92, 246, 0.45)); }
+.voice-words { flex: 1; min-width: 0; }
+.voice-name { display: block; font: 600 14.5px/1.3 var(--sans); color: var(--white); }
+.voice-about { display: block; font: 400 12.5px/1.45 var(--sans); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voice-about:empty { display: none; }
+.voice-now { flex: none; align-self: flex-start; display: inline-flex; align-items: center; gap: 5px; margin-top: 4px; font: 500 12.5px/1.3 var(--sans); color: var(--cyan); }
+.voice-now svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.voice-locked { margin-top: 6px; }
+.voice-locked .voice-name { font-weight: 500; color: var(--muted); }
+.voice-locked .voice-about { white-space: normal; }
+.voice-lock { flex: none; display: grid; place-items: center; width: 52px; height: 44px; color: var(--faint); }
+.voice-lock::before {
+  content: ""; width: 20px; height: 20px; background: currentColor;
+  -webkit-mask: center / 20px 20px no-repeat; mask: center / 20px 20px no-repeat;
+}
 .set-row { margin-bottom: 16px; }
 .set-label { display: block; font: 600 13.5px/1.3 var(--sans); color: var(--text); margin-bottom: 7px; }
 .set-name { display: flex; align-items: center; gap: 8px; }
@@ -286,6 +341,7 @@ html.fg-lite .settings { -webkit-backdrop-filter: none; backdrop-filter: none; }
   font: 400 13px/1.3 var(--sans); color: var(--muted);
 }
 .set-links + .set-links { border-top: 0; padding-top: 2px; }
+.set-links .btn { margin-right: -13px; }   /* its words end where the rows do */
 .set-links a { color: var(--cyan); text-decoration: none; font-weight: 500; }
 .set-links a:hover { text-decoration: underline; }
 .set-version { color: var(--faint); }
@@ -296,40 +352,93 @@ html.fg-lite .settings { -webkit-backdrop-filter: none; backdrop-filter: none; }
   display: flex; flex-direction: column;
 }
 body[data-tab="health"] .column, body[data-tab="models"] .column { width: 600px; }
-.legacy { display: none; }
 /* The line counts show in the Voice tab's chat header (voice.js moves this node there). */
 .column > .stats-line { display: none; }
 .stats-line { white-space: pre; }
 
-/* The update toast (C6 shows it): tinted glass (no backdrop: its Liquid Glass button refracts the stage
-   itself), floating at the column's top-left, clear of her face. */
+/* The update card (js/update.js): in the column's flow, its full width, so the open tab moves down below it. Its
+   glass is tinted, not blurred: the Liquid Glass button on it refracts the stage itself. The slot is as high as
+   the card (0 without one); while it slides open or shut it cuts what is above its top edge. */
+.update-slot { flex: none; display: flex; flex-direction: column; justify-content: flex-end; }
+.update-slot.is-open { margin-top: -4px; }   /* level with the rail */
+.update-slot.is-sliding { overflow-x: visible; overflow-y: clip; }
 .update-banner {
-  --tone: var(--cyan);
-  position: absolute; left: 0; top: -4px; z-index: 25; width: 460px;
-  display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 12px;
-  padding: 14px 12px 12px 16px; border-radius: 20px;
-  background: linear-gradient(150deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.02) 40%), rgba(14, 16, 40, 0.985);
-  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 24px 60px -16px rgba(0, 0, 0, 0.85);
+  flex: none; position: relative; isolation: isolate; margin-bottom: 14px;
+  padding: 10px 16px 12px; border-radius: 20px;
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.03) 40%, rgba(120, 140, 255, 0.05)), rgba(12, 14, 36, 0.8);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.28), inset 0 0 22px rgba(255, 255, 255, 0.035),
+    0 22px 48px -20px rgba(0, 0, 0, 0.8);
 }
-.update-banner[data-state="ready"] { --tone: var(--green); }
-.update-banner[data-state="failed"] { --tone: var(--amber); }
-.update-dot { flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--tone); box-shadow: 0 0 8px var(--tone); }
-.update-text { flex: 1 1 calc(100% - 24px); min-width: 0; }
-.update-title { font: 600 15px/1.3 var(--display); color: var(--white); }
+/* The rim: light that splits like a prism, even all round. */
+.update-banner::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.2px; pointer-events: none;
+  background: linear-gradient(140deg, rgba(255, 255, 255, 0.7), rgba(190, 160, 255, 0.5) 22%, rgba(173, 179, 217, 0.2) 48%,
+    rgba(173, 179, 217, 0.22) 62%, rgba(79, 178, 255, 0.6) 88%, rgba(255, 255, 255, 0.42));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+/* Two still seams at 100 degrees; the slices between them are faintly shifted in hue, and the last one carries a
+   piece of the panel's outline moved inwards. */
+.seams {
+  --a: 64%; --b: 85%;
+  position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; opacity: 0.6;
+  background:
+    linear-gradient(100deg, transparent calc(var(--a) - 1.5px), rgba(94, 225, 255, 0.42) calc(var(--a) - 0.5px), rgba(255, 255, 255, 0.5) var(--a),
+      rgba(190, 120, 255, 0.38) calc(var(--a) + 0.75px), transparent calc(var(--a) + 1.75px), transparent calc(var(--b) - 1.5px),
+      rgba(94, 225, 255, 0.3) calc(var(--b) - 0.5px), rgba(255, 255, 255, 0.36) var(--b), rgba(190, 120, 255, 0.27) calc(var(--b) + 0.75px),
+      transparent calc(var(--b) + 1.75px)),
+    linear-gradient(100deg, transparent var(--a), rgba(94, 225, 255, 0.035) var(--a) var(--b), rgba(139, 92, 246, 0.055) var(--b));
+}
+.seams::after {
+  content: ""; position: absolute; inset: 5px 5px 7px; border-radius: 15px; border: 1px solid rgba(192, 160, 252, 0.34);
+  -webkit-mask: linear-gradient(100deg, transparent var(--b), #000 var(--b)); mask: linear-gradient(100deg, transparent var(--b), #000 var(--b));
+}
+.update-brand { display: flex; align-items: center; gap: 7px; height: 32px; margin: 0 0 4px -3px; }
+.update-brand .logo-lockup { height: 32px; }
+.update-brand .logo-tts { transform: translateY(2.5px); }
+.update-title { font: 600 16px/1.3 var(--display); color: var(--white); }
 .update-desc { margin-top: 2px; font: 400 13px/1.45 var(--sans); color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
-.update-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: 1 1 100%; }
-.update-banner:not([data-state="ready"]) #update-download { display: none; }
-/* The download's liquid bar: a glossy surface line, a deep violet-blue body, a slow shimmer, and a leading edge of
-   two waves moving at different speeds, so the front keeps changing shape. Still while hidden (body.is-asleep)
+.update-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-height: 34px; margin-top: 8px; }
+.update-actions .btn { flex: none; }
+.update-actions .btn-primary { height: 34px; padding: 0 18px; }
+/* The channel: quiet words with a dot, that switch when pressed. */
+.update-channel {
+  flex: none; display: inline-flex; align-items: center; gap: 8px; height: 28px; margin: 0 auto 0 -8px; padding: 0 10px 0 8px;
+  border: 0; border-radius: var(--r-pill); background: transparent;
+  color: var(--muted); font: 400 12.5px/1 var(--mono);
+}
+.update-channel::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--violet-hi); }
+.update-channel:hover { color: var(--white); background: rgba(173, 179, 217, 0.12); }
+.update-channel:focus-visible { outline-offset: 2px; }
+.update-step { min-width: 0; font: 400 12.5px/1.3 var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.update-step:empty { display: none; }
+/* The Voice tab never scrolls as a whole, only its chat: while the card is open its own gaps give the chat room for
+   a whole line of hers. */
+#panel-voice > * { transition: margin 0.25s var(--ease); }
+.update-slot.is-open ~ .panels .voice-title { margin-bottom: 4px; }
+.update-slot.is-open ~ .panels .greet-row { margin: 8px 0 6px; }
+.update-slot.is-open ~ .panels .chat { margin-bottom: 8px; }
+.update-slot.is-open ~ .panels .quick-row { margin-bottom: 10px; }
+/* Download only with an update to download, and not while it runs: the bar stands in for it. */
+.update-banner:not([data-state="ready"]) #update-download, .update-banner.is-downloading #update-download { display: none; }
+html.fg-lite .update-banner, html.fg-lite #btn-update.is-pill { background-color: rgba(14, 16, 40, 0.94); }
+@media (forced-colors: active) {
+  .update-banner, #btn-update.is-pill, .chip-start, .update-channel { border: 1px solid CanvasText; }
+  .seams { display: none; }
+}
+/* The download's liquid, in the card's bar and in the update pill: a glossy surface line, a deep violet-blue body,
+   a slow shimmer, and a leading edge of two waves moving at different speeds, so the front keeps changing shape. Still while hidden (body.is-asleep)
    and for reduced motion (kit.css). */
-.update-progress { margin-top: 10px; }
 .liquid {
   --p: 0%;
   position: relative; height: 12px; border-radius: 6px; overflow: hidden;
   background: rgba(150, 160, 255, 0.1); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.14), inset 0 1px 2px rgba(0, 0, 0, 0.4);
 }
-.liquid i {
-  --wv: 8px; --wh1: 14px; --wh2: 10px;
+.update-progress { margin-top: 12px; }
+.update-fill { --p: 0%; }
+.liquid i { --wv: 8px; --wh1: 14px; --wh2: 10px; }
+.liquid i, .update-fill {
   position: absolute; left: 0; top: 0; bottom: 0; width: max(var(--p), 10px); border-radius: inherit;
   transition: width 0.6s var(--ease);
   background:
@@ -356,8 +465,6 @@ body[data-tab="health"] .column, body[data-tab="models"] .column { width: 600px;
 .update-progress.is-done .liquid i { animation: liq-shine 3.8s ease-in-out infinite; }
 .update-progress.is-failed .liquid i { animation: none; filter: saturate(0.3) brightness(0.8); }
 .update-progress.is-closed .liquid i { animation: none; }
-.update-step { margin-top: 6px; font: 400 12.5px/1.4 var(--sans); color: var(--muted); }
-.update-step:empty { display: none; }
 
 /* The open tab. Each panel scrolls on its own. */
 .panels { position: relative; flex: 1; min-height: 0; }
@@ -376,23 +483,20 @@ body[data-tab="health"] .column, body[data-tab="models"] .column { width: 600px;
 @keyframes panel-in { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: none; } }
 
 /* ---- Footer: one quiet line on one baseline, level with the middle of the BY TJX mark (owner: no stacked
-   chips). WoW's state, then the live CPU, GPU and model as plain text. ---- */
+   chips). WoW's state, a hairline, then the live CPU, GPU and VRAM as plain text. It ends before her leg. ---- */
 .footer {
-  position: absolute; left: 118px; bottom: 26px; z-index: 12; max-width: 760px;
-  display: flex; align-items: center; gap: 0;
-  font: 400 12.5px/16px var(--sans); color: var(--muted);
-  white-space: nowrap; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  position: absolute; left: 118px; bottom: 26px; z-index: 12;
+  display: flex; align-items: center;
+  font: 400 12px/16px var(--sans); color: var(--muted);
+  white-space: nowrap; text-shadow: 0 0 2px rgba(4, 5, 14, 0.9), 0 1px 3px rgba(4, 5, 14, 0.9);
 }
-.footer-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 6px rgba(79, 178, 255, 0.8); margin-right: 9px; flex: none; }
-.footer-meta { display: inline-flex; gap: 6px; }
-.footer-sep { color: var(--faint); }
-.sys-stats { display: inline-flex; align-items: center; gap: 14px; overflow: hidden; }
-.sys-stats:not(:empty)::before { content: ""; width: 1px; height: 12px; background: rgba(173, 179, 217, 0.32); margin: 0 0 0 14px; flex: none; }
+/* The dot follows WoW: blue once the voice is loaded there, a hollow grey ring while it waits. */
+.footer-dot { width: 7px; height: 7px; border-radius: 50%; margin-right: 8px; flex: none; box-shadow: inset 0 0 0 1.5px var(--muted); }
+.footer-dot.is-on { background: var(--cyan); box-shadow: 0 0 6px rgba(79, 178, 255, 0.8); }
+.footer-meta { display: inline-flex; gap: 5px; }
+.sys-stats { display: inline-flex; align-items: center; gap: 12px; font: 400 12px/16px var(--mono); word-spacing: -0.22em; font-variant-numeric: tabular-nums; }
+.sys-stats:not(:empty)::before { content: ""; width: 1px; height: 12px; background: rgba(173, 179, 217, 0.4); margin-left: 12px; flex: none; }
 .sys-stats:empty { display: none; }
-.footer .sys-stats .stat { display: inline-flex; align-items: center; gap: 5px; }
-.footer .sys-stats .stat-k { color: var(--faint); font: 400 12.5px/16px var(--sans); text-transform: none; letter-spacing: 0; }
-.footer .sys-stats .stat-v { color: var(--muted); font: 400 12.5px/16px var(--mono); }
-.sys-stats .model-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--state-ink); }
 body[data-tab="models"] .sys-stats { display: none; }
 
 /* ---- BY TJX: bottom right, over the art, with the kit's chromatic glitch ---- */
@@ -404,7 +508,7 @@ body[data-tab="models"] .sys-stats { display: none; }
 .tjx-badge .by {
   color: #FFFFFF; font: italic 700 15px/1 var(--display);
   transform: skewX(-10deg);
-  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.92);
+  text-shadow: 0 0 2px rgba(4, 5, 14, 0.95), 0 0 5px rgba(4, 5, 14, 0.8), 0 2px 14px rgba(0, 0, 0, 0.92);
 }
 .tjx-logo { position: relative; display: block; width: 100px; height: 40px; }
 .tjx-logo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
@@ -442,31 +546,22 @@ body[data-tab="models"] .sys-stats { display: none; }
   50%, 100% { opacity: 0; transform: none; clip-path: inset(0); }
 }
 
-/* ---- The sheen: a soft white band crossing the window at the kit's angle; main.js starts a 0.9 s pass
-   every 14 s. The band moves by transform alone, on the compositor. ---- */
-.sheen { position: absolute; inset: 0; z-index: 40; overflow: hidden; pointer-events: none; }
-.sheen::before {
-  content: ""; position: absolute; top: -20%; bottom: -20%; left: 0; width: 30%;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.22) 50%, rgba(255, 255, 255, 0));
-  transform: translateX(-120%) skewX(-11deg);
-}
-.sheen.is-pulsing::before { animation: sheen-pass 0.9s linear 1; }
-@keyframes sheen-pass {
-  from { transform: translateX(-120%) skewX(-11deg); }
-  to { transform: translateX(360%) skewX(-11deg); }
-}
-@media (prefers-reduced-motion: reduce) { .sheen { display: none; } }
-@media (forced-colors: active) { .sheen, .lens-grain { display: none; } }
-
-/* ---- Tooltip: the kit's glass hint (js/main.js places it) ---- */
+/* ---- Tooltip: the kit's glass hint (js/main.js places it: beside a rail item, else under the control) ---- */
 .tip {
   position: absolute; z-index: 60; max-width: 340px;
   padding: 7px 11px; border: 0; border-radius: 10px;
-  background: rgba(14, 16, 40, 0.96); color: var(--white);
-  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 8px 24px rgba(2, 5, 14, 0.5);
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.015) 45%), rgba(14, 16, 40, 0.97); color: var(--white);
+  box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 8px 24px rgba(2, 5, 14, 0.5);
   font: 400 12.5px/1.45 var(--sans);
-  box-shadow: 0 8px 24px rgba(2, 5, 14, 0.5);
 }
+.tip.is-rail { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 12px; font-size: 13px; line-height: 18px; white-space: nowrap; }
+.tip.is-rail b { font-weight: 600; }
+.tip.is-rail span { color: var(--muted); }
+.tip kbd {
+  padding: 3px 6px; border-radius: 6px; color: var(--muted); font: 500 12px/1 var(--mono);
+  background: rgba(150, 160, 255, 0.12); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.18), inset 0 -1px 0 rgba(0, 0, 0, 0.4);
+}
+@media (forced-colors: active) { .tip { border: 1px solid CanvasText; } }
 
 /* ---- Toast: a frame button's outcome while another tab than Voice is open ---- */
 .toast {
