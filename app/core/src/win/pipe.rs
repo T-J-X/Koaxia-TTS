@@ -354,7 +354,9 @@ pub struct Listener {
 const RESTART_WAIT: Duration = Duration::from_secs(2);
 
 /// Makes this the only server of the pipe `name`, for as long as the handle is open: a mutex that exists while a
-/// server runs. Its name is the whole PC's, as the pipe's is.
+/// server runs. Its name is the whole PC's, as the pipe's is, and any account can take it. So the error is
+/// `AlreadyExists` only when a server of this user lets us in; else it is `AddrInUse`, and another way to serve this
+/// user (the Python server on the port) is needed.
 fn only_server(name: &str) -> io::Result<OwnedHandle> {
     let mutex_name = wide(&format!(r"Global\{}-server", name.trim_start_matches(r"\\.\pipe\")));
     let until = Instant::now() + RESTART_WAIT;
@@ -375,10 +377,13 @@ fn only_server(name: &str) -> io::Result<OwnedHandle> {
             return Err(os_error(error));
         }
         if Instant::now() >= until {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "this user's server is running already",
-            ));
+            return Err(match connect(name, PATIENCE) {
+                Ok(_) => io::Error::new(io::ErrorKind::AlreadyExists, "this user's server is running already"),
+                Err(why) => io::Error::new(
+                    io::ErrorKind::AddrInUse,
+                    format!("another program holds its name, and {why}"),
+                ),
+            });
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -714,6 +719,14 @@ mod tests {
         let first = Listener::bind(&name).unwrap();
         let second = Listener::bind(&name).err().expect("the first still serves it");
         assert_eq!(second.kind(), io::ErrorKind::AlreadyExists, "{second}");
+        // Some other program may hold the name of that mutex (every account can make one): that is no server of this
+        // user, and whoever starts the servers must not take it for one
+        let squatted = unique("squatted");
+        let mutex_name = wide(&format!(r"Global\{}-server", squatted.trim_start_matches(r"\\.\pipe\")));
+        // SAFETY: a NUL-terminated name and default security; the handle is owned here.
+        let _held = OwnedHandle::new(unsafe { CreateMutexW(null(), 0, mutex_name.as_ptr()) }).unwrap();
+        let refused = Listener::bind(&squatted).err().expect("its name is held");
+        assert_eq!(refused.kind(), io::ErrorKind::AddrInUse, "{refused}");
         // A restart: the first ends while the second waits
         let ending = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(200));
