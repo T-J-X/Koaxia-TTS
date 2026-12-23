@@ -179,7 +179,8 @@ function Show-BootstrapBanner {
     $interactive = (-not $Unattended)
     try { if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { $interactive = $false } } catch { $interactive = $false }
     if ($interactive) {
-        try { $Host.UI.RawUI.WindowTitle = 'Koaxia TTS by TJX // Downloader'; Clear-Host } catch { }
+        # (a second run for the full kit keeps the line that says why)
+        try { $Host.UI.RawUI.WindowTitle = 'Koaxia TTS by TJX // Downloader'; if ($env:KAFKA_FULL_KIT -ne '1') { Clear-Host } } catch { }
     }
     $cMag  = Cfg 200 46 134; $cCyn = Cfg 62 230 255; $cWht = Cfg 242 245 249
     $cMut  = Cfg 155 168 194; $cRust = Cfg 244 185 157; $cGrn = Cfg 50 230 124
