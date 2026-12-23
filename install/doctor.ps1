@@ -31,9 +31,9 @@ function Tail([string]$Path, [int]$Lines) {
 
 $reinstall = $InstallAgain
 $sendIt = 'attach KafkaDoctor.txt to a new issue on GitHub (the last lines of this report say where)'
-# Too little graphics memory, or speed, has a known answer: no issue needed
-$noRoom = "close other programs that use the graphics card and run Kafka Doctor again, or pick a lighter model in the app's Models tab (it has to fit on the card beside WoW)"
-$slowFix = "lower Max Foreground FPS in WoW's graphics options, or pick a lighter model in the app's Models tab"
+# Too little graphics memory, and a card too slow or too busy for the voice, have a known answer: no issue needed
+$noRoom = "close other programs that use the graphics card, but not WoW (the voice has to fit beside it), and run Kafka Doctor again; if it still does not fit, pick a lighter model in the app's Models tab"
+$slowFix = "close other programs that use the graphics card, lower Max Foreground FPS in WoW's graphics options, or pick a lighter model in the app's Models tab"
 Note "Kafka Doctor  $(Get-Date -Format 'yyyy-MM-dd HH:mm')  on $env:COMPUTERNAME, $([Environment]::OSVersion.VersionString), user $env:USERNAME"
 
 # ---- install folder ------------------------------------------------------------------------------
@@ -231,7 +231,8 @@ $said | Where-Object { "$_".Trim() -and "$_" -notmatch '^\s*=+\s*$' -and "$_" -n
 # After a line, as the installer's own check: right after a load the speed is only that of the warm-up. (Not loaded, it is
 # a starting value.)
 $now = Get-Health
-$slow = $now -and "$($now.state)" -eq 'ready' -and $now.speed -gt 0 -and $now.speed -lt 1.3
+$loaded = $ready -and $now -and "$($now.state)" -eq 'ready'
+$slow = $loaded -and $now.speed -gt 0 -and $now.speed -lt 1.3
 if ($slow) {
     Note "  WARNING  the graphics card makes speech at only $([Math]::Round($now.speed, 2))x real time: lines can start late or stutter in game" 'Yellow'
     Note "           -> $slowFix" 'Yellow'
@@ -241,7 +242,7 @@ $next = if ($problems.Count) { 'do what the problems above say, then run Kafka D
 switch ($spoke) {
     0 { Good "Kafka spoke through Windows$(if (-not $voiceBad) { ', as WoW will hear her' })" }
     2 {
-        if ($ready) { Bad 'her Piper voice spoke: her real voice is loaded, but brought no audio in time' $slowFix }
+        if ($loaded) { Bad 'her Piper voice spoke: her real voice is loaded, but brought no audio in time' $slowFix }
         else { Bad "her Piper voice spoke, not her real voice$(if ($health -and $health.error) { ": $($health.error)" })" $next }
     }
     3 { Bad "the backup voice spoke (a Windows voice, or the Voicepack's own Kafka): the TTS server brought no audio" $next }

@@ -266,6 +266,9 @@ function Say([string]$Line) {
         if ($state -eq 'ready' -and "$(Get-Field $before 'state')" -eq 'ready') {   # no audio in time: the server let Piper say the line
             $r.Why = 'her real voice is loaded, but brought no audio in time'
             $r.Fix = "close other programs that use the graphics card and test again; if Piper still speaks, pick a lighter model in the app's Models tab"
+        } elseif ($state -eq 'ready') {
+            $r.Why = 'her real voice was not ready when the line came'
+            $r.Fix = 'test again: her real voice is ready now'
         } else {
             $r.Why = $why
             $r.Fix = "wait until the icon by the clock has no dot (her real voice is ready) and test again; if the dot stays for 10 minutes, double-click 'Kafka Doctor'"
