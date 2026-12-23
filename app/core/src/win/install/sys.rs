@@ -763,16 +763,17 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
     if is_link(path) || meta.file_type().is_symlink() {
         return std::fs::remove_dir(path).or_else(|_| std::fs::remove_file(path));
     }
-    if !meta.is_dir() {
-        clear_readonly(path);
-        return std::fs::remove_file(path);
-    }
-    std::fs::remove_dir_all(path).map_err(|e| {
+    let named = |what: &str, e: io::Error| {
         io::Error::new(
             e.kind(),
-            format!("could not remove {} (a file in it is in use?): {e}", path.display()),
+            format!("could not remove {} ({what} in use?): {e}", path.display()),
         )
-    })
+    };
+    if !meta.is_dir() {
+        clear_readonly(path);
+        return std::fs::remove_file(path).map_err(|e| named("is it", e));
+    }
+    std::fs::remove_dir_all(path).map_err(|e| named("a file in it is", e))
 }
 
 fn clear_readonly(path: &Path) {
@@ -1022,27 +1023,6 @@ fn read_security(
             });
         }
         Ok((owner_sid, protected, aces))
-    }
-}
-
-/// The account running this process (its SID as text).
-pub fn current_user_sid() -> Option<String> {
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
-    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-    // SAFETY: the token handle is closed below; the buffer is sized by the first call.
-    unsafe {
-        let mut token = HANDLE::default();
-        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
-        let mut len = 0u32;
-        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
-        // u64 words: TOKEN_USER holds a pointer and must be 8-byte aligned
-        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
-        let got = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr().cast()), len, &mut len);
-        let _ = windows::Win32::Foundation::CloseHandle(token);
-        got.ok()?;
-        let user = &*(buf.as_ptr() as *const TOKEN_USER);
-        sid_string(user.User.Sid)
     }
 }
 

@@ -389,7 +389,7 @@ pub fn rewrite_venv_cfg(cfg: &str, old_dir: &str, new_dir: &str) -> Option<Strin
         let mut i = 0;
         while i < v.len() {
             let starts = i == 0 || v.as_bytes()[i - 1] == b' ';
-            if starts && v.is_char_boundary(i) && to_change(&v[i..]) {
+            if starts && to_change(&v[i..]) {
                 out.push_str(new);
                 i += old.len();
                 continue;
@@ -428,10 +428,6 @@ pub fn rewrite_venv_cfg(cfg: &str, old_dir: &str, new_dir: &str) -> Option<Strin
         text
     })
 }
-
-/// The Python that lists installed packages at their versions (`$VenvPinsProbe`), names given as arguments.
-pub const PINS_PROBE: &str = "import importlib.metadata as m, sys; d = {x.metadata['Name'].lower().replace('_', '-'): \
-x.version for x in m.distributions() if x.metadata['Name']}; print(';'.join(p + '=' + d.get(p, '') for p in sys.argv[1:]))";
 
 /// `Test-KeptVenv`'s reading of the probe: `name=version;...` -> a map.
 pub fn parse_pins(said: &str) -> HashMap<String, String> {

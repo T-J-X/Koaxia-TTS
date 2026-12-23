@@ -526,7 +526,7 @@ pub fn earlier_kit_folders(install_dir: &str, registered: Option<&str>) -> Vec<S
 }
 
 /// The facts `Get-InstallFolderProblem` decides from, but for the links in its tree ([`install_folder_problem`]).
-pub fn folder_facts(full: &str) -> FolderFacts {
+fn folder_facts(full: &str) -> FolderFacts {
     let p = Path::new(full);
     // The nearest folder there is, when it is still to be made
     let there = std::iter::once(full.to_string())
@@ -1460,17 +1460,16 @@ fn move_earlier(src: &str, dst: &str) -> io::Result<bool> {
     Ok(some)
 }
 
-/// The voice's COM class at the bridge DLL in the new folder, once that is there (step 5 writes it again).
+/// The voice's COM class at the bridge DLL in the new folder, when that is there or the old one is gone (step 5 writes it again).
 fn voice_moved(src: &str, dst: &str) {
-    let Some(dll) = registered_dll() else {
+    let old = registered_dll().unwrap_or_default();
+    let is_file = |dll: &str| Path::new(dll).is_file();
+    let Some(new) = rules::moved_path(&old, src, dst).filter(|new| is_file(new) || !is_file(&old)) else {
         return;
     };
-    let new_exists = rules::moved_path(&dll, src, dst).is_some_and(|new| Path::new(&new).is_file());
-    if let Some(new_dll) = folder::com_repoint(&dll, src, dst, new_exists, Path::new(&dll).is_file()) {
-        let key = format!(r"SOFTWARE\Classes\CLSID\{CLSID}\InprocServer32");
-        if crate::win::settings::write_string(sys::HKLM, &key, "", &new_dll).is_ok() {
-            console::line(&format!("the voice's engine is now {new_dll}"));
-        }
+    let key = format!(r"SOFTWARE\Classes\CLSID\{CLSID}\InprocServer32");
+    if crate::win::settings::write_string(sys::HKLM, &key, "", &new).is_ok() {
+        console::line(&format!("the voice's engine is now {new}"));
     }
 }
 
