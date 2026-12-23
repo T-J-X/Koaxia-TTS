@@ -215,9 +215,16 @@ impl Stop {
     }
 }
 
+/// The fast update did not do for this PC: the banner says why the download is a long one.
+static FULL_AFTER_ALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Writes the progress the banner's bar reads (`Set-DownloadHud`).
 fn hud(root: &Path, data: &Value) {
     let dir = root.join("ui");
+    let mut data = data.clone();
+    if FULL_AFTER_ALL.load(std::sync::atomic::Ordering::Relaxed) {
+        data["full"] = true.into();
+    }
     let _ = std::fs::create_dir_all(&dir);
     let tmp = dir.join("progress.json.tmp");
     if std::fs::write(&tmp, data.to_string()).is_ok() {
@@ -328,8 +335,9 @@ fn partial_of(file: &Path) -> PathBuf {
     PathBuf::from(format!("{}.partial", file.display()))
 }
 
-/// How often in a row a download may stop without having got any further, and the pause after a stop.
-const TRIES: u32 = 6;
+/// How often in a row a download may stop without having got any further, and the pause after a stop: two minutes at
+/// least, for a router that starts again in the middle of 7 GB.
+const TRIES: u32 = 24;
 const PAUSE: Duration = Duration::from_secs(5);
 
 /// Downloads `asset` into `file`, carrying on from a `.partial` left by a stop, and checks its SHA-256. A file from
@@ -353,11 +361,7 @@ fn download(asset: &Asset, file: &Path, sha: &str, at: &Progress<'_>, stop: &Sto
     }
     let partial = partial_of(file);
     for attempt in 1..=2 {
-        hud(
-            at.root,
-            &json!({ "stage": 2, "doneBytes": at.done, "totalBytes": at.total, "partialPath": partial.display().to_string() }),
-        );
-        fill(asset, &partial, stop)?;
+        fill(asset, &partial, at, stop)?;
         checking();
         if run::file_sha256(&partial)? == want {
             std::fs::rename(&partial, file)?;
@@ -375,7 +379,13 @@ fn download(asset: &Asset, file: &Path, sha: &str, at: &Progress<'_>, stop: &Sto
 
 /// Downloads until `partial` has all of `asset`'s bytes. Each try is a curl of its own that carries on (`-C -`) from the
 /// end of the file. Never curl's `--retry` here: it first throws away what its own run had downloaded.
-fn fill(asset: &Asset, partial: &Path, stop: &Stop) -> io::Result<()> {
+fn fill(asset: &Asset, partial: &Path, at: &Progress<'_>, stop: &Stop) -> io::Result<()> {
+    let told = |retry: bool| {
+        hud(
+            at.root,
+            &json!({ "stage": 2, "doneBytes": at.done, "totalBytes": at.total, "retry": retry, "partialPath": partial.display().to_string() }),
+        )
+    };
     let mut tries = 0;
     loop {
         let have = length(partial);
@@ -386,6 +396,7 @@ fn fill(asset: &Asset, partial: &Path, stop: &Stop) -> io::Result<()> {
             std::fs::remove_file(partial)?;
             continue;
         }
+        told(tries > 1);
         // A connection that has gone silent for a minute is ended, and made again
         let more = ["--speed-limit", "1024", "--speed-time", "60", "-C", "-"];
         let got = curl(&asset.url, partial, &more, stop)?;
@@ -479,6 +490,7 @@ fn update(root: &Path, channel: Channel, stop: &Stop) -> io::Result<()> {
             return start_installer(root, &kit);
         }
         fast = false; // once: the full kit has no such answer
+        FULL_AFTER_ALL.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 

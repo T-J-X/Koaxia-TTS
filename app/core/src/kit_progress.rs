@@ -5,7 +5,8 @@
 //! the kit folder (`KAFKA_KIT_DIR`, else `%LOCALAPPDATA%\KafkaKit`), with the stage (1 connecting,
 //! 2 downloading, 3 joining, 4 verifying, 5 unpacking), a percent or the bytes done and the total, and, while a
 //! part downloads, the part file's path (its length is the live byte count). The exe's own updater
-//! (`win::install::fetch`) writes the same file in its own folder, and `wow` while it waits for the game to close.
+//! (`win::install::fetch`) writes the same file in its own folder, and in it also `wow` (it waits for the game to
+//! close), `retry` (for the connection to come back) and `full` (a fast update did not do).
 //! This module reads either, read-only, and says what the banner shows. Nothing here starts, stops or writes anything.
 
 use std::ffi::OsStr;
@@ -184,6 +185,8 @@ pub fn progress_from(value: &Value, partial_len: Option<u64>, updated_ms: u64) -
     } else {
         match stage {
             1 => "Connecting",
+            2 if flag("retry") => "No connection: trying again",
+            2 if flag("full") => "Downloading the full kit: this version needs it",
             2 => "Downloading",
             3 => "Joining the parts",
             4 => "Verifying",
@@ -296,6 +299,26 @@ mod tests {
         // An error with no words is still a stop
         let p = progress_from(&json!({ "stage": 2, "error": "" }), None, 0).unwrap();
         assert!(p.failed && p.error.is_none());
+    }
+
+    /// The banner promised a fast update; the new kit needs all of it. And a connection that is gone is waited for.
+    #[test]
+    fn a_long_download_says_why_it_is_long() {
+        let at = |more: Value| {
+            let mut v = json!({ "stage": 2, "doneBytes": 10, "totalBytes": 100 });
+            for (k, x) in more.as_object().unwrap() {
+                v[k.as_str()] = x.clone();
+            }
+            progress_from(&v, None, 0).unwrap()
+        };
+        assert_eq!(at(json!({})).label, "Downloading");
+        assert_eq!(
+            at(json!({ "full": true })).label,
+            "Downloading the full kit: this version needs it"
+        );
+        let waits = at(json!({ "full": true, "retry": true }));
+        assert_eq!(waits.label, "No connection: trying again");
+        assert_eq!(waits.bytes, Some((10, 100)));
     }
 
     #[test]
