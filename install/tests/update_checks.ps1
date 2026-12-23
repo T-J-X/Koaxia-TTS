@@ -133,6 +133,8 @@ function Get-Installed([string]$Dir, [string]$Package) {
 }
 function Get-Requests { return @(Get-Content -LiteralPath $requests -ErrorAction SilentlyContinue) }
 function Get-PartRequests { return @(Get-Requests | Where-Object { $_ -match '\.zip\.0' }) }
+# What the updater has unpacked
+function Get-Kits { return @(Get-ChildItem -LiteralPath (Join-Path $updates 'kit') -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) }
 function Reset-Requests { Set-Content -LiteralPath $requests -Value $null }
 function Get-VoiceText([string]$Key) { return "$(Get-RegValue $Key 'CLSID') $(Get-RegValue $Key 'ModelPath') $(Get-RegValue "$Key\Attributes" 'Vendor')" }
 function Test-VoiceKept { return ((Get-RegValue $token 'CLSID') -eq $Clsid -and (Get-VoiceText $keptVoice) -eq $voicepack -and (Get-RegValue $token 'FallbackToken') -eq ($keptVoice -replace '^HKLM:\\', 'HKEY_LOCAL_MACHINE\')) }
@@ -357,7 +359,7 @@ try {
     $acl = Get-Acl -LiteralPath $updates
     $writers = @($acl.Access | Where-Object { "$($_.IdentityReference)" -notmatch 'SYSTEM$|Administrators$' -and "$($_.FileSystemRights)" -match 'Write|Modify|FullControl|Delete|Create' })
     Check 'only administrators can change the updater''s folder' ($acl.AreAccessRulesProtected -and $writers.Count -eq 0) $acl.Sddl
-    Check 'the unpacked kit is gone after its install' (-not (Test-Path (Join-Path $updates 'kit')) -and -not (Test-Path (Join-Path $updates 'unpacked.json')))
+    Check 'the unpacked kit is gone after its install' (@(Get-Kits).Count -eq 0 -and -not (Test-Path (Join-Path $updates 'unpacked.json'))) (@(Get-Kits) -join ', ')
     Check 'both tasks point at the install' (@(Get-ScheduledTask -TaskName 'KafkaTTS*' | Where-Object { "$($_.Actions[0].Execute)" -like "*$home1*" }).Count -eq 2)
 
     # ---- 3. A kit with other packages: the full kit, in parts, over a bad connection ----------------------------------
@@ -367,7 +369,7 @@ try {
     $parts = @(Get-ChildItem -LiteralPath (Join-Path $releases 'kit-v0.99.2') -Filter '*.zip.0*' | Sort-Object Name | ForEach-Object { $_.Name })
     Check 'setup: the full kit has several parts' ($parts.Count -ge 2) "$($parts.Count)"
     Set-Faults (@{ drop = @($parts[1]) } | ConvertTo-Json)
-    # The installer of an earlier try still waits for Enter: it runs from its kit, which cannot go
+    # Something of an earlier try's kit is in use and cannot go
     $open = Join-Path $updates 'kit\kit-v0.99.2-1\app\open.exe'
     Write-Stub $open 'in use'
     $inUse = [IO.File]::Open($open, 'Open', 'Read', 'Read')
@@ -421,17 +423,22 @@ try {
     Check 'and nothing was changed' (Test-Untouched)
     $env:KAFKA_APP_TEST_VENV_PINS = 'torch=2.9.1+cu128;transformers=5.16.0'
     # Its window closed, or the power gone, while the old kit is taken apart: there is an app to open wherever it ends
-    foreach ($ms in 0, 700, 2500) {
+    $versionFile = Join-Path $home1 'kit-version.txt'
+    foreach ($ms in 0, 100, 700) {
         Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
+        $was = [IO.File]::GetLastWriteTimeUtc($versionFile)
         $step = Start-Process -FilePath (Join-Path $home1 $exeName) -ArgumentList '--install-step', 'start-update', '--channel', 'alpha' -PassThru -WindowStyle Hidden
-        $until = (Get-Date).AddSeconds(180)
-        while ((Get-Log) -notmatch 'CLEAN REINSTALL' -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 20 }
-        Start-Sleep -Milliseconds $ms
+        [void](Wait-Until { (Get-Log) -match 'CLEAN REINSTALL' } 180)
+        # (it waits for the updater that started it, about 3 s: time to find it.) The first change says that no kit is installed
         $ended = @(Get-Exe '--install --kit')
+        $until = (Get-Date).AddSeconds(60)
+        while ([IO.File]::GetLastWriteTimeUtc($versionFile) -eq $was -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 2 }
+        Start-Sleep -Milliseconds $ms
         foreach ($p in $ended) { try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch { } }
+        $end = (Get-Log).Split("`n")[-1]
         [void]$step.WaitForExit(60000)
         Start-Sleep -Milliseconds 500
-        Check "its window closed $ms ms after that began: there is an app to open" ($ended.Count -eq 1 -and (Test-AppThere)) "$($ended.Count) ended; $(Get-Version); $(@(Get-ChildItem -LiteralPath $programs -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) -join ', ')"
+        Check "its window closed $ms ms after that began: there is an app to open" ($ended.Count -eq 1 -and (Get-Version) -eq 'unfinished' -and (Test-AppThere)) "$($ended.Count) ended after [$end]; $(Get-Version); $(@(Get-ChildItem -LiteralPath $programs -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) -join ', ')"
     }
     Check 'what is installed then does not pass for a kit' ((Get-Version) -eq 'unfinished') (Get-Version)
     Check 'the app starts in the tray at the next logon too' (Get-ScheduledTask -TaskName $TrayTaskName -ErrorAction SilentlyContinue)
@@ -452,6 +459,11 @@ try {
     [void](Wait-Until { @(Get-App).Count -eq 1 } 30)
     $app = @(Get-App | ForEach-Object { $_.ProcessId })
     $r = Invoke-Exe (Join-Path $home1 $exeName) @('--install-step', 'start-update', '--channel', 'alpha')
+    # Its Start menu entry is there again while Python is put in place: opened now, it would start a server from that
+    [void](Wait-Until { (Get-Log) -match 'PYTHON & PYTORCH' } 120)
+    $early = Start-Process -FilePath (Join-Path $home1 $exeName) -PassThru
+    $closed = $early.WaitForExit(15000)
+    Check 'the app cannot be opened while the installer works' ($closed -and @(Get-App).Count -eq 0 -and (Get-Log) -notmatch 'STOPPED') "ended: $closed; $(@(Get-App | ForEach-Object { $_.CommandLine }) -join ', '); $((Get-Log).Split("`n")[-1])"
     [void](Wait-Until { (Get-Log) -match 'STOPPED: installing' } 300)
     $env:KAFKA_APP_TEST_INSTALL_ARGS = $asked
     Check 'the app that was open is closed, and opened again after the stop' (Wait-Until { @(Get-App).Count -eq 1 -and @(Get-App)[0].ProcessId -notin $app } 30) "$app, now $(@(Get-App | ForEach-Object { $_.ProcessId }) -join ', ')"
@@ -467,12 +479,14 @@ try {
     $first = @(Get-PartRequests).Count
     $kept = @(Get-ChildItem -LiteralPath (Join-Path $updates 'kit') -Recurse -Directory -Filter 'wheels' -ErrorAction SilentlyContinue) | Select-Object -First 1
     Check 'the unpacked kit is kept for the next try' $kept
-    # (that window is still open meanwhile, and its exe runs from the kit)
-    # An antivirus takes a file out of it: it is not used again, but got again
-    Remove-Item -LiteralPath (Join-Path (Split-Path $kept.FullName) 'bridge\dist\kafka_sapi.dll') -Force
+    # An antivirus takes a file out of it: it is not used again, but got again (that window is still open meanwhile, and its
+    # exe runs from the kit)
+    $keptKit = Split-Path $kept.FullName
+    Remove-Item -LiteralPath (Join-Path $keptKit 'bridge\dist\kafka_sapi.dll') -Force
     $r = Update-FromApp
     $second = @(Get-PartRequests).Count
     Check 'one that is no longer whole is got again, not used for ever' ($r.Code -eq 0 -and $second -gt $first -and (Get-Content -LiteralPath (Join-Path $updates 'update.log') -Raw) -match 'not used again: .*kafka_sapi\.dll') "$($r.Said); $first requests for parts, then $second"
+    Check 'its folder went, although the window is open' (-not (Test-Path -LiteralPath $keptKit) -and @(Get-Kits).Count -eq 1) (@(Get-Kits) -join ', ')
     $first = $second
     $kept = @(Get-ChildItem -LiteralPath (Join-Path $updates 'kit') -Recurse -Directory -Filter 'wheels' -ErrorAction SilentlyContinue) | Select-Object -First 1
     if ($kept) { Copy-Item -LiteralPath (Join-Path $root $wheel) $kept.FullName }
@@ -480,6 +494,7 @@ try {
     Show-Log (Join-Path $updates 'update.log'); Show-Log
     Check 'the next try installs it, without a second download' ($r.Code -eq 0 -and (Get-Version) -like 'kit-v0.99.4*' -and @(Get-PartRequests).Count -eq $first) "$(Get-Version); $((Get-Requests) -join '; ')"
     Check 'with its packages' ((Get-Installed $home1 'transformers') -eq '5.17.0') (Get-Installed $home1 'transformers')
+    Check 'and no kit is left, however many windows are open' (@(Get-Kits).Count -eq 0) (@(Get-Kits) -join ', ')
     foreach ($p in $window) { try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch { } }
 
     # ---- 6. The uninstall, from the installed exe itself --------------------------------------------------------------

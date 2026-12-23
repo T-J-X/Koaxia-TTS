@@ -476,6 +476,9 @@ pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::
     }
     crate::win::settings::write_dword(sys::HKLM, SETTINGS_KEY, &locking(full), 1)?;
     sys::set_admin_only(p)?;
+    if kit_folder(p) {
+        mark_unfinished(p)?; // its Python goes now
+    }
     for d in ["venv", "python"] {
         let sub = p.join(d);
         if sub.exists() {
@@ -507,6 +510,16 @@ pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::
     turn_off_engines(p)?; // last, when nobody else can turn one on again
     sys::delete_value(sys::HKLM, SETTINGS_KEY, &locking(full))?;
     Ok((Protected::Changed, Some(pin)))
+}
+
+/// From here on no whole kit is in the folder: whatever stops the install leaves this, and the app offers the update again
+/// (`version::UNFINISHED`). Put in the old one's place, never written through a link others may have left there.
+pub fn mark_unfinished(install_dir: &Path) -> io::Result<()> {
+    let version = install_dir.join("kit-version.txt");
+    let new = install_dir.join("kit-version.txt.new");
+    sys::remove_tree(&new)?;
+    std::fs::write(&new, format!("{}\r\n", crate::version::UNFINISHED))?;
+    sys::replace_file(&new, &version)
 }
 
 /// Code in a folder anyone could change until now: beside the app, and beside the server (which imports from its own
@@ -629,6 +642,8 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)]) -> io::Result<(
             r"{full} is a drive's root: install Kafka into a folder of its own (for example {full}\{INSTALL_DIR_NAME})"
         )));
     }
+    // First: with it, a line spoken by any program starts the server from what goes below
+    let _ = std::fs::remove_file(p.join("start-server.cmd"));
     let server = p.join("server");
     let kit_here = p.join("kafka_sapi.dll").is_file()
         || p.join("kit-version.txt").is_file()
@@ -683,7 +698,6 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)]) -> io::Result<(
             console::line(&format!("removed {}", path.display()));
         }
     }
-    let _ = std::fs::remove_file(p.join("start-server.cmd"));
     for old in LEGACY_APP_EXES {
         let exe = p.join(old);
         if exe.is_file() && !p.join(APP_EXE).exists() && std::fs::rename(&exe, p.join(APP_EXE)).is_ok() {
@@ -1125,6 +1139,7 @@ pub fn install_app_exe(kit: &Path, install_dir: &Path) -> io::Result<Option<Path
         io::Error::new(e.kind(), format!("cannot replace {} (is Koaxia TTS still open? Quit it from its tray icon and run the install again): {e}", to.display()))
     })?;
     strip_zone(&to);
+    let _ = sys::flush_file(&to); // after a power cut it is the one there is to open
     Ok(Some(to))
 }
 

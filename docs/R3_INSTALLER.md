@@ -34,7 +34,8 @@ permissions; `com` scheduled tasks and shortcuts; `sign`; `procs`; `python`; `st
 Every kit is unpacked into a folder of its own (`kit\<tag>-1`, `-2`...: an installer that waits for Enter still runs from
 its one). A full kit stays there until an install has finished, and the next try uses it again when it is whole and still
 the one GitHub has (`unpacked.json`); of a fast update the small archive stays, and is unpacked again. Once a kit is
-installed, wherever it came from, the installer deletes all of it (`fetch::forget`).
+installed, wherever it came from, the installer deletes all of it (`fetch::forget`; an exe that still runs from a kit is
+set aside first).
 
 These arguments and exit codes are a contract between kits: the updater of one kit starts the installer of a later one
 (`install::options::installer_args`, `options::tests::what_the_updater_starts_the_kits_installer_with`).
@@ -53,22 +54,28 @@ kept. Exit 5 and exit 3 have changed nothing.
 Step 2 then puts the app first, so that a stop leaves one to open, whether it comes from an error, a closed window or a
 power cut (there is none only for the moment in which an earlier folder moves, or one others could change is locked):
 
-1. The app, the tray and the server are closed. Nothing has changed yet when the bridge DLL turns out to be in use.
+1. The app, the tray and the server are closed. The app stays closed until the installer ends or stops: it holds the app's
+   name (`procs::keep_app_closed`), so one the player opens meanwhile ends again. Nothing has changed yet when the bridge
+   DLL turns out to be in use.
 2. The old tasks go, an earlier folder moves in (`steps::take_over`), and the folder is locked and held
    (`steps::protect_install_folder`).
-3. `kit-version.txt` says `unfinished`. That is no version, so the app offers the update again
+3. `kit-version.txt` says `unfinished` (`steps::mark_unfinished`; in a folder others could change, before the Python there
+   goes). That is no version, so the app offers the update again
    (`version::tests::an_unfinished_install_is_older_than_any_kit`).
 4. The new app goes in, with its Start menu entry and its place in the tray at logon. Only then the old shortcuts and the
    old kit's code go (`steps::clean`).
 5. The rest of the kit follows. The bridge DLL is signed under another name and only then takes the old one's place, so
    WoW always has one it may load.
 
-The player can open the app from then on. So the installer closes it and its server again before it signs, before it
-replaces `python\` and before it registers the server (`run::close_again`), and opens it again at the end.
+A server that another program started since (by speaking a line) is ended again before the installer signs, before it
+replaces `python\` and before it registers its own (`run::close_again`). The Python environment counts as unfinished (no
+`.kafka-ok`) from the moment its Python is replaced.
 
-`kit-version.txt` gets the kit's own version only once WoW can use the voice. After an error before that, the app that is
-there gets its entry and its task again (`run::put_back`) and is opened if it was open; the window says how to try again
-(Download update in the app, when the kit is one it downloaded).
+`kit-version.txt` gets the kit's own version only once WoW can use the voice, nothing that is left can stop the install, and
+all of it is on the disk (`sys::flush_disk`: a power cut could else leave files of the right size with nothing in them).
+After an error before that, the app that is there (else the kit's) gets its entry and its task again (`run::put_back`) and
+is opened if it was open; the window says how to try again (Download update in the app, when the kit is one it
+downloaded).
 
 Tests: the Rust unit tests (`cargo test -p kafka_app_core`, on Linux and in CI's `windows` job, where the
 Windows-only ones run as administrator); `install/tests/update_checks.ps1`, the whole installer and updater on Windows:
@@ -92,13 +99,13 @@ simulated 0.13.3 install (the Koaxia rename's migration), `rust` running the who
 | `Global\KafkaTTS-Install` mutex (one installer at a time) | `run::InstallMutex` (the same name: the two engines never run together; the uninstall takes it too) | - |
 | `Test-KitManifest` | `rules::manifest_entries` + `run::kit_manifest_missing` | `rules::tests::manifest_lines_are_size_and_path` |
 | `Unblock-File` on the kit | `steps::strip_zone` on what is copied into the install folder (never writes in the kit, a folder the player can write) | migration checks (rust) |
-| `$checkInstallDir`: drive root, `Get-InstallFolderProblem`, kit inside or around the folder, free space | `run::check_install_dir`, `steps::install_folder_problem` -> `folder::install_folder_problem` (the folder an earlier kit registered and the usual one are taken where they are, as install.ps1 takes them; one only named with `--install-dir` must also be safe from above), and `sys::pin_dir` tried once | `folder::tests::folder_problems_as_get_install_folder_problem`, `the_registered_install_folder_is_kept_where_the_player_put_it`, `a_new_folder_inside_a_game_that_users_can_change_is_refused`; reinstall checks (both); update checks: "A custom folder" |
+| `$checkInstallDir`: drive root, `Get-InstallFolderProblem`, kit inside or around the folder, free space | `run::check_install_dir`, `steps::install_folder_problem` -> `folder::install_folder_problem` (the folder an earlier kit registered and the usual one are taken where they are, as install.ps1 takes them; one only named with `--install-dir` must also be safe from above), and `sys::pin_dir` tried once, on it or on the folder it will be made in | `folder::tests::folder_problems_as_get_install_folder_problem`, `the_registered_install_folder_is_kept_where_the_player_put_it`, `a_new_folder_inside_a_game_that_users_can_change_is_refused`; reinstall checks (both); update checks: "A custom folder" |
 | `Get-NvidiaGpus`, memory warning; no NVIDIA card: stop | `run::check_gpu`, `rules::parse_gpu_line`; when nvidia-smi is missing or names no card, `rules::no_gpu_line` on the cards DXGI lists (as `Win32_VideoController`) | `rules::tests::small_parsers`, `no_card_from_nvidia_smi` |
 | WoW running: wait | `procs::wow_running` + a console question (Q stops, exit 3); the updater waits before it opens the installer | - |
 | Interactive menu | A console question: install now (Y) or cancel (Q, exit 3); `--yes` skips it | - |
 | Checkpoint, `Get-CheckpointKind`, `Test-Checkpoint`, reference clip and transcript | `rules::is_repo_id`, `rules::checkpoint_kind`, `rules::checkpoint_problem` | `rules::tests::checkpoints_are_checked_as_test_checkpoint` |
 | `Find-BridgeDll` and its SHA-256 check | `run::check_bridge`: `bridge\dist\kafka_sapi.dll` checked against `.sha256` (`rules::sha256_from_text`, `run::file_sha256`); the kit's cargo build path is not used by players' kits | `rules::tests::small_parsers`; migration checks (rust) |
-| `Stop-VoiceStudio`, `Stop-KafkaTray` | `procs::stop_app` (exit event, then WM_CLOSE, then end), `procs::stop_tray` | reinstall checks: "the app closed through its exit event" (both) |
+| `Stop-VoiceStudio`, `Stop-KafkaTray` | `procs::stop_app` (exit event, then WM_CLOSE, then end), `procs::keep_app_closed`, `procs::stop_tray` | reinstall checks: "the app closed through its exit event" (both); update checks: "the app cannot be opened while the installer works" |
 | DLL in use: stop with nothing removed | `run::dll_in_use` (also the old folder's DLL) | - |
 | `Remove-EarlierKits` | `steps::stop_all` (nothing is removed when something cannot be ended; `procs::may_end_any_program`, so that an installer another account's password started can end the player's app), `steps::take_over`, `steps::clean` | reinstall checks (both) |
 | ... `Remove-KitTasks` | `steps::remove_kit_tasks` (Task Scheduler COM; the folders their actions ran from) | reinstall checks: "the old tasks are gone" (both) |
@@ -155,7 +162,7 @@ simulated 0.13.3 install (the Koaxia rename's migration), `rust` running the who
 | Fast update: download, `.sha256`, unpack | `win::install::fetch::get_kit` (Windows' own `curl.exe` and `tar.exe`, in a job that ends them with the updater) | update checks: "A fast update from the app" |
 | 4. Parts downloaded with resume, each checked | `win::install::fetch::download`, `fetch::fill` (`curl -C -`, `.partial`, SHA-256, one more try for a damaged file; one longer than GitHub's list says stops it) | update checks: a part that stops half way, a damaged file, a longer one |
 | 5. Join, check the zip | `win::install::fetch::join_parts` | update checks |
-| 6. Unpack, `kit-manifest.txt` sizes; an unpacked kit is used again after a stop | `win::install::fetch::unpack`, `not_whole` (the manifest, the app, the bridge DLL against its SHA-256), `remembered` | `fetch::tests::an_unpacked_kit_is_remembered_and_only_a_plain_one_believed`, `a_kit_is_never_unpacked_over_another`; update checks: "An install that stops part way" |
+| 6. Unpack, `kit-manifest.txt` sizes; an unpacked kit is used again after a stop | `win::install::fetch::unpack`, `not_whole` (the manifest, the app, the bridge DLL against its SHA-256; asked again right before the installer starts, and only then the zip goes), `remembered` | `fetch::tests::an_unpacked_kit_is_remembered_and_only_a_plain_one_believed`, `a_kit_is_never_unpacked_over_another`; update checks: "An install that stops part way" |
 | `Set-DownloadHud` (the banner's progress) | `win::install::fetch::hud` (`%ProgramData%\KafkaTTS\update\ui\progress.json`, read by `kit_progress`) | `kit_progress::tests::*`; `tools/shot_app.js`, the update scenes |
 | 7. Start the installer elevated | the updater is elevated already: `win::install::fetch::start_installer` | update checks |
 
@@ -177,7 +184,7 @@ review, and the findings of R3's own security and Rust reviews, each fixed in th
 | User-renamable parents of a custom folder | A folder named with `--install-dir` is refused when a folder above it is owned by anyone but SYSTEM, Administrators or TrustedInstaller (the player's own account is not enough: a program they run unelevated has the same SID) or lets anyone else delete, rename or re-permission what is in it (`sys::open_parent` / `folder::parent_is_safe`; inside Program Files too, where some games let every user change theirs). The folder an earlier kit **registered** is updated where it is, as install.ps1 does: the installer holds it by an open handle, which keeps Windows from renaming it or any folder above it until the install ends, asks its questions again, locks it, and believes no code it finds in it. Once the install has ended such a folder can be renamed again, and with it what WoW loads: the installer says that Program Files is safer, and the app does not start that exe as administrator. |
 | A kept `python\` from an open folder | `steps::protect_install_folder`: when a custom folder had to be locked, its `python\` goes with its `venv\`, and engines added by hand are turned off, and code beside the app and the server goes (`steps::remove_open_code`). Nothing moves from an earlier folder that other programs could change. |
 | A per-user Python accepted by the elevated `Find-Python`, and a venv run unchecked | `python::find_python` looks only at HKLM's `PythonCore` and Program Files (never the `py` launcher, which honours the player's `py.ini` and registrations); `python::trusted_interpreter` checks the file, its folder, `Lib`, `Lib\site-packages` and `DLLs` (nobody else may add or change anything) and every folder above before anything runs. A venv runs only when `python::trusted_venv` passes (its interpreter and its `home` both trusted, no link inside); otherwise it is made again, or a fast update stops and names the full install. |
-| Fixed `%TEMP%` names for the Python and VC++ setups run elevated | `python::download_signed` / `python::install_vc_runtime`: a fresh admin-only folder under `%ProgramData%\KafkaTTS` (a name that is taken is never reused), the publisher's signature checked (Microsoft, Python Software Foundation: the organisation as a field of its own in the certificate, under a root this PC trusts for everyone, `win::checks::publisher`), held against writes while it runs. A `%ProgramData%\KafkaTTS` a user made first is put aside and made again (`sys::admin_data_folder`). |
+| Fixed `%TEMP%` names for the Python and VC++ setups run elevated | `python::download_signed` / `python::install_vc_runtime`: a fresh admin-only folder under `%ProgramData%\KafkaTTS` (a name that is taken is never reused), the publisher's signature checked (Microsoft, Python Software Foundation: the organisation as a field of its own in the certificate, under a root this PC trusts for everyone, `win::checks::publisher`), held against writes while it runs. A `%ProgramData%\KafkaTTS` a user made first is put aside and made again (`sys::admin_data_folder`). A `C:\ProgramData` that was moved to another disk, with a junction in its place, is followed when only administrators can change where it points (`sys::program_data`); else the installer stops before any change and says so. |
 | The elevated voice test writing in the player's log folders | `run::voice_test`: the test line is spoken by the app's `--speak` run as the player through a short-lived scheduled task; the elevated installer only deletes there (the quit flag, the restarts record) and never through a link; its own log is in `%ProgramData%\KafkaTTS`, started only once it holds the install mutex. |
 | Reads from the kit through a link | `sys::copy_file` / `sys::copy_tree_files` refuse a source with a link anywhere on its way. |
 | Deleting something a user could redirect | A file in a folder the player can write (the quit flag, the restarts record, old shortcuts) is opened first, without following a link, and deleted through that handle only when Windows says it is where its path says (`sys::remove_user_file`). `--uninstall` holds the install folder in place, looks at it again and then empties it (`run::remove_install`); deletes are handle-relative (`remove_dir_all`), never through `cmd /c rmdir`. |

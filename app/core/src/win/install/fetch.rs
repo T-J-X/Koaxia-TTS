@@ -19,7 +19,7 @@
 use std::io::{self, Read as _};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
@@ -358,6 +358,7 @@ fn fill(asset: &Asset, partial: &Path, at: &Progress<'_>, stop: &Stop) -> io::Re
         )
     };
     let mut tries = 0;
+    let mut furthest = length(partial);
     loop {
         let have = length(partial);
         if have == asset.size {
@@ -389,7 +390,9 @@ fn fill(asset: &Asset, partial: &Path, at: &Progress<'_>, stop: &Stop) -> io::Re
         if got.code == fetch::NO_RANGES && have > 0 {
             std::fs::remove_file(partial)?; // something on the way serves whole files only
         }
-        tries = if now > have { 0 } else { tries + 1 };
+        // (a server that starts over each time gets as far as before, and no further)
+        tries = if now > furthest { 0 } else { tries + 1 };
+        furthest = furthest.max(now);
         let refused = (400..500).contains(&got.status);
         if tries == TRIES || refused || got.code == fetch::WRITE_FAILED {
             let why = fetch::stopped_at(got.status, got.code, &got.words, now, asset.size);
@@ -473,6 +476,12 @@ fn update(root: &Path, channel: Channel, stop: &Stop) -> io::Result<()> {
         let kit = get_kit(root, &tag, plan, before.take(), &install_dir, stop)?;
         if fits(root, &kit, stop)? {
             wait_for_the_game(root, stop)?;
+            if let Some(why) = not_whole(&kit.dir, kit.fast) {
+                return Err(io::Error::other(why)); // an antivirus has looked at it since: it is unpacked again next time
+            }
+            if !kit.fast {
+                let _ = sys::remove_tree(&downloads(root, &tag));
+            }
             return start_installer(root, &kit);
         }
         fast = false; // once: the full kit has no such answer
@@ -543,6 +552,19 @@ fn not_whole(kit: &Path, fast: bool) -> Option<String> {
     }
 }
 
+/// Where a release's files are downloaded to.
+fn downloads(root: &Path, tag: &str) -> PathBuf {
+    root.join(format!("download-{tag}"))
+}
+
+/// Deletes an unpacked kit. Its installer may still run from it (it waits for Enter in its window, and has no more use for
+/// the kit): a running exe can be renamed, not deleted, so it is set aside and goes at the next restart.
+fn remove_kit(kit: &Path) {
+    if sys::remove_tree(kit).is_err() && run::set_aside(&kit.join("app").join(APP_EXE)) {
+        let _ = sys::remove_tree(kit);
+    }
+}
+
 fn names_in(dir: &Path) -> Vec<String> {
     std::fs::read_dir(dir)
         .into_iter()
@@ -553,7 +575,6 @@ fn names_in(dir: &Path) -> Vec<String> {
 }
 
 /// What earlier updates left goes: other releases' downloads, every unpacked kit but `keep`, and anything half unpacked.
-/// Not what is still in use: an installer that waits for Enter runs from its kit.
 fn clear_others(root: &Path, tag: &str, keep: Option<&Unpacked>) {
     let here = names_in(root);
     for old in fetch::stale_downloads(here.iter().map(String::as_str), tag) {
@@ -562,7 +583,7 @@ fn clear_others(root: &Path, tag: &str, keep: Option<&Unpacked>) {
     let _ = sys::remove_tree(&root.join("kit.new"));
     let kits = root.join("kit");
     for old in names_in(&kits).iter().filter(|n| keep.is_none_or(|k| k.folder != **n)) {
-        let _ = sys::remove_tree(&kits.join(old));
+        remove_kit(&kits.join(old));
     }
 }
 
@@ -576,7 +597,7 @@ fn get_kit(
     install_dir: &Path,
     stop: &Stop,
 ) -> io::Result<Kit> {
-    let downloads = root.join(format!("download-{tag}"));
+    let downloads = downloads(root, tag);
     let kits = root.join("kit");
     match plan {
         Plan::Fast { zip, sha_url } => {
@@ -620,7 +641,7 @@ fn get_kit(
                 };
                 console::warn(&format!("the kit unpacked before is not used again: {why}"));
                 let _ = std::fs::remove_file(mark_file(root));
-                let _ = sys::remove_tree(&dir);
+                remove_kit(&dir);
             }
             std::fs::create_dir_all(&downloads)?;
             let zip = downloads.join(&zip_name);
@@ -629,7 +650,7 @@ fn get_kit(
             // The installer itself wants room on the install folder's disk; without it, it would stop after all this
             let root_of = |p: &Path| folder::path_root(&p.display().to_string());
             let same_disk = root_of(install_dir).eq_ignore_ascii_case(&root_of(root));
-            let install = rules::UPDATE_NEEDS_GB << 30;
+            let install = rules::install_needs_gb(install_dir.join("models").exists()) << 30;
             if !same_disk {
                 room(install_dir, install)?;
             }
@@ -647,7 +668,6 @@ fn get_kit(
                 sha: h.zip,
             };
             std::fs::write(mark_file(root), kit.text())?;
-            let _ = sys::remove_tree(&downloads);
             Ok(Kit { dir, fast: false })
         }
     }
@@ -756,7 +776,7 @@ fn room(at: &Path, need: u64) -> io::Result<()> {
 /// Starts the kit's own installer (as administrator, as this is; it makes its own console window) and sees it through
 /// its first seconds: one that Windows or antivirus stops at once is said, not lost.
 fn start_installer(root: &Path, kit: &Kit) -> io::Result<()> {
-    let mut cmd = std::process::Command::new(kit.dir.join("app").join(APP_EXE));
+    let mut cmd = Command::new(kit.dir.join("app").join(APP_EXE));
     cmd.args(options::installer_args(&kit.dir.display().to_string(), kit.fast, false));
     #[cfg(feature = "test-hooks")]
     cmd.args(Source::installer_args());
@@ -789,7 +809,7 @@ pub fn is_ours(kit: &Path) -> bool {
 }
 
 /// Once a kit is installed, wherever it came from: what the updater downloaded and unpacked (up to 14 GB) is not needed
-/// again. This installer's own exe may be in it, and goes at the next restart. Not while an updater is at work there.
+/// again. Not while an updater is at work there.
 pub fn forget() {
     let root = root();
     if !root.is_dir() || !sys::admin_data_folder(&root) {
@@ -797,16 +817,12 @@ pub fn forget() {
     }
     let Some(_lock) = lock(&root) else { return };
     let _ = std::fs::remove_file(mark_file(&root));
-    if let Ok(me) = std::env::current_exe()
-        && is_ours(&me)
-    {
-        run::set_aside(&me);
-    }
     clear_others(&root, "", None);
 }
 
 /// Everything the updater keeps, with the uninstall.
 pub fn remove_all() {
+    forget();
     let _ = sys::remove_tree(&root());
 }
 
@@ -850,5 +866,35 @@ impl Source {
         std::env::var("KAFKA_APP_TEST_INSTALL_ARGS")
             .map(|a| a.split_whitespace().map(str::to_string).collect())
             .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::windows::process::CommandExt;
+
+    /// An installer that has stopped waits for Enter in its window, and runs from the kit that has to go.
+    #[test]
+    fn a_kit_goes_while_its_installers_window_is_open() {
+        if !run::is_admin() {
+            return; // (as the updater and the installer are, and CI's runner)
+        }
+        let kit = std::env::temp_dir().join(format!("kafka-kit-{}", std::process::id()));
+        let app = kit.join("app");
+        let _ = std::fs::remove_dir_all(&kit);
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(kit.join("wheel"), "x").unwrap();
+        std::fs::copy(sys::system32("cmd.exe"), app.join(APP_EXE)).unwrap();
+        let mut window = Command::new(app.join(APP_EXE))
+            .args(["/d", "/c", "ping -n 60 127.0.0.1 >nul"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .unwrap();
+        let in_use = sys::remove_tree(&kit).is_err();
+        remove_kit(&kit);
+        let gone = !kit.exists();
+        let _ = window.kill().and_then(|()| window.wait());
+        assert!(in_use && gone, "in use: {in_use}, gone: {gone}");
     }
 }

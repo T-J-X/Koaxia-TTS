@@ -123,10 +123,18 @@ pub fn temp_dir() -> io::Result<PathBuf> {
 
 /// Why nothing goes on without `%ProgramData%\KafkaTTS`.
 pub fn no_safe_folder() -> io::Error {
-    io::Error::other(format!(
-        "{} cannot be made a folder only administrators can change (a program has it open?): restart the PC, delete that folder and try again",
-        kit_data().display()
-    ))
+    let named = sys::program_data_by_name();
+    let real = sys::real_path(&named);
+    io::Error::other(if sys::no_link_on_way(Path::new(&named)) {
+        format!(
+            "{} cannot be made a folder only administrators can change (a program has it open?): restart the PC, delete that folder and try again",
+            kit_data().display()
+        )
+    } else {
+        format!(
+            "{named} is a link to {real}, which other programs could rename: let only administrators change that folder and those above it, then try again"
+        )
+    })
 }
 
 /// What a program did: its exit code (-1 when it could not be run), what it printed, and what it said on its error

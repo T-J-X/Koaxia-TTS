@@ -13,8 +13,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadPr
 use super::com;
 use crate::install::names::{APP_EXIT_EVENT, APP_IMAGES_LOWER, SERVER_TASK, TRAY_TASK};
 use crate::install::rules::{Role, command_line_names, role};
+use crate::win::OwnedHandle;
+use crate::win::instance::{self, AppInstance, Claim};
 use crate::win::process::{command_line, terminate};
-use crate::win::{OwnedHandle, instance};
 
 /// A running process: id, parent and image name.
 #[derive(Debug, Clone)]
@@ -190,6 +191,22 @@ pub fn stop_app() -> bool {
     }
     wait_until(3.0, || app_processes().is_empty());
     true
+}
+
+/// Closes the app and keeps it closed while the returned value lives: that holds the app's name, so one the player opens
+/// meanwhile (its Start menu entry is there long before the install ends) finds the name taken and ends again, before it
+/// has started a server in an environment that is not whole. Whether the app was open comes with it.
+pub fn keep_app_closed() -> (bool, Option<AppInstance>) {
+    let mut was_open = false;
+    for _ in 0..5 {
+        was_open |= stop_app();
+        match instance::claim() {
+            Ok(Claim::First(name)) => return (was_open, Some(name)),
+            Ok(Claim::Second) => {} // one was opened just then
+            Err(_) => break,
+        }
+    }
+    (was_open, None)
 }
 
 /// Ends a process and every process it started (`taskkill /F /T`).
