@@ -186,6 +186,8 @@ def test_only_the_kits_own_goes_from_a_folder_that_stays():
     # nothing by a kind of file, and nothing through a link
     assert "Extension" not in parts and "-match $KitAssetNames" in parts and parts.count("Test-NoReparsePoint") >= 3
     assert "[IO.Directory]::Delete($path, $false)" in parts  # an empty folder only
+    # what marks the folder as the kit's goes last: closed half way, the next run still knows it
+    assert parts.index("@($go | Where-Object { $marks -notcontains $_ })") < parts.index("@($go | Where-Object { $marks -contains $_ })")
     # the player's own is asked for in every folder a kit makes
     mine = function(COMMON, "Get-PlayersThings")
     for asked in ("Get-OthersInside $Folder", "Get-ExtrasInside $Folder 'server'", "Get-ExtrasInside $Folder 'assets'", "'models', 'piper', 'refs', 'server\\engines'", "Test-LexiconEdited $Folder"):

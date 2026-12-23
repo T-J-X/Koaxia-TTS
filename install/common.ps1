@@ -2639,7 +2639,9 @@ function Remove-KitParts([string]$Folder, [string[]]$Keep = @()) {
         $go += @(Get-ChildItem -LiteralPath $assets -Recurse -File -Force -ErrorAction SilentlyContinue |
             Where-Object { ($_.FullName.Substring($assets.Length + 1) -replace '\.new$', '') -match $KitAssetNames } | ForEach-Object { $_.FullName })
     }
-    $inUse = @(foreach ($path in $go) {
+    # What marks the folder as the kit's goes last: when this is closed half way, the next run still knows it
+    $marks = @('kafka_sapi.dll', 'kit-version.txt' | ForEach-Object { Join-Path $full $_ })
+    $inUse = @(foreach ($path in @($go | Where-Object { $marks -notcontains $_ }) + @($go | Where-Object { $marks -contains $_ })) {
         if (-not (Test-Path -LiteralPath $path)) { continue }
         try {
             if (Test-Path -LiteralPath $path -PathType Container) { Remove-KitTree $path }
