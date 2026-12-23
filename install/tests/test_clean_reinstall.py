@@ -56,10 +56,10 @@ def test_leftovers_are_found_by_task_name_command_line_and_shortcut_name_never_b
     for value in ("'InstallDir'", "'ServerPythonw'", "'ServerDir'", "'ServerArgs'", "'Checkpoint'", "StartCommand"):
         assert value not in CLEAN, value
     tasks = function(COMMON, "Remove-KitTasks")
-    assert "foreach ($name in $TaskName, $TrayTaskName)" in tasks and "Unregister-ScheduledTask -TaskName $name" in tasks
+    assert "foreach ($name in $TaskName, $TrayTaskName, $VoiceTestTaskName)" in tasks and "Unregister-ScheduledTask -TaskName $name" in tasks
     # an old task's folder is only named in a warning, never removed
     earlier = function(COMMON, "Remove-EarlierKits")
-    assert "Write-Warning \"an earlier kit ran from" in earlier
+    assert "Write-Left \"an earlier Koaxia TTS ran from" in earlier
     assert "Remove-KitCode $InstallDir" in earlier and earlier.count("Remove-KitCode") == 1
     # every shortcut any kit made, by name
     for name in ("Koaxia TTS.lnk", "Koaxia TTS guide.lnk", "True Kafka TTS.lnk", "True Kafka Voice Studio.lnk",
@@ -93,7 +93,8 @@ def test_processes_are_matched_by_program_and_script_name_as_a_whole_word():
 def test_what_is_kept():
     code = function(COMMON, "Remove-KitCode")
     assert "foreach ($dir in 'install', 'venv', 'server')" in code
-    assert "$child.Name -in 'lexicon.txt', 'lexicon.default.txt'" in code
+    # in server\\ only what a kit put there goes, by name: not the lexicon, voice engines or anything else (test_keep_files.py)
+    assert "$KitServerKept -notcontains $_.Name" in code and "$children | Where-Object { Test-KitName $_.Name $KitServerNames }" in code
     for kept in ("models", "piper", "refs", "python"):
         assert f"'{kept}'" not in code
     # the logs folder: only the quit flag and the restarts record go
@@ -104,8 +105,9 @@ def test_what_is_kept():
     assert "HKCU" not in CLEAN and "$SettingsKey" not in CLEAN
     # a whole venv stays (a fast update reuses it; its processes were ended by command line); a half-made one goes
     kept = function(COMMON, "Test-KeptVenv")
-    assert "'.kafka-ok'" in kept and "pyvenv.cfg" in kept and "'python.exe'" in kept
-    assert "& $python -c $VenvPinsProbe @names" in kept and "$have[$name] -ne $VenvPins[$name]" in kept
+    assert "'.kafka-ok'" in kept and "Get-VenvHome $Venv" in kept and "'Scripts\\python.exe'" in kept
+    # read from its files: nothing of it runs before the folder is known to be administrators' (test_elevated_runs.py)
+    assert "$have = Get-VenvPackages $Venv" in kept and "$have[$name] -ne $VenvPins[$name]" in kept
 
 
 def _pins(src, var):
@@ -124,8 +126,9 @@ def test_the_venv_pins_agree_with_the_kit_lock_and_get_kafka():
                 if "==" in line and not line.startswith("#"))
     for name, version in common.items():
         assert lock.get(name, "").split()[0] == version, name
-    probe = re.search(r"^\$VenvPinsProbe = '(.*)'$", COMMON, re.M).group(1)
-    assert probe in text("get-kafka.ps1") and '"' not in probe
+    # get-kafka.ps1 asks the venv's own Python (it runs as the player), so no double quote may be in that code
+    probe = re.search(r"^\s*\$probe = '(.*)'$", text("get-kafka.ps1"), re.M).group(1)
+    assert "importlib.metadata" in probe and '"' not in probe
 
 
 def test_code_is_removed_only_when_it_is_the_kits_and_never_through_a_junction():
@@ -204,10 +207,8 @@ def test_stop_and_start_find_the_exe():
 def test_webview2_is_checked_and_its_setup_offered():
     check = function(COMMON, "Test-WebView2Runtime")
     assert "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" in COMMON and "'pv'" in check and "WOW6432Node" in check
-    setup = function(COMMON, "Install-WebView2Runtime")
-    # the download is checked before it runs: a valid signature from Microsoft
-    assert setup.index("Get-AuthenticodeSignature") < setup.index("Start-Process -FilePath $setup")
-    assert "O=Microsoft Corporation" in setup and "$sig.Status -ne 'Valid'" in setup
+    # its setup is Microsoft's, checked before it runs (test_elevated_runs.py)
+    assert "Invoke-Setup $WebView2Bootstrapper 'MicrosoftEdgeWebview2Setup.exe' 'Microsoft Corporation'" in function(COMMON, "Install-WebView2Runtime")
     assert "https://go.microsoft.com/fwlink/p/?LinkId=2124703" in COMMON
     # interactive: asked; never a silent failure
     web = INSTALL[INSTALL.index("if (Test-WebView2Runtime)"):]
@@ -233,7 +234,12 @@ def test_reinstall_checks_run_in_windows_ci():
 def test_shortcuts_in_the_players_folders_are_never_removed_through_a_link():
     # the installer runs elevated; the player's Desktop and Start menu are theirs to write
     shortcuts = function(COMMON, "Remove-KitShortcuts")
-    assert "(Test-NoReparsePoint $lnk)" in shortcuts and "(Test-NoReparsePoint $folder)" in shortcuts
+    assert "(Remove-UserFile $lnk)" in shortcuts and "Remove-UserFile $folder" in shortcuts
+    # by a handle to the file itself, checked to be where its path says, and removed through that same handle
+    code = COMMON[COMMON.index("public static class UserFile"):COMMON.index("function Remove-UserFile")]
+    delete = code[code.index("public static bool Delete("):code.index("public static bool Write(")]
+    assert "0x02200000" in code and "GetFinalPathNameByHandleW" in code and "return IsAt(h, full) && Drop(h);" in delete
+    assert "File.Delete" not in code
     assert "Test-LinkPath $at" in function(COMMON, "Test-NoReparsePoint")
     # junctions, mount points and symbolic links (name surrogates), not OneDrive's placeholders
     assert "-band 0x20000000" in function(COMMON, "Test-LinkPath")
@@ -245,7 +251,7 @@ def test_the_install_folder_is_checked_again_after_the_setup_menu():
     assert "& $checkInstallDir" in menu
     assert INSTALL.index("[void](& $checkInstallDir)   # the folder as chosen") < INSTALL.index("Remove-EarlierKits -InstallDir")
     check = INSTALL[INSTALL.index("$checkInstallDir = {"):INSTALL.index("$drive = & $checkInstallDir")]
-    assert "drive's root" in check and "The kit was unzipped into" in check and "GB free" in check
+    assert "drive's root" in check and "Get-KitPlaceProblem $Kit $InstallDir" in check and "GB free" in check
 
 
 def test_a_dll_in_use_opens_the_closed_app_again():
@@ -263,8 +269,9 @@ def test_the_elevated_installer_treats_what_a_user_can_write_as_data():
     assert "Get-CleanPlayerName $PlayerName" in start
     assert "$psi = New-InstallerStartInfo" in ui and "-PlayerName `\"$chosenName`\"" not in ui
     assert "$chosenName = Get-CleanPlayerName" in ui and "$PlayerName = Get-CleanPlayerName $PlayerName" in INSTALL
-    for name in ("Clear-LoadTries", "Clear-AppQuitFlag"):
-        assert "Test-SafeUserPath" in function(COMMON, name), name
+    for name in ("Clear-LoadTries", "Clear-AppQuitFlag", "Remove-KitShortcuts"):
+        code = function(COMMON, name)
+        assert "Remove-UserFile" in code and "Remove-Item" not in code, name
     assert "Test-NoReparsePoint $Path" in function(COMMON, "Test-SafeUserPath")
     for rel in ("install/installer-ui.ps1", "install/test-voice.ps1"):
         assert "[IO.File]::WriteAllText((Join-Path" not in text(rel), rel
@@ -272,11 +279,16 @@ def test_the_elevated_installer_treats_what_a_user_can_write_as_data():
     # kit's; made admin-only from the start (or given that, and then its venv made again); icacls never follows a link
     assert INSTALL.index("Get-InstallFolderProblem $InstallDir") < INSTALL.index("Remove-EarlierKits -InstallDir")
     assert INSTALL.index("Protect-InstallFolder $InstallDir") < INSTALL.index("New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'server')")
-    assert "$protected -eq 'changed'" in INSTALL
+    # and nothing in it is removed by its path before that: others could put a link to another folder on the way
+    earlier = function(COMMON, "Remove-EarlierKits")
+    assert earlier.index("[void](Protect-InstallFolder $InstallDir)") < earlier.index("Remove-KitCode $InstallDir")
     protect = function(COMMON, "Protect-InstallFolder")
     # icacls /T follows a junction: none may be in the tree when it runs (refused before, removed if made since)
-    assert protect.index("Remove-KitTree $venv") < protect.index("Get-LinksInside $full") < protect.index("/setowner")
-    assert "Get-LinksInside $full @('venv')" in function(COMMON, "Get-InstallFolderProblem")
+    assert protect.index("Remove-KitTree $code") < protect.index("Get-LinksInside $full") < protect.index("/setowner")
+    assert "(Join-Path $full 'venv'), $(if (-not $theirPython) { $python })" in protect
+    # nothing is moved to another place in there either, while a link may be in the way
+    assert protect.index("if ($late.Count) { throw") < protect.index("Move-Aside")
+    assert "Get-LinksInside $full @('venv', 'python')" in function(COMMON, "Get-InstallFolderProblem")
     assert "$acl = New-AdminOnlyAcl" in protect and "CreateDirectory($full, $acl)" in protect
     assert "S-1-5-32-545', 'ReadAndExecute'" in function(COMMON, "New-AdminOnlyAcl")
     assert "Get-InstallFolderProblem $full" in protect and protect.count("/T /C /L") == 2 and "/setowner" in protect
@@ -284,13 +296,13 @@ def test_the_elevated_installer_treats_what_a_user_can_write_as_data():
     assert "Test-NoReparsePoint $full" in problem and "Test-AdminOwned $full" in problem and "DriveFormat" in problem
     check_dir = INSTALL[INSTALL.index("$checkInstallDir = {"):INSTALL.index("$defaultInstallDir = $InstallDir")]
     assert "Get-InstallFolderProblem $InstallDir" in check_dir   # again after the setup menu changes the folder
-    assert "0x50000000" in function(COMMON, "Test-AdminOnlyAcl")
+    assert "$ChangeRights" in function(COMMON, "Test-AdminOnlyAcl") and "-bor 0x50000000" in COMMON[COMMON.index("$ChangeRights = "):].split("\n")[0]
     assert "Get-InstallFolderProblem $script:finalDir" in ui
     # The link check fails closed and needs no right to list the player's folder
     tag = function(COMMON, "Get-ReparseTag")
     assert "FindFirstFile" not in tag and "CreateFileW" in tag and "0x02200000" in tag and "Unknown" in tag
     assert "Test-Path" not in function(COMMON, "Test-NoReparsePoint")
-    assert "CreateNew" in function(COMMON, "Write-UserFile")
+    assert "[KafkaKit.UserFile]::Write($Path" in function(COMMON, "Write-UserFile")
     assert "Start-Process $ProjectGitHub" not in ui and "Start-Process $script:logFile" not in ui and "Start-Process $dir" not in ui
     get_kafka = text("get-kafka.ps1")
     assert "$TestRun -and $env:KAFKA_KIT_API" in get_kafka and "$TestRun -and $env:KAFKA_KIT_SETTINGS_KEY" in get_kafka

@@ -1,4 +1,4 @@
-//! The supervisor alone, without the app: what `True Kafka TTS.exe --server` runs (`kafka_app_core::server`).
+//! The supervisor alone, without the app: what `Koaxia TTS.exe --server` runs (`kafka_app_core::server`).
 //! Built for the server tests (`server/tests/supervisors.py`), on Linux too, where the app itself is not built.
 
 fn main() {

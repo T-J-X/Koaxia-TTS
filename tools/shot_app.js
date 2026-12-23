@@ -10,7 +10,8 @@
  * Defaults: every state and every tab, 1224x700 (the window), scale 1, DIR .ui-shots/app under the repo root
  * (git-ignored). Each picture is DIR/<state>-<tab>.png. The Voice tab also gets DIR/<state>-voice-chat.png (a
  * conversation, typed and clicked through the real composer) and, when ready, DIR/ready-voice-speaking.png
- * (while she speaks); each scene checks what the tab did (the bubbles, the voice they name, Stop and Esc).
+ * (while she speaks); each scene checks what the tab did (the bubbles, the voice they name, Stop and Esc). Its two
+ * hero scenes take turns in the app: here it shows the microphone, and the penthouse in DIR/<state>-voice-penthouse.png.
  * The window is transparent round its rounded shell, so every PNG keeps its alpha; DIR/corners@2x.png shows
  * the shell's four corners at 2x over a dark and a light desktop, and the run checks that the margin is clear,
  * the corners are cut round and the edge light is there at that scale too.
@@ -129,6 +130,12 @@ function fileFor(url, patterns) {
   return path.join(UI, rel);
 }
 
+// Which of the Voice tab's two hero scenes a page starts with: a note as js/hero/turns.js keeps it, unless there is one.
+const VOICE_SCENES = { microphone: 'studio', penthouse: 'studio_penthouse' };
+const startWithScene = (context, id) => context.addInitScript((scene) => {
+  if (location.protocol !== 'about:' && !localStorage.getItem('koaxia-scene')) localStorage.setItem('koaxia-scene', JSON.stringify({ id: scene, since: Date.now() }));
+}, id);
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   fs.mkdirSync(opts.out, { recursive: true });
@@ -140,17 +147,19 @@ async function main() {
   // part of the look.
   const browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
 
-  // mode: 'menu' or 'confirm' (the tray menu window), or 'update' (the window with an update ready, then the update
+  // mode: 'menu' or 'confirm' (the tray menu window), 'update' (the window with an update ready, then the update
   // card driven through its buttons; 'update-rust': with the installer in the exe, which has no window of its own
-  // while it downloads).
+  // while it downloads), or 'penthouse' (the Voice tab with its other scene, looked at and not driven).
   async function shoot(state, tab, mode) {
     const update = mode === 'update' || mode === 'update-rust';
-    const tray = Boolean(mode) && !update;
-    const label = tray ? (mode === 'confirm' ? 'tray-confirm' : `tray-${state}`) : update ? `${state}-${mode}` : `${state}-${tab}`;
+    const penthouse = mode === 'penthouse';
+    const tray = mode === 'menu' || mode === 'confirm';
+    const label = tray ? (mode === 'confirm' ? 'tray-confirm' : `tray-${state}`) : update ? `${state}-${mode}` : penthouse ? `${state}-${tab}-${mode}` : `${state}-${tab}`;
     const context = await browser.newContext({
       viewport: tray ? { width: 460, height: 640 } : { width: WIDTH, height: HEIGHT },
       deviceScaleFactor: opts.scale,
     });
+    await startWithScene(context, penthouse ? VOICE_SCENES.penthouse : VOICE_SCENES.microphone);
     const page = await context.newPage();
     await page.route('**/*', async (route) => {
       const url = route.request().url();
@@ -207,6 +216,8 @@ async function main() {
       else if (!(stage.lit > 0.3 && stage.spread > 0.03)) {
         problems.push(`[${label}] the hero canvas is blank (lit ${stage.lit}, spread ${stage.spread})`);
       } else if (stage.motion) problems.push(`[${label}] the hero stage moves in a screenshot run`);
+      const scene = tab === 'voice' ? (penthouse ? VOICE_SCENES.penthouse : VOICE_SCENES.microphone) : `studio_${tab}`;
+      if (stage && stage.scene !== scene) problems.push(`[${label}] the stage shows ${stage.scene}, not ${scene}`);
       // The threads round her must show at rest (owner: they visibly intertwine with her): each lights at least
       // half the pixels it would light drawn over her for its whole length (what she and her props hide, it
       // does not light). A layout with both WoW rings behind the chair back scored 36%; now every ring is 63%
@@ -235,7 +246,7 @@ async function main() {
       // more of the stage than at rest. The frame pacing (the real scheduler against made-up refreshes,
       // owner 2026-12-14): one frame per refresh at 60, 75, 120 and 144 Hz, at rest and speaking, never
       // capped; 30 a second once capped; a renderer that cannot keep up (frames 35 or 40 ms apart) caps.
-      if (state === 'ready' && tab === 'voice') {
+      if (state === 'ready' && tab === 'voice' && !penthouse) {
         const rest = await page.evaluate(() => window.__kafkaHero.light(0));
         const loud = await page.evaluate(() => window.__kafkaHero.light(0.8));
         if (!(rest > 0)) problems.push(`[${label}] the threads light nothing to measure`);
@@ -272,6 +283,7 @@ async function main() {
       saved.push(file);
       await cornerColours(context, picture, label);
       await wholeRings(page, label);
+      if (penthouse) return;   // (the tab's own work is checked with the microphone scene)
       if (mode === 'update-rust') await rustUpdateScenes(page, label);
       else if (update) await updateScenes(page, label);
       else {
@@ -594,6 +606,22 @@ async function main() {
     const before = await asked();
     await page.waitForTimeout(2500);
     if ((await asked()) < before + 2) problems.push(`[${label}] the card stops following a download after half an hour`);
+    // It is ready and the game still runs: written once, and then nothing for as long as the player plays.
+    await page.evaluate(() => { window.__kafkaMock.progress = { percent: 97, stage: 5, label: 'Ready: close World of Warcraft to install it', updated_ms: Date.now() }; });
+    const ready = () => document.getElementById('update-title').textContent === 'Close World of Warcraft to install';
+    await until('an update that is ready does not ask to close the game', ready);
+    await later(31);
+    const waits = await asked();
+    await page.waitForTimeout(2500);
+    c = await card();
+    if ((await asked()) < waits + 2 || c.title !== 'Close World of Warcraft to install' || c.offered) problems.push(`[${label}] an update that waits for the game for half an hour: ${JSON.stringify(c)}`);
+    // The full kit after all, and a connection that is gone: the amount is still there to read.
+    for (const words of ['Full kit', 'Reconnecting']) {
+      await host({ percent: 100, bytes: [7.3e9, 7.3e9], label: words });
+      await until(`"${words}" is not shown`, () => /7\.3 of 7\.3 GB/.test(document.getElementById('update-step').textContent));
+      const cut = await page.evaluate(() => { const el = document.getElementById('update-step'); return el.scrollWidth > el.clientWidth; });
+      if (cut) problems.push(`[${label}] the line of the download is cut after "${words}"`);
+    }
     // The pill never offers a second one while this one runs, however long ago it last moved.
     await page.click('#btn-update');
     c = await card();
@@ -633,6 +661,33 @@ async function main() {
       document.getElementById('update-title').textContent === 'Downloading 0.13.5');
     c = await card();
     if (c.offered || c.hidden || c.pill !== 'Downloading 60%') problems.push(`[${label}] a running update on a page made again: ${JSON.stringify(c)}`);
+    // It stopped while there was no page to say so.
+    await page.goto(`${ORIGIN}/index.html?state=ready&tab=voice&shot=1&update=ready&engine=rust&stopped=1`, { waitUntil: 'load' });
+    await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
+    await until('a page made again does not say why the update stopped', () => document.getElementById('update-title').textContent === 'Update stopped' &&
+      /^Could not reach GitHub/.test(document.getElementById('update-desc').textContent));
+    c = await card();
+    if (!c.offered || c.word !== 'Try again' || c.bar) problems.push(`[${label}] a page made again after a stop: ${JSON.stringify(c)}`);
+
+    // Its card is put away while it runs, and then its installer stops part way: the app that is opened next says so. Later
+    // on that puts it away in turn.
+    const again = async (query) => {
+      await page.goto(`${ORIGIN}/index.html?state=ready&tab=voice&shot=1&engine=rust&${query}`, { waitUntil: 'load' });
+      await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
+      await page.waitForFunction(() => document.getElementById('update-word').textContent, null, { timeout: 5000 });
+      await page.waitForTimeout(400);
+    };
+    await again('update=ready&updating=1&downloading=35');
+    await page.click('#btn-update');   // (by hand: the card that was put away above is here again)
+    await until('the running update has no card', () => !document.getElementById('update-banner').hidden && document.getElementById('update-download').disabled);
+    await page.click('#update-dismiss');
+    await again('update=unfinished');
+    c = await card();
+    if (c.hidden || !/^Install not finished/.test(c.title) || !c.offered) problems.push(`[${label}] an install that stopped part way after its card was put away: ${JSON.stringify(c)}`);
+    await page.click('#update-dismiss');
+    await again('update=unfinished');
+    c = await card();
+    if (!c.hidden || c.pill !== 'Update ready: 0.13.5') problems.push(`[${label}] Later on an install that is not finished: ${JSON.stringify(c)}`);
   }
 
   // No focus ring is cut: each control on the page is given the keyboard's focus, and its ring (its outline or the outer
@@ -796,6 +851,7 @@ async function main() {
   // The rounded shell at 2x: its four corners over a dark and a light desktop, and checks on the alpha.
   async function cornerSheet(label) {
     const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: 2 });
+    await startWithScene(context, VOICE_SCENES.microphone);
     try {
       const page = await context.newPage();
       await page.route('**/*', (route) => {
@@ -1208,12 +1264,12 @@ async function main() {
     check(!(await page.isVisible('#settings-hint')), 'the standing hint shows under what a change did');
     check(await focusedId() === 'btn-free-vram', `Free VRAM dropped the keyboard to ${await focusedId()}`);
 
-    // The voices True Kafka TTS ships are all usable (owner, 2026-12-15): none of their cards is greyed out, and
+    // The voices Koaxia TTS ships are all usable (owner, 2026-12-15): none of their cards is greyed out, and
     // Qwen3-TTS 0.6B's Download works. (A model from another repo would be greyed out: the core tests cover it,
     // as the server lists none.)
     for (const id of ['qwen-1.7b', 'qwen-0.6b', 'luxtts']) {
       const greyed = await page.evaluate((i) => document.querySelector(`.model-card[data-id="${i}"] .model-act`).getAttribute('aria-disabled'), id);
-      check(greyed === null, `${id}, a voice True Kafka TTS ships, is greyed out`);
+      check(greyed === null, `${id}, a voice Koaxia TTS ships, is greyed out`);
     }
     const half = '.model-card[data-id="qwen-0.6b"] .model-act';
     // The download's size is on its button, for a screen reader too, and gone from the spec.
@@ -1293,26 +1349,105 @@ async function main() {
     }
   }
 
+  /** Answers a page's requests from disk, as the exe does; `hold` keeps those whose address has one of hold.match
+   *  waiting on hold.gate. */
+  const serve = (page, hold) => page.route('**/*', async (route) => {
+    const url = route.request().url();
+    if (hold && hold.match.some((name) => url.includes(name))) {
+      hold.seen += 1;
+      await hold.gate;
+    }
+    const file = fileFor(url, patterns);
+    if (!file || !fs.existsSync(file)) return route.fulfill({ status: 404, body: 'not found' });
+    const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+    return route.fulfill({ status: 200, contentType: type, body: fs.readFileSync(file),
+      headers: type.startsWith('text/html') ? { 'Content-Security-Policy': policy } : {} });
+  });
+
+  // The Voice tab's two scenes take turns (js/hero/turns.js): the penthouse first; the same scene on every visit for
+  // half an hour; the other one on the first visit after that, never by itself and never while she speaks; the same
+  // again when the page is made again, and a turn then too once it is time. Only the art of the scene shown is loaded.
+  async function scenesTakeTurns() {
+    const label = 'scenes-take-turns';
+    const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT } });
+    const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
+    try {
+      const page = await context.newPage();
+      page.on('pageerror', (error) => problems.push(`[${label}] page error: ${error.message}`));
+      const loaded = new Set();
+      page.on('request', (request) => {
+        const art = /kafka_hero_(\w+?)(?:_clean|_mask)?\.(?:jpg|png)$/.exec(request.url());
+        if (art) loaded.add(art[1]);
+      });
+      await page.addInitScript(() => {   // the clock, which the test moves on (a reload keeps it)
+        const now = Date.now.bind(Date);
+        Date.now = () => now() + Number(sessionStorage.getItem('later') || 0) * 60 * 1000;
+      });
+      await serve(page);
+      const open = async (tab = 'voice') => {
+        await page.goto(`${ORIGIN}/index.html?state=ready&tab=${tab}&shot=1`, { waitUntil: 'load' });
+        await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
+      };
+      const later = (minutes) => page.evaluate((m) => sessionStorage.setItem('later', Number(sessionStorage.getItem('later') || 0) + m), minutes);
+      const scene = () => page.evaluate(() => window.__kafkaHero.probe().scene);
+      const shows = (id) => page.waitForFunction((want) => window.__kafkaHero.probe().scene === want, id, { timeout: 5000 }).then(() => id, scene);
+      const visit = async () => {   // away to WoW and back
+        await page.keyboard.press('Control+Digit2');
+        await shows('studio_wow');
+        await page.keyboard.press('Control+Digit1');
+        await page.waitForFunction(() => window.__kafkaHero.probe().scene !== 'studio_wow', null, { timeout: 5000 });
+        return scene();
+      };
+      const { microphone, penthouse } = VOICE_SCENES;
+      await open();
+      check(await scene() === penthouse, `the first time the Voice tab shows ${await scene()}`);
+      check([...loaded].join() === 'penthouse', `it loads the art of ${[...loaded].join(', ')}`);
+      check(await visit() === penthouse, `a visit straight after shows ${await scene()}`);
+      await later(29);
+      check(await visit() === penthouse, `a visit after 29 minutes shows ${await scene()}`);
+      await later(2);
+      await page.waitForTimeout(400);
+      check(await scene() === penthouse, `it changes by itself, to ${await scene()}`);
+      await page.keyboard.press('Control+Digit2');
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('kafka:voice', { detail: { speaking: true, level: 0.5 } })));
+      await shows('studio_wow');
+      await page.keyboard.press('Control+Digit1');
+      check(await shows(penthouse) === penthouse, `while she speaks a visit shows ${await scene()}`);
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('kafka:voice', { detail: { speaking: false, level: 0 } })));
+      check(await visit() === microphone, `the first visit after half an hour shows ${await scene()}`);
+      check(await visit() === microphone, `and the next one ${await scene()}`);
+      await open();
+      check(await scene() === microphone, `the page made again shows ${await scene()}`);
+      await later(31);
+      await open();
+      check(await scene() === penthouse, `the page made again after half an hour shows ${await scene()}`);
+      await later(-600);   // the clock set back ten hours
+      check(await visit() === microphone, `a clock set back holds the scene: ${await scene()}`);
+      // A note that cannot be read counts as none (each of these would show another scene, or nothing, if it were used)
+      for (const note of ['{', 'null', '{"id":"studio_gone","since":NOW}', '{"id":"studio_penthouse","since":"x"}']) {
+        await page.evaluate((text) => localStorage.setItem('koaxia-scene', text.replace('NOW', Date.now())), note);
+        await open();
+        check(await scene() === penthouse, `with the note ${note} it shows ${await scene()}`);
+      }
+      loaded.clear();
+      await open('models');
+      check([...loaded].join() === 'lace_runway', `the window opened on Models loads the art of ${[...loaded].join(', ')}`);
+      console.log(`${label}: penthouse, microphone, penthouse; art loaded only when shown`);
+    } catch (error) {
+      problems.push(`[${label}] ${error.message.split('\n')[0]}`);
+    } finally {
+      await context.close();
+    }
+  }
+
   // The hero stage recovers (C8's final pass):
   // - the GPU context lost while a scene loads (its images held until then) and given back: the GPU stage
   //   draws that scene again, not a still picture for good;
   // - tabs opened for the first time in quick succession: the last one's scene is not dropped as the others load;
   // - picture mode (no WebGL2), pictures slow to decode, scenes changed three times at once: the newest
-  //   picture is on the stage, alone.
+  //   picture is on the stage, alone, with Kafka out of it over the scrim.
   async function heroRecovers() {
     const label = 'hero-recovers';
-    const serve = async (page, hold) => page.route('**/*', async (route) => {
-      const url = route.request().url();
-      if (hold && hold.match.some((name) => url.includes(name))) {
-        hold.seen += 1;
-        await hold.gate;
-      }
-      const file = fileFor(url, patterns);
-      if (!file || !fs.existsSync(file)) return route.fulfill({ status: 404, body: 'not found' });
-      const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
-      return route.fulfill({ status: 200, contentType: type, body: fs.readFileSync(file),
-        headers: type.startsWith('text/html') ? { 'Content-Security-Policy': policy } : {} });
-    });
     const up = async (page, query) => {
       page.on('pageerror', (error) => problems.push(`[${label}] page error: ${error.message}`));
       await page.goto(`${ORIGIN}/index.html?state=ready&tab=voice${query}`, { waitUntil: 'load' });
@@ -1387,9 +1522,12 @@ async function main() {
         hero.setScene('studio_wow');
       }));
       await page.waitForTimeout(1500);
-      const pictures = await page.evaluate(() => [...document.querySelectorAll('img.stage-art')]
-        .map((img) => `${img.dataset.scene}${img.classList.contains('is-on') ? ' (on)' : ''}`));
-      if (pictures.length !== 1 || pictures[0] !== 'studio_wow (on)') {
+      const pictures = await page.evaluate(() => [...document.querySelectorAll('.stage img')].map((img) => {
+        const her = img.matches('.stage-her');
+        const cut = her && getComputedStyle(img).maskImage.includes('kafka_hero_lace_finger_mask.png');
+        return `${her ? `her${cut ? ' cut out' : ''} from ` : ''}${img.dataset.scene}${img.classList.contains('is-on') ? ' (on)' : ''}`;
+      }));
+      if (pictures.join() !== 'studio_wow (on),her cut out from studio_wow (on)') {
         problems.push(`[${label}] fast scene changes in picture mode leave ${JSON.stringify(pictures)}`);
       }
       console.log(`${label}: context lost while loading -> ${lost.probe ? `${lost.probe.mode} ${lost.probe.scene}` : 'none'}; picture mode after three fast changes -> ${pictures.join(', ') || 'blank'}`);
@@ -1403,12 +1541,14 @@ async function main() {
   try {
     for (const state of opts.states) {
       for (const tab of opts.tabs) await shoot(state, tab);
+      if (opts.tabs.includes('voice')) await shoot(state, 'voice', 'penthouse');
       await shoot(state, null, 'menu');
     }
     await shoot(opts.states[0], 'voice', 'update');
     await shoot(opts.states[0], 'voice', 'update-rust');
     await shoot(opts.states[0], null, 'confirm');
     await stillWithoutGpu();
+    await scenesTakeTurns();
     await heroRecovers();
   } finally {
     await browser.close();

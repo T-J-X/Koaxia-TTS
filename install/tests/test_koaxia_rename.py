@@ -99,7 +99,7 @@ def test_the_install_folder_resolves_to_koaxia_tts():
     # install.ps1 and the installer window both use it; no script names the old folder as its default
     assert "$InstallDir = Resolve-KitInstallDir $InstallDir" in INSTALL
     assert "$InstallDir = Resolve-KitInstallDir $InstallDir" in INSTALLER_UI
-    assert INSTALLER_UI.index(". (Join-Path $PSScriptRoot 'common.ps1')") < INSTALLER_UI.index("Resolve-KitInstallDir $InstallDir")
+    assert INSTALLER_UI.index('. "$PSScriptRoot\\common.ps1"') < INSTALLER_UI.index("Resolve-KitInstallDir $InstallDir")
     for src in (INSTALL, INSTALLER_UI, UNINSTALL):
         assert "Join-Path $env:ProgramFiles 'KafkaTTS'" not in src
 
@@ -127,7 +127,10 @@ def test_which_folders_move():
     found = function(COMMON, "Get-EarlierKitFolders")
     assert "Get-RegValue $SettingsKey 'InstallDir'" in found and "(Get-LegacyDefaultInstallDir)" in found
     assert "Test-KitFolder $full" in found and "GetPathRoot" in found
-    assert "$to.StartsWith(\"$full\\\", 'OrdinalIgnoreCase')" in found and "$full.StartsWith(\"$to\\\", 'OrdinalIgnoreCase')" in found
+    # the same folder never, but one inside the other may move: a player chose a folder in the one it is in now
+    assert "if ($full -ieq $to -or $found -contains $full) { continue }" in found and "StartsWith" not in found
+    # and one that a move to another drive was stopped in, or could not take something from
+    assert "@(Get-MovedFrom)" in found
     kit = function(COMMON, "Test-KitFolder")
     for mark in ("'kafka_sapi.dll'", "'kit-version.txt'", "'kafka_server.py'", "Test-NoReparsePoint $kitServer"):
         assert mark in kit
@@ -146,18 +149,20 @@ def test_the_move_is_safe():
     assert "-not (Test-Path -LiteralPath $dst) -and $trusted" in code
     assert "$KitKeptItems" in code and "($rel -eq 'venv' -or $rel -eq 'python') -and -not $trusted" in code
     for item in ("'models'", "'piper'", "'refs'", "'python'", "'venv'", "'server\\lexicon.txt'", "'server\\lexicon.default.txt'"):
-        assert item in COMMON[COMMON.index("$KitKeptItems = @("):COMMON.index("$KitFolderNames = @(")], item
+        assert item in COMMON[COMMON.index("$KitKeptItems = @("):].split("\n")[0], item
     # what is left goes only through Remove-KitTree (never following a link), and only when everything moved
     assert "Remove-KitTree $src" in code and "Remove-Item" not in code
     assert code.index("if ($notMoved.Count)") < code.index("Remove-KitTree $src")
     # anything that is not the kit's, a folder or a file at its root, keeps the old folder
-    assert "$KitFolderNames -notcontains $_.Name" in code and "$KitFileNames -notcontains $_.Name" in code
-    assert code.index("elseif ($others.Count)") < code.index("Remove-KitTree $src")
+    assert "$others = @(Get-OthersInside $src) + " in code
+    others = code_only(function(COMMON, "Get-OthersInside"))
+    assert "$KitFolderNames -notcontains " in others and "-not (Test-KitName $_.Name $KitFileNames)" in others
+    assert code.index("if (-not $around -and -not $others.Count) {") < code.index("Remove-KitTree $src") < code.index("Remove-KitParts $src")
     # it never throws: every step is caught and said
     assert move.count("Write-Warning") >= 5 and "throw" not in code
     # the venv and the voice follow; InstallDir is the new folder at once
     assert "Update-MovedVenv $venv $src $dst" in code
-    assert "HKLM:\\SOFTWARE\\Classes\\CLSID\\$Clsid\\InprocServer32" in code and "$dll.StartsWith(\"$src\\\", 'OrdinalIgnoreCase')" in code
+    assert "HKLM:\\SOFTWARE\\Classes\\CLSID\\$Clsid\\InprocServer32" in code and "$dll -ieq (Join-Path $src 'kafka_sapi.dll')" in code
     assert "Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $dst" in code
     item = code_only(function(COMMON, "Move-KitItem"))
     assert "[IO.Directory]::Move($Item, $Target)" in item and "throw" in item
@@ -213,10 +218,13 @@ def test_old_exes_shortcuts_and_start_menu_folders_go():
 
 def test_uninstall_removes_both_names_both_folders_and_the_old_install_folder():
     assert "foreach ($name in @($AppExeName) + $LegacyAppExeNames)" in UNINSTALL
-    assert "foreach ($folderName in @($StartMenuFolderName) + $LegacyStartMenuFolderNames)" in UNINSTALL
-    legacy = UNINSTALL[UNINSTALL.index("$legacyDir = Get-LegacyDefaultInstallDir"):]
-    assert "-not $KeepFiles" in legacy and "Test-KitFolder $legacyDir" in legacy and "Test-NoReparsePoint $legacyDir" in legacy
-    assert "Remove-KitTree $legacyDir" in legacy and "Remove-Item" not in legacy
+    # the Start menu folders go with the shortcuts in them, when nothing else is in there
+    assert "Remove-KitShortcuts $player" in UNINSTALL and "CommonPrograms" not in UNINSTALL
+    # the default of earlier kits, and any folder a move left something in
+    loop = UNINSTALL[UNINSTALL.index("foreach ($earlierDir in @(@(Get-LegacyDefaultInstallDir) + $movedFrom | Select-Object -Unique)) {"):]
+    loop = loop[:loop.index("Remove-InstallerData")]
+    assert "$KeepFiles -or -not (Test-KitFolder $earlierDir)" in loop and "Test-NoReparsePoint $earlierDir" in loop
+    assert "Remove-KitTree $earlierDir" in loop and "Remove-Item" not in loop
 
 
 def test_the_installer_window_counts_the_folder_that_moves():
@@ -250,6 +258,11 @@ def test_get_kafka_runs_the_rust_installer_with_install_and_kit():
     assert "Start-Process -FilePath $rustExe -Verb RunAs -Wait -PassThru -ArgumentList $rustArgs" in step
     # 3: cancelled before it began; anything else but 0 failed, with the log named
     assert "if ($run.ExitCode -eq $RustInstallerCancelled)" in step and "cancelled before starting" in step
+    # 5: the small update cannot keep the Python environment there: once more, with the full kit (never a third time)
+    assert "$RustInstallerNeedsFullKit = 5" in GET_KAFKA
+    again = step[step.index("$run.ExitCode -eq $RustInstallerNeedsFullKit -and $fastUpdateMode"):step.index("if ($run.ExitCode -ne 0)")]
+    assert again.index("$env:KAFKA_FULL_KIT = '1'") < again.index("& $MyInvocation.MyCommand.ScriptBlock") < again.index("return")
+    assert "($env:KAFKA_FULL_KIT -ne '1')" in GET_KAFKA
     assert "check the installer log ($liveLog)" in step
     assert "$liveLog = Join-Path $instLogRoot 'install-live.log'" in GET_KAFKA
     # no exe in the kit: the PowerShell installer, said so

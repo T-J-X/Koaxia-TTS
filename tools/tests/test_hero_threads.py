@@ -169,7 +169,7 @@ def test_every_screen_of_the_app_has_a_layout_and_its_art_is_staged():
     block = re.search(r"export const SCENES = \{(.*?)\};", hero_js, re.S)
     assert block, "SCENES not found in hero.js"
     screens = re.findall(r"^\s*(\w+):", block.group(1), re.M)
-    assert screens == ["studio", "studio_wow", "studio_health", "studio_models"]
+    assert screens == ["studio", "studio_penthouse", "studio_wow", "studio_health", "studio_models"]
     patterns = [
         re.compile("^" + ".*".join(re.escape(part) for part in line.strip().split("*")) + "$")
         for line in (REPO / "app" / "shell" / "ui-assets.txt").read_text(encoding="utf-8").splitlines()
@@ -332,7 +332,7 @@ def test_the_threads_intertwine_with_her():
     """Not rings floating beside her: in the app's scenes, at least four threads round her body go over her,
     under an arm or a prop on their near side, and over her again."""
     woven = []
-    for scene in ("studio", "studio_wow", "studio_health", "studio_models"):
+    for scene in ("studio", "studio_penthouse", "studio_wow", "studio_health", "studio_models"):
         data = layout(scene)
         her = her_mask(data)
         polys = occluders(data)

@@ -1,4 +1,4 @@
-//! `True Kafka TTS.exe --server [--python <interpreter>] <kafka_server.py> <the server's options>`: the options
+//! `Koaxia TTS.exe --server [--python <interpreter>] <kafka_server.py> <the server's options>`: the options
 //! of `kafka_server.py` (`parse_args`), the checks it makes, and the worker's command line built from them
 //! (`worker_command`, `replace_worker_model_args`, `replace_worker_voice_args` in supervisor.py).
 //!

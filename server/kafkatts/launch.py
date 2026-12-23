@@ -1,6 +1,6 @@
 """How the server's processes are started and when they must not start.
 
-Koaxia TTS is one app (Voice Studio, install/helper-ui.ps1, with its tray icon). Quit in the app stops the
+Koaxia TTS is one app (Koaxia TTS.exe, app/, with its tray icon). Quit in the app stops the
 server and leaves a marker, app-quit.flag, next to the logs: until the app is opened again (it removes the marker
 and starts the server), a server started any other way (the voice's start-server.cmd when WoW speaks, the
 scheduled task) sees the marker and exits at once. install/common.ps1 (Set-AppQuitFlag) and start-server.cmd
@@ -34,6 +34,25 @@ def app_quit_requested(state_dir: Path) -> bool:
         return quit_flag_path(state_dir).is_file()
     except OSError:
         return False
+
+
+def die_on_crash() -> None:
+    """A native crash (a CUDA or driver DLL, onnxruntime) ends the process at once, so that whoever waits for it sees
+    it end and starts a fresh one: Windows Error Reporting would otherwise keep it alive behind a "Python has stopped
+    working" box that a fullscreen game hides, a server still holding its port. Where it crashed goes to stderr,
+    which is the process's console file."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            sem_failcriticalerrors, sem_nogpfaulterrorbox = 0x0001, 0x0002
+            ctypes.windll.kernel32.SetErrorMode(sem_failcriticalerrors | sem_nogpfaulterrorbox)
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        import faulthandler
+        faulthandler.enable(file=sys.stderr)
+    except Exception:  # noqa: BLE001 - a stream without a file descriptor
+        pass
 
 
 def _same_path(a: str, b: str) -> bool:

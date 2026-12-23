@@ -23,8 +23,9 @@ let channel = 'alpha';
 let checking = null;     // the banner while a check by hand runs
 let every = 30 * 60 * 1000;
 let available = null;    // the tag of the update that is ready
+let offer = null;        // what the host calls that offer: Later puts it away by this
 let installed = '';      // what is installed, as it reads ("Alpha 0.13.4")
-let dismissed = null;    // the tag whose banner was closed
+let dismissed = null;    // the offer whose banner was closed
 let running = null;      // the check under way (a promise)
 let manualAgain = false; // a check by hand asked for while one on its own ran
 let lastCheck = 0;
@@ -53,9 +54,9 @@ function note(change) {
     localStorage.setItem(NOTES, JSON.stringify({ ...notes(), ...change }));
   } catch { /* no storage: only this page knows */ }
 }
-function putAway(tag) {
-  dismissed = tag;
-  note({ later: tag, laterAt: Date.now() });
+function putAway(what) {
+  dismissed = what;
+  note({ later: what, laterAt: Date.now() });
 }
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -173,6 +174,7 @@ function apply(view, manual) {
   // A check that could not read GitHub keeps what an earlier one found (the dot and its tooltip), as the WPF app.
   if (!view.failed) {
     available = view.available || null;
+    offer = view.offer || null;
     installed = view.installed || installed;
     $('update-ready-dot').hidden = !available;
     showControl();
@@ -276,7 +278,7 @@ function wake(on) {
 
 const PROGRESS_EVERY = 700;
 const INSTALL_EVERY = 2000;
-const QUIET_MS = 30 * 60 * 1000;   // nothing has moved for this long: it is over
+const QUIET_MS = 30 * 60 * 1000;   // nothing has moved for this long: its window was closed without a word
 const STALE_MS = 90 * 1000;        // no bytes have come for this long: a check by hand may offer it again
 const WAITS_MS = 4 * 60 * 1000;    // past the download, nothing for this long: its window may be waiting for the player
 const CLOSES_APP_MS = 60 * 1000;   // the exe's own installer closes this app within that
@@ -342,10 +344,10 @@ function showProgress(p) {
   const now = p.stage === 2 || waits ? '' : p.label;
   if ($('update-stage').textContent !== now) $('update-stage').textContent = now;
   if (ownWindow && p.stage > 2 && !p.done && Date.now() - movedAt > WAITS_MS) {
-    say('Look at the download window', 'It may be waiting for World of Warcraft: close the game, then press Enter in that window.');
+    say('Look at the download window', 'It may be waiting for World of Warcraft: close the game, and it goes on by itself.');
   } else if (waits) say('Close World of Warcraft to install', 'The update is ready. It installs by itself once the game is closed.');
   else if (p.done) say('Update downloaded', `Its installer opens now.${ownWindow ? ' Click Yes when Windows asks.' : ''} This app closes while it installs.`);
-  else if (p.stage >= 1) say(p.stage >= 2 ? `Downloading ${versionOf(available)}`.trim() : 'Update starting', MEANWHILE);
+  else if (p.stage >= 1) say(p.stage >= 2 ? `Downloading ${versionOf(available)}`.trim() : 'Update starting', `${p.label === 'Full kit' ? 'This version needs the full kit. ' : ''}${MEANWHILE}`);
   box.classList.toggle('is-done', Boolean(p.done));
   progress = { words: waits ? 'Ready: close WoW' : p.done ? p.label : `${p.label} ${whole}`, percent };
   showControl();
@@ -424,8 +426,9 @@ async function pollProgress() {
     if (p.done && !installingAt) installingAt = Date.now();
   }
   const waited = installingAt && !ownWindow ? Date.now() - installingAt > CLOSES_APP_MS : false;
-  // (get-kafka.ps1's window past the download may simply be waiting: silence there is not an end.)
-  if (waited || (Date.now() - movedAt > QUIET_MS && !(ownWindow && stage > 2 && !installingAt))) {
+  // Silence is an end only for get-kafka.ps1's window, and not past the download, where it may simply be waiting. Of the
+  // exe's own updater the host says when it has ended; until then it may be waiting for the game for hours.
+  if (waited || (ownWindow && Date.now() - movedAt > QUIET_MS && !(stage > 2 && !installingAt))) {
     endUpdate({ failed: true });
     return;
   }
@@ -487,7 +490,8 @@ function wire() {
   $('update-dismiss').addEventListener('click', () => {
     ended = false;
     hushed = Boolean(running);
-    putAway(available);
+    // (the card of an update that runs is only that update's: an install that it leaves half done is a new offer)
+    putAway(downloading ? available : offer);
     hideBanner();
     $('btn-update').focus();
   });
@@ -510,6 +514,7 @@ async function start() {
     const info = await call('update_info');
     showChannel(info);
     if (!downloading) await pickUp(info.updating);
+    if (!downloading && info.stopped) endUpdate({ failed: true, error: info.stopped });   // while no page was there to say it
   } catch (err) {
     console.warn('update_info', err);
   }

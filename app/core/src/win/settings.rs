@@ -53,7 +53,9 @@ pub fn voice_name(token_key: &str) -> String {
 
 // ---- The host's settings (C2) ---------------------------------------------------------------------------
 
-/// The port the install chose (`HKLM\SOFTWARE\KafkaTTS\Port`), when it is a port.
+/// The port the install chose, when it is a port: `HKLM\SOFTWARE\KafkaTTS\Port`, else the voice token's `ServerPort`,
+/// which every install writes and the bridge goes by. (Neither installer writes `Port`: after a reinstall with
+/// `-Port`, which server.log advises when Windows has reserved the usual one, WoW spoke and the app said offline.)
 pub fn installed_port() -> Option<u16> {
     read_dword(HKEY_LOCAL_MACHINE, SETTINGS_KEY, "Port")
         .or_else(|| {
@@ -62,6 +64,7 @@ pub fn installed_port() -> Option<u16> {
                 .parse()
                 .ok()
         })
+        .or_else(|| read_dword(HKEY_LOCAL_MACHINE, &launch::voice_token_key(&token_key()), "ServerPort"))
         .and_then(|p| u16::try_from(p).ok())
         .filter(|&p| p != 0)
 }

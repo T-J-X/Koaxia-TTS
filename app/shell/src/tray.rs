@@ -281,7 +281,7 @@ fn make_menu_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
 #[derive(Clone, Serialize)]
 pub struct TrayView {
     mode: Mode,
-    /// `TRUE KAFKA TTS  ·  ALPHA 0.12.2`
+    /// `KOAXIA TTS  ·  ALPHA 0.12.2`
     header: String,
     colour: StateColour,
     state_line: String,

@@ -9,6 +9,7 @@ mod host;
 mod rest;
 mod smoke;
 mod tray;
+mod window_watch;
 
 fn main() {
     // `--install ...` / `--uninstall ...` (R3): the installer, elevated, with a console of its own; first, before
@@ -38,6 +39,8 @@ fn main() {
     // `--speak ...`: speak one line through SAPI and exit (the Voice tab's test lines). First, so that a
     // speak process never shows a window or takes the single instance.
     commands::voice::speak_mode();
+    // A crash ends the app without a word (the exe is built with `panic = "abort"`): app.log keeps it.
+    kafka_app_core::server::log::note_panics(&kafka_app_core::paths::app_log(&kafka_app_core::paths::data_dir()));
     let smoke = smoke::SmokeTest::from_args(std::env::args_os());
     let args = host::Args::parse(std::env::args_os());
     // One app (not in a smoke test, which neither takes the name nor starts the server): a second start

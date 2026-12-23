@@ -1,4 +1,4 @@
-"""Kafka TTS server: keeps the fine-tuned Qwen3-TTS model on the GPU and streams speech to the
+"""The TTS server of Koaxia TTS: keeps the voice model on the GPU and streams speech to the
 Windows SAPI voice (bridge/) over 127.0.0.1.
 
     python kafka_server.py --checkpoint Qwen/Qwen3-TTS-12Hz-1.7B-Base --ref-audio refs/kafka_ref_clean.wav --ref-text refs/kafka_ref_clean.txt
@@ -10,8 +10,9 @@ With --piper this process owns the port and speaks with the Piper voice on the C
 in a child process that it starts again when it stops (kafkatts/supervisor.py). Without it, this
 process is the Qwen3-TTS server itself, as the child process is.
 
-The installer runs it at logon with the paths it found (install/install.ps1); its log goes to
-%LOCALAPPDATA%\\KafkaTTS\\server.log unless --log says otherwise (the Qwen3-TTS child's to qwen.log).
+Koaxia TTS starts it when the app opens (at logon, hidden in the tray) with the paths the installer found
+(install/install.ps1); its log goes to %LOCALAPPDATA%\\KafkaTTS\\server.log unless --log says otherwise
+(the Qwen3-TTS child's to qwen.log).
 """
 
 from __future__ import annotations
@@ -85,25 +86,6 @@ def boost_worker_priority() -> None:
         above_normal = 0x00008000
         ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), above_normal)
     except Exception:  # noqa: BLE001
-        pass
-
-
-def die_on_crash() -> None:
-    """A native crash (a CUDA or driver DLL) ends the process at once, so that the port closes and
-    the voice starts a fresh server: Windows Error Reporting would otherwise keep it alive behind a
-    "Python has stopped working" box that a fullscreen game hides, still holding the port. Where it
-    crashed goes to the console file."""
-    if sys.platform == "win32":
-        try:
-            import ctypes
-            sem_failcriticalerrors, sem_nogpfaulterrorbox = 0x0001, 0x0002
-            ctypes.windll.kernel32.SetErrorMode(sem_failcriticalerrors | sem_nogpfaulterrorbox)
-        except Exception:  # noqa: BLE001
-            pass
-    try:
-        import faulthandler
-        faulthandler.enable(file=sys.stderr)
-    except Exception:  # noqa: BLE001 - a stream without a file descriptor
         pass
 
 
@@ -327,14 +309,28 @@ def listen_error(log: logging.Logger, args: argparse.Namespace, exc: OSError) ->
     code = getattr(exc, "winerror", None)
     if code == 10013:
         why = ("Windows has reserved the port (Hyper-V, WSL or Docker): see netsh interface ipv4 show "
-               "excludedportrange protocol=tcp, and reinstall with another -Port")
+               "excludedportrange protocol=tcp, and install again with another port "
+               "(install\\Install.cmd -Port 41730 in the kit)")
     else:
         why = "is the server already running?"
     log.error("cannot listen on %s:%d (%s): %s", args.host, args.port, exc, why)
     return 2
 
 
-SERVER_ENGINE_VALUE = "ServerEngine"
+# Which supervisor runs when ServerEngine is not set, or says something else, and whether the Rust one is reached over
+# its pipe when Transport is not set. The app (app/core/src/launch.rs) and the bridge (bridge/src/client.rs) each have
+# these defaults too, and must change with them: tests/switch_vectors.txt, which all three test against, holds them
+# equal.
+DEFAULT_SERVER_ENGINE = "python"
+DEFAULT_TRANSPORT = "http"
+# Set to "python" by the app when the supervisor in Rust has just failed: this server then runs its own at once.
+SUPERVISOR_ENV = "KAFKA_TTS_SUPERVISOR"
+# A supervisor in Rust that fails this soon after its start (s) is taken to be unable to run on this PC, and the
+# Python one runs instead (QUICK_FAILURE in app/core/src/launch.rs).
+QUICK_FAILURE_S = 60.0
+# Except when it ends with this code (PLACE_TAKEN in app/core/src/launch.rs): a server of this user runs already, or
+# the port is not to be had. The Python one could not serve either, or would load the model a second time.
+PLACE_TAKEN = 183
 RUST_SUPERVISOR_EXE = "Koaxia TTS.exe"
 # The app's name in the kit first, then the name earlier kits gave it (an install from before the rename still works)
 RUST_SUPERVISOR_EXES = (RUST_SUPERVISOR_EXE, "True Kafka TTS.exe")
@@ -351,14 +347,26 @@ def _registry_value(hive_name: str, name: str) -> Optional[str]:
         return None
 
 
-def rust_supervisor_wanted(read=_registry_value) -> bool:
-    """The ServerEngine switch (HKCU, then HKLM SOFTWARE\\KafkaTTS): "rust" runs the supervisor in Rust
-    (Koaxia TTS.exe --server) instead of this one. Anything else, or nothing, keeps this one (the default)."""
+def _switch(name: str, values: tuple[str, str], default: str, read) -> str:
+    """A switch: the player's value (HKCU SOFTWARE\\KafkaTTS) unless it is empty, else the machine's (HKLM); anything
+    but one of `values` is the default."""
+    chosen = ""
     for hive in ("HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE"):
-        value = (read(hive, SERVER_ENGINE_VALUE) or "").strip()
-        if value:
-            return value.lower() == "rust"
-    return False
+        chosen = (read(hive, name) or "").strip().lower()
+        if chosen:
+            break
+    return chosen if chosen in values else default
+
+
+def rust_supervisor_wanted(read=_registry_value) -> bool:
+    """The ServerEngine switch: "rust" runs the supervisor in Rust (Koaxia TTS.exe --server) instead of this one,
+    "python" keeps this one."""
+    return _switch("ServerEngine", ("rust", "python"), DEFAULT_SERVER_ENGINE, read) == "rust"
+
+
+def pipe_wanted(read=_registry_value) -> bool:
+    """The Transport switch: "pipe" has the Rust supervisor serve a pipe that only this user can open."""
+    return rust_supervisor_wanted(read) and _switch("Transport", ("pipe", "http"), DEFAULT_TRANSPORT, read) == "pipe"
 
 
 def rust_supervisor_command(argv: list[str], python: str, script: Path, exists=os.path.isfile) -> Optional[list[str]]:
@@ -372,26 +380,71 @@ def rust_supervisor_command(argv: list[str], python: str, script: Path, exists=o
     return None
 
 
-def hand_over_to_rust(log: logging.Logger, argv: list[str]) -> Optional[int]:
+def exit_code_text(code: int) -> str:
+    """A process's exit code as people look it up: a Windows error status in hex (0xC0000005)."""
+    return str(code) if 0 <= code < 0x10000 else f"0x{code & 0xFFFFFFFF:08X}"
+
+
+def forget_cut_short_load(record: Path, before: Optional[bytes]) -> None:
+    """The model's worker notes in restarts.txt (kafkatts/httpd.py) that it is loading. When the server it belongs to
+    ends meanwhile, that is no failed load: the record goes back to what it was, or the next worker would wait two
+    minutes and call it an error. No record left: a load went well, and cleared it."""
+    try:
+        if not record.exists():
+            return
+        if before is None:
+            record.unlink()
+        else:
+            record.write_bytes(before)
+    except OSError:
+        pass
+
+
+def hand_over_to_rust(log: logging.Logger, argv: list[str], console: Path, *, wanted: Optional[bool] = None,
+                      command_for=rust_supervisor_command, clock=time.monotonic) -> Optional[int]:
     """With the switch on "rust" (Windows only): starts the Rust supervisor with this server's options and waits for
     it, so that whatever started this one (start-server.cmd, the task, Kafka Doctor) sees one server running and
-    ending as before. Returns its exit code, or None when this one is to run."""
-    if sys.platform != "win32" or not rust_supervisor_wanted():
+    ending as before. Returns its exit code, or None when this one is to run: also when the Rust one fails within
+    QUICK_FAILURE_S, so that a PC it cannot run on still has a voice. What it prints goes to `console`, which lies
+    beside server.log and restarts.txt."""
+    if not (sys.platform == "win32" and rust_supervisor_wanted() if wanted is None else wanted):
         return None
-    command = rust_supervisor_command(argv, sys.executable, Path(__file__))
+    if os.environ.get(SUPERVISOR_ENV, "").strip().lower() == "python":
+        log.warning("ServerEngine says rust, but the supervisor in Rust has just failed: running the Python one")
+        return None
+    command = command_for(argv, sys.executable, Path(__file__))
     if command is None:
         log.warning("ServerEngine says rust, but %s is not in the kit: running the Python supervisor", RUST_SUPERVISOR_EXE)
         return None
     import subprocess
     env = {k: v for k, v in os.environ.items() if k != "__PYVENV_LAUNCHER__"}
+    record = console.with_name("restarts.txt")
     try:
-        proc = subprocess.Popen(command, creationflags=0x08000000, env=env, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # CREATE_NO_WINDOW
+        loads_before = record.read_bytes()
+    except OSError:
+        loads_before = None
+    started = clock()
+    try:
+        with open(console, "ab") as out:
+            proc = subprocess.Popen(command, creationflags=0x08000000 if sys.platform == "win32" else 0, env=env,
+                                    stdin=subprocess.DEVNULL, stdout=out, stderr=out)  # CREATE_NO_WINDOW
     except OSError as exc:
         log.error("could not start the supervisor in Rust (%s): running the Python one", exc)
         return None
     log.info("ServerEngine is rust: the supervisor in Rust runs the server (pid %d)", proc.pid)
-    return proc.wait()
+    for handler in logging.getLogger().handlers:
+        handler.close()  # server.log is the Rust one's now: Windows would not let it move a file this process has open
+    code = proc.wait()
+    if code in (0, PLACE_TAKEN):
+        return code
+    lasted = clock() - started
+    said = f"the supervisor in Rust ended after {lasted:.1f} s with exit code {exit_code_text(code)} (see {console.name})"
+    if lasted < QUICK_FAILURE_S:
+        log.error("%s: running the Python one", said)  # opens server.log again
+        forget_cut_short_load(record, loads_before)
+        return None
+    log.error("%s", said)
+    return code
 
 
 def run_supervisor(args: argparse.Namespace, argv: list[str]) -> int:
@@ -406,13 +459,21 @@ def run_supervisor(args: argparse.Namespace, argv: list[str]) -> int:
     python = sys.executable
     state_dir = Path(log_path).parent
     from kafkatts.launch import app_quit_requested, quit_flag_path
-    if app_quit_requested(state_dir):
+
+    def was_quit() -> bool:
         # Quit in the app: nothing starts the voice again until the app is opened (it removes the marker)
+        if not app_quit_requested(state_dir):
+            return False
         log.info("not starting: Koaxia TTS was quit (%s); opening the app starts the server", quit_flag_path(state_dir))
+        return True
+
+    if was_quit():
         return 0
-    handed = hand_over_to_rust(log, argv)
+    handed = hand_over_to_rust(log, argv, Path(log_path).with_name("server_console.log"))
     if handed is not None:
         return handed
+    if was_quit():  # while the supervisor in Rust ran, and failed
+        return 0
     consistency, seed, _ = resolve_startup_voice_settings(args, state_dir)
     idle_unload_minutes = resolve_startup_idle_unload_minutes(args, state_dir)
     explicit = getattr(args, "_explicit", set())
@@ -435,6 +496,8 @@ def run_supervisor(args: argparse.Namespace, argv: list[str]) -> int:
     sup = Supervisor(worker, PiperFallback(args.piper), LexiconFile(args.lexicon), models=models,
                      state_dir=state_dir, consistency=consistency, seed=seed,
                      idle_unload_minutes=idle_unload_minutes)
+    # Here in place of the Rust one with its pipe: every account on the PC can ask the port, but not what was said
+    sup.tells_last_line = not pipe_wanted()
     try:
         server = make_supervisor_server(sup, args.host, args.port)
     except OSError as exc:
@@ -459,9 +522,10 @@ def main(argv=None) -> int:
     if args.piper and not args.worker:
         return run_supervisor(args, raw)
     from kafkatts.backends import QwenBackend, StubBackend
-    from kafkatts.httpd import PhraseCache, Service, make_server
+    from kafkatts.httpd import WORKER_KEY_ENV, PhraseCache, Service, make_server
     from kafkatts.textnorm import LexiconFile
 
+    key = os.environ.pop(WORKER_KEY_ENV, None)  # taken out, so that nothing this process starts gets it
     log_path = setup_logging(args.log, args.verbose)
     log = logging.getLogger("kafkatts")
     state_dir = Path(log_path).parent
@@ -506,7 +570,7 @@ def main(argv=None) -> int:
                       text_rules=engine.text_rules if engine is not None else (),
                       engine_lexicon=LexiconFile(engine.lexicon) if engine is not None and engine.lexicon else None)
     try:
-        server = make_server(service, args.host, args.port)
+        server = make_server(service, args.host, args.port, key=key)
     except OSError as exc:
         return listen_error(log, args, exc)
     if args.parent_pid:
@@ -527,8 +591,9 @@ def main(argv=None) -> int:
 if __name__ == "__main__":
     ensure_writable_numba_cache()
     console = give_missing_streams_a_file()
-    die_on_crash()
     try:
+        from kafkatts.launch import die_on_crash
+        die_on_crash()
         sys.exit(main())
     except SystemExit as exc:
         if exc.code not in (0, None) and console is not None:

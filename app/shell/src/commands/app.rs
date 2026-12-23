@@ -57,7 +57,7 @@ fn app_info(host: State<'_, HostState>) -> AppInfo {
         app_version: kafka_app_core::APP_VERSION,
         kit_version,
         kit_tag,
-        port: host.client.port(),
+        port: host.client().port(),
         data_dir: paths::data_dir(),
     }
 }
@@ -89,7 +89,7 @@ async fn server_call(
     timeout_ms: Option<u64>,
 ) -> Result<ServerAnswer, String> {
     let method = Method::parse(&method).ok_or_else(|| format!("unknown method {method}"))?;
-    let client = host.client;
+    let client = host.client();
     let timeout = timeout_ms
         .map(Duration::from_millis)
         .unwrap_or(server_api::DEFAULT_TIMEOUT);
@@ -162,7 +162,7 @@ async fn restart_server<R: Runtime>(app: AppHandle<R>) -> Result<RestartAnswer, 
         .map_err(|e| e.to_string())
 }
 
-/// Quit True Kafka TTS: the app and the server it runs. While WoW runs it asks first (`{ asked: true }`: the
+/// Quit Koaxia TTS: the app and the server it runs. While WoW runs it asks first (`{ asked: true }`: the
 /// question is shown, and its Quit calls this again with `confirmed`); `dont_ask_again` with a confirmed quit
 /// stops it asking.
 #[tauri::command(async)]

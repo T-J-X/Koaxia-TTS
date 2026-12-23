@@ -103,8 +103,9 @@ function Invoke-Line([string]$label, [string]$text, [string]$markup = '', [int]$
     $seconds = ((Get-Date) - $started).TotalSeconds
     $audio = if ($wav) { [Math]::Max(0, ((Get-Item -LiteralPath $wav).Length - 44) / 48000.0) } else { $null }
     $log = (Get-LogSince $BridgeLog $logFrom) -join "`n"
-    $first = if ($log -match 'first audio after (\d+)ms') { [int]$Matches[1] } else { $null }
-    $note = if ($log -match 'fallback') { 'FALLBACK voice' } elseif ($log -match 'broke off') { 'broke off' } else { '' }
+    # The voice's log says 850ms, and 2s from one second up (as test-voice.ps1 reads it)
+    $first = if ($log -match 'first audio after ([\d.]+)(ms|s)\b') { [int]([double]$Matches[1] * $(if ($Matches[2] -eq 's') { 1000 } else { 1 })) } else { $null }
+    $note = if ($log -match 'fallback') { 'BACKUP voice' } elseif ($log -match 'broke off') { 'broke off' } else { '' }
     [void]$results.Add([pscustomobject]@{ Line = $label; Seconds = [Math]::Round($seconds, 2)
         Audio = $(if ($audio -ne $null) { [Math]::Round($audio, 2) } else { '' }); FirstAudioMs = $first; Note = $note })
     if ($expect -eq 'silent' -and $audio -ne $null) {
@@ -122,10 +123,15 @@ Write-Host '== What WoW needs' -ForegroundColor Cyan
 $all = @((New-Object -ComObject SAPI.SpVoice).GetVoices())
 $token = Get-VoiceToken
 Write-Check 'voice listed' ($null -ne $token) ("'{0}' among the {1} SAPI voices: {2}" -f $Voice, $all.Count, (($all | ForEach-Object { $_.GetDescription() }) -join ', '))
-if (-not $token) { Write-Host 'Install the voice first (Install Kafka in the kit).'; exit 1 }
-Write-Check 'not too many voices' ($all.Count -le 60) ("{0} installed (WoW walks the list at every login: about 5 s with 61 voices, 14 s with 189)" -f $all.Count)
+if (-not $token) { Write-Host "Install Koaxia TTS first (the one-line installer from the Setup Guide, or 'Install Kafka' in the kit)."; exit 1 }
+if ($all.Count -le 60) { Write-Check 'not too many voices' $true "$($all.Count) installed" }
+else {   # Kafka Doctor and the app warn about it too: the voice works, WoW only logs in slower
+    Write-Host "[note] many voices: $($all.Count) installed. WoW walks the list at every login (about 5 s with 61 voices, 14 s with 189): uninstall Voicepack voices you do not use" -ForegroundColor Yellow
+}
 $tokenId = $token.Id -replace '^HKEY_LOCAL_MACHINE\\', 'HKLM:\' -replace '^HKEY_CURRENT_USER\\', 'HKCU:\'
 $engineClsid = (Get-Item -LiteralPath $tokenId).GetValue('CLSID')
+$ownPort = (Get-Item -LiteralPath $tokenId).GetValue('ServerPort')   # an install may have a port of its own
+if ($ownPort -and -not $PSBoundParameters.ContainsKey('Port')) { $Port = [int]$ownPort }
 $classKey = Get-Item -LiteralPath "Registry::HKEY_CLASSES_ROOT\CLSID\$engineClsid\InprocServer32" -ErrorAction SilentlyContinue
 $dllPath = if ($classKey) { $classKey.GetValue('') } else { $null }
 Write-Check 'engine registered' ([bool]$dllPath -and (Test-Path -LiteralPath $dllPath)) "$engineClsid -> $dllPath"
@@ -135,9 +141,15 @@ if ($dllPath -and (Test-Path -LiteralPath $dllPath)) {
 }
 try {
     $health = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 3
-    Write-Check 'server ready' ($health.state -eq 'ready') ("{0}, {1}, {2}x real time so far" -f $health.state, $health.backend, $health.speed)
+    $detail = switch ("$($health.state)") {
+        'ready' { "$($health.backend), $($health.speed)x real time so far" }
+        'idle' { 'resting, so its graphics memory is free: the first line wakes it, and Piper says that one' }
+        'loading' { "Kafka's real voice is still loading: run this again once it is ready" }
+        default { "$($health.state) $($health.error)".Trim() }
+    }
+    Write-Check 'server ready' ("$($health.state)" -in @('ready', 'idle')) $detail
 } catch {
-    Write-Check 'server ready' $false "not answering on port $Port (the voice starts it: the first line may use the fallback voice)"
+    Write-Check 'server ready' $false "not answering on port $Port (the voice starts it: the first line may use the backup voice)"
 }
 
 # ---- 2. What the addon sends ------------------------------------------------------------------
@@ -211,7 +223,7 @@ Write-Host '== Each line (Seconds: the whole Speak call; FirstAudioMs: from the 
 $results | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
 $serverLines = @(Get-LogSince $ServerLog $serverFrom | Where-Object { $_ -match "INFO line " })
 if ($serverLines.Count) {
-    Write-Host '== The server''s view (first_audio_ms; speed: times real time, below 1.0 it cannot keep up)' -ForegroundColor Cyan
+    Write-Host '== The server''s view (which voice said each line, and how long it took; the speed is in qwen.log)' -ForegroundColor Cyan
     $serverLines | ForEach-Object { Write-Host ('  ' + ($_ -replace '^\S+ \S+ INFO ', '')) }
 }
 if ($NoPlay) { Write-Host "WAV files: $OutDir" }
@@ -220,5 +232,11 @@ if ($failed.Count) {
     Write-Host "FAILED: $($failed -join ', ')" -ForegroundColor Red
     exit 1
 }
-Write-Host 'Everything WoW and the addon do with the voice worked.' -ForegroundColor Green
+$backup = @($results | Where-Object { $_.Note -eq 'BACKUP voice' })
+if ($backup.Count) {
+    Write-Host ("Every line was said, but {0} of {1} in the backup voice, not Kafka's: the TTS server did not answer. 'Kafka Doctor' on the desktop finds out why." -f $backup.Count, $results.Count) -ForegroundColor Yellow
+    exit 0
+}
+if ($NoPlay) { Write-Host 'Everything WoW and the addon do with the voice worked.' -ForegroundColor Green }
+else { Write-Host 'No check failed. You should have heard the raid lines in Kafka''s voice, and nothing for the muted and volume 0 lines.' -ForegroundColor Green }
 exit 0

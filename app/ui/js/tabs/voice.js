@@ -227,7 +227,7 @@ export async function speakLine(line) {
   } catch (err) {
     setReplyState(reply, 'not spoken');
     if (current === mine) finish();
-    setFeedback(`Kafka could not speak: ${errorText(err)}`, 'bad');
+    setFeedback(`Kafka could not speak: ${errorText(err)}. Run Kafka Doctor (Health tab).`, 'bad');
   }
 }
 
@@ -250,7 +250,7 @@ function onDone(done) {
     default_voice: [`spoken in ${secs}s, Windows voice`, "Kafka's voice is not installed: Windows' own voice spoke. The Health tab has the fix.", 'warn'],
     stopped: ['stopped', 'Speech stopped', 'muted'],
     failed: ['not spoken', 'Kafka could not speak. Run Kafka Doctor (Health tab).', 'bad'],
-  }[done.outcome] || ['not spoken', 'Kafka could not speak', 'bad'];
+  }[done.outcome] || ['not spoken', 'Kafka could not speak. Run Kafka Doctor (Health tab).', 'bad'];
   // Its bubble may be gone (Clear while she spoke); the tab still leaves the speaking state.
   if (reply.isConnected) setReplyState(reply, words[0]);
   if (current && current.id === done.id) {

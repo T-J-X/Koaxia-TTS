@@ -37,10 +37,11 @@ function Write-FatalInstallerError([string]$Message) {
 
 try {
 
-. (Join-Path $PSScriptRoot 'common.ps1')
+. "$PSScriptRoot\common.ps1"   # (no command is looked up before Protect-InstallerEnvironment)
 
 if (-not $PreviewOnly) {
     Assert-Admin
+    Protect-InstallerEnvironment   # before anything here compiles or starts a program
 }
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms
@@ -85,12 +86,13 @@ function Get-EarlierInstalls([string]$Folder) {
     # The earlier install folders that move into $Folder (common.ps1 Get-EarlierKitFolders); none for a path that is not one
     try { return @(Get-EarlierKitFolders $Folder) } catch { return @() }
 }
-$existingInstall = (Test-Path (Join-Path $InstallDir 'server\kafka_server.py')) -or (@(Get-EarlierInstalls $InstallDir).Count -gt 0)
-$hasOfflineKit = Test-Path (Join-Path $Kit 'wheels\torch-*.whl')
+$existingInstall = (Test-Path -LiteralPath (Join-Path $InstallDir 'server\kafka_server.py')) -or (@(Get-EarlierInstalls $InstallDir).Count -gt 0)
+$hasOfflineKit = Test-KitWheels $Kit
 $savedPlayer = Get-RegValue 'HKCU:\SOFTWARE\KafkaTTS' 'PlayerName'
 if (-not $savedPlayer) { $savedPlayer = Get-RegValue $SettingsKey 'PlayerName' }
 if ($savedPlayer -and -not $PSBoundParameters.ContainsKey('PlayerName')) { $PlayerName = "$savedPlayer" }
-$sourceText = if ($FastUpdate -and $existingInstall) { 'Fast update: keeps the voice model and Python' } elseif ($hasOfflineKit) { 'All-in-one kit: installs without downloading' } else { 'Online setup: downloads what the kit does not carry' }
+$smallKit = Test-SmallKit $Kit
+$sourceText = if (($FastUpdate -or $smallKit) -and $existingInstall) { 'Fast update: keeps the voice model and Python' } elseif ($hasOfflineKit) { 'All-in-one kit: installs without downloading' } elseif ($smallKit) { 'Fast update: needs Koaxia TTS installed already' } else { 'Online setup: downloads what the kit does not carry' }
 # The kit's version for the badge (kit-version.txt, as Get-KitVersion reads it); none in a checkout of the repository
 $kitVersionText = ''
 try {
@@ -2906,6 +2908,7 @@ $syncNameHint = { (Find-El 'PlayerNameHint').Visibility = if ((Find-El 'PlayerNa
 (Find-El 'InstallDirBox').Text = $InstallDir
 $script:isUpdate = $false
 Update-DirTelemetry $InstallDir
+(Find-El 'ChkTasks').IsChecked = ((Get-StartWithWindows) -ne 'off')   # an update keeps what was chosen
 
 foreach ($dragName in 'DragBar', 'DragArea') {
     (Find-El $dragName).Add_MouseLeftButtonDown({ try { $window.DragMove() } catch { } })
@@ -2931,7 +2934,8 @@ foreach ($dragName in 'DragBar', 'DragArea') {
     }
     if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.SelectedPath) {
         $picked = $dlg.SelectedPath.TrimEnd('\')
-        if (@($DefaultInstallDirName, $LegacyInstallDirName) -notcontains (Split-Path $picked -Leaf)) { $picked = Join-Path $picked $DefaultInstallDirName }
+        # A folder of its own in the one picked, unless that is one: by its name, or because Koaxia TTS is in it already
+        if (@($DefaultInstallDirName, $LegacyInstallDirName) -notcontains (Split-Path $picked -Leaf) -and -not (Test-KitFolder $picked)) { $picked = Join-Path $picked $DefaultInstallDirName }
         (Find-El 'InstallDirBox').Text = $picked
         Update-DirTelemetry $picked
     }
@@ -3144,7 +3148,7 @@ function Init-CompanionLogs {
             @{ Tag = 'server'; File = 'server.log' },
             @{ Tag = 'qwen';   File = 'qwen.log' },
             @{ Tag = 'bridge'; File = 'bridge.log' },
-            @{ Tag = 'tray';   File = 'tray.log' }
+            @{ Tag = 'app';    File = 'app.log' }
         )) {
             $p = Join-Path $dir $entry.File
             $off = if (Test-Path -LiteralPath $p) { (Get-Item -LiteralPath $p).Length } else { [int64]0 }
@@ -3156,18 +3160,15 @@ function Init-CompanionLogs {
 function Read-CompanionLogs {
     foreach ($src in $script:sideLogs) {
         if (-not (Test-Path -LiteralPath $src.Path)) { continue }
-        $fs = $null
         try {
-            $fs = New-Object IO.FileStream($src.Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
-            if ($fs.Length -lt $src.Offset) { $src.Offset = [int64]0; $src.Tail = '' }
-            if ($fs.Length -le $src.Offset) { continue }
-            [void]$fs.Seek($src.Offset, [IO.SeekOrigin]::Begin)
-            $len = [int][Math]::Min(65536, $fs.Length - $src.Offset)
-            $buf = New-Object byte[] $len
-            $got = $fs.Read($buf, 0, $len)
-            $src.Offset += $got
-            if ($got -le 0) { continue }
-            $chunk = $src.Tail + [Text.Encoding]::UTF8.GetString($buf, 0, $got)
+            # In the player's folder, and this window runs as administrator: never through a link (common.ps1)
+            $at = [long]$src.Offset
+            $buf = Read-UserFile $src.Path ([ref]$at)
+            if ($null -eq $buf) { continue }
+            if ($at -lt [long]$src.Offset + $buf.Length) { $src.Tail = '' }   # a new, shorter file: read from its start
+            $src.Offset = $at
+            if ($buf.Length -eq 0) { continue }
+            $chunk = $src.Tail + [Text.Encoding]::UTF8.GetString($buf)
             $parts = $chunk -split "`r?`n"
             if ($chunk -match "`n$") {
                 $src.Tail = ''
@@ -3181,9 +3182,7 @@ function Read-CompanionLogs {
                     Add-ConsoleLine "[$($src.Tag)] $clean" $true
                 }
             }
-        } catch { } finally {
-            if ($fs) { $fs.Dispose() }
-        }
+        } catch { }
     }
 }
 
@@ -3262,9 +3261,9 @@ function Show-InstallDone {
     Set-ProgressBar 100 'done'
     (Find-El 'HeroTitle').Text = if ($script:isUpdate) { 'Koaxia TTS is up to date' } else { 'Koaxia TTS is installed' }
     (Find-El 'BarLabel').Text = 'Done: all 7 steps passed'
-    # What install.ps1 said about the voice engines the player added by hand, and about a backup voice that is gone
-    # (the log is folded)
-    $notes = @(foreach ($start in 'Your voice engines', 'Backup voice') {
+    # What install.ps1 said about the voice engines the player added by hand, a backup voice that is gone, and things of
+    # theirs that did not move or were set aside (the log is folded)
+    $notes = @(foreach ($start in 'Your voice engines', 'Backup voice', 'Earlier folder', 'Set aside') {
         $said = "$(@($script:logLines | Where-Object { $_ -match "^\s*${start}: " }) | Select-Object -Last 1)".Trim()
         if ($said) { " $said." }
     })
@@ -3311,11 +3310,7 @@ function Open-LiveLogFile {
 (Find-El 'CopyLogBtn').Add_Click({ Copy-ConsoleToClipboard })
 (Find-El 'FailCopyLogBtn').Add_Click({ Copy-ConsoleToClipboard })
 (Find-El 'OpenLogBtn').Add_Click({ Open-LiveLogFile })
-(Find-El 'FailOpenLogsBtn').Add_Click({
-    $dir = Join-Path $env:LOCALAPPDATA 'KafkaTTS'
-    if (Test-SafeUserPath $dir) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
-    Open-AsUser $dir
-})
+(Find-El 'FailOpenLogsBtn').Add_Click({ Open-AsUser (Split-Path $script:logFile) })
 (Find-El 'RetryInstallBtn').Add_Click({
     (Find-El 'ProgressPanel').Visibility = 'Collapsed'
     (Find-El 'SetupPanel').Visibility = 'Visible'
@@ -3352,10 +3347,14 @@ $pollTimer.Add_Tick({
     $script:finalDir = (Find-El 'InstallDirBox').Text.Trim()
     $chosenName = Get-CleanPlayerName (Find-El 'PlayerNameBox').Text
     if (-not $script:finalDir) { $script:finalDir = $InstallDir }
-    # A folder install.ps1 would refuse (a link, another account's, one with other things in it): said now
-    $folderProblem = Get-InstallFolderProblem $script:finalDir
-    if ($folderProblem) {
-        [Windows.MessageBox]::Show("$($script:finalDir) $folderProblem.", 'Koaxia TTS by TJX') | Out-Null
+    # A folder install.ps1 would refuse (the kit's own, a link, another account's, one with other things in it): said now
+    $refused = try { Get-KitPlaceProblem $Kit $script:finalDir } catch { '' }
+    if (-not $refused) {
+        $folderProblem = Get-InstallFolderProblem $script:finalDir
+        if ($folderProblem) { $refused = "$($script:finalDir) $folderProblem." }
+    }
+    if ($refused) {
+        [Windows.MessageBox]::Show($refused, 'Koaxia TTS by TJX') | Out-Null
         return
     }
     $script:finalVoice = $VoiceName
@@ -3377,19 +3376,18 @@ $pollTimer.Add_Tick({
     Flush-ConsoleBox
     Set-StepUi 1 $script:stepLabels[1]
 
-    $logRoot = Join-Path $env:LOCALAPPDATA 'KafkaTTS'
+    # cmd writes the log as administrator all through the install: in C:\ProgramData\KafkaTTS, where only
+    # administrators may change a file and everyone can read it, or else in this run's own folder
+    $logRoot = Join-Path $env:ProgramData 'KafkaTTS'
+    if (-not (Get-AdminDataFolder $logRoot) -or -not (Remove-UserFile (Join-Path $logRoot 'install-live.log'))) { $logRoot = $env:TEMP }
     $script:logFile = Join-Path $logRoot 'install-live.log'
     $script:logOffset = [int64]0
-    # This window runs as administrator, and the folder is the player's: never written through a link (common.ps1)
-    if (-not (Write-UserFile $script:logFile '')) {
-        [Windows.MessageBox]::Show("$logRoot is a link to another folder. Remove the link (or the folder) and run Install Kafka again.", 'Koaxia TTS by TJX') | Out-Null
-        return
-    }
+    [IO.File]::WriteAllText($script:logFile, '')
     Init-CompanionLogs
 
     $instScript = Join-Path $PSScriptRoot 'install.ps1'
     $switches = @('-Yes')
-    if (-not (Find-El 'ChkTasks').IsChecked) { $switches += '-NoTask' }
+    $switches += if ((Find-El 'ChkTasks').IsChecked) { '-StartWithWindows' } else { '-NoTask' }
     # The venv may still be in an earlier install folder that moves here first (install.ps1 makes it when it is not)
     $venvHomes = @($script:finalDir) + @(Get-EarlierInstalls $script:finalDir)
     $venvKept = @($venvHomes | Where-Object { (Test-Path -LiteralPath (Join-Path $_ 'venv\.kafka-ok')) -and (Test-Path -LiteralPath (Join-Path $_ 'venv\Scripts\python.exe')) })
@@ -3400,7 +3398,7 @@ $pollTimer.Add_Tick({
     # such as  x" & calc & "  is text, never a command run as administrator.
     $psi = New-InstallerStartInfo -PsExe $psExe -Script $instScript -InstallDir $script:finalDir -VoiceName $script:finalVoice `
         -PlayerName $chosenName -Switches $switches -LogFile $script:logFile
-    $psi.WorkingDirectory = $PSScriptRoot
+    $psi.WorkingDirectory = [Environment]::SystemDirectory
 
     $p = New-Object System.Diagnostics.Process
     $p.StartInfo = $psi
@@ -3418,16 +3416,15 @@ $pollTimer.Add_Tick({
     # The installed Koaxia TTS.exe, opened as the signed-in user (this window runs as administrator): common.ps1
     Start-VoiceStudio $script:finalDir
 })
-(Find-El 'DoneTestBtn').Add_Click({
-    $cmd = Join-Path $script:finalDir 'Test Kafka Voice.cmd'
-    if (Test-Path -LiteralPath $cmd) { Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', "`"$cmd`"" -WorkingDirectory $script:finalDir }
-})
-(Find-El 'DoneSimBtn').Add_Click({
-    $sim = Join-Path $script:finalDir 'simulate-wow.ps1'
-    if (Test-Path -LiteralPath $sim) {
-        Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoExit', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$sim`""
+# Both open as the player, without administrator rights (this window has them)
+$startForPlayer = {
+    param([string]$Script, [string]$Rest, [bool]$StaysOpen)
+    if (-not (Start-KitWindow (Get-PlayingUser) $script:finalDir $Script $script:finalVoice $Rest -StaysOpen:$StaysOpen)) {
+        [Windows.MessageBox]::Show('It did not start. Use the Test Kafka Voice icon on the desktop.', 'Koaxia TTS by TJX') | Out-Null
     }
-})
+}
+(Find-El 'DoneTestBtn').Add_Click({ & $startForPlayer 'test-voice.ps1' '-StartServer -Interactive' $false })
+(Find-El 'DoneSimBtn').Add_Click({ & $startForPlayer 'simulate-wow.ps1' '' $true })
 
 $window.Add_Closing({
     param($sender, $e)
@@ -3485,7 +3482,7 @@ function Apply-PreviewPanel([string]$panelName) {
             '  STEP 05/07 | Registered 64-bit SAPI voice "Spoken Players Kafka"'
             '[server] Qwen3-TTS 1.7B warm on cuda:0 (2.1x realtime)'
             '[qwen]   CUDA graph capture complete (24 kHz streaming ready)'
-            '[tray]   Kafka tray icon active (green ring, quiet mode)'
+            '[app]    Koaxia TTS started, hidden by the clock'
             '[bridge] Spoken Players Kafka test line delivered via 127.0.0.1:41729 (qwen)'
             '  STEP 07/07 | Live voice test passed: Kafka spoke cleanly.'
         ) | ForEach-Object { Add-ConsoleLine $_ $false }
@@ -3547,7 +3544,9 @@ if ($env:KAFKA_UI_SHOT) {
 [void]$window.ShowDialog()
 if (-not $PreviewOnly -and -not $script:installSucceeded) {
     if (-not $script:installStarted) {
+        # get-kafka.ps1 reads either: the note (kits up to 0.13.4 only wrote that), or the exit code of the exe's installer
         try { [void](Write-UserFile (Join-Path (Join-Path $env:LOCALAPPDATA 'KafkaTTS') 'installer-status.txt') 'cancelled') } catch { }
+        exit 3
     }
     exit 1
 }
@@ -3555,4 +3554,6 @@ if (-not $PreviewOnly -and -not $script:installSucceeded) {
 } catch {
     Write-FatalInstallerError "$($_.Exception.Message)`n$($_.ScriptStackTrace)"
     exit 1
+} finally {
+    if (Get-Command Remove-InstallerTemp -ErrorAction SilentlyContinue) { Remove-InstallerTemp }
 }

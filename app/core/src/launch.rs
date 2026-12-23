@@ -10,6 +10,8 @@
 //!
 //! The paths here are Windows paths held as text (the tests run on Linux too): both `\` and `/` separate.
 
+use std::time::Duration;
+
 /// One app: the mutex a second start finds, the event it sets to show the first app's window, and the
 /// event the installer sets to close it (`$AppMutexName`, `$AppShowEventName`, `$AppExitEventName` in
 /// `install/common.ps1`).
@@ -134,6 +136,11 @@ pub enum Launch {
 }
 
 impl Launch {
+    /// Whether this starts the Rust supervisor (the app's exe with `--server`).
+    pub fn is_rust_supervisor(&self) -> bool {
+        matches!(self, Launch::Direct { args, .. } if args.split_whitespace().next() == Some(SERVER_ARG))
+    }
+
     /// What `Start-KafkaServerDirect` says it did.
     pub fn how(&self) -> &'static str {
         match self {
@@ -223,7 +230,7 @@ pub fn parse_start_command(command: &str) -> Option<(String, String)> {
 
 /// `Get-KafkaServerProcesses`: a Python process (`python%`) whose command line names `kafka_server.py`,
 /// both without regard to case as WMI and `-like` compare; or the app's exe run as the server
-/// (`True Kafka TTS.exe --server`, the supervisor in Rust).
+/// (`Koaxia TTS.exe --server`, the supervisor in Rust).
 pub fn is_server_process(image_name: &str, command_line: &str) -> bool {
     let image = image_name.to_ascii_lowercase();
     (image.starts_with("python") && command_line.to_ascii_lowercase().contains(SERVER_SCRIPT))
@@ -248,23 +255,65 @@ pub const SERVER_ENGINE_VALUE: &str = "ServerEngine";
 pub enum Engine {
     /// `kafka_server.py --piper ...` (server/kafkatts/supervisor.py): the default until the owner's live checks.
     Python,
-    /// `True Kafka TTS.exe --server` (app/core/src/server).
+    /// `Koaxia TTS.exe --server` (app/core/src/server).
     Rust,
 }
 
-/// The engine from the player's value (`HKCU`, which wins) and the machine's (`HKLM`): `rust` (any case, spaces
-/// around allowed) chooses the Rust supervisor; anything else, or nothing, the Python one.
+/// The engine when `ServerEngine` is not set, or says something else. The launcher (`kafka_server.py`) and the bridge
+/// (`bridge/src/client.rs`) each have this default too, and must change with it: `server/tests/switch_vectors.txt`,
+/// which all three test against, holds them equal.
+pub const DEFAULT_ENGINE: Engine = Engine::Python;
+
+/// The value that counts: the player's (`HKCU`) unless it is empty, else the machine's (`HKLM`).
+fn chosen<'a>(user: Option<&'a str>, machine: Option<&'a str>) -> &'a str {
+    user.map(str::trim)
+        .filter(|v| !v.is_empty())
+        .or(machine.map(str::trim))
+        .unwrap_or("")
+}
+
+/// The engine from the player's value and the machine's: `rust` or `python` (any case, spaces around allowed), else
+/// [`DEFAULT_ENGINE`].
 pub fn engine(user: Option<&str>, machine: Option<&str>) -> Engine {
-    let chosen = user.map(str::trim).filter(|v| !v.is_empty()).or(machine.map(str::trim));
-    match chosen {
-        Some(v) if v.eq_ignore_ascii_case("rust") => Engine::Rust,
-        _ => Engine::Python,
+    match chosen(user, machine) {
+        v if v.eq_ignore_ascii_case("rust") => Engine::Rust,
+        v if v.eq_ignore_ascii_case("python") => Engine::Python,
+        _ => DEFAULT_ENGINE,
+    }
+}
+
+/// Set to `python` for a server started because the Rust supervisor has just failed: `kafka_server.py` then runs its
+/// own supervisor instead of handing over to the Rust one again (`SUPERVISOR_ENV` there).
+pub const SUPERVISOR_ENV: &str = "KAFKA_TTS_SUPERVISOR";
+
+/// A Rust supervisor that fails this soon after its start is taken to be unable to run on this PC
+/// (`QUICK_FAILURE_S` in `kafka_server.py`).
+pub const QUICK_FAILURE: Duration = Duration::from_secs(60);
+
+/// What the Rust supervisor ends with when it has nothing to serve on: a server of this user runs already, or the port
+/// is not to be had (Windows' "already exists"; `PLACE_TAKEN` in `kafka_server.py`).
+pub const PLACE_TAKEN: i32 = 183;
+
+/// Whether a Rust supervisor that ended by itself `lasted` after its start gives way to the Python one at once. One
+/// that ran for longer is started again by the watchdog, as a Python one is (`supervise.rs`). Where its place is taken
+/// the Python one could not serve either, or would load the model a second time.
+pub fn gives_way(lasted: Duration, exit_code: Option<i32>) -> bool {
+    lasted < QUICK_FAILURE && !matches!(exit_code, Some(0 | PLACE_TAKEN))
+}
+
+/// A process's exit code as people look it up: a Windows error status in hex (`0xC0000005`).
+pub fn exit_code_text(code: Option<i32>) -> String {
+    match code {
+        Some(code) if (0..0x1_0000).contains(&code) => code.to_string(),
+        Some(code) => format!("{:#010X}", code as u32).replacen("0X", "0x", 1),
+        None => "unknown".into(),
     }
 }
 
 /// [`plan`], with the Rust supervisor first when the switch chooses it: the app's own exe, `--server`, which
 /// then runs the install's command (`ServerPythonw` and `ServerArgs`) itself. Should that fail to start, the
-/// Python ways follow (the voice's `start-server.cmd` and the task hand over to the Rust one themselves).
+/// Python ways follow (the voice's `start-server.cmd` and the task hand over to the Rust one themselves); should it
+/// start and then fail, see [`gives_way`].
 pub fn plan_with_engine(
     engine: Engine,
     app_exe: &str,
@@ -293,26 +342,39 @@ pub fn plan_with_engine(
 
 /// How the bridge and the app reach the server (R2): `Transport` under `HKCU` or `HKLM\SOFTWARE\KafkaTTS`.
 pub const TRANSPORT_VALUE: &str = "Transport";
-/// The named pipe the Rust supervisor serves with `Transport` pipe; only the signed-in user may open it.
-pub const PIPE_NAME: &str = r"\\.\pipe\KafkaTTS";
+/// The named pipe the Rust supervisor serves with `Transport` pipe, up to the user's SID.
+pub const PIPE_PREFIX: &str = r"\\.\pipe\KafkaTTS-";
+
+/// The pipe of the account with this SID, which alone may open it. Pipe names are the whole PC's: with one name for
+/// all, the second person signed in to a PC would have no server. The bridge makes the same name.
+pub fn pipe_name(sid: &str) -> String {
+    format!("{PIPE_PREFIX}{sid}")
+}
 
 /// How the bridge and the app reach the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transport {
     /// HTTP on 127.0.0.1:41729, a connection per line: the default, as every install before R2.
     Http,
-    /// HTTP/1.1 over [`PIPE_NAME`], kept open between lines; TCP then answers only `GET /health`.
+    /// HTTP/1.1 over the user's pipe ([`pipe_name`]), kept open between lines; TCP then answers only `GET /health`.
     Pipe,
 }
 
-/// The transport from the player's value (`HKCU`, which wins) and the machine's (`HKLM`), as [`engine`] reads
-/// them: `pipe` (any case) chooses the pipe, but only with the Rust supervisor, the one that serves it; anything
-/// else, or nothing, HTTP. The bridge reads the same values by the same rule.
+/// The transport when `Transport` is not set, or says something else (the bridge has it too: see [`DEFAULT_ENGINE`]).
+pub const DEFAULT_TRANSPORT: Transport = Transport::Http;
+
+/// The transport from the player's value and the machine's, as [`engine`] reads them: `pipe` or `http`, else
+/// [`DEFAULT_TRANSPORT`]; the pipe only with the Rust supervisor, the one that serves it. The bridge reads the same
+/// values by the same rule.
 pub fn transport(user: Option<&str>, machine: Option<&str>, engine: Engine) -> Transport {
-    let chosen = user.map(str::trim).filter(|v| !v.is_empty()).or(machine.map(str::trim));
-    match chosen {
-        Some(v) if v.eq_ignore_ascii_case("pipe") && engine == Engine::Rust => Transport::Pipe,
-        _ => Transport::Http,
+    let wanted = match chosen(user, machine) {
+        v if v.eq_ignore_ascii_case("pipe") => Transport::Pipe,
+        v if v.eq_ignore_ascii_case("http") => Transport::Http,
+        _ => DEFAULT_TRANSPORT,
+    };
+    match engine {
+        Engine::Rust => wanted,
+        Engine::Python => Transport::Http,
     }
 }
 
@@ -598,21 +660,73 @@ mod tests {
     }
 
     #[test]
-    fn the_switch_chooses_the_supervisor() {
-        assert_eq!(engine(None, None), Engine::Python);
-        assert_eq!(engine(None, Some("rust")), Engine::Rust);
-        assert_eq!(engine(Some(" Rust "), None), Engine::Rust);
-        assert_eq!(engine(Some("python"), Some("rust")), Engine::Python);
-        assert_eq!(engine(Some(""), Some("RUST")), Engine::Rust);
-        assert_eq!(engine(Some("rusty"), None), Engine::Python);
-        // R2: the pipe only when asked for and with the Rust supervisor, which serves it
-        assert_eq!(transport(None, None, Engine::Rust), Transport::Http);
-        assert_eq!(transport(Some(" Pipe "), None, Engine::Rust), Transport::Pipe);
-        assert_eq!(transport(None, Some("pipe"), Engine::Rust), Transport::Pipe);
-        assert_eq!(transport(Some("http"), Some("pipe"), Engine::Rust), Transport::Http);
-        assert_eq!(transport(Some("pipe"), None, Engine::Python), Transport::Http);
-        assert_eq!(transport(Some("pipes"), None, Engine::Rust), Transport::Http);
-        assert_eq!(PIPE_NAME, r"\\.\pipe\KafkaTTS");
+    fn a_rust_supervisor_that_fails_at_once_gives_way() {
+        let soon = Duration::from_secs(3);
+        assert!(gives_way(soon, Some(2)) && gives_way(soon, Some(-1073740791)) && gives_way(soon, None));
+        assert!(!gives_way(soon, Some(0)), "it ended as asked");
+        assert!(!gives_way(soon, Some(PLACE_TAKEN)), "another server runs");
+        assert!(
+            !gives_way(QUICK_FAILURE, Some(2)),
+            "it ran: the watchdog starts it again"
+        );
+        // The launcher does the same for a server that the task or the voice started (line by line: a checkout on
+        // Windows has other line ends)
+        let says = |want: String| {
+            include_str!("../../../server/kafka_server.py")
+                .lines()
+                .any(|line| line == want)
+        };
+        assert!(says(format!("QUICK_FAILURE_S = {:.1}", QUICK_FAILURE.as_secs_f64())));
+        assert!(says(format!("PLACE_TAKEN = {PLACE_TAKEN}")));
+        assert!(says(format!("SUPERVISOR_ENV = \"{SUPERVISOR_ENV}\"")));
+        assert_eq!(
+            [Some(0), Some(2), Some(-1073741819), Some(-1073740791), None].map(exit_code_text),
+            ["0", "2", "0xC0000005", "0xC0000409", "unknown"]
+        );
+        assert_eq!(
+            pipe_name("S-1-5-21-1-2-3-1001"),
+            r"\\.\pipe\KafkaTTS-S-1-5-21-1-2-3-1001"
+        );
+    }
+
+    /// The table the launcher's and the bridge's tests read as well, so that none of the three changes alone.
+    #[test]
+    fn the_switches_mean_what_they_mean_everywhere() {
+        let mut cases = 0;
+        for line in include_str!("../../../server/tests/switch_vectors.txt").lines() {
+            if line.trim_start().starts_with('#') || line.trim().is_empty() {
+                continue;
+            }
+            let cells: Vec<Option<&str>> = line
+                .split('|')
+                .map(str::trim)
+                .map(|cell| (cell != "-").then(|| cell.trim_matches('"')))
+                .collect();
+            let [
+                user_engine,
+                engine_,
+                user_transport,
+                transport_,
+                want_engine,
+                want_transport,
+            ] = cells[..]
+            else {
+                panic!("not six cells: {line}");
+            };
+            let got = engine(user_engine, engine_);
+            let name = match got {
+                Engine::Rust => "rust",
+                Engine::Python => "python",
+            };
+            assert_eq!(Some(name), want_engine, "{line}");
+            let name = match transport(user_transport, transport_, got) {
+                Transport::Pipe => "pipe",
+                Transport::Http => "http",
+            };
+            assert_eq!(Some(name), want_transport, "{line}");
+            cases += 1;
+        }
+        assert!(cases >= 19, "{cases}");
     }
 
     #[test]
@@ -638,6 +752,10 @@ mod tests {
             }
         );
         assert_eq!(rust[1..], plan(&settings, None, false, &fs)[..]);
+        assert_eq!(
+            rust.iter().map(Launch::is_rust_supervisor).collect::<Vec<_>>(),
+            [true, false, false]
+        );
         assert_eq!(
             plan_with_engine(Engine::Python, app, &settings, None, false, &fs),
             plan(&settings, None, false, &fs)

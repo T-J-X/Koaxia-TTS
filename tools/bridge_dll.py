@@ -3,8 +3,8 @@
 The kit does not build the DLL. It packs the committed file, so a change in bridge/src reaches players only when
 that file is built again and committed. Alpha 0.13.2 to 0.13.4 shipped a DLL without the named pipe because nothing
 checked. Now build.rs puts a fingerprint of the bridge's source into every DLL (its first log line shows it), and
-`check` compares the one in the committed DLL with the source beside it. tools/tests runs the check, on every change
-of bridge/ and as kit.yml's first step, so a stale DLL stops a release.
+`check` compares the one in the committed DLL with the source beside it. bridge.yml runs it on every change of bridge/,
+and kit.yml, through tools/tests, before it packs anything: a stale DLL stops a release.
 
   python tools/bridge_dll.py check          is bridge/dist current? (exit 1 and the reason when it is not)
   python tools/bridge_dll.py build          build it (MinGW, as every DLL so far) into bridge/dist, with its .sha256
@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BRIDGE = ROOT / "bridge"
 TARGET = "x86_64-pc-windows-gnu"
 # The line announce() in bridge/src/exports.rs logs first, with the fingerprint build.rs computed.
-STAMP = re.compile(rb"Kafka voice [0-9.]+ \(source ([0-9a-f]{16})\)")
+STAMP = re.compile(rb"Kafka voice engine \(source ([0-9a-f]{16})\)")
 
 
 def source_files(bridge: Path = BRIDGE) -> list[Path]:
@@ -36,13 +36,33 @@ def source_files(bridge: Path = BRIDGE) -> list[Path]:
     return sorted(files, key=lambda p: p.relative_to(bridge).as_posix())
 
 
+TEST_MODULE = "\n#[cfg(test)]\nmod tests {"
+
+
 def shipped_text(path: Path) -> str:
     """The part of a source file that ends up in the DLL: LF line ends, and in a .rs file nothing from its test
     module on (a change of the tests alone needs no new DLL)."""
     text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
     if path.suffix == ".rs":
-        text = text.split("\n#[cfg(test)]\nmod tests {", 1)[0]
+        text = text.split(TEST_MODULE, 1)[0]
     return text
+
+
+def behind_the_tests(path: Path) -> Optional[str]:
+    """Why the fingerprint would miss a part of this source file: it stops at the test module, so that has to be the
+    file's end, and in the form it is looked for. None when it misses nothing."""
+    text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    if "#[cfg(test)]" not in text:
+        return None
+    before, _, tests = text.partition(TEST_MODULE)
+    if not tests:
+        return "its test module is not `#[cfg(test)]` and `mod tests {` at the start of a line"
+    if "#[cfg(test)]" in before:
+        return "a test-only item before the test module"
+    body = tests.rstrip("\n").split("\n")
+    if body[-1] != "}" or any(line and not line[0].isspace() for line in body[1:-1]):
+        return "code after the test module"
+    return None
 
 
 def fingerprint(bridge: Path = BRIDGE) -> str:
@@ -70,6 +90,10 @@ def problems(bridge: Path = BRIDGE) -> list[str]:
     want, got = sums.read_text(encoding="ascii").split()[0].lower(), hashlib.sha256(data).hexdigest()
     if want != got:
         out.append(f"bridge/dist/kafka_sapi.dll is {got}, its .sha256 file says {want}")
+    for path in sorted((bridge / "src").rglob("*.rs")):
+        why = behind_the_tests(path)
+        if why:
+            out.append(f"{path.relative_to(bridge).as_posix()}: {why}, where a change would not show in the fingerprint")
     stamp, now = stamp_of(data), fingerprint(bridge)
     if stamp != now:
         out.append(f"bridge/dist/kafka_sapi.dll was built from other source ({stamp or 'no fingerprint'}) than bridge/ "

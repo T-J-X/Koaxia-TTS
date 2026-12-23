@@ -93,6 +93,14 @@ SCENES: dict[str, dict] = {
         "rings": "1340 570 320 52 8 13 1 0.32 4.4; 1320 420 260 45 -4 17 -1 0.26 3.6; "
                  "1605 445 70 20 -80 9 1 0.45 2.8; 1185 318 46 11 0 6 -1 0.5 2.6",
     },
+    # The Voice tab's second scene (docs/REDESIGN.md, section 6): the rings are this scene's own, it was never in the WPF window
+    "studio_penthouse": {
+        "art": "kafka_hero_penthouse.jpg", "focus": (0.73, 0.21),
+        "occluders": {
+            "hanging arm": [1222, 700, 1290, 690, 1296, 755, 1262, 812, 1212, 872, 1206, 960, 1150, 980, 1146, 940, 1158, 873, 1195, 800],
+        },
+        "rings": "1440 800 320 54 -4 14 1 0.32 4.4; 1360 548 225 40 7 18 -1 0.26 3.6; 1168 446 48 14 -34 8 1 0.5 2.8",
+    },
     "studio_wow": {
         "art": "kafka_hero_lace_finger.jpg", "focus": (0.76, 0.26),
         "occluders": {

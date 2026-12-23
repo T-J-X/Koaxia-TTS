@@ -12,9 +12,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadPr
 
 use super::com;
 use crate::install::names::{APP_EXIT_EVENT, APP_IMAGES_LOWER, SERVER_TASK, TRAY_TASK};
-use crate::install::rules::command_line_names;
+use crate::install::rules::{Role, command_line_names, role};
+use crate::win::OwnedHandle;
+use crate::win::instance::{self, AppInstance, Claim};
 use crate::win::process::{command_line, terminate};
-use crate::win::{OwnedHandle, instance};
 
 /// A running process: id, parent and image name.
 #[derive(Debug, Clone)]
@@ -51,24 +52,41 @@ fn is_powershell(name: &str) -> bool {
     matches!(name.to_ascii_lowercase().as_str(), "powershell.exe" | "pwsh.exe")
 }
 
-/// The app: the exe by its program's name, old or new (its speak mode too), and `helper-ui.ps1` under Windows
-/// PowerShell or pwsh. Never this process, nor an installer run of the exe.
-pub fn app_processes() -> Vec<Proc> {
+/// Lets this administrator see and end programs of every account on the PC (`SeDebugPrivilege`, which an elevated
+/// process holds, turned off). Without it an installer that another account's password started can neither read what the
+/// player's app and server are, nor end them. PowerShell turns it on for itself.
+pub fn may_end_any_program() {
+    super::sys::privilege(windows::Win32::Security::SE_DEBUG_NAME, true);
+}
+
+/// This exe's other processes, by its program's name, old or new, that are there for `what`.
+fn of_the_exe(what: Role) -> Vec<Proc> {
     let me = std::process::id();
     snapshot()
         .into_iter()
-        .filter(|p| p.pid != me)
-        .filter(|p| {
-            let lower = p.name.to_ascii_lowercase();
-            if APP_IMAGES_LOWER.contains(&lower.as_str()) {
-                let cmd = command_line(p.pid).unwrap_or_default();
-                return !cmd
-                    .split_whitespace()
-                    .any(|a| a == "--install" || a == "--uninstall" || a == "--install-step");
-            }
-            is_powershell(&p.name) && command_line(p.pid).is_some_and(|c| command_line_names(&c, "helper-ui.ps1"))
-        })
+        .filter(|p| p.pid != me && APP_IMAGES_LOWER.contains(&p.name.to_ascii_lowercase().as_str()))
+        .filter(|p| role(&command_line(p.pid).unwrap_or_default()) == what)
         .collect()
+}
+
+/// The app: the exe (its speak mode too), and `helper-ui.ps1` under Windows PowerShell or pwsh. Never the server in
+/// Rust, an installer or the updater, which are the exe too.
+pub fn app_processes() -> Vec<Proc> {
+    let script = snapshot().into_iter().filter(|p| {
+        is_powershell(&p.name) && command_line(p.pid).is_some_and(|c| command_line_names(&c, "helper-ui.ps1"))
+    });
+    of_the_exe(Role::App).into_iter().chain(script).collect()
+}
+
+/// Waits for the updater that started this installer to end (it does so by itself, within seconds): it runs from the
+/// installed exe, which is replaced below. One that stays is ended.
+pub fn updater_gone() {
+    if !wait_until(20.0, || of_the_exe(Role::Updater).is_empty()) {
+        for p in of_the_exe(Role::Updater) {
+            terminate(p.pid);
+        }
+        wait_until(3.0, || of_the_exe(Role::Updater).is_empty());
+    }
 }
 
 /// The old tray: `helper-ui.ps1` under PowerShell, `kafka_tray.py` under Python, and the Python processes they
@@ -150,6 +168,22 @@ pub fn stop_app() -> bool {
     }
     wait_until(3.0, || app_processes().is_empty());
     true
+}
+
+/// Closes the app and keeps it closed while the returned value lives: that holds the app's name, so one the player opens
+/// meanwhile (its Start menu entry is there long before the install ends) finds the name taken and ends again, before it
+/// has started a server in an environment that is not whole. Whether the app was open comes with it.
+pub fn keep_app_closed() -> (bool, Option<AppInstance>) {
+    let mut was_open = false;
+    for _ in 0..5 {
+        was_open |= stop_app();
+        match instance::claim() {
+            Ok(Claim::First(name)) => return (was_open, Some(name)),
+            Ok(Claim::Second) => {} // one was opened just then
+            Err(_) => break,
+        }
+    }
+    (was_open, None)
 }
 
 /// Ends a process and every process it started (`taskkill /F /T`).

@@ -595,6 +595,239 @@ pub fn torch_too_old(output: &str) -> bool {
 pub const TORCH_PROBE: &str = "import torch; ok = torch.cuda.is_available() and float((torch.ones(8, device='cuda') * 2).sum()) \
 == 16.0; print(torch.__version__, '|', torch.cuda.get_device_name(0) if ok else 'none')";
 
+/// What a process of the app's exe is there for, from its command line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// The app (its speak mode too).
+    App,
+    /// The server in Rust, headless.
+    Server,
+    /// An installer or uninstaller.
+    Installer,
+    /// The updater: it starts an installer and then ends by itself.
+    Updater,
+}
+
+/// Its first argument decides, as it does in `main`.
+pub fn role(command_line: &str) -> Role {
+    use super::options::{INSTALL_ARG, STEP_ARG, UNINSTALL_ARG, UPDATE_ARG};
+    let line = command_line.trim_start();
+    let rest = match line.strip_prefix('"') {
+        Some(quoted) => quoted.split_once('"').map_or("", |(_, rest)| rest),
+        None => line.split_once(char::is_whitespace).map_or("", |(_, rest)| rest),
+    };
+    match rest.split_whitespace().next().unwrap_or("") {
+        UPDATE_ARG => Role::Updater,
+        INSTALL_ARG | UNINSTALL_ARG | STEP_ARG => Role::Installer,
+        crate::launch::SERVER_ARG => Role::Server,
+        _ => Role::App,
+    }
+}
+
+/// The graphics cards when `nvidia-smi` named none (it is missing, or fails because the driver is broken or the card is
+/// gone): `Err` stops the install, `Ok` is a warning. `cards`: what Windows lists.
+pub fn no_gpu_line(cards: &[String]) -> Result<String, String> {
+    let list = cards.join(", ");
+    if cards.iter().any(|c| c.to_ascii_uppercase().contains("NVIDIA")) {
+        Ok(format!(
+            "the NVIDIA driver's nvidia-smi says nothing of a card ({list}): if the voice stays silent, install the latest driver from nvidia.com/drivers"
+        ))
+    } else {
+        Err(format!(
+            "No NVIDIA graphics card found ({list}). The Kafka voice runs on an NVIDIA card (RTX 20-series or newer). If there is one, install its latest driver from nvidia.com/drivers (or the NVIDIA app), restart the PC and run the install again."
+        ))
+    }
+}
+
+/// Whether the server's `error` is its last word (test-voice.ps1's `Test-QwenSettled`): it starts its worker again by
+/// itself and says so, which is only waited for, unless the worker has stopped three times without ever loading.
+pub fn gave_up(health: &serde_json::Value) -> bool {
+    let says = health.get("error").and_then(serde_json::Value::as_str).unwrap_or("");
+    let again = says.contains("starting it again in") || says.contains("trying again at");
+    let starts = health.pointer("/worker/starts").and_then(serde_json::Value::as_u64);
+    !again || starts.unwrap_or(0) >= 3
+}
+
+/// Why a file is not a setup by `wanted` that this PC trusts, or `None` (`Get-PublisherProblem`). `signer`: the organisation
+/// in the certificate and whether it rests on a root this PC trusts for everyone, of a signature that is valid; `status`:
+/// Windows' word for the signature.
+pub fn publisher_problem(signer: Option<(&str, bool)>, status: &str, wanted: &str) -> Option<String> {
+    let why = match signer {
+        Some((who, true)) if who == wanted => return None,
+        Some((who, false)) if who == wanted => "with a certificate only this Windows account trusts".to_string(),
+        Some((who, _)) => format!("by {who}"),
+        None => status.to_string(),
+    };
+    Some(format!("is not signed by {wanted} ({why})"))
+}
+
+/// Who spoke the line said between two answers of the server's `/health`: it counts its lines by voice. The bridge speaks
+/// with a backup voice of Windows' by itself when the server does not, or with none; SAPI then too says that all went well.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spoke {
+    /// Her real voice, or a server that does not say.
+    Kafka,
+    Piper,
+    NotTheServer,
+    /// The server did not answer after the line.
+    Unknown,
+}
+
+pub fn who_spoke(before: Option<&serde_json::Value>, after: Option<&serde_json::Value>) -> Spoke {
+    let lines = |health: Option<&serde_json::Value>, voice: &str| {
+        health?
+            .get("lines_by_voice")?
+            .get(voice)
+            .and_then(serde_json::Value::as_u64)
+    };
+    let more = |voice: &str| lines(after, voice).unwrap_or(0) > lines(before, voice).unwrap_or(0);
+    if more("qwen") {
+        Spoke::Kafka
+    } else if more("piper") {
+        Spoke::Piper
+    } else if after.is_none() {
+        Spoke::Unknown
+    } else if lines(after, "qwen").is_some() {
+        Spoke::NotTheServer
+    } else {
+        Spoke::Kafka
+    }
+}
+
+/// The exit code of a scheduled task's run once it has ended, from its state and its last result; `None` while it is
+/// queued, not started yet, or running. (Task Scheduler takes its time: right after the start all three happen.)
+pub fn task_ended(state: i32, last_result: i32) -> Option<i32> {
+    const QUEUED: i32 = 2; // TASK_STATE_QUEUED
+    const RUNNING: i32 = 4; // TASK_STATE_RUNNING
+    // SCHED_S_TASK_RUNNING, SCHED_S_TASK_HAS_NOT_RUN, SCHED_S_TASK_QUEUED
+    let not_yet = [0x0004_1301, 0x0004_1303, 0x0004_1325];
+    (!matches!(state, QUEUED | RUNNING) && !not_yet.contains(&last_result)).then_some(last_result)
+}
+
+/// The engine file of another voice's COM class (`InprocServer32`) when it names one by its full path on a drive:
+/// whether that is there says whether the voice can still speak (`Test-VoiceEngine`). `None` when it cannot tell (a
+/// bare name Windows looks up).
+pub fn engine_file(inproc_server: &str) -> Option<&str> {
+    let file = inproc_server.trim_matches(['"', ' ']);
+    let drive = file.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && file.get(1..3) == Some(r":\");
+    drive.then_some(file)
+}
+
+/// Whether a text is a COM class id (`{8-4-4-4-12}`).
+pub fn is_clsid(text: &str) -> bool {
+    let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
+    text.strip_prefix('{')
+        .and_then(|t| t.strip_suffix('}'))
+        .is_some_and(|t| {
+            let parts: Vec<&str> = t.split('-').collect();
+            parts.len() == 5 && parts.iter().zip([8, 4, 4, 4, 12]).all(|(p, n)| hex(p, n))
+        })
+}
+
+/// `Get-LostVoiceNote`: how to get the voicepack's own Kafka back when no copy of it is kept (`kept`: one that can still
+/// speak) though the voicepack is on this PC. Kits 0.12.3 to 0.13.4 lost the copy on an update. `voices`: every
+/// voice's token key, name and CLSID.
+pub fn lost_voice_note(token_key: &str, kept: bool, voices: &[(String, String, String)]) -> Option<&'static str> {
+    let theirs = |(key, name, clsid): &&(String, String, String)| {
+        let starts = |text: &str, with: &str| text.get(..with.len()).is_some_and(|t| t.eq_ignore_ascii_case(with));
+        (starts(key, "SpokenPlayers_") || starts(name, "Spoken Players "))
+            && !clsid.is_empty()
+            && !clsid.eq_ignore_ascii_case(super::names::CLSID)
+    };
+    (token_key == "SpokenPlayers_kafka" && !kept && voices.iter().any(|v| theirs(&v))).then_some(
+        "the voicepack's own Kafka is not on this PC any more (an earlier update could lose it). To have it back as the backup voice, run the voicepack's setup, then install Koaxia TTS again",
+    )
+}
+
+/// `Get-AddedEnginesNote`: what became of the voice engines the player added, for the end of the install (`None`:
+/// there are none). `left`: the ones that stayed in an earlier install folder, by path.
+pub fn engines_note(kept: &[String], off: &[String], left: &[String]) -> Option<String> {
+    let mut parts = Vec::new();
+    if !kept.is_empty() {
+        parts.push(format!("kept {}", kept.join(", ")));
+    }
+    if !off.is_empty() {
+        parts.push(format!(
+            "kept but turned off: {} (to use it, look through its files, then rename engine.json.off in it to engine.json)",
+            off.join(", ")
+        ));
+    }
+    if !left.is_empty() {
+        parts.push(format!("not moved: {} (the log says why)", left.join(", ")));
+    }
+    (!parts.is_empty()).then(|| parts.join("; "))
+}
+
+/// Whether an `engine.json` names a file in the folder `from` (`Write-EnginesOldPathNote`): its weights, say, by a full
+/// path that no longer holds once the install has moved.
+pub fn names_folder(engine_json: &str, from: &str) -> bool {
+    let plain = engine_json.replace(r"\\", r"\").replace('/', r"\").to_lowercase();
+    plain.contains(&format!(r"{}\", from.trim_end_matches('\\').to_lowercase()))
+}
+
+/// The free space an install needs on its disk, in GB, when the voice models are there already.
+pub const UPDATE_NEEDS_GB: u64 = 7;
+
+/// The free space an install needs on its disk, in GB (install.ps1's `$checkInstallDir`).
+pub fn install_needs_gb(has_models: bool) -> u64 {
+    if has_models { UPDATE_NEEDS_GB } else { 13 }
+}
+
+/// What the voice test waits for, `waited` seconds in, from the server's `/health`.
+pub fn waiting_for(health: Option<&serde_json::Value>, waited: u64) -> String {
+    let Some(h) = health else {
+        return format!("the TTS server does not answer yet ({waited} s)");
+    };
+    match h.get("state").and_then(serde_json::Value::as_str).unwrap_or("?") {
+        "loading" => format!(
+            "loading Kafka's voice, ready in {} ({waited} s)",
+            crate::health::eta_text(health)
+        ),
+        other => format!("the TTS server says {other} ({waited} s)"),
+    }
+}
+
+/// The last `n` lines of a program's output that say something (for the log, after it failed).
+pub fn last_lines(text: &str, n: usize) -> Vec<String> {
+    let lines: Vec<String> = text
+        .split(['\r', '\n'])
+        .map(|l| {
+            l.chars()
+                .filter(|c| !c.is_control())
+                .collect::<String>()
+                .trim()
+                .to_string()
+        })
+        .filter(|l| !l.is_empty())
+        .collect();
+    lines[lines.len().saturating_sub(n)..].to_vec()
+}
+
+/// The plain path of an open folder from what Windows says of its handle (`\\?\D:\K` is `D:\K`); `None` when it is on
+/// another computer (`\\?\UNC\...`), which then keeps the path it was given by.
+pub fn plain_place(opened: &str) -> Option<String> {
+    let plain = opened.strip_prefix(r"\\?\")?;
+    let drive = plain.get(1..3) == Some(r":\");
+    drive.then(|| plain.to_string())
+}
+
+/// Whether an open file or folder is where the path it was opened by says: `opened` is the path Windows gives for the
+/// open handle (`GetFinalPathNameByHandleW`: `\\?\C:\...`, `\\?\UNC\server\share\...`), which names where it
+/// really is, past every junction, link, mounted folder and substituted drive. Case and a trailing backslash aside,
+/// the two are the same only when nothing on the way was one.
+pub fn same_place(path: &str, opened: &str) -> bool {
+    let plain = |p: &str| {
+        let p = p.replace('/', "\\");
+        let p = match p.strip_prefix(r"\\?\UNC\") {
+            Some(share) => format!(r"\\{share}"),
+            None => p.strip_prefix(r"\\?\").map(str::to_string).unwrap_or(p),
+        };
+        p.trim_end_matches('\\').to_lowercase()
+    };
+    let path = plain(path);
+    !path.is_empty() && path == plain(opened)
+}
+
 /// The probe that finds a usable interpreter (`$PythonProbe`): its own path when it is 3.10 to 3.13.
 pub const PYTHON_PROBE: &str = "import sys; print(sys.executable if (3,10) <= sys.version_info[:2] <= (3,13) else '')";
 
@@ -875,6 +1108,255 @@ mod tests {
         assert_eq!(fallback_token(false, "", &[v("Ours", CLSID_T, "409")], CLSID_T), None);
     }
     const CLSID_T: &str = "{fb2427b7-6214-4ca4-8b52-aaf531bd0ae1}";
+
+    /// With ServerEngine rust the server is this exe too: it is no app that was open, nor one that started in the tray.
+    #[test]
+    fn what_a_process_of_the_exe_is() {
+        let exe = r#""C:\Program Files\Koaxia TTS\Koaxia TTS.exe""#;
+        for (args, want) in [
+            ("", Role::App),
+            (" --minimized", Role::App),
+            (
+                " --speak --voice \"Spoken Players Kafka\" --text \"the --server is up\"",
+                Role::App,
+            ),
+            (" --server --python x k.py", Role::Server),
+            (" --install --kit C:\\k", Role::Installer),
+            (" --uninstall", Role::Installer),
+            (" --install-step stop-app", Role::Installer),
+            (" --update --channel alpha --owner 12", Role::Updater),
+        ] {
+            assert_eq!(role(&format!("{exe}{args}")), want, "{args}");
+        }
+        assert_eq!(role(r"C:\k\true_kafka_tts.exe --server"), Role::Server);
+        assert_eq!(role(r"C:\k\true_kafka_tts.exe"), Role::App);
+        assert_eq!(role(""), Role::App);
+    }
+
+    #[test]
+    fn what_became_of_the_engines_added_by_hand() {
+        let v = |names: &[&str]| names.iter().map(|n| (*n).to_string()).collect::<Vec<_>>();
+        assert_eq!(engines_note(&[], &[], &[]), None);
+        assert_eq!(
+            engines_note(&v(&["linked", "sovits", "tone"]), &[], &[]).unwrap(),
+            "kept linked, sovits, tone"
+        );
+        let off = engines_note(&[], &v(&["mine"]), &[]).unwrap();
+        assert!(
+            off.starts_with("kept but turned off: mine (to use it, look through its files"),
+            "{off}"
+        );
+        let all = engines_note(&v(&["a"]), &v(&["b"]), &v(&[r"C:\Old\server\engines\c"])).unwrap();
+        assert!(all.contains("; not moved: C:\\Old\\server\\engines\\c"), "{all}");
+        let json = r#"{"id": "sovits", "weights": "C:\\Program Files\\KafkaTTS\\server\\engines\\sovits\\v2.ckpt"}"#;
+        assert!(names_folder(json, r"C:\Program Files\KafkaTTS"));
+        assert!(names_folder(
+            r#"{"weights": "c:/program files/kafkatts/x"}"#,
+            r"C:\Program Files\KafkaTTS\"
+        ));
+        assert!(!names_folder(
+            r#"{"weights": "weights/v2.ckpt"}"#,
+            r"C:\Program Files\KafkaTTS"
+        ));
+        assert!(!names_folder(json, r"C:\Program Files\Kafka"));
+    }
+
+    #[test]
+    fn another_engines_voice() {
+        assert!(is_clsid("{0c4a3a5e-52a1-4b1e-9d1c-6f7a5e1b2c30}") && is_clsid(crate::install::names::CLSID));
+        for bad in [
+            "",
+            "{}",
+            "0c4a3a5e-52a1-4b1e-9d1c-6f7a5e1b2c30",
+            r"{..\..\x}",
+            "{0c4a3a5e-52a1-4b1e-9d1c-6f7a5e1b2c3}",
+        ] {
+            assert!(!is_clsid(bad), "{bad}");
+        }
+        assert_eq!(engine_file(r#""C:\Voices\engine.dll" "#), Some(r"C:\Voices\engine.dll"));
+        assert_eq!(engine_file("sapi.dll"), None);
+        assert_eq!(engine_file(""), None);
+        let voice = |key: &str, name: &str, clsid: &str| (key.to_string(), name.to_string(), clsid.to_string());
+        let orc = voice(
+            "SpokenPlayers_orc_male",
+            "Spoken Players Orc",
+            "{0c4a3a5e-52a1-4b1e-9d1c-6f7a5e1b2c30}",
+        );
+        let ours = voice(
+            "SpokenPlayers_kafka",
+            "Spoken Players Kafka",
+            crate::install::names::CLSID,
+        );
+        let zira = voice(
+            "TTS_MS_EN-US_ZIRA_11.0",
+            "Microsoft Zira",
+            "{C64501F6-E6E6-451f-A150-25D0839BC510}",
+        );
+        let note = |key: &str, kept: bool, voices: &[(String, String, String)]| lost_voice_note(key, kept, voices);
+        assert!(
+            note("SpokenPlayers_kafka", false, &[ours.clone(), orc.clone()])
+                .unwrap()
+                .contains("voicepack's setup")
+        );
+        assert_eq!(
+            note("SpokenPlayers_kafka", true, std::slice::from_ref(&orc)),
+            None,
+            "a copy is kept"
+        );
+        assert_eq!(
+            note("KafkaTTS_Mine", false, &[orc]),
+            None,
+            "a voice by a name of its own"
+        );
+        assert_eq!(
+            note("SpokenPlayers_kafka", false, &[ours, zira]),
+            None,
+            "no voicepack here"
+        );
+    }
+
+    #[test]
+    fn no_card_from_nvidia_smi() {
+        let cards = |names: &[&str]| names.iter().map(|n| (*n).to_string()).collect::<Vec<_>>();
+        let gone = no_gpu_line(&cards(&["AMD Radeon RX 7800 XT", "Microsoft Basic Render Driver"])).unwrap_err();
+        assert!(gone.contains("No NVIDIA graphics card found (AMD Radeon RX 7800 XT"));
+        let broken = no_gpu_line(&cards(&["NVIDIA GeForce RTX 3060"])).unwrap();
+        assert!(broken.contains("driver") && broken.contains("RTX 3060"));
+        assert!(no_gpu_line(&[]).is_err());
+    }
+
+    #[test]
+    fn a_server_that_starts_its_worker_again_has_not_given_up() {
+        use serde_json::json;
+        let again = "the model worker stopped (exit code 1); starting it again in 5 s";
+        assert!(!gave_up(
+            &json!({"state": "error", "error": again, "worker": {"starts": 1}})
+        ));
+        assert!(!gave_up(
+            &json!({"state": "error", "error": "no memory; trying again at 14:02"})
+        ));
+        assert!(gave_up(
+            &json!({"state": "error", "error": again, "worker": {"starts": 3}})
+        ));
+        assert!(gave_up(
+            &json!({"state": "error", "error": "the checkpoint is not a model"})
+        ));
+        assert!(gave_up(&json!({"state": "error"})));
+    }
+
+    /// The voice test can wait ten minutes for the model: the window says every 15 s what it waits for.
+    #[test]
+    fn what_the_voice_test_waits_for() {
+        use serde_json::json;
+        let at = |h: serde_json::Value, s| waiting_for(Some(&h), s);
+        assert_eq!(waiting_for(None, 30), "the TTS server does not answer yet (30 s)");
+        assert_eq!(
+            at(json!({"state": "loading", "loading_s": 31, "last_load_s": 96}), 40),
+            "loading Kafka's voice, ready in about 1 minute (40 s)"
+        );
+        assert_eq!(
+            at(json!({"state": "loading", "loading_s": 31}), 75),
+            "loading Kafka's voice, ready in a few minutes (75 s)"
+        );
+        assert_eq!(
+            at(json!({"state": "stopping"}), 5),
+            "the TTS server says stopping (5 s)"
+        );
+    }
+
+    #[test]
+    fn who_spoke_the_test_line() {
+        let health = |qwen: u64, piper: u64| serde_json::json!({ "lines_by_voice": { "qwen": qwen, "piper": piper } });
+        let (none, kafka, piper) = (health(3, 1), health(4, 1), health(3, 2));
+        assert_eq!(who_spoke(Some(&none), Some(&kafka)), Spoke::Kafka);
+        assert_eq!(who_spoke(Some(&none), Some(&piper)), Spoke::Piper);
+        assert_eq!(
+            who_spoke(Some(&none), Some(&none)),
+            Spoke::NotTheServer,
+            "the server said no line"
+        );
+        assert_eq!(who_spoke(Some(&none), None), Spoke::Unknown, "it did not answer");
+        let old = serde_json::json!({ "state": "ready" });
+        assert_eq!(
+            who_spoke(Some(&old), Some(&old)),
+            Spoke::Kafka,
+            "a server that does not count"
+        );
+    }
+
+    #[test]
+    fn a_setup_is_its_publishers_only_under_a_root_the_whole_pc_trusts() {
+        const WANTED: &str = "Microsoft Corporation";
+        let problem = |signer| publisher_problem(signer, "NotSigned", WANTED).unwrap_or_default();
+        assert_eq!(problem(Some((WANTED, true))), "");
+        assert!(problem(Some((WANTED, false))).contains("only this Windows account trusts"));
+        assert!(problem(Some(("Microsoft Corporation, Inc", true))).contains("by Microsoft Corporation, Inc"));
+        assert!(problem(Some(("", true))).contains("not signed by Microsoft Corporation"));
+        assert!(problem(None).contains("NotSigned"));
+    }
+
+    #[test]
+    fn a_task_that_has_not_started_yet_has_not_ended() {
+        const READY: i32 = 3;
+        for (state, result) in [
+            (READY, 267_011),
+            (READY, 267_009),
+            (READY, 267_045),
+            (2, 0),
+            (4, 0),
+            (4, 267_009),
+        ] {
+            assert_eq!(task_ended(state, result), None, "{state} {result}");
+        }
+        assert_eq!(task_ended(READY, 0), Some(0));
+        assert_eq!(task_ended(READY, 11), Some(11));
+        assert_eq!(task_ended(READY, -2_147_024_894), Some(-2_147_024_894));
+    }
+
+    #[test]
+    fn room_for_the_install_itself() {
+        assert_eq!(install_needs_gb(true), UPDATE_NEEDS_GB);
+        assert_eq!((install_needs_gb(true), install_needs_gb(false)), (7, 13));
+    }
+
+    #[test]
+    fn the_end_of_what_a_program_said() {
+        let said = "one\r\n\r\n  two  \n\u{1b}[31mthree\rfour\n\n";
+        assert_eq!(last_lines(said, 2), vec!["[31mthree".to_string(), "four".to_string()]);
+        assert_eq!(last_lines(said, 9).len(), 4);
+        assert_eq!(last_lines("", 3), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_kit_behind_a_junction_is_read_from_where_it_is() {
+        assert_eq!(plain_place(r"\\?\D:\KafkaKit\kit").as_deref(), Some(r"D:\KafkaKit\kit"));
+        assert_eq!(plain_place(r"\\?\UNC\nas\share\kit"), None);
+        assert_eq!(plain_place(r"\\?\Volume{0}\kit"), None);
+        assert_eq!(plain_place(r"D:\kit"), None);
+        assert_eq!(plain_place(""), None);
+    }
+
+    /// `GetFinalPathNameByHandleW`'s answer beside the path that was opened: any difference is a link on the way.
+    #[test]
+    fn an_open_file_is_where_its_path_says_or_not() {
+        let p = r"C:\Users\Public\AppData\Local\KafkaTTS\app-quit.flag";
+        assert!(same_place(p, &format!(r"\\?\{p}")));
+        assert!(same_place(p, p));
+        assert!(same_place(&p.to_uppercase(), &format!(r"\\?\{p}")));
+        assert!(same_place(r"C:\K\", r"\\?\C:\K"));
+        assert!(same_place(r"C:\", r"\\?\C:\"));
+        assert!(same_place(
+            r"\\nas\home\Desktop\a.lnk",
+            r"\\?\UNC\nas\home\Desktop\a.lnk"
+        ));
+        assert!(same_place("C:/K/a", r"\\?\C:\K\a"));
+        // Reached through a junction, a mounted folder or another drive letter
+        assert!(!same_place(p, r"\\?\C:\Windows\System32\app-quit.flag"));
+        assert!(!same_place(r"X:\K\a", r"\\?\C:\K\a"));
+        assert!(!same_place(r"C:\K\a", r"\\?\UNC\nas\K\a"));
+        assert!(!same_place(r"C:\K\a", r"\\?\C:\K\ab"));
+        assert!(!same_place("", ""));
+    }
 
     #[test]
     fn small_parsers() {

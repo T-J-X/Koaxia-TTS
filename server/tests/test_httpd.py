@@ -1,10 +1,15 @@
 """The HTTP protocol end to end, with the stub backend on a real socket."""
 
+import http.client
 import json
+import os
 import socket
 import struct
+import subprocess
+import sys
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -433,6 +438,18 @@ def test_after_failed_tries_a_fresh_server_waits_before_loading(serve, monkeypat
     assert backend.state == "ready" and not record.exists()
 
 
+@pytest.mark.parametrize("tries, said", [(1, "1 earlier try did not load"), (2, "2 earlier tries did not load")])
+def test_the_wait_says_how_many_tries_failed_and_where_to_read_why(serve, monkeypatch, tmp_path, tries, said):
+    # The app, Kafka Doctor and the voice test show these words; this process writes its errors to qwen.log.
+    record = tmp_path / "restarts.txt"
+    record.write_text(f"{tries} {time.time():.0f}\n")
+    monkeypatch.setattr(httpd, "FIRST_RETRY_WAIT_S", 30.0)
+    _, service = serve(StubBackend(speed=50.0), restarts_file=record)
+    service.start_loading()
+    error = service.health()["error"]
+    assert error.startswith(said) and "see qwen.log" in error
+
+
 def test_a_load_that_failed_before_the_service_also_ends_it(serve, monkeypatch):
     class Failing(StubBackend):
         def load(self):
@@ -650,3 +667,87 @@ def test_phrase_cache_persists_to_disk_and_respects_fingerprint(tmp_path):
     # Different model/ref fingerprint misses cleanly (never serves stale voice audio).
     c3 = PhraseCache(max_bytes=1024 * 1024, disk_dir=cache_dir, fingerprint="modelB|ref2")
     assert c3.get(("good game everyone", 0)) is None
+
+
+ROUTES = (("GET", "/health", None), ("GET", "/voice-settings", None), ("GET", "/nothing", None),
+          ("POST", "/voice-settings", {"seed": 7}), ("POST", "/unload", {}), ("POST", "/speak", {"text": "Hello."}))
+
+
+def ask_with_key(port, method, path, body=None, key=None):
+    headers = {} if key is None else {httpd.KEY_HEADER: key}
+    data = None if body is None else json.dumps(body)
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        conn.request(method, path, body=data, headers=headers)
+        reply = conn.getresponse()
+        return reply.status, reply.read()
+    finally:
+        conn.close()
+
+
+def test_a_worker_with_a_key_answers_only_its_supervisor(tmp_path):
+    """Pipe mode (Transport pipe): any account on the PC can reach the worker's port, so the Rust supervisor gives it a
+    key. Without the key nothing is answered, said, changed or unloaded."""
+    backend = StubBackend(speed=50)
+    service = Service(backend, LexiconFile(None), state_dir=tmp_path, seed=1234)
+    server = make_server(service, "127.0.0.1", 0, key="k" * 32)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    port = server.server_address[1]
+    service.start_loading()
+    wait_ready(backend)
+    try:
+        for key in (None, "", "k" * 31, "k" * 33, "\u00e9" * 32):
+            for method, path, body in ROUTES:
+                status, answer = ask_with_key(port, method, path, body, key)
+                assert status == 403, (key, method, path)
+                assert b"health" not in answer and b"seed" not in answer
+        assert service.seed == 1234 and backend.state == "ready" and service.lines == 0
+        got = [ask_with_key(port, method, path, body, "k" * 32)[0] for method, path, body in ROUTES[:4]]
+        assert got == [200, 200, 404, 200] and service.seed == 7
+        status, answer = ask_with_key(port, "POST", "/speak", {"text": "Hello."}, "k" * 32)
+        assert status == 200 and answer.endswith(struct.pack("<I", 0)) and len(answer) > 1000
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_what_the_worker_starts_does_not_get_the_key(tmp_path, monkeypatch):
+    import kafka_server
+    seen = {}
+
+    def no_port(service, host, port, key=None):
+        seen.update(key=key, env=os.environ.get(httpd.WORKER_KEY_ENV))
+        raise OSError("not in this test")
+
+    monkeypatch.setenv(httpd.WORKER_KEY_ENV, "secret-of-this-start")
+    monkeypatch.setattr(httpd, "make_server", no_port)
+    assert kafka_server.main(["--worker", "--stub", "--log", str(tmp_path / "qwen.log")]) == 2
+    assert seen == {"key": "secret-of-this-start", "env": None}
+
+
+def test_the_key_comes_from_the_environment_and_is_not_logged(tmp_path):
+    """kafka_server.py --worker as the Rust supervisor starts it: the key is in its environment (no other account can
+    read that), not on its command line."""
+    script = Path(httpd.__file__).resolve().parent.parent / "kafka_server.py"
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    env = dict(os.environ, KAFKA_TTS_WORKER_KEY="secret-of-this-start", LOCALAPPDATA=str(tmp_path))
+    proc = subprocess.Popen([sys.executable, str(script), "--worker", "--stub", "--port", str(port),
+                             "--log", str(tmp_path / "qwen.log")], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        until = time.monotonic() + 20
+        while True:
+            try:
+                assert ask_with_key(port, "GET", "/health")[0] == 403
+                break
+            except OSError:
+                assert time.monotonic() < until and proc.poll() is None, "the worker did not listen"
+                time.sleep(0.1)
+        assert ask_with_key(port, "GET", "/health", key="secret-of-this-start")[0] == 200
+    finally:
+        proc.kill()
+        proc.wait()
+    assert "secret-of-this-start" not in (tmp_path / "qwen.log").read_text(encoding="utf-8")

@@ -17,4 +17,6 @@ mod exports;
 #[cfg(windows)]
 mod fallback;
 #[cfg(windows)]
+mod owner;
+#[cfg(windows)]
 mod pipe;

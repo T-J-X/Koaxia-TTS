@@ -3,7 +3,9 @@
 //! facts the Windows side reads (`win::install::fs`). Paths are Windows paths as text and compare without
 //! regard to case.
 
-use super::names::{INSTALL_DIR_NAME, KEPT_FOLDERS, LEGACY_INSTALL_DIR_NAME};
+use std::path::{Path, PathBuf};
+
+use super::names::{BRIDGE, INSTALL_DIR_NAME, KEPT_FOLDERS, LEGACY_INSTALL_DIR_NAME};
 
 /// A path without a trailing backslash (a drive's root keeps its own: `C:\`).
 pub fn trim_dir(path: &str) -> String {
@@ -108,17 +110,32 @@ pub fn earlier_folders(target: &str, registered: Option<&str>, program_files: &s
     out
 }
 
+/// The earlier folders without any that holds the unpacked kit or is inside it (install.ps1's `$moveFrom`).
+pub fn without_kit(earlier: Vec<String>, kit: &str) -> Vec<String> {
+    earlier
+        .into_iter()
+        .filter(|e| !is_within(kit, e) && !is_within(e, kit))
+        .collect()
+}
+
 /// What the installer knows about a folder before it may install into it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FolderFacts {
     /// The folder or a folder on the way to it is a junction or link (or could not be read).
     pub link_on_way: bool,
+    /// In Program Files, with its permissions: one there that was opened to users (some games do that to theirs) is a folder
+    /// like any other.
     pub in_program_files: bool,
+    /// It is the folder an earlier kit installed into (HKLM `InstallDir`, which only an administrator writes) or the usual
+    /// one, not one that is only named on the command line.
+    pub known: bool,
+    /// On another computer, which says itself who owns what.
+    pub remote: bool,
     /// `NTFS`, `ReFS`, `FAT32`, `exFAT`... (empty when unknown).
     pub drive_format: String,
     pub is_file: bool,
     pub exists: bool,
-    /// Owned by Administrators, SYSTEM, TrustedInstaller or the account running the installer.
+    /// Owned by Administrators, SYSTEM or TrustedInstaller (`sys::admin_owned`).
     pub admin_owned: bool,
     /// The kit's own files are in it (`kafka_sapi.dll`, `kit-version.txt`, `server\kafka_server.py`,
     /// `install\install.ps1`).
@@ -133,7 +150,22 @@ pub struct FolderFacts {
     pub open_parent: Option<String>,
 }
 
+/// The registered install folder when its disk is still there (`disk_there` gets the drive's root, `D:\`): an earlier
+/// kit's folder on a disk that was replaced or unplugged is no place to install into, nor one to move from.
+pub fn registered_here(registered: Option<&str>, disk_there: impl Fn(&str) -> bool) -> Option<&str> {
+    registered.filter(|r| {
+        let root = path_root(r);
+        !root.is_empty() && disk_there(&root)
+    })
+}
+
 /// `Get-InstallFolderProblem`: why the installer must not install into `full` ('' when it may), from its facts.
+///
+/// The folder an earlier kit registered, and the usual one, are taken where they are, as install.ps1 takes them: with a
+/// folder above that the player could rename (also `C:\Program Files` itself, once they made it theirs), or made by the
+/// player's own account. The installer holds it in place while it works in it, gives it Program Files' permissions first,
+/// and keeps no code it finds there (`steps::protect_install_folder`). One that is only named on the command line gets none
+/// of that: any program can start the installer with it.
 pub fn install_folder_problem(full: &str, f: &FolderFacts) -> Option<String> {
     let full = trim_dir(full);
     if is_drive_root(&full) {
@@ -144,20 +176,23 @@ pub fn install_folder_problem(full: &str, f: &FolderFacts) -> Option<String> {
     if f.link_on_way {
         return Some("is, or is inside, a link to another folder: choose another folder".into());
     }
+    // The deferred item of PR #57: a folder above it that its user could rename would let them put a link in its
+    // place after these checks.
+    if let Some(parent) = f.open_parent.as_ref().filter(|_| !f.known) {
+        return Some(format!(
+            "is inside {parent}, which a user who is not an administrator can rename or replace: choose a folder in Program Files or one at a drive's root"
+        ));
+    }
     if f.in_program_files {
         return None;
+    }
+    if f.remote && !f.known {
+        return Some("is on another computer: choose a folder on this PC".into());
     }
     if !f.drive_format.is_empty() && !matches!(f.drive_format.as_str(), "NTFS" | "ReFS") {
         return Some(format!(
             "is on a {} drive, which keeps no permissions: choose a folder on an NTFS drive (Program Files is best)",
             f.drive_format
-        ));
-    }
-    // The deferred item of PR #57: a folder above it that its user could rename would let them put a link in its
-    // place after these checks.
-    if let Some(parent) = &f.open_parent {
-        return Some(format!(
-            "is inside {parent}, which a user who is not an administrator can rename or replace: choose a folder in Program Files or one at a drive's root"
         ));
     }
     if f.is_file {
@@ -166,10 +201,11 @@ pub fn install_folder_problem(full: &str, f: &FolderFacts) -> Option<String> {
     if !f.exists {
         return None;
     }
-    if !f.admin_owned {
+    if !f.admin_owned && !(f.known && f.kit_marks) {
         return Some("was made by another account, which could change what runs from it: choose a new folder (Program Files is best)".into());
     }
-    if !f.kit_marks && f.has_entries {
+    // (nobody else could have put anything into a locked one: an uninstall left it, with a file that was in use)
+    if !f.kit_marks && f.has_entries && !(f.known && f.admin_only_acl) {
         return Some(format!(
             r"has other things in it: choose a new or empty folder (for example {full}\{INSTALL_DIR_NAME})"
         ));
@@ -232,6 +268,25 @@ pub fn parent_is_safe(owner_sid: &str, aces: &[Ace], is_root: bool) -> bool {
     })
 }
 
+/// Whether only administrators, SYSTEM and TrustedInstaller may change a file or folder: it is owned by one of them (an
+/// owner may always change the permissions) and no one else has a right that changes it.
+pub fn admins_only_write(owner_sid: &str, aces: &[Ace]) -> bool {
+    TRUSTED_SIDS.contains(&owner_sid)
+        && !aces
+            .iter()
+            .any(|a| a.applies_here && a.mask & WRITE_RIGHTS != 0 && !TRUSTED_SIDS.contains(&a.sid.as_str()))
+}
+
+/// Whether only administrators, SYSTEM and TrustedInstaller may put a file into a folder. (Into a drive's root others often
+/// may put folders, which is not that.)
+pub fn admins_only_add_files(owner_sid: &str, aces: &[Ace]) -> bool {
+    const ADD_FILE: u32 = 0x0002 | 0x0004_0000 | 0x0008_0000 | 0x4000_0000 | 0x1000_0000;
+    TRUSTED_SIDS.contains(&owner_sid)
+        && !aces
+            .iter()
+            .any(|a| a.applies_here && a.mask & ADD_FILE != 0 && !TRUSTED_SIDS.contains(&a.sid.as_str()))
+}
+
 /// `Test-AdminOnlyAcl` from facts: protected from inheritance, owned by Administrators, and nobody but
 /// Administrators and SYSTEM may change anything in it.
 pub fn admin_only(protected: bool, owner_sid: &str, aces: &[Ace]) -> bool {
@@ -245,6 +300,9 @@ pub fn admin_only(protected: bool, owner_sid: &str, aces: &[Ace]) -> bool {
 /// The permissions `New-AdminOnlyAcl` gives, as SDDL: owner Administrators, not inherited, SYSTEM and
 /// Administrators full control, Users read and run, inherited by what is inside.
 pub const ADMIN_ONLY_SDDL: &str = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)";
+/// What a folder and a file in it then have from it.
+pub const INHERITED_FOLDER_SDDL: &str = "O:BAD:ARAI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;0x1200a9;;;BU)";
+pub const INHERITED_FILE_SDDL: &str = "O:BAD:ARAI(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;0x1200a9;;;BU)";
 
 /// The Koaxia rename's migration (`Move-EarlierKitFolder`): what an earlier kit's folder holds that is kept, in the
 /// order it moves (`$KitKeptItems`): the voice models, Piper, the reference clips, the kit's Python and venv, the
@@ -253,6 +311,24 @@ pub fn kept_items() -> Vec<&'static str> {
     let mut v: Vec<&'static str> = KEPT_FOLDERS.to_vec();
     v.extend(["kafka_sapi.dll", r"server\lexicon.txt", r"server\lexicon.default.txt"]);
     v
+}
+
+/// Voice engines added by hand (docs/ADD_AN_ENGINE.md), in an install: the player's, never the kit's. No installer has
+/// put one there, so an update keeps the folder whole and looks at nothing in it.
+pub const ENGINES: &str = r"server\engines";
+/// What makes a folder in it an engine: without this file both supervisors pass the folder by.
+pub const ENGINE_FILE: &str = "engine.json";
+
+/// The name `engine.json` gets to turn an engine off: the first of `engine.json.off`, `engine.json.off2`... that is
+/// not `taken`.
+pub fn engine_off_name(taken: impl Fn(&str) -> bool) -> String {
+    (1..)
+        .map(|n| match n {
+            1 => format!("{ENGINE_FILE}.off"),
+            n => format!("{ENGINE_FILE}.off{n}"),
+        })
+        .find(|name| !taken(name))
+        .unwrap_or_default()
 }
 
 /// The folders and files an install of the kit holds (`$KitFolderNames`, `$KitFileNames`, `$KitFileExtensions`):
@@ -295,6 +371,106 @@ pub fn foreign_entries(entries: &[(String, bool)]) -> Vec<String> {
         .collect()
 }
 
+/// The Piper voice and the reference clips every kit brings.
+const THE_KITS_OWN: [&str; 6] = [
+    "en_us-kafka-medium.onnx",
+    "en_us-kafka-medium.onnx.json",
+    "kafka_ref_clean.wav",
+    "kafka_ref_clean.txt",
+    "kafka_ref_short.wav",
+    "kafka_ref_short.txt",
+];
+
+/// Whether two files hold the same, compared to their ends: a copy that was cut short has the whole size already.
+pub fn same_file(one: &Path, other: &Path) -> bool {
+    use std::io::Read as _;
+    let open = |path: &Path| -> Option<(std::fs::File, u64)> {
+        let file = std::fs::File::open(path).ok()?;
+        let meta = file.metadata().ok()?;
+        meta.is_file().then_some((file, meta.len()))
+    };
+    let (Some((mut a, size)), Some((mut b, other_size))) = (open(one), open(other)) else {
+        return false;
+    };
+    let (mut left, mut right) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
+    let mut at = 0;
+    while size == other_size && at < size {
+        let n = usize::try_from(size - at).unwrap_or(usize::MAX).min(left.len());
+        if a.read_exact(&mut left[..n]).is_err() || b.read_exact(&mut right[..n]).is_err() || left[..n] != right[..n] {
+            return false;
+        }
+        at += n as u64;
+    }
+    size == other_size
+}
+
+/// `Get-LostWith`: the first file or link in the folder `old` that `new`, the same folder of this install, does not have
+/// by that path, or has with something else in it (a copy that stopped part way): it would be lost with `old`. A folder that cannot
+/// be read counts too. The kit's own Piper voice and reference clips do not: every kit brings them.
+pub fn lost_with(old: &Path, new: &Path, is_link: &impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    let mut todo = vec![(old.to_path_buf(), new.to_path_buf())];
+    while let Some((folder, here)) = todo.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            return Some(folder);
+        };
+        for entry in entries {
+            let Ok(entry) = entry else { return Some(folder) };
+            let (path, there) = (entry.path(), here.join(entry.file_name()));
+            let link = is_link(&path);
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                return Some(path);
+            };
+            if meta.is_dir() && !link {
+                todo.push((path, there));
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            if folder == *old && THE_KITS_OWN.contains(&name.as_str()) {
+                continue;
+            }
+            match std::fs::symlink_metadata(&there) {
+                Ok(same) if link || (!same.is_dir() && same_file(&path, &there)) => {}
+                _ => return Some(path),
+            }
+        }
+    }
+    None
+}
+
+/// `Test-LexiconLost`: the lexicon in the old folder has edits that would be lost with it: it is not the one in the new
+/// folder, nor the unedited one of either kit.
+pub fn lexicon_lost(from: &Path, to: &Path) -> bool {
+    let read = |dir: &Path, name: &str| std::fs::read(dir.join("server").join(name)).ok();
+    let (yours, default) = ("lexicon.txt", "lexicon.default.txt");
+    let old = read(from, yours);
+    old.is_some() && ![read(from, default), read(to, yours), read(to, default)].contains(&old)
+}
+
+/// What runs by itself, or is loaded by what runs (`$CodeExtensions`).
+const CODE_EXTENSIONS: [&str; 20] = [
+    "exe", "dll", "com", "scr", "ps1", "psm1", "psd1", "ps1xml", "cmd", "bat", "vbs", "js", "wsf", "hta", "lnk", "py",
+    "pyw", "pyc", "pyd", "pth",
+];
+
+/// What tells a Python where its code is, when it is beside its exe or one folder above it. In an install folder that is
+/// above the kit's Python, and no kit puts one there.
+pub const PYTHON_HOME_FILE: &str = "pyvenv.cfg";
+
+/// A file beside the app that goes when anyone could change the folder until now: code, whatever its name (the kit's own
+/// is copied again). Not the bridge DLL: it is WoW's voice until the new one is in its place.
+pub fn open_code(name: &str) -> bool {
+    let extension = name.rsplit_once('.').map(|(_, x)| x.to_ascii_lowercase());
+    let code = extension.is_some_and(|x| CODE_EXTENSIONS.contains(&x.as_str()));
+    (code && !name.eq_ignore_ascii_case(BRIDGE)) || name.eq_ignore_ascii_case(PYTHON_HOME_FILE)
+}
+
+/// What is the player's in `server\`: all else in it is the kit's code, or somebody's beside it.
+pub fn kept_in_server(name: &str) -> bool {
+    ["lexicon.txt", "lexicon.default.txt", "engines"]
+        .iter()
+        .any(|kept| name.eq_ignore_ascii_case(kept))
+}
+
 /// Whether the whole earlier folder may be renamed into the new one: the new one is not there, the old one is
 /// trusted (in Program Files and owned by administrators, or admin-only), and both are in Program Files on one
 /// drive. Else what is kept moves item by item.
@@ -307,11 +483,6 @@ pub fn whole_move_allowed(
     to: &str,
 ) -> bool {
     !to_exists && trusted && from_in_pf && to_in_pf && path_root(from).eq_ignore_ascii_case(&path_root(to))
-}
-
-/// Code (the venv, the kit's Python) moves only from a trusted folder; from any other it is made again.
-pub fn may_move_item(item: &str, trusted: bool) -> bool {
-    trusted || !(item.eq_ignore_ascii_case("venv") || item.eq_ignore_ascii_case("python"))
 }
 
 /// What is left of the earlier folder goes only when everything that should move did and nothing in it is the
@@ -397,6 +568,28 @@ mod tests {
         assert!(earlier_folders(r"C:\Program Files\KafkaTTS\sub", None, PF).is_empty());
     }
 
+    /// install.ps1's `$moveFrom`: moving or deleting the folder the kit runs from would take the kit away under the
+    /// installer.
+    #[test]
+    fn an_earlier_folder_that_holds_the_kit_is_left_alone() {
+        let all = || vec![r"C:\Program Files\KafkaTTS".to_string(), r"D:\K".to_string()];
+        assert_eq!(without_kit(all(), r"C:\Users\Public\kit"), all());
+        assert_eq!(
+            without_kit(all(), r"c:\program files\kafkatts\unzipped\KafkaTTS_0.14.0"),
+            vec![r"D:\K".to_string()]
+        );
+        assert_eq!(
+            without_kit(all(), r"D:\K\"),
+            vec![r"C:\Program Files\KafkaTTS".to_string()]
+        );
+        // The other way round: an old install inside the unpacked kit
+        assert_eq!(without_kit(vec![r"E:\kit\old".into()], r"E:\kit"), Vec::<String>::new());
+        assert_eq!(
+            without_kit(vec![r"E:\kit2".into()], r"E:\kit"),
+            vec![r"E:\kit2".to_string()]
+        );
+    }
+
     #[test]
     fn folder_problems_as_get_install_folder_problem() {
         let ok = FolderFacts {
@@ -479,6 +672,149 @@ mod tests {
         assert_eq!(install_folder_problem(r"D:\K", &locked), None);
     }
 
+    /// A folder an earlier kit installed into is updated where it is: install.ps1 took it with the player's own folder
+    /// above it, or as a folder they had made. What it holds is not believed; the installer locks it first.
+    #[test]
+    fn the_registered_install_folder_is_kept_where_the_player_put_it() {
+        let games = FolderFacts {
+            drive_format: "NTFS".into(),
+            known: true,
+            exists: true,
+            kit_marks: true,
+            has_entries: true,
+            admin_owned: true,
+            admin_only_acl: true,
+            open_parent: Some(r"D:\Games".into()),
+            ..Default::default()
+        };
+        let problem = |f: &FolderFacts| install_folder_problem(r"D:\Games\Koaxia TTS", f);
+        assert_eq!(problem(&games), None);
+        // Made with New folder in Explorer: the player's account owns it (kits before 0.13.0 left it so)
+        let theirs = FolderFacts {
+            admin_owned: false,
+            admin_only_acl: false,
+            ..games.clone()
+        };
+        assert_eq!(problem(&theirs), None);
+        // Deleted since: it is made again there
+        let gone = FolderFacts {
+            exists: false,
+            kit_marks: false,
+            has_entries: false,
+            ..games.clone()
+        };
+        assert_eq!(problem(&gone), None);
+        // The same folder, only named on a command line: any program can start the installer with one
+        for f in [&games, &theirs, &gone] {
+            let given = FolderFacts {
+                known: false,
+                ..f.clone()
+            };
+            assert!(problem(&given).unwrap().contains("rename or replace"));
+        }
+        // Registered or not, what is not the kit's is not taken over, and links are not followed
+        let other = FolderFacts {
+            kit_marks: false,
+            ..theirs.clone()
+        };
+        assert!(problem(&other).unwrap().contains("another account"));
+        let full = FolderFacts {
+            admin_owned: true,
+            ..other.clone()
+        };
+        assert!(problem(&full).unwrap().contains("other things"));
+        // Locked: what an uninstall could not take away is no stranger's
+        let left = FolderFacts {
+            admin_only_acl: true,
+            ..full.clone()
+        };
+        assert_eq!(problem(&left), None);
+        assert!(
+            problem(&FolderFacts {
+                known: false,
+                open_parent: None,
+                ..left
+            })
+            .unwrap()
+            .contains("other things")
+        );
+        let links = FolderFacts {
+            links_inside: vec![r"D:\Games\Koaxia TTS\models".into()],
+            ..theirs.clone()
+        };
+        assert!(problem(&links).unwrap().contains("links"));
+        let link = FolderFacts {
+            link_on_way: true,
+            ..games.clone()
+        };
+        assert!(problem(&link).unwrap().contains("link"));
+    }
+
+    /// A folder in Program Files is only as safe as what is above it: some games let every user change theirs.
+    #[test]
+    fn a_new_folder_inside_a_game_that_users_can_change_is_refused() {
+        let game = FolderFacts {
+            in_program_files: true,
+            open_parent: Some(r"C:\Program Files (x86)\Game".into()),
+            ..Default::default()
+        };
+        let problem = |f: &FolderFacts| install_folder_problem(r"C:\Program Files (x86)\Game\K", f);
+        assert!(problem(&game).unwrap().contains("rename or replace"));
+        let registered = FolderFacts { known: true, ..game };
+        assert_eq!(problem(&registered), None);
+        // The usual folder, when the player has made Program Files itself theirs: there is no better place
+        let theirs = FolderFacts {
+            in_program_files: true,
+            known: true,
+            open_parent: Some(r"C:\Program Files".into()),
+            ..Default::default()
+        };
+        assert_eq!(install_folder_problem(r"C:\Program Files\Koaxia TTS", &theirs), None);
+        // Right in Program Files, where only an administrator makes one: whoever owns it now, it is locked first
+        let odd = FolderFacts {
+            in_program_files: true,
+            exists: true,
+            has_entries: true,
+            ..Default::default()
+        };
+        assert_eq!(install_folder_problem(r"C:\Program Files\Koaxia TTS", &odd), None);
+    }
+
+    #[test]
+    fn a_new_folder_on_another_computer_is_refused() {
+        let share = FolderFacts {
+            drive_format: "NTFS".into(),
+            remote: true,
+            ..Default::default()
+        };
+        assert!(
+            install_folder_problem(r"\\nas\games\K", &share)
+                .unwrap()
+                .contains("another computer")
+        );
+    }
+
+    /// The disk an earlier kit was on can be gone (replaced, unplugged, another letter): the kit goes to its usual place.
+    #[test]
+    fn a_registered_folder_on_a_disk_that_is_gone_is_forgotten() {
+        let there = |root: &str| root.eq_ignore_ascii_case(r"C:\");
+        assert_eq!(registered_here(Some(r"D:\Games\K"), there), None);
+        assert_eq!(registered_here(Some(r"c:\K"), there), Some(r"c:\K"));
+        assert_eq!(registered_here(None, there), None);
+        assert_eq!(registered_here(Some("K"), there), None, "not a full path");
+    }
+
+    /// An engine other programs could change stays, turned off: both supervisors pass by a folder without engine.json.
+    #[test]
+    fn an_engine_is_turned_off_under_a_name_nothing_has() {
+        assert_eq!(engine_off_name(|_| false), "engine.json.off");
+        assert_eq!(engine_off_name(|n| n == "engine.json.off"), "engine.json.off2");
+        assert_eq!(
+            engine_off_name(|n| ["engine.json.off", "engine.json.off2"].contains(&n)),
+            "engine.json.off3"
+        );
+    }
+
     #[test]
     fn parents_a_user_could_rename_are_refused() {
         let ace = |sid: &str, mask: u32| Ace {
@@ -522,6 +858,60 @@ mod tests {
         assert!(!parent_is_safe("S-1-5-32-544", &[ace("S-1-1-0", 0x1f01ff)], true));
     }
 
+    /// What the installer runs as administrator, or the app starts as one.
+    #[test]
+    fn only_administrators_can_change_a_program() {
+        let ace = |sid: &str, mask: u32, applies_here: bool| Ace {
+            sid: sid.into(),
+            mask,
+            applies_here,
+        };
+        // C:\Program Files: users read and run, CREATOR OWNER's entry is only a template
+        let program_files = [
+            ace("S-1-5-32-544", 0x1f01ff, true),
+            ace("S-1-5-32-545", 0x1200a9, true),
+            ace("S-1-3-0", 0x1000_0000, false),
+        ];
+        assert!(admins_only_write("S-1-5-32-544", &program_files));
+        assert!(admins_only_write("S-1-5-18", &program_files));
+        // Owned by the player: they may give themselves any right
+        assert!(!admins_only_write("S-1-5-21-1-2-3-1001", &program_files));
+        // Users may write it, or replace what is in it
+        for mask in [0x0002, 0x0040, 0x0001_0000, 0x4000_0000] {
+            assert!(
+                !admins_only_write("S-1-5-32-544", &[ace("S-1-5-32-545", mask, true)]),
+                "{mask:#x}"
+            );
+        }
+    }
+
+    /// The folder above a Python: one more file there (`pyvenv.cfg`) decides what that Python loads.
+    #[test]
+    fn a_folder_others_can_add_files_to_is_told_from_one_they_can_add_folders_to() {
+        let ace = |sid: &str, mask: u32, applies_here: bool| Ace {
+            sid: sid.into(),
+            mask,
+            applies_here,
+        };
+        // C:\ as Windows makes it: users may add folders, and files only in those
+        let system = [
+            ace("S-1-5-32-544", 0x1f01ff, true),
+            ace("S-1-5-32-545", 0x1200a9, true),
+            ace("S-1-5-11", 0x0004, true),
+            ace("S-1-5-32-545", 0x0002, false),
+            ace("S-1-5-11", 0x1301bf, false),
+        ];
+        assert!(admins_only_add_files("S-1-5-18", &system));
+        assert!(!admins_only_add_files("S-1-5-21-1-2-3-1001", &system), "its owner may");
+        // Any other disk: signed-in users may change everything
+        for mask in [0x1301bf, 0x0002, 0x4000_0000, 0x1000_0000, 0x0004_0000] {
+            assert!(
+                !admins_only_add_files("S-1-5-32-544", &[ace("S-1-5-11", mask, true)]),
+                "{mask:#x}"
+            );
+        }
+    }
+
     #[test]
     fn admin_only_acl_as_test_admin_only_acl() {
         let ace = |sid: &str, mask: u32| Ace {
@@ -562,8 +952,6 @@ mod tests {
             !whole_move_allowed(false, true, true, false, from, r"D:\Koaxia"),
             "only into Program Files on one drive"
         );
-        assert!(may_move_item("models", false) && may_move_item("venv", true));
-        assert!(!may_move_item("venv", false) && !may_move_item("Python", false));
         assert!(kept_items().contains(&"kafka_sapi.dll") && kept_items().contains(&r"server\lexicon.txt"));
         let e = |n: &str, d: bool| (n.to_string(), d);
         let entries = [
@@ -600,5 +988,153 @@ mod tests {
         );
         assert_eq!(com_repoint(r"D:\Other\kafka_sapi.dll", from, to, true, true), None);
         assert!(kept_items().iter().all(|i| !i.is_empty()));
+    }
+
+    /// A folder of its own with these files in it (their path and text).
+    fn scratch(name: &str, files: &[(&str, &str)]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("kafka-folder-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (path, text) in files {
+            let file = dir.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        dir
+    }
+
+    /// `Get-LostWith`: a copy an earlier update left half done, or the player's own file, keeps the old folder.
+    #[test]
+    fn what_only_the_old_folder_has_is_named() {
+        let old = scratch(
+            "lost-old",
+            &[
+                ("model/config.json", "{}"),
+                ("model/sub/weights.bin", "all the weights"),
+                ("refs/kafka_ref_clean.wav", "the kit's"),
+                ("refs/KAFKA_REF_SHORT.txt", "the kit's"),
+                ("piper/en_US-kafka-medium.onnx.json", "the kit's"),
+            ],
+        );
+        let new = scratch(
+            "lost-new",
+            &[("model/config.json", "{}"), ("model/sub/weights.bin", "all the we")],
+        );
+        let lost = |rel: &str| lost_with(&old.join(rel), &new.join(rel), &|p| p.is_symlink());
+        assert_eq!(
+            lost("model"),
+            Some(old.join("model/sub/weights.bin")),
+            "cut short in the new folder"
+        );
+        std::fs::write(new.join("model/sub/weights.bin"), "all the we\0\0\0\0\0").unwrap();
+        assert_eq!(
+            lost("model"),
+            Some(old.join("model/sub/weights.bin")),
+            "cut short, but as large as it will be"
+        );
+        std::fs::write(new.join("model/sub/weights.bin"), "all the weights").unwrap();
+        assert_eq!(lost("model"), None);
+        std::fs::remove_file(new.join("model/config.json")).unwrap();
+        assert_eq!(lost("model"), Some(old.join("model/config.json")), "not there at all");
+        std::fs::create_dir(new.join("model/config.json")).unwrap();
+        assert_eq!(lost("model"), Some(old.join("model/config.json")), "a folder is not it");
+        // Every kit brings these; a clip of the player's beside them is theirs
+        std::fs::create_dir_all(new.join("refs")).unwrap();
+        assert_eq!((lost("refs"), lost("piper")), (None, None));
+        for mine in ["refs/my_clip.wav", "refs/kafka_ref_mine.wav"] {
+            std::fs::write(old.join(mine), "mine").unwrap();
+            assert_eq!(lost("refs"), Some(old.join(mine)));
+            std::fs::remove_file(old.join(mine)).unwrap();
+        }
+        assert_eq!(lost("gone"), Some(old.join("gone")), "what cannot be read counts");
+        #[cfg(unix)]
+        {
+            // A link is compared by its name, and never looked behind
+            std::os::unix::fs::symlink(old.join("model"), old.join("refs/link")).unwrap();
+            assert_eq!(lost("refs"), Some(old.join("refs/link")));
+            std::fs::create_dir(new.join("refs/link")).unwrap();
+            assert_eq!(lost("refs"), None);
+        }
+        for d in [old, new] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    /// Two copies are the same only by what is in them, over the edge of what is read at once too.
+    #[test]
+    fn a_file_is_compared_to_its_end() {
+        let dir = scratch("same", &[("a", "x"), ("empty", "")]);
+        let big = vec![7u8; (2 << 20) + 5];
+        let mut late = big.clone();
+        *late.last_mut().unwrap() = 8;
+        std::fs::write(dir.join("big"), &big).unwrap();
+        std::fs::write(dir.join("copy"), &big).unwrap();
+        std::fs::write(dir.join("late"), &late).unwrap();
+        let same = |one: &str, other: &str| same_file(&dir.join(one), &dir.join(other));
+        assert!(same("big", "copy") && same("empty", "empty"));
+        assert!(!same("big", "late") && !same("a", "empty") && !same("a", "gone") && !same("gone", "gone"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// `Test-LexiconLost`.
+    #[test]
+    fn lexicon_edits_only_the_old_folder_has_are_not_lost() {
+        let old = scratch(
+            "lexicon-old",
+            &[
+                ("server/lexicon.txt", "mine"),
+                ("server/lexicon.default.txt", "old kit"),
+            ],
+        );
+        let new = scratch(
+            "lexicon-new",
+            &[
+                ("server/lexicon.txt", "this kit"),
+                ("server/lexicon.default.txt", "this kit"),
+            ],
+        );
+        assert!(lexicon_lost(&old, &new));
+        std::fs::write(new.join("server/lexicon.txt"), "mine").unwrap();
+        assert!(!lexicon_lost(&old, &new), "the new folder has the same edits");
+        std::fs::write(new.join("server/lexicon.txt"), "other edits").unwrap();
+        assert!(lexicon_lost(&old, &new));
+        for unedited in ["old kit", "this kit"] {
+            std::fs::write(old.join("server/lexicon.txt"), unedited).unwrap();
+            assert!(!lexicon_lost(&old, &new), "{unedited}");
+        }
+        std::fs::remove_file(old.join("server/lexicon.txt")).unwrap();
+        assert!(!lexicon_lost(&old, &new), "there is none");
+        for d in [old, new] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    #[test]
+    fn code_in_a_folder_anyone_could_change_goes_whatever_its_name() {
+        for goes in [
+            "Koaxia TTS.exe",
+            "version.dll",
+            "VERSION.DLL",
+            "doctor.ps1",
+            "a.b.pyc",
+            "kafka_sapi.new.dll",
+            "python312._pth.pth",
+            "pyvenv.cfg",
+        ] {
+            assert!(open_code(goes), "{goes}");
+        }
+        for stays in [
+            "kafka_sapi.dll",
+            "KAFKA_SAPI.DLL",
+            "kit-version.txt",
+            "tutorial.html",
+            "dll",
+            "notes.txt",
+        ] {
+            assert!(!open_code(stays), "{stays}");
+        }
+        for stays in ["lexicon.txt", "Lexicon.Default.txt", "engines"] {
+            assert!(kept_in_server(stays), "{stays}");
+        }
+        assert!(!kept_in_server("argparse.py") && !kept_in_server("kafkatts"));
     }
 }

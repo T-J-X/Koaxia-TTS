@@ -14,21 +14,52 @@ use std::time::{Duration, Instant};
 pub enum Transport {
     /// HTTP on the port, as before R2; no pipe is looked for.
     Http,
-    /// The pipe only: without it the line goes to the fallback voice, never to the port.
+    /// The TTS server's pipe; without one, the port if the server there runs as this user, else the
+    /// fallback voice. Never a server of another account.
     Pipe,
 }
 
-/// The rule `transport()` in engine.rs applies to the chosen `Transport` and `ServerEngine` values
-/// (as `launch::transport` in the app): the pipe only for `pipe` with `rust`, any case, spaces
-/// around allowed; anything else, or nothing, HTTP.
-pub fn transport_for(transport: Option<&str>, engine: Option<&str>) -> Transport {
-    let pipe = transport.is_some_and(|v| v.trim().eq_ignore_ascii_case("pipe"));
-    let rust = engine.is_some_and(|v| v.trim().eq_ignore_ascii_case("rust"));
-    if pipe && rust { Transport::Pipe } else { Transport::Http }
+/// What the two switches are when they are not set, or say something else: `Transport`, and whether
+/// `ServerEngine` is `rust`. The app (`app/core/src/launch.rs`) and the server's launcher
+/// (`server/kafka_server.py`) have these defaults too, and must change with them:
+/// `server/tests/switch_vectors.txt`, which all three test against, holds them equal.
+pub const DEFAULT_TRANSPORT: Transport = Transport::Http;
+pub const DEFAULT_ENGINE_IS_RUST: bool = false;
+
+/// A switch as the registry has it: the player's value (`HKCU`) and the machine's (`HKLM`).
+pub type Switch<'a> = (Option<&'a str>, Option<&'a str>);
+
+/// The value that counts: the player's unless it is empty, else the machine's.
+fn chosen<'a>((user, machine): Switch<'a>) -> &'a str {
+    user.map(str::trim)
+        .filter(|v| !v.is_empty())
+        .or(machine.map(str::trim))
+        .unwrap_or("")
 }
 
-/// The TTS server's named pipe.
-pub const PIPE_NAME: &str = r"\\.\pipe\KafkaTTS";
+/// Whether `ServerEngine` chooses the Rust server, as `launch::engine` in the app.
+pub fn engine_is_rust(engine: Switch) -> bool {
+    match chosen(engine) {
+        v if v.eq_ignore_ascii_case("rust") => true,
+        v if v.eq_ignore_ascii_case("python") => false,
+        _ => DEFAULT_ENGINE_IS_RUST,
+    }
+}
+
+/// The transport the two switches choose, as `launch::transport` in the app: any case, spaces around
+/// allowed; the pipe only with the Rust server, the one that serves it.
+pub fn transport_for(transport: Switch, engine: Switch) -> Transport {
+    match chosen(transport) {
+        _ if !engine_is_rust(engine) => Transport::Http,
+        v if v.eq_ignore_ascii_case("pipe") => Transport::Pipe,
+        v if v.eq_ignore_ascii_case("http") => Transport::Http,
+        _ => DEFAULT_TRANSPORT,
+    }
+}
+
+/// The TTS server's named pipe, up to the user's SID: each account on the PC has its own
+/// (`owner::my_pipe_name`).
+pub const PIPE_PREFIX: &str = r"\\.\pipe\KafkaTTS-";
 
 /// Where the server is and how long to wait for it.
 #[derive(Clone, Debug)]
@@ -36,7 +67,7 @@ pub struct ServerConfig {
     pub host: String,
     pub port: u16,
     pub transport: Transport,
-    /// The pipe's name ([`PIPE_NAME`]; another in the tests).
+    /// The pipe's name (`owner::my_pipe_name`; another in the tests).
     pub pipe: String,
     /// Connecting to 127.0.0.1 is refused at once when nothing listens; this only bounds odd cases.
     pub connect_timeout: Duration,
@@ -54,7 +85,10 @@ impl Default for ServerConfig {
             host: "127.0.0.1".into(),
             port: DEFAULT_PORT,
             transport: Transport::Http,
-            pipe: PIPE_NAME.into(),
+            #[cfg(windows)]
+            pipe: crate::owner::my_pipe_name().into(),
+            #[cfg(not(windows))]
+            pipe: PIPE_PREFIX.into(),
             connect_timeout: Duration::from_millis(500),
             first_audio_timeout: Duration::from_millis(6000),
             stall_timeout: Duration::from_millis(10000),
@@ -264,19 +298,31 @@ fn spawn_reader(mut stream: TcpStream) -> std::io::Result<mpsc::Receiver<Chunk>>
 /// Asks the server to speak `text` at SAPI rate `rate` and writes the audio to `sink`.
 pub fn speak(cfg: &ServerConfig, text: &str, rate: i32, sink: &mut dyn AudioSink) -> Outcome {
     #[cfg(windows)]
-    if let Some(outcome) = crate::pipe::speak(cfg, text, rate, sink) {
-        return outcome;
-    }
-    speak_tcp(cfg, text, rate, sink)
+    let no_pipe = match crate::pipe::speak(cfg, text, rate, sink) {
+        crate::pipe::Run::Said(outcome) => return outcome,
+        crate::pipe::Run::OverPort => None,
+        crate::pipe::Run::NoPipe(why) => Some(why),
+    };
+    #[cfg(not(windows))]
+    let no_pipe = None;
+    speak_tcp(cfg, text, rate, sink, no_pipe)
 }
 
-/// One run over a connection of its own on the port.
-fn speak_tcp(cfg: &ServerConfig, text: &str, rate: i32, sink: &mut dyn AudioSink) -> Outcome {
+/// One run over a connection of its own on the port. `no_pipe`: the run should have gone over the TTS server's
+/// pipe, and this is why it could not; then the port is the way only when the server there runs as this user.
+fn speak_tcp(cfg: &ServerConfig, text: &str, rate: i32, sink: &mut dyn AudioSink, no_pipe: Option<String>) -> Outcome {
     let started = Instant::now();
+    let and = no_pipe.as_ref().map(|why| format!("{why}, and ")).unwrap_or_default();
     let mut stream = match connect(cfg) {
         Ok(stream) => stream,
-        Err(e) => return Outcome::Unavailable(format!("cannot connect to {}:{}: {e}", cfg.host, cfg.port)),
+        Err(e) => return Outcome::Unavailable(format!("{and}cannot connect to {}:{}: {e}", cfg.host, cfg.port)),
     };
+    #[cfg(windows)]
+    if no_pipe.is_some()
+        && let Err(e) = crate::owner::peer_is_mine(&stream)
+    {
+        return Outcome::Unavailable(format!("{and}the server on port {} is not this user's: {e}", cfg.port));
+    }
     let _ = stream.set_nodelay(true);
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
     if let Err(e) = stream.write_all(&speak_request(cfg, text, rate)) {
@@ -405,11 +451,11 @@ pub(crate) fn play(
     }
 }
 
-/// Whether the server answers (for warm-up lines): its pipe, or its port when the pipe is not used.
+/// Whether the server answers, where a run would find it: its pipe or its port.
 pub fn reachable(cfg: &ServerConfig) -> bool {
     #[cfg(windows)]
-    if let Some(up) = crate::pipe::reachable(cfg) {
-        return up;
+    if let Some(on_pipe) = crate::pipe::reachable(cfg) {
+        return on_pipe || connect(cfg).is_ok_and(|stream| crate::owner::peer_is_mine(&stream).is_ok());
     }
     connect(cfg).is_ok()
 }
@@ -550,15 +596,36 @@ mod tests {
         format!(r"\\.\pipe\KafkaTTS-none-{}", std::process::id())
     }
 
+    /// The table the app's and the launcher's tests read as well, so that none of the three changes alone.
     #[test]
-    fn the_pipe_only_with_pipe_and_the_rust_server() {
-        assert_eq!(transport_for(Some(" Pipe "), Some("RUST")), Transport::Pipe);
-        assert_eq!(transport_for(Some("pipe"), Some("python")), Transport::Http);
-        assert_eq!(transport_for(Some("pipe"), None), Transport::Http);
-        assert_eq!(transport_for(Some("http"), Some("rust")), Transport::Http);
-        assert_eq!(transport_for(Some("pipes"), Some("rust")), Transport::Http);
-        assert_eq!(transport_for(None, None), Transport::Http);
-        assert_eq!(ServerConfig::default().transport, Transport::Http);
+    fn the_switches_mean_what_they_mean_everywhere() {
+        let mut cases = 0;
+        for line in include_str!("../../server/tests/switch_vectors.txt").lines() {
+            if line.trim_start().starts_with('#') || line.trim().is_empty() {
+                continue;
+            }
+            let cells: Vec<Option<&str>> = line
+                .split('|')
+                .map(str::trim)
+                .map(|cell| (cell != "-").then(|| cell.trim_matches('"')))
+                .collect();
+            let [user_engine, engine, user_transport, transport, want_engine, want] = cells[..] else {
+                panic!("not six cells: {line}");
+            };
+            let rust = engine_is_rust((user_engine, engine));
+            assert_eq!(Some(if rust { "rust" } else { "python" }), want_engine, "{line}");
+            let name = match transport_for((user_transport, transport), (user_engine, engine)) {
+                Transport::Pipe => "pipe",
+                Transport::Http => "http",
+            };
+            assert_eq!(Some(name), want, "{line}");
+            cases += 1;
+        }
+        assert!(cases >= 19, "{cases}");
+        assert_eq!(
+            ServerConfig::default().transport,
+            transport_for((None, None), (None, None))
+        );
     }
 
     #[test]

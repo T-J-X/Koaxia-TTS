@@ -842,8 +842,8 @@ Windows 10 PCs have; if yours does not, the installer downloads it.
 
 ## The easy way: one line in PowerShell
 
-Close World of Warcraft. Click Start, type **Windows PowerShell** and press Enter (not PowerShell 7, if
-you have it). Paste this line and press Enter:
+Close World of Warcraft. Click Start, type **PowerShell** and press Enter. Paste this line and press
+Enter:
 
 ```
 irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex

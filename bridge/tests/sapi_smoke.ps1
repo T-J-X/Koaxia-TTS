@@ -57,7 +57,7 @@ $Dll = $signedDll
 # go near it.
 $decoy = $null
 try {
-    $decoy = New-Object IO.Pipes.NamedPipeServerStream('KafkaTTS', [IO.Pipes.PipeDirection]::InOut, 1, [IO.Pipes.PipeTransmissionMode]::Byte, [IO.Pipes.PipeOptions]::Asynchronous)
+    $decoy = New-Object IO.Pipes.NamedPipeServerStream($PipeName, [IO.Pipes.PipeDirection]::InOut, 1, [IO.Pipes.PipeTransmissionMode]::Byte, [IO.Pipes.PipeOptions]::Asynchronous)
     $decoyMet = $decoy.BeginWaitForConnection($null, $null)
 } catch { Write-Host "[skip] the pipe's name is taken on this PC (a TTS server in pipe mode?): $($_.Exception.Message)" }
 try {

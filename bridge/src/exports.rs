@@ -31,15 +31,9 @@ impl IClassFactory_Impl for Factory_Impl {
     }
 }
 
-/// This build: the version, and the fingerprint of the source it was built from (build.rs).
-/// `tools/bridge_dll.py` finds it in the shipped DLL by this text.
-const BUILD: &str = concat!(
-    "Kafka voice ",
-    env!("CARGO_PKG_VERSION"),
-    " (source ",
-    env!("KAFKA_SAPI_SOURCE"),
-    ")"
-);
+/// This build, by the fingerprint of the source it was built from (build.rs). Not the crate's version, which is never
+/// raised and would be taken for the kit's. `tools/bridge_dll.py` finds it in the shipped DLL by this text.
+const BUILD: &str = concat!("Kafka voice engine (source ", env!("KAFKA_SAPI_SOURCE"), ")");
 
 /// Logs once which build was loaded, and by which program (not in DllMain: the loader lock is held there).
 fn announce() {
