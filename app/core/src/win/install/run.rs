@@ -18,6 +18,7 @@ use crate::install::names::*;
 use crate::install::options::{
     CHECK_SAYS, EXIT_CANCELLED, EXIT_FAILED, EXIT_FULL_KIT, EXIT_OK, InstallOptions, UninstallOptions,
 };
+use crate::install::ours;
 use crate::install::rules::{self, Lexicon, ServerSpec, VoiceSpec};
 use crate::win::instance::AppInstance;
 
@@ -93,6 +94,8 @@ struct Course {
     app_closed: Option<AppInstance>,
     /// The earlier install is being taken apart.
     began: bool,
+    /// The app does not start with Windows.
+    no_task: bool,
     /// It is installed, but something in the window needs reading.
     look: bool,
 }
@@ -202,7 +205,7 @@ fn put_back(o: &InstallOptions, course: &mut Course) {
         })
     {
         let shortcut = steps::new_app_shortcut(dir, &exe);
-        let task = if o.no_task {
+        let task = if course.no_task {
             Ok(())
         } else {
             steps::register_tray_task(&course.user, &exe)
@@ -282,10 +285,10 @@ fn prepare(o: &InstallOptions) -> Result<Plan, Stopped> {
     let named = steps::registered_dir();
     let registered = folder::registered_here(named.as_deref(), sys::drive_there);
     let requested = o.install_dir.as_deref().map(full).transpose()?;
-    let pf = sys::program_files();
-    let install_dir = folder::resolve_install_dir(requested.as_deref(), registered, &pf);
+    let really = registered.map(|r| steps::registered_really(r.to_string()));
+    let install_dir = folder::resolve_install_dir(requested.as_deref(), really.as_deref(), &sys::program_files());
     // Never the folder this kit runs from
-    let earlier = folder::without_kit(folder::earlier_folders(&install_dir, registered, &pf), &kit_s);
+    let earlier = folder::without_kit(steps::earlier_kit_folders(&install_dir, registered), &kit_s);
     let user = o.user.clone().unwrap_or_else(steps::playing_user);
     let player_name = match &o.player_name {
         Some(n) => n.clone(),
@@ -390,7 +393,7 @@ fn kept_python_problem(plan: &Plan) -> Option<String> {
     let moving = plan.earlier.iter().map(String::as_str).find(has_venv);
     let (dir, safe) = match (here, moving) {
         (Some(dir), _) => (dir, steps::code_is_kept(dir)), // held while it is worked in
-        (None, Some(dir)) => (dir, steps::trusted_folder(dir)),
+        (None, Some(dir)) => (dir, steps::code_is_kept(dir)),
         (None, None) => return Some("there is no Python environment on this PC to keep".into()),
     };
     let venv = Path::new(dir).join("venv");
@@ -425,6 +428,9 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         .collect();
     course.user.clone_from(user);
     course.kit.clone_from(kit);
+    // The app starts with Windows as it did before, unless this install is told
+    let no_task = o.no_task || (!o.start_with_windows && steps::start_with_windows() == Some(false));
+    course.no_task = no_task;
     while procs::wow_running() {
         if o.unattended {
             // Nobody would see the question
@@ -537,6 +543,14 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     }
     e(steps::stop_all())?;
     course.began = true;
+    // The app's logon task goes until step 6: whether it was there is kept meanwhile
+    let on = if no_task { "off" } else { "on" };
+    e(crate::win::settings::write_string(
+        sys::HKLM,
+        SETTINGS_KEY,
+        steps::START_VALUE,
+        on,
+    ))?;
     let task_dirs = e(steps::take_over(install_dir, earlier))?;
     // Locked, and held where it is until the install ends, before anything in it is deleted
     let (protected, _pin) = e(steps::protect_install_folder(install_dir))?;
@@ -547,7 +561,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     let mut entry = None;
     if let Some(exe) = &app_exe {
         entry = steps::new_app_shortcut(&dir, exe).ok();
-        if !o.no_task {
+        if !no_task {
             let _ = steps::register_tray_task(user, exe);
         }
     }
@@ -946,7 +960,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         &args,
         &server_dir.display().to_string(),
     ))?;
-    if !o.no_task {
+    if !no_task {
         match com::run_task(SERVER_TASK) {
             Ok(()) => console::line(&format!("task '{SERVER_TASK}' registered and started")),
             Err(why) => console::warn(&format!("task '{SERVER_TASK}' is registered but did not start: {why}")),
@@ -1084,6 +1098,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
                     },
                 );
             }
+            steps::update_desktop_shortcuts(user, &dir);
             Some(d)
         }
         Err(err) => {
@@ -1145,11 +1160,10 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         )
         .into());
     }
-    if !o.no_task
-        && let Some(exe) = &app_exe
-    {
+    if !no_task && let Some(exe) = &app_exe {
         e(steps::register_tray_task(user, exe))?;
     }
+    let _ = sys::delete_value(sys::HKLM, SETTINGS_KEY, steps::START_VALUE); // (the task, or that there is none, says it now)
     // WoW can use the voice, and nothing below stops the install: from now on this kit is what is installed (the app reads
     // it when it starts below), after a power cut too
     let _ = sys::flush_disk(&dir);
@@ -1161,10 +1175,10 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     // Nothing below needs the kit again, and this window may be closed during the voice test
     fetch::forget();
     course.app_closed = None;
-    let mut tray_state = "not set up (--no-task)".to_string();
+    let mut tray_state = "it does not start with Windows".to_string();
     if app_exe.is_none() {
         tray_state = "not in this kit".into();
-    } else if !o.no_task {
+    } else if !no_task {
         let _ = com::run_task(TRAY_TASK);
         let until = Instant::now() + Duration::from_secs(30);
         while procs::app_processes().is_empty() && Instant::now() < until {
@@ -1224,6 +1238,14 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     );
     if let Some(engines) = steps::engines_note(&dir) {
         console::line(&format!("Your voice engines: {engines}"));
+    }
+    if let Some(left) = steps::earlier_note() {
+        note(false, &format!("Earlier folder: {left}"));
+        course.look = true;
+    }
+    if let Some(aside) = steps::aside_note() {
+        note(false, &format!("Set aside: {aside}"));
+        course.look = true;
     }
     if let Some(lost) = steps::lost_voice_note(&token_key) {
         note(false, &format!("Backup voice: {lost}"));
@@ -1306,10 +1328,8 @@ fn check_install_dir(install_dir: &str, kit: &str, earlier: &[String]) -> R<()> 
     let free_gb = crate::win::hardware::disk_free(Path::new(&root))
         .map(|b| b / (1 << 30))
         .map_err(|why| format!("{root} cannot be read ({why}): is the disk there?"))?;
-    // The voice models are there already, or an earlier kit's folder brings them along
-    let brings = |d: &&str| {
-        folder::path_root(d).eq_ignore_ascii_case(&folder::path_root(install_dir)) && steps::trusted_folder(d)
-    };
+    // The voice models are there already, or an earlier kit's folder on the same disk brings them along
+    let brings = |d: &&str| steps::moves_by_name(d, install_dir);
     let has_models = std::iter::once(install_dir)
         .chain(earlier.iter().map(String::as_str).filter(brings))
         .any(|d| Path::new(d).join("models").exists());
@@ -1435,16 +1455,7 @@ fn dll_in_use(path: &Path) -> bool {
 
 /// `start-server.cmd` in the console's OEM code page (cmd reads it so).
 fn write_oem(path: &Path, lines: &[String]) -> io::Result<()> {
-    use windows::Win32::Globalization::{CP_OEMCP, WideCharToMultiByte};
-    let text: Vec<u16> = (lines.join("\r\n") + "\r\n").encode_utf16().collect();
-    // SAFETY: the output buffer is sized by the first call.
-    let bytes = unsafe {
-        let n = WideCharToMultiByte(CP_OEMCP, 0, &text, None, windows::core::PCSTR::null(), None);
-        let mut buf = vec![0u8; n.max(0) as usize];
-        WideCharToMultiByte(CP_OEMCP, 0, &text, Some(&mut buf), windows::core::PCSTR::null(), None);
-        buf
-    };
-    std::fs::write(path, bytes)
+    std::fs::write(path, sys::in_code_page(&(lines.join("\r\n") + "\r\n"), sys::OEM))
 }
 
 fn webview2_installed() -> bool {
@@ -1710,8 +1721,9 @@ fn skip_torch_probe() -> bool {
 
 /// `--uninstall` (uninstall.ps1): the app, both tasks, the old tray and the server stopped; the shortcuts and
 /// Start menu folders gone; the voice removed (the voicepack's put back); the certificate and the settings key
-/// removed; the exe removed (even with `--keep-files`); and unless `--keep-files`, the install folder (and an
-/// earlier kit's, when it is the kit's).
+/// removed; the exe removed (even with `--keep-files`); and unless `--keep-files`, the install folder: whole when nothing
+/// else is in it, else only the kit's own things, by name. An earlier folder that an update left because something of the
+/// player's was in it keeps that.
 pub fn uninstall(o: &UninstallOptions) -> i32 {
     procs::may_end_any_program();
     console::open("Koaxia TTS by TJX - uninstalling");
@@ -1743,13 +1755,16 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
     let rs = |n: &str| crate::win::settings::read_string(sys::HKLM, SETTINGS_KEY, n).filter(|v| !v.trim().is_empty());
     let token_key = rs("TokenKey").unwrap_or_else(|| "SpokenPlayers_kafka".into());
     let user = rs("User").unwrap_or_else(steps::playing_user);
-    // Where the kit is: the folder it registered, and its usual ones (an install that stopped early registered none)
-    let registered = steps::registered_dir();
-    let mut dirs: Vec<String> = registered.clone().into_iter().collect();
-    for name in [INSTALL_DIR_NAME, LEGACY_INSTALL_DIR_NAME] {
-        let usual = format!(r"{}\{name}", sys::program_files());
-        if steps::kit_folder(Path::new(&usual)) && !dirs.iter().any(|d| folder::same_dir(d, &usual)) {
-            dirs.push(usual);
+    // Where the kit is: the folder it registered (an install that stopped early registered none); and where an update may have
+    // left something of an earlier one
+    let usual = |name: &str| format!(r"{}\{name}", sys::program_files());
+    let there = |d: &String| steps::kit_folder(Path::new(d));
+    let main = steps::registered_dir().or_else(|| Some(usual(INSTALL_DIR_NAME)).filter(there));
+    let mut dirs: Vec<String> = main.clone().into_iter().collect();
+    let earlier = [usual(INSTALL_DIR_NAME), usual(LEGACY_INSTALL_DIR_NAME)];
+    for d in earlier.into_iter().chain(steps::moved_from()).filter(there) {
+        if !dirs.iter().any(|known| folder::same_dir(known, &d)) {
+            dirs.push(d);
         }
     }
     console::line("Stopping Koaxia TTS and the server");
@@ -1762,7 +1777,7 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
     steps::remove_kit_tasks("");
     procs::stop_server();
     steps::clear_quit_flag_and_tries(&user);
-    steps::remove_kit_shortcuts(&user, None);
+    steps::remove_kit_shortcuts(&user, None, false);
     if let Ok(d) = steps::start_menu_dir() {
         let _ = sys::remove_tree(&d);
         if let Some(parent) = d.parent() {
@@ -1796,7 +1811,7 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
     console::line("removed the certificate the voice was signed with");
     let left: Vec<&String> = dirs
         .iter()
-        .filter(|d| !remove_install(d, !o.keep_files, registered.as_ref() == Some(d)))
+        .filter(|d| !remove_install(d, !o.keep_files, main.as_ref() == Some(d)))
         .collect();
     let _ = sys::delete_tree(sys::HKLM, SETTINGS_KEY);
     if let Some(d) = left.first() {
@@ -1808,19 +1823,21 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
     Ok(())
 }
 
-/// Takes a kit's folder away: the app in it, and with `all` the rest. The folder is held where it is first and only then
-/// looked at, so what goes is what was looked at, whoever may rename a folder above it, and no link in it is followed.
-/// False when something of the kit's stays in it (a file in use). One that is not the kit's, or that cannot be held, is
-/// done with too: no install could use it again.
-fn remove_install(d: &str, all: bool, registered: bool) -> bool {
+/// Takes a kit out of its folder: the app, and with `all` the rest. Whole when nothing else is in it (the install's own
+/// folder, `main`: models, clips and lexicon edits go with it, as the read-me says; an earlier one only when nothing of the
+/// player's is in it), else only the kit's own things. The folder is held where it is first and only then looked at, so what
+/// goes is what was looked at, whoever may rename a folder above it, and no link in it is followed. False when something of
+/// the kit's stays in it (a file in use). One that is not the kit's, or that cannot be held, is done with too: no install
+/// could use it again.
+fn remove_install(d: &str, all: bool, main: bool) -> bool {
     let dir = Path::new(d);
     if !dir.exists() {
         return true;
     }
     let held = sys::pin_dir(dir).map_err(|e| e.to_string()).and_then(|pin| {
         // A folder this has emptied in part before has no mark of the kit's left, but still its permissions
-        let ours = steps::kit_folder(dir) || (registered && steps::code_is_kept(d));
-        if ours && !folder::is_drive_root(d) {
+        let ours = steps::kit_folder(dir) || (main && steps::code_is_kept(d));
+        if ours {
             Ok(pin)
         } else {
             Err("it does not look like the kit's".into())
@@ -1856,6 +1873,25 @@ fn remove_install(d: &str, all: bool, registered: bool) -> bool {
     if !all {
         return true;
     }
+    let yours = ours::players_things(dir, &sys::is_link);
+    let whole = if main { ours::kits_alone(dir) } else { yours.is_empty() };
+    if !whole || folder::is_drive_root(d) {
+        console::line(&format!("Removing Koaxia TTS from {d}"));
+        let all = steps::remove_kit_parts(dir, Some(pin));
+        let stays = ours::contents(dir, &sys::is_link);
+        if !main && !yours.is_empty() {
+            console::warn(&format!(
+                "{d} stays, because it still has things of yours: {}. Delete it by hand once you no longer need them.",
+                ours::join_names(&yours, 40)
+            ));
+        } else if !stays.is_empty() {
+            console::warn(&format!(
+                "{d} stays, with what is not Koaxia TTS's: {}",
+                ours::join_names(&stays, 40)
+            ));
+        }
+        return all;
+    }
     console::line(&format!("Removing {d}"));
     match sys::remove_pinned(dir, pin) {
         Ok(()) => true,
@@ -1866,9 +1902,6 @@ fn remove_install(d: &str, all: bool, registered: bool) -> bool {
     }
 }
 
-/// How the name starts that this program's own exe gets when it has to go while it runs.
-pub const ASIDE: &str = "removed-";
-
 /// Takes this program's own exe out of its folder, so that the folder can go: a running exe cannot be deleted, but it can be
 /// renamed on its disk. It goes to the installer's own data folder, or from another disk beside the folder it was in, under
 /// a name nothing else has, and Windows deletes that at its next start. By its own name, a kit installed before that start
@@ -1878,7 +1911,7 @@ pub fn set_aside(exe: &Path) -> bool {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
-    let name = format!("{ASIDE}{}-{stamp}.exe", std::process::id());
+    let name = format!("{}{}-{stamp}.exe", ours::REMOVED, std::process::id());
     let ours = Some(python::kit_data())
         .filter(|d| sys::admin_data_folder(d))
         .map(|d| d.join(&name));

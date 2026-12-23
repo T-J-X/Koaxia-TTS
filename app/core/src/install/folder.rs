@@ -394,7 +394,7 @@ pub fn same_file(one: &Path, other: &Path) -> bool {
     let open = |path: &Path| -> Option<(std::fs::File, u64)> {
         let file = std::fs::File::open(path).ok()?;
         let meta = file.metadata().ok()?;
-        meta.is_file().then(|| (file, meta.len()))
+        meta.is_file().then_some((file, meta.len()))
     };
     let (Some((mut a, size)), Some((mut b, other_size))) = (open(one), open(other)) else {
         return false;

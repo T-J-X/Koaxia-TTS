@@ -635,6 +635,7 @@ mod tests {
         add_mine(&mixed);
         write(&mixed, r"assets\of the game.png", "the game");
         write(&mixed, r"piper.copying\half.onnx", "half");
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut expected: Vec<String> = [
             "Data",
             "Game.exe",

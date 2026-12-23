@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use super::names::{DEFAULT_VOICE_NAME, VENV_PINS};
+use super::ours;
 
 /// `Get-TokenKeyName`: the voicepack's own key for "Spoken Players Kafka", else one made from the name.
 pub fn token_key_name(voice_name: &str) -> String {
@@ -758,6 +759,60 @@ pub fn engines_note(kept: &[String], off: &[String], left: &[String]) -> Option<
     (!parts.is_empty()).then(|| parts.join("; "))
 }
 
+/// `Get-EarlierLeftNote`: for the end of the install, where something of the player's is that did not come along.
+pub fn earlier_note(folders: &[String]) -> Option<String> {
+    let mut named: Vec<&str> = Vec::new();
+    for folder in folders {
+        if !named.iter().any(|n| n.eq_ignore_ascii_case(folder)) {
+            named.push(folder);
+        }
+    }
+    let has = if named.len() == 1 { "has" } else { "have" };
+    (!named.is_empty()).then(|| {
+        format!(
+            "{} still {has} things of yours that did not move (the log lists them)",
+            named.join(", ")
+        )
+    })
+}
+
+/// `Get-MovedAsideNote`: the same for what a lock set aside, by its paths.
+pub fn aside_note(aside: &[String]) -> Option<String> {
+    let folder = format!(r"\{}\", ours::SET_ASIDE);
+    let first = aside.first()?;
+    let at = first.find(&folder)? + folder.len() - 1;
+    let names: Vec<String> = aside
+        .iter()
+        .map(|p| p.rsplit('\\').next().unwrap_or_default().to_string())
+        .collect();
+    Some(format!(
+        "{} in {}, because anyone could change the install folder until now",
+        ours::join_names(&names, 5),
+        &first[..at]
+    ))
+}
+
+/// `Get-StartWithWindows`: whether the app starts with Windows, as the player last had it; `None` when no kit is installed.
+/// Its logon task says so (`task`: whether it is on, when there is one). An install takes that away and makes it again, so
+/// one that stopped in between has left the answer in HKLM (`said`). An install without it has only the server's task.
+pub fn start_with_windows(task: Option<bool>, said: Option<&str>, server_task: bool) -> Option<bool> {
+    let left = match said.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("on") => Some(true),
+        Some("off") => Some(false),
+        _ => None,
+    };
+    task.or(left).or(server_task.then_some(false))
+}
+
+/// Whether a shortcut's bytes name the file `path`: in UTF-16 or in the PC's own 8-bit letters (`narrow`), ASCII letters in
+/// any case. (Windows is not asked to read a shortcut that anybody could have made.)
+pub fn shortcut_names(lnk: &[u8], path: &str, narrow: &[u8]) -> bool {
+    let wide: Vec<u8> = path.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    [narrow, &wide[..]]
+        .iter()
+        .any(|text| !text.is_empty() && lnk.windows(text.len()).any(|at| at.eq_ignore_ascii_case(text)))
+}
+
 /// Whether an `engine.json` names a file in the folder `from` (`Write-EnginesOldPathNote`): its weights, say, by a full
 /// path that no longer holds once the install has moved.
 pub fn names_folder(engine_json: &str, from: &str) -> bool {
@@ -1356,6 +1411,62 @@ mod tests {
         assert!(!same_place(r"C:\K\a", r"\\?\UNC\nas\K\a"));
         assert!(!same_place(r"C:\K\a", r"\\?\C:\K\ab"));
         assert!(!same_place("", ""));
+    }
+
+    #[test]
+    fn the_end_names_what_stayed_behind_and_what_was_set_aside() {
+        assert_eq!(earlier_note(&[]), None);
+        let one = [r"D:\Old".to_string(), r"d:\old".into()];
+        assert_eq!(
+            earlier_note(&one).as_deref(),
+            Some(r"D:\Old still has things of yours that did not move (the log lists them)")
+        );
+        let two = [r"D:\Old".to_string(), r"E:\Older".into()];
+        assert!(
+            earlier_note(&two)
+                .unwrap()
+                .starts_with(r"D:\Old, E:\Older still have things")
+        );
+        assert_eq!(aside_note(&[]), None);
+        let aside = [
+            r"D:\K\set aside\My Tool.exe".to_string(),
+            r"D:\K\set aside\server\mine.py".into(),
+        ];
+        assert_eq!(
+            aside_note(&aside).as_deref(),
+            Some(r"My Tool.exe, mine.py in D:\K\set aside, because anyone could change the install folder until now")
+        );
+    }
+
+    #[test]
+    fn start_with_windows_stays_as_the_player_had_it() {
+        // Nothing installed; the box unticked; ticked; turned off in Task Manager; an install that stopped in between
+        assert_eq!(start_with_windows(None, None, false), None);
+        assert_eq!(start_with_windows(None, None, true), Some(false));
+        assert_eq!(start_with_windows(Some(true), None, true), Some(true));
+        assert_eq!(start_with_windows(Some(false), Some("on"), true), Some(false));
+        assert_eq!(start_with_windows(None, Some("off"), false), Some(false));
+        assert_eq!(start_with_windows(None, Some("On "), true), Some(true));
+        assert_eq!(start_with_windows(None, Some("?"), false), None);
+    }
+
+    #[test]
+    fn a_shortcut_says_where_it_leads() {
+        let path = r"C:\Program Files\Koaxia TTS\Koaxia TTS.exe";
+        let narrow = path.as_bytes();
+        let wide: Vec<u8> = path.to_uppercase().encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let lnk = |inside: &[u8]| [&[0x4c, 0, 0, 0, 1][..], inside, &[0, 0, 9]].concat();
+        assert!(shortcut_names(&lnk(narrow), path, narrow));
+        assert!(
+            shortcut_names(&lnk(&wide), path, narrow),
+            "at an odd place, in capitals"
+        );
+        assert!(!shortcut_names(
+            &lnk(br"C:\Program Files\KafkaTTS\Koaxia TTS.exe"),
+            path,
+            narrow
+        ));
+        assert!(!shortcut_names(&[], path, narrow) && !shortcut_names(&lnk(b"x"), "", b""));
     }
 
     #[test]

@@ -1299,6 +1299,23 @@ pub fn create_parents_admin_only(path: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// The PC's 8-bit code pages: a console's, and a program's.
+pub const OEM: u32 = windows::Win32::Globalization::CP_OEMCP;
+pub const ANSI: u32 = windows::Win32::Globalization::CP_ACP;
+
+/// Text in one of them.
+pub fn in_code_page(text: &str, page: u32) -> Vec<u8> {
+    use windows::Win32::Globalization::WideCharToMultiByte;
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    // SAFETY: the output buffer is sized by the first call.
+    unsafe {
+        let n = WideCharToMultiByte(page, 0, &wide, None, windows::core::PCSTR::null(), None);
+        let mut buf = vec![0u8; n.max(0) as usize];
+        WideCharToMultiByte(page, 0, &wide, Some(&mut buf), windows::core::PCSTR::null(), None);
+        buf
+    }
+}
+
 /// Whether a path is on another computer (a share, or a drive letter that stands for one).
 pub fn is_remote(path: &str) -> bool {
     use windows::Win32::Storage::FileSystem::GetDriveTypeW;
@@ -1424,6 +1441,77 @@ mod tests {
             // The junction itself goes as a link, and what it points at stays
             assert!(remove_user_file(&link).unwrap());
             assert!(!link.exists() && elsewhere.join("app-quit.flag").is_file());
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_move_goes_by_the_thing_itself_and_never_over_another() {
+        let d = dir("move");
+        std::fs::create_dir(d.join("there")).unwrap();
+        std::fs::write(d.join("a.txt"), "a").unwrap();
+        std::fs::create_dir(d.join("folder")).unwrap();
+        std::fs::write(d.join(r"folder\in it.txt"), "b").unwrap();
+        move_user_file(&d.join("a.txt"), &d.join(r"there\a (2).txt")).unwrap();
+        move_user_file(&d.join("folder"), &d.join(r"there\folder")).unwrap();
+        assert!(!d.join("a.txt").exists() && !d.join("folder").exists());
+        assert_eq!(std::fs::read_to_string(d.join(r"there\folder\in it.txt")).unwrap(), "b");
+        // Something is there already
+        std::fs::write(d.join("a.txt"), "another").unwrap();
+        assert!(move_user_file(&d.join("a.txt"), &d.join(r"there\a (2).txt")).is_err());
+        assert_eq!(std::fs::read_to_string(d.join(r"there\a (2).txt")).unwrap(), "a");
+        // What a link on the way leads to is not moved
+        if junction(&d.join("link"), &d.join("there")) {
+            let why = move_user_file(&d.join(r"link\folder"), &d.join("taken")).unwrap_err();
+            assert!(why.to_string().contains("link"), "{why}");
+            assert!(d.join(r"there\folder").is_dir());
+            assert!(anchor(&d.join("link")).is_err(), "nor is anything moved into one");
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn an_anchored_folder_stays_where_it_is() {
+        let d = dir("anchor");
+        let aside = d.join("set aside");
+        std::fs::create_dir(&aside).unwrap();
+        let held = anchor(&aside).unwrap();
+        if !in_wine() {
+            assert!(std::fs::rename(&aside, d.join("other")).is_err());
+            assert!(
+                std::fs::rename(&d, d.with_extension("other")).is_err(),
+                "a folder above it"
+            );
+        }
+        assert!(std::fs::remove_dir(&aside).is_err(), "it is not empty");
+        std::fs::write(d.join("x"), "x").unwrap();
+        move_user_file(&d.join("x"), &aside.join("x")).unwrap();
+        drop(held);
+        let names: Vec<_> = std::fs::read_dir(&aside)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(names, ["x"], "nothing of its own is left");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_folder_is_one_whatever_path_leads_to_it() {
+        let d = dir("real");
+        std::fs::create_dir(d.join("there")).unwrap();
+        let text = |p: PathBuf| p.display().to_string();
+        assert_eq!(real_path_to_be(&text(d.join("there"))), text(d.join("there")));
+        assert_eq!(
+            real_path_to_be(&text(d.join(r"there\not yet\deeper"))),
+            text(d.join(r"there\not yet\deeper"))
+        );
+        if junction(&d.join("link"), &d.join("there")) {
+            assert_eq!(real_path_to_be(&text(d.join("link"))), text(d.join("there")));
+            assert_eq!(
+                real_path_to_be(&text(d.join(r"link\not yet"))),
+                text(d.join(r"there\not yet"))
+            );
         }
         std::fs::remove_dir_all(&d).unwrap();
     }

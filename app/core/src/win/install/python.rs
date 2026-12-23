@@ -266,7 +266,7 @@ pub fn clear_temp() {
     }
     for entry in std::fs::read_dir(&base).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with("setup-") || name.starts_with(super::run::ASIDE) {
+        if name.starts_with("setup-") || name.starts_with(crate::install::ours::REMOVED) {
             let _ = sys::remove_tree(&entry.path());
         } else if name == "tmp" {
             for old in std::fs::read_dir(entry.path()).into_iter().flatten().flatten() {
