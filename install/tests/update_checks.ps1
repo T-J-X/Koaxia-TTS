@@ -100,7 +100,7 @@ function Test-AppThere {
     $lnk = Join-Path $programs 'Koaxia TTS.lnk'
     if (-not (Test-Path -LiteralPath $lnk)) { return $false }
     $target = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath
-    if (-not (Test-Path -LiteralPath $target)) { return $false }
+    if (-not $target -or -not (Test-Path -LiteralPath $target)) { return $false }   # (no target: an entry cut short)
     # Whole: as the kit has it, or signed by an installer
     return ((Get-Item -LiteralPath $target).Length -eq (Get-Item -LiteralPath $StepExe).Length -or (Get-AuthenticodeSignature -LiteralPath $target).Status -eq 'Valid')
 }

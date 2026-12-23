@@ -4,7 +4,8 @@
 //! (`New-AppShortcut`, `Set-ShortcutAppId`, `Get-ShortcutAppId`).
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
@@ -19,6 +20,8 @@ use windows::Win32::System::Variant::{VARIANT, VT_LPWSTR};
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{IShellLinkW, SHStrDupW, ShellLink};
 use windows::core::{BSTR, HSTRING, Interface};
+
+use super::sys;
 
 fn err(e: windows::core::Error) -> io::Error {
     io::Error::other(e.message())
@@ -189,8 +192,36 @@ fn text_value(text: &str) -> windows::core::Result<PROPVARIANT> {
 }
 
 /// Makes (or replaces) a `.lnk`, with the AppUserModelID when given, so Windows shows the app's window as this
-/// entry.
+/// entry. Beside its place first ([`new_beside`]), then in it: Windows empties a shortcut before it writes it, and an install
+/// that ended just then left an entry that opens nothing.
 pub fn save_shortcut(lnk: &Path, s: &Shortcut<'_>) -> io::Result<()> {
+    let new = new_beside(lnk);
+    sys::remove_tree(&new)?;
+    let saved = write_shortcut(&new, s).and_then(|()| {
+        let _ = sys::flush_file(&new);
+        // A program that reads the old one (Explorer, the search index) may let nobody replace it meanwhile
+        let from = Instant::now();
+        loop {
+            match sys::replace_file(&new, lnk) {
+                Err(_) if from.elapsed() < Duration::from_secs(3) => std::thread::sleep(Duration::from_millis(50)),
+                done => return done,
+            }
+        }
+    });
+    if saved.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    saved
+}
+
+/// Where a shortcut is made before it takes its place. No entry of the Start menu has such a name.
+pub fn new_beside(lnk: &Path) -> PathBuf {
+    let mut new = lnk.as_os_str().to_owned();
+    new.push(".new");
+    PathBuf::from(new)
+}
+
+fn write_shortcut(lnk: &Path, s: &Shortcut<'_>) -> io::Result<()> {
     let _com = Com::init();
     // SAFETY: COM is initialised; the interfaces are released when dropped; the strings outlive the calls.
     unsafe {
@@ -217,7 +248,7 @@ pub fn save_shortcut(lnk: &Path, s: &Shortcut<'_>) -> io::Result<()> {
 /// A shortcut's target, arguments and AppUserModelID (tests and the migration's checks).
 pub fn read_shortcut(lnk: &Path) -> io::Result<(String, String, Option<String>)> {
     let _com = Com::init();
-    // SAFETY: as in `save_shortcut`; the buffers are sized for the calls.
+    // SAFETY: as in `write_shortcut`; the buffers are sized for the calls.
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).map_err(err)?;
         let file: IPersistFile = link.cast().map_err(err)?;
@@ -240,7 +271,7 @@ pub fn read_shortcut(lnk: &Path) -> io::Result<(String, String, Option<String>)>
 /// Opens a file, folder, page or shortcut as the signed-in user (not as administrator), through Explorer,
 /// which hands it to the running desktop (`Open-AsUser`, `Start-VoiceStudio`).
 pub fn open_as_user(target: &str) -> io::Result<()> {
-    let explorer = super::sys::windows_dir() + r"\explorer.exe";
+    let explorer = sys::windows_dir() + r"\explorer.exe";
     std::process::Command::new(explorer).arg(target).spawn().map(|_| ())
 }
 
@@ -316,6 +347,8 @@ mod tests {
     /// Its window closed, or the power gone, while it is written: the old entry is whole until the new one is.
     #[test]
     fn a_shortcut_is_replaced_whole_never_written_over() {
+        use std::io::Read as _;
+        use std::os::windows::fs::OpenOptionsExt as _;
         let dir = std::env::temp_dir().join(format!("kafka-lnk-whole-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let lnk = dir.join("Koaxia TTS.lnk");
@@ -330,7 +363,7 @@ mod tests {
         let mut old = std::fs::File::open(&lnk).unwrap();
         save_shortcut(&lnk, &to(r"C:\Windows\System32\where.exe")).unwrap();
         let mut still = Vec::new();
-        std::io::Read::read_to_end(&mut old, &mut still).unwrap();
+        old.read_to_end(&mut still).unwrap();
         assert!(
             still == was,
             "the old entry was written over ({} bytes, {} before)",
@@ -342,6 +375,19 @@ mod tests {
             target.eq_ignore_ascii_case(r"C:\Windows\System32\where.exe"),
             "{target}"
         );
+        // One that somebody reads, and lets nobody replace meanwhile, is waited for
+        let reading = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(3) // FILE_SHARE_READ | FILE_SHARE_WRITE
+            .open(&lnk)
+            .unwrap();
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(reading);
+        });
+        save_shortcut(&lnk, &to(r"C:\Windows\System32\notepad.exe")).unwrap();
+        reader.join().unwrap();
+        assert!(read_shortcut(&lnk).unwrap().0.ends_with("notepad.exe"));
         let left: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|f| f.unwrap().file_name())
