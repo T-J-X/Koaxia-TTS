@@ -166,10 +166,10 @@ what they find goes into the next one.
   ```
 
 - [ ] 5. Start WoW and let her read some lines. Also switch the voice model once, and use Free VRAM once.
-- [ ] 6. Paste this. It shows Wow.exe, "runs go over it" and the lines she said:
+- [ ] 6. Paste this. It shows Wow.exe and, under it, "runs go over it":
 
   ```powershell
-  Select-String "$env:LOCALAPPDATA\KafkaTTS\bridge.log" -Pattern 'loaded into|pipe|said' | Select-Object -Last 5
+  Select-String "$env:LOCALAPPDATA\KafkaTTS\bridge.log" -Pattern 'loaded into .*Wow|runs go over it' | Select-Object -Last 4
   ```
 
 - [ ] 7. To go back, paste this, then quit Koaxia TTS from its icon and open it again:
