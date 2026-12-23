@@ -92,16 +92,16 @@ The app looks for a new kit when you open its window, every 30 minutes while the
 
 To update, close WoW and press **Download update**. The update runs in its own window: click **Yes** when Windows asks, then **Update**. The app closes for it and opens again afterwards. Pasting the install line again does the same, and also repairs a broken install. Leave the channel button on **Channel: Alpha**: every kit so far is an Alpha, so Stable has nothing new.
 
-An update removes the old program and puts the new one in its place:
+Every update is a clean install:
 
-- **It keeps** the voice models, your name and settings, your changes to `lexicon.txt`, and the logs.
-- **It does not keep** voice engines you added by hand in `server\engines` (kits 0.13.0 to 0.13.4). Copy that folder somewhere else first.
+- **It keeps** the voice models, your name and settings, your changes to `lexicon.txt`, the logs, and voice engines you added by hand in `server\engines` (kits 0.13.0 to 0.13.4 deleted those).
+- **Everything else** of the old kit goes: the program, its shortcuts, the scheduled tasks and the voice's registration are made fresh.
 
 Koaxia TTS was called **True Kafka TTS** up to Alpha 0.13.3. An update from there moves the install from `C:\Program Files\KafkaTTS` to `C:\Program Files\Koaxia TTS` and takes the old shortcuts away. The voice is still called Spoken Players Kafka, so nothing changes in WoW.
 
 ## Uninstall
 
-Close WoW, open `C:\Program Files\Koaxia TTS` and double-click **Uninstall.cmd**. (Koaxia TTS is not in Windows' own list of apps.) It removes the app, its icons, the voice, the model that came with the kit, both scheduled tasks and the certificate, and puts the Voicepack's own Kafka back if you had it.
+Close WoW, open `C:\Program Files\Koaxia TTS` and double-click **Uninstall.cmd**. (Koaxia TTS is not in Windows' own list of apps.) It removes the app, its icons, the voice, the model that came with the kit, both scheduled tasks and the certificate, and puts the Voicepack's own Kafka back if you had it. If she is not back, an earlier kit had lost her (0.12.3 to 0.13.4 could): run the Voicepack's setup again. A voice engine you added by hand goes too, so copy it out of `server\engines` first.
 
 Two folders stay, and you can delete them:
 

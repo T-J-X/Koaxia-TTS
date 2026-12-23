@@ -7,9 +7,8 @@ is it. Each item is a decision with a one-line reason. How engines work in gener
 
 Paths below are placeholders: `<GPT-SoVITS>` is your GPT-SoVITS install, `<kit>` is the Koaxia TTS folder.
 
-**Keep a copy of the engine folder outside `<kit>`.** Kits 0.13.0 to 0.13.4 delete `<kit>\server\engines` on every
-install and update, with no backup. Afterwards, copy it back and press **Restart**
-([Keep a copy](ADD_AN_ENGINE.md#keep-a-copy-updates-delete-it)).
+From Alpha 0.13.5 an update keeps the engine folder (kits 0.13.0 to 0.13.4 deleted it). Keep a copy outside `<kit>`
+all the same: uninstalling removes it ([Updates and your engine](ADD_AN_ENGINE.md#updates-and-your-engine)).
 
 ## 1. How it runs
 

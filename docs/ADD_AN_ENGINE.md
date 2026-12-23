@@ -14,18 +14,22 @@ The worked example is `server/engines/tone/`: a stand-in engine that hums a tone
 turned off. CI turns it on to prove every step below (`server/tests/test_engines.py`,
 `app/core/tests/stand_in_engine.rs`). Copy it to start.
 
-## Keep a copy: updates delete it
+## Updates and your engine
 
-**Kits 0.13.0 to 0.13.4 delete `server\engines` on every install and update, with no backup.** They replace the whole
-`server` folder and keep only `lexicon.txt` and `lexicon.default.txt` from it. Your engine's code, `engine.json`, its
-own lexicon, `deps` and any weights inside the folder all go. So:
+**From Alpha 0.13.5, an install or update keeps everything in `server\engines`.** Kits 0.13.0 to 0.13.4 deleted it, with
+no backup. The update from one of those to 0.13.5 keeps it already, because it runs the new kit's installer.
 
-- Keep a copy of your engine's folder outside the install folder, in Documents for example.
-- Keep the weights outside the install folder too, and give `"weights"` in `engine.json` their full path. An update
-  then never touches them.
-- After every install or update, copy your engine's folder back into `server\engines\` and press **Restart** in Koaxia
-  TTS. Until you do, its card is missing from the Models tab and Kafka speaks with Qwen3-TTS 1.7B. The server
-  remembers your pick, so the engine comes back after the restart.
+- Keep a copy of your engine's folder outside the install folder all the same, in Documents for example.
+  **Uninstall.cmd** removes the whole install folder, your engine with it.
+- Keep the weights outside the install folder too, and give `"weights"` in `engine.json` their full path.
+- An engine's code runs with the TTS server. So if other people on the PC could change the install folder, the installer
+  keeps the engine but turns it off, by renaming its `engine.json` to `engine.json.off`, and says so at the end. Look
+  through its files, name the file `engine.json` again (as administrator), and press **Restart** in Koaxia TTS.
+- The move from `C:\Program Files\KafkaTTS` takes your engines along. One that cannot move stays whole in the old
+  folder, and the install log says why. If an `engine.json` gives a full path into the old folder, the log says which
+  one: change it there.
+- An engine the server cannot find is not an error: its card is missing from the Models tab and Kafka speaks with
+  Qwen3-TTS 1.7B. The server remembers your pick, so the engine comes back once its folder does.
 
 ## How it fits together
 

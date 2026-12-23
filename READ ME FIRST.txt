@@ -141,7 +141,8 @@ Click Yes when Windows asks, then "Update". Most updates are about 20 MB. Leave
 the channel button on "Channel: Alpha": Stable has nothing new yet.
 
 An update keeps the voice models, your name and settings, your changes to
-lexicon.txt, and the logs. Everything else of the old kit goes.
+lexicon.txt, the logs, and voice engines you added by hand in server\engines.
+Everything else of the old kit goes.
 
 Koaxia TTS was called True Kafka TTS up to Alpha 0.13.3. An update from there
 moves it from C:\Program Files\KafkaTTS to C:\Program Files\Koaxia TTS. The
@@ -154,9 +155,12 @@ Close WoW, open C:\Program Files\Koaxia TTS and double-click Uninstall.cmd.
 Click Yes when Windows asks. Koaxia TTS is not in Windows' own list of apps.
 
 It removes the app, its icons, the voice, the model that came with the kit and
-both scheduled tasks, and puts the Voicepack's own Kafka back. Two folders stay.
-To remove them too, paste each into the Explorer address bar and delete what is
-in it:
+both scheduled tasks, and puts the Voicepack's own Kafka back. If she is not
+back, an earlier kit had lost her: run the Voicepack's setup again. A voice
+engine you added by hand goes too: copy it out of server\engines first.
+
+Two folders stay. To remove them too, paste each into the Explorer address bar
+and delete what is in it:
    %LOCALAPPDATA%\KafkaTTS   logs, settings and models you downloaded in the app
    %LOCALAPPDATA%\KafkaKit   kits downloaded by the one-line installer or by the
                              app's updates
