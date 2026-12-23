@@ -416,7 +416,7 @@ pub fn eta_text(health: Option<&Value>) -> String {
 pub fn greeting(health: Option<&Value>, who: &str) -> String {
     let Some(h) = health else {
         return format!(
-            "Hi {who}, the TTS server is not running yet. Click Start at the bottom left, or wait a moment for it to warm up."
+            "Hi {who}, the TTS server is not running yet. Click Start server at the top, or wait a moment for it to warm up."
         );
     };
     let st = text(h.get("state"));
@@ -432,8 +432,13 @@ pub fn greeting(health: Option<&Value>, who: &str) -> String {
         );
     }
     if st.eq_ignore_ascii_case("idle") {
+        let says = if is_piper(h.get("voice")) {
+            "; Piper says that one"
+        } else {
+            ""
+        };
         return format!(
-            "Hi {who}, my voice model is resting so your graphics card has its memory back. The next line wakes it; Piper says that one."
+            "Hi {who}, my voice model is resting so your graphics card has its memory back. The next line wakes it{says}."
         );
     }
     // An error: the TTS server answered, so it runs, and its Piper voice covers unless that failed too. The error's
@@ -457,7 +462,9 @@ pub fn greeting(health: Option<&Value>, who: &str) -> String {
     } else {
         "my voice could not load"
     };
-    format!("Hi {who}, {what}. Click Restart at the bottom left to try again, or run Kafka Doctor on the Health tab.")
+    format!(
+        "Hi {who}, {what}. Click Restart at the bottom left of this window to try again, or run Kafka Doctor on the Health tab."
+    )
 }
 
 /// `Get-TrayTip`: the tray icon's tip (Windows takes at most 63 characters). It names the TTS server's state, not
@@ -583,7 +590,7 @@ mod tests {
         assert_eq!(s.tray_tip, "TTS server offline");
         assert_eq!(
             s.greeting,
-            "Hi Player, the TTS server is not running yet. Click Start at the bottom left, or wait a moment for it to warm up."
+            "Hi Player, the TTS server is not running yet. Click Start server at the top, or wait a moment for it to warm up."
         );
     }
 
@@ -673,7 +680,16 @@ mod tests {
             "Qwen3-TTS 1.7B Resting  \u{b7}  VRAM free, the next line wakes it"
         );
         assert_eq!(s.tray_tip, "TTS server resting, VRAM free");
-        assert!(s.greeting.contains("my voice model is resting"));
+        assert_eq!(
+            s.greeting,
+            "Hi Player, my voice model is resting so your graphics card has its memory back. The next line wakes it; Piper says that one."
+        );
+        // Without her Piper voice the backup voice says it.
+        let s = status(json!({"state": "idle", "voice": "none"}));
+        assert_eq!(
+            s.greeting,
+            "Hi Player, my voice model is resting so your graphics card has its memory back. The next line wakes it."
+        );
     }
 
     #[test]
@@ -701,7 +717,7 @@ mod tests {
         assert_eq!(s.tray_tip, "TTS server has a problem");
         assert_eq!(
             s.greeting,
-            "Hi Player, my voice could not load. Click Restart at the bottom left to try again, or run Kafka Doctor on the Health tab."
+            "Hi Player, my voice could not load. Click Restart at the bottom left of this window to try again, or run Kafka Doctor on the Health tab."
         );
 
         let s = status(json!({"state": "starting", "voice": "none"}));

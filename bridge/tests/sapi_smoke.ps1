@@ -291,7 +291,7 @@ try {
         $h = Invoke-RestMethod "http://127.0.0.1:$Port/health" -TimeoutSec 3
         Check 'Piper speaks while Qwen loads' ($s -gt 1.0 -and $h.voice -eq 'piper' -and $h.lines_by_voice.piper -ge 1) ("{0:N2} s in {1} ms; state {2}, voice {3}" -f $s, $ms, $h.state, $h.voice)
         $code, $out = Invoke-TestVoice @()
-        Check 'Test Kafka Voice: the Piper fallback is named (exit 2)' ($code -eq 2 -and $out -match 'PIPER FALLBACK') "exit $code : $out"
+        Check 'Test Kafka Voice: her Piper voice is named (exit 2)' ($code -eq 2 -and $out -match 'RESULT: Her PIPER VOICE spoke') "exit $code : $out"
         # Without -Text and with no name saved: speaks the dynamic loading message to "there" ("take your time, relax...").
         $ErrorActionPreference = 'Continue'
         $dynOut = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'install\test-voice.ps1') -Voice $VoiceName -NoPlay 2>&1 | ForEach-Object { "$_" }) -join ' '
@@ -303,7 +303,7 @@ try {
         $script:server = Start-Supervisor @('--stub-fail')
         Start-Sleep -Seconds 3
         $code, $out = Invoke-TestVoice @()
-        Check 'a failed load: Piper speaks, the test says why (exit 2)' ($code -eq 2 -and $out -match 'PIPER FALLBACK' -and $out -match 'told to fail') "exit $code : $out"
+        Check 'a failed load: Piper speaks, the test says why (exit 2)' ($code -eq 2 -and $out -match 'RESULT: Her PIPER VOICE spoke' -and $out -match 'told to fail') "exit $code : $out"
         Stop-Process -Id $script:server.Id -Force; $script:server = $null; Stop-PortOwner
     }
     # The test that starts the server: the server is down, the test starts it with the voice's own
@@ -315,7 +315,7 @@ try {
     Try-Check 'Test Kafka Voice -StartServer starts the server, waits, and Kafka speaks' {
         $code, $out = Invoke-TestVoice @('-StartServer', '-WaitSeconds', '120')
         # Piper says the line at once while the stub loads, then Kafka says it again once warm.
-        Check 'Test Kafka Voice -StartServer: Piper at once, then Kafka once warm (exit 0)' ($code -eq 0 -and $out -match 'PIPER FALLBACK' -and $out -match 'RESULT: KAFKA spoke' -and $out -match 'loaded and warm') "exit $code : $out"
+        Check 'Test Kafka Voice -StartServer: Piper at once, then Kafka once warm (exit 0)' ($code -eq 0 -and $out -match 'RESULT: Her PIPER VOICE spoke' -and $out -match 'RESULT: KAFKA spoke' -and $out -match 'loaded and warm') "exit $code : $out"
     }
     # The tray icon for real: pythonw (no console), the icon shown, the server green, then it quits.
     Try-Check 'tray icon runs under pythonw' {

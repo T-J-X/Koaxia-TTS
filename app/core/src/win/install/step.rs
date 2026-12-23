@@ -110,7 +110,7 @@ fn one(step: &str, a: &[String]) -> Result<String, String> {
             .map(|(t, args, id)| format!("{t}|{args}|{}", id.unwrap_or_default()))
             .map_err(|e| e.to_string()),
         "kept-venv" => Ok(tf(super::python::kept_venv(Path::new(need(a, "--venv")?), &pin_refs))),
-        "remove-kit-code" => io(steps::remove_kit_code(need(a, "--install-dir")?, &pin_refs)),
+        "remove-kit-code" => io(steps::remove_kit_code(need(a, "--install-dir")?, &pin_refs, false)),
         "folder-problem" => Ok(steps::install_folder_problem(need(a, "--install-dir")?).unwrap_or_default()),
         "protect-folder" => steps::protect_install_folder(need(a, "--install-dir")?)
             .map(|(p, _pin)| match p {

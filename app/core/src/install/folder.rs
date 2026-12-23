@@ -1,6 +1,6 @@
 //! Which folder the kit installs into, whether it may, and how an earlier kit's folder moves into it: the
 //! decisions of `Get-InstallFolderProblem`, `Remove-KitCode` and the Koaxia rename's migration, made from
-//! facts the Windows side reads (`win::install::fs`). Paths are Windows paths as text and compare without
+//! facts the Windows side reads (`win::install::sys`). Paths are Windows paths as text and compare without
 //! regard to case.
 
 use std::path::{Path, PathBuf};
@@ -418,9 +418,9 @@ pub fn same_file(one: &Path, other: &Path) -> bool {
 /// that may lead back into `old`. A folder that cannot be read counts as lost.
 pub fn lost_with(old: &Path, new: &Path, is_link: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
     let direct = |path: &Path| !path.ancestors().any(|p| !p.as_os_str().is_empty() && is_link(p));
-    // (a link in `old` goes as a link: what it points at stays)
+    // (of a link, only another one to the same place is a copy: what it points at stays, but nothing else leads there)
     let same = |path: &Path, there: &Path| match is_link(path) {
-        true => std::fs::symlink_metadata(there).is_ok(),
+        true => std::fs::read_link(path).is_ok_and(|to| std::fs::read_link(there).is_ok_and(|other| other == to)),
         false => direct(there) && same_file(path, there),
     };
     if is_link(old) || !old.is_dir() {
@@ -436,7 +436,7 @@ pub fn lost_with(old: &Path, new: &Path, is_link: &dyn Fn(&Path) -> bool) -> Vec
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let folder = old.parent().and_then(Path::parent);
-    let kits_model = folder.is_some_and(|f| ours::kit_content(f, &format!(r"models\{name}")));
+    let kits_model = ours::kit_brings(&format!(r"models\{name}")) && folder.is_some_and(ours::kit_model);
     let left_by_a_download = |name: &str| kits_model && [".cache", ".gitattributes", "README.md"].contains(&name);
     let mut lost = Vec::new();
     let mut todo = vec![(old.to_path_buf(), new.to_path_buf())];
@@ -512,14 +512,6 @@ pub fn whole_move_allowed(
         && to_in_pf
         && !is_within(to, from)
         && path_root(from).eq_ignore_ascii_case(&path_root(to))
-}
-
-/// The voice's COM class after a move: the same file under the new folder, when the registered DLL was in the old
-/// folder and the new one exists (or the old one is gone). `None`: leave it.
-pub fn com_repoint(dll: &str, from: &str, to: &str, new_exists: bool, old_exists: bool) -> Option<String> {
-    let rest = crate::install::rules::under_dir(dll, from)?;
-    let moved = format!("{}{rest}", trim_dir(to));
-    (new_exists || !old_exists).then_some(moved)
 }
 
 #[cfg(test)]
@@ -1079,17 +1071,6 @@ mod tests {
             "not into itself"
         );
         assert!(kept_items().contains(&"kafka_sapi.dll") && kept_items().contains(&r"server\lexicon.txt"));
-        let dll = r"C:\Program Files\KafkaTTS\kafka_sapi.dll";
-        assert_eq!(
-            com_repoint(dll, from, to, true, false).as_deref(),
-            Some(r"C:\Program Files\Koaxia TTS\kafka_sapi.dll")
-        );
-        assert_eq!(
-            com_repoint(dll, from, to, false, true),
-            None,
-            "the DLL did not move: the voice keeps the old one"
-        );
-        assert_eq!(com_repoint(r"D:\Other\kafka_sapi.dll", from, to, true, true), None);
         assert!(kept_items().iter().all(|i| !i.is_empty()));
     }
 
@@ -1169,11 +1150,19 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::symlink;
-            // A link in the old folder is compared by its name, and never looked behind
+            // A link in the old folder is never looked behind, and only another one to the same place is a copy of it
             symlink(old.join("model"), old.join("refs/link")).unwrap();
             assert_eq!(lost("refs"), vec![old.join("refs/link")]);
             std::fs::create_dir(new.join("refs/link")).unwrap();
-            assert!(lost("refs").is_empty());
+            assert_eq!(
+                lost("refs"),
+                vec![old.join("refs/link")],
+                "nothing would lead there any more"
+            );
+            assert_eq!(lost("refs/link"), vec![old.join("refs/link")]);
+            std::fs::remove_dir(new.join("refs/link")).unwrap();
+            symlink(old.join("model"), new.join("refs/link")).unwrap();
+            assert!(lost("refs").is_empty() && lost("refs/link").is_empty());
             // One in the new folder may lead back into the old one: it is no copy, a folder nor a file
             std::fs::remove_dir_all(new.join("model")).unwrap();
             symlink(old.join("model"), new.join("model")).unwrap();

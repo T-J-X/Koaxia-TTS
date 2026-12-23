@@ -290,6 +290,9 @@ try {
         Start-Sleep -Milliseconds 500
         Check "its window closed $ms ms after that began: there is an app to open" ($ended.Count -eq 1 -and (Get-Version) -eq 'unfinished' -and (Test-AppThere)) "$($ended.Count) ended after [$end]; $(Get-Version); $(@(Get-ChildItem -LiteralPath $programs -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) -join ', ')"
     }
+    # What a stop in the middle of a file leaves: every one is made beside its place first
+    $halves = 'kit-version.txt.new', "$exeName.new", 'kafka_sapi.new.dll', 'common.ps1.new', 'start-server.cmd.new', 'server\kafka_server.py.new'
+    foreach ($rel in $halves) { Write-Stub (Join-Path $home1 $rel) 'half a file' }
     $says = @(Get-Content -LiteralPath $versionFile)
     Check 'what is installed then does not pass for a kit, and says which one was being installed' ($says[0] -eq 'unfinished' -and $says[1] -like 'kit-v0.99.3*') ($says -join ' | ')
     Check 'the app starts in the tray at the next logon too' (Get-ScheduledTask -TaskName $TrayTaskName -ErrorAction SilentlyContinue)
@@ -309,6 +312,8 @@ try {
     Check 'its Start menu entry is whole again, with nothing left beside it' ((Test-AppThere) -and @(Get-ChildItem -LiteralPath $programs -Filter '*.new' -Force).Count -eq 0) "$(@(Get-ChildItem -LiteralPath $programs -Force | ForEach-Object { "$($_.Name) $($_.Length)" }) -join ', ')"
     Set-Faults
     Remove-Folder (Join-Path $releases 'kit-v8')
+    $left = @($halves | Where-Object { Test-Path -LiteralPath (Join-Path $home1 $_) })
+    Check 'half a file that a stop left was no obstacle, and is gone' ($left.Count -eq 0) ($left -join ', ')
 
     # ---- 5. An install that stops part way, and the next try -------------------------------------------------------
     Write-Host '==== 5. An install that stops part way'

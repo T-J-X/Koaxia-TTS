@@ -68,17 +68,27 @@ power cut (there is none only for the moment in which an earlier folder moves, o
 4. The new app goes in, with its Start menu entry and its place in the tray at logon. Only then the old shortcuts and the
    old kit's code go (`steps::clean`).
 5. The rest of the kit follows. The bridge DLL is signed under another name and only then takes the old one's place, so
-   WoW always has one it may load.
+   WoW always has one it may load. When the folder moves, the DLL goes into the new one first, and the voice names it there
+   (`steps::voice_moved`).
 
-A server that another program started since (by speaking a line) is ended again before the installer signs, before it
-replaces `python\` and before it registers its own (`run::close_again`). The Python environment counts as unfinished (no
-`.kafka-ok`) from the moment its Python is replaced.
+No file is written over: each is made beside its place (`X.new`) and put there whole (`sys::make_whole`, and
+`sys::write_user_file` in the player's folders). Signing writes in the file itself, so the app and the scripts are
+signed in a folder of the installer's own first. The kit's Python is copied to `python.copying`, and only then takes the
+place of the one that is there. A stop leaves the old file or the new one, and at most an `X.new` or `python.copying`,
+which the next install takes away. What HKLM says of the folders is on the disk before a file moves (`sys::flush_key`),
+and what goes to another drive is on that disk before the old one is deleted (`sys::flush_copy`): a power cut loses
+neither.
 
-`kit-version.txt` gets the kit's own version only once WoW can use the voice, nothing that is left can stop the install, and
-all of it is on the disk (`sys::flush_disk`: a power cut could else leave files of the right size with nothing in them).
-After an error before that, the app that is there (else the kit's) gets its entry and its task again (`run::put_back`) and
-is opened if it was open; the window says how to try again (Download update in the app, when the kit is one it
-downloaded).
+A server that another program started since (by speaking a line) is ended again before the signed files go in, before
+the installer replaces `python\` and before it registers its own (`run::close_again`). The Python environment counts as
+unfinished (no `.kafka-ok`) from the moment its Python is replaced.
+
+`kit-version.txt` gets the kit's own version only once WoW can use the voice, nothing that is left can stop the install,
+and all of it is on the disk (`sys::flush_disk`: a power cut could else leave files of the right size with nothing in
+them. For that Windows opens the whole disk; where a guard such as its Controlled folder access refuses, the install
+goes on without). After an error before that, the app that is there (else the kit's) gets its entry and its task again
+(`run::put_back`) and is opened if it was open; the window says how to try again (Download update in the app, when the
+kit is one it downloaded).
 
 Tests: the Rust unit tests (`cargo test -p kafka_app_core`, on Linux and in CI's `windows` job, where the
 Windows-only ones run as administrator); `install/tests/update_checks.ps1`, the whole installer and updater on Windows:
@@ -120,34 +130,51 @@ a cancel, a stop half way, and the window closed), and the app's update in `swit
 An install, an update and an uninstall take away only what a kit put there. `install::ours` tells it by name, also as a
 stopped install leaves it (`X.new`, `X.copying`, `kafka_sapi.new.dll`, `removed-<n>-<n>.exe`). A clip, a Piper voice and the
 voice model it tells by content as well (`ours::kit_content`: size and SHA-256), because players put their own in the place
-of the kit's, by the same name. The names and contents are the ones in common.ps1, and a unit test holds the two against each
-other. Everything else in an install folder is the player's or another program's:
+of the kit's, by the same name. The voice model is 4 GB, so it is read only where one may go that is the player's
+(`ours::kit_model` goes by its size). A copy of the kit's that was stopped has that size too, and ends in zeros
+(`ours::half_model`): it is nobody's own, and no installed voice model either. The names and contents are the ones in
+common.ps1, which goes by the model's size alone, and a unit test holds the two against each other. Everything else in an
+install folder is the player's or another program's:
 
 - **Choosing a folder.** One with anything else in it than an install keeps is refused, in Program Files too
   (`folder::install_folder_problem`), unless a kit is in it already, it is the registered one, or it has the kit's own name.
   So is one inside the folders of another install.
-- **The kit's files going in.** A clip, Piper voice or model of the player's in the place where the kit's goes is moved to
-  `set aside\` in the same folder first (`steps::copy_voice_file`, `steps::set_aside`). A `pyvenv.cfg` right in the folder
-  goes there too: the Python in there would follow it to another one.
+- **The kit's files going in.** A clip, Piper voice or model of the player's in the place where the kit's goes is moved
+  to `set aside\` in the same folder first (`steps::copy_voice_file`, `steps::set_aside`), a model also when something
+  is missing that a voice needs, or when it is saved in parts (`ours::own_model`). Behind a link it stays, and the kit's
+  does not go there; when it lacks something, the install stops for it before anything changes
+  (`run::own_model_in_the_way`). A `pyvenv.cfg` right in the folder goes there too: the Python in there would follow it
+  to another one. So does a file by the name of one of the kit's folders (`models`, say), and a `python\` that may be
+  another program's: other things are in the folder, and the kit's environment was not made from it
+  (`ours::their_python`).
 - **The old kit's code** goes by name. Other files in `server\`, such as a copy of the lexicon, stay
-  (`steps::remove_kit_code`).
+  (`steps::remove_kit_code`). An environment that is not kept goes after its `python\`, whose owner it names.
 - **A folder others could change** is locked, and code in it that is not the kit's goes to `set aside\`, where nothing runs
-  it (`steps::clear_open_code`). So does a `python\` that may be another program's: other things are in the folder, and the
-  kit's environment was not made from it (`ours::their_python`).
+  it (`steps::clear_open_code`). So does a file with a second name elsewhere on the disk (a hard link, by which others could
+  still change it), with the voice model or the voice engine it belongs to (`steps::set_second_names_aside`).
 - **An earlier folder's things** move into the new one, the player's other files in `server\` too
   (`steps::move_earlier_folder`). The old folder is held in place first, and only then asked who could change it
-  (`steps::hold_earlier`). What cannot move, or is there twice with something else in it, keeps the old folder. All of it is
-  named, and HKLM `MovedFrom` has the next install look into the folder again (`steps::moved_from`), also after a move that
-  was stopped half way. Two copies are compared by what is in them (`folder::lost_with`), and one that is, or is reached
-  through, a link is none. An install on a drive that is not plugged in is remembered in the same way
-  (`steps::save_install_elsewhere`).
+  (`steps::hold_earlier`). What cannot move, or is there twice with something else in it, keeps the old folder. All of
+  it is named, and HKLM `MovedFrom` has the next install look into the folder again (`steps::moved_from`), also after a
+  move that was stopped half way. Two copies are compared by what is in them (`folder::lost_with`), and one that is, or
+  is reached through, a link is none; nor is a folder one of a link, which may be all that leads to the player's voices.
+  An install on a drive that is not plugged in is remembered in the same way (`steps::save_install_elsewhere`), and a
+  folder that is not there stays known: another disk may have its letter today. Of several earlier folders each is
+  remembered before the first one moves. A Python environment stays with its Python when something in that is in use:
+  without it, it would be thrown away, and a fast update brings no other. The next try moves both.
+- **What is left of an earlier folder** then goes, and last of it the uninstaller and what tells that the folder is the
+  kit's (`ours::LAST`: with the bridge DLL and `kit-version.txt`). With a file in there in use they stay too, so the
+  next install knows the folder and takes the rest away. A folder that was locked on the way and stays for something of
+  the player's needs administrator rights from then on: the log says so.
 - **Out of a folder with other things in it,** a game's say, only what has a name of the kit's moves, and models named as
   the installer names one. What else is in `models\`, `piper\`, `refs\` and `server\` may be the game's: it stays, and is
   named.
 - **An uninstall** takes the folder away whole only when nothing in it is the player's (`ours::players_things`: lexicon
-  edits, voice engines, clips, Piper voices and models of their own, any other file). Else only the kit's own goes
-  (`steps::remove_kit_parts`), and what stays is named. In an earlier folder that an update left, the voice models stay
-  whatever their names: they may be why it was left.
+  edits, voice engines, clips, Piper voices and models of their own, weights of their own beside the kit's voice model,
+  any other file). Else only the kit's own goes (`steps::remove_kit_parts`), and what stays is named. In an earlier
+  folder that an update left, the voice models stay whatever their names: they may be why it was left. When a file in
+  use keeps this install's folder, HKLM `InstallDir` still names it; an earlier one goes back into `MovedFrom`. Neither
+  passes for a whole kit. An install on a drive that is not there is named.
 - **Shortcuts and start.** The player's own shortcuts on a desktop stay, and lead to the app where it is now
   (`steps::update_desktop_shortcuts`). The app starts with Windows after an update when it did before
   (`steps::start_with_windows`, HKLM `StartWithWindows` while the installer has the logon task taken away).
@@ -181,11 +208,11 @@ earlier one (`steps::earlier_note`, `steps::aside_note`).
 | ... `Remove-KitTasks` | `steps::remove_kit_tasks` (Task Scheduler COM; the folders their actions ran from) | reinstall checks: "the old tasks are gone" (both) |
 | ... `Stop-KafkaServer`, `Get-KafkaServerProcesses` | `procs::stop_server` (`win::process::stop_servers`) | reinstall checks: "no ... server or worker" (both) |
 | ... leftovers: stop | `procs::leftovers` | - |
-| ... (new) `Get-EarlierKitFolders`, `Get-MovedFrom`, `Move-EarlierKitFolder`, `Move-KitItem`, `Copy-FolderWhole`, `Get-LostWith`, `Test-LexiconLost`, `Copy-EditedLexicon`, `Remove-KitParts`, `Update-MovedVenv` | `steps::earlier_kit_folders`, `steps::moved_from`, `steps::move_earlier_folder`, `steps::move_item`, `steps::copy_whole`, `folder::whole_move_allowed`, `folder::lost_with`, `folder::lexicon_lost`, `steps::copy_edited_lexicon`, `steps::remove_kit_parts`, `folder::com_repoint`, `rules::rewrite_venv_cfg`: the same rename (5 tries), keep and DLL rules. A folder other programs could change is locked first, as an install folder is; one that cannot be locked stays whole, and only a copy of the lexicon comes along | `folder::tests::moving_an_earlier_folder`, `what_only_the_old_folder_has_is_named`, `a_file_is_compared_to_its_end`, `lexicon_edits_only_the_old_folder_has_are_not_lost`, `ours::tests::*`, `rules::move_tests::*`, `steps::tests::all_of_the_players_things_move_and_what_does_not_is_named`, `a_folder_with_other_things_in_it_keeps_them`, `what_may_be_another_programs_stays_with_it_and_is_named`, `a_link_to_the_old_folder_is_no_copy_of_it`, `an_earlier_folder_swapped_for_another_is_never_believed`, `a_copy_that_was_ended_part_way_does_not_count`, `what_goes_to_another_drive_is_whole_there_and_gone_here`; migration and keep-files checks (both) |
+| ... (new) `Get-EarlierKitFolders`, `Get-MovedFrom`, `Move-EarlierKitFolder`, `Move-KitItem`, `Copy-FolderWhole`, `Get-LostWith`, `Test-LexiconLost`, `Copy-EditedLexicon`, `Remove-KitParts`, `Update-MovedVenv` | `steps::earlier_kit_folders`, `steps::moved_from`, `steps::move_earlier_folder`, `steps::move_item`, `steps::copy_whole`, `folder::whole_move_allowed`, `folder::lost_with`, `folder::lexicon_lost`, `steps::copy_edited_lexicon`, `steps::remove_kit_parts`, `steps::voice_moved`, `rules::rewrite_venv_cfg`: the same rename (5 tries), keep and DLL rules. A folder other programs could change is locked first, as an install folder is; one that cannot be locked stays whole, and only a copy of the lexicon comes along | `folder::tests::moving_an_earlier_folder`, `what_only_the_old_folder_has_is_named`, `a_file_is_compared_to_its_end`, `lexicon_edits_only_the_old_folder_has_are_not_lost`, `ours::tests::*`, `rules::move_tests::*`, `steps::tests::all_of_the_players_things_move_and_what_does_not_is_named`, `a_folder_with_other_things_in_it_keeps_them`, `what_may_be_another_programs_stays_with_it_and_is_named`, `a_link_to_the_old_folder_is_no_copy_of_it`, `an_earlier_folder_swapped_for_another_is_never_believed`, `a_copy_that_was_ended_part_way_does_not_count`, `what_goes_to_another_drive_is_whole_there_and_gone_here`, `a_file_by_the_name_of_a_folder_of_the_kits_is_never_deleted`, `a_kit_that_is_in_use_stays_known_beside_other_things`, `another_programs_python_in_the_new_folder_gives_way_to_the_kits`, `an_environment_stays_with_a_python_that_cannot_move`, `sys::tests::a_folder_that_cannot_go_whole_keeps_its_marks`; migration and keep-files checks (both) |
 | ... `Remove-KitShortcuts`, `Get-KitShortcutFolders`, `Update-DesktopShortcuts` | `steps::remove_kit_shortcuts`, `steps::shortcut_folders` (old and new names and Start menu folders; not the new app's own entry, which is there already, nor the player's own on a desktop), `steps::update_desktop_shortcuts` | reinstall checks: "every older shortcut is gone" (both); migration checks; `rules::tests::a_shortcut_says_where_it_leads`; keep-files checks (both) |
 | ... `Clear-AppQuitFlag`, `Clear-LoadTries` | `steps::clear_quit_flag_and_tries` (`sys::remove_user_file`: deleted through a handle that was checked to be where the path says) | reinstall checks: "delete nothing through a planted junction" (both); `sys::tests::a_file_behind_a_junction_is_never_deleted` |
 | ... `Remove-KitCode`, `Test-KeptVenv`, `Remove-KitTree` | `steps::remove_kit_code` (by name: what else is in `server\` stays; also the exe's earlier names; engines added by hand in `server\engines` are kept whole and not looked into), `python::kept_venv` (the pins read from `site-packages\*.dist-info`, never by running the venv), `sys::remove_tree` (`std::fs::remove_dir_all`: handle-relative, never follows a link) | reinstall checks: the Remove-KitCode and Test-KeptVenv checks (both); update checks: the engines |
-| `Protect-InstallFolder`, `Move-Aside`, `Test-TheirPython`, `New-AdminOnlyAcl`, `Test-AdminOnlyAcl`, `Test-AdminOwned`, `Get-LinksInside` | `steps::protect_install_folder` (the folder is held in place by an open handle from before the last check until the install ends: `sys::pin_dir`), `sys::create_admin_only_dir` / `sys::lock_folder` (`folder::ADMIN_ONLY_SDDL`), `sys::admin_only_acl` (`folder::admin_only`), `sys::admin_owned`, `sys::links_inside`; `sys::lock_tree` for what is inside (from the top down, each thing by a handle to it; `icacls /T` goes through a junction, with `/L` too); a folder in Program Files that was opened to users is one like any other; when others could change the folder, the kit's code in it goes, any other is set aside (`steps::clear_open_code`, `folder::open_code`, `ours::kit_file`: the bridge DLL stays until the new one is in, and the kit's app is copied in at once), its `python\` goes with the `venv\`, or is set aside when it may be another program's (`ours::their_python`), and engines added by hand are turned off (`engine.json` renamed). While that is not finished, HKLM has a value `Locking <folder>` (both installers read it): the next run does all of it again | `folder::tests::admin_only_acl_as_test_admin_only_acl`, `sys::tests::a_pinned_folder_cannot_be_swapped_while_the_installer_works_in_it`, `locking_a_folder_changes_nothing_behind_its_links`, `a_folder_that_turned_into_a_link_is_not_emptied`; reinstall checks: the Protect-InstallFolder checks (both); migration checks (rust): "a game's folder in Program Files is no install folder"; `steps::tests::code_others_left_is_set_aside_and_what_is_the_players_stays`, `ours::tests::a_python_beside_other_things_is_the_kits_when_its_environment_was_made_from_it`; update checks: "A custom folder"; keep-files checks (both) |
+| `Protect-InstallFolder`, `Move-Aside`, `Test-TheirPython`, `New-AdminOnlyAcl`, `Test-AdminOnlyAcl`, `Test-AdminOwned`, `Get-LinksInside` | `steps::protect_install_folder` (the folder is held in place by an open handle from before the last check until the install ends: `sys::pin_dir`), `sys::create_admin_only_dir` / `sys::lock_folder` (`folder::ADMIN_ONLY_SDDL`), `sys::admin_only_acl` (`folder::admin_only`), `sys::admin_owned`, `sys::links_inside`; `sys::lock_tree` for what is inside (from the top down, each thing by a handle to it; `icacls /T` goes through a junction, with `/L` too); a folder in Program Files that was opened to users is one like any other; when others could change the folder, the kit's code in it goes, any other is set aside (`steps::clear_open_code`, `folder::open_code`, `ours::kit_file`: the bridge DLL stays until the new one is in, and the kit's app is copied in at once), its `python\` goes with the `venv\`, or is set aside when it may be another program's (`ours::their_python`), and engines added by hand are turned off (`engine.json` renamed). While that is not finished, HKLM has a value `Locking <folder>` (both installers read it): the next run does all of it again | `folder::tests::admin_only_acl_as_test_admin_only_acl`, `sys::tests::a_pinned_folder_cannot_be_swapped_while_the_installer_works_in_it`, `locking_a_folder_changes_nothing_behind_its_links`, `a_folder_that_turned_into_a_link_is_not_emptied`; reinstall checks: the Protect-InstallFolder checks (both); migration checks (rust): "a game's folder in Program Files is no install folder"; `steps::tests::code_others_left_is_set_aside_and_what_is_the_players_stays`, `steps::tests::a_file_with_a_second_name_is_set_aside_and_not_deleted`, `ours::tests::a_python_beside_other_things_is_the_kits_when_its_environment_was_made_from_it`; update checks: "A custom folder"; keep-files checks (both) |
 | Copy `kit-version.txt`, the DLL, `server\` (no `__pycache__`), the lexicon rule | `run::install_inner` section 2, `rules::lexicon_action`, `sys::copy_file` (a new file under another name, then renamed over the old one) / `sys::copy_tree_files` (a link in the kit is an error). `kit-version.txt` last, once WoW can use the voice | `rules::tests::lexicon_and_fallback_rules`; reinstall checks: the lexicon (both); update checks |
 | `Install-AppExe` | `steps::install_app_exe` (the kit's `app\Koaxia TTS.exe` to `<install folder>\Koaxia TTS.exe`), first of all the kit's files | reinstall checks: "Install-AppExe copies the app" (both); update checks: "its window closed" |
 | Tools, assets, Piper, the reference clips, `Copy-VoiceFile`, `Test-KitContent` | `run::install_inner` section 2 (`names::KIT_TOOL_FILES`), `steps::copy_voice_file` (the player's own by the same name is set aside first), `ours::kit_content` | migration checks (rust); `steps::tests::a_clip_of_the_players_is_set_aside_before_the_kits_takes_its_place`, `ours::tests::what_has_the_name_of_the_kits_and_something_else_in_it_is_the_players`; keep-files checks (both) |
@@ -218,7 +245,7 @@ earlier one (`steps::earlier_note`, `steps::aside_note`).
 | Settings (`InstallDir`, `TokenKey`, `User`) | `run::uninstall_inner`; also the usual folders when a kit is in one (an install that stopped early registered none), and those in `MovedFrom` | reinstall checks (both) |
 | `Suspend-ServerTask`, `Stop-VoiceStudio`, `Remove-KitTasks`, `Stop-KafkaTray`, `Stop-KafkaServer`, `Clear-AppQuitFlag` | `steps::stop_all`, the DLL in use: stop with nothing removed; `steps::remove_kit_tasks`, `steps::clear_quit_flag_and_tries` | reinstall checks: "uninstall: no app process", "both tasks are gone" (both) |
 | `Remove-KitShortcuts`, the Start menu folder | `steps::remove_kit_shortcuts`, both Start menu folders | reinstall checks: "the Start menu entry is gone" (both) |
-| The voice removed and the other engine's put back (while it can still speak; one its setup has put back since stays), the COM class, `Remove-BridgeCertificates`, the settings key | `run::uninstall_inner`, `sign::remove_certificates` (the settings keep `InstallDir` while a folder could not go) | update checks: "The uninstall" |
+| The voice removed and the other engine's put back (while it can still speak; one its setup has put back since stays), the COM class, `Remove-BridgeCertificates`, the settings key | `run::uninstall_inner`, `sign::remove_certificates` (the settings keep `InstallDir`, or `MovedFrom` for an earlier folder, while one could not go) | update checks: "The uninstall" |
 | The exe (even with `-KeepFiles`) | `run::remove_install`: the exe under its new and earlier names; the one that runs is renamed out of the folder (into `%ProgramData%\KafkaTTS`, or from another disk beside the folder) and goes at the next restart (`run::set_aside`) | reinstall checks: "the exe is gone (even with -KeepFiles)" (both); update checks, by the installed exe itself |
 | The install folder (after exit when run from inside it), `Get-PlayersThings`, `Remove-KitParts`, `Remove-InstallerData` | `run::remove_install`: held in place, looked through, then emptied when nothing in it is the player's (`ours::players_things`); else only the kit's own things go (`steps::remove_kit_parts`) and the rest is named. The updater's folder too (`fetch::remove_all`) | reinstall checks: "-KeepFiles: the models stay" (both); update checks; keep-files checks (both) |
 

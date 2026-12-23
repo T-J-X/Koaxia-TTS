@@ -3,6 +3,7 @@
 //! the facts and does what these say.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use super::names::{DEFAULT_VOICE_NAME, VENV_PINS};
 use super::ours;
@@ -357,24 +358,38 @@ pub fn under_dir<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
     (rest.is_empty() || rest.starts_with('\\')).then_some(rest)
 }
 
+/// Whether `path` is in the new folder already, where that is the old one's name with more behind it: a folder inside the old
+/// one, where a player chose it, or `Koaxia TTS` beside `Koaxia`. Then it must not move once more.
+fn there_already(path: &str, old_dir: &str, new_dir: &str) -> bool {
+    strip_prefix_ci(new_dir.trim_end_matches('\\'), old_dir.trim_end_matches('\\')).is_some_and(|more| !more.is_empty())
+        && under_dir(path, new_dir).is_some()
+}
+
+/// Where a path in the old folder is once that has moved to the new one. `None` for any other path.
+pub fn moved_path(path: &str, old_dir: &str, new_dir: &str) -> Option<String> {
+    let rest = under_dir(path, old_dir)?;
+    (!there_already(path, old_dir, new_dir)).then(|| format!("{}{rest}", new_dir.trim_end_matches('\\')))
+}
+
 /// `Update-MovedVenv`: after an install folder moves, `pyvenv.cfg` with every path inside the old folder in its
 /// `home`, `executable` and `command` values naming the new folder instead (a kit Python copied into `python\` moved
 /// with it); only a value that starts with the old folder is changed (a Python installed for the PC stays). `None`
-/// when nothing changed.
+/// when nothing changed: it is asked twice in a move, once the Python has moved and once the environment has.
 pub fn rewrite_venv_cfg(cfg: &str, old_dir: &str, new_dir: &str) -> Option<String> {
     let old = old_dir.trim_end_matches('\\');
     let new = new_dir.trim_end_matches('\\');
     // Each place the old folder starts a path: at the value's start or after a space, then a backslash, a space or the
-    // end (never C:\KafkaTTS2 for C:\KafkaTTS)
+    // end (never C:\KafkaTTS2 for C:\KafkaTTS), and not where it is the new folder's already
+    let to_change = |v: &str| {
+        let rest = strip_prefix_ci(v, old);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(['\\', ' '])) && !there_already(v, old, new)
+    };
     let replace_all = |v: &str| -> String {
         let mut out = String::with_capacity(v.len());
         let mut i = 0;
         while i < v.len() {
             let starts = i == 0 || v.as_bytes()[i - 1] == b' ';
-            if starts
-                && let Some(rest) = strip_prefix_ci(&v[i..], old)
-                && (rest.is_empty() || rest.starts_with('\\') || rest.starts_with(' '))
-            {
+            if starts && to_change(&v[i..]) {
                 out.push_str(new);
                 i += old.len();
                 continue;
@@ -395,11 +410,7 @@ pub fn rewrite_venv_cfg(cfg: &str, old_dir: &str, new_dir: &str) -> Option<Strin
             }
             let value = v.trim_start();
             let lead = &v[..v.len() - value.len()];
-            let rest = strip_prefix_ci(value, old)?;
-            if !(rest.is_empty() || rest.starts_with('\\') || rest.starts_with(' ')) {
-                return None;
-            }
-            Some(format!("{k}={lead}{}", replace_all(value)))
+            to_change(value).then(|| format!("{k}={lead}{}", replace_all(value)))
         });
         match rewritten {
             Some(l) => {
@@ -417,10 +428,6 @@ pub fn rewrite_venv_cfg(cfg: &str, old_dir: &str, new_dir: &str) -> Option<Strin
         text
     })
 }
-
-/// The Python that lists installed packages at their versions (`$VenvPinsProbe`), names given as arguments.
-pub const PINS_PROBE: &str = "import importlib.metadata as m, sys; d = {x.metadata['Name'].lower().replace('_', '-'): \
-x.version for x in m.distributions() if x.metadata['Name']}; print(';'.join(p + '=' + d.get(p, '') for p in sys.argv[1:]))";
 
 /// `Test-KeptVenv`'s reading of the probe: `name=version;...` -> a map.
 pub fn parse_pins(said: &str) -> HashMap<String, String> {
@@ -641,6 +648,25 @@ pub fn no_gpu_line(cards: &[String]) -> Result<String, String> {
     }
 }
 
+/// Ends what runs, with `stop`, until nothing is `left`: a program that was opened while the others were being ended goes the
+/// next time round. What is still there after a whole try of its own cannot be ended, and is the error; so is something that
+/// comes back each time.
+pub fn until_nothing_runs(mut stop: impl FnMut(), mut left: impl FnMut() -> Vec<String>) -> Result<(), Vec<String>> {
+    let mut before = Vec::new();
+    for _ in 0..5 {
+        stop();
+        let now = left();
+        if now.is_empty() {
+            return Ok(());
+        }
+        if now.iter().any(|one| before.contains(one)) {
+            return Err(now);
+        }
+        before = now;
+    }
+    Err(before)
+}
+
 /// Whether the server's `error` is its last word (test-voice.ps1's `Test-QwenSettled`): it starts its worker again by
 /// itself and says so, which is only waited for, unless the worker has stopped three times without ever loading.
 pub fn gave_up(health: &serde_json::Value) -> bool {
@@ -826,10 +852,14 @@ pub fn names_a_kit(lnk: &[u8]) -> bool {
 }
 
 /// Whether an `engine.json` names a file in the folder `from` (`Write-EnginesOldPathNote`): its weights, say, by a full
-/// path that no longer holds once the install has moved.
-pub fn names_folder(engine_json: &str, from: &str) -> bool {
+/// path that no longer holds once the install has moved to `to`.
+pub fn names_folder(engine_json: &str, from: &str, to: &str) -> bool {
     let plain = engine_json.replace(r"\\", r"\").replace('/', r"\").to_lowercase();
-    plain.contains(&format!(r"{}\", from.trim_end_matches('\\').to_lowercase()))
+    let from = format!(r"{}\", from.trim_end_matches('\\').to_lowercase());
+    let to = format!(r"{}\", to.trim_end_matches('\\').to_lowercase());
+    // (the new folder may be inside the old one: a path in there holds)
+    let there = |rest: &str| to.starts_with(&from) && rest.starts_with(&to);
+    plain.match_indices(&from).any(|(at, _)| !there(&plain[at..]))
 }
 
 /// The free space an install needs on its disk, in GB, when the voice models are there already.
@@ -918,6 +948,21 @@ pub fn hex_upper(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02X}")).collect()
 }
 
+/// A file's SHA-256, upper case.
+pub fn file_sha256(path: &Path) -> std::io::Result<String> {
+    use sha2::{Digest as _, Sha256};
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path)?;
+    let mut sum = Sha256::new();
+    let mut part = vec![0u8; 1 << 20];
+    loop {
+        match file.read(&mut part)? {
+            0 => return Ok(hex_upper(&sum.finalize())),
+            n => sum.update(&part[..n]),
+        }
+    }
+}
+
 /// A `<name>-<version>.dist-info` folder name as (name, version): the name lower case with `_` read as `-` (as the
 /// pins probe reads `importlib.metadata`), `None` for anything else.
 pub fn dist_info_name(folder: &str) -> Option<(String, String)> {
@@ -928,6 +973,39 @@ pub fn dist_info_name(folder: &str) -> Option<(String, String)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_is_opened_while_the_rest_is_ended_goes_the_next_time() {
+        let runs = |rounds: &[&[&str]]| {
+            let mut stops = 0;
+            let mut rounds = rounds.iter();
+            let result = super::until_nothing_runs(
+                || stops += 1,
+                || {
+                    rounds
+                        .next()
+                        .map_or(vec![], |r| r.iter().map(|one| one.to_string()).collect())
+                },
+            );
+            (result.map_err(|left| left.join(", ")), stops)
+        };
+        assert_eq!(runs(&[&[]]), (Ok(()), 1));
+        // The player opened the app just then: it has ended by the next look, or is ended
+        assert_eq!(runs(&[&["Koaxia TTS.exe 7260"], &[]]), (Ok(()), 2));
+        assert_eq!(runs(&[&["Koaxia TTS.exe 7260"], &["server 12"], &[]]), (Ok(()), 3));
+        // One that stays cannot be ended
+        let stuck = &["Koaxia TTS.exe 7260", "server 12"][..];
+        assert_eq!(runs(&[stuck, &["server 12"], &[]]), (Err("server 12".into()), 2));
+        let again: [&[&str]; 6] = [
+            &["server 1"],
+            &["server 2"],
+            &["server 3"],
+            &["server 4"],
+            &["server 5"],
+            &[],
+        ];
+        assert_eq!(runs(&again), (Err("server 5".into()), 5));
+    }
+
     use super::*;
 
     #[test]
@@ -1217,16 +1295,17 @@ mod tests {
         let all = engines_note(&v(&["a"]), &v(&["b"]), &v(&[r"C:\Old\server\engines\c"])).unwrap();
         assert!(all.contains("; not moved: C:\\Old\\server\\engines\\c"), "{all}");
         let json = r#"{"id": "sovits", "weights": "C:\\Program Files\\KafkaTTS\\server\\engines\\sovits\\v2.ckpt"}"#;
-        assert!(names_folder(json, r"C:\Program Files\KafkaTTS"));
-        assert!(names_folder(
+        let names = |json: &str, from: &str| names_folder(json, from, r"C:\Program Files\Koaxia TTS");
+        assert!(names(json, r"C:\Program Files\KafkaTTS"));
+        assert!(names(
             r#"{"weights": "c:/program files/kafkatts/x"}"#,
             r"C:\Program Files\KafkaTTS\"
         ));
-        assert!(!names_folder(
+        assert!(!names(
             r#"{"weights": "weights/v2.ckpt"}"#,
             r"C:\Program Files\KafkaTTS"
         ));
-        assert!(!names_folder(json, r"C:\Program Files\Kafka"));
+        assert!(!names(json, r"C:\Program Files\Kafka"));
     }
 
     #[test]
@@ -1542,6 +1621,47 @@ mod move_tests {
         assert_eq!(under_dir(r"C:\KafkaTTS2\a", r"C:\KafkaTTS"), None);
         assert_eq!(under_dir(r"C:\KafkaTTS", r"C:\KafkaTTS"), Some(""));
         assert_eq!(strip_prefix_ci("İabc", "i"), None);
+    }
+
+    /// A player may choose a folder inside the one the kit is in now, and what moves is asked about more than once.
+    #[test]
+    fn what_is_in_the_new_folder_already_does_not_move_again() {
+        let (old, new) = (r"C:\Program Files\KafkaTTS", r"C:\Program Files\KafkaTTS\Koaxia TTS");
+        let cfg =
+            |dir: &str| format!("home = {dir}\\python\r\ncommand = {dir}\\python\\python.exe -m venv {dir}\\venv\r\n");
+        assert_eq!(rewrite_venv_cfg(&cfg(old), old, new), Some(cfg(new)));
+        assert_eq!(rewrite_venv_cfg(&cfg(new), old, new), None);
+        let half = format!("command = {new}\\python\\python.exe -m venv {old}\\venv\n");
+        assert_eq!(rewrite_venv_cfg(&half, old, new), None, "it starts with the new one");
+        let beside = |dir: &str| format!("home = {dir}\\Koaxia TTS 2\\python\r\n");
+        assert_eq!(
+            rewrite_venv_cfg(&beside(old), old, new),
+            Some(beside(new)),
+            "only starts like it"
+        );
+        // A name that goes on where the old one ends, after a space too
+        let (short, long) = (r"D:\Koaxia", r"D:\Koaxia TTS");
+        assert_eq!(rewrite_venv_cfg(&cfg(short), short, long), Some(cfg(long)));
+        assert_eq!(rewrite_venv_cfg(&cfg(long), short, long), None);
+        assert_eq!(rewrite_venv_cfg(&cfg(long), long, short), Some(cfg(short)));
+        assert_eq!(moved_path(r"D:\Koaxia TTS\a.dll", short, long), None);
+        // Out of a folder into the one around it: everything in the old one moves
+        assert_eq!(rewrite_venv_cfg(&cfg(new), new, old), Some(cfg(old)));
+        assert_eq!(
+            moved_path(&format!("{old}\\a.dll"), old, new),
+            Some(format!("{new}\\a.dll"))
+        );
+        assert_eq!(moved_path(&format!("{new}\\a.dll"), old, new), None);
+        assert_eq!(
+            moved_path(&format!("{new}\\a.dll"), new, old),
+            Some(format!("{old}\\a.dll"))
+        );
+        assert_eq!(moved_path(r"D:\a.dll", old, new), None);
+        let engine = |dir: &str| format!(r#"{{"weights": "{}/w.bin"}}"#, dir.replace('\\', "/"));
+        assert!(names_folder(&engine(old), old, new) && !names_folder(&engine(new), old, new));
+        assert!(names_folder(&engine(new), new, old));
+        let both = engine(new) + &engine(old);
+        assert!(names_folder(&both, old, new));
     }
 }
 
