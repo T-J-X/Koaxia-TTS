@@ -164,13 +164,20 @@ unsafe fn ask_folder(owner: HWND, start: Option<&str>) -> windows::core::Result<
 
 /// Whether this process may show the window: never as an administrator, and only with WebView2 to draw it.
 pub fn can_show() -> bool {
-    // (a test's runner is an administrator with nobody to ask)
-    let elevated = run::is_admin() && !(cfg!(feature = "test-hooks") && std::env::var_os(TEST_ELEVATED_ENV).is_some());
-    !elevated && super::webview::runtime_version().is_some()
+    (!run::is_admin() || test_elevated()) && super::webview::runtime_version().is_some()
 }
 
-/// Test builds only: the window opens although the test runs as an administrator.
-const TEST_ELEVATED_ENV: &str = "KAFKA_APP_TEST_SETUP_ELEVATED";
+/// Test builds only: the window opens although the test runs as an administrator (CI's runner has nobody else).
+#[cfg(feature = "test-hooks")]
+fn test_elevated() -> bool {
+    std::env::var_os("KAFKA_APP_TEST_SETUP_ELEVATED").is_some()
+}
+
+#[cfg(not(feature = "test-hooks"))]
+fn test_elevated() -> bool {
+    false
+}
+
 /// Test builds only: while this file is there, the answer to Windows' question is No.
 #[cfg(feature = "test-hooks")]
 const TEST_SAYS_NO_ENV: &str = "KAFKA_APP_TEST_SETUP_SAYS_NO";
