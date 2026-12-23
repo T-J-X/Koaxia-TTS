@@ -9,7 +9,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use super::progress::{Follower, Reading, State, Step};
-use crate::install::options::{EXIT_CANCELLED, EXIT_FAILED, EXIT_FULL_KIT, EXIT_OK};
+use crate::install::options::{EXIT_BUSY, EXIT_CANCELLED, EXIT_FAILED, EXIT_FULL_KIT, EXIT_OK};
 
 /// An installer that somebody else started has this long to say something.
 const FIRST_WORD_MS: u64 = 60_000;
@@ -269,6 +269,16 @@ impl Session {
             Phase::Gone(Some(EXIT_OK)) => done(&plain),
             Phase::Gone(Some(EXIT_CANCELLED)) => cancelled(&plain),
             Phase::Gone(Some(EXIT_FULL_KIT)) => full_kit(&plain),
+            // Another installer holds the PC: this one did not begin
+            Phase::Gone(Some(EXIT_BUSY)) => View {
+                more: "Nothing was changed.",
+                can_retry: true,
+                ..plain(
+                    Screen::Stopped,
+                    "Another install is running",
+                    "Let that one finish, then press Try again.",
+                )
+            },
             Phase::Gone(_) => View {
                 bar,
                 can_retry: true,
@@ -483,6 +493,12 @@ mod tests {
             );
             assert!(s.is_over());
         }
+        // Another installer had the PC first
+        let mut s = Session::watching(RUN, T0);
+        s.gone(Some(EXIT_BUSY));
+        let v = s.view(T0);
+        assert_eq!((v.screen, v.title), (Screen::Stopped, "Another install is running"));
+        assert!(v.can_retry && s.exit_code() == EXIT_BUSY);
         // Half way: what was seen last stays, and is no longer going on
         let mut r = Report::new(RUN, false, T0);
         r.changes();

@@ -36,7 +36,7 @@
 .setup-title { margin-top: 14px; font: 600 30px/1.15 var(--display); letter-spacing: -0.02em; color: var(--white); }
 .setup-title:focus { outline: none; }   /* (it takes the keyboard as a screen opens; there is nothing to press) */
 /* A screen that only says something: its words stand in the middle of the card, not under the logo with nothing below. */
-body:is([data-screen="permission"], [data-screen="declined"], [data-screen="game"], [data-screen="cancelled"], [data-screen="done"]):not(.has-log) .setup-title { margin-top: 84px; }
+body:is([data-screen="permission"], [data-screen="declined"], [data-screen="game"], [data-screen="cancelled"], [data-screen="done"], [data-screen="stopped"]:has(.run[hidden])):not(.has-log) .setup-title { margin-top: 84px; }
 .setup-lead { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
 .setup-face { flex: none; width: 28px; height: 28px; border-radius: 50%; }
 body:not([data-screen="setup"]) .setup-face { display: none; }

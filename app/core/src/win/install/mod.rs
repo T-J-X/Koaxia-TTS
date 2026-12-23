@@ -12,6 +12,7 @@ pub mod sign;
 pub mod step;
 pub mod steps;
 pub mod sys;
+pub mod watched;
 
 /// Static imports and later loads come from `System32` only: the installer may run from a folder the player can
 /// write (`%LOCALAPPDATA%\KafkaKit`, the deferred item of PR #57), where a planted DLL must never load into the
