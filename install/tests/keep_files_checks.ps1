@@ -160,17 +160,23 @@ try {
     $weights = Join-Path $alone "$model\model.safetensors"
     $kits = @($KitContent[$model])
     $whose = {
-        param([string]$What, [bool]$Kits)
-        Check "Test-KitContent: a model folder with $What is $(if ($Kits) { "the kit's" } else { "the player's" })" ((Test-KitContent $alone $model) -eq $Kits)
+        param([string]$What, [bool]$Kits, [bool]$Into = $Kits)
+        $is = "$(Test-KitContent $alone $model) $(Test-KitWeights $alone $model)"
+        Check "a model folder with $What is $(if ($Kits) { "the kit's" } else { "the player's" }), and an install $(if ($Into) { "puts the kit's model there" } else { 'sets it aside first' })" ($is -eq "$Kits $Into") $is
     }
     $bytes = New-Object byte[] 2097152
     (New-Object Random 7).NextBytes($bytes)
     [IO.File]::WriteAllBytes($weights, $bytes)
     $KitContent[$model] = @("$($bytes.Length) $((Get-FileHash -LiteralPath $weights -Algorithm SHA256).Hash)")
     & $whose "the kit's weights" $true
-    Write-Stub (Join-Path $alone "$model\my-lora.safetensors") 'a fine-tune of mine'
-    & $whose "the kit's weights and others beside them" $false
-    Remove-Item -LiteralPath (Join-Path $alone "$model\my-lora.safetensors") -Force
+    foreach ($rel in 'speech_tokenizer\model.safetensors', '.cache\huggingface\download\x.bin', 'README.md') { Write-Stub (Join-Path $alone "$model\$rel") 'of the model' }
+    & $whose "the kit's weights and all that comes with them" $true
+    foreach ($rel in 'my-lora.safetensors', 'last.ckpt', 'checkpoint-500\model.safetensors') {
+        $theirs = Join-Path $alone "$model\$rel"
+        Write-Stub $theirs 'a fine-tune of mine'
+        & $whose "the kit's weights and $rel" $false $true
+        Remove-Item -LiteralPath $theirs -Force
+    }
     $bytes[1000000] = $bytes[1000000] -bxor 1
     [IO.File]::WriteAllBytes($weights, $bytes)
     & $whose 'other weights of the same size' $false
@@ -205,10 +211,21 @@ try {
     $own = Test-TheirPython $write
     Write-Stub (Join-Path $write 'venv\pyvenv.cfg') "home = $env:SystemDrive\Python312`r`n"
     Check "Test-TheirPython: the kit's own is the one its environment was made from" (-not $own -and (Test-TheirPython $write))
-    Remove-KitTree $write
-    if ($Engine -eq 'ps') {   # (the exe holds the folder itself in place: sys::pin_dir and its tests)
-    # An uninstall deletes in an earlier folder only while nobody can put another in its place
+    if ($Engine -eq 'ps') {   # (the exe: its unit tests, and it holds the folder itself in place: sys::pin_dir)
+    # models\ on another drive, behind a link: what is set aside there cannot go into the install folder's 'set aside'
     [void][IO.Directory]::CreateDirectory($locked, (New-AdminOnlyAcl))
+    $name = Split-Path $model -Leaf
+    Remove-KitTree (Join-Path $write 'models')
+    New-Junction (Join-Path $write 'models') (Join-Path $locked 'voices')
+    foreach ($text in 'my own fine-tuned one', 'my second one') {
+        Write-Stub (Join-Path $locked "voices\$name\model.safetensors") $text
+        $said = @(Move-Aside (Join-Path $write $model) $write 'it is mine' 3>&1) -join "`n"
+    }
+    $at = if ($locked[0] -eq $root[0]) { Join-Path $write "$SetAsideName\$model" } else { Join-Path $locked "voices\$name ($SetAsideName)" }
+    Check "Move-Aside: a voice model behind a link to another drive gets another name there" ((Get-Text "$at\model.safetensors") -eq 'my own fine-tuned one' -and (Get-Text "$at (2)\model.safetensors") -eq 'my second one' -and
+        -not (Test-Path -LiteralPath (Join-Path $write $model)) -and $said -match ' to .* \(2\): it is mine') "$at $said"
+    Remove-KitTree (Join-Path $locked 'voices')
+    # An uninstall deletes in an earlier folder only while nobody can put another in its place
     $in = Join-Path $root 'Anybody\Locked'
     New-Item -ItemType Directory -Force -Path (Split-Path $in) | Out-Null
     [void][IO.Directory]::CreateDirectory($in, (New-AdminOnlyAcl))
@@ -216,6 +233,7 @@ try {
     Check "Test-FixedPath: Program Files, and a locked folder right on the drive; not one in a folder that others can rename" ((Test-FixedPath $savedProgramFiles) -and (Test-FixedPath $locked) -and
         (Test-AdminOnlyAcl $in) -and -not (Test-FixedPath $in)) "$(Test-FixedPath $savedProgramFiles) $(Test-FixedPath $locked) $(Test-FixedPath $in)"
     }
+    Remove-KitTree $write
     Add-Mine $mixed
     Write-Stub (Join-Path $mixed 'assets\of the game.png') 'the game'
     $far = Join-Path $root 'far'
@@ -521,13 +539,26 @@ try {
         if (Test-Path -LiteralPath $from) { Remove-KitTree $from }
         Remove-KitTree $new
     }
+    # The kit's Python beside a game: its environment tells whose it is, so that stays with it until both can go
+    Write-Stub (Join-Path $from 'Game.exe') 'the game'
+    New-Kit $from
+    New-Kit $new
+    Reset-Known $new
+    $held = [IO.File]::Open((Join-Path $from 'python\python.exe'), 'Open', 'Read', 'None')
+    try { Invoke-Move $from $new } finally { $held.Dispose() }
+    $left = @(Get-Contents $from | Sort-Object) -join '|'
+    Check "the kit's Python beside a game is in use: its environment stays with it, and neither is called another program's" ($left -eq (@($KitMarks + 'Game.exe', 'python', 'venv' | Sort-Object) -join '|') -and
+        "$said`n" -match "What no kit put there stays:\n    Game\.exe\n" -and @(Get-MovedFrom) -contains $from) "[$left] $said"
+    Invoke-Move $from $new
+    Check 'and the next install takes both away' ((@(Get-Contents $from) -join '|') -eq 'Game.exe' -and @(Get-MovedFrom).Count -eq 0) $said
+    foreach ($folder in $from, $new) { Remove-KitTree $folder }
     # What is left of an environment once a file in it was in use has no pyvenv.cfg any more
     Write-Stub (Join-Path $from 'Game.exe') 'the game'
     Write-Stub (Join-Path $from 'kit-version.txt') 'kit-v0.13.6'
     Write-Stub (Join-Path $from 'venv\Lib\site-packages\torch\lib\c10.dll') 'was in use'
     Write-Stub (Join-Path $from 'python\python3.dll') 'was in use'
     Check "Get-KitParts: what is left of the environment is the kit's; of python\ only where that is known" ((@(Get-KitParts $from) -join '|') -ieq "$from\venv|$from\kit-version.txt" -and
-        (@(Get-KitParts $from -KitsPython) -join '|') -ieq "$from\venv|$from\python|$from\kit-version.txt") (@(Get-KitParts $from) -join '|')
+        (@(Get-KitParts $from -KitsPython) -join '|') -ieq "$from\python|$from\venv|$from\kit-version.txt") (@(Get-KitParts $from) -join '|')
     Remove-KitTree $from
 
     # ---- Another program's python\ in a folder that moves whole ----------------------------------------------------------------

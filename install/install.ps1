@@ -551,27 +551,28 @@ if ($isRepoId) {
     $modelDir = Join-Path $InstallDir ('models\' + ($Checkpoint -replace '/', '--'))
     # A kit built with the model (tools/make_kit.sh --with-model) carries it in models\.
     $bundled = Join-Path $Kit ('models\' + ($Checkpoint -replace '/', '--'))
-    if (-not (Test-Checkpoint -Folder $bundled -Speaker $Speaker)) {
-        $sizes = { param($d) if (Test-Path -LiteralPath $d) { @(Get-ChildItem -LiteralPath $d -Recurse -File | ForEach-Object { "$($_.FullName.Substring($d.Length)) $($_.Length)" } | Sort-Object) -join '|' } }
-        if ((-not (Test-Checkpoint -Folder $modelDir -Speaker $Speaker)) -and ((& $sizes $modelDir) -eq (& $sizes $bundled)) -and -not (Test-HalfCopy (Join-Path $modelDir 'model.safetensors'))) {
-            Write-Step "The voice model is already installed"
-        } else {
-            # A model by the kit's name with other weights in it is the player's, also one that could not speak here
-            if ((Test-Path -LiteralPath $modelDir) -and -not (Test-KitContent $InstallDir "models\$(Split-Path $modelDir -Leaf)")) {
-                Move-Aside $modelDir $InstallDir "it is not the kit's own, which goes there now"
-            }
+    $inKit = -not (Test-Checkpoint -Folder $bundled -Speaker $Speaker)
+    $sizes = { param($d) if (Test-Path -LiteralPath $d) { @(Get-ChildItem -LiteralPath $d -Recurse -File | ForEach-Object { "$($_.FullName.Substring($d.Length)) $($_.Length)" } | Sort-Object) -join '|' } }
+    # (a copy that was stopped has its whole size already)
+    if (-not (Test-Checkpoint -Folder $modelDir -Speaker $Speaker) -and -not (Test-HalfCopy (Join-Path $modelDir 'model.safetensors')) -and (-not $inKit -or (& $sizes $modelDir) -eq (& $sizes $bundled))) {
+        Write-Step "The voice model is already installed"
+    } else {
+        # A model by the kit's name with other weights in it is the player's, also one that could not speak here
+        $modelRel = "models\$(Split-Path $modelDir -Leaf)"
+        if ((Test-Path -LiteralPath $modelDir) -and $KitContent.ContainsKey($modelRel) -and -not (Test-KitWeights $InstallDir $modelRel)) {
+            Move-Aside $modelDir $InstallDir "it is not the kit's own, which goes there now"
+        }
+        if ($inKit) {
             Write-Step "Copying the model that came with the kit (4.5 GB, a few minutes; the window may look still)"
             New-Item -ItemType Directory -Force -Path $modelDir | Out-Null
             Get-ChildItem -LiteralPath $bundled -Force | Copy-Item -Destination $modelDir -Recurse -Force
             $why = Test-Checkpoint -Folder $modelDir -Speaker $Speaker
             if ($why) { throw "copying the model to $modelDir failed: $why" }
+        } else {
+            Write-Step "Downloading $Checkpoint (about 4.5 GB the first time)"
+            Invoke-InstallerPython $venvPython @('-c', 'import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2])', $Checkpoint, $modelDir)
+            Assert-Exit "downloading $Checkpoint"
         }
-    } elseif (-not (Test-Checkpoint -Folder $modelDir -Speaker $Speaker) -and -not (Test-HalfCopy (Join-Path $modelDir 'model.safetensors'))) {
-        Write-Step "The voice model is already installed"
-    } else {
-        Write-Step "Downloading $Checkpoint (about 4.5 GB the first time)"
-        Invoke-InstallerPython $venvPython @('-c', 'import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2])', $Checkpoint, $modelDir)
-        Assert-Exit "downloading $Checkpoint"
     }
     $Checkpoint = $modelDir
 }

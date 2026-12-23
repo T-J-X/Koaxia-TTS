@@ -92,17 +92,22 @@ def test_what_a_kit_brings_is_known_by_its_content():
     # (not by the size alone: a fine-tuned model has the same)
     assert weights["models/Qwen--Qwen3-TTS-12Hz-1.7B-Base/model.safetensors"] in known["models\\Qwen--Qwen3-TTS-12Hz-1.7B-Base"]
     asked = function(COMMON, "Test-KitContent")
-    assert asked.index("-match $WeightsNames -and $_.Name -ne 'model.safetensors'") < asked.index("return ($Rel -like 'models\\*')")
-    assert asked.index("Test-HalfCopy $path") < asked.index("Get-Sum $path")
+    # the folder of the kit's model is the player's once their weights are in it too: beside the kit's, or in a folder of their own
+    assert "((Test-KitWeights $Folder $Rel) -and -not (Test-OtherWeights (Join-Path $Folder $Rel)))" in asked
+    assert "'model.safetensors', 'speech_tokenizer', '.cache' -contains $entry.Name" in function(COMMON, "Test-OtherWeights")
+    same = function(COMMON, "Test-SameContent")
+    assert same.index("Test-HalfCopy $Path") < same.index("Get-Sum $Path")
     # asked for before anything is copied over it, and where an uninstall and a move decide whose it is
     copy = function(COMMON, "Copy-VoiceFile")
     assert copy.index("-not (Test-KitContent $InstallDir $Rel)") < copy.index("Move-Aside $to $InstallDir") < copy.index("Copy-Item -LiteralPath $From")
     voices = INSTALL[INSTALL.index("$piperVoice = "):INSTALL.index('Write-Host "  bridge: ')]
     assert voices.count("Copy-VoiceFile ") == 4 and "Copy-Item" not in voices
-    model = INSTALL[INSTALL.index("The voice model is already installed"):INSTALL.index("Copying the model that came with the kit")]
-    assert "if ((Test-Path -LiteralPath $modelDir) -and -not (Test-KitContent $InstallDir" in model and "Move-Aside $modelDir $InstallDir" in model
+    # the player's model is set aside before the kit's is copied and before one is downloaded; the kit's with theirs beside it stays
+    aside = INSTALL.index('-and -not (Test-KitWeights $InstallDir $modelRel)) {\n            Move-Aside $modelDir $InstallDir')
+    assert INSTALL.index("The voice model is already installed") < aside < INSTALL.index("Copying the model that came with the kit") < INSTALL.index("from huggingface_hub import snapshot_download")
     # a copy that was stopped is not a model that is installed
-    assert INSTALL.count("-not (Test-HalfCopy (Join-Path $modelDir 'model.safetensors'))) {") == 2
+    installed = next(line for line in INSTALL.splitlines() if "Test-HalfCopy" in line)
+    assert installed.lstrip().startswith("if (-not (Test-Checkpoint -Folder $modelDir -Speaker $Speaker) -and -not (Test-HalfCopy (Join-Path $modelDir 'model.safetensors')) -and ")
     assert "Test-KitContent $Folder $rel" in function(COMMON, "Get-PlayersThings")
 
 
@@ -238,7 +243,9 @@ def test_a_link_in_the_new_folder_is_no_copy():
 def test_only_the_kits_own_folder_moves_in_one_go():
     """With a game's folder that has the kit in it, the game would move too."""
     move = function(COMMON, "Move-EarlierKitFolder")
-    kits = move.index("$kits = (Split-Path $src -Leaf) -in $DefaultInstallDirName, $LegacyInstallDirName -or -not @(Get-OthersInside $src | Where-Object { $_ -ne $SetAsideName }).Count")
+    kits = move.index("$kits = (Split-Path $src -Leaf) -in $DefaultInstallDirName, $LegacyInstallDirName -or")
+    # (the new folder itself, made in there by a run that stopped, is nobody else's)
+    assert "-not @(Get-OthersInside $src | Where-Object { $_ -ne $SetAsideName -and -not \"$dst\\\".StartsWith(\"$src\\$_\\\", 'OrdinalIgnoreCase') }).Count" in move[kits:move.index("$holds = ")]
     assert kits < move.index("if ($kits -and -not $around -and") < move.index("[IO.Directory]::Move($src, $dst)")
     # and the old folder is never removed whole with the new one, or anything else, in it
     whole = move.index("Remove-EarlierFolder $src")
@@ -271,7 +278,11 @@ def test_what_is_in_use_is_taken_away_by_the_next_install():
     whole = function(COMMON, "Remove-EarlierFolder")
     assert whole.index("$KitMarks -notcontains $_.Name") < whole.index("if ($inUse.Count) { throw ") < whole.index("Remove-KitTree $Folder")
     parts = function(COMMON, "Remove-KitParts")
-    assert "if ($Again -and $inUse.Count -and $KitMarks -contains (Split-Path $path -Leaf)" in parts
+    assert "if ($Again -and $inUse.Count -and $tells -contains $path) { continue }" in parts
+    # and what says that python\ is the kit's stays with that
+    assert "if ($inUse -contains (Join-Path $full 'python')) { Join-Path $full 'venv' }" in parts
+    each = function(COMMON, "Get-KitParts")
+    assert each.index("$go += Join-Path $Folder 'python'") < each.index("$go += $venv") < each.index("$marks = ")
     move = function(COMMON, "Move-EarlierKitFolder")
     assert "if (-not (Test-KitFolder $src)) { Set-MovedFrom $src $false }" in move and "$kitsLeft -notcontains (Join-Path $src $_)" in move
     # an uninstall has no next one: there everything goes that can
