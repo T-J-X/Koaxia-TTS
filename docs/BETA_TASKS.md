@@ -26,7 +26,7 @@ window is in a kit.
 
 ## Phase 1: prove the voice (chat B1)
 
-- [ ] **B1.1 Guards first.** *After: M1.* Bring only the private-voice guards of PR #83 to the phase branch.
+- [x] **B1.1 Guards first.** *After: M1.* Bring only the private-voice guards of PR #83 to the phase branch.
   - Files: `.gitignore`, `tools/hygiene.py`, `tools/kit.py`, `tools/make_kit.sh`, their tests.
   - Done when: a PR that adds a `voice.json` or an `.onnx` file fails CI.
 - [ ] **B1.2 Merge the engine.** *After: B1.1.* Bring PR #83 up to the phase branch and land it. Nothing uses it yet.

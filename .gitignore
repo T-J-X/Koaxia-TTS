@@ -24,3 +24,18 @@ bridge/target/
 app/target/
 app/shell/ui-dist/
 app/shell/gen/
+
+# Voice models and voices: someone's own trained voice is private and this repository is public. The kit's Piper voice
+# is the one exception. tools/hygiene.py, tools/make_kit.sh and tools/kit.py check the same names.
+*.onnx
+*.onnx.data
+*.onnx_data
+*.pth
+*.pt
+*.ckpt
+*.safetensors
+*.gguf
+*.npz
+*.f32
+voice.json
+!piper/en_US-kafka-medium.onnx
