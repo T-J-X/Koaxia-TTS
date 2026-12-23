@@ -243,6 +243,11 @@ pub fn is_link(path: &Path) -> bool {
     reparse_tag(path) & NAME_SURROGATE != 0
 }
 
+/// Whether something that is no folder itself has this path: a file, or a link to a file, a folder or nowhere.
+pub fn is_file_or_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| !m.is_dir())
+}
+
 const NAME_SURROGATE: u32 = 0x2000_0000;
 
 /// What others may do meanwhile with a file that is open here: everything.
@@ -949,6 +954,11 @@ pub fn admin_owned(path: &Path) -> bool {
 /// Whether nobody but administrators may change a file or folder ([`folder::admins_only_write`]).
 pub fn only_admins_change(path: &Path) -> bool {
     security(path).is_ok_and(|(owner, _, aces)| folder::admins_only_write(&owner, &aces))
+}
+
+/// Whether nobody but administrators may put a file into a folder ([`folder::admins_only_add_files`]).
+pub fn only_admins_add_files(path: &Path) -> bool {
+    security(path).is_ok_and(|(owner, _, aces)| folder::admins_only_add_files(&owner, &aces))
 }
 
 /// `Test-AdminOnlyAcl`.

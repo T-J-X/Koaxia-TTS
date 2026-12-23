@@ -645,6 +645,15 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)]) -> io::Result<(
     }
     // First: with it, a line spoken by any program starts the server from what goes below
     let _ = std::fs::remove_file(p.join("start-server.cmd"));
+    // No kit's, and the kit's Python would read it (`python::trusted_interpreter`)
+    let planted = p.join(folder::PYTHON_HOME_FILE);
+    if sys::is_file_or_link(&planted) {
+        sys::remove_user_tree(&planted)?;
+        console::warn(&format!(
+            "removed {}: no kit puts one there, and it would send the kit's Python to another folder's code",
+            planted.display()
+        ));
+    }
     let server = p.join("server");
     let kit_here = p.join("kafka_sapi.dll").is_file()
         || p.join("kit-version.txt").is_file()
@@ -1191,6 +1200,7 @@ mod tests {
             r"Koaxia TTS.exe",
             r"version.dll",
             r"doctor.ps1",
+            r"pyvenv.cfg",
             r"server\argparse.py",
             r"server\kafka_server.py",
             r"server\kafkatts\httpd.py",
@@ -1215,6 +1225,21 @@ mod tests {
         remove_open_code(&dir).unwrap();
         assert!(!dir.join("server").exists());
         remove_open_code(&dir.join("nothing here")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A folder that was locked long ago can still hold what somebody put there before that.
+    #[test]
+    fn a_pyvenv_cfg_above_the_kits_python_goes_at_every_install() {
+        let dir = sys::long_path(&std::env::temp_dir()).join(format!("kafka-planted-cfg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for file in ["pyvenv.cfg", "kit-version.txt", r"models\pyvenv.cfg"] {
+            std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(file), "x").unwrap();
+        }
+        remove_kit_code(&dir.display().to_string(), &[]).unwrap();
+        assert!(!dir.join("pyvenv.cfg").exists());
+        assert!(dir.join("kit-version.txt").is_file() && dir.join(r"models\pyvenv.cfg").is_file());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
