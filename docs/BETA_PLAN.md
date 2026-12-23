@@ -73,6 +73,8 @@ Koaxia TTS.exe --install / --update    the installer
 
 ### For the owner
 
+**Answered on 23 December: D2, D3, D4 and D6, each as recommended** (`docs/PHASE2_DECISIONS.md`). Open: D1 and D5.
+
 | # | Question | Recommendation |
 | :-- | :-- | :-- |
 | D1 | **Which voice do players get?** The public SoVITS model copying Kafka's clip, or the voice you trained? Yours means publishing your trained files for anyone to download, for good. | Not yet. Build with the public one, use yours on your own PC, compare them by ear, and decide before phase 3 ends. |
