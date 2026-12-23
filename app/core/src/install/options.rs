@@ -73,8 +73,10 @@ pub struct InstallOptions {
     /// Keep the venv as it is (a fast update).
     pub skip_python: bool,
     pub standard: bool,
-    /// No logon task for the app.
+    /// The app does not start with Windows (no logon task).
     pub no_task: bool,
+    /// It does. With neither, it stays as it was (a new install starts it).
+    pub start_with_windows: bool,
     /// No questions (the update, CI).
     pub yes: bool,
     /// Nobody watches (`--yes` itself, not the update's `--fast-update` or `--no-questions`): a stop does not wait for
@@ -105,6 +107,7 @@ impl Default for InstallOptions {
             skip_python: false,
             standard: false,
             no_task: false,
+            start_with_windows: false,
             yes: false,
             unattended: false,
             check: false,
@@ -287,6 +290,7 @@ where
             "--check" => o.check = true,
             "--standard" => o.standard = true,
             "--no-task" => o.no_task = true,
+            "--start-with-windows" => o.start_with_windows = true,
             "--yes" => {
                 o.yes = true;
                 o.unattended = true;

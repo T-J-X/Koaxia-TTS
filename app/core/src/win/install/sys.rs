@@ -430,6 +430,29 @@ impl Held {
             .map_err(io::Error::other)
     }
 
+    /// Gives exactly what is held another path on the same disk, whatever its own path leads to by now. An error when
+    /// something has that path already.
+    fn rename(&self, to: &Path) -> io::Result<()> {
+        use windows_sys::Win32::Storage::FileSystem::{FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle};
+        let name = wide_path(to); // (with its NUL)
+        let bytes = (name.len() - 1) * 2;
+        let size = std::mem::offset_of!(FILE_RENAME_INFO, FileName) + bytes + 2;
+        // u64 words: the structure holds a handle and must be 8-byte aligned
+        let mut buffer = vec![0u64; size.max(size_of::<FILE_RENAME_INFO>()).div_ceil(8)];
+        let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+        // SAFETY: the buffer is as large as the structure with the whole name; all of it is zero, so nothing is replaced and
+        // the name is a full path; the handle is open with DELETE.
+        unsafe {
+            (*info).FileNameLength = bytes as u32;
+            let at = (&raw mut (*info).FileName).cast::<u16>();
+            std::ptr::copy_nonoverlapping(name.as_ptr(), at, name.len());
+            if SetFileInformationByHandle(self.0.raw(), FileRenameInfo, info.cast(), size as u32) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    }
+
     /// Deletes exactly what is held: a file (read-only too), a link as a link, a folder only when it is empty.
     fn delete(self) -> io::Result<()> {
         use windows_sys::Win32::Storage::FileSystem::{
@@ -515,6 +538,45 @@ pub fn remove_user_tree(path: &Path) -> io::Result<()> {
             format!("could not remove {} (is it in use?): {e}", path.display()),
         )),
     }
+}
+
+/// Moves a file or folder within its disk, through a handle to it: never what a link on the way leads to. Not over something
+/// that is there. The folder it goes into is the caller's to keep in place ([`anchor`]).
+pub fn move_user_file(from: &Path, to: &Path) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::DELETE;
+    Held::open(from, DELETE, SHARE_ALL)?.rename(to)
+}
+
+/// Keeps a folder of the installer's a folder, and where it is, until this is dropped: a file of its own is open in it, that
+/// nobody else can delete. Windows makes a link only of an empty folder, and renames none with something open in it.
+pub struct Anchor(#[allow(dead_code)] OwnedHandle);
+
+/// An [`Anchor`] in `dir`; an error when that is, or is reached through, a link.
+pub fn anchor(dir: &Path) -> io::Result<Anchor> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        CREATE_NEW, CreateFileW, DELETE, FILE_ATTRIBUTE_HIDDEN, FILE_FLAG_DELETE_ON_CLOSE,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+    };
+    let file = dir.join(format!("~{}.tmp", std::process::id()));
+    let wide = wide_path(&file);
+    // SAFETY: a NUL-terminated string that outlives the call; the handle is owned, and its file goes when it is closed.
+    let handle = OwnedHandle::new(unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            DELETE | FILE_READ_ATTRIBUTES,
+            0,
+            std::ptr::null(),
+            CREATE_NEW,
+            FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT,
+            std::ptr::null_mut(),
+        )
+    })
+    .ok_or_else(io::Error::last_os_error)?;
+    let place = place_of(&handle)?;
+    if !rules::same_place(&long_path(&file).to_string_lossy(), &place) {
+        return Err(io::Error::other(format!("{} is reached through a link", dir.display())));
+    }
+    Ok(Anchor(handle))
 }
 
 /// The end of a file in a folder a user can write (`Read-UserFile`), at most `max` bytes: `None` when it is, or is reached
@@ -761,24 +823,56 @@ fn sid_string(sid: PSID) -> Option<String> {
     }
 }
 
-/// A file or folder's owner, whether its permissions are protected from inheritance, and its allow entries.
+/// A file or folder's owner, whether its permissions are protected from inheritance, and its allow entries. Of a link: those
+/// of what it leads to ([`link_security`] has the link's own).
 pub fn security(path: &Path) -> io::Result<(String, bool, Vec<Ace>)> {
     let p = HSTRING::from(path.as_os_str());
+    // SAFETY: the string outlives the call, which fills what the pointers name.
+    read_security(|owner, dacl, sd| unsafe {
+        let what = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+        GetNamedSecurityInfoW(&p, SE_FILE_OBJECT, what, Some(owner), None, Some(dacl), None, sd)
+    })
+}
+
+/// [`security`] of a link itself.
+fn link_security(path: &Path) -> io::Result<(String, bool, Vec<Ace>)> {
+    use windows::Win32::Security::Authorization::GetSecurityInfo;
+    let held = Held::open(path, windows_sys::Win32::Storage::FileSystem::READ_CONTROL, SHARE_ALL)?;
+    // SAFETY: the handle is open for the call, which fills what the pointers name.
+    read_security(|owner, dacl, sd| unsafe {
+        let what = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+        let handle = windows::Win32::Foundation::HANDLE(held.0.raw());
+        GetSecurityInfo(
+            handle,
+            SE_FILE_OBJECT,
+            what,
+            Some(owner),
+            None,
+            Some(dacl),
+            None,
+            Some(sd),
+        )
+    })
+}
+
+/// Whether nobody but administrators may change a link, or could have put it there.
+pub fn only_admins_link(link: &Path) -> bool {
+    let made_by = link_security(link).is_ok_and(|(owner, _, aces)| folder::admins_only_write(&owner, &aces));
+    made_by
+        && link
+            .parent()
+            .is_some_and(|up| no_link_on_way(up) && only_admins_change(up))
+}
+
+fn read_security(
+    get: impl FnOnce(&mut PSID, &mut *mut ACL, &mut PSECURITY_DESCRIPTOR) -> WIN32_ERROR,
+) -> io::Result<(String, bool, Vec<Ace>)> {
     let mut owner = PSID::default();
     let mut dacl: *mut ACL = std::ptr::null_mut();
     let mut sd = PSECURITY_DESCRIPTOR::default();
     // SAFETY: the out pointers point into `sd`, which is freed by `Sd`; nothing is read after it is dropped.
     unsafe {
-        ok(GetNamedSecurityInfoW(
-            &p,
-            SE_FILE_OBJECT,
-            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-            Some(&mut owner),
-            None,
-            Some(&mut dacl),
-            None,
-            &mut sd,
-        ))?;
+        ok(get(&mut owner, &mut dacl, &mut sd))?;
         let sd = Sd(sd);
         let owner_sid = sid_string(owner).unwrap_or_default();
         let mut control = 0u16;
@@ -1129,6 +1223,10 @@ pub fn known_folder(id: &windows::core::GUID) -> io::Result<String> {
 }
 
 pub fn program_files() -> String {
+    #[cfg(feature = "test-hooks")]
+    if let Ok(stand_in) = std::env::var("KAFKA_APP_TEST_PROGRAM_FILES") {
+        return stand_in;
+    }
     known_folder(&windows::Win32::UI::Shell::FOLDERID_ProgramFiles).unwrap_or_else(|_| r"C:\Program Files".into())
 }
 
@@ -1205,6 +1303,23 @@ pub fn create_parents_admin_only(path: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// The PC's 8-bit code pages: a console's, and a program's.
+pub const OEM: u32 = windows::Win32::Globalization::CP_OEMCP;
+pub const ANSI: u32 = windows::Win32::Globalization::CP_ACP;
+
+/// Text in one of them.
+pub fn in_code_page(text: &str, page: u32) -> Vec<u8> {
+    use windows::Win32::Globalization::WideCharToMultiByte;
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    // SAFETY: the output buffer is sized by the first call.
+    unsafe {
+        let n = WideCharToMultiByte(page, 0, &wide, None, windows::core::PCSTR::null(), None);
+        let mut buf = vec![0u8; n.max(0) as usize];
+        WideCharToMultiByte(page, 0, &wide, Some(&mut buf), windows::core::PCSTR::null(), None);
+        buf
+    }
+}
+
 /// Whether a path is on another computer (a share, or a drive letter that stands for one).
 pub fn is_remote(path: &str) -> bool {
     use windows::Win32::Storage::FileSystem::GetDriveTypeW;
@@ -1243,6 +1358,25 @@ pub fn real_path(path: &str) -> String {
     handle
         .and_then(|h| place_of(&h).ok())
         .and_then(|place| rules::plain_place(&place))
+        .unwrap_or_else(|| path.to_string())
+}
+
+/// [`real_path`], also of what is not there yet: by the nearest folder above it that is.
+pub fn real_path_to_be(path: &str) -> String {
+    let there = |p: &str| std::fs::metadata(p).is_ok();
+    if there(path) {
+        return real_path(path);
+    }
+    folder::ancestors(path)
+        .into_iter()
+        .find(|up| there(up))
+        .and_then(|up| {
+            let rest = rules::under_dir(path, &up)?.trim_start_matches('\\').to_string();
+            Some(format!(
+                r"{}\{rest}",
+                folder::trim_dir(&real_path(&up)).trim_end_matches('\\')
+            ))
+        })
         .unwrap_or_else(|| path.to_string())
 }
 
@@ -1311,6 +1445,77 @@ mod tests {
             // The junction itself goes as a link, and what it points at stays
             assert!(remove_user_file(&link).unwrap());
             assert!(!link.exists() && elsewhere.join("app-quit.flag").is_file());
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_move_goes_by_the_thing_itself_and_never_over_another() {
+        let d = dir("move");
+        std::fs::create_dir(d.join("there")).unwrap();
+        std::fs::write(d.join("a.txt"), "a").unwrap();
+        std::fs::create_dir(d.join("folder")).unwrap();
+        std::fs::write(d.join(r"folder\in it.txt"), "b").unwrap();
+        move_user_file(&d.join("a.txt"), &d.join(r"there\a (2).txt")).unwrap();
+        move_user_file(&d.join("folder"), &d.join(r"there\folder")).unwrap();
+        assert!(!d.join("a.txt").exists() && !d.join("folder").exists());
+        assert_eq!(std::fs::read_to_string(d.join(r"there\folder\in it.txt")).unwrap(), "b");
+        // Something is there already
+        std::fs::write(d.join("a.txt"), "another").unwrap();
+        assert!(move_user_file(&d.join("a.txt"), &d.join(r"there\a (2).txt")).is_err());
+        assert_eq!(std::fs::read_to_string(d.join(r"there\a (2).txt")).unwrap(), "a");
+        // What a link on the way leads to is not moved
+        if junction(&d.join("link"), &d.join("there")) {
+            let why = move_user_file(&d.join(r"link\folder"), &d.join("taken")).unwrap_err();
+            assert!(why.to_string().contains("link"), "{why}");
+            assert!(d.join(r"there\folder").is_dir());
+            assert!(anchor(&d.join("link")).is_err(), "nor is anything moved into one");
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn an_anchored_folder_stays_where_it_is() {
+        let d = dir("anchor");
+        let aside = d.join("set aside");
+        std::fs::create_dir(&aside).unwrap();
+        let held = anchor(&aside).unwrap();
+        if !in_wine() {
+            assert!(std::fs::rename(&aside, d.join("other")).is_err());
+            assert!(
+                std::fs::rename(&d, d.with_extension("other")).is_err(),
+                "a folder above it"
+            );
+        }
+        assert!(std::fs::remove_dir(&aside).is_err(), "it is not empty");
+        std::fs::write(d.join("x"), "x").unwrap();
+        move_user_file(&d.join("x"), &aside.join("x")).unwrap();
+        drop(held);
+        let names: Vec<_> = std::fs::read_dir(&aside)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(names, ["x"], "nothing of its own is left");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_folder_is_one_whatever_path_leads_to_it() {
+        let d = dir("real");
+        std::fs::create_dir(d.join("there")).unwrap();
+        let text = |p: PathBuf| p.display().to_string();
+        assert_eq!(real_path_to_be(&text(d.join("there"))), text(d.join("there")));
+        assert_eq!(
+            real_path_to_be(&text(d.join(r"there\not yet\deeper"))),
+            text(d.join(r"there\not yet\deeper"))
+        );
+        if junction(&d.join("link"), &d.join("there")) {
+            assert_eq!(real_path_to_be(&text(d.join("link"))), text(d.join("there")));
+            assert_eq!(
+                real_path_to_be(&text(d.join(r"link\not yet"))),
+                text(d.join(r"there\not yet"))
+            );
         }
         std::fs::remove_dir_all(&d).unwrap();
     }
