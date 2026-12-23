@@ -1880,6 +1880,7 @@ $KitVoiceFiles = '^(en_US-kafka-medium\.onnx(\.json)?|kafka_ref_(clean|short)\.(
 $KitModelNames = '^Qwen--Qwen3-TTS-'             # in models\: the voice model the kit brings
 $ModelNames = '^(?!(models|datasets)--)[\w.-]+--[\w.-]+$'   # as the installer names any model: owner--name
 $KitAssetNames = '^((kafka|koaxia|tjx)_[^\\]+\.(png|jpg|ico|svg)|voice\\Kafka_[^\\]+\.wav|fonts\\((JetBrainsMono|Exo2|Sora|Geist|GeistMono)-[^\\]+\.(ttf|woff2)|OFL-[^\\]+\.txt))$'
+$KitLeftNames = '^(kafka_sapi\.new\.dll|removed-\d+-\d+\.exe)$'   # what an install by the app's own installer leaves when it stops
 $WindowsFileNames = @('desktop.ini', 'Thumbs.db')   # Explorer's own, in any folder
 $SetAsideName = 'set aside'   # where Protect-InstallFolder puts the player's code (Move-Aside)
 
@@ -1890,6 +1891,12 @@ function Join-Names([string[]]$Names, [int]$Max = 20) {
     return "$(@($Names | Select-Object -First $Max) -join ', ') and $($Names.Count - $Max) more"
 }
 
+function Test-KitName([string]$Name, [string[]]$Names) {
+    # Whether a file in an install folder is the kit's: by one of $Names, also as an install was still writing it when it
+    # stopped (its name and .new or .copying)
+    return [bool]($Names -contains ($Name -replace '\.(new|copying)$', '') -or $Name -match $KitLeftNames)
+}
+
 function Get-OthersInside([string]$Folder) {
     # The names right in an install folder that no kit put there. One that cannot be read is an answer too.
     try { $entries = @(Get-ChildItem -LiteralPath $Folder -Force -ErrorAction Stop) } catch { return @('(it cannot be read)') }
@@ -1897,7 +1904,7 @@ function Get-OthersInside([string]$Folder) {
         if ($_.PSIsContainer) {
             # (X.copying is what a stopped move to another drive left; install\ only with the kit's own scripts in it)
             $KitFolderNames -notcontains ($_.Name -replace '\.copying$', '') -and -not ($_.Name -eq 'install' -and (Test-Path -LiteralPath (Join-Path $_.FullName 'install.ps1')) -and (Test-Path -LiteralPath (Join-Path $_.FullName 'common.ps1')))
-        } else { ($KitFileNames + $WindowsFileNames) -notcontains $_.Name }
+        } else { -not (Test-KitName $_.Name $KitFileNames) -and $WindowsFileNames -notcontains $_.Name }
     } | ForEach-Object { $_.Name })
 }
 
@@ -1907,14 +1914,14 @@ function Get-ExtrasInside([string]$Folder, [string]$Dir) {
     $path = Join-Path $Folder $Dir
     if (-not (Test-Path -LiteralPath $path -PathType Container) -or -not (Test-NoReparsePoint $path)) { return }
     if ($Dir -eq 'server') {
-        return @(Get-ChildItem -LiteralPath $path -Force -ErrorAction SilentlyContinue | Where-Object { ($KitServerNames + $KitServerKept + $WindowsFileNames) -notcontains $_.Name } |
-            ForEach-Object { "$Dir\$($_.Name)" })
+        return @(Get-ChildItem -LiteralPath $path -Force -ErrorAction SilentlyContinue |
+            Where-Object { -not (Test-KitName $_.Name $KitServerNames) -and ($KitServerKept + $WindowsFileNames) -notcontains $_.Name } | ForEach-Object { "$Dir\$($_.Name)" })
     }
     foreach ($inner in '', 'voice\', 'fonts\') {
         foreach ($entry in @(Get-ChildItem -LiteralPath (Join-Path $path $inner) -Force -ErrorAction SilentlyContinue)) {
             $name = "$inner$($entry.Name)"
             if ($name -in 'voice', 'fonts' -and -not (Test-LinkPath $entry.FullName)) { continue }
-            if ($name -notmatch $KitAssetNames -and $WindowsFileNames -notcontains $entry.Name) { "$Dir\$name" }
+            if (($name -replace '\.new$', '') -notmatch $KitAssetNames -and $WindowsFileNames -notcontains $entry.Name) { "$Dir\$name" }
         }
     }
 }
@@ -1926,7 +1933,7 @@ function Get-NotKept([string]$Folder) {
     $python = Test-Path -LiteralPath (Join-Path $Folder 'venv\.kafka-ok')
     return @(Get-ChildItem -LiteralPath $Folder -Force -ErrorAction SilentlyContinue | Where-Object {
         $inside = if ($_.PSIsContainer -and $_.Name -in 'models', 'server') { @(Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) } else { @() }
-        if (-not $_.PSIsContainer) { ($KitFileNames + $WindowsFileNames) -notcontains $_.Name }
+        if (-not $_.PSIsContainer) { -not (Test-KitName $_.Name $KitFileNames) -and $WindowsFileNames -notcontains $_.Name }
         elseif ($_.Name -eq 'models') { @($inside | Where-Object { $_ -notmatch $ModelNames }).Count -gt 0 }
         elseif ($_.Name -eq 'server') { @($inside | Where-Object { ($KitServerKept + $KitServerNames) -notcontains $_ }).Count -gt 0 }
         elseif ($_.Name -in 'python', 'venv') { -not $python }
@@ -2179,7 +2186,7 @@ function Protect-InstallFolder([string]$Folder) {
     $code = @(Get-ChildItem -LiteralPath $full -File -Force | Where-Object { $_.Extension -in $CodeExtensions -and $_.Name -ne 'kafka_sapi.dll' }) +
         @(Get-ChildItem -LiteralPath (Join-Path $full 'server') -Force -ErrorAction SilentlyContinue | Where-Object { $KitServerKept -notcontains $_.Name })
     $aside = @(foreach ($item in $code) {
-        if (($KitFileNames + $KitServerNames) -notcontains $item.Name) { Move-Aside $item.FullName $full }
+        if (-not (Test-KitName $item.Name ($KitFileNames + $KitServerNames))) { Move-Aside $item.FullName $full }
         elseif ($item.PSIsContainer) { Remove-KitTree $item.FullName } else { Remove-Item -LiteralPath $item.FullName -Force }
     })
     if ($aside.Count) {
@@ -2438,10 +2445,10 @@ function Remove-KitCode([string]$InstallDir) {
         if ($dir -eq 'venv' -and (Test-KeptVenv $path)) { Write-Host '  keeping the Python environment (complete; nothing runs from it now)'; continue }
         if ($dir -eq 'server') {
             $children = @(Get-ChildItem -LiteralPath $path -Force -ErrorAction SilentlyContinue | Where-Object { $KitServerKept -notcontains $_.Name })
-            foreach ($child in @($children | Where-Object { $KitServerNames -contains $_.Name })) {
+            foreach ($child in @($children | Where-Object { Test-KitName $_.Name $KitServerNames })) {
                 if ($child.PSIsContainer) { Remove-KitTree $child.FullName } else { Remove-Item -LiteralPath $child.FullName -Force -ErrorAction Stop }
             }
-            $kept = @($children | Where-Object { $KitServerNames -notcontains $_.Name } | ForEach-Object { $_.Name })
+            $kept = @($children | Where-Object { -not (Test-KitName $_.Name $KitServerNames) } | ForEach-Object { $_.Name })
             if ($kept.Count) { Write-Host "  keeping what is not the kit's in $($path): $($kept -join ', ')" }
         } else {
             Remove-KitTree $path
@@ -2506,7 +2513,7 @@ function Get-PlayersThings([string]$Folder) {
             $kits = switch ($dir) {
                 'models' { $entry.Name -match $KitModelNames -or $entry.Name -like '*.copying' }   # (a copy that was stopped)
                 'server\engines' { $false }
-                default { $entry.Name -match $KitVoiceFiles }
+                default { ($entry.Name -replace '\.(new|copying)$', '') -match $KitVoiceFiles }
             }
             if (-not $kits) { $mine += "$dir\$($entry.Name)" }
         }
@@ -2533,7 +2540,8 @@ function Remove-KitParts([string]$Folder, [string[]]$Keep = @()) {
     $mine = @(Get-PlayersThings $full)
     $venv = Join-Path $full 'venv'
     $python = Join-Path $full 'python'
-    $go = @($KitFileNames | Where-Object { $Keep -notcontains $_ } | ForEach-Object { Join-Path $full $_ })
+    $go = @(Get-ChildItem -LiteralPath $full -File -Force -ErrorAction SilentlyContinue | Where-Object { (Test-KitName $_.Name $KitFileNames) -and $Keep -notcontains $_.Name } |
+        ForEach-Object { $_.FullName })
     if (Test-Path -LiteralPath (Join-Path $venv 'pyvenv.cfg')) {
         $go += $venv
     }
@@ -2551,7 +2559,7 @@ function Remove-KitParts([string]$Folder, [string[]]$Keep = @()) {
     $assets = Join-Path $full 'assets'
     if ((Test-Path -LiteralPath $assets) -and @(Get-LinksInside $assets).Count -eq 0 -and (Test-NoReparsePoint $assets)) {
         $go += @(Get-ChildItem -LiteralPath $assets -Recurse -File -Force -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName.Substring($assets.Length + 1) -match $KitAssetNames } | ForEach-Object { $_.FullName })
+            Where-Object { ($_.FullName.Substring($assets.Length + 1) -replace '\.new$', '') -match $KitAssetNames } | ForEach-Object { $_.FullName })
     }
     $inUse = @(foreach ($path in $go) {
         if (-not (Test-Path -LiteralPath $path)) { continue }
@@ -2566,6 +2574,19 @@ function Remove-KitParts([string]$Folder, [string[]]$Keep = @()) {
         $path = if ($dir) { Join-Path $full $dir } else { $full }
         # (only an empty one goes; one with something in it is left, and so is a link)
         if ((Test-Path -LiteralPath $path -PathType Container) -and (Test-NoReparsePoint $path)) { try { [IO.Directory]::Delete($path, $false) } catch { } }
+    }
+}
+
+function Remove-InstallerData {
+    # What the app's own installer (InstallerEngine rust) keeps in C:\ProgramData\KafkaTTS: the kit an update downloaded, up to
+    # 14 GB when it stopped, and its temporary files. The log and a copy of the Wine key stay. Only while nobody but
+    # administrators could change that folder: any account may make one there first.
+    $data = Join-Path $env:ProgramData 'KafkaTTS'
+    if (-not (Test-Path -LiteralPath $data) -or -not (Test-NoReparsePoint $data) -or -not (Test-AdminOnlyAcl $data)) { return }
+    foreach ($entry in @(Get-ChildItem -LiteralPath $data -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -in 'update', 'tmp' -or $_.Name -match '^(setup|removed)-\d' })) {
+        try {
+            if ($entry.PSIsContainer) { Remove-KitTree $entry.FullName } else { Remove-Item -LiteralPath $entry.FullName -Force -ErrorAction Stop }
+        } catch { Write-Warning "still in use, and left: $($entry.FullName). Delete it by hand once nothing uses it." }
     }
 }
 

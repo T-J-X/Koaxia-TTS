@@ -129,9 +129,16 @@ def test_only_the_kits_own_goes_from_a_folder_that_stays():
         assert asked in mine, asked
 
 
+def test_uninstall_clears_the_downloads_of_the_apps_own_installer():
+    data = function(COMMON, "Remove-InstallerData")
+    trusted = data.index("-not (Test-NoReparsePoint $data) -or -not (Test-AdminOnlyAcl $data)) { return }")
+    assert trusted < data.index("Remove-KitTree") and "-in 'update', 'tmp'" in data
+    assert UNINSTALL.index("Remove-InstallerData") < UNINSTALL.index("Remove-InstallerTemp")
+
+
 def test_what_a_player_adds_in_server_stays():
     clean = function(COMMON, "Remove-KitCode")
-    assert "Where-Object { $KitServerNames -contains $_.Name }" in clean and "keeping what is not the kit's in $($path)" in clean
+    assert "Where-Object { Test-KitName $_.Name $KitServerNames }" in clean and "keeping what is not the kit's in $($path)" in clean
     # the first lock of a folder others could change: out of the way of anything that runs, and named at the end
     lock = function(COMMON, "Protect-InstallFolder")
     assert "Move-Aside $item.FullName $full" in lock and "$script:MovedAside += $aside" in lock

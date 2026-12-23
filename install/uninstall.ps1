@@ -123,5 +123,6 @@ foreach ($earlierDir in @($earlierDirs | Select-Object -Unique)) {
     }
     try { Remove-KitTree $earlierDir } catch { Write-Warning "could not remove $($earlierDir): $($_.Exception.Message)" }
 }
+Remove-InstallerData
 Remove-InstallerTemp
 Write-Step 'Done'

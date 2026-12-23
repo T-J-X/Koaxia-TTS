@@ -162,7 +162,7 @@ def test_what_an_earlier_update_left_behind_goes_only_when_nothing_is_lost_with_
 def test_only_the_kits_own_code_goes_from_a_folder_anyone_could_change():
     """Anything else is set aside, where nothing runs it (test_keep_files.py)."""
     code = function(COMMON, "Protect-InstallFolder")
-    aside, gone = code.index("($KitFileNames + $KitServerNames) -notcontains $item.Name) { Move-Aside $item.FullName $full }"), code.index("Remove-KitTree $item.FullName")
+    aside, gone = code.index("-not (Test-KitName $item.Name ($KitFileNames + $KitServerNames))) { Move-Aside $item.FullName $full }"), code.index("Remove-KitTree $item.FullName")
     assert code.index("foreach ($item in $code)") < aside < gone
     names = COMMON[COMMON.index("$KitFileNames = @("):COMMON.index("$KitServerKept = @(")]
     copied = INSTALL[INSTALL.index("Copy-Item -LiteralPath @('common.ps1'"):INSTALL.index("-Destination $InstallDir -Force")]

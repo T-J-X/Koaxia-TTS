@@ -94,7 +94,7 @@ def test_what_is_kept():
     code = function(COMMON, "Remove-KitCode")
     assert "foreach ($dir in 'install', 'venv', 'server')" in code
     # in server\\ only what a kit put there goes, by name: not the lexicon, voice engines or anything else (test_keep_files.py)
-    assert "$KitServerKept -notcontains $_.Name" in code and "$children | Where-Object { $KitServerNames -contains $_.Name }" in code
+    assert "$KitServerKept -notcontains $_.Name" in code and "$children | Where-Object { Test-KitName $_.Name $KitServerNames }" in code
     for kept in ("models", "piper", "refs", "python"):
         assert f"'{kept}'" not in code
     # the logs folder: only the quit flag and the restarts record go

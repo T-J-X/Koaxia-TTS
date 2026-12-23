@@ -134,8 +134,29 @@ try {
         -not (Test-Path -LiteralPath (Join-Path $mixed 'assets\fonts')))
     $plain = Join-Path $pf 'Plain'
     New-Kit $plain
+    # with what an install by the app's own installer leaves when it is stopped
+    foreach ($rel in 'kit-version.txt.new', 'Koaxia TTS.exe.new', 'kafka_sapi.new.dll', 'removed-4711-1766489000123.exe', 'server\kafka_server.py.new', 'assets\kafka_hero.png.new',
+                     'refs\kafka_ref_clean.wav.copying') { Write-Stub (Join-Path $plain $rel) 'half written' }
+    Check 'what a stopped install leaves is the kit''s too' ((Test-KitsAlone $plain) -and @(Get-PlayersThings $plain).Count -eq 0) (@(Get-PlayersThings $plain) -join '|')
     Remove-KitParts $plain
     Check 'Remove-KitParts: a folder with nothing else in it goes' (-not (Test-Path -LiteralPath $plain)) (@(Get-ChildItem -LiteralPath $plain -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) -join ', ')
+
+    # ---- Uninstall also clears what the app's own installer downloaded ----------------------------------------------
+    $savedData = $env:ProgramData
+    $env:ProgramData = Join-Path $root 'ProgramData'
+    $data = Join-Path $env:ProgramData 'KafkaTTS'
+    try {
+        New-Item -ItemType Directory -Force -Path $env:ProgramData | Out-Null
+        [void][IO.Directory]::CreateDirectory($data, (New-AdminOnlyAcl))
+        $files = 'install-live.log', 'removed-12-34.exe', 'setup-12-1\setup.exe', 'tmp\pip\x.whl', 'update\kit\K\models\big.bin', 'wine-key-backup.reg'
+        foreach ($rel in $files) { Write-Stub (Join-Path $data $rel) 'x' }
+        Remove-InstallerData
+        Check 'Remove-InstallerData: downloads and temporary files go, the log and the Wine key stay' ((@(Get-ChildItem -LiteralPath $data -Force | ForEach-Object { $_.Name } | Sort-Object) -join '|') -eq 'install-live.log|wine-key-backup.reg')
+        Write-Stub (Join-Path $data 'update\big.bin') 'x'
+        Open-Folder $data
+        Remove-InstallerData
+        Check 'Remove-InstallerData: nothing in a folder others could have made' (Test-Path -LiteralPath (Join-Path $data 'update\big.bin'))
+    } finally { $env:ProgramData = $savedData }
 
     # ---- A clean reinstall keeps what is not the kit's in server\ ----------------------------------------------------
     $again = Join-Path $pf 'Again'
