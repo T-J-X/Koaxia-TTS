@@ -142,7 +142,7 @@ async function main() {
   /** Measures the page as it is now, says how it went, and closes it. */
   async function report(page, label) {
     const lines = await page.evaluate(textLines);
-    await page.addStyleTag({ content: '*, *::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; caret-color: transparent !important; } svg text { fill: transparent !important; }' });
+    await page.addStyleTag({ content: '*, *::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; caret-color: transparent !important; } svg text, svg tspan { fill: transparent !important; }' });
     await page.waitForTimeout(150);
     const png = (await page.screenshot({ animations: 'disabled' })).toString('base64');
     const rows = (await page.evaluate(measure, { png, lines, scale: opts.scale })).sort((a, b) => a.ratio / a.need - b.ratio / b.need);

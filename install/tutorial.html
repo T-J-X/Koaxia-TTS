@@ -330,7 +330,9 @@
     display: flex; align-items: center; gap: 10px; padding: 2px 4px; border-radius: var(--r-2);
     text-decoration: none;
   }
-  .tjx-badge .by { color: #FFFFFF; font: italic 600 15px/1 var(--display); transform: skewX(-10deg); text-shadow: 0 0 3px rgba(0, 0, 0, 0.9), 0 2px 14px rgba(0, 0, 0, 0.92); }
+  /* a soft shade with no edge, for the scenes where the signature lies on something white */
+  .tjx-badge::before { content: ""; position: absolute; inset: -16px -14px -16px -26px; z-index: -1; pointer-events: none; background: radial-gradient(closest-side, rgba(10, 8, 22, 0.62), rgba(10, 8, 22, 0.42) 55%, rgba(10, 8, 22, 0)); }
+  .tjx-badge .by { color: #FFFFFF; font: italic 600 15px/1 var(--display); transform: skewX(-10deg); text-shadow: 0 0 2px rgba(4, 5, 14, 0.95), 0 0 5px rgba(4, 5, 14, 0.85), 0 0 9px rgba(4, 5, 14, 0.7), 0 2px 14px rgba(0, 0, 0, 0.92); }
   .tjx { position: relative; display: block; width: 100px; height: 40px; transition: filter 0.14s var(--ease); }
   .tjx-badge:hover .tjx { filter: drop-shadow(0 0 7px rgba(150, 190, 255, 0.85)); }
   .tjx img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
@@ -911,7 +913,7 @@
           <text class="t-title t-blue" x="626" y="87">1. Qwen3-TTS 1.7B</text>
           <text x="626" y="109">NVIDIA GPU (CUDA Graphs)</text>
           <text class="t-muted" x="626" y="130">True Kafka voice (~150 ms)</text>
-          <text class="t-blue t-strong" x="626" y="153">Tray: blue-violet</text>
+          <text class="t-blue t-strong" x="626" y="153">Tray: no dot</text>
           <g class="badge"><rect x="654" y="48" width="58" height="21" rx="10.5"/><text x="683" y="62.5">Active</text></g>
         </g>
         <g class="tier" data-tier="piper">
@@ -919,7 +921,7 @@
           <text class="t-title t-amber" x="826" y="87">2. Kafka Piper ONNX</text>
           <text x="826" y="109">CPU fallback (~75 ms)</text>
           <text class="t-muted" x="826" y="130">Covers GPU warmup/errors</text>
-          <text class="t-amber t-strong" x="826" y="153">Tray: amber</text>
+          <text class="t-amber t-strong" x="826" y="153">Tray: amber dot</text>
           <g class="badge"><rect x="854" y="48" width="58" height="21" rx="10.5"/><text x="883" y="62.5">Active</text></g>
         </g>
 
@@ -932,7 +934,7 @@
         <g class="tier" data-tier="backup">
           <rect class="node" x="520" y="200" width="412" height="70" rx="14"/>
           <text class="t-title t-red" x="726" y="230">3. Windows / Voicepack backup (in Rust bridge)</text>
-          <text x="726" y="252">Speaks immediately &amp; auto-wakes the server &middot; <tspan class="t-red t-strong">Tray: red</tspan></text>
+          <text x="726" y="252">Speaks immediately &amp; auto-wakes the server &middot; <tspan class="t-red t-strong">Tray: red dot</tspan></text>
           <g class="badge"><rect x="866" y="190" width="58" height="21" rx="10.5"/><text x="895" y="204.5">Active</text></g>
         </g>
       </svg>
@@ -971,7 +973,7 @@
           <text class="t-title t-blue" x="191" y="387">1. Qwen3-TTS 1.7B</text>
           <text x="191" y="407">NVIDIA GPU (CUDA Graphs)</text>
           <text class="t-muted" x="191" y="426">True Kafka voice (~150 ms)</text>
-          <text class="t-blue t-strong" x="191" y="446">Tray: blue-violet</text>
+          <text class="t-blue t-strong" x="191" y="446">Tray: no dot</text>
           <g class="badge"><rect x="272" y="352" width="60" height="22" rx="11"/><text x="302" y="367.5">Active</text></g>
         </g>
         <g class="tier" data-tier="piper">
@@ -979,7 +981,7 @@
           <text class="t-title t-amber" x="191" y="490">2. Kafka Piper ONNX</text>
           <text x="191" y="509">CPU fallback (~75 ms)</text>
           <text class="t-muted" x="191" y="528">Covers GPU warmup/errors</text>
-          <text class="t-amber t-strong" x="191" y="548">Tray: amber</text>
+          <text class="t-amber t-strong" x="191" y="548">Tray: amber dot</text>
           <g class="badge"><rect x="272" y="456" width="60" height="22" rx="11"/><text x="302" y="471.5">Active</text></g>
         </g>
 
@@ -993,7 +995,7 @@
           <text class="t-title t-red" x="191" y="626">3. Windows / Voicepack backup</text>
           <text class="t-red t-strong" x="191" y="645">(in Rust bridge)</text>
           <text x="191" y="665">Speaks immediately &amp; auto-wakes the server</text>
-          <text class="t-red t-strong" x="191" y="685">Tray: red</text>
+          <text class="t-red t-strong" x="191" y="685">Tray: red dot</text>
           <g class="badge"><rect x="284" y="590" width="60" height="22" rx="11"/><text x="314" y="605.5">Active</text></g>
         </g>
       </svg>
@@ -1025,7 +1027,7 @@
       </div>
       <div class="card">
         <h3>Starts at logon, waits in the tray</h3>
-        <p>When you sign in to Windows, <strong>Koaxia TTS</strong> starts hidden in the tray and makes sure the TTS server is running (Piper is ready in &lt;1 s while the GPU model warms up). Kafka's avatar icon sits by your clock: <strong>Red</strong> when offline, <strong>Amber</strong> for Piper fallback, and <strong>Blue-violet</strong> when the full neural voice is live. The scheduled task <strong>KafkaTTS Tray</strong> runs <code>Koaxia TTS.exe --minimized</code>; the server's task (<strong>KafkaTTS Server</strong>) has no trigger and only runs on demand.</p>
+        <p>When you sign in to Windows, <strong>Koaxia TTS</strong> starts hidden in the tray and makes sure the TTS server is running (Piper is ready in &lt;1 s while the GPU model warms up). The Koaxia icon sits by your clock: with a <strong>red</strong> dot when offline, an <strong>amber</strong> dot while Piper covers, and no dot when the full neural voice is live. The scheduled task <strong>KafkaTTS Tray</strong> runs <code>Koaxia TTS.exe --minimized</code>; the server's task (<strong>KafkaTTS Server</strong>) has no trigger and only runs on demand.</p>
       </div>
     </div>
 
@@ -1041,7 +1043,7 @@
     <div class="grid-2 stack">
       <div class="card">
         <h3>Updates, built in</h3>
-        <p>The app checks GitHub Releases at start, every 30 minutes while its window is visible, and when you ask (the download-arrow button at the top right, or <strong>Check for updates</strong> in the tray menu). A banner says <strong>Update ready</strong>, <strong>Up to date</strong> or <strong>Update check failed</strong>. The <strong>Channel: Alpha</strong> button in the update banner switches to Stable and back (Alpha includes pre-releases). <strong>Download update</strong> runs the one-line installer in its own window, and its installer closes the app first. <strong>&times;</strong> hides an update banner until you next check by hand.</p>
+        <p>The app checks GitHub Releases at start, every 30 minutes while its window is visible, and when you ask (the download-arrow button at the top right, or <strong>Check for updates</strong> in the tray menu). A card at the top of the window says <strong>Update ready</strong>, <strong>Up to date</strong> or <strong>Update check failed</strong>. <strong>Alpha channel</strong> on the card switches to Stable and back (Alpha includes pre-releases). <strong>Download update</strong> runs the one-line installer in its own window, and its installer closes the app first. If an update stops, the card says why and offers <strong>Try again</strong>. <strong>Later</strong> puts the card away until you next check by hand.</p>
       </div>
       <div class="card">
         <h3>Clean reinstall &amp; WebView2</h3>
@@ -1051,7 +1053,7 @@
 
     <div class="tier-list card">
       <div class="tier-row" data-tier="qwen">
-        <span class="status-pill blue">Blue-violet glow</span>
+        <span class="status-pill blue">Blue</span>
         <div class="tier-body">
           <strong>Full Qwen3-TTS 1.7B warm &amp; online on GPU</strong>
           <p class="tier-quote" id="tierQuoteGreen">"Hi there, I've been waiting for you. This is the real Kafka using a bridge and not Piper, ready to use with World of Warcraft."</p>
