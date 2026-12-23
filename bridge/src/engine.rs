@@ -44,6 +44,8 @@ pub const SPDFID_WAVEFORMATEX: GUID = GUID::from_u128(0xc31adbae_527f_4ff5_a230_
 pub struct Settings {
     pub name: String,
     pub server: ServerConfig,
+    /// `ServerEngine` is rust: should that server fail, the Python one takes its place.
+    pub rust_server: bool,
     pub start_command: Option<String>,
     pub fallback_token: Option<String>,
 }
@@ -77,10 +79,12 @@ fn settings(token: &ISpObjectToken) -> Settings {
     if let Some(ms) = token_dword(token, w!("FirstAudioMs")).filter(|ms| *ms >= 500) {
         server.first_audio_timeout = Duration::from_millis(ms as u64);
     }
-    server.transport = transport();
+    let (transport, rust_server) = switches();
+    server.transport = transport;
     Settings {
         name: token_string(token, PCWSTR::null()).unwrap_or_else(|| "Kafka".into()),
         server,
+        rust_server,
         start_command: token_string(token, w!("StartCommand")),
         fallback_token: token_string(token, w!("FallbackToken")),
     }
@@ -120,13 +124,14 @@ fn setting(root: HKEY, name: PCWSTR) -> Option<String> {
     }
 }
 
-/// How the lines go to the server, by the two switches as they are now.
-fn transport() -> Transport {
+/// The two switches as they are now: how the lines go to the server, and whether that is the Rust one.
+fn switches() -> (Transport, bool) {
     let read = |name| (setting(HKEY_CURRENT_USER, name), setting(HKEY_LOCAL_MACHINE, name));
     let (transport, engine) = (read(w!("Transport")), read(w!("ServerEngine")));
-    client::transport_for(
-        (transport.0.as_deref(), transport.1.as_deref()),
-        (engine.0.as_deref(), engine.1.as_deref()),
+    let engine = (engine.0.as_deref(), engine.1.as_deref());
+    (
+        client::transport_for((transport.0.as_deref(), transport.1.as_deref()), engine),
+        client::engine_is_rust(engine),
     )
 }
 
@@ -155,47 +160,62 @@ pub fn wake_server(settings: &Settings) {
     {
         return;
     }
-    let server = settings.server.clone();
+    let (server, rust) = (settings.server.clone(), settings.rust_server);
     let _ = std::thread::Builder::new()
         .name("kafka server start".into())
-        .spawn(move || {
-            if client::reachable(&server) {
-                return;
+        .spawn(move || start_unless_running(&server, &command, if rust { HAND_OVER } else { Duration::ZERO }));
+}
+
+/// How long the Python server may take to be there after a Rust one that failed. Whichever started that one (the app,
+/// or `kafka_server.py` for the voice and the task) sees it end and starts the other in its place. StartCommand would
+/// end the one that is just coming up, since it ends the task's server first, and start the Rust one again.
+const HAND_OVER: Duration = Duration::from_secs(3);
+
+/// Runs `command` when no server answers, nor one within `patience`.
+fn start_unless_running(server: &ServerConfig, command: &str, patience: Duration) {
+    let until = Instant::now() + patience;
+    loop {
+        if client::reachable(server) {
+            return;
+        }
+        if Instant::now() >= until {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500).min(patience));
+    }
+    let mut line: Vec<u16> = command.encode_utf16().chain(Some(0)).collect();
+    let startup = STARTUPINFOW {
+        cb: size_of::<STARTUPINFOW>() as u32,
+        ..Default::default()
+    };
+    let mut info = PROCESS_INFORMATION::default();
+    let started = unsafe {
+        CreateProcessW(
+            PCWSTR::null(),
+            Some(PWSTR(line.as_mut_ptr())),
+            None,
+            None,
+            false,
+            CREATE_NO_WINDOW,
+            None,
+            PCWSTR::null(),
+            &startup,
+            &mut info,
+        )
+    };
+    match started {
+        Ok(()) => {
+            // start-server.cmd may refuse (after Quit nothing starts the server but the app)
+            log::write(&format!(
+                "server not running: asked for it to be started ({command}); start.log says what happened"
+            ));
+            unsafe {
+                let _ = CloseHandle(info.hThread);
+                let _ = CloseHandle(info.hProcess);
             }
-            let mut line: Vec<u16> = command.encode_utf16().chain(Some(0)).collect();
-            let startup = STARTUPINFOW {
-                cb: size_of::<STARTUPINFOW>() as u32,
-                ..Default::default()
-            };
-            let mut info = PROCESS_INFORMATION::default();
-            let started = unsafe {
-                CreateProcessW(
-                    PCWSTR::null(),
-                    Some(PWSTR(line.as_mut_ptr())),
-                    None,
-                    None,
-                    false,
-                    CREATE_NO_WINDOW,
-                    None,
-                    PCWSTR::null(),
-                    &startup,
-                    &mut info,
-                )
-            };
-            match started {
-                Ok(()) => {
-                    // start-server.cmd may refuse (after Quit nothing starts the server but the app)
-                    log::write(&format!(
-                        "server not running: asked for it to be started ({command}); start.log says what happened"
-                    ));
-                    unsafe {
-                        let _ = CloseHandle(info.hThread);
-                        let _ = CloseHandle(info.hProcess);
-                    }
-                }
-                Err(e) => log::write(&format!("server not running, and could not start it ({command}): {e}")),
-            }
-        });
+        }
+        Err(e) => log::write(&format!("server not running, and could not start it ({command}): {e}")),
+    }
 }
 
 /// SAPI's site as the client's audio sink, with the line's volume applied.
@@ -513,5 +533,69 @@ pub fn pcm_format(rate: u32) -> WAVEFORMATEX {
         nBlockAlign: 2,
         wBitsPerSample: 16,
         cbSize: 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    /// A server on the port of `listener`, and a command that leaves a file when it is run.
+    fn on(listener: &TcpListener, tag: &str) -> (ServerConfig, String, std::path::PathBuf) {
+        let mark = std::env::temp_dir().join(format!("kafka-start-{tag}-{}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&mark);
+        let cfg = ServerConfig {
+            port: listener.local_addr().unwrap().port(),
+            ..ServerConfig::default()
+        };
+        (cfg, format!("cmd.exe /d /c echo started> \"{}\"", mark.display()), mark)
+    }
+
+    fn comes(mark: &std::path::Path, within: Duration) -> bool {
+        let until = Instant::now() + within;
+        while Instant::now() < until {
+            if mark.exists() {
+                let _ = std::fs::remove_file(mark);
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        false
+    }
+
+    #[test]
+    fn a_server_that_is_just_taking_over_is_not_started_again() {
+        // The Rust server has died, and its port is closed. The Python one takes the port 1.5 s later.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (cfg, command, mark) = on(&listener, "over");
+        let port = cfg.port;
+        drop(listener);
+        let python = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1500));
+            TcpListener::bind(("127.0.0.1", port)).unwrap()
+        });
+        start_unless_running(&cfg, &command, Duration::from_secs(20));
+        let _listens = python.join().unwrap();
+        assert!(
+            !comes(&mark, Duration::from_secs(1)),
+            "it would have ended the Python server"
+        );
+    }
+
+    #[test]
+    fn a_server_that_is_down_is_started() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (cfg, command, mark) = on(&listener, "down");
+        start_unless_running(&cfg, &command, Duration::ZERO);
+        assert!(!comes(&mark, Duration::from_millis(500)), "one runs");
+        drop(listener);
+        // By default at once; with the Rust server after the time another one may need to follow it
+        for patience in [Duration::ZERO, Duration::from_secs(1)] {
+            let started = Instant::now();
+            start_unless_running(&cfg, &command, patience);
+            assert!(started.elapsed() >= patience);
+            assert!(comes(&mark, Duration::from_secs(20)), "nobody else starts it");
+        }
     }
 }

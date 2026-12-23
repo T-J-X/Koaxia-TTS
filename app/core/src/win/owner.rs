@@ -104,10 +104,16 @@ pub fn peer_is_mine(stream: &TcpStream) -> Result<(), String> {
         let rows = tcp_table().ok_or("Windows lists no connections")?;
         if let Some(row) = rows.iter().find(|r| r.local == theirs && r.remote == mine) {
             // 0: a connection that has ended, or a system that does not know (Wine)
-            return match row.pid {
-                0 => Err("Windows does not say which program it is".into()),
-                pid if runs_as_me(pid)? == Some(true) => Ok(()),
-                pid => Err(format!("process {pid} runs as another user")),
+            let pid = row.pid;
+            if pid == 0 {
+                return Err("Windows does not say which program it is".into());
+            }
+            return match runs_as_me(pid)? {
+                Some(true) => Ok(()),
+                Some(false) => Err(format!("process {pid} runs as another user")),
+                None => Err(format!(
+                    "process {pid} runs as administrator or as another user: Windows does not say which"
+                )),
             };
         }
     }
@@ -117,13 +123,24 @@ pub fn peer_is_mine(stream: &TcpStream) -> Result<(), String> {
 /// Whether the program that listens on `port` of this PC runs as this process's user; false when none does, or when
 /// that cannot be read.
 pub fn port_is_mine(port: u16) -> bool {
+    listeners(port)
+        .iter()
+        .any(|r| r.pid != 0 && matches!(runs_as_me(r.pid), Ok(Some(true))))
+}
+
+/// Whether any program listens on `port` of this PC. (Windows also refuses ports it keeps for itself, where none does.)
+pub fn port_is_held(port: u16) -> bool {
+    !listeners(port).is_empty()
+}
+
+fn listeners(port: u16) -> Vec<Row> {
     let (here, every) = (
         Row::address(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)),
         Row::address(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port)),
     );
-    tcp_table().unwrap_or_default().iter().any(|r| {
-        r.listens && (r.local == here || r.local == every) && r.pid != 0 && matches!(runs_as_me(r.pid), Ok(Some(true)))
-    })
+    let mut rows = tcp_table().unwrap_or_default();
+    rows.retain(|r| r.listens && (r.local == here || r.local == every));
+    rows
 }
 
 /// One IPv4 connection or listener, its ends as Windows lists them: address and port in the wire's byte order.
@@ -206,13 +223,13 @@ mod tests {
             eprintln!("skipped: {why} (Wine)");
             return;
         }
-        assert!(port_is_mine(port));
+        assert!(port_is_mine(port) && port_is_held(port));
         drop((stream, listener));
-        assert!(!port_is_mine(port), "nobody listens there now");
+        assert!(!port_is_mine(port) && !port_is_held(port), "nobody listens there now");
         // Port 135 is on every Windows PC and served by a Windows service, which runs as another account
         let service = TcpStream::connect(("127.0.0.1", 135)).expect("the RPC endpoint mapper answers");
         let why = peer_is_mine(&service).unwrap_err();
-        assert!(why.contains("runs as another user"), "{why}");
-        assert!(!port_is_mine(135));
+        assert!(why.contains("as another user"), "{why}");
+        assert!(!port_is_mine(135) && port_is_held(135));
     }
 }

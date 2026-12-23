@@ -16,7 +16,8 @@ import sys
 
 import pytest
 
-from supervisors import LEXICON, SERVER, SERVER_DIR, call, rust_exe, start, wait_for
+from kafka_server import PLACE_TAKEN
+from supervisors import LEXICON, SERVER, SERVER_DIR, call, rust_exe, skip_unless_available, start, wait_for
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="named pipes are Windows only")
 
@@ -112,6 +113,7 @@ def health_over(name: str) -> dict:
 
 def run_server(folder, port: int):
     """The Rust server on `port` by hand (supervisors.start waits for it to listen there): (process, its log)."""
+    skip_unless_available("rust")
     folder.mkdir()
     log = folder / "server.log"
     exe = rust_exe()
@@ -138,9 +140,10 @@ def test_one_server_per_user_and_one_also_without_the_port(tmp_path, monkeypatch
         text = log.read_text(encoding="utf-8")
         assert "another account has it. The TTS server runs without it, over its pipe" in text
         assert "listening on" not in text
-        # A second server of this user does not join it, whatever port it asks for
+        assert "for this user; without the port" in text
+        # A second server of this user does not join it, whatever port it asks for, and no Python one is to replace it
         second, second_log = run_server(tmp_path / "second", 0)
-        assert second.wait(30) == 2
+        assert second.wait(30) == PLACE_TAKEN
         assert "this user's server is running already" in second_log.read_text(encoding="utf-8")
         assert health_over(name)["state"] == "ready"
     finally:
@@ -157,7 +160,7 @@ def test_a_server_of_this_user_on_the_port_is_not_doubled(tmp_path, monkeypatch)
         monkeypatch.setenv("KAFKA_TTS_TEST_TRANSPORT", "pipe")
         monkeypatch.setenv("KAFKA_TTS_TEST_PIPE", rf"\\.\pipe\KafkaTTS-test-double-{os.getpid()}")
         second, log = run_server(tmp_path / "second", sup.port)
-        assert second.wait(30) == 2
+        assert second.wait(30) == PLACE_TAKEN
         assert "is the server already running?" in log.read_text(encoding="utf-8")
     finally:
         sup.stop()

@@ -218,8 +218,9 @@ pub struct Lifecycle {
     making: AtomicBool,
     /// One start, stop or restart at a time.
     server_op: Mutex<()>,
-    /// Counts this app's starts and stops of the server: one that ends while the count is still what it was at its
-    /// start has ended by itself.
+    /// Counts this app's stops of the server: one that ends while the count is still what it was at its start has ended
+    /// by itself. (Not the starts: one made while a server runs but does not answer ends at once, and the other is
+    /// watched on.)
     server_run: AtomicU64,
     supervision: Mutex<Supervision>,
     /// The last `/health` as the tray shows it.
@@ -861,7 +862,7 @@ fn start_one_of<R: Runtime>(
     rust_failed: bool,
 ) -> How {
     lock(&state.life.supervision).started(Instant::now());
-    let run = state.life.server_run.fetch_add(1, Ordering::SeqCst) + 1;
+    let run = state.life.server_run.load(Ordering::SeqCst);
     for way in ways {
         match spawn(state, &way, rust_failed) {
             Ok(server) => {
@@ -895,9 +896,14 @@ fn watch_server<R: Runtime>(app: &AppHandle<R>, mut server: Child, rust: bool, r
             return; // this app stopped it
         }
         log(&format!(
-            "the server ended by itself after {:.1} s with exit code {} (its own logs: server.log, {CONSOLE})",
+            "the server ended by itself after {:.1} s with exit code {}{} (its own logs: server.log, {CONSOLE})",
             lasted.as_secs_f64(),
-            launch::exit_code_text(status.code())
+            launch::exit_code_text(status.code()),
+            if status.code() == Some(launch::PLACE_TAKEN) {
+                ": another one runs, or the port is not to be had"
+            } else {
+                ""
+            }
         ));
         if !rust || !launch::gives_way(lasted, status.code()) {
             return; // the watchdog starts it again when nothing else does
@@ -906,6 +912,8 @@ fn watch_server<R: Runtime>(app: &AppHandle<R>, mut server: Child, rust: bool, r
             log("another server answers: it is left running");
             return;
         }
+        // The load that ended with it is no failed one, which the next would wait two minutes for
+        let _ = paths::clear_load_tries(&paths::data_dir());
         let ways = state.life.source.ways();
         let python = ways.into_iter().filter(|way| !way.is_rust_supervisor()).collect();
         start_one_of(&app, &state, "the Rust one failed, so the Python one", python, true);

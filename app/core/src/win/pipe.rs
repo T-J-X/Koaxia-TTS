@@ -376,7 +376,7 @@ fn only_server(name: &str) -> io::Result<OwnedHandle> {
         }
         if Instant::now() >= until {
             return Err(io::Error::new(
-                io::ErrorKind::AddrInUse,
+                io::ErrorKind::AlreadyExists,
                 "this user's server is running already",
             ));
         }
@@ -713,7 +713,7 @@ mod tests {
         let name = unique("one");
         let first = Listener::bind(&name).unwrap();
         let second = Listener::bind(&name).err().expect("the first still serves it");
-        assert_eq!(second.kind(), io::ErrorKind::AddrInUse, "{second}");
+        assert_eq!(second.kind(), io::ErrorKind::AlreadyExists, "{second}");
         // A restart: the first ends while the second waits
         let ending = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(200));

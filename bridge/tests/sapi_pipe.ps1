@@ -188,10 +188,15 @@ try {
     Check 'the bridge says that too' (@(Get-Content $BridgeLog)[-2] -match 'is open: runs go over it') (@(Get-Content $BridgeLog)[-2, -1] -join ' | ')
     Stop-Server
 
-    # Back to HTTP: a program started after the change speaks over the port again.
-    Try-Check 'back to http' {
+    # Back to HTTP. This program has met the pipe and still holds its end of it, as WoW does that was open meanwhile: its
+    # next line finds nobody there, lets go of it and goes over the port, to this user's server. (Up to Alpha 0.13.5 it
+    # went to the backup voice until WoW was started again.) A program started after the change never looks for a pipe.
+    Try-Check 'switched back while this program runs' {
         Set-Setting 'Transport' 'http'
         Start-Server
+    }
+    Test-Line 'switched back while this program runs: it goes over the port' 'The pipe was switched off, and I still speak.'
+    Try-Check 'back to http' {
         $code = Get-TcpStatus 'GET' '/models'
         $ErrorActionPreference = 'Continue'
         $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'install\test-voice.ps1') `

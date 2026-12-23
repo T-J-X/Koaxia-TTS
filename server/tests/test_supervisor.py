@@ -295,8 +295,11 @@ def test_a_long_line_taken_over_starts_with_a_short_part():
     pull = "so we pull the first pack to the left behind the pillar and wait for the patrol to walk past us"
     rest = "then the hunter drops a trap on the healer because it will chain pull the room"
     # A short line, and a long one whose first sentence is short, as they are
-    for text in ("Hello there.", f"Hello there. {pull} {rest}", "x" * 300):
+    for text in ("Hello there.", f"Hello there. S{pull[1:]} {rest}", f"ready? {pull} {rest}", f"lvl 80. 5 of us {pull} {rest}", "x" * 300):
         assert in_a_hurry(text) == [text]
+    # Chat has few capitals, and Piper ends no sentence at a full stop before a small letter, nor at an ellipsis
+    for head in ("ok. ", "thanks. ", "so... ", "So... So ", "well\u2026 ", "8 p.m. is fine. "):
+        assert len(in_a_hurry(f"{head}{pull} {rest}")) == 2, head
     # At the last pause that fits; else before a word that joins two halves; else between two words
     assert in_a_hurry(f"ok, {pull}, {rest}") == [f"ok, {pull}, {rest}"[:59], f"ok, {pull}, {rest}"[60:]]
     assert in_a_hurry("Pull left, behind the pillar, " + rest + " " + pull)[0] == "Pull left, behind the pillar,"
@@ -305,6 +308,27 @@ def test_a_long_line_taken_over_starts_with_a_short_part():
     plain = "the big blue dragon hit our tank very hard last night near its own lair " * 3
     first, second = in_a_hurry(plain.strip())
     assert first.endswith("the big blue") and len(first) <= HURRY_CHARS and f"{first} {second}" == plain.strip()
+    # No part is a mark alone, which Piper reads out ("exclamation")
+    lone = "does anybody from the old guild go to the big raid tonight with us in the frozen north ok !"
+    assert len(lone) > HURRY_CHARS and in_a_hurry(lone) == [lone]
+
+
+@need_piper
+def test_a_first_sentence_is_one_to_piper_too():
+    """Where in_a_hurry leaves a long line whole for its short first sentence, Piper must end one there as well, or its
+    first audio waits for the whole line."""
+    from kafkatts.supervisor import _import_piper, in_a_hurry
+    voice = _import_piper().PiperVoice.load(str(VOICE))
+    rest = "pull the first pack to the left behind the pillar and wait for the patrol to walk past us and the healer"
+    whole = 0
+    for word in ("ok", "Ok", "thanks", "Dr", "vs", "e.g", "8 p.m", "lvl 80", "GG"):
+        for mark in (".", "..", "...", "\u2026", "!", "?", "?!", ".)", '."', "!)", ",", ":", " -", " !"):
+            for following in ("we", "We", "5 of us", '"We', "(we", "I", "i"):
+                text = f"{word}{mark} {following} {rest}"
+                if len(in_a_hurry(text)) == 1:
+                    whole += 1
+                    assert len(voice.phonemize(text)) > 1, text
+    assert whole > 200, whole
 
 
 @need_piper

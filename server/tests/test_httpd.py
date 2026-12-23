@@ -701,7 +701,21 @@ def test_a_worker_with_a_key_answers_only_its_supervisor(tmp_path):
         server.server_close()
 
 
-def test_the_key_comes_from_the_environment_and_goes_no_further(tmp_path):
+def test_what_the_worker_starts_does_not_get_the_key(tmp_path, monkeypatch):
+    import kafka_server
+    seen = {}
+
+    def no_port(service, host, port, key=None):
+        seen.update(key=key, env=os.environ.get(httpd.WORKER_KEY_ENV))
+        raise OSError("not in this test")
+
+    monkeypatch.setenv(httpd.WORKER_KEY_ENV, "secret-of-this-start")
+    monkeypatch.setattr(httpd, "make_server", no_port)
+    assert kafka_server.main(["--worker", "--stub", "--log", str(tmp_path / "qwen.log")]) == 2
+    assert seen == {"key": "secret-of-this-start", "env": None}
+
+
+def test_the_key_comes_from_the_environment_and_is_not_logged(tmp_path):
     """kafka_server.py --worker as the Rust supervisor starts it: the key is in its environment (no other account can
     read that), not on its command line."""
     script = Path(httpd.__file__).resolve().parent.parent / "kafka_server.py"

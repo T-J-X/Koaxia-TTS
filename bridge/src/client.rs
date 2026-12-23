@@ -37,16 +37,20 @@ fn chosen<'a>((user, machine): Switch<'a>) -> &'a str {
         .unwrap_or("")
 }
 
-/// The transport the two switches choose, as `launch::transport` in the app: any case, spaces around
-/// allowed; the pipe only with the Rust server, the one that serves it.
-pub fn transport_for(transport: Switch, engine: Switch) -> Transport {
-    let rust = match chosen(engine) {
+/// Whether `ServerEngine` chooses the Rust server, as `launch::engine` in the app.
+pub fn engine_is_rust(engine: Switch) -> bool {
+    match chosen(engine) {
         v if v.eq_ignore_ascii_case("rust") => true,
         v if v.eq_ignore_ascii_case("python") => false,
         _ => DEFAULT_ENGINE_IS_RUST,
-    };
+    }
+}
+
+/// The transport the two switches choose, as `launch::transport` in the app: any case, spaces around
+/// allowed; the pipe only with the Rust server, the one that serves it.
+pub fn transport_for(transport: Switch, engine: Switch) -> Transport {
     match chosen(transport) {
-        _ if !rust => Transport::Http,
+        _ if !engine_is_rust(engine) => Transport::Http,
         v if v.eq_ignore_ascii_case("pipe") => Transport::Pipe,
         v if v.eq_ignore_ascii_case("http") => Transport::Http,
         _ => DEFAULT_TRANSPORT,
@@ -605,9 +609,11 @@ mod tests {
                 .map(str::trim)
                 .map(|cell| (cell != "-").then(|| cell.trim_matches('"')))
                 .collect();
-            let [user_engine, engine, user_transport, transport, _, want] = cells[..] else {
+            let [user_engine, engine, user_transport, transport, want_engine, want] = cells[..] else {
                 panic!("not six cells: {line}");
             };
+            let rust = engine_is_rust((user_engine, engine));
+            assert_eq!(Some(if rust { "rust" } else { "python" }), want_engine, "{line}");
             let name = match transport_for((user_transport, transport), (user_engine, engine)) {
                 Transport::Pipe => "pipe",
                 Transport::Http => "http",

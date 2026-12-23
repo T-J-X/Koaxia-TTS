@@ -290,10 +290,15 @@ pub const SUPERVISOR_ENV: &str = "KAFKA_TTS_SUPERVISOR";
 /// (`QUICK_FAILURE_S` in `kafka_server.py`).
 pub const QUICK_FAILURE: Duration = Duration::from_secs(60);
 
+/// What the Rust supervisor ends with when it has nothing to serve on: a server of this user runs already, or the port
+/// is not to be had (Windows' "already exists"; `PLACE_TAKEN` in `kafka_server.py`).
+pub const PLACE_TAKEN: i32 = 183;
+
 /// Whether a Rust supervisor that ended by itself `lasted` after its start gives way to the Python one at once. One
-/// that ran for longer is started again by the watchdog, as a Python one is (`supervise.rs`).
+/// that ran for longer is started again by the watchdog, as a Python one is (`supervise.rs`). Where its place is taken
+/// the Python one could not serve either, or would load the model a second time.
 pub fn gives_way(lasted: Duration, exit_code: Option<i32>) -> bool {
-    lasted < QUICK_FAILURE && exit_code != Some(0)
+    lasted < QUICK_FAILURE && !matches!(exit_code, Some(0 | PLACE_TAKEN))
 }
 
 /// A process's exit code as people look it up: a Windows error status in hex (`0xC0000005`).
@@ -659,6 +664,7 @@ mod tests {
         let soon = Duration::from_secs(3);
         assert!(gives_way(soon, Some(2)) && gives_way(soon, Some(-1073740791)) && gives_way(soon, None));
         assert!(!gives_way(soon, Some(0)), "it ended as asked");
+        assert!(!gives_way(soon, Some(PLACE_TAKEN)), "another server runs");
         assert!(
             !gives_way(QUICK_FAILURE, Some(2)),
             "it ran: the watchdog starts it again"
@@ -671,6 +677,7 @@ mod tests {
                 .any(|line| line == want)
         };
         assert!(says(format!("QUICK_FAILURE_S = {:.1}", QUICK_FAILURE.as_secs_f64())));
+        assert!(says(format!("PLACE_TAKEN = {PLACE_TAKEN}")));
         assert!(says(format!("SUPERVISOR_ENV = \"{SUPERVISOR_ENV}\"")));
         assert_eq!(
             [Some(0), Some(2), Some(-1073741819), Some(-1073740791), None].map(exit_code_text),

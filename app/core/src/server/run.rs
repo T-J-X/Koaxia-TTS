@@ -18,7 +18,7 @@ use super::textnorm::LexiconFile;
 use super::timings::Timings;
 use super::worker::{self, Worker};
 use crate::PRODUCT_NAME;
-use crate::launch::Transport;
+use crate::launch::{PLACE_TAKEN, Transport};
 
 /// The transport the server is to serve (R2): the `Transport` setting (the pipe only with `ServerEngine` rust),
 /// or in a test build `KAFKA_TTS_TEST_TRANSPORT`; and the pipe's name, `KAFKA_TTS_TEST_PIPE` in a test build.
@@ -243,7 +243,12 @@ fn run(args: &Args, python: &str) -> i32 {
             }
             Err(e) => {
                 log.error(&format!("cannot serve the pipe {pipe_name}: {e}"));
-                return 2;
+                // Anything but a server of this user: the Python one can still serve the port instead
+                return if e.kind() == std::io::ErrorKind::AlreadyExists {
+                    PLACE_TAKEN
+                } else {
+                    2
+                };
             }
         }
     } else {
@@ -258,24 +263,22 @@ fn run(args: &Args, python: &str) -> i32 {
     }
     let listener = match TcpListener::bind((host, args.port)) {
         Ok(l) => Some(l),
-        // The port is the whole PC's. In pipe mode all it does is answer GET /health, so another account's server
-        // that has it does not leave this user without one.
-        #[cfg(windows)]
-        Err(e) if transport == Transport::Pipe && !crate::win::owner::port_is_mine(args.port) => {
-            log.warning(&format!(
-                "cannot listen on {}:{} ({e}): another account has it. The TTS server runs without it, over its pipe",
-                args.host, args.port
-            ));
-            None
-        }
         Err(e) => {
-            let why = if e.raw_os_error() == Some(10013) {
-                "Windows has reserved the port (Hyper-V, WSL or Docker): see netsh interface ipv4 show excludedportrange protocol=tcp, and reinstall with another -Port"
-            } else {
-                "is the server already running?"
+            #[cfg(windows)]
+            let (held, mine) = {
+                use crate::win::owner;
+                (owner::port_is_held(args.port), owner::port_is_mine(args.port))
             };
-            log.error(&format!("cannot listen on {}:{} ({e}): {why}", args.host, args.port));
-            return 2;
+            #[cfg(not(windows))]
+            let (held, mine) = (true, true);
+            let (why, over_the_pipe) = without_port(&e, held, mine, transport);
+            let text = format!("cannot listen on {}:{} ({e}): {why}", args.host, args.port);
+            if !over_the_pipe {
+                log.error(&text);
+                return PLACE_TAKEN;
+            }
+            log.warning(&format!("{text}. The TTS server runs without it, over its pipe"));
+            None
         }
     };
     let place = match &listener {
@@ -299,7 +302,12 @@ fn run(args: &Args, python: &str) -> i32 {
         // R2: every route over the pipe, only GET /health over TCP (the Setup Guide's)
         sup.set_pipe_only(true);
         log.info(&format!(
-            "serving {pipe_name} for this user; TCP answers only GET /health"
+            "serving {pipe_name} for this user; {}",
+            if listener.is_some() {
+                "TCP answers only GET /health"
+            } else {
+                "without the port"
+            }
         ));
         let h = handle.clone();
         std::thread::Builder::new()
@@ -322,6 +330,22 @@ fn run(args: &Args, python: &str) -> i32 {
     0
 }
 
+/// What a port that is not to be had means: why, and whether the server runs without it. The port is the whole PC's,
+/// and in pipe mode all it does is answer `GET /health`: so there the server runs over its pipe, unless it is another
+/// server of this user that has the port. `held`: a program listens on it; `mine`: one of this user's.
+fn without_port(e: &std::io::Error, held: bool, mine: bool, transport: Transport) -> (&'static str, bool) {
+    let over_the_pipe = transport == Transport::Pipe && !mine;
+    // Windows says the same (10013) of a port it keeps for itself and of one that another account holds alone
+    let why = if e.raw_os_error() == Some(10013) && !held {
+        "Windows has reserved the port (Hyper-V, WSL or Docker): see netsh interface ipv4 show excludedportrange protocol=tcp, and reinstall with another -Port"
+    } else if over_the_pipe {
+        "another account has it"
+    } else {
+        "is the server already running?"
+    };
+    (why, over_the_pipe)
+}
+
 /// Quit in the app leaves the marker and ends the server's processes; should this one be missed, it sees the
 /// marker and ends itself (its worker and Piper with it).
 fn watch_quit_flag(sup: Arc<Supervisor>, flag: PathBuf) {
@@ -339,4 +363,26 @@ fn watch_quit_flag(sup: Arc<Supervisor>, flag: PathBuf) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_port_that_is_not_to_be_had_is_explained_by_who_has_it() {
+        let (in_use, refused) = (10048, 10013);
+        let why = |code, held, mine, transport| {
+            let (why, over_the_pipe) = without_port(&std::io::Error::from_raw_os_error(code), held, mine, transport);
+            (why.split_whitespace().next().unwrap(), over_the_pipe)
+        };
+        // (what Windows says, a program listens there, it is this user's)
+        assert_eq!(why(in_use, true, true, Transport::Http), ("is", false));
+        assert_eq!(why(in_use, true, false, Transport::Http), ("is", false));
+        assert_eq!(why(refused, false, false, Transport::Http), ("Windows", false));
+        assert_eq!(why(in_use, true, true, Transport::Pipe), ("is", false));
+        assert_eq!(why(in_use, true, false, Transport::Pipe), ("another", true));
+        assert_eq!(why(refused, true, false, Transport::Pipe), ("another", true));
+        assert_eq!(why(refused, false, false, Transport::Pipe), ("Windows", true));
+    }
 }

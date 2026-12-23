@@ -144,7 +144,10 @@ pub fn peer_is_mine(stream: &TcpStream) -> Result<(), String> {
     let pid = serving(there, here).ok_or("Windows does not say which program it is")?;
     match runs_as_me(pid)? {
         Some(true) => Ok(()),
-        _ => Err(format!("process {pid} runs as another user")),
+        Some(false) => Err(format!("process {pid} runs as another user")),
+        None => Err(format!(
+            "process {pid} runs as administrator or as another user: Windows does not say which"
+        )),
     }
 }
 
@@ -305,7 +308,7 @@ mod tests {
             return;
         };
         let why = peer_is_mine(&stream).unwrap_err();
-        assert!(why.contains("runs as another user"), "{why}");
+        assert!(why.contains("as another user"), "{why}");
         let cfg = no_pipe("theirs", 135);
         assert!(!client::reachable(&cfg));
         let outcome = client::speak(&cfg, "hi", 0, &mut Sink(Vec::new()));

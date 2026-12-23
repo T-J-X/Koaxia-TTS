@@ -2,6 +2,7 @@
 
 import logging
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -100,17 +101,21 @@ def test_the_marker_name_is_the_same_in_every_script():
             assert QUIT_FLAG_NAME in f.read(), rel
 
 
-def test_the_server_engine_switch_means_what_it_means_everywhere():
-    """ServerEngine (HKCU, then HKLM): "rust" runs Koaxia TTS.exe --server instead of this supervisor. The table is
-    the one the app's and the bridge's tests read (tests/switch_vectors.txt)."""
+def test_the_two_switches_mean_what_they_mean_everywhere():
+    """ServerEngine (HKCU, then HKLM): "rust" runs Koaxia TTS.exe --server instead of this supervisor; Transport: "pipe"
+    has that one serve its pipe. The table is the one the app's and the bridge's tests read (tests/switch_vectors.txt)."""
     path = Path(__file__).parent / "switch_vectors.txt"
     rows = [line for line in path.read_text(encoding="ascii").splitlines() if line.strip() and not line.strip().startswith("#")]
     assert len(rows) >= 19
     for row in rows:
         cells = [None if cell.strip() == "-" else cell.strip().strip('"') for cell in row.split("|")]
-        values = {"HKEY_CURRENT_USER": cells[0], "HKEY_LOCAL_MACHINE": cells[1]}
-        wanted = kafka_server.rust_supervisor_wanted(lambda hive, name: values[hive] if name == "ServerEngine" else None)
-        assert ("rust" if wanted else "python") == cells[4], row
+        values = {("HKEY_CURRENT_USER", "ServerEngine"): cells[0], ("HKEY_LOCAL_MACHINE", "ServerEngine"): cells[1],
+                  ("HKEY_CURRENT_USER", "Transport"): cells[2], ("HKEY_LOCAL_MACHINE", "Transport"): cells[3]}
+
+        def read(hive, name):
+            return values[hive, name]
+        assert ("rust" if kafka_server.rust_supervisor_wanted(read) else "python") == cells[4], row
+        assert ("pipe" if kafka_server.pipe_wanted(read) else "http") == cells[5], row
 
 
 def hand_over(tmp_path, code: str, clock=time.monotonic):
@@ -161,6 +166,34 @@ def test_a_rust_supervisor_that_ran_ends_as_the_server_did(tmp_path):
     assert "ended after 61.0 s with exit code 3" in log and "running the Python one" not in log
 
 
+def test_no_other_server_starts_where_one_runs_already(tmp_path):
+    """A server of this user serves the pipe, or its port is taken: the Rust one says so and ends. The Python one, started
+    in its place, would load the model a second time as soon as the port is free."""
+    answer, log, _ = hand_over(tmp_path, f"import sys; sys.exit({kafka_server.PLACE_TAKEN})")
+    assert answer == kafka_server.PLACE_TAKEN and "running the Python one" not in log
+
+
+@pytest.mark.parametrize("before", [None, b"1000.0\n"])
+def test_a_load_that_the_rust_supervisor_took_down_with_it_is_no_failed_try(tmp_path, before):
+    """The model's worker notes its try before it loads, and ends with the Rust server it belongs to. The Python server
+    would take that for a load that failed, wait two minutes and call it an error meanwhile."""
+    record = tmp_path / "restarts.txt"
+    if before is not None:
+        record.write_bytes(before)
+    answer, _, console = hand_over(tmp_path, "import pathlib, sys; f = pathlib.Path(sys.argv[1]).with_name('restarts.txt'); "
+                                             "f.write_bytes((f.read_bytes() if f.exists() else b'') + b'2000.0\\n'); sys.exit(1)")
+    assert answer is None and "Error" not in console, console
+    assert (record.read_bytes() if record.exists() else None) == before
+
+
+def test_a_load_that_went_well_stays_so(tmp_path):
+    record = tmp_path / "restarts.txt"
+    record.write_bytes(b"1000.0\n")
+    code = "import pathlib, sys; pathlib.Path(sys.argv[1]).with_name('restarts.txt').unlink(); sys.exit(1)"
+    assert hand_over(tmp_path, code)[0] is None
+    assert not record.exists(), "the worker cleared it: the failed try from before must not come back"
+
+
 def test_the_rust_supervisor_can_move_a_full_log_while_this_process_waits(tmp_path):
     """Windows moves no file that a process has open: server.log would grow past its 2 MB for as long as the
     launcher waited. The launcher lets go of it, and opens it again to say how it ended."""
@@ -173,6 +206,21 @@ def test_the_rust_supervisor_can_move_a_full_log_while_this_process_waits(tmp_pa
 def test_exit_codes_read_as_people_look_them_up():
     assert [kafka_server.exit_code_text(c) for c in (0, 2, 3221225477, -1073741819, -9)] == [
         "0", "2", "0xC0000005", "0xC0000005", "0xFFFFFFF7"]
+
+
+def test_a_server_that_cannot_import_its_own_files_says_so_in_the_log(tmp_path):
+    """An update that stopped half way, or an antivirus that took a file: server.log is where Doctor looks."""
+    server = Path(kafka_server.__file__).parent
+    kit = tmp_path / "server"
+    kit.mkdir()
+    shutil.copy(server / "kafka_server.py", kit)
+    shutil.copytree(server / "kafkatts", kit / "kafkatts", ignore=shutil.ignore_patterns("launch.py", "__pycache__"))
+    env = dict(os.environ, LOCALAPPDATA=str(tmp_path), HOME=str(tmp_path), PYTHONDONTWRITEBYTECODE="1")
+    done = subprocess.run([sys.executable, str(kit / "kafka_server.py"), "--stub", "--piper", "none.onnx"], cwd=kit, env=env,
+                          timeout=90, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    assert done.returncode == 1, done.stderr[-2000:]
+    logs = [p.read_text(encoding="utf-8") for p in tmp_path.rglob("server.log")]
+    assert len(logs) == 1 and "the server did not start" in logs[0] and "kafkatts.launch" in logs[0], logs
 
 
 def test_quit_while_the_rust_supervisor_was_failing_starts_nothing(tmp_path, monkeypatch):
@@ -188,6 +236,25 @@ def test_quit_while_the_rust_supervisor_was_failing_starts_nothing(tmp_path, mon
     monkeypatch.setattr(kafka_server, "resolve_startup_voice_settings", lambda *a: pytest.fail("it started"))
     argv = ["--stub", "--piper", str(voice), "--log", str(log)]
     assert kafka_server.main(argv) == 0
+
+
+@pytest.mark.parametrize("pipe", [False, True])
+def test_in_place_of_a_server_with_a_pipe_the_last_line_is_not_told(tmp_path, monkeypatch, pipe):
+    """Every account on the PC can ask the port how the server is. With the pipe on, the player's lines were to be kept
+    from them, also while this server stands in for the Rust one."""
+    seen = {}
+
+    def no_port(sup, host, port):
+        sup.last_line = {"voice": "piper", "at": 1.0, "text": "a word to a friend"}
+        seen.update(sup.health())
+        raise OSError("not in this test")
+
+    monkeypatch.setattr(kafka_server, "pipe_wanted", lambda: pipe)
+    monkeypatch.setattr("kafkatts.supervisor.make_supervisor_server", no_port)
+    voice = tmp_path / "voice.onnx"
+    voice.write_bytes(b"")
+    assert kafka_server.main(["--stub", "--piper", str(voice), "--log", str(tmp_path / "server.log")]) == 2
+    assert (seen["last_line"] is None) == pipe and seen["lines_by_voice"] == {"qwen": 0, "piper": 0}
 
 
 def test_the_rust_supervisor_gets_this_servers_own_options(tmp_path):

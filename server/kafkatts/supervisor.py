@@ -118,7 +118,9 @@ def resample(samples: np.ndarray, rate_in: int, rate_out: int = SAMPLE_RATE) -> 
 # gives up. Piper makes a whole sentence before any of it plays: 0.5 s for a full chat line on a free CPU, several
 # times that beside a busy game. So the first part of such a line is kept to this many characters.
 HURRY_CHARS = 90
-_SENTENCE_END = re.compile(r"[.!?…][\"')\]]*\s")
+# Where Piper (espeak-ng) ends a sentence: at ! and ?, at a full stop only before a capital or a number, and never at an
+# ellipsis. In doubt it is no end: the line then gets a cut it did not need, not a first part that takes too long.
+_SENTENCE_END = re.compile(r"(?:[!?]|(?<!\.)\.(?=[\"')\]]*\s+[\"'(\[]*[A-Z0-9À-ÖØ-Þ]))[\"')\]]*\s")
 _BEFORE_A_JOINER = re.compile(r"\s(?=(?:and|but|or|so|then|because|while|when|if|until|before|after|which|who|that)\s)", re.I)
 
 
@@ -131,7 +133,9 @@ def in_a_hurry(text: str, most: int = HURRY_CHARS) -> list[str]:
     cut = max((i for i in clause_splits(text) if i <= most), default=0) \
         or max((m.start() for m in _BEFORE_A_JOINER.finditer(text, most // 3, most)), default=0) \
         or text.rfind(" ", 0, most)
-    return list(split_at(text, cut)) if cut > 0 else [text]
+    if cut <= 0 or not re.search(r"\w", text[cut:]):  # Piper reads a "!" that stands alone out by its name
+        return [text]
+    return list(split_at(text, cut))
 
 
 class PiperFallback:
@@ -554,6 +558,7 @@ class Supervisor:
         self.started = time.time()
         self.lines_by_voice = {"qwen": 0, "piper": 0}
         self.last_line: Optional[dict] = None
+        self.tells_last_line = True  # in /health; not where the pipe was to keep it from the PC's other accounts
         self.lock = threading.Lock()
 
     def start(self) -> None:
@@ -577,7 +582,8 @@ class Supervisor:
             }
         return {**qwen, **extra, "sample_rate": SAMPLE_RATE, "voice": self.voice(),
                 "piper": {"state": self.piper.state, "error": self.piper.error},
-                "lines_by_voice": dict(self.lines_by_voice), "last_line": self.last_line,
+                "lines_by_voice": dict(self.lines_by_voice),
+                "last_line": self.last_line if self.tells_last_line else None,
                 "supervisor": {"pid": os.getpid(), "since": int(self.started)},
                 "consistency": qwen.get("consistency", self.consistency),
                 "seed": qwen.get("seed", self.seed),
