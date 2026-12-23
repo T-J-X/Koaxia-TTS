@@ -650,9 +650,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     } else if piper_voice.as_ref().is_some_and(|p| p.is_file()) {
         console::line("keeping the existing Piper voice");
     } else {
-        console::warn(
-            "the kit has no Piper voice (piper\\): while Kafka's model loads, lines go to the backup voice",
-        );
+        console::warn("the kit has no Piper voice (piper\\): while Kafka's model loads, lines go to the backup voice");
         piper_voice = None;
     }
     if clone {
@@ -1632,12 +1630,11 @@ fn voice_test(user: &str, exe: Option<&Path>, voice: &str, player: &str, port: u
         Some(0) => match rules::who_spoke(before.as_ref(), answer().as_ref()) {
             rules::Spoke::Kafka => VoiceTest::Real(how),
             rules::Spoke::Piper => VoiceTest::Not(
-                "her Piper voice spoke the line, not her real one: say another in Koaxia TTS in a minute."
-                    .into(),
+                "her Piper voice spoke the line, not her real one: say another in Koaxia TTS in a minute.".into(),
             ),
-            rules::Spoke::NotTheServer => VoiceTest::Failed(
-                "the TTS server never got the line: the backup voice spoke it, or nobody did".into(),
-            ),
+            rules::Spoke::NotTheServer => {
+                VoiceTest::Failed("the TTS server never got the line: the backup voice spoke it, or nobody did".into())
+            }
             rules::Spoke::Unknown => VoiceTest::Not(
                 "the TTS server did not answer after the line, so who spoke it is not known: say one in Koaxia TTS."
                     .into(),
