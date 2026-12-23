@@ -1163,9 +1163,14 @@ pub fn move_earlier_folder(from: &str, to: &str) -> bool {
 /// could change is locked first ([`protect_install_folder`]). The hold, and whether nobody else can change the folder, which
 /// on a drive without permissions is never so. An error is why the folder has to stay.
 fn hold_earlier(src: &str) -> Result<(sys::Held, bool), String> {
+    hold_then_ask(src, code_is_kept)
+}
+
+/// [`hold_earlier`], with its question: whether only administrators could change what is in the folder.
+fn hold_then_ask(src: &str, only_admins: impl Fn(&str) -> bool) -> Result<(sys::Held, bool), String> {
     let pin = sys::pin_dir(Path::new(src))
         .map_err(|e| format!("it could not be held in place while things move out of it ({e})"))?;
-    if code_is_kept(src) {
+    if only_admins(src) {
         return Ok((pin, true));
     }
     if !matches!(sys::drive_format(src).as_str(), "NTFS" | "ReFS") {
@@ -2193,10 +2198,9 @@ mod tests {
     }
 
     /// Whoever can change the folder above an earlier install can put another in its place at any moment: what the installer
-    /// believes of it is what it holds. (Asked before it was held, the folder swapped in was believed after some tries.)
+    /// believes of it is what it holds.
     #[test]
     fn an_earlier_folder_swapped_for_another_is_never_believed() {
-        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
         if !super::super::run::is_admin() {
             return; // (only an administrator can make a folder that nobody else can change)
         }
@@ -2206,37 +2210,21 @@ mod tests {
         sys::create_admin_only_dir(&src).unwrap();
         put(src.join("kit-version.txt"), "ours");
         put(theirs.join("kit-version.txt"), "theirs"); // (in a user's own %TEMP%: theirs to change)
-        let (done, swaps, believed) = (AtomicBool::new(false), AtomicU32::new(0), AtomicU32::new(0));
-        std::thread::scope(|s| {
-            s.spawn(|| {
-                let rename = |from: &Path, to: &Path| {
-                    while std::fs::rename(from, to).is_err() && !done.load(Relaxed) {
-                        std::hint::spin_loop(); // (it is held just now)
-                    }
-                };
-                while !done.load(Relaxed) {
-                    rename(&src, &ours);
-                    rename(&theirs, &src);
-                    rename(&src, &theirs);
-                    rename(&ours, &src);
-                    swaps.fetch_add(1, Relaxed);
-                }
-            });
-            let begun = std::time::Instant::now();
-            let mut held = Vec::new();
-            while begun.elapsed().as_secs() < 5 {
-                if let Ok((_hold, trusted)) = hold_earlier(&src.display().to_string()) {
-                    believed.fetch_add(1, Relaxed);
-                    held.push((trusted, text(src.join("kit-version.txt"))));
-                }
-            }
-            done.store(true, Relaxed);
-            held.retain(|(trusted, whose)| !trusted || whose != "ours");
-            assert!(held.is_empty(), "{held:?}");
-        });
-        let (swaps, believed) = (swaps.into_inner(), believed.into_inner());
-        println!("{swaps} swaps, {believed} times ours");
-        assert!(swaps > 20 && believed > 20, "{swaps} swaps, {believed} times ours");
+        // Right after the answer about ours, theirs would take its place
+        let swapped = std::cell::Cell::new(false);
+        let asked = |folder: &str| {
+            let answer = code_is_kept(folder);
+            swapped.set(std::fs::rename(&src, &ours).is_ok() && std::fs::rename(&theirs, &src).is_ok());
+            answer
+        };
+        let (hold, only_admins) = hold_then_ask(&src.display().to_string(), asked).unwrap();
+        assert!(only_admins && !swapped.get(), "{only_admins} {}", swapped.get());
+        assert_eq!(text(src.join("kit-version.txt")), "ours");
+        // One that others can change is no folder to move out of as it is
+        drop(hold);
+        std::fs::rename(&src, &ours).unwrap();
+        std::fs::rename(&theirs, &src).unwrap();
+        assert!(hold_earlier(&src.display().to_string()).is_err());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
