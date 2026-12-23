@@ -202,11 +202,25 @@ pub fn own_model(folder: &Path, rel: &str) -> bool {
     has_weights(&under(folder, rel)) && !kit_content(folder, rel)
 }
 
-/// Whether weights are right in a model's folder, by the names they are saved under.
+/// Whether weights are right in a model's folder, by the names they are saved under. In one that cannot be read there may be.
 fn has_weights(model: &Path) -> bool {
+    read(model).map_or_else(
+        |e| e.kind() != std::io::ErrorKind::NotFound,
+        |inside| inside.iter().any(weights),
+    )
+}
+
+fn weights(file: &Entry) -> bool {
     let kinds = [".safetensors", ".bin", ".pt", ".pth", ".ckpt", ".gguf", ".onnx"];
-    let weights = |e: &Entry| !e.folder && kinds.iter().any(|kind| ends(&e.name, kind));
-    read_or_none(model).iter().any(weights)
+    !file.folder && kinds.iter().any(|kind| ends(&file.name, kind))
+}
+
+/// Whether the player's weights are in the folder of the kit's voice model too: beside the kit's, or in a folder of their own, as
+/// training saves them. (The server loads only that folder, so who has two may keep both in there.)
+fn weights_beside(folder: &Path) -> bool {
+    let kits = |e: &Entry| among(&e.name, &[WEIGHTS, "speech_tokenizer", ".cache"]);
+    let theirs = |e: &Entry| !kits(e) && (weights(e) || (e.folder && has_weights(&e.path)));
+    read_or_none(&under(folder, KIT_MODEL)).iter().any(theirs)
 }
 
 /// Whether the voice model in an install folder is a copy of the kit's that was stopped, by the PowerShell installer or a power
@@ -453,6 +467,19 @@ pub fn not_kept(folder: &Path) -> Vec<String> {
 /// edits, voice engines, and other files in `server\`. A folder of those that is a link is named, never looked into. With none
 /// of these, an uninstall takes the folder away whole.
 pub fn players_things(folder: &Path, is_link: &dyn Fn(&Path) -> bool) -> Vec<String> {
+    all_but(folder, is_link, &|dir, name| kits_own(folder, dir, name))
+}
+
+/// [`players_things`] of a folder that nothing goes from: a voice model of the kit's size is taken for the kit's, and not read.
+pub fn players_things_unread(folder: &Path, is_link: &dyn Fn(&Path) -> bool) -> Vec<String> {
+    let model = |rel: &str| rel.eq_ignore_ascii_case(KIT_MODEL) && kit_model(folder) && !weights_beside(folder);
+    all_but(folder, is_link, &|dir, name| {
+        model(&format!(r"{dir}\{name}")) || kits_own(folder, dir, name)
+    })
+}
+
+/// What is in an install folder, but for the kit's own: `kits` says it of a name in one of the kit's folders.
+fn all_but(folder: &Path, is_link: &dyn Fn(&Path) -> bool, kits: &dyn Fn(&str, &str) -> bool) -> Vec<String> {
     let mut mine = others_inside(folder);
     mine.extend(extras_inside(folder, "server", is_link));
     mine.extend(extras_inside(folder, "assets", is_link));
@@ -469,7 +496,7 @@ pub fn players_things(folder: &Path, is_link: &dyn Fn(&Path) -> bool) -> Vec<Str
             mine.push(dir.into()); // (it cannot be read: what is in it is not known)
             continue;
         };
-        let theirs = inside.into_iter().filter(|e| !kits_own(folder, dir, &e.name));
+        let theirs = inside.into_iter().filter(|e| !kits(dir, &e.name));
         mine.extend(theirs.map(|e| format!(r"{dir}\{}", e.name)));
     }
     if direct(&folder.join("server"), is_link) && lexicon_edited(folder) {
@@ -489,10 +516,14 @@ fn kits_own(folder: &Path, dir: &str, name: &str) -> bool {
         let is = |its: &str| name.eq_ignore_ascii_case(its);
         return kit_server(name) || is("lexicon.default.txt") || (is("lexicon.txt") && !lexicon_edited(folder));
     }
+    let rel = format!(r"{dir}\{name}");
+    if rel.eq_ignore_ascii_case(KIT_MODEL) && weights_beside(folder) {
+        return false;
+    }
     // (what a copy left when it was stopped)
     let whole = whole_name(name);
     let half = (dir == "models" && ends(name, COPYING)) || (whole != name && kit_brings(&format!(r"{dir}\{whole}")));
-    half || kit_content(folder, &format!(r"{dir}\{name}"))
+    half || kit_content(folder, &rel)
 }
 
 /// A path in an install folder from the `\` form these functions name things in.
@@ -884,6 +915,27 @@ mod tests {
         assert!(!kit_content(&root, KIT_MODEL) && own_model(&root, KIT_MODEL));
         assert!(players_things(&root, &link).contains(&KIT_MODEL.to_string()));
         std::fs::remove_file(part).unwrap();
+        // The player's weights beside the kit's keep the folder, and its name on the list, but are no model to set aside. What a
+        // download from Hugging Face leaves beside it keeps nothing
+        std::fs::write(&weights, "the kit's").unwrap();
+        for of_the_kit in [
+            r"speech_tokenizer\model.safetensors",
+            r".cache\huggingface\x.bin",
+            "README.md",
+        ] {
+            write(&root, &format!(r"{KIT_MODEL}\{of_the_kit}"), "");
+        }
+        assert!(kits_own(&root, "models", "Qwen--Qwen3-TTS-12Hz-1.7B-Base"));
+        for of_the_player in ["model.mine.safetensors", r"checkpoint-500\MODEL.SAFETENSORS"] {
+            let theirs = under(weights.parent().unwrap(), of_the_player);
+            std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+            std::fs::write(&theirs, "mine").unwrap();
+            assert!(!own_model(&root, KIT_MODEL) && !kit_parts(&root, None, &link).contains(&under(&root, KIT_MODEL)));
+            for named in [players_things(&root, &link), players_things_unread(&root, &link)] {
+                assert!(named.contains(&KIT_MODEL.to_string()), "{of_the_player}: {named:?}");
+            }
+            std::fs::remove_file(theirs).unwrap();
+        }
         // One of the same size as the kit's is known by what is in it, and one whose end a stopped copy did not write is nobody's
         let model_of = |end: &[u8]| {
             use std::io::{Seek as _, Write as _};
@@ -898,6 +950,8 @@ mod tests {
         assert!(half_model(&root));
         model_of(b"its end");
         assert!(kit_model(&root) && !half_model(&root));
+        // (where nothing goes, its size is enough to tell)
+        assert!(!players_things_unread(&root, &link).contains(&KIT_MODEL.to_string()));
         // Of any other size it is no copy of the kit's, whatever it ends in
         std::fs::write(&weights, [0; 100]).unwrap();
         assert!(!half_model(&root) && !kit_content(&root, KIT_MODEL) && own_model(&root, KIT_MODEL));
