@@ -13,12 +13,11 @@ use windows::Win32::System::Com::{
     STGM_READ,
 };
 use windows::Win32::System::TaskScheduler::{
-    IRegisteredTask, ITaskFolder, ITaskService, TASK_CREATE_OR_UPDATE, TASK_LOGON_INTERACTIVE_TOKEN,
-    TASK_STATE_RUNNING, TaskScheduler,
+    IRegisteredTask, ITaskFolder, ITaskService, TASK_CREATE_OR_UPDATE, TASK_LOGON_INTERACTIVE_TOKEN, TaskScheduler,
 };
-use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::System::Variant::{VARIANT, VT_LPWSTR};
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
-use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+use windows::Win32::UI::Shell::{IShellLinkW, SHStrDupW, ShellLink};
 use windows::core::{BSTR, HSTRING, Interface};
 
 fn err(e: windows::core::Error) -> io::Error {
@@ -26,10 +25,10 @@ fn err(e: windows::core::Error) -> io::Error {
 }
 
 /// COM for this thread while the value lives (single-threaded apartment, as the shell's objects want).
-struct Com(bool);
+pub struct Com(bool);
 
 impl Com {
-    fn init() -> Com {
+    pub fn init() -> Com {
         // SAFETY: balanced by CoUninitialize when it succeeded.
         Com(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok())
     }
@@ -113,19 +112,13 @@ pub fn run_task(name: &str) -> io::Result<()> {
     unsafe { t.Run(&VARIANT::default()) }.map(|_| ()).map_err(err)
 }
 
-/// Whether an instance of the task is running now.
-pub fn task_running(name: &str) -> bool {
-    root().is_ok_and(|(_c, f)| {
-        // SAFETY: a COM call on an initialised interface.
-        task(&f, name).is_some_and(|t| unsafe { t.State() }.is_ok_and(|s| s == TASK_STATE_RUNNING))
-    })
-}
-
-/// The exit code of the task's last run (`LastTaskResult`).
-pub fn task_last_result(name: &str) -> Option<i32> {
+/// The exit code of the task's last run once that has ended (`None`: not yet, or there is no such task).
+pub fn task_ended(name: &str) -> Option<i32> {
     let (_c, f) = root().ok()?;
-    // SAFETY: a COM call on an initialised interface.
-    unsafe { task(&f, name)?.LastTaskResult().ok() }
+    let t = task(&f, name)?;
+    // SAFETY: COM calls on an initialised interface.
+    let (state, result) = unsafe { (t.State().ok()?, t.LastTaskResult().ok()?) };
+    crate::install::rules::task_ended(state.0, result)
 }
 
 /// `Unregister-ScheduledTask` after `Stop-ScheduledTask`. A task that is not there is fine.
@@ -181,6 +174,20 @@ pub struct Shortcut<'a> {
     pub app_id: Option<&'a str>,
 }
 
+/// A text as the value of a property whose type is a string (`VT_LPWSTR`, which the AppUserModelID is; common.ps1's
+/// `Set-ShortcutAppId` writes the same). `PROPVARIANT::from` makes a `VT_BSTR`, which a reader may take for no id.
+fn text_value(text: &str) -> windows::core::Result<PROPVARIANT> {
+    // SAFETY: the copy is made for the value, which frees it when it is dropped (`PropVariantClear`).
+    unsafe {
+        let copy = SHStrDupW(&HSTRING::from(text))?;
+        let mut value = PROPVARIANT::default();
+        let inner = &mut *value.Anonymous.Anonymous;
+        inner.vt = VT_LPWSTR;
+        inner.Anonymous.pwszVal = copy;
+        Ok(value)
+    }
+}
+
 /// Makes (or replaces) a `.lnk`, with the AppUserModelID when given, so Windows shows the app's window as this
 /// entry.
 pub fn save_shortcut(lnk: &Path, s: &Shortcut<'_>) -> io::Result<()> {
@@ -198,7 +205,7 @@ pub fn save_shortcut(lnk: &Path, s: &Shortcut<'_>) -> io::Result<()> {
         if let Some(id) = s.app_id {
             let store: IPropertyStore = link.cast().map_err(err)?;
             store
-                .SetValue(&PKEY_APP_USER_MODEL_ID, &PROPVARIANT::from(id))
+                .SetValue(&PKEY_APP_USER_MODEL_ID, &text_value(id).map_err(err)?)
                 .map_err(err)?;
             store.Commit().map_err(err)?;
         }
