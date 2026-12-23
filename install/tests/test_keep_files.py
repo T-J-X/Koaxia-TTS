@@ -208,14 +208,6 @@ def test_an_update_leaves_the_players_shortcuts_and_start_with_windows():
     assert asked < kept < INSTALL.index("Remove-EarlierKits -InstallDir") < INSTALL.index("Remove-ItemProperty -LiteralPath $SettingsKey -Name 'StartWithWindows'")
 
 
-def test_get_kafka_waits_for_the_game_by_itself():
-    wait = function(GET_KAFKA, "Wait-WowClosed")
-    assert "Read-Host" not in wait and "while (& $running) { Start-Sleep -Seconds 2 }" in wait and "wow = $true" in wait
-    after = code(GET_KAFKA)
-    assert after.index("if (-not $Unattended) { Wait-WowClosed }") < after.index("Step 'Installing: click Yes")
-    assert "World of Warcraft is running: close it completely, then press Enter" not in GET_KAFKA
-
-
 def test_get_kafka_deletes_only_its_own_folders():
     """KAFKA_KIT_DIR may be a folder the player keeps other things in (Downloads, say)."""
     src = code(GET_KAFKA)

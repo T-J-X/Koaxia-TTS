@@ -169,17 +169,6 @@ function Remove-KitDir([string]$Dir) {
     Remove-Item -LiteralPath $Dir -Recurse -Force
 }
 
-function Wait-WowClosed {
-    # The game keeps the voice's engine in use, so the install waits until it is closed, and then goes on by itself: whoever
-    # clicked Update in the app may be playing since, and this window is somewhere behind the game
-    $running = { @(Get-Process -Name 'Wow', 'WowT', 'WowB', 'WowClassic', 'WowClassicT', 'WowClassicB' -ErrorAction SilentlyContinue).Count -gt 0 }
-    if (-not (& $running)) { return }
-    Say '  World of Warcraft is running. The install goes on by itself once you have closed it.' 'Yellow'
-    # (wow: the app's update card says so too, app/core/src/kit_progress.rs)
-    Set-DownloadHud @{ stage = 5; pct = 99; wow = $true; title = 'Ready: close World of Warcraft to install it'; sub = 'The install goes on by itself once the game is closed'; detail = 'Waiting for World of Warcraft to close' }
-    while (& $running) { Start-Sleep -Seconds 2 }
-}
-
 function Test-AdminsOnly([string]$Path, [switch]$InstallFolder) {
     # Whether only administrators, SYSTEM and TrustedInstaller own $Path and may change it (a copy of install\common.ps1's
     # Test-LockedPath; -InstallFolder: of Test-OnlyAdminsChange, which also asks about what is made in the folder and about a
@@ -615,7 +604,10 @@ try {
         Remove-Item -Force -ErrorAction SilentlyContinue
 
     # ---- 7. Install (one "allow changes" question from Windows) --------------------------------------
-    if (-not $Unattended) { Wait-WowClosed }
+    while (Get-Process -Name 'Wow', 'WowT', 'WowB', 'WowClassic', 'WowClassicT', 'WowClassicB' -ErrorAction SilentlyContinue) {
+        if ($Unattended) { break }
+        Read-Host '  World of Warcraft is running: close it completely, then press Enter here' | Out-Null
+    }
     Step 'Installing: click Yes when Windows asks to allow changes. The Koaxia TTS installer opens its own window.'
     Set-DownloadHud @{ stage = 5; pct = 100; done = $true; title = 'Ready: opening the installer'; sub = 'Click Yes when Windows asks to allow changes'; detail = 'This window closes and the Koaxia TTS installer opens.' }
     Start-Sleep -Milliseconds 600

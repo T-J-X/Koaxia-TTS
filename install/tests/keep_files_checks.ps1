@@ -343,21 +343,6 @@ try {
     Save-StartWithWindows $false
     $answers += Get-StartWithWindows
     Check 'Start with Windows as it was: nothing installed, without the box, with it, turned off by hand, and after an install that stopped' (($answers -join '|') -eq '|off|on|off|off') ($answers -join '|')
-
-    # ---- The one-line installer goes on by itself once the game is closed ----------------------------------------------------
-    $getKafka = [Management.Automation.Language.Parser]::ParseFile((Join-Path (Split-Path $install -Parent) 'get-kafka.ps1'), [ref]$null, [ref]$null)
-    . ([scriptblock]::Create($getKafka.Find({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Wait-WowClosed' }, $true).Extent.Text))
-    function Say([string]$Text, [string]$Color) { $script:told += $Text }
-    function Set-DownloadHud([hashtable]$Data) { $script:hud = $Data }
-    $script:told = ''; $script:hud = $null
-    Wait-WowClosed
-    Check 'Wait-WowClosed: without the game nothing is said' (-not $told -and -not $hud)
-    $wow = Join-Path $root 'WowClassicT.exe'
-    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\ping.exe') -Destination $wow
-    $playing = Start-Process -FilePath $wow -ArgumentList '-n', '6', '127.0.0.1' -WindowStyle Hidden -PassThru
-    $clock = [Diagnostics.Stopwatch]::StartNew()
-    Wait-WowClosed
-    Check 'Wait-WowClosed: it waits for the game, says so in its window and the app, and goes on without a key' ($playing.HasExited -and $clock.Elapsed.TotalSeconds -gt 2 -and $told -match 'goes on by itself' -and $hud.wow -and $hud.stage -eq 5) "$($clock.Elapsed.TotalSeconds) s, [$told]"
 } finally {
     if ($substDrive) { Invoke-Quiet { & $substExe $substDrive /D } | Out-Null }
     $env:ProgramFiles = $savedProgramFiles
