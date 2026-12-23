@@ -6,7 +6,8 @@ the owner's answers (plan, section 4).
 
 ## The owner's tasks
 
-- [ ] **O1. Say go**, and answer D2 to D6. D1 (which voice players get) can wait until phase 3.
+- [x] **O1. Say go**, and answer D2 to D6. Done on 23 December, except D5 (the licence). D1 (which voice players get)
+  can wait until phase 3.
 - [ ] **O2. First speed test** (B1.4): one paste, then a few minutes of play when it asks for it. Send back the report.
 - [ ] **O3. Export your trained voice** on the PC that has GPT-SoVITS: one command, about two minutes. *After B1.8, so
   that once is enough.*
@@ -20,7 +21,7 @@ window is in a kit.
 
 ## The Manager's task
 
-- [ ] **M1. Log it.** *After: O1. Before any chat starts.* A dated entry in `docs/PHASE2_DECISIONS.md` with the owner's
+- [x] **M1. Log it.** *After: O1. Before any chat starts.* A dated entry in `docs/PHASE2_DECISIONS.md` with the owner's
   words, their answers, and the older entries that each one replaces. Later answers get their own entries.
   - Done when: nothing in the log contradicts the plan.
 
