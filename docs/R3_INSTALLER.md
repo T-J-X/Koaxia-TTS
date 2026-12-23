@@ -69,6 +69,11 @@ power cut (there is none only for the moment in which an earlier folder moves, o
 5. The rest of the kit follows. The bridge DLL is signed under another name and only then takes the old one's place, so
    WoW always has one it may load.
 
+No file is written over: each is made beside its place (`X.new`) and put there whole (`sys::copy_file`, `sys::write_file`,
+`sys::write_user_file` in the player's folders). Signing writes in the file itself, so the app and the scripts are signed in
+a folder of the installer's own first. A stop leaves the old file or the new one, and at most an `X.new`, which the next
+install takes away.
+
 A server that another program started since (by speaking a line) is ended again before the installer signs, before it
 replaces `python\` and before it registers its own (`run::close_again`). The Python environment counts as unfinished (no
 `.kafka-ok`) from the moment its Python is replaced.

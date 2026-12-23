@@ -679,12 +679,9 @@ pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::
 /// From here on no whole kit is in the folder: whatever stops the install leaves this, and the app offers `kit` again, or a
 /// newer one (`version::UNFINISHED`). Put in the old one's place, never written through a link others may have left there.
 pub fn mark_unfinished(install_dir: &Path, kit: Option<&str>) -> io::Result<()> {
-    let version = install_dir.join("kit-version.txt");
-    let new = install_dir.join("kit-version.txt.new");
-    sys::remove_tree(&new)?;
     let of = kit.and_then(|tag| tag.lines().next()).unwrap_or_default().trim();
-    std::fs::write(&new, format!("{}\r\n{of}\r\n", crate::version::UNFINISHED))?;
-    sys::replace_file(&new, &version)
+    let text = format!("{}\r\n{of}\r\n", crate::version::UNFINISHED);
+    sys::write_file(&install_dir.join("kit-version.txt"), text.as_bytes())
 }
 
 /// Code in a folder anyone could change until now: beside the app, and beside the server (which imports from its own
@@ -1342,7 +1339,7 @@ fn venv_moved(dir: &Path, src: &str, dst: &str) {
     let Some(new) = rules::rewrite_venv_cfg(&text, src, dst) else {
         return;
     };
-    match std::fs::write(&cfg, new) {
+    match sys::write_file(&cfg, new.as_bytes()) {
         Ok(()) => console::line(&format!(
             "the Python environment now names {dst} (it is kept, not made again)"
         )),
@@ -1369,7 +1366,7 @@ fn copy_edited_lexicon(from: &Path, to: &str) -> bool {
     }
     let copied = protect_install_folder(to).and_then(|(_, _held)| {
         std::fs::create_dir_all(&there)?;
-        std::fs::write(&target, &text)
+        sys::write_file(&target, &text)
     });
     copied.is_ok()
 }
