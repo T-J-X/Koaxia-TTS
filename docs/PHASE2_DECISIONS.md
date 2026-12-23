@@ -356,6 +356,7 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   and every check is green on the exact commit released. The Rust server, pipe and installer fixes go in if they are
   ready, and otherwise in the build after. All three switches stay off by default. The owner's first check on it: WoW
   speaks on the default settings, since it carries the first new bridge since the 0.12 kits.
+  Published on 23 December from `main` 1d82f01 (phase branch 9aef6a2); #99, #101, #102 and #104 go into the next build.
 - **2026-12-23. No moving sheen anywhere.** Owner, in the general note of the 0.13.1 checklist (15 Dec): "also the shine
   or sheen on every page get rid of this". It was missed then and is in 0.13.5: the sweep across the window, the one on
   the version badge (window and tray) and those in the installer and download screens go. Still highlights on the glass
