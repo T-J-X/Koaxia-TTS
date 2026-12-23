@@ -99,7 +99,7 @@ def test_piper_speaks_while_qwen_loads_then_qwen_takes_over(run):
 def test_a_piper_process_that_ends_while_qwen_is_ready_is_started_again(run, supervisor_kind):
     """The Rust supervisor runs Piper in a process of its own (kafkatts.piper_proc). One that ends while Qwen3-TTS
     speaks is started again then, not left for the next line Qwen3-TTS cannot say (that line would get a 503 and
-    the Windows voice)."""
+    the Windows voice). Also when nobody asks how it is: with the app closed, only WoW's lines come."""
     if supervisor_kind != "rust":
         pytest.skip("the Python supervisor runs Piper in its own process")
     psutil = pytest.importorskip("psutil")
@@ -118,8 +118,8 @@ def test_a_piper_process_that_ends_while_qwen_is_ready_is_started_again(run, sup
 
     (old,) = piper_pids()
     psutil.Process(old).kill()
-    wait_for(lambda: sup.piper_state == "ready" and len(piper_pids()) == 1 and old not in piper_pids(), 40,
-             "a new Piper process")
+    wait_for(lambda: len(piper_pids()) == 1 and old not in piper_pids(), 40, "a new Piper process, unasked")
+    wait_for(lambda: sup.piper_state == "ready", 40, "it is ready")
     assert health(port)["voice"] == "qwen"
 
 
@@ -287,6 +287,81 @@ def test_a_worker_with_no_audio_in_time_leaves_the_line_to_piper_before_the_brid
         assert time.monotonic() - started < 6.0  # the bridge's FirstAudioMs
     # three slow lines in a row: the stuck worker is ended
     wait_for(lambda: not pid_alive(first), 10, "the stuck worker to be ended")
+
+
+def test_a_long_line_taken_over_starts_with_a_short_part():
+    """Piper makes a whole sentence before any of it plays, and a line taken over has a second left (HURRY_CHARS)."""
+    from kafkatts.supervisor import HURRY_CHARS, in_a_hurry
+    pull = "so we pull the first pack to the left behind the pillar and wait for the patrol to walk past us"
+    rest = "then the hunter drops a trap on the healer because it will chain pull the room"
+    # A short line, and a long one whose first sentence is short, as they are
+    for text in ("Hello there.", f"Hello there. S{pull[1:]} {rest}", f"ready? {pull} {rest}", f"lvl 80. 5 of us {pull} {rest}", "x" * 300):
+        assert in_a_hurry(text) == [text]
+    # Chat has few capitals, and Piper ends no sentence at a full stop before a small letter, nor at an ellipsis
+    for head in ("ok. ", "thanks. ", "so... ", "So... So ", "well\u2026 ", "8 p.m. is fine. "):
+        assert len(in_a_hurry(f"{head}{pull} {rest}")) == 2, head
+    # At the last pause that fits; else before a word that joins two halves; else between two words
+    assert in_a_hurry(f"ok, {pull}, {rest}") == [f"ok, {pull}, {rest}"[:59], f"ok, {pull}, {rest}"[60:]]
+    assert in_a_hurry("Pull left, behind the pillar, " + rest + " " + pull)[0] == "Pull left, behind the pillar,"
+    assert in_a_hurry(f"{pull} {rest}") == [pull[:55], f"{pull} {rest}"[56:]]
+    assert pull[55:60] == " and "
+    plain = "the big blue dragon hit our tank very hard last night near its own lair " * 3
+    first, second = in_a_hurry(plain.strip())
+    assert first.endswith("the big blue") and len(first) <= HURRY_CHARS and f"{first} {second}" == plain.strip()
+    # No part is a mark alone, which Piper reads out ("exclamation")
+    lone = "does anybody from the old guild go to the big raid tonight with us in the frozen north ok !"
+    assert len(lone) > HURRY_CHARS and in_a_hurry(lone) == [lone]
+
+
+@need_piper
+def test_a_first_sentence_is_one_to_piper_too():
+    """Where in_a_hurry leaves a long line whole for its short first sentence, Piper must end one there as well, or its
+    first audio waits for the whole line."""
+    from kafkatts.supervisor import _import_piper, in_a_hurry
+    voice = _import_piper().PiperVoice.load(str(VOICE))
+    rest = "pull the first pack to the left behind the pillar and wait for the patrol to walk past us and the healer"
+    whole = 0
+    for word in ("ok", "Ok", "thanks", "Dr", "vs", "e.g", "8 p.m", "lvl 80", "GG"):
+        for mark in (".", "..", "...", "\u2026", "!", "?", "?!", ".)", '."', "!)", ",", ":", " -", " !"):
+            for following in ("we", "We", "5 of us", '"We', "(we", "I", "i"):
+                text = f"{word}{mark} {following} {rest}"
+                if len(in_a_hurry(text)) == 1:
+                    whole += 1
+                    assert len(voice.phonemize(text)) > 1, text
+    assert whole > 200, whole
+
+
+@need_piper
+def test_piper_hurries_with_a_line_it_takes_over(supervisors):
+    """Its first audio comes after the first part, not after the whole sentence."""
+    line = ("so we pull the first pack to the left behind the pillar and wait for the patrol to walk past us and then the "
+            "hunter drops a trap on the healer while the mage sheeps the big one")
+    sup = supervisors(fake_worker="reset", piper=True, timings=TIMINGS)
+    wait_for(lambda: (health(sup.port) or {}).get("state") == "ready" and sup.piper_state == "ready", 30,
+             "the worker and Piper ready")
+    assert piper_parts(sup.port, line) == 2
+    # Piper's own line (no model has a voice yet): whole, as it reads best
+    sup = supervisors(worker=("--stub", "--stub-load-s", "600"), piper=True)
+    wait_for(lambda: sup.piper_state == "ready", 30, "Piper")
+    assert piper_parts(sup.port, line) == 1
+
+
+def piper_parts(port, text):
+    """In how many parts Piper makes a line. Each part goes out in half-second frames and ends with a shorter one."""
+    body = json.dumps({"text": text, "rate": 0}).encode()
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+    conn.request("POST", "/speak", body=body, headers={"Content-Type": "application/json"})
+    reply = conn.getresponse()
+    assert (reply.status, reply.getheader("X-Kafka-Voice")) == (200, "piper")
+    sizes = []
+    while True:
+        (size,) = struct.unpack("<I", reply.read(4))
+        if size == 0:
+            conn.close()
+            assert sum(sizes) > 24000 * 5, sizes
+            return sum(1 for n in sizes if n != max(sizes))
+        reply.read(size)
+        sizes.append(size // 2)
 
 
 LINE = "|cff00ff00brb|r, ty {rt8}"           # WoW markup and two lexicon rules (server/lexicon.txt)

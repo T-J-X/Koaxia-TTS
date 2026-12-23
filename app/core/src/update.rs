@@ -263,21 +263,27 @@ pub fn fetch_releases() -> Result<Value, String> {
     std::thread::Builder::new()
         .name("update-check".into())
         .spawn(move || {
-            let got = crate::win::http::get(
-                RELEASES_HOST,
-                RELEASES_PATH,
-                USER_AGENT,
-                CHECK_TIMEOUT,
-                MAX_RELEASES_BYTES,
-            );
-            let _ = send.send(got);
+            let _ = send.send(get_releases());
         })
         .map_err(|e| format!("the update check could not start: {e}"))?;
     let got = answer
         .recv_timeout(CHECK_TIMEOUT)
         .map_err(|_| format!("GitHub did not answer within {} s", CHECK_TIMEOUT.as_secs()))?;
-    let answer = got.map_err(|e| format!("GitHub could not be reached: {e}"))?;
-    read_releases(answer.status, &answer.body)
+    let (status, body) = got.map_err(|e| format!("GitHub could not be reached: {e}"))?;
+    read_releases(status, &body)
+}
+
+/// GitHub's releases list as it answers: the status and the body. Each of the request's phases gets a quarter of
+/// [`CHECK_TIMEOUT`], so together they stay within it, and so does the body's reading.
+#[cfg(windows)]
+pub(crate) fn get_releases() -> std::io::Result<(u16, Vec<u8>)> {
+    let deadline = std::time::Instant::now() + CHECK_TIMEOUT;
+    let url = crate::server::hf_http::parse_url(&format!("https://{RELEASES_HOST}{RELEASES_PATH}"))
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    let accept = "Accept: application/vnd.github+json";
+    let reply = crate::win::winhttp::get(&url, USER_AGENT, &[accept], CHECK_TIMEOUT / 4)?;
+    let status = reply.status;
+    Ok((status, reply.read_all(MAX_RELEASES_BYTES, deadline)?))
 }
 
 #[cfg(not(windows))]

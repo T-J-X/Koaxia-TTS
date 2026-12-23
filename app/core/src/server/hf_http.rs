@@ -128,7 +128,16 @@ impl fmt::Debug for Response {
 pub fn get(url: &str, timeout: Duration) -> Result<Response, HttpError> {
     #[cfg(windows)]
     {
-        crate::win::winhttp::get(url, timeout)
+        let reply =
+            crate::win::winhttp::get(&parse_url(url)?, USER_AGENT, &[], timeout).map_err(|e| match e.kind() {
+                io::ErrorKind::TimedOut => HttpError::Timeout,
+                _ => HttpError::Connect(e.to_string()),
+            })?;
+        Ok(Response {
+            status: reply.status,
+            reason: reason_phrase(reply.status).to_string(),
+            body: Box::new(reply),
+        })
     }
     #[cfg(not(windows))]
     {

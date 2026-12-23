@@ -220,5 +220,10 @@ if ($failed.Count) {
     Write-Host "FAILED: $($failed -join ', ')" -ForegroundColor Red
     exit 1
 }
+$backup = @($results | Where-Object { $_.Note -eq 'FALLBACK voice' })
+if ($backup.Count) {
+    Write-Host ("Every line was said, but {0} of {1} in the backup voice, not Kafka's: the TTS server did not answer. 'Kafka Doctor' on the desktop finds out why." -f $backup.Count, $results.Count) -ForegroundColor Yellow
+    exit 0
+}
 Write-Host 'Everything WoW and the addon do with the voice worked.' -ForegroundColor Green
 exit 0

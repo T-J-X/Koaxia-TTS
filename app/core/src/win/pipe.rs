@@ -1,5 +1,5 @@
-//! R2's named pipe, `\\.\pipe\KafkaTTS`: the supervisor's HTTP/1.1 over a Windows named pipe instead of TCP, so
-//! the routes, the guard and the bridge's frame parser stay as they are. Only the signed-in user may open it: the
+//! R2's named pipe, `\\.\pipe\KafkaTTS-<the user's SID>`: the supervisor's HTTP/1.1 over a Windows named pipe instead
+//! of TCP, so the routes, the guard and the bridge's frame parser stay as they are. Only that user may open it: the
 //! pipe's security descriptor allows that user's SID alone and denies network and anonymous logons, the first
 //! instance is created with `FILE_FLAG_FIRST_PIPE_INSTANCE` (no other process can have made the name first and
 //! hand us its pipe), and remote clients are refused. A client opens it at the identification level only (the
@@ -12,22 +12,20 @@
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::ptr::{null, null_mut};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_NO_DATA,
-    ERROR_OPERATION_ABORTED, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, ERROR_PIPE_NOT_CONNECTED, ERROR_SEM_TIMEOUT,
-    GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, LocalFree, WAIT_OBJECT_0,
+    ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING,
+    ERROR_NO_DATA, ERROR_OPERATION_ABORTED, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, ERROR_PIPE_NOT_CONNECTED,
+    ERROR_SEM_TIMEOUT, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, LocalFree, SetLastError, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
-    SE_KERNEL_OBJECT,
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1, SE_KERNEL_OBJECT,
 };
 use windows_sys::Win32::Security::{
-    EqualSid, GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
-    TOKEN_QUERY, TOKEN_USER, TokenUser,
+    EqualSid, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, OPEN_EXISTING, PIPE_ACCESS_DUPLEX, ReadFile,
@@ -38,11 +36,9 @@ use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeServerProcessId, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
     PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, PeekNamedPipe, WaitNamedPipeW,
 };
-use windows_sys::Win32::System::Threading::{
-    CreateEventW, GetCurrentProcess, INFINITE, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
-    WaitForSingleObject,
-};
+use windows_sys::Win32::System::Threading::{CreateEventW, CreateMutexW, INFINITE, WaitForSingleObject};
 
+use super::owner::{self, TokenUserBuf};
 use super::{OwnedHandle, wide};
 use crate::server::http::{self, Duplex, Handler, Watch};
 
@@ -284,58 +280,11 @@ impl Duplex for Pipe {
     }
 }
 
-/// A token's user (`TOKEN_USER` and the SID it points into), kept aligned.
-struct TokenUserBuf(Vec<u64>);
-
-impl TokenUserBuf {
-    /// The user of `process`'s token.
-    fn of(process: HANDLE) -> io::Result<TokenUserBuf> {
-        let mut token = null_mut();
-        // SAFETY: `token` receives a handle this function owns.
-        if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let token = OwnedHandle::new(token).ok_or_else(io::Error::last_os_error)?;
-        let mut need = 0u32;
-        // SAFETY: asks for the size only.
-        unsafe { GetTokenInformation(token.raw(), TokenUser, null_mut(), 0, &mut need) };
-        if need == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let mut buf = vec![0u64; (need as usize).div_ceil(8)];
-        // SAFETY: `buf` holds `need` bytes, 8-aligned.
-        let ok = unsafe { GetTokenInformation(token.raw(), TokenUser, buf.as_mut_ptr().cast(), need, &mut need) };
-        if ok == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(TokenUserBuf(buf))
-    }
-
-    fn mine() -> io::Result<TokenUserBuf> {
-        // SAFETY: the pseudo handle of this process needs no closing.
-        TokenUserBuf::of(unsafe { GetCurrentProcess() })
-    }
-
-    fn sid(&self) -> PSID {
-        // SAFETY: the buffer holds a TOKEN_USER that GetTokenInformation wrote.
-        unsafe { (*(self.0.as_ptr() as *const TOKEN_USER)).User.Sid }
-    }
-
-    fn sid_string(&self) -> io::Result<String> {
-        let mut text = null_mut();
-        // SAFETY: `text` receives a LocalAlloc'd string, freed below.
-        if unsafe { ConvertSidToStringSidW(self.sid(), &mut text) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: a NUL-terminated string from ConvertSidToStringSidW.
-        let out = unsafe {
-            let len = (0..).take_while(|&i| *text.add(i) != 0).count();
-            String::from_utf16_lossy(std::slice::from_raw_parts(text, len))
-        };
-        // SAFETY: frees what ConvertSidToStringSidW allocated.
-        unsafe { LocalFree(text.cast()) };
-        Ok(out)
-    }
+/// The name of this user's pipe (`launch::pipe_name`), read once.
+pub fn my_name() -> &'static str {
+    static NAME: OnceLock<String> = OnceLock::new();
+    // A user that cannot be read (it always can) leaves a name nobody serves
+    NAME.get_or_init(|| crate::launch::pipe_name(&owner::my_sid().unwrap_or_default()))
 }
 
 /// The pipe's security descriptor in SDDL: owned by `sid`; its DACL protected from inheritance, denying network
@@ -355,7 +304,7 @@ unsafe impl Send for Security {}
 
 impl Security {
     fn for_me() -> io::Result<Security> {
-        let sddl = wide(&sddl_for(&TokenUserBuf::mine()?.sid_string()?));
+        let sddl = wide(&sddl_for(&owner::my_sid()?));
         let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
         // SAFETY: `descriptor` receives a LocalAlloc'd block, freed on drop.
         let ok = unsafe {
@@ -397,6 +346,47 @@ pub struct Listener {
     next: OwnedHandle,
     /// Where a lasting failure to make instances is told (the server's log).
     note: Option<Note>,
+    /// Held as long as this serves the pipe.
+    _only: OwnedHandle,
+}
+
+/// How long a server waits for the one before it to be gone (a restart).
+const RESTART_WAIT: Duration = Duration::from_secs(2);
+
+/// Makes this the only server of the pipe `name`, for as long as the handle is open: a mutex that exists while a
+/// server runs. Its name is the whole PC's, as the pipe's is, and any account can take it. So the error is
+/// `AlreadyExists` only when a server of this user lets us in; else it is `AddrInUse`, and another way to serve this
+/// user (the Python server on the port) is needed.
+fn only_server(name: &str) -> io::Result<OwnedHandle> {
+    let mutex_name = wide(&format!(r"Global\{}-server", name.trim_start_matches(r"\\.\pipe\")));
+    let until = Instant::now() + RESTART_WAIT;
+    loop {
+        // SAFETY: a NUL-terminated name and default security; the handle is owned here. The last error is read right
+        // after the call that sets it.
+        let (mutex, error) = unsafe {
+            SetLastError(0);
+            let raw = CreateMutexW(null(), 0, mutex_name.as_ptr());
+            (OwnedHandle::new(raw), GetLastError())
+        };
+        match mutex {
+            Some(mutex) if error != ERROR_ALREADY_EXISTS => return Ok(mutex),
+            // Another server's: this handle to it must go too, or the name would never be free
+            other => drop(other),
+        }
+        if !matches!(error, ERROR_ALREADY_EXISTS | ERROR_ACCESS_DENIED) {
+            return Err(os_error(error));
+        }
+        if Instant::now() >= until {
+            return Err(match connect(name, PATIENCE) {
+                Ok(_) => io::Error::new(io::ErrorKind::AlreadyExists, "this user's server is running already"),
+                Err(why) => io::Error::new(
+                    io::ErrorKind::AddrInUse,
+                    format!("another program holds its name, and {why}"),
+                ),
+            });
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 impl Listener {
@@ -405,9 +395,10 @@ impl Listener {
     /// The name can outlive a server of ours that stopped: a client (the bridge keeps its pipe open between
     /// lines) still holds an instance. Then the pipe is joined with a further instance, which the pipe's own
     /// security allows only for its owner's user, and only once its owner is this user (no other account can
-    /// make this user the owner of what it creates). Two servers of ours never get this far: the second fails
-    /// on the port first.
+    /// make this user the owner of what it creates). A server of ours that still runs is no such case: only one
+    /// serves the pipe at a time ([`only_server`]).
     pub fn bind(name: &str) -> io::Result<Listener> {
+        let only = only_server(name)?;
         let security = Security::for_me()?;
         let name = wide(name);
         let next = match create_instance(&name, &security, true) {
@@ -425,6 +416,7 @@ impl Listener {
             security,
             next,
             note: None,
+            _only: only,
         })
     }
 
@@ -517,9 +509,11 @@ pub fn serve(mut listener: Listener, handle: Handler) {
 pub enum OpenError {
     /// No pipe of that name: no server serves one.
     NotThere,
+    /// Its name is there, but no instance took this client within [`PATIENCE`].
+    NotServed,
     /// A pipe of that name, but its server is not this user's, or could not be checked (nothing was sent).
     NotOurs(String),
-    /// Every instance stayed busy until the deadline, or opening failed otherwise.
+    /// Opening failed otherwise.
     Failed(io::Error),
 }
 
@@ -527,16 +521,23 @@ impl std::fmt::Display for OpenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             OpenError::NotThere => write!(f, "the TTS server's pipe is not there"),
+            OpenError::NotServed => write!(f, "nobody serves the TTS server's pipe"),
             OpenError::NotOurs(why) => write!(f, "the pipe is not the TTS server's: {why}"),
             OpenError::Failed(e) => write!(f, "cannot open the TTS server's pipe: {e}"),
         }
     }
 }
 
-/// Opens the pipe `name` as a client, waiting at most `timeout` for a free instance, and checks that its server
-/// runs as this process's user.
+/// How long a client waits for a busy pipe. The server always keeps an instance free, but for the moment it takes to
+/// make the next one ([`Listener::accept`]). So a pipe that stays busy is one whose server hangs, or is no TTS server.
+/// (Of a pipe whose server has gone Windows says that it is not there, also while a program such as WoW still holds its
+/// end: `bridge/tests/sapi_pipe.ps1` shows it.)
+const PATIENCE: Duration = Duration::from_millis(100);
+
+/// Opens the pipe `name` as a client, waiting at most `timeout`, and never longer than [`PATIENCE`], for a free
+/// instance, and checks that its server runs as this process's user.
 pub fn connect(name: &str, timeout: Duration) -> Result<Pipe, OpenError> {
-    let until = Instant::now() + timeout;
+    let until = Instant::now() + timeout.min(PATIENCE);
     let wide_name = wide(name);
     let handle = loop {
         // SAFETY: `wide_name` is NUL-terminated; the handle is owned below.
@@ -559,10 +560,7 @@ pub fn connect(name: &str, timeout: Duration) -> Result<Pipe, OpenError> {
             ERROR_PIPE_BUSY => {
                 let left = until.saturating_duration_since(Instant::now());
                 if left.is_zero() {
-                    return Err(OpenError::Failed(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "every instance of the pipe stayed busy",
-                    )));
+                    return Err(OpenError::NotServed);
                 }
                 // SAFETY: waits for a free instance at most `left`.
                 unsafe { WaitNamedPipeW(wide_name.as_ptr(), ms(Some(left))) };
@@ -584,19 +582,10 @@ fn check_server_is_mine(pipe: &OwnedHandle) -> Result<(), String> {
     if unsafe { GetNamedPipeServerProcessId(pipe.raw(), &mut pid) } == 0 {
         return Err(format!("no server process ({})", io::Error::last_os_error()));
     }
-    // SAFETY: a query-only handle, owned below.
-    let Some(process) = OwnedHandle::new(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) }) else {
-        return Ok(());
-    };
-    let Ok(theirs) = TokenUserBuf::of(process.raw()) else {
-        return Ok(());
-    };
-    let mine = TokenUserBuf::mine().map_err(|e| format!("cannot read this process's user ({e})"))?;
-    // SAFETY: both SIDs point into live buffers.
-    if unsafe { EqualSid(theirs.sid(), mine.sid()) } == 0 {
-        return Err(format!("process {pid} runs as another user"));
+    match owner::runs_as_me(pid)? {
+        Some(false) => Err(format!("process {pid} runs as another user")),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// Whether the owner of the pipe `handle` is an end of is this process's user.
@@ -638,6 +627,7 @@ mod tests {
     use std::io::{BufRead, BufReader};
     use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
     use windows_sys::Win32::Security::{ImpersonateAnonymousToken, RevertToSelf};
+    use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_INBOUND;
     use windows_sys::Win32::System::Threading::GetCurrentThread;
 
     fn unique(tag: &str) -> String {
@@ -706,8 +696,13 @@ mod tests {
             pipe
         });
         let held = connect(&name, Duration::from_secs(2)).unwrap();
-        // The old server is gone; its client still holds the name
+        // The old server is gone; its client still holds its end. Nobody else waits for a server that is not there.
         drop(accepted.join().unwrap());
+        let started = Instant::now();
+        let nobody = connect(&name, Duration::from_secs(5)).err().expect("no server");
+        assert!(matches!(nobody, OpenError::NotServed | OpenError::NotThere), "{nobody}");
+        assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+        eprintln!("a pipe whose server has gone while a client holds its end: {nobody}");
         echo_server_on(Listener::bind(&name).expect("joined: the pipe is this user's"));
         let mut pipe = connect(&name, Duration::from_secs(2)).unwrap();
         pipe.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -720,10 +715,33 @@ mod tests {
     }
 
     #[test]
+    fn only_one_server_of_this_user_serves_the_pipe() {
+        let name = unique("one");
+        let first = Listener::bind(&name).unwrap();
+        let second = Listener::bind(&name).err().expect("the first still serves it");
+        assert_eq!(second.kind(), io::ErrorKind::AlreadyExists, "{second}");
+        // Some other program may hold the name of that mutex (every account can make one): that is no server of this
+        // user, and whoever starts the servers must not take it for one
+        let squatted = unique("squatted");
+        let mutex_name = wide(&format!(r"Global\{}-server", squatted.trim_start_matches(r"\\.\pipe\")));
+        // SAFETY: a NUL-terminated name and default security; the handle is owned here.
+        let _held = OwnedHandle::new(unsafe { CreateMutexW(null(), 0, mutex_name.as_ptr()) }).unwrap();
+        let refused = Listener::bind(&squatted).err().expect("its name is held");
+        assert_eq!(refused.kind(), io::ErrorKind::AddrInUse, "{refused}");
+        // A restart: the first ends while the second waits
+        let ending = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(first);
+        });
+        Listener::bind(&name).expect("the first is gone");
+        ending.join().unwrap();
+    }
+
+    #[test]
     fn only_this_user_may_open_it() {
         let name = unique("acl");
         let _listener = Listener::bind(&name).unwrap();
-        let sid = TokenUserBuf::mine().unwrap().sid_string().unwrap();
+        let sid = owner::my_sid().unwrap();
         assert_eq!(
             sddl_for(&sid),
             format!("O:{sid}D:P(D;;GA;;;NU)(D;;GA;;;AN)(A;;GA;;;{sid})")
@@ -757,6 +775,94 @@ mod tests {
         .join()
         .unwrap();
         assert_eq!(code, ERROR_ACCESS_DENIED);
+    }
+
+    #[test]
+    fn the_apps_client_goes_over_the_pipe_and_without_one_to_this_users_port() {
+        use crate::server::pyjson::Json;
+        use crate::server_api::{ApiError, Client};
+        // The port, held by something that would hear a call that went there
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        port.set_nonblocking(true).unwrap();
+        let client = Client::new(port.local_addr().unwrap().port());
+
+        let name: &'static str = unique("client").leak();
+        let listener = Listener::bind(name).unwrap();
+        let handle: Handler = Arc::new(|conn: &mut http::Conn| {
+            let answer = Json::obj().with("state", "ready").with("route", conn.request.route());
+            conn.send_json(200, &answer);
+        });
+        std::thread::spawn(move || serve(listener, handle));
+        // The poll and the page call at the same time
+        let calls: Vec<_> = (0..12)
+            .map(|_| std::thread::spawn(move || client.with_pipe(name).get_json("/models", Duration::from_secs(5))))
+            .collect();
+        for call in calls {
+            let (status, body) = call.join().unwrap().unwrap();
+            assert_eq!((status, body["route"].as_str()), (200, Some("/models")));
+        }
+        assert_eq!(client.with_pipe(name).health().unwrap()["state"], "ready");
+
+        assert_eq!(
+            port.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock,
+            "a call went to the port"
+        );
+
+        // No such pipe, or one that lets nobody in: the server on the port gets the call, when it is seen to run as
+        // this user (this process does)
+        let gone: &'static str = unique("client-gone").leak();
+        let shut: &'static str = unique("client-shut").leak();
+        // SAFETY: an instance that only takes what a client writes, so that opening it to read is refused.
+        let _shut = OwnedHandle::new(unsafe {
+            CreateNamedPipeW(
+                wide(shut).as_ptr(),
+                PIPE_ACCESS_INBOUND,
+                PIPE_TYPE_BYTE,
+                1,
+                4096,
+                4096,
+                0,
+                null(),
+            )
+        })
+        .unwrap();
+        assert!(matches!(
+            connect(shut, Duration::from_secs(1)),
+            Err(OpenError::Failed(_))
+        ));
+        port.set_nonblocking(false).unwrap();
+        for name in [gone, shut] {
+            let port = port.try_clone().unwrap();
+            let heard = std::thread::spawn(move || {
+                let (mut stream, _) = port.accept().unwrap();
+                let mut request = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !request.ends_with(b"\r\n\r\n") {
+                    match stream.read(&mut buf).unwrap() {
+                        0 => break,
+                        n => request.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
+                request
+            });
+            let answer = client.with_pipe(name).get_json("/models", Duration::from_secs(5));
+            let request = String::from_utf8(heard.join().unwrap()).unwrap();
+            match answer {
+                Ok((status, _)) => {
+                    assert_eq!(status, 200);
+                    assert!(request.starts_with("GET /models "), "{request}");
+                }
+                // Wine does not say whose process it is: then not a byte is sent
+                Err(ApiError::Connect(why)) => {
+                    assert!(std::env::var_os("CI").is_none(), "{why}");
+                    assert!(why.to_string().contains("is not this user's"), "{why}");
+                    assert_eq!(request, "");
+                }
+                other => panic!("{other:?}"),
+            }
+        }
     }
 
     /// A client and the server's end for it.
