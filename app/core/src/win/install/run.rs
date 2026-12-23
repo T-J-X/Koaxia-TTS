@@ -747,22 +747,32 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             },
         );
         restart_needed = python::install_vc_runtime(kit);
+        // The kit's Python is whole before it has its name, and the one that is there stays until then. (The next install may
+        // have an earlier folder's environment go on with what is here by that name)
+        let (private, coming) = (dir.join("python"), dir.join(format!("python{}", ours::COPYING)));
+        let comes = o.python.is_none() && kit_python.is_file();
+        if comes {
+            console::line(&format!("copying the kit's Python to {}", private.display()));
+            e(sys::remove_tree(&coming))?;
+            e(sys::copy_tree_files(&kit.join("python"), &coming))?;
+        }
         close_again(course)?; // a server runs from the Python that goes now
         // Not whole while its Python is replaced and pip works on it: a stop in between must not pass for a finished one at
         // the next update
         let finished = marker.is_file();
         let _ = std::fs::remove_file(&marker);
         let mut py: Option<PathBuf> = o.python.clone().map(PathBuf::from);
-        if py.is_none() && kit_python.is_file() {
-            let private = dir.join("python");
-            console::line(&format!("copying the kit's Python to {}", private.display()));
+        if comes {
             if private.exists() && their_python {
                 let why = "it may be another program's, and this kit brings a Python by that name";
                 e(steps::set_aside(&private, &dir, why))?;
             } else if private.exists() {
                 e(sys::remove_tree(&private))?;
             }
-            e(sys::copy_tree_files(&kit.join("python"), &private))?;
+            if sys::patiently(|| std::fs::rename(&coming, &private)).is_err() {
+                e(sys::copy_tree_files(&coming, &private))?; // (an antivirus still looks at something in it)
+                let _ = sys::remove_tree(&coming);
+            }
             py = Some(private.join("python.exe"));
         } else if py.is_none() && *full_kit {
             return Err(

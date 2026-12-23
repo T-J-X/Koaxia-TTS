@@ -71,10 +71,12 @@ power cut (there is none only for the moment in which an earlier folder moves, o
    (`steps::voice_moved`).
 
 No file is written over: each is made beside its place (`X.new`) and put there whole (`sys::make_whole`, and
-`sys::write_user_file` in the player's folders). Signing writes in the file itself, so the app and the scripts are signed in
-a folder of the installer's own first. A stop leaves the old file or the new one, and at most an `X.new`, which the next
-install takes away. What HKLM says of the folders is on the disk before a file moves (`sys::flush_key`), and what goes to
-another drive is on that disk before the old one is deleted (`sys::flush_copy`): a power cut loses neither.
+`sys::write_user_file` in the player's folders). Signing writes in the file itself, so the app and the scripts are
+signed in a folder of the installer's own first. The kit's Python is copied to `python.copying`, and only then takes the
+place of the one that is there. A stop leaves the old file or the new one, and at most an `X.new` or `python.copying`,
+which the next install takes away. What HKLM says of the folders is on the disk before a file moves (`sys::flush_key`),
+and what goes to another drive is on that disk before the old one is deleted (`sys::flush_copy`): a power cut loses
+neither.
 
 A server that another program started since (by speaking a line) is ended again before the signed files go in, before
 the installer replaces `python\` and before it registers its own (`run::close_again`). The Python environment counts as
