@@ -242,8 +242,11 @@ $said | ConvertTo-Json -Compress
         $whoSaid = "$(Get-Content -LiteralPath $who -Raw -ErrorAction SilentlyContinue)"
         Check 'Invoke-AsPlayer: it runs as the signed-in player, and what to do meanwhile is done' ($whoSaid.Contains("$(Get-UserSid $signedIn)") -and $script:asked -gt 0) "[$code] asked $script:asked times; $whoSaid"
         if ($uac -eq 1) { Check 'Invoke-AsPlayer: it runs without administrator rights' ($whoSaid -and -not $whoSaid.Contains('S-1-16-12288')) $whoSaid }
-        $code = "$(Invoke-AsPlayer $signedIn (Join-Path $base 'not-there.exe') '' $env:SystemRoot -WaitSeconds 30)"
-        Check 'Invoke-AsPlayer: a program that cannot start is never a 0' ($code -ne '0') "[$code]"
+        foreach ($cannot in @('a program that is not there', (Join-Path $base 'not-there.exe'), $env:SystemRoot), @('a working folder that is not there', $cmdExe, (Join-Path $base 'no-folder'))) {
+            $got = @(Invoke-AsPlayer $signedIn $cannot[1] '/d /c exit 0' $cannot[2] -WaitSeconds 30 3>&1 | Where-Object { $null -ne $_ })
+            Check "Invoke-AsPlayer: $($cannot[0]) is no result, and Windows' reason is said" ($got.Count -eq 1 -and $got[0] -is [Management.Automation.WarningRecord] -and
+                "$($got[0])" -match '^could not run .+: .{10,}') ($got -join '; ')
+        }
         $began = Get-Date
         $code = "$(Invoke-AsPlayer $signedIn (Join-Path $env:SystemRoot 'System32\PING.EXE') '-n 90 127.0.0.1' $env:SystemRoot -WaitSeconds 5)"
         $took = [int]((Get-Date) - $began).TotalSeconds

@@ -119,6 +119,8 @@ def test_the_voice_test_and_the_finish_buttons_run_as_the_player():
         assert "Invoke-AsPlayer $User $powershell" in function(COMMON, name), name
     run = function(COMMON, "Invoke-AsPlayer")
     assert "-LogonType Interactive -RunLevel Limited" in run and "Unregister-ScheduledTask" in run[run.index("finally"):]
+    # one that Windows could not start is no result: its error is not taken for the program's own exit code
+    assert run.index("if (($last -shr 16) -eq 0x8007) { throw") < run.index("$code = $last")
     # and the app: never started here, only opened as the signed-in user
     start = function(COMMON, "Start-VoiceStudio")
     assert "Open-AsUser $first" in start and "Start-Program" not in start

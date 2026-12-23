@@ -1615,6 +1615,8 @@ function Invoke-AsPlayer([string]$User, [string]$Exe, [string]$Arguments, [strin
             }
             $last = [int64](Get-ScheduledTaskInfo -TaskName $VoiceTestTaskName).LastTaskResult
             if ($state -eq 'Queued' -or $last -in 267009, 267011, 267045) { continue }   # running, not run yet, queued
+            # 0x8007....: Windows could not start it (that program or folder is not there, or not theirs to open)
+            if (($last -shr 16) -eq 0x8007) { throw (New-Object ComponentModel.Win32Exception ([int]($last -band 0xFFFF))) }
             $code = $last
             break
         }
