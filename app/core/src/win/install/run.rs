@@ -12,14 +12,15 @@ use windows::core::HSTRING;
 
 use super::console::{self, Tone};
 use super::steps::{self, note};
-use super::{com, fetch, procs, python, sign, sys};
+use super::{com, fetch, procs, python, sign, sys, watched};
 use crate::install::folder;
 use crate::install::names::*;
 use crate::install::options::{
-    CHECK_SAYS, EXIT_CANCELLED, EXIT_FAILED, EXIT_FULL_KIT, EXIT_OK, InstallOptions, UninstallOptions,
+    CHECK_SAYS, EXIT_BUSY, EXIT_CANCELLED, EXIT_FAILED, EXIT_FULL_KIT, EXIT_OK, InstallOptions, UninstallOptions,
 };
 use crate::install::ours;
 use crate::install::rules::{self, Lexicon, ServerSpec, VoiceSpec};
+use crate::setup::progress::Note;
 use crate::win::instance::AppInstance;
 
 type R<T> = Result<T, String>;
@@ -98,6 +99,17 @@ struct Course {
     no_task: bool,
     /// It is installed, but something in the window needs reading.
     look: bool,
+    /// The same for the window that watches (`watched`).
+    notes: Vec<Note>,
+}
+
+impl Course {
+    fn look_at(&mut self, note: Note) {
+        self.look = true;
+        if !self.notes.contains(&note) {
+            self.notes.push(note);
+        }
+    }
 }
 
 /// `--install`: the whole install. Returns the exit code (0 done, 1 failed, 3 cancelled before anything changed, 5 the
@@ -108,21 +120,46 @@ pub fn install(o: &InstallOptions) -> i32 {
     if o.check {
         return check(o);
     }
-    console::open("Koaxia TTS by TJX - installing, do not close this window");
+    if o.window.is_none() {
+        console::open("Koaxia TTS by TJX - installing, do not close this window");
+    }
     let mut course = Course::default();
     // The log only once this installer is the one that runs: a second start must not wipe the first one's log
     let result = match InstallMutex::take() {
         Ok(_mutex) => {
             console::start_log();
-            let result = install_inner(o, &mut course);
+            let result = match &o.window {
+                Some(run) => watched::begin(run, o.skip_python).map_err(|e| Stopped::from(e.to_string())),
+                None => Ok(()),
+            }
+            .and_then(|()| install_inner(o, &mut course));
             if result.is_err() {
                 put_back(o, &mut course);
             }
             python::clear_temp();
             result
         }
+        Err(_) if o.window.is_some() => return EXIT_BUSY,
         Err(why) => Err(why.into()),
     };
+    // (its last word comes once another installer could run: Try again starts one)
+    if o.window.is_some() {
+        return match result {
+            Ok(code) => {
+                if code == EXIT_CANCELLED {
+                    watched::cancelled();
+                } else {
+                    watched::done(&course.notes);
+                }
+                code
+            }
+            Err(Stopped { code, why }) => {
+                console::to_log(&format!("STOPPED: {why}"));
+                watched::stopped(&why, code == EXIT_FULL_KIT);
+                code
+            }
+        };
+    }
     match result {
         Ok(code) => {
             console::title("Koaxia TTS by TJX - finished, you can close this window");
@@ -432,6 +469,14 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     let no_task = o.no_task || (!o.start_with_windows && steps::start_with_windows() == Some(false));
     course.no_task = no_task;
     while procs::wow_running() {
+        watched::game(true);
+        if watched::asks_to_cancel() {
+            return Ok(EXIT_CANCELLED);
+        }
+        if watched::is() {
+            std::thread::sleep(Duration::from_secs(1));
+            continue;
+        }
         if o.unattended {
             // Nobody would see the question
             return Err("World of Warcraft is running: close it completely, then try again."
@@ -449,6 +494,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         // No console input (an empty line at once): check again every 2 s, not in a busy loop
         std::thread::sleep(Duration::from_secs(2));
     }
+    watched::game(false);
     if !o.yes {
         let pick = console::ask("Install now? (Y = install, Q = cancel)", &["Y", "Q"], "Y");
         if pick == "Q" {
@@ -527,6 +573,10 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     }
 
     // ---- 2. Files -------------------------------------------------------------------------------------
+    if watched::asks_to_cancel() {
+        return Ok(EXIT_CANCELLED);
+    }
+    watched::changes();
     console::step(
         2,
         7,
@@ -1184,7 +1234,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             console::warn(
                 "Koaxia TTS did not start in the tray (the voice works without it). app.log in %LOCALAPPDATA%\\KafkaTTS says:",
             );
-            course.look = true;
+            course.look_at(Note::AppNotStarted);
             for line in steps::app_log_end(user, 8) {
                 console::line(&format!("  {line}"));
             }
@@ -1219,6 +1269,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         Tone::Green,
     );
     if restart_needed {
+        course.notes.push(Note::Restart); // (`look`: the console has never waited for it)
         console::say(
             Tone::Yellow,
             "  Restart the PC once to finish installing the Visual C++ runtime.",
@@ -1236,22 +1287,28 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     }
     if let Some(left) = steps::earlier_note() {
         note(false, &format!("Earlier folder: {left}"));
-        course.look = true;
+        course.look_at(Note::FilesKept);
     }
     if let Some((aside, now)) = steps::aside_note(&dir) {
         note(false, &format!("Set aside: {aside}"));
-        course.look |= now; // (one from an earlier install has been read)
+        if now {
+            course.look_at(Note::FilesKept); // (one from an earlier install has been read)
+        }
     }
     if let Some(lost) = steps::lost_voice_note(&token_key) {
         note(false, &format!("Backup voice: {lost}"));
     }
-    course.look |= matches!(tested, Some(VoiceTest::Not(_) | VoiceTest::Failed(_)));
+    match tested {
+        Some(VoiceTest::NotReady(_)) => course.look_at(Note::NotReady),
+        Some(VoiceTest::Not(_) | VoiceTest::Failed(_)) => course.look_at(Note::NotHeard),
+        Some(VoiceTest::Real(_)) | None => {}
+    }
     match tested {
         Some(VoiceTest::Real(how)) => note(
             true,
             &format!("Test: KAFKA spoke the test line through the real Windows voice ({how}). Everything works."),
         ),
-        Some(VoiceTest::Not(why)) => note(false, &format!("Test: {why}")),
+        Some(VoiceTest::NotReady(why) | VoiceTest::Not(why)) => note(false, &format!("Test: {why}")),
         Some(VoiceTest::Failed(why)) => console::say(
             Tone::Red,
             &format!("  Test: Kafka did not speak the test line ({why}). Run 'Kafka Doctor' from the desktop."),
@@ -1520,6 +1577,8 @@ fn backup_and_remove_wine_key(path_under_users: &str) {
 enum VoiceTest {
     /// Kafka spoke: how fast.
     Real(String),
+    /// Her voice was not ready in time.
+    NotReady(String),
     /// She did not, and it is no fault: why.
     Not(String),
     Failed(String),
@@ -1560,7 +1619,7 @@ fn voice_test(user: &str, exe: Option<&Path>, voice: &str, player: &str, port: u
         }
         let waited = started.elapsed();
         if waited >= voice_test_wait() {
-            return VoiceTest::Not(format!(
+            return VoiceTest::NotReady(format!(
                 "her real voice was not ready in time ({}); she speaks once the model has loaded.",
                 rules::waiting_for(health.as_ref(), waited.as_secs())
             ));
