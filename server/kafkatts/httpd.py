@@ -18,6 +18,7 @@ speed measurement) to real time.
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import os
@@ -605,10 +606,18 @@ class Service:
         return info
 
 
+# A worker started by the Rust supervisor in pipe mode (Transport pipe): any account on the PC can reach its port, so
+# the supervisor puts a key into its environment, which other accounts cannot read, and sends it with every call.
+# Without a key (the Python supervisor, and Transport http) nothing is asked for.
+WORKER_KEY_ENV = "KAFKA_TTS_WORKER_KEY"
+KEY_HEADER = "X-Kafka-Key"
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "KafkaTTS/1.0"
     protocol_version = "HTTP/1.1"
     service: Service  # set on the class by make_server
+    key: Optional[str] = None  # as service: what a call has to carry (KEY_HEADER)
 
     def log_message(self, fmt, *args):  # route http.server's own log through logging
         log.debug("%s - %s", self.address_string(), fmt % args)
@@ -627,6 +636,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _refused(self, method: str, route: str) -> bool:
         refused = refusal(method, route, self.headers)
+        if refused is None and self.key is not None and not hmac.compare_digest(
+                (self.headers.get(KEY_HEADER) or "").encode("utf-8", "replace"), self.key.encode("utf-8")):
+            refused = 403, "only the TTS server that started this worker may call it"
         if refused is None:
             return False
         status, reason = refused
@@ -762,6 +774,7 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = False  # a second server on the same port must fail, not share it
 
 
-def make_server(service: Service, host: str = "127.0.0.1", port: int = 41729) -> Server:
-    handler = type("BoundHandler", (Handler,), {"service": service})
+def make_server(service: Service, host: str = "127.0.0.1", port: int = 41729, key: Optional[str] = None) -> Server:
+    """`key`: every call has to carry it (WORKER_KEY_ENV)."""
+    handler = type("BoundHandler", (Handler,), {"service": service, "key": key or None})
     return Server((host, port), handler)

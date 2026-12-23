@@ -36,7 +36,7 @@ def bridge(tmp_path):
 
 
 def ship(root: Path, stamp: str) -> None:
-    data = b"MZ\0\0Kafka voice 0.1.0 (source " + stamp.encode() + b") loaded into \0"
+    data = b"MZ\0\0Kafka voice engine (source " + stamp.encode() + b") loaded into \0"
     (root / "dist" / "kafka_sapi.dll").write_bytes(data)
     (root / "dist" / "kafka_sapi.dll.sha256").write_text(f"{hashlib.sha256(data).hexdigest()}  kafka_sapi.dll\n")
 
@@ -80,15 +80,20 @@ def test_only_a_dll_of_this_source_is_taken(bridge, tmp_path):
         bridge_dll.put(good, bridge)
 
 
-def test_nothing_that_ships_hides_behind_a_test_module():
-    """The fingerprint stops at a file's test module, so that module has to be the end of the file."""
-    for path in sorted((bridge_dll.BRIDGE / "src").rglob("*.rs")):
-        text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
-        if "#[cfg(test)]" not in text:
-            continue
-        before, _, tests = text.partition("\n#[cfg(test)]\nmod tests {")
-        assert tests, f"{path.name}: its test module is not `#[cfg(test)]` and `mod tests {{` at the start of a line"
-        assert "#[cfg(test)]" not in before, f"{path.name}: a test-only item before the test module"
-        body = tests.rstrip("\n").split("\n")
-        assert body[-1] == "}" and all(line == "" or line[0].isspace() for line in body[1:-1]), \
-            f"{path.name}: code after the test module"
+@pytest.mark.parametrize("more, why", [
+    ("\nimpl Drop for State {\n    fn drop(&mut self) {}\n}\n", "code after the test module"),
+    ("\npub fn later() {}\n", "code after the test module"),
+    ("\n#[cfg(test)]\nmod more_tests {\n}\n", "code after the test module"),
+])
+def test_nothing_that_ships_hides_behind_a_test_module(bridge, more, why):
+    """The fingerprint stops at a file's test module, so that module has to be the end of the file: `check` says so,
+    which bridge.yml runs on every change of bridge/ (this file runs only when tools/ changes, and in kit.yml)."""
+    path = bridge / "src" / "pipe.rs"
+    path.write_text("pub fn open() {}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn it_opens() {}\n}\n")
+    assert not any(path.name in line for line in bridge_dll.problems(bridge) if "test module" in line)
+    path.write_text(path.read_text() + more)
+    assert any(line.startswith("src/pipe.rs: " + why) for line in bridge_dll.problems(bridge))
+    path.write_text("#[cfg(test)]\nfn helper() {}\n\n#[cfg(test)]\nmod tests {\n}\n")
+    assert any("a test-only item before the test module" in line for line in bridge_dll.problems(bridge))
+    path.write_text("#[cfg(test)]\nmod checks {\n}\n")
+    assert any("is not `#[cfg(test)]` and `mod tests {`" in line for line in bridge_dll.problems(bridge))

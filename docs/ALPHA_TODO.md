@@ -45,8 +45,8 @@ Each one needs its findings fixed, green Windows CI with all three on, the owner
 
 | Setting | Default | The Rust value | What is in the way |
 | :-- | :-- | :-- | :-- |
-| `ServerEngine` | `python` | `rust` | Never tried on a real PC with WoW |
-| `Transport` | `http` | `pipe` | The same. It needs a kit from 0.13.5 on: the ones before carry a bridge without the pipe |
+| `ServerEngine` | `python` | `rust` | Never tried on a real PC with WoW. The audit's findings are fixed in #99, after 0.13.5 |
+| `Transport` | `http` | `pipe` | The same. It needs a kit after 0.13.5: the bridge up to 0.13.4 has no pipe, and with 0.13.5 a Rust server that cannot run leaves only the backup voice |
 | `InstallerEngine` | `ps` | `rust` | Bugs found in 0.13.4's installer, and it works in a console: `REDESIGN.md` section 12 has its window |
 
 `get-kafka.ps1` on `main` changes its default only after a kit with the fixed installer is out.
@@ -67,9 +67,11 @@ app only after those numbers and the owner's go. Until then `SOVITS_V2PRO.md` is
 
 - About 60 sentences in the server, the helper scripts and the app are wrong or hard to follow: one PR after 0.13.5.
 - Uninstall removes voice engines added by hand, with the rest of the install folder.
-- The Rust server: slow to quit while Piper starts; Piper's first-sentence window; the hardware reading is not cached;
-  two WinHTTP modules where one would do.
-- Pipe mode: `/health` leaves details out, and Kafka Doctor cannot wake the server through it.
+- The Rust server: the hardware reading is not cached.
+- Pipe mode: Kafka Doctor cannot wake a resting model through it and calls that a fault (fixed in #101). With two
+  accounts signed in, one on `pipe` and one on `http`, the second gets the backup voice. A server that runs without the
+  port, because another account has it, is not seen by Kafka Doctor and Test Kafka Voice. A Python server started as
+  administrator is not used over the port.
 - A watchdog for a WebView2 that starts but never draws.
 - LuxTTS on ONNX (`R4_LUXTTS_ONNX.md`) is built and tested, but nothing in the app uses it yet.
 - Ideas with a plan and no date: a faster reload from RAM (`RUST_PLAN.md` section 6), and suggesting LuxTTS when the
@@ -143,7 +145,8 @@ what they find goes into the next one.
 
 - `InstallerEngine` `rust`: the installer's fixes ship first.
 - `ServerEngine` `rust`, alone and with `Transport` `pipe`: WoW lines with Qwen3-TTS and LuxTTS, Piper while a model
-  loads, Free VRAM, the idle unload, a model switch, Quit, Restart and a reboot.
+  loads, Free VRAM, the idle unload, a model switch, Quit, Restart and a reboot. With the pipe, `server.log` says
+  "TCP answers only GET /health", and `bridge.log` says that the runs go over it.
 
 A setting is switched on in a terminal with `reg add HKCU\SOFTWARE\KafkaTTS /v ServerEngine /d rust /f`, and back with
 `reg delete HKCU\SOFTWARE\KafkaTTS /v ServerEngine /f`. After either, quit Koaxia TTS from its tray menu and open it

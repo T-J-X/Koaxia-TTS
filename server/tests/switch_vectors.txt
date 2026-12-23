@@ -1,0 +1,35 @@
+# The two switches under SOFTWARE\KafkaTTS (HKCU, the player's, then HKLM, the machine's) and what they come to.
+# Three programs read them, each with its own default: the app and the Rust server (app/core/src/launch.rs), the
+# server's launcher (server/kafka_server.py, ServerEngine only) and the bridge in WoW (bridge/src/client.rs). Their
+# tests all read this table, so a default or a rule changed in one of them alone fails: a server on the pipe with a
+# bridge that looks on the port, or the other way round, is a silent Kafka.
+#
+# "-": the value is not there. Quotes keep the spaces.
+#
+# HKCU ServerEngine | HKLM ServerEngine | HKCU Transport | HKLM Transport | engine | transport
+#
+# Nothing set: what every player has
+  -                 | -                 | -              | -              | python | http
+  -                 | python            | -              | http           | python | http
+# Each switch by itself
+  -                 | rust              | -              | -              | rust   | http
+  rust              | -                 | -              | -              | rust   | http
+  -                 | -                 | -              | pipe           | python | http
+  -                 | -                 | pipe           | -              | python | http
+# The pipe needs the Rust server, the only one that serves it
+  -                 | rust              | -              | pipe           | rust   | pipe
+  rust              | -                 | pipe           | -              | rust   | pipe
+  rust              | -                 | -              | pipe           | rust   | pipe
+  python            | -                 | pipe           | -              | python | http
+# The player's value wins, unless it is empty
+  python            | rust              | -              | pipe           | python | http
+  -                 | rust              | http           | pipe           | rust   | http
+  ""                | rust              | ""             | pipe           | rust   | pipe
+  "  "              | rust              | "  "           | pipe           | rust   | pipe
+# Any case, spaces around allowed
+  " Rust "          | -                 | " Pipe "       | -              | rust   | pipe
+  -                 | RUST              | -              | PIPE           | rust   | pipe
+# Anything else is the default
+  rusty             | -                 | -              | -              | python | http
+  rust              | -                 | pipes          | -              | rust   | http
+  rust              | -                 | tcp            | pipe           | rust   | http

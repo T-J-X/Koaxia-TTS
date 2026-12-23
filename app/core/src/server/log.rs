@@ -118,9 +118,68 @@ pub fn note_startup_failure(server_log: &Path, text: &str) {
     }
 }
 
+/// Has every panic from now on leave a line in the log at `path`: what, where, and in which thread. The exe is built
+/// with `panic = "abort"`, so a panic ends the process, and what it prints goes to a console file at best. The line is
+/// written past [`Log`], whose lock the panicking thread may hold.
+pub fn note_panics(path: &Path) {
+    let path = path.to_path_buf();
+    let print = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let what = info.to_string().replace(['\r', '\n'], " ");
+        let thread = std::thread::current();
+        let line = format!(
+            "{} ERROR crashed in thread {}: {what}\n",
+            stamp(),
+            thread.name().unwrap_or("without a name")
+        );
+        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = f.write_all(line.as_bytes());
+        }
+        print(info);
+    }));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Not a test of its own: `a_panic_leaves_a_line_in_the_log` runs it in a process of its own, where it panics.
+    #[test]
+    #[ignore = "run by a_panic_leaves_a_line_in_the_log"]
+    fn panics_while_it_holds_the_log() {
+        let path = PathBuf::from(std::env::var_os("KAFKA_TTS_TEST_PANIC_LOG").expect("run by the other test"));
+        note_panics(&path);
+        let log = Log::open(&path, false);
+        log.info("before");
+        let _held = log.file.lock();
+        let numbers: Vec<u32> = Vec::new();
+        let _ = std::hint::black_box(&numbers)[7];
+    }
+
+    #[test]
+    fn a_panic_leaves_a_line_in_the_log() {
+        let path = std::env::temp_dir().join(format!("kafka-panic-{}.log", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "--ignored",
+                "server::log::tests::panics_while_it_holds_the_log",
+            ])
+            .env("KAFKA_TTS_TEST_PANIC_LOG", &path)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        let text = std::fs::read_to_string(&path).unwrap();
+        let last = text.lines().last().unwrap();
+        assert!(
+            last.contains(" ERROR crashed in thread server::log::tests::panics_while_it_holds_the_log: panicked at ")
+                && last.contains("log.rs:")
+                && last.contains("index out of bounds: the len is 0 but the index is 7"),
+            "{text}"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn lines_and_rotation() {
