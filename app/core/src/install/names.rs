@@ -15,6 +15,10 @@ pub const LEGACY_APP_EXES: [&str; 2] = ["True Kafka TTS.exe", "true_kafka_tts.ex
 /// Every image name the app runs under, lower case (processes are found by it).
 pub const APP_IMAGES_LOWER: [&str; 3] = ["koaxia tts.exe", "true kafka tts.exe", "true_kafka_tts.exe"];
 
+/// The voice engine WoW loads, in the install folder; the kit's new one beside it until it is signed.
+pub const BRIDGE: &str = "kafka_sapi.dll";
+pub const BRIDGE_NEW: &str = "kafka_sapi.new.dll";
+
 /// The install folder's name under Program Files.
 pub const INSTALL_DIR_NAME: &str = "Koaxia TTS";
 /// Earlier kits' folder name under Program Files.
@@ -116,5 +120,10 @@ pub const BASE_MODEL: &str = "Qwen/Qwen3-TTS-12Hz-1.7B-Base";
 pub const PIPER_VOICE: &str = "en_US-kafka-medium.onnx";
 /// The installer's own log, beside the app's logs.
 pub const INSTALL_LOG: &str = "install-live.log";
+/// Where the updater downloads, checks and unpacks a kit, under `%ProgramData%`: a folder only administrators can
+/// change, so what was checked is what runs.
+pub const UPDATE_DIR: &str = r"KafkaTTS\update";
+/// The updater's log, in that folder.
+pub const UPDATE_LOG: &str = "update.log";
 /// The settings value that chooses the installer (`ps` default, `rust`).
 pub const ENGINE_VALUE: &str = "InstallerEngine";

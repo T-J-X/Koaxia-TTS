@@ -5,19 +5,22 @@
 
 use std::fs::File;
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use windows::Win32::System::Console::{
-    ATTACH_PARENT_PROCESS, AllocConsole, AttachConsole, CONSOLE_MODE, ENABLE_PROCESSED_OUTPUT,
-    ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, GetStdHandle, STD_OUTPUT_HANDLE, SetConsoleMode,
-    SetConsoleTitleW,
+    ATTACH_PARENT_PROCESS, AllocConsole, AttachConsole, CONSOLE_MODE, ENABLE_EXTENDED_FLAGS, ENABLE_PROCESSED_OUTPUT,
+    ENABLE_QUICK_EDIT_MODE, ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE,
+    STD_OUTPUT_HANDLE, SetConsoleCtrlHandler, SetConsoleMode, SetConsoleTitleW,
 };
 use windows::core::HSTRING;
 
 use crate::install::names::INSTALL_LOG;
 
 static LOG: Mutex<Option<File>> = Mutex::new(None);
+/// The console's input settings as they were, put back when the installer ends (it may be the console of the
+/// PowerShell window that started it).
+static INPUT_WAS: Mutex<Option<u32>> = Mutex::new(None);
 
 /// The installer's log file (made admin-only first).
 pub fn log_path() -> PathBuf {
@@ -26,18 +29,43 @@ pub fn log_path() -> PathBuf {
         .join(INSTALL_LOG)
 }
 
-/// A console for this process: its parent's when it was started from one, else a new window. Colours on.
+/// A console for this process: its parent's when it was started from one, else a new window. Colours on, and QuickEdit
+/// off (`Disable-QuickEdit`): with it, a click in the window stops the install until a key is pressed. Ctrl+C, pressed to
+/// copy a line, does not end the install, nor what it runs.
 pub fn open(title: &str) {
     // SAFETY: plain console calls on this process.
     unsafe {
         if AttachConsole(ATTACH_PARENT_PROCESS).is_err() {
             let _ = AllocConsole();
         }
+        let _ = SetConsoleCtrlHandler(None, true);
         let _ = SetConsoleTitleW(&HSTRING::from(title));
         if let Ok(out) = GetStdHandle(STD_OUTPUT_HANDLE) {
             let mut mode = CONSOLE_MODE::default();
             if GetConsoleMode(out, &mut mode).is_ok() {
                 let _ = SetConsoleMode(out, mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+            }
+        }
+        if let Ok(input) = GetStdHandle(STD_INPUT_HANDLE) {
+            let mut mode = CONSOLE_MODE::default();
+            if GetConsoleMode(input, &mut mode).is_ok() {
+                if let Ok(mut was) = INPUT_WAS.lock() {
+                    was.get_or_insert(mode.0);
+                }
+                let without = CONSOLE_MODE(mode.0 & !ENABLE_QUICK_EDIT_MODE.0);
+                let _ = SetConsoleMode(input, without | ENABLE_EXTENDED_FLAGS);
+            }
+        }
+    }
+}
+
+/// Puts the console's input settings back.
+pub fn close() {
+    if let Some(mode) = INPUT_WAS.lock().ok().and_then(|mut was| was.take()) {
+        // SAFETY: plain console calls on this process.
+        unsafe {
+            if let Ok(input) = GetStdHandle(STD_INPUT_HANDLE) {
+                let _ = SetConsoleMode(input, CONSOLE_MODE(mode) | ENABLE_EXTENDED_FLAGS);
             }
         }
     }
@@ -47,15 +75,18 @@ pub fn open(title: &str) {
 /// one's log). Its folder is made admin-only first.
 pub fn start_log() {
     let path = log_path();
-    if let Some(dir) = path.parent()
-        && super::sys::admin_data_folder(dir)
+    if path.parent().is_some_and(super::sys::admin_data_folder) {
+        start_log_at(&path);
+    }
+}
+
+/// A new log at `path`, in a folder only administrators can change (the updater's own).
+pub fn start_log_at(path: &Path) {
+    let _ = std::fs::remove_file(path);
+    if let Ok(f) = std::fs::OpenOptions::new().write(true).create_new(true).open(path)
+        && let Ok(mut log) = LOG.lock()
     {
-        let _ = std::fs::remove_file(&path);
-        if let Ok(f) = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)
-            && let Ok(mut log) = LOG.lock()
-        {
-            *log = Some(f);
-        }
+        *log = Some(f);
     }
 }
 
@@ -105,6 +136,11 @@ pub fn say(tone: Tone, text: &str) {
         writeln!(out, "{}{text}\x1b[0m", tone.ansi())
     };
     let _ = out.flush();
+    to_log(text);
+}
+
+/// A line for the log alone (what a program printed is on the screen already).
+pub fn to_log(text: &str) {
     if let Ok(mut log) = LOG.lock()
         && let Some(f) = log.as_mut()
     {

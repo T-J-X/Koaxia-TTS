@@ -15,7 +15,7 @@ World of Warcraft.
 - `install/`: the installer (Windows PowerShell 5.1), the Setup Guide (`tutorial.html`), and the old WPF window
   (`helper-ui.ps1`: still shipped as a fallback, started by nothing).
 - `app/`: `Koaxia TTS.exe` (cargo builds `true_kafka_tts.exe`): the window and tray, the server in Rust (`--server`)
-  and the installer in the exe (`--install`, `--uninstall`: `docs/R3_INSTALLER.md`). Tauri 2 with a WebView2 UI.
+  and the installer in the exe (`--install`, `--update`, `--uninstall`: `docs/R3_INSTALLER.md`). Tauri 2 with a WebView2 UI.
   `app/core` (logic, builds and tests on Linux), `app/shell` (the Tauri binary), `app/ui` (static HTML, CSS and ES
   modules; no framework, no bundler), `app/lux` (LuxTTS on ONNX, `docs/R4_LUXTTS_ONNX.md`).
 - `tools/`: kit building, screenshots (`shot_app.js`, `shot_tutorial.js`, `ui_shots.py`).
