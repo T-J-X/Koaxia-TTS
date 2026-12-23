@@ -898,7 +898,8 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     if is_repo {
         let rel = format!(r"models\{}", checkpoint.replace('/', "--"));
         let (model_dir, bundled) = (ours::under(&dir, &rel), ours::under(kit, &rel));
-        let whole = checkpoint_problem(&model_dir, &o.speaker).is_none();
+        let half = rel.eq_ignore_ascii_case(ours::KIT_MODEL) && ours::half_model(&dir);
+        let whole = !half && checkpoint_problem(&model_dir, &o.speaker).is_none();
         let comes = checkpoint_problem(&bundled, &o.speaker).is_none(); // (a full kit has it)
         let installed = whole && (!comes || sys::tree_sizes(&model_dir) == sys::tree_sizes(&bundled));
         if !installed {

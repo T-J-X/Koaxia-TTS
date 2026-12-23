@@ -81,7 +81,7 @@ const KIT_CONTENT: [(&str, &[(u64, &str)]); 7] = [
     ),
 ];
 /// The voice model a kit brings, in an install folder.
-const KIT_MODEL: &str = r"models\Qwen--Qwen3-TTS-12Hz-1.7B-Base";
+pub const KIT_MODEL: &str = r"models\Qwen--Qwen3-TTS-12Hz-1.7B-Base";
 /// The file with a voice model's weights.
 const WEIGHTS: &str = "model.safetensors";
 /// Explorer's own, in any folder.
@@ -181,7 +181,7 @@ pub fn kit_content(folder: &Path, rel: &str) -> bool {
                 .as_deref()
                 .is_some_and(|sum| sum.eq_ignore_ascii_case(its))
     };
-    (model && size.is_some() && cut_short(&path)) || known.iter().any(is)
+    (model && half_model(folder)) || known.iter().any(is)
 }
 
 /// Whether the voice model in an install folder is the kit's by its name and the size of its weights.
@@ -204,23 +204,24 @@ pub fn own_model(folder: &Path, rel: &str) -> bool {
 
 /// Whether weights are right in a model's folder, by the names they are saved under.
 fn has_weights(model: &Path) -> bool {
-    let kinds = [".safetensors", ".bin", ".pt", ".pth", ".ckpt", ".gguf"];
+    let kinds = [".safetensors", ".bin", ".pt", ".pth", ".ckpt", ".gguf", ".onnx"];
     let weights = |e: &Entry| !e.folder && kinds.iter().any(|kind| ends(&e.name, kind));
     read_or_none(model).iter().any(weights)
 }
 
-/// Half of a file, as a copy leaves it that was stopped: it has its whole size at once, and its end is written last.
-fn cut_short(path: &Path) -> bool {
+/// Whether the voice model in an install folder is a copy of the kit's that was stopped, by the PowerShell installer or a power
+/// cut: a file has its whole size as soon as Windows begins to copy it, and its end is written last.
+pub fn half_model(folder: &Path) -> bool {
     use std::io::{Read as _, Seek as _, SeekFrom};
     let end = || -> std::io::Result<Vec<u8>> {
-        let mut file = std::fs::File::open(path)?;
+        let mut file = std::fs::File::open(under(folder, KIT_MODEL).join(WEIGHTS))?;
         let from = file.metadata()?.len().saturating_sub(1 << 16);
         file.seek(SeekFrom::Start(from))?;
         let mut end = Vec::new();
         file.read_to_end(&mut end)?;
         Ok(end)
     };
-    end().is_ok_and(|end| end.iter().all(|byte| *byte == 0))
+    kit_model(folder) && end().is_ok_and(|end| end.iter().all(|byte| *byte == 0))
 }
 
 /// The SHA-256 of a file of this size. That of a voice model is remembered: it takes a while, and is asked for more than once.
@@ -894,6 +895,12 @@ mod tests {
         };
         model_of(b"");
         assert!(kit_model(&root) && kit_content(&root, KIT_MODEL) && !own_model(&root, KIT_MODEL));
+        assert!(half_model(&root));
+        model_of(b"its end");
+        assert!(kit_model(&root) && !half_model(&root));
+        // Of any other size it is no copy of the kit's, whatever it ends in
+        std::fs::write(&weights, [0; 100]).unwrap();
+        assert!(!half_model(&root) && !kit_content(&root, KIT_MODEL) && own_model(&root, KIT_MODEL));
         std::fs::remove_file(&weights).unwrap();
         // A folder by a clip's name is no clip
         std::fs::remove_file(under(&root, r"refs\kafka_ref_short.wav")).ok();
