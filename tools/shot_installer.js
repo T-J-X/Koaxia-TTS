@@ -49,13 +49,14 @@ const SCREENS = {
 };
 
 function parseArgs(argv) {
-  const opts = { screens: Object.keys(SCREENS), out: path.join(ROOT, '.ui-shots', 'installer'), scale: 1, checks: false };
+  const opts = { screens: Object.keys(SCREENS), out: path.join(ROOT, '.ui-shots', 'installer'), scale: 1, forced: false, checks: false };
   const usage = () => {
-    console.error(`usage: node tools/shot_installer.js [--screen all|${Object.keys(SCREENS).join('|')}] [--out DIR] [--scale N] [--checks]`);
+    console.error(`usage: node tools/shot_installer.js [--screen all|${Object.keys(SCREENS).join('|')}] [--out DIR] [--scale N] [--contrast-theme] [--checks]`);
     process.exit(2);
   };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--checks') opts.checks = true;
+    else if (argv[i] === '--contrast-theme') opts.forced = true;   // (Windows' own contrast themes)
     else if (argv[i] === '--out' && argv[i + 1]) opts.out = path.resolve(argv[++i]);
     else if (argv[i] === '--scale') opts.scale = Number(argv[++i]);
     else if (argv[i] === '--screen') {
@@ -101,7 +102,7 @@ async function main() {
   const browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
 
   async function open(label, screen, { query = '', still = true, ...options } = {}) {
-    const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: opts.scale, ...options });
+    const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: opts.scale, forcedColors: opts.forced ? 'active' : 'none', ...options });
     const page = await context.newPage();
     await page.route('**/*', (route) => {
       const url = route.request().url();
