@@ -336,22 +336,13 @@ pub fn contents(folder: &Path, is_link: &dyn Fn(&Path) -> bool) -> Vec<String> {
     found
 }
 
-/// The folder of the Python a venv was made from (`Get-VenvHome`), when it says so.
-fn venv_home(venv: &Path) -> Option<String> {
-    let cfg = std::fs::read_to_string(venv.join("pyvenv.cfg")).ok()?;
-    cfg.lines().find_map(|line| {
-        let (key, value) = line.split_once('=')?;
-        (key.trim().eq_ignore_ascii_case("home")).then(|| value.trim().trim_end_matches(['\\', '/']).to_string())
-    })
-}
-
 /// Whether `python\` in an install folder is the kit's: the one its environment was made from, or nobody else has anything in
 /// the folder.
 pub fn kits_python(folder: &Path) -> bool {
-    let python = folder.join("python");
-    let named = venv_home(&folder.join("venv"))
-        .is_some_and(|home| home.eq_ignore_ascii_case(python.to_string_lossy().as_ref()));
-    named || others_inside(folder).is_empty()
+    let python = folder.join("python").display().to_string();
+    let cfg = std::fs::read_to_string(folder.join("venv").join("pyvenv.cfg")).unwrap_or_default();
+    super::rules::venv_home(&cfg).is_some_and(|home| super::folder::same_dir(&home, &python))
+        || others_inside(folder).is_empty()
 }
 
 /// `Remove-KitParts`' list: the kit's own in an install folder that stays, each thing by its name and only when it is the
