@@ -184,6 +184,8 @@ foreach ($g in $gpus) {
     } else { Write-Host "  GPU: $g" }
 }
 while (Test-WowRunning) {
+    # The installer window runs this with no console: nobody would see the question, so it stops and says why
+    if (-not (Test-InteractiveConsole)) { throw 'World of Warcraft is running: close it completely, then try again.' }
     Read-Host '  World of Warcraft is running: close it completely, then press Enter here' | Out-Null
 }
 
