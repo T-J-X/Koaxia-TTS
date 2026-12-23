@@ -108,9 +108,9 @@ what they find goes into the next one.
   engine added by hand in `server\engines` are still there.
 - [ ] 3. Task Manager, the Start menu (Koaxia TTS > Koaxia TTS), the window and the tray all say Koaxia TTS, and the
   icon is the K everywhere: desktop, Start menu, taskbar, tray.
-- [ ] 4. The old names are gone: no `C:\Program Files\KafkaTTS`, no "Kafka voice" folder in the Start menu, no
-  `True Kafka TTS.exe`. There is one tray icon, and Task Scheduler has two KafkaTTS tasks ("KafkaTTS Server" with no
-  trigger, "KafkaTTS Tray" at logon).
+- [ ] 4. The old names are gone: no "Kafka voice" folder in the Start menu, no `True Kafka TTS.exe`, and no
+  `C:\Program Files\KafkaTTS`, unless the install said that something of yours is still in it. There is one tray icon,
+  and Task Scheduler has two KafkaTTS tasks ("KafkaTTS Server" with no trigger, "KafkaTTS Tray" at logon).
 - [ ] 5. Sign out and in: one tray icon, the window stays hidden, the TTS server starts. The icon has an amber dot while
   her real voice loads and no dot when it is ready.
 - [ ] 6. Quit from the tray: no `Koaxia TTS.exe` and no Python left in Task Manager. A WoW line uses the backup voice.
