@@ -296,8 +296,9 @@ The desk scene and `kafka_download_hero.jpg` are not used.
 - It comes at most once in 30 minutes, so going round the tabs shows the same scene again, and never while she speaks.
 - Which scene is up, and since when, is kept on the PC (`koaxia-scene` in the page's storage). The first one is the
   penthouse. Only the art of the scene that is shown is loaded.
-- In the penthouse she stands with her back to us in a black evening dress, her coat slipped to her elbows. A small ring
-  goes round her raised wrist, one across her back, and one round her hips, under the hanging arm.
+- In the penthouse (`window-voice-penthouse.webp`) she stands with her back to us in a black evening dress, her coat
+  slipped to her elbows. A small ring goes round her raised wrist, one across her back, and one round her hips, under
+  the hanging arm.
 
 ### Layers, back to front
 
