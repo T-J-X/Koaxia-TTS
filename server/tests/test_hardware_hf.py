@@ -391,6 +391,26 @@ def test_is_hf_complete_rejects_partial_multishard_and_in_flight(tmp_path):
     assert is_hf_complete(d_idx) is False
 
 
+def test_a_failed_download_is_only_on_the_card_of_its_own_model(supervisors):
+    """/models has the error at the model the download was for. A model that nobody asked for does not say that its
+    download failed, with the other one's reason and size, and neither does any when one from the search failed."""
+    hf = FakeHF(lambda path: (404, b"{}"))
+    sup = supervisors(models=True, hf_endpoint=hf.endpoint, disk_free=500 * 1024 ** 3, fake_worker="pass",
+                      start_worker=False)
+
+    def failed():
+        return [m["id"] for m in sup.get("/models")[1]["models"] if m["download_error"]]
+
+    assert failed() == []
+    for model in ("qwen-0.6b", "luxtts"):
+        assert _post(sup.port, "/model", {"id": model})[0] == 202
+        assert "404" in _wait_download_done(sup.port)["error"]
+        assert failed() == [model]
+    assert _post(sup.port, "/hf/download", {"repo": "owner/not-there"})[0] == 502
+    assert "404" in _hf_status(sup.port)["error"]
+    assert failed() == []
+
+
 def test_hf_download_of_a_gated_repo_says_it_needs_a_login(supervisors):
     """A gated repository's details come without a login, with "gated": "manual" (or "auto"), and then
     every file answers 401. /hf/download must refuse at once with words the Models tab can show, not

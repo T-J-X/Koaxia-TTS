@@ -545,9 +545,9 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     course.began = true;
     // The app's logon task goes until step 6: whether it was there is kept meanwhile
     e(steps::save_start_with_windows(!no_task))?;
-    // (asked while the environment that says so is still there)
-    let their_python = ours::their_python_comes(&dir, earlier);
     let task_dirs = e(steps::take_over(install_dir, earlier))?;
+    // (an earlier folder that became this one whole may have brought one; asked while the environment that tells is there)
+    let their_python = ours::their_python(&dir);
     // Locked, and held where it is until the install ends, before anything in it is deleted
     let (protected, _pin) = e(steps::protect_install_folder(install_dir))?;
     e(steps::mark_unfinished(&dir, version_text.as_deref()))?;
@@ -712,11 +712,19 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         e(sys::remove_tree(&venv))?;
     }
     if o.skip_python && !venv_python.is_file() {
+        let stayed = earlier
+            .iter()
+            .find(|from| Path::new(from).join(r"venv\Scripts\python.exe").is_file());
         return Err(Stopped {
             code: EXIT_FAILED,
-            why: format!(
-                "the Python environment in {install_dir} is gone, and a fast update brings none. Get the full kit, in PowerShell: $env:KAFKA_FULL_KIT = '1'; {ONE_LINER}"
-            ),
+            why: match stayed {
+                Some(from) => format!(
+                    "the Python environment could not move out of {from}: something in it is in use. Restart the PC, then update again"
+                ),
+                None => format!(
+                    "the Python environment in {install_dir} is gone, and a fast update brings none. Get the full kit, in PowerShell: $env:KAFKA_FULL_KIT = '1'; {ONE_LINER}"
+                ),
+            },
         });
     }
     if !o.skip_python {

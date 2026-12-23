@@ -17,7 +17,7 @@
   },
   "offline": {
    "health": null,
-   "status": {"cache_hits": 0, "colour": "red", "greeting": "Hi there, the TTS server is not running yet. Click Start at the bottom left, or wait a moment for it to warm up.", "online": false, "piper_lines": "0", "qwen_lines": "0", "server_button": "Start", "speaker": {"colour": "red", "engine": "Backup voice"}, "state": "offline", "state_line": "TTS server offline (port 41729)", "stats_line": "Qwen 0  ·  Piper 0", "tray_tip": "TTS server offline"}
+   "status": {"cache_hits": 0, "colour": "red", "greeting": "Hi there, the TTS server is not running yet. Click Start server at the top, or wait a moment for it to warm up.", "online": false, "piper_lines": "0", "qwen_lines": "0", "server_button": "Start", "speaker": {"colour": "red", "engine": "Backup voice"}, "state": "offline", "state_line": "TTS server offline (port 41729)", "stats_line": "Qwen 0  ·  Piper 0", "tray_tip": "TTS server offline"}
   }
  }
 }

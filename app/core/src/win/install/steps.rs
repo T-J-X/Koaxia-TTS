@@ -1092,7 +1092,7 @@ fn move_item(item: &Path, target: &Path) -> bool {
             std::fs::create_dir_all(parent)?;
         }
         if same_drive(item, target) {
-            return std::fs::rename(item, target);
+            return sys::patiently(|| std::fs::rename(item, target)); // (an antivirus may look at a file in it)
         }
         if item_linked(item) {
             return Err(io::Error::other(
@@ -1478,6 +1478,11 @@ fn move_items(from: &Path, to: &Path, trusted: bool, kits: bool) -> io::Result<M
     let warn = |item: &Path, why: &str| console::warn(&format!("not moving {}: {why}", item.display()));
     let (src, dst) = (from.display().to_string(), to.display().to_string());
     let their_python = ours::their_python(from);
+    // An environment that comes along finds the kit's Python beside it: another program's by that name gives way
+    if trusted && ours::own_python(from) && ours::their_python(to) && !there(&to.join("venv")) {
+        let why = "it may be another program's, and the kit's goes there";
+        set_aside(&to.join("python"), to, why)?;
+    }
     // Beside another program's things its models may be in models\ too, and its own piper\ and server\ be here: only what has a
     // name of the kit's goes along, and a model named as the installer names one. The rest stays, and is named
     let mut beside_server = ours::extras_inside(from, "server", &sys::is_link);
@@ -1570,7 +1575,15 @@ fn move_items(from: &Path, to: &Path, trusted: bool, kits: bool) -> io::Result<M
                 }
             } else if many || !kept.contains(&rel) {
                 now.not_moved.extend(lost(&item, &target));
+            } else if rel == "python" {
+                // The environment goes on with the new folder's. This one goes now: nothing else says whose it is
+                venv_moved(from, &src, &dst);
+                let _ = sys::remove_user_tree(&item);
             }
+            continue;
+        }
+        if rel == "venv" && ours::own_python(from) && there(&from.join("python")) {
+            now.not_moved.push(item); // (its Python could not move: without it, it would be thrown away)
             continue;
         }
         if !move_item(&item, &target) {
@@ -2007,16 +2020,23 @@ mod tests {
             file.write_all(&block).unwrap();
         }
         drop(file);
-        // Too fast for that once: again
-        let ended = (0..5).any(|_| {
+        let whole =
+            || std::fs::read(from.join(weights)).unwrap() == std::fs::read(to.join(weights)).unwrap_or_default();
+        // This test's own robocopy: another test may have one at the same time
+        let target = to.display().to_string();
+        let mine = |p: &process::ProcessEntry| {
+            p.name.eq_ignore_ascii_case("robocopy.exe")
+                && process::command_line(p.pid).is_some_and(|line| line.contains(&target))
+        };
+        // Too fast for that once, or ended only after its last byte (then the copy is whole, and counts): again
+        let ended_part_way = (0..5).any(|_| {
             let _ = std::fs::remove_dir_all(&to);
             let done = AtomicBool::new(false);
             std::thread::scope(|s| {
                 let ender = s.spawn(|| {
                     while !done.load(Ordering::Relaxed) {
                         let copying = to.join(weights).exists();
-                        let robocopy = |p: &process::ProcessEntry| p.name.eq_ignore_ascii_case("robocopy.exe");
-                        if copying && let Some(p) = process::list().into_iter().find(robocopy) {
+                        if copying && let Some(p) = process::list().into_iter().find(mine) {
                             return process::terminate(p.pid);
                         }
                     }
@@ -2025,17 +2045,14 @@ mod tests {
                 let said = copy_whole(&from, &to);
                 done.store(true, Ordering::Relaxed);
                 let ended = ender.join().unwrap();
-                assert!(
-                    !ended || said.is_err(),
-                    "robocopy was ended, and its copy counts as whole"
-                );
-                ended
+                assert!(said.is_err() || whole(), "a copy that is not whole counts as whole");
+                ended && said.is_err()
             })
         });
-        assert!(ended, "robocopy was never ended part way");
+        assert!(ended_part_way, "robocopy was never ended part way");
         let _ = std::fs::remove_dir_all(&to);
         copy_whole(&from, &to).unwrap();
-        assert!(std::fs::read(from.join(weights)).unwrap() == std::fs::read(to.join(weights)).unwrap());
+        assert!(whole());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -2210,6 +2227,54 @@ mod tests {
         remove_kit_code(&dir.display().to_string(), &[]).unwrap();
         assert_eq!(names_in(&dir).collect::<Vec<_>>(), [ours::SET_ASIDE]);
         assert_eq!(text(dir.join(ours::SET_ASIDE).join("models")), "models");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The environment that moves in must not end up with another program's Python, nor that one be taken for the kit's.
+    #[test]
+    fn another_programs_python_in_the_new_folder_gives_way_to_the_kits() {
+        let root = scratch("their-python");
+        let (old, new) = (root.join("old"), root.join("new"));
+        let their = r"python\python.exe";
+        an_install(&old);
+        for (file, says) in [
+            ("Another.exe", "theirs"),
+            (their, "theirs"),
+            ("kit-version.txt", "the kit's"),
+        ] {
+            put(new.join(file), says);
+        }
+        let now = move_items(&old, &new, true, true).unwrap();
+        assert!(now.not_moved.is_empty(), "{now:?}");
+        assert_eq!(text(new.join(ours::SET_ASIDE).join(their)), "theirs");
+        assert_eq!(text(new.join(their)), "the kit's");
+        assert!(ours::own_python(&new) && !ours::their_python(&new));
+        // The new folder's own is kept, and the old one goes while its environment can still tell whose it is
+        an_install(&old);
+        put(old.join("Another.exe"), "theirs");
+        std::fs::remove_dir_all(new.join("venv")).unwrap();
+        std::fs::remove_file(new.join("Another.exe")).unwrap();
+        std::fs::remove_dir_all(new.join(ours::SET_ASIDE)).unwrap();
+        move_items(&old, &new, true, true).unwrap();
+        assert!(!old.join("python").exists() && !old.join("venv").exists() && ours::own_python(&new));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Without its Python the environment would be thrown away, and a fast update has no other.
+    #[test]
+    fn an_environment_stays_with_a_python_that_cannot_move() {
+        let root = scratch("python-in-use");
+        let (old, new) = (root.join("old"), root.join("new"));
+        an_install(&old);
+        std::fs::create_dir(&new).unwrap();
+        let in_use = sys::pin_dir(&old.join("python")).unwrap();
+        let now = move_items(&old, &new, true, true).unwrap();
+        assert_eq!(now.not_moved, [old.join("python"), old.join("venv")]);
+        assert!(ours::own_python(&old) && !new.join("venv").exists());
+        drop(in_use);
+        let now = move_items(&old, &new, true, true).unwrap();
+        assert!(now.not_moved.is_empty() && ours::own_python(&new), "{now:?}");
+        assert!(new.join(r"python\python.exe").is_file());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
