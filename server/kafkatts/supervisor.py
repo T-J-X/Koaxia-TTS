@@ -25,6 +25,7 @@ import json
 import select
 import logging
 import os
+import re
 import socket
 import struct
 import subprocess
@@ -48,6 +49,7 @@ from .backends import (
     default_idle_unload_minutes,
     save_voice_settings,
 )
+from .clauses import clause_splits, split_at
 from .guard import from_browser, health_for_page, refusal, refusal_to_log
 from .hardware import detect_hardware
 from .httpd import END, MAX_BODY, Server, Writer, frames, to_pcm16
@@ -112,6 +114,26 @@ def resample(samples: np.ndarray, rate_in: int, rate_out: int = SAMPLE_RATE) -> 
         return np.interp(x, np.arange(len(samples)), samples).astype(np.float32)
 
 
+# A line taken over from a model that gave no audio in time (FIRST_AUDIO_S) has about a second left before the bridge
+# gives up. Piper makes a whole sentence before any of it plays: 0.5 s for a full chat line on a free CPU, several
+# times that beside a busy game. So the first part of such a line is kept to this many characters.
+HURRY_CHARS = 90
+_SENTENCE_END = re.compile(r"[.!?…][\"')\]]*\s")
+_BEFORE_A_JOINER = re.compile(r"\s(?=(?:and|but|or|so|then|because|while|when|if|until|before|after|which|who|that)\s)", re.I)
+
+
+def in_a_hurry(text: str, most: int = HURRY_CHARS) -> list[str]:
+    """`text` as it is when its first sentence is short enough, else in two parts, the first at most `most` characters:
+    cut where a reader pauses (clauses.py), else before a word that joins two halves, else between two words."""
+    end = _SENTENCE_END.search(text)
+    if (end.start() if end else len(text)) < most:
+        return [text]
+    cut = max((i for i in clause_splits(text) if i <= most), default=0) \
+        or max((m.start() for m in _BEFORE_A_JOINER.finditer(text, most // 3, most)), default=0) \
+        or text.rfind(" ", 0, most)
+    return list(split_at(text, cut)) if cut > 0 else [text]
+
+
 class PiperFallback:
     """Kafka's Piper voice: loads in about half a second, runs on the CPU, many times real time."""
 
@@ -144,20 +166,22 @@ class PiperFallback:
             self.state, self.error = "error", f"{type(exc).__name__}: {exc}"
 
     def say(self, text: str, speed: float, write: Callable[[bytes], None],
-            alive: Optional[Callable[[], bool]] = None) -> int:
-        """Speaks cleaned text, a sentence at a time, as 24 kHz frames through `write`. Returns samples sent."""
+            alive: Optional[Callable[[], bool]] = None, hurry: bool = False) -> int:
+        """Speaks cleaned text, a sentence at a time, as 24 kHz frames through `write`. Returns samples sent.
+        `hurry`: the bridge has waited long already, so a long first sentence is said in two parts (`in_a_hurry`)."""
         voice = self.voice
         base = voice.config.length_scale or 1.0
         cfg = self.config_cls(length_scale=base / max(0.4, speed))
         sent = 0
         with self.lock:
-            for chunk in voice.synthesize(text, syn_config=cfg):
-                if alive is not None and not alive():
-                    raise Cancelled()
-                samples = resample(chunk.audio_float_array.astype(np.float32), chunk.sample_rate)
-                if len(samples):
-                    write(frames(to_pcm16(samples)))
-                    sent += len(samples)
+            for part in in_a_hurry(text) if hurry else [text]:
+                for chunk in voice.synthesize(part, syn_config=cfg):
+                    if alive is not None and not alive():
+                        raise Cancelled()
+                    samples = resample(chunk.audio_float_array.astype(np.float32), chunk.sample_rate)
+                    if len(samples):
+                        write(frames(to_pcm16(samples)))
+                        sent += len(samples)
         return sent
 
 
@@ -964,7 +988,8 @@ class SupervisorHandler(BaseHTTPRequestHandler):
         try:
             seconds = 0.0
             if clean:
-                seconds = sup.piper.say(clean, rate_to_speed(rate), writer.write, writer.alive) / SAMPLE_RATE
+                seconds = sup.piper.say(clean, rate_to_speed(rate), writer.write, writer.alive,
+                                        hurry=voice == "qwen") / SAMPLE_RATE
             # Counted before the end frame goes out: once the bridge has it, /health already names the line
             sup.said("piper", text)
             writer.write(END)

@@ -1079,8 +1079,11 @@ impl Supervisor {
             Said::Samples(0)
         } else {
             let w = &writer;
+            let speed = rate_to_speed(rate);
+            // From the model worker, which had it first and gave no audio: little of the bridge's wait is left
+            let hurry = voice == "qwen";
             self.piper
-                .say(&clean, rate_to_speed(rate), &mut |frame| w.write(frame), &|| w.alive())
+                .say(&clean, speed, hurry, &mut |frame| w.write(frame), &|| w.alive())
         };
         let shown = py_repr(&first_chars(&text, 80));
         match said {
@@ -1246,7 +1249,7 @@ mod tests {
         let t = Timings::default();
         let spawner = Arc::new(super::super::proc::Spawner::new().0);
         let worker = Worker::new(Vec::new(), None, None, None, t.clone(), log.clone(), spawner.clone());
-        let piper = Piper::new(None, String::new(), dir.clone(), None, log.clone(), spawner);
+        let piper = Piper::new(None, String::new(), dir.clone(), None, log.clone(), spawner, &t);
         let lexicon = LexiconFile::new(None, Box::new(|_| {}));
         let (consistency, seed) = (settings::DEFAULT_CONSISTENCY, settings::DEFAULT_SEED);
         Arc::new(Supervisor::new(

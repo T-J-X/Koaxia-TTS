@@ -203,6 +203,7 @@ fn run(args: &Args, python: &str) -> i32 {
         Some(log_path.with_file_name("piper_console.log")),
         log.clone(),
         spawner,
+        &t,
     ));
     let lex_log = log.clone();
     let lexicon = LexiconFile::new(

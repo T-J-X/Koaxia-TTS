@@ -289,6 +289,57 @@ def test_a_worker_with_no_audio_in_time_leaves_the_line_to_piper_before_the_brid
     wait_for(lambda: not pid_alive(first), 10, "the stuck worker to be ended")
 
 
+def test_a_long_line_taken_over_starts_with_a_short_part():
+    """Piper makes a whole sentence before any of it plays, and a line taken over has a second left (HURRY_CHARS)."""
+    from kafkatts.supervisor import HURRY_CHARS, in_a_hurry
+    pull = "so we pull the first pack to the left behind the pillar and wait for the patrol to walk past us"
+    rest = "then the hunter drops a trap on the healer because it will chain pull the room"
+    # A short line, and a long one whose first sentence is short, as they are
+    for text in ("Hello there.", f"Hello there. {pull} {rest}", "x" * 300):
+        assert in_a_hurry(text) == [text]
+    # At the last pause that fits; else before a word that joins two halves; else between two words
+    assert in_a_hurry(f"ok, {pull}, {rest}") == [f"ok, {pull}, {rest}"[:59], f"ok, {pull}, {rest}"[60:]]
+    assert in_a_hurry("Pull left, behind the pillar, " + rest + " " + pull)[0] == "Pull left, behind the pillar,"
+    assert in_a_hurry(f"{pull} {rest}") == [pull[:55], f"{pull} {rest}"[56:]]
+    assert pull[55:60] == " and "
+    plain = "the big blue dragon hit our tank very hard last night near its own lair " * 3
+    first, second = in_a_hurry(plain.strip())
+    assert first.endswith("the big blue") and len(first) <= HURRY_CHARS and f"{first} {second}" == plain.strip()
+
+
+@need_piper
+def test_piper_hurries_with_a_line_it_takes_over(supervisors):
+    """Its first audio comes after the first part, not after the whole sentence."""
+    line = ("so we pull the first pack to the left behind the pillar and wait for the patrol to walk past us and then the "
+            "hunter drops a trap on the healer while the mage sheeps the big one")
+    sup = supervisors(fake_worker="reset", piper=True, timings=TIMINGS)
+    wait_for(lambda: (health(sup.port) or {}).get("state") == "ready" and sup.piper_state == "ready", 30,
+             "the worker and Piper ready")
+    assert piper_parts(sup.port, line) == 2
+    # Piper's own line (no model has a voice yet): whole, as it reads best
+    sup = supervisors(worker=("--stub", "--stub-load-s", "600"), piper=True)
+    wait_for(lambda: sup.piper_state == "ready", 30, "Piper")
+    assert piper_parts(sup.port, line) == 1
+
+
+def piper_parts(port, text):
+    """In how many parts Piper makes a line. Each part goes out in half-second frames and ends with a shorter one."""
+    body = json.dumps({"text": text, "rate": 0}).encode()
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+    conn.request("POST", "/speak", body=body, headers={"Content-Type": "application/json"})
+    reply = conn.getresponse()
+    assert (reply.status, reply.getheader("X-Kafka-Voice")) == (200, "piper")
+    sizes = []
+    while True:
+        (size,) = struct.unpack("<I", reply.read(4))
+        if size == 0:
+            conn.close()
+            assert sum(sizes) > 24000 * 5, sizes
+            return sum(1 for n in sizes if n != max(sizes))
+        reply.read(size)
+        sizes.append(size // 2)
+
+
 LINE = "|cff00ff00brb|r, ty {rt8}"           # WoW markup and two lexicon rules (server/lexicon.txt)
 SAID = "be right back, thank you skull"     # what every voice is given
 

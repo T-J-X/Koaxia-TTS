@@ -11,9 +11,9 @@ stdout carries messages, each a little-endian u32 length and that many bytes:
   * then, for each line asked for, its PCM frames exactly as /speak sends them (a length and 16-bit samples),
     a zero length, and one JSON message: {"ok": true, "samples": n}, {"ok": false, "cancelled": true} or
     {"ok": false, "error": "..."}.
-stdin carries one JSON object a line: {"id": n, "text": "...", "speed": 1.0} asks for a line (text already
-cleaned by the supervisor), {"cancel": n} stops line n between sentences (the bridge hung up). The process ends
-when stdin closes.
+stdin carries one JSON object a line: {"id": n, "text": "...", "speed": 1.0, "hurry": false} asks for a line (text
+already cleaned by the supervisor; "hurry" when the bridge has waited long for it: PiperFallback.say), {"cancel": n}
+stops line n between sentences (the bridge hung up). The process ends when stdin closes.
 """
 
 from __future__ import annotations
@@ -73,7 +73,8 @@ def serve(piper: PiperFallback, inp, out) -> None:
         current["id"] = req.get("id")
         try:
             sent = piper.say(str(req.get("text") or ""), float(req.get("speed") or 1.0),
-                             lambda frame: out.write(frame), lambda: not cancelled.is_set())
+                             lambda frame: out.write(frame), lambda: not cancelled.is_set(),
+                             hurry=bool(req.get("hurry")))
             out.flush()
             message(out, b"")
             json_message(out, {"ok": True, "samples": sent})
