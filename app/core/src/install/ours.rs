@@ -164,8 +164,8 @@ pub fn kit_content(folder: &Path, rel: &str) -> bool {
     };
     let size = file.is_file().then_some(file.len());
     #[cfg(any(test, feature = "test-hooks"))]
-    if let Some(told) = stand_in::known(name, &path) {
-        return told;
+    if stand_in::known(name, &path) {
+        return true;
     }
     let mut sum = None;
     known.iter().any(|(kits, its)| {
@@ -185,22 +185,23 @@ fn sha256(path: &Path) -> Option<String> {
 mod stand_in {
     use std::path::Path;
 
-    /// `None`: ask the real sizes and sums. In the unit tests a file that says so is the kit's. The Windows checks name each in
+    /// Whether this is such a stand-in. In the unit tests a file that says so is one. The Windows checks name theirs in
     /// `KAFKA_APP_TEST_KIT_CONTENT` (`rel=size sha256;rel=size`), as they change `$KitContent` for the PowerShell installer.
-    pub fn known(rel: &str, path: &Path) -> Option<bool> {
+    pub fn known(rel: &str, path: &Path) -> bool {
         #[cfg(test)]
         if std::fs::read(path).is_ok_and(|said| said.starts_with(b"the kit's")) {
-            return Some(true);
+            return true;
         }
-        let table = std::env::var("KAFKA_APP_TEST_KIT_CONTENT").ok()?;
-        let said = table
+        let table = std::env::var("KAFKA_APP_TEST_KIT_CONTENT").unwrap_or_default();
+        let is = |said: &str| {
+            let (size, sum) = said.split_once(' ').unwrap_or((said, ""));
+            std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len().to_string() == size)
+                && (sum.is_empty() || super::sha256(path).is_some_and(|s| s.eq_ignore_ascii_case(sum)))
+        };
+        table
             .split(';')
             .filter_map(|row| row.split_once('='))
-            .find(|(name, _)| name.eq_ignore_ascii_case(rel))?
-            .1;
-        let (size, sum) = said.split_once(' ').unwrap_or((said, ""));
-        let there = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len().to_string() == size);
-        Some(there && (sum.is_empty() || super::sha256(path).is_some_and(|s| s.eq_ignore_ascii_case(sum))))
+            .any(|(name, said)| name.eq_ignore_ascii_case(rel) && is(said))
     }
 }
 
@@ -786,6 +787,63 @@ mod tests {
         write(&root, r"refs\kafka_ref_short.wav\x", "a folder");
         assert!(!kit_content(&root, r"refs\kafka_ref_short.wav"));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// `install/common.ps1` has the same names and contents: whoever changes one changes the other. The three patterns are ported
+    /// by hand ([`model_name`], [`kit_asset`], [`kit_left`]).
+    #[test]
+    fn the_installer_script_has_the_same_names_and_contents() {
+        let script = include_str!("../../../../install/common.ps1").replace("\r\n", "\n");
+        // What is quoted in a statement, which goes on while its lines are indented
+        let quoted = |name: &str| -> Vec<String> {
+            let from = script
+                .find(&format!("\n${name} = "))
+                .unwrap_or_else(|| panic!("no ${name}"));
+            let mut lines = script[from + 1..].lines();
+            let first = lines.next().into_iter();
+            let all = first.chain(lines.take_while(|line| line.starts_with(' ')));
+            let code: Vec<&str> = all.map(|line| line.split(" # ").next().unwrap_or_default()).collect();
+            code.join("\n")
+                .split('\'')
+                .skip(1)
+                .step_by(2)
+                .map(String::from)
+                .collect()
+        };
+        let same = |name: &str, mine: &[&str]| {
+            let mine: Vec<String> = mine.iter().map(|n| n.to_string()).collect();
+            assert_eq!(sorted(quoted(name)), sorted(mine), "${name}");
+        };
+        same("AppExeName", &[APP_EXE]);
+        same("LegacyAppExeNames", &LEGACY_APP_EXES);
+        same("KitFolderNames", &KIT_FOLDERS);
+        same("KitFileNames", &[&KIT_FILES[..], &KIT_TOOL_FILES[..]].concat());
+        same("KitServerNames", &KIT_SERVER);
+        same("KitServerKept", &SERVER_KEPT);
+        same("WindowsFileNames", &WINDOWS_FILES);
+        same("SetAsideName", &[SET_ASIDE]);
+        let mut kept = crate::install::folder::kept_items();
+        kept.retain(|name| *name != SET_ASIDE); // (by its variable there)
+        same("KitKeptItems", &kept);
+        let contents: Vec<String> = KIT_CONTENT
+            .iter()
+            .flat_map(|(name, known)| {
+                let known = known
+                    .iter()
+                    .map(|(size, sum)| format!("{size} {sum}").trim_end().to_string());
+                std::iter::once(name.to_string()).chain(known)
+            })
+            .collect();
+        assert_eq!(quoted("KitContent"), contents);
+        same("ModelNames", &[r"^(?!(models|datasets)--)[\w.-]+--[\w.-]+$"]);
+        same("KitLeftNames", &[r"^(kafka_sapi\.new\.dll|removed-\d+-\d+\.exe)$"]);
+        same(
+            "KitAssetNames",
+            &[concat!(
+                r"^((kafka|koaxia|tjx)_[^\\]+\.(png|jpg|ico|svg)|voice\\Kafka_[^\\]+\.wav|",
+                r"fonts\\((JetBrainsMono|Exo2|Sora|Geist|GeistMono)-[^\\]+\.(ttf|woff2)|OFL-[^\\]+\.txt))$"
+            )],
+        );
     }
 
     /// Against the voice files of this kit, as an install copies them.

@@ -127,6 +127,15 @@ function New-Model([string]$Dir) {
     Write-Stub (Join-Path $Dir "$model\speech_tokenizer\config.json") '{}'
     Write-Random (Join-Path $Dir "$model\model.safetensors") 9 1000000
 }
+# For the exe's test build: the clips, the Piper voice and the voice model in $Folder are a kit's, by their own size and SHA-256
+# (as $KitContent has the real ones, which count too)
+function Get-KitContent([string]$Folder) {
+    return (@(foreach ($rel in @($KitContent.Keys)) {
+        $large = $rel -like 'models\*'
+        $file = Get-Item -LiteralPath (Join-Path $Folder "$rel$(if ($large) { '\model.safetensors' })") -ErrorAction SilentlyContinue
+        if ($file) { "$rel=$($file.Length)$(if (-not $large) { " $((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash)" })" }
+    }) -join ';')
+}
 # What every kit has, full or fast: the program without the big things
 function New-Code([string]$Kit, [string]$Version, [switch]$RealServer) {
     New-Item -ItemType Directory -Force -Path (Join-Path $Kit 'app'), (Join-Path $Kit 'install'), (Join-Path $Kit 'bridge\dist'), (Join-Path $Kit 'server\kafkatts'), (Join-Path $Kit 'refs') | Out-Null

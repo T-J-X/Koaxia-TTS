@@ -512,7 +512,7 @@ try {
     foreach ($stuck in (Join-Path $chosen 'venv\pyvenv.cfg'), (Join-Path $openEngine 'engine.json')) {
         $inUse = [IO.File]::Open($stuck, 'Open', 'Read', 'Read')
         $threw = ''
-        try { Protect-InstallFolder $chosen 3>&1 6>&1 | ForEach-Object { $lockSaid.Add("$_") } } catch { $threw = "$_" } finally { $inUse.Dispose() }
+        try { Protect-InstallFolder $chosen 3>&1 | ForEach-Object { $lockSaid.Add("$_") } } catch { $threw = "$_" } finally { $inUse.Dispose() }
         Check "Protect-InstallFolder: stops when $(Split-Path $stuck -Leaf) is in use, the folder locked and the voice engine whole" (
             $threw -and (Test-AdminOnlyAcl $chosen) -and (Get-TreeText $openEngine) -eq $openBefore) $threw
     }
@@ -530,7 +530,7 @@ try {
     Check 'the end of the install says it is off' ((Get-AddedEnginesNote $chosen) -like 'kept but turned off: mine *') (Get-AddedEnginesNote $chosen)
     Check 'Protect-InstallFolder: code left there is gone, the lexicon stays' (-not (Test-Path -LiteralPath (Join-Path $chosen 'server\argparse.py')) -and
         -not (Test-Path -LiteralPath (Join-Path $chosen 'version.dll')) -and (Test-Path -LiteralPath (Join-Path $chosen 'server\lexicon.txt')))
-    $named = @($lockSaid | Where-Object { $_ -like "*moved *: it is not the kit's, *" })
+    $named = @($lockSaid | Where-Object { $_ -like "moved *: it is not the kit's, *" })
     $aside = @('version.dll', 'server\argparse.py' | ForEach-Object { Join-Path (Join-Path $chosen $SetAsideName) $_ })
     Check "Protect-InstallFolder: sets aside the code that is not the kit's, names it, and only that" ($named.Count -eq 2 -and
         @($aside | Where-Object { ($named -join '; ').Contains($_) -and [IO.File]::ReadAllText($_) -eq 'planted' }).Count -eq 2 -and -not (Test-Path -LiteralPath (Join-Path $chosen 'doctor.ps1'))) ($lockSaid -join '; ')
