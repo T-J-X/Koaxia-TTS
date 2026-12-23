@@ -69,6 +69,7 @@ $mock = $null
 
 # ---- Helpers --------------------------------------------------------------------------------------------------------
 . (Join-Path $PSScriptRoot 'kit_stand_in.ps1')
+. (Join-Path (Split-Path (Split-Path $PSScriptRoot)) 'app\shell\tests\windows.ps1')   # [KafkaWindows]
 # Every process of the kit's: its exe in any mode, and whatever runs from the install folder or for the app's window
 function Get-Ours {
     @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
@@ -276,7 +277,14 @@ try {
     Check 'the kit''s own window showed it, opened by the app, and no console' ($seen.Window -match '--watch (\w{16})' -and $seen.Installer -match "--window $($Matches[1])( |$)") "[$($seen.Window)] [$($seen.Installer)]"
     $where = Get-Content -LiteralPath (Join-Path $data 'install-progress.json') -Raw | ConvertFrom-Json
     Check 'the window was told how it ended' ($where.state -eq 'done' -and $where.step -eq 7 -and $where.fast) ($where | ConvertTo-Json -Compress)
-    Check 'the window closed by itself' (Wait-Until { @(Get-Exe '--setup --kit').Count -eq 0 } 60) (Format-Processes (Get-Exe '--setup --kit'))
+    # (a runner has no graphics card, so the voice test leaves a note: the window stays for the player to read it)
+    $watching = @(Get-Exe '--setup --kit')[0]
+    if (@($where.notes).Count) {
+        Start-Sleep -Seconds 8   # (one with nothing to read is gone after 4)
+        Check 'with something to read the window stays' ($watching -and [KafkaWindows]::Shown([uint32]$watching.ProcessId, 'Koaxia TTS Setup')) "$($where.notes)"
+        if ($watching) { [void][KafkaWindows]::Close([uint32]$watching.ProcessId, 'Koaxia TTS Setup') }
+    }
+    Check 'the window is gone: closed, or by itself with nothing to read' (Wait-Until { @(Get-Exe '--setup --kit').Count -eq 0 } 60) (Format-Processes (Get-Exe '--setup --kit'))
     Check 'and it had seen the end' ("$(Get-Content -LiteralPath $appLog -Tail 40 -ErrorAction SilentlyContinue)" -match 'the install is over: Done \(0\)') "$(Get-Content -LiteralPath $appLog -Tail 5 -ErrorAction SilentlyContinue)"
     Check 'the app that asked was closed, and one runs again' (Wait-Until { @(Get-App).Count -eq 1 -and @(Get-App)[0].ProcessId -ne $first } 60) (Format-Processes (Get-App))
     Test-Running 'after the app''s update' $since
