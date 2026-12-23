@@ -230,7 +230,7 @@ def test_a_link_in_the_new_folder_is_no_copy():
 def test_only_the_kits_own_folder_moves_in_one_go():
     """With a game's folder that has the kit in it, the game would move too."""
     move = function(COMMON, "Move-EarlierKitFolder")
-    kits = move.index("$kits = (Split-Path $src -Leaf) -in $DefaultInstallDirName, $LegacyInstallDirName -or -not @(Get-OthersInside $src).Count")
+    kits = move.index("$kits = (Split-Path $src -Leaf) -in $DefaultInstallDirName, $LegacyInstallDirName -or -not @(Get-OthersInside $src | Where-Object { $_ -ne $SetAsideName }).Count")
     assert kits < move.index("if ($kits -and -not $around -and") < move.index("[IO.Directory]::Move($src, $dst)")
     # and the old folder is never removed whole with the new one, or anything else, in it
     whole = move.index("Remove-KitTree $src")
@@ -244,13 +244,24 @@ def test_a_move_that_stops_is_picked_up_again():
     assert "@(Get-MovedFrom)" in function(COMMON, "Get-EarlierKitFolders")
     # forgotten only when nothing is left there to move, and not before the kit's own has gone from it
     assert move.index("if ($notMoved.Count) {") < move.index("Remove-KitParts $src") < move.index("Set-MovedFrom $src $false")
-    # the environment names its new place as soon as it is there
-    assert "if ($rel -eq 'venv') { & $venvMoved }" in move
+    # the environment names its new place, and its Python's, as soon as they are there
+    assert "if ($rel -eq 'python') { & $venvMoved $src } elseif ($rel -eq 'venv') { & $venvMoved $dst }" in move
+
+
+def test_another_programs_models_stay_with_it():
+    """In a folder with another program in it, models, piper, refs and server may hold that program's things too."""
+    move = function(COMMON, "Move-EarlierKitFolder")
+    assert "$KitKeptItems + @(if ($kits) { Get-ExtrasInside $src 'server' })" in move
+    link = move.index("if (-not $kits -and $rel -in 'models', 'piper', 'refs' -and (Test-LinkPath $item)) { $maybeTheirs += $item; continue }")
+    single = move.index("(-not $kits -or (Test-Path -LiteralPath $target -PathType Container))")
+    ours = move.index("-not $KitContent.ContainsKey(\"$rel\\$($one.Name)\") -and -not ($rel -eq 'models' -and $one.Name -match $ModelNames)")
+    assert link < single < ours < move.index("Move-KitItem $one.FullName $oneTarget") < move.index("Move-KitItem $item $target")
+    assert "Copy over what is yours:\" $maybeTheirs" in move
 
 
 def test_all_of_what_stays_behind_is_named_and_none_of_it_is_to_be_deleted():
     move = function(COMMON, "Move-EarlierKitFolder")
-    assert move.count("Write-Left ") == 3 and "before you delete it by hand" not in COMMON
+    assert move.count("Write-Left ") == 4 and "before you delete it by hand" not in COMMON
     said = function(COMMON, "Write-Left")
     assert "foreach ($name in $Names)" in said and "Join-Names" not in move
     assert "Delete that folder by hand" not in COMMON

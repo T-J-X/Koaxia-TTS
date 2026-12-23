@@ -3030,6 +3030,8 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
     #    following a link), or only the kit's own (Remove-KitParts) when something in it is not the kit's. When something of the
     #    player's could not move, or $To has another one by the same name, $From stays, but for its uninstaller. All that did not
     #    move is named, and the next install looks again (MovedFrom).
+    #  - Out of another program's folder: the same, but only what has a name of the kit's (or a model named as the installer names
+    #    one). Its models\, piper\ and server\ may hold that program's things too.
     # The venv's pyvenv.cfg then names the new folder, and the voice's COM class points at the bridge DLL there, so
     # WoW's voice keeps working even if the install stops before step 5.
     # A $From that others could change is locked first, as an install folder is (Protect-InstallFolder): its venv\, python\
@@ -3056,8 +3058,9 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
         Write-Left "leaving $($src), with the earlier Koaxia TTS in it: $Why.$(if ($mine.Count) { ' Copy over what you need of yours in it:' })" $mine
     }
     $venvMoved = {
-        # The venv names the folder it was made in, and the kit's Python it was made from
-        $venv = Join-Path $dst 'venv'
+        # The venv in $In names the folder it was made in, and the kit's Python it was made from
+        param([string]$In)
+        $venv = Join-Path $In 'venv'
         try { if (Update-MovedVenv $venv $src $dst) { Write-Host "  the Python environment now names $dst (it is kept, not made again)" } } catch {
             Write-Warning "could not update $(Join-Path $venv 'pyvenv.cfg') ($($_.Exception.Message)): the Python environment may be made again"
         }
@@ -3085,7 +3088,7 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
         }
         Write-Host "  moving the earlier install $src to $dst (voice models, voice engines added by hand, Python and lexicon kept)"
         $whole = $false
-        $kits = (Split-Path $src -Leaf) -in $DefaultInstallDirName, $LegacyInstallDirName -or -not @(Get-OthersInside $src).Count
+        $kits = (Split-Path $src -Leaf) -in $DefaultInstallDirName, $LegacyInstallDirName -or -not @(Get-OthersInside $src | Where-Object { $_ -ne $SetAsideName }).Count
         if ($kits -and -not $around -and -not (Test-Path -LiteralPath $dst) -and $trusted -and (Test-InProgramFiles $src) -and (Test-InProgramFiles $dst) -and
             ([IO.Path]::GetPathRoot($src) -ieq [IO.Path]::GetPathRoot($dst))) {
             $parent = Split-Path $dst -Parent
@@ -3095,7 +3098,7 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
             for ($try = 1; $try -le 5 -and -not $whole; $try++) {
                 try { [IO.Directory]::Move($src, $dst); $whole = $true } catch { $why = $_.Exception.Message; Start-Sleep -Seconds 1 }
             }
-            if ($whole) { Write-Host "  moved $src to $dst in one go"; & $venvMoved }
+            if ($whole) { Write-Host "  moved $src to $dst in one go"; & $venvMoved $dst }
             else { Write-Host "  $src cannot move in one go ($why): moving what is kept, one by one" }
         }
         $moved = @()
@@ -3113,7 +3116,10 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
             Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $dst
             Remove-OldUninstaller $src
             $theirPython = Test-TheirPython $src
-            foreach ($rel in $KitKeptItems + @(Get-ExtrasInside $src 'server')) {
+            # Beside another program's things (not $kits) its models may be in models\ too, and its own piper\ and server\ be here:
+            # only what has a name of the kit's goes along, and a model named as the installer names one. The rest stays, and is named
+            $maybeTheirs = @(if (-not $kits) { Get-ExtrasInside $src 'server' | ForEach-Object { Join-Path $src $_ } })
+            foreach ($rel in $KitKeptItems + @(if ($kits) { Get-ExtrasInside $src 'server' })) {
                 $item = Join-Path $src $rel
                 $target = Join-Path $dst $rel
                 if (-not (Test-Path -LiteralPath $item) -or ($rel -eq 'python' -and $theirPython)) { continue }
@@ -3128,12 +3134,17 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                     $notMoved += $item
                     continue
                 }
-                if ($rel -in 'models', 'piper', 'refs', $SetAsideName -and (Test-Path -LiteralPath $target -PathType Container) -and -not (Test-LinkPath $item)) {
+                if (-not $kits -and $rel -in 'models', 'piper', 'refs' -and (Test-LinkPath $item)) { $maybeTheirs += $item; continue }
+                if ($rel -in 'models', 'piper', 'refs', $SetAsideName -and (-not $kits -or (Test-Path -LiteralPath $target -PathType Container)) -and -not (Test-LinkPath $item)) {
                     # The new folder has its own: what that lacks moves, one by one. One that is in both, but not the same (or cut
                     # short, by a move that stopped), keeps the old folder; not a clip or Piper voice of the kit's
                     foreach ($one in @(Get-ChildItem -LiteralPath $item -Force -ErrorAction SilentlyContinue)) {
                         $oneTarget = Join-Path $target $one.Name
                         if ($WindowsFileNames -contains $one.Name -or ($rel -eq 'models' -and $one.Name -like '*.copying')) { continue }   # (half a copy)
+                        if (-not $kits -and $rel -ne $SetAsideName -and -not $KitContent.ContainsKey("$rel\$($one.Name)") -and -not ($rel -eq 'models' -and $one.Name -match $ModelNames)) {
+                            $maybeTheirs += $one.FullName
+                            continue
+                        }
                         if (Test-Path -LiteralPath $oneTarget) {
                             if ($rel -eq 'models') { Write-Host "  comparing the two copies of $($one.Name)" }
                             elseif (Test-KitContent $src "$rel\$($one.Name)") { continue }
@@ -3163,7 +3174,8 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                 }
                 if (-not (Move-KitItem $item $target -ResetAcl:$wasOpen)) { $notMoved += $item; continue }
                 $moved += $rel
-                if ($rel -eq 'venv') { & $venvMoved }
+                # (its Python moves before the venv does: a run that stops in between leaves a venv that still finds it)
+                if ($rel -eq 'python') { & $venvMoved $src } elseif ($rel -eq 'venv') { & $venvMoved $dst }
             }
             $engines = Move-AddedEngines -From $src -To $dst -Trusted $trusted
             $moved += $engines.Moved
@@ -3173,6 +3185,7 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
             if ($notMoved.Count) {
                 $script:EarlierLeft += $src
                 Write-Left "$src stays, because these could not move, or $dst has others by the same name. Copy over what you need; the next install looks again:" $notMoved
+                if ($maybeTheirs.Count) { Write-Left "These stay there too, because they may be another program's. Copy over what is yours:" $maybeTheirs }
             } else {
                 $others = @(Get-OthersInside $src) + @(Get-ExtrasInside $src 'assets')
                 $done = $true

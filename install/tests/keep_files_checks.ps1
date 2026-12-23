@@ -350,13 +350,29 @@ try {
         (@(Get-ChildItem -LiteralPath $chosen -Force | ForEach-Object { $_.Name }) -join '|') -eq 'Koaxia TTS') (@(Get-ChildItem -LiteralPath $chosen -Force | ForEach-Object { $_.Name }) -join '|')
     Remove-KitTree $chosen
     Remove-KitTree $mixed
-    foreach ($rel in 'Game.exe', 'Data\maps.bin') { Write-Stub (Join-Path $mixed $rel) 'the game' }
+    # (it has models and a Piper of its own, in folders that have the names of the kit's)
+    $games = @('Game.exe', 'Data\maps.bin', 'models\llama-3\weights.bin', 'models\big.safetensors', 'piper\piper.exe', 'server\its.cfg')
+    foreach ($rel in $games) { Write-Stub (Join-Path $mixed $rel) 'the game' }
     New-Kit $mixed
     Add-Mine $mixed
+    Write-Stub (Join-Path $mixed 'refs\kafka_ref_clean.wav') 'my own voice'
+    Write-Stub (Join-Path $new 'models\My--Voice\model.safetensors') 'another by this name'
     Reset-Known $mixed
     Invoke-Move $mixed $new
-    Check "out of a game's folder: the kit and the player's things move, the game stays" ((@(Get-ChildItem -LiteralPath $mixed -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($mixed.Length + 1) } | Sort-Object) -join '|') -eq 'Data\maps.bin|Game.exe' -and
-        (Get-Text (Join-Path $new 'models\My--Voice\model.safetensors')) -eq 'my voice' -and $said -match "What no kit put there stays:\n(.*\n)*    Game\.exe" -and (Get-EarlierLeftNote).Contains($mixed)) (@(Get-ChildItem -LiteralPath $mixed -Force | ForEach-Object { $_.Name }) -join '|')
+    $unnamed = @('models\My--Voice\model.safetensors', 'models\llama-3', 'models\big.safetensors', 'piper\piper.exe', 'server\its.cfg', 'refs\mine.wav' | Where-Object { -not "$said`n".Contains("`n    $mixed\$_`n") })
+    Check "out of a game's folder, when something of the player's could not move: what may be the game's is named too" ($said -match 'stays, because these could not move' -and $said -match "may be another program's" -and $unnamed.Count -eq 0 -and @(Get-MovedFrom) -contains $mixed) ($unnamed -join '|')
+    Remove-KitTree (Join-Path $new 'models\My--Voice')
+    Reset-Known $new
+    Set-MovedFrom $mixed $true
+    Invoke-Move $mixed $new
+    $left = @(Get-ChildItem -LiteralPath $mixed -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($mixed.Length + 1) } | Sort-Object) -join '|'
+    $expected = @($games + 'refs\mine.wav' + 'server\lexicon - Copy.txt' | Sort-Object) -join '|'
+    Check "out of a game's folder: the game's own models and Piper stay with it, and what may be the player's" ($left -eq $expected -and @($games | Where-Object { (Get-Text (Join-Path $mixed $_)) -ne 'the game' }).Count -eq 0) $left
+    Check "and the kit, its models and what has their names moved" ((Get-Text (Join-Path $new 'models\My--Voice\model.safetensors')) -eq 'my voice' -and (Get-Text (Join-Path $new "$model\model.safetensors")) -like "the kit's*" -and
+        (Get-Text (Join-Path $new 'refs\kafka_ref_clean.wav')) -eq 'my own voice' -and (Get-Text (Join-Path $new 'piper\en_US-kafka-medium.onnx')) -like "the kit's*" -and (Get-Text (Join-Path $new 'server\lexicon.txt')) -match 'myne' -and
+        (Test-Path -LiteralPath (Join-Path $new 'server\engines\mine\engine.json')) -and @(Get-ChildItem -LiteralPath (Join-Path $new 'models') -Force).Count -eq 2) (@(Get-Contents $new) -join '|')
+    Check 'all of what stays is named, and the end of the install says where' ($said -match "What no kit put there stays:\n(.*\n)*    Game\.exe" -and $said -match '    models\\llama-3' -and $said -match '    piper\\piper\.exe' -and $said -match '    refs\\mine\.wav' -and
+        (Get-EarlierLeftNote).Contains($mixed) -and @(Get-MovedFrom).Count -eq 0) $said
     Remove-KitTree $new
     New-Kit $old
     Write-Stub (Join-Path $old 'my clips\one.wav') 'my clip'
@@ -388,6 +404,22 @@ try {
         -not (Test-Path -LiteralPath $from) -and @(Get-MovedFrom).Count -eq 0) $said
     Check 'what was set aside in the old folder came along, and is named where it is now' ((Get-Text (Join-Path $to 'set aside\server\lexicon - Copy.txt')) -eq "mine=myne`n" -and
         (Get-MovedAsideNote $to).Contains((Join-Path $to $SetAsideName)) -and (Test-Path -LiteralPath (Join-Path $to 'server\engines\mine\engine.json.off'))) (Get-MovedAsideNote $to)
+
+    # Between the kit's Python and the environment made from it: that names the new place already, so it is still a whole one
+    New-Kit $old
+    New-Item -ItemType Directory -Force -Path $new | Out-Null
+    Reset-Known $old
+    function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
+        if ((Split-Path $Item -Leaf) -eq 'venv') { throw 'closed' }
+        return (& $realMove $Item $Target -ResetAcl:$ResetAcl)
+    }
+    Invoke-Move $old $new
+    Set-Item function:Move-KitItem $realMove
+    $home_ = Get-VenvHome (Join-Path $old 'venv')
+    Check "a move that stopped after the kit's Python: the environment, still in the old folder, finds it" ($home_ -ieq (Join-Path $new 'python') -and (Test-Path -LiteralPath (Join-Path $home_ 'python.exe')) -and -not (Test-Path -LiteralPath (Join-Path $old 'python'))) $home_
+    Invoke-Move $old $new
+    Check 'and it moves with the next one' ((Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and (Test-Path -LiteralPath (Join-Path $new 'venv\.kafka-ok')) -and -not (Test-Path -LiteralPath $old)) $said
+    Remove-KitTree $new
 
     # ---- An old folder that others can change, with other programs' folders in it: it cannot be locked -------------------
     Remove-KitTree $to
