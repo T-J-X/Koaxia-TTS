@@ -192,6 +192,10 @@ try {
         # The Rust installer also refuses a custom folder under one a user who is not an administrator could rename
         # (a deferred item of PR #57): the test's own root is made admin-only, as a drive's own folder would be.
         Set-Acl -LiteralPath $root -AclObject (New-AdminOnlyAcl)
+    } else {
+        # As kits since 0.13.0 leave a folder of the player's choosing, and Program Files is: the clean reinstall locks one that
+        # is not before it removes anything (elevated_checks.ps1), and refuses one with links in it
+        [void][IO.Directory]::CreateDirectory($dir, (New-AdminOnlyAcl))
     }
     New-Item -ItemType Directory -Force -Path $dir, $kit, (Split-Path $oldApp), $data | Out-Null
     New-Venv 'kit-v0.12.2 (fe8886b)'

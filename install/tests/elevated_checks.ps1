@@ -188,23 +188,45 @@ try {
     # Windows lets a running program's file be renamed, unless someone holds it without sharing that
     try { $code = Invoke-SignedSetup $microsoft 'Microsoft Corporation' "/d /c ren `"$microsoft`" swapped.exe && exit 3 || exit 7"; $why = '' } catch { $code = $null; $why = "$_" }
     Check 'Invoke-SignedSetup: a setup by its publisher runs, held in place, and returns its exit code' ($code -eq 7 -and (Test-Path -LiteralPath $microsoft)) "exit $code (3: it was not held) $why"
-    # A certificate in Microsoft's name whose maker is on no list of this PC's (Windows said Valid a moment ago, when it was)
-    $made = @()
+    # Certificates in Microsoft's name, as Get-PublisherProblem meets them after Windows has said Valid. A root of this check's own
+    # goes into the PC's list for a moment
+    function New-CheckCertificate([string]$Name, $Maker, [int]$Days = 2) {
+        # $Maker: $null for one that vouches for itself, else the certificate that signs it (all with the same key id)
+        $key = [Security.Cryptography.RSA]::Create(2048)
+        $request = New-Object Security.Cryptography.X509Certificates.CertificateRequest("CN=$Name, O=Microsoft Corporation", $key, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+        $request.CertificateExtensions.Add((New-Object Security.Cryptography.X509Certificates.X509BasicConstraintsExtension([bool](-not $Maker), $false, 0, $true)))
+        $from = [DateTimeOffset]::UtcNow.AddDays(-20); $to = [DateTimeOffset]::UtcNow.AddDays($(if ($Maker) { $Days } else { $Days + 1 }))
+        if (-not $Maker) {
+            $request.CertificateExtensions.Add((New-Object Security.Cryptography.X509Certificates.X509SubjectKeyIdentifierExtension('0102030405060708090A0B0C0D0E0F1011121314', $false)))
+            return $request.CreateSelfSigned($from, $to)
+        }
+        return $request.Create($Maker, $from, $to, [byte[]](1, 2, 3, 4, 5, 6, 7, 8))
+    }
+    $pcRoot = New-CheckCertificate 'Kafka check root' $null
+    $copyOfRoot = New-CheckCertificate 'Kafka check root' $null   # the same name and key id, another key
+    $stranger = New-CheckCertificate 'Kafka check stranger' $null
+    $roots = New-Object Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine')
+    $roots.Open('ReadWrite')
     try {
-        $maker = New-SelfSignedCertificate -Subject 'CN=Kafka check maker, O=Microsoft Corporation' -CertStoreLocation 'Cert:\LocalMachine\My' -KeyUsage CertSign -TextExtension @('2.5.29.19={text}CA=true')
-        $made += $maker.Thumbprint
-        $leaf = New-SelfSignedCertificate -Subject 'CN=Kafka check, O=Microsoft Corporation' -Signer $maker -Type CodeSigningCert -CertStoreLocation 'Cert:\LocalMachine\My'
-        $made += $leaf.Thumbprint
-        foreach ($store in 'LocalMachine\My', 'LocalMachine\CA', 'LocalMachine\Root', 'CurrentUser\CA') { Remove-Item -LiteralPath "Cert:\$store\$($maker.Thumbprint)" -Force -ErrorAction SilentlyContinue }
-        foreach ($signer in @('whose maker is not known here', $leaf), @('that vouches for itself', $maker)) {
-            $script:signerNow = $signer[1]
-            function Get-AuthenticodeSignature { param($LiteralPath) [pscustomobject]@{ Status = 'Valid'; SignerCertificate = $script:signerNow } }
+        $roots.Add((New-Object Security.Cryptography.X509Certificates.X509Certificate2(, $pcRoot.RawData)))
+        function Get-AuthenticodeSignature { param($LiteralPath) [pscustomobject]@{ Status = 'Valid'; SignerCertificate = $script:signerNow } }
+        foreach ($case in @('made by a root of the PC passes', (New-CheckCertificate 'Kafka check' $pcRoot), $true), @('of the same kind that has expired since passes', (New-CheckCertificate 'Kafka check' $pcRoot -2), $true),
+                          @("made by a copy of that root's name is refused", (New-CheckCertificate 'Kafka check' $copyOfRoot), $false), @('whose maker is not known here is refused', (New-CheckCertificate 'Kafka check' $stranger), $false),
+                          @('that vouches for itself is refused', $stranger, $false)) {
+            $script:signerNow = $case[1]
             $why = Get-PublisherProblem $unsigned 'Microsoft Corporation'
-            Check "Get-PublisherProblem: a certificate $($signer[0]) is refused" ($why -like '*not under a certificate this PC trusts*') $why
+            $plain = New-Object Security.Cryptography.X509Certificates.X509Chain
+            $plain.ChainPolicy.RevocationMode = 'NoCheck'
+            [void]$plain.Build($case[1])
+            $ends = @($plain.ChainElements | ForEach-Object { $_.Certificate })[-1].Thumbprint -eq $pcRoot.Thumbprint
+            Check "Get-PublisherProblem: a certificate $($case[0])" ($(if ($case[2]) { $why -eq '' } else { $why -like '*not under a certificate this PC trusts*' })) (
+                "[$why] ends in the PC's root: $ends; $(@($plain.ChainStatus | ForEach-Object { $_.Status }) -join ', ')")
+            if ($case[0] -like '*copy*') { Write-Host "note: Windows lists the PC's root at the end of that chain: $ends ($(@($plain.ChainStatus | ForEach-Object { $_.Status }) -join ', '))" }
         }
     } finally {
         Remove-Item function:Get-AuthenticodeSignature -ErrorAction SilentlyContinue
-        foreach ($thumb in $made) { foreach ($store in 'LocalMachine\My', 'LocalMachine\CA', 'CurrentUser\CA') { Remove-Item -LiteralPath "Cert:\$store\$thumb" -Force -ErrorAction SilentlyContinue } }
+        foreach ($c in @($roots.Certificates | Where-Object { $_.Thumbprint -eq $pcRoot.Thumbprint })) { $roots.Remove($c) }
+        $roots.Close()
     }
     # A kit in a folder that a junction leads to (Users moved to another drive): its setup is copied, then checked
     $moved = Join-Path $base 'moved'
@@ -357,6 +379,9 @@ public static extern bool SetFileSecurityW(string path, uint information, IntPtr
         Set-AdminOwner $pfKit
         Set-AdminOwner $pfGame
         $asWindows = (Test-OnlyAdminsChange $pfKit) -and (Protect-InstallFolder $pfKit) -eq '' -and (Test-Path -LiteralPath (Join-Path $pfKit 'venv'))
+        Invoke-Quiet { & $icacls $pfKit /grant '*S-1-5-32-545:(OI)(CI)(IO)M' /Q } | Out-Null
+        Check 'Test-OnlyAdminsChange: an entry for the files and folders in it counts too' ($asWindows -and -not (Test-OnlyAdminsChange $pfKit) -and (Test-LockedPath $pfKit))
+        Invoke-Quiet { & $icacls $pfKit /remove:g '*S-1-5-32-545' /Q } | Out-Null
         foreach ($d in $pfKit, $pfGame) { Invoke-Quiet { & $icacls $d /grant '*S-1-5-32-545:(OI)(CI)M' /Q } | Out-Null }
         $problem = Get-InstallFolderProblem $pfKit
         $wasOpen = -not (Test-OnlyAdminsChange $pfKit)
@@ -369,6 +394,17 @@ public static extern bool SetFileSecurityW(string path, uint information, IntPtr
         $got = Protect-InstallFolder $inside
         Check "Get-InstallFolderProblem: a game's folder that is open to users is refused, a new one in it is made and locked" ($why -like 'has other things in it*' -and -not $problem -and $got -eq 'made' -and
             (Test-AdminOnlyAcl $inside)) "[$why] [$problem] [$got]"
+        # The clean reinstall of a folder that others could change: locked before anything in it is removed by its path
+        $openInst = Join-Path $env:SystemDrive "\kafka_open_install_$PID"
+        foreach ($f in 'kit-version.txt', 'server\kafka_server.py', 'server\old\code.py', 'install\install.ps1', 'install\common.ps1') { Write-Stub (Join-Path $openInst $f) 'x' }
+        $wasOpen = -not (Test-OnlyAdminsChange $openInst)
+        $realClean = ${function:Remove-KitCode}
+        $script:lockedFirst = $null
+        function Remove-KitCode([string]$InstallDir) { $script:lockedFirst = (Test-OnlyAdminsChange $InstallDir) -and (Test-Path -LiteralPath (Join-Path $InstallDir 'install\install.ps1')); & $realClean $InstallDir }
+        try { [void](Remove-EarlierKits -InstallDir $openInst -User "$env:USERDOMAIN\$env:USERNAME"); $why = '' } catch { $why = "$_" } finally { Set-Item -Path function:Remove-KitCode -Value $realClean }
+        Check 'Remove-EarlierKits: the install folder is locked before anything in it is removed' ($wasOpen -and $script:lockedFirst -and -not $why -and -not (Test-Path -LiteralPath (Join-Path $openInst 'install')) -and
+            -not (Test-Path -LiteralPath (Join-Path $openInst 'server\old'))) "was open: $wasOpen, locked first: $script:lockedFirst $why"
+        Remove-Item -LiteralPath $openInst -Recurse -Force -ErrorAction SilentlyContinue
     } finally { Remove-Item -LiteralPath $pfKit, $pfGame -Recurse -Force -ErrorAction SilentlyContinue }
     # What moves out of a folder users can change is administrators' afterwards, and so are its permissions
     $openFolder = Join-Path $env:SystemDrive "\kafka_open_$PID"

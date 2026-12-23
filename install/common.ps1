@@ -575,9 +575,12 @@ function Get-PublisherProblem([string]$File, [string]$Publisher) {
             $chain.ChainPolicy.ExtraStore.AddRange($inFile)
         } catch { }
         $chain.ChainPolicy.RevocationMode = [Security.Cryptography.X509Certificates.X509RevocationMode]::NoCheck
-        [void]$chain.Build($sig.SignerCertificate)
+        # (a certificate that has expired since it signed is fine: Valid above says that it was good then)
+        $chain.ChainPolicy.VerificationFlags = 'IgnoreNotTimeValid, IgnoreNotTimeNested, IgnoreCtlNotTimeValid'
+        # Build is false when a signature in the chain is wrong: a certificate can carry the name of one of the PC's roots
+        $whole = $chain.Build($sig.SignerCertificate)
         $last = @($chain.ChainElements | ForEach-Object { $_.Certificate })[-1]
-        foreach ($store in 'Root', 'AuthRoot') { if (Test-Path -LiteralPath "Cert:\LocalMachine\$store\$($last.Thumbprint)") { return '' } }
+        foreach ($store in 'Root', 'AuthRoot') { if ($whole -and (Test-Path -LiteralPath "Cert:\LocalMachine\$store\$($last.Thumbprint)")) { return '' } }
         return "is signed in the name of $Publisher, but not under a certificate this PC trusts for every account ($($last.Subject))"
     } finally { $chain.Reset() }
 }
@@ -1809,7 +1812,7 @@ function Test-ProgramFilesLocked([string]$Full) {
     if (-not (Test-InProgramFiles $Full)) { return $false }
     $there = $Full
     while ($there -and -not (Test-Path -LiteralPath $there)) { $there = Split-Path $there -Parent }
-    return [bool]($there -and (Test-LockedPath $there))
+    return [bool]($there -and (Test-LockedPath $there -Inside))
 }
 
 function Test-OnlyAdminsChange([string]$Full) {
@@ -1875,14 +1878,16 @@ function Test-AdminOnlyAcl([string]$Path) {
     return $true
 }
 
-function Test-LockedPath([string]$Path) {
+function Test-LockedPath([string]$Path, [switch]$Inside) {
     # True when only administrators, SYSTEM and TrustedInstaller own $Path and may change it, however it got its
     # permissions (Program Files' are inherited). The account running the installer does not count: elevated, it is the
-    # player's, whose other programs are not elevated. An inherit-only entry says nothing about $Path itself.
+    # player's, whose other programs are not elevated. An inherit-only entry says nothing about $Path itself, but with
+    # $Inside about what is made in it (not CREATOR OWNER's, which Program Files has: an administrator makes it there).
     try { $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop } catch { return $false }
     if ($TrustedSids -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -or -not (Test-PlainAcl $acl)) { return $false }
     foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
-        if ($rule.AccessControlType -ne 'Allow' -or ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) { continue }
+        if ($rule.AccessControlType -ne 'Allow') { continue }
+        if (($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and (-not $Inside -or $rule.IdentityReference.Value -eq 'S-1-3-0')) { continue }
         if (([int]$rule.FileSystemRights -band $ChangeRights) -and $TrustedSids -notcontains $rule.IdentityReference.Value) { return $false }
     }
     return $true
@@ -1995,7 +2000,11 @@ function Protect-InstallFolder([string]$Folder) {
         # Made by someone else in the meantime (CreateDirectory then leaves it as it is), or a link: refused
         if (-not (Test-AdminOwned $full) -or -not (Test-NoReparsePoint $full)) { throw "$full was made by another account while the installer ran: choose a new folder" }
         # (a value left for an earlier folder by this name says nothing about this one)
-        if (Test-AdminOnlyAcl $full) { Clear-LockUnfinished $full; return 'made' }
+        if (Test-AdminOnlyAcl $full) {
+            Clear-LockUnfinished $full
+            Write-Host "  made $full with Program Files' permissions (administrators change it, users read and run it)"
+            return 'made'
+        }
     }
     if ((Test-AdminOnlyAcl $full) -and -not (Test-LockUnfinished $full)) { return 'already' }
     Confirm-Key $SettingsKey
@@ -2033,6 +2042,7 @@ function Protect-InstallFolder([string]$Folder) {
                        "engine.json.off in it to engine.json (as administrator), then restart the TTS server.")
     }
     Clear-LockUnfinished $full
+    Write-Host "  $full now has Program Files' permissions (administrators change it, users read and run it). Others could change it before, so a Python environment in it is made again"
     return 'changed'
 }
 
@@ -2205,7 +2215,12 @@ function Remove-KitCode([string]$InstallDir) {
         if (-not (Test-NoReparsePoint $path)) { Write-Warning "leaving $($path): it is a link to another folder"; continue }
         $marks = @($ours[$dir] | Where-Object { Test-Path -LiteralPath (Join-Path $path $_) -PathType Leaf })
         if ($dir -eq 'venv' -and -not ($kitHere -or (Test-Path -LiteralPath (Join-Path $path '.kafka-ok')))) { $marks = @() }
-        if ($marks.Count -eq 0) { Write-Warning "leaving $($path): it does not look like the kit's"; continue }
+        if ($marks.Count -eq 0) {
+            # (not of a server\ with only what stays in it: Protect-InstallFolder has cleared it already)
+            $other = @(Get-ChildItem -LiteralPath $path -Force -ErrorAction SilentlyContinue | Where-Object { $dir -ne 'server' -or $_.Name -notin 'lexicon.txt', 'lexicon.default.txt', 'engines' })
+            if ($other.Count) { Write-Warning "leaving $($path): it does not look like the kit's" }
+            continue
+        }
         if ($dir -eq 'venv' -and (Test-KeptVenv $path)) { Write-Host '  keeping the Python environment (complete; nothing runs from it now)'; continue }
         if ($dir -eq 'server') {
             foreach ($child in @(Get-ChildItem -LiteralPath $path -Force -ErrorAction SilentlyContinue)) {
@@ -2424,8 +2439,9 @@ function Move-AddedEngines([string]$From, [string]$To, [bool]$Trusted) {
     # The voice engines added by hand in an earlier install folder ($From) into this install's ($To), one by one, each
     # with everything in it. One that cannot move stays whole where it is, and so does $From: when $To has one of the same
     # name (neither replaces the other), when it is in use, and when it is or holds a link and would have to be copied to
-    # another drive. When users could change $From (not $Trusted) none is touched: an engine's code runs with the TTS
-    # server, so the player looks at it and copies it over. Returns what moved and the paths of what did not.
+    # another drive. When users can change $From (not $Trusted: on a drive without permissions) none is touched: an engine's
+    # code runs with the TTS server, so the player looks at it and copies it over. Returns what moved and the paths of what
+    # did not.
     $result = [pscustomobject]@{ Moved = @(); NotMoved = @() }
     $old = Join-Path $From 'server\engines'
     $new = Join-Path $To 'server\engines'
@@ -2466,6 +2482,7 @@ function Copy-EngineToDrive([string]$Item, [string]$Target, [string]$Part) {
     # and only then removed from the old one. So it is never half in each, and a copy that fails leaves the old one whole.
     $copy = Join-Path $Part (Split-Path $Item -Leaf)
     try {
+        Remove-KitTree $Part   # of a run that stopped
         New-Item -ItemType Directory -Force -Path $Part, (Split-Path $Target) | Out-Null
         if (Test-Path -LiteralPath $Item -PathType Container) {
             $robocopy = Join-Path $env:SystemRoot 'System32\robocopy.exe'
@@ -2488,8 +2505,8 @@ function Copy-EngineToDrive([string]$Item, [string]$Target, [string]$Part) {
 
 function Write-EnginesOldPathNote([string]$From, [string]$To) {
     # An engine.json may give a full path into the folder that moved (its weights): said, never changed
-    foreach ($engine in @(Get-AddedEngines $To | Where-Object { $_.On })) {
-        $manifest = Join-Path $To "server\engines\$($engine.Name)\engine.json"
+    foreach ($engine in @(Get-AddedEngines $To | Where-Object { $_.On -or $_.Off })) {
+        $manifest = Join-Path $To "server\engines\$($engine.Name)\engine.json$(if ($engine.Off) { '.off' })"
         $said = "$(Get-Content -LiteralPath $manifest -Raw -ErrorAction SilentlyContinue)".Replace('\\', '\').Replace('/', '\')
         if ($said.IndexOf("$From\", [StringComparison]::OrdinalIgnoreCase) -ge 0) {
             Write-Warning "the voice engine $($engine.Name) names the folder that moved: in $manifest, change $From to $To"
@@ -2507,8 +2524,11 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
     #    what is left of $From goes (Remove-KitTree, never following a link), unless something could not move or $From
     #    holds folders that are not the kit's.
     # The venv's pyvenv.cfg then names the new folder, and the voice's COM class points at the bridge DLL there, so
-    # WoW's voice keeps working even if the install stops before step 5. Code (venv\, python\) moves only from a
-    # folder users cannot change, and from any other folder nothing that is or holds a link moves (Test-KitItemLinked).
+    # WoW's voice keeps working even if the install stops before step 5.
+    # A $From that others could change is locked first, as an install folder is (Protect-InstallFolder): its venv\, python\
+    # and other code go, its voice engines are turned off, and nobody can put a link on the way while things move out by
+    # their path. One that cannot be locked stays whole. On a drive without permissions (exFAT) nothing can be locked, but no
+    # link can be made there either: code stays, and nothing that is or holds a link moves (Test-KitItemLinked).
     # Says what moved, and never throws: what cannot move stays, and the install carries on into $To (the models are
     # copied or downloaded again). $true when something moved.
     try {
@@ -2522,8 +2542,16 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
         if (-not (Test-NoReparsePoint $src)) { Write-Warning "leaving $($src): it is, or is inside, a link to another folder"; return $false }
         $problem = Get-InstallFolderProblem $dst
         if ($problem) { Write-Warning "leaving $($src): the new folder $dst $problem"; return $false }
-        # Nobody but administrators could change what runs from it
-        $trusted = Test-OnlyAdminsChange $src
+        $wasOpen = -not (Test-OnlyAdminsChange $src)
+        $trusted = -not $wasOpen
+        $format = try { (New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($src))).DriveFormat } catch { '' }
+        if ($wasOpen -and $format -in 'NTFS', 'ReFS') {
+            try { [void](Protect-InstallFolder $src); $trusted = $true } catch {
+                Write-Warning "leaving $($src): others could change it, and it could not be locked first ($($_.Exception.Message)). Copy what you need from it before you delete it by hand."
+                if (@(Get-AddedEngines $src).Count) { $script:EnginesLeft += (Join-Path $src 'server\engines') }
+                return $false
+            }
+        }
         Write-Host "  moving the earlier install $src to $dst (voice models, voice engines added by hand, Python and lexicon kept)"
         $whole = $false
         if (-not (Test-Path -LiteralPath $dst) -and $trusted -and (Test-InProgramFiles $src) -and (Test-InProgramFiles $dst) -and
@@ -2564,7 +2592,7 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                             $notMoved += $model.FullName
                             continue
                         }
-                        if (Move-KitItem $model.FullName $modelTarget -ResetAcl:(-not $trusted)) { $moved += "models\$($model.Name)" } else { $notMoved += $model.FullName }
+                        if (Move-KitItem $model.FullName $modelTarget -ResetAcl:$wasOpen) { $moved += "models\$($model.Name)" } else { $notMoved += $model.FullName }
                     }
                     continue
                 }
@@ -2581,7 +2609,7 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                     $notMoved += $item
                     continue
                 }
-                if (Move-KitItem $item $target -ResetAcl:(-not $trusted)) { $moved += $rel } else { $notMoved += $item }
+                if (Move-KitItem $item $target -ResetAcl:$wasOpen) { $moved += $rel } else { $notMoved += $item }
             }
             $engines = Move-AddedEngines -From $src -To $dst -Trusted $trusted
             $moved += $engines.Moved
@@ -2654,7 +2682,9 @@ function Remove-EarlierKits([string]$InstallDir, [string]$User, [string[]]$MoveF
     # anything in it is removed: the voice models, voice engines added by hand, the Python environment and lexicon
     # edits come along.
     foreach ($from in @($MoveFrom | Where-Object { $_ })) { [void](Move-EarlierKitFolder -From $from -To $InstallDir) }
-    # 5. Code in the install folder.
+    # 5. Code in the install folder, once nobody else can change it: things go by their path, and others could put a link
+    # to another folder on the way.
+    [void](Protect-InstallFolder $InstallDir)
     Remove-KitCode $InstallDir
     $here = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
     foreach ($d in $taskDirs) {

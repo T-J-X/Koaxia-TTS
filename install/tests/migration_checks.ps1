@@ -374,21 +374,40 @@ try {
     Check 'a voice engine of the same name in both folders: both stay, and so does the old folder' ($movedClash -eq $false -and
         (Get-Content -LiteralPath (Join-Path $clash 'engine.json') -Raw) -like '*another one*' -and
         (Get-FileHash -LiteralPath (Join-Path $newEngines 'sovits\engine.json')).Hash -eq $kept['server\engines\sovits\engine.json']) "$movedClash $why"
-    # A folder users could change (not in Program Files, permissions as they come): its models move, its voice engines
-    # stay there, untouched, and so does the folder
+    # A folder users could change (not in Program Files, permissions as they come): locked before anything moves out of it.
+    # Its models move, and its voice engines too, but turned off; nothing is left
     $openDir = Join-Path $root 'Open\KafkaTTS'
     Write-Stub (Join-Path $openDir 'kit-version.txt') 'kit-v0.13.3 (abc1234)'
     Write-Stub (Join-Path $openDir 'models\Open-Engine--voice\weights.bin') 'a model'
-    $openEngine = Write-Engine $openDir 'open'
+    [void](Write-Engine $openDir 'open')
+    $realMove = ${function:Move-KitItem}
+    $script:movesLocked = @()
+    function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) { $script:movesLocked += (Test-OnlyAdminsChange $openDir); & $realMove $Item $Target -ResetAcl:$ResetAcl }
     Set-StrictMode -Version 2
-    try { $movedOpen = Move-EarlierKitFolder -From $openDir -To $newDir; $why = '' } catch { $movedOpen = $null; $why = "$_" }
+    try { $movedOpen = Move-EarlierKitFolder -From $openDir -To $newDir; $why = '' } catch { $movedOpen = $null; $why = "$_" } finally { Set-Item -Path function:Move-KitItem -Value $realMove }
     Set-StrictMode -Off
-    Check 'a voice engine in a folder users could change is not moved or touched, and the folder stays' ($movedOpen -eq $true -and
-        (Test-Path -LiteralPath (Join-Path $openEngine 'engine.json')) -and (Test-Path -LiteralPath (Join-Path $openEngine 'deps\pkg\__init__.py')) -and
-        -not (Test-Path -LiteralPath (Join-Path $newEngines 'open')) -and (Test-Path -LiteralPath (Join-Path $newDir 'models\Open-Engine--voice\weights.bin'))) "$movedOpen $why"
+    Check 'a folder users could change is locked before anything moves out of it' ($script:movesLocked.Count -ge 2 -and $script:movesLocked -notcontains $false) ($script:movesLocked -join ', ')
+    Check 'a voice engine in it moves whole but turned off, its model moves, and nothing is left there' ($movedOpen -eq $true -and
+        (Test-Path -LiteralPath (Join-Path $newEngines 'open\engine.json.off')) -and -not (Test-Path -LiteralPath (Join-Path $newEngines 'open\engine.json')) -and
+        (Test-Path -LiteralPath (Join-Path $newEngines 'open\deps\pkg\__init__.py')) -and (Test-Path -LiteralPath (Join-Path $newDir 'models\Open-Engine--voice\weights.bin')) -and
+        -not (Test-Path -LiteralPath $openDir)) "$movedOpen $why"
+    # One that cannot be locked (it has a link in it) stays whole: nothing in it is moved or touched
+    $openLinked = Join-Path $root 'Open with a link\KafkaTTS'
+    Write-Stub (Join-Path $openLinked 'kit-version.txt') 'kit-v0.13.3 (abc1234)'
+    Write-Stub (Join-Path $openLinked 'models\Linked-Engine--voice\weights.bin') 'a model'
+    $linkedEngine = Write-Engine $openLinked 'stays'
+    New-Item -ItemType Junction -Path (Join-Path $openLinked 'models\elsewhere') -Target $elsewhere | Out-Null
+    Set-StrictMode -Version 2
+    try { $said = @(Move-EarlierKitFolder -From $openLinked -To $newDir 3>&1); $why = '' } catch { $said = @(); $why = "$_" }
+    Set-StrictMode -Off
+    $told = @($said | Where-Object { $_ -is [Management.Automation.WarningRecord] } | ForEach-Object { "$_" }) -join '; '
+    Check 'a folder users could change that cannot be locked stays whole, and why is said' (@($said | Where-Object { $_ -is [bool] }) -contains $false -and $told -like '*could not be locked first*' -and
+        (Test-Path -LiteralPath (Join-Path $linkedEngine 'engine.json')) -and (Test-Path -LiteralPath (Join-Path $openLinked 'models\Linked-Engine--voice\weights.bin')) -and
+        -not (Test-Path -LiteralPath (Join-Path $newDir 'models\Linked-Engine--voice'))) "$told $why"
+    [IO.Directory]::Delete((Join-Path $openLinked 'models\elsewhere'), $false)
     $note = Get-AddedEnginesNote $newDir
-    Check 'the end of the install names the engines it kept and the ones it did not move' ($note -like 'kept extra, sovits; not moved: *' -and
-        $note.Contains($clash) -and $note.Contains((Join-Path $openDir 'server\engines'))) $note
+    Check 'the end of the install names the engines it kept, turned off and did not move' ($note -like 'kept extra, sovits; kept but turned off: open (*; not moved: *' -and
+        $note.Contains($clash) -and $note.Contains((Join-Path $openLinked 'server\engines'))) $note
     # What an earlier update could not move (a file was in use) is still the player's. An item both folders have keeps the old
     # one when something would be lost with it, and only then
     $left = Join-Path $fakePF 'KafkaTTS left behind'
@@ -447,22 +466,22 @@ try {
     $movedNot = Move-EarlierKitFolder -From $notKit -To $newDir
     Check "a folder that is not the kit's is left alone" (-not $movedNot -and (Test-Path -LiteralPath (Join-Path $notKit 'models\mine.bin')) -and
         -not (Test-Path -LiteralPath (Join-Path $newDir 'models\mine.bin')))
-    # An install folder in Program Files that was opened to users (by the player, say): never moved whole, with those
-    # permissions. Its models and lexicon come along and are administrators', what runs does not, and the engines stay there
+    # An install folder in Program Files that was opened to users (by the player, say): locked first, then moved. Its models and
+    # lexicon come along, its voice engines too, but turned off; what runs as administrator does not
     $opened = Join-Path $fakePF 'KafkaTTS opened'
     $toNew = Join-Path $fakePF 'Koaxia TTS after opened'
     foreach ($f in 'kit-version.txt', 'venv\pyvenv.cfg', 'python\python.exe', 'models\Open-Engine--voice\weights.bin', 'server\lexicon.txt') { Write-Stub (Join-Path $opened $f) 'x' }
-    $openedEngine = Write-Engine $opened 'theirs'
+    [void](Write-Engine $opened 'theirs')
     [void](Invoke-Native { & (Join-Path $env:SystemRoot 'System32\icacls.exe') $opened /grant '*S-1-5-32-545:(OI)(CI)M' /Q })
     $wasTrusted = Test-OnlyAdminsChange $opened
     Set-StrictMode -Version 2
     try { $movedOpened = Move-EarlierKitFolder -From $opened -To $toNew; $why = '' } catch { $movedOpened = $null; $why = "$_" }
     Set-StrictMode -Off
     $weights = Join-Path $toNew 'models\Open-Engine--voice\weights.bin'
-    Check 'an install in Program Files that was opened to users: models and lexicon move, what runs and the engines do not' (-not $wasTrusted -and $movedOpened -eq $true -and
+    Check 'an install in Program Files that was opened to users: models, lexicon and engines (turned off) move, what runs does not' (-not $wasTrusted -and $movedOpened -eq $true -and
         (Test-Path -LiteralPath $weights) -and (Test-Path -LiteralPath (Join-Path $toNew 'server\lexicon.txt')) -and -not (Test-Path -LiteralPath (Join-Path $toNew 'venv')) -and
-        -not (Test-Path -LiteralPath (Join-Path $toNew 'python')) -and -not (Test-Path -LiteralPath (Join-Path $toNew 'server\engines')) -and
-        (Test-Path -LiteralPath (Join-Path $openedEngine 'engine.json'))) "trusted: $wasTrusted, moved: $movedOpened $why"
+        -not (Test-Path -LiteralPath (Join-Path $toNew 'python')) -and (Test-Path -LiteralPath (Join-Path $toNew 'server\engines\theirs\engine.json.off')) -and
+        -not (Test-Path -LiteralPath $opened)) "trusted: $wasTrusted, moved: $movedOpened $why"
     Check 'and the new folder has its own permissions, down to what moved' ((Test-OnlyAdminsChange $toNew) -and (Test-LockedPath $weights) -and (Test-LockedPath (Split-Path $weights)))
 } finally {
     Set-StrictMode -Off

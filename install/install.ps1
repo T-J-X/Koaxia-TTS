@@ -344,12 +344,9 @@ foreach ($earlier in $moveFrom) {
         if (Test-Path -LiteralPath $there) { Set-Variable -Name $name -Value $there }
     }
 }
-# A folder of the player's choosing outside Program Files: only administrators may change what runs from it (made
-# with those permissions, or given them)
-$protected = Protect-InstallFolder $InstallDir
-if ($protected -in 'made', 'changed') { Write-Host "  $InstallDir now has Program Files' permissions (administrators change it, users read and run it)" }
-# Anyone could change the venv before: Protect-InstallFolder removed it, and it is made again from the kit's packages
-if ($protected -eq 'changed') { Write-Host '  the Python environment is made again (users could change it before)' }
+# Only administrators may change what runs from the install folder: Remove-EarlierKits saw to it before it removed
+# anything, and this makes sure of it before anything new goes in
+[void](Protect-InstallFolder $InstallDir)
 New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'server') | Out-Null
 # What Voice Studio and the tray show as the installed version (Alpha 0.x.y): this kit's, or none
 if (Test-Path -LiteralPath $versionFile) { Copy-Item -LiteralPath $versionFile (Join-Path $InstallDir 'kit-version.txt') -Force }

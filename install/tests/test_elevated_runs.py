@@ -92,7 +92,8 @@ def test_program_files_counts_by_its_permissions():
     """Some games' launchers open their folder there to every user, and a player may have opened the kit's own: such a
     folder is locked like one outside Program Files, and the install goes on."""
     locked = function(COMMON, "Test-ProgramFilesLocked")
-    assert "Test-InProgramFiles $Full" in locked and "Test-LockedPath $there" in locked
+    assert "Test-InProgramFiles $Full" in locked and "Test-LockedPath $there -Inside" in locked
+    assert "(-not $Inside -or $rule.IdentityReference.Value -eq 'S-1-3-0')" in function(COMMON, "Test-LockedPath")
     only = function(COMMON, "Test-OnlyAdminsChange")
     assert "Test-ProgramFilesLocked $Full" in only and "Test-AdminOnlyAcl $Full" in only and "Test-LockUnfinished $Full" in only
     assert "if (Test-ProgramFilesLocked $full) { return '' }" in function(COMMON, "Get-InstallFolderProblem")
@@ -179,8 +180,9 @@ def test_setups_run_only_signed_by_their_publisher_from_a_folder_of_administrato
     assert run.index("[IO.FileShare]::Read") < run.index("Get-PublisherProblem") < run.index("Start-Program") < run.index("WaitForExit") < run.index("Dispose()")
     why = function(COMMON, "Get-PublisherProblem")
     assert "-ne 'Valid'" in why and '-cnotcontains "O=$Publisher"' in why and "[\\x00-\\x1F]" in why
-    # fine only under a root of the PC's own stores: that is the one way to an empty answer
-    assert why.count("return ''") == 1 and "foreach ($store in 'Root', 'AuthRoot') { if (Test-Path -LiteralPath \"Cert:\\LocalMachine\\$store\\" in why
+    # fine only when Windows finds the chain whole and it ends in a root of the PC's own stores: the one way to an empty answer
+    assert "$whole = $chain.Build($sig.SignerCertificate)" in why and "VerificationFlags = 'IgnoreNotTimeValid, IgnoreNotTimeNested, IgnoreCtlNotTimeValid'" in why
+    assert why.count("return ''") == 1 and "foreach ($store in 'Root', 'AuthRoot') { if ($whole -and (Test-Path -LiteralPath \"Cert:\\LocalMachine\\$store\\" in why
     assert "if (Test-LinkPath $Source) { throw" in setup
 
 

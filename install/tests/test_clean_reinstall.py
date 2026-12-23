@@ -278,7 +278,9 @@ def test_the_elevated_installer_treats_what_a_user_can_write_as_data():
     # kit's; made admin-only from the start (or given that, and then its venv made again); icacls never follows a link
     assert INSTALL.index("Get-InstallFolderProblem $InstallDir") < INSTALL.index("Remove-EarlierKits -InstallDir")
     assert INSTALL.index("Protect-InstallFolder $InstallDir") < INSTALL.index("New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'server')")
-    assert "$protected -eq 'changed'" in INSTALL
+    # and nothing in it is removed by its path before that: others could put a link to another folder on the way
+    earlier = function(COMMON, "Remove-EarlierKits")
+    assert earlier.index("[void](Protect-InstallFolder $InstallDir)") < earlier.index("Remove-KitCode $InstallDir")
     protect = function(COMMON, "Protect-InstallFolder")
     # icacls /T follows a junction: none may be in the tree when it runs (refused before, removed if made since)
     assert protect.index("Remove-KitTree $code") < protect.index("Get-LinksInside $full") < protect.index("/setowner")
