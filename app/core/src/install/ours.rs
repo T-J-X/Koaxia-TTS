@@ -204,7 +204,7 @@ pub fn own_model(folder: &Path, rel: &str) -> bool {
 
 /// Whether weights are right in a model's folder, by the names they are saved under.
 fn has_weights(model: &Path) -> bool {
-    let kinds = [".safetensors", ".bin", ".pt", ".pth", ".ckpt", ".gguf"];
+    let kinds = [".safetensors", ".bin", ".pt", ".pth", ".ckpt", ".gguf", ".onnx"];
     let weights = |e: &Entry| !e.folder && kinds.iter().any(|kind| ends(&e.name, kind));
     read_or_none(model).iter().any(weights)
 }

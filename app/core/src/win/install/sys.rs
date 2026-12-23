@@ -457,14 +457,16 @@ impl Held {
         Err(why)
     }
 
-    /// Writes a file that is new ([`Held::create`]) and has the disk take it before anything else goes on.
+    /// Writes a file that is new ([`Held::create`]) and has the disk take it before anything else goes on. (Not every one can
+    /// say that it has: a desktop may be on a server.)
     fn fill(&self, text: &[u8]) -> io::Result<()> {
         use std::io::Write as _;
         use std::os::windows::io::FromRawHandle as _;
         // SAFETY: an open handle, which stays this value's to close: the file that borrows it is never dropped.
         let mut file = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_handle(self.0.raw()) });
         file.write_all(text)?;
-        file.sync_all()
+        let _ = file.sync_all();
+        Ok(())
     }
 
     /// Its attributes (`FILE_ATTRIBUTE_DIRECTORY`, `FILE_ATTRIBUTE_REPARSE_POINT`...).
