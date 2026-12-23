@@ -198,6 +198,7 @@ pub fn remove_kit_shortcuts(user: &str, keep: Option<&Path>) -> usize {
                 Ok(false) => {}
                 Err(e) => console::warn(&format!("could not remove the old shortcut {}: {e}", lnk.display())),
             }
+            let _ = sys::remove_user_file(&com::new_beside(&lnk)); // (an install that was ended while it made one)
         }
         let leaf = f
             .file_name()
