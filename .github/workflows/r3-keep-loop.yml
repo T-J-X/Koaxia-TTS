@@ -55,25 +55,6 @@ jobs:
       - name: Unit tests of the Windows side
         working-directory: app
         run: "cargo test -p kafka_app_core --locked --lib win::install -- --show-output"
-      - name: The swap test fails when the folder is asked about before it is held
-        shell: powershell
-        run: |
-          $f = (Resolve-Path 'app\core\src\win\install\steps.rs').Path
-          $t = [IO.File]::ReadAllText($f).Replace("`r`n", "`n")
-          $was = "    let pin = sys::pin_dir(Path::new(src))`n"
-          $asks = "    if code_is_kept(src) {`n        return Ok((pin, true));"
-          if (-not $t.Contains($was) -or -not $t.Contains($asks)) { throw 'hold_earlier has changed' }
-          $new = $t.Replace($was, "    let kept = code_is_kept(src);`n$was").Replace($asks, "    if kept {`n        return Ok((pin, true));")
-          [IO.File]::WriteAllText($f, $new)
-          cd app
-          $ErrorActionPreference = 'Continue'
-          $said = cargo test -p kafka_app_core --locked --lib an_earlier_folder_swapped 2>&1 | ForEach-Object { "$_" }
-          $said | Select-Object -Last 25
-          if ($said -match 'error(\[|:) ' -and $said -notmatch 'test result: FAILED') { throw 'it does not compile' }
-          if (-not ($said -match 'test result: FAILED')) { throw 'the test passes with the old order too' }
-          cd ..
-          git checkout -- app/core/src/win/install/steps.rs
-          exit 0
       - shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
@@ -84,6 +65,26 @@ jobs:
           name: r3-build
           path: out/*
           retention-days: 1
+      - name: The swap test fails when the folder is asked about before it is held
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: |
+          $f = (Resolve-Path 'app\core\src\win\install\steps.rs').Path
+          $t = [IO.File]::ReadAllText($f).Replace("`r`n", "`n")
+          $was = "    let pin = sys::pin_dir(Path::new(src))`n"
+          $asks = "    if only_admins(src) {`n        return Ok((pin, true));"
+          if (-not $t.Contains($was) -or -not $t.Contains($asks)) { throw 'hold_then_ask has changed' }
+          $new = $t.Replace($was, "    let kept = only_admins(src);`n$was").Replace($asks, "    if kept {`n        return Ok((pin, true));")
+          [IO.File]::WriteAllText($f, $new)
+          cd app
+          $ErrorActionPreference = 'Continue'
+          $said = cargo test -p kafka_app_core --locked --lib an_earlier_folder_swapped 2>&1 | ForEach-Object { "$_" }
+          $said | Select-Object -Last 25
+          if ($said -match 'error(\[|:) ' -and $said -notmatch 'test result: FAILED') { throw 'it does not compile' }
+          if (-not ($said -match 'test result: FAILED')) { throw 'the test passes with the old order too' }
+          cd ..
+          git checkout -- app/core/src/win/install/steps.rs
+          exit 0
   checks:
     needs: build
     if: ${{ !cancelled() }}
