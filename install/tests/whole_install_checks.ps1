@@ -44,13 +44,15 @@ function Write-Random([string]$Path) {
     [IO.File]::WriteAllBytes($Path, $bytes)
 }
 function Invoke-Script([string]$Title, [string]$Script, [string[]]$Arguments) {
-    # One of the kit's scripts as administrator, its output in the log; sets $script:said and returns the exit code
+    # One of the kit's scripts as administrator, its output in the log. Returns the exit code, and sets $script:said to what
+    # it said without any space (PowerShell 5.1 cuts a long error into lines, in the middle of words)
     Write-Host "---- $Title"
     $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    $script:said = @(& (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -ExecutionPolicy Bypass -File $Script @Arguments 2>&1 | ForEach-Object { "$_" }) -join "`n"
+    $lines = @(& (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -ExecutionPolicy Bypass -File $Script @Arguments 2>&1 | ForEach-Object { "$_" })
     $code = $LASTEXITCODE
     $ErrorActionPreference = $saved
-    $script:said -split "`n" | ForEach-Object { Write-Host "    $_" }
+    $lines | ForEach-Object { Write-Host "    $_" }
+    $script:said = ($lines -join '') -replace '\s', ''
     return $code
 }
 function Get-TempFolders { return @(Get-ChildItem -LiteralPath $env:ProgramData -Filter 'KafkaTTS-*' -Force -ErrorAction SilentlyContinue) }
@@ -126,7 +128,7 @@ for pin in sys.argv[2:]:
     Write-Host "note: $([Math]::Floor((New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($dir))).AvailableFreeSpace / 1GB)) GB free on $([IO.Path]::GetPathRoot($dir))"
     Set-KitVersion '0.99.0'
     $code = Invoke-Script 'install.ps1, whole' $installer $common
-    Check 'the first install ends well' ($code -eq 0 -and $said -match 'INSTALLATION COMPLETE') "exit $code"
+    Check 'the first install ends well' ($code -eq 0 -and $said -match 'INSTALLATIONCOMPLETE') "exit $code"
     Check 'the first install: the version, the server and the lexicon are in Program Files\Koaxia TTS' ((Get-InstalledVersion) -like 'kit-v0.99.0*' -and
         (Test-Path -LiteralPath (Join-Path $dir 'server\kafka_server.py')) -and (Test-Path -LiteralPath (Join-Path $dir 'server\lexicon.txt')))
     Check 'the first install: a Python environment only administrators can change, with the pinned packages' ((Test-TrustedVenv $venv) -and (Test-KeptVenv $venv))
@@ -146,13 +148,13 @@ for pin in sys.argv[2:]:
     $code = Invoke-Script 'install.ps1 -SkipPython, over it' $installer ($common + '-SkipPython')
     Check 'the update ends well and keeps the Python environment' ($code -eq 0 -and (Get-InstalledVersion) -like 'kit-v0.99.1*' -and "$(Get-Content -LiteralPath $marker -Raw)" -eq $made) "exit $code"
     Check 'the update keeps the voice engine added by hand and the switch set for everyone' ((Test-Path -LiteralPath (Join-Path $dir 'server\engines\mine\engine.json')) -and
-        (Get-RegValue $SettingsKey 'LuxStream') -eq 'on' -and $said -match 'Your voice engines: kept mine')
+        (Get-RegValue $SettingsKey 'LuxStream') -eq 'on' -and $said -match 'Yourvoiceengines:keptmine')
 
     # ---- The same update when users can change the Python environment: refused before anything changes --------------
     Invoke-Quiet { & (Join-Path $env:SystemRoot 'System32\icacls.exe') (Join-Path $venv 'Lib\site-packages') /grant '*S-1-5-32-545:(OI)(CI)M' /Q } | Out-Null
     Set-KitVersion '0.99.2'
     $code = Invoke-Script 'install.ps1 -SkipPython, with an environment users can change' $installer ($common + '-SkipPython')
-    Check 'an update over a Python environment users can change stops, and nothing was changed' ($code -ne 0 -and $said -match 'Nothing was changed' -and
+    Check 'an update over a Python environment users can change stops, and nothing was changed' ($code -ne 0 -and $said -match 'Nothingwaschanged' -and
         (Get-InstalledVersion) -like 'kit-v0.99.1*' -and [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)) "exit $code"
     # ---- The full kit makes it again
     Set-KitVersion '0.99.3'
