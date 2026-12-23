@@ -72,15 +72,17 @@ function parseArgs(argv) {
 /** In the page: the buttons that can be seen and pressed, and what does not fit. */
 function look() {
   const seen = (el) => el.checkVisibility() && el.getBoundingClientRect().width > 0;
-  const box = document.querySelector('.ask[open]') || document.querySelector('.setup-card');
+  const box = document.querySelector('.ask[open]') || document.querySelector('.setup');
   const name = (el) => `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}.${[...el.classList].join('.')}`;
-  const card = document.querySelector('.setup-card').getBoundingClientRect();
+  const column = document.querySelector('.setup').getBoundingClientRect();
+  const foot = document.querySelector('.setup-tagline').getBoundingClientRect();
   const out = [];
-  for (const el of document.querySelectorAll('.setup-card *')) {
-    if (!seen(el) || el.closest('.seams, .log, .liquid, .sr-only, .btn .liquid')) continue;
+  for (const el of document.querySelectorAll('.setup *')) {
+    if (!seen(el) || el.closest('.log, .liquid, .sr-only')) continue;
     const r = el.getBoundingClientRect();
+    // (the first and last step and Show log hang a little past the column, so that their words end with it)
     const scrolls = el.closest('.setup-line');   // (a long reason scrolls in its place)
-    if (!scrolls && (r.bottom > card.bottom - 10 || r.right > card.right - 10)) out.push(name(el));
+    if (!scrolls && (r.bottom > foot.top - 6 || r.right > column.right + 16)) out.push(name(el));
     if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible' && !el.matches('.setup-line, input')) out.push(`${name(el)} is cut short`);
   }
   return {
@@ -233,7 +235,7 @@ async function main() {
     await page.click('#retry');
     await page.waitForFunction(() => document.body.dataset.screen === 'permission');
     await turnTo(page, 'stopped', 'stopped');
-    const made = await page.evaluate(() => ({ elements: document.querySelectorAll('.setup-said img:not(.setup-face), .setup-said b, h1 *').length, line: document.getElementById('line').textContent, bad: window.__bad }));
+    const made = await page.evaluate(() => ({ elements: document.querySelectorAll('.setup-said img, .setup-said b, h1 *').length, line: document.getElementById('line').textContent, bad: window.__bad }));
     expect(label, "the installer's words became markup", made.elements === 0 && !made.bad && made.line.includes('<b>'), made);
     await page.context().close();
   }

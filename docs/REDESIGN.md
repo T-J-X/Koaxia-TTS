@@ -536,6 +536,9 @@ See `installer-setup.webp`, `installer-install.webp` and `installer-download.web
 
 ### Layout
 
+This is the PowerShell installer's and the download screen's layout. The window for the installer in the exe has a quieter
+one (below, "How the window looks").
+
 - One screen on the stage: the walk scene for setup and installing, the balcony for the download.
 - On the left, a glass card with dimension slices:
   - the 88 px logo pill, and "Voices for World of Warcraft · built by TJX";
@@ -583,6 +586,18 @@ design; it is not built. One build session, Rust and page together, with a secur
 - The window only reads. Paths and lines from the file are shown as text and never opened or run, except the two
   buttons that open the log and the app, whose paths the window works out itself.
 
+**How the window looks** (owner, 2026-12-23: "make way more elegant")
+- **No card.** The words stand straight on the walk scene, over its own scrim, as on the app's Voice tab: one column of
+  500 px, 44 px from the window's edge. The scene shows whole beside it, and nothing lies over Kafka.
+- The logo pill is the app's, in the app's place. "Voices for World of Warcraft" is the one quiet line at the bottom, level
+  with BY TJX.
+- One title (Sora, 36 px), one line under it, then room. From the permission prompt to Done the title stands at one height,
+  so nothing jumps as the install goes on.
+- **Setup:** what this PC has in one quiet line; then one pane with three rows (your name, the folder with its free space,
+  Start with Windows as a switch); then Install, 56 px.
+- **Installing:** what it does and how far it is stand over a slim liquid bar, never on it; the seven markers are small dots
+  under it, and only the current one is lit.
+
 **When it shows**
 - **An update from the app.** The app downloads the kit in its update card, starts the window from the kit, and closes
   when the installer asks it to. The player sees one window hand over to the next, never a console. Install starts at
@@ -598,7 +613,7 @@ design; it is not built. One build session, Rust and page together, with a secur
   window offers fixed drives that have the room and adds `\Koaxia TTS` to what is picked.
   - It is passed as `--install-dir`. The installer trusts nothing about it: it runs its own folder checks again (a local
     fixed drive, not a drive's root, nobody else can write there, room enough) and says no in words the window shows.
-- **Your name**, empty with the placeholder "Your name": the greeting's name, `--player-name`. Left empty, Kafka says
+- **Your name**, empty with the placeholder "Your name": the greeting's name, `--player-name`. Optional: left empty, Kafka says
   "Hi there".
 - **Start with Windows (in the tray)**, on: off passes `--no-task`.
 - The answers of an earlier install are filled in. An update from the app asks none of this.
