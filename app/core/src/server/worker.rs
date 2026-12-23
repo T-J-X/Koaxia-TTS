@@ -40,6 +40,25 @@ fn key_line(key: Option<&str>) -> String {
 }
 
 /// One call to a server on 127.0.0.1 (the worker): the status and the body, or `None` when it did not answer.
+/// A connection to the worker's port. With a key (pipe mode) the program there must also run as this user before
+/// anything is sent to it: the port was free for a moment before the worker took it, and another account's program may
+/// have been quicker.
+fn connect(port: u16, key: Option<&str>, timeout: Duration) -> std::io::Result<TcpStream> {
+    let stream = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), timeout)?;
+    #[cfg(windows)]
+    if key.is_some() {
+        crate::win::owner::peer_is_mine(&stream).map_err(|why| {
+            std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("port {port} is not the model worker's: {why}"),
+            )
+        })?;
+    }
+    #[cfg(not(windows))]
+    let _ = key;
+    Ok(stream)
+}
+
 fn call(
     port: u16,
     key: Option<&str>,
@@ -48,8 +67,7 @@ fn call(
     body: Option<&[u8]>,
     timeout: Duration,
 ) -> Option<(u16, Vec<u8>)> {
-    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let mut s = TcpStream::connect_timeout(&addr, timeout).ok()?;
+    let mut s = connect(port, key, timeout).ok()?;
     s.set_read_timeout(Some(timeout)).ok()?;
     s.set_write_timeout(Some(timeout)).ok()?;
     let mut req = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept-Encoding: identity\r\n");
@@ -193,6 +211,14 @@ impl Worker {
     pub fn with_key(mut self, key: Option<String>) -> Worker {
         self.key = key;
         self
+    }
+
+    /// A connection to the running worker, for a line (which carries [`Worker::key_line`]).
+    pub fn connect(&self, timeout: Duration) -> std::io::Result<TcpStream> {
+        let port = self
+            .live_port()
+            .ok_or_else(|| std::io::Error::other("the worker is not running"))?;
+        connect(port, self.key.as_deref(), timeout)
     }
 
     /// One call to the running worker, with its key.

@@ -7,7 +7,7 @@
 //! and "lines_by_voice" and "last_line" say who spoke.
 
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream};
+use std::net::{Shutdown, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -1116,11 +1116,7 @@ impl Supervisor {
     /// failed before any audio. The line is put on record just before the end frame goes on to the bridge.
     fn relay(&self, conn: &mut Conn, gone: &Arc<AtomicBool>, body: &[u8], text: &str) -> (String, bool) {
         let started = Instant::now();
-        let Some(port) = self.worker.live_port() else {
-            return ("no answer: the worker is not running".into(), false);
-        };
-        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-        let mut sock = match TcpStream::connect_timeout(&addr, Duration::from_secs(2)) {
+        let mut sock = match self.worker.connect(Duration::from_secs(2)) {
             Ok(s) => s,
             Err(e) => return (format!("no answer: {e}"), false),
         };
@@ -1239,7 +1235,7 @@ impl Supervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::TcpListener;
+    use std::net::{Ipv4Addr, TcpListener};
 
     /// A supervisor whose worker never starts and that has no Piper: enough for its routes.
     fn supervisor(name: &str) -> Arc<Supervisor> {
