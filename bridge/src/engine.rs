@@ -184,7 +184,10 @@ pub fn wake_server(settings: &Settings) {
             };
             match started {
                 Ok(()) => {
-                    log::write(&format!("server not running: started it ({command})"));
+                    // start-server.cmd may refuse (after Quit nothing starts the server but the app)
+                    log::write(&format!(
+                        "server not running: asked for it to be started ({command}); start.log says what happened"
+                    ));
                     unsafe {
                         let _ = CloseHandle(info.hThread);
                         let _ = CloseHandle(info.hProcess);

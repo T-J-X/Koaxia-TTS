@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BRIDGE = ROOT / "bridge"
 TARGET = "x86_64-pc-windows-gnu"
 # The line announce() in bridge/src/exports.rs logs first, with the fingerprint build.rs computed.
-STAMP = re.compile(rb"Kafka voice [0-9.]+ \(source ([0-9a-f]{16})\)")
+STAMP = re.compile(rb"Kafka voice engine \(source ([0-9a-f]{16})\)")
 
 
 def source_files(bridge: Path = BRIDGE) -> list[Path]:

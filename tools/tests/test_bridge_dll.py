@@ -36,7 +36,7 @@ def bridge(tmp_path):
 
 
 def ship(root: Path, stamp: str) -> None:
-    data = b"MZ\0\0Kafka voice 0.1.0 (source " + stamp.encode() + b") loaded into \0"
+    data = b"MZ\0\0Kafka voice engine (source " + stamp.encode() + b") loaded into \0"
     (root / "dist" / "kafka_sapi.dll").write_bytes(data)
     (root / "dist" / "kafka_sapi.dll.sha256").write_text(f"{hashlib.sha256(data).hexdigest()}  kafka_sapi.dll\n")
 
