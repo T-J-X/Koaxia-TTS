@@ -128,9 +128,10 @@ def test_which_folders_move():
     assert "Get-RegValue $SettingsKey 'InstallDir'" in found and "(Get-LegacyDefaultInstallDir)" in found
     assert "Test-KitFolder $full" in found and "GetPathRoot" in found
     # the same folder never, but one inside the other may move: a player chose a folder in the one it is in now
-    assert "if ($full -ieq $to -or $found -contains $full) { continue }" in found and found.count("StartsWith") == 1
-    # the inner one first: it is the newer one, and the other can only be locked without it
-    assert "$found = @($found | Where-Object { $outer -notcontains $_ }) + $full + $outer" in found
+    assert "if ($full -ieq $to -or $found -contains $full) { continue }" in found and "StartsWith" not in found
+    # the newest first, then in the order they were remembered: what the first one brings stays
+    assert "@($registered, $around) + @(Get-MovedFrom) + @(Get-LegacyDefaultInstallDir)" in found
+    assert "-contains $Folder) { return }" in function(COMMON, "Set-MovedFrom")
     # and one that a move to another drive was stopped in, or could not take something from
     assert "@(Get-MovedFrom)" in found
     kit = function(COMMON, "Test-KitFolder")

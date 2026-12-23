@@ -506,12 +506,51 @@ try {
         Write-Stub (Join-Path $old 'Another.exe') 'another program'
         if ($whose -ne 'the kit') { Write-Stub (Join-Path $old 'venv\pyvenv.cfg') "home = $env:SystemDrive\Python312`r`n" }
         Reset-Known $old
-        $script:TheirPythonCame = $false
+        $script:TheirPython = $false
         Invoke-Move $old $new
         Check "a python\ of $whose that comes along: the installer $(if ($whose -eq 'the kit') { 'replaces it' } else { 'knows it is not the kit''s' })" ($said -match 'in one go' -and
-            (Test-Path -LiteralPath (Join-Path $new 'python\python.exe')) -and $script:TheirPythonCame -eq ($whose -ne 'the kit')) $said
+            (Test-Path -LiteralPath (Join-Path $new 'python\python.exe')) -and $script:TheirPython -eq ($whose -ne 'the kit')) $said
         Remove-KitTree $new
     }
+
+    # ---- The kit's Python and the environment that was made from it ------------------------------------------------------------
+    $from = Join-Path $pf 'My voice'
+    New-Kit $from
+    New-Item -ItemType Directory -Force -Path $new | Out-Null
+    Reset-Known $from
+    $held = [IO.File]::Open((Join-Path $from 'python\python.exe'), 'Open', 'Read', 'None')
+    try { Invoke-Move $from $new } finally { $held.Dispose() }
+    Check "a file in the kit's Python is in use: the environment stays with it, whole, and both are named" ((Get-VenvHome (Join-Path $from 'venv')) -ieq (Join-Path $from 'python') -and (Test-Path -LiteralPath (Join-Path $from 'venv\.kafka-ok')) -and
+        -not (Test-Path -LiteralPath (Join-Path $new 'venv')) -and "$said`n".Contains("`n    $from\python`n") -and "$said`n".Contains("`n    $from\venv`n") -and @(Get-MovedFrom) -contains $from) $said
+    Invoke-Move $from $new
+    Check 'and the next install moves both' ((Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and (Test-Path -LiteralPath (Join-Path $new 'python\python.exe')) -and -not (Test-Path -LiteralPath $from)) $said
+    Remove-KitTree $new
+    New-Kit $from
+    Write-Stub (Join-Path $mixed 'Game.exe') 'the game'
+    Write-Stub (Join-Path $mixed 'python\python.exe') 'the Python of the game'
+    Write-Stub (Join-Path $mixed 'kit-version.txt') 'kit-v0.13.4'
+    Reset-Known $from
+    $script:TheirPython = $true   # (as Remove-EarlierKits has asked)
+    Invoke-Move $from $mixed
+    Check "another program's python\ where the kit's goes is set aside before that moves in, so the environment never names it" ((Get-Text (Join-Path $mixed 'set aside\python\python.exe')) -eq 'the Python of the game' -and
+        (Get-Text (Join-Path $mixed 'python\python.exe')) -eq "the kit's python\python.exe" -and (Get-VenvHome (Join-Path $mixed 'venv')) -ieq (Join-Path $mixed 'python') -and -not $script:TheirPython -and $said -match "may be another program's") $said
+    Remove-KitTree $mixed
+
+    # ---- The newest install around an older one that a move had to leave: it does not take that one along out of sight ---------
+    New-Kit $old
+    New-Kit (Join-Path $old 'Koaxia TTS')
+    Write-Stub (Join-Path $old 'server\lexicon.txt') "raid=rayd`nnewest=nyoo`n"
+    Write-Stub (Join-Path $old 'Koaxia TTS\server\lexicon.txt') "raid=rayd`nolder=owld`n"
+    Write-Stub (Join-Path $old 'Koaxia TTS\refs\mine.wav') 'my clip, of the older one'
+    Reset-Known $old
+    Set-MovedFrom (Join-Path $old 'Koaxia TTS') $true
+    $both = @(Get-EarlierKitFolders $new)
+    $said = @(Remove-EarlierKits -InstallDir $new -User $player -MoveFrom $both 3>&1 6>&1) -join "`n"
+    Check 'the newest one moves first, one by one, and the older one in it after that' (($both -join '|') -ieq "$old|$old\Koaxia TTS" -and $said -notmatch 'in one go' -and (Get-Text (Join-Path $new 'server\lexicon.txt')) -match 'newest' -and
+        (Get-Text (Join-Path $new 'refs\mine.wav')) -eq 'my clip, of the older one' -and -not (Test-Path -LiteralPath (Join-Path $new 'Koaxia TTS'))) "[$($both -join '|')] $said"
+    Check 'and older edits to the lexicon that the newest take the place of are named' ((Get-Text (Join-Path $old 'Koaxia TTS\server\lexicon.txt')) -match 'older' -and "$said`n".Contains("`n    $old\Koaxia TTS\server\lexicon.txt`n")) $said
+    Remove-KitTree $old
+    Remove-KitTree $new
     }
 
     # ---- An old folder that others can change, with other programs' folders in it: it cannot be locked -------------------
@@ -594,6 +633,9 @@ try {
     Remove-KitTree $from
     Update-DesktopShortcuts "$env:USERDOMAIN\$env:USERNAME" $to
     Check 'one that leads to the folder the app moved out of leads to the new one' ($shell.CreateShortcut($mineLnk).TargetPath -ieq $app) $shell.CreateShortcut($mineLnk).TargetPath
+    [IO.File]::WriteAllText($mineLnk, '')   # (closed while it wrote this one)
+    Update-DesktopShortcuts "$env:USERDOMAIN\$env:USERNAME" $to
+    if ($Engine -eq 'ps') { Check 'one that an update left empty is written again' ($shell.CreateShortcut($mineLnk).TargetPath -ieq $app) $shell.CreateShortcut($mineLnk).TargetPath }
     Remove-Item -LiteralPath $mineLnk -Force
     $lnk = $shell.CreateShortcut($mineLnk); $lnk.TargetPath = $far; $lnk.Save()
     Update-DesktopShortcuts "$env:USERDOMAIN\$env:USERNAME" $to

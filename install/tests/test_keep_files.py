@@ -274,8 +274,36 @@ def test_what_is_in_use_is_taken_away_by_the_next_install():
 
 def test_another_programs_python_that_comes_along_is_set_aside():
     move = function(COMMON, "Move-EarlierKitFolder")
-    assert move.index("$theirPython = Test-TheirPython $src") < move.index("[IO.Directory]::Move($src, $dst)") < move.index("if ($theirPython) { $script:TheirPythonCame = $true }")
-    assert "if (($theirPython -or $script:TheirPythonCame) -and (Test-Path -LiteralPath $privatePython)) { Move-Aside $privatePython" in INSTALL
+    assert move.index("$theirPython = Test-TheirPython $src") < move.index("[IO.Directory]::Move($src, $dst)") < move.index("$script:TheirPython = $theirPython }")
+    assert "if ($script:TheirPython -and (Test-Path -LiteralPath $privatePython)) { Move-Aside $privatePython" in INSTALL
+    # asked before anything moves or goes
+    earlier = function(COMMON, "Remove-EarlierKits")
+    assert earlier.index("$script:TheirPython = Test-TheirPython $InstallDir") < earlier.index("Move-EarlierKitFolder -From $from") < earlier.index("Remove-KitCode")
+    # and one where the kit's goes, before the environment is made to name that place
+    assert move.index("Move-Aside (Join-Path $dst 'python') $dst ") < move.index("foreach ($rel in $KitKeptItems")
+
+
+def test_the_environment_stays_with_its_python():
+    """A file in python\\ was in use: the environment moved without it, named a Python that was not there, and was thrown away."""
+    move = function(COMMON, "Move-EarlierKitFolder")
+    stays = move.index("if ($rel -eq 'venv' -and $notMoved -contains $python -and (Get-VenvHome $item).TrimEnd('\\') -ieq $python) {")
+    assert move.index("foreach ($rel in $KitKeptItems") < stays < move.index("Move-KitItem $item $target")
+    kept = COMMON[COMMON.index("$KitKeptItems = @("):].split("\n")[0]
+    assert kept.index("'python'") < kept.index("'venv'")
+    assert "if ($try -ge 5) { throw }; Start-Sleep" in function(COMMON, "Move-KitItem")
+    # the small update says that it goes on from there, and not that the full kit is needed
+    assert INSTALL.index("The Python environment is still in $($still[0])") < INSTALL.index("could not be kept. $fullKitHow")
+
+
+def test_one_around_another_does_not_take_it_along():
+    move = function(COMMON, "Move-EarlierKitFolder")
+    assert move.index("$holds = @(Get-MovedFrom | Where-Object { $_.StartsWith(") < move.index("-and -not $holds -and") < move.index("[IO.Directory]::Move($src, $dst)")
+
+
+def test_what_an_install_writes_again_is_whole_at_every_moment():
+    whole = function(COMMON, "Write-Whole")
+    assert whole.index('WriteAllText("$Path.new"') < whole.index('Replace("$Path.new", $Path, [NullString]::Value)')
+    assert "Write-Whole $cfg" in function(COMMON, "Update-MovedVenv") and "Write-Whole $Path" in function(COMMON, "Write-StartServerCmd")
 
 
 def test_another_programs_models_stay_with_it():

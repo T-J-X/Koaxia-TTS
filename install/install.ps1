@@ -256,7 +256,6 @@ if ($interactiveInstall) {
 $moveFrom = @(Get-EarlierKitFolders $InstallDir | Where-Object {
     -not ($Kit -ieq $_ -or $Kit.StartsWith("$_\", 'OrdinalIgnoreCase') -or $_.StartsWith("$Kit\", 'OrdinalIgnoreCase')) })
 foreach ($earlier in $moveFrom) { Write-Host "  earlier install: $earlier (it moves into $InstallDir)" -ForegroundColor Gray }
-$theirPython = Test-TheirPython $InstallDir   # (asked while the environment that says so is still there)
 # The small update keeps the Python environment that is there, also when it is started by hand: it has none to replace it,
 # and packages from the internet, which nothing here could check, are not run as administrator (a checkout of the repository
 # still gets them that way). When that environment cannot be kept, or others than administrators could change it, the install
@@ -446,14 +445,18 @@ if ((Test-Path -LiteralPath $venvPython) -and -not (Test-TrustedVenv $venv)) {
     Write-Host '  programs without administrator rights could change the Python environment: making it again'
     Remove-KitTree $venv
 }
-if ($smallKit -and -not (Test-Path -LiteralPath $venvPython)) { throw "The Python environment of the earlier install could not be kept. $fullKitHow" }
+if ($smallKit -and -not (Test-Path -LiteralPath $venvPython)) {
+    $still = @(Get-MovedFrom | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'venv\Scripts\python.exe') })
+    if ($still.Count) { throw "The Python environment is still in $($still[0]): a file there was in use. Restart the PC, then start this update again: it goes on from here." }
+    throw "The Python environment of the earlier install could not be kept. $fullKitHow"
+}
 if (-not $SkipPython -or -not (Test-Path -LiteralPath $venvPython)) {
     Write-GlitchStep 3 7 $(if ($offline) { 'PYTHON & PYTORCH RUNTIME (OFFLINE KIT, NO DOWNLOAD)' } else { 'PYTHON & PYTORCH CUDA 12.8 RUNTIME (~3 GB DOWNLOAD FIRST TIME)' })
     Install-VCRuntime -Kit $Kit
     if (-not $Python -and (Test-Path -LiteralPath $kitPython)) {
         $privatePython = Join-Path $InstallDir 'python'
         Write-Host "  copying the kit's Python to $privatePython"
-        if (($theirPython -or $script:TheirPythonCame) -and (Test-Path -LiteralPath $privatePython)) { Move-Aside $privatePython $InstallDir "it may be another program's, and this kit brings a Python by that name" }
+        if ($script:TheirPython -and (Test-Path -LiteralPath $privatePython)) { Move-Aside $privatePython $InstallDir "it may be another program's, and this kit brings a Python by that name" }
         Remove-KitTree $privatePython
         Copy-Item -LiteralPath (Join-Path $Kit 'python') -Destination $privatePython -Recurse -Force
         Set-AdminOwner $privatePython

@@ -119,7 +119,7 @@ def test_only_a_checkout_gets_packages_from_the_internet():
     for reason in ("Test-OnlyAdminsChange (Split-Path $keptVenv)", "Test-TrustedVenv $keptVenv", "$smallKit -and -not $keptVenv", "Test-KeptVenv $keptVenv"):
         assert reason in early, reason
     # and once more where the environment is by then, before any pip
-    again = INSTALL.index("if ($smallKit -and -not (Test-Path -LiteralPath $venvPython)) { throw")
+    again = INSTALL.index("if ($smallKit -and -not (Test-Path -LiteralPath $venvPython)) {")
     assert INSTALL.index("$marker = ") < again < INSTALL.index("Install-VCRuntime -Kit $Kit")
     # whether a kit has its packages is asked by the folder's own name: [ ] in it are no pattern
     assert "Get-ChildItem -LiteralPath (Join-Path $Kit 'wheels') -Filter 'torch-*.whl'" in function(COMMON, "Test-KitWheels")
