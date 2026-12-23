@@ -17,6 +17,8 @@ pub const SETUP_ARG: &str = "--setup";
 pub const WINDOW_ARG: &str = "--window";
 /// The window's switch that says the installer runs already: the updater, an administrator, has started it.
 pub const WATCH_ARG: &str = "--watch";
+/// In a kit whose exe has the window: get-kafka.ps1 on `main` and the updater serve kits of every age.
+pub const SETUP_MARK: &str = r"install\setup-window.txt";
 
 /// `--setup`'s options.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -22,9 +22,9 @@ use windows_sys::Win32::System::Threading::{
     EVENT_MODIFY_STATE, GetExitCodeProcess, OpenEventW, OpenMutexW, SetEvent, WaitForSingleObject,
 };
 
-use super::install::{com, console, run, steps, sys};
+use super::install::{console, run, steps, sys};
 use super::{OwnedHandle, elevate, hardware, settings, sysstats, wide, wow};
-use crate::install::names::{APP_EXE, INSTALL_MUTEX, TRAY_TASK};
+use crate::install::names::{APP_EXE, INSTALL_MUTEX};
 use crate::install::options::{EXIT_CANCELLED, EXIT_FAILED};
 use crate::install::{folder, rules};
 use crate::setup::choices::{self, Drive, Folder, SetupOptions};
@@ -63,7 +63,7 @@ pub fn info(o: &SetupOptions) -> Info {
         folder,
         drives,
         name: settings::player_name().unwrap_or_default(),
-        start_with_windows: !installed || com::task_exists(TRAY_TASK),
+        start_with_windows: steps::start_with_windows().unwrap_or(true),
     }
 }
 
@@ -83,12 +83,11 @@ pub fn folder_choice(path: &str) -> (Folder, Vec<Drive>) {
 /// The room an install into `path` needs: less when the voice models are there, or on the same disk in the folder it
 /// moves from.
 fn need_gb(path: &str) -> u64 {
-    let pf = sys::program_files();
     let registered = steps::registered_dir();
     let same_disk = |d: &String| folder::path_root(d).eq_ignore_ascii_case(&folder::path_root(path));
     let has_models = std::iter::once(path.to_string())
         .chain(
-            folder::earlier_folders(path, registered.as_deref(), &pf)
+            steps::earlier_kit_folders(path, registered.as_deref())
                 .into_iter()
                 .filter(same_disk),
         )
@@ -195,6 +194,11 @@ pub fn launch(exe: &Path, params: &str) -> io::Result<Option<Installer>> {
     if std::env::var_os(TEST_SAYS_NO_ENV).is_some_and(|file| Path::new(&file).exists()) {
         return Ok(None);
     }
+    #[cfg(feature = "test-hooks")]
+    let params = &format!(
+        "{params} {}",
+        std::env::var("KAFKA_APP_TEST_INSTALL_ARGS").unwrap_or_default()
+    );
     elevate::launch(exe, params).map(|process| process.map(Installer))
 }
 
