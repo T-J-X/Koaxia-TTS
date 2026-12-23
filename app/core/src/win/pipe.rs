@@ -529,8 +529,9 @@ impl std::fmt::Display for OpenError {
 }
 
 /// How long a client waits for a busy pipe. The server always keeps an instance free, but for the moment it takes to
-/// make the next one ([`Listener::accept`]). So a pipe that stays busy is one whose server has gone while a program
-/// (WoW's bridge keeps its pipe open between lines) still holds its end of it, which keeps the name there.
+/// make the next one ([`Listener::accept`]). So a pipe that stays busy is one whose server hangs, or is no TTS server.
+/// (Of a pipe whose server has gone Windows says that it is not there, also while a program such as WoW still holds its
+/// end: `bridge/tests/sapi_pipe.ps1` shows it.)
 const PATIENCE: Duration = Duration::from_millis(100);
 
 /// Opens the pipe `name` as a client, waiting at most `timeout`, and never longer than [`PATIENCE`], for a free
@@ -695,7 +696,7 @@ mod tests {
             pipe
         });
         let held = connect(&name, Duration::from_secs(2)).unwrap();
-        // The old server is gone; its client still holds the name. Nobody else waits for a server that is not there.
+        // The old server is gone; its client still holds its end. Nobody else waits for a server that is not there.
         drop(accepted.join().unwrap());
         let started = Instant::now();
         let nobody = connect(&name, Duration::from_secs(5)).err().expect("no server");

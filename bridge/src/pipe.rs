@@ -442,7 +442,6 @@ mod tests {
         stub_with(name, reply, false)
     }
 
-    /// As `stub`, but each instance closes after its first reply (as a server that stopped).
     /// Security attributes like the server's: owned by this user, open to this user only. (Left to
     /// the defaults, an elevated test run's pipe would be owned by Administrators, and refused.)
     struct Attributes(SECURITY_ATTRIBUTES);
@@ -467,6 +466,7 @@ mod tests {
         }
     }
 
+    /// As `stub`, but each instance may close after its first reply (as a server that stopped).
     fn stub_with(name: &str, reply: Vec<u8>, close_after_reply: bool) -> Stub {
         let attributes = mine();
         let connections = Arc::new(AtomicUsize::new(0));
