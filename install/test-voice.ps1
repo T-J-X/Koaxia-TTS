@@ -240,7 +240,8 @@ function Say([string]$Line) {
         $r.Code = 4; $r.Who = 'nobody: nothing was heard'; $r.Why = "$why. bridge.log: $new"
         $r.Fix = "double-click 'Kafka Doctor' on the desktop: it finds the cause and saves KafkaDoctor.txt (send that file)"
     } elseif ($new -match 'with the fallback voice') {
-        $r.Code = 3; $r.Who = 'the WINDOWS BACKUP voice, not Kafka'; $r.Why = "the TTS server is not running ($why)"
+        $r.Code = 3; $r.Who = 'the WINDOWS BACKUP voice, not Kafka'
+        $r.Why = if ($after) { "the voice did not reach the TTS server, which answers here ($why). bridge.log: $new" } else { 'the TTS server is not running' }
         $r.Fix = "right-click the Kafka tray icon > Start TTS server; if it stays red, double-click 'Kafka Doctor'"
     } elseif ((Get-Count $after 'piper') -gt (Get-Count $before 'piper')) {
         $r.Code = 2; $r.Who = 'KAFKA (PIPER FALLBACK), her backup voice on the CPU'; $r.Why = $why
