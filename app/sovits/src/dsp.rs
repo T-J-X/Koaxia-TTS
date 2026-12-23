@@ -137,13 +137,13 @@ fn bessel_i0(x: f64) -> f64 {
     sum
 }
 
-/// resampy's `kaiser_best` filter: `sinc_window(num_zeros=64, precision=9, kaiser(beta=14.7697), rolloff
-/// 0.9476)`, the half window and its first differences.
+/// resampy's `kaiser_best` filter as versions 0.3 and later ship it (`sinc_window(num_zeros=50, precision=13,
+/// kaiser(beta=12.9846), rolloff=0.9173)`): the half window and its first differences.
 fn kaiser_best() -> (Vec<f64>, Vec<f64>, usize) {
-    const ZEROS: usize = 64;
-    const BITS: usize = 512;
-    const BETA: f64 = 14.769_656_459_379_492;
-    const ROLLOFF: f64 = 0.947_593_716_739_959_6;
+    const ZEROS: usize = 50;
+    const BITS: usize = 8192;
+    const BETA: f64 = 12.984_585_247_040_012;
+    const ROLLOFF: f64 = 0.917_347_371_260_876_1;
     let n = BITS * ZEROS;
     let i0b = bessel_i0(BETA);
     let win: Vec<f64> = (0..=n)
@@ -237,16 +237,75 @@ mod tests {
         assert!(f.iter().all(|&v| (v - f32::EPSILON.ln()).abs() < 1e-4));
     }
 
-    #[test]
-    fn kaiser_best_keeps_a_low_tone() {
-        let x: Vec<f32> = (0..24000)
-            .map(|i| (2.0 * std::f32::consts::PI * 440.0 * i as f32 / 24000.0).sin())
-            .collect();
-        let y = resample_kaiser_best(&x, 24000, 16000);
-        assert_eq!(y.len(), 16000);
-        for (i, v) in y.iter().enumerate().skip(100).take(15000) {
-            let want = (2.0 * std::f32::consts::PI * 440.0 * i as f32 / 16000.0).sin();
-            assert!((v - want).abs() < 2e-3, "{i}: {v} vs {want}");
+    /// Three tones, as the values below were made in Python.
+    fn tones(n: usize) -> Vec<f32> {
+        (0..n)
+            .map(|i| i as f64)
+            .map(|i| (0.3 * (i * 0.05).sin() + 0.2 * (i * 0.31 + 1.0).sin() + 0.05 * (i * 1.7).sin()) as f32)
+            .collect()
+    }
+
+    fn close(what: &str, got: &[f32], want: &[f32], within: f32) {
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() < within, "{what}: {got:?}, want {want:?}");
         }
+    }
+
+    /// resampy 0.4.3's `resample(x, 24000, rate, filter="kaiser_best")`, the ends included.
+    #[test]
+    fn kaiser_best_matches_resampy() {
+        for (rate, len, want) in [
+            (
+                16000,
+                1600,
+                [
+                    0.158553, 0.2515664, 0.1851685, 0.1732939, 0.01404765, 0.3331843, 0.2211782, 0.1409646,
+                ],
+            ),
+            (
+                32000,
+                3200,
+                [
+                    0.1647446, 0.2554215, 0.2447707, -0.4579374, -0.4533009, 0.09462126, 0.1655554, 0.1234817,
+                ],
+            ),
+        ] {
+            let y = resample_kaiser_best(&tones(2400), 24000, rate);
+            assert_eq!(y.len(), len);
+            let got = [0, 1, 2, 799, 800, 1201, len - 2, len - 1].map(|i| y[i]);
+            close("resampy", &got, &want, 1e-6);
+        }
+    }
+
+    /// torchaudio's `compliance.kaldi.fbank(..., num_mel_bins=80, dither=0)`, floored values included.
+    #[test]
+    fn fbank_matches_torchaudio() {
+        let (f, frames) = kaldi_fbank(&tones(16000));
+        assert_eq!(frames, 98);
+        let at = |frame: usize| [0, 1, 17, 40, 79].map(|b| f[frame * 80 + b]);
+        // The quietest bins are rounding noise in both; the loud ones agree to four digits.
+        close("fbank", &at(0)[..3], &[-5.894134, -4.168468, -9.000925], 2e-3);
+        close("fbank", &at(57)[..3], &[-5.875842, -4.120068, -8.836189], 2e-3);
+        close("fbank", &at(57)[3..], &[-15.94238, -15.94238], 0.6);
+    }
+
+    /// PyTorch's `stft` with reflect padding and a Hann window, then `sqrt(re^2 + im^2 + 1e-8)`.
+    #[test]
+    fn spectrogram_matches_pytorch() {
+        let (s, frames) = spectrogram(&tones(16000), 2048, 640, 2048);
+        assert_eq!((s.len(), frames), (1025 * 25, 25));
+        let at = |frame: usize| [0, 16, 101, 554, 1024].map(|bin| s[bin * frames + frame]);
+        close(
+            "spectrogram",
+            &at(0),
+            &[9.903242, 93.88763, 93.22861, 14.86214, 0.06323631],
+            2e-3,
+        );
+        close(
+            "spectrogram",
+            &at(12),
+            &[0.01551294, 145.032, 102.2705, 25.38671, 0.0001],
+            2e-3,
+        );
     }
 }
