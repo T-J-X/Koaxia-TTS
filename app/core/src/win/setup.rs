@@ -166,6 +166,14 @@ pub fn can_show() -> bool {
     (!run::is_admin() || test_elevated()) && super::webview::runtime_version().is_some()
 }
 
+/// First thing in `--setup`. Started as an administrator it shows nothing and starts the console installer, from a folder
+/// the player's programs can write: it loads DLLs as that installer does, from `System32` only.
+pub fn harden() {
+    if run::is_admin() && !test_elevated() {
+        super::install::harden_dll_search();
+    }
+}
+
 /// Test builds only: the window opens although the test runs as an administrator (CI's runner has nobody else).
 #[cfg(feature = "test-hooks")]
 fn test_elevated() -> bool {

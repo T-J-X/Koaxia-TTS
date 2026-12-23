@@ -6,7 +6,7 @@
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, LocalFree, SetLastError, WAIT_OBJECT_0};
 use windows_sys::Win32::Security::Authorization::{
@@ -42,12 +42,14 @@ pub fn begin(run: &str, fast: bool) -> io::Result<()> {
         return Err(io::Error::other("the installer has no safe folder to say where it is"));
     }
     let cancel = player_sid().and_then(|sid| cancel_event(run, &sid).ok());
+    let mut report = Report::new(run, fast, now_ms());
     if cancel.is_none() {
         console::to_log("the window cannot cancel this install");
+        report.cannot_cancel();
     }
     let watched = Watched {
         file,
-        report: Mutex::new(Report::new(run, fast, now_ms())),
+        report: Mutex::new(report),
         cancel,
     };
     if WATCHED.set(watched).is_ok() {
@@ -61,13 +63,26 @@ pub fn is() -> bool {
     WATCHED.get().is_some()
 }
 
+/// How often the last word is tried again, 100 ms apart: another program may have the file open for a moment.
+const LAST_WORD_TRIES: usize = 30;
+
 /// Changes what the window is told, and writes it. A file that cannot be written is no reason to stop the install.
 fn tell(change: impl FnOnce(&mut Report, u64)) {
     let Some(watched) = WATCHED.get() else { return };
     let mut report = watched.report.lock().unwrap_or_else(PoisonError::into_inner);
     let now = now_ms();
     change(&mut report, now);
-    if let Err(e) = progress::write(&watched.file, &report, now) {
+    let mut wrote = progress::write(&watched.file, &report, now);
+    if report.state().is_end() {
+        for _ in 0..LAST_WORD_TRIES {
+            if wrote.is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            wrote = progress::write(&watched.file, &report, now);
+        }
+    }
+    if let Err(e) = wrote {
         console::to_log(&format!("{}: {e}", watched.file.display()));
     }
 }

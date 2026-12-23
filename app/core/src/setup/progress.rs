@@ -254,6 +254,8 @@ pub struct Report {
     within: f64,
     /// Something on the PC has changed: cancel comes too late.
     changed: bool,
+    /// The installer has no event that a window could cancel it with.
+    no_cancel: bool,
     why: Option<String>,
     /// A fast update cannot keep this PC's Python: only the full kit installs.
     full_kit: bool,
@@ -270,6 +272,7 @@ impl Report {
             since_ms: now_ms,
             within: 0.0,
             changed: false,
+            no_cancel: false,
             why: None,
             full_kit: false,
             notes: Vec::new(),
@@ -309,6 +312,11 @@ impl Report {
         self.changed = true;
     }
 
+    /// It cannot hear a Cancel, so the window must not offer one.
+    pub fn cannot_cancel(&mut self) {
+        self.no_cancel = true;
+    }
+
     pub fn stopped(&mut self, why: &str, full_kit: bool) {
         self.state = State::Stopped;
         self.why = one_line(why);
@@ -338,6 +346,7 @@ impl Report {
             "within": self.within,
             "fast": self.fast,
             "changed": self.changed,
+            "no_cancel": self.no_cancel,
             "why": self.why,
             "full_kit": self.full_kit,
             "notes": self.notes.iter().map(|n| n.word()).collect::<Vec<_>>(),
@@ -368,6 +377,7 @@ pub struct Reading {
     pub step: Step,
     pub fast: bool,
     pub changed: bool,
+    pub no_cancel: bool,
     pub why: Option<String>,
     pub full_kit: bool,
     pub notes: Vec<Note>,
@@ -377,6 +387,11 @@ pub struct Reading {
 }
 
 impl Reading {
+    /// Whether the installer would still hear a Cancel.
+    pub fn can_cancel(&self) -> bool {
+        !self.changed && !self.no_cancel
+    }
+
     /// The file's text as a reading of the install called `run`. `None`: half a file, something else, another install's.
     pub fn parse(text: &str, run: &str) -> Option<Reading> {
         let value: Value = serde_json::from_str(text).ok()?;
@@ -391,6 +406,7 @@ impl Reading {
             step: Step::from_number(get("step")?.as_u64()?)?,
             fast: flag("fast"),
             changed: flag("changed"),
+            no_cancel: flag("no_cancel"),
             why: get("why").and_then(Value::as_str).and_then(one_line),
             full_kit: flag("full_kit"),
             notes: get("notes")

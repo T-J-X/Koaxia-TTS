@@ -39,6 +39,7 @@ const SCREENS = {
   'installing-close': ['python', click('#btn-close'), ['Keep it open', 'Close the window']],
   cancelled: ['cancelled', null, ['Try again', 'Close', 'Show log']],
   'stopped-busy': ['busy', null, ['Try again', 'Close']],
+  'stopped-unknown': ['lost', null, ['Try again', 'Close']],
   'stopped-no-room': ['no-room', null, ['Try again', 'Close', 'Show log']],
   stopped: ['stopped', null, ['Try again', 'Close', 'Show log']],
   'stopped-long': ['stopped-long', null, ['Try again', 'Close', 'Show log']],
