@@ -2068,6 +2068,26 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// Windows takes LEXICON.TXT for lexicon.txt, and a player may have saved it so.
+    #[test]
+    fn what_is_the_players_stays_in_whatever_letters_it_is_written() {
+        let root = scratch("letters");
+        let kit = root.join("Kit");
+        an_install(&kit);
+        for (mine, now) in [(MINE[2], r"server\LEXICON.TXT"), (MINE[1], r"refs\Mine.WAV")] {
+            std::fs::remove_file(kit.join(mine)).unwrap();
+            put(kit.join(now), mine);
+        }
+        let named = names_in(&kit.join("server")).collect::<Vec<_>>();
+        assert!(named.contains(&"LEXICON.TXT".to_string()), "{named:?}");
+        assert!(remove_kit_parts(&kit, None, None));
+        for mine in MINE {
+            assert_eq!(text(kit.join(mine)), mine);
+        }
+        assert!(!kit.join(r"server\lexicon.default.txt").exists() && !kit.join(r"server\kafka_server.py").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// What an update takes out of an earlier install, and what it names because it did not.
     #[test]
     fn all_of_the_players_things_move_and_what_does_not_is_named() {

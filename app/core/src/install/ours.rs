@@ -396,21 +396,31 @@ pub fn players_things(folder: &Path, is_link: &dyn Fn(&Path) -> bool) -> Vec<Str
             mine.push(dir.into());
             continue;
         }
-        for entry in read_or_none(&path) {
-            let rel = format!(r"{dir}\{}", entry.name);
-            // (what a copy left when it was stopped)
-            let whole = whole_name(&entry.name);
-            let half = (dir == "models" && ends(&entry.name, COPYING))
-                || (whole != entry.name && kit_brings(&format!(r"{dir}\{whole}")));
-            if !half && !kit_content(folder, &rel) && !of_windows(&entry.name) {
-                mine.push(rel);
-            }
-        }
+        let inside = read_or_none(&path).into_iter();
+        let theirs = inside.filter(|e| !kits_own(folder, dir, &e.name));
+        mine.extend(theirs.map(|e| format!(r"{dir}\{}", e.name)));
     }
     if direct(&folder.join("server"), is_link) && lexicon_edited(folder) {
         mine.push(r"server\lexicon.txt".into());
     }
     mine
+}
+
+/// Whether something in one of the kit's folders for models, voices, clips and code is the kit's: by its name, and by its content
+/// where players put their own in the place of the kit's. What an uninstall takes away is asked here, thing by thing: a name
+/// that is not known is the player's.
+fn kits_own(folder: &Path, dir: &str, name: &str) -> bool {
+    if of_windows(name) {
+        return true;
+    }
+    if dir == "server" {
+        let is = |its: &str| name.eq_ignore_ascii_case(its);
+        return kit_server(name) || is("lexicon.default.txt") || (is("lexicon.txt") && !lexicon_edited(folder));
+    }
+    // (what a copy left when it was stopped)
+    let whole = whole_name(name);
+    let half = (dir == "models" && ends(name, COPYING)) || (whole != name && kit_brings(&format!(r"{dir}\{whole}")));
+    half || kit_content(folder, &format!(r"{dir}\{name}"))
 }
 
 /// A path in an install folder from the `\` form these functions name things in.
@@ -459,7 +469,6 @@ pub fn their_python(folder: &Path) -> bool {
 /// [`players_things`] names is not in it, nor what is reached through a link, nor what is in the folder `keep` in there. What
 /// marks the folder as the kit's comes last: when it is closed half way, the next run still knows it.
 pub fn kit_parts(folder: &Path, keep: Option<&str>, is_link: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
-    let mine = players_things(folder, is_link);
     let others = others_inside(folder);
     let mut go: Vec<PathBuf> = Vec::new();
     let mut marks: Vec<PathBuf> = Vec::new();
@@ -490,12 +499,8 @@ pub fn kit_parts(folder: &Path, keep: Option<&str>, is_link: &dyn Fn(&Path) -> b
         if !path.is_dir() || !direct(&path, is_link) || keep == Some(dir) {
             continue;
         }
-        for entry in read_or_none(&path) {
-            let named = format!(r"{dir}\{}", entry.name);
-            if !mine.contains(&named) && !entry.name.eq_ignore_ascii_case("engines") {
-                go.push(entry.path);
-            }
-        }
+        let inside = read_or_none(&path).into_iter();
+        go.extend(inside.filter(|e| kits_own(folder, dir, &e.name)).map(|e| e.path));
     }
     let install = folder.join("install");
     if install.is_dir() && !others.iter().any(|o| o.eq_ignore_ascii_case("install")) && direct(&install, is_link) {
@@ -786,6 +791,21 @@ mod tests {
         assert!(!kit_content(&root, r"refs\kafka_ref_short.wav"), "there is none");
         write(&root, r"refs\kafka_ref_short.wav\x", "a folder");
         assert!(!kit_content(&root, r"refs\kafka_ref_short.wav"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Windows takes LEXICON.TXT for lexicon.txt, and a player may have saved it so.
+    #[test]
+    fn whose_a_file_is_does_not_hang_on_its_letter_case() {
+        let root = scratch("letters");
+        new_kit(&root);
+        let kits = |dir: &str, name: &str| kits_own(&root, dir, name);
+        assert!(kits("server", "Lexicon.txt") && kits("server", "LEXICON.DEFAULT.TXT"));
+        write(&root, r"server\lexicon.txt", "raid=rayd\nmine=myne\n");
+        assert!(!kits("server", "Lexicon.txt") && !kits("server", "LEXICON.TXT"));
+        assert!(!kits("server", "ENGINES") && !kits("server", "My.py") && kits("server", "KafkaTTS"));
+        assert!(kits("refs", "DESKTOP.INI") && !kits("refs", "Mine.wav") && kits("models", "My--Voice.COPYING"));
+        assert!(!kits(r"server\engines", "Mine") && !kits(r"server\engines", "engine.json.new"));
         std::fs::remove_dir_all(root).unwrap();
     }
 
