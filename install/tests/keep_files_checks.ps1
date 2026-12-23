@@ -486,9 +486,15 @@ try {
     Disable-ScheduledTask -TaskName $TrayTaskName | Out-Null
     $answers += Get-StartWithWindows
     foreach ($t in $TaskName, $TrayTaskName) { Unregister-ScheduledTask -TaskName $t -Confirm:$false }
+    Confirm-Key $SettingsKey
     Save-StartWithWindows $false
     $answers += Get-StartWithWindows
     Check 'Start with Windows as it was: nothing installed, without the box, with it, turned off by hand, and after an install that stopped' (($answers -join '|') -eq '|off|on|off|off') ($answers -join '|')
+    if (-not $hadSettings) {
+        Remove-Item -LiteralPath $SettingsKey -Recurse -Force
+        Save-StartWithWindows $true
+        Check 'a first install that stops leaves no settings behind' (-not (Test-Path -LiteralPath $SettingsKey))
+    }
 } finally {
     if ($substDrive) { Invoke-Quiet { & $substExe $substDrive /D } | Out-Null }
     $env:ProgramFiles = $savedProgramFiles

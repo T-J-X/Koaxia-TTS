@@ -288,6 +288,8 @@ def test_an_update_leaves_the_players_shortcuts_and_start_with_windows():
     assert "if ((Find-El 'ChkTasks').IsChecked) { '-StartWithWindows' } else { '-NoTask' }" in UI
     asked = INSTALL.index("if (-not $StartWithWindows -and (Get-StartWithWindows) -eq 'off') { $NoTask = $true }")
     kept = INSTALL.index("Save-StartWithWindows (-not $NoTask)")
+    # a first install makes no settings key for it: get-kafka.ps1 takes the key for a finished install
+    assert "if (-not (Test-Path -LiteralPath $SettingsKey)) { return }" in function(COMMON, "Save-StartWithWindows")
     assert asked < kept < INSTALL.index("Remove-EarlierKits -InstallDir") < INSTALL.index("Remove-ItemProperty -LiteralPath $SettingsKey -Name 'StartWithWindows'")
 
 

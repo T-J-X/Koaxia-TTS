@@ -2324,8 +2324,9 @@ function Get-StartWithWindows {
 }
 
 function Save-StartWithWindows([bool]$On) {
-    # The answer Get-StartWithWindows gives while an install has the app's logon task taken away
-    Confirm-Key $SettingsKey
+    # The answer Get-StartWithWindows gives while an install has the app's logon task taken away. Not on a first install: it has
+    # none to keep, and get-kafka.ps1 takes this key for a finished one
+    if (-not (Test-Path -LiteralPath $SettingsKey)) { return }
     Set-ItemProperty -LiteralPath $SettingsKey -Name 'StartWithWindows' -Value $(if ($On) { 'on' } else { 'off' })
 }
 
