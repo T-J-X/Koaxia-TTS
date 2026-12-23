@@ -119,7 +119,7 @@ pub fn detect(roots: &[PathBuf]) -> Detection {
             if !dir.is_dir() {
                 continue;
             }
-            let label = flavour.trim_matches('_').to_string();
+            let label = flavour.trim_matches('_').replace('_', " ");
             let addons = dir.join("Interface").join("AddOns");
             let has_addon = std::fs::read_dir(&addons).is_ok_and(|entries| {
                 entries.flatten().any(|e| {
@@ -169,7 +169,7 @@ pub fn addon_step(found: &Detection) -> AddonStep {
             title: "Addon ready",
             text: format!(
                 "Spoken Players is installed ({}). Restart WoW, then pick Kafka in /sp. After you install or update \
-                 the Voicepack, re-run the Koaxia TTS installer once.",
+                 the Voicepack, install Koaxia TTS again.",
                 found.addon_flavours.join(", ")
             ),
             button: "ADDON PAGE",
@@ -191,8 +191,8 @@ pub fn addon_step(found: &Detection) -> AddonStep {
             badge: "ADDON NEEDED",
             tone: "muted",
             title: "Install the addon",
-            text: "Install Spoken Players - Chat TTS from CurseForge. Already have it? Go to step 02, and re-run the \
-                   Koaxia TTS installer once after you install or update the Voicepack."
+            text: "Install Spoken Players - Chat TTS from CurseForge. Already have it? Go to step 2, and install \
+                   Koaxia TTS again after you install or update the Voicepack."
                 .into(),
             button: "CURSEFORGE",
         }
@@ -347,9 +347,9 @@ mod tests {
         let found = detect(&[wow]);
         assert_eq!(
             found.wow_flavours,
-            ["retail", "classic", "classic_era", "anniversary", "ptr"]
+            ["retail", "classic", "classic era", "anniversary", "ptr"]
         );
-        assert_eq!(found.addon_flavours, ["retail", "classic_era"]);
+        assert_eq!(found.addon_flavours, ["retail", "classic era"]);
         let step = addon_step(&found);
         assert_eq!(step.badge, "INSTALLED");
         assert_eq!(step.tone, "ok");
@@ -357,8 +357,8 @@ mod tests {
         assert_eq!(step.button, "ADDON PAGE");
         assert_eq!(
             step.text,
-            "Spoken Players is installed (retail, classic_era). Restart WoW, then pick Kafka in /sp. After you \
-             install or update the Voicepack, re-run the Koaxia TTS installer once."
+            "Spoken Players is installed (retail, classic era). Restart WoW, then pick Kafka in /sp. After you \
+             install or update the Voicepack, install Koaxia TTS again."
         );
     }
 

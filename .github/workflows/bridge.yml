@@ -34,8 +34,12 @@ jobs:
           KAFKA_TTS_REQUIRE_QWEN: "1"
           KAFKA_TTS_REQUIRE_PIPER: "1"
         run: python -m pytest -q -rs
-      - name: Tray icon logic
-        run: python -m pytest -q -rs install/tests
+      - name: Tray icon logic, and what the installer does with files (every released kit's names are looked up too)
+        env:
+          KAFKA_TTS_REQUIRE_KITS: "1"
+        run: |
+          git fetch --quiet --depth 1 origin 'refs/tags/kit-v*:refs/tags/kit-v*'
+          python -m pytest -q -rs install/tests
 
   bridge-linux:
     runs-on: ubuntu-latest

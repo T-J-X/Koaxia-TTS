@@ -13,7 +13,7 @@ without CORS, yet a plain form POST still arrives and runs. So:
   without a CORS preflight, and these servers never grant one.
 * Refusals are logged at most once a minute, so a page that keeps trying cannot flood server.log.
 
-The Rust bridge, True Kafka TTS (the app), Kafka Doctor and the supervisor itself send JSON with
+The Rust bridge, Koaxia TTS (the app), Kafka Doctor and the supervisor itself send JSON with
 a loopback Host and no Origin, so none of them is affected.
 """
 from __future__ import annotations

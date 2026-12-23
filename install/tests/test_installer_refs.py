@@ -13,7 +13,7 @@ def test_the_installer_copies_the_short_clip_beside_the_full_one():
     block = block[:block.index("Write-Host \"  bridge:")]
     assert "@('kafka_ref_short.wav', 'kafka_ref_short.txt')" in block
     assert "Join-Path $Kit 'refs'" in block
-    assert re.search(r"Copy-Item -LiteralPath \$src -Destination \$dst", block)
+    assert re.search(r'Copy-VoiceFile \$src \$InstallDir "refs\\\$name"', block)
 
 
 def test_the_kit_builder_copies_the_whole_refs_folder():

@@ -59,7 +59,7 @@ def test_leftovers_are_found_by_task_name_command_line_and_shortcut_name_never_b
     assert "foreach ($name in $TaskName, $TrayTaskName, $VoiceTestTaskName)" in tasks and "Unregister-ScheduledTask -TaskName $name" in tasks
     # an old task's folder is only named in a warning, never removed
     earlier = function(COMMON, "Remove-EarlierKits")
-    assert "Write-Warning \"an earlier kit ran from" in earlier
+    assert "Write-Left \"an earlier Koaxia TTS ran from" in earlier
     assert "Remove-KitCode $InstallDir" in earlier and earlier.count("Remove-KitCode") == 1
     # every shortcut any kit made, by name
     for name in ("Koaxia TTS.lnk", "Koaxia TTS guide.lnk", "True Kafka TTS.lnk", "True Kafka Voice Studio.lnk",
@@ -285,7 +285,9 @@ def test_the_elevated_installer_treats_what_a_user_can_write_as_data():
     protect = function(COMMON, "Protect-InstallFolder")
     # icacls /T follows a junction: none may be in the tree when it runs (refused before, removed if made since)
     assert protect.index("Remove-KitTree $code") < protect.index("Get-LinksInside $full") < protect.index("/setowner")
-    assert "(Join-Path $full 'venv'), (Join-Path $full 'python')" in protect
+    assert "(Join-Path $full 'venv'), $(if (-not $theirPython) { $python })" in protect
+    # nothing is moved to another place in there either, while a link may be in the way
+    assert protect.index("if ($late.Count) { throw") < protect.index("Move-Aside")
     assert "Get-LinksInside $full @('venv', 'python')" in function(COMMON, "Get-InstallFolderProblem")
     assert "$acl = New-AdminOnlyAcl" in protect and "CreateDirectory($full, $acl)" in protect
     assert "S-1-5-32-545', 'ReadAndExecute'" in function(COMMON, "New-AdminOnlyAcl")

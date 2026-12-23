@@ -438,6 +438,18 @@ def test_after_failed_tries_a_fresh_server_waits_before_loading(serve, monkeypat
     assert backend.state == "ready" and not record.exists()
 
 
+@pytest.mark.parametrize("tries, said", [(1, "1 earlier try did not load"), (2, "2 earlier tries did not load")])
+def test_the_wait_says_how_many_tries_failed_and_where_to_read_why(serve, monkeypatch, tmp_path, tries, said):
+    # The app, Kafka Doctor and the voice test show these words; this process writes its errors to qwen.log.
+    record = tmp_path / "restarts.txt"
+    record.write_text(f"{tries} {time.time():.0f}\n")
+    monkeypatch.setattr(httpd, "FIRST_RETRY_WAIT_S", 30.0)
+    _, service = serve(StubBackend(speed=50.0), restarts_file=record)
+    service.start_loading()
+    error = service.health()["error"]
+    assert error.startswith(said) and "see qwen.log" in error
+
+
 def test_a_load_that_failed_before_the_service_also_ends_it(serve, monkeypatch):
     class Failing(StubBackend):
         def load(self):

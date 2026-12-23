@@ -407,8 +407,8 @@ class Service:
             load()
             return
         at = time.strftime("%H:%M", time.localtime(time.time() + wait))
-        b.state, b.error = "error", (f"{failed} earlier tries did not load (a crash, a hang or an error: "
-                                     f"see server.log); trying again at {at}")
+        b.state, b.error = "error", (f"{failed} earlier {'try' if failed == 1 else 'tries'} did not load (a crash, a hang or an "
+                                     f"error: see qwen.log); trying again at {at}")
         log.warning("%s", b.error)
         timer = threading.Timer(wait, load)
         timer.daemon = True

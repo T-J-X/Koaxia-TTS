@@ -2,7 +2,7 @@
 .SYNOPSIS
   Kafka Doctor: checks every part of the Kafka voice (the voice in Windows, the signed DLL, the GPU,
   Python and PyTorch, the server), starts the server if it is down, has her speak, and writes what
-  it found to KafkaDoctor.txt on the desktop: send that file if the voice still does not work.
+  it found to KafkaDoctor.txt on the desktop, to attach to an issue on GitHub if the voice still does not work.
   No administrator rights needed. "Kafka Doctor" on the desktop runs it.
 
 .EXAMPLE
@@ -29,7 +29,8 @@ function Tail([string]$Path, [int]$Lines) {
     else { Info "(no $Path yet)" }
 }
 
-$reinstall = "run 'Install Kafka' from the newest kit again"
+$reinstall = $InstallAgain
+$sendIt = 'attach KafkaDoctor.txt to a new issue on GitHub (the last lines of this report say where)'
 Note "Kafka Doctor  $(Get-Date -Format 'yyyy-MM-dd HH:mm')  on $env:COMPUTERNAME, $([Environment]::OSVersion.VersionString), user $env:USERNAME"
 
 # ---- install folder ------------------------------------------------------------------------------
@@ -49,6 +50,9 @@ if ($checkpoint) {
 Section 'Voice'
 $tokenKey = Get-RegValue $SettingsKey 'TokenKey'
 if (-not $tokenKey) { $tokenKey = 'SpokenPlayers_kafka' }
+# An install with a port of its own (install.ps1 -Port) has it in the voice's registration
+$ownPort = Get-RegValue "$VoicesTokens\$tokenKey" 'ServerPort'
+if ($ownPort -and -not $PSBoundParameters.ContainsKey('Port')) { $Port = [int]$ownPort }
 # The same checks the installer ends with and the tray icon shows (common.ps1's Get-VoiceChecks).
 $wine = 'HKCU:\Software\Wine'
 if (Test-Path -LiteralPath $wine) {
@@ -122,10 +126,10 @@ if ($task) {
             Enable-ScheduledTask -TaskName $TaskName -ErrorAction Stop | Out-Null
             Good "the task '$TaskName' was disabled (a startup cleaner, or an install that stopped half way): enabled it again"
         } catch {
-            Bad "the task '$TaskName' is disabled (by a startup cleaner?): a line from WoW cannot start the server" "enable it in Task Scheduler, or $reinstall"
+            Bad "the task '$TaskName' is disabled (by a startup cleaner?), and Kafka Doctor could not enable it" "enable it in Task Scheduler, or $reinstall"
         }
     }
-} else { Bad "no scheduled task '$TaskName' (a line from WoW cannot start the server)" $reinstall }
+} else { Bad "the scheduled task '$TaskName' is missing (a line from WoW starts the TTS server with it)" $reinstall }
 $health = Get-Health
 $dead = $false
 $taskUser = if ($task) { "$($task.Principal.UserId)" } else { '' }
@@ -157,7 +161,7 @@ if (-not $health) {
             Start-Sleep -Seconds 15
             if ($p.HasExited) {
                 $dead = $true
-                Bad "the server stopped at once (exit code $($p.ExitCode)). What it printed:" 'send KafkaDoctor.txt'
+                Bad "the server stopped at once (exit code $($p.ExitCode)). What it printed:" $sendIt
                 Get-Content -LiteralPath $errFile, $outFile -Tail 15 -ErrorAction SilentlyContinue | ForEach-Object { Info $_ }
             }
         } else {
@@ -196,30 +200,36 @@ if ($health -and $health.PSObject.Properties['piper']) {
 }
 if ($health -and $health.state -eq 'ready') {
     Good "server ready: $($health.backend), $([Math]::Round($health.speed, 2))x real time"
+    if ($health.speed -gt 0 -and $health.speed -lt 1.3) {   # as the installer's own check
+        Note '  WARNING  at this speed lines can start late or stutter in game' 'Yellow'
+        Note "           -> lower Max Foreground FPS in WoW's graphics options, or pick a lighter model in the app's Models tab" 'Yellow'
+    }
     $ready = $true
 } elseif ($health -and $health.state -eq 'error') {
-    Bad "the server could not load the voice: $($health.error)" 'send KafkaDoctor.txt'
+    Bad "the server could not load the voice: $($health.error)" $sendIt
 } elseif ($health) {
-    Bad "the server is still '$($health.state)' after $WaitSeconds s" 'wait a minute and run Kafka Doctor again; if it stays so, send KafkaDoctor.txt'
+    Bad "the server is still '$($health.state)' after $WaitSeconds s" "wait a minute and run Kafka Doctor again; if it stays so, $sendIt"
 } elseif (-not $dead) {
-    Bad 'the server does not answer' 'send KafkaDoctor.txt'
+    Bad 'the server does not answer' $sendIt
 }
 
 # ---- she speaks ----------------------------------------------------------------------------------
 # Whatever the server's state: the test says which voice answered (Kafka, her Piper fallback, or the
-# Windows backup voice), which is what WoW would hear now.
+# backup voice), which is what WoW would hear now. She only says she is fine when nothing above is wrong.
 Section 'Speaking (turn your speakers up)'
 $tv = Join-Path $dir 'test-voice.ps1'
+$line = if ($ready -and $problems.Count -eq 0) { 'Doctor says I am fine, darling. Restart the game, and pick me.' }
+        else { 'This is the voice World of Warcraft would use right now. Please read what Kafka Doctor found.' }
 $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-$said = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tv -Text 'Doctor says I am fine, darling. Restart the game, and pick me.' 2>&1 | ForEach-Object { "$_" }
+$said = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tv -Text $line 2>&1 | ForEach-Object { "$_" }
 $spoke = $LASTEXITCODE
 $ErrorActionPreference = $saved
 $said | Where-Object { "$_".Trim() -and "$_" -notmatch '^\s*=+\s*$' } | ForEach-Object { Info "$_".Trim() }
 switch ($spoke) {
     0 { Good 'Kafka spoke through Windows, as WoW will hear her' }
-    2 { Bad "her Piper fallback spoke, not the real voice$(if ($health -and $health.error) { ": $($health.error)" })" 'send KafkaDoctor.txt' }
-    3 { Bad 'the Windows backup voice spoke: the TTS server is not running' 'send KafkaDoctor.txt' }
-    default { Bad 'the voice did not speak through Windows' 'send KafkaDoctor.txt' }
+    2 { Bad "her Piper fallback spoke, not the real voice$(if ($health -and $health.error) { ": $($health.error)" })" $sendIt }
+    3 { Bad "the backup voice spoke (a Windows voice, or the Voicepack's own Kafka): the TTS server brought no audio" $sendIt }
+    default { Bad 'the voice did not speak through Windows' $sendIt }
 }
 
 # ---- logs ----------------------------------------------------------------------------------------
@@ -236,7 +246,7 @@ Section 'server_console.log (what libraries printed, and where a crash happened,
 Tail (Join-Path $logs 'server_console.log') 30
 Section "qwen_console.log (what the real voice's libraries printed, and where it crashed, last lines)"
 Tail (Join-Path $logs 'qwen_console.log') 30
-Section 'piper_console.log (what her Piper backup voice printed, last lines)'
+Section 'piper_console.log (what her Piper voice printed, last lines)'
 Tail (Join-Path $logs 'piper_console.log') 20
 Section 'app.log (Koaxia TTS, last lines)'
 Tail (Join-Path $logs 'app.log') 20
@@ -253,6 +263,8 @@ $file = Join-Path ([Environment]::GetFolderPath('Desktop')) 'KafkaDoctor.txt'
 try {
     [IO.File]::WriteAllLines($file, [string[]]$report)
     Note ''
-    Note "  Saved to $file (send this file if it still does not work)."
+    Note "  Saved to $file"
+    Note "  Still stuck? Attach that file to a new issue on GitHub: $ProjectGitHub/issues"
+    Note '  Read it first: it names your PC and your Windows user, and holds the last chat lines she read.'
     Start-Process notepad.exe -ArgumentList "`"$file`"" -ErrorAction SilentlyContinue
 } catch { Write-Warning "could not save $file : $($_.Exception.Message)" }

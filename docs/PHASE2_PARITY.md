@@ -102,7 +102,7 @@ Each fix is re-checked here when it lands.
 | C6's ready banner sentence | C6 | keeps the WPF wording | Done in #36; #53 lets it wrap to two lines so it is read whole |
 | WebView2 memory while hidden (about 450 to 480 MB) | C2, follow-up | not a WPF gap: invisible and `TrySuspend` on hide, the window closed after about 5 minutes hidden, with numbers | Closed: #51 merged at `f120dfd` (0 WebView2 processes after 5 minutes in the tray; exe 38 MB, reopens in 1.1 s) |
 | `stop_servers` PID reuse (final-pass Rust review): servers listed by PID were re-opened by number to end them, so a PID freed in that moment could be an unrelated process (`app/core/src/win/process.rs`) | C2 | the same race as WPF's `Stop-KafkaServer`, ruled after 0.13.0 | Closed early: #63 merged at `ae7c14c` (each candidate opened once, checked and ended through that handle) |
-| A WebView2 Runtime that is present but broken can still hang window creation (#63 handles a missing one: the message box and the tray) | C2, after 0.13.0 | not a WPF gap | open: a watchdog on making the window |
+| A WebView2 Runtime that is present but broken can still hang window creation (#63 handles a missing one: the message box and the tray) | C2, after 0.13.0 | not a WPF gap | Closed: `app/shell/src/window_watch.rs` tells the player when the page has said nothing after 45 s |
 
 ### Accepted changes (decided, not gaps)
 
@@ -299,8 +299,8 @@ Note: C4 (#25) and C6 are not merged on this branch: `ui/js/tabs/wow.js` and `he
 
 | # | Feature | WPF source | Exe | Status | Evidence / note |
 | --- | --- | --- | --- | --- | --- |
-| 69 | "WoW: waiting" / "WoW: voice loaded" | :1849, Read-BridgeSummary :2989-3008 | index.html:109; main.js:237-243; voice.rs:140-158; health.rs:261-305 | same/better | exe-name check tightened; log re-read only on size/time change. Tests bridge_summary_reads_the_newest_lines, bridge_summary_from_the_log_file |
-| 70 | "Last: none yet" / "Last: Kafka (HH:MM)" / "Backup" | same | same | same | |
+| 69 | "WoW: waiting" / "WoW: voice loaded" | :1849, Read-BridgeSummary :2989-3008 | index.html:109; main.js:237-243; voice.rs `bridge_summary`; health.rs `BridgeLog` | better | loaded while a WoW that runs is in the bridge's log, however many lines ago (the WPF app: the last 80 lines, running or not); exe-name check tightened; log re-read only on size/time change. Test wow_has_the_voice_while_the_wow_that_loaded_it_runs |
+| 70 | "Last: none yet" / "Last: Kafka (HH:MM)" / "Backup" | same | same | better | by the player's clock (the WPF app shows the log's UTC). Test the_last_line_is_timed_by_the_players_clock |
 | 71 | "Up: history   Esc: stop" | :1853 | index.html:111; frame.css:273 (pre) | same | |
 | 72 | GitHub link "T-J-X/True-Kafka-TTS" + tooltip | :1854-1855, :4255 | index.html:112; main.js:147-152; app.rs:107-118; core/src/lib.rs:30-47 | same/better | keyboard-reachable; allow-list test only_listed_links_open |
 | 73 | BY TJX badge, bottom right 22/16, opens GitHub | :1865-1910, :4254 | index.html:142-150; frame.css:279-294 | same | |
@@ -916,15 +916,15 @@ THT = `tools/tests/test_hero_threads.py`, SHOT = `tools/shot_app.js`, LC = `app/
 
 | # | Feature | WPF source | Exe | Status | Evidence / note |
 |---|---|---|---|---|---|
-| 1 | Tabs to scenes: Voice=studio, WoW=studio_wow, Health=studio_health, Models=studio_models | 2866-2870, 2914 | main.js:25-30, :84 | same | THT `test_every_screen_of_the_app_has_a_layout_and_its_art_is_staged`. Ctrl+1..4 and arrow keys go through the same `selectTab` (main.js:65-91). |
-| 2 | First scene at start: `Show-Hero 'studio'` | 2784 | main.js:416, :430 | same | The `?tab=` query can pick another tab (preview only). |
-| 3 | `$HeroSpec` art per scene (mic, finger, exam, runway, desk, walk, balcony) | 1956-1964 | app/ui/heroes/*.json `art`, hero.js:21-26 | same | All seven JSONs. Only the 4 app scenes are in hero.js `SCENES`. |
+| 1 | Tabs to scenes: Voice=studio, WoW=studio_wow, Health=studio_health, Models=studio_models | 2866-2870, 2914 | main.js `TABS`; js/hero/turns.js | different (decided) | WoW, Health and Models are the same. The Voice tab has two scenes that take turns, `studio_penthouse` and `studio` (owner, 2026-12-23): SHOT `scenesTakeTurns`. THT `test_every_screen_of_the_app_has_a_layout_and_its_art_is_staged`. Ctrl+1..4 and arrow keys go through the same `selectTab`. |
+| 2 | First scene at start: `Show-Hero 'studio'` | 2784 | main.js `sceneOf`; js/hero/turns.js | different (decided) | The Voice tab's scene whose turn it is: the penthouse the first time (row 1). The `?tab=` query can pick another tab (preview only). |
+| 3 | `$HeroSpec` art per scene (mic, finger, exam, runway, desk, walk, balcony) | 1956-1964 | app/ui/heroes/*.json `art`, hero.js `SCENES` | same | All but the desk, which nothing shows since the redesign, and the penthouse (row 1). Only the app's five scenes are in hero.js `SCENES`. |
 | 4 | Focus per scene (drift target) | 1957-1963 | heroes/*.json `focus` (0.71,0.22 / 0.76,0.26 / 0.75,0.21 / 0.75,0.14 ...); stage.js:338 | same | Checked all 7 against WPF: identical. |
 | 5 | Rings per pose (cx cy rx ry tilt period dir share width) | 1957-1963 | heroes/*.json `threads`; tools/hero_threads.py | better | Body rings refitted from the mask, with a radius profile, `front` weave intervals and limb or prop rings (decision 2026-12-11 "threads intertwine"; 2026-12-14 follow-up). Periods, dirs, shares and widths are the WPF values. THT `test_the_json_is_what_the_tool_makes_from_the_masks`, `test_the_body_rings_hug_her_and_the_runway_has_a_helix`. |
 | 6 | Runway: 3 rings | 1963 | studio_models.json: 1 helix | different (decided) | Plan C7 and decisions baseline: "a helix on the runway". THT helix climb test. |
 | 7 | Thread rules: far half >= 30% beside her, far-half ends not both inside, near half >= 20% crossing her, no two scenes share a thread | install/tests/test_ui_design.py:338, :364 | THT:91, :106, :239, :296, :331 | better | Adds the weave tests (over and under, arms in front) and a pixel check in the drawn frame: SHOT:195-206 (every body thread >= 50% visible at rest). |
 | 8 | Spot (exam heartbeat): `1362 462 15` + tube path | 1962, 2288-2386 | studio_health.json `spot`; stage.js:355-361, :856-886 | same | Beat 1 s, keyframes BEAT_GLOW/SIZE/RING = WPF frames (stage.js:36-38); light length min(70, 0.35*len), ease-in (u^2); still frame shows the light 0.6 of the way and the dot at 0.55. THT `test_the_exam_heartbeat_runs_down_the_tube_to_the_chestpiece`. |
-| 9 | Alternates `<id>_altN` and `Get-HeroPick` (random per window, kept); `KAFKA_UI_HERO` | 2540-2560 | none | n/a | The app window's four scenes have no alternates; only `install_alt1` (installer) has one. Nothing a player of the app sees. |
+| 9 | Alternates `<id>_altN` and `Get-HeroPick` (random per window, kept); `KAFKA_UI_HERO` | 2540-2560 | none | n/a | The app window's scenes have no alternates (the Voice tab's two take turns, row 1); only `install_alt1` (installer) has one. Nothing a player of the app sees. |
 | 10 | `Get-HeroBitmap` cache (6 pictures = 2 heroes) and fallback `kafka_hero.png` | 2018-2046 | stage.js:31 `KEEP_SCENES = 3`, :400-418 | n/a | Art is embedded in the exe (ui-assets.txt). Note: 4 tabs with an LRU of 3 means cycling tabs in order reloads a scene on every change (fetch, decode, 3 texture uploads, 3 blur passes). The WPF cache held 2 heroes, so it reloaded too. |
 | 11 | Flat art without mask or clean plate (no threads) | 2445-2467 | stage.js:308-311 -> hero.js:88-114 | different | Exe: a scene that fails to load turns the whole stage into still pictures for good (lens back to the CSS blur). WPF degraded per scene and kept moving. Low impact: the files are embedded. |
 

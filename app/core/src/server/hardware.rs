@@ -1,13 +1,15 @@
 //! The PC's hardware for `/hardware`, `/models` and `/hf/search`: a port of `server/kafkatts/hardware.py`, with
 //! the same keys in the same order. GPU from `nvidia-smi`, then (Windows) WMI through PowerShell, then
 //! "None / Unknown"; the CPU's name from the registry (Windows) or `/proc/cpuinfo`; RAM from
-//! `GlobalMemoryStatusEx` or `/proc/meminfo`; free disk space where the models go.
+//! `GlobalMemoryStatusEx` or `/proc/meminfo`; free disk space where the models go. What was seen of the GPU is told
+//! again for a while ([`SeenGpu`]); the rest is read each time.
 //!
 //! The parsing is in pure functions (`parse_*`), tested on any system; the calls that read the PC are thin.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::hooks;
@@ -40,7 +42,7 @@ pub fn detect_hardware(models_dir: Option<&Path>) -> Json {
         return hw;
     }
     Json::obj()
-        .with("gpu", detect_gpu())
+        .with("gpu", SEEN_GPU.get())
         .with("cpu", detect_cpu())
         .with("ram", detect_ram())
         .with("disk_free_gb", detect_disk_free_gb(models_dir))
@@ -236,6 +238,38 @@ pub fn detect_gpu() -> Json {
     detect_gpu_nvidia_smi()
         .or_else(detect_gpu_wmi)
         .unwrap_or_else(unknown_gpu)
+}
+
+static SEEN_GPU: SeenGpu = SeenGpu(Mutex::new(None));
+
+/// What was last seen of the GPU. A look starts a program (`nvidia-smi`, or PowerShell on a PC without one), and the
+/// Models tab asks for `/models` about every second while a model downloads.
+struct SeenGpu(Mutex<Option<(Instant, Json)>>);
+
+impl SeenGpu {
+    fn get(&self) -> Json {
+        self.get_at(Instant::now(), detect_gpu)
+    }
+
+    /// How long it holds. The free memory of an NVIDIA card changes with the game and the voice; nothing that is said of
+    /// any other does, but an NVIDIA card whose driver did not answer in time is asked again within a minute.
+    fn holds(gpu: &Json) -> Duration {
+        let cuda = gpu.get("cuda_available").is_some_and(Json::truthy);
+        Duration::from_secs(if cuda { 10 } else { 60 })
+    }
+
+    fn get_at(&self, now: Instant, look: impl FnOnce() -> Json) -> Json {
+        // Kept while it looks: who asks meanwhile waits for the same answer
+        let mut seen = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((at, gpu)) = seen.as_ref()
+            && now.saturating_duration_since(*at) < Self::holds(gpu)
+        {
+            return gpu.clone();
+        }
+        let gpu = look();
+        *seen = Some((now, gpu.clone()));
+        gpu
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -497,6 +531,37 @@ mod tests {
 
         assert_eq!(parse_nvidia_smi(""), None);
         assert_eq!(parse_nvidia_smi("garbage"), None);
+    }
+
+    #[test]
+    fn the_gpu_is_looked_at_again_only_after_a_while() {
+        let looks = std::cell::Cell::new(0);
+        let free = |gb: f64| {
+            looks.set(looks.get() + 1);
+            Json::obj().with("cuda_available", true).with("vram_free_gb", gb)
+        };
+        let seen = SeenGpu(Mutex::new(None));
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+        let first = seen.get_at(start, || free(4.0));
+        // The Models tab during a download: many questions, one look
+        for tenths in 1..99 {
+            let at = start + Duration::from_millis(tenths * 100);
+            assert_eq!(seen.get_at(at, || free(9.0)), first);
+        }
+        assert_eq!(looks.get(), 1);
+        assert_eq!(
+            seen.get_at(after(10), || free(2.0)).get("vram_free_gb"),
+            Some(&Json::Float(2.0))
+        );
+        // Without an NVIDIA card a look starts PowerShell, and always says the same
+        let none = SeenGpu(Mutex::new(None));
+        assert_eq!(none.get_at(start, unknown_gpu), unknown_gpu());
+        assert_eq!(none.get_at(after(59), || free(1.0)), unknown_gpu());
+        assert_eq!(
+            none.get_at(after(60), || free(1.0)).get("vram_free_gb"),
+            Some(&Json::Float(1.0))
+        );
     }
 
     #[test]
