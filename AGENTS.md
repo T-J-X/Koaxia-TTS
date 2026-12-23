@@ -76,6 +76,7 @@ python -m pytest server/tests install/tests tools/tests -q
 
 # Bridge
 (cd bridge && cargo test && cargo clippy --all-targets -- -D warnings)
+python tools/bridge_dll.py build   # after a change in bridge/: the kit ships the committed bridge/dist/kafka_sapi.dll
 ```
 
 Cross-compiling needs `rustup target add x86_64-pc-windows-gnu` and `gcc-mingw-w64-x86-64`. Windows-only code
