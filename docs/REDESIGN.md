@@ -9,7 +9,8 @@ lists them in section 1 for the builders.
 - **The clickable mock-up** shows every state: the window in ready, loading, offline and speaking, all four
   tabs, Settings, the update flow, the tray, the installer and download screens, and the logo sheet. Its link
   is in the PR that added this file, not in the repo.
-- **Renders** of each state are in `docs/design/shots/`.
+- **Renders** of each state are in `docs/design/shots/`: the `window-*` ones are the real app
+  (`tools/shot_app.js` at 1224 x 700), the rest the approved mock-up.
 - **Brand files** (logo, marks, symbols, Kafka's recoloured portrait frame) are in `docs/design/brand/`.
 - **Reference CSS and JS**, copied from the final mock-up, are in `docs/design/recipes/`:
   - `stage.css`: edge light, glass, Liquid Glass buttons, holo badge, liquid fill, step markers.
@@ -77,15 +78,19 @@ lists them in section 1 for the builders.
 
 **Progress and version**
 - Download progress fills like water.
-- The version badge is holographic and animated.
+- The version badge is holographic and animated: its foil drifts slowly in colour.
+
+**No moving shine** (their note of 2026-12-15, repeated in the decisions of 2026-12-23)
+- No light sweeps over a page, a button, the badge or a bar, in the app, the tray, the installer, the downloader or the
+  Setup Guide. Still highlights on the glass stay. `install/tests/test_ui_design.py` checks it.
 
 ## 2. Scope
 
 These change:
 - the app window (frame, rail, top bar, footer, all four tabs, Settings, the voice picker);
-- the update pill and toast;
+- the update pill and card;
 - the tray flyout;
-- the installer and download screens;
+- the installer and download screens, and the Setup Guide page (`install/tutorial.html`);
 - the logo and icons;
 - the name.
 
@@ -121,7 +126,7 @@ On `:root` in `kit.css`. Each ratio is measured on the base `#080A1A`, then on t
 Roles: violet-to-blue Liquid Glass is action, blue is information, purple is air, and magenta is Kafka.
 
 Text on glass sits on a dark tint, so faint text stays above 4.5:1 against the brightest neon behind it. The
-input well is `#05060F` at 55%; the rail and the toast are at 50 to 72%.
+input well is `#05060F` at 55%; the rail and the update card are at 50 to 80%.
 
 ### Type
 
@@ -148,7 +153,7 @@ the logo's "TTS".
 - Rail: a rounded panel (radius 24, not a capsule) 78 px wide, 12 px from the edge, with 64 x 56 items; the
   open tab is a glass tile with 13 px corners.
 - Content column: 520 px on Voice and WoW, 600 px on the Health and Models sheet.
-- Top area: 60 px. Footer: one 12.5 px line.
+- Top area: 60 px. Footer: one 12 px line.
 - One primary action per screen. CPU, GPU and VRAM appear once: in the footer, or as the meters on Models.
 - Health fits 1224 x 700 with no scroll.
 
@@ -178,32 +183,32 @@ See `window-ready-voice.webp` and `stage.css` (`.edge`).
   The build session measures both and picks.
 - **Top bar.** From left to right:
   - The logo pill, 50 px high (section 11).
-  - The status chip: a state dot and "Qwen3-TTS 1.7B ready · 2.4x realtime".
-    - When loading it reads "Piper backup active · Loading Qwen3-TTS 1.7B (about 1 minute)".
-    - When offline it reads "TTS server offline" with a Restart button.
+  - The status chip: a state dot, the host's sentence (what it is bright, what follows its first dot muted), and a small
+    bare Refresh at its end (F5). Offline it also shows a small "Start server" pill, the rail's Start by another door. Its
+    buttons lie outside the live region, so the sentence is announced once.
   - The drag area.
-  - The update pill (section 9).
+  - The one update control (section 9).
   - The minimise and close glyphs.
 - **Rail.** A glass capsule:
   - At the top: Kafka's portrait in her own recoloured frame, with her name and two locked slots for voices
-    to come. The portrait opens the voice picker.
+    to come. Portrait and name are one button, which opens the voice picker.
   - Then Voice, WoW, Health and Models.
   - At the foot: Guide, Restart and Settings.
-  - Hover and keyboard focus show a glass tooltip with the name, what it does and the shortcut. Focus also
-    shows a blue ring.
+  - Hover and keyboard focus show a glass tooltip to the right of the rail, level with the item: the name, what it does
+    and the shortcut. Focus also shows a blue ring.
   - **The active item** is a clear, cool glass tile:
     - a specular highlight;
-    - a prismatic rim: white at the top, magenta on the left, violet at the bottom, electric blue on the right;
+    - a prismatic rim: white at the top, a hint of pink on the left, electric blue on the right;
     - a blue and violet underglow;
-    - one echo outline 2 px off the tile;
-    - a white icon with two depth echoes: 2 px magenta and 4 px blue.
+    - a white icon with a magenta and a blue echo.
   - Hover draws no shape: the icon and its word light up with a soft glow.
   - Every state switches instantly. The rail has no transitions at all.
 - **Footer.** One quiet line on one baseline, aligned with the middle of the "BY TJX" mark (owner: the old
   row of stacked chips looked messy):
-  - a small blue state dot, then the WoW status ("WoW: voice loaded · Last: Kafka (21:47)");
-  - a 1 px hairline, then CPU, GPU and VRAM as plain muted mono text with no boxes (left out on Models, which
-    shows them as meters);
+  - a small state dot (blue once the voice is loaded in WoW, a hollow ring while it waits), then the WoW status
+    ("WoW: voice loaded · Last: Kafka (21:47)");
+  - a 1 px hairline, then "CPU 14%", "GPU 38%" and "VRAM 5.1 / 8.0 GB" as plain mono text with no boxes (left out on
+    Models, which shows them as meters). The model is in the status chip, and in this group's hint;
   - it starts at the content column (left 118 px), sits 26 px from the bottom, and keeps at least 18 px clear of
     the content above it;
   - the "BY TJX" signature at the bottom right, 100 px wide. It links to the GitHub repo, which replaces the old
@@ -239,7 +244,7 @@ Close-up render: `buttons.webp`.
 
 ### Panels
 
-Covers the rail, toast, popovers, the tray and the installer card.
+Covers the rail, the update card, popovers, the tray and the installer card.
 
 - **Tinted glass.** A dark tint, a 150-degree white sheen, `backdrop-filter: blur(12px) saturate(1.6)` and a
   1.2 px prismatic rim (`.glass` in `stage.css`).
@@ -251,10 +256,9 @@ Covers the rail, toast, popovers, the tray and the installer card.
 
 ### Budget
 
-- Backdrop passes only on small surfaces: the buttons on screen, the active rail tile and the toast. The rail
-  body, chips and popovers are tinted glass without a backdrop.
-- Nothing animates under glass at rest. The stage canvas renders only while she speaks, so the lenses re-run
-  only then.
+- Backdrop passes only on small surfaces: the buttons on screen, the active rail tile and an open popover. The rail
+  body, chips and the update card are tinted glass without a backdrop.
+- A lens map is built once per button size and kept.
 
 ### Fallback
 
@@ -288,10 +292,11 @@ The desk scene and `kafka_download_hero.jpg` are not used.
 ### Layers, back to front
 
 1. **The plate.** A 1 px blur, contrast and saturation 8 to 10% down, a 6% fog and faint scanlines. Depth goes
-   on the plate only.
-2. **The scrim**, under her and never over her.
-   - It is the scene's shadow colour at 90% over the text column.
-   - It eases off over 16 Larsen stops to zero, 40 px before her silhouette at face height.
+   on the plate only. The blur is baked once per scene.
+2. **The scrim**, under her and never over her: the stage draws it (`BACK_FS`), so nothing dark lies on her leg or arm.
+   - It is rgb(10,8,22) at 90% over the text column.
+   - It eases off over 16 Larsen stops to zero, 40 px before her silhouette at face height (`SCENE_LIGHT` in
+     `js/hero/look.js` has each scene's numbers, its key light and its shift).
 3. **The far parts of the threads.**
 4. **Her cut-out.**
 5. **The near parts of the threads.**
@@ -306,13 +311,16 @@ Her interior is never graded, tinted or filtered.
 
 - They come from the app's fitted layouts (`app/ui/heroes/*.json`), split by each thread's `front` ranges,
   including the runway helix.
-- Far parts: 70% width, about 45% brightness, half the glow. Near parts are brighter.
+- The colour runs along the picture: magenta, lilac, electric blue. Amber and red states have their own three inks; when
+  offline the threads stay at 25%.
+- Far parts: 70% width, about 45% brightness, half the glow. Near parts are brighter, with a strong soft glow. Two faint
+  echo outlines per thread, at 103.5% and 96.5% of its size.
 - Each light is a crisp white head with a tail that fades in three steps.
 
 ### Face safe zone
 
 - No panel, no scrim above 10% and no UI within about 150 px of her face (each scene's `focus`).
-- The update toast opens on the left for this reason.
+- The update card opens in the text column for this reason.
 
 ### Health and Models
 
@@ -321,24 +329,26 @@ Her interior is never graded, tinted or filtered.
 
 ### Voice-level motion
 
-- **At rest nothing moves.** Near threads sit at 78% and far threads at 42%, with the lights still. There is
-  no breathing and no zoom.
+- **At rest** the stage moves as the owner decided on 2026-12-14: at the screen's refresh rate, with the slow camera drift,
+  mouse parallax, dust and the Health heartbeat. Near threads sit at 78% and far threads at 42%, their lights running
+  slowly. (The approved mock-up stood still at rest: section 15, question 7.)
 - **Speaking.** The level drives an envelope:
   - attack 40 ms, release 280 ms;
-  - a 400 ms hold after speech, then it settles and the loop stops.
+  - a 400 ms hold after speech, then it settles.
 - The envelope raises the thread brightness and the rim light, moves the lights along each thread (capped at
   2x), and adds a tremble of at most 0.75 px to the near threads only.
-- The dock line becomes a live waveform. Its colour follows the voice: magenta for Kafka, amber for Piper,
-  red for auto-wake.
-- **Loading** adds one 2 px amber sweep along the top edge. **Offline** dims the stage and greys Speak.
+- Her level also shows as five small bars in the Stop button: magenta for Kafka, amber for Piper, red for auto-wake.
+- **Loading** draws a 2 px amber line along the top edge, as long as the load is far (the seconds so far against last
+  time's). It only grows. **Offline** dims the scene behind her and fades her threads.
 
 ### Dimension slip
 
-On a tab change and a hero swap, under 400 ms:
-- The outgoing scene splits into 4 horizontal slices that slide apart and fade, while the new one settles in
-  340 ms.
-- It sits under the scrim and the UI, so it never crosses text being read, and it never loops.
-- Under reduced motion it is a plain 150 ms crossfade.
+On a tab change and a hero swap, about 400 ms:
+- The old picture leaves in three slices cut at 100 degrees (at 34% and 67% of the width), each sliding along the cut in
+  turn and fading over 360 ms, while the new scene settles from 103% under it. A light on the cuts at most once a second.
+- It lies under the UI, so it never crosses text being read, and it never loops. A change during a change takes the
+  picture as it is: nothing jumps, dims or flashes.
+- Under reduced motion the scene changes at once.
 
 The rail tabs themselves stay static.
 
@@ -353,7 +363,8 @@ The tab headings stay as 0.13.2 has them.
   - The heading, then the greeting line: "Hi there" when the Name is empty, or "Hi <name>".
   - "Play greeting" (secondary), then a "Your name" pencil link.
   - The chat log. Its header line holds "Ready through 'Spoken Players Kafka'" on the left, and on the right
-    the line counts in faint mono ("Qwen 37 · Piper 4 · Cache 5", today's `stats_line`), then Clear.
+    the line counts in quiet mono ("Qwen 37 · Piper 4 · Cache 5", today's `stats_line`), then Clear. Its scrollbar is a
+    faint thin line at the column's edge, brighter while the pointer or the keyboard is on the chat.
   - Quick-test chips: Raid callout, Thunderfury, Pull timer, Guild whisper.
   - The message bar: one 60 px glass bar that is itself the text field (no box inside it; its rim lights blue
     while it has the keyboard), with one action at its right end: Speak (violet-blue Liquid Glass), or, while
@@ -363,27 +374,30 @@ The tab headings stay as 0.13.2 has them.
     and "Esc Stop" as small keycaps. Nothing sits under the dock.
 - **WoW**
   - Three steps, round markers joined by a line:
-    1. Addon ready, with an Installed tag and a link to the addon page.
+    1. Addon ready, with an Installed tag and a quiet link to the addon page (a glass button until the addon is there).
     2. Restart WoW.
-    3. Pick Kafka, with a copyable "Spoken Players Kafka" chip.
+    3. Pick Kafka, with a "Spoken Players Kafka" pill that copies the name when pressed.
   - Then Custom pronunciations, with "Edit lexicon" (secondary).
   - "Copy /sp" (secondary) sits by the heading.
 - **Health**
-  - "Which voice is speaking": three cards for Kafka's voice (GPU), Piper (CPU) and Auto-wake, with the
-    active one marked.
+  - "Which voice is speaking": three cards, "Kafka (GPU)", "Piper (CPU)" and "Auto-wake", one height, with the active
+    one clear glass and the word "Active".
   - "Windows voice health": the six checks in two columns, with "All 6 checks passed".
+  - The path a line takes, on one quiet line.
   - "TTS server engine": a segmented switch, Python (Stable) or Rust (Preview, faster start), with "Changing
-    it restarts the server; Piper speaks meanwhile."
+    it restarts the server; Piper speaks meanwhile." Not built: it waits for the owner (section 15, question 6).
   - The action row: Kafka Doctor (primary), Voice console, Open logs, Simulate WoW.
   - It fits with no scroll.
 - **Models**
-  - "This PC now": segmented meters for CPU, GPU and VRAM, the GPU name and the loaded model.
+  - With the kit's three models it fits with no scroll, in every state.
+  - "This PC now": segmented meters for CPU, GPU and VRAM, then one line with the GPU's name and the model's state.
   - The model list: Qwen3-TTS 1.7B, Qwen3-TTS 0.6B and LuxTTS Turbo, each with a tag, VRAM, speed, and an
-    action (Download, Use model or Remove). The active model's row is a clear glass tile with an even hairline
+    action (Download with its size in the button, Use model or Remove). The active model's row is a clear glass tile with an even hairline
     rim and an "Active" label, with no side stripe.
   - "Voice stability" (Steady, Balanced, Expressive) and "Unload when idle" (Never, 5, 10, 30 min), plus
-    "Free VRAM now".
-  - "Find more voices on Hugging Face" is greyed out and not callable (2026-12-15).
+    "Free VRAM now", with one shared line under them that says what a change just did.
+  - "Find more voices on Hugging Face" is one greyed line, not callable (2026-12-15). The whole search comes back when the
+    host allows it.
 
 ## 8. Settings and the voice picker
 
@@ -398,29 +412,33 @@ The tab headings stay as 0.13.2 has them.
   - **Hide hero art when sharing my screen or streaming.** It shows the clean plate without her. See section 15
     for how to detect it.
   - **Server engine.** "Server engine: Python", with a "Change in Health" link.
-  - **About.** "Koaxia TTS · Alpha 0.13.x", with a "Source on GitHub" link.
-- **The voice picker** opens from the rail portrait.
-  - Kafka is the only voice today. Locked slots stand for the voices to come.
+  - **About.** "Koaxia TTS · Alpha 0.13.x" with "Check for updates", and a "Source on GitHub" link.
+- **The voice picker** opens from the rail portrait (`window-voices.webp`).
+  - Kafka is the only voice today: marked "In use", with her model and "Spoken Players Kafka". Two locked rows stand for the
+    voices to come.
   - The brand is the app; each hero is a swappable pack. For the pack format, see section 13.
 
-## 9. Update pill and toast
+## 9. Update pill and card
 
-See `update-states.webp` and `window-update-voice.webp`.
+See `window-update.webp`, `window-update-downloading.webp`, `window-update-declined.webp`, and `update-states.webp` for the
+approved mock-up. Code: `app/ui/js/update.js`.
 
-- **The pill.** A glass pill by the window controls opens the toast.
-  - **Idle:** "Update ready: 0.13.x".
-  - **Downloading** and **Downloaded** need data the app does not have today: Download update starts
-    `get-kafka.ps1` in its own console window (`commands/update.rs`), with no progress back. Until a ruling adds
-    progress reporting (a new feature for D4), the first build shows the toast's ready state only. When progress
-    exists: the pill fills with the liquid fill (`stage.css`), then becomes a tinted Liquid Glass button,
-    "Restart to update".
-- **The toast.** Tinted glass with no backdrop (its Liquid Glass button must refract the stage itself), 460 px
-  wide at the column's top-left (left 118 px, top 72 px), clear of her face.
-  - It shows the logo lockup, the title, "You have Alpha 0.13.0. A fast update from the alpha channel keeps
-    your voice model and settings.", the channel, Later, and the primary action.
-  - The toast's bar uses the same liquid fill.
-- **Liquid fill.** A glossy surface line and a deep violet-to-blue body. A slow shimmer passes over it. The
-  leading edge is two waves moving at different speeds, so the front keeps changing shape.
+- **The one control**, by the window controls: a bare download icon. An update found makes it a glass pill, "Update ready:
+  0.13.5"; while it downloads the pill fills with the liquid and says "Downloading 35%"; then "Ready to install". Pressing
+  it checks by hand, or, while an update runs, opens its card: it never starts a second one.
+- **The card** stands in the column's flow, at the column's full width: the open tab moves down for it, so it covers
+  nothing. It slides in 250 ms (at once with reduced motion). Tinted glass with no backdrop (its Liquid Glass button must
+  refract the stage itself), two still seams.
+  - The logo lockup with the new version's badge, the title, one or two lines, the channel as quiet words that switch when
+    pressed, Later (Close when nothing is offered), and the primary action.
+  - While it downloads the liquid bar stands in for the button, with "Downloading · 1.4 of 3.3 GB · 35%".
+- **An update that stops stays on the card** with the reason and **Try again**: a failed or closed download, No in Windows'
+  permission prompt, an installer that did not finish. A check on its own does not take it away, and it opens again if the
+  player had put it away. Once the kit is ready the page keeps asking until the installer closes the app.
+- **Two ways to run**, and the card says the same in both: `get-kafka.ps1` in a window of its own, or the exe's own updater
+  (`InstallerEngine` `rust`), which has none.
+- **Liquid fill.** A glossy surface line and a deep violet-to-blue body. The leading edge is two waves moving at different
+  speeds, so the front keeps changing shape.
   - It pauses with the page (`body.is-asleep`, set by `main.js` `wake()`) and is still under reduced motion.
 
 ## 10. Tray
@@ -554,10 +572,27 @@ design; it is not built. One build session, Rust and page together, with a secur
 - **An update from the app.** The app downloads the kit in its update card, starts the window from the kit, and closes
   when the installer asks it to. The player sees one window hand over to the next, never a console. Install starts at
   once: pressing Download update was the yes.
-- **A first install.** `get-kafka.ps1` shows its download screen, then starts the window with the Setup screen: probes,
-  name, folder, Start with Windows, Install.
+- **A first install.** `get-kafka.ps1` shows its download screen, then starts the window with the Setup screen (below).
 - **No WebView2 yet** (some Windows 10 PCs on a first install): the window cannot draw, so the console installer runs as
   today and installs the runtime.
+
+**Setup gives back the three choices the console dropped**
+- **The folder.** "Install folder: C:\Program Files\Koaxia TTS", its free space beside it, and Change, which opens Windows'
+  own folder picker. A player without about 13 GB free on C: has no other way in: the line then turns amber, "C: has 6 GB
+  free and Koaxia TTS needs about 13 GB. Choose another drive.", Install rests, and Change is the primary button. The
+  window offers fixed drives that have the room and adds `\Koaxia TTS` to what is picked.
+  - It is passed as `--install-dir`. The installer trusts nothing about it: it runs its own folder checks again (a local
+    fixed drive, not a drive's root, nobody else can write there, room enough) and says no in words the window shows.
+- **Your name**, empty with the placeholder "Your name": the greeting's name, `--player-name`. Left empty, Kafka says
+  "Hi there".
+- **Start with Windows (in the tray)**, on: off passes `--no-task`.
+- The answers of an earlier install are filled in. An update from the app asks none of this.
+
+**It never closes on a failure**
+- A failed, stopped or declined install stays on screen with the reason and Try again, until the player closes it. Try again
+  starts the installer once more with the same choices; what is downloaded is kept.
+- The app's own update card does the same for everything before the installer takes over (section 9): a declined permission
+  prompt never leaves "Ready to install" standing.
 
 **The seven steps**, as the round markers and the words on the bar:
 
@@ -619,10 +654,10 @@ violet to blue (HSV, beyond radius 192). Her face and buckles are untouched.
 
 ### Motion at rest
 
-- At rest only two things move: the logo's orbit dots and K animation, and the "BY TJX" burst. Both are CSS,
-  and neither sits under glass blur.
-- The holo badge (always in the top bar) and the liquid fill move only while the window is shown. They pause with
-  `body.is-asleep`, which `main.js` `wake()` sets on hide and minimise.
+- The hero stage, as section 6 says; the logo's orbit dots and K animation; the "BY TJX" burst; the version badge's slow
+  drift of colour. Nothing else, and no light that passes over anything.
+- The holo badge and the liquid fill move only while the window is shown. They pause with `body.is-asleep`, which
+  `main.js` `wake()` sets on hide and minimise.
 
 ### Hidden and minimised
 
@@ -631,11 +666,13 @@ Nothing moves or polls: the canvas loop stops, CSS animations pause, and stats p
 ### Reduced motion
 
 - Windows animations off, or `prefers-reduced-motion`.
-- No spring, no slip (a 150 ms crossfade instead), no badge drift, no liquid waves, and the logo still.
+- No spring, no slip (the scene changes at once), no badge drift, no liquid waves, one still frame of the stage, and the
+  logo still.
 
 ### GPU
 
-- At rest the stage renders nothing. Lens maps are rebuilt only on resize.
+- One WebGL context; everything that does not change is baked once per scene (`stage.js`). A renderer that is too slow is
+  held to 30 frames a second, then stands still. Lens maps are made once per button size.
 - The build measures frame time and GPU at rest and while speaking on the Windows CI job and the owner's PC.
   Report numbers, not guesses.
 
@@ -643,7 +680,7 @@ Nothing moves or polls: the canvas loop stops, CSS animations pause, and stats p
 
 - WCAG 2.2 AA: 4.5:1 for text under 24 px (18.7 px bold) and 3:1 for UI outlines.
 - Measure each text against the brightest backdrop pixel behind it (98th percentile, text hidden), including a
-  thread head at full voice: `node tools/ui_contrast.js` does it for every line, state and tab. The mock-up's numbers are
+  thread head at full voice: `node tools/ui_contrast.js` does it for every line, state and tab, and with `--guide` for the Setup Guide. The mock-up's numbers are
   in section 3 and section 5.
 
 ### Keyboard
@@ -656,7 +693,8 @@ Nothing moves or polls: the canvas loop stops, CSS animations pause, and stats p
 
 ### Forced colours
 
-Glass falls back to the system colours. Every state keeps a visible border.
+Glass falls back to the system colours. The stage and the light go; icons, the open tab, buttons and cards keep a visible
+shape in the system's own colours; the logo keeps the dark behind its white letters.
 
 ### Readable at 1x
 
@@ -686,9 +724,9 @@ These are for the owner. The Manager asks.
 6. **The TTS server engine switch.** Showing R1's Rust supervisor to players (Health's Python / Rust switch, and
    the Settings row) is not an owner decision yet, and no command sets `ServerEngine` today. If the owner says
    yes: a command, the HKCU write, mock answers for every state and a Rust review, in D3.
-7. **A still stage at rest.** This design stops the stage when nothing is speaking, and drops the baseline's
-   parallax, camera drift, near motes, the exam heartbeat and the frosted column's blur. The 2026-12-14
-   decision has the stage render at the screen's refresh rate at rest. The owner picks one; D2 follows it.
+7. **A still stage at rest.** The approved mock-up stands still when nothing is speaking; the owner's decision of 2026-12-14
+   has the stage move at rest. Built: it moves, as decided. If the owner prefers it still, the loop stops once her voice has
+   settled (`motion` in `js/hero/stage.js`), and the graphics card rests with it.
 8. **Update download progress.** Settled 2026-12-15 and shipped in 0.13.3: the app reads the download's own progress file.
 
 ## 16. Build plan
@@ -696,9 +734,10 @@ These are for the owner. The Manager asks.
 One new work session per cluster (`docs/PHASE2_DECISIONS.md`), merged into the phase branch. The estimates are
 rough, in session-days of build work, including reviews.
 
-**Status (2026-12-15).** The owner asked for a test build the same day, so PR #92 lands a first pass of D1, D3
-and D4's tray in one go: the kit, the frame (rail, top bar, Settings, footer, toast), the four tabs and the tray
-flyout, look only. What it leaves is listed in the PR; the clusters below finish the rest.
+**Status (2026-12-23).** D1 to D6 are built. A first pass went out in 0.13.3 (PR #92), the exe, folder and Start menu names in
+0.13.4 (PR #93), and the approved look in full with PR #95: the hero stage, the tabs, the frame, the update card, the Setup
+Guide and the app icon. Not built: the installer's own window (section 12), mature art packs, streamer mode and the engine
+switch, which wait for the owner (section 15). D7's numbers from a real graphics card come from the owner's live check.
 
 | Cluster | Scope | Depends on | Estimate |
 | :-- | :-- | :-- | :-- |
