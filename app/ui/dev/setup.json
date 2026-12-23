@@ -145,6 +145,17 @@
       "screen": "installing",
       "title": "Installing Koaxia TTS"
     },
+    "busy": {
+      "bar": null,
+      "can_cancel": false,
+      "can_retry": true,
+      "has_log": false,
+      "line": "Let that one finish, then press Try again.",
+      "more": "Nothing was changed.",
+      "notes": [],
+      "screen": "stopped",
+      "title": "Another install is running"
+    },
     "cancelled": {
       "bar": null,
       "can_cancel": false,

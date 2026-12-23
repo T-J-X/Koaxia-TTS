@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use kafka_app_core::install::options::EXIT_BUSY;
 use kafka_app_core::setup::choices::{drives_with_room, folder};
 use kafka_app_core::setup::probes::{self, Info};
 use kafka_app_core::setup::progress::{Note, Report, Step, write};
@@ -48,6 +49,9 @@ fn views() -> Value {
     m.view("permission", &mut asking, T0);
     asking.answered(Ok(false));
     m.view("declined", &mut asking, T0);
+    let mut busy = Session::watching(RUN, T0);
+    busy.gone(Some(EXIT_BUSY));
+    m.view("busy", &mut busy, T0);
 
     let into = |step: Step| {
         move |r: &mut Report| {
