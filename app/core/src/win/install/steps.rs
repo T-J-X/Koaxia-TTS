@@ -981,6 +981,8 @@ fn copy_whole(from: &Path, to: &Path) -> io::Result<()> {
 /// when all of it is there, then the old one goes: a move cut short (a full disk, the PC switched off) leaves the old one
 /// whole, and nothing that passes for the new one. Never throws: false when it did not move.
 fn move_item(item: &Path, target: &Path) -> bool {
+    #[cfg(feature = "test-hooks")]
+    window_closed_at_the_second();
     let r = (|| -> io::Result<()> {
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;
@@ -1029,6 +1031,16 @@ fn move_item(item: &Path, target: &Path) -> bool {
             ));
             false
         }
+    }
+}
+
+/// The keep-files checks close the window while the second thing moves (`KAFKA_APP_TEST_STOP_MOVE`).
+#[cfg(feature = "test-hooks")]
+fn window_closed_at_the_second() {
+    static MOVES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let second = MOVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 1;
+    if second && std::env::var_os("KAFKA_APP_TEST_STOP_MOVE").is_some() {
+        std::process::exit(1);
     }
 }
 

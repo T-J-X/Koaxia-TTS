@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use super::{com, fetch, procs, steps, sys};
-use crate::install::rules;
+use crate::install::{folder, ours, rules};
 use crate::update::Channel;
 
 fn arg<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
@@ -50,7 +50,17 @@ pub fn run(args: &[String]) -> i32 {
         return 2;
     };
     let rest = &args[1..];
-    match one(step, rest) {
+    let result = one(step, rest);
+    // (each step is a program of its own: what the end of an install would say goes with it)
+    for (name, note) in [
+        ("earlier-note", steps::earlier_note()),
+        ("aside-note", steps::aside_note()),
+    ] {
+        if let Some(note) = note {
+            println!("{name}={note}");
+        }
+    }
+    match result {
         Ok(result) => {
             println!("result={result}");
             0
@@ -130,6 +140,35 @@ fn one(step: &str, a: &[String]) -> Result<String, String> {
             Ok("ok".into())
         }
         "clean-player-name" => Ok(crate::health::clean_player_name(need(a, "--name")?)),
+        // What the keep-files checks ask (install/tests/keep_files_checks.ps1 -Engine rust)
+        "kits-alone" => Ok(tf(ours::kits_alone(Path::new(need(a, "--path")?)))),
+        "players-things" => Ok(ours::players_things(Path::new(need(a, "--path")?), &sys::is_link).join("|")),
+        "remove-kit-parts" => Ok(tf(steps::remove_kit_parts(Path::new(need(a, "--path")?), None))),
+        "resolve-dir" => {
+            let registered = steps::registered_dir().map(steps::registered_really);
+            Ok(folder::resolve_install_dir(
+                None,
+                registered.as_deref(),
+                &sys::program_files(),
+            ))
+        }
+        "earlier-folders" => {
+            let registered = steps::registered_dir();
+            Ok(steps::earlier_kit_folders(need(a, "--install-dir")?, registered.as_deref()).join("|"))
+        }
+        "remove-shortcuts" => {
+            let update = a.iter().any(|x| x == "--update");
+            Ok(steps::remove_kit_shortcuts(need(a, "--user")?, None, update).to_string())
+        }
+        "update-desktop" => {
+            steps::update_desktop_shortcuts(need(a, "--user")?, Path::new(need(a, "--install-dir")?));
+            Ok("ok".into())
+        }
+        "start-with-windows" => Ok(match steps::start_with_windows() {
+            Some(true) => "on".into(),
+            Some(false) => "off".into(),
+            None => String::new(),
+        }),
         "engines-note" => Ok(steps::engines_note(Path::new(need(a, "--install-dir")?)).unwrap_or_default()),
         "added-engines" => {
             let e = steps::engines(Path::new(need(a, "--install-dir")?));

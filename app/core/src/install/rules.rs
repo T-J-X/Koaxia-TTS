@@ -786,7 +786,7 @@ pub fn aside_note(aside: &[String]) -> Option<String> {
         .map(|p| p.rsplit('\\').next().unwrap_or_default().to_string())
         .collect();
     Some(format!(
-        "{} in {}, because anyone could change the install folder until now",
+        "{} in {}: not the kit's, and nothing runs it there (the log says why)",
         ours::join_names(&names, 5),
         &first[..at]
     ))
@@ -1434,7 +1434,9 @@ mod tests {
         ];
         assert_eq!(
             aside_note(&aside).as_deref(),
-            Some(r"My Tool.exe, mine.py in D:\K\set aside, because anyone could change the install folder until now")
+            Some(
+                r"My Tool.exe, mine.py in D:\K\set aside: not the kit's, and nothing runs it there (the log says why)"
+            )
         );
     }
 

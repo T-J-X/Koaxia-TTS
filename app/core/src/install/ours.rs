@@ -57,25 +57,36 @@ fn ends(name: &str, with: &str) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case(with))
 }
 
-/// A file right in an install folder that a kit put there. With what a stopped install of the exe's leaves beside them: the
-/// next file by its name with `.new`, and the exe that uninstalled itself.
+/// A file's name without what an install that was still writing it when it stopped has put behind it.
+fn whole_name(name: &str) -> &str {
+    let part = [".new", COPYING].into_iter().find(|end| ends(name, end));
+    &name[..name.len() - part.map_or(0, str::len)]
+}
+
+/// What a stopped install or an uninstall by the app's own installer leaves (`$KitLeftNames`): the bridge DLL that was not
+/// signed yet, and its own exe ([`REMOVED`], two numbers).
+fn kit_left(name: &str) -> bool {
+    let numbers = name
+        .get(REMOVED.len()..name.len().saturating_sub(4))
+        .filter(|_| starts(name, REMOVED) && ends(name, ".exe"))
+        .and_then(|two| two.split_once('-'));
+    let digits = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    name.eq_ignore_ascii_case(BRIDGE_NEW) || numbers.is_some_and(|(a, b)| digits(a) && digits(b))
+}
+
+/// A file right in an install folder that a kit put there (`Test-KitName`).
 pub fn kit_file(name: &str) -> bool {
-    let named = if ends(name, ".new") {
-        &name[..name.len() - 4]
-    } else {
-        name
-    };
-    named.eq_ignore_ascii_case(APP_EXE)
-        || among(named, &LEGACY_APP_EXES)
-        || among(named, &KIT_FILES)
-        || among(named, &KIT_TOOL_FILES)
-        || named.eq_ignore_ascii_case(BRIDGE_NEW)
-        || (starts(name, REMOVED) && ends(name, ".exe"))
+    let whole = whole_name(name);
+    whole.eq_ignore_ascii_case(APP_EXE)
+        || among(whole, &LEGACY_APP_EXES)
+        || among(whole, &KIT_FILES)
+        || among(whole, &KIT_TOOL_FILES)
+        || kit_left(name)
 }
 
 /// The kit's code in `server\`.
 pub fn kit_server(name: &str) -> bool {
-    among(name.strip_suffix(".new").unwrap_or(name), &KIT_SERVER)
+    among(whole_name(name), &KIT_SERVER)
 }
 
 /// What an install keeps in `server\`.
@@ -85,7 +96,7 @@ pub fn server_kept(name: &str) -> bool {
 
 /// The kit's own in `piper\` and `refs\`.
 pub fn kit_voice_file(name: &str) -> bool {
-    among(name, &VOICE_FILES)
+    among(whole_name(name), &VOICE_FILES)
 }
 
 /// `$KitModelNames`: in `models\`, the voice model the kit brings.
@@ -106,6 +117,7 @@ fn model_name(name: &str) -> bool {
 /// `$KitAssetNames`: the kit's in `assets\`, by the path in there.
 fn kit_asset(path: &str) -> bool {
     let (dir, name) = path.rsplit_once('\\').unwrap_or(("", path));
+    let name = whole_name(name);
     // Something between the start of the name and its end, as `[^\\]+` asks for
     let is = |start: &str, end: &str| name.len() > start.len() + end.len() && starts(name, start) && ends(name, end);
     let any = |starts: &[&str], ends: &[&str]| starts.iter().any(|s| ends.iter().any(|e| is(s, e)));
@@ -507,6 +519,7 @@ mod tests {
             "kafka_sapi.new.dll",
             "Koaxia TTS.exe.new",
             "doctor.ps1",
+            "tutorial.html.copying",
             "removed-4711-1766489000000.exe",
         ] {
             assert!(kit_file(kits), "{kits}");
@@ -517,7 +530,9 @@ mod tests {
             "my.ps1",
             "start.cmd",
             "notes.txt",
-            "removed-old stuff.txt",
+            "removed-old stuff.exe",
+            "removed-1-.exe",
+            "removed-.exe",
             ".new",
         ] {
             assert!(!kit_file(theirs), "{theirs}");
@@ -548,6 +563,7 @@ mod tests {
             r"voice\Kafka_01.wav",
             r"fonts\GeistMono-Bold.woff2",
             r"fonts\OFL-Sora.txt",
+            "kafka_app.ico.new",
         ] {
             assert!(kit_asset(kits), "{kits}");
         }
@@ -563,6 +579,8 @@ mod tests {
         }
         assert!(kit_server("kafkatts") && kit_server("engines-copying") && kit_server("requirements.txt.new"));
         assert!(!kit_server("engines") && !kit_server("lexicon.txt") && !kit_server("my.py"));
+        assert!(!kit_server("lexicon.txt.new"), "it may hold a player's edits");
+        assert!(kit_voice_file("KAFKA_REF_CLEAN.wav.new") && !kit_voice_file("mine.wav"));
         assert!(server_kept("Lexicon.Default.txt") && server_kept("engines"));
     }
 

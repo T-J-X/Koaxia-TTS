@@ -1223,6 +1223,10 @@ pub fn known_folder(id: &windows::core::GUID) -> io::Result<String> {
 }
 
 pub fn program_files() -> String {
+    #[cfg(feature = "test-hooks")]
+    if let Ok(stand_in) = std::env::var("KAFKA_APP_TEST_PROGRAM_FILES") {
+        return stand_in;
+    }
     known_folder(&windows::Win32::UI::Shell::FOLDERID_ProgramFiles).unwrap_or_else(|_| r"C:\Program Files".into())
 }
 
