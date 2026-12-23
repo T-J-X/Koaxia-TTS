@@ -94,11 +94,12 @@ The window has four tabs, with Guide, Restart and Settings (your name) below:
    Models   which voice model speaks.
 
 The icon is the Koaxia K:
-   in full colour      her real voice is ready;
+   without a dot       her real voice is ready;
    with an amber dot   Piper speaks for now, because the real voice is loading,
                        resting or failed;
    with a red dot      the TTS server is off or has a problem, so WoW uses a
-                       Windows backup voice.
+                       Windows backup voice;
+   grey                it is still checking the TTS server.
 It follows the TTS server, not WoW. If it looks fine and WoW is silent, open the
 Health tab.
 

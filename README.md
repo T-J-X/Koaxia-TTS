@@ -62,9 +62,10 @@ Below the tabs are the **Guide**, **Restart** for the TTS server, and **Settings
 
 **The icon by the clock** is the Koaxia K:
 
-- **in full colour:** her real voice is ready;
+- **without a dot:** her real voice is ready;
 - **with an amber dot:** Piper speaks for now, because the real voice is loading, resting or failed;
-- **with a red dot:** the TTS server is off or has a problem, so WoW uses a Windows backup voice.
+- **with a red dot:** the TTS server is off or has a problem, so WoW uses a Windows backup voice;
+- **grey:** it is still checking the TTS server.
 
 It follows the TTS server, not WoW. If it looks fine and WoW is silent, open the **Health** tab. Right-click the icon for the menu: Open Koaxia TTS, Test voice, Start TTS server (Restart TTS server while it runs), Free VRAM now, Check for updates, Run Kafka Doctor, Open logs folder and Quit Koaxia TTS.
 
