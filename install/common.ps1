@@ -2004,7 +2004,7 @@ function Get-OthersInside([string]$Folder) {
     return @($entries | Where-Object {
         if ($_.PSIsContainer) {
             # (X.copying is what a stopped move to another drive left; install\ only with the kit's own scripts in it)
-            $KitFolderNames -notcontains ($_.Name -replace '\.copying$', '') -and -not ($_.Name -eq 'install' -and (Test-Path -LiteralPath (Join-Path $_.FullName 'install.ps1')) -and (Test-Path -LiteralPath (Join-Path $_.FullName 'common.ps1')))
+            $KitFolderNames -notcontains ($_.Name -replace '\.copying$', '') -and $_.Name -ne "$SetAsideName.copying" -and -not ($_.Name -eq 'install' -and (Test-Path -LiteralPath (Join-Path $_.FullName 'install.ps1')) -and (Test-Path -LiteralPath (Join-Path $_.FullName 'common.ps1')))
         } else { -not (Test-KitName $_.Name $KitFileNames) -and $WindowsFileNames -notcontains $_.Name }
     } | ForEach-Object { $_.Name })
 }
@@ -2723,7 +2723,7 @@ function Get-KitParts([string]$Folder, [string[]]$Keep = @(), [switch]$KitsPytho
     # (python\ first: the environment tells whose it is)
     if ($KitsPython -or -not (Test-TheirPython $Folder)) { $go += Join-Path $Folder 'python' }
     if (Test-KitsVenv $Folder) { $go += Join-Path $Folder 'venv' }
-    $go += @($KitFolderNames | ForEach-Object { Join-Path $Folder "$_.copying" })
+    $go += @($KitFolderNames + $SetAsideName | ForEach-Object { Join-Path $Folder "$_.copying" })
     foreach ($dir in 'models', 'piper', 'refs', 'server', 'install') {
         $path = Join-Path $Folder $dir
         if (-not (Test-Path -LiteralPath $path -PathType Container) -or -not (Test-NoReparsePoint $path) -or $Keep -contains $dir) { continue }

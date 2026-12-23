@@ -273,6 +273,8 @@ try {
     # with what an install by the app's own installer leaves when it is stopped
     foreach ($rel in 'kit-version.txt.new', 'Koaxia TTS.exe.new', 'kafka_sapi.new.dll', 'removed-4711-1766489000123.exe', 'server\kafka_server.py.new', 'assets\kafka_hero.png.new',
                      'refs\kafka_ref_clean.wav.copying') { Write-Stub (Join-Path $plain $rel) 'half written' }
+    # and half of a move from another drive
+    foreach ($rel in @('models.copying\My--Voice\model.safetensors') + @(if ($Engine -eq 'ps') { "$SetAsideName.copying\notes.txt" })) { Write-Stub (Join-Path $plain $rel) 'half written' }
     Check 'what a stopped install leaves is the kit''s too' (@(Get-PlayersThings $plain).Count -eq 0) (@(Get-PlayersThings $plain) -join '|')
     Remove-KitParts $plain
     Check 'Remove-KitParts: a folder with nothing else in it goes' (-not (Test-Path -LiteralPath $plain)) (@(Get-ChildItem -LiteralPath $plain -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) -join ', ')
@@ -737,7 +739,7 @@ try {
     Save-MoveOrder @($chosen, $old)
     $order = @(Get-MovedFrom) -join '|'
     Check 'the earlier folders are remembered in the order they move in, each once, and none is forgotten' ($order -ieq "$chosen|$old|$gone") $order
-    foreach ($rel in 'models.copying\My--Voice\model.safetensors', 'models\My--Voice.copying\model.safetensors', 'piper.copying\x.onnx') { Write-Stub (Join-Path $new $rel) 'half' }
+    foreach ($rel in 'models.copying\My--Voice\model.safetensors', 'models\My--Voice.copying\model.safetensors', 'piper.copying\x.onnx', "$SetAsideName.copying\x.txt") { Write-Stub (Join-Path $new $rel) 'half' }
     Write-Stub (Join-Path $new 'models\My--Voice\model.safetensors') 'my voice'
     Remove-HalfCopies $new
     Check 'half copies of a move that did not go on are cleared, and nothing else' (@(Get-ChildItem -LiteralPath $new -Recurse -Force | Where-Object { $_.Name -like '*.copying' }).Count -eq 0 -and (Get-Text (Join-Path $new 'models\My--Voice\model.safetensors')) -eq 'my voice')
