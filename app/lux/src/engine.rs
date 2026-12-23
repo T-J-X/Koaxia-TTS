@@ -157,9 +157,9 @@ pub fn default_runtime_path() -> Option<PathBuf> {
     beside.is_file().then_some(beside)
 }
 
-/// Loads ONNX Runtime once per process (shared by every in-process engine: LuxTTS and GPT-SoVITS). `None` takes whatever is loaded (or the default library); a later
-/// call naming another library is refused, since a process holds one ONNX Runtime: switching builds, CPU to
-/// DirectML say, takes a restart of the process.
+/// Loads ONNX Runtime once per process, for every in-process engine (LuxTTS and GPT-SoVITS). `None` takes
+/// whatever is loaded (or the default library); a later call naming another library is refused, since a process
+/// holds one ONNX Runtime: switching builds, CPU to DirectML say, takes a restart of the process.
 pub fn runtime(path: Option<&Path>) -> Result<Environment> {
     let mut rt = RUNTIME.lock().unwrap_or_else(|p| p.into_inner());
     let same_file = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
