@@ -1,0 +1,55 @@
+# Temporary, on a branch of its own: how often, and how, one test of the Rust installer answers too early
+name: keep loop
+on:
+  push:
+    branches: [claude/p2-keep-loop]
+concurrency:
+  group: keep-loop
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+jobs:
+  sign:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/target
+          key: app-windows-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: app-windows-
+      - name: Build
+        shell: pwsh
+        working-directory: app
+        run: |
+          $out = cargo test -p kafka_app_core --lib --locked --no-run --message-format=json 2>$null
+          if ($LASTEXITCODE) { cargo test -p kafka_app_core --lib --locked --no-run; exit 1 }
+          $exe = $out | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } } | Where-Object { $_.reason -eq 'compiler-artifact' -and $_.executable -and $_.profile.test } | Select-Object -Last 1 -ExpandProperty executable
+          "EXE=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $exe
+      - name: The test alone, and among all the others
+        shell: pwsh
+        working-directory: app/core
+        run: |
+          $name = 'win::install::sign::tests::signs_a_file_this_pc_then_trusts'
+          foreach ($way in 'alone', 'among') {
+            $until = (Get-Date).AddMinutes(9); $n = 0; $bad = 0; $lines = @()
+            while ((Get-Date) -lt $until -and $n -lt 150) {
+              $n++
+              $said = if ($way -eq 'alone') { & $env:EXE --exact $name --nocapture 2>&1 } else { & $env:EXE --nocapture --skip only_one_server_of_this_user --skip gpu_counters_read 2>&1 }
+              if ($LASTEXITCODE) { $bad++; $said | Select-String 'panicked|FAILED' | Select-Object -First 4 | ForEach-Object { "  run $n $way $_" } }
+              $lines += @($said | ForEach-Object { "$_" } | Where-Object { $_ -match 'MEASURE' } | ForEach-Object { $_.Substring($_.IndexOf('MEASURE')) })
+            }
+            "$way`: $n runs, $bad with a failed test, $($lines.Count) measured"
+            $lines | Where-Object { $_ -notmatch 'right after=\(false, true\)' } | ForEach-Object { "  LATE $_" }
+            "  settled at once: $(@($lines | Where-Object { $_ -match 'right after=\(false, true\)' }).Count)"
+          }
+          exit 0

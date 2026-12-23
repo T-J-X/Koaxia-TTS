@@ -565,7 +565,17 @@ mod tests {
                 let second = sign_and_trust(&[&next]).unwrap();
                 assert!(second != thumb && valid(&target) && valid(&next));
                 assert!(remove_certificates_but(&second) >= 2);
-                assert!(!valid(&target) && valid(&next));
+                // Measured here only: how long Windows takes to notice, and which of the two answers was late
+                let began = std::time::Instant::now();
+                let look = || (valid(&target), valid(&next));
+                let first = look();
+                let mut now = first;
+                while now != (false, true) && began.elapsed() < std::time::Duration::from_secs(10) {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    now = look();
+                }
+                println!("MEASURE old,new right after={first:?} then={now:?} settled after {} us", began.elapsed().as_micros());
+                assert_eq!(now, (false, true));
                 assert!(remove_certificates() >= 2);
                 assert_eq!(remove_certificates(), 0);
             }
