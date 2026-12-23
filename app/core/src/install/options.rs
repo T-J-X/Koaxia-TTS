@@ -5,6 +5,7 @@
 
 use super::names::DEFAULT_VOICE_NAME;
 use super::rules::clean_arg;
+use crate::setup::choices::WINDOW_ARG;
 use crate::update::Channel;
 
 /// The argument that runs the exe as the installer (elevated).
@@ -88,6 +89,8 @@ pub struct InstallOptions {
     pub no_voice_test: bool,
     /// Do not open the app at the end (tests).
     pub no_launch: bool,
+    /// The install's name when a window watches it (`setup/progress.rs`): there is no console then, and no question.
+    pub window: Option<String>,
 }
 
 impl Default for InstallOptions {
@@ -113,6 +116,7 @@ impl Default for InstallOptions {
             check: false,
             no_voice_test: false,
             no_launch: false,
+            window: None,
         }
     }
 }
@@ -297,6 +301,14 @@ where
             }
             "--no-voice-test" => o.no_voice_test = true,
             "--no-launch" => o.no_launch = true,
+            WINDOW_ARG => {
+                let run = value(&mut i, WINDOW_ARG)?;
+                if !crate::setup::progress::is_run(&run) {
+                    return Err(format!("{WINDOW_ARG} takes 8 to 32 letters and digits"));
+                }
+                o.window = Some(run);
+                o.yes = true;
+            }
             other => return Err(format!("--install does not take {other}")),
         }
         i += 1;

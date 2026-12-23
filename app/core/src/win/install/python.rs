@@ -49,6 +49,9 @@ pub fn hardened(exe: &Path) -> Command {
         .to_string();
     let profile = format!(r"{tmp}\profile");
     let mut c = Command::new(exe);
+    if super::watched::is() {
+        c.creation_flags(CREATE_NO_WINDOW); // (there is no console it could share)
+    }
     c.env_clear()
         .env("SystemRoot", &windows)
         .env("windir", &windows)
