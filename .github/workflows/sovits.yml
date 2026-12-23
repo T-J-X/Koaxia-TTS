@@ -1,0 +1,175 @@
+name: sovits
+
+# The Rust GPT-SoVITS v2 Pro engine (app/sovits, cluster R6) on the public base weights. Linux: the ONNX export held
+# to PyTorch (tiny random weights, then the real ones), the Rust engine held to PyTorch stage by stage, and first
+# audio, real-time factor and peak memory on the CPU, fp32 and int8, in the job summary with the takes uploaded for
+# listening. Windows (MSVC): the same graphs, the same parity test and the same numbers. No GPT-SoVITS code runs: its
+# weights and data files are read (tools/fetch_sovits_weights.py), the networks are tools/sovits_arch.py.
+
+on:
+  push:
+    branches: [main]
+    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*.py", "tools/tests/test_export_sovits_onnx.py", "refs/kafka_ref_short.*", ".github/workflows/sovits.yml"]
+  pull_request:
+    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*.py", "tools/tests/test_export_sovits_onnx.py", "refs/kafka_ref_short.*", ".github/workflows/sovits.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: sovits-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  NUMBA_CACHE_DIR: ${{ github.workspace }}/../numba-cache
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash  # bash -eo pipefail: a failing check piped into tee fails the step
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/target
+          key: sovits-linux-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: sovits-linux-
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install (CPU PyTorch, ONNX, onnxruntime; g2p_en and wordsegment for their data files only)
+        run: |
+          pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          pip install onnx onnxruntime soundfile numpy transformers resampy pytest
+          pip install --no-deps g2p_en wordsegment
+          echo "ORT_DYLIB_PATH=$(python -c "import glob, os, onnxruntime as o; print(sorted(glob.glob(os.path.join(os.path.dirname(o.__file__), 'capi', 'libonnxruntime.so*')))[0])")" >> "$GITHUB_ENV"
+      - name: Export matches PyTorch (tiny random weights; other versions and planted code refused)
+        run: python -m pytest -q -rs tools/tests/test_export_sovits_onnx.py
+      - name: Rust tests and lints
+        working-directory: app
+        run: |
+          rustup component add clippy
+          cargo test -p kafka_sovits --locked
+          cargo clippy -p kafka_sovits --all-targets --locked -- -D warnings
+      - uses: actions/cache@v4
+        with:
+          path: ~/gpt-sovits
+          key: gpt-sovits-v2pro-${{ hashFiles('tools/fetch_sovits_weights.py') }}
+      - name: Real weights exported and held to PyTorch
+        run: |
+          python tools/fetch_sovits_weights.py ~/gpt-sovits
+          python -I tools/export_sovits_onnx.py --gpt-sovits ~/gpt-sovits --out "$RUNNER_TEMP/sovits-onnx" --voice-graphs \
+            --int8 --verify --fixtures "$RUNNER_TEMP/sovits-fixtures" 2>/dev/null | tee "$RUNNER_TEMP/export.txt"
+          ls -l "$RUNNER_TEMP/sovits-onnx"
+      - name: Rust held to PyTorch on the real weights, and the front end to its packages
+        working-directory: app
+        env:
+          KAFKA_SOVITS_MODEL: ${{ runner.temp }}/sovits-onnx
+          KAFKA_SOVITS_FIXTURES: ${{ runner.temp }}/sovits-fixtures
+        run: cargo test --release -p kafka_sovits --locked --test parity --test packages -- --nocapture | tee "$RUNNER_TEMP/parity.txt"
+      - name: Speed, memory and samples (CPU)
+        run: |
+          S="$RUNNER_TEMP/sovits-samples"; mkdir -p "$S"
+          mapfile -t LINES < app/sovits/tests/data/lines.txt
+          (cd app && cargo build --release -p kafka_sovits --locked)
+          say() { app/target/release/sovits-say --model "$RUNNER_TEMP/sovits-onnx" --provider cpu --seed 1234 --bench 1 --out "$S/$1" --json "$S/$1.json" "${@:2}" "${LINES[@]}"; }
+          say linux-fp32
+          say linux-int8 --int8
+          {
+            echo "### GPT-SoVITS v2 Pro in Rust, CPU: $(lscpu | sed -n 's/^Model name: *//p'), $(nproc) vCPUs, VNNI $(grep -qE 'avx512_vnni|avx_vnni' /proc/cpuinfo && echo yes || echo no)"
+            python tools/sovits_table.py "Linux, fp32=$S/linux-fp32.json" "Linux, int8 GPT=$S/linux-int8.json"
+            echo '```'; grep -E 'ok  |FAIL' "$RUNNER_TEMP/export.txt"; grep -E '^clip:|^line |^of ' "$RUNNER_TEMP/parity.txt"
+            echo "sovits-say (Linux): $(stat -c %s app/target/release/sovits-say) bytes"; echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sovits-samples-linux
+          path: ${{ runner.temp }}/sovits-samples
+      - name: What Windows needs (not the graphs that encode clips)
+        run: rm "$RUNNER_TEMP"/sovits-onnx/{hubert,vq_encode,sv,ref_ge}.onnx
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sovits-onnx
+          retention-days: 1
+          path: |
+            ${{ runner.temp }}/sovits-onnx
+            ${{ runner.temp }}/sovits-fixtures
+
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/target
+          key: sovits-windows-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: sovits-windows-
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install (onnxruntime, for its DLL)
+        run: |
+          pip install onnxruntime
+          $dll = python -c "import os, onnxruntime as o; print(os.path.join(os.path.dirname(o.__file__), 'capi', 'onnxruntime.dll'))"
+          "ORT_DYLIB_PATH=$dll" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          '{0}: {1:N1} MB' -f $dll, ((Get-Item $dll).Length / 1MB)
+      - uses: actions/download-artifact@v7
+        with:
+          name: sovits-onnx
+          path: ${{ runner.temp }}/sovits
+      - name: Rust held to PyTorch on the real weights (MSVC)
+        working-directory: app
+        env:
+          KAFKA_SOVITS_MODEL: ${{ runner.temp }}/sovits/sovits-onnx
+          KAFKA_SOVITS_FIXTURES: ${{ runner.temp }}/sovits/sovits-fixtures
+        run: cargo test --release -p kafka_sovits --locked --test parity --test packages -- --nocapture
+      - name: Speed, memory and samples (CPU)
+        run: |
+          $S = "$env:RUNNER_TEMP/sovits-samples"; New-Item -ItemType Directory -Force $S | Out-Null
+          $lines = Get-Content app/sovits/tests/data/lines.txt -Encoding utf8
+          Push-Location app; cargo build --release -p kafka_sovits --locked; Pop-Location
+          $exe = (Resolve-Path app/target/release/sovits-say.exe).Path
+          function Say($name, $more) {
+            $info = [Diagnostics.ProcessStartInfo]::new($exe)
+            $info.UseShellExecute = $false
+            $all = @('--model', "$env:RUNNER_TEMP/sovits/sovits-onnx", '--provider', 'cpu', '--seed', '1234', '--bench', '1', '--out', "$S/$name", '--json', "$S/$name.json") + $more + $lines
+            foreach ($a in $all) { $info.ArgumentList.Add($a) }
+            $p = [Diagnostics.Process]::Start($info)
+            $peak = 0
+            while (-not $p.WaitForExit(200)) { $p.Refresh(); try { $peak = [Math]::Max($peak, $p.PeakWorkingSet64) } catch { } }
+            if ($p.ExitCode -ne 0) { throw "sovits-say $name ended with $($p.ExitCode)" }
+            $report = Get-Content "$S/$name.json" -Raw | ConvertFrom-Json
+            $report.peak_rss_mb = $peak / 1MB
+            $report | ConvertTo-Json -Depth 12 | Out-File -Encoding utf8 "$S/$name.json"
+          }
+          Say 'windows-fp32' @()
+          Say 'windows-int8' @('--int8')
+          $cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name
+          $table = python tools/sovits_table.py "Windows, fp32=$S/windows-fp32.json" "Windows, int8 GPT=$S/windows-int8.json"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          @("### GPT-SoVITS v2 Pro in Rust, CPU: $cpu, $env:NUMBER_OF_PROCESSORS logical") + $table + @('', ('sovits-say.exe (MSVC): {0} bytes' -f (Get-Item $exe).Length)) |
+            Tee-Object -Variable summary | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          $summary
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sovits-samples-windows
+          path: ${{ runner.temp }}/sovits-samples

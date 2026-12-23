@@ -1,9 +1,10 @@
 //! The Rust engine against a PyTorch run, stage by stage, on the real weights.
 //!
-//! Needs a folder exported with `--voice-graphs` (`KAFKA_SOVITS_MODEL`, from `tools/export_sovits_onnx.py`), a run
-//! to compare with (`KAFKA_SOVITS_FIXTURES`), and ONNX Runtime (`ORT_DYLIB_PATH`). The run is either this
-//! repository's own networks (the same tool's `--fixtures`) or GPT-SoVITS itself (`tools/sovits_reference.py
-//! --top-k 1`); both write the same files. Without the first two the test says so and passes.
+//! Needs an exported folder (`KAFKA_SOVITS_MODEL`, from `tools/export_sovits_onnx.py`), a run to compare with
+//! (`KAFKA_SOVITS_FIXTURES`), and ONNX Runtime (`ORT_DYLIB_PATH`). The run is either this repository's own networks
+//! (the same tool's `--fixtures`) or GPT-SoVITS itself (`tools/sovits_reference.py --top-k 1`); both write the
+//! same files. A folder exported without `--voice-graphs` cannot encode the clip: its `voice.json` speaks, and the
+//! clip's features are compared all the same. Without the first two the test says so and passes.
 
 use std::path::{Path, PathBuf};
 
@@ -55,14 +56,20 @@ fn rust_matches_pytorch() {
         provider: Provider::Cpu,
         ..EngineOptions::default()
     };
-    let mut voice = Voice::encode(&model, &cfg, &[clip], &words, &opts).unwrap();
+    let encodes = model.join("hubert.onnx").is_file();
+    let mut voice = if encodes {
+        Voice::encode(&model, &cfg, &[clip], &words, &opts).unwrap()
+    } else {
+        Voice::read(&model.join("voice.json")).unwrap()
+    };
     let ge = apart("voice", &voice.ge, &floats(reference.join("ge.f32")));
     let theirs = ints(&summary["prompt"]);
     let prompt_differs = voice.prompt.iter().zip(&theirs).filter(|(a, b)| a != b).count();
     eprintln!(
         "clip: 16 kHz {wav16k:.1e}, spectrogram {refer:.1e}, filterbank {fbank:.1e}, voice {ge:.1e}; \
-         {prompt_differs} of {} prompt tokens differ",
-        theirs.len()
+         {prompt_differs} of {} prompt tokens differ ({})",
+        theirs.len(),
+        if encodes { "encoded here" } else { "from voice.json" }
     );
     assert_eq!(voice.prompt.len(), theirs.len());
     assert!(
