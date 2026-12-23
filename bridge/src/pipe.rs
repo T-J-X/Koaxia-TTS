@@ -157,7 +157,9 @@ enum NoConn {
 /// Opens the server's pipe and checks its server's user. The log says when the pipe is first met, and
 /// when it is first missed.
 fn open(cfg: &ServerConfig) -> Result<Conn, NoConn> {
-    let why = match Conn::open(&cfg.pipe, cfg.connect_timeout) {
+    let missed_before = state().missing.contains(&cfg.pipe);
+    let patience = if missed_before { Duration::ZERO } else { PATIENCE };
+    let why = match Conn::open(&cfg.pipe, patience) {
         Ok(conn) => {
             let mut st = state();
             let missed = st.missing.iter().position(|n| *n == cfg.pipe);
@@ -176,6 +178,7 @@ fn open(cfg: &ServerConfig) -> Result<Conn, NoConn> {
         }
         Err(Open::Failed(why)) => return Err(NoConn::Failed(format!("cannot open {}: {why}", cfg.pipe))),
         Err(Open::NotThere) => format!("the TTS server's pipe {} is not there", cfg.pipe),
+        Err(Open::NotServed) => format!("nobody serves the TTS server's pipe {}", cfg.pipe),
         Err(Open::NotOurs(why)) => format!("{} is not the TTS server's pipe: {why}", cfg.pipe),
     };
     let mut st = state();
@@ -190,8 +193,15 @@ fn open(cfg: &ServerConfig) -> Result<Conn, NoConn> {
     Err(NoConn::NoPipe(why))
 }
 
+/// How long a busy pipe is waited for. The server always keeps an instance free, but for the moment it
+/// takes to make the next one. So a pipe that stays busy is one whose server has gone while another
+/// program (a second WoW) still holds its end of it, which keeps the name there.
+const PATIENCE: Duration = Duration::from_millis(100);
+
 enum Open {
     NotThere,
+    /// Its name is there, but no instance took this client in time.
+    NotServed,
     NotOurs(String),
     Failed(String),
 }
@@ -215,8 +225,8 @@ struct Conn {
 unsafe impl Send for Conn {}
 
 impl Conn {
-    fn open(name: &str, timeout: Duration) -> Result<Conn, Open> {
-        let until = Instant::now() + timeout;
+    fn open(name: &str, patience: Duration) -> Result<Conn, Open> {
+        let until = Instant::now() + patience;
         let wide = HSTRING::from(name);
         let handle = loop {
             // SAFETY: opens the pipe for this process; the handle is owned by the Conn below.
@@ -237,7 +247,7 @@ impl Conn {
                 Err(e) if e.code() == ERROR_PIPE_BUSY.to_hresult() => {
                     let left = until.saturating_duration_since(Instant::now());
                     if left.is_zero() {
-                        return Err(Open::Failed("every instance stayed busy".into()));
+                        return Err(Open::NotServed);
                     }
                     // SAFETY: waits at most `left` for a free instance.
                     let _ = unsafe { WaitNamedPipeW(&wide, left.as_millis().max(1) as u32) };
@@ -596,6 +606,47 @@ mod tests {
         assert!(started.elapsed() < Duration::from_millis(500));
         assert_eq!(reachable(&cfg(&name, Transport::Pipe)), Some(false));
         assert_eq!(reachable(&cfg(&name, Transport::Http)), None);
+    }
+
+    /// The server has gone, but another program still holds its end of the pipe: the name is there, and busy for good.
+    #[test]
+    fn a_pipe_nobody_serves_any_more_holds_no_line_up() {
+        let name = name("dead");
+        let attributes = mine();
+        // One instance, taken by another client, and no server to make the next
+        // SAFETY: a plain instance of the test pipe and a client's end of it; both live as long as the test process.
+        let _ends = unsafe {
+            let server = CreateNamedPipeW(
+                &HSTRING::from(&name),
+                PIPE_ACCESS_DUPLEX,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                1,
+                4096,
+                4096,
+                0,
+                Some(&attributes.0),
+            );
+            (
+                server,
+                Conn::open(&name, PATIENCE)
+                    .map_err(|_| "the first client gets in")
+                    .unwrap(),
+            )
+        };
+        let cfg = cfg(&name, Transport::Pipe);
+        for (line, limit) in [("the first line", 400), ("the next one", 50)] {
+            let started = Instant::now();
+            let run = speak(&cfg, "hi", 0, &mut sink());
+            assert!(
+                matches!(run, Run::NoPipe(ref why) if why.starts_with("nobody serves")),
+                "{run:?}"
+            );
+            assert!(
+                started.elapsed() < Duration::from_millis(limit),
+                "{line}: {:?}",
+                started.elapsed()
+            );
+        }
     }
 
     #[test]

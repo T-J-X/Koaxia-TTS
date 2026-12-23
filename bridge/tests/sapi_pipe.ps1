@@ -53,11 +53,12 @@ function Start-Server([switch]$Launcher) {
         '--piper', "`"$Root\piper\en_US-kafka-medium.onnx`"")
     $p = if ($Launcher) { Start-Process -FilePath $pythonExe -PassThru -WindowStyle Hidden -ArgumentList $command }
     else { Start-Process -FilePath $Exe -PassThru -WindowStyle Hidden -ArgumentList (@('--server', '--python', "`"$pythonExe`"") + $command) }
+    $script:server = $p   # at once: the end of the run stops it also when it never gets ready
     $null = $p.Handle   # keeps the exit code readable after the process ends
     $until = (Get-Date).AddSeconds(60)
     while ((Get-Date) -lt $until) {
         if ($p.HasExited) { throw "the server ended with exit code $($p.ExitCode)" }
-        try { if ((Invoke-RestMethod "$Url/health" -TimeoutSec 2).state -eq 'ready') { return $p } } catch { }
+        try { if ((Invoke-RestMethod "$Url/health" -TimeoutSec 2).state -eq 'ready') { return } } catch { }
         Start-Sleep -Milliseconds 200
     }
     throw 'the server was not ready in 60 s'
@@ -95,7 +96,7 @@ try {
     Register-TestVoice $Dll
     Set-Setting 'ServerEngine' 'rust'
     Set-Setting 'Transport' 'pipe'
-    $server = Start-Server
+    Start-Server
 
     Check 'the server serves the pipe' ((Test-PipeThere) -and (Get-Content $ServerLog -Raw) -match "serving \\\\\.\\pipe\\$PipeName for this user") (@(Get-Content $ServerLog | Where-Object { $_ -match 'pipe' }) -join ' | ')
     Try-Check 'TCP answers only GET /health' {
@@ -117,7 +118,8 @@ try {
     Check 'the bridge says so' ($log -match 'loaded into' -and $log -match 'is open: runs go over it' -and $log -notmatch 'server unavailable') (@(Get-Content $BridgeLog) -join ' | ')
     Try-Check 'the server counted both' { $n = Get-LinesSaid; Check 'the server counted both' ($n -eq 2) "$n lines by the model" }
 
-    # A skip hangs the pipe up; the line after it gets a new one and is whole.
+    # A skip hangs the pipe up; the line after it gets a new one and is whole. The line would take the model about 5 s:
+    # the count is read after that, or it would say 2 also of a server that had not noticed.
     Try-Check 'a skipped line' {
         $voice, $stream = New-TestVoice (Join-Path $Work 'skipped.wav')
         try {
@@ -128,7 +130,7 @@ try {
             $done = $voice.WaitUntilDone(5000)
             $ms = [int]((Get-Date) - $started).TotalMilliseconds
         } finally { $stream.Close() }
-        Start-Sleep -Milliseconds 500
+        Start-Sleep -Seconds 6
         $n = Get-LinesSaid
         Check 'a skipped line stops at once and is not counted as said' ($done -and $ms -lt 1500 -and $n -eq 2) "stopped in $ms ms; $n lines by the model"
     }
@@ -138,8 +140,9 @@ try {
     # the pipe's name alive. The new server must come up all the same, and the next line find it.
     Try-Check 'the server restarts while a program holds its pipe' {
         Stop-Server
-        $script:server = Start-Server
-        Check 'the server restarts while a program holds its pipe' (Test-PipeThere) "pid $($script:server.Id)"
+        $held = Test-PipeThere
+        Start-Server
+        Check 'the server restarts while a program holds its pipe' ($held -and (Test-PipeThere)) "the name was still there without a server: $held; pid $($script:server.Id)"
     }
     Test-Line 'the first line after a restart' 'The server was restarted, and this line finds it.'
 
@@ -163,16 +166,23 @@ try {
     }
 
     # The exe is missing, or an antivirus holds it: the launcher runs the Python server, which has no pipe. This program
-    # has met the pipe, and speaks through this user's server on the port all the same.
+    # has met the pipe, and speaks through this user's server on the port all the same; also while another program (a
+    # second WoW, here $other) still holds its end of a pipe whose server has gone, which keeps the name there.
+    $other = $null
     Try-Check 'without the exe the Python server steps in' {
-        $script:server = Start-Server -Launcher
-        Check 'without the exe the Python server steps in' (-not (Test-PipeThere) -and (Get-Content $ServerLog -Raw) -match 'is not in the kit: running the Python supervisor') (@(Get-Content $ServerLog | Where-Object { $_ -match 'supervisor' })[-1])
+        Start-Server
+        $script:other = New-Object IO.Pipes.NamedPipeClientStream('.', $PipeName, [IO.Pipes.PipeDirection]::InOut)
+        $script:other.Connect(5000)
+        Stop-Server
+        Start-Server -Launcher
+        Check 'without the exe the Python server steps in' ((Test-PipeThere) -and (Get-Content $ServerLog -Raw) -match 'is not in the kit: running the Python supervisor') (@(Get-Content $ServerLog | Where-Object { $_ -match 'supervisor' })[-1])
     }
     Test-Line 'a line goes to this user''s server on the port' 'The Python server says this line instead.'
+    if ($other) { $other.Dispose() }
     Check 'the bridge says why, once' (@(Get-Content $BridgeLog | Where-Object { $_ -match 'until it is there runs go over port' }).Count -eq 1) (@(Get-Content $BridgeLog)[-2, -1] -join ' | ')
     Try-Check 'with the exe back the pipe is used again' {
         Stop-Server
-        $script:server = Start-Server
+        Start-Server
     }
     Test-Line 'with the exe back the pipe is used again' 'And this one goes over the pipe again.'
     Check 'the bridge says that too' (@(Get-Content $BridgeLog)[-2] -match 'is open: runs go over it') (@(Get-Content $BridgeLog)[-2, -1] -join ' | ')
@@ -181,7 +191,7 @@ try {
     # Back to HTTP: a program started after the change speaks over the port again.
     Try-Check 'back to http' {
         Set-Setting 'Transport' 'http'
-        $script:server = Start-Server
+        Start-Server
         $code = Get-TcpStatus 'GET' '/models'
         $ErrorActionPreference = 'Continue'
         $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'install\test-voice.ps1') `

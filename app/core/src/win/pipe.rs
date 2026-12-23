@@ -504,9 +504,11 @@ pub fn serve(mut listener: Listener, handle: Handler) {
 pub enum OpenError {
     /// No pipe of that name: no server serves one.
     NotThere,
+    /// Its name is there, but no instance took this client within [`PATIENCE`].
+    NotServed,
     /// A pipe of that name, but its server is not this user's, or could not be checked (nothing was sent).
     NotOurs(String),
-    /// Every instance stayed busy until the deadline, or opening failed otherwise.
+    /// Opening failed otherwise.
     Failed(io::Error),
 }
 
@@ -514,16 +516,22 @@ impl std::fmt::Display for OpenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             OpenError::NotThere => write!(f, "the TTS server's pipe is not there"),
+            OpenError::NotServed => write!(f, "nobody serves the TTS server's pipe"),
             OpenError::NotOurs(why) => write!(f, "the pipe is not the TTS server's: {why}"),
             OpenError::Failed(e) => write!(f, "cannot open the TTS server's pipe: {e}"),
         }
     }
 }
 
-/// Opens the pipe `name` as a client, waiting at most `timeout` for a free instance, and checks that its server
-/// runs as this process's user.
+/// How long a client waits for a busy pipe. The server always keeps an instance free, but for the moment it takes to
+/// make the next one ([`Listener::accept`]). So a pipe that stays busy is one whose server has gone while a program
+/// (WoW's bridge keeps its pipe open between lines) still holds its end of it, which keeps the name there.
+const PATIENCE: Duration = Duration::from_millis(100);
+
+/// Opens the pipe `name` as a client, waiting at most `timeout`, and never longer than [`PATIENCE`], for a free
+/// instance, and checks that its server runs as this process's user.
 pub fn connect(name: &str, timeout: Duration) -> Result<Pipe, OpenError> {
-    let until = Instant::now() + timeout;
+    let until = Instant::now() + timeout.min(PATIENCE);
     let wide_name = wide(name);
     let handle = loop {
         // SAFETY: `wide_name` is NUL-terminated; the handle is owned below.
@@ -546,10 +554,7 @@ pub fn connect(name: &str, timeout: Duration) -> Result<Pipe, OpenError> {
             ERROR_PIPE_BUSY => {
                 let left = until.saturating_duration_since(Instant::now());
                 if left.is_zero() {
-                    return Err(OpenError::Failed(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "every instance of the pipe stayed busy",
-                    )));
+                    return Err(OpenError::NotServed);
                 }
                 // SAFETY: waits for a free instance at most `left`.
                 unsafe { WaitNamedPipeW(wide_name.as_ptr(), ms(Some(left))) };
@@ -684,8 +689,13 @@ mod tests {
             pipe
         });
         let held = connect(&name, Duration::from_secs(2)).unwrap();
-        // The old server is gone; its client still holds the name
+        // The old server is gone; its client still holds the name. Nobody else waits for a server that is not there.
         drop(accepted.join().unwrap());
+        let started = Instant::now();
+        let nobody = connect(&name, Duration::from_secs(5)).err().expect("no server");
+        assert!(matches!(nobody, OpenError::NotServed | OpenError::NotThere), "{nobody}");
+        assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+        eprintln!("a pipe whose server has gone while a client holds its end: {nobody}");
         echo_server_on(Listener::bind(&name).expect("joined: the pipe is this user's"));
         let mut pipe = connect(&name, Duration::from_secs(2)).unwrap();
         pipe.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
