@@ -175,7 +175,7 @@ impl Piper {
     }
 
     /// Its state. A process that ended while idle is seen here (not only at the next line): the state goes back
-    /// to "loading" and [`Piper::needs_restart`] says so.
+    /// to "loading", or to "error" until its next start is due ([`Piper::needs_restart`]).
     pub fn state(&self) -> &'static str {
         let state = self.lock_state().name;
         if state != "ready" || self.stopping() {
@@ -423,8 +423,8 @@ impl Piper {
         }
     }
 
-    /// Whether the process must be started again: it ended (a failed line left it down, or [`Piper::state`] saw it),
-    /// or it did not load and its next try is due. The caller who is told so has the start to itself.
+    /// Whether the process must be started again: it ended (a failed line left it down, or [`Piper::state`] saw it) or
+    /// did not load, and its next start is due. The caller who is told so has the start to itself.
     pub fn needs_restart(&self) -> bool {
         let due = match self.state() {
             "loading" => true,
