@@ -133,7 +133,7 @@ try {
     Write-Stub (Join-Path $legacy 'server\kafka_server.py') $sleeper
     Write-Stub (Join-Path $legacy 'server\lexicon.default.txt') "Kafka KAHF-kah`n"
     Write-Stub (Join-Path $legacy 'server\lexicon.txt') "Kafka KAHF-kah`nArthas AR-thus`n"
-    Write-Stub (Join-Path $legacy 'install\install.ps1') '# an older kit copied its install folder'
+    foreach ($f in 'install.ps1', 'common.ps1') { Write-Stub (Join-Path $legacy "install\$f") '# an older kit copied its install folder' }
     Write-Stub (Join-Path $legacy 'start-server.cmd') '@echo off'
     Copy-Item -LiteralPath $BridgeDll (Join-Path $legacy 'kafka_sapi.dll')
     Write-Stub (Join-Path $legacy 'kit-version.txt') 'kit-v0.13.3 (abc1234)'
