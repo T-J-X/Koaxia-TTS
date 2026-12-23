@@ -247,8 +247,11 @@ function showProgress(p) {
   const over = p.failed || p.closed || p.current;
   $('update-step').textContent = over ? '' : parts.join(' \u00b7 ');
   // A screen reader hears each stage once, not every percent (those are the bar's and the pill's).
-  const stage = over ? '' : p.label;
+  const stage = over || p.stage === 2 ? '' : p.label;
   if ($('update-stage').textContent !== stage) $('update-stage').textContent = stage;
+  // The card's title follows once the download itself runs (a live region: written once).
+  const title = `Downloading ${versionOf(available)}`.trim();
+  if (!over && !p.done && p.stage >= 2 && $('update-title').textContent !== title) $('update-title').textContent = title;
   box.classList.toggle('is-failed', Boolean(p.failed));
   box.classList.toggle('is-done', Boolean(p.done || p.current));
   box.classList.toggle('is-closed', Boolean(p.closed));
