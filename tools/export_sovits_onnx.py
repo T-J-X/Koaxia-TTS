@@ -2,13 +2,15 @@
 
     python -I tools/export_sovits_onnx.py --gpt-sovits <GPT-SoVITS folder> --out <onnx folder> \\
         [--gpt <GPT .ckpt>] [--sovits <SoVITS .pth>] [--ref-wav <clip> --ref-text <transcript>] [--aux-wav <clip>]... \\
-        [--int8] [--voice-graphs] [--verify] [--reference <folder>]
+        [--int8] [--voice-graphs] [--verify] [--fixtures <folder>] [--reference <folder>]
 
 `--gpt-sovits` is a GPT-SoVITS install or checkout. Its data files are read (the symbol table, the English
 dictionaries, and by default the pretrained weights in GPT_SoVITS/pretrained_models); none of its code is imported or
 run: the networks are this repository's own (`tools/sovits_arch.py`), and weights load with `weights_only=True`.
 `--gpt` and `--sovits` take your own trained weights (GPT_weights_v2Pro/*.ckpt, SoVITS_weights_v2Pro/*.pth), so your
-own voice drops in. v2 Pro and v2 Pro Plus both work; the checkpoint says which it is.
+own voice drops in. v2 Pro and v2 Pro Plus both work; the checkpoint says which it is, and any other version is
+refused: every tensor the networks need must be there, and none may be left over. `--out` may not be inside a checkout
+of this repository, which is public: a trained voice is private.
 
 What a line needs (float32; the names are the Rust engine's contract):
 
@@ -28,9 +30,13 @@ more): hubert.onnx (wav16k (1, T) -> ssl (1, 768, F)), vq_encode.onnx (ssl -> co
 
 --int8 also writes t2s_int8.onnx (dynamic int8 weights in the GPT).
 
---verify runs every graph written against PyTorch on the clip and one line and prints the largest errors; greedy
-tokens must match. --reference takes a folder from `tools/sovits_reference.py --top-k 1` (GPT-SoVITS's own run) and
-compares these networks with it, stage by stage.
+--verify runs every graph written against PyTorch on the clip and one line, and holds each error to a limit: greedy
+tokens must be the same. One over its limit ends the export with exit code 1 and no sovits-onnx.json, without which the
+engine does not load the folder.
+
+--fixtures writes what these networks make of the clip and the line, for the Rust engine's parity test
+(`app/sovits/tests/parity.rs`). --reference takes a folder of the same layout from `tools/sovits_reference.py --top-k 1`
+(GPT-SoVITS's own run) and holds these networks to it, stage by stage.
 """
 
 from __future__ import annotations
@@ -38,12 +44,14 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import math
 import pickle
 import shutil
 import struct
 import sys
 import time
 from importlib.util import find_spec
+from itertools import zip_longest
 from pathlib import Path
 
 import numpy as np
@@ -58,10 +66,12 @@ import sovits_arch as arch  # noqa: E402
 OPSET = 17
 STOPS = "，。？！,.?!~:：—…"
 VOICE_GRAPHS = ("hubert", "vq_encode", "sv", "ref_ge")
-# The line --verify says, and the kit's clip's transcript, as ARPAbet: "Hello there, Trailblazer. Shall we take a
-# little walk?" and "Before I joined the Stellaron Hunters, the nature of my work."
+CONFIG = "sovits-onnx.json"
+# The line the checks say, and the kit's clip's transcript, as ARPAbet: `LINE_TEXT` and "Before I joined the Stellaron
+# Hunters, the nature of my work."
+LINE_TEXT = "Hello there, Trailblazer. Shall we take a little walk?"
 LINE = ("HH AH0 L OW1 DH EH1 R , T R EY1 L B L EY2 Z ER0 . SH AE1 L W IY1 T EY1 K AH0 L IH1 T AH0 L W AO1 K ?")
-TRANSCRIPT = ("B IH0 F AO1 R AY1 JH OY1 N D DH AH0 S T EH1 L ER0 AA2 N HH AH1 N T ER0 Z , DH AH0 N EY1 CH ER0 AH1 V M "
+TRANSCRIPT = ("B IH0 F AO1 R AY1 JH OY1 N D DH AH0 S T EH1 L ER0 AA1 N HH AH1 N T ER0 Z , DH AH0 N EY1 CH ER0 AH1 V M "
               "AY1 W ER1 K .")
 
 
@@ -107,14 +117,24 @@ class Hubert(nn.Module):
 
 
 class Networks:
-    def __init__(self, weights: Path, gpt: Path, sovits: Path):
-        self.gpt = arch.Gpt.from_checkpoint(arch.load_checkpoint(gpt))
-        ckpt = arch.load_checkpoint(sovits)
-        self.sovits = arch.Sovits.from_checkpoint(ckpt)
-        self.speaker = arch.SpeakerNet.from_file(weights / "sv" / "pretrained_eres2netv2w24s4ep4.ckpt")
-        self.hubert = Hubert(weights / "chinese-hubert-base")
-        self.version = "v2ProPlus" if ckpt["head"] == b"06" or self.sovits.model["upsample_initial_channel"] > 512 \
-            else "v2Pro"
+    """A voice's two networks, and the two that only read reference clips."""
+
+    def __init__(self, gpt, sovits, speaker=None, hubert=None):
+        self.gpt, self.sovits, self.speaker, self.hubert = gpt, sovits, speaker, hubert
+        self.version = "v2ProPlus" if sovits.model["upsample_initial_channel"] > 512 else "v2Pro"
+
+    @classmethod
+    def load(cls, weights: Path, gpt: Path, sovits: Path) -> "Networks":
+        def read(path, make):
+            try:
+                return make(path)
+            except (OSError, ValueError, KeyError, RuntimeError, pickle.UnpicklingError) as e:
+                raise SystemExit(f"{path}: {e}") from e
+
+        return cls(read(gpt, lambda p: arch.Gpt.from_checkpoint(arch.load_checkpoint(p))),
+                   read(sovits, lambda p: arch.Sovits.from_checkpoint(arch.load_checkpoint(p))),
+                   read(weights / "sv" / "pretrained_eres2netv2w24s4ep4.ckpt", arch.SpeakerNet.from_file),
+                   read(weights / "chinese-hubert-base", Hubert))
 
     def graph(self, name: str) -> nn.Module:
         return {
@@ -316,23 +336,64 @@ LICENSES = """The files in this folder, and where they come from.
 # Checks
 
 
+class Report:
+    """Errors against their limits. `failed` names the ones over; not a number is over."""
+
+    def __init__(self, title: str):
+        print(title, flush=True)
+        self.failed: list[str] = []
+
+    def check(self, what: str, value: float, limit: float) -> None:
+        good = value <= limit
+        print(f"  {'ok  ' if good else 'FAIL'}  {what}: {value:.2g} (limit {limit:g})", flush=True)
+        if not good:
+            self.failed.append(what)
+
+
+def apart(a, b) -> float:
+    """The largest absolute difference; infinite when the shapes differ."""
+    a, b = np.asarray(a, np.float64), np.asarray(b, np.float64)
+    return float(np.abs(a - b).max()) if a.shape == b.shape else math.inf
+
+
+def differing(a: list[int], b: list[int]) -> int:
+    return sum(x != y for x, y in zip_longest(a, b))
+
+
+def pick(logits: np.ndarray, tokens: list[int], step: int, eos: int) -> int:
+    """GPT-SoVITS's choice with top_k 1: the repetition penalty over every token so far, and no end in the first 11."""
+    row = logits[: eos if step < 11 else eos + 1].copy()
+    seen = sorted(set(tokens))
+    row[seen] = np.where(row[seen] < 0, row[seen] * 1.35, row[seen] / 1.35)
+    return int(row.argmax())
+
+
 def greedy(call, prompt: list[int], phones: list[int], eos: int, longest: int) -> tuple[list[int], np.ndarray]:
     """GPT-SoVITS's decoding loop with top_k 1: the line's tokens, and the first call's logits."""
     tokens = list(prompt)
     first = logits = call(phones, prompt, 0)
-    for i in range(1500):
-        if i:
+    for step in range(1500):
+        if step:
             logits = call([], tokens[-1:], len(tokens) - 1)
-        row = logits[: eos if i < 11 else eos + 1].copy()
-        seen = sorted(set(tokens))
-        row[seen] = np.where(row[seen] < 0, row[seen] * 1.35, row[seen] / 1.35)
-        token = int(row.argmax())
+        token = pick(logits, tokens, step, eos)
         if token == eos:
             break
         tokens.append(token)
         if len(tokens) - len(prompt) > longest:
             break
     return tokens[len(prompt):], first
+
+
+def same_history(call, prompt: list[int], phones: list[int], eos: int, line: list[int]) -> float:
+    """The share of the line's tokens `call` would not have picked, given the ones before each."""
+    tokens, other = list(prompt), 0
+    logits = call(phones, prompt, 0)
+    for step, token in enumerate(line):
+        if step:
+            logits = call([], tokens[-1:], len(tokens) - 1)
+        other += pick(logits, tokens, step, eos) != token
+        tokens.append(token)
+    return other / len(line)
 
 
 class TorchT2s:
@@ -364,47 +425,85 @@ def noise_for(tokens: int, speed: float, channels: int, seed: int = 1234) -> tor
     return torch.randn(1, channels, frames)
 
 
-def verify(nets: Networks, names: list[str], clip: dict, voice: dict, symbols: list[str], out: Path) -> dict:
-    """Every graph written, against PyTorch: the largest absolute errors."""
+def spoken(symbols: list[str]) -> tuple[list[int], list[int]]:
+    """The ids of the clip's transcript and of the line."""
+    ids = {s: i for i, s in enumerate(symbols)}
+    return [ids[p] for p in TRANSCRIPT.split()], [ids[p] for p in LINE.split()]
+
+
+def verify(nets: Networks, names: list[str], clip: dict | None, voice: dict, symbols: list[str], out: Path) -> Report:
+    """Every graph in `names` and the int8 GPT if it is there, against PyTorch."""
     import onnxruntime as ort
 
     def session(name):
         return ort.InferenceSession(str(out / f"{name}.onnx"), providers=["CPUExecutionProvider"])
 
-    def apart(a, b):
-        return float(np.abs(np.asarray(a) - b.numpy()).max())
-
-    ids = {s: i for i, s in enumerate(symbols)}
-    line, transcript = ([ids[p] for p in text.split()] for text in (LINE, TRANSCRIPT))
-    err = {}
+    report = Report(f"{', '.join(names)} against PyTorch, the largest errors:")
     if "hubert" in names:
-        ssl = nets.hubert(clip["heard"])
-        speaker = nets.speaker(clip["fbank"])
-        err["hubert"] = apart(session("hubert").run(None, {"wav16k": clip["heard"].numpy()})[0], ssl)
+        ssl, speaker = nets.hubert(clip["heard"]), nets.speaker(clip["fbank"])
+        made = session("hubert").run(None, {"wav16k": clip["heard"].numpy()})[0]
+        report.check("HuBERT's features", apart(made, ssl), 1e-3)
         codes = session("vq_encode").run(None, {"ssl": ssl.numpy()})[0]
-        err["prompt_tokens_differing"] = int((codes != nets.sovits.prompt(ssl).numpy()).sum())
-        err["speaker"] = apart(session("sv").run(None, {"fbank": clip["fbank"].numpy()})[0], speaker)
-        err["voice"] = apart(session("ref_ge").run(None, {"refer": clip["refer"].numpy(), "sv_emb": speaker.numpy()})[0],
-                             nets.sovits.voice(clip["refer"], speaker))
-    longest = 50 * nets.gpt.max_sec
-    phones = transcript + line
-    want, first = greedy(TorchT2s(nets.gpt), voice["prompt"], phones, nets.gpt.eos, longest)
-    got, first_onnx = greedy(OnnxT2s(session("t2s"), nets.gpt), voice["prompt"], phones, nets.gpt.eos, longest)
-    err["first_logits"] = float(np.abs(first - first_onnx).max())
-    err["greedy_tokens"], err["greedy_tokens_match"] = len(want), want == got
+        want = nets.sovits.prompt(ssl)[0].tolist()
+        report.check(f"the clip's tokens that differ, of {len(want)}", differing(codes[0].tolist(), want), 0)
+        made = session("sv").run(None, {"fbank": clip["fbank"].numpy()})[0]
+        report.check("speaker features", apart(made, speaker), 1e-3)
+        made = session("ref_ge").run(None, {"refer": clip["refer"].numpy(), "sv_emb": speaker.numpy()})[0]
+        report.check("voice embedding", apart(made, nets.sovits.voice(clip["refer"], speaker)), 1e-3)
+
+    transcript, line = spoken(symbols)
+    # Ten seconds: a voice that never ends the line greedily is not this check's business.
+    said = (voice["prompt"], transcript + line, nets.gpt.eos, 250)
+    want, first = greedy(TorchT2s(nets.gpt), *said)
+    got, first_onnx = greedy(OnnxT2s(session("t2s"), nets.gpt), *said)
+    report.check("the first call's logits", apart(first, first_onnx), 1e-2)
+    report.check(f"greedy tokens that differ, of {len(want)}", differing(want, got), 0)
+    if (out / "t2s_int8.onnx").is_file():
+        call = OnnxT2s(session("t2s_int8"), nets.gpt)
+        report.check("int8: the share of those tokens it would not pick", same_history(call, *said[:3], want), 0.4)
+
     ge = torch.tensor(voice["ge"]).view(1, -1, 1)
     vits, channels = session("vits"), nets.sovits.model["inter_channels"]
     for speed in (1.0, 0.95):
         noise = noise_for(len(want), speed, channels)
-        audio = nets.sovits.decode(torch.tensor([want]), torch.tensor([line]), ge, noise, torch.tensor(0.5))
-        made = vits.run(None, {"codes": np.array([want], np.int64), "phones": np.array([line], np.int64), "ge": ge.numpy(),
-                               "noise": noise.numpy(), "noise_scale": np.array(0.5, np.float32)})[0]
-        err[f"audio_speed_{speed}"] = apart(made, audio)
-    err["audio_rms"], err["audio_seconds"] = float(audio.pow(2).mean().sqrt()), audio.shape[2] / 32000
-    return err
+        audio = nets.sovits.decode(torch.tensor([want]), torch.tensor([line]), ge, noise, torch.tensor(0.5)).numpy()
+        made = vits.run(None, {"codes": np.array([want], np.int64), "phones": np.array([line], np.int64),
+                               "ge": ge.numpy(), "noise": noise.numpy(), "noise_scale": np.array(0.5, np.float32)})[0]
+        rms = float(np.sqrt((audio ** 2).mean()))
+        report.check(f"audio at speed {speed:g}, as a share of its RMS ({rms:.3f})",
+                     apart(made, audio) / max(rms, 1e-9), 0.01)
+    report.check("silent lines", float(rms < 1e-3), 0)
+    return report
 
 
-def against_reference(nets: Networks, clip: dict, voice: dict, folder: Path) -> dict:
+def write_fixtures(nets: Networks, clip: dict, voice: dict, symbols: list[str], folder: Path) -> None:
+    """The clip and the line through these networks, laid out as `tools/sovits_reference.py` lays out GPT-SoVITS's run."""
+    import soundfile as sf
+
+    folder.mkdir(parents=True, exist_ok=True)
+    speaker = nets.speaker(clip["fbank"])
+    ref = {"wav16k": clip["wav16k"], "ssl": nets.hubert(clip["heard"]).numpy(), "prompt": np.array(voice["prompt"]),
+           "refer": clip["refer"].numpy(), "fbank": clip["fbank"].numpy(), "sv_emb": speaker.numpy(),
+           "ge": nets.sovits.voice(clip["refer"], speaker).numpy()}
+    np.savez(folder / "ref.npz", **ref)
+    for name in ("wav16k", "refer", "fbank", "ge"):
+        np.ascontiguousarray(ref[name], dtype="<f4").tofile(folder / f"{name}.f32")
+    transcript, line = spoken(symbols)
+    tokens, _ = greedy(TorchT2s(nets.gpt), voice["prompt"], transcript + line, nets.gpt.eos, 50 * nets.gpt.max_sec)
+    noise = noise_for(len(tokens), 1.0, nets.sovits.model["inter_channels"])
+    audio = nets.sovits.decode(torch.tensor([tokens]), torch.tensor([line]), torch.from_numpy(ref["ge"]), noise,
+                               torch.tensor(0.5))[0, 0].numpy()
+    audio = audio / max(1.0, float(np.abs(audio).max()))
+    np.ascontiguousarray(audio, dtype="<f4").tofile(folder / "line0.f32")
+    sf.write(folder / "line0.wav", audio, nets.sovits.data["sampling_rate"], subtype="PCM_16")
+    summary = {"source": "tools/export_sovits_onnx.py --fixtures", "top_k": 1, "seed": 1234, "prompt": voice["prompt"],
+               "ref_ids": transcript,
+               "lines": [{"text": LINE_TEXT, "symbols": LINE.split(), "ids": line, "semantic": tokens}]}
+    (folder / "lines.json").write_text(json.dumps(summary), encoding="utf-8", newline="\n")
+    print(f"{folder}: the clip and {len(summary['lines'])} line ({len(tokens)} tokens) for the Rust parity test")
+
+
+def against_reference(nets: Networks, clip: dict, voice: dict, folder: Path) -> Report:
     """These networks against GPT-SoVITS's own run of the same clip and lines (`tools/sovits_reference.py`)."""
     import soundfile as sf
 
@@ -412,55 +511,75 @@ def against_reference(nets: Networks, clip: dict, voice: dict, folder: Path) -> 
     if summary["top_k"] != 1:
         raise SystemExit("the reference must be a greedy run (--top-k 1)")
     ref = np.load(folder / "ref.npz", allow_pickle=False)
-
-    def apart(a, b):
-        return float(np.abs(np.asarray(a, np.float64) - np.asarray(b, np.float64)).max())
-
-    err = {
-        "wav16k": apart(clip["wav16k"], ref["wav16k"]), "refer": apart(clip["refer"], ref["refer"]),
-        "fbank": apart(clip["fbank"], ref["fbank"]), "hubert": apart(nets.hubert(clip["heard"]), ref["ssl"]),
-        "prompt_tokens_differing": int((np.array(voice["prompt"]) != ref["prompt"]).sum()),
-        "speaker": apart(nets.speaker(clip["fbank"]), ref["sv_emb"]),
-        "voice": apart(nets.sovits.voice(clip["refer"], nets.speaker(clip["fbank"])), ref["ge"]), "lines": [],
-    }
+    report = Report(f"These networks against {folder}, the largest errors:")
+    report.check("the clip at 16 kHz", apart(clip["wav16k"], ref["wav16k"]), 1e-3)
+    report.check("spectrogram", apart(clip["refer"], ref["refer"]), 1e-2)
+    report.check("filterbank", apart(clip["fbank"], ref["fbank"]), 2e-2)
+    report.check("HuBERT's features", apart(nets.hubert(clip["heard"]), ref["ssl"]), 1e-2)
+    theirs = ref["prompt"].tolist()
+    report.check(f"the clip's tokens that differ, of {len(theirs)}", differing(voice["prompt"], theirs), 0)
+    speaker = nets.speaker(clip["fbank"])
+    report.check("speaker features", apart(speaker, ref["sv_emb"]), 1e-2)
+    report.check("voice embedding", apart(nets.sovits.voice(clip["refer"], speaker), ref["ge"]), 1e-2)
     ge = torch.from_numpy(ref["ge"])
     for i, line in enumerate(summary["lines"]):
-        tokens, _ = greedy(TorchT2s(nets.gpt), summary["prompt"], summary["ref_ids"] + line["ids"], nets.gpt.eos,
-                           50 * nets.gpt.max_sec)
         theirs = line["semantic"]
+        ours, _ = greedy(TorchT2s(nets.gpt), summary["prompt"], summary["ref_ids"] + line["ids"], nets.gpt.eos,
+                         50 * nets.gpt.max_sec)
+        report.check(f"line {i}: greedy tokens that differ, of {len(theirs)}", differing(ours, theirs), 0)
         noise = noise_for(len(theirs), 1.0, nets.sovits.model["inter_channels"], summary["seed"])
         audio = nets.sovits.decode(torch.tensor([theirs]), torch.tensor([line["ids"]]), ge, noise, torch.tensor(0.5))
         audio = audio[0, 0].numpy()
-        audio = audio / max(1.0, np.abs(audio).max())
         wav, _ = sf.read(str(folder / f"line{i}.wav"), dtype="float32")
-        err["lines"].append({"tokens": len(theirs), "tokens_match": tokens == theirs, "audio": apart(audio, wav),
-                             "rms": float(np.sqrt((wav ** 2).mean()))})
-    return err
+        rms = float(np.sqrt((wav ** 2).mean()))
+        report.check(f"line {i}: audio, as a share of its RMS ({rms:.3f})",
+                     apart(audio / max(1.0, float(np.abs(audio).max())), wav) / max(rms, 1e-9), 0.02)
+    return report
 
 
-def main() -> int:
+# ---------------------------------------------------------------------------------------------------------------
+# The command
+
+
+def checkout_around(folder: Path) -> Path | None:
+    """The checkout of this repository `folder` is in, if it is in one: this one, another clone or a worktree."""
+    folder = folder.resolve()
+    return next((f for f in (folder, *folder.parents) if (f / "tools" / "make_kit.sh").is_file()), None)
+
+
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--gpt-sovits", type=Path, required=True, help="a GPT-SoVITS install or checkout (its data files are read)")
+    ap.add_argument("--gpt-sovits", type=Path, required=True, help="a GPT-SoVITS install or checkout (its data is read)")
     ap.add_argument("--weights", type=Path, help="the pretrained folder (default: GPT_SoVITS/pretrained_models in it)")
     ap.add_argument("--gpt", type=Path, help="GPT weights (default: the pretrained s1v3.ckpt)")
     ap.add_argument("--sovits", type=Path, help="SoVITS weights (default: the pretrained v2Pro/s2Gv2Pro.pth)")
-    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--out", type=Path, required=True, help="where the graphs go: outside this repository")
     ap.add_argument("--ref-wav", type=Path, default=Path("refs/kafka_ref_short.wav"), help="the reference clip, 3 to 10 s")
-    ap.add_argument("--ref-text", type=Path, default=Path("refs/kafka_ref_short.txt"), help="a file with its exact transcript")
-    ap.add_argument("--aux-wav", type=Path, action="append", default=[], help="a clip that only adds to the timbre (repeatable)")
+    ap.add_argument("--ref-text", type=Path, default=Path("refs/kafka_ref_short.txt"), help="its exact transcript, a file")
+    ap.add_argument("--aux-wav", type=Path, action="append", default=[], help="a clip for the timbre only (repeatable)")
     ap.add_argument("--voice-graphs", action="store_true", help="also write the graphs that encode clips")
-    ap.add_argument("--int8", action="store_true")
-    ap.add_argument("--verify", action="store_true")
-    ap.add_argument("--reference", type=Path, help="compare with GPT-SoVITS's own run (tools/sovits_reference.py)")
-    args = ap.parse_args()
+    ap.add_argument("--int8", action="store_true", help="also write the GPT with int8 weights")
+    ap.add_argument("--verify", action="store_true", help="hold every graph to PyTorch; exit code 1 if one is off")
+    ap.add_argument("--fixtures", type=Path, help="write the Rust parity test's fixtures there")
+    ap.add_argument("--reference", type=Path, help="hold these networks to GPT-SoVITS's own run (tools/sovits_reference.py)")
+    args = ap.parse_args(argv)
+    for folder in filter(None, (args.out, args.fixtures)):
+        if checkout := checkout_around(folder):
+            raise SystemExit(f"{folder} is inside {checkout}, a checkout of a public repository: a trained voice is "
+                             "private, so choose a folder outside it")
 
     torch.set_grad_enabled(False)
     weights = args.weights or args.gpt_sovits / "GPT_SoVITS" / "pretrained_models"
-    nets = Networks(weights, args.gpt or weights / "s1v3.ckpt", args.sovits or weights / "v2Pro" / "s2Gv2Pro.pth")
+    nets = Networks.load(weights, args.gpt or weights / "s1v3.ckpt", args.sovits or weights / "v2Pro" / "s2Gv2Pro.pth")
     data, model = nets.sovits.data, nets.sovits.model
     if data["win_length"] != data["filter_length"]:
         raise SystemExit("this SoVITS checkpoint's window is not its FFT's length")
+
+    # What an earlier export left would be mixed with this one's (an int8 GPT of other weights, say). The settings
+    # file is written last: without it the engine does not load the folder.
     args.out.mkdir(parents=True, exist_ok=True)
+    for name in (CONFIG, "voice.json", *(f"{g}.onnx" for g in ("t2s", "t2s_int8", "vits", *VOICE_GRAPHS))):
+        (args.out / name).unlink(missing_ok=True)
 
     symbols = write_text_data(args.gpt_sovits / "GPT_SoVITS" / "text", args.out)
     known = nets.sovits.enc_p.text_embedding.num_embeddings
@@ -476,6 +595,18 @@ def main() -> int:
     names = ["t2s", "vits", *(VOICE_GRAPHS if args.voice_graphs else ())]
     for name in names:
         export(nets, name, clips[0], args.out)
+    if args.int8:
+        quantize(args.out)
+    if args.fixtures:
+        write_fixtures(nets, clips[0], voice, symbols, args.fixtures)
+    failed = []
+    if args.verify:
+        failed += verify(nets, names, clips[0], voice, symbols, args.out).failed
+    if args.reference:
+        failed += against_reference(nets, clips[0], voice, args.reference).failed
+    if failed:
+        print(f"FAILED, so no {CONFIG} is written and the engine will not load {args.out}: {'; '.join(failed)}")
+        return 1
     config = {
         "format": 2, "version": nets.version, "sample_rate": data["sampling_rate"],
         "filter_length": data["filter_length"], "hop_length": data["hop_length"], "win_length": data["win_length"],
@@ -483,16 +614,8 @@ def main() -> int:
         "inter_channels": model["inter_channels"], "gin_channels": model["gin_channels"], "max_sec": nets.gpt.max_sec,
         "noise_scale": 0.5,
     }
-    (args.out / "sovits-onnx.json").write_text(json.dumps(config, indent=1) + "\n", encoding="utf-8", newline="\n")
-    if args.int8:
-        quantize(args.out)
-    if args.verify:
-        report = verify(nets, names, clips[0], voice, symbols, args.out)
-        print(json.dumps(report, indent=1))
-        if not report["greedy_tokens_match"]:
-            return 1
-    if args.reference:
-        print(json.dumps(against_reference(nets, clips[0], voice, args.reference), indent=1))
+    (args.out / CONFIG).write_text(json.dumps(config, indent=1) + "\n", encoding="utf-8", newline="\n")
+    print(f"{CONFIG}: {nets.version}, ready for the engine")
     return 0
 
 

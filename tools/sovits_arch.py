@@ -43,19 +43,15 @@ def _plain(value):
 
 
 def load_checkpoint(path: Path) -> dict:
-    """A GPT `.ckpt` or SoVITS `.pth` as {"weight", "config", "info", "head"}, with `weights_only=True`: no code
-    pickled into the file runs. GPT-SoVITS writes the model version over a SoVITS file's first two bytes (the zip's
-    "PK"); they are put back here and returned as `head`."""
-    data = Path(path).read_bytes()
-    head = data[:2]
-    if head != b"PK":
-        data = b"PK" + data[2:]
+    """A GPT `.ckpt` or SoVITS `.pth` as {"weight", "config", "info"}, with `weights_only=True`: no code pickled into
+    the file runs. GPT-SoVITS writes a version over the first two bytes of a SoVITS file (the zip's "PK"): they are put
+    back here."""
+    data = b"PK" + Path(path).read_bytes()[2:]
     with torch.serialization.safe_globals([(HParams, "utils.HParams")]):
         ckpt = torch.load(io.BytesIO(data), map_location="cpu", weights_only=True)
     if not isinstance(ckpt, dict) or "weight" not in ckpt or "config" not in ckpt:
         raise ValueError(f"{path} is not a GPT-SoVITS checkpoint for inference (no weight and config in it)")
-    return {"weight": dict(ckpt["weight"]), "config": _plain(ckpt["config"]), "info": str(ckpt.get("info", "")),
-            "head": head}
+    return {"weight": dict(ckpt["weight"]), "config": _plain(ckpt["config"]), "info": str(ckpt.get("info", ""))}
 
 
 def fold_weight_norm(tensors: dict) -> dict:
@@ -483,7 +479,7 @@ class Sovits(nn.Module):
     def from_checkpoint(cls, ckpt: dict) -> "Sovits":
         weights = dict(ckpt["weight"])
         if "sv_emb.weight" not in weights:
-            raise ValueError("these SoVITS weights are not v2 Pro: they have no speaker embedding (sv_emb)")
+            raise ValueError("not v2 Pro or v2 Pro Plus SoVITS weights: they have no speaker embedding (sv_emb)")
         weights = {k: v for k, v in weights.items() if not k.startswith(cls.TRAINING_ONLY)}
         weights["codebook.weight"] = weights.pop("quantizer.vq.layers.0._codebook.embed")
         return load_exact(cls(ckpt["config"], weights["enc_p.text_embedding.weight"].shape[0]), weights)

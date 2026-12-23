@@ -1,8 +1,9 @@
-//! The Rust engine against GPT-SoVITS's own PyTorch run, stage by stage, on the real weights.
+//! The Rust engine against a PyTorch run, stage by stage, on the real weights.
 //!
-//! Needs a folder exported with `--voice-graphs` (`KAFKA_SOVITS_MODEL`, from `tools/export_sovits_onnx.py`),
-//! the reference run's folder (`KAFKA_SOVITS_FIXTURES`, from `tools/sovits_reference.py --top-k 1`), and
-//! ONNX Runtime (`ORT_DYLIB_PATH`). Without the first two the test says so and passes.
+//! Needs a folder exported with `--voice-graphs` (`KAFKA_SOVITS_MODEL`, from `tools/export_sovits_onnx.py`), a run
+//! to compare with (`KAFKA_SOVITS_FIXTURES`), and ONNX Runtime (`ORT_DYLIB_PATH`). The run is either this
+//! repository's own networks (the same tool's `--fixtures`) or GPT-SoVITS itself (`tools/sovits_reference.py
+//! --top-k 1`); both write the same files. Without the first two the test says so and passes.
 
 use std::path::{Path, PathBuf};
 
@@ -26,7 +27,7 @@ fn apart(what: &str, a: &[f32], b: &[f32]) -> f32 {
 }
 
 #[test]
-fn rust_matches_gpt_sovits_in_pytorch() {
+fn rust_matches_pytorch() {
     let folder = |name| std::env::var_os(name).map(PathBuf::from);
     let (Some(model), Some(reference)) = (folder("KAFKA_SOVITS_MODEL"), folder("KAFKA_SOVITS_FIXTURES")) else {
         eprintln!("KAFKA_SOVITS_MODEL and KAFKA_SOVITS_FIXTURES are not set: skipped");
@@ -38,6 +39,10 @@ fn rust_matches_gpt_sovits_in_pytorch() {
     let text = std::fs::read_to_string(reference.join("lines.json")).unwrap();
     let summary: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(summary["top_k"], 1, "the reference must be a greedy run (--top-k 1)");
+    eprintln!(
+        "against {}",
+        summary["source"].as_str().unwrap_or("GPT-SoVITS's own run")
+    );
     let ints = |v: &serde_json::Value| -> Vec<i64> { serde_json::from_value(v.clone()).unwrap() };
 
     let cfg = SovitsConfig::load(&model).unwrap();
@@ -64,7 +69,7 @@ fn rust_matches_gpt_sovits_in_pytorch() {
         wav16k < 1e-3 && refer < 1e-2 && fbank < 2e-2 && ge < 5e-2,
         "the clip's features drifted"
     );
-    // Each line from GPT-SoVITS's own prompt, so one flipped token in the clip does not hide the rest.
+    // Each line from the reference's prompt, so one flipped token in the clip does not hide the rest.
     voice.prompt = theirs;
 
     let mut engine = SovitsEngine::load_with_voice(&model, voice, &opts).unwrap();
