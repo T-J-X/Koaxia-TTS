@@ -25,6 +25,9 @@ $PackagesProbe = 'import importlib.metadata as m; print('', ''.join(p + '' '' + 
 $ProjectName = 'Koaxia TTS'
 $ProjectAuthor = 'TJX'
 $ProjectGitHub = 'https://github.com/T-J-X/True-Kafka-TTS'
+# What repairs an install, in every tool's words. Most players never saw the kit: the one-line installer and the app's
+# Download update run its installer themselves, and after a fast update there is no 'Install Kafka' on the PC.
+$InstallAgain = "install Koaxia TTS again (the one-line installer from the Setup Guide, or 'Install Kafka' in the kit)"
 
 # 24-bit TrueColor ANSI palette matching tutorial.html:
 # Deep Storm Slate (#1E2638), Electric Magenta (#C82E86), Neon Cyan (#3EE6FF), Industrial Rust (#9B5334), HUD White (#F2F5F9)
@@ -223,8 +226,8 @@ function Show-ArchitecturePreview {
         '                |  * Authenticode signed (private key deleted)'
         '                |'
         '                +--> HTTP 127.0.0.1:41729 (TTS server)'
-        '                       |-- [GREEN] Qwen3-TTS 1.7B GPU (~150 ms)'
-        '                       |-- [AMBER] Kafka Piper ONNX CPU (~75 ms)'
+        '                       |-- [READY] Qwen3-TTS 1.7B GPU (~0.2 s)'
+        '                       |-- [AMBER] Kafka Piper ONNX CPU (at once)'
         '                       +-- [RED]   Windows backup (auto-wakes)'
         ''
         'GitHub: https://github.com/T-J-X/True-Kafka-TTS'
@@ -910,7 +913,7 @@ function New-VoiceCheck([string]$Name, [string]$Level, [string]$Detail, [string]
 # $WineKey: the registry key that hides Windows voices from WoW, for the user who plays (HKCU when
 # that is whoever runs this).
 function Get-VoiceChecks([string]$TokenKey = 'SpokenPlayers_kafka', [string]$WineKey = 'HKCU:\Software\Wine') {
-    $again = "run 'Install Kafka' from the kit again: it signs and registers the voice again"
+    $again = "${InstallAgain}: it signs and registers the voice again"
     $checks = New-Object System.Collections.Generic.List[object]
     $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
     try {

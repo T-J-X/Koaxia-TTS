@@ -612,7 +612,7 @@ $tokenKey = Get-TokenKeyName -VoiceName $VoiceName
 $token = "$VoicesTokens\$tokenKey"
 $backupToken = "$BackupRoot\Tokens\$tokenKey"
 $otherVoice = Save-OtherVoice $tokenKey   # the voicepack's Piper Kafka, before this voice takes its place
-if ($otherVoice) { Write-Host "  kept the previous '$VoiceName' ($otherVoice) as the fallback voice" }
+if ($otherVoice) { Write-Host "  kept the previous '$VoiceName' ($otherVoice) as the backup voice" }
 Confirm-Key "$token\Attributes"
 Set-ItemProperty $token -Name '(default)' -Value $VoiceName
 Set-ItemProperty $token -Name '409' -Value $VoiceName
@@ -624,10 +624,10 @@ Set-ItemProperty $token -Name 'StartCommand' -Value (Get-StartCommand $startCmd)
 $fallback = Find-FallbackToken -BackupToken $backupToken
 if ($fallback) {
     Set-ItemProperty $token -Name 'FallbackToken' -Value $fallback
-    Write-Host "  fallback voice: $fallback"
+    Write-Host "  backup voice (it speaks while the TTS server is off): $fallback"
 } else {
     Remove-ItemProperty $token -Name 'FallbackToken' -ErrorAction SilentlyContinue
-    Write-Warning "no fallback voice found: lines are silent while the server is down"
+    Write-Warning "no backup voice found: lines are silent while the TTS server is off"
 }
 foreach ($pair in @(@('Name', $VoiceName), @('Gender', 'Female'), @('Age', 'Adult'), @('Language', '409'),
                     @('Vendor', 'Spoken Players'))) {
@@ -787,14 +787,14 @@ Write-Host "  Koaxia TTS: $trayState"
 $serverSays = Get-ServerSays $Port
 switch ("$tested") {
     '0' { Write-Host "  Test: KAFKA spoke the test line through the real Windows voice. Everything works." -ForegroundColor Green }
-    '2' { Write-Host "  Test: her Piper backup voice spoke; her real voice was not ready within 10 minutes (the TTS server: $serverSays). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Yellow }
-    '3' { Write-Host "  Test: the Windows backup voice spoke, not Kafka: $(if ($serverSays) { "the TTS server had no voice ready in time ($serverSays)" } else { 'the TTS server is not running' }). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Red }
+    '2' { Write-Host "  Test: her Piper voice spoke; her real voice was not ready within 10 minutes (the TTS server: $serverSays). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Yellow }
+    '3' { Write-Host "  Test: the backup voice spoke, not Kafka: $(if ($serverSays) { "the TTS server had no voice ready in time ($serverSays)" } else { 'the TTS server is not running' }). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Red }
     '' { Write-Host "  Test: the voice test did not run as $User. Double-click 'Test Kafka Voice' on the desktop to hear her." -ForegroundColor Yellow }
     default { Write-Host "  Test: Kafka did not speak the test line. 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Red }
 }
 Write-Host ''
 Write-Host "  In WoW: start the game AFTER this install (it reads the voice list when it starts), type /sp and pick '$VoiceName'."
-Write-Host "  Koaxia TTS lives in the tray: its icon turns green when Kafka is ready; click it to open the app, right-click for Test voice, Kafka Doctor or Quit."
+Write-Host "  Koaxia TTS lives by the clock: its icon has no dot when Kafka is ready. Click it to open the app, right-click for Test voice, Kafka Doctor or Quit."
 Write-Host "  Logs: %LOCALAPPDATA%\KafkaTTS (server.log, qwen.log, bridge.log, app.log)"
 Write-Host "  Pronunciations: $lexicon (applies on the next line, no restart)"
 $enginesNote = Get-AddedEnginesNote $InstallDir
