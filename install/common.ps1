@@ -1881,6 +1881,14 @@ function Get-AdminDataFolder([string]$Folder) {
 # locked folder for a safe one.
 function Get-LockingName([string]$Folder) { return "Locking $($Folder.TrimEnd('\'))" }
 function Test-LockUnfinished([string]$Folder) { return [bool](Get-RegValue $SettingsKey (Get-LockingName $Folder)) }
+function Clear-LockUnfinished([string]$Folder) {
+    # Throws when the value stays. With -LiteralPath the name is taken as it is: a folder's may hold [ and ]
+    if (-not (Test-LockUnfinished $Folder)) { return }
+    Remove-ItemProperty -LiteralPath $SettingsKey -Name (Get-LockingName $Folder)
+    if (Test-LockUnfinished $Folder) { throw "could not clear '$(Get-LockingName $Folder)' in $SettingsKey" }
+}
+
+$CodeExtensions = @('.exe', '.dll', '.com', '.scr', '.ps1', '.psm1', '.psd1', '.ps1xml', '.cmd', '.bat', '.vbs', '.js', '.wsf', '.hta', '.lnk', '.py', '.pyw', '.pyc', '.pyd', '.pth')
 
 function Protect-InstallFolder([string]$Folder) {
     # A folder of the user's choosing outside Program Files gets Program Files' kind of permissions: administrators
@@ -1905,7 +1913,8 @@ function Protect-InstallFolder([string]$Folder) {
         [void][IO.Directory]::CreateDirectory($full, $acl)
         # Made by someone else in the meantime (CreateDirectory then leaves it as it is), or a link: refused
         if (-not (Test-AdminOwned $full) -or -not (Test-NoReparsePoint $full)) { throw "$full was made by another account while the installer ran: choose a new folder" }
-        if (Test-AdminOnlyAcl $full) { return 'made' }
+        # (a value left for an earlier folder by this name says nothing about this one)
+        if (Test-AdminOnlyAcl $full) { Clear-LockUnfinished $full; return 'made' }
     }
     if ((Test-AdminOnlyAcl $full) -and -not (Test-LockUnfinished $full)) { return 'already' }
     Confirm-Key $SettingsKey
@@ -1925,15 +1934,22 @@ function Protect-InstallFolder([string]$Folder) {
     if (@(Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue).Count -gt 0) {
         Invoke-Quiet { & $icacls (Join-Path $full '*') /reset /T /C /L /Q } | Out-Null
     }
-    # Last, when nobody else can turn one on again
+    # Nobody else can change anything now. A link made while icacls ran, or a folder that cannot be read: the next run
+    # starts again (the value in HKLM stays)
+    $late = @(Get-LinksInside $full)
+    if ($late.Count) { throw "$($late[0]) was made, or could not be read, while the folder was being locked: run Install Kafka again" }
+    # Code anyone could have put there goes, whatever its name: the kit's own is copied again. The bridge DLL stays until
+    # then (WoW's voice), and so does what is the player's: models, lexicon edits, and voice engines, turned off below.
+    $code = @(Get-ChildItem -LiteralPath $full -File -Force | Where-Object { $_.Extension -in $CodeExtensions -and $_.Name -ne 'kafka_sapi.dll' }) +
+        @(Get-ChildItem -LiteralPath (Join-Path $full 'server') -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin 'lexicon.txt', 'lexicon.default.txt', 'engines' })
+    foreach ($item in $code) { if ($item.PSIsContainer) { Remove-KitTree $item.FullName } else { Remove-Item -LiteralPath $item.FullName -Force } }
     $enginesOff = @(Disable-AddedEngines $full)
     if ($enginesOff.Count) {
         Write-Warning ("voice engines kept but turned off: $($enginesOff -join ', ') in $(Join-Path $full 'server\engines'). Other people or programs " +
                        "could change that folder, and a voice engine's code runs with the TTS server. To use one, look through its files, rename " +
                        "engine.json.off in it to engine.json (as administrator), then restart the TTS server.")
     }
-    # (-Name takes wildcards here, and a folder's name may hold [ and ])
-    Remove-ItemProperty -LiteralPath $SettingsKey -Name ([Management.Automation.WildcardPattern]::Escape((Get-LockingName $full)))
+    Clear-LockUnfinished $full
     return 'changed'
 }
 
@@ -2220,8 +2236,9 @@ function Update-MovedVenv([string]$Venv, [string]$From, [string]$To) {
 
 function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
     # One file or folder of an earlier install into this one: renamed on the same drive (a link is moved as a link,
-    # never followed), else copied with robocopy (links left out) and removed. $ResetAcl: what moved is administrators'
-    # and takes the new folder's permissions. $true when it moved; never throws.
+    # never followed), else copied whole beside its place, put there, and only then removed: a copy that stops part way
+    # leaves the old one whole. One with a link in it stays. $ResetAcl: what moved is administrators' and takes the new
+    # folder's permissions. $true when it moved; never throws.
     try {
         $parent = Split-Path $Target -Parent
         if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
@@ -2232,15 +2249,16 @@ function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
             Write-Warning "not moving $($Item): it is a link to another folder, which cannot go to another drive (what it points at stays)"
             return $false
         } elseif ($isDir) {
-            # /MOVE removes what it copied; /XJ leaves junctions out; robocopy's exit codes under 8 mean it copied
+            $links = @(Get-LinksInside $Item)
+            if ($links.Count) { throw "it holds a link, which cannot go to another drive: $($links[0])" }
+            $part = "$Target.copying"
+            Remove-KitTree $part   # of a run that stopped
+            # /XJ: a junction made since is left out; robocopy's exit codes under 8 mean it copied
             $robocopy = Join-Path $env:SystemRoot 'System32\robocopy.exe'
-            Invoke-Quiet { & $robocopy $Item $Target /E /MOVE /XJ /COPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP } | Out-Null
-            if ($LASTEXITCODE -ge 8) { throw "robocopy stopped (exit code $LASTEXITCODE): is the disk full?" }
-            # robocopy may leave the emptied folder itself: that goes; anything still in it did not move
-            if ((Test-Path -LiteralPath $Item) -and @(Get-ChildItem -LiteralPath $Item -Force -ErrorAction SilentlyContinue).Count -eq 0) {
-                [IO.Directory]::Delete($Item, $false)
-            }
-            if (Test-Path -LiteralPath $Item) { throw "some of it could not be moved" }
+            Invoke-Quiet { & $robocopy $Item $part /E /XJ /COPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP } | Out-Null
+            if ($LASTEXITCODE -ge 8) { $code = $LASTEXITCODE; try { Remove-KitTree $part } catch { }; throw "robocopy stopped (exit code $code): is the disk full?" }
+            [IO.Directory]::Move($part, $Target)
+            try { Remove-KitTree $Item } catch { }   # what is in use there stays until the old folder goes
         } else {
             Copy-Item -LiteralPath $Item -Destination $Target -Force
             Remove-Item -LiteralPath $Item -Force
@@ -2263,6 +2281,38 @@ function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
         Write-Warning "could not move $Item to $($Target): $($_.Exception.Message) (it stays where it is; the install carries on)"
         return $false
     }
+}
+
+function Get-LostWith([string]$Old, [string]$New) {
+    # The first file or link in the folder $Old that $New, the same folder of this install, does not have by that path (or
+    # has in another size, as when a copy stopped part way): it would be lost with $Old. A folder that cannot be read counts
+    # too. '' when there is none. The kit's own Piper voice and reference clips do not count: every kit brings them.
+    $todo = New-Object Collections.Generic.Stack[string]
+    $todo.Push('')
+    while ($todo.Count) {
+        $at = $todo.Pop()
+        $folder = if ($at) { Join-Path $Old $at } else { $Old }
+        try { $entries = @(Get-ChildItem -LiteralPath $folder -Force -ErrorAction Stop) } catch { return $folder }
+        foreach ($entry in $entries) {
+            $rel = if ($at) { Join-Path $at $entry.Name } else { $entry.Name }
+            $link = Test-LinkPath $entry.FullName
+            if ($entry.PSIsContainer -and -not $link) { $todo.Push($rel); continue }
+            if ($rel -match '^(en_US-kafka-medium\.onnx|kafka_ref_)') { continue }
+            $here = Get-Item -LiteralPath (Join-Path $New $rel) -Force -ErrorAction SilentlyContinue
+            if (-not $here) { return $entry.FullName }
+            if (-not $link -and ($here.PSIsContainer -or $here.Length -ne $entry.Length)) { return $entry.FullName }
+        }
+    }
+    return ''
+}
+
+function Test-LexiconLost([string]$From, [string]$To) {
+    # Whether server\lexicon.txt in $From has edits that would be lost with it: it is not the lexicon of $To, nor the
+    # unedited one of either kit
+    $hash = { param($f) if (Test-Path -LiteralPath $f -PathType Leaf) { (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash } }
+    $old = & $hash (Join-Path $From 'server\lexicon.txt')
+    $known = @((Join-Path $From 'server\lexicon.default.txt'), (Join-Path $To 'server\lexicon.txt'), (Join-Path $To 'server\lexicon.default.txt') | ForEach-Object { & $hash $_ })
+    return [bool]($old -and $known -notcontains $old)
 }
 
 function Test-KitItemLinked([string]$Path) {
@@ -2417,7 +2467,11 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                 if ($rel -eq 'models' -and (Test-Path -LiteralPath $target -PathType Container) -and -not (Test-LinkPath $item)) {
                     foreach ($model in @(Get-ChildItem -LiteralPath $item -Force -ErrorAction SilentlyContinue)) {
                         $modelTarget = Join-Path $target $model.Name
-                        if (Test-Path -LiteralPath $modelTarget) { continue }   # the new folder has this one
+                        if (Test-Path -LiteralPath $modelTarget) {   # the new folder has this one, unless a move stopped part way
+                            $lost = if ($model.PSIsContainer) { Get-LostWith $model.FullName $modelTarget } else { '' }
+                            if ($lost) { $notMoved += $lost }
+                            continue
+                        }
                         if (-not $trusted -and (Test-KitItemLinked $model.FullName)) {
                             Write-Warning "not moving $($model.FullName): it is, or holds, a link to another folder"
                             $notMoved += $model.FullName
@@ -2427,7 +2481,14 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                     }
                     continue
                 }
-                if (Test-Path -LiteralPath $target) { continue }   # the new folder has its own
+                if (Test-Path -LiteralPath $target) {
+                    # The new folder has its own. The player's in the old one (a clip, lexicon edits an earlier update could
+                    # not move) keeps that folder; the kit's code does not
+                    $lost = if ($rel -in 'piper', 'refs') { Get-LostWith $item $target }
+                            elseif ($rel -eq 'server\lexicon.txt' -and (Test-LexiconLost $src $dst)) { $item }
+                    if ($lost) { $notMoved += $lost }
+                    continue
+                }
                 if (-not $trusted -and (Test-KitItemLinked $item)) {
                     Write-Warning "not moving $($item): it is, or holds, a link to another folder"
                     $notMoved += $item

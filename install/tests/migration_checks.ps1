@@ -335,7 +335,7 @@ try {
     $second = Join-Path $fakePF 'KafkaTTS'
     Write-Stub (Join-Path $second 'kit-version.txt') 'kit-v0.12.3 (def5678)'
     Write-Stub (Join-Path $second 'server\kafka_server.py') '# old code'
-    Write-Stub (Join-Path $second 'server\lexicon.txt') "an older lexicon`n"
+    foreach ($f in 'lexicon.txt', 'lexicon.default.txt') { Write-Stub (Join-Path $second "server\$f") "an older lexicon`n" }   # not edited
     $extraHash = Write-Random (Join-Path $second 'models\Extra-Engine--voice\weights.bin') 31
     [void](Write-Random (Join-Path $second 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors') 32)
     # Its engine.json gives a full path into the folder that moves
@@ -386,6 +386,46 @@ try {
     $note = Get-AddedEnginesNote $newDir
     Check 'the end of the install names the engines it kept and the ones it did not move' ($note -like 'kept extra, sovits; not moved: *' -and
         $note.Contains($clash) -and $note.Contains((Join-Path $openDir 'server\engines'))) $note
+    # What an earlier update could not move (a file was in use) is still the player's. An item both folders have keeps the old
+    # one when something would be lost with it, and only then
+    $left = Join-Path $fakePF 'KafkaTTS left behind'
+    $extraModel = 'models\Extra-Engine--voice'
+    foreach ($case in @(@("a clip of the player's", 'refs\my_clip.wav'), @("lexicon edits", 'server\lexicon.txt'), @('the rest of a model that moved in part', "$extraModel\second.bin"),
+                        @('a file of a model whose copy here is cut short', "$extraModel\weights.bin"), @('', 'refs\kafka_ref_clean.txt'))) {
+        Write-Stub (Join-Path $left 'kit-version.txt') 'kit-v0.13.4 (abc1234)'
+        Write-Stub (Join-Path $left 'server\lexicon.default.txt') "the kit's`n"
+        $leftFile = Join-Path $left $case[1]
+        Write-Stub $leftFile 'left behind'
+        Set-StrictMode -Version 2
+        try { $said = @(Move-EarlierKitFolder -From $left -To $newDir 3>&1 | ForEach-Object { "$_" }) -join '; ' } catch { $said = "threw: $_" }
+        Set-StrictMode -Off
+        if ($case[0]) {
+            Check "left behind by an earlier update: $($case[0]) keeps the old folder, and is named" ((Test-Path -LiteralPath $leftFile) -and $said.Contains($leftFile)) $said
+        } else {
+            Check 'left behind by an earlier update: a folder with nothing that would be lost goes' (-not (Test-Path -LiteralPath $left)) $said
+        }
+        if (Test-Path -LiteralPath $left) { Remove-Item -LiteralPath $left -Recurse -Force }
+    }
+    # A model to another drive: whole or not at all (CI's second drive; a PC with one drive skips this)
+    $otherDrive = Join-Path $env:SystemDrive '\kafka_other_drive'
+    $farModel = Join-Path $newDir 'models\far-model'
+    if ([IO.Path]::GetPathRoot($otherDrive) -ine [IO.Path]::GetPathRoot($newDir)) {
+        try {
+            Write-Stub (Join-Path $otherDrive 'model\config.json') '{}'
+            Write-Stub (Join-Path $otherDrive 'model\sub\weights.bin') 'weights'
+            $inUse = [IO.File]::Open((Join-Path $otherDrive 'model\sub\weights.bin'), 'Open', 'Read', 'None')
+            try { $movedFar = Move-KitItem (Join-Path $otherDrive 'model') $farModel 3>$null } finally { $inUse.Dispose() }
+            Check 'Move-KitItem to another drive: a copy that stops leaves the old one whole and nothing here' (-not $movedFar -and (Test-Path -LiteralPath (Join-Path $otherDrive 'model\config.json')) -and
+                -not (Test-Path -LiteralPath $farModel) -and -not (Test-Path -LiteralPath "$farModel.copying"))
+            New-Item -ItemType Junction -Path (Join-Path $otherDrive 'model\link') -Target $elsewhere | Out-Null
+            $movedFar = Move-KitItem (Join-Path $otherDrive 'model') $farModel 3>$null
+            Check 'Move-KitItem to another drive: one with a link in it stays whole' (-not $movedFar -and (Test-Path -LiteralPath (Join-Path $otherDrive 'model\config.json')) -and -not (Test-Path -LiteralPath $farModel))
+            [IO.Directory]::Delete((Join-Path $otherDrive 'model\link'), $false)
+            $movedFar = Move-KitItem (Join-Path $otherDrive 'model') $farModel
+            Check 'Move-KitItem to another drive: then it moves whole' ($movedFar -and (Test-Path -LiteralPath (Join-Path $farModel 'sub\weights.bin')) -and -not (Test-Path -LiteralPath (Join-Path $otherDrive 'model')) -and
+                -not (Test-Path -LiteralPath "$farModel.copying"))
+        } finally { Remove-Item -LiteralPath $otherDrive -Recurse -Force -ErrorAction SilentlyContinue }
+    } else { Write-Host 'note: one drive only: the move to another drive is not checked here' }
     # Across drives an engine is copied whole, then removed from the old folder; when the copy fails the old one stays whole
     $copyFrom = Write-Engine (Join-Path $root 'Other drive') 'far'
     $copyTo = Join-Path $newEngines 'far'
