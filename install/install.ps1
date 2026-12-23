@@ -145,13 +145,12 @@ $checkInstallDir = {
     if ("$InstallDir\" -eq [IO.Path]::GetPathRoot("$InstallDir\")) {
         throw "The install folder $InstallDir is a drive's root: choose a folder of its own, such as $($InstallDir.TrimEnd('\'))\$DefaultInstallDirName."
     }
+    $kitProblem = Get-KitPlaceProblem $Kit $InstallDir
+    if ($kitProblem) { throw $kitProblem }
     # A folder the installer must not install into (a link, another account's, one with other things in it, a
     # drive without permissions) is refused before anything is removed or changed (common.ps1)
     $folderProblem = Get-InstallFolderProblem $InstallDir
     if ($folderProblem) { throw "The install folder $InstallDir $folderProblem" }
-    if ($Kit -ieq $InstallDir -or $Kit.StartsWith("$InstallDir\", 'OrdinalIgnoreCase') -or $InstallDir.StartsWith("$Kit\", 'OrdinalIgnoreCase')) {
-        throw "The kit was unzipped into $InstallDir. Unzip it somewhere else (Downloads is fine) and run Install Kafka from there."
-    }
     $drive = [IO.Path]::GetPathRoot($InstallDir)
     $freeGB = [Math]::Floor((New-Object IO.DriveInfo $drive).AvailableFreeSpace / 1GB)
     $hasModels = Test-Path -LiteralPath (Join-Path $InstallDir 'models')

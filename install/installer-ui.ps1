@@ -3347,10 +3347,14 @@ $pollTimer.Add_Tick({
     $script:finalDir = (Find-El 'InstallDirBox').Text.Trim()
     $chosenName = Get-CleanPlayerName (Find-El 'PlayerNameBox').Text
     if (-not $script:finalDir) { $script:finalDir = $InstallDir }
-    # A folder install.ps1 would refuse (a link, another account's, one with other things in it): said now
-    $folderProblem = Get-InstallFolderProblem $script:finalDir
-    if ($folderProblem) {
-        [Windows.MessageBox]::Show("$($script:finalDir) $folderProblem.", 'Koaxia TTS by TJX') | Out-Null
+    # A folder install.ps1 would refuse (the kit's own, a link, another account's, one with other things in it): said now
+    $refused = try { Get-KitPlaceProblem $Kit $script:finalDir } catch { '' }
+    if (-not $refused) {
+        $folderProblem = Get-InstallFolderProblem $script:finalDir
+        if ($folderProblem) { $refused = "$($script:finalDir) $folderProblem." }
+    }
+    if ($refused) {
+        [Windows.MessageBox]::Show($refused, 'Koaxia TTS by TJX') | Out-Null
         return
     }
     $script:finalVoice = $VoiceName

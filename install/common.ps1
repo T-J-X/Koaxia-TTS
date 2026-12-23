@@ -1934,6 +1934,13 @@ function Get-NotKept([string]$Folder) {
     } | ForEach-Object { $_.Name })
 }
 
+function Get-KitPlaceProblem([string]$Kit, [string]$Folder) {
+    # The kit that installs must not be in the install folder, nor around it: '' when it is not
+    $into = [IO.Path]::GetFullPath($Folder).TrimEnd('\')
+    if (-not "$Kit\".StartsWith("$into\", 'OrdinalIgnoreCase') -and -not "$into\".StartsWith("$Kit\", 'OrdinalIgnoreCase')) { return '' }
+    return "The kit was unzipped into $into. Unzip it somewhere else (Downloads is fine) and run Install Kafka from there."
+}
+
 function Get-InstallFolderProblem([string]$Folder) {
     # Why the installer must not install into $Folder ('' when it may): it is, or is inside, a link to another folder
     # (Protect-InstallFolder would then lock that folder's tree); it is inside one of the folders of another install; or it is

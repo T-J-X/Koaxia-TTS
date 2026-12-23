@@ -100,6 +100,9 @@ def test_a_folder_with_somebody_elses_things_is_refused_also_in_program_files():
     assert "$_ -notmatch $ModelNames" in kept and "($KitServerKept + $KitServerNames) -notcontains $_" in kept and "'piper', 'refs', $SetAsideName" in kept
     # the same answer in the installer window, before it starts anything
     assert "$folderProblem = Get-InstallFolderProblem $script:finalDir" in UI and "$folderProblem = Get-InstallFolderProblem $InstallDir" in INSTALL
+    # a kit unzipped into the folder is named as that, before anything is said about what else is in it
+    for src in (UI, INSTALL):
+        assert src.index("Get-KitPlaceProblem $Kit ") < src.index("$folderProblem = Get-InstallFolderProblem")
 
 
 def test_an_install_folder_goes_whole_only_when_it_is_the_kits_alone():

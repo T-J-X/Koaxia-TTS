@@ -251,7 +251,7 @@ def test_the_install_folder_is_checked_again_after_the_setup_menu():
     assert "& $checkInstallDir" in menu
     assert INSTALL.index("[void](& $checkInstallDir)   # the folder as chosen") < INSTALL.index("Remove-EarlierKits -InstallDir")
     check = INSTALL[INSTALL.index("$checkInstallDir = {"):INSTALL.index("$drive = & $checkInstallDir")]
-    assert "drive's root" in check and "The kit was unzipped into" in check and "GB free" in check
+    assert "drive's root" in check and "Get-KitPlaceProblem $Kit $InstallDir" in check and "GB free" in check
 
 
 def test_a_dll_in_use_opens_the_closed_app_again():
