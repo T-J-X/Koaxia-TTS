@@ -231,14 +231,15 @@ try {
     # An earlier folder is held while it is emptied: nobody can put another in its place meanwhile
     $sits = Join-Path $root 'Anybody\Earlier'
     New-Kit $sits
+    Import-UserFileCode
     $held = [KafkaKit.UserFile]::Hold($sits)
     $fails = @(foreach ($path in $sits, (Split-Path $sits)) { try { [IO.Directory]::Move($path, "$path moved"); $false } catch { $true } })
     $held.Dispose()
     New-Junction (Join-Path $root 'Anybody\Link') $far
     Check "a folder that is held cannot be renamed, nor the one it is in; a link to another is not held" ($fails.Count -eq 2 -and $fails -notcontains $false -and $null -eq [KafkaKit.UserFile]::Hold((Join-Path $root 'Anybody\Link')))
-    Remove-EarlierFolder (Join-Path $root 'Anybody\Link')
-    Remove-EarlierFolder $sits
-    Check 'Remove-EarlierFolder: all of it goes, and of a link only the link' (-not (Test-Path -LiteralPath $sits) -and -not (Test-Path -LiteralPath (Join-Path $root 'Anybody\Link')) -and (Get-Text (Join-Path $far 'one.txt')) -eq 'far away')
+    Remove-MarkedFolder (Join-Path $root 'Anybody\Link') $KitMarks
+    Remove-MarkedFolder $sits $KitMarks
+    Check 'Remove-MarkedFolder: all of it goes, and of a link only the link' (-not (Test-Path -LiteralPath $sits) -and -not (Test-Path -LiteralPath (Join-Path $root 'Anybody\Link')) -and (Get-Text (Join-Path $far 'one.txt')) -eq 'far away')
     # An uninstall deletes in an earlier folder only while nobody can put another in its place
     $in = Join-Path $root 'Anybody\Locked'
     New-Item -ItemType Directory -Force -Path (Split-Path $in) | Out-Null
@@ -510,10 +511,10 @@ try {
     Reset-Known $from
     $realMove = ${function:Move-KitItem}
     $script:stopAt = 0
-    function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
+    function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl, [scriptblock]$Placed = { }) {
         # The window is closed while the second thing moves
         if (++$script:stopAt -ge 2) { throw 'closed' }
-        return (& $realMove $Item $Target -ResetAcl:$ResetAcl)
+        return (& $realMove $Item $Target -ResetAcl:$ResetAcl -Placed $Placed)
     }
     $env:KAFKA_APP_TEST_STOP_MOVE = '2'   # (the same in the exe)
     Invoke-Move $from $to
@@ -532,9 +533,9 @@ try {
     New-Kit $old
     New-Item -ItemType Directory -Force -Path $new | Out-Null
     Reset-Known $old
-    function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
+    function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl, [scriptblock]$Placed = { }) {
         if ((Split-Path $Item -Leaf) -eq 'venv') { throw 'closed' }
-        return (& $realMove $Item $Target -ResetAcl:$ResetAcl)
+        return (& $realMove $Item $Target -ResetAcl:$ResetAcl -Placed $Placed)
     }
     $env:KAFKA_APP_TEST_STOP_MOVE = 'venv'
     Invoke-Move $old $new
@@ -557,9 +558,9 @@ try {
     if ($Engine -eq 'ps') {
         $realFolderMove = ${function:Move-EarlierKitFolder}
         $script:stopAt = 0
-        function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
+        function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl, [scriptblock]$Placed = { }) {
             if (++$script:stopAt -ge 2) { throw 'closed' }
-            return (& $realMove $Item $Target -ResetAcl:$ResetAcl)
+            return (& $realMove $Item $Target -ResetAcl:$ResetAcl -Placed $Placed)
         }
         function Move-EarlierKitFolder([string]$From, [string]$To) {
             if ($From -ine $inside) { throw 'closed: nothing runs after it' }

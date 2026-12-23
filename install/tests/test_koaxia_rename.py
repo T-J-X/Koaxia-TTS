@@ -154,14 +154,14 @@ def test_the_move_is_safe():
     assert "$KitKeptItems" in code and "($rel -eq 'venv' -or $rel -eq 'python') -and -not $trusted" in code
     for item in ("'models'", "'piper'", "'refs'", "'python'", "'venv'", "'server\\lexicon.txt'", "'server\\lexicon.default.txt'"):
         assert item in COMMON[COMMON.index("$KitKeptItems = @("):].split("\n")[0], item
-    # what is left goes only through Remove-EarlierFolder (Remove-KitTree, never following a link), and only when everything moved
-    assert "Remove-EarlierFolder $src" in code and "Remove-KitTree" not in code and "Remove-Item" not in code
-    assert code.index("if ($notMoved.Count)") < code.index("Remove-EarlierFolder $src")
+    # what is left goes only through Remove-MarkedFolder (Remove-KitTree, never following a link), and only when everything moved
+    assert "Remove-MarkedFolder $src $KitMarks" in code and "Remove-KitTree" not in code and "Remove-Item" not in code
+    assert code.index("if ($notMoved.Count)") < code.index("Remove-MarkedFolder $src $KitMarks")
     # anything that is not the kit's, a folder or a file at its root, keeps the old folder
     assert "$others = @(Get-OthersInside $src) + " in code
     others = code_only(function(COMMON, "Get-OthersInside"))
     assert "$KitFolderNames -notcontains " in others and "-not (Test-KitName $_.Name $KitFileNames)" in others
-    assert code.index("if (-not $around -and -not $others.Count) {") < code.index("Remove-EarlierFolder $src") < code.index("Remove-KitParts $src")
+    assert code.index("if (-not $around -and -not $others.Count) {") < code.index("Remove-MarkedFolder $src $KitMarks") < code.index("Remove-KitParts $src")
     # it never throws: every step is caught and said
     assert move.count("Write-Warning") >= 5 and "throw" not in code
     # the venv and the voice follow; InstallDir is the new folder at once
@@ -171,7 +171,7 @@ def test_the_move_is_safe():
     item = code_only(function(COMMON, "Move-KitItem"))
     assert "Move-ByName $Item $Target" in item and "throw" in item
     # to another drive: copied whole beside its place, put there, and only then removed; never moved file by file
-    assert item.index("Copy-FolderWhole $Item $part") < item.index("Move-ByName $part $Target") < item.index("Remove-KitTree $Item")
+    assert item.index("Copy-FolderWhole $Item $part") < item.index("Move-ByName $part $Target") < item.index("Remove-MarkedFolder $Item")
     assert "return $false" in item  # a failure is said and returned, not thrown
 
 

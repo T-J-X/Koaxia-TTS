@@ -119,7 +119,7 @@ def test_engines_move_one_by_one_and_one_that_cannot_move_keeps_the_old_folder()
     assert copy.index("Copy-FolderWhole $Item $copy") < copy.index("Move-ByName $copy $Target") < copy.index("Remove-KitTree $Item")
     move = function(COMMON, "Move-EarlierKitFolder")
     assert "$notMoved += $engines.NotMoved" in move
-    assert move.index("$notMoved += $engines.NotMoved") < move.index("if ($notMoved.Count)") < move.index("Remove-EarlierFolder $src")
+    assert move.index("$notMoved += $engines.NotMoved") < move.index("if ($notMoved.Count)") < move.index("Remove-MarkedFolder $src $KitMarks")
     # the new folder has its permissions before anything goes in, and the old one before anything comes out
     assert move.index("[void](Protect-InstallFolder $dst)") < move.index("foreach ($rel in $KitKeptItems + ")
     lock = move.index("[void](Protect-InstallFolder $src); $trusted = $true")
@@ -145,7 +145,7 @@ def test_what_an_earlier_update_left_behind_goes_only_when_nothing_is_lost_with_
     move = function(COMMON, "Move-EarlierKitFolder")
     assert "$notMoved += @(Get-LostWith $one.FullName $oneTarget)" in move and move.count("$notMoved += @(Get-LostWith $item $target)") == 2
     assert move.count("$rel -in 'models', 'piper', 'refs', $SetAsideName") == 2 and "Test-LexiconLost $src $dst" in move
-    assert move.rindex("$notMoved += ") < move.index("if ($notMoved.Count)") < move.index("Remove-EarlierFolder $src")
+    assert move.rindex("$notMoved += ") < move.index("if ($notMoved.Count)") < move.index("Remove-MarkedFolder $src $KitMarks")
     # one that cannot be read counts, and so does a file with something else in it: a copy cut short has its full size already
     lost = function(COMMON, "Get-LostWith")
     assert "catch { $lost.Add($folder); continue }" in lost and "Test-SameFile $entry.FullName $here" in lost

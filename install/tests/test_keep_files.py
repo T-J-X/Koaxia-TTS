@@ -249,7 +249,7 @@ def test_only_the_kits_own_folder_moves_in_one_go():
     assert inside < kits < move.index("-not @($inside | Where-Object { \"$_\\\".StartsWith(\"$src\\$name\\\", 'OrdinalIgnoreCase') }).Count")
     assert kits < move.index("if ($kits -and -not $around -and") < move.index("[IO.Directory]::Move($src, $dst)")
     # and the old folder is never removed whole with the new one, or anything else, in it
-    whole = move.index("Remove-EarlierFolder $src")
+    whole = move.index("Remove-MarkedFolder $src $KitMarks")
     assert move.rindex("if (-not $around -and -not $others.Count) {", 0, whole) < whole
 
 
@@ -261,7 +261,11 @@ def test_a_move_that_stops_is_picked_up_again():
     # forgotten only when nothing is left there to move, and not before the kit's own has gone from it
     assert move.index("if ($notMoved.Count) {") < move.index("Remove-KitParts $src") < move.index("if ((& $driveThere) -and -not (Test-KitFolder $src)) { Set-MovedFrom $src $false }")
     # the environment names its new place, and its Python's, as soon as they are there. One that an earlier run left elsewhere too
-    assert "if ($rel -eq 'python') { foreach ($in in @($src, $dst) + @(Get-MovedFrom)) { & $venvMoved $in } } elseif ($rel -eq 'venv') { & $venvMoved $dst }" in move
+    assert "'python' { { foreach ($in in @($src, $dst) + @(Get-MovedFrom)) { & $venvMoved $in } } } 'venv' { { & $venvMoved $dst } }" in move
+    assert "if (Move-KitItem $item $target -ResetAcl:$wasOpen -Placed $tell) { $moved += $rel } else { $notMoved += $item }" in move
+    # before the old one goes, which takes a while
+    item = function(COMMON, "Move-KitItem")
+    assert item.index("Move-ByName $part $Target") < item.rindex("& $Placed | Out-Null") < item.index("Remove-MarkedFolder $Item")
     # half a copy that no run went on with goes, and the version is written last: until then there is none to be "installed already"
     assert "Remove-HalfCopies $InstallDir" in function(COMMON, "Remove-EarlierKits")
     assert INSTALL.index("The voice is installed but WoW could not use it") < INSTALL.index("(Join-Path $InstallDir 'kit-version.txt') -Force }") < INSTALL.index("Register-StudioTrayTask")
@@ -284,14 +288,16 @@ def test_every_earlier_folder_is_remembered_before_the_first_one_moves():
 
 def test_what_is_in_use_is_taken_away_by_the_next_install():
     """What marks a folder as the kit's went with the rest, so the next install did not know the folder any more."""
-    whole = function(COMMON, "Remove-EarlierFolder")
-    assert whole.index("foreach ($marks in $false, $true)") < whole.index("($KitMarks -contains $_.Name) -eq $marks") < whole.index("if ($inUse.Count) { throw ")
+    whole = function(COMMON, "Remove-MarkedFolder")
+    assert whole.index("foreach ($last in $false, $true)") < whole.index("($Marks -contains $_.Name) -eq $last") < whole.index("if ($inUse.Count) { throw ")
     # held in place meanwhile, and in the end only an empty folder goes (or a link)
     assert whole.index("[KafkaKit.UserFile]::Hold($Folder)") < whole.index("Get-ChildItem") < whole.index("$held.Dispose()") < whole.index("[IO.Directory]::Delete($Folder, $false)")
     parts = function(COMMON, "Remove-KitParts")
     assert "if ($Again -and $inUse.Count -and $tells -contains $path) { continue }" in parts
     # and what says that python\ is the kit's stays with that
     assert "if ($inUse -contains (Join-Path $full 'python')) { Join-Path $full 'venv' }" in parts
+    # the environment's own mark goes last too, also when it has moved to another drive
+    assert "Remove-MarkedFolder $path '.kafka-ok'" in parts and "Remove-MarkedFolder $Item '.kafka-ok'" in function(COMMON, "Move-KitItem")
     each = function(COMMON, "Get-KitParts")
     assert each.index("$go += Join-Path $Folder 'python'") < each.index("if (Test-KitsVenv $Folder) { $go += Join-Path $Folder 'venv' }") < each.index("$marks = ")
     move = function(COMMON, "Move-EarlierKitFolder")
@@ -316,7 +322,9 @@ def test_another_programs_python_that_comes_along_is_set_aside():
 def test_whose_a_venv_is():
     """The kit left a folder it shared, with a file in use; then the other program made an environment of its own there."""
     kits = function(COMMON, "Test-KitsVenv")
-    assert "return ((& $has '.kafka-ok') -or (-not (& $has 'pyvenv.cfg') -and (& $has 'Scripts', 'Lib')))" in kits
+    assert kits.index("if (& $has '.kafka-ok') { return $true }") < kits.index("if (-not (& $has 'pyvenv.cfg')) { return (& $has 'Scripts', 'Lib') }")
+    # one that is not finished is the kit's where the kit is installed
+    assert "\"$(Get-RegValue $SettingsKey 'InstallDir')\".TrimEnd('\\') -ieq $Folder.TrimEnd('\\') -and (Get-VenvHome $venv)" in kits
     assert "(Test-KitsVenv $Folder) -and (Get-VenvHome " in function(COMMON, "Test-TheirPython")
 
 
@@ -371,9 +379,11 @@ def test_another_programs_models_stay_with_it():
     move = function(COMMON, "Move-EarlierKitFolder")
     assert "$KitKeptItems + @(if ($kits) { Get-ExtrasInside $src 'server' })" in move
     link = move.index("if (-not $kits -and $rel -in 'models', 'piper', 'refs' -and (Test-LinkPath $item)) { $maybeTheirs += $item; continue }")
-    single = move.index("(-not $kits -or (Test-Path -LiteralPath $target -PathType Container))")
+    # as a whole where the new folder has none, else (or when that fails: a file in one of them is in use) one by one
+    single = move.index("if ($rel -in 'models', 'piper', 'refs', $SetAsideName -and -not (Test-LinkPath $item)) {")
+    assert single < move.index("(Move-KitItem $item $target -ResetAcl:$wasOpen)) { $moved += $rel; continue }") < move.index("Get-ChildItem -LiteralPath $item")
     ours = move.index("-not $KitContent.ContainsKey(\"$rel\\$($one.Name)\") -and -not ($rel -eq 'models' -and $one.Name -match $ModelNames)")
-    assert link < single < ours < move.index("Move-KitItem $one.FullName $oneTarget") < move.index("Move-KitItem $item $target")
+    assert link < single < ours < move.index("Move-KitItem $one.FullName $oneTarget") < move.index("Move-KitItem $item $target -ResetAcl:$wasOpen -Placed $tell")
     assert "Copy over what is yours:\" $maybeTheirs" in move
 
 

@@ -444,7 +444,7 @@ if ((Test-Path -LiteralPath $venvPython) -and -not (Test-TrustedVenv $venv)) {
 }
 if ($smallKit -and -not (Test-Path -LiteralPath $venvPython)) {
     $still = @(Get-MovedFrom | Where-Object { Test-Path -LiteralPath "$_\venv\Scripts\python.exe" })   # (Join-Path stops at a drive that is not there)
-    if ($still.Count) { throw "The Python environment is still in $($still[0]): a file there was in use. Restart the PC, then start this update again: it goes on from here." }
+    if ($still.Count) { throw "The Python environment is still in $($still[0]): it could not move (the lines above say why: a file in use, or no room on the disk). Restart the PC or make room, then start this update again: it goes on from here." }
     throw "The Python environment of the earlier install could not be kept. $fullKitHow"
 }
 if (-not $SkipPython -or -not (Test-Path -LiteralPath $venvPython)) {
