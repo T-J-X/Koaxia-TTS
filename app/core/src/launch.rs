@@ -663,10 +663,15 @@ mod tests {
             !gives_way(QUICK_FAILURE, Some(2)),
             "it ran: the watchdog starts it again"
         );
-        // The launcher does the same for a server that the task or the voice started
-        let launcher = include_str!("../../../server/kafka_server.py");
-        assert!(launcher.contains(&format!("QUICK_FAILURE_S = {:.1}\n", QUICK_FAILURE.as_secs_f64())));
-        assert!(launcher.contains(&format!("SUPERVISOR_ENV = \"{SUPERVISOR_ENV}\"\n")));
+        // The launcher does the same for a server that the task or the voice started (line by line: a checkout on
+        // Windows has other line ends)
+        let says = |want: String| {
+            include_str!("../../../server/kafka_server.py")
+                .lines()
+                .any(|line| line == want)
+        };
+        assert!(says(format!("QUICK_FAILURE_S = {:.1}", QUICK_FAILURE.as_secs_f64())));
+        assert!(says(format!("SUPERVISOR_ENV = \"{SUPERVISOR_ENV}\"")));
         assert_eq!(
             [Some(0), Some(2), Some(-1073741819), Some(-1073740791), None].map(exit_code_text),
             ["0", "2", "0xC0000005", "0xC0000409", "unknown"]

@@ -1316,7 +1316,7 @@ mod tests {
             http::serve_conn(stream, &|conn: &mut Conn| sup.handle(conn))
         });
         client.write_all(request.as_bytes()).unwrap();
-        client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
         let mut answer = String::new();
         client.read_to_string(&mut answer).unwrap();
         let _ = served.join().unwrap();
@@ -1328,10 +1328,11 @@ mod tests {
         let sup = supervisor("health");
         sup.said("piper", "a word to a friend");
         let health = "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
-        let models = "GET /models HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+        // Another route (one that does not read the PC's hardware, which takes Windows seconds)
+        let settings = "GET /voice-settings HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
         // The default: as the Python server answers
         assert!(ask(&sup, false, health).contains("a word to a friend"));
-        assert!(ask(&sup, false, models).starts_with("HTTP/1.1 200"));
+        assert!(ask(&sup, false, settings).starts_with("HTTP/1.1 200"));
 
         sup.set_pipe_only(true);
         let tcp = ask(&sup, false, health);
@@ -1345,9 +1346,9 @@ mod tests {
         for field in ["\"state\": ", "\"voice\": ", "\"piper\": {\"state\": ", counts] {
             assert!(tcp.contains(field), "{field}: {tcp}");
         }
-        assert!(ask(&sup, false, models).starts_with("HTTP/1.1 403"));
+        assert!(ask(&sup, false, settings).starts_with("HTTP/1.1 403"));
         assert!(ask(&sup, true, health).contains("a word to a friend"));
-        assert!(ask(&sup, true, models).starts_with("HTTP/1.1 200"));
+        assert!(ask(&sup, true, settings).starts_with("HTTP/1.1 200"));
     }
 
     #[test]
