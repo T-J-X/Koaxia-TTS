@@ -1,21 +1,22 @@
 // The hero stage behind the window, through the interface the rest of the page uses:
 //   init(stageEl), setScene(id), setVoice(level 0..1), setState(colour), pause(), resume(), isPaused().
 //
-// The stage is drawn on the GPU (js/hero/stage.js, WebGL2): Kafka in her scene with the WPF window's layer
-// stack, her threads from heroes/<scene>.json (tools/hero_threads.py), mouse parallax, the camera drift, the
-// cross-fade with torn tape on a scene change, and the frosted glass of the left column (.lens): the stage
-// draws the blurred copy of itself under the column, so the lens element keeps only its tint and edge (its
-// CSS backdrop blur is switched off while the GPU draws it).
+// The stage is drawn on the GPU (js/hero/stage.js, WebGL2): Kafka, crisp, over her softened scene, with her
+// threads from heroes/<scene>.json (tools/hero_threads.py), the scrim behind the text column, mouse parallax, the
+// camera drift, and the slip from one scene to the next. Two things over it are the page's own (css/stage.css):
+// the solid sheet that slides in under the text of Health and Models, where the scene stands further right
+// (SCENE_LIGHT's shift in js/hero/look.js), and the amber light along the top edge while a voice model loads.
 //
 // Without WebGL2, or if the GPU stage fails (a scene does not load, the GPU context is lost for good), a
 // static picture stands in: the scene's art, filling the stage and right-aligned (UniformToFill), crossfaded
-// on a scene change, with the lens's CSS blur.
+// on a scene change, with a scrim in CSS.
 //
 // Motion stops with prefers-reduced-motion, while the window is hidden or minimised (pause() and resume(),
 // and the page's visibility), and in a screenshot run (?shot=1, as tools/shot_app.js opens the page): one
 // still frame is drawn.
 
 import { Stage } from './hero/stage.js';
+import { lightOf } from './hero/look.js';
 
 // Screens to scenes, as in $HeroSpec: the art each scene shows (the static picture) and its layout.
 export const SCENES = {
@@ -27,34 +28,28 @@ export const SCENES = {
 
 let stage = null;   // the stage element
 let gpu = null;     // the GPU stage, when there is one
-let lens = null;
 let shown = '';
 let pending = Promise.resolve();
 let paused = false;
 
-/** Who draws the glass's blur: the GPU stage ('none' here) or the CSS backdrop filter ('': frame.css's own,
- *  which the GPU's matches). The element keeps its tint, edge and shadow either way. */
-function setLens(filter, by) {
-  if (!lens) return;
-  lens.style.backdropFilter = filter;
-  lens.style.webkitBackdropFilter = filter;
-  lens.dataset.hero = by;
-}
-
-/** Starts the stage in its element; the glass column (.lens) is found beside it. */
+/** Starts the stage in its element. */
 export function init(stageEl) {
   stage = stageEl;
   if (!stage) return;
-  lens = (stage.parentElement && stage.parentElement.querySelector('.lens')) || null;
+  // The light along the top edge runs only while a voice model really loads (the state colour alone cannot say:
+  // Piper resting is amber too)
+  window.addEventListener('kafka:status', (e) => {
+    const status = e.detail && e.detail.status;
+    stage.classList.toggle('is-loading', Boolean(status) && status.state === 'loading');
+  });
   const shot = new URLSearchParams(location.search).has('shot');
   try {
-    gpu = new Stage(stage, { lens, still: shot, onFail: toPicture, onStill: () => setLens('', 'picture') });
+    gpu = new Stage(stage, { still: shot, onFail: toPicture });
   } catch (err) {
     console.warn('hero: the stage is drawn as a still picture:', err.message);
     gpu = null;
   }
-  if (gpu && gpu.glass) setLens('none', 'gpu');
-  else setLens('', 'picture');
+  stage.dataset.drawn = gpu ? 'gpu' : 'picture';
   if (shot) {
     window.__kafkaHero = {
       probe: () => (gpu ? gpu.probe() : { mode: 'image', scene: shown }),
@@ -66,6 +61,9 @@ export function init(stageEl) {
       depth: () => (gpu ? gpu.depthOrder() : null),
       light: (level) => (gpu ? gpu.threadLight(level) : 0),
       pacing: (options) => (gpu ? gpu.pacing(options) : null),
+      // To look at what moves: a still frame some ms into a scene change, and her voice's envelope over time
+      slip: (from, to, ms, options) => (gpu ? gpu.showSlip(from, to, ms, options) : null),
+      envelope: (levels, until) => Stage.envelope(levels, until),
     };
   }
 }
@@ -75,6 +73,7 @@ export function setScene(id) {
   if (!stage || !SCENES[id]) return Promise.resolve();
   if (shown === id) return pending;
   shown = id;
+  stage.classList.toggle('has-sheet', lightOf(id).shift > 0);
   if (!gpu) {
     pending = showPicture(id);
     return pending;
@@ -88,13 +87,13 @@ export function setScene(id) {
   return pending;
 }
 
-/** The GPU stage cannot go on: the still picture and the lens's own blur take over. */
+/** The GPU stage cannot go on: the still picture takes over. */
 function toPicture(reason) {
   if (!gpu) return;
   console.warn('hero: the stage is drawn as a still picture:', reason);
   const dead = gpu;
   gpu = null;
-  setLens('', 'picture');
+  stage.dataset.drawn = 'picture';
   pending = (shown ? showPicture(shown) : Promise.resolve()).then(() => dead.destroy());
 }
 
@@ -119,14 +118,15 @@ function showPicture(id) {
   });
 }
 
-/** How loud her voice is now (0..1): the threads brighten, quicken and open out with it. Call it as the
+/** How loud her voice is now (0..1): the threads and her rim light brighten with it
+ *  and the lights quicken. Call it as the
  *  level changes (about 15 times a second while she speaks); it falls back to rest by itself when the calls
  *  stop. */
 export function setVoice(level) {
   if (gpu) gpu.setVoice(level);
 }
 
-/** The state colour (green, amber, red, grey): the threads and her rim light take it. */
+/** The state colour (green, amber, red, grey): the threads take it; red dims the scene behind her too. */
 export function setState(colour) {
   if (stage) stage.dataset.state = colour;
   if (gpu) gpu.setState(colour);

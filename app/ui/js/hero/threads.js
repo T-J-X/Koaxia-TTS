@@ -4,16 +4,14 @@
 // from its "front" intervals (the WPF window's rule, near halves over her, when a thread has none). The light
 // that runs along it is drawn by the thread shader from each vertex's place along the path.
 //
-// A vertex is 10 floats: centre x, y (the ring's centre: the thread opens out about it with her voice), offset
-// x, y from that centre, normal x, y (across the path), side (-1 or 1: which edge of the strip), s (share of
-// the path's length from its start), brightness (a near half 1 at its middle, a far half 0.5, both 0.46 at
-// their ends; the WPF window's far half was 0.34, too faint once the threads lie close round her) and the most
-// the strip may reach on this side (art px: on the inside of a tight bend the strip stops short of the bend's
-// centre, or it would fold over itself).
+// A vertex is 7 floats: its point on the path x, y, the normal x, y (across the path), side (-1 or 1: which edge
+// of the strip), s (share of the path's length from its start) and the most the strip may reach on this side (art
+// px: on the inside of a tight bend the strip stops short of the bend's centre, or it would fold over itself).
 
-/** Floats per attribute, in order: centre, offset, normal, side, s, brightness, reach limit. */
-export const LAYOUT = [2, 2, 2, 1, 1, 1, 1];
+/** Floats per attribute, in order: point, normal, side, s, reach limit. */
+export const LAYOUT = [2, 2, 1, 1, 1];
 export const FLOATS = LAYOUT.reduce((a, b) => a + b, 0);
+const S_AT = 5;   // where s is in a vertex
 const STEPS_PER_TURN = 192;
 const NO_LIMIT = 1e4;
 
@@ -58,8 +56,8 @@ function frontOf(thread) {
   return out;
 }
 
-/** The points of a thread from its start to its end: [{cx, cy, ox, oy, angle}], with a point exactly at
- *  every half turn and every change of layer. A ring's last point is its first again. */
+/** The points of a thread from its start to its end: [{x, y, angle}], with a point exactly at every half turn
+ *  and every change of layer. A ring's last point is its first again. */
 export function pathPoints(thread, front = frontOf(thread)) {
   const turns = turnsOf(thread);
   const total = 2 * Math.PI * turns;
@@ -75,18 +73,24 @@ export function pathPoints(thread, front = frontOf(thread)) {
     if (thread.kind === 'helix') {
       const st = stationAt(thread.stations, angle / total);
       const [ox, oy] = onRing(st, angle, 1);
-      return { cx: st.cx, cy: st.cy, ox, oy, angle };
+      return { x: st.cx + ox, y: st.cy + oy, angle };
     }
     const [ox, oy] = onRing(thread, angle, profileAt(thread.profile, angle));
-    return { cx: thread.cx, cy: thread.cy, ox, oy, angle };
+    return { x: thread.cx + ox, y: thread.cy + oy, angle };
   });
 }
 
-/** A strip along points [{cx, cy, ox, oy, angle?}]: vertices, and the total length (art pixels).
+/** A thread's own centre (a helix's: its middle station), about which its echoes are scaled. */
+export function centreOf(thread) {
+  const at = thread.kind === 'helix' ? thread.stations[thread.stations.length >> 1] : thread;
+  return [at.cx, at.cy];
+}
+
+/** A strip along points [{x, y}]: vertices, and the total length (art pixels).
  *  `closed`: the first and last point are the same place. */
 function strip(points, closed) {
   const n = points.length;
-  const at = (i) => [points[i].cx + points[i].ox, points[i].cy + points[i].oy];
+  const at = (i) => [points[i].x, points[i].y];
   const lengths = [0];
   for (let i = 1; i < n; i++) {
     const [x0, y0] = at(i - 1);
@@ -116,17 +120,11 @@ function strip(points, closed) {
     const chord = Math.hypot(xb - xa, yb - ya);
     const radius = Math.abs(cross) > 1e-9 ? (Math.hypot(ax, ay) * Math.hypot(bx, by) * chord) / (2 * Math.abs(cross)) : Infinity;
     const inner = cross > 0 ? 1 : -1;   // the side (of normal (-ty, tx)) the bend's centre is on
-    const p = points[i];
-    let light = 0.46;
-    if (p.angle !== undefined) {
-      const mid = Math.sin(p.angle) > 0 ? 1 : 0.5;
-      light = mid + (0.46 - mid) * Math.abs(Math.cos(p.angle));
-    }
     for (let side = 0; side < 2; side++) {
       const sign = side ? 1 : -1;
       const limit = sign === inner && Number.isFinite(radius) ? 0.9 * radius : NO_LIMIT;
       const o = (i * 2 + side) * FLOATS;
-      data.set([p.cx, p.cy, p.ox, p.oy, -ty, tx, sign, lengths[i] / length, light, limit], o);
+      data.set([x, y, -ty, tx, sign, lengths[i] / length, limit], o);
     }
   }
   return { data, length };
@@ -141,8 +139,8 @@ function indices(from, to) {
   return out;
 }
 
-/** A thread's geometry: {data (vertices), far, near (index lists: under her, over her), length (art px),
- *  open}. */
+/** A thread's geometry: {data (vertices), far, near (index lists: under her, over her), length (art px), open
+ *  (it has ends), box ([x0, y0, x1, y1], what it covers)}. */
 export function threadGeometry(thread) {
   const front = frontOf(thread);
   const points = pathPoints(thread, front);
@@ -155,14 +153,17 @@ export function threadGeometry(thread) {
     const u = (points[i].angle + points[i + 1].angle) / 2 / total;
     (front.some(([a, b]) => a <= u && u < b) ? near : far).push(...indices(i, i + 1));
   }
-  return { data, far, near, length, open };
+  const xs = points.map((p) => p.x);
+  const ys = points.map((p) => p.y);
+  const box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  return { data, far, near, length, open, box };
 }
 
 /** The heartbeat's path (the stethoscope tube, two points at least) as a strip: s is in art pixels here,
  *  not a share. */
 export function spotGeometry(spot) {
-  const pts = spot.path.map(([x, y]) => ({ cx: x, cy: y, ox: 0, oy: 0 }));
+  const pts = spot.path.map(([x, y]) => ({ x, y }));
   const { data, length } = strip(pts, false);
-  for (let i = 0; i < data.length; i += FLOATS) data[i + 7] *= length;
+  for (let i = 0; i < data.length; i += FLOATS) data[i + S_AT] *= length;
   return { data, all: indices(0, pts.length - 1), length };
 }

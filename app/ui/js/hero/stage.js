@@ -1,34 +1,51 @@
-// The hero stage on the GPU (WebGL2): Kafka in her scene, drawn as the WPF window's layer stack, with the
-// frosted glass of the left column drawn from the same frame.
+// The hero stage on the GPU (WebGL2): Kafka in her scene, crisp over a softened plate, in the approved "Stage"
+// look (docs/REDESIGN.md, section 6).
 //
-// Layers, back to front: the clean plate, her soft shadow, far dust, the halo of light round her, the far
-// halves of her threads, Kafka (the art through her mask, with light wrap and a rim light on her edges), the
-// near halves of the threads, the heartbeat (exam scene), near dust. The mouse moves each layer by its depth;
-// the camera drifts slowly in towards the scene's focus and back, nearer layers growing a little more. A
-// scene change cross-fades with two quick frames of torn tape. Her voice brightens, quickens and opens the
-// threads; the state colour tints them.
+// Layers, back to front: the back (the softened plate, her shadow on it, fog, wash, scanlines, shade and the
+// scrim behind the text column, all in one pass), far dust, the stretches of her threads under her, Kafka (cut
+// out of the art, never graded, with a rim of the scene's own light), the stretches over her, the heartbeat (exam
+// scene), near dust. The mouse moves each layer by its depth; the camera drifts slowly in towards the scene's
+// focus and back, nearer layers growing a little more. On a scene change the old picture slips away in three
+// slices while the new scene settles. Her voice brightens and quickens the threads; the state colour tints them.
+//
+// Everything that does not change from frame to frame is baked once when a scene loads: the plate's blur, her
+// cut-out, the light of her rim, her shadow and the glow of the threads. A frame at rest is drawn straight to the
+// screen; only a slip needs a copy of the stage, of the picture it replaces.
 //
 // Motion: one frame per screen refresh (owner, 2026-12-14: 120 a second on a 120 Hz screen), at rest and
 // while she speaks; her voice shows in the look, not the rate. 30 a second once a slow renderer is caught. It
 // stops (one still frame) with prefers-reduced-motion, in a screenshot run, and while the window is hidden
 // or minimised (pause()).
 
-import { DEPTH, DRIFT, clamp, easeOutCubic, inksFor, keyframes, lookFor, mix, rgb, seeded, swing } from './look.js';
-import { LAYOUT, spotGeometry, threadGeometry, turnsOf } from './threads.js';
+import { DEPTH, DRIFT, ECHOES, clamp, easeSlip, followVoice, inksFor, keyframes, lightOf, lookFor, mix, rgb, seeded, swing } from './look.js';
+import { LAYOUT, centreOf, spotGeometry, threadGeometry, turnsOf } from './threads.js';
 import * as S from './shaders.js';
 import { dropTarget, imageTexture, indexBuffer, program, target, vertexArray } from './gl.js';
 
-const FADE_MS = 460;
-// The tape glitch: two quick frames (WPF 0.9 and 0.7, softer here), and none if the last scene change was
-// under a second ago, so tabbing quickly never flashes more than twice a second (WCAG 2.3.1)
-const GLITCH = [[0, 0], [80, 0.6], [150, 0], [210, 0.45], [280, 0]];   // ms, opacity (held until the next)
-const GLITCH_GAP_MS = 1000;
+// The slip of a scene change: three slices leave 30 ms apart, each over SLIP_MS; the new scene settles over the
+// same time, SETTLE_AFTER_MS later. The light on the cuts comes at most once a second, so tabbing quickly never
+// flashes (WCAG 2.3.1).
+const SLIP_MS = 360;
+const SLICES = [-30, 39, -48];   // how far each slice slides down the cut, css px
+const SLICE_GAP_MS = 30;
+const SETTLE_AFTER_MS = 40;
+const SETTLE_FROM = 1.03;
+const FLASH_MS = 240;
+const FLASH_GAP_MS = 1000;
+const SLIP_END_MS = SLIP_MS + SLICE_GAP_MS * (SLICES.length - 1);
 const CAP_FRAME_MS = 25;    // frames further apart than this (median; under 40 a second): keep to 30
 const SLOW_FRAME_MS = 45;   // frames further apart than this (under 22 a second) mean drawing is too costly
 const SLOW_COST_MS = 12;    // and so does a frame that really costs this much (a GPU draws one in under 2 ms)
-const SHADE = { offset: [26, 16], color: [8 / 255, 0, 15 / 255], opacity: 0.45 };
-// The glass: as strong as the CSS blur it replaces (blur(26px) saturate(150%)), so text on it reads as well
-const LENS = { sigma: 26, saturate: 1.5 };   // css px
+const SHADOW = { offset: [26, 16], color: [8 / 255, 0, 15 / 255], opacity: 0.45 };
+const SHADE = { sheet: 0.3, offline: 0.4 };   // how far the scene behind her is set back
+const RIM = 3;              // her rim light's width, css px
+const OFFLINE_THREADS = 0.25;
+// The threads: how wide the stroke is over and under her (against its layout width), and the sigma (art px) and
+// the number of copies of the glow round it
+const OVER = { width: 1.05, sigma: 5, copies: 2 };
+const UNDER = { width: 0.7, sigma: 2.5, copies: 1 };
+const ECHO_WIDTH = 0.6;
+const EVERY = [1, 1, 1, 1];
 const KEEP_SCENES = 3;
 const SPRITE_FLOATS = 10;
 const CORNERS = [[-1, -1], [1, -1], [-1, 1], [-1, 1], [1, -1], [1, 1]];
@@ -61,19 +78,14 @@ async function loadLayout(url) {
 export class Stage {
   /**
    * @param {HTMLElement} host the stage element (the canvas fills it)
-   * @param {{lens?: HTMLElement|null, still?: boolean}} options lens: the glass column's element (its blur
-   *   is drawn here); still: a screenshot run (one still frame).
-   * @param {() => void} [options.onStill] called if the stage stands still for good because drawing is too
-   *   costly here (a software renderer, or the watchdog): it then leaves the glass to the CSS blur.
+   * @param {{still?: boolean}} options still: a screenshot run (one still frame).
    * @param {(reason: string) => void} [options.onFail] called once if the stage cannot go on (a scene did
    *   not load, or the GPU context was lost and not given back): the page shows a still picture instead.
    */
-  constructor(host, { lens = null, still = false, onFail = null, onStill = null } = {}) {
+  constructor(host, { still = false, onFail = null } = {}) {
     this.host = host;
-    this.lensEl = lens;
     this.shot = still;
     this.onFail = onFail;
-    this.onStill = onStill;
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'stage-art hero-canvas';
     this.canvas.setAttribute('aria-hidden', 'true');
@@ -91,9 +103,8 @@ export class Stage {
     this.gl = gl;
 
     this.scenes = new Map();   // id -> scene (GPU resources), most recently used last
-    this.top = null;           // the scene shown (fading in while fadeStart is set)
-    this.under = null;         // the scene it replaces, while the fade runs
-    this.fadeStart = 0;
+    this.top = null;           // the scene shown
+    this.slip = null;          // a scene change under way: {start (ms), flash, at (ms in, for a still frame)}
     this.wanted = '';
     this.time = 0;             // seconds of motion so far (stands still while paused)
     this.last = 0;
@@ -102,18 +113,16 @@ export class Stage {
     this.tickBound = (t) => this.tick(t);
     this.paused = false;
     this.voiceTarget = 0;
-    this.voiceAt = 0;
+    this.voiceAt = -Infinity;
     this.voice = 0;
     this.pointerAt = 0;
     this.stillVoice = 0;       // the voice a still frame shows (0; screenshots of her speaking set it)
-    this.lastChange = -Infinity;
-    this.glitchOn = false;
+    this.lastFlash = -Infinity;
     this.tilt = [0, 0];
     this.tiltTarget = [0, 0];
     this.inks = inksFor('grey');
     this.inkTarget = this.inks;
     this.size = { w: 0, h: 0, dpr: 1 };
-    this.lensRect = null;
     this.waiting = [];         // setScene() calls waiting to see their scene drawn: resolve(drawn?)
     this.listeners = [];
 
@@ -142,7 +151,6 @@ export class Stage {
       throw err;
     }
     host.appendChild(this.canvas);
-    if (this.software && !this.shot) this.leaveGlass();   // (screenshots show the GPU glass, still anyway)
     this.watch();
   }
 
@@ -179,23 +187,22 @@ export class Stage {
     const gl = this.gl;
     const pos = ['a_pos'];
     this.p = {
-      plate: program(gl, S.LAYER_VS, S.PLATE_FS, pos),
-      glow: program(gl, S.LAYER_VS, S.GLOW_FS, pos),
+      back: program(gl, S.BACK_VS, S.BACK_FS, []),
       fig: program(gl, S.LAYER_VS, S.FIG_FS, pos),
-      glitch: program(gl, S.LAYER_VS, S.GLITCH_FS, pos),
-      thread: program(gl, S.THREAD_VS, S.THREAD_FS, ['a_center', 'a_off', 'a_normal', 'a_side', 'a_s', 'a_light', 'a_limit']),
+      glow: program(gl, S.LAYER_VS, S.GLOW_FS, pos),
+      thread: program(gl, S.THREAD_VS, S.THREAD_FS, ['a_point', 'a_normal', 'a_side', 'a_s', 'a_limit']),
       sprite: program(gl, S.SPRITE_VS, S.SPRITE_FS, ['a_center', 'a_corner', 'a_radius', 'a_color', 'a_kind']),
-      copy: program(gl, S.FULL_VS, S.COPY_FS, []),
+      cut: program(gl, S.FULL_VS, S.CUT_FS, []),
       blur: program(gl, S.FULL_VS, S.BLUR_FS, []),
-      lens: program(gl, S.FULL_VS, S.LENS_FS, []),
+      slip: program(gl, S.FULL_VS, S.SLIP_FS, []),
     };
-    // A quad in art px, set per draw (the whole art, or one band of it for the tape glitch)
+    // A quad in art px, set per draw (the whole art, or the part the threads' glow covers)
     this.quadData = new Float32Array(12);
     this.quad = vertexArray(gl, [2], this.quadData, gl.DYNAMIC_DRAW);
     this.spriteData = new Float32Array(SPRITE_FLOATS * 6 * 32);
     this.sprites = vertexArray(gl, [2, 2, 1, 4, 1], new Float32Array(SPRITE_FLOATS * 6 * 32), gl.DYNAMIC_DRAW);
     this.empty = gl.createVertexArray();
-    this.targets = {};
+    this.old = null;   // the picture a slip takes away
     gl.disable(gl.DEPTH_TEST);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -221,8 +228,7 @@ export class Stage {
       this.lost = false;
       this.scenes.clear();
       this.top = null;
-      this.under = null;
-      this.targets = {};
+      this.slip = null;
       this.build();
       const id = this.wanted;
       this.wanted = '';
@@ -252,32 +258,15 @@ export class Stage {
     contrast();
     const measure = () => {
       this.hostRect = this.host.getBoundingClientRect();
-      this.measureLens();
       this.kick(true);
     };
     on(window, 'resize', measure);
     if (typeof ResizeObserver === 'function') {
       this.resizer = new ResizeObserver(measure);
       this.resizer.observe(this.host);
-      if (this.lensEl) this.resizer.observe(this.lensEl);
       this.listeners.push(() => this.resizer.disconnect());
     }
     measure();
-  }
-
-  measureLens() {
-    if (!this.lensEl || !this.lensEl.isConnected) {
-      this.lensRect = null;
-      return;
-    }
-    const h = this.hostRect;
-    const l = this.lensEl.getBoundingClientRect();
-    if (l.width < 1 || l.height < 1) {
-      this.lensRect = null;
-      return;
-    }
-    const radius = parseFloat(getComputedStyle(this.lensEl).borderTopLeftRadius) || 0;
-    this.lensRect = { x: l.left - h.left, y: l.top - h.top, w: l.width, h: l.height, radius };
   }
 
   // ---- Scenes ----
@@ -292,15 +281,10 @@ export class Stage {
       .then((scene) => {
         if (this.wanted !== id || this.lost) return false;
         if (this.top !== scene) {
-          if (this.top) {
-            // A change while the last fade still runs: the picture under it goes now, the one fading in
-            // is made whole first (so the window never dims)
-            const now = performance.now();
-            this.under = this.motion ? this.top : null;
-            this.glitchOn = now - this.lastChange >= GLITCH_GAP_MS;
-            this.lastChange = now;
-            this.fadeStart = now;
-          }
+          // The picture on screen goes (a change while the last one still slips takes that picture as it is,
+          // so nothing jumps, dims or flashes)
+          if (this.top && this.motion && !this.asleep) this.startSlip(performance.now());
+          else this.endSlip();
           this.top = scene;
           this.resetScene(scene);
         }
@@ -345,22 +329,32 @@ export class Stage {
     scene.W = W;
     scene.H = H;
     scene.focus = [data.focus[0] * W, data.focus[1] * H];
-    scene.tex = { art: imageTexture(gl, art), clean: imageTexture(gl, clean), mask: imageTexture(gl, mask) };
+    scene.look = lightOf(entry.id);
+    const from = { art: imageTexture(gl, art), clean: imageTexture(gl, clean), mask: imageTexture(gl, mask) };
     for (const bitmap of [art, clean, mask]) if (bitmap.close) bitmap.close();
-    // Her outline blurred a little (rim, light wrap) and wide (shadow, halo); the plate blurred (light wrap)
-    scene.tex.soft = this.blurred(scene.tex.mask, W / 2, H / 2, 1, 1.5);
-    scene.tex.wide = this.blurred(scene.tex.mask, W / 4, H / 4, 2, 3.5);
-    scene.tex.plateBlur = this.blurred(scene.tex.clean, W / 4, H / 4, 2, 2.5);
+    const room = this.hostRect || {};
+    const css = 1 / Math.max((room.width || 1200) / W, (room.height || 676) / H);   // a css px in art px
+    scene.tex = {
+      // Kafka, cut out; the plate softened by 1 css px and a little flatter; the plate's light for her rim
+      fig: this.cutOut(from.art, from.mask, W, H),
+      plate: this.blurred(from.clean, W, H, css, [1, 0.92, 0.9]),
+    };
+    scene.tex.light = this.blurred(scene.tex.plate, W / 4, H / 4, 3, [1.6, 1, 1.3]);
+    scene.tex.wide = this.blurred(scene.tex.fig, W / 4, H / 4, 3.5, null, 2);   // her outline, for her shadow
+    for (const tex of Object.values(from)) gl.deleteTexture(tex);
 
     scene.threads = data.threads.map((t) => {
       const geo = threadGeometry(t);
       const va = vertexArray(gl, LAYOUT, geo.data);
-      // Only the path's length and whether it has ends are needed once the geometry is on the GPU
       return {
-        t, length: geo.length, open: geo.open, va,
+        t, length: geo.length, open: geo.open, box: geo.box, centre: centreOf(t), va,
+        lit: Math.max(70, t.share * geo.length * 0.55),
         far: indexBuffer(gl, va.vao, geo.far), near: indexBuffer(gl, va.vao, geo.near), head: 0,
       };
     });
+    if (scene.threads.length > 4) throw new Error('more than four threads (the glow holds one in each channel)');
+    scene.tex.nearGlow = this.threadGlow(scene, 'near', OVER);
+    scene.tex.farGlow = this.threadGlow(scene, 'far', UNDER);
     if (data.spot && data.spot.path && data.spot.path.length > 1) {
       const geo = spotGeometry(data.spot);
       const va = vertexArray(gl, LAYOUT, geo.data);
@@ -369,47 +363,97 @@ export class Stage {
       scene.spot = { x, y, r, seconds: data.spot.beat || 1, length: geo.length, va, all: indexBuffer(gl, va.vao, geo.all), at: 0 };
     }
     scene.motes = this.motes(entry.id, W, H);
-    scene.glitch = this.glitchSlices(entry.id, W, H);
     this.evict();
     return scene;
   }
 
-  /** A blurred copy of a texture: w x h, read at mip level lod, sigma in target pixels. */
-  blurred(tex, w, h, lod, sigma) {
+  /** A blurred copy of a texture: w x h, sigma in target pixels, read at mip level lod, graded on the way
+   *  ([brightness, contrast, saturation]). */
+  blurred(tex, w, h, sigma, grade = null, lod = 0) {
     const gl = this.gl;
     const a = target(gl, Math.round(w), Math.round(h));
     const b = target(gl, Math.round(w), Math.round(h));
     gl.disable(gl.BLEND);
-    this.blurPass(tex, [0, 0, 1, 1], lod, a, [1 / a.width, 0], sigma);
-    this.blurPass(a.tex, [0, 0, 1, 1], 0, b, [0, 1 / b.height], sigma);
+    this.blurPass(tex, lod, a, [1 / a.width, 0], sigma, null);
+    this.blurPass(a.tex, 0, b, [0, 1 / b.height], sigma, grade);
     gl.enable(gl.BLEND);
     dropTarget(gl, a);
     gl.deleteFramebuffer(b.fb);
     return b.tex;
   }
 
-  blurPass(tex, rect, lod, dst, step, sigma) {
+  blurPass(tex, lod, dst, step, sigma, grade) {
     const gl = this.gl;
     const { prog, u } = this.p.blur;
     gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb);
     gl.viewport(0, 0, dst.width, dst.height);
     gl.useProgram(prog);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.uniform1i(u.u_tex, 0);
-    gl.uniform4fv(u.u_rect, rect);
+    this.bindTextures(u, { u_tex: tex });
     gl.uniform2fv(u.u_step, step);
     gl.uniform1f(u.u_sigma, sigma);
     gl.uniform1f(u.u_lod, lod);
-    gl.bindVertexArray(this.empty);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.uniform3fv(u.u_grade, grade || [1, 1, 1]);
+    this.drawFull();
   }
 
-  /** Drops the scenes least recently shown, keeping a few (and never the two on screen). */
+  /** Kafka cut out of the art through her mask, with mipmaps (she is drawn at about two thirds of its size). */
+  cutOut(art, mask, w, h) {
+    const gl = this.gl;
+    const out = target(gl, w, h, { mips: true });
+    gl.bindFramebuffer(gl.FRAMEBUFFER, out.fb);
+    gl.viewport(0, 0, w, h);
+    gl.disable(gl.BLEND);
+    gl.useProgram(this.p.cut.prog);
+    this.bindTextures(this.p.cut.u, { u_art: art, u_mask: mask });
+    this.drawFull();
+    gl.enable(gl.BLEND);
+    gl.bindTexture(gl.TEXTURE_2D, out.tex);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.deleteFramebuffer(out.fb);
+    return out.tex;
+  }
+
+  /** The glow round one half of the threads (the stretches over her, or under her): their strokes and echoes
+   *  drawn at half the art's size, a thread to a channel, and blurred. A blur of the whole keeps the light soft
+   *  where a thread changes layer and on the tight ends of the small rings. */
+  threadGlow(scene, half, kind) {
+    const gl = this.gl;
+    const w = scene.W / 2;
+    const h = scene.H / 2;
+    const raw = target(gl, w, h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, raw.fb);
+    gl.viewport(0, 0, w, h);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    const { prog, u } = this.p.thread;
+    gl.useProgram(prog);
+    // Art to target, the top of the art in the texture's first row (as the pictures are)
+    gl.uniform2f(u.u_focus, 0, 0);
+    gl.uniform4f(u.u_layer, 1, 1, 0, 0);
+    gl.uniform3f(u.u_view, 0, -h, 0.5);
+    gl.uniform2f(u.u_res, w, -h);
+    gl.uniform1f(u.u_aa, 2);
+    gl.uniform1i(u.u_mode, 3);
+    this.bindTextures(u, { u_glow: scene.tex.wide });   // (not read here, but never the texture drawn into)
+    gl.uniform1f(u.u_lights, 0);
+    gl.uniform2f(u.u_nudge, 0, 0);
+    scene.threads.forEach((th, i) => {
+      gl.colorMask(i === 0, i === 1, i === 2, i === 3);
+      const width = th.t.width * kind.width;
+      for (const echo of ECHOES) this.stroke(u, th, th[half], width * ECHO_WIDTH, echo.scale, echo.opacity);
+      this.stroke(u, th, th[half], width, 1, 1);
+    });
+    gl.colorMask(true, true, true, true);
+    const out = this.blurred(raw.tex, w, h, kind.sigma / 2);
+    dropTarget(gl, raw);
+    return out;
+  }
+
+  /** Drops the scenes least recently shown, keeping a few (and never the one on screen). */
   evict() {
     for (const [id, scene] of this.scenes) {
       if (this.scenes.size <= KEEP_SCENES) break;
-      if (scene === this.top || scene === this.under || !scene.tex) continue;
+      if (scene === this.top || !scene.tex) continue;
       this.dropScene(scene);
       this.scenes.delete(id);
     }
@@ -441,7 +485,7 @@ export class Stage {
       const size = near ? 18 + 30 * rnd() : 5 + 7 * rnd();
       const color = rgb(rnd() < 0.55 ? '#FF7AD9' : '#8FEFFF');
       const op = near ? 0.12 + 0.14 * rnd() : 0.35 + 0.45 * rnd();
-      // (right of the glass column, so no mote flickers behind its text)
+      // (right of the text column, so no mote flickers behind its words)
       const x = W * (0.58 + 0.4 * rnd());
       const y = H * (0.06 + 0.88 * rnd());
       const rise = -(40 + 110 * rnd());
@@ -454,23 +498,14 @@ export class Stage {
     return out;
   }
 
-  // Torn tape (Start-HeroGlitch): bands of the new art knocked sideways, with a scan line on each
-  glitchSlices(id, W, H) {
-    const rnd = seeded(`${H}:${id}`);
-    const out = [];
-    for (let i = 0; i < 6; i++) {
-      const y = (H - 90) * rnd();
-      const h = 10 + 60 * rnd();
-      out.push({ y, h, shift: ((i % 2) * 2 - 1) * (14 + 46 * rnd()), ink: i % 2 ? 4 : 1 });
-    }
-    return out;
-  }
-
   // ---- Voice, state, pause ----
 
   setVoice(level) {
     if (!this.motion) return;   // a still stage stays at rest
-    this.voiceTarget = clamp(Number(level) || 0, 0, 1);
+    // Silence sets nothing: the last level holds for a moment, then falls away by itself (followVoice)
+    const heard = clamp(Number(level) || 0, 0, 1);
+    if (heard <= 0) return;
+    this.voiceTarget = heard;
     this.voiceAt = performance.now();
   }
 
@@ -549,9 +584,7 @@ export class Stage {
       this.frame(this.motion ? dt : 0);
       if (timed) {
         const gl = this.gl;
-        gl.bindFramebuffer(gl.FRAMEBUFFER, this.targets.stage.fb);
         gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.onePixel);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         this.costs.push(performance.now() - t0);
       }
       this.watchdog(interval, busy && this.wasBusy);
@@ -568,7 +601,7 @@ export class Stage {
    *    comes near it.
    *  - Standing still: if the last 60 frames drawn come more than SLOW_FRAME_MS apart (median), or a frame
    *    really costs over SLOW_COST_MS (median of five of the first 150 frames), the stage stands still from
-   *    then on, one frame per change, and leaves the glass to the CSS blur. */
+   *    then on, one frame per change. */
   watchdog(interval, fast) {
     const median = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
     this.intervals.push(interval);
@@ -583,23 +616,10 @@ export class Stage {
       this.slow = true;
       console.warn('hero: drawing is too costly here (%d ms a frame, %d ms apart); the stage stands still',
         Math.round(cost), Math.round(apart));
-      this.leaveGlass();
       this.kick(true);
     } else if (!this.capped && this.fastIntervals.length === 40 && median(this.fastIntervals) > CAP_FRAME_MS) {
       this.capped = true;
     }
-  }
-
-  /** The stage stands still for good: the glass goes back to the CSS blur (the page's own lens). */
-  leaveGlass() {
-    this.lensEl = null;
-    this.lensRect = null;
-    if (this.onStill) this.onStill();
-  }
-
-  /** Whether the stage draws the glass column's blur (not when it stands still because drawing is costly). */
-  get glass() {
-    return Boolean(this.lensEl);
   }
 
   /** Moves everything on by dt seconds and draws. */
@@ -607,13 +627,9 @@ export class Stage {
     const gl = this.gl;
     if (!this.top || !this.top.tex || gl.isContextLost()) return;
     this.resize();
-    const motion = this.motion;
-    if (motion) {
+    if (this.motion) {
       this.time += dt;
-      // Her voice: the threads rise with it quickly and settle back slowly; silence after a while
-      if (performance.now() - this.voiceAt > 600) this.voiceTarget = 0;
-      const k = this.voiceTarget > this.voice ? 0.07 : 0.3;
-      this.voice += (this.voiceTarget - this.voice) * (1 - Math.exp(-dt / k));
+      this.voice = followVoice(this.voice, this.voiceTarget, performance.now() - this.voiceAt, dt);
       const kt = 1 - Math.exp(-dt / 0.35);
       this.tilt = [mix(this.tilt[0], this.tiltTarget[0], kt), mix(this.tilt[1], this.tiltTarget[1], kt)];
       const ki = 1 - Math.exp(-dt / 0.25);
@@ -624,96 +640,97 @@ export class Stage {
       this.voice = this.stillVoice;
       this.tilt = [0, 0];
       this.inks = this.inkTarget;
-      this.under = null;
+      if (this.slip && this.slip.at === undefined) this.endSlip();
     }
     const look = lookFor(this.voice);
-    const t = this.time;
-    // The camera drift: the stage grows about the focus, nearer layers a little more
-    const drift = motion ? swing(0, 1, DRIFT.seconds, t) : 0;
-    const cam = {
-      S: mix(DRIFT.from, DRIFT.to, drift),
-      zoom: (depth) => 1 + DRIFT.perDepth * depth * drift,
-      shift: (depth) => [-this.tilt[0] * depth, -this.tilt[1] * depth * 0.6],
-    };
-
-    // The fade between two scenes
-    let alpha = 1;
-    let glitch = 0;
-    if (this.under) {
-      const ms = performance.now() - this.fadeStart;
-      alpha = easeOutCubic(ms / FADE_MS);
-      if (this.glitchOn) for (const [at, value] of GLITCH) if (ms >= at) glitch = value;
-      if (ms >= FADE_MS && ms >= GLITCH[GLITCH.length - 1][0]) {
-        this.under = null;
-        this.evict();
-      }
-    }
-
-    const stageT = this.targets.stage;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, stageT.fb);
-    gl.viewport(0, 0, stageT.width, stageT.height);
-    gl.clearColor(0, 0, 0, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    if (this.under && alpha < 1) {
-      this.advance(this.under, dt, look);
-      this.drawScene(this.under, cam, look);
-      const fadeT = this.targets.fade;
-      gl.bindFramebuffer(gl.FRAMEBUFFER, fadeT.fb);
-      gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      this.advance(this.top, dt, look);
-      this.drawScene(this.top, cam, look);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, stageT.fb);
-      this.copy(fadeT.tex, alpha);
-    } else {
-      this.advance(this.top, dt, look);
-      this.drawScene(this.top, cam, look);
-    }
-    if (glitch > 0) this.drawGlitch(this.top, cam, glitch * alpha);
-    // The stage's smaller copies, which the glass blurs from (the target has them from the start, so it is
-    // complete and readable without the glass too)
-    if (this.lensRect) {
-      gl.bindTexture(gl.TEXTURE_2D, stageT.tex);
-      gl.generateMipmap(gl.TEXTURE_2D);
-    }
-
-    // On screen: the stage, then the glass column's blurred copy of it
+    this.advance(this.top, dt, look);
+    const ms = this.slip ? this.slipTime() : 0;
+    if (this.slip && ms >= SLIP_END_MS) this.endSlip();
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    gl.disable(gl.BLEND);
-    this.copy(stageT.tex, 1);
-    gl.enable(gl.BLEND);
-    this.drawLens();
+    this.drawPicture(look, ms);
 
     this.frames++;
     if (!this.canvas.classList.contains('is-on')) this.canvas.classList.add('is-on');
     this.settle(true);
   }
 
-  resize() {
+  /** The whole picture into the bound target: the scene, and over it what is left of the last one. */
+  drawPicture(look, ms) {
+    const motion = this.motion;
+    // The camera drift: the stage grows about the focus, nearer layers a little more
+    const drift = motion ? swing(0, 1, DRIFT.seconds, this.time) : 0;
+    const settled = this.slip ? easeSlip((ms - SETTLE_AFTER_MS) / SLIP_MS) : 1;
+    const cam = {
+      S: mix(DRIFT.from, DRIFT.to, drift) * mix(SETTLE_FROM, 1, settled),
+      zoom: (depth) => 1 + DRIFT.perDepth * depth * drift,
+      shift: (depth) => [-this.tilt[0] * depth, -this.tilt[1] * depth * 0.6],
+    };
+    this.drawScene(this.top, cam, look);
+    if (this.slip) this.drawSlip(ms, 1 - settled);
+  }
+
+  // ---- The slip of a scene change ----
+
+  slipTime() {
+    return this.slip.at === undefined ? performance.now() - this.slip.start : this.slip.at;
+  }
+
+  /** Keeps the picture on screen now, to be sliced away; the scene shown next settles under it. */
+  startSlip(now) {
     const gl = this.gl;
+    if (!this.size.w) return;
+    const kept = target(gl, this.canvas.width, this.canvas.height);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, kept.fb);
+    gl.viewport(0, 0, kept.width, kept.height);
+    this.drawPicture(lookFor(this.voice), this.slip ? this.slipTime() : 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    dropTarget(gl, this.old);
+    this.old = kept;
+    const flash = now - this.lastFlash >= FLASH_GAP_MS;
+    if (flash) this.lastFlash = now;
+    this.slip = { start: now, flash };
+  }
+
+  endSlip() {
+    this.slip = null;
+    dropTarget(this.gl, this.old);
+    this.old = null;
+  }
+
+  drawSlip(ms, whole) {
+    const gl = this.gl;
+    const { prog, u } = this.p.slip;
+    const slide = [];
+    const alpha = [];
+    SLICES.forEach((far, i) => {
+      const t = clamp((ms - i * SLICE_GAP_MS) / SLIP_MS, 0, 1);
+      slide.push(far * easeSlip(t));
+      alpha.push(t < 0.3 ? mix(1, 0.9, easeSlip(t / 0.3)) : mix(0.9, 0, easeSlip((t - 0.3) / 0.7)));
+    });
+    gl.useProgram(prog);
+    this.bindTextures(u, { u_old: this.old.tex });
+    gl.uniform2f(u.u_res, this.size.w, this.size.h);
+    gl.uniform1f(u.u_dpr, this.canvas.height / this.size.h);
+    gl.uniform1f(u.u_whole, whole);
+    gl.uniform3fv(u.u_slide, slide);
+    gl.uniform3fv(u.u_alpha, alpha);
+    gl.uniform1f(u.u_flash, this.slip.flash ? keyframes([[0, 0], [0.35, 1], [1, 0]], ms / FLASH_MS) : 0);
+    this.drawFull();
+  }
+
+  resize() {
     // The stage's size as last measured (resize and ResizeObserver), so a frame never forces a layout
     const w = Math.round(this.hostRect ? this.hostRect.width : 0);
     const h = Math.round(this.hostRect ? this.hostRect.height : 0);
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
     const pw = Math.max(1, Math.round(w * dpr));
     const ph = Math.max(1, Math.round(h * dpr));
-    if (this.canvas.width === pw && this.canvas.height === ph && this.targets.stage) return;
+    if (this.canvas.width === pw && this.canvas.height === ph && this.size.dpr === dpr) return;
     this.canvas.width = pw;
     this.canvas.height = ph;
     this.size = { w, h, dpr };
-    dropTarget(gl, this.targets.stage);
-    dropTarget(gl, this.targets.fade);
-    this.targets.stage = target(gl, pw, ph, { mips: true });
-    this.targets.fade = target(gl, pw, ph);
-    this.dropLensTargets();
-  }
-
-  dropLensTargets() {
-    dropTarget(this.gl, this.targets.lensA);
-    dropTarget(this.gl, this.targets.lensB);
-    this.targets.lensA = null;
-    this.targets.lensB = null;
+    this.endSlip();
   }
 
   advance(scene, dt, look) {
@@ -729,15 +746,19 @@ export class Stage {
   view(scene) {
     const { w, h } = this.size;
     const scale = Math.max(w / scene.W, h / scene.H);
-    return [w - scene.W * scale, (h - scene.H * scale) / 2, scale];
+    return [w - scene.W * scale + scene.look.shift, (h - scene.H * scale) / 2, scale];
+  }
+
+  /** A layer's own growth and shift at `depth`: z, S, shift x, shift y. */
+  layer(cam, depth) {
+    return [cam.zoom(depth), cam.S, ...cam.shift(depth)];
   }
 
   /** Sets the art-to-screen uniforms of a program for a layer at `depth`. */
   place(u, scene, cam, depth) {
     const gl = this.gl;
-    const [sx, sy] = cam.shift(depth);
     gl.uniform2fv(u.u_focus, scene.focus);
-    gl.uniform4f(u.u_layer, cam.zoom(depth), cam.S, sx, sy);
+    gl.uniform4fv(u.u_layer, this.layer(cam, depth));
     gl.uniform3fv(u.u_view, this.view(scene));
     gl.uniform2f(u.u_res, this.size.w, this.size.h);
   }
@@ -749,6 +770,12 @@ export class Stage {
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.quadData);
     gl.bindVertexArray(this.quad.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
+  }
+
+  /** Draws a triangle over the whole bound target (FULL_VS). */
+  drawFull() {
+    this.gl.bindVertexArray(this.empty);
+    this.gl.drawArrays(this.gl.TRIANGLES, 0, 3);
   }
 
   bindTextures(u, map) {
@@ -763,74 +790,59 @@ export class Stage {
   drawScene(scene, cam, look) {
     const gl = this.gl;
     const { W, H, tex } = scene;
-    const inks = this.inks;
-    // Overscan: the plate reaches past the art's edges so no layer shift uncovers the background
-    const pad = 40;
-    this.drawBack(scene, cam, look, pad);
+    this.drawBack(scene, cam);
+    this.drawMotes(scene, cam, false, look.dust);
     this.drawThreads(scene, cam, look, 'far');
-    {
-      const { prog, u } = this.p.fig;
-      gl.useProgram(prog);
-      this.place(u, scene, cam, DEPTH.fig);
-      this.bindTextures(u, { u_art: tex.art, u_mask: tex.mask, u_soft: tex.soft, u_plateBlur: tex.plateBlur });
-      gl.uniform2f(u.u_size, W, H);
-      gl.uniform3fv(u.u_rim, inks[0]);
-      gl.uniform1f(u.u_aura, look.aura);
-      this.quadRect(0, 0, W, H);
-    }
+    const { prog, u } = this.p.fig;
+    gl.useProgram(prog);
+    this.place(u, scene, cam, DEPTH.fig);
+    this.bindTextures(u, { u_fig: tex.fig, u_light: tex.light });
+    gl.uniform2f(u.u_size, W, H);
+    const rim = RIM / this.view(scene)[2];
+    gl.uniform2f(u.u_key, scene.look.key[0] * rim, scene.look.key[1] * rim);
+    gl.uniform1f(u.u_rim, look.rim);
+    this.quadRect(0, 0, W, H);
     this.drawThreads(scene, cam, look, 'near');
     if (scene.spot) this.drawSpot(scene, cam);
     this.drawMotes(scene, cam, true, 1);
     this.drawThreads(scene, cam, look, 'top');
   }
 
-  /** The layers behind the threads: the plate, her shadow, far dust, the halo round her. */
-  drawBack(scene, cam, look, pad) {
+  /** Everything behind her but the threads and the dust, in one pass over the window. */
+  drawBack(scene, cam) {
     const gl = this.gl;
-    const { W, H, tex } = scene;
-    const inks = this.inks;
-    let { prog, u } = this.p.plate;
+    const { tex, look } = scene;
+    const { prog, u } = this.p.back;
+    const view = this.view(scene);
     gl.useProgram(prog);
     this.place(u, scene, cam, DEPTH.plate);
-    this.bindTextures(u, { u_clean: tex.clean });
-    gl.uniform2f(u.u_size, W, H);
-    this.quadRect(-pad, -pad, W + pad, H + pad);
-
-    ({ prog, u } = this.p.glow);
-    gl.useProgram(prog);
-    gl.uniform2f(u.u_size, W, H);
-    this.bindTextures(u, { u_wide: tex.wide });
-    this.place(u, scene, cam, DEPTH.shade);
-    gl.uniform2fv(u.u_offset, SHADE.offset);
-    gl.uniform3fv(u.u_color, SHADE.color);
-    gl.uniform1f(u.u_opacity, SHADE.opacity);
-    gl.uniform1f(u.u_topFade, 0);
-    this.quadRect(-pad, -pad, W + pad, H + pad);
-
-    this.drawMotes(scene, cam, false, look.dust);
-
-    gl.useProgram(prog);
-    this.bindTextures(u, { u_wide: tex.wide });
-    this.place(u, scene, cam, DEPTH.aura);
-    gl.uniform2f(u.u_offset, 0, -4);
-    gl.uniform3fv(u.u_color, inks[0]);
-    gl.uniform1f(u.u_opacity, look.aura);
-    gl.uniform1f(u.u_topFade, 1);
-    this.quadRect(-pad, -pad, W + pad, H + pad);
+    // Her shadow lies down and to the right of her, a little nearer than the plate
+    const layer = this.layer(cam, DEPTH.shade);
+    layer[2] += SHADOW.offset[0];
+    layer[3] += SHADOW.offset[1];
+    gl.uniform4fv(u.u_shadowLayer, layer);
+    gl.uniform2f(u.u_scrim, view[0] + look.scrim[0] * view[2], view[0] + look.scrim[1] * view[2]);
+    this.bindTextures(u, { u_plate: tex.plate, u_wide: tex.wide });
+    gl.uniform2f(u.u_size, scene.W, scene.H);
+    gl.uniform1f(u.u_dpr, this.canvas.height / this.size.h);
+    gl.uniform4f(u.u_shadow, ...SHADOW.color, SHADOW.opacity);
+    gl.uniform1f(u.u_shade, mix(look.shift ? SHADE.sheet : 0, SHADE.offline, this.offline));
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(this.empty);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 36);
+    gl.enable(gl.BLEND);
   }
 
-  threadUniforms(u, scene, cam, depth) {
+  /** How far the look has gone to offline (0..1; it eases with the colours). */
+  get offline() {
+    return this.inks[5][0];
+  }
+
+  inkRun(u, inks) {
     const gl = this.gl;
-    const inks = this.inks;
-    gl.useProgram(this.p.thread.prog);
-    this.place(u, scene, cam, depth);
-    gl.uniform3fv(u.u_silk, inks[0]);
-    gl.uniform3fv(u.u_tail, inks[1]);
-    gl.uniform3fv(u.u_body, inks[2]);
-    gl.uniform3fv(u.u_headInk, inks[3]);
-    gl.uniform3fv(u.u_glowInk, inks[4]);
-    const scale = this.view(scene)[2] * cam.S * cam.zoom(depth) * this.size.dpr;
-    gl.uniform1f(u.u_aa, 1 / Math.max(scale, 1e-3));
+    gl.uniform3fv(u.u_inkA, inks[0]);
+    gl.uniform3fv(u.u_inkB, inks[1]);
+    gl.uniform3fv(u.u_inkC, inks[2]);
   }
 
   drawThreads(scene, cam, look, half) {
@@ -839,37 +851,91 @@ export class Stage {
     // is hidden; the other passes then draw none)
     const allFront = Boolean(m && m.allFront);
     if (allFront !== (half === 'top')) return;
-    const gl = this.gl;
-    const { u } = this.p.thread;
     const only = m && m.only !== undefined ? m.only : null;
-    const sources = (half === 'top' ? ['far', 'near'] : [half]).filter((source) => !(m && m.layer) || source === m.layer);
-    sources.forEach((source) => {
-      this.threadUniforms(u, scene, cam, source === 'far' ? DEPTH.back : DEPTH.front);
-      gl.uniform1f(u.u_mode, 0);
-      gl.uniform1f(u.u_threads, look.threads);
-      gl.uniform1f(u.u_glow, look.glow);
-      gl.uniform1f(u.u_swell, look.swell);
-      // the faint shadow under a thread over her; none while measuring, so both readings draw alike
-      gl.uniform1f(u.u_front, source === 'near' && !m ? 1 : 0);
-      scene.threads.forEach((th, index) => {
-        if (only === null || only === index) this.drawThread(u, th, th[source], look);
-      });
+    if (only === -1) return;
+    for (const source of half === 'top' ? ['far', 'near'] : [half]) {
+      if (!(m && m.layer) || source === m.layer) this.drawHalf(scene, cam, look, source, only);
+    }
+  }
+
+  /** The threads' stretches under her ('far') or over her ('near'): the soft light round them, their echoes, and
+   *  the strokes with the lights running along them. `only`: one thread, to measure it. */
+  drawHalf(scene, cam, look, source, only) {
+    const gl = this.gl;
+    const near = source === 'near';
+    const kind = near ? OVER : UNDER;
+    const depth = near ? DEPTH.front : DEPTH.back;
+    const opacity = mix(near ? look.over : look.under, OFFLINE_THREADS, this.offline);
+    const glow = { u_glow: near ? scene.tex.nearGlow : scene.tex.farGlow };
+    const who = only === null ? EVERY : EVERY.map((_, i) => (i === only ? 1 : 0));
+    const copies = kind.copies * (1 + 0.75 * look.glow);
+    const shown = scene.threads.filter((_, i) => only === null || only === i);
+
+    const g = this.p.glow;
+    gl.useProgram(g.prog);
+    this.place(g.u, scene, cam, depth);
+    this.bindTextures(g.u, glow);
+    this.inkRun(g.u, this.inks);
+    gl.uniform2f(g.u.u_size, scene.W, scene.H);
+    gl.uniform4fv(g.u.u_who, who);
+    gl.uniform1f(g.u.u_copies, copies);
+    gl.uniform1f(g.u.u_opacity, opacity);
+    const edge = 4 * kind.sigma + 12;   // (past the echoes and the blur)
+    this.quadRect(Math.min(...shown.map((th) => th.box[0])) - edge, Math.min(...shown.map((th) => th.box[1])) - edge,
+      Math.max(...shown.map((th) => th.box[2])) + edge, Math.max(...shown.map((th) => th.box[3])) + edge);
+
+    const { u } = this.p.thread;
+    this.threadUniforms(u, scene, cam, depth);
+    this.bindTextures(u, glow);
+    gl.uniform2f(u.u_size, scene.W, scene.H);
+    gl.uniform1f(u.u_copies, copies);
+    const scale = this.view(scene)[2];
+    scene.threads.forEach((th, i) => {
+      if (only !== null && only !== i) return;
+      const width = th.t.width * kind.width;
+      gl.uniform1i(u.u_mode, 0);
+      gl.uniform1f(u.u_lights, 0);
+      // Her voice makes the stretches over her tremble a little, each in its own time
+      const a = near && this.motion ? look.tremble / scale : 0;
+      gl.uniform2f(u.u_nudge, a * Math.sin(this.time * 75 + i * 1.7), 0.6 * a * Math.sin(this.time * 63 + i * 2.3));
+      for (const echo of ECHOES) {
+        this.inkRun(u, echo.inks);
+        this.stroke(u, th, th[source], width * ECHO_WIDTH, echo.scale, echo.opacity * opacity);
+      }
+      this.inkRun(u, this.inks);
+      gl.uniform1f(u.u_lights, th.t.lights || 1);
+      gl.uniform1f(u.u_lit, th.lit);
+      gl.uniform1f(u.u_head, th.head);
+      gl.uniform1f(u.u_dir, th.t.dir >= 0 ? 1 : -1);
+      if (near) {
+        // The light's own glow, wherever the baked glow is (it reaches softly past the ends of a stretch)
+        gl.uniform1i(u.u_mode, 2);
+        gl.uniform4fv(u.u_who, EVERY.map((_, n) => (n === i ? 1 : 0)));
+        this.stroke(u, th, th.near, 0, 1, opacity, 15);
+        this.stroke(u, th, th.far, 0, 1, opacity, 15);
+        gl.uniform1i(u.u_mode, 0);
+      }
+      this.stroke(u, th, th[source], width, 1, opacity);
     });
   }
 
-  /** One stretch of a thread (an index list: its part under or over her). */
-  drawThread(u, th, ib, look) {
+  threadUniforms(u, scene, cam, depth) {
+    const gl = this.gl;
+    gl.useProgram(this.p.thread.prog);
+    this.place(u, scene, cam, depth);
+    const scale = this.view(scene)[2] * cam.S * cam.zoom(depth) * this.size.dpr;
+    gl.uniform1f(u.u_aa, 1 / Math.max(scale, 1e-3));
+  }
+
+  /** One stretch of a thread (an index list), `width` art px wide, scaled about the thread's centre. */
+  stroke(u, th, ib, width, scale, opacity, reach = width / 2 + 3) {
     if (!ib.count) return;
     const gl = this.gl;
-    const t = th.t;
-    const share = t.share / turnsOf(t);
-    gl.uniform1f(u.u_half, 4 * t.width + 2);
-    gl.uniform1f(u.u_len, th.length * look.swell);
-    gl.uniform1f(u.u_width, t.width);
-    gl.uniform1f(u.u_head, th.head);
-    gl.uniform1f(u.u_dir, t.dir >= 0 ? 1 : -1);
-    gl.uniform1f(u.u_lights, t.lights || 1);
-    gl.uniform4f(u.u_runs, 0.24 * share, share, 0.6 * share, 0.1 * share);
+    gl.uniform3f(u.u_echo, th.centre[0], th.centre[1], scale);
+    gl.uniform1f(u.u_half, reach);
+    gl.uniform1f(u.u_len, th.length);
+    gl.uniform1f(u.u_width, width);
+    gl.uniform1f(u.u_opacity, opacity);
     gl.uniform1f(u.u_open, th.open ? 1 : 0);
     gl.bindVertexArray(th.va.vao);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib.buf);
@@ -889,11 +955,14 @@ export class Stage {
     const lead = motion ? -L + (len + L) * u01 * u01 + L : 0.6 * len + L;
     const { u } = this.p.thread;
     this.threadUniforms(u, scene, cam, DEPTH.front);
-    gl.uniform1f(u.u_mode, 1);
-    gl.uniform1f(u.u_swell, 1);
+    gl.uniform1i(u.u_mode, 1);
+    gl.uniform3f(u.u_echo, 0, 0, 1);
+    gl.uniform2f(u.u_nudge, 0, 0);
     gl.uniform1f(u.u_half, 16);
     gl.uniform1f(u.u_head, lead);
-    gl.uniform4f(u.u_runs, 0, L, 0, 0);
+    gl.uniform1f(u.u_lit, L);
+    gl.uniform3fv(u.u_headInk, this.inks[3]);
+    gl.uniform3fv(u.u_glowInk, this.inks[4]);
     gl.bindVertexArray(spot.va.vao);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, spot.all.buf);
     gl.drawElements(gl.TRIANGLES, spot.all.count, gl.UNSIGNED_SHORT, 0);
@@ -953,88 +1022,6 @@ export class Stage {
     gl.drawArrays(gl.TRIANGLES, 0, list.length * 6);
   }
 
-  drawGlitch(scene, cam, opacity) {
-    const gl = this.gl;
-    const { prog, u } = this.p.glitch;
-    gl.useProgram(prog);
-    this.place(u, scene, cam, 0);   // the tape glitch lies over the whole stage, with no depth of its own
-    this.bindTextures(u, { u_art: scene.tex.art });
-    gl.uniform2f(u.u_size, scene.W, scene.H);
-    for (const s of scene.glitch) {
-      gl.uniform1f(u.u_kind, 0);
-      gl.uniform1f(u.u_shift, s.shift);
-      gl.uniform1f(u.u_opacity, opacity);
-      this.quadRect(-80, s.y, scene.W + 80, s.y + s.h);
-      gl.uniform1f(u.u_kind, 1);
-      gl.uniform3fv(u.u_color, this.inks[s.ink]);
-      gl.uniform1f(u.u_opacity, opacity * 0.7);
-      this.quadRect(-80, s.y, scene.W + 80, s.y + 2);
-    }
-  }
-
-  copy(tex, alpha) {
-    const gl = this.gl;
-    const { prog, u } = this.p.copy;
-    gl.useProgram(prog);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.uniform1i(u.u_tex, 0);
-    gl.uniform1f(u.u_alpha, alpha);
-    gl.bindVertexArray(this.empty);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-  }
-
-  // The frosted glass: the stage under the column, blurred at a quarter (or an eighth) of its resolution
-  // (read from the stage's own mip levels) and drawn back inside the column's rounded rectangle. The blurred area reaches
-  // past the glass on every side, so the blur has no dark rim.
-  drawLens() {
-    const lens = this.lensRect;
-    if (!lens) return;
-    const gl = this.gl;
-    const { w, h, dpr } = this.size;
-    const margin = 3 * LENS.sigma;
-    const rect = { x: lens.x - margin, y: lens.y - margin, w: lens.w + 2 * margin, h: lens.h + 2 * margin };
-    // A quarter of the device resolution (mip level 2), or an eighth on a dense screen, so the kernel stays
-    // under 25 taps either way
-    const level = (LENS.sigma * dpr) / 4 > 8 ? 3 : 2;
-    const shrink = 2 ** level;
-    const tw = Math.max(1, Math.ceil((rect.w * dpr) / shrink));
-    const th = Math.max(1, Math.ceil((rect.h * dpr) / shrink));
-    if (!this.targets.lensA || this.targets.lensA.width !== tw || this.targets.lensA.height !== th) {
-      this.dropLensTargets();
-      this.targets.lensA = target(gl, tw, th);
-      this.targets.lensB = target(gl, tw, th);
-    }
-    const stageT = this.targets.stage;
-    const sigma = (LENS.sigma * dpr) / shrink;
-    const src = [rect.x / w, 1 - (rect.y + rect.h) / h, rect.w / w, rect.h / h];
-    gl.disable(gl.BLEND);
-    this.blurPass(stageT.tex, src, level, this.targets.lensA, [src[2] / tw, 0], sigma);
-    this.blurPass(this.targets.lensA.tex, [0, 0, 1, 1], 0, this.targets.lensB, [0, 1 / th], sigma);
-    gl.enable(gl.BLEND);
-
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    const { prog, u } = this.p.lens;
-    gl.useProgram(prog);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.targets.lensB.tex);
-    gl.uniform1i(u.u_tex, 0);
-    gl.uniform4f(u.u_rect, rect.x, rect.y, rect.w, rect.h);
-    gl.uniform4f(u.u_lens, lens.x, lens.y, lens.w, lens.h);
-    gl.uniform1f(u.u_radius, lens.radius);
-    gl.uniform1f(u.u_dpr, dpr);
-    gl.uniform1f(u.u_height, this.canvas.height);
-    gl.uniform1f(u.u_saturate, LENS.saturate);
-    gl.bindVertexArray(this.empty);
-    // Only the glass's pixels run the shader
-    gl.enable(gl.SCISSOR_TEST);
-    gl.scissor(Math.floor(lens.x * dpr), Math.floor(this.canvas.height - (lens.y + lens.h) * dpr),
-      Math.ceil(lens.w * dpr) + 1, Math.ceil(lens.h * dpr) + 1);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.disable(gl.SCISSOR_TEST);
-  }
-
   /** For screenshots of her speaking: a still frame at this voice level (0..1), drawn now. */
   showStillVoice(level) {
     this.stillVoice = clamp(Number(level) || 0, 0, 1);
@@ -1047,11 +1034,9 @@ export class Stage {
     this.measuring = measuring;
     this.frame(0);
     this.measuring = null;
-    const t = this.targets.stage;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
-    const px = new Uint8Array(t.width * t.height * 4);
-    gl.readPixels(0, 0, t.width, t.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const { width, height } = this.canvas;   // (read in the same task, before the page shows it)
+    const px = new Uint8Array(width * height * 4);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, px);
     return px;
   }
 
@@ -1126,6 +1111,44 @@ export class Stage {
     return lit;
   }
 
+  /** For looking at the slip: a still frame `ms` into the change from one scene to another, drawn now and kept
+   *  until something else draws. `flash`: with the light on the cuts. `and`: a third scene asked for `then` ms
+   *  into the first change. */
+  async showSlip(from, to, ms, { flash = true, and = '', then = 0 } = {}) {
+    const [a, b, c] = await Promise.all([from, to, and || to].map((id) => this.scene(id)));
+    const begin = (scene, lit) => {
+      this.startSlip(0);
+      this.slip = { at: 0, flash: lit };
+      this.top = scene;
+      this.resetScene(scene);
+    };
+    this.endSlip();
+    this.top = a;
+    this.resetScene(a);
+    this.frame(0);
+    begin(b, flash);
+    if (and) {
+      this.slip.at = then;
+      begin(c, false);
+    }
+    this.slip.at = ms;
+    this.wanted = this.top.id;
+    this.frame(0);
+  }
+
+  /** For looking at her voice's envelope: the voice the look shows every `step` ms, for levels heard at given
+   *  times ([[ms, level], ...]). */
+  static envelope(levels, until, step = 1000 / 60) {
+    const out = [];
+    let voice = 0;
+    for (let t = 0; t <= until; t += step) {
+      const heard = levels.filter(([at, level]) => at <= t && level > 0).pop();
+      voice = followVoice(voice, heard ? heard[1] : 0, heard ? t - heard[0] : Infinity, step / 1000);
+      out.push([Math.round(t), Number(voice.toFixed(3))]);
+    }
+    return out;
+  }
+
   /** For the screenshot tool, the frame pacing: runs the real scheduler (tick) against a screen refreshing
    *  `hz` times a second for `seconds`, at a voice level, without drawing, and says how many frames it drew
    *  a second and whether it ended capped. `slowMs`: each refresh arrives this late (a slow renderer);
@@ -1134,16 +1157,14 @@ export class Stage {
   pacing({ hz = 60, seconds = 2, voice = 0, capped = false, slowMs = 0, stallMs = 0 } = {}) {
     const keep = {};
     for (const key of ['voice', 'voiceTarget', 'capped', 'slow', 'intervals', 'fastIntervals', 'costs', 'drawn',
-      'last', 'due', 'wasBusy', 'pointerAt', 'under', 'tilt', 'tiltTarget', 'shot', 'raf'])
+      'last', 'due', 'wasBusy', 'pointerAt', 'slip', 'tilt', 'tiltTarget', 'shot', 'raf'])
       keep[key] = this[key];
     const frame = this.frame;
-    const watch = this.leaveGlass;
     let frames = 0;
     this.frame = () => { frames++; };
-    this.leaveGlass = () => {};
     Object.assign(this, {
       voice, voiceTarget: voice, capped, slow: false, intervals: [], fastIntervals: [], costs: [0, 0, 0, 0, 0],
-      drawn: 0, wasBusy: false, pointerAt: -Infinity, under: null, tilt: [0, 0], tiltTarget: [0, 0], shot: false,
+      drawn: 0, wasBusy: false, pointerAt: -Infinity, slip: null, tilt: [0, 0], tiltTarget: [0, 0], shot: false,
       simulating: true, last: 0, due: 0,
     });
     try {
@@ -1161,7 +1182,6 @@ export class Stage {
       return { perSecond: frames / seconds, capped: this.capped, slow: this.slow };
     } finally {
       this.frame = frame;
-      this.leaveGlass = watch;
       this.simulating = false;
       if (this.raf && this.raf !== keep.raf) cancelAnimationFrame(this.raf);   // one the slow path asked for
       Object.assign(this, keep);
@@ -1175,7 +1195,6 @@ export class Stage {
     this.frame(0);
     const gl = this.gl;
     const { width, height } = this.canvas;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     const px = new Uint8Array(width * height * 4);
     gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, px);
     let lit = 0;
@@ -1191,7 +1210,7 @@ export class Stage {
     const mean = sum / n;
     return {
       mode: 'webgl', scene: this.top.id, threads: this.top.threads.length, spot: Boolean(this.top.spot),
-      lit: lit / n, spread: Math.sqrt(Math.max(0, sum2 / n - mean * mean)), lens: Boolean(this.lensRect),
+      lit: lit / n, spread: Math.sqrt(Math.max(0, sum2 / n - mean * mean)),
       frames: this.frames, motion: this.motion,
     };
   }
