@@ -2778,9 +2778,10 @@ function Update-MovedVenv([string]$Venv, [string]$From, [string]$To) {
     $cfg = Join-Path $Venv 'pyvenv.cfg'
     if (-not (Test-Path -LiteralPath $cfg -PathType Leaf)) { return $false }
     # A path that is $From or inside it: at the start of the value or after a space, then a backslash, a space or the end. Not
-    # one that is in $To already: $To may be inside $From, and this is asked twice in a move (its Python goes first)
+    # one that is in $To already: $To may be inside $From, or its name with more behind it (Koaxia TTS beside Koaxia), and this
+    # is asked twice in a move (its Python goes first)
     $old = $From.TrimEnd('\'); $new = $To.TrimEnd('\')
-    $there = if ($new.StartsWith("$old\", [StringComparison]::OrdinalIgnoreCase)) { '(?!' + [regex]::Escape($new.Substring($old.Length)) + '(?:\\|$))' } else { '' }
+    $there = if ($new.Length -gt $old.Length -and $new.StartsWith($old, [StringComparison]::OrdinalIgnoreCase)) { '(?!' + [regex]::Escape($new.Substring($old.Length)) + '(?:\\|$))' } else { '' }
     $inside = New-Object Text.RegularExpressions.Regex(('(?:^|(?<=\s))' + [regex]::Escape($old) + $there + '(?=\\|\s|$)'),
         [Text.RegularExpressions.RegexOptions]::IgnoreCase)
     $newPrefix = $new.Replace('$', '$$')   # a replacement pattern: $ is doubled

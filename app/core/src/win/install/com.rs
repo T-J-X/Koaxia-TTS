@@ -198,19 +198,14 @@ fn text_value(text: &str) -> windows::core::Result<PROPVARIANT> {
 }
 
 /// Makes (or replaces) a `.lnk`, with the AppUserModelID when given, so Windows shows the app's window as this
-/// entry. Beside its place first ([`sys::new_beside`]), then in it: Windows empties a shortcut before it writes it, and an
-/// install that ended just then left an entry that opens nothing.
+/// entry. Whole ([`sys::make_whole`]): Windows empties a shortcut before it writes it, and an install that ended just then left
+/// an entry that opens nothing.
 pub fn save_shortcut(lnk: &Path, s: &Shortcut<'_>) -> io::Result<()> {
-    let new = sys::new_beside(lnk);
-    sys::remove_tree(&new)?;
-    let saved = write_shortcut(&new, s).and_then(|()| {
-        let _ = sys::flush_file(&new);
-        sys::replace_file(&new, lnk)
-    });
-    if saved.is_err() {
-        let _ = std::fs::remove_file(&new);
-    }
-    saved
+    sys::make_whole(lnk, |new| {
+        write_shortcut(new, s)?;
+        let _ = sys::flush_file(new);
+        Ok(())
+    })
 }
 
 fn write_shortcut(lnk: &Path, s: &Shortcut<'_>) -> io::Result<()> {

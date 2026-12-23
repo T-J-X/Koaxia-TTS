@@ -183,7 +183,8 @@ def test_the_venv_is_pointed_at_the_new_folder():
 
 def moved_cfg(cfg: dict[str, str], old: str, new: str) -> dict[str, str]:
     """What Update-MovedVenv makes of pyvenv.cfg's values: its pattern, built as it builds it."""
-    there = "(?!" + re.escape(new[len(old):]) + r"(?:\\|$))" if new.lower().startswith(old.lower() + "\\") else ""
+    longer = len(new) > len(old) and new.lower().startswith(old.lower())
+    there = "(?!" + re.escape(new[len(old):]) + r"(?:\\|$))" if longer else ""
     inside = re.compile(r"(?:^|(?<=\s))" + re.escape(old) + there + r"(?=\\|\s|$)", re.I)
     return {k: inside.sub(lambda _: new, v) if inside.match(v) else v for k, v in cfg.items()}
 
@@ -218,8 +219,12 @@ def test_a_venv_moved_into_a_folder_inside_the_old_one_is_not_moved_twice():
     assert moved_cfg(once, old, new) == once
     assert moved_cfg({"home": old + r"\Koaxia TTS 2\python"}, old, new) == {"home": new + r"\Koaxia TTS 2\python"}
     assert moved_cfg(at(new), new, old) == at(old)  # and out of it, into the one around it
+    # Beside it, by a name that goes on after a space, which ends a path here too
+    short, long = r"D:\Koaxia", r"D:\Koaxia TTS"
+    assert moved_cfg(at(short), short, long) == at(long) == moved_cfg(at(long), short, long)
+    assert moved_cfg(at(long), long, short) == at(short)
     venv = function(COMMON, "Update-MovedVenv")
-    assert "if ($new.StartsWith(\"$old\\\", [StringComparison]::OrdinalIgnoreCase))" in venv
+    assert "if ($new.Length -gt $old.Length -and $new.StartsWith($old, [StringComparison]::OrdinalIgnoreCase))" in venv
     assert "'(?!' + [regex]::Escape($new.Substring($old.Length)) + '(?:\\\\|$))'" in venv
 
 
