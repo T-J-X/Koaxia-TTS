@@ -281,7 +281,7 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   then sessions follow the project skills and run the same reviews as agents.
 
 - **2026-12-15. A full UI redesign, design first; everything about the look is open.** After the 0.13.1 live checks
-  (28 of 29 steps passed) the owner wrote: "Overall look is bad but that's can be reworked heavily", "this ui needs big
+  (29 of 31 steps passed, one failed, one left blank) the owner wrote: "Overall look is bad but that's can be reworked heavily", "this ui needs big
   research and dev", "get a much better design team for this job", the update banner "could look much better and
   modern", the installer "looked like the old", the rounded window "needs to be way more modern and it feels ... dense",
   the blue outline "looks stupid I think gradients to the edges would look better", and Health's scrolling "maybe
@@ -356,6 +356,10 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   and every check is green on the exact commit released. The Rust server, pipe and installer fixes go in if they are
   ready, and otherwise in the build after. All three switches stay off by default. The owner's first check on it: WoW
   speaks on the default settings, since it carries the first new bridge since the 0.12 kits.
+- **2026-12-23. No moving sheen anywhere.** Owner, in the general note of the 0.13.1 checklist (15 Dec): "also the shine
+  or sheen on every page get rid of this". It was missed then and is in 0.13.5: the sweep across the window, the one on
+  the version badge (window and tray) and those in the installer and download screens go. Still highlights on the glass
+  stay. This replaces the baseline's one shared sheen.
 
 ## Rulings between clusters
 
