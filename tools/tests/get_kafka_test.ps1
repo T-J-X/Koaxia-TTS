@@ -212,11 +212,27 @@ try {
 
     # 12. World of Warcraft is open when the kit is ready: the install waits, and goes on by itself once the game is closed.
     New-Kit 'v1.2.0'
-    Add-Type -TypeDefinition 'class Wow { static void Main() { System.Threading.Thread.Sleep(20000); } }' -OutputAssembly (Join-Path $work 'Wow.exe') -OutputType ConsoleApplication
-    $wow = Start-Process -FilePath (Join-Path $work 'Wow.exe') -PassThru -WindowStyle Hidden
-    [void]$wow.Handle   # keeps its times readable after it has ended
+    #     (The game stays open until the run has said that it waits, and four seconds more: a download takes as long as it takes.)
+    Add-Type -TypeDefinition @'
+using System; using System.IO; using System.Threading;
+class Wow {
+    static int Main(string[] args) {
+        for (int i = 0; i < 1800; i++, Thread.Sleep(100)) {
+            try {
+                using (FileStream f = new FileStream(args[0], FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    if (new StreamReader(f).ReadToEnd().Contains("World of Warcraft is running")) { Thread.Sleep(4000); return 0; }
+            } catch (IOException) { }
+        }
+        return 1;
+    }
+}
+'@ -OutputAssembly (Join-Path $work 'Wow.exe') -OutputType ConsoleApplication
+    $said = Join-Path $work 'run.out'   # what Invoke-Get's run prints
+    Remove-Item -LiteralPath $said -Force
+    $wow = Start-Process -FilePath (Join-Path $work 'Wow.exe') -ArgumentList "`"$said`"" -PassThru -WindowStyle Hidden
+    [void]$wow.Handle   # keeps its exit code readable after it has ended
     $code, $out = Invoke-Get
-    Check 'the stand-in for WoW was open meanwhile, and has ended by itself' ($wow.HasExited -and ($wow.ExitTime - $wow.StartTime).TotalSeconds -gt 15) "$($wow.StartTime) to $($wow.ExitTime)"
+    Check 'the stand-in for WoW was open until the run waited for it, and has ended by itself' ($wow.HasExited -and $wow.ExitCode -eq 0) "ended: $($wow.HasExited)"
     Check 'WoW open: it says so, waits, and installs once the game is closed, without a key' ($code -eq 0 -and $out -match 'World of Warcraft is running.*by itself.*click Yes' -and
         (Get-Content (Join-Path $root 'fake-installed.txt')) -eq 'KafkaTTS_v1.2.0' -and (Get-Content (Join-Path $root 'fake-wow.txt')) -eq 'False') "exit $code, WoW open while it installed: $(Get-Content (Join-Path $root 'fake-wow.txt'))`n$out"
 
