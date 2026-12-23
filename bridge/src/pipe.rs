@@ -1,52 +1,59 @@
-//! R2: the bridge's side of the TTS server's named pipe (`\\.\pipe\KafkaTTS`, served by the Rust
-//! supervisor with `Transport` pipe). The same HTTP/1.1 request and frames as on TCP, but the pipe
-//! stays open between runs, so a run costs no connection and no reader thread.
+//! R2: the bridge's side of the TTS server's named pipe (`\\.\pipe\KafkaTTS-<the user's SID>`, served
+//! by the Rust supervisor with `Transport` pipe). The same HTTP/1.1 request and frames as on TCP, but
+//! the pipe stays open between runs, so a run costs no connection and no reader thread.
 //!
 //! Safety rules: the pipe is opened at the identification level only (its server can never act as
 //! this process), and before a byte is sent the server process must run as this process's user
-//! (anyone may make a pipe by that name while the server's is not there). Port 41729 is open to
-//! every account on the PC, so once this process has met the server's pipe, or when `Transport`
-//! says pipe, a run never goes to the port instead: it goes to the fallback voice. Otherwise (the
-//! default setting) no pipe is even looked for, and a run goes over the port as before R2.
+//! (anyone may make a pipe by that name while the server's is not there). When there is no such pipe,
+//! or it does not open, a run goes over the port, as it must when the Python server had to step in
+//! for the Rust one; but port 41729 is there for every account on the PC, so only when the server
+//! behind it runs as this user too (`owner.rs`). Failing that it goes to the fallback voice. All this
+//! is for `Transport` pipe, and for a process that has met the server's pipe. Otherwise (the default
+//! setting) no pipe is even looked for, and a run goes over the port as before R2.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_BUSY,
-    ERROR_PIPE_NOT_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE, HLOCAL, LocalFree, WAIT_OBJECT_0, WIN32_ERROR,
-};
-use windows::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
-use windows::Win32::Security::{
-    EqualSid, GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY, TOKEN_USER,
-    TokenUser,
+    ERROR_PIPE_NOT_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE, WAIT_OBJECT_0, WIN32_ERROR,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_NONE, OPEN_EXISTING, ReadFile, SECURITY_IDENTIFICATION,
     SECURITY_SQOS_PRESENT, WriteFile,
 };
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
-use windows::Win32::System::Pipes::{GetNamedPipeServerProcessId, PeekNamedPipe, WaitNamedPipeW};
-use windows::Win32::System::Threading::{
-    CreateEventW, GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
-    WaitForSingleObject,
-};
+use windows::Win32::System::Pipes::{PeekNamedPipe, WaitNamedPipeW};
+use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows::core::{HSTRING, PCWSTR};
 
 use crate::client::{self, AudioSink, Chunk, Outcome, ServerConfig, Transport};
-use crate::log;
+use crate::{log, owner};
 
-/// What the process keeps between runs: the open pipe for each name, and the names whose server's
-/// pipe it has met (from then on, never the port).
+/// What the process keeps between runs: the open pipe for each name, the names whose server's pipe it
+/// has met, and those it last found no pipe for (the log says so once, not for every line).
 struct State {
     kept: Vec<(String, Conn)>,
     seen: Vec<String>,
+    missing: Vec<String>,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
     kept: Vec::new(),
     seen: Vec::new(),
+    missing: Vec::new(),
 });
+
+/// Where a run went, or is to go.
+#[derive(Debug, PartialEq)]
+pub enum Run {
+    /// Over the pipe, and this came of it.
+    Said(Outcome),
+    /// Over the port, as before R2: the default setting.
+    OverPort,
+    /// The TTS server's pipe is not to be had, and why: over the port if the server there is this user's.
+    NoPipe(String),
+}
 
 fn state() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -62,10 +69,10 @@ fn over_the_port(cfg: &ServerConfig) -> bool {
     cfg.transport == Transport::Http && !seen(&cfg.pipe)
 }
 
-/// Says `text` over the pipe. `None`: this run goes over the port, as before R2.
-pub fn speak(cfg: &ServerConfig, text: &str, rate: i32, sink: &mut dyn AudioSink) -> Option<Outcome> {
+/// Says `text` over the pipe, or says where else the run is to go.
+pub fn speak(cfg: &ServerConfig, text: &str, rate: i32, sink: &mut dyn AudioSink) -> Run {
     if over_the_port(cfg) {
-        return None;
+        return Run::OverPort;
     }
     let started = Instant::now();
     let request = client::request_with(cfg, text, rate, "keep-alive");
@@ -78,14 +85,14 @@ pub fn speak(cfg: &ServerConfig, text: &str, rate: i32, sink: &mut dyn AudioSink
             Some(conn) => conn,
             None => match open(cfg) {
                 Ok(conn) => conn,
-                Err(why) => return Some(Outcome::Unavailable(why)),
+                Err(why) => return Run::NoPipe(why),
             },
         };
         if let Err(e) = conn.write_all(&request, Duration::from_secs(2)) {
             if reused {
                 continue;
             }
-            return Some(Outcome::Unavailable(format!("request not sent over the pipe: {e}")));
+            return Run::Said(Outcome::Unavailable(format!("request not sent over the pipe: {e}")));
         }
         let mut replied = false;
         let mut ended_early = false;
@@ -106,16 +113,12 @@ pub fn speak(cfg: &ServerConfig, text: &str, rate: i32, sink: &mut dyn AudioSink
             put_kept(&cfg.pipe, conn);
         }
         // Otherwise the pipe closes here: after a skip, the server hears the hang-up and stops.
-        return Some(outcome);
+        return Run::Said(outcome);
     }
-    Some(Outcome::Unavailable("the pipe closed twice before a reply".into()))
+    Run::Said(Outcome::Unavailable("the pipe closed twice before a reply".into()))
 }
 
-/// Whether the server's pipe answers; `None` when the port is to be asked instead.
-///
-/// Whether the server is up decides only whether it is started; it sends no line. So without a
-/// live pipe the port is asked even when lines may not go to it: a server that serves only the port
-/// now (`Transport` set back to http) is not restarted over and over.
+/// Whether the server's pipe is there; `None` when runs go over the port and no pipe is looked for.
 pub fn reachable(cfg: &ServerConfig) -> Option<bool> {
     if over_the_port(cfg) {
         return None;
@@ -124,13 +127,7 @@ pub fn reachable(cfg: &ServerConfig) -> Option<bool> {
         put_kept(&cfg.pipe, conn);
         return Some(true);
     }
-    match open(cfg) {
-        Ok(_) => Some(true),
-        Err(_) => {
-            log::write("the TTS server's pipe is not there: lines go to the fallback voice until it is back");
-            None
-        }
-    }
+    Some(open(cfg).is_ok())
 }
 
 /// Takes this pipe's kept connection out of the state, if any.
@@ -148,32 +145,57 @@ fn put_kept(name: &str, conn: Conn) {
     }
 }
 
-/// Opens the server's pipe and checks its server's user. An error says why, for the log; a pipe
-/// that belongs to someone else is also noted once, for warm-up lines, which log no error.
+/// Opens the server's pipe and checks its server's user, or says why a run cannot go over it. The log
+/// says when the pipe is first met, and when it is first missed.
 fn open(cfg: &ServerConfig) -> Result<Conn, String> {
-    match Conn::open(&cfg.pipe, cfg.connect_timeout) {
+    let missed_before = state().missing.contains(&cfg.pipe);
+    let patience = if missed_before { PATIENCE_AFTER_A_MISS } else { PATIENCE };
+    let why = match Conn::open(&cfg.pipe, patience) {
         Ok(conn) => {
             let mut st = state();
-            if !st.seen.contains(&cfg.pipe) {
+            let missed = st.missing.iter().position(|n| *n == cfg.pipe);
+            if let Some(at) = missed {
+                st.missing.swap_remove(at);
+            }
+            let first = !st.seen.contains(&cfg.pipe);
+            if first {
                 st.seen.push(cfg.pipe.clone());
+            }
+            drop(st);
+            if first || missed.is_some() {
                 log::write(&format!("the TTS server's pipe {} is open: runs go over it", cfg.pipe));
             }
-            Ok(conn)
+            return Ok(conn);
         }
-        Err(Open::NotThere) => Err(format!("the TTS server's pipe {} is not there", cfg.pipe)),
-        Err(Open::NotOurs(why)) => {
-            static NOTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            if !NOTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                log::write(&format!("{} is not the TTS server's pipe ({why}): not used", cfg.pipe));
-            }
-            Err(format!("{} is not the TTS server's pipe: {why}", cfg.pipe))
-        }
-        Err(Open::Failed(why)) => Err(format!("cannot open {}: {why}", cfg.pipe)),
+        Err(Open::NotThere) => format!("the TTS server's pipe {} is not there", cfg.pipe),
+        Err(Open::NotServed) => format!("nobody serves the TTS server's pipe {}", cfg.pipe),
+        Err(Open::NotOurs(why)) => format!("{} is not the TTS server's pipe: {why}", cfg.pipe),
+        Err(Open::Failed(why)) => format!("cannot open the TTS server's pipe {} ({why})", cfg.pipe),
+    };
+    let mut st = state();
+    if !st.missing.contains(&cfg.pipe) {
+        st.missing.push(cfg.pipe.clone());
+        drop(st);
+        log::write(&format!(
+            "{why}: until it opens runs go over port {} if the server there is this user's",
+            cfg.port
+        ));
     }
+    Err(why)
 }
+
+/// How long a busy pipe is waited for. The server always keeps an instance free, but for the moment it
+/// takes to make the next one. So a pipe that stays busy is one whose server has gone while another
+/// program (a second WoW) still holds its end of it, which keeps the name there.
+const PATIENCE: Duration = Duration::from_millis(100);
+/// The same once the pipe has been missed, so that every line until it is back waits next to nothing,
+/// and the first one after a restart still gets in when the app is just being let in too.
+const PATIENCE_AFTER_A_MISS: Duration = Duration::from_millis(20);
 
 enum Open {
     NotThere,
+    /// Its name is there, but no instance took this client in time.
+    NotServed,
     NotOurs(String),
     Failed(String),
 }
@@ -197,8 +219,8 @@ struct Conn {
 unsafe impl Send for Conn {}
 
 impl Conn {
-    fn open(name: &str, timeout: Duration) -> Result<Conn, Open> {
-        let until = Instant::now() + timeout;
+    fn open(name: &str, patience: Duration) -> Result<Conn, Open> {
+        let until = Instant::now() + patience;
         let wide = HSTRING::from(name);
         let handle = loop {
             // SAFETY: opens the pipe for this process; the handle is owned by the Conn below.
@@ -219,7 +241,7 @@ impl Conn {
                 Err(e) if e.code() == ERROR_PIPE_BUSY.to_hresult() => {
                     let left = until.saturating_duration_since(Instant::now());
                     if left.is_zero() {
-                        return Err(Open::Failed("every instance stayed busy".into()));
+                        return Err(Open::NotServed);
                     }
                     // SAFETY: waits at most `left` for a free instance.
                     let _ = unsafe { WaitNamedPipeW(&wide, left.as_millis().max(1) as u32) };
@@ -246,7 +268,7 @@ impl Conn {
             buf: vec![0u8; 32 * 1024].into_boxed_slice(),
             pending: false,
         };
-        server_is_mine(handle).map_err(Open::NotOurs)?;
+        owner::pipe_is_mine(handle).map_err(Open::NotOurs)?;
         Ok(conn)
     }
 
@@ -351,91 +373,19 @@ impl Drop for Conn {
     }
 }
 
-/// A token's user, kept aligned.
-struct TokenUserBuf(Vec<u64>);
-
-impl TokenUserBuf {
-    fn of(process: HANDLE) -> Result<TokenUserBuf, String> {
-        let mut token = HANDLE::default();
-        // SAFETY: `token` receives a handle closed below.
-        unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) }.map_err(|e| e.message())?;
-        let mut need = 0u32;
-        // SAFETY: asks for the size, then fills a buffer of that size, 8-aligned.
-        unsafe {
-            let _ = GetTokenInformation(token, TokenUser, None, 0, &mut need);
-            let mut buf = vec![0u64; (need as usize).div_ceil(8).max(1)];
-            let filled = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr().cast()), need, &mut need);
-            let _ = CloseHandle(token);
-            filled.map(|()| TokenUserBuf(buf)).map_err(|e| e.message())
-        }
-    }
-
-    fn sid(&self) -> PSID {
-        // SAFETY: the buffer holds a TOKEN_USER that GetTokenInformation wrote.
-        unsafe { (*(self.0.as_ptr() as *const TOKEN_USER)).User.Sid }
-    }
-}
-
-/// Whether the pipe is this user's: the pipe object's owner must be this user (only its own creator
-/// could have made it so), and the process serving it must not run as anyone else (a server whose
-/// user cannot be read, such as an elevated one, is judged by the owner alone).
-fn server_is_mine(pipe: HANDLE) -> Result<(), String> {
-    // SAFETY: the pseudo handle of this process needs no closing.
-    let mine = TokenUserBuf::of(unsafe { GetCurrentProcess() }).map_err(|e| format!("cannot read this user ({e})"))?;
-    let mut owner = PSID::default();
-    let mut descriptor = PSECURITY_DESCRIPTOR::default();
-    // SAFETY: `owner` points into `descriptor`, a LocalAlloc'd block freed below; the process
-    // handle is closed below.
-    unsafe {
-        let status = GetSecurityInfo(
-            pipe,
-            SE_KERNEL_OBJECT,
-            OWNER_SECURITY_INFORMATION,
-            Some(&mut owner),
-            None,
-            None,
-            None,
-            Some(&mut descriptor),
-        );
-        if status.is_err() {
-            return Err(format!(
-                "cannot read the pipe's owner ({})",
-                status.to_hresult().message()
-            ));
-        }
-        let owned = EqualSid(owner, mine.sid()).is_ok();
-        let _ = LocalFree(Some(HLOCAL(descriptor.0)));
-        if !owned {
-            return Err("the pipe belongs to another user".into());
-        }
-        let mut pid = 0u32;
-        GetNamedPipeServerProcessId(pipe, &mut pid).map_err(|e| format!("no server process ({})", e.message()))?;
-        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return Ok(());
-        };
-        let theirs = TokenUserBuf::of(process);
-        let _ = CloseHandle(process);
-        match theirs {
-            Ok(theirs) => EqualSid(theirs.sid(), mine.sid()).map_err(|_| format!("process {pid} runs as another user")),
-            Err(_) => Ok(()),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use windows::Win32::Security::Authorization::{
-        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
     };
-    use windows::Win32::Security::SECURITY_ATTRIBUTES;
-    use windows::Win32::Storage::FileSystem::{FlushFileBuffers, PIPE_ACCESS_DUPLEX};
+    use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+    use windows::Win32::Storage::FileSystem::{FlushFileBuffers, PIPE_ACCESS_DUPLEX, PIPE_ACCESS_INBOUND};
     use windows::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
     };
-    use windows::core::PWSTR;
 
     struct VecSink {
         samples: Vec<i16>,
@@ -501,13 +451,11 @@ mod tests {
     unsafe impl Send for Attributes {}
 
     fn mine() -> Attributes {
-        // SAFETY: test-only calls; the strings and the descriptor are kept for the process's life.
+        let sid = owner::my_pipe_name().strip_prefix(client::PIPE_PREFIX).unwrap();
+        assert!(sid.starts_with("S-1-5-"), "{sid}");
+        let sddl = HSTRING::from(format!("O:{sid}D:P(A;;GA;;;{sid})"));
+        // SAFETY: test-only calls; the string and the descriptor are kept for the process's life.
         unsafe {
-            let me = TokenUserBuf::of(GetCurrentProcess()).unwrap();
-            let mut text = PWSTR::null();
-            ConvertSidToStringSidW(me.sid(), &mut text).unwrap();
-            let sid = text.to_string().unwrap();
-            let sddl = HSTRING::from(format!("O:{sid}D:P(A;;GA;;;{sid})"));
             let mut descriptor = PSECURITY_DESCRIPTOR::default();
             ConvertStringSecurityDescriptorToSecurityDescriptorW(&sddl, SDDL_REVISION_1, &mut descriptor, None)
                 .unwrap();
@@ -609,8 +557,11 @@ mod tests {
         let cfg = cfg(&name, Transport::Pipe);
         for _ in 0..3 {
             let mut out = sink();
-            let outcome = speak(&cfg, "hi", 0, &mut out).expect("over the pipe");
-            assert!(matches!(outcome, Outcome::Completed { samples: 4, .. }), "{outcome:?}");
+            let run = speak(&cfg, "hi", 0, &mut out);
+            assert!(
+                matches!(run, Run::Said(Outcome::Completed { samples: 4, .. })),
+                "{run:?}"
+            );
             assert_eq!(out.samples, vec![1, 2, 3, 4]);
         }
         assert_eq!(stub.requests.load(Ordering::SeqCst), 3);
@@ -625,9 +576,10 @@ mod tests {
         let name = name("default");
         let stub = stub(&name, reply(&[vec![1]]));
         let http = cfg(&name, Transport::Http);
-        assert!(speak(&http, "hi", 0, &mut sink()).is_none(), "over the port");
+        assert_eq!(speak(&http, "hi", 0, &mut sink()), Run::OverPort);
         assert_eq!(reachable(&http), None);
-        assert!(speak(&cfg(&name, Transport::Pipe), "hi", 0, &mut sink()).is_some());
+        let run = speak(&cfg(&name, Transport::Pipe), "hi", 0, &mut sink());
+        assert!(matches!(run, Run::Said(Outcome::Completed { .. })), "{run:?}");
         assert_eq!(
             stub.connections.load(Ordering::SeqCst),
             1,
@@ -636,46 +588,116 @@ mod tests {
     }
 
     #[test]
-    fn without_a_pipe_the_port_is_used_only_when_allowed() {
+    fn without_a_pipe_a_run_is_sent_on_with_the_reason() {
         let name = name("absent");
-        let mut out = sink();
-        assert!(speak(&cfg(&name, Transport::Http), "hi", 0, &mut out).is_none());
+        assert_eq!(speak(&cfg(&name, Transport::Http), "hi", 0, &mut sink()), Run::OverPort);
         let started = Instant::now();
-        let outcome = speak(&cfg(&name, Transport::Pipe), "hi", 0, &mut out);
+        let run = speak(&cfg(&name, Transport::Pipe), "hi", 0, &mut sink());
         assert!(
-            matches!(outcome, Some(Outcome::Unavailable(ref why)) if why.contains("not there")),
-            "{outcome:?}"
+            matches!(run, Run::NoPipe(ref why) if why.ends_with("is not there")),
+            "{run:?}"
         );
         assert!(started.elapsed() < Duration::from_millis(500));
-        // Whether to start the server is asked of the port then (no line goes to it)
-        assert_eq!(reachable(&cfg(&name, Transport::Pipe)), None);
+        assert_eq!(reachable(&cfg(&name, Transport::Pipe)), Some(false));
         assert_eq!(reachable(&cfg(&name, Transport::Http)), None);
     }
 
+    /// The server has gone, but another program still holds its end of the pipe: the name is there, and busy for good.
     #[test]
-    fn once_the_pipe_was_met_the_port_is_never_used() {
+    fn a_pipe_nobody_serves_any_more_holds_no_line_up() {
+        let name = name("dead");
+        let attributes = mine();
+        // One instance, taken by another client, and no server to make the next
+        // SAFETY: a plain instance of the test pipe and a client's end of it; both live as long as the test process.
+        let _ends = unsafe {
+            let server = CreateNamedPipeW(
+                &HSTRING::from(&name),
+                PIPE_ACCESS_DUPLEX,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                1,
+                4096,
+                4096,
+                0,
+                Some(&attributes.0),
+            );
+            (
+                server,
+                Conn::open(&name, PATIENCE)
+                    .map_err(|_| "the first client gets in")
+                    .unwrap(),
+            )
+        };
+        let cfg = ServerConfig {
+            // Not what a busy pipe is waited for
+            connect_timeout: Duration::from_secs(60),
+            ..cfg(&name, Transport::Pipe)
+        };
+        let line = || {
+            let started = Instant::now();
+            let run = speak(&cfg, "hi", 0, &mut sink());
+            assert!(
+                matches!(run, Run::NoPipe(ref why) if why.starts_with("nobody serves")),
+                "{run:?}"
+            );
+            started.elapsed()
+        };
+        let first = line();
+        assert!(first < Duration::from_secs(5), "{first:?}");
+        // The lines after it wait less than that one: many together, as a busy PC may hold a single one up
+        let next: Duration = (0..20).map(|_| line()).sum();
+        assert!(next < 20 * PATIENCE, "{next:?}, after a first one of {first:?}");
+    }
+
+    /// Something holds the server's name and lets nobody in, so the Rust server could not start and the Python one
+    /// stepped in: its port has the run, not the fallback voice.
+    #[test]
+    fn a_pipe_that_does_not_open_sends_a_run_on_too() {
+        let name = name("shut");
+        // SAFETY: an instance that only takes what a client writes, so that opening it to read is refused; it lives as
+        // long as the test process.
+        let shut = unsafe {
+            CreateNamedPipeW(
+                &HSTRING::from(&name),
+                PIPE_ACCESS_INBOUND,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                1,
+                4096,
+                4096,
+                0,
+                None,
+            )
+        };
+        assert!(!shut.is_invalid());
+        let cfg = cfg(&name, Transport::Pipe);
+        let run = speak(&cfg, "hi", 0, &mut sink());
+        assert!(
+            matches!(run, Run::NoPipe(ref why) if why.starts_with("cannot open")),
+            "{run:?}"
+        );
+        assert_eq!(reachable(&cfg), Some(false));
+    }
+
+    #[test]
+    fn once_the_pipe_was_met_it_is_looked_for_first() {
         let name = name("met");
         let stub = stub(&name, reply(&[vec![5]]));
         assert!(!seen(&name));
-        assert!(speak(&cfg(&name, Transport::Pipe), "hi", 0, &mut sink()).is_some());
+        speak(&cfg(&name, Transport::Pipe), "hi", 0, &mut sink());
         assert!(seen(&name));
         // Set back to http while the program runs: its runs stay on the pipe it has met.
         let http = cfg(&name, Transport::Http);
-        assert!(speak(&http, "hi", 0, &mut sink()).is_some());
+        let run = speak(&http, "hi", 0, &mut sink());
+        assert!(matches!(run, Run::Said(Outcome::Completed { .. })), "{run:?}");
         assert_eq!(stub.requests.load(Ordering::SeqCst), 2);
-        // Should that pipe go (the stand-in's cannot, so the kept one is dropped and the name taken
-        // to be met with no server behind it), a run goes to the fallback voice, not the port.
+        // Should that pipe go (the stand-in's cannot, so a name with no server behind it is taken to be met), a
+        // run is not simply let onto the port, as by default: the server there must be this user's.
         let gone = ServerConfig {
             pipe: format!("{name}-gone"),
             ..http
         };
         state().seen.push(gone.pipe.clone());
-        let outcome = speak(&gone, "hi", 0, &mut sink());
-        assert!(
-            matches!(outcome, Some(Outcome::Unavailable(ref why)) if why.contains("not there")),
-            "{outcome:?}"
-        );
-        assert_eq!(reachable(&gone), None);
+        assert!(matches!(speak(&gone, "hi", 0, &mut sink()), Run::NoPipe(_)));
+        assert_eq!(reachable(&gone), Some(false));
     }
 
     #[test]
@@ -685,10 +707,10 @@ mod tests {
         let cfg = cfg(&name, Transport::Pipe);
         for _ in 0..3 {
             let mut out = sink();
-            let outcome = speak(&cfg, "hi", 0, &mut out);
+            let run = speak(&cfg, "hi", 0, &mut out);
             assert!(
-                matches!(outcome, Some(Outcome::Completed { samples: 2, .. })),
-                "{outcome:?}"
+                matches!(run, Run::Said(Outcome::Completed { samples: 2, .. })),
+                "{run:?}"
             );
         }
         assert_eq!(stub.requests.load(Ordering::SeqCst), 3);
@@ -709,7 +731,7 @@ mod tests {
             samples: Vec::new(),
             abort_after: Some(150),
         };
-        assert_eq!(speak(&cfg, "hi", 0, &mut out), Some(Outcome::Aborted));
+        assert_eq!(speak(&cfg, "hi", 0, &mut out), Run::Said(Outcome::Aborted));
         assert!(
             !state().kept.iter().any(|(n, _)| *n == name),
             "a skipped run closes its pipe"
@@ -717,7 +739,7 @@ mod tests {
         let mut out = sink();
         assert!(matches!(
             speak(&cfg, "hi", 0, &mut out),
-            Some(Outcome::Completed { .. })
+            Run::Said(Outcome::Completed { .. })
         ));
         assert_eq!(stub.connections.load(Ordering::SeqCst), 2);
     }
@@ -744,7 +766,7 @@ mod tests {
         for _ in 0..RUNS {
             assert!(matches!(
                 speak(&pipe_cfg, "hi", 0, &mut sink()),
-                Some(Outcome::Completed { .. })
+                Run::Said(Outcome::Completed { .. })
             ));
         }
         let pipe = started.elapsed() / RUNS;

@@ -36,6 +36,25 @@ def app_quit_requested(state_dir: Path) -> bool:
         return False
 
 
+def die_on_crash() -> None:
+    """A native crash (a CUDA or driver DLL, onnxruntime) ends the process at once, so that whoever waits for it sees
+    it end and starts a fresh one: Windows Error Reporting would otherwise keep it alive behind a "Python has stopped
+    working" box that a fullscreen game hides, a server still holding its port. Where it crashed goes to stderr,
+    which is the process's console file."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            sem_failcriticalerrors, sem_nogpfaulterrorbox = 0x0001, 0x0002
+            ctypes.windll.kernel32.SetErrorMode(sem_failcriticalerrors | sem_nogpfaulterrorbox)
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        import faulthandler
+        faulthandler.enable(file=sys.stderr)
+    except Exception:  # noqa: BLE001 - a stream without a file descriptor
+        pass
+
+
 def _same_path(a: str, b: str) -> bool:
     return ntpath.normcase(ntpath.normpath(a)) == ntpath.normcase(ntpath.normpath(b))
 
