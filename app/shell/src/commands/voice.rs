@@ -76,7 +76,7 @@ pub struct SavedName {
 #[tauri::command(async)]
 fn set_player_name(name: String) -> Result<SavedName, String> {
     let name = health::clean_player_name(&name);
-    save_player_name(&name).map_err(|e| format!("the name was not saved: {e}"))?;
+    save_player_name(&name).map_err(|e| e.to_string())?;
     Ok(SavedName { name })
 }
 
@@ -163,7 +163,7 @@ fn open_guide(host: State<'_, HostState>) -> Result<(), String> {
     let guide = tools::kit_file_candidates(&host.install_dir, "tutorial.html")
         .into_iter()
         .find(|p| p.is_file())
-        .ok_or("the Setup Guide (tutorial.html) is not in the install folder")?;
+        .ok_or("The Setup Guide (tutorial.html) is missing: install Koaxia TTS again")?;
     super::app::open_in_browser(&guide.to_string_lossy()).map_err(|e| format!("the browser did not open: {e}"))
 }
 

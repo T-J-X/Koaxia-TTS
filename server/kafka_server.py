@@ -1,4 +1,4 @@
-"""Kafka TTS server: keeps the fine-tuned Qwen3-TTS model on the GPU and streams speech to the
+"""The TTS server of Koaxia TTS: keeps the voice model on the GPU and streams speech to the
 Windows SAPI voice (bridge/) over 127.0.0.1.
 
     python kafka_server.py --checkpoint Qwen/Qwen3-TTS-12Hz-1.7B-Base --ref-audio refs/kafka_ref_clean.wav --ref-text refs/kafka_ref_clean.txt
@@ -10,8 +10,9 @@ With --piper this process owns the port and speaks with the Piper voice on the C
 in a child process that it starts again when it stops (kafkatts/supervisor.py). Without it, this
 process is the Qwen3-TTS server itself, as the child process is.
 
-The installer runs it at logon with the paths it found (install/install.ps1); its log goes to
-%LOCALAPPDATA%\\KafkaTTS\\server.log unless --log says otherwise (the Qwen3-TTS child's to qwen.log).
+Koaxia TTS starts it when the app opens (at logon, hidden in the tray) with the paths the installer found
+(install/install.ps1); its log goes to %LOCALAPPDATA%\\KafkaTTS\\server.log unless --log says otherwise
+(the Qwen3-TTS child's to qwen.log).
 """
 
 from __future__ import annotations
@@ -308,7 +309,8 @@ def listen_error(log: logging.Logger, args: argparse.Namespace, exc: OSError) ->
     code = getattr(exc, "winerror", None)
     if code == 10013:
         why = ("Windows has reserved the port (Hyper-V, WSL or Docker): see netsh interface ipv4 show "
-               "excludedportrange protocol=tcp, and reinstall with another -Port")
+               "excludedportrange protocol=tcp, and install again with another port "
+               "(install\\Install.cmd -Port 41730 in the kit)")
     else:
         why = "is the server already running?"
     log.error("cannot listen on %s:%d (%s): %s", args.host, args.port, exc, why)

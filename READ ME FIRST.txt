@@ -211,3 +211,4 @@ bar):
    bridge.log   what WoW asked for (times are UTC)
    app.log      Koaxia TTS itself
    start.log    when a line from WoW started the TTS server
+The installer's own log is C:\ProgramData\KafkaTTS\install-live.log.

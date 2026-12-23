@@ -2,7 +2,7 @@
 //! Quit, and the server it starts and keeps running. A port of the `APP:BEGIN..APP:END` block of
 //! `install/helper-ui.ps1` and the server functions of `install/common.ps1`.
 //!
-//! True Kafka TTS is one app, like any tray app: X (and Alt+F4) hides the window to the tray; the tray icon
+//! Koaxia TTS is one app, like any tray app: X (and Alt+F4) hides the window to the tray; the tray icon
 //! opens it (click) or its menu (right-click); Quit in that menu ends the app and stops the server it
 //! started (the supervisor with its Piper backup, and the model worker), leaving `app-quit.flag` so that
 //! nothing starts the voice again until the app is opened. Opening the app starts the server when it is not
@@ -495,7 +495,7 @@ pub fn setup<R: Runtime>(
             log(&format!("the quit flag could not be removed: {e}"));
         }
         let where_ = if life.minimized_start { " in the tray" } else { "" };
-        log(&format!("True Kafka TTS opened{where_} (pid {})", std::process::id()));
+        log(&format!("Koaxia TTS opened{where_} (pid {})", std::process::id()));
     }
     start_poll(&handle);
     rest::start(&handle);

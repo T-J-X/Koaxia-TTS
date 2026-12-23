@@ -24,7 +24,7 @@ Hear her first: [a dungeon run](outputs/kafka_voice_lines/Kafka_03_dungeon_run.w
 
 1. Install the addon from [CurseForge](https://www.curseforge.com/wow/addons/spoken-players-chat-tts). If you also want its [Voicepack](https://spokenplayers.sahnet.ee), with voices for the other races, install that now too. If you install or update the Voicepack later, install Koaxia TTS again afterwards, because the Voicepack puts its own Kafka voice back.
 2. Close World of Warcraft.
-3. Click Start, type **Windows PowerShell** and press Enter (not *PowerShell 7*, if you have it). Paste this line and press Enter:
+3. Click Start, type **PowerShell** and press Enter. Paste this line and press Enter:
 
    ```powershell
    irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex

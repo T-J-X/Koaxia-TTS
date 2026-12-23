@@ -196,7 +196,7 @@
     "id": "luxtts",
     "name": "LuxTTS Turbo",
     "badge": "ULTRA FAST",
-    "tagline": "Instant 4-step Kafka (~300 ms, tiny VRAM, zero WoW stutter).",
+    "tagline": "The fastest Kafka (~300 ms), and the kindest to WoW on small cards.",
     "repo": "YatharthS/LuxTTS",
     "backend": "luxtts",
     "size_gb": 0.6,

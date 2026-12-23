@@ -61,7 +61,7 @@ pub fn set_quit_flag(data_dir: &Path, stamp: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(data_dir)?;
     std::fs::write(
         quit_flag(data_dir),
-        format!("True Kafka TTS was quit at {stamp}; {QUIT_FLAG_TEXT}\r\n"),
+        format!("Koaxia TTS was quit at {stamp}; {QUIT_FLAG_TEXT}\r\n"),
     )
 }
 
@@ -180,7 +180,7 @@ mod tests {
         set_quit_flag(&dir, "2026-12-11 10:00:00").unwrap();
         assert!(quit_flag(&dir).is_file());
         let text = std::fs::read_to_string(quit_flag(&dir)).unwrap();
-        assert!(text.starts_with("True Kafka TTS was quit at 2026-12-11 10:00:00;") && text.ends_with("\r\n"));
+        assert!(text.starts_with("Koaxia TTS was quit at 2026-12-11 10:00:00;") && text.ends_with("\r\n"));
         clear_quit_flag(&dir).unwrap();
         assert!(!quit_flag(&dir).exists());
         std::fs::write(dir.join(RESTARTS_FILE), "x").unwrap();

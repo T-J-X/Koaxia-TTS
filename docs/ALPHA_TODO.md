@@ -1,7 +1,7 @@
 # Koaxia TTS: what is left (Alpha)
 
-As of 2026-12-23, with everything for Alpha 0.13.5 in the phase branch. The owner's dated decisions in
-`PHASE2_DECISIONS.md` win over this file.
+As of 2026-12-23, after Alpha 0.13.5 (published that day). The owner's dated decisions in `PHASE2_DECISIONS.md` win
+over this file.
 
 ## Start here
 
@@ -23,20 +23,18 @@ As of 2026-12-23, with everything for Alpha 0.13.5 in the phase branch. The owne
     (administrator). Both take `-Engine ps` or `-Engine rust`.
   - `bridge\tests\sapi_smoke.ps1 -Dll <kafka_sapi.dll>`: Windows speaking through the voice (administrator).
 
-## 1. Alpha 0.13.5: what is in it
+## 1. The next build: what is in it so far
 
-- **A new bridge** (#94): the first new `kafka_sapi.dll` since the 0.12 kits. CI now checks that the file in the kit
-  was built from the source beside it.
-- **An installer that keeps what is the player's** (#97): voice engines added by hand in `server\engines` (kits 0.13.0
-  to 0.13.4 deleted them) and the Voicepack's own Kafka (kits 0.12.3 to 0.13.4 could lose her). It no longer waits for
-  ever when WoW is open.
-- **The finished look** (#95): the stage, the tabs, the update card, the Setup Guide and the app's icon. No light passes
-  over anything any more.
-- **Edit lexicon can save** (#98): Notepad starts as administrator, after Windows asks.
-- **The documents** (#96).
+- **The Rust server and the pipe never leave a player without a voice** (#99): when the Rust server cannot run, the
+  Python one steps in. Both stay switched off by default.
+- **Only administrators decide what the installer runs as administrator** (#101). For players: the one-line installer
+  works from PowerShell 7 too, the voice test at the end of an install runs as the player, and the installer's log is
+  `C:\ProgramData\KafkaTTS\install-live.log`.
+- **What the tools and the app say is true**: Kafka Doctor, the voice test, Simulate WoW, the server's errors and the
+  app's advice.
 
-The three settings below stay at their defaults in it. The owner said on 23 December to publish it as soon as it is
-ready, for this release only. Ready means that every check is green on the exact commit released.
+It needs the owner's OK for that release, and every check green on the exact commit released. What Alpha 0.13.5 brought
+is in this file's history (9aef6a2) and in the pull requests #94 to #98.
 
 ## 2. Next: the full Rust build
 
@@ -65,12 +63,10 @@ app only after those numbers and the owner's go. Until then `SOVITS_V2PRO.md` is
 
 ## 4. Smaller things
 
-- About 60 sentences in the server, the helper scripts and the app are wrong or hard to follow: one PR after 0.13.5.
 - Uninstall removes voice engines added by hand, with the rest of the install folder.
-- Pipe mode: Kafka Doctor cannot wake a resting model through it and calls that a fault (fixed in #101). With two
-  accounts signed in, one on `pipe` and one on `http`, the second gets the backup voice. A server that runs without the
-  port, because another account has it, is not seen by Kafka Doctor and Test Kafka Voice. A Python server started as
-  administrator is not used over the port.
+- Pipe mode: with two accounts signed in, one on `pipe` and one on `http`, the second gets the backup voice. A server
+  that runs without the port, because another account has it, is not seen by Kafka Doctor and Test Kafka Voice. A Python
+  server started as administrator is not used over the port.
 - LuxTTS on ONNX (`R4_LUXTTS_ONNX.md`) is built and tested, but nothing in the app uses it yet.
 - Ideas with a plan and no date: a faster reload from RAM (`RUST_PLAN.md` section 6), and suggesting LuxTTS when the
   graphics card cannot keep up with Qwen3-TTS (section 4).
@@ -132,6 +128,12 @@ what they find goes into the next one.
 - [ ] 14. After five minutes in the tray the window opens within about a second. After five minutes minimised it comes
   back from the taskbar.
 - [ ] 15. With LuxTTS, a line with commas starts sooner and never stops in the middle of a sentence.
+
+**With the next build**
+
+- [ ] The end of the install says that Kafka spoke the test line: the test now runs as the player.
+- [ ] A resting voice (ten quiet minutes, or Free VRAM now) is normal everywhere: Test Kafka Voice says that Piper says
+  the line, and Simulate WoW does not call it a failure.
 
 **Once, when it suits**
 

@@ -3148,7 +3148,7 @@ function Init-CompanionLogs {
             @{ Tag = 'server'; File = 'server.log' },
             @{ Tag = 'qwen';   File = 'qwen.log' },
             @{ Tag = 'bridge'; File = 'bridge.log' },
-            @{ Tag = 'tray';   File = 'tray.log' }
+            @{ Tag = 'app';    File = 'app.log' }
         )) {
             $p = Join-Path $dir $entry.File
             $off = if (Test-Path -LiteralPath $p) { (Get-Item -LiteralPath $p).Length } else { [int64]0 }
@@ -3482,7 +3482,7 @@ function Apply-PreviewPanel([string]$panelName) {
             '  STEP 05/07 | Registered 64-bit SAPI voice "Spoken Players Kafka"'
             '[server] Qwen3-TTS 1.7B warm on cuda:0 (2.1x realtime)'
             '[qwen]   CUDA graph capture complete (24 kHz streaming ready)'
-            '[tray]   Kafka tray icon active (green ring, quiet mode)'
+            '[app]    Koaxia TTS started, hidden by the clock'
             '[bridge] Spoken Players Kafka test line delivered via 127.0.0.1:41729 (qwen)'
             '  STEP 07/07 | Live voice test passed: Kafka spoke cleanly.'
         ) | ForEach-Object { Add-ConsoleLine $_ $false }

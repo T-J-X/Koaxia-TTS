@@ -324,7 +324,7 @@ try {
     Write-Host ("measure: the server answered {0:N1} s after the app started" -f ((Get-Date) - $started).TotalSeconds)
     Assert-True (-not (Test-Path -LiteralPath $flag)) 'opening the app clears the quit flag'
     $log = Read-Log
-    Assert-True ($log -match 'True Kafka TTS opened in the tray') 'app.log: opened in the tray'
+    Assert-True ($log -match 'Koaxia TTS opened in the tray') 'app.log: opened in the tray'
     Assert-True ($log -match 'starting the server \(the app opened\): direct') 'app.log: the server started directly'
     Assert-True ($s.prefix -eq $venv) "the server runs as the venv (sys.prefix $($s.prefix))"
     Write-Host "stub: $($s | ConvertTo-Json -Compress)"
@@ -520,9 +520,9 @@ try {
     $own = Start-Process -FilePath $venvPythonw -ArgumentList @("`"$stub`"", '--port', "$port", '--info', "`"$info`"") -WorkingDirectory $here -PassThru
     $s = Wait-Stub
     $starts = ([regex]::Matches((Read-Log), 'starting the server')).Count
-    $opens = ([regex]::Matches((Read-Log), 'True Kafka TTS opened')).Count
+    $opens = ([regex]::Matches((Read-Log), 'Koaxia TTS opened')).Count
     $a = Start-App
-    Wait-Until { ([regex]::Matches((Read-Log), 'True Kafka TTS opened')).Count -gt $opens } 30 'the app opened'
+    Wait-Until { ([regex]::Matches((Read-Log), 'Koaxia TTS opened')).Count -gt $opens } 30 'the app opened'
     Start-Sleep -Seconds 8
     Assert-True (([regex]::Matches((Read-Log), 'starting the server')).Count -eq $starts) 'a running server is not started again (adopted)'
     # At rest with an adopted server: the window closes after its time in the tray, the app (and its tray

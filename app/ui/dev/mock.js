@@ -100,7 +100,7 @@ const WOW_FOUND = {
 
 // The Health tab (C4): the six checks as core's evaluate() words them, passing on a healthy PC; each state
 // breaks some, so every look of a row is in the shots.
-const AGAIN = "run 'Install Kafka' from the kit again: it signs and registers the voice again";
+const AGAIN = 'install Koaxia TTS again (the Setup Guide has the line to paste): it signs and registers the voice again';
 const THUMB = '3F9A1C27B04E58D6A2C19E7F40B35D8C6E21A09B';
 function voiceChecks(broken) {
   const name = registry.voiceName;

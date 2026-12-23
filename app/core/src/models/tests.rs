@@ -357,14 +357,17 @@ fn a_card_switch_says_what_went_wrong() {
     ));
     assert!(ok.ok && ok.note.is_none() && ok.panel.is_some());
     let off = model_switched(&Answer::no_answer("connection refused"));
-    assert_eq!(off.note.unwrap().text, "TTS server offline - click Start above first");
+    assert_eq!(
+        off.note.unwrap().text,
+        "TTS server offline - click Start at the bottom left first"
+    );
     let busy = model_switched(&Answer::reply(
         409,
         json!({"ok": false, "error": "another download is running"}),
     ));
     assert_eq!(
         busy.note.unwrap().text,
-        "Could not switch: another download is running. Try again in a moment; if it keeps failing, press Restart above."
+        "Could not switch: another download is running. Try again in a moment; if it keeps failing, press Restart at the bottom left."
     );
     let gone = model_removed(&Answer::reply(
         400,
@@ -429,7 +432,10 @@ fn stability_change_says_how_it_went() {
     let r = stability_set(&Answer::no_answer("timed out"), Some(&prev));
     assert_eq!(
         r.line,
-        Line::new("The TTS server did not answer. Click Start above first.", Tone::Bad)
+        Line::new(
+            "The TTS server did not answer. Click Start at the bottom left first.",
+            Tone::Bad
+        )
     );
     assert_eq!(r.view, voice_settings_offline(), "no chip lights from an old reading");
     let r = stability_set(&Answer::reply(500, json!({"error": "boom"})), Some(&prev));
@@ -444,7 +450,7 @@ fn stability_change_says_how_it_went() {
     );
     assert_eq!(
         r.line.text,
-        "Not saved: unknown consistency preset. Try again in a moment; if it keeps failing, press Restart above."
+        "Not saved: unknown consistency preset. Try again in a moment; if it keeps failing, press Restart at the bottom left."
     );
 }
 
@@ -476,7 +482,7 @@ fn idle_and_free_vram_say_how_it_went() {
     );
     assert_eq!(
         vram_freed(&Answer::reply(500, json!({"error": "boom"}))).text,
-        "Could not free VRAM: boom. Try again in a moment; if it keeps failing, press Restart above."
+        "Could not free VRAM: boom. Try again in a moment; if it keeps failing, press Restart at the bottom left."
     );
     assert_eq!(idle_chip(10.0), Some(10));
     assert_eq!(idle_chip(7.0), None);
@@ -507,7 +513,7 @@ fn a_failed_search_says_why() {
     assert_eq!(
         off.failed.unwrap(),
         Line::new(
-            "The TTS server did not answer. Click Start above first, then search again.",
+            "The TTS server did not answer. Click Start at the bottom left first, then search again.",
             Tone::Bad
         )
     );
@@ -649,7 +655,10 @@ fn a_download_that_cannot_start_says_why() {
     );
     assert_eq!(
         status(&mut hf, Answer::no_answer("x")),
-        Line::new("The TTS server did not answer. Click Start above first.", Tone::Bad)
+        Line::new(
+            "The TTS server did not answer. Click Start at the bottom left first.",
+            Tone::Bad
+        )
     );
     assert_eq!(
         status(
@@ -675,7 +684,7 @@ fn use_says_what_happens_next() {
     assert_eq!(hf_used(&Answer::no_answer("x")).tone, Tone::Bad);
     assert_eq!(
         hf_used(&Answer::reply(400, json!({"ok": false, "error": "not downloaded"}))).text,
-        "Could not switch: not downloaded. Try again in a moment; if it keeps failing, press Restart above."
+        "Could not switch: not downloaded. Try again in a moment; if it keeps failing, press Restart at the bottom left."
     );
     assert_eq!(active_id(Some(&json!({"model_id": "luxtts"}))), "luxtts");
     assert_eq!(active_id(None), "");

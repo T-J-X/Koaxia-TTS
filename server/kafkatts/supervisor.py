@@ -457,7 +457,7 @@ class Worker:
                 else:
                     wait = RESTART_AGAIN_S
                 why = (self.snapshot or {}).get("error") or self.last_cause
-                self.last_error = (f"{why}; " if why else "") + f"the Qwen3-TTS process stopped (exit code {code})"
+                self.last_error = (f"{why}; " if why else "") + f"the voice model's process stopped (exit code {code})"
                 log.warning("%s after %.0f s: starting it again in %.0f s", self.last_error, lived, wait)
                 self.proc, self.snapshot = None, None
                 self.next_start = now + wait
