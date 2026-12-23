@@ -219,7 +219,7 @@ function openLog(on) {
   if (on === !$('log-box').hidden) return;
   show('log-box', on);
   $('show-log').setAttribute('aria-expanded', String(on));
-  text('show-log', on ? 'Hide log' : 'Show log');
+  text('log-word', on ? 'Hide log' : 'Show log');
   document.body.classList.toggle('has-log', on);
   $('log').textContent = '';
   readLog();

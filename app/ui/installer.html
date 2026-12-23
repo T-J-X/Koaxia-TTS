@@ -36,7 +36,10 @@
     <h1 class="setup-title" id="title" tabindex="-1">Koaxia TTS</h1>
     <!-- What the screen says, read out once as it changes. -->
     <div class="setup-said" id="said" role="status" aria-live="polite">
-      <p class="setup-line" id="line"></p>
+      <div class="setup-lead">
+        <img class="setup-face" src="assets/kafka_avatar.png" alt="" width="28" height="28">
+        <p class="setup-line" id="line"></p>
+      </div>
       <p class="setup-more" id="more"></p>
       <ul class="setup-notes" id="notes"></ul>
     </div>
@@ -76,7 +79,7 @@
       <button type="button" class="btn btn-primary" id="retry"><span>Try again</span></button>
       <button type="button" class="btn btn-ghost" id="cancel"><span>Cancel</span></button>
       <button type="button" class="btn btn-ghost" id="finish"><span>Finish</span></button>
-      <button type="button" class="btn btn-quiet" id="show-log" aria-expanded="false" aria-controls="log-box">Show log</button>
+      <button type="button" class="btn btn-quiet" id="show-log" aria-expanded="false" aria-controls="log-box"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3,1 L7,5 L3,9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><span id="log-word">Show log</span></button>
     </div>
 
     <section class="log-box" id="log-box" aria-label="The installer's log" hidden>
