@@ -11,9 +11,10 @@
   lexicon, the quit flag and the restarts record. Then the steps install.ps1 runs for the app (the same common.ps1
   functions: Remove-EarlierKits, Install-AppExe, Register-ServerTask, New-AppShortcut, Register-StudioTrayTask).
   Checked: exactly one app process, two tasks with the new definitions and no 5-minute trigger, the old
-  shortcuts gone and the new one pointing at the exe with the app's id, the models and the player's settings in
-  place, the old code gone; a second reinstall (0.13 over 0.13) closes the app through its exit event and keeps
-  the venv; uninstall.ps1 removes the exe, its shortcut and both tasks. Exits 1 on any failure.
+  shortcuts gone and the new one pointing at the exe with the app's id, the models, the voice engines added by hand
+  and the player's settings in place, the old code gone; a second reinstall (0.13 over 0.13) closes the app through
+  its exit event and keeps the venv; the voicepack's own Kafka voice is kept through three installs and put back by
+  uninstall.ps1, which removes the exe, its shortcut and both tasks. Exits 1 on any failure.
 
   -Engine rust runs the same checks against the installer in the exe (R3): every common.ps1 function the checks
   call is replaced by the test build's `--install-step` of the Rust function that ports it (-StepExe, built with
@@ -38,6 +39,10 @@ function Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
 }
 
 . (Join-Path $install 'common.ps1')
+
+# The voice engines added by hand (server\engines) stay. install.ps1's side of it; $true for both once the Rust
+# installer does the same.
+$keepsEngines = $Engine -eq 'ps'
 
 if ($Engine -eq 'rust') {
     if (-not $StepExe) { throw '-Engine rust needs -StepExe (the test build, with the test-hooks feature)' }
@@ -104,6 +109,9 @@ $savedName = Get-RegValue $hkcu 'PlayerName'
 $tokenKey = 'KafkaTTS_ReinstallTest'
 $token = "$VoicesTokens\$tokenKey"
 $classKey = "HKLM:\SOFTWARE\Classes\CLSID\$Clsid"
+$otherClsid = '{0c4a3a5e-52a1-4b1e-9d1c-6f7a5e1b2c30}'   # a stand-in for the voicepack's engine
+$otherClassKey = "HKLM:\SOFTWARE\Classes\CLSID\$otherClsid"
+$testKeys = 'HKCU:\SOFTWARE\KafkaTTS_ReinstallTest'
 
 function Get-Ours {
     # Every process this test started or the app started, by its folder (a test may end only its own)
@@ -139,6 +147,33 @@ function Wait-Until([scriptblock]$Condition, [int]$Seconds) {
 function Write-Stub([string]$Path, [string]$Text) {
     New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
     [IO.File]::WriteAllText($Path, $Text)
+}
+function Get-TreeText([string]$Folder) {
+    # Every file in $Folder with its hash and every link by its name (never looked behind), as one text to compare
+    $lines = @()
+    $todo = New-Object Collections.Generic.Stack[string]
+    if (Test-Path -LiteralPath $Folder) { $todo.Push($Folder) }
+    while ($todo.Count) {
+        foreach ($entry in [IO.Directory]::GetFileSystemEntries($todo.Pop())) {
+            $attr = [IO.File]::GetAttributes($entry)
+            $name = $entry.Substring($Folder.Length)
+            if ($attr -band [IO.FileAttributes]::ReparsePoint) { $lines += "link $name" }
+            elseif ($attr -band [IO.FileAttributes]::Directory) { $todo.Push($entry) }
+            else { $lines += "file $name $((Get-FileHash -LiteralPath $entry).Hash)" }
+        }
+    }
+    return (($lines | Sort-Object) -join "`n")
+}
+function Write-Engine([string]$InstallFolder, [string]$Name) {
+    # A voice engine as docs/ADD_AN_ENGINE.md has the player add one: engine.json, code, a lexicon, packages, weights
+    $at = Join-Path $InstallFolder "server\engines\$Name"
+    Write-Stub (Join-Path $at 'engine.json') "{`"id`": `"$Name`", `"name`": `"$Name`", `"module`": `"backend`", `"class`": `"B`", `"enabled`": true}"
+    Write-Stub (Join-Path $at 'backend.py') "# $Name"
+    Write-Stub (Join-Path $at 'lexicon.txt') "breakroom = break room`n"
+    Write-Stub (Join-Path $at 'deps\pkg\__init__.py') '# a package'
+    Write-Stub (Join-Path $at 'deps\pkg\__pycache__\pkg.pyc') 'compiled'
+    Write-Stub (Join-Path $at 'weights\voice.ckpt') "weights of $Name"
+    return $at
 }
 function New-Venv([string]$Kit) {
     $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
@@ -184,6 +219,17 @@ try {
         New-Item -ItemType Directory -Force -Path (Split-Path (Join-Path $dir $m)) | Out-Null
         [IO.File]::WriteAllBytes((Join-Path $dir $m), $bytes)
         $models[$m] = (Get-FileHash -LiteralPath (Join-Path $dir $m)).Hash
+    }
+    # Voice engines the player added: one whose model is a link to elsewhere, a copy of the kit's example they changed,
+    # and one that is itself a link
+    if ($keepsEngines) {
+        $added = Write-Engine $dir 'sovits'
+        New-Item -ItemType Junction -Path (Join-Path $added 'model') -Target (Join-Path $root 'outside') | Out-Null
+        [void](Write-Engine $dir 'tone')
+        New-Item -ItemType Junction -Path (Join-Path $dir 'server\engines\linked') -Target (Join-Path $root 'outside') | Out-Null
+        $enginesBefore = Get-TreeText (Join-Path $dir 'server\engines')
+        Check 'setup: three voice engines added by hand, with two links' (@($enginesBefore -split "`n" | Where-Object { $_ -like 'link *' }).Count -eq 2 -and
+            @($enginesBefore -split "`n").Count -eq 14) $enginesBefore
     }
     $downloaded = Join-Path $data 'models\reinstall-test--engine\weights.bin'
     Write-Stub $downloaded 'a model the Models tab downloaded'
@@ -256,7 +302,13 @@ try {
     Check 'a junction inside the old code is removed as a link: what it points at stays' (Test-Path -LiteralPath $outsideFile)
     Check "a folder that only shares a name with the kit's is left alone" (Test-Path -LiteralPath (Join-Path $dir 'notkit\server\keep.txt'))
     $serverLeft = @(Get-ChildItem -LiteralPath (Join-Path $dir 'server') -Force | ForEach-Object { $_.Name } | Sort-Object)
-    Check 'server\ keeps only the lexicon' (($serverLeft -join ',') -eq 'lexicon.default.txt,lexicon.txt') ($serverLeft -join ',')
+    $serverKept = @(if ($keepsEngines) { 'engines' }) + @('lexicon.default.txt', 'lexicon.txt')
+    Check 'server\ keeps only the lexicon and the voice engines added by hand' (($serverLeft -join ',') -eq ($serverKept -join ',')) ($serverLeft -join ',')
+    if ($keepsEngines) {
+        $enginesNow = Get-TreeText (Join-Path $dir 'server\engines')
+        Check 'the voice engines added by hand are as they were: code, packages, weights and links' ($enginesNow -eq $enginesBefore) $enginesNow
+        Check 'the end of the install names them' ((Get-AddedEnginesNote $dir) -eq 'kept linked, sovits, tone') (Get-AddedEnginesNote $dir)
+    }
     Check 'the lexicon edit is kept' ((Get-Content -LiteralPath (Join-Path $dir 'server\lexicon.txt') -Raw) -match 'Arthas AR-thus')
     $changed = @($models.Keys | Where-Object { -not (Test-Path (Join-Path $dir $_)) -or (Get-FileHash -LiteralPath (Join-Path $dir $_)).Hash -ne $models[$_] })
     Check 'the voice models of both engines, Piper and the reference clip are in place' ($changed.Count -eq 0) ($changed -join ', ')
@@ -336,6 +388,9 @@ try {
     Set-StrictMode -Off
     Check 'a second reinstall leaves no app running' (-not $why -and @(Get-AppProcesses).Count -eq 0) $why
     Check 'the venv is kept again' (Test-Path (Join-Path $dir 'venv\Scripts\python.exe'))
+    if ($keepsEngines) {
+        Check 'the voice engines added by hand are kept again' ((Get-TreeText (Join-Path $dir 'server\engines')) -eq $enginesBefore -and (Test-Path -LiteralPath $outsideFile))
+    }
     # Half made (no marker), or made from an interpreter that has gone: removed and made again by the install
     Copy-Item -LiteralPath (Join-Path $dir 'venv') (Join-Path $root 'half-venv') -Recurse
     Remove-Item -LiteralPath (Join-Path $root 'half-venv\.kafka-ok')
@@ -364,6 +419,18 @@ try {
     Remove-KitCode $staleDir
     $VenvPins = $pinned
     Check 'Remove-KitCode removes a whole venv whose packages are not the pins' (-not (Test-Path (Join-Path $staleDir 'venv')))
+    if ($keepsEngines) {
+        # server\engines moved elsewhere with a link: the link stays, and nothing behind it is touched or listed
+        $linkedDir = Join-Path $root 'linked-engines'
+        Write-Stub (Join-Path $linkedDir 'server\kafka_server.py') '# old code'
+        Write-Stub (Join-Path $root 'my-engines\mine\engine.json') '{}'
+        New-Item -ItemType Junction -Path (Join-Path $linkedDir 'server\engines') -Target (Join-Path $root 'my-engines') | Out-Null
+        Remove-KitCode $linkedDir
+        Check 'Remove-KitCode leaves a server\engines that is a link, and what it points at' ((Test-LinkPath (Join-Path $linkedDir 'server\engines')) -and
+            (Test-Path (Join-Path $root 'my-engines\mine\engine.json')) -and -not (Test-Path (Join-Path $linkedDir 'server\kafka_server.py')) -and
+            @(Get-AddedEngines $linkedDir).Count -eq 0)
+        [IO.Directory]::Delete((Join-Path $linkedDir 'server\engines'), $false)
+    }
     # A shortcut name reached through a junction in a Start menu folder is not followed
     $trap = Join-Path $root 'trap'
     Write-Stub (Join-Path $trap 'Kafka Doctor.lnk') 'not a shortcut of ours'
@@ -489,6 +556,23 @@ try {
     # The venv anyone could change goes (made again by install.ps1), a link in it never followed
     Write-Stub (Join-Path $chosen 'venv\pyvenv.cfg') 'home = C:\Python'
     New-Item -ItemType Junction -Path (Join-Path $chosen 'venv\Lib') -Target $kept | Out-Null
+    if ($keepsEngines) {
+        # A voice engine in it, and a run that stops after the folder is locked, because a file is in use (of the venv, then
+        # the engine's own): each next run still deals with everything in it, and does not take the locked folder for safe
+        $openEngine = Write-Engine $chosen 'mine'
+        $openBefore = Get-TreeText $openEngine
+        # Code somebody else left there: beside the server (which imports from its own folder first), and beside the app
+        Write-Stub (Join-Path $chosen 'server\argparse.py') 'planted'
+        Write-Stub (Join-Path $chosen 'server\lexicon.txt') 'Arthas AR-thus'
+        Write-Stub (Join-Path $chosen 'version.dll') 'planted'
+        foreach ($stuck in (Join-Path $chosen 'venv\pyvenv.cfg'), (Join-Path $openEngine 'engine.json')) {
+            $inUse = [IO.File]::Open($stuck, 'Open', 'Read', 'Read')
+            $threw = ''
+            try { [void](Protect-InstallFolder $chosen) } catch { $threw = "$_" } finally { $inUse.Dispose() }
+            Check "Protect-InstallFolder: stops when $(Split-Path $stuck -Leaf) is in use, the folder locked and the voice engine whole" (
+                $threw -and (Test-AdminOnlyAcl $chosen) -and (Get-TreeText $openEngine) -eq $openBefore) $threw
+        }
+    }
     $changed = Protect-InstallFolder $chosen
     $keptAfter = (Get-Acl -LiteralPath $kept).Sddl + '|' + (Get-Acl -LiteralPath (Join-Path $kept 'inside.txt')).Sddl
     Check 'Protect-InstallFolder: the venv goes, and nothing behind a link in it changes' (-not (Test-Path (Join-Path $chosen 'venv')) -and
@@ -496,7 +580,17 @@ try {
     $unsafe = @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545')
     # Only the bits that change something (Modify and FullControl include the read bits users keep)
     $writes = [Security.AccessControl.FileSystemRights]'CreateFiles, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes, Delete, ChangePermissions, TakeOwnership'
-    $open = @(foreach ($p in $chosen, (Join-Path $chosen 'old\file.txt')) {
+    $lockedPaths = @($chosen, (Join-Path $chosen 'old\file.txt'))
+    if ($keepsEngines) {
+        $engineOff = Join-Path $openEngine 'engine.json.off'
+        $offWanted = @(($openBefore -replace '\\engine\.json ', '\engine.json.off ') -split "`n" | Sort-Object) -join "`n"
+        Check 'Protect-InstallFolder: a voice engine users could change is kept whole, but turned off' ((Get-TreeText $openEngine) -eq $offWanted) (Get-TreeText $openEngine)
+        Check 'the end of the install says it is off' ((Get-AddedEnginesNote $chosen) -like 'kept but turned off: mine *') (Get-AddedEnginesNote $chosen)
+        Check 'Protect-InstallFolder: code left there is gone, the lexicon stays' (-not (Test-Path -LiteralPath (Join-Path $chosen 'server\argparse.py')) -and
+            -not (Test-Path -LiteralPath (Join-Path $chosen 'version.dll')) -and (Test-Path -LiteralPath (Join-Path $chosen 'server\lexicon.txt')))
+        $lockedPaths += @($engineOff, (Join-Path $openEngine 'backend.py'))
+    }
+    $open = @(foreach ($p in $lockedPaths) {
         (Get-Acl -LiteralPath $p).Access | Where-Object {
             $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band $writes) -and
             ($unsafe -contains $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value) } |
@@ -504,7 +598,37 @@ try {
     Check 'Protect-InstallFolder: users can no longer write the folder or what is in it' ($changed -eq 'changed' -and $open.Count -eq 0) "[$changed] $($open -join '; ')"
     $fileOwner = (Get-Acl -LiteralPath (Join-Path $chosen 'old\file.txt')).GetOwner([Security.Principal.SecurityIdentifier]).Value
     Check 'Protect-InstallFolder: what was in it is owned by administrators' ($fileOwner -eq 'S-1-5-32-544') "owner $fileOwner"
+    if ($keepsEngines) { [IO.File]::Move($engineOff, (Join-Path $openEngine 'engine.json')) }   # the player looked, and turned it on again
     Check 'Protect-InstallFolder: the folder keeps them, and a second run sees it' ((Test-AdminOnlyAcl $chosen) -and (Protect-InstallFolder $chosen) -eq 'already')
+    if ($keepsEngines) {
+        Check 'a voice engine turned on again stays on' ((Get-TreeText $openEngine) -eq $openBefore) (Get-TreeText $openEngine)
+        # A link made in the folder while it is being locked (the third look for links is the one after icacls)
+        $late = Join-Path $root 'custom-late'
+        Write-Stub (Join-Path $late 'kit-version.txt') 'kit-v0.12.2'
+        New-Item -ItemType Directory -Force -Path (Join-Path $late 'server\engines') | Out-Null
+        $evil = Join-Path $late 'server\engines\evil'
+        $realLinks = ${function:Get-LinksInside}
+        $script:looks = 0
+        function Get-LinksInside([string]$Folder, [string[]]$Skip = @()) {
+            $script:looks++
+            if ($script:looks -eq 3) { New-Item -ItemType Junction -Path $evil -Target $kept | Out-Null }
+            return (& $realLinks $Folder $Skip)
+        }
+        $threw = ''
+        try { [void](Protect-InstallFolder $late) } catch { $threw = "$_" } finally { Set-Item -Path function:Get-LinksInside -Value $realLinks }
+        Check 'Protect-InstallFolder: a link made while the folder is being locked stops it, unfinished' ($threw.Contains($evil) -and (Test-LockUnfinished $late)) $threw
+        Check 'Protect-InstallFolder: the next run takes that link away and finishes' ((Protect-InstallFolder $late) -eq 'changed' -and -not (Test-Path -LiteralPath $evil) -and
+            (Test-Path -LiteralPath (Join-Path $kept 'inside.txt')) -and -not (Test-LockUnfinished $late))
+        # The value of a run that stopped, for a folder that has gone since; and a folder with [ and ] in its name
+        $again = Join-Path $root 'custom-again'
+        Set-ItemProperty -LiteralPath $SettingsKey -Name (Get-LockingName $again) -Value 1
+        Check 'Protect-InstallFolder: a new folder is not half locked because an earlier one was' ((Protect-InstallFolder $again) -eq 'made' -and -not (Test-LockUnfinished $again) -and
+            (Protect-InstallFolder $again) -eq 'already')
+        $odd = Join-Path $root 'custom [1]'
+        Write-Stub (Join-Path $odd 'kit-version.txt') 'kit-v0.12.2'
+        $first = try { Protect-InstallFolder $odd } catch { "$_" }
+        Check 'Protect-InstallFolder: a folder with [ and ] in its name is locked and finished' ($first -eq 'changed' -and (Protect-InstallFolder $odd) -eq 'already') $first
+    }
     $fresh = Join-Path $root 'new-parent\KafkaTTS'
     # A folder above it that is not there yet: install.ps1 makes it with inherited permissions; the Rust installer makes
     # it admin-only too (a folder any user could rename would let them swap the install folder; R3 security review)
@@ -530,6 +654,86 @@ try {
         (Get-InstallFolderProblem $someone) -and (Get-InstallFolderProblem "$env:SystemDrive\") -and -not (Get-InstallFolderProblem (Join-Path $someone 'KafkaTTS')) -and
         -not (Get-InstallFolderProblem $chosen))
 
+    # ---- The voicepack's own Kafka: kept through every update, and put back by uninstall ------------------------
+    # The Rust installer's own runs are in migration_checks_rust.ps1
+    if ($Engine -eq 'ps') {
+        # install.ps1's own lines, as they stand: its settings (step 4), then the COM class and the voice (step 5)
+        $installText = [IO.File]::ReadAllText((Join-Path $install 'install.ps1'))
+        $installParts = @(foreach ($part in @(@('Confirm-Key $SettingsKey', 'Clear-AppQuitFlag -User $User'),
+                                              @('# ---- 5. The COM class and the voice token', '# Desktop icons for everyone on the PC'))) {
+            $from = $installText.IndexOf($part[0])
+            $to = $installText.IndexOf($part[1], [Math]::Max($from, 0))
+            if ($from -lt 0 -or $to -lt 0) { throw "install.ps1 has no lines from [$($part[0])] to [$($part[1])]" }
+            [scriptblock]::Create($installText.Substring($from, $to - $from))
+        })
+        $testVoice = 'ReinstallTest'
+        Check "setup: the test voice's name gives the test's own key" ((Get-TokenKeyName $testVoice) -eq $tokenKey) (Get-TokenKeyName $testVoice)
+        function Invoke-VoiceSteps {
+            Set-StrictMode -Version 2   # as install.ps1 runs, with the variables it has by then
+            $InstallDir = $dir; $VoiceName = $testVoice; $PlayerName = 'Reinstall Test'; $Port = 41729
+            $Checkpoint = Join-Path $dir 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base'; $clone = $false; $RefAudio = ''; $Speaker = 'kafka'
+            $venvPythonw = $pythonw; $serverDir = Join-Path $dir 'server'; $serverArgs = @("`"$serverDir\kafka_server.py`""); $thumbprint = '0' * 40
+            $startCmd = Join-Path $dir 'start-server.cmd'; $dllTarget = Join-Path $dir 'kafka_sapi.dll'
+            foreach ($part in $installParts) { . $part }
+        }
+        function Set-VoicepackVoice([string]$File) {
+            # As the voicepack's setup registers its own Kafka: the key made new
+            Remove-Item -LiteralPath $token -Recurse -Force -ErrorAction SilentlyContinue
+            Confirm-Key "$token\Attributes"
+            Set-ItemProperty $token -Name '(default)' -Value $testVoice
+            Set-ItemProperty $token -Name 'CLSID' -Value $otherClsid
+            Set-ItemProperty $token -Name 'ModelPath' -Value $File
+            Set-ItemProperty "$token\Attributes" -Name 'Vendor' -Value 'The voicepack'
+        }
+        function Get-VoiceText([string]$Key) { "$(Get-RegValue $Key 'CLSID') $(Get-RegValue $Key 'ModelPath') $(Get-RegValue "$Key\Attributes" 'Vendor')" }
+        $keptVoice = "$BackupRoot\Tokens\$tokenKey"
+        $keptId = $keptVoice -replace '^HKLM:\\', 'HKEY_LOCAL_MACHINE\'
+        $engineFile = Join-Path $root 'voicepack\engine.dll'
+        Write-Stub $engineFile 'the voicepack''s engine'
+        Confirm-Key "$otherClassKey\InprocServer32"
+        Set-ItemProperty "$otherClassKey\InprocServer32" -Name '(default)' -Value $engineFile
+        Set-VoicepackVoice 'kafka-1.onnx'
+        $voiceOne = Get-VoiceText $token
+        Invoke-VoiceSteps
+        Check "the voicepack's own Kafka is kept as the backup voice" ((Get-RegValue $token 'CLSID') -eq $Clsid -and
+            (Get-VoiceText $keptVoice) -eq $voiceOne -and (Get-RegValue $token 'FallbackToken') -eq $keptId) "[$(Get-VoiceText $keptVoice)] [$(Get-RegValue $token 'FallbackToken')]"
+        # An update: the copy and the switches set for everyone on the PC are still there after it
+        $switches = [ordered]@{ ServerEngine = 'python'; Transport = 'http'; InstallerEngine = 'ps'; LuxStream = 'on' }
+        foreach ($name in $switches.Keys) { Set-ItemProperty $SettingsKey -Name $name -Value $switches[$name] }
+        Invoke-VoiceSteps
+        Check "an update keeps the copy of the voicepack's Kafka, and it is still the backup voice" ((Get-RegValue $token 'CLSID') -eq $Clsid -and
+            (Get-VoiceText $keptVoice) -eq $voiceOne -and (Get-RegValue $token 'FallbackToken') -eq $keptId) "[$(Get-VoiceText $keptVoice)] [$(Get-RegValue $token 'FallbackToken')]"
+        $lost = @($switches.Keys | Where-Object { (Get-RegValue $SettingsKey $_) -ne $switches[$_] })
+        Check 'an update keeps the switches set for everyone on the PC' ($lost.Count -eq 0) ($lost -join ', ')
+        # The voicepack updated since (its setup puts its own Kafka back), then the kit installed again
+        Set-VoicepackVoice 'kafka-2.onnx'
+        $voiceTwo = Get-VoiceText $token
+        Invoke-VoiceSteps
+        Check 'a newer voicepack voice replaces the kept copy' ((Get-VoiceText $keptVoice) -eq $voiceTwo -and $voiceTwo -ne $voiceOne) "[$(Get-VoiceText $keptVoice)]"
+        # The voicepack uninstalled: a voice that can no longer speak is not the backup voice
+        Rename-Item -LiteralPath $engineFile -NewName 'engine.gone'
+        Check "a kept voice whose engine is gone is not the backup voice" ((Find-FallbackToken -BackupToken $keptVoice) -ne $keptId)
+        Rename-Item -LiteralPath (Join-Path (Split-Path $engineFile) 'engine.gone') -NewName 'engine.dll'
+        Check 'a kept voice whose engine is there is' ((Find-FallbackToken -BackupToken $keptVoice) -eq $keptId)
+        # What the end of the install says when no copy is kept, on keys of the test's own
+        $realTokens = $VoicesTokens; $realBackup = $BackupRoot
+        try {
+            $VoicesTokens = "$testKeys\Voices"; $BackupRoot = "$testKeys\Backup"
+            $noVoicepack = Get-LostVoiceNote 'SpokenPlayers_kafka'
+            Confirm-Key "$VoicesTokens\SpokenPlayers_orc_male"
+            Set-ItemProperty "$VoicesTokens\SpokenPlayers_orc_male" -Name 'CLSID' -Value $otherClsid
+            $isLost = Get-LostVoiceNote 'SpokenPlayers_kafka'
+            $ownName = Get-LostVoiceNote 'KafkaTTS_Mine'
+            Confirm-Key "$BackupRoot\Tokens\SpokenPlayers_kafka"
+            Set-ItemProperty "$BackupRoot\Tokens\SpokenPlayers_kafka" -Name 'CLSID' -Value $otherClsid
+            $isKept = Get-LostVoiceNote 'SpokenPlayers_kafka'
+        } finally { $VoicesTokens = $realTokens; $BackupRoot = $realBackup }
+        Check "the end of the install says how to get a lost voicepack voice back, and only then" ($isLost -like "*run the voicepack's setup*" -and
+            -not $noVoicepack -and -not $ownName -and -not $isKept) "[$noVoicepack] [$isLost] [$ownName] [$isKept]"
+        # The app started below finds no server to start, as before these steps
+        Remove-ItemProperty $SettingsKey -Name 'ServerPythonw', 'ServerArgs', 'ServerDir'
+    }
+
     # ---- Uninstall: the exe, its shortcut and both tasks go ---------------------------------------------------
     $appExe = Install-AppExe -Kit $kit -InstallDir $dir
     [void](New-AppShortcut -InstallDir $dir -AppExe $appExe)
@@ -553,7 +757,12 @@ try {
     Check 'uninstall: the exe is gone (even with -KeepFiles)' (-not (Test-Path -LiteralPath $appExe))
     Check 'uninstall: both tasks are gone' (@(Get-ScheduledTask -TaskName 'KafkaTTS*' -ErrorAction SilentlyContinue).Count -eq 0)
     Check 'uninstall: the Start menu entry is gone' (-not (Test-Path -LiteralPath $lnk))
+    if ($Engine -eq 'ps') {
+        Check "uninstall: the voicepack's own Kafka is back, as it was" ((Get-VoiceText $token) -eq $voiceTwo) "[$(Get-VoiceText $token)] [$voiceTwo]"
+        Check "uninstall: the bridge's class and the kit's settings are gone" (-not (Test-Path $classKey) -and -not (Test-Path $SettingsKey))
+    }
     Check 'uninstall -KeepFiles: the models stay' (Test-Path (Join-Path $dir 'models\Another-Engine--voice\weights.bin'))
+    if ($keepsEngines) { Check 'uninstall -KeepFiles: the voice engines added by hand stay' ((Get-TreeText (Join-Path $dir 'server\engines')) -eq $enginesBefore) }
 } finally {
     Set-StrictMode -Off
     Stop-Ours
@@ -563,7 +772,7 @@ try {
     }
     Remove-Item -LiteralPath $programs -Recurse -Force -ErrorAction SilentlyContinue
     foreach ($l in 'Test Kafka Voice.lnk', 'Kafka Doctor.lnk') { Remove-Item -LiteralPath (Join-Path $desktop $l) -Force -ErrorAction SilentlyContinue }
-    Remove-Item -LiteralPath $token, $classKey, $SettingsKey -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $token, $classKey, $otherClassKey, $testKeys, $SettingsKey -Recurse -Force -ErrorAction SilentlyContinue
     if ($null -ne $savedName) { Set-ItemProperty $hkcu -Name 'PlayerName' -Value $savedName } else { Remove-ItemProperty $hkcu -Name 'PlayerName' -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath (Join-Path $data 'models\reinstall-test--engine') -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue

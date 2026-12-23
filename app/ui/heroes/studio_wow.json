@@ -5,6 +5,7 @@
  "mask": "kafka_hero_lace_finger_mask.png",
  "size": [1920, 1080],
  "focus": [0.76, 0.26],
+ "box": [955, 58, 1802, 1080],
  "threads": [
   {
    "id": "studio_wow-1",

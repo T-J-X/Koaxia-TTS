@@ -1,9 +1,9 @@
 ---
 name: kafka-rust-review
-description: Review checklist for Rust changes in the True Kafka TTS app and bridge (app/core, app/shell, bridge/). Use when reviewing your own Rust diff before a PR leaves draft, or when asked for a Rust review.
+description: Review checklist for Rust changes in the Koaxia TTS app and bridge (app/core, app/shell, bridge/). Use when reviewing your own Rust diff before a PR leaves draft, or when asked for a Rust review.
 ---
 
-# Rust review for True Kafka TTS
+# Rust review for Koaxia TTS
 
 Review the diff against the base (`git diff origin/<base>...HEAD -- app bridge`). Read each changed function
 whole, not only the hunk. Report findings as: file:line, what goes wrong, a concrete input or sequence that
@@ -35,7 +35,10 @@ that fails without the fix.
 - Registry: 64-bit view for HKLM voice tokens; HKCU for the player's settings; read errors are "not set", not
   a crash.
 - Named objects keep the phase 1 names (`Local\KafkaTTS-App`, `-Show`, `-Exit`).
-- Nothing runs elevated; nothing writes to Program Files at runtime.
+- The app never runs elevated and never writes to Program Files. Only `--install` and `--uninstall` do
+  (`docs/R3_INSTALLER.md`). The app starts two things as administrator, and Windows asks first: an update's installer,
+  and Windows' own Notepad for Edit lexicon (`win/elevate.rs`), only on the registered install folder's `lexicon.txt`.
+  Anything else elevated needs a security review.
 
 ## Concurrency and the UI thread
 
@@ -54,7 +57,7 @@ that fails without the fix.
 
 ## Hygiene
 
-- New files rustfmt-clean (the tree is formatted in C8), clippy with `-D warnings` for both targets, no new `#[allow]` without a reason.
+- `cargo fmt --all -- --check` passes, clippy with `-D warnings` for both targets, no new `#[allow]` without a reason.
 - No new dependency without a reason in the PR body; prefer the `windows` crate and std. Check its licence
   (no GPL in the exe) and that `Cargo.lock` is committed.
 - Tests: logic tested on Linux; Windows-only behaviour tested in the CI `windows` job.

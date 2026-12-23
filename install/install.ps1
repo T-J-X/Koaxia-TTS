@@ -43,7 +43,8 @@
   tray, both tasks, every kit shortcut (the Start menu folder Kafka voice too), the voice's
   registration, the quit flag, and the old code in the install folder. An earlier install folder
   (Program Files\KafkaTTS) moves into this one first (common.ps1 Move-EarlierKitFolder). The voice
-  models, the player's settings, server\lexicon.txt edits and the logs stay.
+  models, the voice engines added by hand (server\engines), the player's settings, server\lexicon.txt
+  edits and the logs stay.
 
   At the end the install proves itself: the voice checks (signed and Valid, the certificate trusted,
   the voice registered where 64-bit WoW reads it and listed by Windows) stop it with the fix if one
@@ -183,6 +184,8 @@ foreach ($g in $gpus) {
     } else { Write-Host "  GPU: $g" }
 }
 while (Test-WowRunning) {
+    # The installer window runs this with no console: nobody would see the question, so it stops and says why
+    if (-not (Test-InteractiveConsole)) { throw 'World of Warcraft is running: close it completely, then try again.' }
     Read-Host '  World of Warcraft is running: close it completely, then press Enter here' | Out-Null
 }
 
@@ -339,11 +342,12 @@ try {
 }
 Copy-Item (Join-Path $Kit 'server\kafka_server.py'), (Join-Path $Kit 'server\requirements.txt'), (Join-Path $Kit 'server\requirements-fast.txt') (Join-Path $InstallDir 'server') -Force
 Copy-Item (Join-Path $Kit 'server\kafkatts') (Join-Path $InstallDir 'server') -Recurse -Force
-Get-ChildItem (Join-Path $InstallDir 'server') -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
+# Only in what was just copied: server\engines\ is the player's, and one of their engines may hold a link
+Get-ChildItem (Join-Path $InstallDir 'server\kafkatts') -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
 $lexicon = Join-Path $InstallDir 'server\lexicon.txt'
 $lexiconDefault = Join-Path $InstallDir 'server\lexicon.default.txt'
-if (Test-Path $lexicon) {
-    $uneditedLexicon = (Test-Path $lexiconDefault) -and ((Get-FileHash -LiteralPath $lexicon -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $lexiconDefault -Algorithm SHA256).Hash)
+if (Test-Path -LiteralPath $lexicon) {   # (the folder's name may hold [ and ])
+    $uneditedLexicon = (Test-Path -LiteralPath $lexiconDefault) -and ((Get-FileHash -LiteralPath $lexicon -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $lexiconDefault -Algorithm SHA256).Hash)
     if ($uneditedLexicon) {
         Copy-Item (Join-Path $Kit 'server\lexicon.txt') $lexicon -Force
         Write-Host "  updated lexicon.txt with new pronunciations"
@@ -538,7 +542,7 @@ $serverDir = Join-Path $InstallDir 'server'
 $basePythonw = Get-BasePythonw $venvPythonw
 Write-StartServerCmd -Path $startCmd -Task $TaskName -Pythonw $venvPythonw -ServerArgs $serverArgs -WorkingDirectory $serverDir -Port $Port -BasePythonw $(if ($basePythonw) { $basePythonw } else { '' })
 # How Koaxia TTS starts the server itself (common.ps1 Start-KafkaServerDirect)
-New-Item -Path $SettingsKey -Force -ErrorAction SilentlyContinue | Out-Null
+Confirm-Key $SettingsKey   # never emptied: it also holds the voice kept for uninstall and the player's switches
 Set-ItemProperty $SettingsKey -Name 'ServerPythonw' -Value $venvPythonw
 Set-ItemProperty $SettingsKey -Name 'ServerArgs' -Value ($serverArgs -join ' ')
 Set-ItemProperty $SettingsKey -Name 'ServerDir' -Value $serverDir
@@ -570,14 +574,8 @@ Set-ItemProperty "$classKey\InprocServer32" -Name 'ThreadingModel' -Value 'Both'
 $tokenKey = Get-TokenKeyName -VoiceName $VoiceName
 $token = "$VoicesTokens\$tokenKey"
 $backupToken = "$BackupRoot\Tokens\$tokenKey"
-$existingClsid = Get-RegValue -Path $token -Name 'CLSID'
-if ($existingClsid -and $existingClsid -ne $Clsid -and -not (Test-Path $backupToken)) {
-    # Another engine's voice by this name (the voicepack's Piper Kafka): keep it whole, as the
-    # fallback voice, and to put back on uninstall.
-    Confirm-Key "$BackupRoot\Tokens"
-    Copy-RegistryKey -From $token -To $backupToken
-    Write-Host "  kept the previous '$VoiceName' ($existingClsid) as the fallback voice"
-}
+$otherVoice = Save-OtherVoice $tokenKey   # the voicepack's Piper Kafka, before this voice takes its place
+if ($otherVoice) { Write-Host "  kept the previous '$VoiceName' ($otherVoice) as the fallback voice" }
 Confirm-Key "$token\Attributes"
 Set-ItemProperty $token -Name '(default)' -Value $VoiceName
 Set-ItemProperty $token -Name '409' -Value $VoiceName
@@ -758,6 +756,10 @@ Write-Host "  In WoW: start the game AFTER this install (it reads the voice list
 Write-Host "  Koaxia TTS lives in the tray: its icon turns green when Kafka is ready; click it to open the app, right-click for Test voice, Kafka Doctor or Quit."
 Write-Host "  Logs: %LOCALAPPDATA%\KafkaTTS (server.log, qwen.log, bridge.log, app.log)"
 Write-Host "  Pronunciations: $lexicon (applies on the next line, no restart)"
+$enginesNote = Get-AddedEnginesNote $InstallDir
+if ($enginesNote) { Write-Host "  Your voice engines: $enginesNote" }   # the installer window repeats this line at the end
+$lostVoice = Get-LostVoiceNote $tokenKey
+if ($lostVoice) { Write-Host "  Backup voice: $lostVoice" -ForegroundColor Yellow }   # and this one
 if ($studioWasOpen) {
     Write-Host '  Opening Koaxia TTS again (it was open when the update started).'
     try { Start-VoiceStudio $InstallDir } catch { Write-Warning "could not open Koaxia TTS again ($($_.Exception.Message)): it is in the Start menu" }

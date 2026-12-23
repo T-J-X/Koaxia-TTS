@@ -1,19 +1,35 @@
 /* The Health tab (docs/REDESIGN.md, section 7): the heading, the three voices as glass cards (the one speaking
    now is clear glass with its "Active" word, no stripe), the six checks in two columns with blue ticks, the path
    a line takes, then the four tools in one row (Kafka Doctor the one primary). It fits the window with no
-   scroll. */
+   scroll: the gaps between its parts are grid rows that share the room left over evenly and give way first when
+   checks fail with two-line fixes. */
 
-/* The panel reaches 4px past its slot all round and pads it back, so the focus ring of an edge control is not
+/* The panel reaches 6px past its slot all round and pads it back, so the focus ring of an edge control is not
    cut by the panel's scroll box. */
-#panel-health { display: flex; flex-direction: column; margin: -4px; padding: 4px; }
+#panel-health {
+  inset: -6px; padding: 6px;
+  display: grid; grid-template-columns: minmax(0, 1fr); align-content: start;
+  grid-template-rows:
+    auto minmax(8px, 22px)                                            /* the heading */
+    auto minmax(12px, 34px)                                           /* which voice is speaking */
+    auto minmax(8px, 16px) auto minmax(8px, 24px) auto minmax(12px, 34px)   /* the checks, then the path */
+    auto;                                                             /* the tools */
+}
 #panel-health[hidden] { display: none; }
+.health-title { grid-row: 1; }
+.health-voices { grid-row: 3; }
+.health-card { grid-row: 5 / span 5; display: grid; grid-template-rows: subgrid; }
+.health-head { grid-row: 1; }
+.checks { grid-row: 3; }
+.pipeline { grid-row: 5; }
+.tools { grid-row: 11; }
 
-.health-title { flex: none; margin-bottom: 18px; }
+.health-sub { flex: none; color: var(--white); font: 600 16px/20px var(--display); letter-spacing: -0.01em; }
 
-/* ---- The three voices: each dot is that voice's ring colour (the key to the rings round Kafka) ---- */
-.tiers { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 22px; }
+/* ---- The three voices: one height, their text lined up; each dot is that voice's state colour ---- */
+.tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
 .tier {
-  min-width: 0; padding: 12px 14px 13px;
+  min-width: 0; padding: 13px 14px 14px;
   border-radius: 14px;
   background: rgba(10, 12, 30, 0.42);
   box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.1);
@@ -32,21 +48,30 @@
 .tier[data-tier="qwen"].is-active .tier-dot { color: var(--cyan); }
 .tier[data-tier="piper"].is-active .tier-dot { color: var(--amber); }
 .tier[data-tier="wake"].is-active .tier-dot { color: var(--red); }
-.tier-title { flex: 1; min-width: 0; color: var(--white); font: 600 14.5px/1.3 var(--display); letter-spacing: -0.01em; }
+.tier-title { flex: 1; min-width: 0; margin: 0; color: var(--white); font: 600 14.5px/1.3 var(--display); letter-spacing: -0.01em; white-space: nowrap; }
 .tier-tag { flex: none; color: var(--cyan); font: 600 12px/1 var(--sans); }
-.tier-text { margin-top: 5px; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+.tier-text {
+  margin-top: 5px; color: var(--muted); font-size: 12.5px; line-height: 18px; border-radius: 4px; text-wrap: balance;
+  overflow: hidden; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+}
 
 /* ---- Windows voice health ---- */
-.health-card { flex: none; display: flex; flex-direction: column; min-height: 0; margin-bottom: 20px; }
-.health-head { flex: none; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
-.health-head .tier-title { flex: none; font-size: 16px; }
-.health-summary { min-width: 0; text-align: right; font-size: 13px; }
+.health-head { display: flex; align-items: center; gap: 7px; }
+.health-head .health-sub { margin-right: auto; }
+/* (Why the checks did not run can be long: two lines, the whole of it in its hint.) */
+.health-summary {
+  min-width: 0; text-align: right; font-size: 13px; line-height: 18px; border-radius: 4px; overflow: hidden;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}
+.check-mark.summary-mark { width: 15px; height: 15px; margin: 0; stroke: var(--cyan); display: none; }
+.check-mark.summary-mark:has(+ .tone-ok) { display: block; }
 .health-summary.tone-ok, .health-summary.tone-accent { color: var(--cyan); }
 .checks {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 24px;
+  gap: 18px 24px;
 }
-.check { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.check { display: flex; align-items: flex-start; gap: 10px; min-width: 0; border-radius: 6px; }
 .check-mark {
   flex: none; width: 16px; height: 16px; margin-top: 2px;
   fill: none; stroke: var(--faint); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
@@ -57,16 +82,16 @@
 .check-label { color: var(--text); font: 500 14px/20px var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* What was found (or, on a failed row, how to fix it): up to two lines; anything longer is in the row's hint. */
 .check-detail {
+  min-height: 17px;   /* its line is kept while the checks run, so the page does not jump when they answer */
   color: var(--muted); font-size: 12.5px; line-height: 17px;
   overflow: hidden; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
 }
 .check[data-level="problem"] .check-detail { color: var(--red-soft); }
-.check-detail:empty { display: none; }
-.pipeline { flex: none; margin-top: 14px; color: var(--faint); font: 400 12.5px/1.45 var(--mono); overflow-wrap: anywhere; }
+.pipeline { min-height: 18px; color: var(--faint); font: 400 12.5px/18px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---- Tools: one row of glass pills; Kafka Doctor is the tab's one primary action ---- */
-.tools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: auto; padding-top: 4px; }
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .tool-btn { flex: none; height: 40px; padding: 0 18px; }
 .tool-btn.btn-primary { padding: 0 22px; }
 
