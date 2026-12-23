@@ -485,7 +485,7 @@ pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::
     sys::lock_folder(p)?;
     // Its Python goes now: no whole kit any more. And with a file in it that nobody else can delete, it stays a folder: an
     // empty one can be turned into a link by who has it open from before
-    mark_unfinished(p)?;
+    mark_unfinished(p, None)?;
     sys::is_in_place(&p.join("kit-version.txt"))?;
     for d in ["venv", "python"] {
         let sub = p.join(d);
@@ -509,13 +509,14 @@ pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::
     Ok((Protected::Changed, Some(pin)))
 }
 
-/// From here on no whole kit is in the folder: whatever stops the install leaves this, and the app offers the update again
-/// (`version::UNFINISHED`). Put in the old one's place, never written through a link others may have left there.
-pub fn mark_unfinished(install_dir: &Path) -> io::Result<()> {
+/// From here on no whole kit is in the folder: whatever stops the install leaves this, and the app offers `kit` again, or a
+/// newer one (`version::UNFINISHED`). Put in the old one's place, never written through a link others may have left there.
+pub fn mark_unfinished(install_dir: &Path, kit: Option<&str>) -> io::Result<()> {
     let version = install_dir.join("kit-version.txt");
     let new = install_dir.join("kit-version.txt.new");
     sys::remove_tree(&new)?;
-    std::fs::write(&new, format!("{}\r\n", crate::version::UNFINISHED))?;
+    let of = kit.and_then(|tag| tag.lines().next()).unwrap_or_default().trim();
+    std::fs::write(&new, format!("{}\r\n{of}\r\n", crate::version::UNFINISHED))?;
     sys::replace_file(&new, &version)
 }
 

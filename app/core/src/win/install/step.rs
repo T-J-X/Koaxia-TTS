@@ -137,6 +137,7 @@ fn one(step: &str, a: &[String]) -> Result<String, String> {
         }
         // The app's half of Download update: from the installed exe, as administrator already (a CI runner asks nothing)
         "can-update" => Ok(tf(fetch::updater().is_some())),
+        "github" => fetch::github_status().map(|s| s.to_string()).map_err(|e| e.to_string()),
         "start-update" => io(fetch::start(Channel::parse(arg(a, "--channel")))),
         "playing-user" => Ok(steps::playing_user()),
         other => Err(format!("no step '{other}'")),

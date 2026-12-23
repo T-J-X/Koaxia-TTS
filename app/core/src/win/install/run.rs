@@ -540,7 +540,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     let task_dirs = e(steps::take_over(install_dir, earlier))?;
     // Locked, and held where it is until the install ends, before anything in it is deleted
     let (protected, _pin) = e(steps::protect_install_folder(install_dir))?;
-    e(steps::mark_unfinished(&dir))?;
+    e(steps::mark_unfinished(&dir, version_text.as_deref()))?;
     // The app first, in the Start menu and in the tray at logon: whatever stops the rest (an error, this window closed,
     // the power gone), there is one to open. The old entries go only then
     let app_exe = e(steps::install_app_exe(kit, &dir))?;

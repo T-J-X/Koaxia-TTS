@@ -59,9 +59,11 @@ power cut (there is none only for the moment in which an earlier folder moves, o
    DLL turns out to be in use.
 2. The old tasks go, an earlier folder moves in (`steps::take_over`), and the folder is locked and held
    (`steps::protect_install_folder`).
-3. `kit-version.txt` says `unfinished` (`steps::mark_unfinished`; in a folder others could change, before the Python there
-   goes). That is no version, so the app offers the update again
-   (`version::tests::an_unfinished_install_is_older_than_any_kit`).
+3. `kit-version.txt` says `unfinished`, and on its second line which kit is being installed (`steps::mark_unfinished`; in a
+   folder others could change, before the Python there goes). That is no version, so the app says "Install not finished" and
+   offers that kit again, or a newer one (`version::kit_to_offer`,
+   `version::tests::an_unfinished_install_is_offered_its_own_kit_again_or_a_newer_one`). Never an older one: the newest on
+   the stable channel may be from long before and could not finish it, so the alpha channel's is offered then.
 4. The new app goes in, with its Start menu entry and its place in the tray at logon. Only then the old shortcuts and the
    old kit's code go (`steps::clean`).
 5. The rest of the kit follows. The bridge DLL is signed under another name and only then takes the old one's place, so
