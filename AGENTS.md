@@ -32,6 +32,8 @@ first value of each is the default, and stays it until the owner says otherwise.
 4. `docs/PHASE2_PLAN.md`: the build plan, the shared decisions and the clusters.
 5. `docs/VERSIONING.md`: the version rule (`kit-v0.MINOR.PATCH`, shown as "Alpha 0.x.y") and the release flow.
 6. `docs/RUST_PLAN.md`: why the Rust app and server look the way they do.
+7. `docs/BETA_PLAN.md` and `docs/BETA_TASKS.md`: what Beta 0.1.0 is (SoVITS in Rust, no Python), its order, gates and
+   tasks.
 
 What a feature must do comes from `install/helper-ui.ps1`, which the app was ported from. How everything looks, the
 installer's screens too, comes from `docs/REDESIGN.md`. The `KIT` and `HERO` blocks in the `.ps1` screens are shared

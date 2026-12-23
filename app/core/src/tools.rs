@@ -110,7 +110,7 @@ pub fn tool_launch(
         });
     }
     let name = tool.file().unwrap_or_default();
-    let file = found.ok_or_else(|| format!("{name} is not in the install folder"))?;
+    let file = found.ok_or_else(|| format!("{name} is missing: install Koaxia TTS again"))?;
     let dir = file.parent().map(Path::to_path_buf);
     Ok(match tool {
         // A .cmd runs through cmd.exe (the standard library quotes its path for it), in its own folder.
@@ -268,7 +268,7 @@ mod tests {
             }
         );
         let missing = tool_launch(Tool::Console, None, Path::new("data"), "V", &root()).unwrap_err();
-        assert_eq!(missing, "Test Kafka Voice.cmd is not in the install folder");
+        assert_eq!(missing, "Test Kafka Voice.cmd is missing: install Koaxia TTS again");
     }
 
     #[test]

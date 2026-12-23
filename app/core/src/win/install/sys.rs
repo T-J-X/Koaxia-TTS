@@ -271,8 +271,39 @@ pub fn no_link_on_way(path: &Path) -> bool {
     true
 }
 
-/// `Write-UserFile`: writes `text` to `path` in a folder a user can write only when no link is on the way, and
-/// as a new file (a hard link left in its place goes, its target is never written).
+/// Where a file is made before it takes its place. Half of one of the kit's by that name is still known as the kit's
+/// (`install::ours`).
+pub fn new_beside(path: &Path) -> PathBuf {
+    let mut new = path.as_os_str().to_owned();
+    new.push(".new");
+    PathBuf::from(new)
+}
+
+/// Has one of the installer's files made whole: `make` makes it beside its place, then it goes there. Whatever stops the
+/// installer leaves the old file or the new one, never half of one. For folders that only administrators can change
+/// ([`write_user_file`] for any other).
+pub fn make_whole(path: &Path, make: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+    let new = new_beside(path);
+    remove_tree(&new)?;
+    let done = make(&new).and_then(|()| replace_file(&new, path));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    done
+}
+
+/// Writes one of the installer's own files whole ([`make_whole`]), and on the disk first: a power cut takes no part of it.
+pub fn write_file(path: &Path, text: &[u8]) -> io::Result<()> {
+    make_whole(path, |new| {
+        std::fs::write(new, text)?;
+        let _ = flush_file(new);
+        Ok(())
+    })
+}
+
+/// `Write-UserFile`: writes a file in a folder a user can write, whole ([`write_file`]), and never through a link. It is made
+/// beside its place as a new file, and only filled once it is known to be where its path says: that file, open, then keeps the
+/// folder where it is (as an [`Anchor`] does) until it has its name. What had that name goes: of a hard link only that name.
 pub fn write_user_file(path: &Path, text: &[u8]) -> io::Result<()> {
     if !no_link_on_way(path) {
         return Err(io::Error::other(format!(
@@ -283,22 +314,25 @@ pub fn write_user_file(path: &Path, text: &[u8]) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    if !no_link_on_way(path) {
-        return Err(io::Error::other(format!(
-            "not writing {}: a link was made on the way",
-            path.display()
-        )));
+    let new = new_beside(path);
+    remove_user_file(&new)?;
+    let made = Held::create(&new, windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_WRITE, 0)?;
+    let put = || {
+        made.rename(path, true).or_else(|e| {
+            // Windows before 10 1809, and other file systems than NTFS, replace no read-only file
+            let there = std::fs::symlink_metadata(path);
+            if !there.is_ok_and(|m| m.is_file() && m.permissions().readonly()) {
+                return Err(e);
+            }
+            remove_user_file(path)?;
+            made.rename(path, false)
+        })
+    };
+    let done = made.fill(text).and_then(|()| patiently(put));
+    if done.is_err() {
+        let _ = made.delete();
     }
-    match std::fs::remove_file(path) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        _ => {}
-    }
-    use std::io::Write as _;
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?
-        .write_all(text)
+    done
 }
 
 /// A file or folder held open by a handle, checked to be where its path says ([`rules::same_place`]). Checking a path and
@@ -389,6 +423,52 @@ impl Held {
         Ok(Held(handle))
     }
 
+    /// Makes a new file, which nobody else can open until this is dropped: Windows then renames no folder on the way to it, and
+    /// makes none of them a link. An error when something has that path, or when a folder on the way is a link; nothing stays
+    /// there then.
+    fn create(path: &Path, rights: u32, flags: u32) -> io::Result<Held> {
+        use windows_sys::Win32::Storage::FileSystem::{
+            CREATE_NEW, CreateFileW, DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+        };
+        let wide = wide_path(path);
+        // SAFETY: a NUL-terminated string that outlives the call; the handle is owned below.
+        let handle = OwnedHandle::new(unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                rights | DELETE | FILE_READ_ATTRIBUTES,
+                0,
+                std::ptr::null(),
+                CREATE_NEW,
+                flags | FILE_FLAG_OPEN_REPARSE_POINT,
+                std::ptr::null_mut(),
+            )
+        })
+        .ok_or_else(io::Error::last_os_error)?;
+        let held = Held(handle);
+        let why = match place_of(&held.0) {
+            Ok(place) if rules::same_place(&long_path(path).to_string_lossy(), &place) => return Ok(held),
+            Ok(_) => io::Error::other(format!(
+                "{} is reached through a link to another folder",
+                path.display()
+            )),
+            Err(e) => e,
+        };
+        let _ = held.delete();
+        Err(why)
+    }
+
+    /// Writes a file that is new ([`Held::create`]) and has the disk take it before anything else goes on. (Not every one can
+    /// say that it has: a desktop may be on a server.)
+    fn fill(&self, text: &[u8]) -> io::Result<()> {
+        use std::io::Write as _;
+        use std::os::windows::io::FromRawHandle as _;
+        // SAFETY: an open handle, which stays this value's to close: the file that borrows it is never dropped.
+        let mut file = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_handle(self.0.raw()) });
+        file.write_all(text)?;
+        let _ = file.sync_all();
+        Ok(())
+    }
+
     /// Its attributes (`FILE_ATTRIBUTE_DIRECTORY`, `FILE_ATTRIBUTE_REPARSE_POINT`...).
     fn attributes(&self) -> io::Result<u32> {
         self.info().map(|info| info.dwFileAttributes)
@@ -411,13 +491,13 @@ impl Held {
         Ok(self.attributes()? & FILE_ATTRIBUTE_DIRECTORY != 0)
     }
 
-    /// It leads somewhere else: a junction, a symbolic link, or a file that has a second name (a hard link), whose other
-    /// name can be anywhere on the disk.
-    fn leads_away(&self) -> io::Result<bool> {
+    /// Whether, and how, it is something elsewhere on the disk as well.
+    fn leads_away(&self) -> io::Result<Option<Away>> {
         match tag_of(&self.0) {
             u32::MAX => Err(io::Error::other("what it is cannot be read")),
-            tag if tag & NAME_SURROGATE != 0 => Ok(true),
-            _ => Ok(!self.is_folder()? && self.info()?.nNumberOfLinks > 1),
+            tag if tag & NAME_SURROGATE != 0 => Ok(Some(Away::Link)),
+            _ if self.is_folder()? || self.info()?.nNumberOfLinks <= 1 => Ok(None),
+            _ => Ok(Some(Away::SecondName)),
         }
     }
 
@@ -430,27 +510,39 @@ impl Held {
             .map_err(io::Error::other)
     }
 
-    /// Gives exactly what is held another path on the same disk, whatever its own path leads to by now. An error when
-    /// something has that path already.
-    fn rename(&self, to: &Path) -> io::Result<()> {
-        use windows_sys::Win32::Storage::FileSystem::{FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle};
+    /// Gives exactly what is held another path on the same disk, whatever its own path leads to by now. A file that has that
+    /// path goes when this may go `over` it (a read-only one too, and one that others have open, if they let it be deleted);
+    /// else, and when it is a folder, that is an error.
+    fn rename(&self, to: &Path, over: bool) -> io::Result<()> {
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_RENAME_INFO, FileRenameInfo, FileRenameInfoEx, SetFileInformationByHandle,
+        };
+        // FILE_RENAME_FLAG_REPLACE_IF_EXISTS, _POSIX_SEMANTICS and _IGNORE_READONLY_ATTRIBUTE; the first alone is what
+        // FileRenameInfo calls ReplaceIfExists
+        const OVER: u32 = 1;
+        const OVER_ANY: u32 = OVER | 2 | 0x40;
         let name = wide_path(to); // (with its NUL)
         let bytes = (name.len() - 1) * 2;
         let size = std::mem::offset_of!(FILE_RENAME_INFO, FileName) + bytes + 2;
         // u64 words: the structure holds a handle and must be 8-byte aligned
         let mut buffer = vec![0u64; size.max(size_of::<FILE_RENAME_INFO>()).div_ceil(8)];
         let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
-        // SAFETY: the buffer is as large as the structure with the whole name; all of it is zero, so nothing is replaced and
-        // the name is a full path; the handle is open with DELETE.
+        // SAFETY: the buffer is as large as the structure with the whole name; the rest of it is zero, so the name is a full
+        // path; the handle is open with DELETE.
         unsafe {
             (*info).FileNameLength = bytes as u32;
             let at = (&raw mut (*info).FileName).cast::<u16>();
             std::ptr::copy_nonoverlapping(name.as_ptr(), at, name.len());
-            if SetFileInformationByHandle(self.0.raw(), FileRenameInfo, info.cast(), size as u32) == 0 {
-                return Err(io::Error::last_os_error());
+            let renamed = |class, how| {
+                (*info).Anonymous.Flags = how;
+                SetFileInformationByHandle(self.0.raw(), class, info.cast(), size as u32) != 0
+            };
+            // Windows 10 1809 and later, on NTFS; then the old way
+            if (over && renamed(FileRenameInfoEx, OVER_ANY)) || renamed(FileRenameInfo, if over { OVER } else { 0 }) {
+                return Ok(());
             }
+            Err(io::Error::last_os_error())
         }
-        Ok(())
     }
 
     /// Deletes exactly what is held: a file (read-only too), a link as a link, a folder only when it is empty.
@@ -544,39 +636,18 @@ pub fn remove_user_tree(path: &Path) -> io::Result<()> {
 /// that is there. The folder it goes into is the caller's to keep in place ([`anchor`]).
 pub fn move_user_file(from: &Path, to: &Path) -> io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::DELETE;
-    Held::open(from, DELETE, SHARE_ALL)?.rename(to)
+    Held::open(from, DELETE, SHARE_ALL)?.rename(to, false)
 }
 
 /// Keeps a folder of the installer's a folder, and where it is, until this is dropped: a file of its own is open in it, that
 /// nobody else can delete. Windows makes a link only of an empty folder, and renames none with something open in it.
-pub struct Anchor(#[allow(dead_code)] OwnedHandle);
+pub struct Anchor(#[allow(dead_code)] Held);
 
 /// An [`Anchor`] in `dir`; an error when that is, or is reached through, a link.
 pub fn anchor(dir: &Path) -> io::Result<Anchor> {
-    use windows_sys::Win32::Storage::FileSystem::{
-        CREATE_NEW, CreateFileW, DELETE, FILE_ATTRIBUTE_HIDDEN, FILE_FLAG_DELETE_ON_CLOSE,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
-    };
+    use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, FILE_FLAG_DELETE_ON_CLOSE};
     let file = dir.join(format!("~{}.tmp", std::process::id()));
-    let wide = wide_path(&file);
-    // SAFETY: a NUL-terminated string that outlives the call; the handle is owned, and its file goes when it is closed.
-    let handle = OwnedHandle::new(unsafe {
-        CreateFileW(
-            wide.as_ptr(),
-            DELETE | FILE_READ_ATTRIBUTES,
-            0,
-            std::ptr::null(),
-            CREATE_NEW,
-            FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT,
-            std::ptr::null_mut(),
-        )
-    })
-    .ok_or_else(io::Error::last_os_error)?;
-    let place = place_of(&handle)?;
-    if !rules::same_place(&long_path(&file).to_string_lossy(), &place) {
-        return Err(io::Error::other(format!("{} is reached through a link", dir.display())));
-    }
-    Ok(Anchor(handle))
+    Held::create(&file, 0, FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_DELETE_ON_CLOSE).map(Anchor)
 }
 
 /// The end of a file in a folder a user can write (`Read-UserFile`), at most `max` bytes: `None` when it is, or is reached
@@ -586,7 +657,7 @@ pub fn read_user_file(path: &Path, max: u64) -> Option<Vec<u8>> {
     use std::os::windows::io::FromRawHandle as _;
     use windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ;
     let held = Held::open(path, FILE_GENERIC_READ, SHARE_ALL).ok()?;
-    if held.is_folder().ok()? || held.leads_away().ok()? {
+    if held.is_folder().ok()? || held.leads_away().ok()?.is_some() {
         return None;
     }
     let handle = std::mem::ManuallyDrop::new(held);
@@ -627,19 +698,38 @@ pub fn pin_dir(path: &Path) -> io::Result<Held> {
 }
 
 /// Removes a pinned folder and what is in it: emptied while the pin keeps it in place, then the folder itself (a link
-/// put there in the last moment goes as a link). Something in use does not keep the rest; the first such is the error.
-pub fn remove_pinned(path: &Path, pin: Held) -> io::Result<()> {
-    let mut stays = None;
-    for entry in std::fs::read_dir(path)? {
-        if let Err(e) = entry.and_then(|entry| remove_tree(&entry.path())) {
-            stays.get_or_insert(e);
-        }
-    }
-    if let Some(e) = stays {
-        return Err(e);
-    }
+/// put there in the last moment goes as a link).
+pub fn remove_pinned(path: &Path, pin: Held, last: &[&str]) -> io::Result<()> {
+    empty(path, last, remove_tree)?;
     drop(pin);
     remove_user_file(path).map(|_| ())
+}
+
+/// [`remove_user_tree`], what is named in `last` at the end.
+pub fn remove_user_tree_in_order(path: &Path, last: &[&str]) -> io::Result<()> {
+    if !is_link(path) && path.is_dir() {
+        empty(path, last, remove_user_tree)?;
+    }
+    remove_user_tree(path)
+}
+
+/// Empties a folder. Something in use does not keep the rest; the first such is the error. What is named in `last`, right in the
+/// folder, tells what the folder is: it goes when nothing else is left, in this order, and one in use keeps those after it. So
+/// the next run knows the folder as long as anything is in it.
+fn empty(path: &Path, last: &[&str], remove: fn(&Path) -> io::Result<()>) -> io::Result<()> {
+    let entries = std::fs::read_dir(path)?.collect::<io::Result<Vec<_>>>()?;
+    let place = |entry: &std::fs::DirEntry| {
+        last.iter()
+            .position(|name| entry.file_name().eq_ignore_ascii_case(name))
+    };
+    let (mut last, first): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| place(entry).is_some());
+    last.sort_by_key(place);
+    let mut stays = Ok(());
+    for entry in first {
+        stays = stays.and(remove(&entry.path()));
+    }
+    stays?;
+    last.iter().try_for_each(|entry| remove(&entry.path()))
 }
 
 /// Everything written to the disk `path` is on so far is on it, no longer only in Windows' memory: a power cut takes none
@@ -654,9 +744,36 @@ pub fn flush_disk(path: &Path) -> io::Result<()> {
         .sync_all()
 }
 
+/// What was written into a key of HKLM so far is on the disk ([`flush_disk`]).
+pub fn flush_key(path: &str) {
+    if let Ok(key) = open(HKLM, path, KEY_ALL_ACCESS) {
+        // SAFETY: the key is open.
+        let _ = unsafe { windows::Win32::System::Registry::RegFlushKey(key.0) };
+    }
+}
+
 /// One file just written is on the disk ([`flush_disk`]).
 pub fn flush_file(path: &Path) -> io::Result<()> {
     std::fs::OpenOptions::new().write(true).open(path)?.sync_all()
+}
+
+/// What was just copied to `path` is on its disk ([`flush_disk`]). Where Windows opens no disk (a drive letter that stands for
+/// a folder, a guard against programs that write to a disk) file by file, but for those it opens for nobody to write (a
+/// read-only one). An error is the disk's own.
+pub fn flush_copy(path: &Path) -> io::Result<()> {
+    if flush_disk(path).is_ok() {
+        return Ok(());
+    }
+    let files = match path.is_dir() {
+        true => tree_sizes(path).into_iter().map(|(file, _)| path.join(file)).collect(),
+        false => vec![path.to_path_buf()],
+    };
+    for file in files {
+        if let Ok(file) = std::fs::OpenOptions::new().write(true).open(file) {
+            file.sync_all()?;
+        }
+    }
+    Ok(())
 }
 
 /// `Remove-KitTree`: a folder and what is in it, never following a junction or link (each is removed as a link): a
@@ -670,16 +787,17 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
     if is_link(path) || meta.file_type().is_symlink() {
         return std::fs::remove_dir(path).or_else(|_| std::fs::remove_file(path));
     }
-    if !meta.is_dir() {
-        clear_readonly(path);
-        return std::fs::remove_file(path);
-    }
-    std::fs::remove_dir_all(path).map_err(|e| {
+    let named = |what: &str, e: io::Error| {
         io::Error::new(
             e.kind(),
-            format!("could not remove {} (a file in it is in use?): {e}", path.display()),
+            format!("could not remove {} ({what} in use?): {e}", path.display()),
         )
-    })
+    };
+    if !meta.is_dir() {
+        clear_readonly(path);
+        return std::fs::remove_file(path).map_err(|e| named("is it", e));
+    }
+    std::fs::remove_dir_all(path).map_err(|e| named("a file in it is", e))
 }
 
 fn clear_readonly(path: &Path) {
@@ -772,30 +890,41 @@ pub fn copy_tree_files(from: &Path, to: &Path) -> io::Result<u64> {
 /// on the way to the source may be a link (a junction in the kit's folder would let the elevated copy read another
 /// account's file into the install folder).
 pub fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
+    copy_file_after(from, to, || Ok(()))
+}
+
+/// [`copy_file`], which puts the copy in its place only `after` something else, once it is whole.
+pub fn copy_file_after(from: &Path, to: &Path, after: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
     if !no_link_on_way(from) {
         return Err(io::Error::other(format!(
             "{} is, or is reached through, a link: not copied",
             from.display()
         )));
     }
-    let mut part = to.as_os_str().to_owned();
-    part.push(".new");
-    let part = PathBuf::from(part);
-    remove_tree(&part)?;
-    let done = std::fs::copy(from, &part).and_then(|_| {
-        clear_readonly(&part);
-        replace_file(&part, to)
-    });
-    if done.is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
-    done
+    make_whole(to, |new| {
+        std::fs::copy(from, new)?;
+        clear_readonly(new);
+        after()
+    })
 }
 
 /// Gives a file another's name, in its place (a read-only one too).
 pub fn replace_file(new: &Path, old: &Path) -> io::Result<()> {
     clear_readonly(old);
-    std::fs::rename(new, old)
+    patiently(|| std::fs::rename(new, old))
+}
+
+/// Puts a file in its place, for up to 3 s: a program that only looks at the one that is there (Explorer, the search index, an
+/// antivirus) may let nobody replace it for a moment.
+pub fn patiently(put: impl Fn() -> io::Result<()>) -> io::Result<()> {
+    use std::time::{Duration, Instant};
+    let from = Instant::now();
+    loop {
+        match put() {
+            Err(_) if from.elapsed() < Duration::from_secs(3) => std::thread::sleep(Duration::from_millis(50)),
+            done => return done,
+        }
+    }
 }
 
 // ---- Permissions ---------------------------------------------------------------------------------------
@@ -918,27 +1047,6 @@ fn read_security(
             });
         }
         Ok((owner_sid, protected, aces))
-    }
-}
-
-/// The account running this process (its SID as text).
-pub fn current_user_sid() -> Option<String> {
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
-    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-    // SAFETY: the token handle is closed below; the buffer is sized by the first call.
-    unsafe {
-        let mut token = HANDLE::default();
-        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
-        let mut len = 0u32;
-        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
-        // u64 words: TOKEN_USER holds a pointer and must be 8-byte aligned
-        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
-        let got = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr().cast()), len, &mut len);
-        let _ = windows::Win32::Foundation::CloseHandle(token);
-        got.ok()?;
-        let user = &*(buf.as_ptr() as *const TOKEN_USER);
-        sid_string(user.User.Sid)
     }
 }
 
@@ -1079,12 +1187,21 @@ pub fn lock_folder(path: &Path) -> io::Result<()> {
     Held::open(path, TO_SECURE, SHARE_ALL)?.secure(folder::ADMIN_ONLY_SDDL)
 }
 
+/// What in a folder is something elsewhere on the disk as well.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Away {
+    /// A junction or a symbolic link.
+    Link,
+    /// A file with a second name (a hard link), which can be anywhere on the disk: what is done to it here is done there.
+    SecondName,
+}
+
 /// Gives everything in a locked folder that folder's permissions, from the top down (what `icacls /setowner` and `/reset`
 /// with `/T` are for; but those go through a junction, `/L` or not). Each thing is opened first and changed by that handle
 /// alone, once Windows has said that it is where its path says: nothing behind a link is touched, whenever the link was
-/// made. What leads somewhere else goes itself, and `gone` hears of it. So does an empty folder: a program that has it open
-/// from before could still turn it into a link.
-pub fn lock_tree(top: &Path, gone: &mut dyn FnMut(&Path)) -> io::Result<()> {
+/// made. A link goes itself. A file with a second name is left as it is. `away` hears of both. An empty folder goes too: a
+/// program that has it open from before could still turn it into a link.
+pub fn lock_tree(top: &Path, away: &mut dyn FnMut(&Path, Away)) -> io::Result<()> {
     for entry in std::fs::read_dir(top)? {
         let path = entry?.path();
         let named = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", path.display()));
@@ -1092,14 +1209,16 @@ pub fn lock_tree(top: &Path, gone: &mut dyn FnMut(&Path)) -> io::Result<()> {
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue, // gone since
             held => held.map_err(named)?,
         };
-        if held.leads_away().map_err(named)? {
+        if let Some(how) = held.leads_away().map_err(named)? {
             drop(held);
-            remove_user_file(&path).map_err(named)?;
-            gone(&path);
+            if how == Away::Link {
+                remove_user_file(&path).map_err(named)?;
+            }
+            away(&path, how);
         } else if held.is_folder().map_err(named)? {
             held.secure(folder::INHERITED_FOLDER_SDDL).map_err(named)?;
             drop(held);
-            lock_tree(&path, gone)?;
+            lock_tree(&path, away)?;
             if std::fs::read_dir(&path).map_err(named)?.next().is_none() {
                 remove_user_file(&path).map_err(named)?;
             }
@@ -1381,7 +1500,7 @@ pub fn real_path_to_be(path: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// A fresh folder for one test, by its long name (CI's `%TEMP%` has a short one in it).
@@ -1399,7 +1518,7 @@ mod tests {
     }
 
     /// A junction at `link` to `target`; false only under Wine.
-    fn junction(link: &Path, target: &Path) -> bool {
+    pub fn junction(link: &Path, target: &Path) -> bool {
         let made = std::process::Command::new("cmd.exe")
             .args(["/d", "/c", "mklink", "/J"])
             .arg(link)
@@ -1471,6 +1590,68 @@ mod tests {
             assert!(d.join(r"there\folder").is_dir());
             assert!(anchor(&d.join("link")).is_err(), "nor is anything moved into one");
         }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A stop while a file is written leaves the old one or the new one: neither way of writing touches what is there.
+    #[test]
+    fn a_file_is_replaced_whole_never_written_over() {
+        use std::io::Read as _;
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let d = dir("whole");
+        let f = d.join("a.txt");
+        let has = || std::fs::read_to_string(&f).unwrap();
+        for write in [write_file, write_user_file] {
+            write(&f, b"the old one").unwrap();
+            // Open as a program that looks at it has it: this reads what is in that file, whatever has its name by then
+            // (Wine replaces none that is open)
+            let old = (!in_wine()).then(|| std::fs::File::open(&f).unwrap());
+            write(&f, b"new").unwrap();
+            assert_eq!(has(), "new");
+            if let Some(mut old) = old {
+                let mut still = String::new();
+                old.read_to_string(&mut still).unwrap();
+                assert_eq!(still, "the old one");
+            }
+            // A read-only one goes too
+            let mut perm = std::fs::metadata(&f).unwrap().permissions();
+            perm.set_readonly(true);
+            std::fs::set_permissions(&f, perm).unwrap();
+            write(&f, b"newer").unwrap();
+            assert_eq!(has(), "newer");
+            // One that nobody may replace stays whole; a half one that a stop left beside it is no obstacle, and goes
+            std::fs::write(new_beside(&f), "half").unwrap();
+            let held = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1) // FILE_SHARE_READ
+                .open(&f)
+                .unwrap();
+            assert!(write(&f, b"x").is_err());
+            drop(held);
+            assert_eq!(has(), "newer");
+            let names: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name()).collect();
+            assert_eq!(names, ["a.txt"]);
+            // A folder is no file to replace
+            std::fs::create_dir(d.join("folder")).unwrap();
+            assert!(write(&d.join("folder"), b"x").is_err() && d.join("folder").is_dir());
+            std::fs::remove_dir(d.join("folder")).unwrap();
+            std::fs::remove_file(&f).unwrap();
+        }
+        // In a folder of the user's: made with its folder, and never behind a link
+        write_user_file(&d.join(r"new\b.txt"), b"b").unwrap();
+        if junction(&d.join("link"), &d.join("new")) {
+            assert!(write_user_file(&d.join(r"link\b.txt"), b"c").is_err());
+            assert!(
+                Held::create(&d.join(r"link\c.txt"), 0, 0).is_err(),
+                "asked before or not"
+            );
+        }
+        let there: Vec<_> = std::fs::read_dir(d.join("new"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(there, ["b.txt"]);
+        assert_eq!(std::fs::read_to_string(d.join(r"new\b.txt")).unwrap(), "b");
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -1594,9 +1775,40 @@ mod tests {
         std::fs::create_dir(&theirs).unwrap();
         std::fs::write(theirs.join("save.dat"), "x").unwrap();
         junction(&kit.join("models"), &theirs);
-        remove_pinned(&kit, pin_dir(&kit).unwrap()).unwrap();
+        remove_pinned(&kit, pin_dir(&kit).unwrap(), &[]).unwrap();
         assert!(!kit.exists());
         assert!(theirs.join("save.dat").is_file());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// What tells the next run whose folder it is goes last, and stays while anything else does.
+    #[test]
+    fn a_folder_that_cannot_go_whole_keeps_its_marks() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let d = dir("marks");
+        let kit = d.join("KafkaTTS");
+        std::fs::create_dir_all(kit.join("venv")).unwrap();
+        for file in ["Kafka_SAPI.dll", "a.txt", "kit-version.txt", r"venv\in use.pyd"] {
+            std::fs::write(kit.join(file), "x").unwrap();
+        }
+        let open = |file: &Path| {
+            let mut how = std::fs::OpenOptions::new();
+            how.read(true).share_mode(0).open(file).unwrap()
+        };
+        let in_use = open(&kit.join(r"venv\in use.pyd"));
+        let clear = || remove_pinned(&kit, pin_dir(&kit).unwrap(), &["kafka_sapi.dll", "kit-version.txt"]);
+        assert!(clear().is_err());
+        let mut left: Vec<String> = tree_sizes(&kit).into_iter().map(|(file, _)| file).collect();
+        left.sort();
+        assert_eq!(left, ["Kafka_SAPI.dll", "kit-version.txt", r"venv\in use.pyd"]);
+        drop(in_use);
+        // One of them in use keeps those that go after it
+        let in_use = open(&kit.join("Kafka_SAPI.dll"));
+        assert!(clear().is_err());
+        assert_eq!(tree_sizes(&kit).len(), 2);
+        drop(in_use);
+        clear().unwrap();
+        assert!(!kit.exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -1642,9 +1854,9 @@ mod tests {
         let before = (security(&theirs).unwrap(), security(&save).unwrap());
         assert!(!only_admins_change(&model.join("weights.bin")));
         lock_folder(&kit).unwrap();
-        let mut gone = Vec::new();
-        lock_tree(&kit, &mut |p| gone.push(p.to_path_buf())).unwrap();
-        gone.sort();
+        let mut away = Vec::new();
+        lock_tree(&kit, &mut |p, how| away.push((p.to_path_buf(), how))).unwrap();
+        away.sort_by_key(|(p, _)| p.clone());
         assert!(admin_only_acl(&kit), "{:?}", security(&kit));
         for inside in [
             &kit.join("models"),
@@ -1659,11 +1871,11 @@ mod tests {
                 security(inside)
             );
         }
-        let mut expected = vec![second.clone()];
-        expected.extend(linked.then_some(link.clone()));
-        expected.sort();
-        assert_eq!(gone, expected);
-        assert!(!second.exists() && reparse_tag(&link) == 0 && !kit.join("empty").exists());
+        let mut expected = Vec::new();
+        expected.extend(linked.then_some((link.clone(), Away::Link)));
+        expected.push((second.clone(), Away::SecondName));
+        assert_eq!(away, expected);
+        assert!(second.exists() && reparse_tag(&link) == 0 && !kit.join("empty").exists());
         assert_eq!((security(&theirs).unwrap(), security(&save).unwrap()), before);
         std::fs::remove_dir_all(&d).unwrap();
     }

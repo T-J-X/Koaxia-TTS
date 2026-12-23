@@ -189,6 +189,7 @@ pub fn remove_kit_shortcuts(user: &str, keep: Option<&Path>, update: bool) -> us
         let theirs = update && desktops.contains(&f);
         for name in KIT_SHORTCUTS {
             let lnk = f.join(name);
+            let _ = sys::remove_user_file(&sys::new_beside(&lnk)); // (an install that was ended while it made one)
             let stays = theirs && !DESKTOP_ICONS.iter().any(|(icon, _)| name == format!("{icon}.lnk"));
             if stays
                 || keep
@@ -202,7 +203,6 @@ pub fn remove_kit_shortcuts(user: &str, keep: Option<&Path>, update: bool) -> us
                 Ok(false) => {}
                 Err(e) => console::warn(&format!("could not remove the old shortcut {}: {e}", lnk.display())),
             }
-            let _ = sys::remove_user_file(&com::new_beside(&lnk)); // (an install that was ended while it made one)
         }
         let leaf = f
             .file_name()
@@ -478,21 +478,19 @@ pub fn moved_from() -> Vec<String> {
     folders.into_iter().filter(on_a_drive).collect()
 }
 
-fn set_moved_from(folder: &str, something_left: bool) -> io::Result<()> {
-    let before = moved_from();
-    let mut folders: Vec<String> = before
-        .iter()
-        .filter(|f| !folder::same_dir(f, folder))
-        .cloned()
-        .collect();
+/// `Set-MovedFrom`: whether there is something left in an earlier folder, for the next install to look for.
+pub fn set_moved_from(folder: &str, something_left: bool) -> io::Result<()> {
+    let mut folders = moved_from();
+    let before = folders.len();
+    folders.retain(|f| !folder::same_dir(f, folder));
+    if something_left == (folders.len() < before) {
+        return Ok(());
+    }
     if something_left {
         folders.push(folder::trim_dir(folder));
     }
     if folders.is_empty() {
         return sys::delete_value(sys::HKLM, SETTINGS_KEY, "MovedFrom");
-    }
-    if folders == before {
-        return Ok(());
     }
     crate::win::settings::write_strings(sys::HKLM, SETTINGS_KEY, "MovedFrom", &folders)
 }
@@ -528,7 +526,7 @@ pub fn earlier_kit_folders(install_dir: &str, registered: Option<&str>) -> Vec<S
 }
 
 /// The facts `Get-InstallFolderProblem` decides from, but for the links in its tree ([`install_folder_problem`]).
-pub fn folder_facts(full: &str) -> FolderFacts {
+fn folder_facts(full: &str) -> FolderFacts {
     let p = Path::new(full);
     // The nearest folder there is, when it is still to be made
     let there = std::iter::once(full.to_string())
@@ -609,11 +607,11 @@ fn lock_unfinished(full: &str) -> bool {
 /// permissions (one in Program Files keeps its own, unless users could change it). The folder is held in place
 /// ([`sys::pin_dir`]) while the returned value lives: nobody can put another in its place, nor rename a folder above it,
 /// so what the checks said about it stays true while the installer works in it. When it had to be changed, anyone could
-/// have changed what is in it: its `venv\` and `python\` go (a `python\` that may be another program's is set aside), links in
-/// it go as links ([`sys::lock_tree`]), code that has the name of the kit's own goes, any other is set aside
-/// ([`clear_open_code`]), and engines added by hand are turned off. Nothing else in it is deleted before this has
-/// run. An error leaves the [`locking`] value: the next run starts again.
-pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::Held>)> {
+/// have changed what is in it: its `venv\` and `python\` go (a `python\` that may be another program's is set aside), and links
+/// in it go as links ([`sys::lock_tree`]); code that has the name of the kit's own goes, any other is set aside
+/// ([`clear_open_code`]), and so is every file with a second name elsewhere; and engines added by hand are turned off. Nothing
+/// else in it is deleted before this has run. An error leaves the [`locking`] value: the next run starts again.
+pub fn protect_install_folder(full: &str) -> io::Result<(Protected, sys::Held)> {
     let refuse = || match install_folder_problem(full) {
         Some(problem) => Err(io::Error::other(format!("{full} {problem}"))),
         None => Ok(()),
@@ -641,9 +639,10 @@ pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::
             (true, true) => Protected::Made,
             (false, true) => Protected::Already,
         };
-        return Ok((what, Some(pin)));
+        return Ok((what, pin));
     }
     crate::win::settings::write_dword(sys::HKLM, SETTINGS_KEY, &locking(full), 1)?;
+    sys::flush_key(SETTINGS_KEY);
     let _all = sys::EveryFile::open();
     sys::lock_folder(p)?;
     // Its Python goes now: no whole kit any more. And with a file in it that nobody else can delete, it stays a folder: an
@@ -651,17 +650,19 @@ pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::
     mark_unfinished(p, None)?;
     sys::is_in_place(&p.join("kit-version.txt"))?;
     let python = p.join("python");
-    let their_python = ours::their_python(p); // (asked while the environment that says so is still there)
-    for code in [p.join("venv"), python.clone()] {
-        if code.exists() && !(their_python && code == python) {
+    let their_python = ours::their_python(p); // (the environment says so: it goes after its Python)
+    for code in [python.clone(), p.join("venv")] {
+        if code.is_dir() && !(their_python && code == python) {
             sys::remove_tree(&code)?;
         }
     }
-    sys::lock_tree(p, &mut |link| {
-        console::warn(&format!(
+    let mut second_names = Vec::new();
+    sys::lock_tree(p, &mut |path, how| match how {
+        sys::Away::Link => console::warn(&format!(
             "removed {}: a link made while anyone could change the folder",
-            link.display()
-        ));
+            path.display()
+        )),
+        sys::Away::SecondName => second_names.push(path.to_path_buf()),
     })
     .map_err(|e| {
         let what = "the install folder could not be locked for everyone but administrators";
@@ -672,20 +673,19 @@ pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::
         set_aside(&python, p, why)?;
     }
     clear_open_code(p)?;
+    set_files_aside(p)?;
+    set_second_names_aside(p, &second_names)?;
     turn_off_engines(p)?; // last, when nobody else can turn one on again
     sys::delete_value(sys::HKLM, SETTINGS_KEY, &locking(full))?;
-    Ok((Protected::Changed, Some(pin)))
+    Ok((Protected::Changed, pin))
 }
 
 /// From here on no whole kit is in the folder: whatever stops the install leaves this, and the app offers `kit` again, or a
 /// newer one (`version::UNFINISHED`). Put in the old one's place, never written through a link others may have left there.
 pub fn mark_unfinished(install_dir: &Path, kit: Option<&str>) -> io::Result<()> {
-    let version = install_dir.join("kit-version.txt");
-    let new = install_dir.join("kit-version.txt.new");
-    sys::remove_tree(&new)?;
     let of = kit.and_then(|tag| tag.lines().next()).unwrap_or_default().trim();
-    std::fs::write(&new, format!("{}\r\n{of}\r\n", crate::version::UNFINISHED))?;
-    sys::replace_file(&new, &version)
+    let text = format!("{}\r\n{of}\r\n", crate::version::UNFINISHED);
+    sys::write_file(&install_dir.join("kit-version.txt"), text.as_bytes())
 }
 
 /// Code in a folder anyone could change until now: beside the app, and beside the server (which imports from its own
@@ -714,6 +714,60 @@ fn clear_open_code(p: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Files by the names of the kit's folders (`models`, say) are not the kit's: they give way.
+fn set_files_aside(p: &Path) -> io::Result<()> {
+    for name in ours::KIT_FOLDERS {
+        let file = p.join(name);
+        if file.is_file() {
+            set_aside(&file, p, "it is not the kit's, and one of the kit's folders goes there")?;
+        }
+    }
+    Ok(())
+}
+
+/// Files that have a second name elsewhere on the disk (hard links: the player's, or a tool's that saves space), by which others
+/// can still change them: each that is still in its place goes to `set aside`, where nothing runs it. A voice model or a voice
+/// engine goes there whole: it is no good without the file.
+fn set_second_names_aside(p: &Path, files: &[PathBuf]) -> io::Result<()> {
+    let aside = p.join(ours::SET_ASIDE).display().to_string();
+    let mut things: std::collections::BTreeMap<PathBuf, usize> = std::collections::BTreeMap::new();
+    for file in files {
+        let rel = file.strip_prefix(p).map_err(io::Error::other)?;
+        let within = |dir: &str| folder::is_within(&rel.display().to_string(), dir);
+        let parts = if within("models") {
+            2
+        } else if within(folder::ENGINES) {
+            3
+        } else {
+            usize::MAX
+        };
+        *things
+            .entry(p.join(rel.iter().take(parts).collect::<PathBuf>()))
+            .or_default() += 1;
+    }
+    for (thing, files) in things {
+        if std::fs::symlink_metadata(&thing).is_err() || folder::is_within(&thing.display().to_string(), &aside) {
+            continue;
+        }
+        let what = if thing.is_dir() {
+            format!("{files} file(s) in it have")
+        } else {
+            "it has".into()
+        };
+        let why = format!(
+            "{what} a second name elsewhere on this disk (a hard link), by which others can still change what is in there. To use it here, copy it back (as administrator)"
+        );
+        set_aside(&thing, p, &why)?;
+        // (a folder that this has emptied goes too: see sys::lock_tree)
+        for up in thing.ancestors().skip(1).take_while(|up| *up != p) {
+            if sys::remove_user_file(up).is_err() {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `Move-Aside`: a file or folder in the install folder that is not the kit's, into its `set aside` folder by the same path,
 /// where nothing runs it (with a number behind its name when that one is taken), and says so. The folder is locked, but a
 /// program may still have something in it open from before: what moves is held, and where it goes is kept in place.
@@ -727,18 +781,26 @@ pub fn set_aside(item: &Path, install_dir: &Path, why: &str) -> io::Result<()> {
             ),
         )
     };
+    let free = |name: &Path| {
+        let numbered = |n| match n {
+            1 => name.to_path_buf(),
+            n => PathBuf::from(format!("{} ({n})", name.display())),
+        };
+        (1..).map(numbered).find(|p| std::fs::symlink_metadata(p).is_err())
+    };
+    let aside = install_dir.join(ours::SET_ASIDE);
+    if aside.is_file() {
+        // (a file of the player's by that name: it stays beside the folder)
+        let other = free(&aside).unwrap_or_default();
+        sys::move_user_file(&aside, &other).map_err(named)?;
+        console::warn(&format!("{} is called {} now", aside.display(), other.display()));
+    }
     let rel = item.strip_prefix(install_dir).map_err(io::Error::other)?;
-    let to = install_dir.join(ours::SET_ASIDE).join(rel);
+    let to = aside.join(rel);
     let folder = to.parent().unwrap_or(install_dir);
     std::fs::create_dir_all(folder).map_err(named)?;
     let _in_place = sys::anchor(folder).map_err(named)?;
-    let free = (1..)
-        .map(|n| match n {
-            1 => to.clone(),
-            n => PathBuf::from(format!("{} ({n})", to.display())),
-        })
-        .find(|p| std::fs::symlink_metadata(p).is_err())
-        .unwrap_or(to);
+    let free = free(&to).unwrap_or(to);
     sys::move_user_file(item, &free).map_err(named)?;
     console::warn(&format!("moved {} to {}: {why}", item.display(), free.display()));
     left().aside = true;
@@ -746,21 +808,51 @@ pub fn set_aside(item: &Path, install_dir: &Path, why: &str) -> io::Result<()> {
 }
 
 /// `Copy-VoiceFile`: a clip or a Piper voice to its place in the install folder. The player's own that is there by the same name
-/// is set aside.
+/// is set aside; behind a link, where it cannot be, it stays instead.
 pub fn copy_voice_file(from: &Path, install_dir: &Path, rel: &str) -> io::Result<()> {
     let to = ours::under(install_dir, rel);
     if folder::same_dir(&from.display().to_string(), &to.display().to_string()) {
         return Ok(());
     }
     let there = std::fs::symlink_metadata(&to).is_ok();
-    if there && !ours::kit_content(install_dir, rel) && !folder::same_file(from, &to) {
-        let why = "it is your own, and another goes there now. To hear yours again, put it back (as administrator)";
-        set_aside(&to, install_dir, why)?;
+    let yours = there && !ours::kit_content(install_dir, rel) && !folder::same_file(from, &to);
+    if yours && stays_behind_a_link(&to) {
+        return Ok(());
     }
     if let Some(folder) = to.parent() {
         std::fs::create_dir_all(folder)?;
     }
-    sys::copy_file(from, &to)
+    // (yours goes only once the other is there: a stop leaves her a clip)
+    let why = "it is your own, and another goes there now. To hear yours again, put it back (as administrator)";
+    sys::copy_file_after(from, &to, || {
+        if yours {
+            set_aside(&to, install_dir, why)
+        } else {
+            Ok(())
+        }
+    })
+}
+
+/// Says that a voice model is about to be read to its end (`ours::kit_content`), where one may be the kit's by its size.
+pub fn say_model_is_read(folder: &Path) {
+    if ours::kit_model(folder) {
+        console::line(&format!(
+            "reading the voice model in {} to tell whether it is the kit's or your own (up to a minute)",
+            folder.display()
+        ));
+    }
+}
+
+/// Whether something of the player's is reached through a link, and so cannot be set aside: it is kept where it is, and said.
+pub fn stays_behind_a_link(item: &Path) -> bool {
+    let behind = !sys::no_link_on_way(item);
+    if behind {
+        console::warn(&format!(
+            "keeping {}: it is your own, and a folder on the way to it is a link. The kit's goes there once you have moved it away",
+            item.display()
+        ));
+    }
+    behind
 }
 
 // ---- Voice engines added by hand ----------------------------------------------------------------------
@@ -832,16 +924,19 @@ fn turn_off_engines(install_dir: &Path) -> io::Result<()> {
 }
 
 /// What the end of the install says of the player's things: voice engines that stayed behind in an earlier install, and earlier
-/// folders that are still there, by path; and whether this install set something aside.
+/// folders that are still there, by path; and whether this install set something aside. `locked`: the earlier folders that only
+/// administrators can change since this install.
 struct Left {
     engines: Vec<String>,
     folders: Vec<String>,
+    locked: Vec<String>,
     aside: bool,
 }
 
 static LEFT: std::sync::Mutex<Left> = std::sync::Mutex::new(Left {
     engines: Vec::new(),
     folders: Vec::new(),
+    locked: Vec::new(),
     aside: false,
 });
 
@@ -879,6 +974,15 @@ pub fn say_left(said: &str, names: &[String]) {
     }
 }
 
+/// What in an earlier folder is the player's is not theirs to change any more once the installer has locked it: they are told.
+fn say_locked(folder: &str) {
+    if left().locked.iter().any(|f| folder::same_dir(f, folder)) {
+        console::line(&format!(
+            "from now on you need administrator rights to change or delete what is in {folder}"
+        ));
+    }
+}
+
 /// `Remove-OldUninstaller`: an earlier folder that stays keeps no uninstaller: it would take away the install that HKLM names,
 /// which is this one.
 fn remove_old_uninstaller(folder: &Path) {
@@ -898,9 +1002,9 @@ pub fn code_is_kept(full: &str) -> bool {
 /// `server\` (only what a kit put there, by name: lexicon edits stay, the engines added by hand, not looked into, and any
 /// other file, such as a copy of the lexicon), a `venv\` that is not kept
 /// (`kept_venv`), `start-server.cmd`, and the app's exe under its earlier names (no second copy after the rename; the
-/// only one keeps today's name, so a stop before the kit's exe is in leaves an app). Never `models\`, `piper\`,
-/// `refs\`, `python\`.
-pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)]) -> io::Result<()> {
+/// only one keeps today's name, so a stop before the kit's exe is in leaves an app). `python\` only with its `venv\`, when
+/// this install brings another (`python_comes`). Never `models\`, `piper\`, `refs\`.
+pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)], python_comes: bool) -> io::Result<()> {
     let full = folder::trim_dir(install_dir);
     let p = Path::new(&full);
     if !p.is_dir() {
@@ -919,10 +1023,8 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)]) -> io::Result<(
         let why = "it is not the kit's, and the Python in here would have followed it to another one";
         set_aside(&planted, p, why)?;
     }
-    let server = p.join("server");
-    let kit_here = p.join("kafka_sapi.dll").is_file()
-        || p.join("kit-version.txt").is_file()
-        || (server.join("kafka_server.py").is_file() && sys::no_link_on_way(&server));
+    set_files_aside(p)?;
+    let kit_here = kit_folder(p);
     for (dir, marks) in [
         ("install", &["install.ps1", "common.ps1"][..]),
         ("venv", &["pyvenv.cfg"][..]),
@@ -950,6 +1052,9 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)]) -> io::Result<(
         if dir == "venv" && python::kept_venv(&path, pins) {
             console::line("keeping the Python environment (complete; nothing runs from it now)");
             continue;
+        }
+        if dir == "venv" && python_comes && ours::own_python(p) {
+            sys::remove_tree(&p.join("python"))?; // (nothing else says whose it is: after a stop it would be somebody's)
         }
         if dir == "server" {
             let mut kept = Vec::new();
@@ -1056,7 +1161,7 @@ fn move_item(item: &Path, target: &Path) -> bool {
             std::fs::create_dir_all(parent)?;
         }
         if same_drive(item, target) {
-            return std::fs::rename(item, target);
+            return sys::patiently(|| std::fs::rename(item, target)); // (an antivirus may look at a file in it)
         }
         if item_linked(item) {
             return Err(io::Error::other(
@@ -1074,19 +1179,25 @@ fn move_item(item: &Path, target: &Path) -> bool {
             std::fs::create_dir_all(aside)?;
         }
         sys::remove_tree(&part)?;
-        if item.is_dir() {
-            if let Err(why) = copy_whole(item, &part) {
-                let _ = sys::remove_tree(&part);
-                return Err(why);
-            }
+        let copied = if item.is_dir() {
+            copy_whole(item, &part)
         } else {
-            sys::copy_file(item, &part)?;
+            sys::copy_file(item, &part)
+        };
+        // On the disk before the old one goes: a power cut could else leave a file of the right size with nothing in it
+        let there = copied
+            .and_then(|()| sys::flush_copy(&part))
+            .and_then(|()| sys::patiently(|| std::fs::rename(&part, target)));
+        if there.is_err() {
+            let _ = sys::remove_tree(&part);
         }
-        std::fs::rename(&part, target)?;
         if let Some(aside) = &aside {
             let _ = std::fs::remove_dir(aside); // (only when it is empty)
         }
-        let _ = sys::remove_tree(item); // what is in use there stays until the old folder goes
+        there?;
+        let _ = sys::flush_copy(target); // (that it has its name now, too)
+        // What is in use there stays until the old folder goes, an environment with what tells whose it is
+        let _ = sys::remove_user_tree_in_order(item, &ours::VENV_MARKS);
         Ok(())
     })();
     match r {
@@ -1117,8 +1228,7 @@ fn window_closed_at(item: &Path) {
 }
 
 fn same_drive(a: &Path, b: &Path) -> bool {
-    let root = |p: &Path| folder::path_root(&p.display().to_string());
-    root(a).eq_ignore_ascii_case(&root(b))
+    moves_by_name(&a.display().to_string(), &b.display().to_string())
 }
 
 /// Whether an earlier install's things come along into `to` without a second copy: they are on the same disk.
@@ -1151,6 +1261,7 @@ pub fn move_earlier_folder(from: &str, to: &str) -> bool {
         Ok(moved) => moved,
         Err(e) => {
             left().folders.push(folder::trim_dir(from));
+            let _ = set_moved_from(from, true);
             console::warn(&format!(
                 "moving {from} to {to} stopped: {e} (what did not move stays there, and the next install tries again)"
             ));
@@ -1177,16 +1288,27 @@ fn hold_then_ask(src: &str, only_admins: impl Fn(&str) -> bool) -> Result<(sys::
     if !matches!(sys::drive_format(src).as_str(), "NTFS" | "ReFS") {
         return Ok((pin, false));
     }
-    let (_, locked) = protect_install_folder(src)
+    let (what, locked) = protect_install_folder(src)
         .map_err(|e| format!("others could change it, and it could not be locked first ({e})"))?;
-    Ok((locked.unwrap_or(pin), true))
+    if what == Protected::Changed {
+        console::line(&format!(
+            "{src} now has Program Files' permissions (administrators change it, users read it): others could change it before"
+        ));
+        left().locked.push(folder::trim_dir(src));
+    }
+    Ok((locked, true))
 }
 
 fn move_earlier(src: &str, dst: &str) -> io::Result<bool> {
     let (sp, dp) = (Path::new(src), Path::new(dst));
     // One folder by two paths (a drive made with subst, a short name), or one inside the other
     let (real_src, real_dst) = (sys::real_path_to_be(src), sys::real_path_to_be(dst));
-    if !sp.is_dir() || folder::same_dir(src, dst) || folder::same_dir(&real_src, &real_dst) {
+    let there = sp.is_dir();
+    if !there || folder::same_dir(src, dst) || folder::same_dir(&real_src, &real_dst) {
+        // (one on a drive that has just been unplugged is looked for again)
+        if there || sys::drive_there(&folder::path_root(src)) {
+            set_moved_from(src, false)?;
+        }
         return Ok(false);
     }
     let around = folder::is_within(&real_dst, &real_src);
@@ -1196,7 +1318,7 @@ fn move_earlier(src: &str, dst: &str) -> io::Result<bool> {
     }
     let stays = |why: &str| {
         let real = Path::new(&real_src);
-        let mut yours = ours::players_things(real, &sys::is_link);
+        let mut yours = ours::players_things_unread(real, &sys::is_link);
         if copy_edited_lexicon(real, dst) {
             console::line(&format!("copied your lexicon.txt from {src} to {dst}"));
             yours.retain(|rel| rel != r"server\lexicon.txt");
@@ -1234,44 +1356,73 @@ fn move_earlier(src: &str, dst: &str) -> io::Result<bool> {
     console::line(&format!(
         "moving the earlier install {src} to {dst} (voice models, voice engines added by hand, Python and lexicon kept)"
     ));
-    let others = ours::others_inside(sp);
-    let kits = folder::kits_name(src) || others.iter().all(|name| name.eq_ignore_ascii_case(ours::SET_ASIDE));
+    // (the new install, or another earlier one, that is in there is no other program's thing)
+    let mut installs = moved_from();
+    installs.retain(|f| !folder::same_dir(f, src) && folder::is_within(f, src) && Path::new(f).is_dir());
+    let holds_another = !installs.is_empty();
+    installs.push(real_dst.clone());
+    let kits_own = |name: &String| {
+        let way = |install: &String| {
+            [src, &real_src]
+                .iter()
+                .any(|top| folder::is_within(install, &format!(r"{top}\{name}")))
+        };
+        name.eq_ignore_ascii_case(ours::SET_ASIDE) || installs.iter().any(way)
+    };
+    let kits = folder::kits_name(src) || ours::others_inside(sp).iter().all(kits_own);
     // (a folder that is held cannot be renamed: only where nobody else could take its place meanwhile)
     let stays_itself = trusted && sys::open_parent(src).is_none();
-    let in_one_go = folder::whole_move_allowed(
-        kits,
-        dp.exists(),
-        stays_itself,
-        in_program_files(src),
-        in_program_files(dst),
-        src,
-        dst,
-    );
+    // (another install in it is looked for by its path: it does not go along unseen)
+    let in_one_go = !holds_another
+        && folder::whole_move_allowed(
+            kits,
+            dp.exists(),
+            stays_itself,
+            in_program_files(src),
+            in_program_files(dst),
+            src,
+            dst,
+        );
     let mut held = Some(pin);
     if in_one_go {
         held = None;
+        set_moved_from(dst, true)?; // (until HKLM names it: `take_over` forgets it again)
+        sys::flush_key(SETTINGS_KEY);
     }
     let whole = in_one_go && move_whole(sp, dp);
     let mut some = whole;
     if whole {
+        // Where the kit is installed, now (step 5 writes it again)
+        if sys::key_exists(sys::HKLM, SETTINGS_KEY) {
+            let _ = crate::win::settings::write_string(sys::HKLM, SETTINGS_KEY, "InstallDir", dst);
+        }
+        voice_moved(src, dst);
         venv_moved(dp, src, dst);
         set_moved_from(src, false)?;
     } else {
         // The new folder is locked, and held where it is, before anything moves into it
         let (_, _new) = protect_install_folder(dst)?;
-        if held.is_none() {
-            held = Some(sys::pin_dir(sp)?);
-        }
+        let held = match held {
+            Some(held) => held,
+            None => sys::pin_dir(sp)?,
+        };
         // From here on it is the install folder, and every install looks into the old one until there is nothing more in it
         // to move: also when this one stops part way (a copy to another drive takes minutes), whichever folder the next is
-        // given. The DLL (or the version) marks it as the kit's; the one in the old folder stays for WoW until then
-        for mark in [BRIDGE, "kit-version.txt"] {
-            if !kit_folder(dp) && sp.join(mark).is_file() {
-                sys::copy_file(&sp.join(mark), &dp.join(mark))?;
-            }
+        // given. The DLL (or the version) marks it as the kit's, and is the one WoW loads from now on: not one of long ago,
+        // which this PC may trust no more
+        let (old_dll, new_dll) = (sp.join(BRIDGE), dp.join(BRIDGE));
+        let loaded = registered_dll().is_some_and(|dll| folder::same_dir(&dll, &old_dll.display().to_string()));
+        let another = || loaded && !folder::same_file(&old_dll, &new_dll);
+        if old_dll.is_file() && (!new_dll.is_file() || another()) {
+            sys::copy_file(&old_dll, &new_dll)?;
         }
+        if !kit_folder(dp) && sp.join("kit-version.txt").is_file() {
+            sys::copy_file(&sp.join("kit-version.txt"), &dp.join("kit-version.txt"))?;
+        }
+        voice_moved(src, dst);
         set_moved_from(src, true)?;
         crate::win::settings::write_string(sys::HKLM, SETTINGS_KEY, "InstallDir", dst)?;
+        sys::flush_key(SETTINGS_KEY); // (before the files, which a power cut could else leave where nothing looks)
         remove_old_uninstaller(sp);
         let now = move_items(sp, dp, trusted, kits)?;
         some = !now.moved.is_empty();
@@ -1295,6 +1446,7 @@ fn move_earlier(src: &str, dst: &str) -> io::Result<bool> {
                     &paths(&now.maybe_theirs),
                 );
             }
+            say_locked(src);
         }
     }
     // An engine.json may give a full path into the folder that moved (its weights): said, never changed
@@ -1305,7 +1457,7 @@ fn move_earlier(src: &str, dst: &str) -> io::Result<bool> {
     ] {
         for name in names {
             let file = dp.join(folder::ENGINES).join(&name).join(&file);
-            if std::fs::read_to_string(&file).is_ok_and(|text| rules::names_folder(&text, src)) {
+            if std::fs::read_to_string(&file).is_ok_and(|text| rules::names_folder(&text, src, dst)) {
                 console::warn(&format!(
                     "the voice engine {name} names the folder that moved: in {}, change {src} to {dst}",
                     file.display()
@@ -1313,21 +1465,20 @@ fn move_earlier(src: &str, dst: &str) -> io::Result<bool> {
             }
         }
     }
-    // The voice's COM class at the bridge DLL in the new folder, now (step 5 writes it again)
-    if let Some(dll) = registered_dll() {
-        let new_exists = rules::under_dir(&dll, src).is_some_and(|rest| Path::new(&format!("{dst}{rest}")).is_file());
-        if let Some(new_dll) = folder::com_repoint(&dll, src, dst, new_exists, Path::new(&dll).is_file()) {
-            let key = format!(r"SOFTWARE\Classes\CLSID\{CLSID}\InprocServer32");
-            if crate::win::settings::write_string(sys::HKLM, &key, "", &new_dll).is_ok() {
-                console::line(&format!("the voice's engine is now {new_dll}"));
-            }
-        }
-    }
-    // Where the kit is installed, now (step 5 writes it again)
-    if sys::key_exists(sys::HKLM, SETTINGS_KEY) {
-        let _ = crate::win::settings::write_string(sys::HKLM, SETTINGS_KEY, "InstallDir", dst);
-    }
     Ok(some)
+}
+
+/// The voice's COM class at the bridge DLL in the new folder, when that is there or the old one is gone (step 5 writes it again).
+fn voice_moved(src: &str, dst: &str) {
+    let old = registered_dll().unwrap_or_default();
+    let is_file = |dll: &str| Path::new(dll).is_file();
+    let Some(new) = rules::moved_path(&old, src, dst).filter(|new| is_file(new) || !is_file(&old)) else {
+        return;
+    };
+    let key = format!(r"SOFTWARE\Classes\CLSID\{CLSID}\InprocServer32");
+    if crate::win::settings::write_string(sys::HKLM, &key, "", &new).is_ok() {
+        console::line(&format!("the voice's engine is now {new}"));
+    }
 }
 
 /// `Update-MovedVenv`: the venv in `dir` names the folder it was made in, and the kit's Python it was made from: once that has
@@ -1343,7 +1494,7 @@ fn venv_moved(dir: &Path, src: &str, dst: &str) {
     let Some(new) = rules::rewrite_venv_cfg(&text, src, dst) else {
         return;
     };
-    match std::fs::write(&cfg, new) {
+    match sys::write_file(&cfg, new.as_bytes()) {
         Ok(()) => console::line(&format!(
             "the Python environment now names {dst} (it is kept, not made again)"
         )),
@@ -1370,7 +1521,7 @@ fn copy_edited_lexicon(from: &Path, to: &str) -> bool {
     }
     let copied = protect_install_folder(to).and_then(|(_, _held)| {
         std::fs::create_dir_all(&there)?;
-        std::fs::write(&target, &text)
+        sys::write_file(&target, &text)
     });
     copied.is_ok()
 }
@@ -1419,6 +1570,11 @@ fn move_items(from: &Path, to: &Path, trusted: bool, kits: bool) -> io::Result<M
     let warn = |item: &Path, why: &str| console::warn(&format!("not moving {}: {why}", item.display()));
     let (src, dst) = (from.display().to_string(), to.display().to_string());
     let their_python = ours::their_python(from);
+    // An environment that comes along finds the kit's Python beside it: another program's by that name gives way
+    if trusted && ours::own_python(from) && ours::their_python(to) && !there(&to.join("venv")) {
+        let why = "it may be another program's, and the kit's goes there";
+        set_aside(&to.join("python"), to, why)?;
+    }
     // Beside another program's things its models may be in models\ too, and its own piper\ and server\ be here: only what has a
     // name of the kit's goes along, and a model named as the installer names one. The rest stays, and is named
     let mut beside_server = ours::extras_inside(from, "server", &sys::is_link);
@@ -1460,6 +1616,10 @@ fn move_items(from: &Path, to: &Path, trusted: bool, kits: bool) -> io::Result<M
         }
         let of_one_kind = ["models", "piper", "refs"].contains(&rel);
         let many = of_one_kind || rel == ours::SET_ASIDE;
+        if many && item.is_file() {
+            now.maybe_theirs.push(item); // (a file by the name of the kit's folder)
+            continue;
+        }
         if !kits && of_one_kind && sys::is_link(&item) {
             now.maybe_theirs.push(item);
             continue;
@@ -1467,7 +1627,12 @@ fn move_items(from: &Path, to: &Path, trusted: bool, kits: bool) -> io::Result<M
         if many && (!kits || target.is_dir()) && !sys::is_link(&item) {
             // The new folder has its own: what that lacks moves, one by one. One that is in both, but not the same (or cut
             // short, by a move that stopped), keeps the old folder; not a clip or Piper voice of the kit's
-            for name in names_in(&item).collect::<Vec<_>>() {
+            let Ok(names) = all_names(&item) else {
+                warn(&item, "it cannot be read");
+                now.not_moved.push(item);
+                continue;
+            };
+            for name in names {
                 let (one, one_there) = (item.join(&name), target.join(&name));
                 let one_rel = format!(r"{rel}\{name}");
                 let half = rel == "models" && name.to_ascii_lowercase().ends_with(ours::COPYING);
@@ -1507,7 +1672,18 @@ fn move_items(from: &Path, to: &Path, trusted: bool, kits: bool) -> io::Result<M
                 }
             } else if many || !kept.contains(&rel) {
                 now.not_moved.extend(lost(&item, &target));
+            } else if rel == "python" {
+                // The environment goes on with the new folder's. This one goes now: nothing else says whose it is
+                venv_moved(from, &src, &dst);
+                if sys::remove_user_tree(&item).is_err() {
+                    venv_moved(from, &dst, &src);
+                    now.not_moved.push(item);
+                }
             }
+            continue;
+        }
+        if rel == "venv" && ours::own_python(from) && there(&from.join("python")) {
+            now.not_moved.push(item); // (its Python could not move: without it, it would be thrown away)
             continue;
         }
         if !move_item(&item, &target) {
@@ -1536,9 +1712,6 @@ fn move_engines(from: &Path, to: &Path, trusted: bool, now: &mut Moved) {
     }
     let lost = |old: &Path, new: &Path| !folder::lost_with(old, new, &sys::is_link).is_empty();
     let direct = sys::no_link_on_way(&old);
-    if direct && !lost(&old, &new) {
-        return; // (the player has copied them over, say)
-    }
     let why = if !trusted {
         Some(format!(
             "users could change that folder, and a voice engine's code runs with the TTS server. To use one, look through its files and copy its folder to {} (as administrator)",
@@ -1550,14 +1723,27 @@ fn move_engines(from: &Path, to: &Path, trusted: bool, now: &mut Moved) {
         None
     };
     if let Some(why) = why {
+        if direct && !lost(&old, &new) {
+            return; // (the player has copied them over)
+        }
         console::warn(&format!("not moving the voice engines in {}: {why}", old.display()));
         engine_stays(&old);
         now.not_moved.push(old);
         return;
     }
-    for name in names_in(&old).collect::<Vec<_>>() {
+    let Ok(names) = all_names(&old) else {
+        console::warn(&format!(
+            "not moving the voice engines in {}: it cannot be read",
+            old.display()
+        ));
+        engine_stays(&old);
+        now.not_moved.push(old);
+        return;
+    };
+    for name in names {
         let (engine, target) = (old.join(&name), new.join(&name));
         if std::fs::symlink_metadata(&target).is_ok() {
+            console::line(&format!("comparing the two copies of the voice engine {name}"));
             if !lost(&engine, &target) {
                 continue;
             }
@@ -1578,7 +1764,7 @@ fn move_engines(from: &Path, to: &Path, trusted: bool, now: &mut Moved) {
 /// What is left of an earlier install (its old code, the old exe, models the new folder has too) goes: whole, or only the
 /// kit's own when something in it is not the kit's, or the new install is in it (`around`). Then nothing in it is left to look
 /// for, and HKLM forgets it (last: closed before that, the next install finishes it).
-fn clear_earlier(from: &Path, to: &Path, around: bool, held: Option<sys::Held>) -> io::Result<()> {
+fn clear_earlier(from: &Path, to: &Path, around: bool, held: sys::Held) -> io::Result<()> {
     let others = [
         ours::others_inside(from),
         ours::extras_inside(from, "assets", &sys::is_link),
@@ -1586,11 +1772,8 @@ fn clear_earlier(from: &Path, to: &Path, around: bool, held: Option<sys::Held>) 
     .concat();
     let name = from.display().to_string();
     if !around && others.is_empty() {
-        let gone = match held {
-            Some(held) => sys::remove_pinned(from, held),
-            None => sys::remove_user_tree(from),
-        };
-        if let Err(e) = gone {
+        if let Err(e) = sys::remove_pinned(from, held, &ours::LAST) {
+            left().folders.push(name.clone());
             console::warn(&format!(
                 "could not remove what is left of {name}: {e}. Delete it by hand once the install has finished, or let the next one do it."
             ));
@@ -1599,42 +1782,74 @@ fn clear_earlier(from: &Path, to: &Path, around: bool, held: Option<sys::Held>) 
         console::line(&format!("removed what was left of {name}"));
         return set_moved_from(&name, false);
     }
-    remove_kit_parts(from, None, held);
-    let stays = what_stays(from, &to.display().to_string());
-    if stays.is_empty() {
-        console::line(&format!("removed the earlier kit from {name}"));
-    } else {
+    let all = remove_kit_parts(from, None, Some(held));
+    let stays = say_stays(from, to);
+    if !all {
         left().folders.push(name.clone());
-        say_left(
-            &format!("the earlier Koaxia TTS is out of {name}. What no kit put there stays:"),
-            &stays,
-        );
+    } else if !stays {
+        console::line(&format!("removed the earlier kit from {name}"));
     }
-    set_moved_from(&name, false)
+    set_moved_from(&name, !all) // (what is in use of the kit's: the next install looks again)
 }
 
-/// What is in a folder the kit's own has gone from, but for the install in `but`: that one may be in there, when the player chose
-/// a folder inside the old one.
-pub fn what_stays(folder: &Path, but: &str) -> Vec<String> {
+/// Names what stays in an earlier folder that the kit has gone from, but for the install in `but`. Whether anything does.
+fn say_stays(from: &Path, but: &Path) -> bool {
+    let name = from.display().to_string();
+    let stays = what_stays(from, None, &but.display().to_string());
+    if stays.is_empty() {
+        return false;
+    }
+    left().folders.push(name.clone());
+    say_left(
+        &format!("the earlier Koaxia TTS is out of {name}. What no kit put there stays:"),
+        &stays,
+    );
+    say_locked(&name);
+    true
+}
+
+/// What is in a folder that the kit's own has gone from: not what of that is still in use ([`ours::kit_parts`], but for the
+/// folder `keep`), nor the install in `but`, which may be in there when the player chose a folder inside the old one.
+pub fn what_stays(folder: &Path, keep: Option<&str>, but: &str) -> Vec<String> {
+    let kits: Vec<String> = ours::kit_parts(folder, keep, &sys::is_link)
+        .iter()
+        .map(|part| part.display().to_string())
+        .collect();
+    // (`assets` with nothing in it but pictures of the kit's that are in use)
+    let pictures = folder.join("assets");
+    let only_kits = !sys::is_link(&pictures) && ours::extras_inside(folder, "assets", &sys::is_link).is_empty();
     let mut there = ours::contents(folder, &sys::is_link);
-    there.retain(|rel| !folder::is_within(but, &ours::under(folder, rel).display().to_string()));
+    there.retain(|rel| {
+        let path = ours::under(folder, rel).display().to_string();
+        let kits = kits.iter().any(|part| folder::same_dir(part, &path))
+            || (only_kits && folder::same_dir(&path, &pictures.display().to_string()));
+        !kits && !folder::is_within(but, &path)
+    });
     there
 }
 
 /// `Remove-KitParts`: the kit's own out of an install folder that stays, each thing only when it is the kit's; then the folders
 /// that are empty by then, the install folder among them (never a drive's root). Each goes by a handle that was checked first,
-/// so nothing is reached through a link. `keep`: a folder in it to leave as it is. What is in use stays, and is named; whether
-/// all of it went.
+/// so nothing is reached through a link. `keep`: a folder in it to leave as it is. What is in use stays, and with it what tells
+/// whose it is ([`ours::LAST`], and the environment beside a Python), so the next run looks again: all of that is named. Whether
+/// nothing stayed.
 pub fn remove_kit_parts(folder: &Path, keep: Option<&str>, held: Option<sys::Held>) -> bool {
-    let in_use: Vec<String> = ours::kit_parts(folder, keep, &sys::is_link)
-        .into_iter()
-        .filter(|part| sys::remove_user_tree(part).is_err())
-        .map(|part| part.display().to_string())
-        .collect();
-    if !in_use.is_empty() {
+    let mut left: Vec<String> = Vec::new();
+    for part in ours::kit_parts(folder, keep, &sys::is_link) {
+        let environment = part == folder.join("venv");
+        let waits = match environment {
+            true => left.iter().any(|l| Path::new(l) == folder.join("python")),
+            false => !left.is_empty() && ours::goes_last(folder, &part),
+        };
+        let last: &[&str] = if environment { &ours::VENV_MARKS } else { &[] };
+        if waits || sys::remove_user_tree_in_order(&part, last).is_err() {
+            left.push(part.display().to_string());
+        }
+    }
+    if !left.is_empty() {
         console::warn(&format!(
             "still in use, and left: {}. Delete it by hand once nothing uses it.",
-            ours::join_names(&in_use, 20)
+            ours::join_names(&left, 20)
         ));
     }
     for dir in ours::EMPTIED {
@@ -1647,7 +1862,7 @@ pub fn remove_kit_parts(folder: &Path, keep: Option<&str>, held: Option<sys::Hel
     if !folder::is_drive_root(&folder.display().to_string()) {
         let _ = sys::remove_user_file(folder);
     }
-    in_use.is_empty()
+    left.is_empty()
 }
 
 /// The names in a folder that is there and is no link.
@@ -1656,6 +1871,12 @@ fn names_in(dir: &Path) -> impl Iterator<Item = String> {
     entries(dir)
         .filter(move |_| real)
         .map(|e| e.file_name().to_string_lossy().into_owned())
+}
+
+/// Every name in a folder, or an error: with only some of them, the rest would go with the folder unseen.
+fn all_names(dir: &Path) -> io::Result<Vec<String>> {
+    let name = |entry: io::Result<std::fs::DirEntry>| Ok(entry?.file_name().to_string_lossy().into_owned());
+    std::fs::read_dir(dir)?.map(name).collect()
 }
 
 /// `Remove-EarlierKits` whole, as reinstall_checks.ps1 drives it. The installer itself locks the install folder between
@@ -1670,24 +1891,25 @@ pub fn remove_earlier_kits(
     let app_was_open = procs::stop_app();
     stop_all()?;
     let task_dirs = take_over(install_dir, earlier)?;
-    clean(install_dir, user, earlier, &task_dirs, pins, None)?;
+    clean(install_dir, user, earlier, &task_dirs, pins, None, false)?;
     Ok(app_was_open)
 }
 
 /// The app (asked to close first), the old tray and the server are ended. An error when something stays: then nothing
-/// has been changed yet, and the tasks still start it all at the next logon.
+/// has been changed yet, and the tasks still start it all at the next logon. An app that the player opens just then is no
+/// reason to stop the install half way.
 pub fn stop_all() -> io::Result<()> {
-    procs::stop_app();
-    procs::stop_tray();
-    procs::stop_server();
-    let left = procs::leftovers();
-    if left.is_empty() {
-        return Ok(());
-    }
-    Err(io::Error::other(format!(
-        "an earlier Koaxia TTS is still running ({}) and could not be ended: restart the PC, then run the install again.",
-        left.join(", ")
-    )))
+    let stop = || {
+        procs::stop_app();
+        procs::stop_tray();
+        procs::stop_server();
+    };
+    rules::until_nothing_runs(stop, procs::leftovers).map_err(|left| {
+        io::Error::other(format!(
+            "an earlier Koaxia TTS is still running ({}) and could not be ended: restart the PC, then run the install again.",
+            left.join(", ")
+        ))
+    })
 }
 
 /// The clean reinstall's first change: the kit's tasks go, and an earlier kit's folder moves into `install_dir`. The
@@ -1697,6 +1919,20 @@ pub fn take_over(install_dir: &str, earlier: &[String]) -> io::Result<Vec<String
     // An old kit's task started its server every five minutes: once more, now that nothing can
     stop_all()?;
     save_install_elsewhere()?;
+    // One that the kit has gone from already: a run stopped before it said what stays in there. (A folder that is not there
+    // stays known: another disk may have its letter today)
+    for from in moved_from() {
+        let at = Path::new(&from);
+        if at.is_dir() && !kit_folder(at) && !folder::same_dir(&from, install_dir) {
+            say_stays(at, Path::new(install_dir));
+            set_moved_from(&from, false)?;
+        }
+    }
+    // (one that stops while the first of them moves would have the next install forget the others)
+    for from in earlier {
+        set_moved_from(from, true)?;
+    }
+    sys::flush_key(SETTINGS_KEY);
     for from in earlier {
         move_earlier_folder(from, install_dir);
     }
@@ -1713,13 +1949,14 @@ pub fn clean(
     task_dirs: &[String],
     pins: &[(&str, &str)],
     entry: Option<&Path>,
+    python_comes: bool,
 ) -> io::Result<()> {
     let shortcuts = remove_kit_shortcuts(user, entry, true);
     if shortcuts > 0 {
         console::line(&format!("removed {shortcuts} shortcut(s) of earlier kits"));
     }
     clear_quit_flag_and_tries(user);
-    remove_kit_code(install_dir, pins)?;
+    remove_kit_code(install_dir, pins, python_comes)?;
     // An install the tasks ran from that nothing else knows of (the ones that moved have been spoken of already), by where it
     // really is: the tasks may name a link to the install folder
     let mut known: Vec<String> = earlier.iter().map(|e| sys::real_path_to_be(e)).collect();
@@ -1736,7 +1973,7 @@ pub fn clean(
         if said || !kit_folder(Path::new(&top)) {
             continue;
         }
-        let yours = ours::players_things(Path::new(&top), &sys::is_link);
+        let yours = ours::players_things_unread(Path::new(&top), &sys::is_link);
         let copy = if yours.is_empty() {
             ""
         } else {
@@ -1796,6 +2033,7 @@ pub fn note(ok: bool, text: &str) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::sys::tests::junction;
     use super::*;
 
     /// A folder of its own for one test, by its long name (a short one on the way is no place Windows gives back).
@@ -1895,7 +2133,7 @@ mod tests {
             std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
             std::fs::write(dir.join(file), "x").unwrap();
         }
-        remove_kit_code(&dir.display().to_string(), &[]).unwrap();
+        remove_kit_code(&dir.display().to_string(), &[], false).unwrap();
         assert!(!dir.join("pyvenv.cfg").exists());
         assert!(
             dir.join(ours::SET_ASIDE).join("pyvenv.cfg").is_file(),
@@ -1929,16 +2167,23 @@ mod tests {
             file.write_all(&block).unwrap();
         }
         drop(file);
-        // Too fast for that once: again
-        let ended = (0..5).any(|_| {
+        let whole =
+            || std::fs::read(from.join(weights)).unwrap() == std::fs::read(to.join(weights)).unwrap_or_default();
+        // This test's own robocopy: another test may have one at the same time
+        let target = to.display().to_string();
+        let mine = |p: &process::ProcessEntry| {
+            p.name.eq_ignore_ascii_case("robocopy.exe")
+                && process::command_line(p.pid).is_some_and(|line| line.contains(&target))
+        };
+        // Too fast for that once, or ended only after its last byte (then the copy is whole, and counts): again
+        let ended_part_way = (0..5).any(|_| {
             let _ = std::fs::remove_dir_all(&to);
             let done = AtomicBool::new(false);
             std::thread::scope(|s| {
                 let ender = s.spawn(|| {
                     while !done.load(Ordering::Relaxed) {
                         let copying = to.join(weights).exists();
-                        let robocopy = |p: &process::ProcessEntry| p.name.eq_ignore_ascii_case("robocopy.exe");
-                        if copying && let Some(p) = process::list().into_iter().find(robocopy) {
+                        if copying && let Some(p) = process::list().into_iter().find(mine) {
                             return process::terminate(p.pid);
                         }
                     }
@@ -1947,17 +2192,14 @@ mod tests {
                 let said = copy_whole(&from, &to);
                 done.store(true, Ordering::Relaxed);
                 let ended = ender.join().unwrap();
-                assert!(
-                    !ended || said.is_err(),
-                    "robocopy was ended, and its copy counts as whole"
-                );
-                ended
+                assert!(said.is_err() || whole(), "a copy that is not whole counts as whole");
+                ended && said.is_err()
             })
         });
-        assert!(ended, "robocopy was never ended part way");
+        assert!(ended_part_way, "robocopy was never ended part way");
         let _ = std::fs::remove_dir_all(&to);
         copy_whole(&from, &to).unwrap();
-        assert!(std::fs::read(from.join(weights)).unwrap() == std::fs::read(to.join(weights)).unwrap());
+        assert!(whole());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1965,19 +2207,9 @@ mod tests {
     fn what_goes_to_another_drive_is_whole_there_and_gone_here() {
         let root = std::env::temp_dir().join(format!("kafka-other-drive-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let (old, new) = (root.join("old"), root.join("new"));
-        let files = [
-            r"server\engines\mine\engine.json",
-            r"server\engines\mine\deps\pkg\a.py",
-            r"models\m\sub\weights.bin",
-            r"server\lexicon.txt",
-        ];
-        for file in files {
-            std::fs::create_dir_all(old.join(file).parent().unwrap()).unwrap();
-            std::fs::write(old.join(file), file).unwrap();
-        }
+        let new = root.join("new");
         std::fs::create_dir_all(&new).unwrap();
-        // A letter that stands for a folder is another drive to every program
+        // A letter that stands for a folder is another drive to every program, and one Windows does not open as a disk
         let subst = |args: &[&str]| {
             std::process::Command::new(sys::system32("subst.exe"))
                 .args(args)
@@ -1992,18 +2224,68 @@ mod tests {
                 !there() && subst(&[d, &new.display().to_string()]) && there()
             })
             .expect("a free drive letter");
-        let there = PathBuf::from(format!(r"{letter}\"));
-        let items = [r"server\engines\mine", r"models\m", r"server\lexicon.txt"];
-        let moved = items.map(|item| move_item(&old.join(item), &there.join(item)));
-        let whole = files.map(|file| std::fs::read_to_string(there.join(file)).unwrap_or_default() == file);
+        let by_letter = goes_there(&root.join("old"), &PathBuf::from(format!(r"{letter}\")));
         subst(&[&letter, "/d"]);
-        assert_eq!((moved, whole), ([true; 3], [true; 4]));
-        assert!(items.iter().all(|item| !old.join(item).exists()));
-        let names = |dir: &str| names_in(&new.join(dir)).collect::<Vec<_>>();
-        assert_eq!(names("models"), ["m"]);
-        assert_eq!(names(r"server\engines"), ["mine"]);
-        assert!(!names("server").contains(&"engines-copying".to_string()));
+        assert_eq!(by_letter, Ok(()));
+        // And another disk, where there is one (GitHub's runners have one)
+        let disk = PathBuf::from(format!(r"D:\kafka-other-disk-{}", std::process::id()));
+        if !same_drive(&root, &disk) && std::fs::create_dir(&disk).is_ok() {
+            assert_eq!(goes_there(&root.join("old"), &disk), Ok(()));
+            sys::remove_tree(&disk).unwrap();
+        }
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Moves an engine (with a read-only file in it, as Git makes them), a model and a file from `old` to `there`, on another
+    /// drive, and says what is wrong then.
+    fn goes_there(old: &Path, there: &Path) -> Result<(), String> {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let files = [
+            r"server\engines\mine\engine.json",
+            r"server\engines\mine\deps\pkg\a.py",
+            r"server\engines\mine\.git\objects\pack\one.pack",
+            r"models\m\sub\weights.bin",
+            r"server\lexicon.txt",
+        ];
+        for file in files {
+            put(old.join(file), file);
+        }
+        let pack = old.join(files[2]);
+        let mut kept = std::fs::metadata(&pack).unwrap().permissions();
+        kept.set_readonly(true);
+        std::fs::set_permissions(&pack, kept).unwrap();
+        let items = [r"server\engines\mine", r"models\m", r"server\lexicon.txt"];
+        for item in items {
+            let (from, to) = (old.join(item), there.join(item));
+            if !move_item(&from, &to) || from.exists() || !to.exists() {
+                return Err(format!("{item} did not go"));
+            }
+        }
+        for file in files {
+            if std::fs::read_to_string(there.join(file)).unwrap_or_default() != file {
+                return Err(format!("{file} is not whole"));
+            }
+        }
+        // A running program can be read, and not deleted
+        let venv = [r"venv\Lib\a.py", r"venv\pyvenv.cfg", r"venv\Scripts\python.exe"];
+        for file in venv {
+            put(old.join(file), file);
+        }
+        let mut how = std::fs::OpenOptions::new();
+        let runs = how.read(true).share_mode(1).open(old.join(venv[2])).unwrap();
+        let moved = move_item(&old.join("venv"), &there.join("venv"));
+        let (here, whole) = (sys::tree_sizes(old), venv.map(|file| there.join(file).is_file()));
+        drop(runs);
+        if !moved || whole != [true; 3] || here.iter().map(|(file, _)| file.as_str()).ne([venv[2], venv[1]]) {
+            return Err(format!("an environment in use: {moved}, {whole:?}, {here:?}"));
+        }
+        let names = |dir: &str| names_in(&there.join(dir)).collect::<Vec<_>>();
+        if (names("models"), names(r"server\engines"), names("server").len())
+            != (vec!["m".into()], vec!["mine".into()], 2)
+        {
+            return Err(format!("left: {:?}, {:?}", names("models"), names("server")));
+        }
+        Ok(())
     }
 
     /// An install as a kit leaves it, small, and what a player may have in one.
@@ -2067,6 +2349,186 @@ mod tests {
         std::fs::remove_dir_all(plain.join(r"models\My--Voice")).unwrap();
         assert!(remove_kit_parts(&plain, None, None));
         assert!(!plain.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// What tells that the folder is the kit's stays with what is in use, and neither passes for something of the player's.
+    #[test]
+    fn a_kit_that_is_in_use_stays_known_beside_other_things() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let root = scratch("in-use");
+        let game = root.join("Some Game");
+        an_install(&game);
+        put(game.join("Game.exe"), "the game");
+        let in_use = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(game.join(r"server\kafka_server.py"))
+            .unwrap();
+        assert!(!remove_kit_parts(&game, None, None));
+        assert!(kit_folder(&game) && game.join("kafka_sapi.dll").is_file() && !game.join("venv").exists());
+        let stays = [
+            "Game.exe",
+            r"models\My--Voice",
+            r"refs\mine.wav",
+            r"server\engines",
+            r"server\lexicon - Copy.txt",
+            r"server\lexicon.txt",
+        ];
+        let sorted = |mut names: Vec<String>| {
+            names.sort();
+            names
+        };
+        assert_eq!(sorted(what_stays(&game, None, "")), stays);
+        drop(in_use);
+        assert!(remove_kit_parts(&game, None, None) && !kit_folder(&game));
+        assert_eq!(sorted(what_stays(&game, None, "")), stays);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A folder of the kit's is a folder: a file by that name is the player's, wherever it is.
+    #[test]
+    fn a_file_by_the_name_of_a_folder_of_the_kits_is_never_deleted() {
+        let root = scratch("file-names");
+        let names = ["models", "piper", "refs", ours::SET_ASIDE];
+        for (at, (kits, there)) in [(true, false), (true, true), (false, true)].into_iter().enumerate() {
+            let (old, new) = (root.join(format!("old {at}")), root.join(format!("new {at}")));
+            for name in names {
+                put(old.join(name), name);
+                if there {
+                    put(new.join(name).join("one.txt"), "in the new one's folder");
+                }
+            }
+            put(old.join("kit-version.txt"), "the kit's");
+            std::fs::create_dir_all(&new).unwrap();
+            let now = move_items(&old, &new, true, kits).unwrap();
+            assert!(now.moved.is_empty() && now.not_moved.is_empty(), "{now:?}");
+            assert_eq!(now.maybe_theirs.len(), names.len(), "{now:?}");
+            assert!(remove_kit_parts(&old, None, None));
+            assert_eq!(what_stays(&old, None, ""), names);
+            assert!(names.iter().all(|name| text(old.join(name)) == *name));
+        }
+        // In the install folder it gives way to the kit's
+        let dir = root.join("old 0");
+        remove_kit_code(&dir.display().to_string(), &[], false).unwrap();
+        let mut there: Vec<String> = names_in(&dir).collect();
+        there.sort();
+        assert_eq!(there, [ours::SET_ASIDE, "set aside (2)"]);
+        assert_eq!(text(dir.join(ours::SET_ASIDE).join("models")), "models");
+        assert_eq!(text(dir.join("set aside (2)")), ours::SET_ASIDE);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The environment that moves in must not end up with another program's Python, nor that one be taken for the kit's.
+    #[test]
+    fn another_programs_python_in_the_new_folder_gives_way_to_the_kits() {
+        let root = scratch("their-python");
+        let (old, new) = (root.join("old"), root.join("new"));
+        let their = r"python\python.exe";
+        an_install(&old);
+        for (file, says) in [
+            ("Another.exe", "theirs"),
+            (their, "theirs"),
+            ("kit-version.txt", "the kit's"),
+        ] {
+            put(new.join(file), says);
+        }
+        let now = move_items(&old, &new, true, true).unwrap();
+        assert!(now.not_moved.is_empty(), "{now:?}");
+        assert_eq!(text(new.join(ours::SET_ASIDE).join(their)), "theirs");
+        assert_eq!(text(new.join(their)), "the kit's");
+        assert!(ours::own_python(&new) && !ours::their_python(&new));
+        // The new folder's own is kept, and the old one goes while its environment can still tell whose it is
+        an_install(&old);
+        put(old.join("Another.exe"), "theirs");
+        std::fs::remove_dir_all(new.join("venv")).unwrap();
+        std::fs::remove_file(new.join("Another.exe")).unwrap();
+        std::fs::remove_dir_all(new.join(ours::SET_ASIDE)).unwrap();
+        move_items(&old, &new, true, true).unwrap();
+        assert!(!old.join("python").exists() && !old.join("venv").exists() && ours::own_python(&new));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Without its Python the environment would be thrown away, and a fast update has no other.
+    #[test]
+    fn an_environment_stays_with_a_python_that_cannot_move() {
+        let root = scratch("python-in-use");
+        let (old, new) = (root.join("old"), root.join("new"));
+        an_install(&old);
+        std::fs::create_dir(&new).unwrap();
+        let in_use = sys::pin_dir(&old.join("python")).unwrap();
+        let now = move_items(&old, &new, true, true).unwrap();
+        assert_eq!(now.not_moved, [old.join("python"), old.join("venv")]);
+        assert!(ours::own_python(&old) && !new.join("venv").exists());
+        drop(in_use);
+        let now = move_items(&old, &new, true, true).unwrap();
+        assert!(now.not_moved.is_empty() && ours::own_python(&new), "{now:?}");
+        assert!(new.join(r"python\python.exe").is_file());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A model that a tool, or the player, has linked to a copy elsewhere to save the space. What it belongs to goes with it.
+    #[test]
+    fn a_file_with_a_second_name_is_set_aside_and_not_deleted() {
+        let root = scratch("second-names");
+        let (dir, far) = (root.join("Kafka"), root.join("far.bin"));
+        put(far.clone(), "weights");
+        let rels = [
+            r"models\My--Voice\model.safetensors",
+            r"server\engines\mine\deps\a.py",
+            r"server\engines\mine\deps\b.py",
+            r"refs\mine.wav",
+            r"set aside\b.txt",
+        ];
+        let with_it = [r"models\My--Voice\config.json", r"server\engines\mine\engine.json"];
+        let stays = [
+            r"models\Other--one\config.json",
+            r"server\engines\other\engine.json",
+            r"refs\second.wav",
+        ];
+        for rel in with_it.iter().chain(&stays) {
+            put(dir.join(rel), "{}");
+        }
+        for rel in rels {
+            std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+            std::fs::hard_link(&far, dir.join(rel)).unwrap();
+        }
+        let mut files: Vec<PathBuf> = rels.iter().map(|rel| dir.join(rel)).collect();
+        files.push(dir.join(r"python\gone.dll")); // (what has gone with something else meanwhile)
+        set_second_names_aside(&dir, &files).unwrap();
+        let aside = dir.join(ours::SET_ASIDE);
+        for rel in rels {
+            let there = aside.join(rel.trim_start_matches(r"set aside\"));
+            assert_eq!(text(there), "weights", "{rel}");
+        }
+        assert_eq!(text(far), "weights");
+        assert!(
+            with_it
+                .iter()
+                .all(|rel| aside.join(rel).is_file() && !dir.join(rel).exists())
+        );
+        assert!(stays.iter().all(|rel| dir.join(rel).is_file()));
+        assert!(!dir.join(r"server\engines\mine").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Windows takes LEXICON.TXT for lexicon.txt, and a player may have saved it so.
+    #[test]
+    fn what_is_the_players_stays_in_whatever_letters_it_is_written() {
+        let root = scratch("letters");
+        let kit = root.join("Kit");
+        an_install(&kit);
+        for (mine, now) in [(MINE[2], r"server\LEXICON.TXT"), (MINE[1], r"refs\Mine.WAV")] {
+            std::fs::remove_file(kit.join(mine)).unwrap();
+            put(kit.join(now), mine);
+        }
+        let named = names_in(&kit.join("server")).collect::<Vec<_>>();
+        assert!(named.contains(&"LEXICON.TXT".to_string()), "{named:?}");
+        assert!(remove_kit_parts(&kit, None, None));
+        for mine in MINE {
+            assert_eq!(text(kit.join(mine)), mine);
+        }
+        assert!(!kit.join(r"server\lexicon.default.txt").exists() && !kit.join(r"server\kafka_server.py").exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -2236,18 +2698,10 @@ mod tests {
         let (old, new) = (root.join("old"), root.join("new"));
         an_install(&old);
         std::fs::create_dir(&new).unwrap();
-        let junction = |link: PathBuf, to: PathBuf| {
-            let made = std::process::Command::new("cmd.exe")
-                .args(["/d", "/c", "mklink", "/J"])
-                .arg(&link)
-                .arg(to)
-                .output();
-            made.is_ok_and(|o| o.status.success()) && sys::is_link(&link)
-        };
-        if !junction(new.join("models"), old.join("models")) {
-            return; // (only Wine cannot make one: sys::tests)
+        if !junction(&new.join("models"), &old.join("models")) {
+            return; // (only Wine cannot make one)
         }
-        assert!(junction(new.join("refs"), old.join("refs")));
+        junction(&new.join("refs"), &old.join("refs"));
         let now = move_items(&old, &new, true, true).unwrap();
         assert!(
             !now.moved
@@ -2262,10 +2716,17 @@ mod tests {
         // One model that is a link
         std::fs::remove_dir(new.join("models")).unwrap();
         std::fs::create_dir(new.join("models")).unwrap();
-        assert!(junction(new.join(r"models\My--Voice"), old.join(r"models\My--Voice")));
+        junction(&new.join(r"models\My--Voice"), &old.join(r"models\My--Voice"));
         let now = move_items(&old, &new, true, true).unwrap();
         assert!(now.not_moved.contains(&old.join(r"models\My--Voice")), "{now:?}");
         assert_eq!(text(old.join(MINE[0])), MINE[0]);
+        // The other way round: models\ of the old folder is a link to a bigger drive, and the new one has its own by now
+        let (linked, far) = (root.join("linked"), root.join("far"));
+        put(far.join(r"My--Voice\model.safetensors"), "on the bigger drive");
+        std::fs::create_dir(&linked).unwrap();
+        junction(&linked.join("models"), &far);
+        let now = move_items(&linked, &new, true, true).unwrap();
+        assert_eq!(now.not_moved, [linked.join("models")], "nothing else leads there");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

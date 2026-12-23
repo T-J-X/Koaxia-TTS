@@ -395,7 +395,7 @@ fn download(asset: &Asset, file: &Path, sha: &str, at: &Progress<'_>, stop: &Sto
     };
     if file.is_file() {
         checking();
-        if length(file) == asset.size && run::file_sha256(file)? == want {
+        if length(file) == asset.size && rules::file_sha256(file)? == want {
             console::line(&format!("{} is here already", asset.name));
             return Ok(());
         }
@@ -405,7 +405,7 @@ fn download(asset: &Asset, file: &Path, sha: &str, at: &Progress<'_>, stop: &Sto
     for attempt in 1..=2 {
         fill(asset, &partial, at, stop)?;
         checking();
-        if run::file_sha256(&partial)? == want {
+        if rules::file_sha256(&partial)? == want {
             std::fs::rename(&partial, file)?;
             console::line(&format!("{}: downloaded and checked", asset.name));
             return Ok(());
@@ -823,7 +823,7 @@ fn join_parts(
         }
     }
     hud(root, &json!({ "stage": 4, "pct": 86 }));
-    if run::file_sha256(zip)? != h.zip {
+    if rules::file_sha256(zip)? != h.zip {
         let _ = std::fs::remove_file(zip);
         return Err(io::Error::other(
             "the joined kit is damaged (its SHA-256 does not match): try again",

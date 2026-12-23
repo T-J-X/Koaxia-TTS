@@ -349,6 +349,7 @@ function applyStatus(answer) {
   if (serverBusy) {
     setState(status.colour);
     setText('stats-line', status.stats_line);
+    $('btn-start').hidden = status.online;   // (offline her greeting names it; it stays off until the host is done)
     fire('kafka:status', answer);
     return;
   }

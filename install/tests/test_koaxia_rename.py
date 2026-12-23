@@ -176,29 +176,56 @@ def test_the_venv_is_pointed_at_the_new_folder():
     assert "(?:home|executable|command)" in venv and "IgnoreCase" in venv
     # only a value that starts with the old folder; a Python installed elsewhere on the PC stays
     assert "$first.Success -and $first.Index -eq 0" in venv
-    assert "[regex]::Escape($From.TrimEnd('\\'))" in venv
+    assert "$old = $From.TrimEnd('\\')" in venv and "[regex]::Escape($old)" in venv
     # pyvenv.cfg is written as UTF-8 without a byte-order mark
     assert "New-Object Text.UTF8Encoding($false)" in venv
+
+
+def moved_cfg(cfg: dict[str, str], old: str, new: str) -> dict[str, str]:
+    """What Update-MovedVenv makes of pyvenv.cfg's values: its pattern, built as it builds it."""
+    longer = len(new) > len(old) and new.lower().startswith(old.lower())
+    there = "(?!" + re.escape(new[len(old):]) + r"(?:\\|$))" if longer else ""
+    inside = re.compile(r"(?:^|(?<=\s))" + re.escape(old) + there + r"(?=\\|\s|$)", re.I)
+    return {k: inside.sub(lambda _: new, v) if inside.match(v) else v for k, v in cfg.items()}
 
 
 def test_pyvenv_rewrite_pattern():
     """The pattern Update-MovedVenv builds, run on a pyvenv.cfg as an earlier full kit leaves it."""
     old, new = r"C:\Program Files\KafkaTTS", r"C:\Program Files\Koaxia TTS"
-    inside = re.compile(r"(?:^|(?<=\s))" + re.escape(old) + r"(?=\\|\s|$)", re.I)
     cfg = {
         "home": r"c:\program files\kafkatts\python",
         "executable": r"C:\Program Files\KafkaTTS\python\python.exe",
         "command": r"C:\Program Files\KafkaTTS\python\python.exe -m venv C:\Program Files\KafkaTTS\venv",
         "other": r"C:\Program Files\KafkaTTS2\python",
     }
-    out = {k: inside.sub(new.replace("\\", "\\\\"), v) if (m := inside.match(v)) and m.start() == 0 else v for k, v in cfg.items()}
+    out = moved_cfg(cfg, old, new)
     assert out["home"] == new + r"\python"
     assert out["executable"] == new + r"\python\python.exe"
     assert out["command"] == new + r"\python\python.exe -m venv " + new + r"\venv"
     assert out["other"] == cfg["other"]
     # PowerShell's ($Matches) take the line apart the same way
-    assert "'^(\\s*(?:home|executable|command)\\s*=\\s*)(.*)$'" in function(COMMON, "Update-MovedVenv")
-    assert "'(?:^|(?<=\\s))' + [regex]::Escape($From.TrimEnd('\\')) + '(?=\\\\|\\s|$)'" in function(COMMON, "Update-MovedVenv")
+    venv = function(COMMON, "Update-MovedVenv")
+    assert "'^(\\s*(?:home|executable|command)\\s*=\\s*)(.*)$'" in venv
+    assert "'(?:^|(?<=\\s))' + [regex]::Escape($old) + $there + '(?=\\\\|\\s|$)'" in venv
+
+
+def test_a_venv_moved_into_a_folder_inside_the_old_one_is_not_moved_twice():
+    """A player may choose a folder inside the one the kit is in. The environment is asked about when its Python has moved and
+    again when it has itself (0.13.6 then made Koaxia TTS\\Koaxia TTS\\python of it, which is not there)."""
+    old, new = r"C:\Program Files\KafkaTTS", r"C:\Program Files\KafkaTTS\Koaxia TTS"
+    at = lambda folder: {"home": folder + r"\python", "command": folder + r"\python\python.exe -m venv " + folder + r"\venv"}
+    once = moved_cfg(at(old), old, new)
+    assert once == at(new)
+    assert moved_cfg(once, old, new) == once
+    assert moved_cfg({"home": old + r"\Koaxia TTS 2\python"}, old, new) == {"home": new + r"\Koaxia TTS 2\python"}
+    assert moved_cfg(at(new), new, old) == at(old)  # and out of it, into the one around it
+    # Beside it, by a name that goes on after a space, which ends a path here too
+    short, long = r"D:\Koaxia", r"D:\Koaxia TTS"
+    assert moved_cfg(at(short), short, long) == at(long) == moved_cfg(at(long), short, long)
+    assert moved_cfg(at(long), long, short) == at(short)
+    venv = function(COMMON, "Update-MovedVenv")
+    assert "if ($new.Length -gt $old.Length -and $new.StartsWith($old, [StringComparison]::OrdinalIgnoreCase))" in venv
+    assert "'(?!' + [regex]::Escape($new.Substring($old.Length)) + '(?:\\\\|$))'" in venv
 
 
 def test_old_exes_shortcuts_and_start_menu_folders_go():

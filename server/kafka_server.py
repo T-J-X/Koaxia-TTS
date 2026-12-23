@@ -308,9 +308,9 @@ def setup_logging(path: str | None, verbose: bool) -> Path:
 def listen_error(log: logging.Logger, args: argparse.Namespace, exc: OSError) -> int:
     code = getattr(exc, "winerror", None)
     if code == 10013:
-        why = ("Windows has reserved the port (Hyper-V, WSL or Docker): see netsh interface ipv4 show "
-               "excludedportrange protocol=tcp, and install again with another port "
-               "(install\\Install.cmd -Port 41730 in the kit)")
+        why = ("Windows has reserved the port (Hyper-V, WSL or Docker): restart the PC, which may free it. If not, "
+               "install again with a port outside the ranges that netsh interface ipv4 show excludedportrange "
+               "protocol=tcp lists (install\\Install.cmd -Port NUMBER in the kit)")
     else:
         why = "is the server already running?"
     log.error("cannot listen on %s:%d (%s): %s", args.host, args.port, exc, why)

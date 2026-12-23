@@ -19,7 +19,7 @@
 
   The voice: Spoken Players knows its voices by their Windows names, and calls this one
   "Spoken Players Kafka". If the voicepack's Kafka (Piper) is installed, this takes over its token
-  and keeps a copy of it as the fallback voice (what speaks when the server is down); uninstall.ps1
+  and keeps a copy of it as the backup voice (what speaks when the server is down); uninstall.ps1
   puts it back. -VoiceName gives the voice another name instead (a voice of its own).
 
   WoW only loads a voice engine whose DLL has a signature the PC trusts; unsigned, the voice is
@@ -401,7 +401,7 @@ if (Test-Path -LiteralPath (Join-Path $kitPiper 'en_US-kafka-medium.onnx')) {
 } elseif (Test-Path -LiteralPath $piperVoice) {
     Write-Host "  keeping existing Piper voice ($piperVoice)"
 } else {
-    Write-Warning "the kit has no Piper voice (piper\): while Kafka's model loads, lines go to the Windows backup voice"
+    Write-Warning "the kit has no Piper voice (piper\): while Kafka's model loads, lines go to the backup voice"
     $piperVoice = $null
 }
 if ($clone) {
@@ -798,8 +798,9 @@ Write-Host "  Koaxia TTS: $trayState"
 $serverSays = Get-ServerSays $Port
 switch ("$tested") {
     '0' { Write-Host "  Test: KAFKA spoke the test line through the real Windows voice. Everything works." -ForegroundColor Green }
-    '2' { Write-Host "  Test: her Piper voice spoke; her real voice was not ready within 10 minutes (the TTS server: $serverSays). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Yellow }
-    '3' { Write-Host "  Test: the backup voice spoke, not Kafka: $(if ($serverSays) { "the TTS server had no voice ready in time ($serverSays)" } else { 'the TTS server is not running' }). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Red }
+    '2' { Write-Host "  Test: her Piper voice spoke; her real voice was not ready in time (the TTS server: $serverSays). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Yellow }
+    '3' { Write-Host "  Test: the backup voice spoke (a Windows voice, or the Voicepack's own Kafka), not this Kafka: $(if ($serverSays) { "the TTS server had no voice ready in time ($serverSays)" } else { 'the TTS server is not running' }). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Red }
+    '5' { Write-Host "  Test: a voice spoke the test line, but the logs do not say which. 'Kafka Doctor' on the desktop finds out." -ForegroundColor Yellow }
     '' { Write-Host "  Test: the voice test did not run as $User. Double-click 'Test Kafka Voice' on the desktop to hear her." -ForegroundColor Yellow }
     default { Write-Host "  Test: Kafka did not speak the test line. 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Red }
 }

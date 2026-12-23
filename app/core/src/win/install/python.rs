@@ -324,8 +324,8 @@ fn probe(exe: &Path) -> Option<PathBuf> {
     (code == 0 && !p.is_empty()).then(|| PathBuf::from(p))
 }
 
-/// `Find-Python`: a Python 3.10 to 3.13 that only administrators can change, from the `py` launcher, the PC's
-/// registry (`HKLM ... PythonCore`) and Program Files. With `allow_install`, Python 3.12 is installed for the PC
+/// `Find-Python`: a Python 3.10 to 3.13 that only administrators can change, from the PC's registry
+/// (`HKLM ... PythonCore`) and Program Files. With `allow_install`, Python 3.12 is installed for the PC
 /// (winget, else python.org's signed setup) when none is found.
 pub fn find_python(allow_install: bool) -> io::Result<PathBuf> {
     // Never the py launcher: it honours the player's py.ini, PY_PYTHON and per-user registrations, and would start
@@ -483,9 +483,10 @@ pub fn base_pythonw(venv_pythonw: &Path) -> Option<PathBuf> {
     exe.is_file().then_some(exe)
 }
 
-/// A fresh admin-only folder for a downloaded setup (`%ProgramData%\KafkaTTS\setup-<pid>-<n>`), never `%TEMP%`, which a
-/// program the player runs could write. A name that is taken is never reused or emptied: the next one is made.
-fn setup_dir() -> io::Result<PathBuf> {
+/// A fresh admin-only folder for a downloaded setup, or for what is being signed (`%ProgramData%\KafkaTTS\setup-<pid>-<n>`),
+/// never `%TEMP%`, which a program the player runs could write. A name that is taken is never reused or emptied: the next one
+/// is made. What is left in one goes when the installer ends ([`clear_temp`]).
+pub fn setup_dir() -> io::Result<PathBuf> {
     let base = kit_data();
     if !sys::admin_data_folder(&base) {
         return Err(io::Error::other(format!(

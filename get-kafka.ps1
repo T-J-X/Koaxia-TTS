@@ -340,6 +340,8 @@ try {
             $answer = 'n'
         } else {
             Say "  The Kafka voice $kitLabel is already installed: nothing to download." 'Green'
+            # (the download window may lie over this one, which asks)
+            Set-DownloadHud @{ stage = 1; pct = 5; version = $kitName; title = "$kitName is already installed"; sub = 'To repair it, type y in the PowerShell window and press Enter' }
             $answer = if ($Unattended) { 'n' } else { Read-Host '  Install it again anyway (it repairs a broken install)? (y/n)' }
         }
         if ($answer -notmatch '^[yY]') {
