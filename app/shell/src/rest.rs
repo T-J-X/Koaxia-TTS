@@ -34,6 +34,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
 /// The window went out of sight (hidden to the tray, or minimised): its page is suspended, and the wait for
 /// the release starts (unless it was already out of sight).
 pub fn on_hidden<R: Runtime>(app: &AppHandle<R>) {
+    crate::window_watch::over(); // a suspended page says nothing
     suspend(app);
     app.state::<HostState>()
         .rest

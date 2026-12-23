@@ -9,6 +9,7 @@ mod host;
 mod rest;
 mod smoke;
 mod tray;
+mod window_watch;
 
 fn main() {
     // `--install ...` / `--uninstall ...` (R3): the installer, elevated, with a console of its own; first, before

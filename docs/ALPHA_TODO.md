@@ -71,7 +71,6 @@ app only after those numbers and the owner's go. Until then `SOVITS_V2PRO.md` is
   accounts signed in, one on `pipe` and one on `http`, the second gets the backup voice. A server that runs without the
   port, because another account has it, is not seen by Kafka Doctor and Test Kafka Voice. A Python server started as
   administrator is not used over the port.
-- A watchdog for a WebView2 that starts but never draws.
 - LuxTTS on ONNX (`R4_LUXTTS_ONNX.md`) is built and tested, but nothing in the app uses it yet.
 - Ideas with a plan and no date: a faster reload from RAM (`RUST_PLAN.md` section 6), and suggesting LuxTTS when the
   graphics card cannot keep up with Qwen3-TTS (section 4).
