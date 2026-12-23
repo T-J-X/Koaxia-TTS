@@ -1,27 +1,38 @@
-//! A program started as administrator: Windows asks the player first. (An update's installer is started in
-//! `install/fetch.rs`, with the installer's own words.)
+//! A program started as administrator: Windows asks the player first.
 
 use std::io;
 use std::path::Path;
 
 use windows::Win32::Foundation::ERROR_CANCELLED;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
-use windows::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
+use windows::Win32::UI::Shell::{
+    SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HRESULT, HSTRING, PCWSTR, w};
+
+use super::OwnedHandle;
 
 /// Starts `exe` (a full path) with `params` as administrator and does not wait for it to end. It blocks while Windows
 /// asks, for as long as the player takes. `false`: they answered No.
 pub fn start(exe: &Path, params: &str) -> io::Result<bool> {
+    launch(exe, params).map(|started| started.is_some())
+}
+
+/// [`start`], for a caller that waits for the program: its process. `None`: they answered No.
+pub fn launch(exe: &Path, params: &str) -> io::Result<Option<OwnedHandle>> {
     let file = HSTRING::from(exe.as_os_str());
     let params = HSTRING::from(params);
+    // Never the folder of whoever asks, which would then be in use
+    let dir = HSTRING::from(super::install::sys::system32("").as_os_str());
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         // No error box of Windows' own when it fails: the caller says it (the question itself still shows)
-        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOCLOSEPROCESS,
         lpVerb: w!("runas"),
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: PCWSTR(params.as_ptr()),
+        lpDirectory: PCWSTR(dir.as_ptr()),
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
@@ -35,8 +46,10 @@ pub fn start(exe: &Path, params: &str) -> io::Result<bool> {
         started
     };
     match started {
-        Ok(()) => Ok(true),
-        Err(e) if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => Ok(false),
+        Ok(()) => OwnedHandle::new(info.hProcess.0)
+            .map(Some)
+            .ok_or_else(|| io::Error::other("Windows did not say what it started")),
+        Err(e) if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => Ok(None),
         Err(e) => Err(io::Error::other(format!("{} ({:#010x})", e.message(), e.code().0))),
     }
 }

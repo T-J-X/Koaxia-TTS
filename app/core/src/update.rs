@@ -14,7 +14,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::version::{format_kit_version, select_kit_update};
+use crate::version::{Installed, UNFINISHED, format_kit_version, kit_to_offer};
 
 /// Where the releases are: `https://api.github.com/repos/T-J-X/True-Kafka-TTS/releases?per_page=50`.
 pub const RELEASES_HOST: &str = "api.github.com";
@@ -86,6 +86,12 @@ pub struct UpdateView {
     pub banner: Option<Banner>,
     /// The tag of the update that is ready (the top bar's dot), or `None`.
     pub available: Option<String>,
+    /// What this offer is called when its card is put away with Later (`dismissed` at the next check). Not the tag alone for
+    /// an install that stopped part way: the card of the update it came from may have been put away while that ran.
+    pub offer: Option<String>,
+    /// The channel that update is on ([`kit_to_offer`]).
+    #[serde(skip)]
+    pub on: Channel,
     /// The top bar button's tooltip.
     pub tooltip: String,
     /// What is installed, as it reads ("Alpha 0.12.2"), or "".
@@ -109,20 +115,22 @@ pub fn idle_tooltip(channel: Channel) -> String {
 }
 
 /// `Complete-UpdateCheck`. `releases`: GitHub's list, or `None` when it could not be read. `installed`: the
-/// installed kit's tag. `manual`: the player asked (the banner says "up to date" or "failed" too).
-/// `dismissed`: the update the player closed the banner on (a check on its own does not show it again).
+/// installed kit. `manual`: the player asked (the banner says "up to date" or "failed" too).
+/// `dismissed`: the offer the player closed the banner on (a check on its own does not show it again).
 pub fn complete_check(
     releases: Option<&Value>,
-    installed: &str,
+    installed: &Installed,
     channel: Channel,
     manual: bool,
     dismissed: Option<&str>,
 ) -> UpdateView {
-    let installed_name = format_kit_version(installed);
+    let installed_name = format_kit_version(&installed.tag);
     let mut view = UpdateView {
         channel,
         banner: None,
         available: None,
+        offer: None,
+        on: channel,
         tooltip: idle_tooltip(channel),
         installed: installed_name.clone(),
         failed: false,
@@ -139,28 +147,54 @@ pub fn complete_check(
         }
         return view;
     };
-    match select_kit_update(list, installed, channel.as_str()) {
-        Some(tag) => {
+    // The installer in the exe stopped part way (it says so in kit-version.txt)
+    let unfinished = installed.unfinished();
+    match kit_to_offer(list, installed, channel) {
+        Some((tag, on)) => {
             let name = Some(format_kit_version(&tag))
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| tag.clone());
+            let offer = match unfinished {
+                true => format!("{UNFINISHED} {tag}"),
+                false => tag.clone(),
+            };
             view.tooltip = format!("Update ready: {name} (click to see it)");
-            if manual || dismissed != Some(tag.as_str()) {
+            view.on = on;
+            if manual || dismissed != Some(offer.as_str()) {
                 let from = if installed_name.is_empty() {
                     String::new()
                 } else {
                     format!("You have {installed_name}. ")
                 };
-                view.banner = Some(Banner {
-                    state: "ready",
-                    title: format!("Update ready  {DOT}  {name}"),
-                    desc: format!(
-                        "{from}A fast update from the {} channel keeps your voice model and settings.",
-                        channel.as_str()
-                    ),
+                view.banner = Some(if unfinished {
+                    Banner {
+                        state: "ready",
+                        title: format!("Install not finished  {DOT}  {name}"),
+                        desc: "The last install stopped part way. Download update finishes it.".into(),
+                    }
+                } else {
+                    Banner {
+                        state: "ready",
+                        title: format!("Update ready  {DOT}  {name}"),
+                        desc: format!(
+                            "{from}A fast update from the {} channel keeps your voice model and settings.",
+                            channel.as_str()
+                        ),
+                    }
                 });
             }
+            view.offer = Some(offer);
             view.available = Some(tag);
+        }
+        None if unfinished => {
+            view.offer = Some(UNFINISHED.into());
+            if manual || dismissed != Some(UNFINISHED) {
+                view.banner = Some(Banner {
+                    state: "failed",
+                    title: "Install not finished".into(),
+                    desc: "The last install stopped part way, and GitHub has no kit that finishes it just now. Try again later.".into(),
+                });
+            }
         }
         None if manual => {
             let label = if installed_name.is_empty() {
@@ -292,9 +326,50 @@ mod tests {
     }
 
     #[test]
+    fn an_install_that_stopped_part_way_is_offered_again() {
+        let list = json!([
+            {"tag_name": "kit-v0.13.7", "prerelease": true, "assets": [{"name": "kit.json"}]},
+            {"tag_name": "kit-v8", "prerelease": false, "assets": [{"name": "kit.json"}]}
+        ]);
+        let stopped = Installed {
+            tag: UNFINISHED.into(),
+            stopped: Some("kit-v0.13.7".into()),
+        };
+        let check = |channel, dismissed| complete_check(Some(&list), &stopped, channel, false, dismissed);
+        for channel in [Channel::Alpha, Channel::Stable] {
+            let v = check(channel, None);
+            assert_eq!(v.available.as_deref(), Some("kit-v0.13.7"));
+            assert_eq!((v.channel, v.on), (channel, Channel::Alpha));
+            let b = v.banner.unwrap();
+            assert_eq!(b.state, "ready");
+            assert_eq!(b.title, "Install not finished  \u{00B7}  Alpha 0.13.7");
+            assert!(b.desc.contains("Download update finishes it"), "{}", b.desc);
+        }
+        // Later on the card of the update that then stopped does not hide this; Later on this one does
+        let v = check(Channel::Alpha, Some("kit-v0.13.7"));
+        assert!(v.banner.is_some());
+        let quiet = check(Channel::Alpha, v.offer.as_deref());
+        assert_eq!(quiet.banner, None);
+        assert_eq!(quiet.available.as_deref(), Some("kit-v0.13.7"));
+        // No kit that finishes it: never "up to date"
+        let none = |manual, dismissed| complete_check(Some(&json!([])), &stopped, Channel::Alpha, manual, dismissed);
+        let v = none(false, None);
+        assert_eq!(v.available, None);
+        assert_eq!(v.banner.clone().unwrap().title, "Install not finished");
+        assert_eq!(none(true, None).banner, v.banner);
+        assert_eq!(none(false, v.offer.as_deref()).banner, None);
+    }
+
+    #[test]
     fn an_update_shows_ready_with_what_is_installed() {
         let list = releases();
-        let v = complete_check(Some(&list), "kit-v0.12.2 (abc1234)", Channel::Alpha, false, None);
+        let v = complete_check(
+            Some(&list),
+            &"kit-v0.12.2 (abc1234)".into(),
+            Channel::Alpha,
+            false,
+            None,
+        );
         assert_eq!(v.available.as_deref(), Some("kit-v0.13.0"));
         assert_eq!(v.installed, "Alpha 0.12.2");
         assert_eq!(v.tooltip, "Update ready: Alpha 0.13.0 (click to see it)");
@@ -306,52 +381,70 @@ mod tests {
             "You have Alpha 0.12.2. A fast update from the alpha channel keeps your voice model and settings."
         );
         // Stable skips the pre-release.
-        let v = complete_check(Some(&list), "kit-v0.12.2", Channel::Stable, false, None);
+        let v = complete_check(Some(&list), &"kit-v0.12.2".into(), Channel::Stable, false, None);
         assert_eq!(v.available.as_deref(), Some("kit-v0.12.3"));
         assert!(v.banner.unwrap().desc.contains("from the stable channel"));
         // Nothing installed says which: the banner leaves "You have" out.
-        let v = complete_check(Some(&list), "", Channel::Alpha, false, None);
+        let v = complete_check(Some(&list), &"".into(), Channel::Alpha, false, None);
         assert!(v.banner.unwrap().desc.starts_with("A fast update"));
     }
 
     #[test]
     fn a_dismissed_update_stays_dismissed_until_asked() {
         let list = releases();
-        let on_its_own = complete_check(Some(&list), "kit-v0.12.2", Channel::Alpha, false, Some("kit-v0.13.0"));
+        let on_its_own = complete_check(
+            Some(&list),
+            &"kit-v0.12.2".into(),
+            Channel::Alpha,
+            false,
+            Some("kit-v0.13.0"),
+        );
         assert_eq!(on_its_own.banner, None);
         assert_eq!(
             on_its_own.available.as_deref(),
             Some("kit-v0.13.0"),
             "the top bar's dot stays"
         );
-        let asked = complete_check(Some(&list), "kit-v0.12.2", Channel::Alpha, true, Some("kit-v0.13.0"));
+        let asked = complete_check(
+            Some(&list),
+            &"kit-v0.12.2".into(),
+            Channel::Alpha,
+            true,
+            Some("kit-v0.13.0"),
+        );
         assert_eq!(asked.banner.unwrap().state, "ready");
         // A newer one than the dismissed one shows.
-        let other = complete_check(Some(&list), "kit-v0.12.2", Channel::Alpha, false, Some("kit-v0.12.3"));
+        let other = complete_check(
+            Some(&list),
+            &"kit-v0.12.2".into(),
+            Channel::Alpha,
+            false,
+            Some("kit-v0.12.3"),
+        );
         assert_eq!(other.banner.unwrap().state, "ready");
     }
 
     #[test]
     fn up_to_date_only_when_asked() {
         let list = releases();
-        let v = complete_check(Some(&list), "kit-v0.13.0", Channel::Alpha, false, None);
+        let v = complete_check(Some(&list), &"kit-v0.13.0".into(), Channel::Alpha, false, None);
         assert_eq!((v.banner, v.available), (None, None));
         assert_eq!(v.tooltip, "Check for updates (alpha channel)");
-        let v = complete_check(Some(&list), "kit-v0.13.0", Channel::Alpha, true, None);
+        let v = complete_check(Some(&list), &"kit-v0.13.0".into(), Channel::Alpha, true, None);
         let b = v.banner.unwrap();
         assert_eq!(b.state, "current");
         assert_eq!(b.title, "Up to date  \u{00B7}  Alpha 0.13.0");
         assert_eq!(b.desc, "Nothing newer is ready on the alpha channel.");
-        let v = complete_check(Some(&json!([])), "", Channel::Stable, true, None);
+        let v = complete_check(Some(&json!([])), &"".into(), Channel::Stable, true, None);
         assert_eq!(v.banner.unwrap().title, "Up to date  \u{00B7}  newest");
     }
 
     #[test]
     fn a_failed_check_says_so_only_when_asked() {
-        let quiet = complete_check(None, "kit-v0.12.2", Channel::Alpha, false, None);
+        let quiet = complete_check(None, &"kit-v0.12.2".into(), Channel::Alpha, false, None);
         assert_eq!((quiet.banner, quiet.failed), (None, true));
-        assert!(!complete_check(Some(&releases()), "kit-v0.12.2", Channel::Alpha, false, None).failed);
-        let b = complete_check(None, "kit-v0.12.2", Channel::Alpha, true, None)
+        assert!(!complete_check(Some(&releases()), &"kit-v0.12.2".into(), Channel::Alpha, false, None).failed);
+        let b = complete_check(None, &"kit-v0.12.2".into(), Channel::Alpha, true, None)
             .banner
             .unwrap();
         assert_eq!(b.state, "failed");
@@ -359,7 +452,7 @@ mod tests {
         // GitHub's "rate limited" object is not a list: a failure, not "up to date".
         let limited = json!({"message": "API rate limit exceeded"});
         assert_eq!(
-            complete_check(Some(&limited), "kit-v0.12.2", Channel::Alpha, true, None)
+            complete_check(Some(&limited), &"kit-v0.12.2".into(), Channel::Alpha, true, None)
                 .banner
                 .unwrap()
                 .state,

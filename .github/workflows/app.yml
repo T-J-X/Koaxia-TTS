@@ -10,9 +10,9 @@ name: app
 on:
   push:
     branches: [main]
-    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "tools/kit.py", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   pull_request:
-    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "tools/kit.py", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -102,7 +102,7 @@ jobs:
 
   windows:
     runs-on: windows-latest
-    timeout-minutes: 50
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v4
@@ -137,6 +137,24 @@ jobs:
             if ($text.IndexOf($dll, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "the exe imports $dll" }
           }
           '{0:N1} MB, no VC runtime DLL' -f ((Get-Item $exe).Length / 1MB)
+      - name: The exe takes the DLLs it needs from System32 only (as administrator it may run from a folder others can write)
+        shell: powershell
+        run: |
+          $b = [IO.File]::ReadAllBytes((Resolve-Path 'app\target\release\true_kafka_tts.exe'))
+          $pe = [BitConverter]::ToInt32($b, 0x3C)
+          $optional = $pe + 24
+          $rva = [BitConverter]::ToUInt32($b, $optional + 112 + 8 * 10)   # the load configuration
+          $table = $optional + [BitConverter]::ToUInt16($b, $pe + 20)
+          $at = 0
+          for ($i = 0; $i -lt [BitConverter]::ToUInt16($b, $pe + 6); $i++) {
+            $s = $table + 40 * $i
+            $from = [BitConverter]::ToUInt32($b, $s + 12)
+            if ($rva -ge $from -and $rva -lt $from + [BitConverter]::ToUInt32($b, $s + 16)) { $at = $rva - $from + [BitConverter]::ToUInt32($b, $s + 20) }
+          }
+          if (-not $rva -or -not $at) { throw 'the exe has no load configuration' }
+          $flags = [BitConverter]::ToUInt16($b, $at + 0x4E)
+          if ($flags -ne 0x800) { throw ('DependentLoadFlags is 0x{0:X}, not 0x800 (app/shell/build.rs)' -f $flags) }
+          'DependentLoadFlags 0x800'
       - name: Smoke start (loads the UI in WebView2, reports and exits)
         shell: powershell
         run: |
@@ -209,6 +227,9 @@ jobs:
       - name: The update over a simulated 0.13.3 install by the installer in the exe (--install whole, then --uninstall)
         shell: powershell
         run: ./install/tests/migration_checks.ps1 -Engine rust -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -Python python -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -BridgeDll (Resolve-Path 'bridge\target\release\kafka_sapi.dll').Path
+      - name: The installer and the updater in the exe from end to end (a full install, updates from the app, stops part way, a custom folder, the uninstall)
+        shell: powershell
+        run: ./install/tests/update_checks.ps1 -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -BridgeDll (Resolve-Path 'bridge\dist\kafka_sapi.dll').Path -Python python
       - name: Rounded transparent window (the desktop shows in its corners) and its idle cost against the old opaque one
         shell: powershell
         run: ./tools/app_window_check.ps1 -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -TestExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -OutDir "$env:RUNNER_TEMP\app-window"

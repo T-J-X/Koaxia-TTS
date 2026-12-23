@@ -4,8 +4,11 @@
 //! already tells its own download screen how far it is: it writes a small JSON file, `ui\progress.json` in
 //! the kit folder (`KAFKA_KIT_DIR`, else `%LOCALAPPDATA%\KafkaKit`), with the stage (1 connecting,
 //! 2 downloading, 3 joining, 4 verifying, 5 unpacking), a percent or the bytes done and the total, and, while a
-//! part downloads, the part file's path (its length is the live byte count). This module reads that same
-//! file, read-only, and says what the banner shows. Nothing here starts, stops or writes anything.
+//! part downloads, the part file's path (its length is the live byte count). The exe's own updater
+//! (`win::install::fetch`) writes the same file in its own folder, and in it also `wow` (it waits for the game to
+//! close), `retry` (for the connection to come back; `retryAt`: how long the part was then) and `full` (a fast update did
+//! not do).
+//! This module reads either, read-only, and says what the banner shows. Nothing here starts, stops or writes anything.
 
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
@@ -36,9 +39,51 @@ pub struct KitProgress {
     pub closed: bool,
     /// The newest kit is already installed: nothing was downloaded.
     pub current: bool,
+    /// Why it stopped, on one line, when the file says.
+    pub error: Option<String>,
     /// When the file was last written (milliseconds since 1970), so a page can ignore a file from an earlier
     /// download.
     pub updated_ms: u64,
+}
+
+/// The longest reason shown.
+const MAX_ERROR_CHARS: usize = 400;
+
+impl KitProgress {
+    /// A stop the app saw itself (the updater never started, or ended without a word).
+    pub fn stopped(why: &str, updated_ms: u64) -> KitProgress {
+        KitProgress {
+            percent: 0.0,
+            stage: 1,
+            label: STOPPED.into(),
+            bytes: None,
+            done: false,
+            failed: true,
+            closed: false,
+            current: false,
+            error: one_line(why),
+            updated_ms,
+        }
+    }
+}
+
+const STOPPED: &str = "Download stopped";
+/// The banner promised a fast update, and the new kit needs all of it (`js/update.js` says why on the card).
+const FULL_KIT: &str = "Full kit";
+
+/// Of several progress files' snapshots, the one written last: the download that runs now.
+pub fn newest(all: impl IntoIterator<Item = Option<KitProgress>>) -> Option<KitProgress> {
+    all.into_iter().flatten().max_by_key(|p| p.updated_ms)
+}
+
+/// Text from a file as one short line: no control characters, runs of spaces and line ends as one space.
+fn one_line(text: &str) -> Option<String> {
+    let words: Vec<String> = text
+        .split_whitespace()
+        .map(|w| w.chars().filter(|c| !c.is_control()).collect())
+        .collect();
+    let line: String = words.join(" ").chars().take(MAX_ERROR_CHARS).collect();
+    (!line.is_empty()).then_some(line)
 }
 
 /// Where get-kafka.ps1 writes its progress: `<kit dir>\ui\progress.json`, the kit dir being `KAFKA_KIT_DIR`
@@ -133,14 +178,21 @@ pub fn progress_from(value: &Value, partial_len: Option<u64>, updated_ms: u64) -
     .clamp(0.0, 100.0);
 
     let label = if failed {
-        "Download stopped"
+        STOPPED
     } else if current {
         "Already up to date"
     } else if done {
         "Ready to install"
+    } else if flag("wow") {
+        "Ready: close World of Warcraft to install it"
     } else {
+        // (it is written before the next try; once the part grows, the connection is back)
+        let still = number("retryAt").is_none_or(|at| partial_len.unwrap_or(0) as f64 <= at);
+        // One line on the card, before the amount: a longer one would push that out of sight
         match stage {
             1 => "Connecting",
+            2 if flag("retry") && still => "Reconnecting",
+            2 if flag("full") => FULL_KIT,
             2 => "Downloading",
             3 => "Joining the parts",
             4 => "Verifying",
@@ -159,6 +211,7 @@ pub fn progress_from(value: &Value, partial_len: Option<u64>, updated_ms: u64) -
         failed,
         closed,
         current,
+        error: object.get("error").and_then(Value::as_str).and_then(one_line),
         updated_ms,
     })
 }
@@ -232,6 +285,77 @@ mod tests {
         let p = progress_from(&json!({ "close": true, "current": true }), None, 0).unwrap();
         assert!(p.current && p.closed && !p.done);
         assert_eq!((p.percent, p.label.as_str()), (100.0, "Already up to date"));
+    }
+
+    #[test]
+    fn why_it_stopped_is_passed_on_as_one_clean_line() {
+        let p = progress_from(
+            &json!({ "stage": 2, "error": "not enough room on C:\r\n  Empty the \u{1b}[31mRecycle Bin" }),
+            None,
+            0,
+        )
+        .unwrap();
+        assert_eq!(
+            p.error.as_deref(),
+            Some("not enough room on C: Empty the [31mRecycle Bin")
+        );
+        let long = progress_from(&json!({ "stage": 2, "error": "\u{e9}".repeat(2000) }), None, 0).unwrap();
+        assert_eq!(long.error.unwrap().chars().count(), MAX_ERROR_CHARS);
+        assert_eq!(progress_from(&json!({ "stage": 2 }), None, 0).unwrap().error, None);
+        // An error with no words is still a stop
+        let p = progress_from(&json!({ "stage": 2, "error": "" }), None, 0).unwrap();
+        assert!(p.failed && p.error.is_none());
+    }
+
+    /// The banner promised a fast update; the new kit needs all of it. And a connection that is gone is waited for.
+    #[test]
+    fn a_long_download_says_why_it_is_long() {
+        let at = |more: Value, part: u64| {
+            let mut v = json!({ "stage": 2, "doneBytes": 10, "totalBytes": 100 });
+            for (k, x) in more.as_object().unwrap() {
+                v[k.as_str()] = x.clone();
+            }
+            progress_from(&v, Some(part), 0).unwrap()
+        };
+        assert_eq!(at(json!({}), 0).label, "Downloading");
+        assert_eq!(at(json!({ "full": true }), 0).label, FULL_KIT);
+        let waits = at(json!({ "full": true, "retry": true, "retryAt": 20 }), 20);
+        assert_eq!(waits.label, "Reconnecting");
+        assert_eq!(waits.bytes, Some((30, 100)));
+        // It is back: the part grows, and nothing writes the file until the part is there
+        assert_eq!(
+            at(json!({ "full": true, "retry": true, "retryAt": 20 }), 21).label,
+            FULL_KIT
+        );
+        // The page knows the word, and says why on the card
+        let page = include_str!("../../ui/js/update.js");
+        assert!(page.contains(&format!(
+            "p.label === '{FULL_KIT}' ? 'This version needs the full kit. '"
+        )));
+    }
+
+    #[test]
+    fn an_update_that_waits_for_the_game_says_so() {
+        let p = progress_from(&json!({ "stage": 5, "pct": 97, "wow": true }), None, 0).unwrap();
+        assert_eq!(p.label, "Ready: close World of Warcraft to install it");
+        assert!(!p.done && !p.failed && p.percent == 97.0);
+    }
+
+    #[test]
+    fn the_file_written_last_is_the_live_download() {
+        let at = |ms| progress_from(&json!({ "stage": 2 }), None, ms);
+        assert_eq!(newest([at(5), at(9), None]).unwrap().updated_ms, 9);
+        assert_eq!(newest([at(9), at(5)]).unwrap().updated_ms, 9);
+        assert_eq!(newest([None, at(1)]).unwrap().updated_ms, 1);
+        assert_eq!(newest([None, None]), None);
+    }
+
+    #[test]
+    fn a_stop_the_app_saw_itself_reads_like_any_other() {
+        let p = KitProgress::stopped("Windows was not given a Yes", 12);
+        assert!(p.failed && !p.done && !p.closed);
+        assert_eq!((p.label.as_str(), p.updated_ms), ("Download stopped", 12));
+        assert_eq!(p.error.as_deref(), Some("Windows was not given a Yes"));
     }
 
     #[test]

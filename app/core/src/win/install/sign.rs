@@ -13,21 +13,20 @@ use std::path::Path;
 use windows::Win32::Foundation::{GetLastError, SYSTEMTIME};
 use windows::Win32::Security::Cryptography::{
     BCRYPT_RSA_ALGORITHM, CALG_SHA_256, CERT_CONTEXT, CERT_CREATE_SELFSIGN_FLAGS, CERT_EXTENSION, CERT_EXTENSIONS,
-    CERT_HASH_PROP_ID, CERT_KEY_PROV_INFO_PROP_ID, CERT_KEY_SPEC, CERT_OPEN_STORE_FLAGS, CERT_QUERY_ENCODING_TYPE,
-    CERT_STORE_ADD_REPLACE_EXISTING, CERT_STORE_PROV_SYSTEM_W, CERT_STRING_TYPE, CERT_SYSTEM_STORE_CURRENT_USER,
-    CERT_SYSTEM_STORE_LOCAL_MACHINE, CERT_X500_NAME_STR, CRYPT_ALGORITHM_IDENTIFIER, CRYPT_BIT_BLOB,
-    CRYPT_ENCODE_OBJECT_FLAGS, CRYPT_INTEGER_BLOB, CRYPT_KEY_FLAGS, CRYPT_KEY_PROV_INFO, CTL_USAGE,
-    CertAddEncodedCertificateToStore, CertCloseStore, CertCreateSelfSignCertificate, CertDeleteCertificateFromStore,
-    CertDuplicateCertificateContext, CertEnumCertificatesInStore, CertFreeCertificateContext,
-    CertGetCertificateContextProperty, CertNameToStrW, CertOpenStore, CertStrToNameW, CryptEncodeObjectEx, HCERTSTORE,
-    HCRYPTPROV_OR_NCRYPT_KEY_HANDLE, MS_KEY_STORAGE_PROVIDER, NCRYPT_EXPORT_POLICY_PROPERTY, NCRYPT_FLAGS,
-    NCRYPT_HANDLE, NCRYPT_KEY_HANDLE, NCRYPT_LENGTH_PROPERTY, NCRYPT_MACHINE_KEY_FLAG, NCRYPT_PROV_HANDLE,
-    NCryptCreatePersistedKey, NCryptDeleteKey, NCryptFinalizeKey, NCryptFreeObject, NCryptOpenKey,
-    NCryptOpenStorageProvider, NCryptSetProperty, SIGNER_ATTR_AUTHCODE, SIGNER_AUTHCODE_ATTR, SIGNER_CERT,
-    SIGNER_CERT_0, SIGNER_CERT_POLICY_CHAIN, SIGNER_CERT_STORE, SIGNER_CERT_STORE_INFO, SIGNER_FILE_INFO,
-    SIGNER_SIGN_FLAGS, SIGNER_SIGNATURE_INFO, SIGNER_SIGNATURE_INFO_0, SIGNER_SUBJECT_FILE, SIGNER_SUBJECT_INFO,
-    SIGNER_SUBJECT_INFO_0, SignerFreeSignerContext, SignerSignEx, X509_ASN_ENCODING, X509_ENHANCED_KEY_USAGE,
-    X509_KEY_USAGE,
+    CERT_HASH_PROP_ID, CERT_KEY_SPEC, CERT_OPEN_STORE_FLAGS, CERT_QUERY_ENCODING_TYPE, CERT_STORE_ADD_REPLACE_EXISTING,
+    CERT_STORE_PROV_SYSTEM_W, CERT_STRING_TYPE, CERT_SYSTEM_STORE_CURRENT_USER, CERT_SYSTEM_STORE_LOCAL_MACHINE,
+    CERT_X500_NAME_STR, CRYPT_ALGORITHM_IDENTIFIER, CRYPT_BIT_BLOB, CRYPT_ENCODE_OBJECT_FLAGS, CRYPT_INTEGER_BLOB,
+    CRYPT_KEY_FLAGS, CRYPT_KEY_PROV_INFO, CTL_USAGE, CertAddEncodedCertificateToStore, CertCloseStore,
+    CertCreateSelfSignCertificate, CertDeleteCertificateFromStore, CertDuplicateCertificateContext,
+    CertEnumCertificatesInStore, CertFreeCertificateContext, CertGetCertificateContextProperty, CertNameToStrW,
+    CertOpenStore, CertStrToNameW, CryptEncodeObjectEx, HCERTSTORE, HCRYPTPROV_OR_NCRYPT_KEY_HANDLE,
+    MS_KEY_STORAGE_PROVIDER, NCRYPT_EXPORT_POLICY_PROPERTY, NCRYPT_FLAGS, NCRYPT_HANDLE, NCRYPT_KEY_HANDLE,
+    NCRYPT_LENGTH_PROPERTY, NCRYPT_MACHINE_KEY_FLAG, NCRYPT_PROV_HANDLE, NCryptCreatePersistedKey, NCryptDeleteKey,
+    NCryptFinalizeKey, NCryptFreeObject, NCryptOpenKey, NCryptOpenStorageProvider, NCryptSetProperty,
+    SIGNER_ATTR_AUTHCODE, SIGNER_AUTHCODE_ATTR, SIGNER_CERT, SIGNER_CERT_0, SIGNER_CERT_POLICY_CHAIN,
+    SIGNER_CERT_STORE, SIGNER_CERT_STORE_INFO, SIGNER_FILE_INFO, SIGNER_SIGN_FLAGS, SIGNER_SIGNATURE_INFO,
+    SIGNER_SIGNATURE_INFO_0, SIGNER_SUBJECT_FILE, SIGNER_SUBJECT_INFO, SIGNER_SUBJECT_INFO_0, SignerFreeSignerContext,
+    SignerSignEx, X509_ASN_ENCODING, X509_ENHANCED_KEY_USAGE, X509_KEY_USAGE,
 };
 use windows::Win32::System::SystemInformation::GetSystemTime;
 use windows::core::{HSTRING, PCSTR, PCWSTR, PSTR, PWSTR};
@@ -40,6 +39,9 @@ fn err(what: &str, e: windows::core::Error) -> io::Error {
 }
 
 const ENCODING: CERT_QUERY_ENCODING_TYPE = X509_ASN_ENCODING;
+
+/// How the name of every signing key starts, in the machine's key store.
+const KEY_NAME: &str = "KafkaTTS-sign-";
 
 /// A certificate store, closed when dropped.
 struct Store(HCERTSTORE);
@@ -114,57 +116,16 @@ fn is_ours(subject: &str) -> bool {
     subject.replace('"', "") == CERT_SUBJECT
 }
 
-/// Deletes the private key a certificate names (`Remove-Item -DeleteKey`), when it has one.
-fn delete_key_of(cert: *const CERT_CONTEXT) {
-    let mut len = 0u32;
-    // SAFETY: the buffer is sized by the first call; the provider and key handles are freed.
-    unsafe {
-        if CertGetCertificateContextProperty(cert, CERT_KEY_PROV_INFO_PROP_ID, None, &mut len).is_err() {
-            return;
-        }
-        // u64 words: CRYPT_KEY_PROV_INFO holds pointers and must be 8-byte aligned
-        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
-        if CertGetCertificateContextProperty(
-            cert,
-            CERT_KEY_PROV_INFO_PROP_ID,
-            Some(buf.as_mut_ptr().cast()),
-            &mut len,
-        )
-        .is_err()
-        {
-            return;
-        }
-        let info = &*(buf.as_ptr() as *const CRYPT_KEY_PROV_INFO);
-        let mut prov = NCRYPT_PROV_HANDLE::default();
-        let provider = if info.pwszProvName.is_null() {
-            MS_KEY_STORAGE_PROVIDER
-        } else {
-            PCWSTR(info.pwszProvName.0)
-        };
-        if NCryptOpenStorageProvider(&mut prov, provider, 0).is_err() {
-            return;
-        }
-        let mut key = NCRYPT_KEY_HANDLE::default();
-        let flags = NCRYPT_FLAGS(info.dwFlags.0 & NCRYPT_MACHINE_KEY_FLAG.0);
-        if NCryptOpenKey(
-            prov,
-            &mut key,
-            PCWSTR(info.pwszContainerName.0),
-            CERT_KEY_SPEC(0),
-            flags,
-        )
-        .is_ok()
-        {
-            let _ = NCryptDeleteKey(key, 0);
-        }
-        let _ = NCryptFreeObject(NCRYPT_HANDLE(prov.0));
-    }
+/// `Remove-BridgeCertificates`: every certificate with the kit's subject, from the machine's Trusted Root,
+/// Trusted Publishers and personal stores and this account's personal store, and every signing key this installer made.
+/// The key a certificate names is not looked at (`Remove-Item -DeleteKey` does): anyone can put one in the player's own
+/// store that names another program's key. Returns how many went.
+pub fn remove_certificates() -> usize {
+    remove_certificates_but("")
 }
 
-/// `Remove-BridgeCertificates`: every certificate with the kit's subject, from the machine's Trusted Root,
-/// Trusted Publishers and personal stores and this account's personal store, with any private key it names.
-/// Returns how many went.
-pub fn remove_certificates() -> usize {
+/// [`remove_certificates`], all but the one with this thumbprint.
+pub fn remove_certificates_but(keep: &str) -> usize {
     remove_leftover_keys();
     let mut removed = 0;
     for (name, machine) in [("Root", true), ("TrustedPublisher", true), ("My", false), ("My", true)] {
@@ -179,14 +140,13 @@ pub fn remove_certificates() -> usize {
                 if c.is_null() {
                     break;
                 }
-                if is_ours(&subject_of(c)) {
+                if is_ours(&subject_of(c)) && thumbprint(c) != keep {
                     ours.push(Cert(CertDuplicateCertificateContext(Some(c))));
                 }
                 prev = c;
             }
         }
         for c in ours {
-            delete_key_of(c.0);
             // SAFETY: CertDeleteCertificateFromStore frees the context it is given, so a duplicate is passed.
             if unsafe { CertDeleteCertificateFromStore(CertDuplicateCertificateContext(Some(c.0))) }.is_ok() {
                 removed += 1;
@@ -240,11 +200,12 @@ fn encode(kind: PCSTR, info: *const std::ffi::c_void) -> io::Result<Vec<u8>> {
 
 /// `Protect-BridgeDll`: makes the certificate, trusts it on this PC, signs every file in `targets` (the DLL
 /// first), deletes the private key whatever happened, then checks each file's signature is Valid. Returns the
-/// certificate's thumbprint.
+/// certificate's thumbprint. The last install's certificate stays until the caller has put the files in place
+/// ([`remove_certificates_but`]): until then WoW loads the DLL that one signed.
 pub fn sign_and_trust(targets: &[&Path]) -> io::Result<String> {
-    remove_certificates(); // one certificate at a time: the last install's goes
+    remove_leftover_keys();
     let container = format!(
-        "KafkaTTS-sign-{}-{}",
+        "{KEY_NAME}{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -523,7 +484,7 @@ fn sign_file(cert: &Cert, path: &Path) -> io::Result<()> {
 }
 
 /// Signing keys an earlier install made but could not delete (its window was closed while it signed): every machine
-/// key whose name starts `KafkaTTS-sign-` goes.
+/// key whose name starts with [`KEY_NAME`] goes.
 fn remove_leftover_keys() {
     use windows::Win32::Security::Cryptography::{NCryptEnumKeys, NCryptFreeBuffer, NCryptKeyName};
     let mut prov = NCRYPT_PROV_HANDLE::default();
@@ -542,7 +503,7 @@ fn remove_leftover_keys() {
                 break;
             }
             if let Ok(n) = (*name).pszName.to_string()
-                && n.starts_with("KafkaTTS-sign-")
+                && n.starts_with(KEY_NAME)
             {
                 names.push(n);
             }
@@ -587,7 +548,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kafka-sign-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let target = dir.join("signed-copy.exe");
-        std::fs::copy(r"C:\Windows\System32\where.exe", &target).unwrap();
+        let next = dir.join("signed-by-the-next-install.exe");
+        for t in [&target, &next] {
+            std::fs::copy(r"C:\Windows\System32\where.exe", t).unwrap();
+        }
         match sign_and_trust(&[&target]) {
             Ok(thumb) => {
                 assert_eq!(thumb.len(), 40, "{thumb}");
@@ -596,6 +560,12 @@ mod tests {
                 let signer = facts.signer.expect("a signer");
                 assert!(signer.in_root && signer.in_trusted_publisher, "{signer:?}");
                 assert_eq!(signer.thumbprint, thumb);
+                // The next install signs its files while the last one's are still in use, and still valid
+                let valid = |t: &Path| crate::win::checks::signature(t).trust.valid();
+                let second = sign_and_trust(&[&next]).unwrap();
+                assert!(second != thumb && valid(&target) && valid(&next));
+                assert!(remove_certificates_but(&second) >= 2);
+                assert!(!valid(&target) && valid(&next));
                 assert!(remove_certificates() >= 2);
                 assert_eq!(remove_certificates(), 0);
             }
