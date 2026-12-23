@@ -17,7 +17,7 @@
   Exits 1 on any failure.
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File install\tests\update_checks.ps1 -StepExe app\target\release\true_kafka_tts.exe -BridgeDll bridge\target\release\kafka_sapi.dll
+  powershell -ExecutionPolicy Bypass -File install\tests\update_checks.ps1 -StepExe app\target\release\true_kafka_tts.exe -BridgeDll bridge\dist\kafka_sapi.dll
 #>
 param(
     [Parameter(Mandatory = $true)][string]$StepExe,

@@ -70,8 +70,10 @@ pub fn start(channel: Channel) -> io::Result<()> {
     let since = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
-    let params = options::update_params(channel, std::process::id());
-    match wait_for(&run_elevated(&exe, &params)?)? {
+    let updater = crate::win::elevate::launch(&exe, &options::update_params(channel, std::process::id()))
+        .map_err(|e| io::Error::other(format!("Windows could not start the update as administrator: {e}")))?
+        .ok_or_else(|| io::Error::other("Windows was not given a Yes, so nothing was changed"))?;
+    match wait_for(&updater)? {
         EXIT_OK => Ok(()),
         EXIT_BUSY => Err(io::Error::other("another update is already downloading on this PC")),
         EXIT_CANCELLED => Err(io::Error::other("the update was stopped")),
@@ -86,37 +88,6 @@ pub fn start(channel: Channel) -> io::Result<()> {
             })))
         }
     }
-}
-
-/// Starts a program as administrator (Windows asks to allow changes).
-fn run_elevated(exe: &Path, params: &str) -> io::Result<OwnedHandle> {
-    use windows::Win32::Foundation::ERROR_CANCELLED;
-    use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    use windows::core::{HRESULT, HSTRING, PCWSTR, w};
-    let _com = super::com::Com::init();
-    let file = HSTRING::from(exe.as_os_str());
-    let p = HSTRING::from(params);
-    let dir = HSTRING::from(sys::system32("").as_os_str()); // never the install folder, which the installer may move
-    let mut info = SHELLEXECUTEINFOW {
-        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS,
-        lpVerb: w!("runas"),
-        lpFile: PCWSTR(file.as_ptr()),
-        lpParameters: PCWSTR(p.as_ptr()),
-        lpDirectory: PCWSTR(dir.as_ptr()),
-        nShow: SW_SHOWNORMAL.0,
-        ..Default::default()
-    };
-    // SAFETY: the strings outlive the call; the process handle it returns is owned below.
-    unsafe { ShellExecuteExW(&mut info) }.map_err(|e| {
-        io::Error::other(if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
-            "Windows was not given a Yes, so nothing was changed".to_string()
-        } else {
-            format!("Windows could not start the update as administrator ({})", e.message())
-        })
-    })?;
-    OwnedHandle::new(info.hProcess.0).ok_or_else(|| io::Error::other("Windows did not say what it started"))
 }
 
 /// Waits for a process to end; its exit code.

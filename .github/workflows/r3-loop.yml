@@ -52,16 +52,13 @@ jobs:
           $flags = [BitConverter]::ToUInt16($b, $at + 0x4E)
           if ($flags -ne 0x800) { throw ('DependentLoadFlags is 0x{0:X}, not 0x800 (app/shell/build.rs)' -f $flags) }
           'DependentLoadFlags 0x800'
-      - name: Bridge
-        working-directory: bridge
-        run: cargo build --release --locked
       - name: Unit tests of the Windows side
         working-directory: app
         run: "cargo test -p kafka_app_core --locked --lib win::"
       - shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
-          Copy-Item app\target\release\true_kafka_tts.exe, bridge\target\release\kafka_sapi.dll out
+          Copy-Item app\target\release\true_kafka_tts.exe, bridge\dist\kafka_sapi.dll out
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -229,7 +229,7 @@ jobs:
         run: ./install/tests/migration_checks.ps1 -Engine rust -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -Python python -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -BridgeDll (Resolve-Path 'bridge\target\release\kafka_sapi.dll').Path
       - name: The installer and the updater in the exe from end to end (a full install, updates from the app, stops part way, a custom folder, the uninstall)
         shell: powershell
-        run: ./install/tests/update_checks.ps1 -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -BridgeDll (Resolve-Path 'bridge\target\release\kafka_sapi.dll').Path -Python python
+        run: ./install/tests/update_checks.ps1 -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -BridgeDll (Resolve-Path 'bridge\dist\kafka_sapi.dll').Path -Python python
       - name: Rounded transparent window (the desktop shows in its corners) and its idle cost against the old opaque one
         shell: powershell
         run: ./tools/app_window_check.ps1 -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -TestExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -OutDir "$env:RUNNER_TEMP\app-window"
