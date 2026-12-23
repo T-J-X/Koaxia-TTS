@@ -9,7 +9,7 @@ request goes to <log>. Faults, read from <folder>/faults.json at each request:
     {"drop": ["<file>"]}     the first full download of that file stops half way (the connection drops)
     {"corrupt": ["<file>"]}  that file comes with one byte changed (same size), every time
     {"longer": ["<file>"]}   that file comes with more bytes than the list says (replaced since the list was read)
-    {"prerelease": ["<tag>"]}  no fault: these releases are pre-releases (the alpha channel's)
+    {"prerelease": ["<tag>"]}  that release is marked as a pre-release, as every Alpha is
 """
 
 import json

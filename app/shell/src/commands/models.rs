@@ -90,7 +90,7 @@ fn id_arg(raw: &str) -> Result<String, String> {
 /// One card per model in `GET /models` (the last list read, with nothing to press, while the server is off).
 #[tauri::command]
 async fn models_panel(host: State<'_, HostState>) -> Result<ModelsPanel, String> {
-    let client = host.client;
+    let client = host.client();
     // The last /health answer's state word: the chosen model's card says SELECTED while it is not loaded.
     let server_state = host.life.status().state;
     blocking(move || {
@@ -113,7 +113,7 @@ async fn models_panel(host: State<'_, HostState>) -> Result<ModelsPanel, String>
 /// A card's button: switch to the model (downloading it first when it is not there yet).
 #[tauri::command]
 async fn model_use(host: State<'_, HostState>, id: String) -> Result<ModelAction, String> {
-    let (client, id) = (host.client, id_arg(&id)?);
+    let (client, id) = (host.client(), id_arg(&id)?);
     // Only the kit's voices for now: a model outside it would be fetched from Hugging Face.
     if !models::may_use(&id, lock(&TAB).models.as_ref()) {
         return Err(models::PACK_ONLY_TIP.into());
@@ -124,7 +124,7 @@ async fn model_use(host: State<'_, HostState>, id: String) -> Result<ModelAction
 /// A card's Remove (the page has asked first): deletes the downloaded files.
 #[tauri::command]
 async fn model_remove(host: State<'_, HostState>, id: String) -> Result<ModelAction, String> {
-    let (client, id) = (host.client, id_arg(&id)?);
+    let (client, id) = (host.client(), id_arg(&id)?);
     blocking(move || {
         models::model_removed(&post(
             client,
@@ -141,7 +141,7 @@ async fn model_remove(host: State<'_, HostState>, id: String) -> Result<ModelAct
 /// `GET /voice-settings`: which chips are on.
 #[tauri::command]
 async fn voice_settings(host: State<'_, HostState>) -> Result<VoiceSettingsView, String> {
-    let client = host.client;
+    let client = host.client();
     blocking(move || {
         let a = get(client, "/voice-settings", timeouts::SETTINGS_GET);
         let mut tab = lock(&TAB);
@@ -172,7 +172,7 @@ fn settings_changed(client: Client, body: Value, timeout: std::time::Duration, i
 /// A stability chip: `deterministic`, `consistent` or `expressive` (Steady, Balanced, Expressive).
 #[tauri::command]
 async fn set_stability(host: State<'_, HostState>, preset: String) -> Result<SettingsChange, String> {
-    let client = host.client;
+    let client = host.client();
     let preset = models::STABILITY_PRESETS
         .iter()
         .map(|(p, _, _)| *p)
@@ -184,7 +184,7 @@ async fn set_stability(host: State<'_, HostState>, preset: String) -> Result<Set
 /// An idle chip: unload the voice after this many idle minutes (0: never).
 #[tauri::command]
 async fn set_idle_unload(host: State<'_, HostState>, minutes: f64) -> Result<SettingsChange, String> {
-    let client = host.client;
+    let client = host.client();
     let minutes = models::idle_chip(minutes).ok_or_else(|| format!("not an idle choice: {minutes}"))?;
     blocking(move || {
         settings_changed(
@@ -200,7 +200,7 @@ async fn set_idle_unload(host: State<'_, HostState>, minutes: f64) -> Result<Set
 /// Free VRAM now (`POST /unload`): ends the worker; the next line starts it again.
 #[tauri::command]
 async fn free_vram(host: State<'_, HostState>) -> Result<Line, String> {
-    let client = host.client;
+    let client = host.client();
     blocking(move || {
         let a = post(client, "/unload", json!({}), timeouts::UNLOAD);
         models::vram_freed(&a)
@@ -213,7 +213,7 @@ async fn free_vram(host: State<'_, HostState>) -> Result<Line, String> {
 /// This PC's line from `GET /hardware` (the last one read when the server does not answer now).
 #[tauri::command]
 async fn hardware_line(host: State<'_, HostState>) -> Result<String, String> {
-    let client = host.client;
+    let client = host.client();
     blocking(move || {
         let a = get(client, "/hardware", timeouts::HARDWARE);
         let mut tab = lock(&TAB);
@@ -234,7 +234,7 @@ async fn hardware_line(host: State<'_, HostState>) -> Result<String, String> {
 #[tauri::command]
 async fn hf_search(host: State<'_, HostState>, query: String, active_id: String) -> Result<HfSearched, String> {
     pack_only()?;
-    let client = host.client;
+    let client = host.client();
     blocking(move || {
         let a = get(client, &models::hf_search_path(&query), timeouts::HF_SEARCH);
         let mut tab = lock(&TAB);
@@ -256,7 +256,7 @@ async fn hf_view(active_id: String) -> Result<HfView, String> {
 #[tauri::command]
 async fn hf_download(host: State<'_, HostState>, repo: String, active_id: String) -> Result<HfProgressed, String> {
     pack_only()?;
-    let (client, repo) = (host.client, id_arg(&repo)?);
+    let (client, repo) = (host.client(), id_arg(&repo)?);
     blocking(move || {
         let a = post(client, "/hf/download", json!({ "repo": repo }), timeouts::HF_DOWNLOAD);
         lock(&TAB).hf.download_started(&a, &active_id)
@@ -267,7 +267,7 @@ async fn hf_download(host: State<'_, HostState>, repo: String, active_id: String
 /// The download's progress (`null`: nothing to change).
 #[tauri::command]
 async fn hf_status(host: State<'_, HostState>, active_id: String) -> Result<Option<HfProgressed>, String> {
-    let client = host.client;
+    let client = host.client();
     blocking(move || {
         let a = get(client, "/hf/status", timeouts::HF_STATUS);
         lock(&TAB).hf.status(&a, &active_id)
@@ -283,7 +283,7 @@ pub struct Cancelled {
 /// Stops the download (the page then reads `hf_status`, which says it was cancelled).
 #[tauri::command]
 async fn hf_cancel(host: State<'_, HostState>) -> Result<Cancelled, String> {
-    let client = host.client;
+    let client = host.client();
     blocking(move || {
         let a = post(client, "/hf/cancel", json!({}), timeouts::HF_CANCEL);
         Cancelled {
@@ -296,7 +296,7 @@ async fn hf_cancel(host: State<'_, HostState>) -> Result<Cancelled, String> {
 /// A row's Use: switch Kafka to a downloaded model she can speak with.
 #[tauri::command]
 async fn hf_use(host: State<'_, HostState>, id: String) -> Result<Line, String> {
-    let (client, id) = (host.client, id_arg(&id)?);
+    let (client, id) = (host.client(), id_arg(&id)?);
     if !models::may_use(&id, lock(&TAB).models.as_ref()) {
         return Err(models::PACK_ONLY_TIP.into());
     }
