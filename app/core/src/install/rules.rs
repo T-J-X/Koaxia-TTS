@@ -378,12 +378,10 @@ pub fn rewrite_venv_cfg(cfg: &str, old_dir: &str, new_dir: &str) -> Option<Strin
     let new = new_dir.trim_end_matches('\\');
     // Each place the old folder starts a path: at the value's start or after a space, then a backslash, a space or the
     // end (never C:\KafkaTTS2 for C:\KafkaTTS), and not where it is the new folder's already
-    let starts_a_path = |v: &str, dir: &str| {
-        let rest = strip_prefix_ci(v, dir);
-        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('\\') || rest.starts_with(' '))
+    let to_change = |v: &str| {
+        let rest = strip_prefix_ci(v, old);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(['\\', ' '])) && !there_already(v, old, new)
     };
-    let new_inside = under_dir(new, old).is_some_and(|rest| !rest.is_empty());
-    let to_change = |v: &str| starts_a_path(v, old) && !(new_inside && starts_a_path(v, new));
     let replace_all = |v: &str| -> String {
         let mut out = String::with_capacity(v.len());
         let mut i = 0;
@@ -1620,6 +1618,12 @@ mod move_tests {
         assert_eq!(rewrite_venv_cfg(&cfg(new), old, new), None);
         let half = format!("command = {new}\\python\\python.exe -m venv {old}\\venv\n");
         assert_eq!(rewrite_venv_cfg(&half, old, new), None, "it starts with the new one");
+        let beside = |dir: &str| format!("home = {dir}\\Koaxia TTS 2\\python\r\n");
+        assert_eq!(
+            rewrite_venv_cfg(&beside(old), old, new),
+            Some(beside(new)),
+            "only starts like it"
+        );
         // Out of a folder into the one around it: everything in the old one moves
         assert_eq!(rewrite_venv_cfg(&cfg(new), new, old), Some(cfg(old)));
         assert_eq!(
