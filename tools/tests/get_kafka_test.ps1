@@ -4,7 +4,7 @@
   GitHub's releases (mock_release.py), with a small fake kit whose installer only leaves a mark:
   a fresh install with one part half-downloaded before and one dropping half way (both resumed); a
   second run that finds it installed; a newer kit with a part that always comes damaged (it stops,
-  naming it); then the same kit undamaged (it updates); a pinned older version; Windows PowerShell (x86);
+  naming it); then the same kit undamaged (it updates); a pinned older version; Windows PowerShell (x86) and PowerShell 7;
   the Stable channel, before and after a first stable version; the download window's files; and World of
   Warcraft open when the kit is ready.
   Used by CI (.github/workflows/kit-tools.yml).
@@ -33,6 +33,7 @@ function New-Kit([string]$Version) {
     Set-Content -LiteralPath (Join-Path $top 'install\install.ps1') -Value @'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 Set-Content -LiteralPath (Join-Path $root 'fake-installed.txt') -Value (Split-Path (Split-Path $PSScriptRoot) -Leaf)
+Set-Content -LiteralPath (Join-Path $root 'fake-ps.txt') -Value $PSVersionTable.PSVersion.Major
 Set-Content -LiteralPath (Join-Path $root 'fake-wow.txt') -Value ([bool](Get-Process -Name Wow -ErrorAction SilentlyContinue))
 New-Item -Path 'HKCU:\Software\KafkaKitTest' -Force | Out-Null
 '@
@@ -149,6 +150,13 @@ try {
     Clear-Content -LiteralPath $log
     $code, $out = Invoke-Get @{} $x86
     Check 'Windows PowerShell (x86): stops at once and says which one to open (exit 1)' ($code -eq 1 -and $out -match 'open Windows PowerShell without \(x86\) and paste the line there' -and @(Get-Requests).Count -eq 0) "exit $code`n$out`n$((Get-Requests) -join "`n")"
+
+    #    PowerShell 7, which "PowerShell" in the Start menu opens on a PC that has it, is fine: the kit's installer still runs
+    #    in Windows PowerShell.
+    $seven = Join-Path $work 'powershell 7'
+    $code, $out = Invoke-Get @{ KAFKA_KIT_DIR = $seven; KAFKA_KIT_SETTINGS_KEY = 'HKCU:\Software\KafkaKitTestNone' } (Get-Command pwsh.exe).Source
+    $ran = foreach ($f in 'fake-installed.txt', 'fake-ps.txt') { "$(Get-Content -LiteralPath (Join-Path $seven $f) -ErrorAction SilentlyContinue)" }
+    Check 'PowerShell 7: the same line installs, with the installer in Windows PowerShell' ($code -eq 0 -and ($ran -join ' ') -eq 'KafkaTTS_v0.12.0 5') "exit $code, ran [$ran]`n$out"
 
     # 9. The Stable channel with only Alphas on GitHub: there is no stable version yet, also while an old kit is not marked as
     #    a pre-release (kit-v1 to kit-v8 were not; here kit-v11). With a newer Alpha installed, and on a PC with nothing.
