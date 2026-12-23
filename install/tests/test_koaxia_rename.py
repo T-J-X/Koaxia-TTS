@@ -250,6 +250,11 @@ def test_get_kafka_runs_the_rust_installer_with_install_and_kit():
     assert "Start-Process -FilePath $rustExe -Verb RunAs -Wait -PassThru -ArgumentList $rustArgs" in step
     # 3: cancelled before it began; anything else but 0 failed, with the log named
     assert "if ($run.ExitCode -eq $RustInstallerCancelled)" in step and "cancelled before starting" in step
+    # 5: the small update cannot keep the Python environment there: once more, with the full kit (never a third time)
+    assert "$RustInstallerNeedsFullKit = 5" in GET_KAFKA
+    again = step[step.index("$run.ExitCode -eq $RustInstallerNeedsFullKit -and $fastUpdateMode"):step.index("if ($run.ExitCode -ne 0)")]
+    assert again.index("$env:KAFKA_FULL_KIT = '1'") < again.index("& $MyInvocation.MyCommand.ScriptBlock") < again.index("return")
+    assert "($env:KAFKA_FULL_KIT -ne '1')" in GET_KAFKA
     assert "check the installer log ($liveLog)" in step
     assert "$liveLog = Join-Path $instLogRoot 'install-live.log'" in GET_KAFKA
     # no exe in the kit: the PowerShell installer, said so

@@ -32,6 +32,7 @@ $Again = 'Then paste the same line into PowerShell again: it carries on where it
 # installed, 3 cancelled before it began, anything else failed (the log is %ProgramData%\KafkaTTS\install-live.log)
 $RustInstallerExe = 'app\Koaxia TTS.exe'
 $RustInstallerCancelled = 3
+$RustInstallerNeedsFullKit = 5   # the small update cannot keep this PC's Python environment; nothing was changed
 # Windows PowerShell 5.1, 64-bit, by its own path: this may run in PowerShell 7, whose folder has no powershell.exe
 $WindowsPowerShell = Join-Path $env:SystemRoot "$(if ([Environment]::Is64BitProcess) { 'System32' } else { 'Sysnative' })\WindowsPowerShell\v1.0\powershell.exe"
 
@@ -612,6 +613,12 @@ try {
         }
         if ($run.ExitCode -eq $RustInstallerCancelled) {
             Say '  Installation was cancelled before starting.' 'Yellow'
+            return
+        }
+        if ($run.ExitCode -eq $RustInstallerNeedsFullKit -and $fastUpdateMode) {
+            Say '  This PC needs the full kit for this update (its Python cannot be kept): getting it now.' 'Yellow'
+            $env:KAFKA_FULL_KIT = '1'
+            try { & $MyInvocation.MyCommand.ScriptBlock } finally { $env:KAFKA_FULL_KIT = $null }   # this script again
             return
         }
         if ($run.ExitCode -ne 0) {
