@@ -108,7 +108,7 @@ def test_program_files_counts_by_its_permissions():
     users = [line.strip() for line in code(COMMON).splitlines() if "Test-InProgramFiles" in line and not line.startswith("function")]
     assert len(users) == 2 and all("$Full" in line or "-and $trusted -and" in line for line in users), users
     # the one-line installer asks the same of the folder before it takes the small update
-    assert "$runs = @($existingInstallDir, $venvDir," in GET_KAFKA
+    assert "$runs = @((Split-Path $venvDir), $venvDir," in GET_KAFKA
 
 
 def test_only_a_checkout_gets_packages_from_the_internet():
@@ -259,7 +259,7 @@ def test_get_kafka_takes_the_small_update_only_where_the_installer_will():
     assert rights in copy
     for line in ("InheritOnly", "-ne 'Allow'", "GetOwner("):
         assert line in ours and line in copy, line
-    assert GET_KAFKA.index("-not (Test-AdminsOnly $_ -InstallFolder:($_ -eq $existingInstallDir))") < GET_KAFKA.index("$canFastUpdate = $hasVenvOk -and")
+    assert GET_KAFKA.index("-not (Test-AdminsOnly $_ -InstallFolder:($_ -eq (Split-Path $venvDir)))") < GET_KAFKA.index("$canFastUpdate = $hasVenvOk -and")
     # the install folder by the installer's own rule for it, and what cannot be read is the installer's to judge: a wrong no is a 7 GB download
     assert "Locking $($Path.TrimEnd('\\'))" in copy and "-not $acl.AreAccessRulesProtected" in copy and "-eq 'S-1-3-0'" in copy
     assert copy.count("catch") == 1 and copy.index("GetAccessRules(") < copy.index("catch { return $true }") < copy.index("return $false")

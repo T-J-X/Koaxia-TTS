@@ -219,7 +219,20 @@ for pin in sys.argv[2:]:
     Check "none of it ran a Python with the player's PYTHONPATH" (-not (Test-Path -LiteralPath $ran))
     Check "another engine's voice model is still there" ((Get-FileHash -LiteralPath $otherModel).Hash -eq $otherHash)
 
+    # ---- The folder of an earlier kit, by its own name, with another program in it that has a python\ too: it moves whole --
+    Stop-KafkaServer
+    [IO.Directory]::Move($dir, $legacy)
+    Set-ItemProperty $SettingsKey -Name 'InstallDir' -Value $legacy
+    Remove-KitTree (Join-Path $legacy 'python')
+    foreach ($rel in 'Another.exe', 'python\its.txt') { Write-Stub (Join-Path $legacy $rel) 'another program' }
+    Set-KitVersion '0.99.4'
+    $code = Invoke-Script 'install.ps1, whole, where the earlier folder has another program with a Python of its own' $installer $common
+    Check "the other program's Python is set aside, the kit's goes in its place, and the end of the install says so" ($code -eq 0 -and $said -match 'inonego' -and $said -match 'Setaside:[^:]*python' -and
+        [IO.File]::ReadAllText((Join-Path $dir 'set aside\python\its.txt')) -eq 'another program' -and (Test-Path -LiteralPath (Join-Path $dir 'python\python.exe')) -and (Test-TrustedVenv $venv) -and
+        -not (Test-Path -LiteralPath $legacy)) "exit $code"
+
     # ---- Uninstall, from the install folder as Uninstall.cmd runs it, once nothing of the player's is in it any more ----
+    Remove-Item -LiteralPath (Join-Path $dir 'Another.exe') -Force
     foreach ($theirs in 'set aside', 'server\engines', 'models\Another-Engine--voice') { Remove-KitTree (Join-Path $dir $theirs) }
     $code = Invoke-Script 'uninstall.ps1' (Join-Path $dir 'uninstall.ps1') @()
     $until = (Get-Date).AddSeconds(60)

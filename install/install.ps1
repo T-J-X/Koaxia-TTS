@@ -453,7 +453,7 @@ if (-not $SkipPython -or -not (Test-Path -LiteralPath $venvPython)) {
     if (-not $Python -and (Test-Path -LiteralPath $kitPython)) {
         $privatePython = Join-Path $InstallDir 'python'
         Write-Host "  copying the kit's Python to $privatePython"
-        if ($theirPython -and (Test-Path -LiteralPath $privatePython)) { Move-Aside $privatePython $InstallDir "it may be another program's, and this kit brings a Python by that name" }
+        if (($theirPython -or $script:TheirPythonCame) -and (Test-Path -LiteralPath $privatePython)) { Move-Aside $privatePython $InstallDir "it may be another program's, and this kit brings a Python by that name" }
         Remove-KitTree $privatePython
         Copy-Item -LiteralPath (Join-Path $Kit 'python') -Destination $privatePython -Recurse -Force
         Set-AdminOwner $privatePython

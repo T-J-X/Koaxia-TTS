@@ -128,7 +128,9 @@ def test_which_folders_move():
     assert "Get-RegValue $SettingsKey 'InstallDir'" in found and "(Get-LegacyDefaultInstallDir)" in found
     assert "Test-KitFolder $full" in found and "GetPathRoot" in found
     # the same folder never, but one inside the other may move: a player chose a folder in the one it is in now
-    assert "if ($full -ieq $to -or $found -contains $full) { continue }" in found and "StartsWith" not in found
+    assert "if ($full -ieq $to -or $found -contains $full) { continue }" in found and found.count("StartsWith") == 1
+    # the inner one first: it is the newer one, and the other can only be locked without it
+    assert "$found = @($found | Where-Object { $outer -notcontains $_ }) + $full + $outer" in found
     # and one that a move to another drive was stopped in, or could not take something from
     assert "@(Get-MovedFrom)" in found
     kit = function(COMMON, "Test-KitFolder")
@@ -150,14 +152,14 @@ def test_the_move_is_safe():
     assert "$KitKeptItems" in code and "($rel -eq 'venv' -or $rel -eq 'python') -and -not $trusted" in code
     for item in ("'models'", "'piper'", "'refs'", "'python'", "'venv'", "'server\\lexicon.txt'", "'server\\lexicon.default.txt'"):
         assert item in COMMON[COMMON.index("$KitKeptItems = @("):].split("\n")[0], item
-    # what is left goes only through Remove-KitTree (never following a link), and only when everything moved
-    assert "Remove-KitTree $src" in code and "Remove-Item" not in code
-    assert code.index("if ($notMoved.Count)") < code.index("Remove-KitTree $src")
+    # what is left goes only through Remove-EarlierFolder (Remove-KitTree, never following a link), and only when everything moved
+    assert "Remove-EarlierFolder $src" in code and "Remove-KitTree" not in code and "Remove-Item" not in code
+    assert code.index("if ($notMoved.Count)") < code.index("Remove-EarlierFolder $src")
     # anything that is not the kit's, a folder or a file at its root, keeps the old folder
     assert "$others = @(Get-OthersInside $src) + " in code
     others = code_only(function(COMMON, "Get-OthersInside"))
     assert "$KitFolderNames -notcontains " in others and "-not (Test-KitName $_.Name $KitFileNames)" in others
-    assert code.index("if (-not $around -and -not $others.Count) {") < code.index("Remove-KitTree $src") < code.index("Remove-KitParts $src")
+    assert code.index("if (-not $around -and -not $others.Count) {") < code.index("Remove-EarlierFolder $src") < code.index("Remove-KitParts $src")
     # it never throws: every step is caught and said
     assert move.count("Write-Warning") >= 5 and "throw" not in code
     # the venv and the voice follow; InstallDir is the new folder at once

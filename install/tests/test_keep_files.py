@@ -158,7 +158,7 @@ def test_a_folder_goes_whole_only_when_nothing_in_it_is_the_players():
     # a model in one that an update had to leave stays by any name, and nothing goes where others could swap the folder
     assert "$models = $movedFrom -contains $earlierDir" in loop[:ask] and "-Keep $(if ($models) { 'models' })" in loop
     assert loop.index("-not (Test-OnlyAdminsChange $earlierDir) -or -not (Test-FixedPath $earlierDir)") < ask
-    assert "or $Keep -contains $dir) { continue }" in function(COMMON, "Remove-KitParts")
+    assert "or $Keep -contains $dir) { continue }" in function(COMMON, "Get-KitParts") and "Get-KitParts $full $Keep" in function(COMMON, "Remove-KitParts")
     # the settings go last: one that was closed half way can run again
     files = UNINSTALL.index("Remove-InstallerData")
     assert files < UNINSTALL.index("Remove-Item -LiteralPath $SettingsKey") and UNINSTALL.count("$SettingsKey -Recurse") == 1
@@ -181,11 +181,13 @@ def test_an_earlier_folder_that_stays_has_no_uninstaller():
 
 
 def test_only_the_kits_own_goes_from_a_folder_that_stays():
-    parts = function(COMMON, "Remove-KitParts")
-    assert parts.index("$mine = @(Get-PlayersThings $full)") < parts.index("$mine -notcontains")
+    parts = function(COMMON, "Get-KitParts")
+    assert parts.index("$mine = @(Get-PlayersThings $Folder)") < parts.index("$mine -notcontains")
     # nothing by a kind of file, and nothing through a link
-    assert "Extension" not in parts and "-match $KitAssetNames" in parts and parts.count("Test-NoReparsePoint") >= 3
-    assert "[IO.Directory]::Delete($path, $false)" in parts  # an empty folder only
+    assert "Extension" not in parts and "-match $KitAssetNames" in parts and parts.count("Test-NoReparsePoint") >= 2
+    away = function(COMMON, "Remove-KitParts")
+    assert "foreach ($path in @(Get-KitParts $full $Keep -KitsPython:$KitsPython)) {" in away and away.count("Test-NoReparsePoint") >= 2
+    assert "[IO.Directory]::Delete($path, $false)" in away  # an empty folder only
     # what marks the folder as the kit's goes last: closed half way, the next run still knows it
     assert parts.index("@($go | Where-Object { $marks -notcontains $_ })") < parts.index("@($go | Where-Object { $marks -contains $_ })")
     # the player's own is asked for in every folder a kit makes
@@ -223,7 +225,7 @@ def test_a_link_in_the_new_folder_is_no_copy():
     assert "if ((Test-NoReparsePoint $New) -and (Test-SameFile $Old $New)) { return }; return $Old }" in lost
     assert "-not (Test-NoReparsePoint $there)" in lost and "(Test-NoReparsePoint $here) -and (Test-SameFile" in lost
     # one folder by two paths (subst, a short name) is not two folders
-    same = move.index("$src -ieq $dst -or $realSrc -ieq $realDst) { return $false }")
+    same = move.index("$src -ieq $dst -or $realSrc -ieq $realDst) { Set-MovedFrom $src $false; return $false }")
     assert move.index("$realSrc = Get-RealPath $src -ToCompare") < same < move.index("Protect-InstallFolder")
 
 
@@ -233,7 +235,7 @@ def test_only_the_kits_own_folder_moves_in_one_go():
     kits = move.index("$kits = (Split-Path $src -Leaf) -in $DefaultInstallDirName, $LegacyInstallDirName -or -not @(Get-OthersInside $src | Where-Object { $_ -ne $SetAsideName }).Count")
     assert kits < move.index("if ($kits -and -not $around -and") < move.index("[IO.Directory]::Move($src, $dst)")
     # and the old folder is never removed whole with the new one, or anything else, in it
-    whole = move.index("Remove-KitTree $src")
+    whole = move.index("Remove-EarlierFolder $src")
     assert move.rindex("if (-not $around -and -not $others.Count) {", 0, whole) < whole
 
 
@@ -243,9 +245,37 @@ def test_a_move_that_stops_is_picked_up_again():
     assert move.index("[void](Protect-InstallFolder $dst)") < first < move.index("-Name 'InstallDir' -Value $dst", first) < move.index("foreach ($rel in $KitKeptItems")
     assert "@(Get-MovedFrom)" in function(COMMON, "Get-EarlierKitFolders")
     # forgotten only when nothing is left there to move, and not before the kit's own has gone from it
-    assert move.index("if ($notMoved.Count) {") < move.index("Remove-KitParts $src") < move.index("Set-MovedFrom $src $false")
+    assert move.index("if ($notMoved.Count) {") < move.index("Remove-KitParts $src") < move.index("if ($done) { Set-MovedFrom $src $false }")
     # the environment names its new place, and its Python's, as soon as they are there
     assert "if ($rel -eq 'python') { & $venvMoved $src } elseif ($rel -eq 'venv') { & $venvMoved $dst }" in move
+
+
+def test_every_earlier_folder_is_remembered_before_the_first_one_moves():
+    """One around the registered one is known only through that: a run that stopped while the inner one moved forgot it."""
+    earlier = function(COMMON, "Remove-EarlierKits")
+    assert earlier.index("foreach ($from in $MoveFrom) { Set-MovedFrom $from $true }") < earlier.index("Move-EarlierKitFolder -From $from")
+    # and forgotten where there is nothing to move: it is gone, is the install folder itself, or is not the kit's
+    move = function(COMMON, "Move-EarlierKitFolder")
+    start = move[:move.index("Test-NoReparsePoint $src")]
+    assert start.count("Set-MovedFrom $src $false; return $false }") == 3
+
+
+def test_what_is_in_use_is_taken_away_by_the_next_install():
+    """What marks a folder as the kit's went with the rest, so the next install did not know the folder any more."""
+    whole = function(COMMON, "Remove-EarlierFolder")
+    assert whole.index("$KitMarks -notcontains $_.Name") < whole.index("if ($inUse.Count) { throw ") < whole.index("Remove-KitTree $Folder")
+    parts = function(COMMON, "Remove-KitParts")
+    assert "if ($Again -and $inUse.Count -and $KitMarks -contains (Split-Path $path -Leaf)" in parts
+    move = function(COMMON, "Move-EarlierKitFolder")
+    assert "$done = -not $kitsLeft.Count" in move and "$kitsLeft -notcontains (Join-Path $src $_)" in move
+    # an uninstall has no next one: there everything goes that can
+    assert "-Again" not in UNINSTALL
+
+
+def test_another_programs_python_that_comes_along_is_set_aside():
+    move = function(COMMON, "Move-EarlierKitFolder")
+    assert move.index("$theirPython = Test-TheirPython $src") < move.index("[IO.Directory]::Move($src, $dst)") < move.index("if ($theirPython) { $script:TheirPythonCame = $true }")
+    assert "if (($theirPython -or $script:TheirPythonCame) -and (Test-Path -LiteralPath $privatePython)) { Move-Aside $privatePython" in INSTALL
 
 
 def test_another_programs_models_stay_with_it():

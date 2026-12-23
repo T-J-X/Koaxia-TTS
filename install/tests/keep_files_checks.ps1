@@ -439,6 +439,81 @@ try {
     Check 'and it moves with the next one' ((Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and (Test-Path -LiteralPath (Join-Path $new 'venv\.kafka-ok')) -and -not (Test-Path -LiteralPath $old)) $said
     Remove-KitTree $new
 
+    # ---- An install inside an older one: a run that stops while the one moves does not forget the other -----------------------
+    if ($Engine -eq 'ps') {
+    $outer = Join-Path $root 'Nested\Kafka'
+    $inner = Join-Path $outer 'Koaxia TTS'
+    foreach ($folder in $outer, $inner) { New-Kit $folder }
+    Write-Stub (Join-Path $outer 'refs\mine.wav') 'my clip, of the older one'
+    Write-Stub (Join-Path $inner 'refs\second.wav') 'my clip, of the newer one'
+    Reset-Known $inner
+    $both = @(Get-EarlierKitFolders $new)
+    $realFolderMove = ${function:Move-EarlierKitFolder}
+    $script:stopAt = 0
+    function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
+        if (++$script:stopAt -ge 2) { throw 'closed' }
+        return (& $realMove $Item $Target -ResetAcl:$ResetAcl)
+    }
+    function Move-EarlierKitFolder([string]$From, [string]$To) {
+        if ($From -ine $inner) { throw 'closed: nothing runs after it' }
+        return (& $realFolderMove -From $From -To $To)
+    }
+    $player = "$env:USERDOMAIN\$env:USERNAME"
+    try { [void](Remove-EarlierKits -InstallDir $new -User $player -MoveFrom $both 3>$null 6>$null); $threw = '' } catch { $threw = "$_" }
+    Set-Item function:Move-KitItem $realMove
+    Set-Item function:Move-EarlierKitFolder $realFolderMove
+    $known = @(Get-EarlierKitFolders $new)
+    Check 'two installs, one in the other, and a window that is closed while the inner one moves: the next install knows both, the inner one first' (($both -join '|') -ieq "$inner|$outer" -and
+        $threw -like 'closed*' -and (Get-RegValue $SettingsKey 'InstallDir') -ieq $new -and ($known -join '|') -ieq "$inner|$outer") "$threw [$($both -join '|')] [$($known -join '|')]"
+    $said = @(Remove-EarlierKits -InstallDir $new -User $player -MoveFrom $known 3>&1 6>&1) -join "`n"
+    Check 'and what is the player''s in both comes along' ((Get-Text (Join-Path $new 'refs\mine.wav')) -eq 'my clip, of the older one' -and (Get-Text (Join-Path $new 'refs\second.wav')) -eq 'my clip, of the newer one' -and
+        -not (Test-Path -LiteralPath $outer) -and @(Get-MovedFrom).Count -eq 0) $said
+    Remove-KitTree $new
+
+    # ---- A file of the old install that is open while the update moves out of it ----------------------------------------------
+    foreach ($name in 'My voice', 'Mixed Game') {
+        $from = Join-Path $pf $name
+        if (Test-Path -LiteralPath $from) { Remove-KitTree $from }
+        if ($name -eq 'Mixed Game') { Write-Stub (Join-Path $from 'Game.exe') 'the game' }
+        New-Kit $from
+        Reset-Known $from
+        $held = [IO.File]::Open((Join-Path $from $AppExeName), 'Open', 'Read', 'None')
+        try { Invoke-Move $from $new } finally { $held.Dispose() }
+        $left = @(Get-Contents $from | Sort-Object) -join '|'
+        $expected = @($KitMarks + $AppExeName + @(if ($name -eq 'Mixed Game') { 'Game.exe' }) | Sort-Object) -join '|'
+        $named = if ($name -eq 'Mixed Game') { $said -match "still in use, and left: .*$([regex]::Escape($AppExeName))" -and "$said`n" -match "What no kit put there stays:\n    Game\.exe\n" } else { $said -match 'could not remove what is left of .* is still in use' }
+        Check "$($name): a file that is open stays, with what marks the folder as the kit's, and is named as what it is" ($left -eq $expected -and $named) "[$left] $said"
+        Check "$($name): the next install knows the folder" (@(Get-MovedFrom) -contains $from -and @(Get-EarlierKitFolders $new) -contains $from) (@(Get-MovedFrom) -join '|')
+        $script:EarlierLeft = @()
+        Invoke-Move $from $new
+        $left = @(Get-Contents $from) -join '|'
+        Check "$($name): and takes the rest away" ($left -eq $(if ($name -eq 'Mixed Game') { 'Game.exe' } else { '' }) -and @(Get-MovedFrom).Count -eq 0) "[$left] $said"
+        if (Test-Path -LiteralPath $from) { Remove-KitTree $from }
+        Remove-KitTree $new
+    }
+    # What is left of an environment once a file in it was in use has no pyvenv.cfg any more
+    Write-Stub (Join-Path $from 'Game.exe') 'the game'
+    Write-Stub (Join-Path $from 'kit-version.txt') 'kit-v0.13.6'
+    Write-Stub (Join-Path $from 'venv\Lib\site-packages\torch\lib\c10.dll') 'was in use'
+    Write-Stub (Join-Path $from 'python\python3.dll') 'was in use'
+    Check "Get-KitParts: what is left of the environment is the kit's; of python\ only where that is known" ((@(Get-KitParts $from) -join '|') -ieq "$from\venv|$from\kit-version.txt" -and
+        (@(Get-KitParts $from -KitsPython) -join '|') -ieq "$from\venv|$from\python|$from\kit-version.txt") (@(Get-KitParts $from) -join '|')
+    Remove-KitTree $from
+
+    # ---- Another program's python\ in a folder that moves whole ----------------------------------------------------------------
+    foreach ($whose in 'another program', 'the kit') {
+        New-Kit $old
+        Write-Stub (Join-Path $old 'Another.exe') 'another program'
+        if ($whose -ne 'the kit') { Write-Stub (Join-Path $old 'venv\pyvenv.cfg') "home = $env:SystemDrive\Python312`r`n" }
+        Reset-Known $old
+        $script:TheirPythonCame = $false
+        Invoke-Move $old $new
+        Check "a python\ of $whose that comes along: the installer $(if ($whose -eq 'the kit') { 'replaces it' } else { 'knows it is not the kit''s' })" ($said -match 'in one go' -and
+            (Test-Path -LiteralPath (Join-Path $new 'python\python.exe')) -and $script:TheirPythonCame -eq ($whose -ne 'the kit')) $said
+        Remove-KitTree $new
+    }
+    }
+
     # ---- An old folder that others can change, with other programs' folders in it: it cannot be locked -------------------
     Remove-KitTree $to
     New-Kit $from
