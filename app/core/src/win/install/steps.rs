@@ -453,6 +453,9 @@ pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::
     let pin = sys::pin_dir(p)?;
     // Asked again now that it cannot be another folder any more
     refuse()?;
+    if made {
+        sys::delete_value(sys::HKLM, SETTINGS_KEY, &locking(full))?; // of an earlier folder by this name
+    }
     if code_is_kept(full) {
         let what = match (made, sys::admin_only_acl(p)) {
             (_, false) => Protected::ProgramFiles,
