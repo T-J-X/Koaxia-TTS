@@ -585,7 +585,7 @@
   .tier-row .status-pill { min-width: 150px; }
   .status-pill.size { min-width: 86px; justify-content: center; padding: 0 12px; color: var(--text); font: 500 13px/1 var(--mono); }
   .tier-row .status-pill.size { min-width: 86px; }
-  .status-pill.size::before { display: none; }
+  .status-pill.size::before, .status-pill.no-dot::before { display: none; }
   .tier-body { flex: 1; min-width: 0; padding-top: 2px; }
   .tier-row strong { display: block; color: var(--white); font: 600 15.5px/1.4 var(--display); letter-spacing: -0.01em; }
   .tier-row p { margin-top: 2px; color: var(--text); overflow-wrap: anywhere; }
@@ -722,7 +722,7 @@
 
       <h1 class="title">Setup guide</h1>
       <p class="lede">
-        The World of Warcraft addon <strong>Spoken Players Chat TTS</strong> speaks with Kafka's voice: Qwen3-TTS 1.7B streams it from your NVIDIA GPU, <strong>Kafka Piper</strong> on the CPU steps in instantly, and a custom Rust SAPI 5 bridge, signed on each PC, hands it to the game.
+        Kafka reads World of Warcraft's chat aloud, in her own voice, made on your NVIDIA graphics card. For the <strong>Spoken Players - Chat TTS</strong> addon.
       </p>
       <div class="cta-row">
         <button class="btn btn-primary" type="button" data-copy="irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy the install command</span></button>
@@ -779,14 +779,14 @@
         <div class="name-row">
           <label for="guideNameInput">Your name</label>
           <input id="guideNameInput" class="name-input" type="text" value="" placeholder="Your name" autocomplete="off" spellcheck="false">
-          <span class="name-hint">Updates preview &mdash; edit permanently inside Koaxia TTS</span>
+          <span class="name-hint">Only for this page. The name Kafka says is in Koaxia TTS &rarr; Settings</span>
         </div>
       </div>
     </section>
 
     <section class="deck card" aria-labelledby="deckTitle">
       <h2 class="deck-title" id="deckTitle">Hear Kafka</h2>
-      <p class="deck-note">Four clips from Kafka's live lexicon &amp; pacing pipeline. No server needed.</p>
+      <p class="deck-note">Four lines in her real voice. No TTS server needed.</p>
       <div class="clips" id="clipList">
         <button class="clip" type="button" data-clip="0" aria-label="Play Dungeon run, 5 seconds">
           <span class="clip-play" aria-hidden="true"><svg class="ic i-play"><use href="#i-play"/></svg><svg class="ic i-pause"><use href="#i-pause"/></svg></span>
@@ -842,17 +842,17 @@
       </li>
       <li class="step">
         <span class="step-num" aria-hidden="true">2</span>
-        <h3>Voicepack &amp; new installs</h3>
-        <p>Using the <a href="https://spokenplayers.sahnet.ee" target="_blank" rel="noopener">Spoken Players Voicepack</a> for other races? Install it <em>before</em> Koaxia TTS &mdash; and if you ever do a fresh install or update of the Voicepack later, simply re-run the <strong>Koaxia TTS</strong> installer once after so Kafka stays registered.</p>
+        <h3>The Voicepack goes first</h3>
+        <p>Want voices for the other races too? Install the <a href="https://spokenplayers.sahnet.ee" target="_blank" rel="noopener">Spoken Players Voicepack</a> <em>before</em> Koaxia TTS. If you install or update it later, install <strong>Koaxia TTS</strong> again afterwards: the Voicepack puts its own Kafka voice back.</p>
       </li>
       <li class="step">
         <span class="step-num" aria-hidden="true">3</span>
         <h3>Restart WoW fully</h3>
-        <p>World of Warcraft only reads Windows 64-bit SAPI voices when the game launches. Close and restart WoW after installing.</p>
+        <p>WoW looks for voices only when it starts. Close it completely and start it again after installing.</p>
       </li>
       <li class="step">
         <span class="step-num" aria-hidden="true">4</span>
-        <h3>Type <code>/sp</code> &amp; pick Kafka</h3>
+        <h3>Type <code>/sp</code> and pick Kafka</h3>
         <p>In WoW chat, type <code>/sp</code> and select <code>Spoken Players Kafka</code> for a player, channel, or yourself (also under <code>Options &rarr; Accessibility &rarr; Text to Speech</code>).</p>
       </li>
     </ol>
@@ -872,13 +872,13 @@
   <!-- 02: RUST SAPI BRIDGE -->
   <section class="panel" id="panel-bridge" role="tabpanel" aria-labelledby="tab-bridge" tabindex="0">
     <div class="sec-head">
-      <h2>Rust SAPI 5 bridge &amp; 3-tier voice fallback</h2>
+      <h2>The Rust SAPI 5 bridge and its three voices</h2>
     </div>
     <div class="diagram card" id="diagram">
       <!-- wide layout -->
       <svg class="dg dg-wide" viewBox="0 0 940 278" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="dgTitleW dgDescW">
         <title id="dgTitleW">Koaxia TTS architecture diagram</title>
-        <desc id="dgDescW">World of Warcraft with the Spoken Players addon speaks through 64-bit SAPI 5 into kafka_sapi.dll, the Rust bridge. The bridge streams over HTTP on port 41729 to the TTS server, which runs tier 1, Qwen3-TTS 1.7B on the NVIDIA GPU, and tier 2, Kafka Piper ONNX on the CPU. If the server is down for more than 6 seconds the bridge speaks with tier 3, the Windows or Voicepack backup voice, and wakes the server.</desc>
+        <desc id="dgDescW">World of Warcraft with the Spoken Players addon speaks through 64-bit SAPI 5 into kafka_sapi.dll, the Rust bridge. The bridge streams over HTTP on port 41729 to the TTS server, which runs tier 1, Qwen3-TTS 1.7B on the NVIDIA GPU, and tier 2, Kafka Piper ONNX on the CPU. If the server is off, or brings no audio within 6 seconds, the bridge speaks with tier 3, the Windows or Voicepack backup voice, and wakes the server.</desc>
 
         <!-- World of Warcraft -->
         <rect class="node" x="8" y="86" width="176" height="98" rx="14"/>
@@ -911,16 +911,16 @@
         <g class="tier" data-tier="qwen">
           <rect class="node" x="532" y="58" width="188" height="112" rx="12"/>
           <text class="t-title t-blue" x="626" y="87">1. Qwen3-TTS 1.7B</text>
-          <text x="626" y="109">NVIDIA GPU (CUDA Graphs)</text>
-          <text class="t-muted" x="626" y="130">True Kafka voice (~150 ms)</text>
+          <text x="626" y="109">On your NVIDIA card</text>
+          <text class="t-muted" x="626" y="130">Kafka's real voice (~0.2 s)</text>
           <text class="t-blue t-strong" x="626" y="153">Tray: no dot</text>
           <g class="badge"><rect x="654" y="48" width="58" height="21" rx="10.5"/><text x="683" y="62.5">Active</text></g>
         </g>
         <g class="tier" data-tier="piper">
           <rect class="node" x="732" y="58" width="188" height="112" rx="12"/>
           <text class="t-title t-amber" x="826" y="87">2. Kafka Piper ONNX</text>
-          <text x="826" y="109">CPU fallback (~75 ms)</text>
-          <text class="t-muted" x="826" y="130">Covers GPU warmup/errors</text>
+          <text x="826" y="109">On the processor, at once</text>
+          <text class="t-muted" x="826" y="130">While she loads or rests</text>
           <text class="t-amber t-strong" x="826" y="153">Tray: amber dot</text>
           <g class="badge"><rect x="854" y="48" width="58" height="21" rx="10.5"/><text x="883" y="62.5">Active</text></g>
         </g>
@@ -929,12 +929,12 @@
         <path class="wire" d="M351 208 V236 H512"/>
         <path class="arrow" d="M520 236 l-9 -4.5 v9 z"/>
         <path class="packet p4" data-wire="fallback" pathLength="100" d="M351 208 V236 H518"/>
-        <text class="t-red" x="436" y="227">if server down (&gt;6s)</text>
+        <text class="t-red" x="436" y="227">if the server is off</text>
 
         <g class="tier" data-tier="backup">
           <rect class="node" x="520" y="200" width="412" height="70" rx="14"/>
           <text class="t-title t-red" x="726" y="230">3. Windows / Voicepack backup (in Rust bridge)</text>
-          <text x="726" y="252">Speaks immediately &amp; auto-wakes the server &middot; <tspan class="t-red t-strong">Tray: red dot</tspan></text>
+          <text x="726" y="252">Speaks at once and wakes the server &middot; <tspan class="t-red t-strong">Tray: red dot</tspan></text>
           <g class="badge"><rect x="866" y="190" width="58" height="21" rx="10.5"/><text x="895" y="204.5">Active</text></g>
         </g>
       </svg>
@@ -942,7 +942,7 @@
       <!-- tall layout for narrow windows -->
       <svg class="dg dg-tall" viewBox="0 0 360 704" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="dgTitleT dgDescT">
         <title id="dgTitleT">Koaxia TTS architecture diagram</title>
-        <desc id="dgDescT">World of Warcraft with the Spoken Players addon speaks through 64-bit SAPI 5 into kafka_sapi.dll, the Rust bridge. The bridge streams over HTTP on port 41729 to the TTS server, which runs tier 1, Qwen3-TTS 1.7B on the NVIDIA GPU, and tier 2, Kafka Piper ONNX on the CPU. If the server is down for more than 6 seconds the bridge speaks with tier 3, the Windows or Voicepack backup voice, and wakes the server.</desc>
+        <desc id="dgDescT">World of Warcraft with the Spoken Players addon speaks through 64-bit SAPI 5 into kafka_sapi.dll, the Rust bridge. The bridge streams over HTTP on port 41729 to the TTS server, which runs tier 1, Qwen3-TTS 1.7B on the NVIDIA GPU, and tier 2, Kafka Piper ONNX on the CPU. If the server is off, or brings no audio within 6 seconds, the bridge speaks with tier 3, the Windows or Voicepack backup voice, and wakes the server.</desc>
 
         <rect class="node" x="30" y="6" width="322" height="76" rx="14"/>
         <text class="t-title t-white" x="191" y="37">World of Warcraft</text>
@@ -966,21 +966,21 @@
 
         <rect class="node node-frame" x="30" y="300" width="322" height="266" rx="16"/>
         <text class="t-white t-strong" x="191" y="325">TTS server</text>
-        <text class="t-muted" x="191" y="345">(127.0.0.1:41729, logon auto-start)</text>
+        <text class="t-muted" x="191" y="345">(127.0.0.1:41729, started by the app)</text>
 
         <g class="tier" data-tier="qwen">
           <rect class="node" x="42" y="362" width="298" height="96" rx="12"/>
           <text class="t-title t-blue" x="191" y="387">1. Qwen3-TTS 1.7B</text>
-          <text x="191" y="407">NVIDIA GPU (CUDA Graphs)</text>
-          <text class="t-muted" x="191" y="426">True Kafka voice (~150 ms)</text>
+          <text x="191" y="407">On your NVIDIA card</text>
+          <text class="t-muted" x="191" y="426">Kafka's real voice (~0.2 s)</text>
           <text class="t-blue t-strong" x="191" y="446">Tray: no dot</text>
           <g class="badge"><rect x="272" y="352" width="60" height="22" rx="11"/><text x="302" y="367.5">Active</text></g>
         </g>
         <g class="tier" data-tier="piper">
           <rect class="node" x="42" y="466" width="298" height="92" rx="12"/>
           <text class="t-title t-amber" x="191" y="490">2. Kafka Piper ONNX</text>
-          <text x="191" y="509">CPU fallback (~75 ms)</text>
-          <text class="t-muted" x="191" y="528">Covers GPU warmup/errors</text>
+          <text x="191" y="509">On the processor, at once</text>
+          <text class="t-muted" x="191" y="528">While she loads or rests</text>
           <text class="t-amber t-strong" x="191" y="548">Tray: amber dot</text>
           <g class="badge"><rect x="272" y="456" width="60" height="22" rx="11"/><text x="302" y="471.5">Active</text></g>
         </g>
@@ -988,29 +988,29 @@
         <path class="wire" d="M30 183 H12 V648 H22"/>
         <path class="arrow" d="M30 648 l-9 -4.5 v9 z"/>
         <path class="packet p4" data-wire="fallback" pathLength="100" d="M30 183 H12 V648 H28"/>
-        <text class="t-red" x="191" y="586">if server down (&gt;6s)</text>
+        <text class="t-red" x="191" y="586">if the server is off</text>
 
         <g class="tier" data-tier="backup">
           <rect class="node" x="30" y="600" width="322" height="98" rx="14"/>
           <text class="t-title t-red" x="191" y="626">3. Windows / Voicepack backup</text>
           <text class="t-red t-strong" x="191" y="645">(in Rust bridge)</text>
-          <text x="191" y="665">Speaks immediately &amp; auto-wakes the server</text>
+          <text x="191" y="665">Speaks at once and wakes the server</text>
           <text class="t-red t-strong" x="191" y="685">Tray: red dot</text>
           <g class="badge"><rect x="284" y="590" width="60" height="22" rx="11"/><text x="314" y="605.5">Active</text></g>
         </g>
       </svg>
 
-      <p class="route"><i class="dot"></i><span id="routeText">Checking which tier is speaking right now...</span></p>
+      <p class="route"><i class="dot"></i><span id="routeText">Checking which voice is speaking right now...</span></p>
     </div>
 
     <div class="grid-2">
       <div class="card">
-        <h3>Native Spoken Players protocol</h3>
+        <h3>It speaks the addon's language</h3>
         <p><code>kafka_sapi.dll</code> strips <code>{sp:N}</code> prefixes, caches <code>spmap:</code> raid voice maps silently, routes <code>spwho:</code> hidden boss-fight chat to muted or delegated player voices, and wakes the server on silent volume-0 warm-ups.</p>
       </div>
       <div class="card">
-        <h3>Ultra-low latency streaming &amp; cache</h3>
-        <p>Speech begins streaming after just 2 codec frames (~150 ms). Repeated raid callouts replay instantly from the 64 MB in-memory phrase cache, and skipping a line aborts GPU work immediately.</p>
+        <h3>Fast, while the graphics card has room</h3>
+        <p>She starts about 0.2 seconds after a line arrives, and lines she has said before play at once from a 64 MB cache. If lines start late in raids, WoW is using the whole graphics card: limit its frame rate (<strong>Max Foreground FPS</strong> in WoW's graphics options) or pick a lighter model.</p>
       </div>
     </div>
   </section>
@@ -1018,61 +1018,62 @@
   <!-- 03: SIGNED CERTS & TRAY -->
   <section class="panel" id="panel-certs" role="tabpanel" aria-labelledby="tab-certs" tabindex="0">
     <div class="sec-head">
-      <h2>Signed certificates, one app &amp; live greetings</h2>
+      <h2>Signed on your PC, one app, and what its icon tells you</h2>
     </div>
     <div class="grid-2">
       <div class="card">
-        <h3>Per-PC Authenticode signing</h3>
+        <h3>Signed on this PC</h3>
         <p>WoW silently mutes unsigned SAPI engines. During install, Koaxia TTS creates a unique RSA-3072 SHA-256 certificate for <em>this PC only</em>, trusts it in <strong>Trusted Root</strong> and <strong>Trusted Publishers</strong>, signs <code>kafka_sapi.dll</code>, the app (<code>Koaxia TTS.exe</code>) and the PowerShell helper scripts, then <strong>deletes the private key immediately</strong>.</p>
       </div>
       <div class="card">
-        <h3>Starts at logon, waits in the tray</h3>
-        <p>When you sign in to Windows, <strong>Koaxia TTS</strong> starts hidden in the tray and makes sure the TTS server is running (Piper is ready in &lt;1 s while the GPU model warms up). The Koaxia icon sits by your clock: with a <strong>red</strong> dot when offline, an <strong>amber</strong> dot while Piper covers, and no dot when the full neural voice is live. The scheduled task <strong>KafkaTTS Tray</strong> runs <code>Koaxia TTS.exe --minimized</code>; the server's task (<strong>KafkaTTS Server</strong>) has no trigger and only runs on demand.</p>
+        <h3>Starts with Windows, waits by the clock</h3>
+        <p>When you sign in to Windows, <strong>Koaxia TTS</strong> starts hidden by the clock and makes sure the TTS server is running. Its icon, the Koaxia K, shows how Kafka is doing: with <strong>no dot</strong> her real voice is ready, with an <strong>amber dot</strong> her Piper voice speaks for now, and with a <strong>red dot</strong> the TTS server is off or has a problem. The scheduled task <strong>KafkaTTS Tray</strong> runs <code>Koaxia TTS.exe --minimized</code>; the server's task (<strong>KafkaTTS Server</strong>) has no trigger and only runs on demand.</p>
       </div>
     </div>
 
     <div class="card stack">
-      <h3>One app: Koaxia TTS is the window and the tray icon</h3>
+      <h3>One app: the window and the icon by the clock</h3>
       <div class="prose-text">
-        <p>Koaxia TTS is the new name of <strong>True Kafka TTS</strong>. Its program file is <code>Koaxia TTS.exe</code>, its Start menu folder <strong>Koaxia TTS</strong> and its install folder <code>C:\Program Files\Koaxia TTS</code>: an update moves an install in <code>C:\Program Files\KafkaTTS</code> there, with its voice models, Python and lexicon. Your settings and the voice <strong>Spoken Players Kafka</strong> keep their names, so WoW keeps working.</p>
-        <p><strong>Koaxia TTS</strong> is <strong>one app</strong>: its main window and its tray icon by the clock are the same program (there is no separate tray program). Since <strong>Alpha 0.13.0</strong> it is <code>Koaxia TTS.exe</code>, a native Rust program (Tauri 2) whose window is drawn by Microsoft Edge WebView2; it replaces the old PowerShell window with the same four tabs (<strong>Voice</strong>, <strong>WoW</strong>, <strong>Health</strong>, <strong>Models</strong>) and the same look. Left-click the tray icon or the <strong>Koaxia TTS</strong> Start menu entry (<strong>Koaxia TTS</strong> folder) to open it; opening it also starts the TTS server if it is not running. In its window you can test any sentence live through the real Rust SAPI bridge (<code>Enter</code> to speak, <code>Up</code> arrow to recall your last line, <code>Esc</code> to stop), change your greeting name without admin prompts, copy <code>/sp</code> in one click, pick and download voice models, and inspect all 6 live Windows SAPI &amp; certificate trust checks.</p>
-        <p>Closing the window with <strong>X</strong> only hides it to the tray; Kafka keeps talking. Right-click the tray icon for the menu: <strong>Open Koaxia TTS</strong>, <strong>Test voice</strong>, <strong>Start TTS server</strong> (<strong>Restart TTS server</strong> while it runs), <strong>Free VRAM now</strong>, <strong>Check for updates</strong>, <strong>Run Kafka Doctor</strong>, <strong>Open logs folder</strong> and <strong>Quit Koaxia TTS</strong>. Quit exits the app <em>and</em> stops the TTS server and the model worker: nothing is left in Task Manager and the VRAM is freed. Until you open Koaxia TTS again nothing starts the TTS server, so WoW uses the backup voice. If WoW is running, the app asks before quitting (tick <strong>Don't ask again</strong> to skip that question next time).</p>
+        <p>Koaxia TTS is <strong>one app</strong>: its window and its icon by the clock are the same program. Click the icon, or <strong>Koaxia TTS</strong> in the Start menu, to open it. That also starts the TTS server if it is off.</p>
+        <p><strong>Voice</strong>: type a line and she says it (<code>Enter</code> speaks, the <code>Up</code> arrow brings back your last line, <code>Esc</code> stops her). <strong>WoW</strong>: the steps in the game, with Copy /sp and Edit lexicon. <strong>Health</strong>: six checks that WoW can use the voice, and the tools. <strong>Models</strong>: which voice model speaks, and how much memory it keeps. Below the tabs are this <strong>Guide</strong>, <strong>Restart</strong> for the TTS server, and <strong>Settings</strong> with the name Kafka calls you.</p>
+        <p>Closing the window with <strong>X</strong> only hides it to the tray; Kafka keeps talking. Right-click the tray icon for the menu: <strong>Open Koaxia TTS</strong>, <strong>Test voice</strong>, <strong>Start TTS server</strong> (<strong>Restart TTS server</strong> while it runs), <strong>Free VRAM now</strong>, <strong>Check for updates</strong>, <strong>Run Kafka Doctor</strong>, <strong>Open logs folder</strong> and <strong>Quit Koaxia TTS</strong>. Quit ends the app, the TTS server and the voice model: nothing is left in Task Manager and the graphics memory is free. WoW then uses the backup voice until you open Koaxia TTS or sign in to Windows again. If WoW is running, the app asks before quitting (tick <strong>Don't ask again</strong> to skip that next time).</p>
+        <p>Koaxia TTS is the new name of <strong>True Kafka TTS</strong>. An update moves an install from <code>C:\Program Files\KafkaTTS</code> to <code>C:\Program Files\Koaxia TTS</code> with everything it keeps. The voice is still called <strong>Spoken Players Kafka</strong>, so nothing changes in WoW.</p>
       </div>
     </div>
 
     <div class="grid-2 stack">
       <div class="card">
-        <h3>Updates, built in</h3>
-        <p>The app checks GitHub Releases at start, every 30 minutes while its window is visible, and when you ask (the download-arrow button at the top right, or <strong>Check for updates</strong> in the tray menu). A card at the top of the window says <strong>Update ready</strong>, <strong>Up to date</strong> or <strong>Update check failed</strong>. <strong>Alpha channel</strong> on the card switches to Stable and back (Alpha includes pre-releases). <strong>Download update</strong> runs the one-line installer in its own window, and its installer closes the app first. If an update stops, the card says why and offers <strong>Try again</strong>. <strong>Later</strong> puts the card away until you next check by hand.</p>
+        <h3>Updates</h3>
+        <p>The app looks for a new kit when you open its window, every 30 minutes while the window is open, and when you ask (the download arrow at the top right, or <strong>Check for updates</strong> in the tray menu). Hidden by the clock it does not look, so open it now and then. When there is one, a card at the top of the window says <strong>Update ready</strong>: close WoW and press <strong>Download update</strong>. It runs in its own window; click <strong>Yes</strong> when Windows asks, then <strong>Update</strong>. The app closes for it and opens again when it is done. A normal update is about 20 MB. If it stops, the card says why and offers <strong>Try again</strong>. Leave the card on <strong>Alpha channel</strong>: every kit so far is an Alpha, so Stable has nothing new.</p>
       </div>
       <div class="card">
-        <h3>Clean reinstall &amp; WebView2</h3>
-        <p>Every install and update first closes Koaxia TTS, then removes what earlier kits left (found by task name, process and shortcut name): the old PowerShell window and Python tray, the server, both scheduled tasks, old shortcuts, the voice's registration (made fresh) and the old code. It <strong>keeps</strong> your downloaded voice models, your name and settings, your <code>lexicon.txt</code> edits and the logs. The window needs the <strong>Microsoft Edge WebView2 Runtime</strong> (built into Windows 11 and most Windows 10 PCs); if it is missing the installer offers it. The voice in WoW works without it; <a href="https://go.microsoft.com/fwlink/p/?LinkId=2124703" target="_blank" rel="noopener">install the runtime</a> and open Koaxia TTS again.</p>
+        <h3>What an update removes and keeps</h3>
+        <p>Every install and update first closes Koaxia TTS, then removes what earlier kits left: the old windows and tray icons, the server, both scheduled tasks, old shortcuts and the old program files. It <strong>keeps</strong> your downloaded voice models, a voice engine you added by hand, your name and settings, your <code>lexicon.txt</code> edits and the logs. The window needs the <strong>Microsoft Edge WebView2 Runtime</strong>, which Windows 11 and most Windows 10 PCs have. If it is missing, the installer downloads it. The voice in WoW works without it. If the window will not open, <a href="https://go.microsoft.com/fwlink/p/?LinkId=2124703" target="_blank" rel="noopener">install the runtime</a> and open Koaxia TTS again.</p>
       </div>
     </div>
 
     <div class="tier-list card">
       <div class="tier-row" data-tier="qwen">
-        <span class="status-pill blue">Blue</span>
+        <span class="status-pill blue no-dot">No dot</span>
         <div class="tier-body">
-          <strong>Full Qwen3-TTS 1.7B warm &amp; online on GPU</strong>
+          <strong>Kafka's real voice is ready</strong>
           <p class="tier-quote" id="tierQuoteGreen">"Hi there, I've been waiting for you. This is the real Kafka using a bridge and not Piper, ready to use with World of Warcraft."</p>
         </div>
         <span class="now-chip">Live now</span>
       </div>
       <div class="tier-row" data-tier="piper">
-        <span class="status-pill amber">Amber</span>
+        <span class="status-pill amber">Amber dot</span>
         <div class="tier-body">
-          <strong>Kafka Piper CPU fallback active (the GPU voice warms up for 1 to 8 minutes after you log in)</strong>
+          <strong>Her Piper voice speaks for now: the real one is loading (1 to 8 minutes after you sign in), resting or failed</strong>
           <p class="tier-quote" id="tierQuoteAmber">"Hi there, take your time, relax, and the TTS server will be on in about 2 minutes."</p>
         </div>
         <span class="now-chip">Live now</span>
       </div>
       <div class="tier-row" data-tier="backup">
-        <span class="status-pill red">Red</span>
+        <span class="status-pill red">Red dot</span>
         <div class="tier-body">
-          <strong>Not working / server offline, or a WoW voice check failed</strong>
-          <p class="tier-quote" id="tierQuoteRed">"Hi there, the TTS server is not running yet. It needs a quick start from the Kafka tray icon."</p>
+          <strong>The TTS server is off or has a problem, so WoW uses the backup voice</strong>
+          <p class="tier-quote" id="tierQuoteRed">"Hi there, the TTS server is not running yet. Open Koaxia TTS to start it, or run Kafka Doctor to see why."</p>
         </div>
         <span class="now-chip">Live now</span>
       </div>
@@ -1082,20 +1083,21 @@
   <!-- 04: LEXICON & DOCTOR -->
   <section class="panel" id="panel-tools" role="tabpanel" aria-labelledby="tab-tools" tabindex="0">
     <div class="sec-head">
-      <h2>Pronunciation lexicon, WoW simulator &amp; Kafka Doctor</h2>
+      <h2>How she says names, and what to do when something is wrong</h2>
     </div>
     <div class="grid-2">
       <div class="card">
-        <h3>Live pronunciation lexicon</h3>
-        <p>Edit <code>lexicon.txt</code> (Notepad as admin) to fix guild names or shorthand (<code>&lt;YourName&gt; = &lt;how it sounds&gt;</code>, <code>gg = good game</code>, <code>brb = be right back</code>). Re-reads automatically on the very next chat line.</p>
+        <h3>A name sounds wrong?</h3>
+        <p>Teach her in <code>lexicon.txt</code>, one line each, without brackets or quotes: <code>YourName = how it sounds</code>, <code>gg = good game</code>, <code>brb = be right back</code>. Koaxia TTS &rarr; <strong>WoW</strong> &rarr; <strong>Edit lexicon</strong> opens it; click <strong>Yes</strong> when Windows asks, or it cannot be saved. It counts from the next chat line, for every voice. The file is:</p>
         <div class="cmd">
           <code class="cmd-text">C:\Program Files\Koaxia TTS\server\lexicon.txt</code>
           <button class="btn btn-ghost btn-sm" type="button" data-copy="C:\Program Files\Koaxia TTS\server\lexicon.txt" aria-label="Copy the lexicon file path"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy</span></button>
         </div>
       </div>
       <div class="card">
-        <h3>Kafka Doctor &amp; logs</h3>
-        <p>Right-click Kafka's tray icon &rarr; <strong>Run Kafka Doctor</strong> to verify SAPI registration, Authenticode trust, the leftover Wine registry key that hides every Windows voice from WoW, GPU/PyTorch, and write <code>KafkaDoctor.txt</code> on Desktop. The logs (<code>app.log</code>, <code>server.log</code>, <code>qwen.log</code>, <code>bridge.log</code>, <code>start.log</code>) are in:</p>
+        <h3>Kafka Doctor and the logs</h3>
+        <p>Right-click the tray icon &rarr; <strong>Run Kafka Doctor</strong>. It checks the voice, its signature, the leftover Wine registry key that hides every Windows voice from WoW, the graphics card and the TTS server, says what to do, and saves <code>KafkaDoctor.txt</code> on your desktop. Still stuck? Attach that file to a <a href="https://github.com/T-J-X/True-Kafka-TTS/issues" target="_blank" rel="noopener">new issue on GitHub</a>. Read it first: it holds your PC's and your Windows user's name and the last chat lines she read.</p>
+        <p>The logs: <code>server.log</code> has every chat line and which voice said it, <code>qwen.log</code> her real voice (loading, speed, errors), <code>bridge.log</code> what WoW asked for (in UTC), <code>app.log</code> the app, and <code>start.log</code> when a line from WoW started the server. They are in:</p>
         <div class="cmd">
           <code class="cmd-text">%LOCALAPPDATA%\KafkaTTS</code>
           <button class="btn btn-ghost btn-sm" type="button" data-copy="%LOCALAPPDATA%\KafkaTTS" aria-label="Copy the KafkaTTS folder path"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-text">Copy</span></button>
@@ -1113,35 +1115,35 @@
   <!-- 05: MODELS & MEMORY -->
   <section class="panel" id="panel-models" role="tabpanel" aria-labelledby="tab-models" tabindex="0">
     <div class="sec-head">
-      <h2>Models tab: find more voices, memory &amp; stability</h2>
+      <h2>The Models tab: which voice model speaks</h2>
     </div>
     <div class="grid-2">
       <div class="card">
-        <h3>Find more voices (Hugging Face)</h3>
-        <p>Open Koaxia TTS &rarr; <strong>Models</strong> &rarr; <strong>Find more voices</strong> to search Hugging Face for text-to-speech models. The panel shows your GPU, VRAM, CPU and RAM, and gives every result a fit badge: <strong>Runs great</strong>, <strong>Runs</strong>, <strong>Too big</strong> or <strong>Needs login</strong>. Downloads show their progress and can be cancelled at any time.</p>
+        <h3>Three models to choose from</h3>
+        <p><strong>Qwen3-TTS 1.7B</strong> comes with the kit and sounds the richest. <strong>Qwen3-TTS 0.6B</strong> (a 2.4 GB download) and <strong>LuxTTS Turbo</strong> (0.6 GB) are for cards with less memory. Press <strong>Download</strong> and Kafka switches to it once it is there; <strong>Use model</strong> switches back. Piper speaks while a model loads.</p>
       </div>
       <div class="card">
-        <h3>What can be used</h3>
-        <p>Only models the engine can run can be switched on: <strong>Qwen3-TTS</strong> and <strong>LuxTTS</strong> today. Everything else is <strong>download only</strong>. Gated repositories need a Hugging Face login first. Every voice clones Kafka from the same reference clip (<code>refs/kafka_ref_clean.wav</code>), so a model that cannot clone a voice is no use here.</p>
+        <h3>More voices later</h3>
+        <p><strong>Find more voices</strong>, a search on Hugging Face, is greyed out for now. A voice engine of your own, such as GPT-SoVITS, can be added by hand: <a href="https://github.com/T-J-X/True-Kafka-TTS/blob/main/docs/ADD_AN_ENGINE.md" target="_blank" rel="noopener">this guide on GitHub</a> shows how. All three models here copy Kafka from one short clip: Qwen3-TTS from 9.5 seconds of it, LuxTTS from the first 4.75.</p>
       </div>
     </div>
 
     <div class="grid-2 stack">
       <div class="card">
-        <h3>Memory: one model at a time</h3>
-        <p>Only one voice model is loaded at a time; switching models frees the old one completely. <strong>Free VRAM now</strong> ends the model&rsquo;s process at once (handy before a raid), so its VRAM and RAM go back to zero, and <strong>Unload when idle</strong> (Never, 5, 10 or 30 min) does the same for you (default <strong>10 min</strong> for Qwen3-TTS on a GPU, <strong>Never</strong> for LuxTTS). While a model reloads, Kafka's Piper voice says the line, so nothing goes silent.</p>
+        <h3>Memory: she makes room for WoW</h3>
+        <p>Only one model is loaded at a time. After 10 quiet minutes Qwen3-TTS leaves the graphics card by itself, so that WoW gets its memory back. The icon by the clock then gets its amber dot, Piper says the next line, and her real voice is back once it has loaded again. To change that, use <strong>Unload when idle</strong> (Never, 5, 10 or 30 min); LuxTTS stays loaded unless you pick a time. <strong>Free VRAM now</strong> does it at once.</p>
       </div>
       <div class="card">
         <h3>Voice stability</h3>
-        <p>Pick how alike Kafka sounds from line to line: <strong>Steady</strong> (the same delivery every time), <strong>Balanced</strong> (the default) or <strong>Expressive</strong> (more variety and emotion). Qwen3-TTS 1.7B and 0.6B read the reference clip a little differently, so each model has its own colour.</p>
+        <p>How alike Kafka sounds from line to line, for the Qwen3-TTS models: <strong>Steady</strong> (the same every time), <strong>Balanced</strong> (the default) or <strong>Expressive</strong> (more variety). A change reloads the voice. The models read her clip a little differently, so she sounds slightly different on each.</p>
       </div>
     </div>
 
     <div class="tier-list sizes card">
-      <div class="tier-row"><span class="status-pill size">0 GB</span><div class="tier-body"><strong>Rust SAPI bridge &middot; Kafka Piper (CPU)</strong><p>No video memory at all.</p></div></div>
-      <div class="tier-row"><span class="status-pill size">~0.5 GB</span><div class="tier-body"><strong>LuxTTS Turbo</strong><p>Fastest neural voice, kindest to WoW on small cards.</p></div></div>
-      <div class="tier-row"><span class="status-pill size">~2.2 GB</span><div class="tier-body"><strong>Qwen3-TTS 0.6B</strong><p>The Qwen voice at about half the memory, for 8 GB cards.</p></div></div>
-      <div class="tier-row"><span class="status-pill size">~4.2 GB</span><div class="tier-body"><strong>Qwen3-TTS 1.7B</strong><p>The richest Kafka (bundled default). A bare CUDA context already takes 400&ndash;500 MB of these figures.</p></div></div>
+      <div class="tier-row"><span class="status-pill size">0 GB</span><div class="tier-body"><strong>The Rust SAPI bridge and Kafka's Piper voice</strong><p>No graphics memory at all.</p></div></div>
+      <div class="tier-row"><span class="status-pill size">~0.5 GB</span><div class="tier-body"><strong>LuxTTS Turbo</strong><p>The fastest, and the kindest to WoW on small cards.</p></div></div>
+      <div class="tier-row"><span class="status-pill size">~2.2 GB</span><div class="tier-body"><strong>Qwen3-TTS 0.6B</strong><p>The Qwen voice with about half the memory, for 8 GB cards.</p></div></div>
+      <div class="tier-row"><span class="status-pill size">~4.2 GB</span><div class="tier-body"><strong>Qwen3-TTS 1.7B</strong><p>The richest Kafka; it comes with the kit. Of each figure, 400 to 500 MB is what any voice model needs just to use the card.</p></div></div>
     </div>
   </section>
 
@@ -1535,7 +1537,7 @@
     var who = guidePlayerName || 'there';
     setText($('tierQuoteGreen'), '"Hi ' + who + ', I\'ve been waiting for you. This is the real Kafka using a bridge and not Piper, ready to use with World of Warcraft."');
     setText($('tierQuoteAmber'), '"Hi ' + who + ', take your time, relax, and the TTS server will be on in about 2 minutes."');
-    setText($('tierQuoteRed'), '"Hi ' + who + ', the TTS server is not running yet. It needs a quick start from the Kafka tray icon."');
+    setText($('tierQuoteRed'), '"Hi ' + who + ', the TTS server is not running yet. Open Koaxia TTS to start it, or run Kafka Doctor to see why."');
   }
   function setGuideName(value) {
     guidePlayerName = (value || '').trim();
@@ -1558,16 +1560,16 @@
   var routeText = $('routeText');
   var tierRows = all('.tier-row');
   var ROUTES = {
-    qwen: 'Speaking right now: tier 1, Qwen3-TTS 1.7B on the GPU.',
-    piper: 'Speaking right now: tier 2, Kafka Piper on the CPU.',
-    backup: 'Speaking right now: tier 3, the Windows / Voicepack backup inside the Rust bridge.'
+    qwen: 'Speaking right now: 1, her real voice on the graphics card.',
+    piper: 'Speaking right now: 2, her Piper voice on the processor.',
+    backup: 'Speaking right now: 3, the Windows or Voicepack backup inside the Rust bridge.'
   };
   var lastHealth;            // undefined: no answer yet, null: offline, object: the last /health body
   var polling = false;
 
   function setLiveTier(tier) {
     if (tier) diagram.setAttribute('data-live', tier); else diagram.removeAttribute('data-live');
-    setText(routeText, ROUTES[tier] || 'Checking which tier is speaking right now...');
+    setText(routeText, ROUTES[tier] || 'Checking which voice is speaking right now...');
     tierRows.forEach(function (row) { row.classList.toggle('is-live', row.getAttribute('data-tier') === tier); });
   }
   function setState(colour, pillText, tier) {
@@ -1587,9 +1589,15 @@
     var voice = String(h.voice || (h.state === 'ready' ? 'qwen' : 'none'));
     setText($('mVoice'), voice.charAt(0).toUpperCase() + voice.slice(1));
 
-    if (h.state === 'ready' || h.state === 'idle') {
+    if (h.state === 'idle') {
+      setState('amber', 'Resting \u00B7 Piper', 'piper');
+      setText(statusTitle, 'Her real voice is resting: the next line wakes it');
+      setText(statusQuote, '"Hi ' + who + ', my voice model is resting so your graphics card has its memory back. The next line wakes it; Piper says that one."');
+      hideEta();
+    } else if (h.state === 'ready') {
       setState('blue', 'Online \u00B7 GPU', 'qwen');
-      setText(statusTitle, 'Qwen3-TTS 1.7B warm & ready (' + (h.backend || 'qwen3-tts') + ')');
+      var model = String(h.backend || '').replace(/\s*\(.*$/, '').replace(/^qwen3-tts$/i, 'Qwen3-TTS');
+      setText(statusTitle, "Kafka's real voice is ready" + (model ? ' (' + model + ')' : ''));
       setText(statusQuote, '"Hi ' + who + ', I\'ve been waiting for you. This is the real Kafka using a bridge and not Piper, ready to use with World of Warcraft."');
       hideEta();
     } else if (h.state === 'loading') {
@@ -1609,21 +1617,21 @@
       } else {
         hideEta();
       }
-      setText(statusTitle, 'Loading GPU model \u2014 ready in ' + eta + (h.voice === 'piper' ? ' (Piper covering)' : ''));
+      setText(statusTitle, 'Loading her real voice, ready in ' + eta + (h.voice === 'piper' ? ' (Piper speaks meanwhile)' : ''));
       setText(statusQuote, '"Hi ' + who + ', take your time, relax, and the TTS server will be on in ' + eta + '."');
     } else {
       var piperUp = h.voice === 'piper';
       setState(piperUp ? 'amber' : 'red', piperUp ? 'Piper backup' : 'Error', piperUp ? 'piper' : 'backup');
       setText(statusTitle, String(h.error || 'Voice model could not load'));
-      setText(statusQuote, '"Hi ' + who + ', the TTS server is not running yet. It needs a check with Kafka Doctor because the voice model could not load on the graphics card."');
+      setText(statusQuote, '"Hi ' + who + ', my real voice could not load, so my backup voice is covering. Run Kafka Doctor to see why."');
       hideEta();
     }
   }
   function renderOffline() {
     var who = guidePlayerName || 'there';
     setState('red', 'Offline', 'backup');
-    setText(statusTitle, 'TTS server not running yet (open Koaxia TTS, or right-click its tray icon -> Start TTS server)');
-    setText(statusQuote, '"Hi ' + who + ', the TTS server is not running yet. It needs a quick start from the Kafka tray icon or a check with Kafka Doctor."');
+    setText(statusTitle, 'The TTS server is off: open Koaxia TTS to start it');
+    setText(statusQuote, '"Hi ' + who + ', the TTS server is not running yet. Open Koaxia TTS to start it, or run Kafka Doctor to see why."');
     hideEta();
     setText($('mVoice'), 'Backup');
     setText($('mSpeed'), '--');
