@@ -76,7 +76,7 @@ jobs:
         env:
           KAFKA_SOVITS_MODEL: ${{ runner.temp }}/sovits-onnx
           KAFKA_SOVITS_FIXTURES: ${{ runner.temp }}/sovits-fixtures
-        run: cargo test --release -p kafka_sovits --locked --test parity --test packages -- --nocapture | tee "$RUNNER_TEMP/parity.txt"
+        run: cargo test --release -p kafka_sovits --locked --test parity --test packages -- --nocapture 2>&1 | tee "$RUNNER_TEMP/parity.txt"
       - name: Speed, memory and samples (CPU)
         run: |
           S="$RUNNER_TEMP/sovits-samples"; mkdir -p "$S"
