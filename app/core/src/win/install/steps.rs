@@ -519,6 +519,7 @@ pub fn folder_facts(full: &str) -> FolderFacts {
             .into_iter()
             .flat_map(|d| [past_the_link(d.clone()), d])
             .chain([folder::resolve_install_dir(None, None, &sys::program_files())])
+            .chain(moved_from()) // (one that was, until things began to move out of it)
             .any(|d| folder::same_dir(&d, full)),
         remote: sys::is_remote(full),
         open_parent: sys::open_parent(full),
