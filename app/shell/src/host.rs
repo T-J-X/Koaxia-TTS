@@ -559,7 +559,7 @@ fn make_main<R: Runtime>(app: &AppHandle<R>) -> Result<(), WindowError> {
         Some(config) => {
             let window = with_test_args(WebviewWindowBuilder::from_config(app, &config)?);
             // A runtime that is there but broken can keep it here for ever
-            window_watch::begun();
+            window_watch::begun(app);
             window.build().inspect_err(|_| window_watch::over())?;
             // Made after the first answer (started in the tray): the ring of the state now.
             tray::set_window_icon(app);

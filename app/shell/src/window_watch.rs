@@ -7,11 +7,14 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use kafka_app_core::launch;
+use tauri::{AppHandle, Manager, Runtime};
 
-use crate::host;
+use crate::host::{self, HostState};
 
 /// From the start of making a window to its page's first word (`ui_ready`): a few seconds on a slow PC.
 const WAIT: Duration = Duration::from_secs(45);
+/// One more look after that: a PC that slept through the wait gives the page no time of its own.
+const ONCE_MORE: Duration = Duration::from_secs(5);
 
 /// A window that is being made, until it is `over`: its page runs, it failed with a reason, or it went out of sight (a
 /// hidden page is suspended, and says nothing).
@@ -39,11 +42,13 @@ static NOW: Mutex<Option<Arc<Making>>> = Mutex::new(None);
 
 /// A window is being made: unless it is [`over`] in time, the player is told, once while the app runs. From a thread of its
 /// own: making the window can hold up every other.
-pub fn begun() {
+pub fn begun<R: Runtime>(app: &AppHandle<R>) {
     let making = Arc::new(Making::default());
     *host::lock(&NOW) = Some(making.clone());
+    let app = app.clone();
     let spawned = std::thread::Builder::new().name("window-watch".into()).spawn(move || {
-        if making.over_within(host::window_wait().unwrap_or(WAIT)) {
+        let wait = host::window_wait().unwrap_or(WAIT);
+        if making.over_within(wait) || making.over_within(ONCE_MORE) || app.state::<HostState>().life.ending() {
             return;
         }
         host::log("the window did not come up: the WebView2 Runtime is there and does not answer");
