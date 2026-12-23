@@ -5,7 +5,7 @@
 // threads from heroes/<scene>.json (tools/hero_threads.py), the scrim behind the text column, mouse parallax, the
 // camera drift, and the slip from one scene to the next. Two things over it are the page's own (css/stage.css):
 // the solid sheet that slides in under the text of Health and Models, where the scene stands further right
-// (SCENE_LIGHT's shift in js/hero/look.js), and the amber light along the top edge while a voice model loads.
+// (SCENE_LIGHT's shift in js/hero/look.js), and the amber line along the top edge while a voice model loads.
 //
 // Without WebGL2, or if the GPU stage fails (a scene does not load, the GPU context is lost for good), a
 // static picture stands in: the scene's art, filling the stage and right-aligned (UniformToFill), crossfaded
@@ -36,11 +36,15 @@ let paused = false;
 export function init(stageEl) {
   stage = stageEl;
   if (!stage) return;
-  // The light along the top edge runs only while a voice model really loads (the state colour alone cannot say:
-  // Piper resting is amber too)
+  // While a voice model loads, a thin amber line along the top edge says how far it is: the seconds so far against the
+  // seconds it took last time (the server says both; a first load has no last time, and then no line).
+  const line = stage.parentNode.querySelector('.load-line');
   window.addEventListener('kafka:status', (e) => {
-    const status = e.detail && e.detail.status;
-    stage.classList.toggle('is-loading', Boolean(status) && status.state === 'loading');
+    const { status, health } = e.detail || {};
+    const soFar = Number(health && health.loading_s);
+    const lastTime = Number(health && health.last_load_s);
+    const known = Boolean(status) && status.state === 'loading' && lastTime > 0 && soFar >= 0;
+    if (line) line.style.setProperty('--p', known ? `${Math.min(97, (100 * soFar) / lastTime).toFixed(1)}%` : '0%');
   });
   const shot = new URLSearchParams(location.search).has('shot');
   try {

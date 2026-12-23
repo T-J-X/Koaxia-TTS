@@ -227,14 +227,6 @@ $xamlRaw = @'
       </Setter>
     </Style>
 
-    <!-- Sheen: a soft white band that crosses the primary button once when the pointer comes to it. Nothing crosses a
-         whole screen (owner, 2026-12-15). -->
-    <Point x:Key="KSheenFrom">0,0</Point>
-    <Point x:Key="KSheenTo">1,0.35</Point>
-    <Color x:Key="KSheenLight">#38FFFFFF</Color>
-    <Color x:Key="KSheenClear">#00FFFFFF</Color>
-    <Duration x:Key="KSheenPass">0:0:0.9</Duration>
-
     <!-- Buttons. Every one has the same states: hover and press are a veil of the button's own text colour
          (matching the dark glass kit), press also sinks 3%, disabled fades, Tab shows the ring.
          KBtnPrimary: the one main action of a screen. KBtnGlass: other actions. KBtnGhost: quiet actions
@@ -269,15 +261,6 @@ $xamlRaw = @'
                   </LinearGradientBrush>
                 </Border.Background>
               </Border>
-              <Border x:Name="sheen" CornerRadius="18" Opacity="0" IsHitTestVisible="False">
-                <Border.Background>
-                  <LinearGradientBrush StartPoint="{StaticResource KSheenFrom}" EndPoint="{StaticResource KSheenTo}">
-                    <GradientStop Color="{StaticResource KSheenClear}" Offset="-0.3"/>
-                    <GradientStop Color="{StaticResource KSheenLight}" Offset="-0.15"/>
-                    <GradientStop Color="{StaticResource KSheenClear}" Offset="0"/>
-                  </LinearGradientBrush>
-                </Border.Background>
-              </Border>
               <Border x:Name="hov" CornerRadius="18" Background="{TemplateBinding Foreground}" Opacity="0" IsHitTestVisible="False"/>
               <Border CornerRadius="18" BorderThickness="1" IsHitTestVisible="False">
                 <Border.BorderBrush>
@@ -297,10 +280,6 @@ $xamlRaw = @'
                     <Storyboard>
                       <DoubleAnimation Storyboard.TargetName="hov" Storyboard.TargetProperty="Opacity" To="0.10" Duration="0:0:0.12"/>
                       <DoubleAnimation Storyboard.TargetName="lift" Storyboard.TargetProperty="Opacity" To="0.6" Duration="0:0:0.2"/>
-                      <DoubleAnimation Storyboard.TargetName="sheen" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.05"/>
-                      <DoubleAnimation Storyboard.TargetName="sheen" Storyboard.TargetProperty="(Panel.Background).(GradientBrush.GradientStops)[0].(GradientStop.Offset)" From="-0.3" To="1" Duration="{StaticResource KSheenPass}"/>
-                      <DoubleAnimation Storyboard.TargetName="sheen" Storyboard.TargetProperty="(Panel.Background).(GradientBrush.GradientStops)[1].(GradientStop.Offset)" From="-0.15" To="1.15" Duration="{StaticResource KSheenPass}"/>
-                      <DoubleAnimation Storyboard.TargetName="sheen" Storyboard.TargetProperty="(Panel.Background).(GradientBrush.GradientStops)[2].(GradientStop.Offset)" From="0" To="1.3" Duration="{StaticResource KSheenPass}"/>
                     </Storyboard>
                   </BeginStoryboard>
                 </Trigger.EnterActions>
@@ -309,7 +288,6 @@ $xamlRaw = @'
                     <Storyboard>
                       <DoubleAnimation Storyboard.TargetName="hov" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.18"/>
                       <DoubleAnimation Storyboard.TargetName="lift" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.18"/>
-                      <DoubleAnimation Storyboard.TargetName="sheen" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.1"/>
                     </Storyboard>
                   </BeginStoryboard>
                 </Trigger.ExitActions>

@@ -1,5 +1,5 @@
 /* The hero stage (js/hero.js) and what lies right over it, under the edge light and every control: the sheet
-   behind the text of Health and Models, and the light along the top edge while a voice model loads. The scrim
+   behind the text of Health and Models, and the line along the top edge while a voice model loads. The scrim
    behind the text column is drawn by the stage itself, under Kafka; only the still picture needs one here. */
 
 .stage { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
@@ -44,20 +44,15 @@
     linear-gradient(100deg, transparent 30%, rgba(94, 225, 255, 0.04) 30% 64%, rgba(139, 92, 246, 0.06) 64%);
 }
 
-/* ---- A voice model is loading: a soft amber light, 2 px high, passes along the top edge. Still (in the middle)
-   with reduced motion, and paused with everything else while the window sleeps (body.is-asleep, kit.css). ---- */
-.load-light { position: absolute; left: 0; right: 0; top: 0; height: 2px; z-index: 4; overflow: hidden; pointer-events: none; display: none; }
-.stage.is-loading ~ .load-light { display: block; }
-.load-light::after {
-  content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 30%;
-  background: linear-gradient(90deg, transparent, var(--amber), transparent);
-  transform: translateX(117%);
-  animation: load-sweep 1.8s linear infinite;
+/* ---- A voice model is loading: an amber line along the top edge, as long as the load is far (js/hero.js). It only
+   grows; no light passes over it. ---- */
+.load-line {
+  position: absolute; left: 0; top: 0; height: 2px; z-index: 4; pointer-events: none;
+  width: var(--p, 0%); transition: width 2s linear;
+  background: linear-gradient(90deg, rgba(255, 184, 77, 0), var(--amber) 40%);
 }
-@keyframes load-sweep { from { transform: translateX(-100%); } to { transform: translateX(334%); } }
 
 @media (prefers-reduced-motion: reduce) {
-  .sheet, .stage-art { transition: none; }
-  .load-light::after { animation: none; }
+  .sheet, .stage-art, .load-line { transition: none; }
 }
-@media (forced-colors: active) { .sheet, .load-light, .stage[data-drawn="picture"]::after { display: none; } }
+@media (forced-colors: active) { .sheet, .stage[data-drawn="picture"]::after { display: none; } .load-line { background: Highlight; } }
