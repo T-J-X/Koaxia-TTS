@@ -11,7 +11,8 @@
   bright magenta backdrop, so a margin that is not transparent (black, or the app's dark blue) cannot pass for
   the desktop: for the transparent window, the window's corners on screen must still show the magenta, and
   the app must have drawn inside. For both it measures the CPU time of the app and its WebView2
-  processes over three stretches of idle time and prints the median as a share of one core.
+  processes over three stretches of idle time and prints the median as a share of one core. When the
+  transparent one costs too much more, both are measured a second time, and all six stretches decide.
   Windows PowerShell 5.1. Exits 1 when a check fails.
 #>
 param(
@@ -119,6 +120,13 @@ function Wait-Pumping([double]$Seconds) {
     }
 }
 
+function Get-Median([double[]]$Values) {
+    $sorted = @($Values | Sort-Object)
+    $half = [int][Math]::Floor($sorted.Count / 2)
+    if ($sorted.Count % 2) { return $sorted[$half] }
+    return ($sorted[$half - 1] + $sorted[$half]) / 2
+}
+
 function Invoke-WindowRun([string]$Label, [string]$Path, [bool]$Opaque) {
     $backdrop = Show-Backdrop
     $before = Get-Screen
@@ -214,11 +222,11 @@ function Invoke-WindowRun([string]$Label, [string]$Path, [bool]$Opaque) {
             $t1 = Get-CpuSeconds $ids
             $samples += ($t1 - $t0) / $IdleSeconds * 100
         }
-        $share = @($samples | Sort-Object)[1]
+        $share = Get-Median $samples
         Write-Host ("{0}: {1} processes, idle CPU {2:N1}% of one core (median of {3}; {4} s each)" -f $Label, $ids.Count, $share, (($samples | ForEach-Object { '{0:N1}%' -f $_ }) -join ', '), $IdleSeconds)
         $before.Bitmap.Dispose()
         $after.Bitmap.Dispose()
-        return @{ Failures = @($failures); Cpu = $share }
+        return @{ Failures = @($failures); Samples = $samples }
     } finally {
         $backdrop.Close()
         $backdrop.Dispose()
@@ -227,16 +235,29 @@ function Invoke-WindowRun([string]$Label, [string]$Path, [bool]$Opaque) {
     }
 }
 
-$rounded = Invoke-WindowRun 'transparent' $Exe $false
-$opaque = Invoke-WindowRun 'opaque' $TestExe $true
-"idle CPU: transparent {0:N1}%, opaque {1:N1}% of one core (no GPU on the runner: WebView2 draws in software here)" -f $rounded.Cpu, $opaque.Cpu
-$failures = @(@($rounded.Failures) + @($opaque.Failures) | Where-Object { $_ })
 # Transparency may cost no more than a point of one core when idle, or a quarter of the opaque window's share if
-# that is more: with no GPU, WebView2 draws in software and the idle share moves by about a point between runs on
-# the same build (6.9% against 5.8% + 1 once failed a PR that changed no drawing).
-$allowance = [math]::Max(1.0, 0.25 * $opaque.Cpu)
-if ($rounded.Cpu -gt $opaque.Cpu + $allowance) {
-    $failures += "the transparent window costs {0:N1}% of one core idle, more than the opaque one's {1:N1}% plus {2:N1}" -f $rounded.Cpu, $opaque.Cpu, $allowance
+# that is more (with no GPU, WebView2 draws in software; 6.9% against 5.8% + 1 once failed a PR that changed no
+# drawing). One stretch is about 0.9% for either window, give or take 0.6 (22 runs of December 2026), so three of
+# each go over that by chance in about one run of forty: they are taken once more then, and all six decide. A real
+# cost of two points is found as surely as before.
+$failures = @()
+$transparentAll = @()
+$opaqueAll = @()
+for ($look = 1; $look -le 2; $look++) {
+    $rounded = Invoke-WindowRun 'transparent' $Exe $false
+    $opaque = Invoke-WindowRun 'opaque' $TestExe $true
+    $failures += @(@($rounded.Failures) + @($opaque.Failures) | Where-Object { $_ })
+    $transparentAll += $rounded.Samples
+    $opaqueAll += $opaque.Samples
+    $transparentCpu = Get-Median $transparentAll
+    $opaqueCpu = Get-Median $opaqueAll
+    "idle CPU: transparent {0:N1}%, opaque {1:N1}% of one core, the median of {2} stretches each (no GPU on the runner: WebView2 draws in software here)" -f $transparentCpu, $opaqueCpu, $opaqueAll.Count
+    $allowance = [math]::Max(1.0, 0.25 * $opaqueCpu)
+    $over = $transparentCpu -gt $opaqueCpu + $allowance
+    if (-not $over) { break }
+}
+if ($over) {
+    $failures += "the transparent window costs {0:N1}% of one core idle, more than the opaque one's {1:N1}% plus {2:N1}" -f $transparentCpu, $opaqueCpu, $allowance
 }
 if ($failures.Count -gt 0) {
     $failures | ForEach-Object { Write-Host $_ }

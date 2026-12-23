@@ -1,0 +1,318 @@
+<#
+.SYNOPSIS
+  All three Rust switches on, as a player has them who sets ServerEngine = rust, Transport = pipe and InstallerEngine =
+  rust under HKCU\SOFTWARE\KafkaTTS. The kit players have now (a published one, by its own install.ps1) is updated to
+  this kit, and that to a later one from the app's own button. After each the app opens, and a line goes from another
+  program through the bridge DLL the kit ships, over this user's named pipe, to the server in the exe. Quit leaves nothing
+  running, and the uninstall nothing behind. Windows PowerShell 5.1, administrator rights, a CI runner only (it installs
+  into the real Program Files, and refuses to run where the kit is installed).
+
+.DESCRIPTION
+  Real: the published kit's files and installer, this kit's server, scripts and bridge DLL, the registry values, the
+  tasks, the port and the pipe players use, the app's window and its page, SAPI, signing.
+  Stand-ins (kit_stand_in.ps1): the voice model (the server's own stub, a test tone), PyTorch, the graphics card, and
+  GitHub for the update from the app (tools/tests/mock_release.py). -StepExe is this kit's exe: the test build, so that
+  it can be told of these and its page can be reached. Exits 1 on any failure.
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File install\tests\switches_checks.ps1 -StepExe app\target\release\true_kafka_tts.exe -BridgeDll bridge\dist\kafka_sapi.dll
+#>
+param(
+    [Parameter(Mandatory = $true)][string]$StepExe,
+    [Parameter(Mandatory = $true)][string]$BridgeDll,
+    [string]$Python = 'python',
+    # The kit players have, and its fast update's SHA-256
+    [string]$Published = 'kit-v0.13.4',
+    [string]$PublishedSha256 = 'e7321e0a3379756af03936baf1ec6c75db5b56677515a827a622c2ff676350e6',
+    [int]$GitHubPort = 41915,
+    [int]$PagePort = 41916
+)
+$ErrorActionPreference = 'Stop'
+if ($env:CI -ne 'true') { throw 'this test installs into the real Program Files: run it on a CI runner' }
+$install = Split-Path $PSScriptRoot -Parent
+$repo = Split-Path $install -Parent
+$StepExe = (Resolve-Path -LiteralPath $StepExe).Path
+$BridgeDll = (Resolve-Path -LiteralPath $BridgeDll).Path
+$failed = 0
+function Check([string]$Name, $Ok, [string]$Detail = '') {
+    if ([bool]$Ok) { Write-Host "ok    $Name" } else { Write-Host "FAIL  $Name $Detail" -ForegroundColor Red; $script:failed++ }
+}
+. (Join-Path $install 'common.ps1')
+
+$home1 = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Koaxia TTS'
+if (Test-Path -LiteralPath $home1) { throw "$home1 exists: this test needs a PC without the kit" }
+$root = "$(if (Test-Path 'D:\') { 'D:' } else { 'C:' })\kafka_switches"
+$releases = Join-Path $root 'releases'
+$requests = Join-Path $root 'requests.log'
+$data = Join-Path $env:ProgramData 'KafkaTTS'
+$log = Join-Path $data 'install-live.log'
+$logs = Join-Path $env:LOCALAPPDATA 'KafkaTTS'
+$exeName = 'Koaxia TTS.exe'
+$appExe = Join-Path $home1 $exeName
+$port = 41729
+$voice = 'Spoken Players Kafka'
+$hkcu = 'HKCU:\SOFTWARE\KafkaTTS'
+$switches = [ordered]@{ 'ServerEngine' = 'rust'; 'Transport' = 'pipe'; 'InstallerEngine' = 'rust' }
+$pins = [ordered]@{ 'torch' = '2.9.1+cu128'; 'torchaudio' = '2.9.1+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
+$model = 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base'
+# What the test build reads. Set for the player's account too: the app is started by its task, which knows no other.
+$hooks = @{
+    'KAFKA_APP_TEST_SKIP_GPU'     = '1'
+    'KAFKA_APP_TEST_VOICE_WAIT'   = '120'
+    'KAFKA_APP_TEST_GITHUB'       = "http://127.0.0.1:$GitHubPort"
+    'KAFKA_APP_TEST_INSTALL_ARGS' = '--yes'
+    'KAFKA_APP_TEST_BROWSER_ARGS' = "--remote-debugging-port=$PagePort"
+}
+$mock = $null
+
+# ---- Helpers --------------------------------------------------------------------------------------------------------
+. (Join-Path $PSScriptRoot 'kit_stand_in.ps1')
+# Every process of the kit's: its exe in any mode, and whatever runs from the install folder or for the app's window
+function Get-Ours {
+    @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+        $_.ProcessId -ne $PID -and (($AppImageNames -contains "$($_.Name)") -or "$($_.CommandLine)$($_.ExecutablePath)" -like "*$home1*" -or
+            ("$($_.Name)" -eq 'msedgewebview2.exe' -and "$($_.CommandLine)" -match 'Koaxia|Kafka')) })
+}
+function Format-Processes($Processes) { return (@($Processes | ForEach-Object { "$($_.ProcessId) $($_.Name) [$($_.CommandLine)]" }) -join '; ') }
+function Get-App { @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { ($AppImageNames -contains "$($_.Name)") -and "$($_.CommandLine)" -notmatch '--(server|speak|install|update|uninstall)' }) }
+function Get-Server { @(Get-Exe '--server( |$)') }
+function Get-Health { try { return Invoke-RestMethod "http://127.0.0.1:$port/health" -TimeoutSec 3 } catch { return $null } }
+function Test-Ready { $h = Get-Health; return ($h -and "$($h.state)" -eq 'ready') }
+# The HTTP status of a request over TCP (0: nobody answered)
+function Get-Status([string]$Method, [string]$Route) {
+    $more = if ($Method -eq 'POST') { @{ Body = '{}'; ContentType = 'application/json' } } else { @{} }
+    try { return [int](Invoke-WebRequest -Uri "http://127.0.0.1:$port$Route" -Method $Method -UseBasicParsing -TimeoutSec 5 @more).StatusCode }
+    catch [Net.WebException] { if ($_.Exception.Response) { return [int]$_.Exception.Response.StatusCode }; return 0 }
+}
+# The TTS server's pipes there are: listed, not opened, which would connect to a server. Each account has its own (the app's
+# launch::pipe_name); Alpha 0.13.4's had one name for everybody
+$myPipe = "\\.\pipe\KafkaTTS-$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)"
+function Get-Pipes { return @([IO.Directory]::GetFiles('\\.\pipe\', 'KafkaTTS*')) }
+# A script of the install's in a Windows PowerShell of its own: its exit code and what it printed
+function Invoke-Script([string]$Name, [string[]]$Arguments) {
+    $said = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $home1 $Name) @Arguments }
+    return @{ Code = $LASTEXITCODE; Said = ($said -join "`n") }
+}
+function Get-BridgeLog([long]$From = 0) {
+    $file = Join-Path $logs 'bridge.log'
+    if (-not (Test-Path -LiteralPath $file)) { return '' }
+    $stream = [IO.File]::Open($file, 'Open', 'Read', 'ReadWrite, Delete')
+    try { $text = (New-Object IO.StreamReader $stream).ReadToEnd() } finally { $stream.Dispose() }
+    if ($From -gt $text.Length) { $From = 0 }   # the log was cut back meanwhile
+    return $text.Substring([int]$From)
+}
+# A line from another program, as WoW is one, and what of it the server and the bridge saw
+function Test-Line([string]$When) {
+    $before = [int](Get-Health).lines_by_voice.qwen
+    $from = (Get-BridgeLog).Length
+    $r = Invoke-Script 'test-voice.ps1' @('-NoPlay', '-Text', "A line $($When -replace '[^A-Za-z0-9 ]', '').")
+    $new = Get-BridgeLog $from
+    Check "${When}: Test Kafka Voice hears Kafka" ($r.Code -eq 0 -and $r.Said -match 'RESULT: KAFKA spoke') "exit $($r.Code) $($r.Said)"
+    Check "${When}: the line went over the pipe" ($new -match 'is open: runs go over it' -and $new -notmatch 'server unavailable') $new
+    $after = [int](Get-Health).lines_by_voice.qwen
+    Check "${When}: the server counted it" ($after -eq $before + 1) "$before, then $after"
+}
+# The app, its server and the pipe, all of them this install's, and none older than $Since
+function Test-Running([string]$When, [datetime]$Since) {
+    $up = Wait-Until { @(Get-App).Count -eq 1 -and @(Get-Server).Count -eq 1 -and (Test-Ready) } 120
+    Check "${When}: the app runs, its server is the exe's own, and is ready" $up "$(Format-Processes (Get-Ours)); health $(Get-Health | ConvertTo-Json -Compress -Depth 4)"
+    $old = @(@(Get-App) + @(Get-Server) | Where-Object { "$($_.ExecutablePath)" -ne $appExe -or $_.CreationDate -lt $Since })
+    Check "${When}: both from the installed exe, started after it" ($old.Count -eq 0) (Format-Processes $old)
+    Check "${When}: this user's pipe is served, and no other" ((@(Get-Pipes) -join '|') -eq $myPipe) (@(Get-Pipes) -join ', ')
+    $got = @((Get-Status 'GET' '/health'), (Get-Status 'GET' '/models'), (Get-Status 'POST' '/speak'))
+    Check "${When}: the port answers GET /health and nothing else" (($got -join ',') -eq '200,403,403') ($got -join ',')
+}
+# JavaScript in the app's page, through the port the test build opens for it; the value, or $null when the app ended first
+function Invoke-Page([string]$Expression) {
+    $page = $null
+    $found = Wait-Until {
+        # (Windows PowerShell gives a JSON list as one object)
+        try { $list = Invoke-RestMethod "http://127.0.0.1:$PagePort/json/list" -TimeoutSec 2; $script:page = @($list | ForEach-Object { $_ } | Where-Object { $_.type -eq 'page' -and ([Uri]$_.url).AbsolutePath.TrimStart('/') -in '', 'index.html' }) | Select-Object -First 1 } catch { $script:page = $null }
+        [bool]$script:page
+    } 60
+    if (-not $found) { throw "the app's page did not open its port ($(Format-Processes (Get-App)))" }
+    $none = [Threading.CancellationToken]::None
+    $socket = New-Object Net.WebSockets.ClientWebSocket
+    try {
+        [void]$socket.ConnectAsync([Uri]$script:page.webSocketDebuggerUrl, $none).GetAwaiter().GetResult()
+        $ask = @{ id = 1; method = 'Runtime.evaluate'; params = @{ expression = $Expression; awaitPromise = $true; returnByValue = $true } } | ConvertTo-Json -Compress -Depth 6
+        $bytes = New-Object 'ArraySegment[byte]' (, [Text.Encoding]::UTF8.GetBytes($ask))
+        [void]$socket.SendAsync($bytes, [Net.WebSockets.WebSocketMessageType]::Text, $true, $none).GetAwaiter().GetResult()
+        $buffer = New-Object byte[] 1048576
+        while ($true) {
+            $text = ''
+            do {
+                $r = $socket.ReceiveAsync((New-Object 'ArraySegment[byte]' (, $buffer)), $none).GetAwaiter().GetResult()
+                if ($r.MessageType -eq [Net.WebSockets.WebSocketMessageType]::Close) { return $null }
+                $text += [Text.Encoding]::UTF8.GetString($buffer, 0, $r.Count)
+            } while (-not $r.EndOfMessage)
+            $reply = $text | ConvertFrom-Json
+            if ("$($reply.id)" -eq '1') {
+                if ($reply.result.exceptionDetails) { throw "page error: $($reply.result.exceptionDetails.exception.description)" }
+                return $reply.result.result.value
+            }
+        }
+    } catch [Net.WebSockets.WebSocketException] { return $null } finally { $socket.Dispose() }
+}
+# One of the app's own commands, as its page calls it: what it answered, or $null when the app ended first
+function Invoke-App([string]$Command, [string]$Arguments = '{}') {
+    return Invoke-Page @"
+(async () => {
+  for (let i = 0; i < 300 && !window.__TAURI__; i++) await new Promise((r) => setTimeout(r, 100));
+  try { return JSON.stringify(await window.__TAURI__.core.invoke('$Command', $Arguments)); } catch (e) { return 'ERROR ' + String(e); }
+})()
+"@
+}
+# The app opened by the player (the Start menu's entry starts the exe): the one that runs shows its window
+function Open-App { Start-Process -FilePath $appExe; [void](Wait-Until { @(Get-App).Count -eq 1 } 30) }
+function Remove-Leftovers {
+    foreach ($p in @(Get-Ours)) { try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch { } }
+    foreach ($t in $TaskName, $TrayTaskName, 'KafkaTTS Voice Test') { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue }
+    Start-Sleep -Milliseconds 500
+    foreach ($d in $home1, $root, (Join-Path $data 'update')) { Remove-Folder $d }
+    Remove-Item -LiteralPath $SettingsKey -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+$saved = @{}
+foreach ($n in @($switches.Keys) + 'PlayerName') { $saved[$n] = Get-RegValue $hkcu $n }
+Remove-Leftovers
+New-Item -ItemType Directory -Force -Path $root, $releases | Out-Null
+try {
+    # ---- 1. The kit players have ------------------------------------------------------------------------------------
+    Write-Host "==== 1. $Published, by its own installer"
+    [void](Initialize-StandIn)
+    $zip = Join-Path $root 'published.zip'
+    [void](Invoke-Native { & (Join-Path $env:SystemRoot 'System32\curl.exe') -q -sSfL --retry 5 --retry-all-errors -o $zip "https://github.com/T-J-X/True-Kafka-TTS/releases/download/$Published/KafkaTTS_update.zip" })
+    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $PublishedSha256) { throw "$Published did not come down whole" }
+    $unpacked = Join-Path $root 'published'
+    New-Item -ItemType Directory -Force -Path $unpacked | Out-Null
+    [void](Invoke-Native { & (Join-Path $env:SystemRoot 'System32\tar.exe') -xf $zip -C $unpacked })
+    $earlier = Join-Path $unpacked 'KafkaTTS_update'
+    Set-StubModel (Join-Path $earlier 'server\kafka_server.py')
+    # The full install before it left the Python environment, Piper and the voice model here (a fast update brings none)
+    Copy-Python (Join-Path $home1 'python')
+    $venvPython = Join-Path $home1 'venv\Scripts\python.exe'
+    [void](Invoke-Native { & (Join-Path $home1 'python\python.exe') -m venv (Join-Path $home1 'venv') })
+    $wheels = Join-Path $root 'wheels'
+    foreach ($name in 'torch', 'torchaudio', 'faster-qwen3-tts', 'transformers') { New-Wheel $wheels $name $pins[$name] ($name -replace '-', '_') $(if ($name -eq 'torch') { $torch } else { "v = '$($pins[$name])'" }) }
+    $pip = @('-m', 'pip', 'install', '--quiet', '--disable-pip-version-check')
+    $said = Invoke-Native { & $venvPython @pip --no-deps (Get-ChildItem -LiteralPath $wheels -Filter '*.whl' | ForEach-Object { $_.FullName }) }
+    $said += Invoke-Native { & $venvPython @pip numpy scipy psutil "piper-tts==$($pins['piper-tts'])" 'pystray==0.19.5' }
+    Check 'setup: a Python environment with the packages the kit pins' (@($pins.Keys | Where-Object { (Get-Installed $home1 $_) -ne $pins[$_] }).Count -eq 0) ($said -join '; ')
+    Set-Content -LiteralPath (Join-Path $home1 'venv\.kafka-ok') -Value 'installed 2026-12-15T10:00:00, kit kit-v0.13.3 (abc1234)'
+    New-Model $home1
+    New-Item -ItemType Directory -Force -Path (Join-Path $home1 'piper'), (Join-Path $home1 'server') | Out-Null
+    Copy-Item -Path (Join-Path $repo 'piper\en_US-kafka-medium.onnx*') (Join-Path $home1 'piper')
+    Copy-Item -LiteralPath (Join-Path $earlier 'server\kafka_server.py') (Join-Path $home1 'server\kafka_server.py')
+    Write-Stub (Join-Path $home1 'kit-version.txt') 'kit-v0.13.3 (abc1234)'
+    Confirm-Key $SettingsKey
+    Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $home1
+    # The graphics card install.ps1 asks the driver for
+    $driver = Join-Path $root 'driver\NVIDIA Corporation\NVSMI'
+    New-Item -ItemType Directory -Force -Path $driver | Out-Null
+    Add-Type -TypeDefinition 'public static class Smi { public static void Main() { System.Console.WriteLine("NVIDIA GeForce RTX 4070, 581.57, 12282"); } }' -OutputAssembly (Join-Path $driver 'nvidia-smi.exe') -OutputType ConsoleApplication
+    $programW6432 = $env:ProgramW6432
+    $env:ProgramW6432 = Join-Path $root 'driver'
+    $r = Invoke-Exe 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $earlier 'install\install.ps1'), '-Yes', '-SkipPython')
+    $env:ProgramW6432 = $programW6432
+    Write-Host (($r.Said -split "`n" | ForEach-Object { "  | $_" }) -join "`n")
+    Check "$Published installs" ($r.Code -eq 0 -and "$(Get-Content -LiteralPath (Join-Path $home1 'kit-version.txt'))" -like "$Published*") "exit $($r.Code)"
+    Check 'its app runs, and its server is ready' (Wait-Until { @(Get-App).Count -eq 1 -and (Test-Ready) } 120) (Format-Processes (Get-Ours))
+    $r = Invoke-Script 'test-voice.ps1' @('-NoPlay', '-Text', 'Before the switches.')
+    Check 'and Kafka speaks' ($r.Code -eq 0) "exit $($r.Code) $($r.Said)"
+
+    # ---- 2. The switches, and the update ----------------------------------------------------------------------------
+    Write-Host '==== 2. The three switches on, and the update to this kit'
+    Confirm-Key $hkcu
+    foreach ($n in $switches.Keys) { Set-ItemProperty -LiteralPath $hkcu -Name $n -Value $switches[$n] }
+    foreach ($n in $hooks.Keys) { Set-Item "Env:$n" $hooks[$n]; [Environment]::SetEnvironmentVariable($n, $hooks[$n], 'User') }
+    [void](Stop-VoiceStudio)
+    Stop-KafkaServer
+    Start-ScheduledTask -TaskName $TrayTaskName
+    Check "$Published opened again runs the server in its exe, with the pipe" (Wait-Until { @(Get-App).Count -eq 1 -and @(Get-Server).Count -eq 1 -and (Test-Ready) -and @(Get-Pipes).Count -eq 1 } 120) (Format-Processes (Get-Ours))
+    # As that kit's own updater starts the next kit's installer
+    $kit = Join-Path $root 'next\KafkaTTS_update'
+    New-Code $kit 'v0.99.0' -RealServer
+    # (what a kit brings is told by content: these are its clips and, installed already, its voice model)
+    $hooks['KAFKA_APP_TEST_KIT_CONTENT'] = "$(Get-KitContent $kit);$(Get-KitContent $home1)"
+    $env:KAFKA_APP_TEST_KIT_CONTENT = $hooks['KAFKA_APP_TEST_KIT_CONTENT']
+    [Environment]::SetEnvironmentVariable('KAFKA_APP_TEST_KIT_CONTENT', $env:KAFKA_APP_TEST_KIT_CONTENT, 'User')
+    $since = Get-Date
+    $r = Invoke-Exe (Join-Path $kit "app\$exeName") @('--install', '--kit', $kit, '--fast-update', '--yes')
+    Show-Log
+    Check 'the update ends well' ($r.Code -eq 0 -and "$(Get-Content -LiteralPath (Join-Path $home1 'kit-version.txt'))" -like 'kit-v0.99.0*') "exit $($r.Code)"
+    Test-Running 'after the update' $since
+    # Signing adds to the end of a file and changes only its header
+    $bytes = [IO.File]::ReadAllBytes($BridgeDll); $now = [IO.File]::ReadAllBytes((Join-Path $home1 'kafka_sapi.dll'))
+    $sha = New-Object Security.Cryptography.SHA256Managed
+    Check 'the voice engine is the DLL the kit ships' ($now.Length -gt $bytes.Length -and
+        [BitConverter]::ToString($sha.ComputeHash($bytes, 1024, $bytes.Length - 1024)) -eq [BitConverter]::ToString($sha.ComputeHash($now, 1024, $bytes.Length - 1024)))
+    Check 'and WoW may load it' ((Get-AuthenticodeSignature -LiteralPath (Join-Path $home1 'kafka_sapi.dll')).Status -eq 'Valid' -and
+        (Get-RegValue "HKLM:\SOFTWARE\Classes\CLSID\$Clsid\InprocServer32" '') -ieq (Join-Path $home1 'kafka_sapi.dll'))
+    Test-Line 'after the update'
+    $r = Invoke-Script 'simulate-wow.ps1' @('-NoPlay', '-Quick')
+    Check 'everything WoW and the addon do with the voice works over the pipe' ($r.Code -eq 0) "exit $($r.Code) $($r.Said)"
+
+    # ---- 3. The next update, from the app's own button --------------------------------------------------------------
+    Write-Host '==== 3. Download update in the app'
+    $mock = Start-Process -FilePath $Python -ArgumentList "`"$(Join-Path $repo 'tools\tests\mock_release.py')`"", "`"$releases`"", "$GitHubPort", "`"$requests`"" -PassThru -WindowStyle Hidden
+    $out = Join-Path $releases 'kit-v0.99.1'
+    New-Item -ItemType Directory -Force -Path $out | Out-Null
+    New-FastArchive 'v0.99.1' (Join-Path $root 'src') $out -RealServer
+    Write-Stub (Join-Path $out 'kit.json') '{}'   # the last file a release gets: it is ready
+    $first = @(Get-App)[0].ProcessId
+    Open-App
+    $since = Get-Date
+    $said = Invoke-App 'download_update'
+    Check 'the button starts the exe''s own update, with no window of its own' ("$said" -match '"window":false') "$said"
+    $done = Wait-Until { "$(Get-Content -LiteralPath (Join-Path $home1 'kit-version.txt') -ErrorAction SilentlyContinue)" -like 'kit-v0.99.1*' -and @(Get-Exe '--(install|update)').Count -eq 0 } 600
+    Show-Log (Join-Path $data 'update\update.log'); Show-Log
+    Check 'the later kit is installed' $done "$(Get-Content -LiteralPath (Join-Path $home1 'kit-version.txt') -ErrorAction SilentlyContinue); $(Format-Processes (Get-Ours))"
+    Check 'the app that asked was closed, and one runs again' (Wait-Until { @(Get-App).Count -eq 1 -and @(Get-App)[0].ProcessId -ne $first } 60) (Format-Processes (Get-App))
+    Test-Running 'after the app''s update' $since
+    Test-Line 'after the app''s update'
+
+    # ---- 4. Quit ----------------------------------------------------------------------------------------------------
+    Write-Host '==== 4. Quit'
+    Open-App
+    [void](Invoke-App 'quit_app' '{ confirmed: true }')
+    Check 'Quit leaves nothing running' (Wait-Until { @(Get-Ours).Count -eq 0 } 30) (Format-Processes (Get-Ours))
+    Check 'the pipe and the port are gone' (@(Get-Pipes).Count -eq 0 -and (Get-Status 'GET' '/health') -eq 0)
+    $r = Invoke-Script 'test-voice.ps1' @('-NoPlay', '-Text', 'After Quit.')
+    Start-Sleep -Seconds 10   # (what a line starts is up by then)
+    Check 'a line after it starts nothing' ($r.Code -ne 0 -and @(Get-Ours).Count -eq 0) "exit $($r.Code); $(Format-Processes (Get-Ours))"
+    $since = Get-Date
+    Start-Process -FilePath $appExe
+    Test-Running 'opened again after Quit' $since
+    Test-Line 'opened again after Quit'
+
+    # ---- 5. The uninstall, with everything running --------------------------------------------------------------------
+    Write-Host '==== 5. The uninstall'
+    $r = Invoke-Exe $appExe @('--uninstall', '--yes')
+    Write-Host $r.Said
+    Check 'it ends well' ($r.Code -eq 0) "exit $($r.Code)"
+    Check 'nothing runs' (Wait-Until { @(Get-Ours).Count -eq 0 } 20) (Format-Processes (Get-Ours))
+    $left = @()
+    foreach ($path in $home1, (Join-Path $data 'update'), (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) $StartMenuFolderName),
+             (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Test Kafka Voice.lnk'), (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Kafka Doctor.lnk'),
+             $SettingsKey, "HKLM:\SOFTWARE\Classes\CLSID\$Clsid", "$VoicesTokens\$(Get-TokenKeyName -VoiceName $voice)") { if (Test-Path -LiteralPath $path) { $left += $path } }
+    $left += @(Get-ScheduledTask -TaskName 'KafkaTTS*' -ErrorAction SilentlyContinue | ForEach-Object { "task $($_.TaskName)" })
+    $left += @(Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\TrustedPublisher | Where-Object { $_.Subject -eq $CertSubject } | ForEach-Object { "certificate $($_.Thumbprint)" })
+    if (@(Get-Pipes).Count) { $left += 'the pipe' }
+    Check 'nothing is left: files, shortcuts, tasks, registry, voice, certificate, pipe' ($left.Count -eq 0) ($left -join ', ')
+} catch {
+    Write-Host "FAIL  stopped: $_" -ForegroundColor Red
+    Write-Host $_.ScriptStackTrace
+    $failed++
+} finally {
+    if ($failed) { foreach ($f in 'app.log', 'server.log', 'bridge.log') { Show-Log (Join-Path $logs $f) } }
+    if ($mock) { try { Stop-Process -Id $mock.Id -Force -ErrorAction Stop } catch { } }
+    foreach ($n in $hooks.Keys) { Remove-Item "Env:$n" -ErrorAction SilentlyContinue; [Environment]::SetEnvironmentVariable($n, $null, 'User') }
+    foreach ($n in $saved.Keys) {
+        if ($null -ne $saved[$n]) { Set-ItemProperty -LiteralPath $hkcu -Name $n -Value $saved[$n] } else { Remove-ItemProperty -LiteralPath $hkcu -Name $n -ErrorAction SilentlyContinue }
+    }
+    Remove-Leftovers
+}
+if ($failed) { Write-Host "$failed check(s) failed" -ForegroundColor Red; exit 1 }
+Write-Host 'all checks passed with the three switches on'
+exit 0

@@ -163,9 +163,9 @@ pub fn clean_id(raw: &str) -> Option<String> {
 // it lists, in its order, with its own name, badge, tagline and sizes. A model the server adds shows up with no
 // change here.
 
-// ---- Only the voices True Kafka TTS ships, for now (owner, 2026-12-15, Alpha 0.13.1) ----------------------------
+// ---- Only the voices Koaxia TTS ships, for now (owner, 2026-12-15, Alpha 0.13.1) --------------------------------
 
-/// The voice models the tab lets the player use for now, by id and repo: the ones True Kafka TTS ships (owner:
+/// The voice models the tab lets the player use for now, by id and repo: the ones Koaxia TTS ships (owner:
 /// "qwen 1.7b and 0.6 should not be greyed out as these are what we ship"; "Allow LuxTTS too"): Qwen3-TTS 1.7B,
 /// which the kit carries (`MODEL_REPO` in `tools/kit.py`), Qwen3-TTS 0.6B and LuxTTS, whose Download, Use and
 /// Remove all work. Engines added by hand are allowed as well. Any other model stays in view with its Download or
@@ -483,7 +483,10 @@ pub fn model_switched(answer: &Answer) -> ModelAction {
         return ModelAction {
             ok: false,
             panel: None,
-            note: Some(Line::new("TTS server offline - click Start above first", Tone::Bad)),
+            note: Some(Line::new(
+                "TTS server offline - click Start at the bottom left first",
+                Tone::Bad,
+            )),
         };
     }
     if answer.ok() {
@@ -498,7 +501,7 @@ pub fn model_switched(answer: &Answer) -> ModelAction {
         panel,
         note: Some(Line::new(
             format!(
-                "Could not switch: {}. Try again in a moment; if it keeps failing, press Restart above.",
+                "Could not switch: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left.",
                 answer.error_text()
             ),
             Tone::Bad,
@@ -516,7 +519,10 @@ pub fn model_removed(answer: &Answer) -> ModelAction {
         return ModelAction {
             ok: false,
             panel: None,
-            note: Some(Line::new("TTS server offline - click Start above first", Tone::Bad)),
+            note: Some(Line::new(
+                "TTS server offline - click Start at the bottom left first",
+                Tone::Bad,
+            )),
         };
     }
     if answer.ok() {
@@ -706,9 +712,6 @@ pub fn voice_settings_offline() -> VoiceSettingsView {
     }
 }
 
-/// The hint under the stability chips before anything was set.
-pub const STABILITY_HINT: &str = "Qwen3-TTS models only. A change reloads the voice; Piper speaks until it is back.";
-
 /// A stability or idle change came back.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SettingsChange {
@@ -740,11 +743,14 @@ pub fn stability_set(answer: &Answer, previous: Option<&Value>) -> SettingsChang
         return SettingsChange { ok: true, view, line };
     }
     let line = if !answer.answered() {
-        Line::new("The TTS server did not answer. Click Start above first.", Tone::Bad)
+        Line::new(
+            "The TTS server did not answer. Click Start at the bottom left first.",
+            Tone::Bad,
+        )
     } else {
         Line::new(
             format!(
-                "Not saved: {}. Try again in a moment; if it keeps failing, press Restart above.",
+                "Not saved: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left.",
                 answer.error_text()
             ),
             Tone::Bad,
@@ -796,7 +802,7 @@ pub fn vram_freed(answer: &Answer) -> Line {
     } else {
         Line::new(
             format!(
-                "Could not free VRAM: {}. Try again in a moment; if it keeps failing, press Restart above.",
+                "Could not free VRAM: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left.",
                 answer.error_text()
             ),
             Tone::Bad,
@@ -1133,7 +1139,7 @@ impl HfSearch {
         let (failed, failed_tip) = if !answer.answered() {
             (
                 Line::new(
-                    "The TTS server did not answer. Click Start above first, then search again.",
+                    "The TTS server did not answer. Click Start at the bottom left first, then search again.",
                     Tone::Bad,
                 ),
                 String::new(),
@@ -1210,7 +1216,10 @@ impl HfSearch {
                 Tone::Warn,
             )
         } else if !answer.answered() {
-            Line::new("The TTS server did not answer. Click Start above first.", Tone::Bad)
+            Line::new(
+                "The TTS server did not answer. Click Start at the bottom left first.",
+                Tone::Bad,
+            )
         } else {
             Line::new(format!("Download failed: {}", answer.error_text()), Tone::Bad)
         };
@@ -1333,11 +1342,14 @@ pub fn hf_used(answer: &Answer) -> Line {
             Line::new("Switching models. Piper speaks while the new one loads.", Tone::Ok)
         }
     } else if !answer.answered() {
-        Line::new("The TTS server did not answer. Click Start above first.", Tone::Bad)
+        Line::new(
+            "The TTS server did not answer. Click Start at the bottom left first.",
+            Tone::Bad,
+        )
     } else {
         Line::new(
             format!(
-                "Could not switch: {}. Try again in a moment; if it keeps failing, press Restart above.",
+                "Could not switch: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left.",
                 answer.error_text()
             ),
             Tone::Bad,

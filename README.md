@@ -24,7 +24,7 @@ Hear her first: [a dungeon run](outputs/kafka_voice_lines/Kafka_03_dungeon_run.w
 
 1. Install the addon from [CurseForge](https://www.curseforge.com/wow/addons/spoken-players-chat-tts). If you also want its [Voicepack](https://spokenplayers.sahnet.ee), with voices for the other races, install that now too. If you install or update the Voicepack later, install Koaxia TTS again afterwards, because the Voicepack puts its own Kafka voice back.
 2. Close World of Warcraft.
-3. Click Start, type **Windows PowerShell** and press Enter (not *PowerShell 7*, if you have it). Paste this line and press Enter:
+3. Click Start, type **PowerShell** and press Enter. Paste this line and press Enter:
 
    ```powershell
    irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex
@@ -101,7 +101,7 @@ Koaxia TTS was called **True Kafka TTS** up to Alpha 0.13.3. An update from ther
 
 ## Uninstall
 
-Close WoW, open `C:\Program Files\Koaxia TTS` and double-click **Uninstall.cmd**. (Koaxia TTS is not in Windows' own list of apps.) It removes the app, its icons, the voice, the model that came with the kit, both scheduled tasks and the certificate, and puts the Voicepack's own Kafka back if you had it. If she is not back, an earlier kit had lost her (0.12.3 to 0.13.4 could): run the Voicepack's setup again. The rest of that folder goes too, so copy out first what you want to keep: your `server\lexicon.txt`, voice engines you added by hand (`server\engines`), and clips (`refs`) and models (`models`) of your own.
+Close WoW, open `C:\Program Files\Koaxia TTS` and double-click **Uninstall.cmd**. (Koaxia TTS is not in Windows' own list of apps.) It removes the app, its icons, the voice, the model that came with the kit, both scheduled tasks and the certificate, and puts the Voicepack's own Kafka back if you had it. If she is not back, an earlier kit had lost her (0.12.3 to 0.13.4 could): run the Voicepack's setup again. What is your own in that folder stays there, and the uninstall names it: changes to `server\lexicon.txt`, voice engines you added by hand (`server\engines`), and clips (`refs`) and models (`models`) of your own. With nothing of yours in it, the folder goes too.
 
 Two folders stay, and you can delete them:
 

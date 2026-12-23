@@ -84,7 +84,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
-. (Join-Path $PSScriptRoot 'common.ps1')
+. "$PSScriptRoot\common.ps1"   # (no command is looked up before Protect-InstallerEnvironment)
 
 Assert-Admin
 Protect-InstallerEnvironment
@@ -256,6 +256,7 @@ if ($interactiveInstall) {
 $moveFrom = @(Get-EarlierKitFolders $InstallDir | Where-Object {
     -not ($Kit -ieq $_ -or $Kit.StartsWith("$_\", 'OrdinalIgnoreCase') -or $_.StartsWith("$Kit\", 'OrdinalIgnoreCase')) })
 foreach ($earlier in $moveFrom) { Write-Host "  earlier install: $earlier (it moves into $InstallDir)" -ForegroundColor Gray }
+$theirPython = Test-TheirPython $InstallDir   # (asked while the environment that says so is still there)
 # The small update keeps the Python environment that is there, also when it is started by hand: it has none to replace it,
 # and packages from the internet, which nothing here could check, are not run as administrator (a checkout of the repository
 # still gets them that way). When that environment cannot be kept, or others than administrators could change it, the install
@@ -352,7 +353,7 @@ foreach ($earlier in $moveFrom) {
 # anything, and this makes sure of it before anything new goes in
 [void](Protect-InstallFolder $InstallDir)
 New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'server') | Out-Null
-# What Voice Studio and the tray show as the installed version (Alpha 0.x.y): this kit's, or none
+# What the app shows as the installed version (Alpha 0.x.y): this kit's, or none
 if (Test-Path -LiteralPath $versionFile) { Copy-Item -LiteralPath $versionFile (Join-Path $InstallDir 'kit-version.txt') -Force }
 else { Remove-Item -LiteralPath (Join-Path $InstallDir 'kit-version.txt') -Force -ErrorAction SilentlyContinue }
 $dllTarget = Join-Path $InstallDir 'kafka_sapi.dll'
@@ -396,7 +397,7 @@ $piperVoice = Join-Path $InstallDir 'piper\en_US-kafka-medium.onnx'
 $kitPiper = Join-Path $Kit 'piper'
 if (Test-Path -LiteralPath (Join-Path $kitPiper 'en_US-kafka-medium.onnx')) {
     New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'piper') | Out-Null
-    Get-ChildItem -LiteralPath $kitPiper -Filter 'en_US-kafka-medium.onnx*' -File | Copy-Item -Destination (Join-Path $InstallDir 'piper') -Force
+    foreach ($file in @(Get-ChildItem -LiteralPath $kitPiper -Filter 'en_US-kafka-medium.onnx*' -File)) { Copy-VoiceFile $file.FullName $InstallDir "piper\$($file.Name)" }
 } elseif (Test-Path -LiteralPath $piperVoice) {
     Write-Host "  keeping existing Piper voice ($piperVoice)"
 } else {
@@ -407,19 +408,18 @@ if ($clone) {
     $refsDir = Join-Path $InstallDir 'refs'
     New-Item -ItemType Directory -Force -Path $refsDir | Out-Null
     $refAudioTarget = Join-Path $refsDir (Split-Path $RefAudio -Leaf)
-    if ($RefAudio -ne $refAudioTarget) { Copy-Item -LiteralPath $RefAudio -Destination $refAudioTarget -Force }
+    Copy-VoiceFile $RefAudio $InstallDir "refs\$(Split-Path $RefAudio -Leaf)"
     $RefAudio = $refAudioTarget
     if ($RefText) {
         $refTextTarget = Join-Path $refsDir (Split-Path $RefText -Leaf)
-        if ($RefText -ne $refTextTarget) { Copy-Item -LiteralPath $RefText -Destination $refTextTarget -Force }
+        Copy-VoiceFile $RefText $InstallDir "refs\$(Split-Path $RefText -Leaf)"
         $RefText = $refTextTarget
     }
     # LuxTTS clones from the kit's 4.75 s clip beside the 9.5 s one (kafkatts/luxtts.py short_reference).
     $kitRefs = Join-Path $Kit 'refs'
     foreach ($name in @('kafka_ref_short.wav', 'kafka_ref_short.txt')) {
         $src = Join-Path $kitRefs $name
-        $dst = Join-Path $refsDir $name
-        if ((Test-Path -LiteralPath $src) -and ($src -ne $dst)) { Copy-Item -LiteralPath $src -Destination $dst -Force }
+        if (Test-Path -LiteralPath $src) { Copy-VoiceFile $src $InstallDir "refs\$name" }
     }
 }
 Write-Host "  bridge: $dll -> $dllTarget"
@@ -453,6 +453,7 @@ if (-not $SkipPython -or -not (Test-Path -LiteralPath $venvPython)) {
     if (-not $Python -and (Test-Path -LiteralPath $kitPython)) {
         $privatePython = Join-Path $InstallDir 'python'
         Write-Host "  copying the kit's Python to $privatePython"
+        if ($theirPython -and (Test-Path -LiteralPath $privatePython)) { Move-Aside $privatePython $InstallDir "it may be another program's, and this kit brings a Python by that name" }
         Remove-KitTree $privatePython
         Copy-Item -LiteralPath (Join-Path $Kit 'python') -Destination $privatePython -Recurse -Force
         Set-AdminOwner $privatePython
@@ -533,7 +534,7 @@ if ($probeCode -ne 0) {
     if (($probeOut -join "`n") -match 'no kernel image|not compatible with the current PyTorch|cuda capability') {
         throw "this graphics card is too old for the voice's PyTorch: it needs an NVIDIA RTX 20-series / GTX 16-series or newer"
     }
-    throw "PyTorch does not load (the red lines above say why). Run Install Kafka again; if it stops here again, send a photo of this window."
+    throw "PyTorch does not load (the red lines above say why). Run Install Kafka again; if it stops here again, attach a photo of this window to a new issue: $ProjectGitHub/issues"
 }
 $gpu = @($probeOut | Where-Object { $_ -match ' \| ' } | Select-Object -Last 1)[0]
 if ($gpu -match '\| none$') {
@@ -552,6 +553,10 @@ if ($isRepoId) {
         if ((-not (Test-Checkpoint -Folder $modelDir -Speaker $Speaker)) -and ((& $sizes $modelDir) -eq (& $sizes $bundled))) {
             Write-Step "The voice model is already installed"
         } else {
+            # A whole model by the kit's name with other weights in it is the player's
+            if (-not (Test-Checkpoint -Folder $modelDir -Speaker $Speaker) -and -not (Test-KitContent $InstallDir "models\$(Split-Path $modelDir -Leaf)")) {
+                Move-Aside $modelDir $InstallDir "it is not the kit's own, which goes there now"
+            }
             Write-Step "Copying the model that came with the kit (4.5 GB, a few minutes; the window may look still)"
             New-Item -ItemType Directory -Force -Path $modelDir | Out-Null
             Get-ChildItem -LiteralPath $bundled -Force | Copy-Item -Destination $modelDir -Recurse -Force
@@ -616,7 +621,7 @@ $tokenKey = Get-TokenKeyName -VoiceName $VoiceName
 $token = "$VoicesTokens\$tokenKey"
 $backupToken = "$BackupRoot\Tokens\$tokenKey"
 $otherVoice = Save-OtherVoice $tokenKey   # the voicepack's Piper Kafka, before this voice takes its place
-if ($otherVoice) { Write-Host "  kept the previous '$VoiceName' ($otherVoice) as the fallback voice" }
+if ($otherVoice) { Write-Host "  kept the previous '$VoiceName' ($otherVoice) as the backup voice" }
 Confirm-Key "$token\Attributes"
 Set-ItemProperty $token -Name '(default)' -Value $VoiceName
 Set-ItemProperty $token -Name '409' -Value $VoiceName
@@ -628,10 +633,10 @@ Set-ItemProperty $token -Name 'StartCommand' -Value (Get-StartCommand $startCmd)
 $fallback = Find-FallbackToken -BackupToken $backupToken
 if ($fallback) {
     Set-ItemProperty $token -Name 'FallbackToken' -Value $fallback
-    Write-Host "  fallback voice: $fallback"
+    Write-Host "  backup voice (it speaks while the TTS server is off): $fallback"
 } else {
     Remove-ItemProperty $token -Name 'FallbackToken' -ErrorAction SilentlyContinue
-    Write-Warning "no fallback voice found: lines are silent while the server is down"
+    Write-Warning "no backup voice found: lines are silent while the TTS server is off"
 }
 foreach ($pair in @(@('Name', $VoiceName), @('Gender', 'Female'), @('Age', 'Adult'), @('Language', '409'),
                     @('Vendor', 'Spoken Players'))) {
@@ -739,7 +744,7 @@ $problems = @(Show-VoiceChecks (Get-VoiceChecks -TokenKey $tokenKey -WineKey $wi
 if ($problems.Count) {
     $first = $problems[0]
     throw ("The voice is installed but WoW could not use it: $($first.Name): $($first.Detail). " +
-           "Do this: $($first.Fix). If it stops here again, double-click 'Kafka Doctor' on the desktop and send KafkaDoctor.txt.")
+           "Do this: $($first.Fix). If it stops here again, double-click 'Kafka Doctor' on the desktop: it says what to do next.")
 }
 
 $trayState = 'does not start with Windows (it is in the Start menu)'
@@ -793,14 +798,14 @@ Write-Host "  Koaxia TTS: $trayState"
 $serverSays = Get-ServerSays $Port
 switch ("$tested") {
     '0' { Write-Host "  Test: KAFKA spoke the test line through the real Windows voice. Everything works." -ForegroundColor Green }
-    '2' { Write-Host "  Test: her Piper backup voice spoke; her real voice was not ready within 10 minutes (the TTS server: $serverSays). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Yellow }
-    '3' { Write-Host "  Test: the Windows backup voice spoke, not Kafka: $(if ($serverSays) { "the TTS server had no voice ready in time ($serverSays)" } else { 'the TTS server is not running' }). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Red }
+    '2' { Write-Host "  Test: her Piper voice spoke; her real voice was not ready within 10 minutes (the TTS server: $serverSays). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Yellow }
+    '3' { Write-Host "  Test: the backup voice spoke, not Kafka: $(if ($serverSays) { "the TTS server had no voice ready in time ($serverSays)" } else { 'the TTS server is not running' }). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Red }
     '' { Write-Host "  Test: the voice test did not run as $User. Double-click 'Test Kafka Voice' on the desktop to hear her." -ForegroundColor Yellow }
     default { Write-Host "  Test: Kafka did not speak the test line. 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Red }
 }
 Write-Host ''
 Write-Host "  In WoW: start the game AFTER this install (it reads the voice list when it starts), type /sp and pick '$VoiceName'."
-Write-Host "  Koaxia TTS lives in the tray: its icon turns green when Kafka is ready; click it to open the app, right-click for Test voice, Kafka Doctor or Quit."
+Write-Host "  Koaxia TTS lives by the clock: its icon has no dot when Kafka is ready. Click it to open the app, right-click for Test voice, Kafka Doctor or Quit."
 Write-Host "  Logs: %LOCALAPPDATA%\KafkaTTS (server.log, qwen.log, bridge.log, app.log)"
 Write-Host "  Pronunciations: $lexicon (applies on the next line, no restart)"
 $enginesNote = Get-AddedEnginesNote $InstallDir
@@ -809,7 +814,7 @@ $lostVoice = Get-LostVoiceNote $tokenKey
 if ($lostVoice) { Write-Host "  Backup voice: $lostVoice" -ForegroundColor Yellow }   # and these
 $leftNote = Get-EarlierLeftNote
 if ($leftNote) { Write-Host "  Earlier folder: $leftNote" -ForegroundColor Yellow }
-$asideNote = Get-MovedAsideNote
+$asideNote = Get-MovedAsideNote $InstallDir
 if ($asideNote) { Write-Host "  Set aside: $asideNote" -ForegroundColor Yellow }
 if ($studioWasOpen) {
     Write-Host '  Opening Koaxia TTS again (it was open when the update started).'

@@ -161,9 +161,16 @@ pub fn stop_servers(wait: Duration) -> usize {
     }
 }
 
+/// The process ids of the WoWs that run now.
+pub fn wow_processes() -> Vec<u32> {
+    let mut running = list();
+    running.retain(|p| wow::is_wow_exe(&p.name));
+    running.into_iter().map(|p| p.pid).collect()
+}
+
 /// Whether WoW runs (`Test-WowRunning`).
 pub fn wow_running() -> bool {
-    list().iter().any(|p| wow::is_wow_exe(&p.name))
+    !wow_processes().is_empty()
 }
 
 #[cfg(test)]
@@ -194,6 +201,7 @@ mod tests {
         // This test's own process is never WoW.
         let me = list().into_iter().find(|p| p.pid == std::process::id()).unwrap();
         assert!(!wow::is_wow_exe(&me.name));
+        assert!(!wow_processes().contains(&me.pid));
         assert!(command_line(std::process::id()).is_some());
     }
 }

@@ -12,8 +12,7 @@
   nothing), curl and tar, the venv, pip and its installs, the PyTorch probe (on a stand-in torch), signing, the tasks,
   the registry, the voice test's task.
 
-  The kits are small stand-ins with a real kit's folders (tools/kit.py cuts them into parts): the runner's Python, wheels
-  of a few bytes under the names and versions the kit pins, pip's own wheel, a server that only answers /health.
+  The kits are small stand-ins (kit_stand_in.ps1), cut into parts by tools/kit.py as the real ones are.
   Exits 1 on any failure.
 
 .EXAMPLE
@@ -64,28 +63,7 @@ $model = 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base'
 $mock = $null
 
 # ---- Helpers --------------------------------------------------------------------------------------------------------
-function Invoke-Native([scriptblock]$Command) {
-    $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    try { return @(& $Command 2>&1 | ForEach-Object { "$_" }) } finally { $ErrorActionPreference = $saved }
-}
-function Write-Stub([string]$Path, [string]$Text) {
-    New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
-    [IO.File]::WriteAllText($Path, $Text)
-}
-function Write-Random([string]$Path, [int]$Seed, [int]$Bytes = 65536) {
-    $b = New-Object byte[] $Bytes
-    (New-Object Random $Seed).NextBytes($b)
-    New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
-    [IO.File]::WriteAllBytes($Path, $b)
-}
-function Wait-Until([scriptblock]$Condition, [int]$Seconds) {
-    $until = (Get-Date).AddSeconds($Seconds)
-    while (-not (& $Condition) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 500 }
-    return [bool](& $Condition)
-}
-function Get-Exe([string]$Mode) {
-    @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { ($AppImageNames -contains "$($_.Name)") -and "$($_.CommandLine)" -match $Mode })
-}
+. (Join-Path $PSScriptRoot 'kit_stand_in.ps1')
 function Get-App { @(Get-Exe '' | Where-Object { "$($_.CommandLine)" -notmatch '--(server|speak|install|update|uninstall)' }) }
 function Stop-Ours {
     foreach ($p in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
@@ -95,15 +73,6 @@ function Stop-Ours {
     }
     Start-Sleep -Milliseconds 500
 }
-function Remove-Folder([string]$Path) {
-    if (Test-Path -LiteralPath $Path) {
-        & cmd.exe /d /c "rmdir /s /q `"$Path`"" 2>&1 | Out-Null
-        if (Test-Path -LiteralPath $Path) {   # a folder this test locked
-            & (Join-Path $env:SystemRoot 'System32\icacls.exe') $Path /reset /T /C /L /Q 2>&1 | Out-Null
-            & cmd.exe /d /c "rmdir /s /q `"$Path`"" 2>&1 | Out-Null
-        }
-    }
-}
 function Remove-Leftovers {
     Stop-Ours
     foreach ($t in $TaskName, $TrayTaskName, 'KafkaTTS Voice Test') { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue }
@@ -112,132 +81,12 @@ function Remove-Leftovers {
     foreach ($d in $home1, $root, $games, $updates) { Remove-Folder $d }
     Remove-Item -LiteralPath $SettingsKey -Recurse -Force -ErrorAction SilentlyContinue
 }
-# Runs an exe and waits for it: its exit code and output
-function Invoke-Exe([string]$Exe, [string[]]$Arguments, [int]$Seconds = 900) {
-    $out = Join-Path $root 'out.txt'; $err = Join-Path $root 'err.txt'
-    $quoted = $Arguments | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }
-    $p = Start-Process -FilePath $Exe -ArgumentList $quoted -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
-    $null = $p.Handle
-    if (-not $p.WaitForExit($Seconds * 1000)) { Stop-Process -Id $p.Id -Force; Write-Host "  $($Arguments[0]) did not end within $Seconds s" }
-    $text = @(Get-Content -LiteralPath $out, $err -ErrorAction SilentlyContinue) -join "`n"
-    return @{ Code = $p.ExitCode; Said = ($text -replace "$([char]27)\[[0-9;]*m", '') }
-}
-function Show-Log([string]$Path = $log) {
-    Write-Host "  ---- $Path ----"
-    Get-Content -LiteralPath $Path -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  | $_" }
-}
-function Get-Log { return (@(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue) -join "`n") }
 function Get-Version { return "$(Get-Content -LiteralPath (Join-Path $home1 'kit-version.txt') -ErrorAction SilentlyContinue | Select-Object -First 1)" }
-function Get-Installed([string]$Dir, [string]$Package) {
-    return @(Get-ChildItem -LiteralPath (Join-Path $Dir 'venv\Lib\site-packages') -Directory -Filter "$($Package -replace '-', '_')-*.dist-info" -ErrorAction SilentlyContinue | ForEach-Object { ($_.Name -replace '\.dist-info$', '') -replace '^[^-]+-', '' }) -join ','
-}
-function Get-Requests { return @(Get-Content -LiteralPath $requests -ErrorAction SilentlyContinue) }
 function Get-PartRequests { return @(Get-Requests | Where-Object { $_ -match '\.zip\.0' }) }
 # What the updater has unpacked
 function Get-Kits { return @(Get-ChildItem -LiteralPath (Join-Path $updates 'kit') -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) }
-function Reset-Requests { Set-Content -LiteralPath $requests -Value $null }
 function Get-VoiceText([string]$Key) { return "$(Get-RegValue $Key 'CLSID') $(Get-RegValue $Key 'ModelPath') $(Get-RegValue "$Key\Attributes" 'Vendor')" }
 function Test-VoiceKept { return ((Get-RegValue $token 'CLSID') -eq $Clsid -and (Get-VoiceText $keptVoice) -eq $voicepack -and (Get-RegValue $token 'FallbackToken') -eq ($keptVoice -replace '^HKLM:\\', 'HKEY_LOCAL_MACHINE\')) }
-function Set-Faults([string]$Json = '{}') { [IO.File]::WriteAllText((Join-Path $releases 'faults.json'), $Json) }
-
-# ---- The stand-in kits ----------------------------------------------------------------------------------------------
-# A wheel of a few bytes: <name>-<version>-py3-none-any.whl with one module that says its version
-function New-Wheel([string]$Folder, [string]$Name, [string]$Version, [string]$Module, [string]$Code) {
-    & $Python (Join-Path $root 'wheel.py') $Folder $Name $Version $Module $Code
-    if ($LASTEXITCODE -ne 0) { throw "no wheel for $Name" }
-}
-$wheelMaker = @'
-import base64, hashlib, sys, zipfile
-from pathlib import Path
-folder, name, version, module, code = sys.argv[1:]
-dist = name.replace("-", "_")
-files = {f"{module}.py": code.replace("\\n", "\n"),
-         f"{dist}-{version}.dist-info/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n",
-         f"{dist}-{version}.dist-info/WHEEL": "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n"}
-record = "".join(f"{p},sha256={base64.urlsafe_b64encode(hashlib.sha256(t.encode()).digest()).rstrip(b'=').decode()},{len(t.encode())}\n" for p, t in files.items())
-files[f"{dist}-{version}.dist-info/RECORD"] = record + f"{dist}-{version}.dist-info/RECORD,,\n"
-Path(folder).mkdir(parents=True, exist_ok=True)
-with zipfile.ZipFile(Path(folder) / f"{dist}-{version}-py3-none-any.whl", "w") as z:
-    for p, t in files.items():
-        z.writestr(p, t)
-'@
-# The PyTorch the probe asks: one card that can count
-$torch = 'class T:\n    def __mul__(self, n): return self\n    def sum(self): return 16.0\nclass cuda:\n    is_available = staticmethod(lambda: True)\n    get_device_name = staticmethod(lambda i: \"Stand-in RTX\")\ndef ones(n, device=None): return T()\n__version__ = \"2.9.1+cu128\"'
-# A server that only says it is ready
-$server = @'
-import json, sys
-from http.server import BaseHTTPRequestHandler, HTTPServer
-port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else 41729
-class H(BaseHTTPRequestHandler):
-    def log_message(self, *a): pass
-    def do_GET(self):
-        body = json.dumps({"state": "ready", "speed": 2.5, "backend": "stand-in", "python": sys.version}).encode()
-        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
-HTTPServer(("127.0.0.1", port), H).serve_forever()
-'@
-# What every kit has, full or fast: the program without the big things
-function New-Code([string]$Kit, [string]$Version) {
-    New-Item -ItemType Directory -Force -Path (Join-Path $Kit 'app'), (Join-Path $Kit 'install'), (Join-Path $Kit 'bridge\dist'), (Join-Path $Kit 'server\kafkatts'), (Join-Path $Kit 'refs') | Out-Null
-    Write-Stub (Join-Path $Kit 'kit-version.txt') "kit-$Version (update test)`n"
-    Copy-Item -LiteralPath $StepExe (Join-Path $Kit "app\$exeName")
-    Copy-Item -LiteralPath $BridgeDll (Join-Path $Kit 'bridge\dist\kafka_sapi.dll')
-    Set-Content -LiteralPath (Join-Path $Kit 'bridge\dist\kafka_sapi.dll.sha256') -Value "$((Get-FileHash -LiteralPath $BridgeDll -Algorithm SHA256).Hash.ToLower())  kafka_sapi.dll"
-    Write-Stub (Join-Path $Kit 'server\kafka_server.py') $server
-    Write-Stub (Join-Path $Kit 'server\kafkatts\__init__.py') "# the kit stand-in $Version"
-    foreach ($f in 'requirements.txt', 'requirements-fast.txt', 'lexicon.txt') { Copy-Item -LiteralPath (Join-Path $repo "server\$f") (Join-Path $Kit "server\$f") }
-    Copy-Item -LiteralPath (Join-Path $repo 'server\engines') (Join-Path $Kit 'server\engines') -Recurse
-    foreach ($f in 'install.ps1', 'common.ps1', 'uninstall.ps1', 'test-voice.ps1', 'simulate-wow.ps1', 'Test Kafka Voice.cmd', 'doctor.ps1', 'Kafka Doctor.cmd',
-                   'Uninstall.cmd', 'kafka_tray.py', 'tray-helper.ps1', 'helper-ui.ps1', 'tutorial.html') {
-        Copy-Item -LiteralPath (Join-Path $install $f) (Join-Path $Kit "install\$f")
-    }
-    Write-Random (Join-Path $Kit 'refs\kafka_ref_clean.wav') 5
-    Write-Stub (Join-Path $Kit 'refs\kafka_ref_clean.txt') 'Everything is easier with a script.'
-}
-# A full kit: the code, the runner's Python, wheels at the pinned versions with their lock, Piper and the voice model
-function New-FullKit([string]$Kit, [string]$Version, [hashtable]$Change = @{}, [string]$Without = '') {
-    New-Code $Kit $Version
-    [void](Invoke-Native { & (Join-Path $env:SystemRoot 'System32\robocopy.exe') $script:pyBase (Join-Path $Kit 'python') /E /XD site-packages test tests __pycache__ Doc tcl /NFL /NDL /NJH /NJS /NP })
-    $wheels = Join-Path $Kit 'wheels'
-    New-Item -ItemType Directory -Force -Path $wheels | Out-Null
-    Copy-Item -Path (Join-Path $root 'pip\*.whl') $wheels
-    $lock = @()
-    foreach ($name in $pins.Keys) {
-        $v = if ($Change[$name]) { $Change[$name] } else { $pins[$name] }
-        New-Wheel $wheels $name $v ($name -replace '-', '_') $(if ($name -eq 'torch') { $torch } else { "v = '$v'" })
-        $lock += "$name==$v"
-    }
-    [IO.File]::WriteAllLines((Join-Path $wheels 'requirements-lock.txt'), [string[]]$lock)
-    if ($Without) { Move-Item -LiteralPath (Join-Path $wheels $Without) (Join-Path $root $Without) }
-    Write-Random (Join-Path $Kit 'piper\en_US-kafka-medium.onnx') 7
-    Write-Stub (Join-Path $Kit 'piper\en_US-kafka-medium.onnx.json') '{}'
-    Write-Stub (Join-Path $Kit "$model\config.json") '{"tts_model_type": "base"}'
-    Write-Stub (Join-Path $Kit "$model\speech_tokenizer\config.json") '{}'
-    Write-Random (Join-Path $Kit "$model\model.safetensors") 9 1000000
-    $files = Get-ChildItem -LiteralPath $Kit -Recurse -File | ForEach-Object { "$($_.Length) $($_.FullName.Substring($Kit.Length + 1).Replace('\', '/'))" }
-    [IO.File]::WriteAllLines((Join-Path $Kit 'kit-manifest.txt'), [string[]]$files)
-}
-function Compress-Kit([string]$Folder, [string]$Zip) {
-    & $Python -c "import shutil, sys, os; shutil.make_archive(sys.argv[2][:-4], 'zip', os.path.dirname(sys.argv[1]), os.path.basename(sys.argv[1]))" $Folder $Zip
-    if ($LASTEXITCODE -ne 0) { throw "no archive of $Folder" }
-}
-# A release: the full kit in parts with kit.json, and the fast update with its checksum, as kit.yml makes them
-function New-Release([string]$Version, [hashtable]$Change = @{}, [string]$Without = '') {
-    $out = Join-Path $releases "kit-$Version"
-    $src = Join-Path $root "src-$Version"
-    $full = Join-Path $src "KafkaTTS_$Version"
-    New-FullKit $full $Version $Change $Without
-    $zip = Join-Path $root "KafkaTTS_$Version.zip"
-    Compress-Kit $full $zip
-    & $Python (Join-Path $repo 'tools\kit.py') split $zip --out $out --part-bytes 12000000 --version $Version | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'kit.py split failed' }
-    $fast = Join-Path $src 'KafkaTTS_update'
-    New-Code $fast $Version
-    Compress-Kit $fast (Join-Path $out 'KafkaTTS_update.zip')
-    $hash = (Get-FileHash -LiteralPath (Join-Path $out 'KafkaTTS_update.zip') -Algorithm SHA256).Hash.ToLower()
-    [IO.File]::WriteAllText((Join-Path $out 'KafkaTTS_update.zip.sha256'), "$hash  KafkaTTS_update.zip`n")
-    Remove-Folder $src
-    Remove-Item -LiteralPath $zip -Force
-}
 # Download update, as the app does it: the installed exe starts itself as administrator with --update, waits, and says why
 # it stopped. Then waits for the kit's installer (not for one whose window was open before).
 function Update-FromApp([string]$Dir = $home1, [int]$Seconds = 900, [string]$Channel = 'alpha') {
@@ -260,11 +109,7 @@ function Test-AppThere {
 Remove-Leftovers
 New-Item -ItemType Directory -Force -Path $root, $releases | Out-Null
 try {
-    [IO.File]::WriteAllText((Join-Path $root 'wheel.py'), $wheelMaker)
-    $pyBase = ([string](Invoke-Native { & $Python -c 'import sys; print(sys.base_prefix)' } | Select-Object -Last 1)).Trim()
-    # pip at the kit's own version: it is what runs everything after it
-    $pipPin = @(Select-String -Path (Join-Path $repo 'tools\kit-inputs\kit-files.sha256') -Pattern 'wheels/pip-([0-9.]+)-' | ForEach-Object { $_.Matches[0].Groups[1].Value })[0]
-    [void](Invoke-Native { & $Python -m pip download "pip==$pipPin" --no-deps -d (Join-Path $root 'pip') })
+    $pipPin = Initialize-StandIn
     Check "setup: the kit's pip ($pipPin)" (Test-Path (Join-Path $root "pip\pip-$pipPin-py3-none-any.whl"))
     $kit = Join-Path $root 'first\KafkaTTS_v0.99.0'
     New-FullKit $kit 'v0.99.0'
@@ -274,6 +119,7 @@ try {
     Check "the updater's curl reaches GitHub over https, in the environment it is given" ($r.Said -match 'result=(200|403|429)') "exit $($r.Code) $($r.Said)"
     $env:KAFKA_APP_TEST_SKIP_GPU = '1'
     $env:KAFKA_APP_TEST_VOICE_WAIT = '90'
+    $env:KAFKA_APP_TEST_KIT_CONTENT = Get-KitContent $kit   # (the same in every kit here)
     $env:KAFKA_APP_TEST_GITHUB = "http://127.0.0.1:$Port"
     $env:KAFKA_APP_TEST_INSTALL_ARGS = "--yes --no-launch --no-voice-test --port $ServerPort --voice-name $voiceName"
 
@@ -516,7 +362,12 @@ try {
     $r = Invoke-Exe (Join-Path $home1 $exeName) @('--uninstall', '--yes')
     Write-Host $r.Said
     Check 'it ends well' ($r.Code -eq 0) "exit $($r.Code)"
-    Check 'the install folder is gone at once' (-not (Test-Path -LiteralPath $home1))
+    $left = @(Get-ChildItem -LiteralPath $home1 -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($home1.Length + 1) } | Sort-Object)
+    $mine = @('server\engines\mine\__pycache__\mine.cpython-312.pyc', 'server\engines\mine\engine.json', 'server\engines\tone\engine.json', 'server\lexicon.txt' | Sort-Object)
+    $unnamed = @('server\engines', 'server\lexicon.txt' | Where-Object { -not $r.Said.Contains("`n    $_`n") })
+    Check "only the player's voice engines and their edited lexicon stay in the install folder, and are named" (($left -join '|') -eq ($mine -join '|') -and $unnamed.Count -eq 0 -and
+        $r.Said.Contains("$home1 stays, because")) "$($left -join '|') $($unnamed -join ', ')"
+    Remove-Folder $home1
     Check 'tasks, Start menu, voice, certificate and settings are gone' (@(Get-ScheduledTask -TaskName 'KafkaTTS*' -ErrorAction SilentlyContinue).Count -eq 0 -and -not (Test-Path -LiteralPath $programs) -and
         -not (Test-Path -LiteralPath "HKLM:\SOFTWARE\Classes\CLSID\$Clsid") -and -not (Test-Path -LiteralPath $SettingsKey) -and
         @(Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\TrustedPublisher | Where-Object { $_.Subject -eq $CertSubject }).Count -eq 0)
@@ -598,7 +449,8 @@ try {
     Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $custom
     $r = Invoke-Exe (Join-Path $fast "app\$exeName") (@('--install', '--kit', $fast, '--fast-update') + $common)
     Check 'an install over what it kept goes through' ($r.Code -eq 0) "exit $($r.Code) $($r.Said)"
-    Remove-Item -LiteralPath $aside -Recurse -Force   # (the player has looked at it: with it there, the folder would stay)
+    # (the player has taken out what is theirs: with it there, the folder would stay)
+    foreach ($theirs in $SetAsideName, 'server\engines', 'server\lexicon.txt', 'models\Another-Engine--voice') { Remove-Item -LiteralPath (Join-Path $custom $theirs) -Recurse -Force }
     $r = Invoke-Exe (Join-Path $custom $exeName) @('--uninstall', '--yes')
     $around = @(Get-ChildItem -LiteralPath $games -Force)
     Check 'the uninstall takes the folder away at once' ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $custom) -and (Test-Path -LiteralPath $games)) "exit $($r.Code) $($r.Said)"
@@ -609,7 +461,7 @@ try {
     $failed++
 } finally {
     if ($mock) { try { Stop-Process -Id $mock.Id -Force -ErrorAction Stop } catch { } }
-    foreach ($n in 'SKIP_GPU', 'VOICE_WAIT', 'GITHUB', 'INSTALL_ARGS', 'VENV_PINS') { Remove-Item "Env:KAFKA_APP_TEST_$n" -ErrorAction SilentlyContinue }
+    foreach ($n in 'SKIP_GPU', 'VOICE_WAIT', 'KIT_CONTENT', 'GITHUB', 'INSTALL_ARGS', 'VENV_PINS') { Remove-Item "Env:KAFKA_APP_TEST_$n" -ErrorAction SilentlyContinue }
     Remove-Leftovers
     Remove-Item -LiteralPath $token, "HKLM:\SOFTWARE\Classes\CLSID\$otherClsid" -Recurse -Force -ErrorAction SilentlyContinue
     if ($null -ne $savedName) { Set-ItemProperty $hkcu -Name 'PlayerName' -Value $savedName } else { Remove-ItemProperty $hkcu -Name 'PlayerName' -ErrorAction SilentlyContinue }

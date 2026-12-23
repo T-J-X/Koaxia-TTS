@@ -161,12 +161,17 @@ function Start-DownloadHud {
     }
 }
 
-function Remove-KitDir([string]$Dir) {
-    # The kit an earlier run unpacked. KAFKA_KIT_DIR may be a folder the player keeps other things in: a folder by this name
-    # that is not only a kit's is left, and the player told.
-    if (-not (Test-Path -LiteralPath $Dir)) { return }
-    $others = @(Get-ChildItem -LiteralPath $Dir -Force -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer -or $_.Name -notlike 'KafkaTTS*' })
+function Assert-KitDir([string]$Dir) {
+    # The folder a kit is unpacked in. KAFKA_KIT_DIR may be a folder the player keeps other things in: one by this name that is
+    # not only a kit's is left, and the player told, before anything is downloaded.
+    $others = @(Get-ChildItem -LiteralPath $Dir -Force -ErrorAction SilentlyContinue | Where-Object { if ($_.PSIsContainer) { $_.Name -notlike 'KafkaTTS*' } else { $_.Name -notin 'desktop.ini', 'Thumbs.db' } })
     if ($env:KAFKA_KIT_DIR -and $others.Count) { Fail "$Dir has something in it that is not a kit ($($others[0].Name))." "give the download a folder of its own (`$env:KAFKA_KIT_DIR), or move that out. $Again" }
+}
+
+function Remove-KitDir([string]$Dir) {
+    # The kit an earlier run unpacked
+    if (-not (Test-Path -LiteralPath $Dir)) { return }
+    Assert-KitDir $Dir
     Remove-Item -LiteralPath $Dir -Recurse -Force
 }
 
@@ -347,6 +352,7 @@ try {
 
     $downloads = Join-Path $Root "download-$tag"
     $kitDir = Join-Path $Root 'kit'
+    Assert-KitDir $kitDir
     $zip = Join-Path $downloads $zipName
     $unpackedMark = Join-Path $Root "unpacked-$tag.txt"
     $kitFolder = Join-Path $kitDir ($zipName -replace '\.zip$', '')

@@ -2,7 +2,7 @@
 //! Quit, and the server it starts and keeps running. A port of the `APP:BEGIN..APP:END` block of
 //! `install/helper-ui.ps1` and the server functions of `install/common.ps1`.
 //!
-//! True Kafka TTS is one app, like any tray app: X (and Alt+F4) hides the window to the tray; the tray icon
+//! Koaxia TTS is one app, like any tray app: X (and Alt+F4) hides the window to the tray; the tray icon
 //! opens it (click) or its menu (right-click); Quit in that menu ends the app and stops the server it
 //! started (the supervisor with its Piper backup, and the model worker), leaving `app-quit.flag` so that
 //! nothing starts the voice again until the app is opened. Opening the app starts the server when it is not
@@ -29,7 +29,7 @@ use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewWindowBuilder, Window, WindowEvent};
 
-use crate::{rest, tray};
+use crate::{rest, tray, window_watch};
 
 /// The main window's label (`tauri.conf.json`).
 pub const MAIN: &str = "main";
@@ -495,7 +495,7 @@ pub fn setup<R: Runtime>(
             log(&format!("the quit flag could not be removed: {e}"));
         }
         let where_ = if life.minimized_start { " in the tray" } else { "" };
-        log(&format!("True Kafka TTS opened{where_} (pid {})", std::process::id()));
+        log(&format!("Koaxia TTS opened{where_} (pid {})", std::process::id()));
     }
     start_poll(&handle);
     rest::start(&handle);
@@ -530,7 +530,7 @@ fn window_failed<R: Runtime>(app: &AppHandle<R>, e: &WindowError) {
     let text = launch::window_failed_text(stays);
     let app = app.clone();
     let spawned = std::thread::Builder::new().name("window-failed".into()).spawn(move || {
-        sys::warn_box(kafka_app_core::PRODUCT_NAME, &text);
+        warn_box(&text);
         if !stays {
             close_leaving_server(&app, "closing: no window and no tray icon");
         }
@@ -538,6 +538,11 @@ fn window_failed<R: Runtime>(app: &AppHandle<R>, e: &WindowError) {
     if let Err(e) = spawned {
         log(&format!("the window's failure could not be shown: {e}"));
     }
+}
+
+/// A box of its own for what the window cannot say. It waits until the player has read it.
+pub fn warn_box(text: &str) {
+    sys::warn_box(kafka_app_core::PRODUCT_NAME, text);
 }
 
 /// The main window, from its entry in `tauri.conf.json` (`"create": false`).
@@ -552,7 +557,10 @@ fn make_main<R: Runtime>(app: &AppHandle<R>) -> Result<(), WindowError> {
     }
     match config {
         Some(config) => {
-            with_test_args(WebviewWindowBuilder::from_config(app, &config)?).build()?;
+            let window = with_test_args(WebviewWindowBuilder::from_config(app, &config)?);
+            // A runtime that is there but broken can keep it here for ever
+            window_watch::begun(app);
+            window.build().inspect_err(|_| window_watch::over())?;
             // Made after the first answer (started in the tray): the ring of the state now.
             tray::set_window_icon(app);
             Ok(())
@@ -615,6 +623,12 @@ mod test_hooks {
         kafka_app_core::rest::test_release_after(env)
     }
 
+    /// The test's shorter wait for a window whose page says nothing (`KAFKA_APP_TEST_WINDOW_SECS`).
+    pub fn window_wait() -> Option<std::time::Duration> {
+        let seconds = env("KAFKA_APP_TEST_WINDOW_SECS")?.parse().ok()?;
+        Some(std::time::Duration::from_secs(seconds))
+    }
+
     /// A window with the test's WebView2 arguments, when a test gives some.
     pub fn with_test_args<'a, R: Runtime, M: Manager<R>>(
         builder: WebviewWindowBuilder<'a, R, M>,
@@ -640,6 +654,10 @@ mod test_hooks {
     }
 
     pub fn release_after() -> Option<std::time::Duration> {
+        None
+    }
+
+    pub fn window_wait() -> Option<std::time::Duration> {
         None
     }
 
@@ -1203,6 +1221,11 @@ pub fn page_gone<R: Runtime>(app: &AppHandle<R>) {
     app.state::<HostState>().update_check.page_gone();
 }
 
+/// The test's shorter wait for a window that does not come up (`window_watch`).
+pub fn window_wait() -> Option<Duration> {
+    test_hooks::window_wait()
+}
+
 /// How long the window stays in the tray before it is closed (`kafka_app_core::rest`).
 pub fn release_after() -> Duration {
     test_hooks::release_after().unwrap_or(kafka_app_core::rest::RELEASE_AFTER)
@@ -1210,6 +1233,7 @@ pub fn release_after() -> Duration {
 
 /// The page is up (`ui_ready`): what was kept for it is delivered.
 pub fn page_up<R: Runtime>(app: &AppHandle<R>) {
+    window_watch::over();
     if app.state::<HostState>().update_check.page_up() {
         let _ = app.emit_to(MAIN, CHECK_UPDATES_EVENT, ());
     }

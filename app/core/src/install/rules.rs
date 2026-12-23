@@ -759,7 +759,8 @@ pub fn engines_note(kept: &[String], off: &[String], left: &[String]) -> Option<
     (!parts.is_empty()).then(|| parts.join("; "))
 }
 
-/// `Get-EarlierLeftNote`: for the end of the install, where something of the player's is that did not come along.
+/// `Get-EarlierLeftNote`: for the end of the install: the earlier folders that are still there. `None` when there is nothing to
+/// say.
 pub fn earlier_note(folders: &[String]) -> Option<String> {
     let mut named: Vec<&str> = Vec::new();
     for folder in folders {
@@ -767,29 +768,24 @@ pub fn earlier_note(folders: &[String]) -> Option<String> {
             named.push(folder);
         }
     }
-    let has = if named.len() == 1 { "has" } else { "have" };
+    let are = if named.len() == 1 { "is" } else { "are" };
     (!named.is_empty()).then(|| {
         format!(
-            "{} still {has} things of yours that did not move (the log lists them)",
+            "{} {are} still there, with what did not move (the log lists it)",
             named.join(", ")
         )
     })
 }
 
-/// `Get-MovedAsideNote`: the same for what a lock set aside, by its paths.
-pub fn aside_note(aside: &[String]) -> Option<String> {
-    let folder = format!(r"\{}\", ours::SET_ASIDE);
-    let first = aside.first()?;
-    let at = first.find(&folder)? + folder.len() - 1;
-    let names: Vec<String> = aside
-        .iter()
-        .map(|p| p.rsplit('\\').next().unwrap_or_default().to_string())
-        .collect();
-    Some(format!(
-        "{} in {}: not the kit's, and nothing runs it there (the log says why)",
-        ours::join_names(&names, 5),
-        &first[..at]
-    ))
+/// `Get-MovedAsideNote`: the same for what is in the install's `set aside` folder (`names`, by their paths in there), from this
+/// install or one before it: one that stopped has told nobody.
+pub fn aside_note(names: &[String], folder: &str) -> Option<String> {
+    (!names.is_empty()).then(|| {
+        format!(
+            "{} in {folder}: not the kit's, and nothing uses it there. Take out what you need and delete the rest",
+            ours::join_names(names, 5)
+        )
+    })
 }
 
 /// `Get-StartWithWindows`: whether the app starts with Windows, as the player last had it; `None` when no kit is installed.
@@ -811,6 +807,21 @@ pub fn shortcut_names(lnk: &[u8], path: &str, narrow: &[u8]) -> bool {
     [narrow, &wide[..]]
         .iter()
         .any(|text| !text.is_empty() && lnk.windows(text.len()).any(|at| at.eq_ignore_ascii_case(text)))
+}
+
+/// Whether a shortcut's bytes name a program or page of a kit, wherever it is: one that does not is something else of the
+/// player's, whatever it is called.
+pub fn names_a_kit(lnk: &[u8]) -> bool {
+    [
+        "Koaxia TTS.exe",
+        "True Kafka TTS.exe",
+        "true_kafka_tts.exe",
+        "helper-ui.ps1",
+        "kafka_tray.py",
+        "tutorial.html",
+    ]
+    .iter()
+    .any(|name| shortcut_names(lnk, name, name.as_bytes()))
 }
 
 /// Whether an `engine.json` names a file in the folder `from` (`Write-EnginesOldPathNote`): its weights, say, by a full
@@ -1419,23 +1430,20 @@ mod tests {
         let one = [r"D:\Old".to_string(), r"d:\old".into()];
         assert_eq!(
             earlier_note(&one).as_deref(),
-            Some(r"D:\Old still has things of yours that did not move (the log lists them)")
+            Some(r"D:\Old is still there, with what did not move (the log lists it)")
         );
         let two = [r"D:\Old".to_string(), r"E:\Older".into()];
         assert!(
             earlier_note(&two)
                 .unwrap()
-                .starts_with(r"D:\Old, E:\Older still have things")
+                .starts_with(r"D:\Old, E:\Older are still there, ")
         );
-        assert_eq!(aside_note(&[]), None);
-        let aside = [
-            r"D:\K\set aside\My Tool.exe".to_string(),
-            r"D:\K\set aside\server\mine.py".into(),
-        ];
+        assert_eq!(aside_note(&[], r"D:\K\set aside"), None);
+        let aside = ["My Tool.exe".to_string(), r"server\mine.py".into()];
         assert_eq!(
-            aside_note(&aside).as_deref(),
+            aside_note(&aside, r"D:\K\set aside").as_deref(),
             Some(
-                r"My Tool.exe, mine.py in D:\K\set aside: not the kit's, and nothing runs it there (the log says why)"
+                r"My Tool.exe, server\mine.py in D:\K\set aside: not the kit's, and nothing uses it there. Take out what you need and delete the rest"
             )
         );
     }
@@ -1469,6 +1477,9 @@ mod tests {
             narrow
         ));
         assert!(!shortcut_names(&[], path, narrow) && !shortcut_names(&lnk(b"x"), "", b""));
+        // Any kit's, by any name the app or its guide ever had; a shortcut of the player's own only shares its name with one
+        assert!(names_a_kit(&lnk(narrow)) && names_a_kit(&lnk(br"C:\Kafka\TUTORIAL.html")));
+        assert!(!names_a_kit(&lnk(br"C:\My clips\Koaxia TTS")) && !names_a_kit(&[]));
     }
 
     #[test]

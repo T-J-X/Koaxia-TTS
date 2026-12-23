@@ -48,7 +48,7 @@ const APP_INFO = {
 // The registry as the preview has it.
 const registry = { playerName: '', voiceName: 'Spoken Players Kafka', tokenKey: 'SpokenPlayers_kafka' };
 
-// What the footer says in each state (what core's bridge_summary reads from bridge.log).
+// What the footer says in each state (what core's BridgeLog makes of bridge.log).
 const BRIDGE = {
   ready: { wow: 'WoW: voice loaded', last: 'Last: Kafka (21:47)' },
   loading: { wow: 'WoW: voice loaded', last: 'Last: Kafka (21:12)' },
@@ -100,7 +100,7 @@ const WOW_FOUND = {
 
 // The Health tab (C4): the six checks as core's evaluate() words them, passing on a healthy PC; each state
 // breaks some, so every look of a row is in the shots.
-const AGAIN = "run 'Install Kafka' from the kit again: it signs and registers the voice again";
+const AGAIN = 'install Koaxia TTS again (the Setup Guide has the line to paste): it signs and registers the voice again';
 const THUMB = '3F9A1C27B04E58D6A2C19E7F40B35D8C6E21A09B';
 function voiceChecks(broken) {
   const name = registry.voiceName;

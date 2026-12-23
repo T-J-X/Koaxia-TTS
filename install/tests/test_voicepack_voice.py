@@ -65,7 +65,7 @@ def test_uninstall_leaves_a_voice_the_voicepack_has_put_back_itself():
     code = UNINSTALL[UNINSTALL.index("Write-Step 'Removing the voice'"):]
     assert code.index("if ($owner -and -not $ours)") < code.index("Copy-RegistryKey -From $backup -To $token")
     # and reads the kept voice before the settings key it is under goes
-    assert code.index("Copy-RegistryKey -From $backup -To $token") < code.index("Remove-Item $SettingsKey -Recurse")
+    assert code.index("Copy-RegistryKey -From $backup -To $token") < code.index("Remove-Item -LiteralPath $SettingsKey -Recurse")
 
 
 def test_uninstall_never_deletes_through_a_link_in_the_install_folder():

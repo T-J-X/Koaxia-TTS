@@ -167,6 +167,24 @@ def test_python_as_administrator_is_checked_and_isolated():
     assert INSTALL.index("Test-TrustedVenv $keptVenv") < early < INSTALL.index("Remove-EarlierKits -InstallDir")
 
 
+def test_nothing_is_looked_up_before_the_search_paths_are_windows_own():
+    """Protect-InstallerEnvironment comes before the first command that PowerShell has to look for."""
+    for name, src in (("install.ps1", INSTALL), ("installer-ui.ps1", UI), ("uninstall.ps1", UNINSTALL)):
+        start = src[src.index("$ErrorActionPreference = 'Stop'"):src.index("Protect-InstallerEnvironment")]
+        start = re.sub(r"^function .*?^}$", "", start, flags=re.S | re.M)   # (one that is only defined here)
+        lines = {line.strip() for line in start.splitlines() if line.strip()}
+        assert lines <= {"$ErrorActionPreference = 'Stop'", "Set-StrictMode -Version 2", '. "$PSScriptRoot\\common.ps1"', "Assert-Admin", "try {", "if (-not $PreviewOnly) {"}, (name, lines)
+    # common.ps1 itself runs nothing when it is loaded: only values and functions
+    loaded = re.sub(r"^function .*?^}$", "", code(COMMON), flags=re.S | re.M)
+    assert not re.findall(r"^\s*(?:& |\. )?[A-Z][a-z]+-[A-Z]\w+", loaded, re.M)
+    for name in ("Assert-Admin", "Test-Elevated"):
+        assert not re.search(r"\b(?:Get|Set|New|Join|Split|Write|Where|ForEach|Select|Add|Out)-\w+", function(COMMON, name)), name
+    env = function(COMMON, "Protect-InstallerEnvironment")
+    first = env[:env.index("[Environment]::SetEnvironmentVariable($name, $set[$name])")]
+    assert "'PSModulePath' = " in first and "'PATH' = " in first and "'PSModuleAnalysisCachePath' = 'nul'" in first
+    assert not re.search(r"\b(?:Get|Set|New|Join|Split|Write|Where|ForEach|Select)-\w+", first)
+
+
 def test_python_follows_no_pyvenv_cfg_but_its_environments():
     """Python looks for one beside python.exe and one folder up, also with -I, and uses the Python that it names."""
     trusted = function(COMMON, "Test-TrustedPython")
@@ -176,7 +194,7 @@ def test_python_follows_no_pyvenv_cfg_but_its_environments():
     assert "Test-TrustedPython (Join-Path $Venv 'Scripts\\python.exe')" in function(COMMON, "Test-TrustedVenv")
     # one right in the install folder, where no kit puts any, is moved away in every install, once the folder is locked and before any Python
     clean = function(COMMON, "Remove-KitCode")
-    assert "$stray = Join-Path $full 'pyvenv.cfg'" in clean and "$aside = Move-Aside $stray $full" in clean and "$script:MovedAside += $aside" in clean
+    assert "$stray = Join-Path $full 'pyvenv.cfg'" in clean and "if (Test-Path -LiteralPath $stray) { Move-Aside $stray $full " in clean
     first = function(COMMON, "Remove-EarlierKits")
     assert first.index("Move-EarlierKitFolder -From $from") < first.index("Protect-InstallFolder $InstallDir") < first.index("Remove-KitCode $InstallDir")
     assert INSTALL.index("Remove-EarlierKits -InstallDir") < INSTALL.index("Invoke-InstallerPython")

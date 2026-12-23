@@ -17,7 +17,10 @@ pub const TOO_MANY_VOICES: usize = 60;
 /// How many checks there are.
 pub const COUNT: usize = 6;
 
-const AGAIN: &str = "run 'Install Kafka' from the kit again: it signs and registers the voice again";
+/// What repairs an install. Most players never saw the kit's 'Install Kafka' (the one-line installer and Download update
+/// run it themselves), and the part before the colon has to fit a row of the Health tab.
+const AGAIN: &str =
+    "install Koaxia TTS again (the Setup Guide has the line to paste): it signs and registers the voice again";
 
 /// What a check found: `ok`, or a `problem` to fix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
