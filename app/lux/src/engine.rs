@@ -157,10 +157,10 @@ pub fn default_runtime_path() -> Option<PathBuf> {
     beside.is_file().then_some(beside)
 }
 
-/// Loads ONNX Runtime once per process. `None` takes whatever is loaded (or the default library); a later
-/// call naming another library is refused, since a process holds one ONNX Runtime: switching builds, CPU to
-/// DirectML say, takes a restart of the process.
-fn runtime(path: Option<&Path>) -> Result<Environment> {
+/// Loads ONNX Runtime once per process, for every in-process engine (LuxTTS and GPT-SoVITS). `None` takes
+/// whatever is loaded (or the default library); a later call naming another library is refused, since a process
+/// holds one ONNX Runtime: switching builds, CPU to DirectML say, takes a restart of the process.
+pub fn runtime(path: Option<&Path>) -> Result<Environment> {
     let mut rt = RUNTIME.lock().unwrap_or_else(|p| p.into_inner());
     let same_file = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
@@ -231,7 +231,7 @@ fn load_with_its_folder(lib: &Path) -> Result<()> {
 }
 
 /// One named f32 output, or an error naming it (a graph from another export may name its outputs otherwise).
-fn output<'a>(outputs: &'a ort::session::SessionOutputs<'_>, name: &str) -> Result<(&'a [i64], &'a [f32])> {
+pub fn output<'a>(outputs: &'a ort::session::SessionOutputs<'_>, name: &str) -> Result<(&'a [i64], &'a [f32])> {
     let value = outputs
         .get(name)
         .ok_or_else(|| Error::Format(format!("the graph has no output named {name:?}")))?;
@@ -243,7 +243,9 @@ fn rt(e: impl std::fmt::Display) -> Error {
     Error::Runtime(e.to_string())
 }
 
-fn session(env: &Environment, path: &Path, device: Device, threads: usize) -> Result<Session> {
+/// One graph on one device, with the options every engine here uses (all graph optimisations; DirectML's
+/// memory pattern off).
+pub fn session(env: &Environment, path: &Path, device: Device, threads: usize) -> Result<Session> {
     if !path.is_file() {
         return Err(Error::Format(format!("missing {}", path.display())));
     }
@@ -269,7 +271,8 @@ fn session(env: &Environment, path: &Path, device: Device, threads: usize) -> Re
         .map_err(|e| Error::Runtime(format!("{}: {e}", path.display())))
 }
 
-fn candidates(p: Provider) -> &'static [Device] {
+/// The devices to try, in order, for a provider choice.
+pub fn candidates(p: Provider) -> &'static [Device] {
     match p {
         Provider::Auto if cfg!(windows) => &[Device::Cuda, Device::DirectMl, Device::Cpu],
         Provider::Auto => &[Device::Cuda, Device::Cpu],
