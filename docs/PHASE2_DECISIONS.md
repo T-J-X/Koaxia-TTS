@@ -373,8 +373,11 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   (#107); their reviews are done; and every check is green on the exact commit released. #104, #108 and the wording
   fixes go in if they are ready. All three switches stay off by default. The owner then checks the Rust server and the
   pipe in WoW (steps in #99); turning them on for everyone is a separate decision after that.
+  Published on 23 December from `main` 1456cf5 (phase branch 5447634), with #104, #108 and the wording (#111) in it.
+  The steps for the Rust server and the pipe are now in `docs/ALPHA_TODO.md` section 10.
 - **2026-12-23. The `get-kafka.ps1` fixes go live with 0.13.6, not before.** The owner told the merge orchestrator "You
-  have my okay"; whether that meant `main` at once was never confirmed, so nothing was pushed ahead of the release.
+  have my okay"; whether that meant `main` at once was never confirmed, so nothing was pushed ahead of the release. They
+  went live with it.
 
 ## Rulings between clusters
 
@@ -421,22 +424,16 @@ Settled from the plan and this log, without the owner.
 
 ## Status
 
-Last check: 2026-12-15 03:05 UTC. Phase branch `cb0142a`; `main` is its ancestor; every `main..phase` commit is
-TJX. Landing order is kept by the merge orchestrator: #56, #57, #59, #63, #61, then C8's wording and `cargo fmt` PR.
+Last check: 2026-12-23 17:35 UTC. Alpha 0.13.6 is published from `main` 1456cf5, which the phase branch contains. What is
+left, in detail: `docs/ALPHA_TODO.md`.
 
-| Cluster | State | PR | Open issues |
+| Part | State | PR | Next |
 | :-- | :-- | :-- | :-- |
-| C1 Scaffold and CI | Done, merged | #13 | - |
-| C2 Host lifecycle | Merged (#21, #40, #51) | #59, #63 | #63 (no-WebView2 message box) blocks 0.13.0 |
-| C3 Frame and Voice tab | Done, merged (#14, #34, #50, #62) | - | Live checks |
-| C4 WoW and Health | Done, merged (#25, #58) | - | Live checks |
-| C5 Models | Merged (#26, #44) | #61 | Live check: GPU numbers against Task Manager |
-| C6 Updater and installer | Merged (#36, #53) | #57 | #57 (installer security) blocks 0.13.0; checked by the Manager |
-| C7 Hero stage | Done, merged (#17, #30, #43, #64) | - | Live check: smoothness and GPU at rest |
-| C8 Parity audit | Merged (#37, #42) | final PR | Wording fixes, SAFETY notes, whole-tree `cargo fmt`; lands last |
-| Release 0.13.0 | Merged (#60): polish pass, owner's checklist | - | Section 10 live checks |
-| Extras | LuxTTS 4.75 s clip, add-an-engine guide | #56 | Windows window check failed once; phase-tip run decides |
-| R1 Supervisor in Rust | Merged (#45) behind `ServerEngine` (default python) | - | Live check with `ServerEngine=rust` (optional) |
-| R4 LuxTTS on ONNX | Merged (#39) | - | Owner: GPU bench |
-| R2, R3, R5 | After 0.13.0, one at a time | - | - |
-| Phase branch | Draft into `main` | #12 | Goes to `main` only after ALPHA_TODO section 10 and the owner's OK |
+| C1 to C8, the app in Rust | Shipped since 0.13.0 | #12 | - |
+| The Stage look | Shipped: finished in 0.13.5, the penthouse in 0.13.6 | #95, #109 | The owner's view of it on their PC |
+| R1 and R2: the server in Rust and the pipe | In the kit, switched off (`ServerEngine`, `Transport`) | #45, #94, #99, #105 | The owner's ten-minute check on 0.13.6, then their OK to turn both on for everyone |
+| R3: the installer in the exe | In the kit, switched off (`InstallerEngine`) | #102, #104 | #106's keep rules (R3's next PR), then its window (`docs/REDESIGN.md` section 12), then the owner's check and OK |
+| R4: LuxTTS in Rust | The engine is in the tree (`app/lux`), not in the app: LuxTTS still runs in the Python worker | #39 | GPU numbers from the owner's PC; wiring it in comes after R6 |
+| R5: a fast CPU voice in Rust | Not started; may fold into R6 | - | - |
+| R6: SoVITS v2 Pro in Rust | Stage 1 measured, paused | #83 | The owner's go for stage 2, with a speed test on their PC |
+| Qwen3-TTS | Stays in the Python worker: there is no Rust version of it | - | - |
