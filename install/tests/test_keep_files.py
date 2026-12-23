@@ -289,7 +289,9 @@ def test_every_earlier_folder_is_remembered_before_the_first_one_moves():
 def test_what_is_in_use_is_taken_away_by_the_next_install():
     """What marks a folder as the kit's went with the rest, so the next install did not know the folder any more."""
     whole = function(COMMON, "Remove-MarkedFolder")
-    assert whole.index("foreach ($last in $false, $true)") < whole.index("($Marks -contains $_.Name) -eq $last") < whole.index("if ($inUse.Count) { throw ")
+    assert whole.index("foreach ($turn in 'first', 'then', 'last')") < whole.index("elseif ($Marks -contains $_.Name) { 'last' }") < whole.index("if ($inUse.Count) { throw ")
+    # and half a Python does not pass for one
+    assert "if ($_.Name -in 'python.exe', 'Scripts') { 'first' }" in whole and "Remove-MarkedFolder $privatePython" in INSTALL
     # held in place meanwhile, and in the end only an empty folder goes (or a link)
     assert whole.index("[KafkaKit.UserFile]::Hold($Folder)") < whole.index("Get-ChildItem") < whole.index("$held.Dispose()") < whole.index("[IO.Directory]::Delete($Folder, $false)")
     parts = function(COMMON, "Remove-KitParts")
@@ -316,7 +318,7 @@ def test_another_programs_python_that_comes_along_is_set_aside():
     # and one where the kit's goes, before the environment is made to name that place
     assert move.index("if ($trusted) { Clear-VenvPlaces $src $dst }") < move.index("foreach ($rel in $KitKeptItems")
     places = function(COMMON, "Clear-VenvPlaces")
-    assert places.index("if (Test-TheirPython $To) {") < places.index("Move-Aside $there $To ") < places.index("Remove-KitTree $there")
+    assert places.index("if (Test-TheirPython $To) {") < places.index("Move-Aside $there $To ") < places.index("Remove-MarkedFolder $there")
 
 
 def test_whose_a_venv_is():

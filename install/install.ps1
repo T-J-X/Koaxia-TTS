@@ -454,9 +454,9 @@ if (-not $SkipPython -or -not (Test-Path -LiteralPath $venvPython)) {
         $privatePython = Join-Path $InstallDir 'python'
         Write-Host "  copying the kit's Python to $privatePython"
         if ($script:TheirPython -and (Test-Path -LiteralPath $privatePython)) { Move-Aside $privatePython $InstallDir "it may be another program's, and this kit brings a Python by that name" }
-        Remove-KitTree $privatePython
+        Remove-MarkedFolder $privatePython
         New-Item -ItemType Directory -Force -Path $privatePython | Out-Null
-        # (python.exe last: half a copy, of a run that was stopped, does not pass for a Python then)
+        # (python.exe goes first and comes last: half of one, of a run that was stopped, does not pass for a Python)
         Get-ChildItem -LiteralPath (Join-Path $Kit 'python') -Force | Sort-Object { $_.Name -eq 'python.exe' } | Copy-Item -Destination $privatePython -Recurse -Force
         Set-AdminOwner $privatePython
         $Python = Join-Path $privatePython 'python.exe'

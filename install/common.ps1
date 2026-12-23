@@ -2767,16 +2767,20 @@ function Remove-KitParts([string]$Folder, [string[]]$Keep = @(), [switch]$KitsPy
     }
 }
 
-function Remove-MarkedFolder([string]$Folder, [string[]]$Marks) {
-    # A folder of the kit's, whole. What tells that it is the kit's ($Marks, right in it) goes last, and only once all the rest has:
-    # with a file of it in use, or closed half way, the next run knows it again and finishes this. Throws when something is in use.
+function Remove-MarkedFolder([string]$Folder, [string[]]$Marks = @()) {
+    # A folder of the kit's, whole, in an order that leaves no doubt when a file of it is in use or the window is closed half way.
+    # What tells that it is the kit's ($Marks, right in it) goes last, and only once all the rest has: the next run knows it again
+    # and finishes this. A python.exe goes first (an environment's is in Scripts): half a Python does not pass for one. Throws when
+    # something is in use.
     # It is held in place meanwhile: where others can rename it, they could put a link to another folder there.
     Import-UserFileCode
     $held = [KafkaKit.UserFile]::Hold($Folder)
     if (-not $held) { Remove-KitTree $Folder; return }   # (as a link, when it is one)
     try {
-        foreach ($last in $false, $true) {
-            $inUse = @(foreach ($entry in @(Get-ChildItem -LiteralPath $Folder -Force -ErrorAction SilentlyContinue | Where-Object { ($Marks -contains $_.Name) -eq $last })) {
+        foreach ($turn in 'first', 'then', 'last') {
+            $now = @(Get-ChildItem -LiteralPath $Folder -Force -ErrorAction SilentlyContinue |
+                Where-Object { $turn -eq $(if ($_.Name -in 'python.exe', 'Scripts') { 'first' } elseif ($Marks -contains $_.Name) { 'last' } else { 'then' }) })
+            $inUse = @(foreach ($entry in $now) {
                 try { if ($entry.PSIsContainer) { Remove-KitTree $entry.FullName } else { Remove-Item -LiteralPath $entry.FullName -Force -ErrorAction Stop } } catch { $entry.FullName }
             })
             if ($inUse.Count) { throw "$(Join-Names $inUse) is still in use" }
@@ -3182,13 +3186,14 @@ function Clear-VenvPlaces([string]$From, [string]$To) {
     # only what is left of a python\ gives way to a whole one.
     $python = Join-Path $From 'python'
     $there = Join-Path $To 'python'
-    $comes = (Test-Path -LiteralPath (Join-Path $From 'venv\.kafka-ok')) -and -not (Test-Path -LiteralPath (Join-Path $To 'venv\.kafka-ok'))
+    $whole = { param([string]$In) (Test-Path -LiteralPath (Join-Path $In 'venv\.kafka-ok')) -and (Test-Path -LiteralPath (Join-Path $In 'venv\Scripts\python.exe')) }
+    $comes = (& $whole $From) -and -not (& $whole $To)
     if ($comes) { Remove-KitTree (Join-Path $To 'venv') }
     if (-not (Test-Path -LiteralPath $there) -or -not (Test-Path -LiteralPath (Join-Path $python 'python.exe'))) { return }
     $needed = (Get-VenvHome (Join-Path $(if ($comes) { $From } else { $To }) 'venv')).TrimEnd('\') -ieq $python
     if (Test-TheirPython $To) {
         if ($needed) { Move-Aside $there $To "it may be another program's, and the kit's own goes there"; $script:TheirPython = $false }
-    } elseif ($needed -or -not (Test-Path -LiteralPath (Join-Path $there 'python.exe'))) { Remove-KitTree $there }
+    } elseif ($needed -or -not (Test-Path -LiteralPath (Join-Path $there 'python.exe'))) { Remove-MarkedFolder $there }
 }
 
 function Move-EarlierKitFolder([string]$From, [string]$To) {
@@ -3294,12 +3299,12 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
             [void](Protect-InstallFolder $dst)
             # From here on $dst is the install folder, and every install looks into $src until there is nothing more in it to move:
             # also when this one stops part way (a copy to another drive takes minutes), whichever folder the next one is given.
+            Set-MovedFrom $src $true
+            Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $dst
             # The DLL (or the version) marks $dst as the kit's; the one in $src stays for WoW until then.
             foreach ($mark in 'kafka_sapi.dll', 'kit-version.txt' | ForEach-Object { Join-Path $src $_ }) {
                 if (-not (Test-KitFolder $dst) -and (Test-Path -LiteralPath $mark)) { Copy-Item -LiteralPath $mark -Destination $dst }
             }
-            Set-MovedFrom $src $true
-            Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $dst
             Remove-OldUninstaller $src
             # Beside another program's things (not $kits) its models may be in models\ too, and its own piper\ and server\ be here:
             # only what has a name of the kit's goes along, and a model named as the installer names one. The rest stays, and is named
