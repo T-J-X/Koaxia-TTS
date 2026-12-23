@@ -609,9 +609,10 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     let lexicon = dir.join(r"server\lexicon.txt");
     let lexicon_default = dir.join(r"server\lexicon.default.txt");
     let kit_lexicon = kit.join(r"server\lexicon.txt");
-    let same = lexicon.is_file()
-        && lexicon_default.is_file()
-        && file_sha256(&lexicon).ok() == file_sha256(&lexicon_default).ok();
+    // (this kit's own is no edit either: an install may have stopped between the two files)
+    let same = [&lexicon_default, &kit_lexicon]
+        .iter()
+        .any(|its| lexicon.is_file() && its.is_file() && file_sha256(&lexicon).ok() == file_sha256(its).ok());
     match rules::lexicon_action(lexicon.is_file(), same) {
         Lexicon::Update => {
             e(sys::copy_file(&kit_lexicon, &lexicon))?;
@@ -663,17 +664,27 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             }
         }
     }
+    // Signing writes in the file itself: the app and the scripts are signed in a folder of the installer's own, and put in
+    // their places whole
+    let signing = e(python::setup_dir())?;
+    let app = app_exe.as_deref().map(|_| APP_EXE);
+    let beside: Vec<&str> = (SIGNED_SCRIPTS.into_iter().chain(app))
+        .filter(|name| dir.join(name).is_file())
+        .collect();
     let mut to_sign: Vec<PathBuf> = vec![dll_new.clone()];
-    to_sign.extend(SIGNED_SCRIPTS.iter().map(|s| dir.join(s)).filter(|p| p.is_file()));
-    if let Some(exe) = &app_exe {
-        to_sign.push(exe.clone());
+    for name in &beside {
+        e(sys::copy_file(&dir.join(name), &signing.join(name)))?;
+        to_sign.push(signing.join(name));
     }
-    close_again(course)?; // (a program that runs cannot be signed)
     let sign_refs: Vec<&Path> = to_sign.iter().map(PathBuf::as_path).collect();
     let thumbprint = e(sign::sign_and_trust(&sign_refs))?;
-    for file in &to_sign {
-        let _ = sys::flush_file(file);
+    close_again(course)?; // (a program that runs cannot be replaced)
+    for name in &beside {
+        e(sys::copy_file(&signing.join(name), &dir.join(name)))?;
+        let _ = sys::flush_file(&dir.join(name));
     }
+    let _ = sys::flush_file(&dll_new);
+    let _ = sys::remove_tree(&signing);
     sys::replace_file(&dll_new, &dll_target).map_err(|err| {
         format!("cannot replace {} (is WoW, or another program speaking with the voice, still running? close it and run the install again): {err}", dll_target.display())
     })?;
@@ -834,10 +845,10 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             a.extend(["piper-tts==1.9.0", "pystray==0.19.5"]);
             pip(&a, "installing piper-tts and pystray")?;
         }
-        e(std::fs::write(
-            &marker,
-            format!("installed {}, kit {kit_version}\r\n", crate::paths::log_stamp()),
-        ))?;
+        // It says that all of it is there: on the disk too, after a power cut
+        let _ = sys::flush_disk(&dir);
+        let text = format!("installed {}, kit {kit_version}\r\n", crate::paths::log_stamp());
+        e(sys::write_file(&marker, text.as_bytes()))?;
     }
     if !skip_torch_probe() {
         let probe = python::ran(&venv_python, &["-I", "-c", rules::TORCH_PROBE]);
@@ -1450,7 +1461,7 @@ fn dll_in_use(path: &Path) -> bool {
 
 /// `start-server.cmd` in the console's OEM code page (cmd reads it so).
 fn write_oem(path: &Path, lines: &[String]) -> io::Result<()> {
-    std::fs::write(path, sys::in_code_page(&(lines.join("\r\n") + "\r\n"), sys::OEM))
+    sys::write_file(path, &sys::in_code_page(&(lines.join("\r\n") + "\r\n"), sys::OEM))
 }
 
 fn webview2_installed() -> bool {

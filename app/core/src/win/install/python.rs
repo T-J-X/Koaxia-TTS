@@ -480,9 +480,10 @@ pub fn base_pythonw(venv_pythonw: &Path) -> Option<PathBuf> {
     exe.is_file().then_some(exe)
 }
 
-/// A fresh admin-only folder for a downloaded setup (`%ProgramData%\KafkaTTS\setup-<pid>-<n>`), never `%TEMP%`, which a
-/// program the player runs could write. A name that is taken is never reused or emptied: the next one is made.
-fn setup_dir() -> io::Result<PathBuf> {
+/// A fresh admin-only folder for a downloaded setup, or for what is being signed (`%ProgramData%\KafkaTTS\setup-<pid>-<n>`),
+/// never `%TEMP%`, which a program the player runs could write. A name that is taken is never reused or emptied: the next one
+/// is made. What is left in one goes when the installer ends ([`clear_temp`]).
+pub fn setup_dir() -> io::Result<PathBuf> {
     let base = kit_data();
     if !sys::admin_data_folder(&base) {
         return Err(io::Error::other(format!(
