@@ -1,0 +1,218 @@
+//! Whose process is at the other end of a pipe or of a connection to this PC. A pipe's name and the server's port
+//! are there for every account on the PC, so in pipe mode (R2) the app, and the bridge in WoW with its own copy of
+//! this (`bridge/src/owner.rs`), talk only to a server that runs as this process's user.
+
+use std::io;
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream};
+use std::ptr::null_mut;
+use std::time::Duration;
+
+use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, HANDLE, LocalFree, NO_ERROR};
+use windows_sys::Win32::NetworkManagement::IpHelper::{
+    GetExtendedTcpTable, MIB_TCP_STATE_LISTEN, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_ALL,
+};
+use windows_sys::Win32::Networking::WinSock::AF_INET;
+use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows_sys::Win32::Security::{EqualSid, GetTokenInformation, PSID, TOKEN_QUERY, TOKEN_USER, TokenUser};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+
+use super::OwnedHandle;
+
+/// A token's user (`TOKEN_USER` and the SID it points into), kept aligned.
+pub(super) struct TokenUserBuf(Vec<u64>);
+
+impl TokenUserBuf {
+    /// The user of `process`'s token.
+    fn of(process: HANDLE) -> io::Result<TokenUserBuf> {
+        let mut token = null_mut();
+        // SAFETY: `token` receives a handle this function owns.
+        if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let token = OwnedHandle::new(token).ok_or_else(io::Error::last_os_error)?;
+        let mut need = 0u32;
+        // SAFETY: asks for the size only.
+        unsafe { GetTokenInformation(token.raw(), TokenUser, null_mut(), 0, &mut need) };
+        if need == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut buf = vec![0u64; (need as usize).div_ceil(8)];
+        // SAFETY: `buf` holds `need` bytes, 8-aligned.
+        let ok = unsafe { GetTokenInformation(token.raw(), TokenUser, buf.as_mut_ptr().cast(), need, &mut need) };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(TokenUserBuf(buf))
+    }
+
+    pub(super) fn mine() -> io::Result<TokenUserBuf> {
+        // SAFETY: the pseudo handle of this process needs no closing.
+        TokenUserBuf::of(unsafe { GetCurrentProcess() })
+    }
+
+    pub(super) fn sid(&self) -> PSID {
+        // SAFETY: the buffer holds a TOKEN_USER that GetTokenInformation wrote.
+        unsafe { (*(self.0.as_ptr() as *const TOKEN_USER)).User.Sid }
+    }
+}
+
+/// This process's user as text (`S-1-5-21-...`).
+pub fn my_sid() -> io::Result<String> {
+    let me = TokenUserBuf::mine()?;
+    let mut text = null_mut();
+    // SAFETY: `text` receives a LocalAlloc'd string, freed below.
+    if unsafe { ConvertSidToStringSidW(me.sid(), &mut text) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: a NUL-terminated string from ConvertSidToStringSidW.
+    let out = unsafe {
+        let len = (0..).take_while(|&i| *text.add(i) != 0).count();
+        String::from_utf16_lossy(std::slice::from_raw_parts(text, len))
+    };
+    // SAFETY: frees what ConvertSidToStringSidW allocated.
+    unsafe { LocalFree(text.cast()) };
+    Ok(out)
+}
+
+/// Whether process `pid` runs as this process's user: `Ok(None)` when that cannot be read (it runs as someone else,
+/// or elevated).
+pub(super) fn runs_as_me(pid: u32) -> Result<Option<bool>, String> {
+    let mine = TokenUserBuf::mine().map_err(|e| format!("cannot read this process's user ({e})"))?;
+    // SAFETY: a query-only handle, owned here.
+    let process = OwnedHandle::new(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) });
+    let theirs = process.and_then(|p| TokenUserBuf::of(p.raw()).ok());
+    // SAFETY: both SIDs point into live buffers.
+    Ok(theirs.map(|theirs| unsafe { EqualSid(theirs.sid(), mine.sid()) } != 0))
+}
+
+/// Whether the process that serves `stream`, a connection to this PC, runs as this process's user. Asked of the
+/// connection itself, not of the port, so nobody can take the port between this and what is sent. A port has no
+/// owner as a pipe has: a process whose user cannot be read is not taken to be this user's.
+pub fn peer_is_mine(stream: &TcpStream) -> Result<(), String> {
+    let (here, there) = match (stream.local_addr(), stream.peer_addr()) {
+        (Ok(SocketAddr::V4(here)), Ok(SocketAddr::V4(there))) if there.ip().is_loopback() => (here, there),
+        _ => return Err("it is not on this PC".into()),
+    };
+    let (theirs, mine) = (Row::address(there), Row::address(here));
+    for attempt in 0..5 {
+        if attempt > 0 {
+            // The server's end of a connection just made can be a moment late in the table.
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let rows = tcp_table().ok_or("Windows lists no connections")?;
+        if let Some(row) = rows.iter().find(|r| r.local == theirs && r.remote == mine) {
+            // 0: a connection that has ended, or a system that does not know (Wine)
+            return match row.pid {
+                0 => Err("Windows does not say which program it is".into()),
+                pid if runs_as_me(pid)? == Some(true) => Ok(()),
+                pid => Err(format!("process {pid} runs as another user")),
+            };
+        }
+    }
+    Err("Windows does not list the connection".into())
+}
+
+/// Whether the program that listens on `port` of this PC runs as this process's user; false when none does, or when
+/// that cannot be read.
+pub fn port_is_mine(port: u16) -> bool {
+    let (here, every) = (
+        Row::address(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)),
+        Row::address(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port)),
+    );
+    tcp_table().unwrap_or_default().iter().any(|r| {
+        r.listens && (r.local == here || r.local == every) && r.pid != 0 && matches!(runs_as_me(r.pid), Ok(Some(true)))
+    })
+}
+
+/// One IPv4 connection or listener, its ends as Windows lists them: address and port in the wire's byte order.
+#[derive(Debug)]
+struct Row {
+    listens: bool,
+    local: (u32, u16),
+    remote: (u32, u16),
+    pid: u32,
+}
+
+impl Row {
+    fn address(a: SocketAddrV4) -> (u32, u16) {
+        (u32::from_ne_bytes(a.ip().octets()), a.port().to_be())
+    }
+
+    fn of(row: &MIB_TCPROW_OWNER_PID) -> Row {
+        Row {
+            listens: row.dwState == MIB_TCP_STATE_LISTEN as u32,
+            // A port is the low half of its DWORD; the other may hold anything.
+            local: (row.dwLocalAddr, row.dwLocalPort as u16),
+            remote: (row.dwRemoteAddr, row.dwRemotePort as u16),
+            pid: row.dwOwningPid,
+        }
+    }
+}
+
+/// Every IPv4 connection and listener on this PC, each with its process.
+fn tcp_table() -> Option<Vec<Row>> {
+    let mut size = 0u32;
+    let mut table: Vec<u64> = Vec::new();
+    for _ in 0..8 {
+        let buffer = if table.is_empty() {
+            null_mut()
+        } else {
+            table.as_mut_ptr().cast()
+        };
+        // SAFETY: Windows writes at most `size` bytes into the buffer, which has that many (none the first time).
+        let status =
+            unsafe { GetExtendedTcpTable(buffer, &mut size, 0, u32::from(AF_INET), TCP_TABLE_OWNER_PID_ALL, 0) };
+        if status == NO_ERROR && !table.is_empty() {
+            return Some(rows(&table).iter().map(Row::of).collect());
+        }
+        if status != ERROR_INSUFFICIENT_BUFFER {
+            return None;
+        }
+        // Room for the connections made meanwhile
+        size += 4096;
+        table = vec![0u64; (size as usize).div_ceil(8)];
+    }
+    None
+}
+
+fn rows(table: &[u64]) -> &[MIB_TCPROW_OWNER_PID] {
+    let most = (size_of_val(table) - size_of::<u32>()) / size_of::<MIB_TCPROW_OWNER_PID>();
+    // SAFETY: GetExtendedTcpTable wrote a MIB_TCPTABLE_OWNER_PID: a count and that many rows (of u32s, so 4-aligned
+    // as the count leaves them); the count is held to what the buffer has room for.
+    unsafe {
+        let table = table.as_ptr().cast::<MIB_TCPTABLE_OWNER_PID>();
+        let count = ((*table).dwNumEntries as usize).min(most);
+        std::slice::from_raw_parts((&raw const (*table).table).cast(), count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn a_connection_to_this_users_server_is_told_from_another_accounts() {
+        assert!(my_sid().unwrap().starts_with("S-1-5-"));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        if let Err(why) = peer_is_mine(&stream) {
+            // Wine lists the connection without its process
+            assert!(std::env::var_os("CI").is_none(), "{why}");
+            assert!(why.contains("does not say which program"), "{why}");
+            eprintln!("skipped: {why} (Wine)");
+            return;
+        }
+        assert!(port_is_mine(port));
+        drop((stream, listener));
+        assert!(!port_is_mine(port), "nobody listens there now");
+        // Port 135 is on every Windows PC and served by a Windows service, which runs as another account
+        let service = TcpStream::connect(("127.0.0.1", 135)).expect("the RPC endpoint mapper answers");
+        let why = peer_is_mine(&service).unwrap_err();
+        assert!(why.contains("runs as another user"), "{why}");
+        assert!(!port_is_mine(135));
+    }
+}

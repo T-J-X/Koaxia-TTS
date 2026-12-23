@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
   Pipe mode end to end on Windows, as a player's PC has it: the bridge DLL the kit ships, as a real SAPI
-  voice, through the app's exe as the server (--server), over \\.\pipe\KafkaTTS, switched on by the real
-  registry values (Transport = pipe and ServerEngine = rust under HKCU\SOFTWARE\KafkaTTS). No test hooks.
-  The model is the stub (a test tone).
+  voice, through the app's exe as the server (--server), over this user's pipe (\\.\pipe\KafkaTTS-<SID>),
+  switched on by the real registry values (Transport = pipe and ServerEngine = rust under
+  HKCU\SOFTWARE\KafkaTTS). No test hooks. The model is the stub (a test tone).
 
   This is the check that was missing when Alpha 0.13.2 to 0.13.4 shipped a DLL from before the pipe: the
   bridge and the server were each tested against a stand-in for the other, and never the files players get.
@@ -29,7 +29,6 @@ $Work = Join-Path ([IO.Path]::GetTempPath()) "kafka_pipe_$PID"
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
 . (Join-Path $PSScriptRoot 'sapi_common.ps1')
 
-$PipeName = 'KafkaTTS'
 $SettingsKey = 'HKCU:\SOFTWARE\KafkaTTS'
 $ServerLog = Join-Path $Work 'server.log'
 $BridgeLog = Join-Path $Work 'bridge.log'
@@ -45,12 +44,15 @@ function Set-Setting([string]$name, $value) {
 # Listed, not opened (Test-Path would connect to it); by pattern, as other programs' pipes may have names .NET refuses.
 function Test-PipeThere { @([IO.Directory]::GetFiles('\\.\pipe\', "$PipeName*") | Where-Object { $_ -eq "\\.\pipe\$PipeName" }).Count -gt 0 }
 
-# The server as the app starts it: its own exe with --server and the install's server command.
-function Start-Server {
+# The server as the app starts it: its own exe with --server and the install's server command. -Launcher: as the voice
+# and the scheduled task start it, with kafka_server.py, which hands over to the exe beside the server folder; this
+# checkout has none there, as a kit whose exe is missing or blocked.
+function Start-Server([switch]$Launcher) {
     $pythonExe = (Get-Command $Python).Source
-    $p = Start-Process -FilePath $Exe -PassThru -WindowStyle Hidden -ArgumentList @('--server', '--python', "`"$pythonExe`"",
-        "`"$Root\server\kafka_server.py`"", '--stub', '--stub-speed', '10', '--port', $Port, '--log', "`"$ServerLog`"",
+    $command = @("`"$Root\server\kafka_server.py`"", '--stub', '--stub-speed', '10', '--port', $Port, '--log', "`"$ServerLog`"",
         '--piper', "`"$Root\piper\en_US-kafka-medium.onnx`"")
+    $p = if ($Launcher) { Start-Process -FilePath $pythonExe -PassThru -WindowStyle Hidden -ArgumentList $command }
+    else { Start-Process -FilePath $Exe -PassThru -WindowStyle Hidden -ArgumentList (@('--server', '--python', "`"$pythonExe`"") + $command) }
     $null = $p.Handle   # keeps the exit code readable after the process ends
     $until = (Get-Date).AddSeconds(60)
     while ((Get-Date) -lt $until) {
@@ -87,7 +89,6 @@ function Test-Line([string]$name, [string]$text) {
 if (Test-PipeThere) { throw "a TTS server already serves \\.\pipe\${PipeName}: quit the app (tray icon, Quit) and run this again" }
 $before = @{ Transport = (Get-Setting 'Transport'); ServerEngine = (Get-Setting 'ServerEngine') }
 $server = $null
-$listener = $null
 try {
     # Not signed: SAPI does not ask for it (WoW does; sapi_smoke.ps1 covers it), and signing would take away the
     # certificate an installed voice needs.
@@ -96,7 +97,7 @@ try {
     Set-Setting 'Transport' 'pipe'
     $server = Start-Server
 
-    Check 'the server serves the pipe' ((Test-PipeThere) -and (Get-Content $ServerLog -Raw) -match 'serving \\\\\.\\pipe\\KafkaTTS for this user') (@(Get-Content $ServerLog | Where-Object { $_ -match 'pipe' }) -join ' | ')
+    Check 'the server serves the pipe' ((Test-PipeThere) -and (Get-Content $ServerLog -Raw) -match "serving \\\\\.\\pipe\\$PipeName for this user") (@(Get-Content $ServerLog | Where-Object { $_ -match 'pipe' }) -join ' | ')
     Try-Check 'TCP answers only GET /health' {
         $got = @((Get-TcpStatus 'GET' '/health'), (Get-TcpStatus 'GET' '/models'), (Get-TcpStatus 'POST' '/speak'), (Get-TcpStatus 'POST' '/unload'))
         Check 'TCP answers only GET /health' (($got -join ',') -eq '200,403,403,403') "GET /health, GET /models, POST /speak, POST /unload: $($got -join ', ')"
@@ -150,23 +151,32 @@ try {
         Check 'Test Kafka Voice in pipe mode' ($LASTEXITCODE -eq 0 -and $out -match 'RESULT: KAFKA spoke') "exit $LASTEXITCODE : $out"
     }
 
-    # The server is gone and something else has its port, as another account's program could: it hears nothing.
-    Try-Check 'without the server no line goes to its port' {
+    # The server is gone, and a program of another account has its port: it hears nothing. Port 135 stands for it:
+    # on every PC a Windows service listens there, which runs as an account of its own.
+    Try-Check 'no line goes to another account''s server' {
         Stop-Server
-        $script:listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, $Port)
-        $script:listener.Start()
-        $s, $ms = Speak-ToFile 'Nobody else may read this line.'
-        $heard = ''
-        while ($script:listener.Pending()) {
-            $client = $script:listener.AcceptTcpClient()
-            $buffer = New-Object byte[] 4096
-            $client.ReceiveTimeout = 500
-            try { $heard += [Text.Encoding]::ASCII.GetString($buffer, 0, $client.GetStream().Read($buffer, 0, $buffer.Length)) } catch { }
-            $client.Close()
-        }
-        $script:listener.Stop(); $script:listener = $null
-        Check 'without the server no line goes to its port' ($heard -eq '' -and $s -lt 0.05 -and $ms -lt 2000) ("heard '{0}'; {1:N2} s of audio in {2} ms" -f $heard, $s, $ms)
+        Set-ItemProperty $TokenKey -Name 'ServerPort' -Value 135 -Type DWord
+        try { $s, $ms = Speak-ToFile 'Nobody else may read this line.' }
+        finally { Set-ItemProperty $TokenKey -Name 'ServerPort' -Value $Port -Type DWord }
+        $last = @(Get-Content $BridgeLog)[-1]
+        Check 'no line goes to another account''s server' ($s -lt 0.05 -and $ms -lt 2000 -and $last -match 'the server on port 135 is not this user''s') ("{0:N2} s of audio in {1} ms: {2}" -f $s, $ms, $last)
     }
+
+    # The exe is missing, or an antivirus holds it: the launcher runs the Python server, which has no pipe. This program
+    # has met the pipe, and speaks through this user's server on the port all the same.
+    Try-Check 'without the exe the Python server steps in' {
+        $script:server = Start-Server -Launcher
+        Check 'without the exe the Python server steps in' (-not (Test-PipeThere) -and (Get-Content $ServerLog -Raw) -match 'is not in the kit: running the Python supervisor') (@(Get-Content $ServerLog | Where-Object { $_ -match 'supervisor' })[-1])
+    }
+    Test-Line 'a line goes to this user''s server on the port' 'The Python server says this line instead.'
+    Check 'the bridge says why, once' (@(Get-Content $BridgeLog | Where-Object { $_ -match 'until it is there runs go over port' }).Count -eq 1) (@(Get-Content $BridgeLog)[-2, -1] -join ' | ')
+    Try-Check 'with the exe back the pipe is used again' {
+        Stop-Server
+        $script:server = Start-Server
+    }
+    Test-Line 'with the exe back the pipe is used again' 'And this one goes over the pipe again.'
+    Check 'the bridge says that too' (@(Get-Content $BridgeLog)[-2] -match 'is open: runs go over it') (@(Get-Content $BridgeLog)[-2, -1] -join ' | ')
+    Stop-Server
 
     # Back to HTTP: a program started after the change speaks over the port again.
     Try-Check 'back to http' {
@@ -180,7 +190,6 @@ try {
     }
 } finally {
     Stop-Server
-    if ($listener) { $listener.Stop() }
     foreach ($name in $before.Keys) { Set-Setting $name $before[$name] }
     Unregister-TestVoice
     Write-Host '--- bridge.log ---'

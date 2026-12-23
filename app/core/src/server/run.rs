@@ -17,12 +17,17 @@ use super::supervisor::Supervisor;
 use super::textnorm::LexiconFile;
 use super::timings::Timings;
 use super::worker::{self, Worker};
-use crate::launch::{PIPE_NAME, Transport};
+use crate::PRODUCT_NAME;
+use crate::launch::Transport;
 
 /// The transport the server is to serve (R2): the `Transport` setting (the pipe only with `ServerEngine` rust),
 /// or in a test build `KAFKA_TTS_TEST_TRANSPORT`; and the pipe's name, `KAFKA_TTS_TEST_PIPE` in a test build.
 fn transport() -> (Transport, String) {
-    let name = super::hooks::test_env("KAFKA_TTS_TEST_PIPE").unwrap_or_else(|| PIPE_NAME.to_string());
+    #[cfg(windows)]
+    let mine = crate::win::pipe::my_name();
+    #[cfg(not(windows))]
+    let mine = crate::launch::PIPE_PREFIX;
+    let name = super::hooks::test_env("KAFKA_TTS_TEST_PIPE").unwrap_or_else(|| mine.to_string());
     if let Some(chosen) = super::hooks::test_env("KAFKA_TTS_TEST_TRANSPORT") {
         let pipe = chosen.trim().eq_ignore_ascii_case("pipe");
         return (if pipe { Transport::Pipe } else { Transport::Http }, name);
@@ -116,6 +121,9 @@ pub fn main(argv: Vec<String>) -> i32 {
 
 fn run(args: &Args, python: &str) -> i32 {
     let log_path = args.log.clone().unwrap_or_else(default_log_path);
+    log::note_panics(&log_path);
+    #[cfg(windows)]
+    crate::win::no_crash_boxes();
     let log = Arc::new(Log::open(&log_path, args.verbose));
     let state_dir = log_path
         .parent()
@@ -125,7 +133,7 @@ fn run(args: &Args, python: &str) -> i32 {
     if flag.is_file() {
         // Quit in the app: nothing starts the voice again until the app is opened (it removes the marker)
         log.info(&format!(
-            "not starting: True Kafka TTS was quit ({}); opening the app starts the server",
+            "not starting: {PRODUCT_NAME} was quit ({}); opening the app starts the server",
             flag.display()
         ));
         return 0;
@@ -224,18 +232,7 @@ fn run(args: &Args, python: &str) -> i32 {
     } else {
         args.host.as_str()
     };
-    let listener = match TcpListener::bind((host, args.port)) {
-        Ok(l) => l,
-        Err(e) => {
-            let why = if e.raw_os_error() == Some(10013) {
-                "Windows has reserved the port (Hyper-V, WSL or Docker): see netsh interface ipv4 show excludedportrange protocol=tcp, and reinstall with another -Port"
-            } else {
-                "is the server already running?"
-            };
-            log.error(&format!("cannot listen on {}:{} ({e}): {why}", args.host, args.port));
-            return 2;
-        }
-    };
+    // The pipe before the port: a client that finds no pipe tries the port, and must find the pipe there by then.
     #[cfg(windows)]
     let pipe = if transport == Transport::Pipe {
         match crate::win::pipe::Listener::bind(&pipe_name) {
@@ -244,9 +241,7 @@ fn run(args: &Args, python: &str) -> i32 {
                 Some(p.with_note(move |text| note_log.error(text)))
             }
             Err(e) => {
-                log.error(&format!(
-                    "cannot serve the pipe {pipe_name} ({e}): is the server already running, or has another program taken the name?"
-                ));
+                log.error(&format!("cannot serve the pipe {pipe_name}: {e}"));
                 return 2;
             }
         }
@@ -260,10 +255,38 @@ fn run(args: &Args, python: &str) -> i32 {
         ));
         return 2;
     }
-    let port = listener.local_addr().map_or(args.port, |a| a.port());
+    let listener = match TcpListener::bind((host, args.port)) {
+        Ok(l) => Some(l),
+        // The port is the whole PC's. In pipe mode all it does is answer GET /health, so another account's server
+        // that has it does not leave this user without one.
+        #[cfg(windows)]
+        Err(e) if transport == Transport::Pipe && !crate::win::owner::port_is_mine(args.port) => {
+            log.warning(&format!(
+                "cannot listen on {}:{} ({e}): another account has it. The TTS server runs without it, over its pipe",
+                args.host, args.port
+            ));
+            None
+        }
+        Err(e) => {
+            let why = if e.raw_os_error() == Some(10013) {
+                "Windows has reserved the port (Hyper-V, WSL or Docker): see netsh interface ipv4 show excludedportrange protocol=tcp, and reinstall with another -Port"
+            } else {
+                "is the server already running?"
+            };
+            log.error(&format!("cannot listen on {}:{} ({e}): {why}", args.host, args.port));
+            return 2;
+        }
+    };
+    let place = match &listener {
+        Some(l) => format!(
+            "listening on http://{}:{}",
+            args.host,
+            l.local_addr().map_or(args.port, |a| a.port())
+        ),
+        None => format!("serving {pipe_name}"),
+    };
     log.info(&format!(
-        "listening on http://{}:{port} (Piper fallback {}; active model {active_id} in a child process, log {}; supervisor in Rust, pid {})",
-        args.host,
+        "{place} (Piper fallback {}; active model {active_id} in a child process, log {}; supervisor in Rust, pid {})",
         args.piper.as_ref().map_or("None".into(), |p| p.display().to_string()),
         worker_log.display(),
         std::process::id()
@@ -271,20 +294,28 @@ fn run(args: &Args, python: &str) -> i32 {
     let handler = sup.clone();
     let handle: super::http::Handler = Arc::new(move |conn: &mut super::http::Conn| handler.handle(conn));
     #[cfg(windows)]
-    if let Some(pipe) = pipe {
+    let pipe_thread = pipe.and_then(|pipe| {
         // R2: every route over the pipe, only GET /health over TCP (the Setup Guide's)
         sup.set_pipe_only(true);
         log.info(&format!(
             "serving {pipe_name} for this user; TCP answers only GET /health"
         ));
         let h = handle.clone();
-        let _ = std::thread::Builder::new()
+        std::thread::Builder::new()
             .name("kafkatts-pipe".into())
-            .spawn(move || crate::win::pipe::serve(pipe, h));
-    }
+            .spawn(move || crate::win::pipe::serve(pipe, h))
+            .ok()
+    });
     sup.start();
     watch_quit_flag(sup.clone(), flag);
-    super::http::serve(listener, handle, Arc::new(AtomicBool::new(false)));
+    if let Some(listener) = listener {
+        super::http::serve(listener, handle, Arc::new(AtomicBool::new(false)));
+    }
+    // Without the port the pipe alone is served, until this process is ended
+    #[cfg(windows)]
+    if let Some(thread) = pipe_thread {
+        let _ = thread.join();
+    }
     sup.worker.stop();
     sup.piper.stop();
     0
@@ -298,7 +329,7 @@ fn watch_quit_flag(sup: Arc<Supervisor>, flag: PathBuf) {
             std::thread::sleep(Duration::from_secs(1));
             if flag.is_file() {
                 sup.log.info(&format!(
-                    "True Kafka TTS was quit ({}): the server stops",
+                    "{PRODUCT_NAME} was quit ({}): the server stops",
                     flag.display()
                 ));
                 sup.worker.stop();

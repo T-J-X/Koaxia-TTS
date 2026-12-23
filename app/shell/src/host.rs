@@ -13,7 +13,8 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::process::Child;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -81,13 +82,13 @@ enum ServerSource {
 impl ServerSource {
     /// The ways to start the server, in order.
     fn ways(&self) -> Vec<Launch> {
+        let app_exe = std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
         match self {
             ServerSource::Installed => {
                 let (settings, start_command) = sys::installed_settings();
                 // The ServerEngine switch (R1): `rust` starts this exe with --server first.
-                let app_exe = std::env::current_exe()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_default();
                 launch::plan_with_engine(
                     sys::server_engine(),
                     &app_exe,
@@ -97,7 +98,19 @@ impl ServerSource {
                     &launch::RealFiles,
                 )
             }
-            ServerSource::Test(settings) => launch::plan(settings, None, true, &launch::RealFiles),
+            ServerSource::Test(settings) => {
+                let mut ways = launch::plan(settings, None, true, &launch::RealFiles);
+                if let Some(args) = test_hooks::rust_supervisor_args() {
+                    let way = Launch::Direct {
+                        exe: app_exe,
+                        args,
+                        dir: settings.dir.clone().unwrap_or_default(),
+                        venv: None,
+                    };
+                    ways.insert(0, way);
+                }
+                ways
+            }
         }
     }
 
@@ -111,8 +124,9 @@ impl ServerSource {
 /// Shared by every command (`tauri::State<HostState>`).
 pub struct HostState {
     port: u16,
-    /// Whether the server the app started, or found, serves its pipe (R2): what [`HostState::client`] goes by.
-    over_pipe: AtomicBool,
+    /// Whether the server's pipe is to be tried first (R2): once `Transport` said pipe while the app runs, or a
+    /// server served one when it started. The bridge in WoW goes by the same rule.
+    pipe_wanted: AtomicBool,
     /// Windows CI's stub server speaks HTTP on its own port, whatever this PC's settings say.
     stub_server: bool,
     /// The kit's install folder (where `kit-version.txt` is): the exe's folder.
@@ -140,13 +154,11 @@ impl HostState {
         let port = test_port
             .or_else(sys::installed_port)
             .unwrap_or(server_api::DEFAULT_PORT);
-        // R2: the settings say how the server is reached; one that serves its pipe already is reached there even
-        // when they have changed since it started.
+        // A server that serves its pipe is reached there even when the setting has changed since it started.
         let stub_server = test_port.is_some();
-        let over_pipe = !stub_server && (sys::transport() == Transport::Pipe || sys::pipe_served());
         HostState {
             port,
-            over_pipe: AtomicBool::new(over_pipe),
+            pipe_wanted: AtomicBool::new(!stub_server && sys::pipe_served()),
             stub_server,
             install_dir,
             kit_version: OnceLock::new(),
@@ -160,6 +172,7 @@ impl HostState {
                 hint_shown: AtomicBool::new(sys::user_flag(TRAY_HINT_SHOWN)),
                 making: AtomicBool::new(false),
                 server_op: Mutex::new(()),
+                server_run: AtomicU64::new(0),
                 supervision: Mutex::new(Supervision::new()),
                 last: Mutex::new(None),
                 visible: Mutex::new(None),
@@ -168,23 +181,18 @@ impl HostState {
         }
     }
 
-    /// The way to the server: its pipe (R2, `Transport` pipe; TCP then answers only `GET /health`), or the port.
+    /// The way to the server, by the settings as they are now: the port, or (R2, `Transport` pipe) its pipe, and
+    /// the port only while no server of this user serves one ([`Client::with_pipe`]).
     pub fn client(&self) -> Client {
         let client = Client::new(self.port);
-        if self.over_pipe.load(Ordering::SeqCst) {
-            client.with_pipe(launch::PIPE_NAME)
+        if !self.stub_server && sys::transport() == Transport::Pipe {
+            self.pipe_wanted.store(true, Ordering::SeqCst);
+        }
+        if self.pipe_wanted.load(Ordering::SeqCst) {
+            client.with_pipe(sys::pipe_name())
         } else {
             client
         }
-    }
-
-    /// Reads `Transport` for a server that is about to start, which reads it too: from here on the app goes the
-    /// same way. True for the pipe. (Not on every call: a server that runs keeps the way it started with, so a
-    /// setting changed meanwhile waits for the next start or Restart.)
-    fn follow_transport(&self) -> bool {
-        let pipe = !self.stub_server && sys::transport() == Transport::Pipe;
-        self.over_pipe.store(pipe, Ordering::SeqCst);
-        pipe
     }
 
     /// The installed kit's version as it reads ("Alpha 0.12.2"), read once: the installer closes the app
@@ -210,6 +218,9 @@ pub struct Lifecycle {
     making: AtomicBool,
     /// One start, stop or restart at a time.
     server_op: Mutex<()>,
+    /// Counts this app's starts and stops of the server: one that ends while the count is still what it was at its
+    /// start has ended by itself.
+    server_run: AtomicU64,
     supervision: Mutex<Supervision>,
     /// The last `/health` as the tray shows it.
     last: Mutex<Option<LiveStatus>>,
@@ -296,9 +307,14 @@ mod sys {
         settings::transport()
     }
 
+    /// This user's pipe to the server.
+    pub fn pipe_name() -> &'static str {
+        kafka_app_core::win::pipe::my_name()
+    }
+
     /// Whether a server of this user serves the pipe now.
     pub fn pipe_served() -> bool {
-        kafka_app_core::win::pipe::connect(launch::PIPE_NAME, std::time::Duration::from_millis(1)).is_ok()
+        kafka_app_core::win::pipe::connect(pipe_name(), std::time::Duration::from_millis(1)).is_ok()
     }
 
     /// Sets one of the player's values to 1.
@@ -362,6 +378,9 @@ mod sys {
     }
     pub fn transport() -> kafka_app_core::launch::Transport {
         kafka_app_core::launch::Transport::Http
+    }
+    pub fn pipe_name() -> &'static str {
+        kafka_app_core::launch::PIPE_PREFIX
     }
     pub fn pipe_served() -> bool {
         false
@@ -584,6 +603,12 @@ mod test_hooks {
         (ServerSettings::from_test_env(env), launch::test_port(env))
     }
 
+    /// A Rust supervisor that cannot run (`KAFKA_APP_TEST_RUST_FAILS`): this exe as the server, with an option it
+    /// does not know, so that it ends at once and never reads an installed kit's command.
+    pub fn rust_supervisor_args() -> Option<String> {
+        env("KAFKA_APP_TEST_RUST_FAILS").map(|_| format!("{} --no-such-option", launch::SERVER_ARG))
+    }
+
     /// The test's shorter wait before the hidden window is closed.
     pub fn release_after() -> Option<std::time::Duration> {
         kafka_app_core::rest::test_release_after(env)
@@ -607,6 +632,10 @@ mod test_hooks {
 
     pub fn server() -> (Option<ServerSettings>, Option<u16>) {
         (None, None)
+    }
+
+    pub fn rust_supervisor_args() -> Option<String> {
+        None
     }
 
     pub fn release_after() -> Option<std::time::Duration> {
@@ -808,31 +837,38 @@ pub fn start_server<R: Runtime>(app: &AppHandle<R>, why: &str, auto: bool) -> Ho
     if auto && lock(&state.life.supervision).started_within(Instant::now(), JUST_STARTED) {
         return "";
     }
-    start_locked(&state, why, false)
+    start_locked(app, &state, why)
 }
 
-/// `stopped`: the server that ran was just stopped (Restart).
-fn start_locked(state: &HostState, why: &str, stopped: bool) -> How {
+fn start_locked<R: Runtime>(app: &AppHandle<R>, state: &HostState, why: &str) -> How {
     // Quit may have come while this waited for the lock: nothing starts after Quit.
     if state.life.ending() {
         return "";
     }
-    if state.follow_transport() && !stopped && !sys::pipe_served() {
-        // A server started before the setting changed answers on the port only. It would keep the port from the new
-        // one, which then could not start.
-        let left = stop_locked(state);
-        log(&format!(
-            "starting the server ({why}) for its pipe: any other was stopped first ({left} processes left)"
-        ));
-    }
-    lock(&state.life.supervision).started(Instant::now());
     let data = paths::data_dir();
     let _ = paths::clear_quit_flag(&data);
     let _ = paths::clear_load_tries(&data);
-    for way in state.life.source.ways() {
-        match spawn(state, &way) {
-            Ok(()) => {
+    start_one_of(app, state, why, state.life.source.ways(), false)
+}
+
+/// Starts the server the first way that works. `rust_failed`: the Rust supervisor has just failed, so what is
+/// started now is not to hand over to it again ([`launch::SUPERVISOR_ENV`]).
+fn start_one_of<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &HostState,
+    why: &str,
+    ways: Vec<Launch>,
+    rust_failed: bool,
+) -> How {
+    lock(&state.life.supervision).started(Instant::now());
+    let run = state.life.server_run.fetch_add(1, Ordering::SeqCst) + 1;
+    for way in ways {
+        match spawn(state, &way, rust_failed) {
+            Ok(server) => {
                 log(&format!("starting the server ({why}): {}", way.how()));
+                if let Some(server) = server {
+                    watch_server(app, server, way.is_rust_supervisor(), run);
+                }
                 return way.how();
             }
             Err(e) => log(&format!("starting the server ({why}) {} failed: {e}", way.how())),
@@ -842,8 +878,48 @@ fn start_locked(state: &HostState, why: &str, stopped: bool) -> How {
     ""
 }
 
+/// Waits, on a thread of its own, for the server this app started as its `run`th to end. One that ended by itself
+/// leaves its exit code in the log; when it is the Rust supervisor and it failed right after its start, the Python one
+/// is started in its place at once (`launch::gives_way`), so that a PC it cannot run on still has a voice.
+fn watch_server<R: Runtime>(app: &AppHandle<R>, mut server: Child, rust: bool, run: u64) {
+    let app = app.clone();
+    let started = Instant::now();
+    let _ = std::thread::Builder::new().name("server-watch".into()).spawn(move || {
+        let Ok(status) = server.wait() else {
+            return;
+        };
+        let lasted = started.elapsed();
+        let state = app.state::<HostState>();
+        let _one = lock(&state.life.server_op);
+        if state.life.ending() || state.life.server_run.load(Ordering::SeqCst) != run {
+            return; // this app stopped it
+        }
+        log(&format!(
+            "the server ended by itself after {:.1} s with exit code {} (its own logs: server.log, {CONSOLE})",
+            lasted.as_secs_f64(),
+            launch::exit_code_text(status.code())
+        ));
+        if !rust || !launch::gives_way(lasted, status.code()) {
+            return; // the watchdog starts it again when nothing else does
+        }
+        if state.client().health().is_some() {
+            log("another server answers: it is left running");
+            return;
+        }
+        let ways = state.life.source.ways();
+        let python = ways.into_iter().filter(|way| !way.is_rust_supervisor()).collect();
+        start_one_of(&app, &state, "the Rust one failed, so the Python one", python, true);
+    });
+}
+
+/// Where what the server prints goes, next to the logs: the last words of one that crashes, mostly. (Its Python
+/// supervisor makes the same file when it has nowhere to print: `give_missing_streams_a_file`.)
+const CONSOLE: &str = "server_console.log";
+
+/// Starts the server one way. Returns its process, when it is the server itself (not `start-server.cmd` or the task,
+/// which start one and end).
 #[cfg(windows)]
-fn spawn(state: &HostState, way: &Launch) -> std::io::Result<()> {
+fn spawn(state: &HostState, way: &Launch, rust_failed: bool) -> std::io::Result<Option<Child>> {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     let mut cmd = match way {
@@ -864,31 +940,41 @@ fn spawn(state: &HostState, way: &Launch) -> std::io::Result<()> {
         Launch::Task => {
             let status = sys::schtasks("/Run")?.wait()?;
             return if status.success() {
-                Ok(())
+                Ok(None)
             } else {
                 Err(std::io::Error::other(format!("schtasks /Run: {status}")))
             };
         }
     };
-    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if rust_failed {
+        cmd.env(launch::SUPERVISOR_ENV, "python");
+    }
+    let direct = matches!(way, Launch::Direct { .. });
+    let console = direct
+        .then(|| kafka_app_core::server::proc::console_file(&paths::data_dir().join(CONSOLE)))
+        .flatten();
+    let (out, err) = match console.and_then(|f| Some((f.try_clone().ok()?, f))) {
+        Some((out, err)) => (Stdio::from(out), Stdio::from(err)),
+        None => (Stdio::null(), Stdio::null()),
+    };
+    cmd.stdin(Stdio::null()).stdout(out).stderr(err);
     // In the app's job from its first instruction, so that the server and all it starts end with the app
     // however the app ends.
-    match &state.life.job {
+    let child = match &state.life.job {
         Some(job) => {
-            let (_child, refused) = job.spawn(&mut cmd, sys::CREATE_NO_WINDOW)?;
+            let (child, refused) = job.spawn(&mut cmd, sys::CREATE_NO_WINDOW)?;
             if let Some(e) = refused {
                 log(&format!("the server is not in the app's job: {e}"));
             }
+            child
         }
-        None => {
-            cmd.creation_flags(sys::CREATE_NO_WINDOW).spawn()?;
-        }
-    }
-    Ok(())
+        None => cmd.creation_flags(sys::CREATE_NO_WINDOW).spawn()?,
+    };
+    Ok(direct.then_some(child))
 }
 
 #[cfg(not(windows))]
-fn spawn(_state: &HostState, _way: &Launch) -> std::io::Result<()> {
+fn spawn(_state: &HostState, _way: &Launch, _rust_failed: bool) -> std::io::Result<Option<Child>> {
     Err(std::io::Error::other("the server is started on Windows only"))
 }
 
@@ -896,6 +982,7 @@ fn spawn(_state: &HostState, _way: &Launch) -> std::io::Result<()> {
 /// ended by its command line (a server the app did not start: the task, `start-server.cmd`). Returns how
 /// many are left.
 fn stop_locked(state: &HostState) -> usize {
+    state.life.server_run.fetch_add(1, Ordering::SeqCst);
     #[cfg(windows)]
     {
         // The task may not exist, which is fine; it is waited for after the rest, which does not need it.
@@ -954,7 +1041,7 @@ pub fn restart_server<R: Runtime>(app: &AppHandle<R>) -> RestartAnswer {
         let left = stop_locked(&state);
         log(&format!("restart: the server stopped ({left} processes left)"));
     }
-    let how = start_locked(&state, if online { "restart" } else { "start" }, online);
+    let how = start_locked(app, &state, if online { "restart" } else { "start" });
     let _ = app.emit(SERVER_EVENT, json!({ "action": action, "phase": "done", "how": how }));
     RestartAnswer { action, how }
 }

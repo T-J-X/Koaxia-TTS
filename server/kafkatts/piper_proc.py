@@ -27,6 +27,7 @@ import struct
 import sys
 import threading
 
+from .launch import die_on_crash
 from .pacing import Cancelled
 from .supervisor import PiperFallback
 
@@ -99,6 +100,7 @@ def main(argv=None) -> int:
     # Nothing else may write to the frames: what Python code and native libraries print goes to stderr.
     os.dup2(2, 1)
     sys.stdout = sys.stderr
+    die_on_crash()
     piper = PiperFallback(args.piper)
     piper.load()
     if piper.state != "ready":

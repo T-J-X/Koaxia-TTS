@@ -88,25 +88,6 @@ def boost_worker_priority() -> None:
         pass
 
 
-def die_on_crash() -> None:
-    """A native crash (a CUDA or driver DLL) ends the process at once, so that the port closes and
-    the voice starts a fresh server: Windows Error Reporting would otherwise keep it alive behind a
-    "Python has stopped working" box that a fullscreen game hides, still holding the port. Where it
-    crashed goes to the console file."""
-    if sys.platform == "win32":
-        try:
-            import ctypes
-            sem_failcriticalerrors, sem_nogpfaulterrorbox = 0x0001, 0x0002
-            ctypes.windll.kernel32.SetErrorMode(sem_failcriticalerrors | sem_nogpfaulterrorbox)
-        except Exception:  # noqa: BLE001
-            pass
-    try:
-        import faulthandler
-        faulthandler.enable(file=sys.stderr)
-    except Exception:  # noqa: BLE001 - a stream without a file descriptor
-        pass
-
-
 def note_startup_failure(text: str) -> None:
     """Appends why the server stopped to the default log. Run by the scheduled task with pythonw, it
     has no console: a failure before logging is set up (a package that will not import, a bad
@@ -335,6 +316,15 @@ def listen_error(log: logging.Logger, args: argparse.Namespace, exc: OSError) ->
 
 
 SERVER_ENGINE_VALUE = "ServerEngine"
+# Which supervisor runs when ServerEngine is not set, or says something else. The app (app/core/src/launch.rs) and the
+# bridge (bridge/src/client.rs) each have this default too, and must change with it: tests/switch_vectors.txt, which
+# all three test against, holds them equal.
+DEFAULT_SERVER_ENGINE = "python"
+# Set to "python" by the app when the supervisor in Rust has just failed: this server then runs its own at once.
+SUPERVISOR_ENV = "KAFKA_TTS_SUPERVISOR"
+# A supervisor in Rust that fails this soon after its start (s) is taken to be unable to run on this PC, and the
+# Python one runs instead (QUICK_FAILURE in app/core/src/launch.rs).
+QUICK_FAILURE_S = 60.0
 RUST_SUPERVISOR_EXE = "Koaxia TTS.exe"
 # The app's name in the kit first, then the name earlier kits gave it (an install from before the rename still works)
 RUST_SUPERVISOR_EXES = (RUST_SUPERVISOR_EXE, "True Kafka TTS.exe")
@@ -353,12 +343,14 @@ def _registry_value(hive_name: str, name: str) -> Optional[str]:
 
 def rust_supervisor_wanted(read=_registry_value) -> bool:
     """The ServerEngine switch (HKCU, then HKLM SOFTWARE\\KafkaTTS): "rust" runs the supervisor in Rust
-    (Koaxia TTS.exe --server) instead of this one. Anything else, or nothing, keeps this one (the default)."""
+    (Koaxia TTS.exe --server) instead of this one, "python" keeps this one, and anything else, or nothing, is the
+    default."""
+    chosen = ""
     for hive in ("HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE"):
-        value = (read(hive, SERVER_ENGINE_VALUE) or "").strip()
-        if value:
-            return value.lower() == "rust"
-    return False
+        chosen = (read(hive, SERVER_ENGINE_VALUE) or "").strip().lower()
+        if chosen:
+            break
+    return (chosen if chosen in ("rust", "python") else DEFAULT_SERVER_ENGINE) == "rust"
 
 
 def rust_supervisor_command(argv: list[str], python: str, script: Path, exists=os.path.isfile) -> Optional[list[str]]:
@@ -372,26 +364,49 @@ def rust_supervisor_command(argv: list[str], python: str, script: Path, exists=o
     return None
 
 
-def hand_over_to_rust(log: logging.Logger, argv: list[str]) -> Optional[int]:
+def exit_code_text(code: int) -> str:
+    """A process's exit code as people look it up: a Windows error status in hex (0xC0000005)."""
+    return str(code) if 0 <= code < 0x10000 else f"0x{code & 0xFFFFFFFF:08X}"
+
+
+def hand_over_to_rust(log: logging.Logger, argv: list[str], console: Path, *, wanted: Optional[bool] = None,
+                      command_for=rust_supervisor_command, clock=time.monotonic) -> Optional[int]:
     """With the switch on "rust" (Windows only): starts the Rust supervisor with this server's options and waits for
     it, so that whatever started this one (start-server.cmd, the task, Kafka Doctor) sees one server running and
-    ending as before. Returns its exit code, or None when this one is to run."""
-    if sys.platform != "win32" or not rust_supervisor_wanted():
+    ending as before. Returns its exit code, or None when this one is to run: also when the Rust one fails within
+    QUICK_FAILURE_S, so that a PC it cannot run on still has a voice. What it prints goes to `console`."""
+    if not (sys.platform == "win32" and rust_supervisor_wanted() if wanted is None else wanted):
         return None
-    command = rust_supervisor_command(argv, sys.executable, Path(__file__))
+    if os.environ.get(SUPERVISOR_ENV, "").strip().lower() == "python":
+        log.warning("ServerEngine says rust, but the supervisor in Rust has just failed: running the Python one")
+        return None
+    command = command_for(argv, sys.executable, Path(__file__))
     if command is None:
         log.warning("ServerEngine says rust, but %s is not in the kit: running the Python supervisor", RUST_SUPERVISOR_EXE)
         return None
     import subprocess
     env = {k: v for k, v in os.environ.items() if k != "__PYVENV_LAUNCHER__"}
+    started = clock()
     try:
-        proc = subprocess.Popen(command, creationflags=0x08000000, env=env, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # CREATE_NO_WINDOW
+        with open(console, "ab") as out:
+            proc = subprocess.Popen(command, creationflags=0x08000000 if sys.platform == "win32" else 0, env=env,
+                                    stdin=subprocess.DEVNULL, stdout=out, stderr=out)  # CREATE_NO_WINDOW
     except OSError as exc:
         log.error("could not start the supervisor in Rust (%s): running the Python one", exc)
         return None
     log.info("ServerEngine is rust: the supervisor in Rust runs the server (pid %d)", proc.pid)
-    return proc.wait()
+    for handler in logging.getLogger().handlers:
+        handler.close()  # server.log is the Rust one's now: Windows would not let it move a file this process has open
+    code = proc.wait()
+    if code == 0:
+        return 0
+    lasted = clock() - started
+    said = f"the supervisor in Rust ended after {lasted:.1f} s with exit code {exit_code_text(code)} (see {console.name})"
+    if lasted < QUICK_FAILURE_S:
+        log.error("%s: running the Python one", said)  # opens server.log again
+        return None
+    log.error("%s", said)
+    return code
 
 
 def run_supervisor(args: argparse.Namespace, argv: list[str]) -> int:
@@ -406,13 +421,21 @@ def run_supervisor(args: argparse.Namespace, argv: list[str]) -> int:
     python = sys.executable
     state_dir = Path(log_path).parent
     from kafkatts.launch import app_quit_requested, quit_flag_path
-    if app_quit_requested(state_dir):
+
+    def was_quit() -> bool:
         # Quit in the app: nothing starts the voice again until the app is opened (it removes the marker)
+        if not app_quit_requested(state_dir):
+            return False
         log.info("not starting: Koaxia TTS was quit (%s); opening the app starts the server", quit_flag_path(state_dir))
+        return True
+
+    if was_quit():
         return 0
-    handed = hand_over_to_rust(log, argv)
+    handed = hand_over_to_rust(log, argv, Path(log_path).with_name("server_console.log"))
     if handed is not None:
         return handed
+    if was_quit():  # while the supervisor in Rust ran, and failed
+        return 0
     consistency, seed, _ = resolve_startup_voice_settings(args, state_dir)
     idle_unload_minutes = resolve_startup_idle_unload_minutes(args, state_dir)
     explicit = getattr(args, "_explicit", set())
@@ -528,6 +551,7 @@ def main(argv=None) -> int:
 if __name__ == "__main__":
     ensure_writable_numba_cache()
     console = give_missing_streams_a_file()
+    from kafkatts.launch import die_on_crash
     die_on_crash()
     try:
         sys.exit(main())

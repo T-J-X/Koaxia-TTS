@@ -2,7 +2,7 @@
 //! mutex and events, the Job Object, processes and the tray balloon (C2); the voice checks (WinVerifyTrust, the
 //! certificate stores, SAPI's voice list) and where WoW is (C4); the update check's HTTPS request (C6); the
 //! window's page suspended at rest (C2); the supervisor's Hugging Face downloads and hardware readout (R1); the
-//! named pipe the supervisor serves and the app opens (R2).
+//! named pipe the supervisor serves and the app opens, and whose process is at the other end (R2).
 
 pub mod checks;
 pub mod hardware;
@@ -11,6 +11,7 @@ pub mod install;
 pub mod instance;
 pub mod job;
 pub mod notify;
+pub mod owner;
 pub mod pipe;
 pub mod process;
 pub mod settings;
@@ -25,6 +26,15 @@ use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 
 /// `CreateProcess` flag: a console program gets no console window (pythonw needs none either way).
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// A crash ends this process at once, and so whoever waits for it sees it end: Windows would otherwise keep it alive
+/// behind a "has stopped working" box that a fullscreen game hides, a server still holding its port (`die_on_crash`
+/// in `server/kafkatts/launch.py`). The processes it starts get the same.
+pub fn no_crash_boxes() {
+    use windows_sys::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode};
+    // SAFETY: sets a process-wide flag; no pointers.
+    unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX) };
+}
 
 /// Fills `buf` from Windows' random number generator.
 pub fn random(buf: &mut [u8]) -> std::io::Result<()> {

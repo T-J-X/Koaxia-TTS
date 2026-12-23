@@ -7,7 +7,7 @@
 //!   StartCommand: run (hidden) when the server is down, at most once every 30 s,
 //!   FallbackToken: the full registry id of the voice token that speaks when the server cannot.
 //! and, like the app, `Transport` under HKCU then HKLM `SOFTWARE\KafkaTTS` (R2): `pipe`, with
-//! `ServerEngine` `rust`, says every run goes over the TTS server's named pipe and never the port.
+//! `ServerEngine` `rust`, says every run goes over the TTS server's named pipe (pipe.rs).
 //!
 //! WoW creates an engine and sets its token for every line, so SetObjectToken only reads those
 //! values; nothing touches the network until Speak.
@@ -120,18 +120,13 @@ fn setting(root: HKEY, name: PCWSTR) -> Option<String> {
     }
 }
 
-/// The player's value (`HKCU`, which wins when not empty), else the machine's.
-fn chosen(name: PCWSTR) -> Option<String> {
-    setting(HKEY_CURRENT_USER, name)
-        .filter(|v| !v.is_empty())
-        .or_else(|| setting(HKEY_LOCAL_MACHINE, name))
-}
-
-/// `Transport` pipe with `ServerEngine` rust: the pipe only. Anything else: as before R2.
+/// How the lines go to the server, by the two switches as they are now.
 fn transport() -> Transport {
+    let read = |name| (setting(HKEY_CURRENT_USER, name), setting(HKEY_LOCAL_MACHINE, name));
+    let (transport, engine) = (read(w!("Transport")), read(w!("ServerEngine")));
     client::transport_for(
-        chosen(w!("Transport")).as_deref(),
-        chosen(w!("ServerEngine")).as_deref(),
+        (transport.0.as_deref(), transport.1.as_deref()),
+        (engine.0.as_deref(), engine.1.as_deref()),
     )
 }
 
