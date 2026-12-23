@@ -384,6 +384,13 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
 - **2026-12-23. The `get-kafka.ps1` fixes go live with 0.13.6, not before.** The owner told the merge orchestrator "You
   have my okay"; whether that meant `main` at once was never confirmed, so nothing was pushed ahead of the release. They
   went live with it.
+- **2026-12-23. Beta 0.1.0 is to be the full Rust build with SoVITS.** Owner: "If you could write a handover on how to
+  impliment Sovits into this rust build to be fully rust that would be insane so beta 0.1.0 can be that", and "We of
+  course need all skills / agents / tasks.md for this". The plan is `docs/BETA_PLAN.md`, the tasks `docs/BETA_TASKS.md`,
+  with two new skills (`kafka-onnx-voice`, `kafka-voice-worker`). Players will see "Beta 0.1.0"; its tag is
+  `kit-v0.100.0`, because the updater would take 0.1.0 for older than 0.13. Building starts when the owner says go. The
+  plan's section 4 has six questions that only the owner can answer; until they do, the earlier decisions stand (what an
+  update keeps, which voices stay, what is switched on for everyone).
 
 ## Rulings between clusters
 
@@ -441,5 +448,5 @@ left, in detail: `docs/ALPHA_TODO.md`.
 | R3: the installer in the exe | In the kit, switched off (`InstallerEngine`) | #102, #104 | #106's keep rules (R3's next PR), then its window (`docs/REDESIGN.md` section 12), then the owner's check and OK |
 | R4: LuxTTS in Rust | The engine is in the tree (`app/lux`), not in the app: LuxTTS still runs in the Python worker | #39 | GPU numbers from the owner's PC; wiring it in comes after R6 |
 | R5: a fast CPU voice in Rust | Not started; may fold into R6 | - | - |
-| R6: SoVITS v2 Pro in Rust | Stage 1 measured, paused | #83 | The owner's go for stage 2, with a speed test on their PC |
+| R6: SoVITS v2 Pro in Rust | Stage 1 measured, paused | #83 | The owner's go for Beta 0.1.0 (`docs/BETA_PLAN.md`), which starts with a speed test on their PC |
 | Qwen3-TTS | Stays in the Python worker: there is no Rust version of it | - | - |

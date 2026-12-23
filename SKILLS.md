@@ -16,6 +16,8 @@ your session, copy them into your agent's personal skills folder at the start of
 | `kafka-ui-review` | After any UI change: shots of every state and tab, side by side with the approved design (`docs/REDESIGN.md`), the owner's look rules, accessibility, weight. |
 | `kafka-windows-ci` | For `cfg(windows)` code and red CI: cross-compiling, tests that run in the `windows` job, reading logs and artifacts with `gh api`. |
 | `kafka-cluster-finish` | When your cluster seems done: scope, checks, reviews, hygiene, report and merge. |
+| `kafka-onnx-voice` | Before touching `app/sovits`, `app/lux` or an export tool, when measuring a voice, and whenever voice files are handled. |
+| `kafka-voice-worker` | Before changing how the server starts, asks, stops or replaces a process that speaks. |
 
 ## Platform skills (use them when your session has them)
 
