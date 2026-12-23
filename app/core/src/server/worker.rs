@@ -39,7 +39,6 @@ fn key_line(key: Option<&str>) -> String {
     key.map_or(String::new(), |k| format!("{KEY_HEADER}: {k}\r\n"))
 }
 
-/// One call to a server on 127.0.0.1 (the worker): the status and the body, or `None` when it did not answer.
 /// A connection to the worker's port. With a key (pipe mode) the program there must also run as this user before
 /// anything is sent to it: the port was free for a moment before the worker took it, and another account's program may
 /// have been quicker.
@@ -59,6 +58,7 @@ fn connect(port: u16, key: Option<&str>, timeout: Duration) -> std::io::Result<T
     Ok(stream)
 }
 
+/// One call to a server on 127.0.0.1 (the worker): the status and the body, or `None` when it did not answer.
 fn call(
     port: u16,
     key: Option<&str>,
