@@ -8,9 +8,10 @@ use std::io;
 
 use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS, WIN32_ERROR};
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
-    REG_VALUE_TYPE, RRF_RT_ANY, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW,
-    RegGetValueW, RegOpenKeyExW, RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, REG_DWORD, REG_MULTI_SZ,
+    REG_OPTION_NON_VOLATILE, REG_ROUTINE_FLAGS, REG_SZ, REG_VALUE_TYPE, RRF_RT_ANY, RRF_RT_REG_DWORD,
+    RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_MULTI_SZ, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegGetValueW,
+    RegOpenKeyExW, RegSetValueExW,
 };
 use windows::core::{HSTRING, PCWSTR};
 
@@ -180,6 +181,32 @@ pub(crate) fn write_dword(hive: HKEY, subkey: &str, value: &str, data: u32) -> i
 /// A `REG_SZ` or `REG_EXPAND_SZ` value (`""` names the key's default value). `None` when the key or value
 /// is missing.
 pub(crate) fn read_string(hive: HKEY, subkey: &str, value: &str) -> Option<String> {
+    let text = read_text(hive, subkey, value, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ)?;
+    let len = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+    Some(String::from_utf16_lossy(&text[..len]))
+}
+
+/// A `REG_MULTI_SZ` value's strings; none when it is missing.
+pub(crate) fn read_strings(hive: HKEY, subkey: &str, value: &str) -> Vec<String> {
+    let text = read_text(hive, subkey, value, RRF_RT_REG_MULTI_SZ).unwrap_or_default();
+    text.split(|&c| c == 0)
+        .take_while(|one| !one.is_empty())
+        .map(String::from_utf16_lossy)
+        .collect()
+}
+
+/// Writes a `REG_MULTI_SZ` value (none of the strings may be empty: that would end it).
+pub(crate) fn write_strings(hive: HKEY, subkey: &str, value: &str, data: &[String]) -> io::Result<()> {
+    let bytes: Vec<u8> = data
+        .iter()
+        .flat_map(|one| one.encode_utf16().chain(std::iter::once(0)))
+        .chain(std::iter::once(0))
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    write_value(hive, subkey, value, REG_MULTI_SZ, &bytes)
+}
+
+fn read_text(hive: HKEY, subkey: &str, value: &str, kinds: REG_ROUTINE_FLAGS) -> Option<Vec<u16>> {
     let subkey = HSTRING::from(subkey);
     let value = HSTRING::from(value);
     let name = if value.is_empty() {
@@ -188,7 +215,6 @@ pub(crate) fn read_string(hive: HKEY, subkey: &str, value: &str) -> Option<Strin
         PCWSTR(value.as_ptr())
     };
     let mut bytes: u32 = 0;
-    let kinds = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ;
     // SAFETY: the strings outlive the calls; the first call only asks for the size, the second writes at
     // most `bytes` bytes into a buffer of that many.
     unsafe {
@@ -209,8 +235,8 @@ pub(crate) fn read_string(hive: HKEY, subkey: &str, value: &str) -> Option<Strin
                 continue;
             }
             ok(read).ok()?;
-            let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-            return Some(String::from_utf16_lossy(&buf[..len]));
+            buf.truncate((bytes as usize).div_ceil(2));
+            return Some(buf);
         }
         None
     }
@@ -309,6 +335,12 @@ mod tests {
             Some("default value")
         );
         assert_eq!(read_string(HKEY_CURRENT_USER, &key, "Missing"), None);
+        let folders = [r"D:\Games\Koaxia TTS".to_string(), "E:\\\u{00C9}lune".into()];
+        for some in [&folders[..], &folders[..1], &[]] {
+            write_strings(HKEY_CURRENT_USER, &key, "MovedFrom", some).unwrap();
+            assert_eq!(read_strings(HKEY_CURRENT_USER, &key, "MovedFrom"), some);
+        }
+        assert!(read_strings(HKEY_CURRENT_USER, &key, "Missing").is_empty());
         assert!(key_exists(HKEY_CURRENT_USER, &key));
         assert!(value_exists(HKEY_CURRENT_USER, &key, "PlayerName"));
         assert!(value_exists(HKEY_CURRENT_USER, &key, ""));

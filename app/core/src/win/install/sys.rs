@@ -425,6 +425,29 @@ impl Held {
             .map_err(io::Error::other)
     }
 
+    /// Gives exactly what is held another path on the same disk, whatever its own path leads to by now. An error when
+    /// something has that path already.
+    fn rename(&self, to: &Path) -> io::Result<()> {
+        use windows_sys::Win32::Storage::FileSystem::{FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle};
+        let name = wide_path(to); // (with its NUL)
+        let bytes = (name.len() - 1) * 2;
+        let size = std::mem::offset_of!(FILE_RENAME_INFO, FileName) + bytes + 2;
+        // u64 words: the structure holds a handle and must be 8-byte aligned
+        let mut buffer = vec![0u64; size.max(size_of::<FILE_RENAME_INFO>()).div_ceil(8)];
+        let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+        // SAFETY: the buffer is as large as the structure with the whole name; all of it is zero, so nothing is replaced and
+        // the name is a full path; the handle is open with DELETE.
+        unsafe {
+            (*info).FileNameLength = bytes as u32;
+            let at = (&raw mut (*info).FileName).cast::<u16>();
+            std::ptr::copy_nonoverlapping(name.as_ptr(), at, name.len());
+            if SetFileInformationByHandle(self.0.raw(), FileRenameInfo, info.cast(), size as u32) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    }
+
     /// Deletes exactly what is held: a file (read-only too), a link as a link, a folder only when it is empty.
     fn delete(self) -> io::Result<()> {
         use windows_sys::Win32::Storage::FileSystem::{
@@ -510,6 +533,45 @@ pub fn remove_user_tree(path: &Path) -> io::Result<()> {
             format!("could not remove {} (is it in use?): {e}", path.display()),
         )),
     }
+}
+
+/// Moves a file or folder within its disk, through a handle to it: never what a link on the way leads to. Not over something
+/// that is there. The folder it goes into is the caller's to keep in place ([`anchor`]).
+pub fn move_user_file(from: &Path, to: &Path) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::DELETE;
+    Held::open(from, DELETE, SHARE_ALL)?.rename(to)
+}
+
+/// Keeps a folder of the installer's a folder, and where it is, until this is dropped: a file of its own is open in it, that
+/// nobody else can delete. Windows makes a link only of an empty folder, and renames none with something open in it.
+pub struct Anchor(#[allow(dead_code)] OwnedHandle);
+
+/// An [`Anchor`] in `dir`; an error when that is, or is reached through, a link.
+pub fn anchor(dir: &Path) -> io::Result<Anchor> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        CREATE_NEW, CreateFileW, DELETE, FILE_ATTRIBUTE_HIDDEN, FILE_FLAG_DELETE_ON_CLOSE,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+    };
+    let file = dir.join(format!("~{}.tmp", std::process::id()));
+    let wide = wide_path(&file);
+    // SAFETY: a NUL-terminated string that outlives the call; the handle is owned, and its file goes when it is closed.
+    let handle = OwnedHandle::new(unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            DELETE | FILE_READ_ATTRIBUTES,
+            0,
+            std::ptr::null(),
+            CREATE_NEW,
+            FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT,
+            std::ptr::null_mut(),
+        )
+    })
+    .ok_or_else(io::Error::last_os_error)?;
+    let place = place_of(&handle)?;
+    if !rules::same_place(&long_path(&file).to_string_lossy(), &place) {
+        return Err(io::Error::other(format!("{} is reached through a link", dir.display())));
+    }
+    Ok(Anchor(handle))
 }
 
 /// The end of a file in a folder a user can write (`Read-UserFile`), at most `max` bytes: `None` when it is, or is reached
@@ -756,24 +818,56 @@ fn sid_string(sid: PSID) -> Option<String> {
     }
 }
 
-/// A file or folder's owner, whether its permissions are protected from inheritance, and its allow entries.
+/// A file or folder's owner, whether its permissions are protected from inheritance, and its allow entries. Of a link: those
+/// of what it leads to ([`link_security`] has the link's own).
 pub fn security(path: &Path) -> io::Result<(String, bool, Vec<Ace>)> {
     let p = HSTRING::from(path.as_os_str());
+    // SAFETY: the string outlives the call, which fills what the pointers name.
+    read_security(|owner, dacl, sd| unsafe {
+        let what = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+        GetNamedSecurityInfoW(&p, SE_FILE_OBJECT, what, Some(owner), None, Some(dacl), None, sd)
+    })
+}
+
+/// [`security`] of a link itself.
+fn link_security(path: &Path) -> io::Result<(String, bool, Vec<Ace>)> {
+    use windows::Win32::Security::Authorization::GetSecurityInfo;
+    let held = Held::open(path, windows_sys::Win32::Storage::FileSystem::READ_CONTROL, SHARE_ALL)?;
+    // SAFETY: the handle is open for the call, which fills what the pointers name.
+    read_security(|owner, dacl, sd| unsafe {
+        let what = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+        let handle = windows::Win32::Foundation::HANDLE(held.0.raw());
+        GetSecurityInfo(
+            handle,
+            SE_FILE_OBJECT,
+            what,
+            Some(owner),
+            None,
+            Some(dacl),
+            None,
+            Some(sd),
+        )
+    })
+}
+
+/// Whether nobody but administrators may change a link, or could have put it there.
+pub fn only_admins_link(link: &Path) -> bool {
+    let made_by = link_security(link).is_ok_and(|(owner, _, aces)| folder::admins_only_write(&owner, &aces));
+    made_by
+        && link
+            .parent()
+            .is_some_and(|up| no_link_on_way(up) && only_admins_change(up))
+}
+
+fn read_security(
+    get: impl FnOnce(&mut PSID, &mut *mut ACL, &mut PSECURITY_DESCRIPTOR) -> WIN32_ERROR,
+) -> io::Result<(String, bool, Vec<Ace>)> {
     let mut owner = PSID::default();
     let mut dacl: *mut ACL = std::ptr::null_mut();
     let mut sd = PSECURITY_DESCRIPTOR::default();
     // SAFETY: the out pointers point into `sd`, which is freed by `Sd`; nothing is read after it is dropped.
     unsafe {
-        ok(GetNamedSecurityInfoW(
-            &p,
-            SE_FILE_OBJECT,
-            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-            Some(&mut owner),
-            None,
-            Some(&mut dacl),
-            None,
-            &mut sd,
-        ))?;
+        ok(get(&mut owner, &mut dacl, &mut sd))?;
         let sd = Sd(sd);
         let owner_sid = sid_string(owner).unwrap_or_default();
         let mut control = 0u16;
@@ -1233,6 +1327,25 @@ pub fn real_path(path: &str) -> String {
     handle
         .and_then(|h| place_of(&h).ok())
         .and_then(|place| rules::plain_place(&place))
+        .unwrap_or_else(|| path.to_string())
+}
+
+/// [`real_path`], also of what is not there yet: by the nearest folder above it that is.
+pub fn real_path_to_be(path: &str) -> String {
+    let there = |p: &str| std::fs::metadata(p).is_ok();
+    if there(path) {
+        return real_path(path);
+    }
+    folder::ancestors(path)
+        .into_iter()
+        .find(|up| there(up))
+        .and_then(|up| {
+            let rest = rules::under_dir(path, &up)?.trim_start_matches('\\').to_string();
+            Some(format!(
+                r"{}\{rest}",
+                folder::trim_dir(&real_path(&up)).trim_end_matches('\\')
+            ))
+        })
         .unwrap_or_else(|| path.to_string())
 }
 
