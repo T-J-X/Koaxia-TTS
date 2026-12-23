@@ -289,8 +289,7 @@ function Get-NvidiaGpus {
 }
 
 function Test-Elevated {
-    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
-    return (New-Object Security.Principal.WindowsPrincipal $id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    return ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
 function Assert-Admin {
@@ -300,7 +299,7 @@ function Assert-Admin {
 # ---- What a script that runs as administrator starts with -------------------------------------------------------------
 # An elevated program still gets the environment variables the player's account set, and its %TEMP% is a folder that any
 # program of the player's can change. install.ps1, installer-ui.ps1 and uninstall.ps1 call Protect-InstallerEnvironment
-# first thing after Assert-Admin.
+# first thing after Assert-Admin, and no other command before it.
 
 function New-AdminFolder {
     # A new folder in C:\ProgramData that only administrators can change, under a name nobody can have made first.
@@ -332,6 +331,7 @@ function Protect-InstallerEnvironment {
     $windows = [IO.Path]::GetDirectoryName($system)
     $set = [ordered]@{
         'PSModulePath' = "$system\WindowsPowerShell\v1.0\Modules"
+        'PSModuleAnalysisCachePath' = 'nul'   # PowerShell's list of commands, a file it would write in the player's profile
         'SystemRoot' = $windows; 'windir' = $windows; 'SystemDrive' = [IO.Path]::GetPathRoot($windows).TrimEnd('\')
         'ComSpec' = "$system\cmd.exe"; 'PATHEXT' = '.COM;.EXE;.BAT;.CMD'; 'NoDefaultCurrentDirectoryInExePath' = '1'
         'PATH' = "$system;$windows;$system\Wbem;$system\WindowsPowerShell\v1.0"

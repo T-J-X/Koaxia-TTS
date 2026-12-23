@@ -37,7 +37,7 @@ function Write-FatalInstallerError([string]$Message) {
 
 try {
 
-. (Join-Path $PSScriptRoot 'common.ps1')
+. "$PSScriptRoot\common.ps1"   # (no command is looked up before Protect-InstallerEnvironment)
 
 if (-not $PreviewOnly) {
     Assert-Admin

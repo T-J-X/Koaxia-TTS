@@ -17,7 +17,7 @@ param([switch]$KeepFiles)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
-. (Join-Path $PSScriptRoot 'common.ps1')
+. "$PSScriptRoot\common.ps1"   # (no command is looked up before Protect-InstallerEnvironment)
 Assert-Admin
 Protect-InstallerEnvironment
 

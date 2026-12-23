@@ -99,7 +99,7 @@ def test_the_install_folder_resolves_to_koaxia_tts():
     # install.ps1 and the installer window both use it; no script names the old folder as its default
     assert "$InstallDir = Resolve-KitInstallDir $InstallDir" in INSTALL
     assert "$InstallDir = Resolve-KitInstallDir $InstallDir" in INSTALLER_UI
-    assert INSTALLER_UI.index(". (Join-Path $PSScriptRoot 'common.ps1')") < INSTALLER_UI.index("Resolve-KitInstallDir $InstallDir")
+    assert INSTALLER_UI.index('. "$PSScriptRoot\\common.ps1"') < INSTALLER_UI.index("Resolve-KitInstallDir $InstallDir")
     for src in (INSTALL, INSTALLER_UI, UNINSTALL):
         assert "Join-Path $env:ProgramFiles 'KafkaTTS'" not in src
 
