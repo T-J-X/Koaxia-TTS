@@ -80,15 +80,15 @@ function updateInfo() {
 const ADDON = {
   installed: {
     badge: 'INSTALLED', tone: 'ok', title: 'Addon ready', button: 'ADDON PAGE',
-    text: 'Spoken Players is installed (retail, classic). Restart WoW, then pick Kafka in /sp. After you install or update the Voicepack, install Koaxia TTS again.',
+    text: 'Spoken Players is installed (retail, classic). Restart WoW, then pick Kafka in /sp. If you install or update the Voicepack, install Koaxia TTS again afterwards.',
   },
   wow: {
     badge: 'ADDON MISSING', tone: 'warn', title: 'Install the addon', button: 'INSTALL ADDON',
-    text: 'WoW (retail) is here, but Spoken Players is not in Interface\\AddOns yet. Install it from CurseForge, then restart WoW. After you install or update the Voicepack, install Koaxia TTS again.',
+    text: 'WoW (retail) is here, but Spoken Players is not in Interface\\AddOns yet. Install it from CurseForge, then restart WoW. If you install or update the Voicepack, install Koaxia TTS again afterwards.',
   },
   none: {
     badge: 'ADDON NEEDED', tone: 'muted', title: 'Install the addon', button: 'CURSEFORGE',
-    text: 'Install Spoken Players - Chat TTS from CurseForge. Already have it? Go to step 2, and install Koaxia TTS again after you install or update the Voicepack.',
+    text: 'Install Spoken Players - Chat TTS from CurseForge. Already have it? Go to step 2. If you install or update the Voicepack, install Koaxia TTS again afterwards.',
   },
 };
 const WOW_FOUND = {

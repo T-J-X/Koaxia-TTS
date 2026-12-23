@@ -307,19 +307,29 @@ fn cards_follow_the_server_list() {
         (p.pct, p.text.as_str(), p.tone),
         (
             0.0,
-            "Download error: connection reset. Check the connection, then press Download again.",
+            "The download stopped. Check the connection, then press Download again: connection reset.",
             Tone::Warn
         )
     );
-    // A full drive is not the connection's doing.
-    for err in [
-        "ValueError: insufficient disk space: need ~2.90 GB (including 512 MB buffer), have 1.00 GB free",
-        "OSError: [Errno 28] No space left on device",
+    // A full drive is not the connection's doing: the check before a download, and a drive that filled up during it
+    for (err, why) in [
+        (
+            "ValueError: insufficient disk space: need ~2.90 GB (including 512 MB buffer), have 1.00 GB free",
+            "need ~2.90 GB (including 512 MB buffer), have 1.00 GB free",
+        ),
+        (
+            "OSError: [Errno 28] No space left on device",
+            "OSError: [Errno 28] No space left on device",
+        ),
+        (
+            "OSError: Es steht nicht genug Speicherplatz zur Verf\u{fc}gung. (os error 112)",
+            "OSError: Es steht nicht genug Speicherplatz zur Verf\u{fc}gung. (os error 112)",
+        ),
     ] {
         list[1]["download_error"] = json!(err);
         assert_eq!(
             models_panel(Some(&list)).cards[1].progress.as_ref().unwrap().text,
-            format!("Download error: {err}. Make room on that drive, then press Download again.")
+            format!("Make room on the drive Windows is on (usually C:), then press Download again: {why}.")
         );
     }
     // A status-less download names the model.
@@ -381,17 +391,16 @@ fn a_card_switch_says_what_went_wrong() {
     assert_eq!(
         (note.text.as_str(), note.tone),
         (
-            "Another model is still downloading. Press the button again once it is done.",
+            "Only one model downloads at a time. Press the button again once the other one is done.",
             Tone::Warn
         )
     );
     assert!(busy.panel.is_some_and(|p| p.downloading));
-    // Refused for another reason: its own words say what to do, and a Restart is not it
-    let mut quiet = f["models"]["models"].clone();
-    quiet[1]["downloading"] = json!(false);
+    // Refused for another reason, while a download runs too: the server's words say what to do, and neither waiting nor a
+    // Restart is it
     let by_hand = model_switched(&Answer::reply(
         409,
-        json!({"ok": false, "error": "My engine is an engine added by hand: put its model files in its folder", "models": quiet}),
+        json!({"ok": false, "error": "My engine is an engine added by hand: put its model files in its folder", "models": f["models"]["models"]}),
     ));
     assert_eq!(
         by_hand.note.unwrap().text,

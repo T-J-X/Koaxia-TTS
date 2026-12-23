@@ -278,7 +278,7 @@ pub struct ModelsPanel {
 }
 
 const TIP_ACTIVE: &str = "Kafka speaks with this model now";
-const TIP_SELECTED: &str = "Kafka's model: it is not loaded now, so Piper speaks until the next line loads it";
+const TIP_SELECTED: &str = "Kafka's model: it is not loaded now, so another voice speaks until it is";
 const TIP_USE: &str = "Switch to this model live";
 const TIP_DOWNLOAD: &str = "Download from Hugging Face and switch live";
 const TIP_DOWNLOADING: &str = "Downloading from Hugging Face";
@@ -346,14 +346,7 @@ fn card(m: &Value) -> Card {
         if !err.is_empty() {
             card.progress = Some(Progress {
                 pct: 0.0,
-                text: format!(
-                    "Download error: {err}. {}, then press Download again.",
-                    if no_room(&err) {
-                        "Make room on that drive"
-                    } else {
-                        "Check the connection"
-                    }
-                ),
+                text: download_stopped(&err),
                 tone: Tone::Warn,
             });
         }
@@ -368,16 +361,19 @@ fn card(m: &Value) -> Card {
     card
 }
 
-/// Whether a download stopped for want of room: the check before it, or the drive that filled up during it (Python's
-/// words, and Windows' own).
-fn no_room(err: &str) -> bool {
-    [
-        "insufficient disk space",
-        "No space left",
-        "not enough space on the disk",
-    ]
-    .iter()
-    .any(|words| err.contains(words))
+/// What a card says when its download stopped. The advice first: the card shows two lines, and an error may be longer.
+/// Models go to the player's own folder, which is on Windows' drive wherever Koaxia TTS is.
+fn download_stopped(err: &str) -> String {
+    /// The check before a download: this, and how much it needs.
+    const NEED: &str = "insufficient disk space: ";
+    // Or the drive filled up during it: Python's words, or Windows' number for it (its words are in the PC's language)
+    let full = [NEED, "No space left", "[WinError 112]", "(os error 112)"];
+    if full.iter().any(|words| err.contains(words)) {
+        let why = err.split_once(NEED).map_or(err, |(_, need)| need);
+        format!("Make room on the drive Windows is on (usually C:), then press Download again: {why}.")
+    } else {
+        format!("The download stopped. Check the connection, then press Download again: {err}.")
+    }
 }
 
 fn hf_locked() -> Option<&'static str> {
@@ -516,10 +512,11 @@ pub fn model_switched(answer: &Answer) -> ModelAction {
         };
     }
     let why = answer.error_text();
-    // 409: the server says what has to come first. No Restart helps, and it would end the download that runs.
-    let note = if answer.code == 409 && panel.as_ref().is_some_and(|p| p.downloading) {
+    // 409: something else has to come first, and the server says what. No Restart helps: it would end the download that
+    // runs ("wait for ... to finish downloading first", in both servers).
+    let note = if answer.code == 409 && why.ends_with("to finish downloading first") {
         Line::new(
-            "Another model is still downloading. Press the button again once it is done.",
+            "Only one model downloads at a time. Press the button again once the other one is done.",
             Tone::Warn,
         )
     } else if answer.code == 409 {

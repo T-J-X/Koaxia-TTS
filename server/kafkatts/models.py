@@ -608,6 +608,7 @@ class ModelManager:
         self._download_pct: int = 0
         self._download_status: str = ""
         self._download_error: str = ""
+        self._download_error_id: str = ""     # the model it is about: only that one's row in /models has it
         self._download_error_kind: str = ""   # NEEDS_HF_LOGIN, or "" for any other error
         self.active_id: str = self._load_active_id()
 
@@ -836,6 +837,7 @@ class ModelManager:
             dl_pct = self._download_pct
             dl_status = self._download_status
             dl_err = self._download_error
+            err_id = self._download_error_id
             active = self.active_id
         out = []
         for spec in catalog():
@@ -856,7 +858,7 @@ class ModelManager:
                 "downloading": is_dl,
                 "download_pct": dl_pct if is_dl else (100 if local is not None else 0),
                 "download_status": dl_status if is_dl else "",
-                "download_error": dl_err if (not is_dl and dl_err and not local) else "",
+                "download_error": dl_err if (spec.id == err_id and not is_dl and not local) else "",
                 "can_delete": (spec.id != active) and not spec.engine and self.user_folder(spec).is_dir(),
             })
         return out
@@ -952,6 +954,7 @@ class ModelManager:
             self._download_pct = 1
             self._download_status = f"Connecting to Hugging Face ({spec.repo})..."
             self._download_error = ""
+            self._download_error_id = spec.id
             self._download_error_kind = ""
 
         self._spawn_download_thread(spec, on_ready=on_ready)
@@ -977,6 +980,7 @@ class ModelManager:
             self._download_pct = 1
             self._download_status = f"Checking {spec.repo} on Hugging Face..."
             self._download_error = ""
+            self._download_error_id = spec.id
             self._download_error_kind = ""
 
         try:
