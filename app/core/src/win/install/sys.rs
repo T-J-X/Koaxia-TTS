@@ -756,6 +756,25 @@ pub fn flush_file(path: &Path) -> io::Result<()> {
     std::fs::OpenOptions::new().write(true).open(path)?.sync_all()
 }
 
+/// What was just copied to `path` is on its disk ([`flush_disk`]). Where Windows opens no disk (a drive letter that stands for
+/// a folder, a guard against programs that write to a disk) file by file, but for those it opens for nobody to write (a
+/// read-only one). An error is the disk's own.
+pub fn flush_copy(path: &Path) -> io::Result<()> {
+    if flush_disk(path).is_ok() {
+        return Ok(());
+    }
+    let files = match path.is_dir() {
+        true => tree_sizes(path).into_iter().map(|(file, _)| path.join(file)).collect(),
+        false => vec![path.to_path_buf()],
+    };
+    for file in files {
+        if let Ok(file) = std::fs::OpenOptions::new().write(true).open(file) {
+            file.sync_all()?;
+        }
+    }
+    Ok(())
+}
+
 /// `Remove-KitTree`: a folder and what is in it, never following a junction or link (each is removed as a link): a
 /// link in the folder's place is removed as a link, and the rest goes with `std::fs::remove_dir_all`, which on
 /// Windows works from handles relative to the folder it opened and never follows a reparse point inside (the fix of

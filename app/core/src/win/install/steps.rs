@@ -1174,24 +1174,23 @@ fn move_item(item: &Path, target: &Path) -> bool {
             std::fs::create_dir_all(aside)?;
         }
         sys::remove_tree(&part)?;
-        if item.is_dir() {
-            if let Err(why) = copy_whole(item, &part) {
-                let _ = sys::remove_tree(&part);
-                return Err(why);
-            }
+        let copied = if item.is_dir() {
+            copy_whole(item, &part)
         } else {
-            sys::copy_file(item, &part)?;
+            sys::copy_file(item, &part)
+        };
+        // On the disk before the old one goes: a power cut could else leave a file of the right size with nothing in it
+        let there = copied
+            .and_then(|()| sys::flush_copy(&part))
+            .and_then(|()| sys::patiently(|| std::fs::rename(&part, target)));
+        if there.is_err() {
+            let _ = sys::remove_tree(&part);
         }
-        std::fs::rename(&part, target)?;
         if let Some(aside) = &aside {
             let _ = std::fs::remove_dir(aside); // (only when it is empty)
         }
-        // On the disk before the old one goes: a power cut could else leave a file of the right size with nothing in it
-        if target.is_dir() {
-            sys::flush_disk(target)?;
-        } else {
-            sys::flush_file(target)?;
-        }
+        there?;
+        let _ = sys::flush_copy(target); // (that it has its name now, too)
         let _ = sys::remove_tree(item); // what is in use there stays until the old folder goes
         Ok(())
     })();
@@ -2177,19 +2176,9 @@ mod tests {
     fn what_goes_to_another_drive_is_whole_there_and_gone_here() {
         let root = std::env::temp_dir().join(format!("kafka-other-drive-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let (old, new) = (root.join("old"), root.join("new"));
-        let files = [
-            r"server\engines\mine\engine.json",
-            r"server\engines\mine\deps\pkg\a.py",
-            r"models\m\sub\weights.bin",
-            r"server\lexicon.txt",
-        ];
-        for file in files {
-            std::fs::create_dir_all(old.join(file).parent().unwrap()).unwrap();
-            std::fs::write(old.join(file), file).unwrap();
-        }
+        let new = root.join("new");
         std::fs::create_dir_all(&new).unwrap();
-        // A letter that stands for a folder is another drive to every program
+        // A letter that stands for a folder is another drive to every program, and one Windows does not open as a disk
         let subst = |args: &[&str]| {
             std::process::Command::new(sys::system32("subst.exe"))
                 .args(args)
@@ -2204,18 +2193,54 @@ mod tests {
                 !there() && subst(&[d, &new.display().to_string()]) && there()
             })
             .expect("a free drive letter");
-        let there = PathBuf::from(format!(r"{letter}\"));
-        let items = [r"server\engines\mine", r"models\m", r"server\lexicon.txt"];
-        let moved = items.map(|item| move_item(&old.join(item), &there.join(item)));
-        let whole = files.map(|file| std::fs::read_to_string(there.join(file)).unwrap_or_default() == file);
+        let by_letter = goes_there(&root.join("old"), &PathBuf::from(format!(r"{letter}\")));
         subst(&[&letter, "/d"]);
-        assert_eq!((moved, whole), ([true; 3], [true; 4]));
-        assert!(items.iter().all(|item| !old.join(item).exists()));
-        let names = |dir: &str| names_in(&new.join(dir)).collect::<Vec<_>>();
-        assert_eq!(names("models"), ["m"]);
-        assert_eq!(names(r"server\engines"), ["mine"]);
-        assert!(!names("server").contains(&"engines-copying".to_string()));
+        assert_eq!(by_letter, Ok(()));
+        // And another disk, where there is one (GitHub's runners have one)
+        let disk = PathBuf::from(format!(r"D:\kafka-other-disk-{}", std::process::id()));
+        if !same_drive(&root, &disk) && std::fs::create_dir(&disk).is_ok() {
+            assert_eq!(goes_there(&root.join("old"), &disk), Ok(()));
+            sys::remove_tree(&disk).unwrap();
+        }
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Moves an engine (with a read-only file in it, as Git makes them), a model and a file from `old` to `there`, on another
+    /// drive, and says what is wrong then.
+    fn goes_there(old: &Path, there: &Path) -> Result<(), String> {
+        let files = [
+            r"server\engines\mine\engine.json",
+            r"server\engines\mine\deps\pkg\a.py",
+            r"server\engines\mine\.git\objects\pack\one.pack",
+            r"models\m\sub\weights.bin",
+            r"server\lexicon.txt",
+        ];
+        for file in files {
+            put(old.join(file), file);
+        }
+        let pack = old.join(files[2]);
+        let mut kept = std::fs::metadata(&pack).unwrap().permissions();
+        kept.set_readonly(true);
+        std::fs::set_permissions(&pack, kept).unwrap();
+        let items = [r"server\engines\mine", r"models\m", r"server\lexicon.txt"];
+        for item in items {
+            let (from, to) = (old.join(item), there.join(item));
+            if !move_item(&from, &to) || from.exists() || !to.exists() {
+                return Err(format!("{item} did not go"));
+            }
+        }
+        for file in files {
+            if std::fs::read_to_string(there.join(file)).unwrap_or_default() != file {
+                return Err(format!("{file} is not whole"));
+            }
+        }
+        let names = |dir: &str| names_in(&there.join(dir)).collect::<Vec<_>>();
+        if (names("models"), names(r"server\engines"), names("server").len())
+            != (vec!["m".into()], vec!["mine".into()], 2)
+        {
+            return Err(format!("left: {:?}, {:?}", names("models"), names("server")));
+        }
+        Ok(())
     }
 
     /// An install as a kit leaves it, small, and what a player may have in one.
