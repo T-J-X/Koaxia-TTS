@@ -154,7 +154,7 @@ body.has-log[data-screen="stopped"] .run { display: none; }
 
 html.fg-lite .setup-card { background-color: rgba(14, 16, 40, 0.94); }
 @media (forced-colors: active) {
-  .setup-card, .ask { border: 1px solid CanvasText; }
+  .setup-card, .ask, .log { border: 1px solid CanvasText; }
   .setup-card .seams { display: none; }
   .tick input { appearance: auto; }
   .step-dot { border: 2px solid CanvasText; forced-color-adjust: none; background: Canvas; }
