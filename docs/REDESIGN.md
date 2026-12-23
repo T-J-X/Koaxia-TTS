@@ -205,8 +205,8 @@ See `window-ready-voice.webp` and `stage.css` (`.edge`).
   - Every state switches instantly. The rail has no transitions at all.
 - **Footer.** One quiet line on one baseline, aligned with the middle of the "BY TJX" mark (owner: the old
   row of stacked chips looked messy):
-  - a small state dot (blue once the voice is loaded in WoW, a hollow ring while it waits), then the WoW status
-    ("WoW: voice loaded · Last: Kafka (21:47)");
+  - a small state dot (blue while a WoW that runs has the voice loaded, a hollow ring while it waits), then the WoW
+    status ("WoW: voice loaded · Last: Kafka (21:47)", by the player's own clock);
   - a 1 px hairline, then "CPU 14%", "GPU 38%" and "VRAM 5.1 / 8.0 GB" as plain mono text with no boxes (left out on
     Models, which shows them as meters). The model is in the status chip, and in this group's hint;
   - it starts at the content column (left 118 px), sits 26 px from the bottom, and keeps at least 18 px clear of
@@ -277,7 +277,8 @@ All are full-bleed, cover and centred:
 
 | Where | Scene | App scene id (`app/ui/heroes/<id>.json`) |
 | :-- | :-- | :-- |
-| Voice | the studio microphone (`kafka_hero_lace_mic`) | `studio` |
+| Voice, in turns | the penthouse at night (`kafka_hero_penthouse`), 2026-12-23 | `studio_penthouse` |
+| | the studio microphone (`kafka_hero_lace_mic`) | `studio` |
 | WoW | the gaming chair (`kafka_hero_lace_finger`) | `studio_wow` |
 | Health | the clinic (`kafka_hero_lace_exam`) | `studio_health` |
 | Models | the runway (`kafka_hero_lace_runway`) | `studio_models` |
@@ -289,6 +290,16 @@ Moving the download screen from the desk to the balcony also changes `download.j
 
 The desk scene and `kafka_download_hero.jpg` are not used.
 
+**The Voice tab's two scenes take turns** (owner, 2026-12-23), calmly (`js/hero/turns.js`):
+- A turn comes only as the tab opens, when the picture changes anyway, or as the window's page is made again. Nothing
+  changes by itself while someone is looking.
+- It comes at most once in 30 minutes, so going round the tabs shows the same scene again, and never while she speaks.
+- Which scene is up, and since when, is kept on the PC (`koaxia-scene` in the page's storage). The first one is the
+  penthouse. Only the art of the scene that is shown is loaded.
+- In the penthouse (`window-voice-penthouse.webp`) she stands with her back to us in a black evening dress, her coat
+  slipped to her elbows. A small ring goes round her raised wrist, one across her back, and one round her hips, under
+  the hanging arm.
+
 ### Layers, back to front
 
 1. **The plate.** A 1 px blur, contrast and saturation 8 to 10% down, a 6% fog and faint scanlines. Depth goes
@@ -297,6 +308,7 @@ The desk scene and `kafka_download_hero.jpg` are not used.
    - It is rgb(10,8,22) at 90% over the text column.
    - It eases off over 16 Larsen stops to zero, 40 px before her silhouette at face height (`SCENE_LIGHT` in
      `js/hero/look.js` has each scene's numbers, its key light and its shift).
+   - Without WebGL2 the still picture has the same order: the art, a scrim in CSS, and her cut-out over it.
 3. **The far parts of the threads.**
 4. **Her cut-out.**
 5. **The near parts of the threads.**
@@ -331,7 +343,7 @@ Her interior is never graded, tinted or filtered.
 
 - **At rest** the stage moves as the owner decided on 2026-12-14: at the screen's refresh rate, with the slow camera drift,
   mouse parallax, dust and the Health heartbeat. Near threads sit at 78% and far threads at 42%, their lights running
-  slowly. (The approved mock-up stood still at rest: section 15, question 7.)
+  slowly. (The approved mock-up stood still at rest. Asked again on 2026-12-23, the owner said "Keep it moving gently".)
 - **Speaking.** The level drives an envelope:
   - attack 40 ms, release 280 ms;
   - a 400 ms hold after speech, then it settles.
@@ -395,7 +407,8 @@ The tab headings stay as 0.13.2 has them.
     action (Download with its size in the button, Use model or Remove). The active model's row is a clear glass tile with an even hairline
     rim and an "Active" label, with no side stripe.
   - "Voice stability" (Steady, Balanced, Expressive) and "Unload when idle" (Never, 5, 10, 30 min), plus
-    "Free VRAM now", with one shared line under them that says what a change just did.
+    "Free VRAM now", with one shared line under them that says what a change just did, and otherwise what a change of the
+    voice stability does (it names it, as it stands under both).
   - "Find more voices on Hugging Face" is one greyed line, not callable (2026-12-15). The whole search comes back when the
     host allows it.
 
@@ -726,9 +739,8 @@ These are for the owner. The Manager asks.
 6. **The TTS server engine switch.** Showing R1's Rust supervisor to players (Health's Python / Rust switch, and
    the Settings row) is not an owner decision yet, and no command sets `ServerEngine` today. If the owner says
    yes: a command, the HKCU write, mock answers for every state and a Rust review, in D3.
-7. **A still stage at rest.** The approved mock-up stands still when nothing is speaking; the owner's decision of 2026-12-14
-   has the stage move at rest. Built: it moves, as decided. If the owner prefers it still, the loop stops once her voice has
-   settled (`motion` in `js/hero/stage.js`), and the graphics card rests with it.
+7. **A still stage at rest.** Settled 2026-12-23, owner: "Keep it moving gently". The stage moves when nothing is speaking,
+   as decided on 2026-12-14 and built; the approved mock-up stood still.
 8. **Update download progress.** Settled 2026-12-15 and shipped in 0.13.3: the app reads the download's own progress file.
 
 ## 16. Build plan

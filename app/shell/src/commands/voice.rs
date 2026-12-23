@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
-use kafka_app_core::health::{self, BridgeSummary};
+use kafka_app_core::health::{self, BridgeLog, BridgeSummary};
 use kafka_app_core::paths;
 use kafka_app_core::speech::{self, SpeakExit, SpeakRequest};
 use kafka_app_core::tools;
@@ -132,25 +132,29 @@ fn stop_speaking() -> bool {
 }
 
 /// What the footer says about WoW and the bridge's last line (`%LOCALAPPDATA%\KafkaTTS\bridge.log`). The
-/// page asks with every status poll; the log is read again only when its size or time changed.
+/// page asks with every status poll; the log is read again only when its size or time changed. Whether the WoW in it
+/// still runs, and the player's clock, are looked at each time.
 #[tauri::command(async)]
 fn bridge_summary() -> BridgeSummary {
-    /// The log's size and time when it was last read, and what it said.
-    type Seen = (Option<(u64, SystemTime)>, BridgeSummary);
+    /// The log's size and time when it was last read, and what it held.
+    type Seen = (Option<(u64, SystemTime)>, BridgeLog);
     static LAST: Mutex<Option<Seen>> = Mutex::new(None);
     let log = paths::bridge_log(&paths::data_dir());
     let stamp = std::fs::metadata(&log)
         .ok()
         .and_then(|m| Some((m.len(), m.modified().ok()?)));
-    let mut last = lock(&LAST);
-    match last.as_ref() {
-        Some((seen, summary)) if stamp.is_some() && *seen == stamp => summary.clone(),
-        _ => {
-            let summary = health::read_bridge_summary(&log);
-            *last = Some((stamp, summary.clone()));
-            summary
+    let held = {
+        let mut last = lock(&LAST);
+        match last.as_ref() {
+            Some((seen, held)) if stamp.is_some() && *seen == stamp => held.clone(),
+            _ => {
+                let held = BridgeLog::read(&log);
+                *last = Some((stamp, held.clone()));
+                held
+            }
         }
-    }
+    };
+    held.summary(utc_offset(), running_wows)
 }
 
 /// Opens the Setup Guide (`tutorial.html` in the install folder) in the browser.
@@ -312,6 +316,28 @@ fn save_player_name(name: &str) -> std::io::Result<()> {
 #[cfg(not(windows))]
 fn save_player_name(_name: &str) -> std::io::Result<()> {
     Err(std::io::Error::other("the registry is Windows only"))
+}
+
+/// The process ids of the WoWs that run now.
+#[cfg(windows)]
+fn running_wows() -> Vec<u32> {
+    kafka_app_core::win::process::wow_processes()
+}
+
+#[cfg(not(windows))]
+fn running_wows() -> Vec<u32> {
+    Vec::new()
+}
+
+/// How many minutes the player's clock is ahead of UTC.
+#[cfg(windows)]
+fn utc_offset() -> i32 {
+    kafka_app_core::win::time::utc_offset_minutes()
+}
+
+#[cfg(not(windows))]
+fn utc_offset() -> i32 {
+    0
 }
 
 /// The speak process's peak meter (COM on the level thread), or no meter off Windows.

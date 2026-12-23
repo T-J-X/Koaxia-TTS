@@ -9,7 +9,7 @@
 //
 // Without WebGL2, or if the GPU stage fails (a scene does not load, the GPU context is lost for good), a
 // static picture stands in: the scene's art, filling the stage and right-aligned (UniformToFill), crossfaded
-// on a scene change, with a scrim in CSS.
+// on a scene change, with a scrim in CSS and Kafka, cut out by her mask, over it.
 //
 // Motion stops with prefers-reduced-motion, while the window is hidden or minimised (pause() and resume(),
 // and the page's visibility), and in a screenshot run (?shot=1, as tools/shot_app.js opens the page): one
@@ -18,9 +18,11 @@
 import { Stage } from './hero/stage.js';
 import { lightOf } from './hero/look.js';
 
-// Screens to scenes, as in $HeroSpec: the art each scene shows (the static picture) and its layout.
+// The scenes the tabs show, each with its art (the static picture); its layout is heroes/<id>.json. The Voice tab has
+// two, which take turns (js/hero/turns.js).
 export const SCENES = {
   studio: 'assets/kafka_hero_lace_mic.jpg',
+  studio_penthouse: 'assets/kafka_hero_penthouse.jpg',
   studio_wow: 'assets/kafka_hero_lace_finger.jpg',
   studio_health: 'assets/kafka_hero_lace_exam.jpg',
   studio_models: 'assets/kafka_hero_lace_runway.jpg',
@@ -79,7 +81,17 @@ export function setScene(id) {
   if (!stage || !SCENES[id]) return Promise.resolve();
   if (shown === id) return pending;
   shown = id;
-  stage.classList.toggle('has-sheet', lightOf(id).shift > 0);
+  const { scrim, shift } = lightOf(id);
+  stage.classList.toggle('has-sheet', shift > 0);
+  // The still picture's own scrim (css/stage.css) lies where the GPU stage draws it: art px to css px, as the art fills
+  // the stage. Under the sheet of Health and Models it does not matter.
+  const room = stage.getBoundingClientRect();
+  const [width, height] = [room.width || 1200, room.height || 676];   // (a window not laid out yet)
+  const scale = Math.max(width / 1920, height / 1080);
+  ['--scrim-from', '--scrim-to'].forEach((name, i) => {
+    if (shift) stage.style.removeProperty(name);
+    else stage.style.setProperty(name, `${Math.round(width - (1920 - scrim[i]) * scale)}px`);
+  });
   if (!gpu) {
     pending = showPicture(id);
     return pending;
@@ -107,20 +119,30 @@ let pictureTurn = 0;   // only the newest picture asked for takes over the stage
 
 function showPicture(id) {
   const turn = ++pictureTurn;
-  const img = new Image();
-  img.className = 'stage-art';
-  img.alt = '';
-  img.decoding = 'async';
-  img.dataset.scene = id;
-  img.src = SCENES[id];
-  stage.appendChild(img);
-  return img.decode().catch(() => {}).then(() => {
+  // The scene, and Kafka alone (the same picture through her mask) over the scrim, which shades the room and not her
+  const layer = (name) => {
+    const img = new Image();
+    img.className = name;
+    img.alt = '';
+    img.decoding = 'async';
+    img.dataset.scene = id;
+    img.src = SCENES[id];
+    return stage.appendChild(img);
+  };
+  const [art, her] = [layer('stage-art'), layer('stage-her')];
+  const mask = new Image();
+  mask.src = SCENES[id].replace('.jpg', '_mask.png');
+  her.style.webkitMaskImage = `url("${mask.src}")`;
+  return Promise.allSettled([art, her, mask].map((img) => img.decode())).then(() => {
     // (a picture asked for earlier, even of the same scene, goes: two of them would each remove the other)
-    if (shown !== id || turn !== pictureTurn) { img.remove(); return; }
-    img.classList.add('is-on');
-    for (const old of stage.querySelectorAll('img.stage-art')) {
-      if (old !== img) setTimeout(() => old.remove(), 700);
+    if (shown !== id || turn !== pictureTurn) { art.remove(); her.remove(); return; }
+    for (const old of stage.querySelectorAll('img')) {
+      if (old === art || old === her) continue;
+      if (old.matches('.stage-her')) old.classList.remove('is-on');   // (the new scene does not cover her: she fades)
+      setTimeout(() => old.remove(), 700);
     }
+    art.classList.add('is-on');
+    her.classList.add('is-on');
   });
 }
 
