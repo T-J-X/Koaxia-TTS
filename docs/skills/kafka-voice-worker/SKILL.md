@@ -1,0 +1,104 @@
+---
+name: kafka-voice-worker
+description: The contract between Koaxia TTS's server and the processes that speak for it (the voice worker and the backup voice): command line, requests, sound frames, deadlines, loading, resting, restarts. Use before writing or changing anything that makes the server start, stop, ask or replace a voice, in Rust or Python.
+---
+
+# A process that speaks for the server
+
+The server (`app/core/src/server/`, or `server/kafkatts/supervisor.py`) never makes sound itself. It asks a child
+process, watches it, and lets the backup voice say a line when that child is late. This is what the child has to do. The
+code to compare with: `server/kafkatts/httpd.py` (the worker's side), `worker.rs` and `supervisor.rs` (the server's
+side).
+
+## Being started
+
+- Read the options by name; the last one of a name wins. `--port <n> --parent-pid <n>` come at the end, but the order of
+  the others changes when the player changes a voice setting. Accept and ignore options meant for another model.
+- `KAFKA_TTS_WORKER_KEY` is in the environment only with the pipe. Take it out before any thread or child starts.
+- Standard output and errors go to `qwen_console.log`. Nothing is read from them: being ready is told by `GET /health`
+  only.
+- Open the port and answer `/health` before loading. Load on another thread. The server asks every second, waits two,
+  and ends a child that has not answered for 90 s.
+- Look every 2 s whether the parent is still there; end with code 3 when it is not.
+
+## Requests
+
+The Rust server sends three. All are HTTP/1.1 to 127.0.0.1, one for each connection, with `X-Kafka-Key` when there is a
+key.
+
+| Request | Answer |
+| :-- | :-- |
+| `GET /health` | JSON: `state` (`loading`, `ready`, `idle`, `error`), `error`, `backend`, `sample_rate`, `loading_s`, `last_load_s`, `speed`, `lines`, `cached_lines`, `cache_hits`, `consistency`, `seed`, `idle_unload_minutes` |
+| `POST /speak` `{"text","rate","clean"}` | 200 and sound, as below. 503 when not ready; anything but 200 means the backup voice says the line |
+| `POST /voice-settings` `{"idle_unload_minutes"}` | the settings |
+
+- The guard comes first (`guard::refusal`), then the key, compared in constant time: 403.
+- `error` means "did not load". A voice that works on the processor because the card failed is `ready`. The device goes
+  into `backend` in brackets. The reason belongs in `worker.status`, which the child cannot write: the server makes
+  `worker` (`pid`, `starts`) itself and replaces the child's. So the child sends `device_reason`, and `Worker::health`
+  in `worker.rs` moves it to `worker.status` and takes `device_reason` out, or it would be a new key of the public
+  `/health` (task B2.11).
+- The words "trying again at HH:MM" and "starting it again in" tell the installer that an error is not final. Keep them.
+- No key of `/health` is renamed, and `qwen` in `voice`, `lines_by_voice` and `X-Kafka-Voice` means "the main voice",
+  whichever it is.
+
+## Sound
+
+`u32` little-endian byte count, then that many bytes of 16-bit mono at 24 kHz. A count of 0 ends the line.
+
+- Between 2 and 24,000 bytes in a frame, always an even number, never an empty frame before the end.
+- **Nothing to say** (no word in the line): only the end frame. The line counts as said.
+- **Failed before the first sound:** close without a frame. The backup voice then says the line.
+- **Failed after the first sound:** close without the end frame. The line stops there. Nobody says it again.
+
+## Time
+
+| | |
+| :-- | :-- |
+| 4.8 s | no sound yet: the backup voice takes the line, and it counts as slow. Three slow lines in a row end the worker |
+| 10 s | a gap in the middle of a line breaks it |
+| 6 s | the bridge gives up, whoever was speaking |
+| 0.25 s | how often the server looks whether WoW has hung up. It then closes the connection: notice it at the next token and stop |
+
+One line at a time. A line that nobody wants any more must stop at once, or it makes the next ones late.
+
+## Loading, failing, resting
+
+- `ready` only after a real warm-up line on the device that will be used.
+- `restarts.txt` (tries, time, logon session) is written as a load starts and removed when it worked. Tries of the last
+  hour, in this logon session and since this boot, make the next worker wait: 2 minutes, doubling, up to 30. A new logon
+  or a restart of the PC forgets them. Python and Rust workers share the file, so its format stays.
+- A failed load: say so in `/health`, end 15 s later with code 3. A load may take 20 minutes, sleep not counted.
+- After the rest time without a line: drop the model and say `idle`. The server then ends the process and starts it
+  again for the next line. A `/speak` that comes before that gets 503 **and must start the load**: the server does not
+  end an `idle` worker within 30 s of a line, because it trusts that the line woke it.
+- Codes: 0 a normal end, 2 bad options or no port, 3 "start me again fresh".
+- The server ends a child without warning. Any file must survive that: write a new one, then swap it in.
+
+## The backup voice is asked another way
+
+It has no port, no key and no `/health`; requests, `restarts.txt` and resting above are the voice worker's only.
+`piper.rs` starts it with `--piper <voice.onnx>` and talks over stdin and stdout; its errors go to `piper_console.log`.
+The protocol is in `server/kafkatts/piper_proc.py`:
+
+- **Out:** messages, each a `u32` little-endian length and that many bytes. The first, within 180 s, is `{"state":
+  "ready"}` after a warm-up line, or `{"state": "error", "error": "..."}`.
+- **In:** one JSON object a line. `{"id": n, "text": "...", "speed": 1.0, "hurry": false}` asks for a line; `{"cancel":
+  n}` stops it between two sentences.
+- **For every line:** its sound frames as above, a zero length, then one JSON message: `{"ok": true, "samples": n}`,
+  `{"ok": false, "cancelled": true}` or `{"ok": false, "error": "..."}`. A failed or cancelled line gets the zero length
+  and the message too. A closed pipe means that the process died.
+- A line may take 60 s, and the next one waits behind it. So never wait without a limit for anything of your own.
+- Nothing else may write to stdout. It ends when stdin closes.
+
+## Being known
+
+A new mode of the exe, or a new helper program, has to be known to `launch::is_server_process`, the installer's
+`rules::role`, `app/core/src/win/install/procs.rs` and `install/common.ps1`. An unknown first argument counts as the
+open app. An update then asks the player to close it, or misses it and finds its files locked.
+
+## Tests that pin this
+
+`server/tests/test_httpd.py` (the worker), `test_supervisor.py` and `supervisors.py` (both servers), `test_pipe.py`,
+`fake_worker.py` (a child that misbehaves on purpose), `switch_vectors.txt` (which server and transport). A new kind of
+child has to pass the same cases.
