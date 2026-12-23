@@ -747,7 +747,7 @@ Write-GlitchBox 'KOAXIA TTS // INSTALLATION COMPLETE' @(
     "WoW Setup  : Close & restart WoW, type /sp, pick '$VoiceName'"
     "Logs       : %LOCALAPPDATA%\KafkaTTS (server.log, qwen.log, bridge.log, app.log)"
     "Lexicon    : $lexicon (live reload on next line)"
-    if ($enginesNote) { "Your engines: $enginesNote" }
+    if ($enginesNote) { "Engines    : $enginesNote" }   # added by hand
 ) 'Green'
 if ($RestartNeeded) { Write-Host "  Restart the PC once to finish installing the Visual C++ runtime." -ForegroundColor Yellow }
 Write-Host "  Checked: the voice engine is signed (Valid) and trusted, '$VoiceName' is registered where WoW looks, and Windows lists it." -ForegroundColor Green

@@ -1695,7 +1695,7 @@ function Get-AddedEnginesNote([string]$InstallDir) {
     $kept = @($engines | Where-Object { -not $_.Off } | ForEach-Object { $_.Name })
     $parts = @()
     if ($kept.Count) { $parts += "kept $($kept -join ', ')" }
-    if ($off.Count) { $parts += "kept but turned off: $($off -join ', ') (the log says how to turn it on)" }
+    if ($off.Count) { $parts += "kept but turned off: $($off -join ', ') (to use it, look through its files, then rename engine.json.off in it to engine.json)" }
     return ($parts -join '; ')
 }
 
@@ -1761,8 +1761,8 @@ function Remove-KitCode([string]$InstallDir) {
 # Earlier kits installed into Program Files\KafkaTTS; this one into Program Files\Koaxia TTS. An update moves the
 # earlier install folder there, so that it keeps the voice models (every engine's), the voice engines added by hand,
 # Piper, the reference clips, the kit's Python and a whole Python environment (no 3 GB rebuild) and server\lexicon.txt
-# edits, and leaves no second copy. A folder the player chose (D:\Games\KafkaTTS) stays where it is. The registry keys, the tasks' names, the
-# SAPI voice and %LOCALAPPDATA%\KafkaTTS keep their names.
+# edits, and leaves no second copy. A folder the player chose (D:\Games\KafkaTTS) stays where it is. The registry keys,
+# the tasks' names, the SAPI voice and %LOCALAPPDATA%\KafkaTTS keep their names.
 
 function Get-DefaultInstallDir { return (Join-Path $env:ProgramFiles $DefaultInstallDirName) }
 function Get-LegacyDefaultInstallDir { return (Join-Path $env:ProgramFiles $LegacyInstallDirName) }

@@ -104,6 +104,8 @@ def test_engines_move_one_by_one_and_one_that_cannot_move_keeps_the_old_folder()
 
 def test_the_end_of_the_install_names_the_engines():
     assert "$enginesNote = Get-AddedEnginesNote $InstallDir" in INSTALL
-    assert 'if ($enginesNote) { "Your engines: $enginesNote" }' in INSTALL
+    assert 'if ($enginesNote) { "Engines    : $enginesNote" }' in INSTALL
+    # how to turn one on is in the note itself: a later install names it again, without the warning of the first
+    assert "rename engine.json.off in it to engine.json" in function(COMMON, "Get-AddedEnginesNote")
     done = INSTALLER_UI[INSTALLER_UI.index("function Show-InstallDone"):INSTALLER_UI.index("function Show-InstallFailed")]
     assert "Get-AddedEnginesNote $script:finalDir" in done and "Your voice engines: $enginesNote." in done
