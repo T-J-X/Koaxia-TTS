@@ -337,8 +337,9 @@ impl Supervisor {
         }
     }
 
-    /// A Piper process that ended (between lines, or in one) is started again, one start at a time.
-    fn restart_piper_if_needed(&self) {
+    /// A Piper process that ended (between lines, or in one), or did not load and is due again, is started, one start
+    /// at a time.
+    pub(super) fn restart_piper_if_needed(&self) {
         if self.piper.needs_restart() {
             let piper = self.piper.clone();
             let _ = std::thread::Builder::new()

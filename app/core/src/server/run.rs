@@ -316,7 +316,7 @@ fn run(args: &Args, python: &str) -> i32 {
             .ok()
     });
     sup.start();
-    watch_quit_flag(sup.clone(), flag);
+    watch(sup.clone(), flag);
     if let Some(listener) = listener {
         super::http::serve(listener, handle, Arc::new(AtomicBool::new(false)));
     }
@@ -346,23 +346,28 @@ fn without_port(e: &std::io::Error, held: bool, mine: bool, transport: Transport
     (why, over_the_pipe)
 }
 
-/// Quit in the app leaves the marker and ends the server's processes; should this one be missed, it sees the
-/// marker and ends itself (its worker and Piper with it).
-fn watch_quit_flag(sup: Arc<Supervisor>, flag: PathBuf) {
-    let _ = std::thread::Builder::new().name("kafkatts-quit".into()).spawn(move || {
-        loop {
-            std::thread::sleep(Duration::from_secs(1));
-            if flag.is_file() {
-                sup.log.info(&format!(
-                    "{PRODUCT_NAME} was quit ({}): the server stops",
-                    flag.display()
-                ));
-                sup.worker.stop();
-                sup.piper.stop();
-                std::process::exit(0);
+/// Once a second, whether anybody asks the server anything or not. Quit in the app leaves the marker and ends the
+/// server's processes; should this one be missed, it sees the marker and ends itself (its worker and Piper with it).
+/// And a Piper that ended, or did not load, is started again when it is due: with the app closed nobody asks
+/// `/health`, and the first line to need Piper would find it down.
+fn watch(sup: Arc<Supervisor>, flag: PathBuf) {
+    let _ = std::thread::Builder::new()
+        .name("kafkatts-watch".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(1));
+                sup.restart_piper_if_needed();
+                if flag.is_file() {
+                    sup.log.info(&format!(
+                        "{PRODUCT_NAME} was quit ({}): the server stops",
+                        flag.display()
+                    ));
+                    sup.worker.stop();
+                    sup.piper.stop();
+                    std::process::exit(0);
+                }
             }
-        }
-    });
+        });
 }
 
 #[cfg(test)]

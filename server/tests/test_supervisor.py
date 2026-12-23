@@ -99,7 +99,7 @@ def test_piper_speaks_while_qwen_loads_then_qwen_takes_over(run):
 def test_a_piper_process_that_ends_while_qwen_is_ready_is_started_again(run, supervisor_kind):
     """The Rust supervisor runs Piper in a process of its own (kafkatts.piper_proc). One that ends while Qwen3-TTS
     speaks is started again then, not left for the next line Qwen3-TTS cannot say (that line would get a 503 and
-    the Windows voice)."""
+    the Windows voice). Also when nobody asks how it is: with the app closed, only WoW's lines come."""
     if supervisor_kind != "rust":
         pytest.skip("the Python supervisor runs Piper in its own process")
     psutil = pytest.importorskip("psutil")
@@ -118,8 +118,8 @@ def test_a_piper_process_that_ends_while_qwen_is_ready_is_started_again(run, sup
 
     (old,) = piper_pids()
     psutil.Process(old).kill()
-    wait_for(lambda: sup.piper_state == "ready" and len(piper_pids()) == 1 and old not in piper_pids(), 40,
-             "a new Piper process")
+    wait_for(lambda: len(piper_pids()) == 1 and old not in piper_pids(), 40, "a new Piper process, unasked")
+    wait_for(lambda: sup.piper_state == "ready", 40, "it is ready")
     assert health(port)["voice"] == "qwen"
 
 

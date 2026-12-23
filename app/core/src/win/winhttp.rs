@@ -12,8 +12,8 @@ use windows_sys::Win32::Networking::WinHttp::{
     ERROR_WINHTTP_SECURE_FAILURE, ERROR_WINHTTP_TIMEOUT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
     WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER,
     WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen,
-    WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
-    WinHttpSetTimeouts,
+    WinHttpOpenRequest, WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
+    WinHttpSendRequest, WinHttpSetTimeouts,
 };
 
 use super::wide;
@@ -51,6 +51,7 @@ pub(crate) struct Reply {
     _session: Handle,
 }
 
+/// Fills the whole buffer before it returns, unless the answer ends first (as WinHTTP does): best for a large file.
 impl Read for Reply {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let len = u32::try_from(buf.len()).unwrap_or(u32::MAX);
@@ -64,6 +65,20 @@ impl Read for Reply {
 }
 
 impl Reply {
+    /// What has arrived, as far as it fits in `buf`, or 0 at the end; waits only for the first of it.
+    fn read_some(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let mut here: u32 = 0;
+        // SAFETY: WinHTTP writes the number of bytes that wait into `here`.
+        if unsafe { WinHttpQueryDataAvailable(self.request.0, &mut here) } == 0 {
+            return Err(last_error("reading the answer"));
+        }
+        let most = buf.len().min(here as usize);
+        if most == 0 {
+            return Ok(0);
+        }
+        self.read(&mut buf[..most])
+    }
+
     /// The whole body: an error when it is longer than `max_bytes` or still going at `deadline`.
     pub fn read_all(mut self, max_bytes: usize, deadline: Instant) -> io::Result<Vec<u8>> {
         let mut body = Vec::new();
@@ -72,7 +87,7 @@ impl Reply {
             if Instant::now() > deadline {
                 return Err(io::Error::new(io::ErrorKind::TimedOut, "the answer took too long"));
             }
-            match self.read(&mut buf)? {
+            match self.read_some(&mut buf)? {
                 0 => return Ok(body),
                 n if body.len() + n > max_bytes => {
                     return Err(io::Error::new(io::ErrorKind::InvalidData, "the answer is too long"));
@@ -200,5 +215,30 @@ mod tests {
         );
         let past = Instant::now() - Duration::from_millis(1);
         assert_eq!(ask().read_all(3000, past).unwrap_err().kind(), io::ErrorKind::TimedOut);
+    }
+
+    /// Every read brings something, so none of them times out: only the deadline ends it, and it must be looked at
+    /// between them, not first when a whole buffer is full.
+    #[test]
+    fn a_body_that_only_drips_in_ends_at_the_deadline() {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = parse_url(&format!("http://{}/x", listener.local_addr().unwrap())).unwrap();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0u8; 2048]);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3000\r\nConnection: close\r\n\r\n");
+            for _ in 0..200 {
+                if stream.write_all(b"x").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        let reply = get(&url, "test", &[], Duration::from_secs(5)).unwrap();
+        let started = Instant::now();
+        let ended = reply.read_all(3000, started + Duration::from_millis(500)).unwrap_err();
+        assert_eq!(ended.kind(), io::ErrorKind::TimedOut, "{ended}");
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
     }
 }
