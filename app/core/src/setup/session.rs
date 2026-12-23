@@ -294,11 +294,11 @@ impl Session {
 }
 
 fn bar(r: &Reading, percent: f64, now_ms: u64) -> Bar {
-    let long = matches!(r.step, Step::Test) || (r.step == Step::Python && !r.kept);
+    let long = matches!(r.step, Step::Test) || (r.step == Step::Python && !r.fast);
     Bar {
         percent: (percent * 10.0).round() / 10.0,
         step: r.step.number(),
-        doing: r.step.doing(r.kept),
+        doing: r.step.doing(r.fast),
         seconds: long.then(|| r.seconds(now_ms) as u64),
     }
 }
@@ -404,8 +404,10 @@ mod tests {
             (bar.step, bar.doing, bar.seconds),
             (3, "Python: installing packages", Some(65))
         );
-        r.keeps_python(true);
-        let bar = after(&r, "kept").view(T0 + 65_000).bar.unwrap();
+        // A fast update keeps the environment that is there
+        let mut r = Report::new(RUN, true, T0);
+        r.step(Step::Python, T0);
+        let bar = after(&r, "fast").view(T0 + 65_000).bar.unwrap();
         assert_eq!((bar.doing, bar.seconds), ("Python: already installed", None));
     }
 

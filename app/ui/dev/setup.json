@@ -214,7 +214,8 @@
       "more": "",
       "notes": [
         "Kafka's voice was not ready in time. She speaks once her model has loaded.",
-        "Restart the PC once to finish the install."
+        "Restart the PC once to finish the install.",
+        "Files that are not Koaxia TTS's own were kept. The log says where they are."
       ],
       "screen": "done",
       "title": "Koaxia TTS is installed"
