@@ -118,12 +118,14 @@ says, tested on Linux) and `app/core/src/win/setup.rs`. It never runs as adminis
   installer looks at it only before it changes anything.
 - **Closed while it installs**, the window hides and waits for the installer. It comes back when the install stopped or
   left something to read.
-- **No window** as an administrator or without the WebView2 Runtime: `--setup` starts the console installer. It ends with the
+- **No window** as an administrator, without the WebView2 Runtime, when Windows cannot make the window, or when its page has
+  said nothing for 45 seconds: `--setup` starts the console installer. It ends with the
   installer's exit code (3: closed before anything began). As an administrator it loads DLLs from `System32` only.
 - **What the app believes.** It opens the window of an update only when it does not run as an administrator itself, only once
   the updater's folder is one that only administrators can change, and only from a kit in there.
 - **When the two lose each other.** An installer that could not make the event says so, and the window offers no Cancel. One
-  that is gone without a last word has "ended": the window does not say that it failed.
+  that is gone without a last word has "ended": the window does not say that it failed. After a try that stopped half way
+  it never says "nothing was changed", and never ends with 3.
 
 Tests: `cargo test -p kafka_app_core setup`; `node tools/shot_installer.js` (a picture of every screen, every button);
 `install/tests/setup_window_checks.ps1` (Windows CI: a real install through the window's own buttons, with the game running,
@@ -271,7 +273,8 @@ earlier one (`steps::earlier_note`, `steps::aside_note`).
 unattended `app\Koaxia TTS.exe --install --kit <kit>` (`--fast-update` for a fast update, `--yes` unattended) elevated,
 instead of `installer-ui.ps1`; exit codes: 0
 installed, 3 cancelled before anything changed, 5 a fast update cannot keep this PC's Python environment (nothing
-changed; the window says how to get the full kit), anything else failed (the log is
+changed; the window says how to get the full kit), anything else failed or, with a window, 4 another installer runs and 6
+there is no safe folder for the log (the log is
 `%ProgramData%\KafkaTTS\install-live.log`).
 
 ## Safety checks kept, and the deferred security items fixed

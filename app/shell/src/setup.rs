@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kafka_app_core::install::options::{EXIT_CANCELLED, EXIT_FAILED, EXIT_FULL_KIT};
@@ -43,12 +43,24 @@ pub struct Setup {
     /// What the player chose. `None` in an update, which changes none of it.
     answers: Mutex<Option<Answers>>,
     session: Mutex<Option<Session>>,
-    /// The page has said it is up.
-    page: AtomicBool,
-    /// The page never came: the console installer runs in its place.
-    gave_up: AtomicBool,
+    /// [`WAITING`], then one of [`UP`] and [`GAVE_UP`], for good.
+    page: AtomicU8,
     /// The player closed the window while it installs: it is hidden, and this process stays until the end.
     closed: AtomicBool,
+}
+
+/// The page has not said a word yet.
+const WAITING: u8 = 0;
+const UP: u8 = 1;
+/// It never came: the console installer runs in its place.
+const GAVE_UP: u8 = 2;
+
+impl Setup {
+    /// Whether this is what came of the page: only the first who says so is right.
+    fn page_is(&self, now: u8) -> bool {
+        let (order, or) = (Ordering::SeqCst, Ordering::SeqCst);
+        self.page.compare_exchange(WAITING, now, order, or).is_ok()
+    }
 }
 
 fn now_ms() -> u64 {
@@ -79,8 +91,7 @@ pub fn main(options: Result<SetupOptions, String>) -> i32 {
         options,
         exe,
         answers: Mutex::new(None),
-        page: AtomicBool::new(false),
-        gave_up: AtomicBool::new(false),
+        page: AtomicU8::new(WAITING),
         closed: AtomicBool::new(false),
     };
     tauri::Builder::default()
@@ -90,7 +101,11 @@ pub fn main(options: Result<SetupOptions, String>) -> i32 {
         .on_window_event(on_window_event)
         .setup(|app| {
             let app = app.handle();
-            begin(app)?;
+            // (an error handed back here would end this process at once, with nothing installed and nothing said)
+            if let Err(e) = begin(app) {
+                host::log(&format!("the installer's window could not be made: {e}"));
+                in_background(app, "setup-no-window", no_window);
+            }
             Ok(())
         })
         .build(crate::context())
@@ -112,16 +127,12 @@ fn begin<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     // Before the window is made: a broken WebView2 can keep that waiting for ever
     in_background(app, "setup-page-watch", |app| {
         std::thread::sleep(PAGE_WAIT);
-        let setup = app.state::<Setup>();
-        if !setup.page.load(Ordering::SeqCst) && !setup.gave_up.swap(true, Ordering::SeqCst) {
-            host::log("the installer's window did not come up: the console installer runs");
-            let code = match setup.options.watch {
-                Some(_) => EXIT_FAILED, // (it installs already)
-                None => win::install_in_console(&setup.exe, &setup.options),
-            };
-            std::process::exit(code);
-        }
+        no_window(app);
     });
+    #[cfg(feature = "test-hooks")]
+    if std::env::var_os("KAFKA_APP_TEST_SETUP_NO_WINDOW").is_some() {
+        return Err(tauri::Error::WindowNotFound);
+    }
     let mut config = app
         .config()
         .app
@@ -140,6 +151,20 @@ fn begin<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
+/// No page came: the console installer runs in its place, and this process ends with its code.
+fn no_window<R: Runtime>(app: &AppHandle<R>) {
+    let setup = app.state::<Setup>();
+    if !setup.page_is(GAVE_UP) {
+        return;
+    }
+    host::log("the installer's window did not come up: the console installer runs");
+    let code = match setup.options.watch {
+        Some(_) => EXIT_FAILED, // (it installs already)
+        None => win::install_in_console(&setup.exe, &setup.options),
+    };
+    std::process::exit(code);
+}
+
 /// Work that waits, on a thread of its own.
 fn in_background<R: Runtime>(app: &AppHandle<R>, name: &str, work: impl FnOnce(&AppHandle<R>) + Send + 'static) {
     let handle = app.clone();
@@ -156,7 +181,7 @@ fn in_background<R: Runtime>(app: &AppHandle<R>, name: &str, work: impl FnOnce(&
 /// The page is up: the window shows.
 pub fn page_up<R: Runtime>(app: &AppHandle<R>) {
     let setup = app.state::<Setup>();
-    if setup.gave_up.load(Ordering::SeqCst) || setup.page.swap(true, Ordering::SeqCst) {
+    if !setup.page_is(UP) {
         return;
     }
     host::log("the installer's window is up");
@@ -187,7 +212,7 @@ pub fn retry<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
 
 fn start<R: Runtime>(app: &AppHandle<R>, answers: Option<Answers>) -> Result<(), String> {
     let setup = app.state::<Setup>();
-    if setup.gave_up.load(Ordering::SeqCst) {
+    if setup.page.load(Ordering::SeqCst) == GAVE_UP {
         return Err("The installer runs in its own window.".into());
     }
     let run = win::new_run().map_err(|e| e.to_string())?;
@@ -198,7 +223,10 @@ fn start<R: Runtime>(app: &AppHandle<R>, answers: Option<Answers>) -> Result<(),
         if session.as_ref().is_some_and(|s| !s.is_over()) {
             return Err("It is installing already.".into());
         }
-        *session = Some(Session::asking(&run, now_ms()));
+        *session = Some(match session.as_ref() {
+            Some(earlier) => Session::again(&run, now_ms(), earlier),
+            None => Session::asking(&run, now_ms()),
+        });
     }
     *lock(&setup.answers) = answers;
     in_background(app, "setup-install", move |app| {
@@ -232,14 +260,21 @@ pub fn close<R: Runtime>(app: &AppHandle<R>) {
     let code = match lock(&setup.session).as_ref() {
         None => Some(EXIT_CANCELLED),
         Some(session) if session.is_over() => Some(session.exit_code()),
-        Some(_) => None,
+        // It carries on, and whoever started this window waits for how it ends. Noted while the session is held: `over`
+        // sees it, or this sees that it is over
+        Some(_) => {
+            setup.closed.store(true, Ordering::SeqCst);
+            None
+        }
     };
     match code {
         Some(code) => app.exit(code),
-        // It carries on, and whoever started this window waits for how it ends
         None => {
-            setup.closed.store(true, Ordering::SeqCst);
             hide(app);
+            // It ended just then and has something to say, but was shown before this hid it
+            if !setup.closed.load(Ordering::SeqCst) {
+                show(app);
+            }
         }
     }
 }
@@ -257,7 +292,7 @@ fn follow<R: Runtime>(app: &AppHandle<R>, own: Option<Installer>) {
             Some(installer) => installer.ended_within(LOOK),
             None => {
                 std::thread::sleep(LOOK);
-                None
+                Ok(None)
             }
         };
         let away = own.is_none() && !win::installer_there();
@@ -269,16 +304,26 @@ fn follow<R: Runtime>(app: &AppHandle<R>, own: Option<Installer>) {
         let mut session = lock(&setup.session);
         let Some(session) = session.as_mut() else { return };
         session.read(&file);
-        if ended.is_some() {
-            session.gone(ended);
-        } else if away_since.is_some_and(|since| since.elapsed() >= AWAY) {
+        match ended {
+            Ok(None) => {}
+            Ok(code) => session.gone(code),
+            // Windows does not say whether it still runs
+            Err(e) => {
+                host::log(&format!("the installer cannot be followed: {e}"));
+                session.gone(None);
+            }
+        }
+        if away_since.is_some_and(|since| since.elapsed() >= AWAY) {
             session.not_there(now_ms());
         }
         if session.is_over() {
             break;
         }
-        if session.wants_cancel() {
-            win::ask_to_cancel(session.run());
+        if session.wants_cancel()
+            && let Err(e) = win::ask_to_cancel(session.run())
+        {
+            host::log(&format!("the installer cannot be asked to cancel: {e}"));
+            session.cannot_cancel();
         }
     }
     over(app);
@@ -341,7 +386,7 @@ fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
         // Alt+F4, or Close in the taskbar: the page asks when there is something to ask
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            if app.state::<Setup>().page.load(Ordering::SeqCst) {
+            if app.state::<Setup>().page.load(Ordering::SeqCst) == UP {
                 let _ = window.emit(CLOSE_EVENT, ());
             } else {
                 close(app);

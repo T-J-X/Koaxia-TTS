@@ -16,11 +16,9 @@ use windows::Win32::UI::Shell::{
     SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
 };
 use windows::core::{HRESULT, HSTRING, w};
-use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, GetLastError, WAIT_OBJECT_0};
+use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, GetLastError};
 use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
-use windows_sys::Win32::System::Threading::{
-    EVENT_MODIFY_STATE, GetExitCodeProcess, OpenEventW, OpenMutexW, SetEvent, WaitForSingleObject,
-};
+use windows_sys::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, OpenMutexW, SetEvent};
 
 use super::install::{console, run, steps, sys};
 use super::{OwnedHandle, elevate, hardware, settings, sysstats, wide, wow};
@@ -219,19 +217,9 @@ pub fn launch(exe: &Path, params: &str) -> io::Result<Option<Installer>> {
 pub struct Installer(OwnedHandle);
 
 impl Installer {
-    /// Its exit code once it has ended, waited for at most `wait`.
-    pub fn ended_within(&self, wait: Duration) -> Option<i32> {
-        let mut code = 0u32;
-        // SAFETY: an open process handle, and a number that outlives the call.
-        unsafe {
-            if WaitForSingleObject(self.0.raw(), wait.as_millis() as u32) != WAIT_OBJECT_0 {
-                return None;
-            }
-            if GetExitCodeProcess(self.0.raw(), &mut code) == 0 {
-                return Some(EXIT_FAILED);
-            }
-        }
-        Some(code as i32)
+    /// Its exit code once it has ended, waited for at most `wait`; `None`: it still runs.
+    pub fn ended_within(&self, wait: Duration) -> io::Result<Option<i32>> {
+        elevate::ended_within(&self.0, wait.as_millis() as u32)
     }
 }
 
@@ -239,8 +227,10 @@ impl Installer {
 pub fn install_in_console(exe: &Path, o: &SetupOptions) -> i32 {
     match launch(exe, &choices::console_params(&o.kit, o.fast)) {
         Ok(Some(installer)) => loop {
-            if let Some(code) = installer.ended_within(Duration::from_secs(3600)) {
-                return code;
+            match installer.ended_within(Duration::from_secs(3600)) {
+                Ok(None) => {}
+                Ok(Some(code)) => return code,
+                Err(_) => return EXIT_FAILED,
             }
         },
         Ok(None) => EXIT_CANCELLED,
@@ -262,13 +252,22 @@ pub fn installer_there() -> bool {
 }
 
 /// Asks the install called `run` to stop, which it does only while nothing is changed. `false`: it listens to nobody yet.
-pub fn ask_to_cancel(run: &str) -> bool {
+/// An error: Windows does not let this window ask it.
+pub fn ask_to_cancel(run: &str) -> io::Result<bool> {
     let name = wide(&progress::cancel_event(run));
-    // SAFETY: a NUL-terminated name; the handle is owned, and open while it is set.
+    // SAFETY: a NUL-terminated name; the handle is owned, and open while it is set. GetLastError right after the call.
     unsafe {
-        OwnedHandle::new(OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()))
-            .is_some_and(|event| SetEvent(event.raw()) != 0)
+        let Some(event) = OwnedHandle::new(OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr())) else {
+            return match GetLastError() {
+                ERROR_FILE_NOT_FOUND => Ok(false),
+                why => Err(io::Error::from_raw_os_error(why.cast_signed())),
+            };
+        };
+        if SetEvent(event.raw()) == 0 {
+            return Err(io::Error::last_os_error());
+        }
     }
+    Ok(true)
 }
 
 /// Where the installer says how far it is: a folder only administrators can write.
@@ -319,7 +318,8 @@ pub fn open_app() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows_sys::Win32::System::Threading::{CreateEventW, CreateMutexW};
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+    use windows_sys::Win32::System::Threading::{CreateEventW, CreateMutexW, WaitForSingleObject};
 
     #[test]
     fn an_install_gets_a_name_of_its_own() {
@@ -330,13 +330,13 @@ mod tests {
     #[test]
     fn cancel_reaches_the_event_of_that_install_alone() {
         let run = new_run().unwrap();
-        assert!(!ask_to_cancel(&run));
+        assert!(!ask_to_cancel(&run).unwrap());
         let name = wide(&progress::cancel_event(&run));
         // SAFETY: a NUL-terminated name; the handle is owned.
         let event = unsafe { OwnedHandle::new(CreateEventW(std::ptr::null(), 1, 0, name.as_ptr())) }.unwrap();
         let set = || unsafe { WaitForSingleObject(event.raw(), 0) == WAIT_OBJECT_0 };
-        assert!(!ask_to_cancel(&new_run().unwrap()) && !set());
-        assert!(ask_to_cancel(&run) && set());
+        assert!(!ask_to_cancel(&new_run().unwrap()).unwrap() && !set());
+        assert!(ask_to_cancel(&run).unwrap() && set());
     }
 
     #[test]
@@ -372,7 +372,7 @@ mod tests {
         }
         let cmd = sys::system32("cmd.exe");
         let ended = launch(&cmd, "/d /c exit 5").unwrap().unwrap();
-        assert_eq!(ended.ended_within(Duration::from_secs(20)), Some(5));
+        assert_eq!(ended.ended_within(Duration::from_secs(20)).unwrap(), Some(5));
     }
 
     #[test]

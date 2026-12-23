@@ -100,8 +100,15 @@ try {
     Check 'as an administrator no window opens, and the permission is asked for the console installer' ($p.WaitForExit(30000)) 'it did not end'
     Check 'a declined permission ends with 3' ($p.ExitCode -eq 3) "it ended with $($p.ExitCode)"
 
-    # ---- The Setup screen --------------------------------------------------------------------------------------------
+    # ---- The window cannot be made: the console installer runs, at once ---------------------------------------------
     $env:KAFKA_APP_TEST_SETUP_ELEVATED = '1'
+    $env:KAFKA_APP_TEST_SETUP_NO_WINDOW = '1'
+    $p = Start-Setup
+    Check 'without a window the permission is asked for the console installer, and it ends with its code' ($p.WaitForExit(30000) -and $p.ExitCode -eq 3) "ended $($p.HasExited), code $($p.ExitCode)"
+    Check 'the app''s log says why' ("$(Get-Content -LiteralPath $appLog -Tail 5 -ErrorAction SilentlyContinue)" -match 'the console installer runs')
+    Remove-Item Env:\KAFKA_APP_TEST_SETUP_NO_WINDOW
+
+    # ---- The Setup screen --------------------------------------------------------------------------------------------
     $p = Start-Setup
     Check 'the window opens on the Setup screen' (Wait-Screen 'setup' 60) ($now | ConvertTo-Json -Compress)
     Write-Host "      $($now | ConvertTo-Json -Compress)"
@@ -214,7 +221,7 @@ try {
     if ($null -ne $savedName) { Set-ItemProperty -LiteralPath $hkcu -Name 'PlayerName' -Value $savedName } else { Remove-ItemProperty -LiteralPath $hkcu -Name 'PlayerName' -ErrorAction SilentlyContinue }
     Remove-Folder $root
     if ($failed) { Get-Content -LiteralPath $appLog -Tail 40 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  | $_" } }
-    'KAFKA_APP_TEST_BROWSER_ARGS', 'KAFKA_APP_TEST_SETUP_SAYS_NO', 'KAFKA_APP_TEST_SETUP_ELEVATED', 'KAFKA_APP_TEST_SKIP_GPU', 'KAFKA_APP_TEST_KIT_CONTENT', 'KAFKA_APP_TEST_INSTALL_ARGS' | ForEach-Object { Remove-Item "Env:\$_" -ErrorAction SilentlyContinue }
+    'KAFKA_APP_TEST_BROWSER_ARGS', 'KAFKA_APP_TEST_SETUP_SAYS_NO', 'KAFKA_APP_TEST_SETUP_ELEVATED', 'KAFKA_APP_TEST_SETUP_NO_WINDOW', 'KAFKA_APP_TEST_SKIP_GPU', 'KAFKA_APP_TEST_KIT_CONTENT', 'KAFKA_APP_TEST_INSTALL_ARGS' | ForEach-Object { Remove-Item "Env:\$_" -ErrorAction SilentlyContinue }
 }
 if ($failed) { Write-Host "$failed check(s) failed" -ForegroundColor Red; exit 1 }
 'the installer''s window: every check passed'

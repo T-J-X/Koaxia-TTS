@@ -77,7 +77,7 @@ pub fn start(channel: Channel) -> io::Result<()> {
         .ok_or_else(|| io::Error::other("Windows was not given a Yes, so nothing was changed"))?;
     let mut handed_over = false;
     let code = loop {
-        if let Some(code) = ended_within(&updater, 250)? {
+        if let Some(code) = crate::win::elevate::ended_within(&updater, 250)? {
             break code;
         }
         // (an app that runs as an administrator opens no window: that one would too)
@@ -105,25 +105,6 @@ pub fn start(channel: Channel) -> io::Result<()> {
                 format!("the updater ended without saying why (code {code})")
             })))
         }
-    }
-}
-
-/// The exit code of a process that ends within `ms`.
-fn ended_within(process: &OwnedHandle, ms: u32) -> io::Result<Option<i32>> {
-    use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
-    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
-    // SAFETY: an open process handle with SYNCHRONIZE and query rights (ShellExecuteExW's).
-    unsafe {
-        match WaitForSingleObject(process.raw(), ms) {
-            WAIT_OBJECT_0 => {}
-            WAIT_TIMEOUT => return Ok(None),
-            _ => return Err(io::Error::last_os_error()),
-        }
-        let mut code = 0u32;
-        if GetExitCodeProcess(process.raw(), &mut code) == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(Some(code.cast_signed()))
     }
 }
 
@@ -194,7 +175,7 @@ pub fn main(o: &UpdateOptions) -> i32 {
     match update(&root, o.channel, &Stop::with(o.owner)) {
         Ok(()) => EXIT_OK,
         Err(e) if e.kind() == io::ErrorKind::Interrupted => {
-            console::line("stopped: the app was closed");
+            console::line(&format!("stopped: {e}"));
             hud(&root, &json!({ "close": true }));
             EXIT_CANCELLED
         }
@@ -878,6 +859,13 @@ fn start_installer(root: &Path, kit: &Kit) -> io::Result<()> {
         match installer.try_wait()? {
             None => std::thread::sleep(Duration::from_millis(100)),
             Some(status) if status.success() => break,
+            // Its window has said so
+            Some(status) if window.is_some() && status.code() == Some(EXIT_CANCELLED) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "the player cancelled the install",
+                ));
+            }
             Some(status) => {
                 return Err(io::Error::other(format!(
                     "the kit's installer stopped at once (code {})",

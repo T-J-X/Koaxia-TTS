@@ -226,7 +226,7 @@ mod tests {
         // SAFETY: an open event handle; a wait of 0 only asks.
         let set = || unsafe { WaitForSingleObject(event.raw(), 0) == WAIT_OBJECT_0 };
         assert!(!set());
-        assert!(setup::ask_to_cancel(&run) && set());
+        assert!(setup::ask_to_cancel(&run).unwrap() && set());
     }
 
     #[test]
