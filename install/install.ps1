@@ -352,9 +352,6 @@ foreach ($earlier in $moveFrom) {
 # anything, and this makes sure of it before anything new goes in
 [void](Protect-InstallFolder $InstallDir)
 New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'server') | Out-Null
-# What the app shows as the installed version (Alpha 0.x.y): this kit's, or none
-if (Test-Path -LiteralPath $versionFile) { Copy-Item -LiteralPath $versionFile (Join-Path $InstallDir 'kit-version.txt') -Force }
-else { Remove-Item -LiteralPath (Join-Path $InstallDir 'kit-version.txt') -Force -ErrorAction SilentlyContinue }
 $dllTarget = Join-Path $InstallDir 'kafka_sapi.dll'
 try {
     Copy-Item -LiteralPath $dll -Destination $dllTarget -Force
@@ -446,7 +443,7 @@ if ((Test-Path -LiteralPath $venvPython) -and -not (Test-TrustedVenv $venv)) {
     Remove-KitTree $venv
 }
 if ($smallKit -and -not (Test-Path -LiteralPath $venvPython)) {
-    $still = @(Get-MovedFrom | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'venv\Scripts\python.exe') })
+    $still = @(Get-MovedFrom | Where-Object { Test-Path -LiteralPath "$_\venv\Scripts\python.exe" })   # (Join-Path stops at a drive that is not there)
     if ($still.Count) { throw "The Python environment is still in $($still[0]): a file there was in use. Restart the PC, then start this update again: it goes on from here." }
     throw "The Python environment of the earlier install could not be kept. $fullKitHow"
 }
@@ -458,7 +455,9 @@ if (-not $SkipPython -or -not (Test-Path -LiteralPath $venvPython)) {
         Write-Host "  copying the kit's Python to $privatePython"
         if ($script:TheirPython -and (Test-Path -LiteralPath $privatePython)) { Move-Aside $privatePython $InstallDir "it may be another program's, and this kit brings a Python by that name" }
         Remove-KitTree $privatePython
-        Copy-Item -LiteralPath (Join-Path $Kit 'python') -Destination $privatePython -Recurse -Force
+        New-Item -ItemType Directory -Force -Path $privatePython | Out-Null
+        # (python.exe last: half a copy, of a run that was stopped, does not pass for a Python then)
+        Get-ChildItem -LiteralPath (Join-Path $Kit 'python') -Force | Sort-Object { $_.Name -eq 'python.exe' } | Copy-Item -Destination $privatePython -Recurse -Force
         Set-AdminOwner $privatePython
         $Python = Join-Path $privatePython 'python.exe'
     } elseif (-not $Python -and $fullKit) {
@@ -750,6 +749,10 @@ if ($problems.Count) {
     throw ("The voice is installed but WoW could not use it: $($first.Name): $($first.Detail). " +
            "Do this: $($first.Fix). If it stops here again, double-click 'Kafka Doctor' on the desktop: it says what to do next.")
 }
+# What the app and get-kafka.ps1 take for the installed version (Alpha 0.x.y): this kit's, or none. Only now that WoW can use the
+# voice: an install that stopped before this is no installed kit, and the next try goes on with it
+if (Test-Path -LiteralPath $versionFile) { Copy-Item -LiteralPath $versionFile (Join-Path $InstallDir 'kit-version.txt') -Force }
+else { Remove-Item -LiteralPath (Join-Path $InstallDir 'kit-version.txt') -Force -ErrorAction SilentlyContinue }
 
 $trayState = 'does not start with Windows (it is in the Start menu)'
 if (-not $appExe) {

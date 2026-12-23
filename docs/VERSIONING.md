@@ -41,7 +41,8 @@ The rule:
 
 1. **First: `kit-version.txt` in the install folder** (`C:\Program Files\Koaxia TTS` by default,
    `C:\Program Files\KafkaTTS` before 0.13.4; its path is `InstallDir` under `HKLM\SOFTWARE\KafkaTTS`).
-   - The installer copies it from the kit while it installs, so it is always the version that is actually there.
+   - The installer copies it from the kit once WoW can use the voice, so it is always a version that is whole. An install that
+     stopped before that is no newer version, and the next update goes on with it.
    - A full kit writes a line like `v0.12.2 (abc1234)`. The fast-update zip writes
      `kit-v0.12.2 (abc1234)`.
 2. **Only if that file is missing: `%LOCALAPPDATA%\KafkaKit\installed.txt`.**

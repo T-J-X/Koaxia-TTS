@@ -264,20 +264,24 @@ class Wow {
     Check 'waiting for WoW: the app hears each minute what it waits for' ($told -match '^600 s, a state at least every (\d+) s: Close World of Warcraft, .*click Yes.* \(wow\)$' -and [int]$Matches[1] -le 60) $told
 
     # 14. The small update, only where everything it leaves out is there: the voice model, Piper and a Python environment with
-    #     this kit's packages. After a move to another drive that was cut off, some of it is still in the earlier folder.
-    $now, $earlier = (Join-Path $there 'Koaxia TTS'), (Join-Path $there 'KafkaTTS')
+    #     this kit's packages. After a move to another drive that was cut off, some of it is still in the earlier folder. A folder
+    #     on a drive that is not there stops nothing, whether the kit is installed in it or once was; nor do letters outside ASCII.
+    $now, $earlier = (Join-Path $there "Koaxia f$([char]0xFC)r mich"), (Join-Path $there 'KafkaTTS')
+    $gone = @('Q', 'R', 'S', 'T', 'U', 'V' | Where-Object { -not (Test-Path -LiteralPath "$($_):\") })[0] + ':\Kafka'
     $common = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'install\common.ps1'), [ref]$null, [ref]$null)
     . ([scriptblock]::Create($common.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'New-AdminOnlyAcl' }, $true).Extent.Text))
     foreach ($d in $now, $earlier) { [void][IO.Directory]::CreateDirectory($d, (New-AdminOnlyAcl)) }
     foreach ($d in "$now\python", "$now\models\Qwen--Qwen3-TTS-12Hz-1.7B-Base", "$earlier\piper", "$earlier\venv\Scripts", "$earlier\venv\Lib\site-packages") { New-Item -ItemType Directory -Force -Path $d | Out-Null }
     foreach ($f in "$now\kafka_sapi.dll", "$now\python\python.exe", "$now\models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors", "$earlier\kafka_sapi.dll", "$earlier\piper\en_US-kafka-medium.onnx", "$earlier\venv\.kafka-ok") { Set-Content -LiteralPath $f -Value 'x' }
-    Set-Content -LiteralPath "$earlier\venv\pyvenv.cfg" -Value "home = $now\python"
+    [IO.File]::WriteAllText("$earlier\venv\pyvenv.cfg", "home = $now\python`r`n")   # (UTF-8 without a mark, as Python writes it)
     $pins = & ([scriptblock]::Create($ast.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$pins' }, $true).Right.Extent.Text))
     $has = @($pins.Keys | ForEach-Object { "$_=$($pins[$_])" }) -join ';'
     Add-Type -TypeDefinition "class PinsPython { static void Main() { System.Console.WriteLine(`"$has`"); } }" -OutputAssembly "$earlier\venv\Scripts\python.exe" -OutputType ConsoleApplication
     & (Join-Path $env:SystemRoot 'System32\icacls.exe') $there /setowner '*S-1-5-32-544' /T /Q | Out-Null
-    foreach ($case in @('v1.3.0', @(), 'KafkaTTS_v1.3.0'), @('v1.4.0', @($earlier), 'KafkaTTS_update')) {
-        $version, $movedFrom, $expected = $case
+    foreach ($case in @('v1.3.0', $now, @(), 'KafkaTTS_v1.3.0', 'an install that lacks its Python environment and Piper gets the full kit'),
+                      @('v1.4.0', $now, @($gone, $earlier), 'KafkaTTS_update', 'a cut-off move left the environment and Piper in the earlier folder: the small update is enough, with another one on a drive that is not there'),
+                      @('v1.5.0', $gone, @(), 'KafkaTTS_v1.5.0', 'installed on a drive that is not there: it gets the full kit, and does not stop')) {
+        $version, $installed, $movedFrom, $expected, $name = $case
         New-Kit $version
         $small = Join-Path $work "small_$version\KafkaTTS_update"
         New-Item -ItemType Directory -Force -Path $small | Out-Null
@@ -285,13 +289,12 @@ class Wow {
         $zip = Join-Path $releases "kit-$version\KafkaTTS_update.zip"
         & $Python -c "import shutil, sys; shutil.make_archive(sys.argv[1][:-4], 'zip', sys.argv[2], 'KafkaTTS_update')" $zip (Split-Path $small)
         Set-Content -LiteralPath "$zip.sha256" -Value "$((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLower())  KafkaTTS_update.zip"
-        Set-ItemProperty -Path 'HKCU:\Software\KafkaKitTest' -Name 'InstallDir' -Value $now
+        Set-ItemProperty -Path 'HKCU:\Software\KafkaKitTest' -Name 'InstallDir' -Value $installed
         if ($movedFrom.Count) { Set-ItemProperty -Path 'HKCU:\Software\KafkaKitTest' -Name 'MovedFrom' -Value ([string[]]$movedFrom) -Type MultiString }
         Clear-Content -LiteralPath $log
         $code, $out = Invoke-Get
         $parts = @(Get-Requests | Where-Object { $_ -match '\.zip\.\d{3} ' }).Count
-        Check $(if ($movedFrom.Count) { 'a cut-off move left the environment and Piper in the earlier folder: the small update is enough' } else { 'an install that lacks its Python environment and Piper gets the full kit' }) ($code -eq 0 -and
-            (Get-Content (Join-Path $root 'fake-installed.txt')) -eq $expected -and ($parts -eq 0) -eq [bool]$movedFrom.Count) "exit $code, $parts parts downloaded`n$out"
+        Check $name ($code -eq 0 -and (Get-Content (Join-Path $root 'fake-installed.txt')) -eq $expected -and ($parts -eq 0) -eq ($expected -eq 'KafkaTTS_update')) "exit $code, $parts parts downloaded`n$out"
     }
 } finally {
     Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue

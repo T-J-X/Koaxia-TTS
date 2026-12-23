@@ -211,11 +211,14 @@ try {
     $own = Test-TheirPython $write
     Write-Stub (Join-Path $write 'venv\pyvenv.cfg') "home = $env:SystemDrive\Python312`r`n"
     Check "Test-TheirPython: the kit's own is the one its environment was made from" (-not $own -and (Test-TheirPython $write))
+    $far = Join-Path $root 'far'
+    Write-Stub (Join-Path $far 'one.txt') 'far away'
     if ($Engine -eq 'ps') {   # (the exe: its unit tests, and it holds the folder itself in place: sys::pin_dir)
     # models\ on another drive, behind a link: what is set aside there cannot go into the install folder's 'set aside'
     [void][IO.Directory]::CreateDirectory($locked, (New-AdminOnlyAcl))
     $name = Split-Path $model -Leaf
     Remove-KitTree (Join-Path $write 'models')
+    New-Item -ItemType Directory -Force -Path (Join-Path $locked 'voices') | Out-Null
     New-Junction (Join-Path $write 'models') (Join-Path $locked 'voices')
     foreach ($text in 'my own fine-tuned one', 'my second one') {
         Write-Stub (Join-Path $locked "voices\$name\model.safetensors") $text
@@ -225,6 +228,17 @@ try {
     Check "Move-Aside: a voice model behind a link to another drive gets another name there" ((Get-Text "$at\model.safetensors") -eq 'my own fine-tuned one' -and (Get-Text "$at (2)\model.safetensors") -eq 'my second one' -and
         -not (Test-Path -LiteralPath (Join-Path $write $model)) -and $said -match ' to .* \(2\): it is mine') "$at $said"
     Remove-KitTree (Join-Path $locked 'voices')
+    # An earlier folder is held while it is emptied: nobody can put another in its place meanwhile
+    $sits = Join-Path $root 'Anybody\Earlier'
+    New-Kit $sits
+    $held = [KafkaKit.UserFile]::Hold($sits)
+    $fails = @(foreach ($path in $sits, (Split-Path $sits)) { try { [IO.Directory]::Move($path, "$path moved"); $false } catch { $true } })
+    $held.Dispose()
+    New-Junction (Join-Path $root 'Anybody\Link') $far
+    Check "a folder that is held cannot be renamed, nor the one it is in; a link to another is not held" ($fails.Count -eq 2 -and $fails -notcontains $false -and $null -eq [KafkaKit.UserFile]::Hold((Join-Path $root 'Anybody\Link')))
+    Remove-EarlierFolder (Join-Path $root 'Anybody\Link')
+    Remove-EarlierFolder $sits
+    Check 'Remove-EarlierFolder: all of it goes, and of a link only the link' (-not (Test-Path -LiteralPath $sits) -and -not (Test-Path -LiteralPath (Join-Path $root 'Anybody\Link')) -and (Get-Text (Join-Path $far 'one.txt')) -eq 'far away')
     # An uninstall deletes in an earlier folder only while nobody can put another in its place
     $in = Join-Path $root 'Anybody\Locked'
     New-Item -ItemType Directory -Force -Path (Split-Path $in) | Out-Null
@@ -236,8 +250,6 @@ try {
     Remove-KitTree $write
     Add-Mine $mixed
     Write-Stub (Join-Path $mixed 'assets\of the game.png') 'the game'
-    $far = Join-Path $root 'far'
-    Write-Stub (Join-Path $far 'one.txt') 'far away'
     New-Junction (Join-Path $mixed 'piper\link') $far
     $mine = @(Get-PlayersThings $mixed)
     $expected = 'Data', 'Game.exe', 'assets\of the game.png', 'models\My--Voice', 'piper\link', 'refs\mine.wav', 'server\engines\mine', 'server\lexicon - Copy.txt', 'server\lexicon.txt'
@@ -572,6 +584,7 @@ try {
     Set-MovedFrom $chosen $false
     Remove-KitTree $new
 
+    $gone = @('Q', 'R', 'S', 'T', 'U', 'V' | Where-Object { -not (Test-Path -LiteralPath "$($_):\") })[0] + ':\Kafka'
     if ($Engine -eq 'ps') {   # (in its words)
     # ---- A file of the old install that is open while the update moves out of it ----------------------------------------------
     foreach ($name in 'My voice', 'Mixed Game') {
@@ -642,6 +655,74 @@ try {
         (Get-Text (Join-Path $mixed 'python\python.exe')) -eq "the kit's python\python.exe" -and (Get-VenvHome (Join-Path $mixed 'venv')) -ieq (Join-Path $mixed 'python') -and -not $script:TheirPython -and $said -match "may be another program's") $said
     Remove-KitTree $mixed
 
+    # ---- An environment and its Python come together, and what is left of either gives way ------------------------------------
+    # In the new folder: a file of python\ that was in use when the kit left it, and half an environment
+    $name = "Spiele f$([char]0xFC)r mich"   # (Python writes pyvenv.cfg as UTF-8 without a mark)
+    $earlier = Join-Path $pf $name
+    New-Kit $earlier
+    Write-Stub (Join-Path $new 'kit-version.txt') 'kit-v0.13.6'
+    Write-Stub (Join-Path $new 'python\python312.dll') 'was in use'
+    Write-Stub (Join-Path $new 'venv\pyvenv.cfg') 'home = of a run that stopped'
+    Reset-Known $earlier
+    Invoke-Move $earlier $new
+    Check "what is left of a Python and of an environment gives way to the whole ones, out of a folder with letters outside ASCII" ((Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and
+        (Test-Path -LiteralPath (Join-Path $new 'venv\.kafka-ok')) -and (Get-Text (Join-Path $new 'python\python.exe')) -eq "the kit's python\python.exe" -and -not (Test-Path -LiteralPath (Join-Path $new 'python\python312.dll')) -and
+        -not (Test-Path -LiteralPath $earlier)) $said
+    Remove-KitTree $new
+    # The Python is here already, with something of the player's beside it, and a file of the old one was in use. The environment, still
+    # in the old folder, names the one here
+    $earlier = Join-Path $pf 'My voice'
+    New-Kit $earlier
+    Remove-KitTree (Join-Path $earlier 'python')
+    Write-Stub (Join-Path $earlier 'python\python312.dll') 'was in use'
+    Write-Stub (Join-Path $earlier 'venv\pyvenv.cfg') "home = $new\python`r`n"
+    foreach ($rel in 'python\python.exe', 'python\python312.dll') { Write-Stub (Join-Path $new $rel) 'was in use' }
+    foreach ($rel in 'kit-version.txt', 'My notes.txt') { Write-Stub (Join-Path $new $rel) 'mine' }
+    Reset-Known $earlier
+    Invoke-Move $earlier $new
+    Check "a Python that the environment names already is not set aside for what is left of the old one" ((Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and (Test-Path -LiteralPath (Join-Path $new 'python\python.exe')) -and
+        -not (Test-Path -LiteralPath (Join-Path $new $SetAsideName)) -and -not (Test-Path -LiteralPath $earlier)) $said
+    Remove-KitTree $new
+    # An environment that a stopped run left in one folder names a Python in another, which moves on
+    New-Kit $earlier
+    New-Kit $old
+    Remove-KitTree (Join-Path $old 'python')
+    Remove-KitTree (Join-Path $earlier 'venv')
+    Write-Stub (Join-Path $old 'venv\pyvenv.cfg') "home = $earlier\python`r`n"
+    New-Item -ItemType Directory -Force -Path $new | Out-Null
+    Reset-Known $earlier
+    [void](Remove-EarlierKits -InstallDir $new -User $user -MoveFrom @(Get-EarlierKitFolders $new))
+    Check 'an environment in one earlier folder and its Python in another find each other in the new one' ((Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and (Test-Path -LiteralPath (Join-Path $new 'python\python.exe')) -and
+        (Test-Path -LiteralPath (Join-Path $new 'venv\.kafka-ok')) -and -not (Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $earlier)) (Get-VenvHome (Join-Path $new 'venv'))
+    Remove-KitTree $new
+    # Beside a game, once the kit has left: an environment that the game made is not the kit's
+    Write-Stub (Join-Path $mixed 'Game.exe') 'the game'
+    Write-Stub (Join-Path $mixed 'kit-version.txt') 'kit-v0.13.6'
+    foreach ($rel in 'venv\Scripts\python.exe', 'python\python.exe') { Write-Stub (Join-Path $mixed $rel) 'of the game' }
+    Write-Stub (Join-Path $mixed 'venv\pyvenv.cfg') "home = $mixed\python`r`n"
+    Write-Stub (Join-Path $new 'kit-version.txt') 'kit-v0.13.6'
+    Reset-Known $new
+    Set-MovedFrom $mixed $true
+    Invoke-Move $mixed $new
+    Check "an environment and a Python that the game made there since are the game's, and are named" ((Get-Text (Join-Path $mixed 'venv\Scripts\python.exe')) -eq 'of the game' -and (Get-Text (Join-Path $mixed 'python\python.exe')) -eq 'of the game' -and
+        "$said`n".Contains("`n    venv`n") -and "$said`n".Contains("`n    python`n") -and @(Get-MovedFrom).Count -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $new 'venv'))) $said
+    Remove-KitTree $mixed
+    Remove-KitTree $new
+
+    # ---- What the installer remembers, and half copies in the new folder -----------------------------------------------------
+    Reset-Known $chosen
+    foreach ($folder in $old, $gone, $chosen) { Set-MovedFrom $folder $true }
+    Save-MoveOrder @($chosen, $old)
+    $order = @(Get-MovedFrom) -join '|'
+    Check 'the earlier folders are remembered in the order they move in, each once, and none is forgotten' ($order -ieq "$chosen|$old|$gone") $order
+    foreach ($rel in 'models.copying\My--Voice\model.safetensors', 'models\My--Voice.copying\model.safetensors', 'piper.copying\x.onnx') { Write-Stub (Join-Path $new $rel) 'half' }
+    Write-Stub (Join-Path $new 'models\My--Voice\model.safetensors') 'my voice'
+    Remove-HalfCopies $new
+    Check 'half copies of a move that did not go on are cleared, and nothing else' (@(Get-ChildItem -LiteralPath $new -Recurse -Force | Where-Object { $_.Name -like '*.copying' }).Count -eq 0 -and (Get-Text (Join-Path $new 'models\My--Voice\model.safetensors')) -eq 'my voice')
+    Reset-Known $gone
+    Check 'installed on a drive that is not there: the next install goes to the usual folder' ((Resolve-KitInstallDir '') -ieq (Get-DefaultInstallDir)) (Resolve-KitInstallDir '')
+    Remove-KitTree $new
+
     # ---- The newest install around an older one that a move had to leave: it does not take that one along out of sight ---------
     New-Kit $old
     New-Kit (Join-Path $old 'Koaxia TTS')
@@ -679,7 +760,6 @@ try {
         (Get-Text (Join-Path $to 'server\lexicon.txt')) -match 'myne' -and (Test-AdminOnlyAcl $to) -and (Get-EarlierLeftNote).Contains($from) -and $said -match 'mine\.wav') $said
     Check 'the next install and an uninstall know of it, and its own uninstaller is gone' (@(Get-MovedFrom) -contains $from -and -not (Test-Path -LiteralPath (Join-Path $from 'Uninstall.cmd')) -and $said -match 'with the earlier Koaxia TTS in it')
     # One on a drive that is not there: said, and looked for again
-    $gone = @('Q', 'R', 'S', 'T', 'U', 'V' | Where-Object { -not (Test-Path -LiteralPath "$($_):\") })[0] + ':\Kafka'
     Reset-Known $gone
     Save-InstallElsewhere 3>$null
     $first = "$(@(Get-MovedFrom) -join '|') $(Get-EarlierLeftNote)"

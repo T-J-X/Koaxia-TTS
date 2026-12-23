@@ -131,7 +131,8 @@ def test_which_folders_move():
     assert "if ($full -ieq $to -or $found -contains $full) { continue }" in found and "StartsWith" not in found
     # the newest first, then in the order they were remembered: what the first one brings stays
     assert "@($registered, $around) + @(Get-MovedFrom) + @(Get-LegacyDefaultInstallDir)" in found
-    assert "-contains $Folder) { return }" in function(COMMON, "Set-MovedFrom")
+    assert "if ($folder -and $list -notcontains $folder) { $list += $folder }" in function(COMMON, "Save-MovedFrom")
+    assert "Save-MovedFrom (@(Get-MovedFrom) + $Folder)" in function(COMMON, "Set-MovedFrom")
     # and one that a move to another drive was stopped in, or could not take something from
     assert "@(Get-MovedFrom)" in found
     kit = function(COMMON, "Test-KitFolder")

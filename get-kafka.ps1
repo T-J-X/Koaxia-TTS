@@ -100,7 +100,9 @@ function Get-InstallerEngine {
     return 'ps'
 }
 function Get-InstalledKitTag([string]$InstallDir, [string]$NoteFile) {
-    foreach ($f in @($(if ($InstallDir) { Join-Path $InstallDir 'kit-version.txt' }), $NoteFile)) {
+    # (no Join-Path on a folder that may be gone: it stops at a drive that is not there)
+    if ($InstallDir -and -not (Test-Path -LiteralPath $InstallDir)) { return '' }
+    foreach ($f in @($(if ($InstallDir) { "$InstallDir\kit-version.txt" }), $NoteFile)) {
         if (-not $f -or -not (Test-Path -LiteralPath $f)) { continue }
         $t = Get-Content -LiteralPath $f -TotalCount 1 -ErrorAction SilentlyContinue
         if ($t -and "$t".Trim()) { return "$t".Trim() }
@@ -367,14 +369,14 @@ try {
     if ($existingInstallDir -and ($env:KAFKA_FULL_KIT -ne '1') -and (Test-Path -LiteralPath $existingInstallDir)) {
         # A move to another drive that was cut off left some of it in the earlier folder (MovedFrom): the installer goes on with that,
         # so it counts too. Of two environments install.ps1 takes the first of these.
-        $places = @(@($existingInstallDir) + @((Get-Item -LiteralPath $SettingsKey).GetValue('MovedFrom')) | Where-Object { "$_" -match '^[A-Za-z]:\\.' })
+        $places = @(@($existingInstallDir) + @((Get-Item -LiteralPath $SettingsKey).GetValue('MovedFrom')) | Where-Object { "$_" -match '^[A-Za-z]:\\.' -and (Test-Path -LiteralPath "$_") })
         $venvDir = "$(@($places | ForEach-Object { Join-Path $_ 'venv' } | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'Scripts\python.exe') }) | Select-Object -First 1)"
         $hasVenvOk = [bool]$venvDir -and (Test-Path -LiteralPath (Join-Path $venvDir '.kafka-ok'))
         if ($hasVenvOk) {
             # The interpreter the venv was made from must still be there (pyvenv.cfg's home), as Test-KeptVenv has it
-            $cfgLine = @(Get-Content -LiteralPath (Join-Path $venvDir 'pyvenv.cfg') -ErrorAction SilentlyContinue | Where-Object { "$_" -match '^\s*home\s*=' }) | Select-Object -First 1
+            $cfgLine = @(Get-Content -LiteralPath (Join-Path $venvDir 'pyvenv.cfg') -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { "$_" -match '^\s*home\s*=' }) | Select-Object -First 1
             $venvHome = ("$cfgLine" -replace '^\s*home\s*=\s*', '').Trim()
-            if (-not $venvHome -or -not (Test-Path -LiteralPath (Join-Path $venvHome 'python.exe'))) { $hasVenvOk = $false }
+            if (-not $venvHome -or -not (Test-Path -LiteralPath "$venvHome\python.exe")) { $hasVenvOk = $false }
         }
         if ($hasVenvOk) {
             # The installer keeps the venv only when its packages are the kit's pins (install\common.ps1
@@ -392,7 +394,7 @@ try {
         if ($hasVenvOk) {
             # The installer runs that Python as administrator, so it keeps only one that no other program can change
             # (install\common.ps1 Test-TrustedVenv), in an install folder no other can change (Test-OnlyAdminsChange)
-            $runs = @((Split-Path $venvDir), $venvDir, "$venvDir\Scripts", "$venvDir\Scripts\python.exe", "$venvDir\Lib", "$venvDir\Lib\site-packages", $venvHome, (Join-Path $venvHome 'python.exe'))
+            $runs = @((Split-Path $venvDir), $venvDir, "$venvDir\Scripts", "$venvDir\Scripts\python.exe", "$venvDir\Lib", "$venvDir\Lib\site-packages", $venvHome, "$venvHome\python.exe")
             if (@($runs | Where-Object { -not (Test-AdminsOnly $_ -InstallFolder:($_ -eq (Split-Path $venvDir))) }).Count) {
                 $hasVenvOk = $false
                 Say '  Programs without administrator rights could change the installed Python: getting the full kit, which makes it again.' 'Yellow'
