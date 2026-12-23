@@ -706,9 +706,6 @@ pub fn voice_settings_offline() -> VoiceSettingsView {
     }
 }
 
-/// The hint under the stability chips before anything was set.
-pub const STABILITY_HINT: &str = "Qwen3-TTS models only. A change reloads the voice; Piper speaks until it is back.";
-
 /// A stability or idle change came back.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SettingsChange {

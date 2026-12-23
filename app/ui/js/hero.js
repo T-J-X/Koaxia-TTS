@@ -81,7 +81,16 @@ export function setScene(id) {
   if (!stage || !SCENES[id]) return Promise.resolve();
   if (shown === id) return pending;
   shown = id;
-  stage.classList.toggle('has-sheet', lightOf(id).shift > 0);
+  const { scrim, shift } = lightOf(id);
+  stage.classList.toggle('has-sheet', shift > 0);
+  // The still picture's own scrim (css/stage.css) lies where the GPU stage draws it: art px to css px, as the art fills
+  // the stage. Under the sheet of Health and Models it does not matter.
+  const { width, height } = stage.getBoundingClientRect();
+  const scale = Math.max(width / 1920, height / 1080);
+  ['--scrim-from', '--scrim-to'].forEach((name, i) => {
+    if (shift) stage.style.removeProperty(name);
+    else stage.style.setProperty(name, `${Math.round(width - (1920 - scrim[i]) * scale)}px`);
+  });
   if (!gpu) {
     pending = showPicture(id);
     return pending;

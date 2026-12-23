@@ -12,15 +12,19 @@
 .stage-art.is-on { opacity: 1; }
 
 /* The still picture (no WebGL2): Health and Models stand 90 px further right, as on the GPU, and the text gets
-   the scrim's curve. The art is one flat picture here, so the scrim cannot go behind her. */
+   the scrim's curve where the scene has it (--scrim-from and --scrim-to, from js/hero.js). The art is one flat picture
+   here, so the scrim cannot go behind her. */
 .stage.has-sheet > img.stage-art { transform: translateX(90px); }
 .stage[data-drawn="picture"]::after {
   content: ""; position: absolute; inset: 0; z-index: 1;
+  --at: var(--scrim-from, 464px); --run: calc(var(--scrim-to, 599px) - var(--at));
   background:
     linear-gradient(180deg, rgba(5, 6, 15, 0.35), rgba(5, 6, 15, 0) 70px),
     linear-gradient(0deg, rgba(10, 8, 22, 0.5), rgba(10, 8, 22, 0) 130px),
-    linear-gradient(90deg, rgba(10, 8, 22, 0.9) 0, rgba(10, 8, 22, 0.9) 464px, rgba(10, 8, 22, 0.79) 485px, rgba(10, 8, 22, 0.6) 511px,
-      rgba(10, 8, 22, 0.39) 534px, rgba(10, 8, 22, 0.17) 557px, rgba(10, 8, 22, 0.05) 576px, rgba(10, 8, 22, 0) 599px);
+    linear-gradient(90deg, rgba(10, 8, 22, 0.9) var(--at), rgba(10, 8, 22, 0.79) calc(var(--at) + 0.155 * var(--run)),
+      rgba(10, 8, 22, 0.6) calc(var(--at) + 0.348 * var(--run)), rgba(10, 8, 22, 0.39) calc(var(--at) + 0.517 * var(--run)),
+      rgba(10, 8, 22, 0.17) calc(var(--at) + 0.687 * var(--run)), rgba(10, 8, 22, 0.05) calc(var(--at) + 0.826 * var(--run)),
+      rgba(10, 8, 22, 0) calc(var(--at) + var(--run)));
 }
 
 /* ---- The sheet: solid under the text (from the rail's right side), a 56 px feather at its right edge, and on

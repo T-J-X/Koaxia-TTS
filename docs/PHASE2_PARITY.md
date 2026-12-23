@@ -299,8 +299,8 @@ Note: C4 (#25) and C6 are not merged on this branch: `ui/js/tabs/wow.js` and `he
 
 | # | Feature | WPF source | Exe | Status | Evidence / note |
 | --- | --- | --- | --- | --- | --- |
-| 69 | "WoW: waiting" / "WoW: voice loaded" | :1849, Read-BridgeSummary :2989-3008 | index.html:109; main.js:237-243; voice.rs:140-158; health.rs:261-305 | same/better | exe-name check tightened; log re-read only on size/time change. Tests bridge_summary_reads_the_newest_lines, bridge_summary_from_the_log_file |
-| 70 | "Last: none yet" / "Last: Kafka (HH:MM)" / "Backup" | same | same | same | |
+| 69 | "WoW: waiting" / "WoW: voice loaded" | :1849, Read-BridgeSummary :2989-3008 | index.html:109; main.js:237-243; voice.rs `bridge_summary`; health.rs `BridgeLog` | better | loaded while a WoW that runs is in the bridge's log, however many lines ago (the WPF app: the last 80 lines, running or not); exe-name check tightened; log re-read only on size/time change. Test wow_has_the_voice_while_the_wow_that_loaded_it_runs |
+| 70 | "Last: none yet" / "Last: Kafka (HH:MM)" / "Backup" | same | same | better | by the player's clock (the WPF app shows the log's UTC). Test the_last_line_is_timed_by_the_players_clock |
 | 71 | "Up: history   Esc: stop" | :1853 | index.html:111; frame.css:273 (pre) | same | |
 | 72 | GitHub link "T-J-X/True-Kafka-TTS" + tooltip | :1854-1855, :4255 | index.html:112; main.js:147-152; app.rs:107-118; core/src/lib.rs:30-47 | same/better | keyboard-reachable; allow-list test only_listed_links_open |
 | 73 | BY TJX badge, bottom right 22/16, opens GitHub | :1865-1910, :4254 | index.html:142-150; frame.css:279-294 | same | |
