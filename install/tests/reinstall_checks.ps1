@@ -632,9 +632,11 @@ try {
             if ($from -lt 0 -or $to -lt 0) { throw "install.ps1 has no lines from [$($part[0])] to [$($part[1])]" }
             [scriptblock]::Create($installText.Substring($from, $to - $from))
         })
+        $testVoice = 'ReinstallTest'
+        Check "setup: the test voice's name gives the test's own key" ((Get-TokenKeyName $testVoice) -eq $tokenKey) (Get-TokenKeyName $testVoice)
         function Invoke-VoiceSteps {
             Set-StrictMode -Version 2   # as install.ps1 runs, with the variables it has by then
-            $InstallDir = $dir; $VoiceName = 'KafkaTTS ReinstallTest'; $PlayerName = 'Reinstall Test'; $Port = 41729
+            $InstallDir = $dir; $VoiceName = $testVoice; $PlayerName = 'Reinstall Test'; $Port = 41729
             $Checkpoint = Join-Path $dir 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base'; $clone = $false; $RefAudio = ''; $Speaker = 'kafka'
             $venvPythonw = $pythonw; $serverDir = Join-Path $dir 'server'; $serverArgs = @("`"$serverDir\kafka_server.py`""); $thumbprint = '0' * 40
             $startCmd = Join-Path $dir 'start-server.cmd'; $dllTarget = Join-Path $dir 'kafka_sapi.dll'
@@ -644,7 +646,7 @@ try {
             # As the voicepack's setup registers its own Kafka: the key made new
             Remove-Item -LiteralPath $token -Recurse -Force -ErrorAction SilentlyContinue
             Confirm-Key "$token\Attributes"
-            Set-ItemProperty $token -Name '(default)' -Value 'KafkaTTS ReinstallTest'
+            Set-ItemProperty $token -Name '(default)' -Value $testVoice
             Set-ItemProperty $token -Name 'CLSID' -Value $otherClsid
             Set-ItemProperty $token -Name 'ModelPath' -Value $File
             Set-ItemProperty "$token\Attributes" -Name 'Vendor' -Value 'The voicepack'
