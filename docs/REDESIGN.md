@@ -564,11 +564,11 @@ See `installer-setup.webp`, `installer-install.webp` and `installer-download.web
 - The PowerShell installer (`install/installer-ui.ps1`, `install/download-ui.ps1`) has this look since 0.13.3, in WPF.
 - The installer never offers Mature art. The download screen uses the standard balcony.
 
-### Next: a window for the installer in the exe
+### The window for the installer in the exe
 
 `Koaxia TTS.exe --install` (R3, `docs/R3_INSTALLER.md`) works in a console window today: seven headings in capitals, grey
 lines, a typed Y or Q. It needs the screens above before `InstallerEngine` `rust` becomes the default. This is the
-design; it is not built. One build session, Rust and page together, with a security review.
+design, and it is built that way (`docs/R3_INSTALLER.md`, "The window").
 
 **Two processes, so nothing on screen runs as administrator**
 - **The window** is the kit's own exe, not elevated: `--setup --kit <kit>`. It draws `installer.html` (the app's own
@@ -632,7 +632,8 @@ seconds so it does not look stuck.
 - **Stopped.** The bar holds where it stopped, drained of colour. The title says what failed, one line says what to do, in
   the installer's own words. Try again, Show log, Close.
 - **Done with a warning.** Installed, but the voice was not ready in time or the PC needs a restart: one amber line each.
-- **Close while installing** asks first: "Koaxia TTS is still installing. It carries on if you close this window."
+- **Close while installing** asks first: "Koaxia TTS is still installing. It carries on if you close this window." It comes
+  back by itself when the install stopped, or left something to read.
 
 **Done** offers Open Koaxia TTS (primary) and Finish. After an update from the app it opens the app by itself.
 
@@ -730,7 +731,7 @@ These are for the owner. The Manager asks.
 3. **The exe and folder names after the rename.** Settled 2026-12-15 and shipped in 0.13.4: the exe, the Start menu
    and the install folder are Koaxia TTS; the registry keys, task names, AppUserModelID and SAPI voice keep their names.
 4. **How the installer gets the look.** Settled: WPF for the PowerShell installer (shipped in 0.13.3); a window of its own
-   for the installer in the exe (section 12, not built yet).
+   for the installer in the exe (section 12).
 5. **"Hide hero art when sharing my screen".** Windows has no reliable event for "the screen is being
    captured".
    - Recommended: a manual Streamer mode switch, plus automatic hiding while a known capture app runs (OBS,
@@ -750,7 +751,7 @@ rough, in session-days of build work, including reviews.
 
 **Status (2026-12-23).** D1 to D6 are built. A first pass went out in 0.13.3 (PR #92), the exe, folder and Start menu names in
 0.13.4 (PR #93), and the approved look in full with PR #95: the hero stage, the tabs, the frame, the update card, the Setup
-Guide and the app icon. Not built: the installer's own window (section 12), mature art packs, streamer mode and the engine
+Guide and the app icon. Not built: mature art packs, streamer mode and the engine
 switch, which wait for the owner (section 15). D7's numbers from a real graphics card come from the owner's live check.
 
 | Cluster | Scope | Depends on | Estimate |
