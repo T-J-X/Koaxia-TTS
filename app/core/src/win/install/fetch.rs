@@ -80,7 +80,12 @@ pub fn start(channel: Channel) -> io::Result<()> {
         if let Some(code) = ended_within(&updater, 250)? {
             break code;
         }
-        if !handed_over && let Some(window) = handover(&progress_file(), since) {
+        // (an app that runs as an administrator opens no window: that one would too)
+        if !handed_over
+            && crate::win::setup::may_show()
+            && updaters_folder(&root())
+            && let Some(window) = handover(&progress_file(), since)
+        {
             handed_over = true;
             // Without it the updater gives the installer a console, as it does when this app has closed
             let _ = open_window(&window);
@@ -127,6 +132,12 @@ struct Window {
     kit: PathBuf,
     fast: bool,
     run: String,
+}
+
+/// Whether the updater has made its folder safe (`admin_data_folder`, before it writes there): until then another account may
+/// have made it, and nothing in it says anything.
+fn updaters_folder(root: &Path) -> bool {
+    sys::no_link_on_way(root) && sys::admin_only_acl(root) && root.parent().is_some_and(sys::admin_only_acl)
 }
 
 /// What the updater's progress file asks for, when it was written since `since` (an earlier update's says nothing).
