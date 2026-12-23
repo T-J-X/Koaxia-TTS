@@ -337,16 +337,21 @@ function Protect-InstallerEnvironment {
         'PATH' = "$system;$windows;$system\Wbem;$system\WindowsPowerShell\v1.0"
     }
     foreach ($name in @($set.Keys)) { [Environment]::SetEnvironmentVariable($name, $set[$name]) }
-    # After %SystemDrive%, which GetFolderPath may expand
+    # Then the two folders for all users as HKLM has them, and the others: GetFolderPath may expand these variables
+    foreach ($name in 'ProgramData', 'Public') {
+        $path = "$(Get-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' $name)"
+        if ($path -match '^[A-Za-z]:\\') { [Environment]::SetEnvironmentVariable($name, $path) }
+    }
     $folders = @{
         'ProgramFiles' = 'ProgramFiles'; 'ProgramW6432' = 'ProgramFiles'; 'ProgramFiles(x86)' = 'ProgramFilesX86'
         'CommonProgramFiles' = 'CommonProgramFiles'; 'CommonProgramW6432' = 'CommonProgramFiles'; 'CommonProgramFiles(x86)' = 'CommonProgramFilesX86'
         'ProgramData' = 'CommonApplicationData'; 'ALLUSERSPROFILE' = 'CommonApplicationData'
     }
     foreach ($name in @($folders.Keys)) { [Environment]::SetEnvironmentVariable($name, [Environment]::GetFolderPath($folders[$name])) }
-    # What makes .NET load another library into the PowerShell and the setups this starts
+    # What makes .NET load another library into the PowerShell and the setups this starts, and the kit's own switches for
+    # screenshots and tests
     foreach ($name in @([Environment]::GetEnvironmentVariables().Keys)) {
-        if ($name -match '^(COR_|CORECLR_|COMPLUS_|DOTNET_|__COMPAT_LAYER)') { [Environment]::SetEnvironmentVariable($name, $null) }
+        if ($name -match '^(COR_|CORECLR_|COMPLUS_|DOTNET_|__COMPAT_LAYER|KAFKA_UI_|KAFKA_TTS_)') { [Environment]::SetEnvironmentVariable($name, $null) }
     }
     # install.ps1, started by the installer window, has the window's folder already
     if (-not (Test-AdminFolder $env:TEMP)) {
@@ -449,6 +454,16 @@ function Test-Checkpoint([string]$Folder, [string]$Speaker) {
     return $null
 }
 
+function Test-KitWheels([string]$Kit) {
+    return (@(Get-ChildItem -LiteralPath (Join-Path $Kit 'wheels') -Filter 'torch-*.whl' -ErrorAction SilentlyContinue).Count -gt 0)
+}
+
+function Test-SmallKit([string]$Kit) {
+    # Whether $Kit is the small update (KafkaTTS_update.zip, made by kit.yml): a kit's version, and no Python packages in it
+    return [bool]((Test-Path -LiteralPath (Join-Path $Kit 'kit-version.txt')) -and -not (Test-Path -LiteralPath (Join-Path $Kit 'kit-manifest.txt')) -and
+        -not (Test-KitWheels $Kit))
+}
+
 # The bridge DLL: a kit's prebuilt one (install.ps1 checks it against its SHA-256), or in a checkout of the repository
 # the newest of that and the ones built there. It is not built here: this runs as administrator, and cargo is in the
 # player's profile.
@@ -463,16 +478,19 @@ function Find-BridgeDll([string]$Kit) {
 
 # Runs Python as administrator ($Exe passed Test-TrustedPython), isolated: -I leaves out the current folder, the PYTHON*
 # variables and the player's own packages. It starts in System32 and gets only the variables in $keep and those set
-# here, because pip, PyTorch, OpenSSL and Hugging Face read others of their own (python.rs hardened() has the same list).
+# here, because pip, PyTorch, OpenSSL and Hugging Face read others of their own (python.rs hardened() does the same).
 # A statement: its output is Python's, and $LASTEXITCODE its exit code.
 function Invoke-InstallerPython([string]$Exe, [string[]]$Arguments) {
-    $keep = 'SystemRoot', 'windir', 'SystemDrive', 'ComSpec', 'PATH', 'PATHEXT', 'TEMP', 'TMP', 'ProgramData', 'ALLUSERSPROFILE', 'ProgramFiles', 'ProgramFiles(x86)',
+    $keep = 'SystemRoot', 'windir', 'SystemDrive', 'PATH', 'PATHEXT', 'TEMP', 'TMP', 'ProgramData', 'ALLUSERSPROFILE', 'ProgramFiles', 'ProgramFiles(x86)',
         'ProgramW6432', 'CommonProgramFiles', 'CommonProgramFiles(x86)', 'CommonProgramW6432', 'OS', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE',
         'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY'
     $set = @{
         'USERPROFILE' = $env:TEMP; 'APPDATA' = $env:TEMP; 'LOCALAPPDATA' = $env:TEMP   # where PyTorch and pip would look for the player's
         'PIP_CONFIG_FILE' = 'nul'; 'PIP_NO_CACHE_DIR' = '1'; 'PIP_DISABLE_PIP_VERSION_CHECK' = '1'   # 'nul': no pip.ini, C:\ProgramData's neither
         'PYTHONNOUSERSITE' = '1'; 'PYTHONIOENCODING' = 'utf-8'; 'HF_HOME' = "$env:TEMP\hf"; 'XDG_CACHE_HOME' = $env:TEMP
+        # Python's platform module asks a shell for Windows' version (pip and PyTorch both use it), and cmd would first run what
+        # the player's registry tells it to. There is no such program, so platform asks Windows itself
+        'ComSpec' = "$([Environment]::SystemDirectory)\no-shell.exe"
     }
     $had = [Environment]::GetEnvironmentVariables()
     Push-Location -LiteralPath ([Environment]::SystemDirectory)
@@ -547,8 +565,8 @@ function Get-PublisherProblem([string]$File, [string]$Publisher) {
     if ($sig.SignerCertificate.Subject -match '[\x00-\x1F]') { return "is not signed by $Publisher (its name has a line break in it)" }
     $fields = @($sig.SignerCertificate.SubjectName.Format($true) -split "`r?`n" | ForEach-Object { ($_ -replace '^\s*([\w.]+)\s*=\s*', '$1=').Trim() })
     if ($fields -cnotcontains "O=$Publisher") { return "is not signed by $Publisher ($($sig.SignerCertificate.Subject))" }
-    # Valid counts the roots this Windows account trusts too, and any program of the player's can add one. The root must
-    # be one the PC trusts. A chain that does not end in a root here (offline, say) is left to the check above.
+    # Valid counts the roots this Windows account trusts too, and any program of the player's can add one. The certificate
+    # must lead to a root the PC trusts for every account; a chain that ends anywhere else does not count.
     $chain = New-Object Security.Cryptography.X509Certificates.X509Chain
     try {
         try {
@@ -558,13 +576,10 @@ function Get-PublisherProblem([string]$File, [string]$Publisher) {
         } catch { }
         $chain.ChainPolicy.RevocationMode = [Security.Cryptography.X509Certificates.X509RevocationMode]::NoCheck
         [void]$chain.Build($sig.SignerCertificate)
-        $root = $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate
-        if ($root.Subject -eq $root.Issuer -and -not (Test-Path -LiteralPath "Cert:\LocalMachine\Root\$($root.Thumbprint)") -and
-            -not (Test-Path -LiteralPath "Cert:\LocalMachine\AuthRoot\$($root.Thumbprint)")) {
-            return "is signed in the name of $Publisher, but with a certificate only this Windows account trusts ($($root.Subject))"
-        }
+        $last = @($chain.ChainElements | ForEach-Object { $_.Certificate })[-1]
+        foreach ($store in 'Root', 'AuthRoot') { if (Test-Path -LiteralPath "Cert:\LocalMachine\$store\$($last.Thumbprint)") { return '' } }
+        return "is signed in the name of $Publisher, but not under a certificate this PC trusts for every account ($($last.Subject))"
     } finally { $chain.Reset() }
-    return ''
 }
 
 function Invoke-SignedSetup([string]$Path, [string]$Publisher, [string]$Arguments) {
@@ -592,7 +607,7 @@ function Invoke-Setup([string]$Source, [string]$Name, [string]$Publisher, [strin
             [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
             Invoke-WebRequest -Uri $Source -OutFile $file -UseBasicParsing -TimeoutSec 600
         } else {
-            if (-not (Test-NoReparsePoint $Source)) { throw "$Source is, or is reached through, a link" }
+            if (Test-LinkPath $Source) { throw "$Source is a link" }   # (a folder on the way may be: the copy is what is checked)
             [IO.File]::Copy($Source, $file)
         }
         for ($try = 1; $true; $try++) {
@@ -1499,6 +1514,8 @@ namespace KafkaKit {
         static extern uint GetLongPathNameW(string path, StringBuilder full, uint size);
         [DllImport("kernel32.dll", SetLastError = true)]
         static extern bool SetFileInformationByHandle(SafeFileHandle handle, int infoClass, byte[] info, uint size);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetFileInformationByHandle(SafeFileHandle handle, [In, Out] uint[] info);
         const uint Itself = 0x02200000;   // FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT: a link itself, or a folder
         static string LongName(string path) {
             // Windows gives an open file's path with every name in full: a short name (RUNNER~1) is written out first
@@ -1546,6 +1563,27 @@ namespace KafkaKit {
                 return true;
             }
         }
+        // What is in a file from an offset on (from its start when it is shorter than that), at most max bytes; a negative
+        // offset counts from its end. null for a link, a folder, or a file that has another name too (a hard link)
+        public static byte[] Read(string path, ref long offset, int max) {
+            string full = Path.GetFullPath(path);
+            // GENERIC_READ, any sharing, OPEN_EXISTING
+            using (SafeFileHandle h = CreateFileW(full, 0x80000000, 7, IntPtr.Zero, 3, Itself, IntPtr.Zero)) {
+                uint[] info = new uint[13];   // BY_HANDLE_FILE_INFORMATION: [0] the attributes, [10] how many names
+                if (h.IsInvalid || !IsAt(h, full) || !GetFileInformationByHandle(h, info)) return null;
+                if ((info[0] & 0x410) != 0 || info[10] != 1) return null;   // a folder, a link
+                using (FileStream file = new FileStream(h, FileAccess.Read)) {
+                    if (offset < 0) offset = Math.Max(0, file.Length + offset);
+                    if (offset > file.Length) offset = 0;
+                    file.Seek(offset, SeekOrigin.Begin);
+                    byte[] data = new byte[(int)Math.Min(max, file.Length - offset)];
+                    int n = file.Read(data, 0, data.Length);
+                    Array.Resize(ref data, n);
+                    offset += n;
+                    return data;
+                }
+            }
+        }
     }
 }
 '@
@@ -1568,6 +1606,20 @@ function Write-UserFile([string]$Path, [string]$Text) {
         Write-Warning "not writing $($Path): it is in use, or it is reached through a link"
     } catch { Write-Warning "not writing $($Path): $($_.Exception.Message)" }
     return $false
+}
+
+function Read-UserFile([string]$Path, [ref]$Offset, [int]$Max = 65536) {
+    # The bytes of $Path, a file in a folder the player can change, from $Offset on (which moves on; negative: from the end),
+    # at most $Max. $null when there is none, or when it is, or is reached through, a link: what an administrator reads goes
+    # into a log that every account can read.
+    try {
+        Import-UserFileCode
+        $at = [long]$Offset.Value
+        $data = [KafkaKit.UserFile]::Read($Path, [ref]$at, $Max)
+    } catch { return $null }
+    if ($null -eq $data) { return $null }
+    $Offset.Value = $at
+    return , $data
 }
 
 function Open-AsUser([string]$Path) {
@@ -1750,15 +1802,31 @@ function Get-LinksInside([string]$Folder, [string[]]$Skip = @()) {
     return $found.ToArray()   # callers take it with @()
 }
 
+function Test-ProgramFilesLocked([string]$Full) {
+    # Whether $Full is in Program Files and has its permissions (the nearest folder above it, when it is not there yet).
+    # Not one that is open to users: some games' launchers open their folder there, and a player may have opened the kit's.
+    # Such a folder is treated as any other folder outside Program Files.
+    if (-not (Test-InProgramFiles $Full)) { return $false }
+    $there = $Full
+    while ($there -and -not (Test-Path -LiteralPath $there)) { $there = Split-Path $there -Parent }
+    return [bool]($there -and (Test-LockedPath $there))
+}
+
+function Test-OnlyAdminsChange([string]$Full) {
+    # Whether nobody but administrators could change what is in the install folder $Full, now or since an earlier install:
+    # it is in Program Files with its permissions, or has the ones Protect-InstallFolder gives, and no lock of it stopped part way
+    return [bool](((Test-ProgramFilesLocked $Full) -or (Test-AdminOnlyAcl $Full)) -and -not (Test-LockUnfinished $Full))
+}
+
 function Get-InstallFolderProblem([string]$Folder) {
     # Why the installer must not install into $Folder ('' when it may): it is, or is inside, a link to another folder
-    # (Protect-InstallFolder would then lock that folder's tree); or, outside Program Files, it is there already and
-    # another account made it (its owner could change it again), or it holds things that are not the kit's (its
-    # whole tree would become read-only for users, a game folder's updater included).
+    # (Protect-InstallFolder would then lock that folder's tree); or, outside Program Files or in a part of it that is open
+    # to users, it is there already and another account made it (its owner could change it again), or it holds things that
+    # are not the kit's (its whole tree would become read-only for users, a game folder's updater included).
     try { $full = [IO.Path]::GetFullPath($Folder).TrimEnd('\') } catch { return 'is not a folder path' }
     if ("$full\" -eq [IO.Path]::GetPathRoot("$full\")) { return "is a drive's root: install Koaxia TTS into a folder of its own (for example $($full)\$DefaultInstallDirName)" }
     if (-not (Test-NoReparsePoint $full)) { return 'is, or is inside, a link to another folder: choose another folder' }
-    if (Test-InProgramFiles $full) { return '' }
+    if (Test-ProgramFilesLocked $full) { return '' }
     # FAT and exFAT keep no permissions: the folder could not be made admin-only
     try { $format = (New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($full))).DriveFormat } catch { $format = '' }
     if ($format -and $format -notin 'NTFS', 'ReFS') { return "is on a $format drive, which keeps no permissions: choose a folder on an NTFS drive (Program Files is best)" }
@@ -1787,11 +1855,18 @@ $ChangeRights = [int][Security.AccessControl.FileSystemRights]'CreateFiles, Appe
 # SYSTEM, the administrators group, TrustedInstaller
 $TrustedSids = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
 
+function Test-PlainAcl($Acl) {
+    # Whether GetAccessRules lists all there is in $Acl: .NET leaves out object entries, which Windows counts
+    try { $all = (New-Object Security.AccessControl.RawSecurityDescriptor ($Acl.GetSecurityDescriptorBinaryForm()), 0).DiscretionaryAcl } catch { return $false }
+    if ($null -eq $all) { return $false }   # no list: everyone may do everything
+    return (@($all | Where-Object { $_ -isnot [Security.AccessControl.CommonAce] }).Count -eq 0)
+}
+
 function Test-AdminOnlyAcl([string]$Path) {
     # True when $Path already has the permissions Protect-InstallFolder gives: not inherited, owned by
     # administrators, and nobody but administrators and SYSTEM may change anything in it.
     try { $acl = Get-Acl -LiteralPath $Path } catch { return $false }
-    if (-not $acl.AreAccessRulesProtected) { return $false }
+    if (-not $acl.AreAccessRulesProtected -or -not (Test-PlainAcl $acl)) { return $false }
     if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544') { return $false }
     foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
         if ($rule.AccessControlType -eq 'Allow' -and ([int]$rule.FileSystemRights -band $ChangeRights) -and
@@ -1805,7 +1880,7 @@ function Test-LockedPath([string]$Path) {
     # permissions (Program Files' are inherited). The account running the installer does not count: elevated, it is the
     # player's, whose other programs are not elevated. An inherit-only entry says nothing about $Path itself.
     try { $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop } catch { return $false }
-    if ($TrustedSids -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) { return $false }
+    if ($TrustedSids -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -or -not (Test-PlainAcl $acl)) { return $false }
     foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
         if ($rule.AccessControlType -ne 'Allow' -or ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) { continue }
         if (([int]$rule.FileSystemRights -band $ChangeRights) -and $TrustedSids -notcontains $rule.IdentityReference.Value) { return $false }
@@ -1863,17 +1938,15 @@ function New-AdminOnlyAcl {
 function Get-AdminDataFolder([string]$Folder) {
     # $true when the elevated installer may write a file in $Folder, a folder outside the install folder such as
     # C:\ProgramData\KafkaTTS: any user may make a folder in C:\ProgramData first, as a junction or link that turns
-    # the write into one anywhere on the PC. Made with New-AdminOnlyAcl when it is not there; one already there
-    # that is a link or another account's gets another name, and a new one is made; one this account made is given
-    # those permissions (any file in it the installer writes is removed first by the caller).
+    # the write into one anywhere on the PC. Made with New-AdminOnlyAcl when it is not there. One that is there with other
+    # permissions gets another name, whoever made it, and a new one is made: giving it the right ones would not take it
+    # back from a program that has it open already (any file in it the installer writes is removed first by the caller).
     $full = [IO.Path]::GetFullPath($Folder).TrimEnd('\')
     try {
-        if ((Test-Path -LiteralPath $full) -and (-not (Test-NoReparsePoint $full) -or -not (Test-AdminOwned $full))) {
+        if ((Test-Path -LiteralPath $full) -and (-not (Test-NoReparsePoint $full) -or -not (Test-AdminOnlyAcl $full))) {
             [IO.Directory]::Move($full, "$full.untrusted-$([Guid]::NewGuid().ToString('N').Substring(0, 8))")
         }
         if (-not (Test-Path -LiteralPath $full)) { [void][IO.Directory]::CreateDirectory($full, (New-AdminOnlyAcl)) }
-        if (-not (Test-NoReparsePoint $full) -or -not (Test-AdminOwned $full)) { return $false }
-        if (-not (Test-AdminOnlyAcl $full)) { Set-Acl -LiteralPath $full -AclObject (New-AdminOnlyAcl) }
     } catch { return $false }
     return [bool]((Test-NoReparsePoint $full) -and (Test-AdminOnlyAcl $full))
 }
@@ -1900,16 +1973,18 @@ function Protect-InstallFolder([string]$Folder) {
     # A folder of the user's choosing outside Program Files gets Program Files' kind of permissions: administrators
     # and SYSTEM may change it, users may only read and run it. Elsewhere a new folder inherits its drive's
     # permissions (often anyone may write a folder on D:\), and code planted there would run when the elevated
-    # installer runs pip or the server. Program Files already has them. Makes the folder when it is not there, with
-    # those permissions from the start. Returns '' (Program Files: left as it is), 'made', 'already' (it had them)
-    # or 'changed' (it had not: what is in it may have been changed by anyone, so its venv\ and python\ go and are made
-    # again, and the voice engines added by hand stay but are turned off, Disable-AddedEngines). Throws for a folder
-    # Get-InstallFolderProblem refuses.
+    # installer runs pip or the server. Program Files already has them, and a folder there that was opened to users gets
+    # them back. Makes the folder when it is not there, with those permissions from the start. Returns '' (Program Files:
+    # left as it is), 'made', 'already' (it had them) or 'changed' (it had not: what is in it may have been changed by
+    # anyone, so its venv\ and python\ go and are made again, and the voice engines added by hand stay but are turned off,
+    # Disable-AddedEngines). Throws for a folder Get-InstallFolderProblem refuses.
     $full = [IO.Path]::GetFullPath($Folder).TrimEnd('\')
     $problem = Get-InstallFolderProblem $full
     if ($problem) { throw "$full $problem" }
-    if (Test-InProgramFiles $full) {
+    if ((Test-ProgramFilesLocked $full) -and -not (Test-LockUnfinished $full)) {
+        if (Test-Path -LiteralPath $full) { return '' }
         New-Item -ItemType Directory -Force -Path $full | Out-Null
+        Set-AdminOwner $full
         return ''
     }
     $acl = New-AdminOnlyAcl
@@ -2051,7 +2126,11 @@ function Remove-KitTree([string]$Path) {
     $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
     if (-not $item) { return }
     if (Test-LinkPath $item.FullName) { [IO.Directory]::Delete($item.FullName, $false); return }
-    & (Join-Path $env:SystemRoot 'System32\cmd.exe') /d /c "rmdir /s /q `"$($item.FullName)`"" 2>&1 | Out-Null
+    # cmd gets the path in a variable that it puts in after it has read the command (/v:on): in the command itself, a name
+    # with %...% in it would be replaced by that variable first
+    $env:KTTS_REMOVE = $item.FullName
+    try { Invoke-Quiet { & (Join-Path $env:SystemRoot 'System32\cmd.exe') /v:on /d /c 'rmdir /s /q "!KTTS_REMOVE!"' } | Out-Null }
+    finally { Remove-Item Env:KTTS_REMOVE -ErrorAction SilentlyContinue }
     if (Test-Path -LiteralPath $Path) { throw "could not remove $Path (a file in it is in use?): close what uses it and run Install Kafka again" }
 }
 
@@ -2443,8 +2522,8 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
         if (-not (Test-NoReparsePoint $src)) { Write-Warning "leaving $($src): it is, or is inside, a link to another folder"; return $false }
         $problem = Get-InstallFolderProblem $dst
         if ($problem) { Write-Warning "leaving $($src): the new folder $dst $problem"; return $false }
-        # Program Files, or a folder with its permissions: nobody but administrators could change what runs from it
-        $trusted = ((Test-InProgramFiles $src) -and (Test-AdminOwned $src)) -or ((Test-AdminOnlyAcl $src) -and -not (Test-LockUnfinished $src))
+        # Nobody but administrators could change what runs from it
+        $trusted = Test-OnlyAdminsChange $src
         Write-Host "  moving the earlier install $src to $dst (voice models, voice engines added by hand, Python and lexicon kept)"
         $whole = $false
         if (-not (Test-Path -LiteralPath $dst) -and $trusted -and (Test-InProgramFiles $src) -and (Test-InProgramFiles $dst) -and

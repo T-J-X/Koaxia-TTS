@@ -96,7 +96,8 @@ def test_engines_in_a_folder_users_could_change_are_turned_off_once_it_is_locked
     assert "Remove-ItemProperty -LiteralPath $SettingsKey -Name (Get-LockingName $Folder)" in function(COMMON, "Clear-LockUnfinished")
     # one mark per folder, and a move from a folder that was never finished trusts nothing in it either
     assert "\"Locking $($Folder.TrimEnd('\\'))\"" in COMMON
-    assert "(Test-AdminOnlyAcl $src) -and -not (Test-LockUnfinished $src)" in function(COMMON, "Move-EarlierKitFolder")
+    assert "$trusted = Test-OnlyAdminsChange $src" in function(COMMON, "Move-EarlierKitFolder")
+    assert "-and -not (Test-LockUnfinished $Full)" in function(COMMON, "Test-OnlyAdminsChange")
 
 
 def test_engines_move_one_by_one_and_one_that_cannot_move_keeps_the_old_folder():

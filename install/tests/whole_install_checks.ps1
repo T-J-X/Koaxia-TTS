@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   The PowerShell installer whole, on Windows PowerShell 5.1: install.ps1 from its first line to its last over a stand-in
-  kit, then an update, an update that must refuse, a full install that repairs it, and uninstall.ps1. Run by
+  kit, then the small update, small updates that must refuse, a full install that repairs it, and uninstall.ps1. Run by
   installer_checks.ps1 on a CI runner only: it installs into the real Program Files, signs, registers the voice and the
   tasks for real, and refuses to run where the kit is installed. Exits 1 on any failure.
 
@@ -9,8 +9,9 @@
   The kit: the repository's install scripts and reference clips, the bridge DLL of bridge\dist, a copy of the runner's
   Python as the kit's own, five small packages with the names and versions of the kit's pins (the "PyTorch" among them
   answers the installer's GPU probe), a voice model and a Piper voice of random bytes, a server that only sleeps, and no
-  app. Its common.ps1 is the repository's with two functions replaced at the end, because a runner has no NVIDIA card and
-  no speakers: Get-NvidiaGpus and Invoke-VoiceTest (elevated_checks.ps1 runs what is under that one, Invoke-AsPlayer).
+  app. The small update is the same without python, wheels, models and piper, as kit.yml makes it. Its common.ps1 is the
+  repository's with two functions replaced at the end, because a runner has no NVIDIA card and no speakers: Get-NvidiaGpus
+  and Invoke-VoiceTest (elevated_checks.ps1 runs the real one for a voice that is not there).
 #>
 $ErrorActionPreference = 'Stop'
 $install = Split-Path $PSScriptRoot -Parent
@@ -56,6 +57,14 @@ function Invoke-Script([string]$Title, [string]$Script, [string[]]$Arguments) {
     return $code
 }
 function Get-TempFolders { return @(Get-ChildItem -LiteralPath $env:ProgramData -Filter 'KafkaTTS-*' -Force -ErrorAction SilentlyContinue) }
+function Set-SmallKit([bool]$Small) {
+    # What the small update leaves out (kit.yml), out of the kit or back in it
+    foreach ($part in 'python', 'wheels', 'models', 'piper') {
+        $from, $to = (Join-Path $kit $part), (Join-Path $root "left out\$part")
+        if (-not $Small) { $from, $to = $to, $from }
+        if (Test-Path -LiteralPath $from) { New-Item -ItemType Directory -Force -Path (Split-Path $to) | Out-Null; [IO.Directory]::Move($from, $to) }
+    }
+}
 function Set-KitVersion([string]$Version) { Write-Stub (Join-Path $kit 'kit-version.txt') "kit-v$Version (whole install)" }
 function Get-InstalledVersion { "$(Get-Content -LiteralPath (Join-Path $dir 'kit-version.txt') -TotalCount 1 -ErrorAction SilentlyContinue)" }
 
@@ -126,6 +135,13 @@ for pin in sys.argv[2:]:
     Write-Random $otherModel
     $otherHash = (Get-FileHash -LiteralPath $otherModel).Hash
     Write-Host "note: $([Math]::Floor((New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($dir))).AvailableFreeSpace / 1GB)) GB free on $([IO.Path]::GetPathRoot($dir))"
+    Set-KitVersion '0.98.0'
+    Set-SmallKit $true
+    $hadKey = Test-Path -LiteralPath $SettingsKey
+    $code = Invoke-Script 'install.ps1 of the small update, started by hand on a PC without an install' $installer $common
+    Check 'the small update has nothing to keep here: it stops, and nothing was changed' ($code -ne 0 -and $said -match 'Thisisthesmallupdate' -and $said -match 'Nothingwaschanged' -and
+        -not (Test-Path -LiteralPath (Join-Path $dir 'server')) -and (Test-Path -LiteralPath $SettingsKey) -eq $hadKey) "exit $code"
+    Set-SmallKit $false
     Set-KitVersion '0.99.0'
     $code = Invoke-Script 'install.ps1, whole' $installer $common
     Check 'the first install ends well' ($code -eq 0 -and $said -match 'INSTALLATIONCOMPLETE') "exit $code"
@@ -140,7 +156,17 @@ for pin in sys.argv[2:]:
         -not (Get-ScheduledTask -TaskName $VoiceTestTaskName -ErrorAction SilentlyContinue))
     Check 'the first install: its temporary folder is gone' (@(Get-TempFolders).Count -eq $temps)
 
-    # ---- An update that keeps the Python environment (as get-kafka.ps1's small kit) --------------------------------
+    # get-kafka.ps1 takes the small update when its own copy of the permission check passes for each of these
+    $getKafka = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'get-kafka.ps1'), [ref]$null, [ref]$null)
+    . ([scriptblock]::Create($getKafka.Find({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Test-AdminsOnly' }, $true).Extent.Text))
+    $list = [scriptblock]::Create($getKafka.Find({ param($a) $a -is [Management.Automation.Language.AssignmentStatementAst] -and $a.Left.Extent.Text -eq '$runs' }, $true).Right.Extent.Text)
+    $existingInstallDir = $dir; $venvDir = $venv; $venvHome = Get-VenvHome $venv
+    $asked = @(& $list)
+    $open = @($asked | Where-Object { -not (Test-AdminsOnly $_) })
+    Check 'the first install: get-kafka.ps1 would take the small update for the next one' ($asked.Count -eq 8 -and $asked -contains $dir -and $open.Count -eq 0) "$($asked.Count) asked, open: $($open -join ', ')"
+
+    # ---- The small update, as get-kafka.ps1 has the installer window start it ---------------------------------------
+    Set-SmallKit $true
     Write-Stub (Join-Path $dir 'server\engines\mine\engine.json') '{"id": "mine"}'
     Set-ItemProperty $SettingsKey -Name 'LuxStream' -Value 'on'
     $made = "$(Get-Content -LiteralPath $marker -Raw)"
@@ -150,17 +176,23 @@ for pin in sys.argv[2:]:
     Check 'the update keeps the voice engine added by hand and the switch set for everyone' ((Test-Path -LiteralPath (Join-Path $dir 'server\engines\mine\engine.json')) -and
         (Get-RegValue $SettingsKey 'LuxStream') -eq 'on' -and $said -match 'Yourvoiceengines:keptmine')
 
-    # ---- The same update when users can change the Python environment: refused before anything changes --------------
-    Invoke-Quiet { & (Join-Path $env:SystemRoot 'System32\icacls.exe') (Join-Path $venv 'Lib\site-packages') /grant '*S-1-5-32-545:(OI)(CI)M' /Q } | Out-Null
+    # ---- The same (started by hand: without -SkipPython) when users can change the Python environment, then the whole
+    # install folder: refused before anything changes
     Set-KitVersion '0.99.2'
-    $code = Invoke-Script 'install.ps1 -SkipPython, with an environment users can change' $installer ($common + '-SkipPython')
-    Check 'an update over a Python environment users can change stops, and nothing was changed' ($code -ne 0 -and $said -match 'Nothingwaschanged' -and
-        (Get-InstalledVersion) -like 'kit-v0.99.1*' -and [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)) "exit $code"
-    # ---- The full kit makes it again
+    foreach ($opened in (Join-Path $venv 'Lib\site-packages'), $dir) {
+        Invoke-Quiet { & (Join-Path $env:SystemRoot 'System32\icacls.exe') $opened /grant '*S-1-5-32-545:(OI)(CI)M' /Q } | Out-Null
+        $code = Invoke-Script "install.ps1 of the small update, with $opened open to users" $installer $common
+        Check "a small update with $(Split-Path $opened -Leaf) open to users stops, and nothing was changed" ($code -ne 0 -and $said -match 'Nothingwaschanged' -and
+            (Get-InstalledVersion) -like 'kit-v0.99.1*' -and [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)) "exit $code"
+    }
+    # ---- The full kit locks the folder and makes the environment again
+    Set-SmallKit $false
     Set-KitVersion '0.99.3'
     $code = Invoke-Script 'install.ps1, whole, over it' $installer $common
-    Check 'a full install makes the Python environment again' ($code -eq 0 -and (Get-InstalledVersion) -like 'kit-v0.99.3*' -and (Test-TrustedVenv $venv) -and
-        "$(Get-Content -LiteralPath $marker -Raw)" -ne $made) "exit $code"
+    Check 'a full install over a folder that was open to users ends well, and makes the Python environment again' ($code -eq 0 -and (Get-InstalledVersion) -like 'kit-v0.99.3*' -and
+        (Test-TrustedVenv $venv) -and "$(Get-Content -LiteralPath $marker -Raw)" -ne $made) "exit $code"
+    Check 'the folder is locked again, and the voice engine in it is kept but turned off' ((Test-OnlyAdminsChange $dir) -and (Test-Path -LiteralPath (Join-Path $dir 'server\engines\mine\engine.json.off')) -and
+        $said -match 'Yourvoiceengines:keptbutturnedoff:mine')
     Check "none of it ran a Python with the player's PYTHONPATH" (-not (Test-Path -LiteralPath $ran))
     Check "another engine's voice model is still there" ((Get-FileHash -LiteralPath $otherModel).Hash -eq $otherHash)
 

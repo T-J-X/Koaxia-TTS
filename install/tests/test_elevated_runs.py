@@ -47,14 +47,86 @@ def test_an_elevated_script_starts_with_an_environment_of_its_own(src):
 
 def test_the_environment():
     env = function(COMMON, "Protect-InstallerEnvironment")
-    for name in ("PSModulePath", "PATH", "ComSpec", "SystemRoot", "COR_", "COMPLUS_"):
+    for name in ("PSModulePath", "PATH", "ComSpec", "SystemRoot", "COR_", "COMPLUS_", "DOTNET_", "__COMPAT_LAYER"):
         assert name in env, name
+    assert env.index("'SystemDrive' = ") < env.index("foreach ($name in 'ProgramData', 'Public')") < env.index("GetFolderPath($folders[$name])")
+    # the window's screenshot switch names a file it writes, and the logs' folder is one it reads: neither is the player's to set here
+    assert "|KAFKA_UI_|KAFKA_TTS_)'" in env
+    assert UI.index("if (-not $PreviewOnly) {") < UI.index("Protect-InstallerEnvironment") < UI.index("if ($env:KAFKA_UI_SHOT) {\n    $window")
     # -ExecutionPolicy Bypass travels in this one: without it PowerShell stops loading its own script modules
     assert "PSExecutionPolicyPreference" not in COMMON
     # TEMP is a folder with a name nobody can know, made with its permissions, before anything here compiles C#
     folder = function(COMMON, "New-AdminFolder")
     assert "[Guid]::NewGuid()" in folder and "CreateDirectory($path, (New-AdminOnlyAcl))" in folder and "Test-AdminOnlyAcl $path" in folder
     assert "Add-Type" not in folder and env.index("New-AdminFolder") < env.index("Remove-KitTree")
+
+
+def test_cmd_never_runs_the_players_autorun_and_never_reads_a_path_as_a_command():
+    """cmd runs the AutoRun of the account's registry unless it gets /d, and replaces %...% in its command before it reads it."""
+    lines = [line.strip() for src in (code(COMMON), INSTALL, UI, UNINSTALL) for line in src.splitlines() if re.search(r"cmd\.exe", line)]
+    starts = [line for line in lines if "/c" in line]
+    assert len(starts) == 3, starts   # Remove-KitTree, uninstall.ps1's last step, and the voice's own command (run by WoW, as the player)
+    for line in starts:
+        assert " /d " in line, line
+        assert "/v:on" in line or "$StartCmd" in line, line
+    assert "!KTTS_REMOVE!" in function(COMMON, "Remove-KitTree") and "!KTTS_REMOVE!" in UNINSTALL
+    assert not re.search(r"rmdir[^\n]*\$", code(COMMON) + UNINSTALL)
+    start = function(COMMON, "New-InstallerStartInfo")
+    assert '"/v:on /d /c' in start and "!KTTS_DIR!" in start
+    # and Python has no cmd to ask for Windows' version
+    run = function(COMMON, "Invoke-InstallerPython")
+    assert "\\no-shell.exe\"" in run[run.index("$set = @{"):] and "ComSpec" not in run[:run.index("$set = @{")]
+
+
+def test_every_entry_of_a_folders_permissions_counts():
+    """.NET's GetAccessRules leaves out object entries, which Windows counts like any other."""
+    plain = function(COMMON, "Test-PlainAcl")
+    assert "RawSecurityDescriptor" in plain and "-isnot [Security.AccessControl.CommonAce]" in plain and "if ($null -eq $all) { return $false }" in plain
+    for name in ("Test-AdminOnlyAcl", "Test-LockedPath"):
+        assert "-not (Test-PlainAcl $acl)" in function(COMMON, name), name
+    copy = function(GET_KAFKA, "Test-AdminsOnly")
+    assert "RawSecurityDescriptor" in copy and "-isnot [Security.AccessControl.CommonAce]" in copy and "$null -eq $all" in copy
+
+
+def test_program_files_counts_by_its_permissions():
+    """Some games' launchers open their folder there to every user, and a player may have opened the kit's own: such a
+    folder is locked like one outside Program Files, and the install goes on."""
+    locked = function(COMMON, "Test-ProgramFilesLocked")
+    assert "Test-InProgramFiles $Full" in locked and "Test-LockedPath $there" in locked
+    only = function(COMMON, "Test-OnlyAdminsChange")
+    assert "Test-ProgramFilesLocked $Full" in only and "Test-AdminOnlyAcl $Full" in only and "Test-LockUnfinished $Full" in only
+    assert "if (Test-ProgramFilesLocked $full) { return '' }" in function(COMMON, "Get-InstallFolderProblem")
+    protect = function(COMMON, "Protect-InstallFolder")
+    assert protect.index("(Test-ProgramFilesLocked $full) -and -not (Test-LockUnfinished $full)") < protect.index("return ''") < protect.index("$acl = New-AdminOnlyAcl")
+    # by its name alone only for the move in one go, of a folder that is trusted already
+    users = [line.strip() for line in code(COMMON).splitlines() if "Test-InProgramFiles" in line and not line.startswith("function")]
+    assert len(users) == 2 and all("$Full" in line or "-and $trusted -and" in line for line in users), users
+    # the one-line installer asks the same of the folder before it takes the small update
+    assert "$runs = @($existingInstallDir, $venvDir," in GET_KAFKA
+
+
+def test_only_a_checkout_gets_packages_from_the_internet():
+    small = function(COMMON, "Test-SmallKit")
+    assert "'kit-version.txt'" in small and "'kit-manifest.txt'" in small and "Test-KitWheels $Kit" in small
+    early = INSTALL[INSTALL.index("$smallKit = Test-SmallKit $Kit"):INSTALL.index("Nothing was changed. $fullKitHow")]
+    assert "if ($smallKit) { $SkipPython = $true }" in early
+    for reason in ("Test-OnlyAdminsChange (Split-Path $keptVenv)", "Test-TrustedVenv $keptVenv", "$smallKit -and -not $keptVenv", "Test-KeptVenv $keptVenv"):
+        assert reason in early, reason
+    # and once more where the environment is by then, before any pip
+    again = INSTALL.index("if ($smallKit -and -not (Test-Path -LiteralPath $venvPython)) { throw")
+    assert INSTALL.index("$marker = ") < again < INSTALL.index("Install-VCRuntime -Kit $Kit")
+    # whether a kit has its packages is asked by the folder's own name: [ ] in it are no pattern
+    assert "Get-ChildItem -LiteralPath (Join-Path $Kit 'wheels') -Filter 'torch-*.whl'" in function(COMMON, "Test-KitWheels")
+    assert not [name for name, src in (("install.ps1", INSTALL), ("installer-ui.ps1", UI)) if "torch-*.whl" in src]
+
+
+def test_an_administrator_reads_the_players_files_by_a_handle():
+    """What the installer reads there goes into a log every account can read, or onto the clipboard."""
+    read = COMMON[COMMON.index("public static byte[] Read("):COMMON.index("function Remove-UserFile")]
+    assert read.index("IsAt(h, full)") < read.index("info[10] != 1") < read.index("new FileStream(h, FileAccess.Read)")
+    assert "$tail = Read-UserFile $appLog" in INSTALL and "Get-Content -LiteralPath $appLog" not in INSTALL
+    logs = function(UI, "Read-CompanionLogs")
+    assert "Read-UserFile $src.Path" in logs and "FileStream" not in logs and "Get-Content" not in logs
 
 
 def test_no_program_is_started_by_name_or_through_the_shell():
@@ -106,7 +178,10 @@ def test_setups_run_only_signed_by_their_publisher_from_a_folder_of_administrato
     # held before it is checked, until it has run
     assert run.index("[IO.FileShare]::Read") < run.index("Get-PublisherProblem") < run.index("Start-Program") < run.index("WaitForExit") < run.index("Dispose()")
     why = function(COMMON, "Get-PublisherProblem")
-    assert "-ne 'Valid'" in why and '-cnotcontains "O=$Publisher"' in why and "LocalMachine\\Root" in why
+    assert "-ne 'Valid'" in why and '-cnotcontains "O=$Publisher"' in why and "[\\x00-\\x1F]" in why
+    # fine only under a root of the PC's own stores: that is the one way to an empty answer
+    assert why.count("return ''") == 1 and "foreach ($store in 'Root', 'AuthRoot') { if (Test-Path -LiteralPath \"Cert:\\LocalMachine\\$store\\" in why
+    assert "if (Test-LinkPath $Source) { throw" in setup
 
 
 def test_the_voice_test_and_the_finish_buttons_run_as_the_player():
@@ -152,6 +227,8 @@ def test_get_kafka_takes_the_small_update_only_where_the_installer_will():
 def test_doctor_knows_both_servers_and_the_pipe():
     assert "@(Get-KafkaServerProcesses).Count -eq 0" in DOCTOR and "Win32_Process" not in DOCTOR
     assert "Send-ServerPost $Port '/wake'" in DOCTOR and "'piper_console.log'" in DOCTOR
+    # whoever took the pipe's name while no server runs learns who asked, and can do nothing in their name
+    assert "[Security.Principal.TokenImpersonationLevel]::Identification" in function(COMMON, "Send-ServerPost")
     assert "Test-KitFolder $_" in DOCTOR and "Get-DefaultInstallDir" in DOCTOR
     servers = function(COMMON, "Get-KafkaServerProcesses")
     assert "--server" in servers and "kafkatts.piper_proc" in servers

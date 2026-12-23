@@ -167,6 +167,8 @@ function Test-AdminsOnly([string]$Path) {
     $changes = [int][Security.AccessControl.FileSystemRights]'CreateFiles, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes, Delete, ChangePermissions, TakeOwnership' -bor 0x50000000
     try { $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop } catch { return $false }
     if ($trusted -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) { return $false }
+    try { $all = (New-Object Security.AccessControl.RawSecurityDescriptor ($acl.GetSecurityDescriptorBinaryForm()), 0).DiscretionaryAcl } catch { return $false }
+    if ($null -eq $all -or @($all | Where-Object { $_ -isnot [Security.AccessControl.CommonAce] }).Count) { return $false }
     foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
         if ($rule.AccessControlType -ne 'Allow' -or ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) { continue }
         if (([int]$rule.FileSystemRights -band $changes) -and $trusted -notcontains $rule.IdentityReference.Value) { return $false }
@@ -340,9 +342,9 @@ try {
         }
         if ($hasVenvOk) {
             # The installer runs that Python as administrator, so it keeps only one that no other program can change
-            # (install\common.ps1 Test-TrustedVenv)
+            # (install\common.ps1 Test-TrustedVenv), in an install folder no other can change (Test-OnlyAdminsChange)
             $venvDir = Join-Path $existingInstallDir 'venv'
-            $runs = @($venvDir, "$venvDir\Scripts", "$venvDir\Scripts\python.exe", "$venvDir\Lib", "$venvDir\Lib\site-packages", $venvHome, (Join-Path $venvHome 'python.exe'))
+            $runs = @($existingInstallDir, $venvDir, "$venvDir\Scripts", "$venvDir\Scripts\python.exe", "$venvDir\Lib", "$venvDir\Lib\site-packages", $venvHome, (Join-Path $venvHome 'python.exe'))
             if (@($runs | Where-Object { -not (Test-AdminsOnly $_) }).Count) {
                 $hasVenvOk = $false
                 Say '  Programs without administrator rights could change the installed Python: getting the full kit, which makes it again.' 'Yellow'

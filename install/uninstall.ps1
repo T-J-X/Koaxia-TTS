@@ -84,7 +84,8 @@ if (-not $KeepFiles -and $installDir -and (Test-Path -LiteralPath $installDir) -
     $here = (Resolve-Path $PSScriptRoot).Path.TrimEnd('\')
     if ($here -eq $installDir.TrimEnd('\')) {
         $system = [Environment]::SystemDirectory
-        [void](Start-Program "$system\cmd.exe" "/d /c `"`"$system\ping.exe`" -n 4 127.0.0.1 >nul & rmdir /s /q `"$installDir`"`"" -Hidden)
+        $env:KTTS_REMOVE = $installDir   # put in after cmd has read the command (common.ps1 Remove-KitTree)
+        [void](Start-Program "$system\cmd.exe" "/v:on /d /c `"`"$system\ping.exe`" -n 4 127.0.0.1 >nul & rmdir /s /q `"!KTTS_REMOVE!`"`"" -Hidden)
     } else {
         # Never through a link in it (a voice engine added by hand may keep its model elsewhere with one)
         try { Remove-KitTree $installDir } catch { Write-Warning "could not remove all of $($installDir): $($_.Exception.Message)" }

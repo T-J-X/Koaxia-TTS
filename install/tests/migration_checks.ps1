@@ -162,6 +162,9 @@ Remove-TestShortcuts
 Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 try {
     $env:ProgramFiles = $fakePF
+    # With Program Files' kind of permissions: the installer goes by those, not by the name
+    New-Item -ItemType Directory -Force -Path $root | Out-Null
+    [void][IO.Directory]::CreateDirectory($fakePF, (New-AdminOnlyAcl))
     New-Item -ItemType Directory -Force -Path $legacy, $kit | Out-Null
 
     # ---- Where an install goes (Resolve-KitInstallDir) ------------------------------------------------------
@@ -444,6 +447,23 @@ try {
     $movedNot = Move-EarlierKitFolder -From $notKit -To $newDir
     Check "a folder that is not the kit's is left alone" (-not $movedNot -and (Test-Path -LiteralPath (Join-Path $notKit 'models\mine.bin')) -and
         -not (Test-Path -LiteralPath (Join-Path $newDir 'models\mine.bin')))
+    # An install folder in Program Files that was opened to users (by the player, say): never moved whole, with those
+    # permissions. Its models and lexicon come along and are administrators', what runs does not, and the engines stay there
+    $opened = Join-Path $fakePF 'KafkaTTS opened'
+    $toNew = Join-Path $fakePF 'Koaxia TTS after opened'
+    foreach ($f in 'kit-version.txt', 'venv\pyvenv.cfg', 'python\python.exe', 'models\Open-Engine--voice\weights.bin', 'server\lexicon.txt') { Write-Stub (Join-Path $opened $f) 'x' }
+    $openedEngine = Write-Engine $opened 'theirs'
+    [void](Invoke-Native { & (Join-Path $env:SystemRoot 'System32\icacls.exe') $opened /grant '*S-1-5-32-545:(OI)(CI)M' /Q })
+    $wasTrusted = Test-OnlyAdminsChange $opened
+    Set-StrictMode -Version 2
+    try { $movedOpened = Move-EarlierKitFolder -From $opened -To $toNew; $why = '' } catch { $movedOpened = $null; $why = "$_" }
+    Set-StrictMode -Off
+    $weights = Join-Path $toNew 'models\Open-Engine--voice\weights.bin'
+    Check 'an install in Program Files that was opened to users: models and lexicon move, what runs and the engines do not' (-not $wasTrusted -and $movedOpened -eq $true -and
+        (Test-Path -LiteralPath $weights) -and (Test-Path -LiteralPath (Join-Path $toNew 'server\lexicon.txt')) -and -not (Test-Path -LiteralPath (Join-Path $toNew 'venv')) -and
+        -not (Test-Path -LiteralPath (Join-Path $toNew 'python')) -and -not (Test-Path -LiteralPath (Join-Path $toNew 'server\engines')) -and
+        (Test-Path -LiteralPath (Join-Path $openedEngine 'engine.json'))) "trusted: $wasTrusted, moved: $movedOpened $why"
+    Check 'and the new folder has its own permissions, down to what moved' ((Test-OnlyAdminsChange $toNew) -and (Test-LockedPath $weights) -and (Test-LockedPath (Split-Path $weights)))
 } finally {
     Set-StrictMode -Off
     Stop-Ours

@@ -87,11 +87,12 @@ function Get-EarlierInstalls([string]$Folder) {
     try { return @(Get-EarlierKitFolders $Folder) } catch { return @() }
 }
 $existingInstall = (Test-Path (Join-Path $InstallDir 'server\kafka_server.py')) -or (@(Get-EarlierInstalls $InstallDir).Count -gt 0)
-$hasOfflineKit = Test-Path (Join-Path $Kit 'wheels\torch-*.whl')
+$hasOfflineKit = Test-KitWheels $Kit
 $savedPlayer = Get-RegValue 'HKCU:\SOFTWARE\KafkaTTS' 'PlayerName'
 if (-not $savedPlayer) { $savedPlayer = Get-RegValue $SettingsKey 'PlayerName' }
 if ($savedPlayer -and -not $PSBoundParameters.ContainsKey('PlayerName')) { $PlayerName = "$savedPlayer" }
-$sourceText = if ($FastUpdate -and $existingInstall) { 'Fast update: keeps the voice model and Python' } elseif ($hasOfflineKit) { 'All-in-one kit: installs without downloading' } else { 'Online setup: downloads what the kit does not carry' }
+$smallKit = Test-SmallKit $Kit
+$sourceText = if (($FastUpdate -or $smallKit) -and $existingInstall) { 'Fast update: keeps the voice model and Python' } elseif ($hasOfflineKit) { 'All-in-one kit: installs without downloading' } elseif ($smallKit) { 'Fast update: needs Koaxia TTS installed already' } else { 'Online setup: downloads what the kit does not carry' }
 # The kit's version for the badge (kit-version.txt, as Get-KitVersion reads it); none in a checkout of the repository
 $kitVersionText = ''
 try {
@@ -3275,18 +3276,15 @@ function Init-CompanionLogs {
 function Read-CompanionLogs {
     foreach ($src in $script:sideLogs) {
         if (-not (Test-Path -LiteralPath $src.Path)) { continue }
-        $fs = $null
         try {
-            $fs = New-Object IO.FileStream($src.Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
-            if ($fs.Length -lt $src.Offset) { $src.Offset = [int64]0; $src.Tail = '' }
-            if ($fs.Length -le $src.Offset) { continue }
-            [void]$fs.Seek($src.Offset, [IO.SeekOrigin]::Begin)
-            $len = [int][Math]::Min(65536, $fs.Length - $src.Offset)
-            $buf = New-Object byte[] $len
-            $got = $fs.Read($buf, 0, $len)
-            $src.Offset += $got
-            if ($got -le 0) { continue }
-            $chunk = $src.Tail + [Text.Encoding]::UTF8.GetString($buf, 0, $got)
+            # In the player's folder, and this window runs as administrator: never through a link (common.ps1)
+            $at = [long]$src.Offset
+            $buf = Read-UserFile $src.Path ([ref]$at)
+            if ($null -eq $buf) { continue }
+            if ($at -lt [long]$src.Offset + $buf.Length) { $src.Tail = '' }   # a new, shorter file: read from its start
+            $src.Offset = $at
+            if ($buf.Length -eq 0) { continue }
+            $chunk = $src.Tail + [Text.Encoding]::UTF8.GetString($buf)
             $parts = $chunk -split "`r?`n"
             if ($chunk -match "`n$") {
                 $src.Tail = ''
@@ -3300,9 +3298,7 @@ function Read-CompanionLogs {
                     Add-ConsoleLine "[$($src.Tag)] $clean" $true
                 }
             }
-        } catch { } finally {
-            if ($fs) { $fs.Dispose() }
-        }
+        } catch { }
     }
 }
 

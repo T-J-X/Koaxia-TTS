@@ -195,10 +195,10 @@ if ($interactiveInstall) {
     $gpuSummary = if ($gpus.Count -gt 0) { $gpus[0] } else { 'NVIDIA GPU (driver check warning)' }
     $existingInstall = (Test-Path (Join-Path $InstallDir 'server\kafka_server.py')) -or (@(Get-EarlierKitFolders $InstallDir).Count -gt 0)
     $existingVenv = Test-Path (Join-Path $InstallDir 'venv\Scripts\python.exe')
-    $hasKitOffline = Test-Path (Join-Path $Kit 'wheels\torch-*.whl')
+    $hasKitOffline = Test-KitWheels $Kit
     while ($true) {
         $modeLabel = if ($existingInstall) { 'CLEAN REINSTALL (voice models, name and lexicon kept)' } else { 'FRESH install' }
-        $sourceLabel = if ($hasKitOffline) { 'Offline kit (bundled Python, PyTorch, Qwen3-TTS 1.7B, Piper)' } else { 'Auto-setup (downloads model & runtime automatically if needed; Piper bundled)' }
+        $sourceLabel = if ($hasKitOffline) { 'Offline kit (bundled Python, PyTorch, Qwen3-TTS 1.7B, Piper)' } elseif (Test-SmallKit $Kit) { 'Small update (keeps the voice model and Python that are here)' } else { 'Auto-setup (downloads model & runtime automatically if needed; Piper bundled)' }
         Write-GlitchBox 'KOAXIA TTS // INTERACTIVE SETUP' @(
             "Mode         : $modeLabel"
             "Source       : $sourceLabel"
@@ -254,14 +254,24 @@ if ($interactiveInstall) {
 $moveFrom = @(Get-EarlierKitFolders $InstallDir | Where-Object {
     -not ($Kit -ieq $_ -or $Kit.StartsWith("$_\", 'OrdinalIgnoreCase') -or $_.StartsWith("$Kit\", 'OrdinalIgnoreCase')) })
 foreach ($earlier in $moveFrom) { Write-Host "  earlier install: $earlier (it moves into $InstallDir)" -ForegroundColor Gray }
-# A fast update keeps the Python environment that is there and has none to replace it: when others than administrators
-# could change it, the install stops now, while everything is still in place (step 3 looks again where it is then)
+# The small update keeps the Python environment that is there, also when it is started by hand: it has none to replace it,
+# and packages from the internet, which nothing here could check, are not run as administrator (a checkout of the repository
+# still gets them that way). When that environment cannot be kept, or others than administrators could change it, the install
+# stops now, while everything is still in place (step 3 looks again where it is then)
 $fullKitHow = "Get the full kit, which makes it again: in PowerShell, run `$env:KAFKA_FULL_KIT = '1' and then the one-line installer."
+$smallKit = Test-SmallKit $Kit
+if ($smallKit) { $SkipPython = $true }
 if ($SkipPython) {
     $keptVenv = @(@($InstallDir) + $moveFrom | ForEach-Object { Join-Path $_ 'venv' } | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'Scripts\python.exe') }) | Select-Object -First 1
-    if ($keptVenv -and ((Test-LockUnfinished (Split-Path $keptVenv)) -or -not (Test-TrustedVenv $keptVenv))) {
-        throw "Programs without administrator rights could change the Python environment in $keptVenv, and the installer runs it as administrator. Nothing was changed. $fullKitHow"
+    $why = ''
+    if ($keptVenv -and (-not (Test-OnlyAdminsChange (Split-Path $keptVenv)) -or -not (Test-TrustedVenv $keptVenv))) {
+        $why = "Programs without administrator rights could change the Python environment in $keptVenv, and the installer runs it as administrator."
+    } elseif ($smallKit -and -not $keptVenv) {
+        $why = 'This is the small update: it has no Python in it, and there is none here to keep.'
+    } elseif ($smallKit -and -not (Test-KeptVenv $keptVenv)) {
+        $why = "The Python environment in $keptVenv is not the one this version needs."
     }
+    if ($why) { throw "$why Nothing was changed. $fullKitHow" }
 }
 
 # ---- 1. The voice model ----------------------------------------------------------------------
@@ -428,13 +438,14 @@ $venvPythonw = Join-Path $venv 'Scripts\pythonw.exe'
 # already on the PC matters.
 $kitPython = Join-Path $Kit 'python\python.exe'
 $kitWheels = Join-Path $Kit 'wheels'
-$offline = (Test-Path (Join-Path $kitWheels 'torch-*.whl')) -and -not $Standard
+$offline = (Test-KitWheels $Kit) -and -not $Standard
 $marker = Join-Path $venv '.kafka-ok'   # written once every package is in: a venv without it is half made
 if ((Test-Path -LiteralPath $venvPython) -and -not (Test-TrustedVenv $venv)) {
     if ($SkipPython) { throw "Programs without administrator rights could change the Python environment in $venv, and the installer runs it as administrator. $fullKitHow" }
     Write-Host '  programs without administrator rights could change the Python environment: making it again'
     Remove-KitTree $venv
 }
+if ($smallKit -and -not (Test-Path -LiteralPath $venvPython)) { throw "The Python environment of the earlier install could not be kept. $fullKitHow" }
 if (-not $SkipPython -or -not (Test-Path -LiteralPath $venvPython)) {
     Write-GlitchStep 3 7 $(if ($offline) { 'PYTHON & PYTORCH RUNTIME (OFFLINE KIT, NO DOWNLOAD)' } else { 'PYTHON & PYTORCH CUDA 12.8 RUNTIME (~3 GB DOWNLOAD FIRST TIME)' })
     Install-VCRuntime -Kit $Kit
@@ -468,7 +479,8 @@ if (-not $SkipPython -or -not (Test-Path -LiteralPath $venvPython)) {
         Write-Host "  an earlier install stopped part way (or was an older version): making the virtual environment again"
         Remove-KitTree $venv
     }
-    # Every Python here runs isolated (common.ps1 Invoke-InstallerPython)
+    # Every Python here runs isolated (common.ps1 Invoke-InstallerPython). Not the ones pip starts itself to build a package
+    # from its source: a kit has every package built, a checkout of the repository gets them from the internet
     if (-not (Test-Path -LiteralPath $venvPython)) {
         # pip in a step of its own: venv would start it without -I
         Invoke-InstallerPython $Python @('-m', 'venv', '--without-pip', $venv); Assert-Exit "creating the virtual environment"
@@ -746,9 +758,9 @@ if (-not $appExe) {
         $profileDir = Get-UserProfileDir $User
         $appLog = if ($profileDir) { Join-Path $profileDir 'AppData\Local\KafkaTTS\app.log' } else { Join-Path (Get-LogDir) 'app.log' }
         Write-Warning "Koaxia TTS did not start in the tray (the voice works without it). $appLog says:"
-        if (Test-SafeUserPath $appLog) {
-            Get-Content -LiteralPath $appLog -Tail 8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "    $("$_" -replace '[\x00-\x1F\x7F]', ' ')" }
-        }
+        $from = [long]-4096
+        $tail = Read-UserFile $appLog ([ref]$from) 4096
+        if ($tail) { [Text.Encoding]::UTF8.GetString($tail) -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 8 | ForEach-Object { Write-Host "    $($_ -replace '[\x00-\x1F\x7F]', ' ')" } }
     }
     Write-Host "  Koaxia TTS: $trayState"
 }
@@ -775,10 +787,11 @@ Write-GlitchBox 'KOAXIA TTS // INSTALLATION COMPLETE' @(
 if ($RestartNeeded) { Write-Host "  Restart the PC once to finish installing the Visual C++ runtime." -ForegroundColor Yellow }
 Write-Host "  Checked: the voice engine is signed (Valid) and trusted, '$VoiceName' is registered where WoW looks, and Windows lists it." -ForegroundColor Green
 Write-Host "  Koaxia TTS: $trayState"
+$serverSays = Get-ServerSays $Port
 switch ("$tested") {
     '0' { Write-Host "  Test: KAFKA spoke the test line through the real Windows voice. Everything works." -ForegroundColor Green }
-    '2' { Write-Host "  Test: her Piper backup voice spoke; her real voice was not ready within 10 minutes (the TTS server: $(Get-ServerSays $Port)). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Yellow }
-    '3' { Write-Host "  Test: the Windows backup voice spoke, not Kafka: the TTS server is not running. 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Red }
+    '2' { Write-Host "  Test: her Piper backup voice spoke; her real voice was not ready within 10 minutes (the TTS server: $serverSays). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Yellow }
+    '3' { Write-Host "  Test: the Windows backup voice spoke, not Kafka: $(if ($serverSays) { "the TTS server had no voice ready in time ($serverSays)" } else { 'the TTS server is not running' }). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Red }
     '' { Write-Host "  Test: the voice test did not run as $User. Double-click 'Test Kafka Voice' on the desktop to hear her." -ForegroundColor Yellow }
     default { Write-Host "  Test: Kafka did not speak the test line. 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Red }
 }
