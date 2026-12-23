@@ -7,9 +7,16 @@
   or a test PC only, and not one where Koaxia TTS is installed: it changes the kit's settings in HKLM (and puts them back),
   its tasks and its shortcuts. Exits 1 on any failure.
 
+  -Engine rust runs the same checks against the installer in the exe (rust_steps.ps1): app.yml's windows job does.
+
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File install\tests\keep_files_checks.ps1
+  powershell -ExecutionPolicy Bypass -File install\tests\keep_files_checks.ps1 -Engine rust -StepExe C:\t\true_kafka_tts.exe
 #>
+param(
+    [ValidateSet('ps', 'rust')][string]$Engine = 'ps',
+    [string]$StepExe
+)
 $ErrorActionPreference = 'Stop'
 $install = Split-Path $PSScriptRoot -Parent
 $failed = 0
@@ -17,6 +24,7 @@ function Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
     if ($Ok) { Write-Host "ok    $Name" } else { Write-Host "FAIL  $Name $Detail" -ForegroundColor Red; $script:failed++ }
 }
 . (Join-Path $install 'common.ps1')
+if ($Engine -eq 'rust') { . (Join-Path $PSScriptRoot 'rust_steps.ps1') }
 Set-StrictMode -Version 2   # as install.ps1 and uninstall.ps1 run these functions
 if (Get-RegValue $SettingsKey 'InstallDir') { throw 'Koaxia TTS is installed here: these checks change its settings, tasks and shortcuts' }
 
@@ -63,7 +71,7 @@ function Reset-Known([string]$InstallDir = '') {
     Confirm-Key $SettingsKey
     foreach ($name in 'InstallDir', 'MovedFrom') { Remove-ItemProperty -LiteralPath $SettingsKey -Name $name -ErrorAction SilentlyContinue }
     if ($InstallDir) { Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $InstallDir }
-    $script:EarlierLeft = @(); $script:EnginesLeft = @(); $script:MovedAside = @()
+    $script:EarlierLeft = @(); $script:EnginesLeft = @(); $script:MovedAside = @(); $script:RustNotes = @{}
 }
 function Invoke-Move([string]$From, [string]$To) {
     # Move-EarlierKitFolder, its words in $script:said
@@ -77,6 +85,7 @@ if (Test-Path -LiteralPath $root) { Remove-KitTree $root }
 try {
     New-Item -ItemType Directory -Force -Path $root | Out-Null
     $env:ProgramFiles = $pf
+    $env:KAFKA_APP_TEST_PROGRAM_FILES = $pf   # (the exe asks Windows, not the variable)
     [void][IO.Directory]::CreateDirectory($pf, (New-AdminOnlyAcl))
 
     # ---- Which folders may be installed into ----------------------------------------------------------------------
@@ -142,6 +151,7 @@ try {
     Check 'Remove-KitParts: a folder with nothing else in it goes' (-not (Test-Path -LiteralPath $plain)) (@(Get-ChildItem -LiteralPath $plain -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) -join ', ')
 
     # ---- Uninstall also clears what the app's own installer downloaded ----------------------------------------------
+    if ($Engine -eq 'ps') {   # (that installer's own uninstall: update_checks.ps1)
     $savedData = $env:ProgramData
     $env:ProgramData = Join-Path $root 'ProgramData'
     $data = Join-Path $env:ProgramData 'KafkaTTS'
@@ -157,6 +167,7 @@ try {
         Remove-InstallerData
         Check 'Remove-InstallerData: nothing in a folder others could have made' (Test-Path -LiteralPath (Join-Path $data 'update\big.bin'))
     } finally { $env:ProgramData = $savedData }
+    }
 
     # ---- A clean reinstall keeps what is not the kit's in server\ ----------------------------------------------------
     $again = Join-Path $pf 'Again'
@@ -275,6 +286,7 @@ try {
     Remove-KitTree $new
 
     # ---- A move that stops part way is picked up again -----------------------------------------------------------------
+    # (the exe's has ended by then: what that one set aside, its own log says)
     $from = Join-Path $root 'Games\Kafka'
     $to = Join-Path $root 'Elsewhere\Kafka'
     New-Kit $from
@@ -287,7 +299,9 @@ try {
         if (++$script:stopAt -ge 2) { throw 'closed' }
         return (& $realMove $Item $Target -ResetAcl:$ResetAcl)
     }
+    $env:KAFKA_APP_TEST_STOP_MOVE = '1'   # (the same in the exe)
     Invoke-Move $from $to
+    Remove-Item Env:KAFKA_APP_TEST_STOP_MOVE
     Set-Item function:Move-KitItem $realMove
     Check 'a move that stopped: the new folder is the install folder now, and the old one is remembered' ((Get-RegValue $SettingsKey 'InstallDir') -ieq $to -and @(Get-MovedFrom) -contains $from -and (Test-KitFolder $to) -and (Resolve-KitInstallDir '') -ieq $to) $said
     $third = Join-Path $root 'Third\Kafka'
@@ -296,7 +310,7 @@ try {
     Check 'and the rest moves: nothing is left in the old folder or in the list' ((Get-Text (Join-Path $to 'models\My--Voice\model.safetensors')) -eq 'my voice' -and (Get-Text (Join-Path $to 'refs\mine.wav')) -eq 'my clip' -and
         -not (Test-Path -LiteralPath $from) -and @(Get-MovedFrom).Count -eq 0) $said
     Check 'what was set aside in the old folder came along, and is named where it is now' ((Get-Text (Join-Path $to 'set aside\server\lexicon - Copy.txt')) -eq "mine=myne`n" -and
-        (Get-MovedAsideNote).Contains((Join-Path $to $SetAsideName)) -and (Test-Path -LiteralPath (Join-Path $to 'server\engines\mine\engine.json.off'))) (Get-MovedAsideNote)
+        ($Engine -eq 'rust' -or (Get-MovedAsideNote).Contains((Join-Path $to $SetAsideName))) -and (Test-Path -LiteralPath (Join-Path $to 'server\engines\mine\engine.json.off'))) (Get-MovedAsideNote)
 
     # ---- An old folder that others can change, with other programs' folders in it: it cannot be locked -------------------
     Remove-KitTree $to
@@ -375,6 +389,7 @@ try {
 } finally {
     if ($substDrive) { Invoke-Quiet { & $substExe $substDrive /D } | Out-Null }
     $env:ProgramFiles = $savedProgramFiles
+    Remove-Item Env:KAFKA_APP_TEST_PROGRAM_FILES, Env:KAFKA_APP_TEST_STOP_MOVE -ErrorAction SilentlyContinue
     foreach ($t in $TaskName, $TrayTaskName) { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue }
     if (-not $hadSettings) { Remove-Item -LiteralPath $SettingsKey -Recurse -Force -ErrorAction SilentlyContinue }
     else { foreach ($name in 'InstallDir', 'MovedFrom', 'StartWithWindows') { Remove-ItemProperty -LiteralPath $SettingsKey -Name $name -ErrorAction SilentlyContinue } }
