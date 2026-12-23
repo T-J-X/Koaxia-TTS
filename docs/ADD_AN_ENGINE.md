@@ -26,8 +26,8 @@ no backup. The update from one of those to 0.13.5 keeps it already, because it r
   keeps the engine but turns it off, by renaming its `engine.json` to `engine.json.off`, and says so at the end. Look
   through its files, name the file `engine.json` again (as administrator), and press **Restart** in Koaxia TTS.
 - The move from `C:\Program Files\KafkaTTS` takes your engines along. One that cannot move stays whole in the old
-  folder, and the install log says why. If an `engine.json` gives a full path into the old folder, the log says which
-  one: change it there.
+  folder, and the install log (`C:\ProgramData\KafkaTTS\install-live.log`) says why. If an `engine.json` gives a full
+  path into the old folder, the log says which one: change it there.
 - An engine the server cannot find is not an error: its card is missing from the Models tab and Kafka speaks with
   Qwen3-TTS 1.7B. The server remembers your pick, so the engine comes back once its folder does.
 
