@@ -138,6 +138,11 @@ impl Session {
         self.cancelling = true;
     }
 
+    /// The installer is still to be told (its event is there once it has said its first word).
+    pub fn wants_cancel(&self) -> bool {
+        self.cancelling && !self.is_over()
+    }
+
     /// Nothing more comes of it.
     pub fn is_over(&self) -> bool {
         self.ended().is_some() || matches!(self.phase, Phase::Declined | Phase::NotStarted(_) | Phase::Gone(_))
