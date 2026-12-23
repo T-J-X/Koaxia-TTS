@@ -1,0 +1,508 @@
+//! What the installer's window shows from the moment Install is pressed: Windows' question, the wait for World of
+//! Warcraft, the steps, and how it ended.
+//!
+//! The words are here, plain and short, and never an exit code. The page (`app/ui/js/installer.js`) puts them on the
+//! screen as text.
+
+use std::path::Path;
+
+use serde::Serialize;
+
+use super::progress::{Follower, Reading, State, Step};
+use crate::install::options::{EXIT_CANCELLED, EXIT_FAILED, EXIT_FULL_KIT, EXIT_OK};
+
+/// An installer that somebody else started has this long to say something.
+const FIRST_WORD_MS: u64 = 60_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Screen {
+    /// Windows asks whether the installer may run.
+    Permission,
+    /// The player said No.
+    Declined,
+    /// World of Warcraft runs.
+    Game,
+    Installing,
+    Stopped,
+    Cancelled,
+    Done,
+}
+
+/// The bar and its markers.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Bar {
+    pub percent: f64,
+    /// 1 to 7: the marker that is lit.
+    pub step: u8,
+    pub doing: &'static str,
+    /// The seconds in a step that takes long, so that it does not look stuck.
+    pub seconds: Option<u64>,
+}
+
+/// One moment, as the page shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct View {
+    pub screen: Screen,
+    pub title: &'static str,
+    /// What to do, or why it stopped.
+    pub line: String,
+    /// A second, quieter line.
+    pub more: &'static str,
+    pub bar: Option<Bar>,
+    /// Amber lines of an install that worked.
+    pub notes: Vec<&'static str>,
+    pub can_cancel: bool,
+    pub can_retry: bool,
+    /// The installer has written its log.
+    pub has_log: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Phase {
+    Asking,
+    Declined,
+    /// Windows could not start it: why.
+    NotStarted(String),
+    Runs,
+    /// It has ended, with this exit code when that is known.
+    Gone(Option<i32>),
+}
+
+/// One install, as the window follows it. Times are milliseconds since 1970.
+#[derive(Debug, Clone)]
+pub struct Session {
+    phase: Phase,
+    follower: Follower,
+    began_ms: u64,
+    cancelling: bool,
+}
+
+impl Session {
+    /// The window starts the installer: Windows asks first.
+    pub fn asking(run: &str, now_ms: u64) -> Session {
+        Session {
+            phase: Phase::Asking,
+            follower: Follower::new(run),
+            began_ms: now_ms,
+            cancelling: false,
+        }
+    }
+
+    /// The updater has started it, or does so now.
+    pub fn watching(run: &str, now_ms: u64) -> Session {
+        Session {
+            phase: Phase::Runs,
+            ..Session::asking(run, now_ms)
+        }
+    }
+
+    pub fn run(&self) -> &str {
+        self.follower.run()
+    }
+
+    /// What came of Windows' question: Yes, No, or why it could not be asked.
+    pub fn answered(&mut self, yes: Result<bool, String>) {
+        if self.phase == Phase::Asking {
+            self.phase = match yes {
+                Ok(true) => Phase::Runs,
+                Ok(false) => Phase::Declined,
+                Err(why) => Phase::NotStarted(why),
+            };
+        }
+    }
+
+    /// Reads where the installer is.
+    pub fn read(&mut self, file: &Path) {
+        if matches!(self.phase, Phase::Runs | Phase::Gone(_)) {
+            self.follower.read(file);
+        }
+    }
+
+    /// The installer's process has ended (after its last word was read).
+    pub fn gone(&mut self, code: Option<i32>) {
+        if self.phase == Phase::Runs {
+            self.phase = Phase::Gone(code);
+        }
+    }
+
+    /// An installer the window did not start is not there: it has ended, or, before its first word, may still come.
+    pub fn not_there(&mut self, now_ms: u64) {
+        if self.follower.last().is_some() || now_ms.saturating_sub(self.began_ms) >= FIRST_WORD_MS {
+            self.gone(None);
+        }
+    }
+
+    /// The player pressed Cancel.
+    pub fn cancel(&mut self) {
+        self.cancelling = true;
+    }
+
+    /// Nothing more comes of it.
+    pub fn is_over(&self) -> bool {
+        self.ended().is_some() || matches!(self.phase, Phase::Declined | Phase::NotStarted(_) | Phase::Gone(_))
+    }
+
+    fn ended(&self) -> Option<&Reading> {
+        self.follower.last().filter(|r| r.state.is_end())
+    }
+
+    /// How it ended, for whoever started the window (get-kafka.ps1 reads the same codes from the installer).
+    pub fn exit_code(&self) -> i32 {
+        match (self.ended(), &self.phase) {
+            (Some(end), _) => match end.state {
+                State::Done => EXIT_OK,
+                State::Cancelled => EXIT_CANCELLED,
+                _ if end.full_kit => EXIT_FULL_KIT,
+                _ => EXIT_FAILED,
+            },
+            (None, Phase::Declined) => EXIT_CANCELLED,
+            (None, Phase::Gone(Some(code))) => *code,
+            _ => EXIT_FAILED,
+        }
+    }
+
+    pub fn view(&mut self, now_ms: u64) -> View {
+        let percent = self.follower.percent(now_ms);
+        let last = self.follower.last();
+        let bar = last.map(|r| bar(r, percent, now_ms));
+        let plain = |screen, title, line: &str| View {
+            screen,
+            title,
+            line: line.to_string(),
+            more: "",
+            bar: None,
+            notes: Vec::new(),
+            can_cancel: false,
+            can_retry: false,
+            has_log: false,
+        };
+        if let Some(r) = last
+            && (r.state.is_end() || self.phase == Phase::Runs)
+        {
+            return View {
+                bar: (!matches!(r.state, State::Game | State::Done | State::Cancelled))
+                    .then_some(bar)
+                    .flatten(),
+                has_log: true,
+                ..match r.state {
+                    State::Game => View {
+                        more: "The install goes on by itself when the game has closed.",
+                        can_cancel: !self.cancelling,
+                        ..plain(
+                            Screen::Game,
+                            "World of Warcraft is running",
+                            "Close World of Warcraft to carry on.",
+                        )
+                    },
+                    State::Working => View {
+                        can_cancel: !r.changed && !self.cancelling,
+                        more: if self.cancelling && !r.changed {
+                            "Cancelling..."
+                        } else if r.step == Step::Test {
+                            "This takes 1 to 8 minutes the first time. Then she speaks: turn your speakers up."
+                        } else {
+                            ""
+                        },
+                        ..plain(Screen::Installing, "Installing Koaxia TTS", "")
+                    },
+                    State::Cancelled => cancelled(&plain),
+                    State::Stopped if r.full_kit => full_kit(&plain),
+                    State::Stopped => View {
+                        more: if r.changed {
+                            "Try again carries on with the same choices."
+                        } else {
+                            "Nothing was changed."
+                        },
+                        can_retry: true,
+                        ..plain(
+                            Screen::Stopped,
+                            r.step.failed(),
+                            r.why
+                                .as_deref()
+                                .unwrap_or("The installer did not say why. Its log may."),
+                        )
+                    },
+                    State::Done => View {
+                        notes: r.notes.iter().map(|n| n.text()).collect(),
+                        ..done(&plain)
+                    },
+                }
+            };
+        }
+        match &self.phase {
+            Phase::Asking => plain(
+                Screen::Permission,
+                "Windows is asking for permission",
+                "Click Yes to install.",
+            ),
+            Phase::Declined => View {
+                can_retry: true,
+                ..plain(
+                    Screen::Declined,
+                    "Koaxia TTS was not installed",
+                    "Windows did not give permission, so nothing was changed.",
+                )
+            },
+            Phase::NotStarted(why) => View {
+                more: "Nothing was changed.",
+                can_retry: true,
+                ..plain(Screen::Stopped, "The installer could not start", why)
+            },
+            // It has not said its first word yet
+            Phase::Runs => View {
+                bar: Some(Bar {
+                    percent: 0.0,
+                    step: Step::Check.number(),
+                    doing: Step::Check.doing(false),
+                    seconds: None,
+                }),
+                can_cancel: !self.cancelling,
+                more: if self.cancelling { "Cancelling..." } else { "" },
+                ..plain(Screen::Installing, "Installing Koaxia TTS", "")
+            },
+            Phase::Gone(Some(EXIT_OK)) => done(&plain),
+            Phase::Gone(Some(EXIT_CANCELLED)) => cancelled(&plain),
+            Phase::Gone(Some(EXIT_FULL_KIT)) => full_kit(&plain),
+            Phase::Gone(_) => View {
+                bar,
+                can_retry: true,
+                has_log: last.is_some(),
+                ..plain(
+                    Screen::Stopped,
+                    "The install stopped",
+                    "The installer ended without saying why. Press Try again.",
+                )
+            },
+        }
+    }
+}
+
+fn bar(r: &Reading, percent: f64, now_ms: u64) -> Bar {
+    let long = matches!(r.step, Step::Test) || (r.step == Step::Python && !r.kept);
+    Bar {
+        percent,
+        step: r.step.number(),
+        doing: r.step.doing(r.kept),
+        seconds: long.then(|| r.seconds(now_ms) as u64),
+    }
+}
+
+type Plain<'a> = &'a dyn Fn(Screen, &'static str, &str) -> View;
+
+fn done(plain: Plain<'_>) -> View {
+    plain(
+        Screen::Done,
+        "Koaxia TTS is installed",
+        "Start World of Warcraft, type /sp and pick Spoken Players Kafka.",
+    )
+}
+
+fn cancelled(plain: Plain<'_>) -> View {
+    View {
+        can_retry: true,
+        ..plain(Screen::Cancelled, "Install cancelled", "Nothing was changed.")
+    }
+}
+
+/// Trying again would end the same way: whoever got this kit gets the full one.
+fn full_kit(plain: Plain<'_>) -> View {
+    View {
+        more: "Nothing was changed.",
+        ..plain(
+            Screen::Stopped,
+            "This PC needs the full download",
+            "This small update can't keep the Python that is on this PC. Open Koaxia TTS and press Download update.",
+        )
+    }
+}
+
+/// Whether an update that worked needs no reading: the window makes way for the app.
+pub fn nothing_to_read(view: &View) -> bool {
+    view.screen == Screen::Done && view.notes.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::progress::{Note, Report, write};
+    use super::*;
+
+    const RUN: &str = "abc12345";
+    const T0: u64 = 1_700_000_000_000;
+
+    /// A session that has read `report` from a real file.
+    fn after(report: &Report, name: &str) -> Session {
+        let dir = std::env::temp_dir().join(format!("koaxia-session-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("p.json");
+        write(&file, report, T0).unwrap();
+        let mut s = Session::watching(RUN, T0);
+        s.read(&file);
+        let _ = std::fs::remove_dir_all(&dir);
+        s
+    }
+
+    #[test]
+    fn windows_asks_first() {
+        let mut s = Session::asking(RUN, T0);
+        assert_eq!(s.view(T0).screen, Screen::Permission);
+        assert!(!s.is_over());
+        s.answered(Ok(false));
+        let v = s.view(T0);
+        assert_eq!((v.screen, v.can_retry), (Screen::Declined, true));
+        assert_eq!(v.line, "Windows did not give permission, so nothing was changed.");
+        assert!(s.is_over());
+        assert_eq!(s.exit_code(), EXIT_CANCELLED);
+        // An answer that comes late changes nothing
+        s.answered(Ok(true));
+        assert_eq!(s.view(T0).screen, Screen::Declined);
+
+        let mut s = Session::asking(RUN, T0);
+        s.answered(Err("Windows says why".into()));
+        let v = s.view(T0);
+        assert_eq!((v.screen, v.line.as_str()), (Screen::Stopped, "Windows says why"));
+    }
+
+    #[test]
+    fn it_installs_and_can_be_cancelled_until_something_changes() {
+        let mut s = Session::asking(RUN, T0);
+        s.answered(Ok(true));
+        let v = s.view(T0);
+        assert_eq!((v.screen, v.can_cancel, v.has_log), (Screen::Installing, true, false));
+        assert_eq!(v.bar.unwrap().step, 1);
+
+        let mut r = Report::new(RUN, false, T0);
+        let mut s = after(&r, "early");
+        assert!(s.view(T0).can_cancel);
+        s.cancel();
+        let v = s.view(T0);
+        assert_eq!((v.can_cancel, v.more), (false, "Cancelling..."));
+        // Cancel came too late: it carries on, and says nothing of cancelling
+        r.changes();
+        r.step(Step::Python, T0);
+        let mut s = after(&r, "late");
+        s.cancel();
+        let v = s.view(T0 + 65_000);
+        assert_eq!((v.screen, v.can_cancel, v.more), (Screen::Installing, false, ""));
+        let bar = v.bar.unwrap();
+        assert_eq!(
+            (bar.step, bar.doing, bar.seconds),
+            (3, "Python: installing packages", Some(65))
+        );
+        r.keeps_python(true);
+        let bar = after(&r, "kept").view(T0 + 65_000).bar.unwrap();
+        assert_eq!((bar.doing, bar.seconds), ("Python: already installed", None));
+    }
+
+    #[test]
+    fn it_waits_for_the_game() {
+        let mut r = Report::new(RUN, false, T0);
+        r.game(true, T0);
+        let mut s = after(&r, "game");
+        let v = s.view(T0);
+        assert_eq!((v.screen, v.can_cancel), (Screen::Game, true));
+        assert!(v.bar.is_none());
+        r.cancelled();
+        let mut s = after(&r, "game-cancelled");
+        let v = s.view(T0);
+        assert_eq!((v.screen, v.can_retry), (Screen::Cancelled, true));
+        assert_eq!(s.exit_code(), EXIT_CANCELLED);
+    }
+
+    #[test]
+    fn a_stop_says_what_failed_and_what_to_do() {
+        let mut r = Report::new(RUN, false, T0);
+        r.stopped("C: is full. Empty the Recycle Bin.", false);
+        let mut s = after(&r, "stop-early");
+        let v = s.view(T0);
+        assert_eq!((v.screen, v.can_retry), (Screen::Stopped, true));
+        assert_eq!(
+            (v.line.as_str(), v.more),
+            ("C: is full. Empty the Recycle Bin.", "Nothing was changed.")
+        );
+        assert_eq!(s.exit_code(), EXIT_FAILED);
+
+        let mut r = Report::new(RUN, false, T0);
+        r.changes();
+        r.step(Step::Python, T0);
+        r.stopped("no internet", false);
+        let v = after(&r, "stop-late").view(T0 + 600_000);
+        assert_eq!(v.title, "Python could not be set up");
+        assert!(v.more.contains("Try again"));
+        let held = v.bar.unwrap();
+        assert!(
+            (held.percent - Step::Python.begins(false)).abs() < 1e-9,
+            "it holds where it stopped"
+        );
+
+        // Trying again would end the same way
+        let mut r = Report::new(RUN, true, T0);
+        r.stopped("kept", true);
+        let mut s = after(&r, "full");
+        assert!(!s.view(T0).can_retry);
+        assert_eq!(s.exit_code(), EXIT_FULL_KIT);
+    }
+
+    #[test]
+    fn done_with_and_without_something_to_read() {
+        let mut r = Report::new(RUN, true, T0);
+        r.done(&[]);
+        let mut s = after(&r, "done");
+        s.gone(Some(EXIT_OK));
+        assert!(nothing_to_read(&s.view(T0)));
+        assert_eq!(s.exit_code(), EXIT_OK);
+        r.done(&[Note::NotReady, Note::Restart]);
+        let v = after(&r, "notes").view(T0);
+        assert_eq!((v.screen, v.notes.len()), (Screen::Done, 2));
+        assert!(!nothing_to_read(&v));
+    }
+
+    #[test]
+    fn an_installer_that_ends_without_a_word_is_a_stop() {
+        for (code, screen) in [
+            (Some(1), Screen::Stopped),
+            (Some(-1_073_741_819), Screen::Stopped),
+            (None, Screen::Stopped),
+            (Some(EXIT_OK), Screen::Done),
+            (Some(EXIT_CANCELLED), Screen::Cancelled),
+            (Some(EXIT_FULL_KIT), Screen::Stopped),
+        ] {
+            let mut s = Session::watching(RUN, T0);
+            s.gone(code);
+            let v = s.view(T0);
+            assert_eq!(v.screen, screen, "{code:?}");
+            assert!(
+                !format!("{} {} {}", v.title, v.line, v.more)
+                    .chars()
+                    .any(|c| c.is_ascii_digit())
+            );
+            assert!(s.is_over());
+        }
+        // Half way: what was seen last stays, and is no longer going on
+        let mut r = Report::new(RUN, false, T0);
+        r.changes();
+        r.step(Step::Voice, T0);
+        let mut s = after(&r, "killed");
+        s.gone(Some(1));
+        let v = s.view(T0);
+        assert_eq!((v.screen, v.bar.unwrap().step), (Screen::Stopped, 5));
+        // Its last word, read after it ended, is what counts
+        r.done(&[]);
+        let mut s = after(&r, "late-word");
+        s.gone(Some(1));
+        assert_eq!(s.view(T0).screen, Screen::Done);
+    }
+
+    #[test]
+    fn an_installer_somebody_else_starts_may_take_a_moment() {
+        let mut s = Session::watching(RUN, T0);
+        s.not_there(T0 + 10_000);
+        assert_eq!(s.view(T0 + 10_000).screen, Screen::Installing);
+        s.not_there(T0 + FIRST_WORD_MS);
+        assert_eq!(s.view(T0).screen, Screen::Stopped);
+        // Once it has spoken, gone is gone
+        let mut s = after(&Report::new(RUN, false, T0), "gone");
+        s.not_there(T0 + 1);
+        assert_eq!(s.view(T0).screen, Screen::Stopped);
+    }
+}
