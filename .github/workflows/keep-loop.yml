@@ -1,0 +1,43 @@
+# Temporary, on a branch of its own: a quick Windows run of the installer's checks, with the app an earlier run built
+name: keep loop
+on:
+  push:
+    branches: [claude/p2-keep-loop]
+concurrency:
+  group: keep-loop
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [installer, reinstall, migration, getkafka]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - if: matrix.part == 'reinstall' || matrix.part == 'migration'
+        uses: actions/download-artifact@v4
+        with:
+          name: true-kafka-tts-exe
+          run-id: 51399862280
+          github-token: ${{ github.token }}
+          path: exe
+      - if: matrix.part == 'installer'
+        shell: powershell
+        run: ./install/tests/installer_checks.ps1
+      - if: matrix.part == 'reinstall'
+        shell: powershell
+        run: ./install/tests/reinstall_checks.ps1 -Exe (Resolve-Path 'exe\Koaxia TTS.exe').Path -Python python
+      - if: matrix.part == 'migration'
+        shell: powershell
+        run: ./install/tests/migration_checks.ps1 -Engine ps -Exe (Resolve-Path 'exe\Koaxia TTS.exe').Path -Python python
+      - if: matrix.part == 'getkafka'
+        shell: powershell
+        run: ./tools/tests/get_kafka_test.ps1
