@@ -545,6 +545,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     course.began = true;
     // The app's logon task goes until step 6: whether it was there is kept meanwhile
     e(steps::save_start_with_windows(!no_task))?;
+    let their_python = ours::their_python(&dir); // (asked while the environment that says so is still there)
     let task_dirs = e(steps::take_over(install_dir, earlier))?;
     // Locked, and held where it is until the install ends, before anything in it is deleted
     let (protected, _pin) = e(steps::protect_install_folder(install_dir))?;
@@ -559,7 +560,6 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             let _ = steps::register_tray_task(user, exe);
         }
     }
-    let their_python = ours::their_python(&dir); // (asked while the environment that says so is still there)
     e(steps::clean(
         install_dir,
         user,
