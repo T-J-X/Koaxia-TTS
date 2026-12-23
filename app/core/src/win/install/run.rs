@@ -195,8 +195,8 @@ fn put_back(o: &InstallOptions, course: &mut Course) {
     });
     if course.began
         && let Some((dir, exe)) = there.or_else(|| {
-            // (the one in a folder others could change had gone already)
-            let dir = course.dirs.first()?;
+            // (the one in a folder others could change goes when that is locked)
+            let dir = course.dirs.first().filter(|d| sys::only_admins_change(d))?;
             Some((dir, steps::install_app_exe(&course.kit, dir).ok()??))
         })
     {
