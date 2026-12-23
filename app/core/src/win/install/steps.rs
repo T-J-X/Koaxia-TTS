@@ -1270,16 +1270,23 @@ mod tests {
             file.write_all(&block).unwrap();
         }
         drop(file);
-        // Too fast for that once: again
-        let ended = (0..5).any(|_| {
+        let whole =
+            || std::fs::read(from.join(weights)).unwrap() == std::fs::read(to.join(weights)).unwrap_or_default();
+        // This test's own robocopy: another test may have one at the same time
+        let target = to.display().to_string();
+        let mine = |p: &process::ProcessEntry| {
+            p.name.eq_ignore_ascii_case("robocopy.exe")
+                && process::command_line(p.pid).is_some_and(|line| line.contains(&target))
+        };
+        // Too fast for that once, or ended only after its last byte (then the copy is whole, and counts): again
+        let ended_part_way = (0..5).any(|_| {
             let _ = std::fs::remove_dir_all(&to);
             let done = AtomicBool::new(false);
             std::thread::scope(|s| {
                 let ender = s.spawn(|| {
                     while !done.load(Ordering::Relaxed) {
                         let copying = to.join(weights).exists();
-                        let robocopy = |p: &process::ProcessEntry| p.name.eq_ignore_ascii_case("robocopy.exe");
-                        if copying && let Some(p) = process::list().into_iter().find(robocopy) {
+                        if copying && let Some(p) = process::list().into_iter().find(mine) {
                             return process::terminate(p.pid);
                         }
                     }
@@ -1288,17 +1295,14 @@ mod tests {
                 let said = copy_whole(&from, &to);
                 done.store(true, Ordering::Relaxed);
                 let ended = ender.join().unwrap();
-                assert!(
-                    !ended || said.is_err(),
-                    "robocopy was ended, and its copy counts as whole"
-                );
-                ended
+                assert!(said.is_err() || whole(), "a copy that is not whole counts as whole");
+                ended && said.is_err()
             })
         });
-        assert!(ended, "robocopy was never ended part way");
+        assert!(ended_part_way, "robocopy was never ended part way");
         let _ = std::fs::remove_dir_all(&to);
         copy_whole(&from, &to).unwrap();
-        assert!(std::fs::read(from.join(weights)).unwrap() == std::fs::read(to.join(weights)).unwrap());
+        assert!(whole());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
