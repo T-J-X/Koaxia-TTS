@@ -1,6 +1,6 @@
 ---
 name: kafka-cluster-finish
-description: The checklist a True Kafka TTS phase 2 cluster runs before its PR leaves draft and is merged into the phase branch, and how to report. Use when you think your cluster's work is done, before asking for or doing a merge.
+description: The checklist a Koaxia TTS session runs before its PR leaves draft and is merged into the phase branch, and how to report. Use when you think your work is done, before asking for or doing a merge.
 ---
 
 # Finishing a cluster
@@ -9,7 +9,8 @@ Go through every item. If one fails, fix it and start the list again.
 
 ## Scope
 
-- [ ] Everything in your cluster's section of `docs/PHASE2_PLAN.md` is done, or listed as left with a reason.
+- [ ] Everything in your brief (or your cluster's section of `docs/PHASE2_PLAN.md`) is done, or listed as left with a
+      reason.
 - [ ] Nothing contradicts `docs/PHASE2_DECISIONS.md`.
 - [ ] Each ported behaviour names its source in `install/helper-ui.ps1` or `install/common.ps1`.
 - [ ] You stayed in your area's files; changes to shared files are small and listed in the PR body.
@@ -64,4 +65,4 @@ git diff origin/<phase branch>...HEAD | grep -n -i -E '^\+.*(co-authored|C:\\Use
    GitHub marks the PR merged when the push lands. If the push is refused because the phase branch moved,
    fetch and do it again. If it conflicts, or you cannot push, ask the merge orchestrator.
 4. Send the phase 2 session one short message: PR number, merge SHA, done and tested, left.
-5. Never main, never PR #12.
+5. Never push to `main` and never start `kit.yml`: a release needs the owner's OK.

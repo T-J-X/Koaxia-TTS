@@ -1,4 +1,4 @@
-# Skills for working on True Kafka TTS
+# Skills for working on Koaxia TTS
 
 Read `AGENTS.md` first. This file lists the skills to use, and when.
 

@@ -283,6 +283,11 @@ def test_split_and_joiner(tmp_path):
     notes = (out / "release-notes.md").read_text()
     assert digest in notes and kit.JOINER in notes and "Extract All" in notes
     assert src.exists()
+    # GitHub's release page shows every line break: a line under another one starts a list item, a table row or code.
+    lines, code = notes.split("\n"), False
+    for above, line in zip(lines, lines[1:]):
+        code = code != above.startswith("```")
+        assert code or not above.strip() or not line.strip() or re.match(r"\s*(\||[-*] |\d+\. |```)", line), line
 
 
 def test_split_refuses_parts_of_2_gib(tmp_path):

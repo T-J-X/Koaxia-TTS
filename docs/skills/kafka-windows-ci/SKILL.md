@@ -1,6 +1,6 @@
 ---
 name: kafka-windows-ci
-description: Prove Windows-only behaviour of the True Kafka TTS app from a Linux machine using GitHub Actions (app.yml windows job), read its logs and artifacts, and fix red CI. Use when code is behind cfg(windows), when a CI job fails, or when you need the built exe or the screenshots from CI.
+description: Prove Windows-only behaviour of the Koaxia TTS app from a Linux machine using GitHub Actions (app.yml windows job), read its logs and artifacts, and fix red CI. Use when code is behind cfg(windows), when a CI job fails, or when you need the built exe or the screenshots from CI.
 ---
 
 # Windows behaviour through CI

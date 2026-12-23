@@ -1,222 +1,210 @@
 KOAXIA TTS BY TJX - FOR WORLD OF WARCRAFT - READ ME FIRST
 =========================================================
 GitHub: https://github.com/T-J-X/True-Kafka-TTS
-Koaxia TTS is the new name of True Kafka TTS. Its program file is
-Koaxia TTS.exe, its Start menu folder Koaxia TTS and its install folder
-C:\Program Files\Koaxia TTS: an update moves an install in
-C:\Program Files\KafkaTTS there, with its voice models, Python and lexicon.
-Your settings and the voice "Spoken Players Kafka" keep their names, so WoW
-keeps working.
-Release channel: Alpha. Versions are 0.x.y and show as "Alpha 0.x.y"; this
-kit's exact version is in kit-version.txt (release tag kit-v0.x.y).
 
-This kit adds a Windows voice called "Spoken Players Kafka" that speaks with
-Kafka's voice (Honkai: Star Rail). The Spoken Players Chat TTS addon and WoW's
-own text to speech can then read chat aloud in her voice. The voice runs on
-your NVIDIA graphics card, so it sounds far better than the old Piper voice.
+Koaxia TTS adds a Windows voice called "Spoken Players Kafka" that speaks with
+Kafka's voice (Honkai: Star Rail). The Spoken Players - Chat TTS addon and
+WoW's own text to speech can then read chat aloud in her voice. Your own NVIDIA
+graphics card makes the voice: no account, and your chat is not sent anywhere.
 
-To hear what it sounds like first, play the files in outputs\kafka_voice_lines.
+To hear her first, play the files in outputs\kafka_voice_lines.
+
+This is an Alpha: it works, but expect rough edges and frequent updates. This
+kit's version is in kit-version.txt.
 
 
 WHAT YOU NEED
 -------------
 - Windows 10 or 11, 64-bit.
-- An NVIDIA graphics card with about 5 GB of video memory free while WoW runs
-  (an RTX 3060 or newer; RTX 50-series cards work too; GTX 10-series and older
-  are too old), with a recent NVIDIA driver from nvidia.com or the NVIDIA app.
-  Smaller cards can switch to a lighter model later in the app's Models tab
-  (Qwen3-TTS 0.6B needs about 2.2 GB, LuxTTS about 0.5 GB).
-- Free disk space on C: about 30 GB while installing (the zip, the unzipped
-  folder and the install), and about 12 GB once you delete the zip and folder.
-- No internet needed: this kit carries everything (Python, PyTorch, the voice
-  model and the Visual C++ runtime). Nothing is downloaded. The one exception:
-  the app's window needs Microsoft Edge WebView2, which Windows 11 and most
-  Windows 10 PCs already have. If yours does not, the installer offers to
-  download it (a small free Microsoft setup).
-- World of Warcraft with the Spoken Players Chat TTS addon.
+- An NVIDIA graphics card, RTX 20-series or newer, with a recent driver from
+  nvidia.com or the NVIDIA app, and about 5 GB of its memory free while WoW
+  runs. AMD and Intel cards do not work: the installer stops. With less memory,
+  switch to a lighter model afterwards in the app's Models tab.
+- About 29 GB free on C: while installing (the zip, the unzipped folder and the
+  install). The voice keeps about 13 GB once you delete the zip and the folder.
+- World of Warcraft with the Spoken Players - Chat TTS addon.
+- No internet to install: this kit has everything in it. The one exception is
+  Microsoft Edge WebView2, which draws the app's window. Windows 11 and most
+  Windows 10 PCs have it. If yours does not, the installer downloads it.
 
 
 INSTALL
 -------
-1. Install the addon, if you have not already:
+1. Install the addon, if you do not have it yet:
    https://www.curseforge.com/wow/addons/spoken-players-chat-tts
-   (in the CurseForge app: search "Spoken Players Chat TTS" and click Install).
 
-2. Install the Spoken Players Voicepack too if you want the other players'
-   race voices (https://spokenplayers.sahnet.ee). Close WoW and run its setup
-   BEFORE step 4. If you install or update the voicepack later, run step 4
-   again afterwards: the voicepack's setup puts its own Kafka voice back.
+   If you also want its Voicepack, with voices for the other races
+   (https://spokenplayers.sahnet.ee), install that now, before step 4. If you
+   install or update the Voicepack later, run step 4 again afterwards: the
+   Voicepack puts its own Kafka voice back.
 
-3. If you downloaded the kit in parts (KafkaTTS_v0.x.y.zip.001, .002, ...), put
-   every part and "Join-Kafka-kit.cmd" in one folder (Downloads is fine) and
-   double-click Join-Kafka-kit.cmd. It checks every part, joins them into
-   KafkaTTS_v0.x.y.zip and checks the result. If a part is bad it says which one
-   to download again.
-   Unzip the kit. If you have an older Kafka kit (zip or folder), delete it
-   first so the two are not mixed up. Leave the zip in Downloads, then:
-   right-click the zip > Properties > tick "Unblock" at the bottom (if it is
-   there) > OK. Then right-click the zip > "Extract All..." > Extract, and wait
-   (it is big: a few minutes). Do NOT just double-click the zip and run things
-   from inside it.
+2. Unzip the kit, if you are reading this from inside the zip: nothing works
+   from in there. Right-click the zip > Properties > tick "Unblock" at the
+   bottom (if it is there) > OK. Then right-click the zip > "Extract All..." >
+   Extract, and wait: it is big and takes a few minutes. Delete any older kit
+   first, so that the two do not get mixed up.
 
-4. Close WoW. Open the folder it made and double-click "Install Kafka".
-   If Windows asks "Do you want to run this file?", click Run. If a blue
-   "Windows protected your PC" box appears, click "More info", then "Run
-   anyway". Click Yes when Windows asks for administrator rights.
-   A blue window then does everything by itself, with no questions (do not
-   click inside it while it works: on Windows 10 that pauses it):
-   - closes Koaxia TTS if it is open, and removes what an earlier Kafka
-     kit left (see UPDATING below; your voice models, name and lexicon stay),
-   - sets up its own Python and PyTorch from the kit (no download),
-   - copies the Kafka voice model from the kit,
-   - signs the voice so WoW will use it (WoW ignores unsigned voices),
-   - installs the voice "Spoken Players Kafka" (it replaces the voicepack's
-     Kafka and keeps that one as a backup voice),
-   - adds the Koaxia TTS app, which starts hidden in the tray when you
-     log in (bottom right of the taskbar, a round "K") and starts the TTS
-     server (it loads Kafka's voice before you start WoW),
-   - checks that WoW can use the voice: signed, trusted, registered where
-     WoW looks, and listed by Windows. If not, it stops in red and says what
-     to do,
-   - and at the end starts the TTS server and Kafka speaks a live status
-     message for you (while warming up, her Piper voice says "Hi there, take
-     your time, relax, and the TTS server will be on in ..."; once warm, her
-     real voice says she is online and ready; if the server is down, the
-     backup voice says "Hi there, the TTS server is not running yet..."). A short
-     report follows: installed right, server running, how long until it is
-     fully started, which voice spoke (KAFKA, her PIPER fallback, or the
-     WINDOWS backup voice) and how fast.
-   It takes 10 to 20 minutes, and some steps look still for minutes: that is
-   normal. Wait until it says "Done". It installs into C:\Program Files\Koaxia TTS.
-   You can delete the zip and the unzipped folder afterwards.
-   If it stops with red text, it says what to do. Do what it says and run
-   Install Kafka again: that is always safe.
+3. Close World of Warcraft.
 
+4. In the unzipped folder, double-click "Install Kafka".
+   - If Windows asks "Do you want to run this file?", click Run.
+   - If a blue "Windows protected your PC" box appears, click "More info", then
+     "Run anyway".
+   - Click Yes when Windows asks to allow changes.
 
-KOAXIA TTS AND ITS TRAY ICON
-----------------------------
-Koaxia TTS (Koaxia TTS.exe) is one app: its window and the round "K"
-tray icon next to the clock are the same program. Since Alpha 0.13.0 it is a
-native program (its window is drawn by Microsoft Edge WebView2) instead of
-the old PowerShell window; same tabs, same look. Left-click the tray icon
-(or Start menu > Koaxia TTS > Koaxia TTS) to open the window; that also
-starts the TTS server if it is not running. Closing the window with X only
-hides it to the tray.
+5. The Koaxia TTS installer opens in its own window. Type your name if you want
+   Kafka to greet you by it, then click "Install" ("Update" if you have an
+   earlier kit). Nothing happens until you click it.
+   Then it runs seven steps by itself, in 10 to 20 minutes. Some of them look
+   still for minutes: that is normal. Turn your speakers up: Kafka speaks at the
+   end, first in her lighter Piper voice while the real one loads.
 
-The tray icon shows whether the voice works (click the ^ arrow if it is
-hidden):
-   blue-violet  Kafka is ready, and WoW can use the voice;
-   amber        her model is loading (1 to 8 minutes after you log in) or failed,
-                and her Piper backup voice speaks meanwhile;
-   red          the TTS server is not running, or WoW could not use the voice:
-                hover over it or right-click it to see why.
-Right-click it for the menu: Open, Test voice, Start (or Restart) TTS
-server, Free VRAM now, Check for updates, Run Kafka Doctor, Open logs
-folder, Quit Koaxia TTS.
-
-Quit closes Koaxia TTS AND stops the TTS server and the model:
-nothing stays in Task Manager and the graphics memory is freed. Until you
-open Koaxia TTS again nothing starts the server, so WoW uses the backup
-voice. If WoW is running, it asks first (tick "Don't ask again" to skip that).
-
-UPDATES: the app checks for a new kit when it starts, every 30 minutes while
-its window is open, and when you click the download-arrow button at the top
-right (or Check for updates in the tray menu). A banner says Update ready,
-Up to date or Update check failed. The ALPHA / STABLE button picks which
-releases count (Alpha includes test releases). "Download update" runs the
-one-line installer in its own window; it closes the app first. The x on the
-banner hides it until you next check by hand.
-
-MODELS TAB: pick Qwen3-TTS 1.7B, Qwen3-TTS 0.6B or LuxTTS, or "Find more
-voices" on Hugging Face (with a Runs great / Runs / Too big badge for your
-PC). Only one model is loaded at a time; "Free VRAM now" ends the model's
-process, so its VRAM and RAM go back to zero, and "Unload after N idle
-minutes" does the same for you. Piper speaks while a model reloads.
-"Voice stability" sets Steady, Balanced or Expressive.
-
-
-TRY IT WITHOUT THE GAME
------------------------
-5. Double-click "Test Kafka Voice" on the desktop (or right-click the tray
-   icon > Test voice). It starts the server if needed, waits for it, and she
-   speaks; it says which voice spoke. Then you can type anything for her to
-   say.
-
-   If she does not speak, double-click "Kafka Doctor" on the desktop. It
-   checks everything, starts the server if it is down, and saves
-   KafkaDoctor.txt on the desktop: send that file if it still does not work.
-
-   For a full check of what WoW does with the voice, open Koaxia TTS,
-   Health tab, and click Simulate WoW. Or open PowerShell and paste:
-
-   powershell -ExecutionPolicy Bypass -File "C:\Program Files\Koaxia TTS\simulate-wow.ps1"
+6. When it says "Koaxia TTS is installed", click Finish. You can delete the zip
+   and the unzipped folder now.
+   If it says "The install stopped", the end of the log under it says what is
+   wrong and what to do. Do that and click "Try again": that is always safe.
 
 
 IN THE GAME
 -----------
-6. Start WoW (it only looks for voices when it starts) and log in.
-7. Type /sp to open the Spoken Players settings, and choose
-   "Spoken Players Kafka" where the addon lets you pick a voice (for a player,
-   a channel or yourself). If /sp does nothing or the option names look
-   different, open the addon from the AddOns list on the character screen or
-   Esc > Options > AddOns, and look for its voice choice.
-   The voice also appears in WoW's own list under
-   Options > Accessibility > Text to Speech.
-8. After you turn on the PC, her model loads in the background (1 to 8
-   minutes). Until then lines are said by her Piper voice (a little flatter,
-   still Kafka). After that, speech starts within a fraction of a second.
+7. Start WoW. It looks for voices only when it starts.
+8. Type /sp in chat and pick "Spoken Players Kafka" for a player, a channel or
+   yourself. If /sp does nothing, open the addon from Esc > Options > AddOns.
+   The voice is also in WoW's own list, under Options > Accessibility > Text to
+   Speech.
+
+After you sign in to Windows, her real voice takes 1 to 8 minutes to load. Until
+then her lighter Piper voice says the lines. After 10 minutes without a line the
+real voice leaves the graphics card, so that WoW gets the memory back: Piper
+says the next line while it loads again. That is normal. To keep it loaded, open
+the app's Models tab and set "Unload when idle" to Never.
+
+
+THE APP AND ITS ICON BY THE CLOCK
+---------------------------------
+Koaxia TTS is one app: its window and its icon by the clock are the same
+program. It starts hidden by the clock when you sign in to Windows (click the ^
+arrow if you do not see it) and starts the TTS server, which does the speaking.
+Click the icon, or Start menu > Koaxia TTS > Koaxia TTS, to open the window.
+
+The window has four tabs, with Guide, Restart and Settings (your name) below:
+   Voice    type a line and she says it;
+   WoW      the steps in the game, with Copy /sp and Edit lexicon;
+   Health   six checks that WoW can use the voice, and the tools;
+   Models   which voice model speaks.
+
+The icon is the Koaxia K:
+   without a dot       her real voice is ready;
+   with an amber dot   Piper speaks for now, because the real voice is loading,
+                       resting or failed;
+   with a red dot      the TTS server is off or has a problem, so WoW uses a
+                       Windows backup voice;
+   grey                it is still checking the TTS server.
+It follows the TTS server, not WoW. If it looks fine and WoW is silent, open the
+Health tab.
+
+Right-click the icon for the menu: Open Koaxia TTS, Test voice, Start TTS server
+(Restart TTS server while it runs), Free VRAM now, Check for updates, Run Kafka
+Doctor, Open logs folder, Quit Koaxia TTS.
+
+The X of the window only hides it: Kafka keeps talking. Quit Koaxia TTS ends the
+app, the TTS server and the voice model, and frees the graphics memory. WoW then
+uses the backup voice until you open Koaxia TTS or sign in to Windows again.
+
+
+VOICE MODELS
+------------
+Pick one in the Models tab. Only one is loaded at a time.
+   Qwen3-TTS 1.7B   about 4.2 GB of graphics memory. In this kit: the richest.
+   Qwen3-TTS 0.6B   about 2.2 GB. A 2.4 GB download.
+   LuxTTS Turbo     about 0.5 GB. A 0.6 GB download, and the fastest.
+"Free VRAM now" takes the model off the graphics card at once. "Find more
+voices" is greyed out for now.
+
+
+TRY IT WITHOUT THE GAME
+-----------------------
+Double-click "Test Kafka Voice" on the desktop. She speaks, it says which voice
+spoke, and then you can type anything for her to say. "Test voice" in the icon's
+menu and "Voice console" on the Health tab open the same window.
+"Simulate WoW" on the Health tab checks everything WoW does with the voice.
 
 
 UPDATING
 --------
-Click "Download update" in the app, or run "Install Kafka" from a newer kit.
-Every install is a clean reinstall: it removes the old app, server and tray,
-the old scheduled tasks and shortcuts, and the old program files, then
-installs fresh. It keeps the voice models you downloaded, your name and
-settings, your edits to server\lexicon.txt, the logs, and Python with
-its packages when they are the versions this kit needs (so an update stays
-quick; an older set is replaced from the full kit).
+The app looks for a new kit when you open its window, every 30 minutes while it
+is open, and when you click the download arrow at the top right. Hidden by the
+clock it does not look, so open it now and then.
+
+Close WoW and click "Download update", or run "Install Kafka" from a newer kit.
+Click Yes when Windows asks, then "Update". Most updates are about 20 MB. Leave
+the update card on "Alpha channel": Stable has nothing new yet.
+
+An update keeps the voice models, your name and settings, your changes to
+lexicon.txt, the logs, and voice engines you added by hand in server\engines.
+Everything else of the old kit goes.
+
+Koaxia TTS was called True Kafka TTS up to Alpha 0.13.3. An update from there
+moves it from C:\Program Files\KafkaTTS to C:\Program Files\Koaxia TTS. The
+voice is still called Spoken Players Kafka, so nothing changes in WoW.
 
 
 UNINSTALL
 ---------
-Double-click Uninstall.cmd in C:\Program Files\Koaxia TTS (click Yes when
-Windows asks).
-It removes everything (the app, its Start menu entry, both scheduled tasks
-and the voice model) and puts the voicepack's own Kafka back.
+Close WoW, open C:\Program Files\Koaxia TTS and double-click Uninstall.cmd.
+Click Yes when Windows asks. Koaxia TTS is not in Windows' own list of apps.
+
+It removes the app, its icons, the voice, the model that came with the kit and
+both scheduled tasks, and puts the Voicepack's own Kafka back. If she is not
+back, an earlier kit had lost her: run the Voicepack's setup again. A voice
+engine you added by hand goes too: copy it out of server\engines first.
+
+Two folders stay. To remove them too, paste each into the Explorer address bar
+and delete what is in it:
+   %LOCALAPPDATA%\KafkaTTS   logs, settings and models you downloaded in the app
+   %LOCALAPPDATA%\KafkaKit   kits downloaded by the one-line installer or by the
+                             app's updates
 
 
 IF SOMETHING IS WRONG
 ---------------------
-Double-click "Kafka Doctor" on the desktop first. It names what is wrong,
-starts the server if it is down, and saves KafkaDoctor.txt on the desktop. The logs are in
-%LOCALAPPDATA%\KafkaTTS (paste that into the Explorer address bar):
-server.log has one line per chat line, bridge.log shows what WoW asked for,
-and app.log is Koaxia TTS's own.
+Double-click "Kafka Doctor" on the desktop first. It checks everything, starts
+the TTS server if it is off, says what to do, and saves KafkaDoctor.txt on the
+desktop.
 
-- Koaxia TTS does not open its window: the PC lacks Microsoft Edge
-  WebView2. The voice in WoW still works. Install it from
-  https://go.microsoft.com/fwlink/p/?LinkId=2124703 and open Koaxia TTS
-  again.
-- Voice missing from the list in WoW: restart WoW (it reads the voice list at
-  start), or run "Install Kafka" again.
-- Voice listed but silent in WoW: simulate-wow must say "engine signed and
-  trusted: Valid". If not, run "Install Kafka" again.
-- Piper voice instead of the real one: her model is loading or failed. The
-  tray icon says which; wait for it to turn blue-violet, or run Kafka Doctor.
-- Windows backup voice instead of Kafka: the TTS server is not running (or you
-  quit Koaxia TTS). Open it from the Start menu (Koaxia TTS > Koaxia TTS),
-  or right-click the tray icon > Start TTS server. server.log says why.
-- Voice missing in WoW even after restarting it: run Kafka Doctor. It also
-  finds the registry key some game tools add (HKEY_CURRENT_USER\Software\Wine)
-  that makes WoW hide every Windows voice, and offers to remove it.
-- Lines start late or stutter: in server.log, "speed" below 1.0 means the
-  graphics card cannot keep up. Lower WoW's graphics settings or close other
-  programs using the GPU.
-- "no kernel image is available" in server.log: the PyTorch build does not
-  support the card. Run "Install Kafka" again (it installs PyTorch for CUDA 12.8,
-  which RTX 50-series cards need).
+Still stuck? Open an issue at https://github.com/T-J-X/True-Kafka-TTS/issues and
+attach that file. Read it first: it names your PC and your Windows user, and
+holds the last chat lines she read.
+
+- Kafka is not in WoW's list of voices: close WoW completely and start it again.
+  Still missing: run Kafka Doctor. It also finds the registry key some game
+  tools leave behind (HKEY_CURRENT_USER\Software\Wine), which hides every
+  Windows voice from WoW, and offers to remove it.
+- Kafka is in the list but silent: Health tab > Simulate WoW must say "engine
+  signed and trusted". If it does not, run "Install Kafka" again.
+- A Windows voice speaks instead of Kafka: the TTS server is off. Open Koaxia
+  TTS from the Start menu.
+- She sounds flatter than usual: that is Piper, while the real voice loads or
+  rests. If it stays that way, run Kafka Doctor.
+- Lines start late or stutter: WoW is using the whole graphics card. Lower "Max
+  Foreground FPS" in WoW's graphics options, or pick a lighter model. The top of
+  the app's window shows her speed: below 1x realtime the card cannot keep up.
+- She says a name wrong: in the app, open the WoW tab and click "Edit lexicon"
+  (and Yes when Windows asks). Write one line for each word, without brackets or
+  quotes, and save:
+     YourName = how it sounds
+  It counts from the next chat line, for every voice.
+- The app's window does not open: install Microsoft's WebView2 Runtime from
+  https://go.microsoft.com/fwlink/p/?LinkId=2124703 and open Koaxia TTS again.
+  WoW can use the voice without it.
+- The installer says "this graphics card is too old": the voice needs an RTX
+  20-series or GTX 16-series card, or newer.
 - "Install Kafka" says a file is in use: close WoW and run it again.
-- Names said wrong: open Notepad as administrator and edit
-  C:\Program Files\Koaxia TTS\server\lexicon.txt (lines like "<YourName> = <how it sounds>").
-  Changes apply to the next chat line.
+
+The logs are in %LOCALAPPDATA%\KafkaTTS (paste that into the Explorer address
+bar):
+   server.log   every chat line, which voice said it and how long it took
+   qwen.log     the real voice: loading, speed, and the full error if it failed
+   bridge.log   what WoW asked for (times are UTC)
+   app.log      Koaxia TTS itself
+   start.log    when a line from WoW started the TTS server
