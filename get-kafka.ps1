@@ -28,10 +28,12 @@ $SettingsKey = if ($TestRun -and $env:KAFKA_KIT_SETTINGS_KEY) { $env:KAFKA_KIT_S
 $Root = if ($env:KAFKA_KIT_DIR) { $env:KAFKA_KIT_DIR } else { Join-Path $env:LOCALAPPDATA 'KafkaKit' }
 $Unattended = $env:KAFKA_KIT_NONINTERACTIVE -eq '1'   # tests: no questions, no pauses
 $Again = 'Then paste the same line into PowerShell again: it carries on where it stopped.'
-# The app's own installer in the kit (app\Koaxia TTS.exe --install --kit <folder>): exit code 0 installed, 3 cancelled
-# before it began, anything else failed (its log is %ProgramData%\KafkaTTS\install-live.log)
+# The app's own installer in the kit (app\Koaxia TTS.exe --install --kit <folder>), and the installer window: exit code 0
+# installed, 3 cancelled before it began, anything else failed (the log is %ProgramData%\KafkaTTS\install-live.log)
 $RustInstallerExe = 'app\Koaxia TTS.exe'
 $RustInstallerCancelled = 3
+# Windows PowerShell 5.1, 64-bit, by its own path: this may run in PowerShell 7, whose folder has no powershell.exe
+$WindowsPowerShell = Join-Path $env:SystemRoot "$(if ([Environment]::Is64BitProcess) { 'System32' } else { 'Sysnative' })\WindowsPowerShell\v1.0\powershell.exe"
 
 $script:Esc = [char]27
 function Cfg([int]$r, [int]$g, [int]$b) { return "$($script:Esc)[38;2;$r;$g;${b}m" }
@@ -150,11 +152,25 @@ function Start-DownloadHud {
         }
         $script:UiStateFile = Join-Path $uiDir 'progress.json'
         Set-DownloadHud @{ stage = 1; pct = 2; title = 'Connecting to GitHub'; sub = "Repository: $Repo"; detail = 'Finding the newest Koaxia TTS release' }
-        Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden `
+        Start-Process -FilePath $WindowsPowerShell -WindowStyle Hidden `
             -ArgumentList '-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $uiDir 'download-ui.ps1')`"", '-StateFile', "`"$($script:UiStateFile)`"", '-OwnerPid', "$PID"
     } catch {
         $script:UiStateFile = $null
     }
+}
+
+function Test-AdminsOnly([string]$Path) {
+    # Whether only administrators, SYSTEM and TrustedInstaller own $Path and may change it (a copy of install\common.ps1's
+    # Test-LockedPath)
+    $trusted = 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+    $changes = [int][Security.AccessControl.FileSystemRights]'CreateFiles, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes, Delete, ChangePermissions, TakeOwnership' -bor 0x50000000
+    try { $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop } catch { return $false }
+    if ($trusted -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) { return $false }
+    foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ($rule.AccessControlType -ne 'Allow' -or ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) { continue }
+        if (([int]$rule.FileSystemRights -band $changes) -and $trusted -notcontains $rule.IdentityReference.Value) { return $false }
+    }
+    return $true
 }
 
 function Show-BootstrapBanner {
@@ -319,6 +335,16 @@ try {
             foreach ($pair in $said.Split(';')) { $kv = $pair.Split('=', 2); if ($kv.Count -eq 2) { $have[$kv[0].Trim()] = $kv[1].Trim() } }
             foreach ($name in @($pins.Keys)) { if ($have[$name] -ne $pins[$name]) { $hasVenvOk = $false } }
             if (-not $hasVenvOk) { Say '  The installed Python packages are older than this kit needs: getting the full kit.' 'Yellow' }
+        }
+        if ($hasVenvOk) {
+            # The installer runs that Python as administrator, so it keeps only one that no other program can change
+            # (install\common.ps1 Test-TrustedVenv)
+            $venvDir = Join-Path $existingInstallDir 'venv'
+            $runs = @($venvDir, "$venvDir\Scripts", "$venvDir\Scripts\python.exe", "$venvDir\Lib", "$venvDir\Lib\site-packages", $venvHome, (Join-Path $venvHome 'python.exe'))
+            if (@($runs | Where-Object { -not (Test-AdminsOnly $_) }).Count) {
+                $hasVenvOk = $false
+                Say '  Programs without administrator rights could change the installed Python: getting the full kit, which makes it again.' 'Yellow'
+            }
         }
         $hasModelOk = Test-Path -LiteralPath (Join-Path $existingInstallDir 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors')
         $hasPiperOk = Test-Path -LiteralPath (Join-Path $existingInstallDir 'piper\en_US-kafka-medium.onnx')
@@ -598,7 +624,7 @@ try {
             try {
                 $uiArgs = @('-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$uiScript`"")
                 if ($fastUpdateMode) { $uiArgs += '-FastUpdate' }
-                $run = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -WindowStyle Hidden -Wait -PassThru `
+                $run = Start-Process -FilePath $WindowsPowerShell -Verb RunAs -WindowStyle Hidden -Wait -PassThru `
                     -ArgumentList $uiArgs
             } catch {
                 Fail 'The installer needs administrator rights, and Windows did not give them (No was clicked?).' "$Again Click Yes when Windows asks (on an account that is not an administrator, the PC's owner types their password there)."
@@ -613,15 +639,16 @@ try {
                        "$pause exit `$code"
             $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
             try {
-                $run = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -Wait -PassThru `
+                $run = Start-Process -FilePath $WindowsPowerShell -Verb RunAs -Wait -PassThru `
                     -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded
             } catch {
                 Fail 'The installer needs administrator rights, and Windows did not give them (No was clicked?).' "$Again Click Yes when Windows asks (on an account that is not an administrator, the PC's owner types their password there)."
             }
         }
         if ($run.ExitCode -ne 0) {
-            $statusWord = if (Test-Path -LiteralPath $instStatusFile) { (Get-Content -LiteralPath $instStatusFile -Raw -ErrorAction SilentlyContinue).Trim() } else { '' }
-            if ($statusWord -eq 'cancelled') {
+            # Kits up to 0.13.4 say it in a file only; when another account approved the install, that file is in its folder
+            $statusWord = if (Test-Path -LiteralPath $instStatusFile) { "$(Get-Content -LiteralPath $instStatusFile -Raw -ErrorAction SilentlyContinue)".Trim() } else { '' }
+            if ($statusWord -eq 'cancelled' -or $run.ExitCode -eq $RustInstallerCancelled) {
                 Say '  Installation was cancelled before starting.' 'Yellow'
                 return
             }
@@ -629,6 +656,9 @@ try {
             if ($errDetail) {
                 Fail "The installer failed to start: $errDetail" "check $instErrFile and run the same PowerShell line again."
             }
+            # Where only administrators write, or in kits up to 0.13.4 the player's folder: the newer one
+            $logs = @((Join-Path $env:ProgramData 'KafkaTTS\install-live.log'), $liveLog | Where-Object { Test-Path -LiteralPath $_ } | Sort-Object { (Get-Item -LiteralPath $_).LastWriteTime } -Descending)
+            if ($logs.Count) { $liveLog = $logs[0] }
             $hint = if (Test-Path -LiteralPath $liveLog) { "check the installer log ($liveLog). $Again" } else { "re-run the same PowerShell line, or launch $kitFolder\Install Kafka.cmd directly." }
             Fail "The installer stopped (exit code $($run.ExitCode))." $hint
         }

@@ -106,7 +106,7 @@ $RestartNeeded = $false
 # One installer at a time: a second one would delete files the first is still copying.
 $mutex = New-Object Threading.Mutex($false, 'Global\KafkaTTS-Install')
 try { $owned = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owned = $true }
-if (-not $owned) { throw 'The Kafka installer is already running in another window: let that one finish, and close this one.' }
+if (-not $owned) { Remove-InstallerTemp; throw 'The Kafka installer is already running in another window: let that one finish, and close this one.' }
 # Install.cmd keeps this window open after the end (-NoExit), so the mutex must be let go however the
 # script ends, or a second run after a failure would stop with "already running in another window".
 $finished = $false
@@ -775,11 +775,11 @@ Write-GlitchBox 'KOAXIA TTS // INSTALLATION COMPLETE' @(
 if ($RestartNeeded) { Write-Host "  Restart the PC once to finish installing the Visual C++ runtime." -ForegroundColor Yellow }
 Write-Host "  Checked: the voice engine is signed (Valid) and trusted, '$VoiceName' is registered where WoW looks, and Windows lists it." -ForegroundColor Green
 Write-Host "  Koaxia TTS: $trayState"
-switch ($tested) {
-    0 { Write-Host "  Test: KAFKA spoke the test line through the real Windows voice. Everything works." -ForegroundColor Green }
-    2 { Write-Host "  Test: her Piper backup voice spoke; her real voice was not ready within 10 minutes (the TTS server: $(Get-ServerSays $Port)). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Yellow }
-    3 { Write-Host "  Test: the Windows backup voice spoke, not Kafka: the TTS server is not running. 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Red }
-    $null { Write-Host "  Test: the voice test did not run as $User. Double-click 'Test Kafka Voice' on the desktop to hear her." -ForegroundColor Yellow }
+switch ("$tested") {
+    '0' { Write-Host "  Test: KAFKA spoke the test line through the real Windows voice. Everything works." -ForegroundColor Green }
+    '2' { Write-Host "  Test: her Piper backup voice spoke; her real voice was not ready within 10 minutes (the TTS server: $(Get-ServerSays $Port)). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Yellow }
+    '3' { Write-Host "  Test: the Windows backup voice spoke, not Kafka: the TTS server is not running. 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Red }
+    '' { Write-Host "  Test: the voice test did not run as $User. Double-click 'Test Kafka Voice' on the desktop to hear her." -ForegroundColor Yellow }
     default { Write-Host "  Test: Kafka did not speak the test line. 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Red }
 }
 Write-Host ''
@@ -825,6 +825,7 @@ if ($interactiveInstall) {
     # run): the red text says what to do, and running Install Kafka again finishes it.
     if ($owned) { try { $mutex.ReleaseMutex() } catch { } }
     $mutex.Dispose()
+    Remove-InstallerTemp
     $title = if ($finished) { 'Koaxia TTS by TJX - finished, you can close this window' } else { 'Koaxia TTS by TJX - stopped (read the red text), you can close this window' }
     try { $Host.UI.RawUI.WindowTitle = $title } catch { }
 }

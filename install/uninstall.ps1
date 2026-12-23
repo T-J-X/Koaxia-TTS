@@ -14,6 +14,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
 . (Join-Path $PSScriptRoot 'common.ps1')
 Assert-Admin
+Protect-InstallerEnvironment
 
 $settings = Get-ItemProperty $SettingsKey -ErrorAction SilentlyContinue
 $installDir = if ($settings -and $settings.PSObject.Properties['InstallDir']) { $settings.InstallDir } else { $null }
@@ -68,7 +69,10 @@ if ($installDir) {
     }
 }
 
-if (-not $KeepFiles -and $installDir -and (Test-Path $installDir)) {
+if (-not $KeepFiles -and $installDir -and (Test-Path -LiteralPath $installDir) -and
+    -not ((Test-KitFolder $installDir) -and (Test-NoReparsePoint $installDir))) {
+    Write-Warning "leaving $($installDir): it does not look like the kit's any more, or a link leads to it. Delete it by hand if you no longer need it."
+} elseif (-not $KeepFiles -and $installDir -and (Test-Path -LiteralPath $installDir)) {
     Write-Step "Removing $installDir"
     $dll = Join-Path $installDir 'kafka_sapi.dll'
     try {
@@ -76,10 +80,11 @@ if (-not $KeepFiles -and $installDir -and (Test-Path $installDir)) {
     } catch {
         Write-Warning "kafka_sapi.dll is in use (WoW still running?): close it and delete $installDir by hand"
     }
-    # This script may be running from inside the folder: remove the rest after it exits.
+    # This script may be running from inside the folder: remove the rest after it exits (ping waits about 3 seconds).
     $here = (Resolve-Path $PSScriptRoot).Path.TrimEnd('\')
     if ($here -eq $installDir.TrimEnd('\')) {
-        Start-Process -WindowStyle Hidden cmd.exe -ArgumentList "/d /c timeout /t 3 >nul & rmdir /s /q `"$installDir`""
+        $system = [Environment]::SystemDirectory
+        [void](Start-Program "$system\cmd.exe" "/d /c `"`"$system\ping.exe`" -n 4 127.0.0.1 >nul & rmdir /s /q `"$installDir`"`"" -Hidden)
     } else {
         # Never through a link in it (a voice engine added by hand may keep its model elsewhere with one)
         try { Remove-KitTree $installDir } catch { Write-Warning "could not remove all of $($installDir): $($_.Exception.Message)" }
@@ -94,4 +99,5 @@ if (-not $KeepFiles -and (Test-Path -LiteralPath $legacyDir -PathType Container)
     Write-Step "Removing $legacyDir (where earlier kits installed)"
     try { Remove-KitTree $legacyDir } catch { Write-Warning "could not remove $($legacyDir): $($_.Exception.Message)" }
 }
+Remove-InstallerTemp
 Write-Step 'Done'

@@ -35,7 +35,7 @@ Note "Kafka Doctor  $(Get-Date -Format 'yyyy-MM-dd HH:mm')  on $env:COMPUTERNAME
 # ---- install folder ------------------------------------------------------------------------------
 Section 'Install'
 $dir = Get-RegValue $SettingsKey 'InstallDir'
-if (-not $dir) { $dir = Join-Path $env:ProgramFiles 'KafkaTTS' }
+if (-not $dir) { $dir = @(@((Get-DefaultInstallDir), (Get-LegacyDefaultInstallDir)) | Where-Object { Test-KitFolder $_ }) + (Get-DefaultInstallDir) | Select-Object -First 1 }
 $venvPython = Join-Path $dir 'venv\Scripts\python.exe'
 if (Test-Path (Join-Path $dir 'server\kafka_server.py')) { Good "installed in $dir" }
 else { Bad "the Kafka voice is not installed (nothing in $dir)" $reinstall }
@@ -146,9 +146,7 @@ if (-not $health) {
     if ($task) { Invoke-Quiet { & schtasks.exe /Run /TN $TaskName } | Out-Null }
     $until = (Get-Date).AddSeconds(30)
     while (-not (Get-Health) -and (Get-Date) -lt $until) { Start-Sleep -Seconds 2 }
-    $alive = @(Get-CimInstance Win32_Process -Filter "Name LIKE 'python%'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -like '*kafka_server.py*' })
-    if (-not (Get-Health) -and $alive.Count -eq 0) {
+    if (-not (Get-Health) -and @(Get-KafkaServerProcesses).Count -eq 0) {
         # The task did not start it: run it directly, keeping what it prints.
         Info 'the scheduled task did not start it: starting it directly'
         if ($task -and (Test-Path $venvPython)) {
@@ -184,11 +182,8 @@ while (-not $dead -and (Get-Date) -lt $deadline) {
         # check that it loads.
         $woke = $true
         Info 'the voice model is resting (Free VRAM now, or its idle time passed): waking it to check that it loads'
-        try {
-            [void](Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$Port/wake" -ContentType 'application/json' -Body '{}' -TimeoutSec 5)
-        } catch {
-            Info "could not wake it: $($_.Exception.Message)"
-        }
+        $why = Send-ServerPost $Port '/wake'
+        if ($why) { Info "could not wake it: $why" }
     }
     if ($state -eq 'ready' -or $state -eq 'error') { break }
     if ($state -eq 'not answering' -and ((Get-Date) -gt $deadline.AddSeconds(-$WaitSeconds + 60))) { break }
@@ -241,6 +236,8 @@ Section 'server_console.log (what libraries printed, and where a crash happened,
 Tail (Join-Path $logs 'server_console.log') 30
 Section "qwen_console.log (what the real voice's libraries printed, and where it crashed, last lines)"
 Tail (Join-Path $logs 'qwen_console.log') 30
+Section 'piper_console.log (what her Piper backup voice printed, last lines)'
+Tail (Join-Path $logs 'piper_console.log') 20
 Section 'app.log (Koaxia TTS, last lines)'
 Tail (Join-Path $logs 'app.log') 20
 

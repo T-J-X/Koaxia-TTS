@@ -361,8 +361,11 @@ function Protect-InstallerEnvironment {
 }
 
 function Remove-InstallerTemp {
-    # At the end of the script that made it (not of one it started)
-    if ($script:InstallerTemp) { try { Remove-KitTree $script:InstallerTemp } catch { }; $script:InstallerTemp = '' }
+    # At the end of the script that made it (not of one it started). Its console may stay open: TEMP is then Windows' own
+    if (-not $script:InstallerTemp) { return }
+    try { Remove-KitTree $script:InstallerTemp } catch { }
+    $script:InstallerTemp = ''
+    $env:TEMP = $env:TMP = Join-Path $env:SystemRoot 'Temp'
 }
 
 function Start-Program([string]$Exe, [string]$Arguments = '', [string]$WorkingDirectory = '', [switch]$Hidden) {
@@ -541,6 +544,7 @@ function Get-PublisherProblem([string]$File, [string]$Publisher) {
     # read as a field of its own: a name such as CN="x, O=Microsoft Corporation, y" does not pass.
     $sig = Get-AuthenticodeSignature -LiteralPath $File
     if ("$($sig.Status)" -ne 'Valid' -or -not $sig.SignerCertificate) { return "is not signed by $Publisher ($($sig.Status))" }
+    if ($sig.SignerCertificate.Subject -match '[\x00-\x1F]') { return "is not signed by $Publisher (its name has a line break in it)" }
     $fields = @($sig.SignerCertificate.SubjectName.Format($true) -split "`r?`n" | ForEach-Object { ($_ -replace '^\s*([\w.]+)\s*=\s*', '$1=').Trim() })
     if ($fields -cnotcontains "O=$Publisher") { return "is not signed by $Publisher ($($sig.SignerCertificate.Subject))" }
     # Valid counts the roots this Windows account trusts too, and any program of the player's can add one. The root must
@@ -742,9 +746,7 @@ function Clear-LoadTries([string]$User) {
         if ($userDir) { $dirs += Join-Path $userDir 'AppData\Local\KafkaTTS' }
     }
     foreach ($d in $dirs) {
-        $file = Join-Path $d 'restarts.txt'
-        # Elevated, in a folder the player can write: never through a link they made (Test-SafeUserPath)
-        if (Test-SafeUserPath $file) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
+        [void](Remove-UserFile (Join-Path $d 'restarts.txt'))
     }
 }
 
@@ -1234,21 +1236,15 @@ function Stop-VoiceStudio {
 }
 
 function Start-VoiceStudio([string[]]$InstallDir) {
-    # Through Explorer and the Start menu entry when there is one, so that from an elevated installer it still
-    # opens as the signed-in user (not as administrator); else the exe from the install folder: the first
-    # of the folders given that has it, by today's name or an earlier kit's (an install that stopped before it moved).
-    $lnk = Join-Path (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) $StartMenuFolderName) $AppShortcutName
-    if (Test-Path -LiteralPath $lnk) {
-        try { Open-AsUser $lnk; return } catch { }
-    }
+    # As the signed-in user, never as administrator (Open-AsUser): the Start menu entry when there is one, else the exe
+    # from the install folder: the first of the folders given that has it, by today's name or an earlier kit's (an
+    # install that stopped before it moved).
+    $open = @(Join-Path (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) $StartMenuFolderName) $AppShortcutName)
     foreach ($dir in @($InstallDir | Where-Object { $_ })) {
-        foreach ($name in @($AppExeName) + $LegacyAppExeNames) {
-            $exe = Join-Path $dir $name
-            if (-not (Test-Path -LiteralPath $exe)) { continue }
-            if (Test-Elevated) { [void](Invoke-AsPlayer (Get-PlayingUser) $exe '' $dir) } else { [void](Start-Program $exe '' $dir) }
-            return
-        }
+        foreach ($name in @($AppExeName) + $LegacyAppExeNames) { $open += Join-Path $dir $name }
     }
+    $first = @($open | Where-Object { Test-Path -LiteralPath $_ }) | Select-Object -First 1
+    if ($first) { Open-AsUser $first }
 }
 
 function Install-AppExe([string]$Kit, [string]$InstallDir) {
@@ -1482,20 +1478,95 @@ function Test-SafeUserPath([string]$Path) {
     return [bool]($Path -and (Test-NoReparsePoint $Path))
 }
 
+function Import-UserFileCode {
+    # [KafkaKit.UserFile] removes or writes a file in a folder the player can change, through a handle to the file itself
+    # that is checked to be where its path says. A path that is checked and then used again could be another file by then.
+    if ('KafkaKit.UserFile' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+namespace KafkaKit {
+    public static class UserFile {
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle, StringBuilder path, uint size, uint flags);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern uint GetLongPathNameW(string path, StringBuilder full, uint size);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool SetFileInformationByHandle(SafeFileHandle handle, int infoClass, byte[] info, uint size);
+        const uint Itself = 0x02200000;   // FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT: a link itself, or a folder
+        static string LongName(string path) {
+            // Windows gives an open file's path with every name in full: a short name (RUNNER~1) is written out first
+            if (path.IndexOf('~') < 0) return path;
+            StringBuilder b = new StringBuilder(32768);
+            uint n = GetLongPathNameW(path, b, (uint)b.Capacity);
+            if (n > 0 && n < b.Capacity) return b.ToString();
+            string parent = Path.GetDirectoryName(path);   // not there yet: its folder's
+            return string.IsNullOrEmpty(parent) ? path : Path.Combine(LongName(parent), Path.GetFileName(path));
+        }
+        static bool IsAt(SafeFileHandle handle, string path) {
+            StringBuilder b = new StringBuilder(32768);
+            uint n = GetFinalPathNameByHandleW(handle, b, (uint)b.Capacity, 0);
+            if (n == 0 || n >= b.Capacity) return false;
+            string real = b.ToString();
+            if (real.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) real = @"\\" + real.Substring(8);
+            else if (real.StartsWith(@"\\?\", StringComparison.Ordinal)) real = real.Substring(4);
+            return string.Equals(real, LongName(path), StringComparison.OrdinalIgnoreCase);
+        }
+        static bool Drop(SafeFileHandle handle) {
+            byte[] yes = { 1 };
+            if (SetFileInformationByHandle(handle, 4, yes, 1)) return true;   // FileDispositionInfo
+            byte[] plain = new byte[40];   // FILE_BASIC_INFO: no times, FILE_ATTRIBUTE_NORMAL (it was read-only)
+            plain[32] = 0x80;
+            return SetFileInformationByHandle(handle, 0, plain, 40) && SetFileInformationByHandle(handle, 4, yes, 1);
+        }
+        // A file, a link itself or an empty folder. True when nothing is there afterwards
+        public static bool Delete(string path) {
+            string full = Path.GetFullPath(path);
+            // DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, any sharing, OPEN_EXISTING
+            using (SafeFileHandle h = CreateFileW(full, 0x00010180, 7, IntPtr.Zero, 3, Itself, IntPtr.Zero)) {
+                if (h.IsInvalid) { int e = Marshal.GetLastWin32Error(); return e == 2 || e == 3; }   // not there
+                return IsAt(h, full) && Drop(h);
+            }
+        }
+        // Made new, never written where it is: a hard link left in its place keeps what it points at
+        public static bool Write(string path, byte[] data) {
+            string full = Path.GetFullPath(path);
+            if (!Delete(full)) return false;
+            // GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, others may read, CREATE_NEW
+            using (SafeFileHandle h = CreateFileW(full, 0x40010180, 1, IntPtr.Zero, 1, 0x80, IntPtr.Zero)) {
+                if (h.IsInvalid) return false;
+                if (!IsAt(h, full)) { Drop(h); return false; }
+                using (FileStream file = new FileStream(h, FileAccess.Write)) file.Write(data, 0, data.Length);
+                return true;
+            }
+        }
+    }
+}
+'@
+}
+
+function Remove-UserFile([string]$Path) {
+    # Removes $Path, one file (or link, or empty folder) in a folder the player can change, never through a link on the way
+    # to it. $true when nothing is there afterwards.
+    if (-not $Path) { return $false }
+    try { Import-UserFileCode; return [KafkaKit.UserFile]::Delete($Path) } catch { return $false }
+}
+
 function Write-UserFile([string]$Path, [string]$Text) {
-    # Writes $Text to $Path (making its folder) only when Test-SafeUserPath allows it; $false when it did not.
+    # Writes $Text to $Path in a folder the player can change (making the folder), never through a link; $false when it did not.
     if (-not (Test-SafeUserPath $Path)) { Write-Warning "not writing $($Path): a folder on the way to it is a link to somewhere else"; return $false }
-    New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
-    if (-not (Test-SafeUserPath $Path)) { return $false }
-    # Removed and made new (CreateNew), never opened where it is: a hard link the player left in its place would
-    # otherwise have its target rewritten
     try {
-        if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Force }
-        $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes($Text)
-        $fs = New-Object IO.FileStream($Path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::Read)
-        try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Dispose() }
-    } catch { Write-Warning "not writing $($Path): $($_.Exception.Message)"; return $false }
-    return $true
+        New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
+        Import-UserFileCode
+        if ([KafkaKit.UserFile]::Write($Path, (New-Object Text.UTF8Encoding($false)).GetBytes($Text))) { return $true }
+        Write-Warning "not writing $($Path): it is in use, or it is reached through a link"
+    } catch { Write-Warning "not writing $($Path): $($_.Exception.Message)" }
+    return $false
 }
 
 function Open-AsUser([string]$Path) {
@@ -1697,9 +1768,9 @@ function Get-InstallFolderProblem([string]$Folder) {
         return "has other things in it: choose a new or empty folder (for example $($full)\$DefaultInstallDirName)"
     }
     # A folder anyone could change may have links in it, made then: the installer (and icacls) would follow them.
-    # Said, not removed (a player may have moved their models with one). venv\ is made again, never looked into.
+    # Said, not removed (a player may have moved their models with one). venv\ and python\ are made again, never looked into.
     if (-not (Test-AdminOnlyAcl $full)) {
-        $links = @(Get-LinksInside $full @('venv'))
+        $links = @(Get-LinksInside $full @('venv', 'python'))
         if ($links.Count -gt 0) {
             return "has links to other folders in it, which the installer would follow: remove them (what they point at stays) and run Install Kafka again: $(@($links | Select-Object -First 3) -join ', ')"
         }
@@ -1790,10 +1861,13 @@ function Get-AdminDataFolder([string]$Folder) {
     # $true when the elevated installer may write a file in $Folder, a folder outside the install folder such as
     # C:\ProgramData\KafkaTTS: any user may make a folder in C:\ProgramData first, as a junction or link that turns
     # the write into one anywhere on the PC. Made with New-AdminOnlyAcl when it is not there; one already there
-    # must have no link on the way and be owned by administrators or this account, and is then given those
-    # permissions (any file in it the installer writes is removed first by the caller).
+    # that is a link or another account's gets another name, and a new one is made; one this account made is given
+    # those permissions (any file in it the installer writes is removed first by the caller).
     $full = [IO.Path]::GetFullPath($Folder).TrimEnd('\')
     try {
+        if ((Test-Path -LiteralPath $full) -and (-not (Test-NoReparsePoint $full) -or -not (Test-AdminOwned $full))) {
+            [IO.Directory]::Move($full, "$full.untrusted-$([Guid]::NewGuid().ToString('N').Substring(0, 8))")
+        }
         if (-not (Test-Path -LiteralPath $full)) { [void][IO.Directory]::CreateDirectory($full, (New-AdminOnlyAcl)) }
         if (-not (Test-NoReparsePoint $full) -or -not (Test-AdminOwned $full)) { return $false }
         if (-not (Test-AdminOnlyAcl $full)) { Set-Acl -LiteralPath $full -AclObject (New-AdminOnlyAcl) }
@@ -1813,8 +1887,8 @@ function Protect-InstallFolder([string]$Folder) {
     # permissions (often anyone may write a folder on D:\), and code planted there would run when the elevated
     # installer runs pip or the server. Program Files already has them. Makes the folder when it is not there, with
     # those permissions from the start. Returns '' (Program Files: left as it is), 'made', 'already' (it had them)
-    # or 'changed' (it had not: what is in it may have been changed by anyone, so its venv\ goes and is made again, and
-    # the voice engines added by hand stay but are turned off, Disable-AddedEngines). Throws for a folder
+    # or 'changed' (it had not: what is in it may have been changed by anyone, so its venv\ and python\ go and are made
+    # again, and the voice engines added by hand stay but are turned off, Disable-AddedEngines). Throws for a folder
     # Get-InstallFolderProblem refuses.
     $full = [IO.Path]::GetFullPath($Folder).TrimEnd('\')
     $problem = Get-InstallFolderProblem $full
@@ -1836,10 +1910,9 @@ function Protect-InstallFolder([string]$Folder) {
     Confirm-Key $SettingsKey
     Set-ItemProperty -LiteralPath $SettingsKey -Name (Get-LockingName $full) -Value 1
     Set-Acl -LiteralPath $full -AclObject $acl
-    # The venv anyone could change goes (rmdir does not follow a link in it), and a link made since
+    # The venv and the Python anyone could change go (rmdir does not follow a link in them), and a link made since
     # Get-InstallFolderProblem looked goes as a link: icacls /T below would follow it
-    $venv = Join-Path $full 'venv'
-    if (Test-Path -LiteralPath $venv) { Remove-KitTree $venv }
+    foreach ($code in (Join-Path $full 'venv'), (Join-Path $full 'python')) { if (Test-Path -LiteralPath $code) { Remove-KitTree $code } }
     foreach ($link in @(Get-LinksInside $full)) {
         Write-Warning "removing $($link): a link made while anyone could change the folder"
         if (Test-Path -LiteralPath $link -PathType Container) { [IO.Directory]::Delete($link, $false) } else { Remove-Item -LiteralPath $link -Force }
@@ -1870,17 +1943,10 @@ function Remove-KitShortcuts([string]$User) {
     foreach ($folder in @(Get-KitShortcutFolders $User)) {
         foreach ($name in $KitShortcutNames) {
             $lnk = Join-Path $folder $name
-            if ((Test-Path -LiteralPath $lnk -PathType Leaf) -and (Test-NoReparsePoint $lnk)) {
-                Remove-Item -LiteralPath $lnk -Force -ErrorAction SilentlyContinue
-                if (-not (Test-Path -LiteralPath $lnk)) { $removed++ }
-            }
+            if ((Test-Path -LiteralPath $lnk -PathType Leaf) -and (Remove-UserFile $lnk)) { $removed++ }
         }
         if ((@($StartMenuFolderName) + $LegacyStartMenuFolderNames) -contains (Split-Path $folder -Leaf) -and
-            (Test-Path -LiteralPath $folder -PathType Container) -and
-            (Test-NoReparsePoint $folder) -and
-            @(Get-ChildItem -LiteralPath $folder -Force -ErrorAction SilentlyContinue).Count -eq 0) {
-            Remove-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue
-        }
+            (Test-Path -LiteralPath $folder -PathType Container)) { [void](Remove-UserFile $folder) }   # only when it is empty
     }
     return $removed
 }
@@ -2153,8 +2219,8 @@ function Update-MovedVenv([string]$Venv, [string]$From, [string]$To) {
 
 function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
     # One file or folder of an earlier install into this one: renamed on the same drive (a link is moved as a link,
-    # never followed), else copied with robocopy (links left out) and removed. $ResetAcl: what moved takes the new
-    # folder's permissions. $true when it moved; never throws.
+    # never followed), else copied with robocopy (links left out) and removed. $ResetAcl: what moved is administrators'
+    # and takes the new folder's permissions. $true when it moved; never throws.
     try {
         $parent = Split-Path $Target -Parent
         if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
@@ -2186,7 +2252,10 @@ function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
                 Write-Warning "removing $($link): a link made while it moved"
                 if (Test-Path -LiteralPath $link -PathType Container) { [IO.Directory]::Delete($link, $false) } else { Remove-Item -LiteralPath $link -Force }
             }
-            Invoke-Quiet { & (Join-Path $env:SystemRoot 'System32\icacls.exe') $Target /reset /T /C /L /Q } | Out-Null
+            # The owner first: a rename keeps it, and an owner may always change a file's permissions
+            $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+            Invoke-Quiet { & $icacls $Target /setowner '*S-1-5-32-544' /T /C /L /Q } | Out-Null
+            Invoke-Quiet { & $icacls $Target /reset /T /C /L /Q } | Out-Null
         }
         return $true
     } catch {
@@ -2483,7 +2552,7 @@ function Set-AppQuitFlag {
 
 function Clear-AppQuitFlag([string]$User) {
     foreach ($path in @((Get-AppQuitFlagPath), (Get-AppQuitFlagPath -User $User))) {
-        if (Test-SafeUserPath $path) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
+        [void](Remove-UserFile $path)
     }
 }
 
@@ -2508,6 +2577,34 @@ function Get-KafkaServerProcesses {
     return @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
         ("$($_.Name)" -like 'python*' -and ("$($_.CommandLine)" -like '*kafka_server.py*' -or "$($_.CommandLine)" -like '*kafkatts.piper_proc*')) -or
         ($AppImageNames -contains "$($_.Name)" -and "$($_.CommandLine)" -match '(?i)(^|\s)--server(\s|$)') })
+}
+
+function Send-ServerPost([int]$Port, [string]$Path) {
+    # A POST to the TTS server with nothing in it (/wake). '' when the server took it, else why not. With the pipe switched on
+    # its port refuses all but /health, and the rest goes through the pipe that only this account can open.
+    $why = ''
+    try {
+        [void](Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$Port$Path" -ContentType 'application/json' -Body '{}' -TimeoutSec 5)
+        return ''
+    } catch { $why = $_.Exception.Message }
+    $request = [Text.Encoding]::ASCII.GetBytes("POST $Path HTTP/1.1`r`nHost: 127.0.0.1`r`nContent-Type: application/json`r`nContent-Length: 2`r`nConnection: close`r`n`r`n{}")
+    # app/core/src/launch.rs; the second name is that of servers before the pipe became one for each account
+    foreach ($name in "KafkaTTS-$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)", 'KafkaTTS') {
+        # Identification: a program that took the name while no server runs cannot act as this account
+        $pipe = New-Object IO.Pipes.NamedPipeClientStream('.', $name, [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous,
+            [Security.Principal.TokenImpersonationLevel]::Identification)
+        try {
+            try { $pipe.Connect(2000) } catch { continue }   # no such pipe
+            $answer = New-Object byte[] 256
+            $sent = $pipe.WriteAsync($request, 0, $request.Length)
+            $read = $pipe.ReadAsync($answer, 0, $answer.Length)
+            if (-not $sent.Wait(5000) -or -not $read.Wait(5000)) { return 'its pipe does not answer' }
+            $said = ([Text.Encoding]::ASCII.GetString($answer, 0, $read.Result) -split "`r`n")[0]
+            if ($said -match '^HTTP/1\.1 2\d\d ') { return '' }
+            return "its pipe answered [$said]"
+        } catch { return $_.Exception.GetBaseException().Message } finally { $pipe.Dispose() }
+    }
+    return $why
 }
 
 function Start-KafkaServerDirect([string]$TokenKey = 'SpokenPlayers_kafka') {

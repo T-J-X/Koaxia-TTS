@@ -41,6 +41,7 @@ try {
 
 if (-not $PreviewOnly) {
     Assert-Admin
+    Protect-InstallerEnvironment   # before anything here compiles or starts a program
 }
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms
@@ -3429,11 +3430,7 @@ function Open-LiveLogFile {
 (Find-El 'CopyLogBtn').Add_Click({ Copy-ConsoleToClipboard })
 (Find-El 'FailCopyLogBtn').Add_Click({ Copy-ConsoleToClipboard })
 (Find-El 'OpenLogBtn').Add_Click({ Open-LiveLogFile })
-(Find-El 'FailOpenLogsBtn').Add_Click({
-    $dir = Join-Path $env:LOCALAPPDATA 'KafkaTTS'
-    if (Test-SafeUserPath $dir) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
-    Open-AsUser $dir
-})
+(Find-El 'FailOpenLogsBtn').Add_Click({ Open-AsUser (Split-Path $script:logFile) })
 (Find-El 'RetryInstallBtn').Add_Click({
     (Find-El 'ProgressPanel').Visibility = 'Collapsed'
     (Find-El 'SetupPanel').Visibility = 'Visible'
@@ -3495,14 +3492,13 @@ $pollTimer.Add_Tick({
     Flush-ConsoleBox
     Set-StepUi 1 $script:stepLabels[1]
 
-    $logRoot = Join-Path $env:LOCALAPPDATA 'KafkaTTS'
+    # cmd writes the log as administrator all through the install: in C:\ProgramData\KafkaTTS, where only
+    # administrators may change a file and everyone can read it, or else in this run's own folder
+    $logRoot = Join-Path $env:ProgramData 'KafkaTTS'
+    if (-not (Get-AdminDataFolder $logRoot) -or -not (Remove-UserFile (Join-Path $logRoot 'install-live.log'))) { $logRoot = $env:TEMP }
     $script:logFile = Join-Path $logRoot 'install-live.log'
     $script:logOffset = [int64]0
-    # This window runs as administrator, and the folder is the player's: never written through a link (common.ps1)
-    if (-not (Write-UserFile $script:logFile '')) {
-        [Windows.MessageBox]::Show("$logRoot is a link to another folder. Remove the link (or the folder) and run Install Kafka again.", 'Koaxia TTS by TJX') | Out-Null
-        return
-    }
+    [IO.File]::WriteAllText($script:logFile, '')
     Init-CompanionLogs
 
     $instScript = Join-Path $PSScriptRoot 'install.ps1'
@@ -3518,7 +3514,7 @@ $pollTimer.Add_Tick({
     # such as  x" & calc & "  is text, never a command run as administrator.
     $psi = New-InstallerStartInfo -PsExe $psExe -Script $instScript -InstallDir $script:finalDir -VoiceName $script:finalVoice `
         -PlayerName $chosenName -Switches $switches -LogFile $script:logFile
-    $psi.WorkingDirectory = $PSScriptRoot
+    $psi.WorkingDirectory = [Environment]::SystemDirectory
 
     $p = New-Object System.Diagnostics.Process
     $p.StartInfo = $psi
@@ -3664,7 +3660,9 @@ if ($env:KAFKA_UI_SHOT) {
 [void]$window.ShowDialog()
 if (-not $PreviewOnly -and -not $script:installSucceeded) {
     if (-not $script:installStarted) {
+        # get-kafka.ps1 reads either: the note (kits up to 0.13.4 only wrote that), or the exit code of the exe's installer
         try { [void](Write-UserFile (Join-Path (Join-Path $env:LOCALAPPDATA 'KafkaTTS') 'installer-status.txt') 'cancelled') } catch { }
+        exit 3
     }
     exit 1
 }
@@ -3672,4 +3670,6 @@ if (-not $PreviewOnly -and -not $script:installSucceeded) {
 } catch {
     Write-FatalInstallerError "$($_.Exception.Message)`n$($_.ScriptStackTrace)"
     exit 1
+} finally {
+    if (Get-Command Remove-InstallerTemp -ErrorAction SilentlyContinue) { Remove-InstallerTemp }
 }
