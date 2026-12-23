@@ -44,7 +44,9 @@ export function init(stageEl) {
     const soFar = Number(health && health.loading_s);
     const lastTime = Number(health && health.last_load_s);
     const known = Boolean(status) && status.state === 'loading' && lastTime > 0 && soFar >= 0;
-    if (line) line.style.setProperty('--p', known ? `${Math.min(97, (100 * soFar) / lastTime).toFixed(1)}%` : '0%');
+    if (!line) return;
+    line.classList.toggle('is-on', known);
+    line.style.setProperty('--p', known ? `${Math.min(97, (100 * soFar) / lastTime).toFixed(1)}%` : '0%');
   });
   const shot = new URLSearchParams(location.search).has('shot');
   try {

@@ -30,6 +30,7 @@ let manualAgain = false; // a check by hand asked for while one on its own ran
 let lastCheck = 0;
 let downloading = false; // an update runs: Download rests until it has ended
 let ended = false;       // the card says how an update stopped: it stays until the player presses something
+let hushed = false;      // the card was closed while a check by hand ran: its answer opens no card
 let timer = 0;
 let awake = document.visibilityState === 'visible';
 
@@ -179,7 +180,7 @@ function apply(view, manual) {
     $('btn-update').title = view.tooltip;
   }
   if ((downloading || ended) && !manual) return;
-  if (view.banner) {
+  if (view.banner && !hushed) {
     ended = false;
     // A banner from a new check offers Download again (an update that failed can be started once more).
     showBanner(view.banner, () => { if (downloading) resetDownload(); });
@@ -208,8 +209,9 @@ function resetDownload() {
 /** One check. manual: asked for by hand (it shows "checking" at once, and always says how it went). */
 export function check(manual = false) {
   // An update on its way goes on, and its card is the answer. (One whose window was closed without a word does not
-  // move any more: after a while a check by hand offers it again.)
-  if (manual && progressFrom && (!ownWindow || Date.now() - movedAt < STALE_MS)) {
+  // move any more: after a while a check by hand offers it again. Checking and unpacking say nothing for minutes, and the
+  // window may be waiting for the game to close, so past the download that while is much longer.)
+  if (manual && progressFrom && (!ownWindow || Date.now() - movedAt < (stage > 2 ? QUIET_MS : STALE_MS))) {
     openCard();
     return Promise.resolve();
   }
@@ -219,15 +221,19 @@ export function check(manual = false) {
   }
   if (running) {
     // Its answer was asked for without "by hand": ask again when it is in (the host reuses that answer).
-    if (manual) manualAgain = true;
+    if (manual) {
+      manualAgain = true;
+      hushed = false;
+    }
     return running;
   }
   lastCheck = Date.now();
+  hushed = false;
   running = call('check_updates', { manual, dismissed })
     .then((view) => apply(view, manual))
     .catch((err) => {
       console.warn('check_updates', err);
-      if (manual) showBanner({ state: 'failed', title: 'Update check failed', desc: `${errorText(err)} ${NEXT}` });
+      if (manual && !hushed) showBanner({ state: 'failed', title: 'Update check failed', desc: `${errorText(err)} ${NEXT}` });
     })
     .finally(() => {
       running = null;
@@ -271,7 +277,8 @@ function wake(on) {
 const PROGRESS_EVERY = 700;
 const INSTALL_EVERY = 2000;
 const QUIET_MS = 30 * 60 * 1000;   // nothing has moved for this long: it is over
-const STALE_MS = 90 * 1000;        // nothing has moved for this long: a check by hand may offer it again
+const STALE_MS = 90 * 1000;        // no bytes have come for this long: a check by hand may offer it again
+const WAITS_MS = 4 * 60 * 1000;    // past the download, nothing for this long: its window may be waiting for the player
 const CLOSES_APP_MS = 60 * 1000;   // the exe's own installer closes this app within that
 const MEANWHILE = 'Keep playing while it downloads. It installs once World of Warcraft is closed.';
 let ownWindow = true;    // it runs in a window of its own (get-kafka.ps1), which also says how it goes
@@ -279,6 +286,8 @@ let progressTimer = 0;
 let progressFrom = 0;    // when it started, 0 while none runs: what was written before that is about an earlier one
 let progressSeen = '';   // the last answer, to tell whether anything moves
 let movedAt = 0;         // when it last did
+let stage = 0;           // how far it is (1 connecting, 2 downloading; then it checks and unpacks, silent for minutes)
+let endedMs = 0;         // the stamp of the answer that ended the last one: only a newer one is about the next
 let installingAt = 0;    // when the kit was ready: its installer has the next word
 
 /** "1.4 of 3.3 GB", or "7.2 of 19.4 MB" for an update of the app alone. */
@@ -330,9 +339,11 @@ function showProgress(p) {
   parts.push(whole);
   $('update-step').textContent = waits ? '' : parts.join(' \u00b7 ');
   // A screen reader hears each stage once, not every percent (those are the bar's and the pill's).
-  const stage = p.stage === 2 || waits ? '' : p.label;
-  if ($('update-stage').textContent !== stage) $('update-stage').textContent = stage;
-  if (waits) say('Close World of Warcraft to install', 'The update is ready. It installs by itself once the game is closed.');
+  const now = p.stage === 2 || waits ? '' : p.label;
+  if ($('update-stage').textContent !== now) $('update-stage').textContent = now;
+  if (ownWindow && p.stage > 2 && !p.done && Date.now() - movedAt > WAITS_MS) {
+    say('Look at the download window', 'It may be waiting for World of Warcraft: close the game, then press Enter in that window.');
+  } else if (waits) say('Close World of Warcraft to install', 'The update is ready. It installs by itself once the game is closed.');
   else if (p.done) say('Update downloaded', `Its installer opens now.${ownWindow ? ' Click Yes when Windows asks.' : ''} This app closes while it installs.`);
   else if (p.stage >= 1) say(p.stage >= 2 ? `Downloading ${versionOf(available)}`.trim() : 'Update starting', MEANWHILE);
   box.classList.toggle('is-done', Boolean(p.done));
@@ -351,6 +362,7 @@ function follow(run, quiet = false) {
   note({ started: ownWindow ? since : 0 });
   movedAt = Date.now();
   progressSeen = '';
+  stage = 0;
   installingAt = 0;
   if (quiet) showProgress({ percent: 0, label: 'Starting', bytes: null });
   else showBanner({ state: 'ready', title: 'Update starting', desc: ownWindow ? MEANWHILE : `Click Yes when Windows asks. ${MEANWHILE}` },
@@ -399,10 +411,11 @@ async function pollProgress() {
     console.warn('update_progress', err);
   }
   if (!progressFrom) return;
-  if (p && p.updated_ms >= progressFrom) {
+  if (p && p.updated_ms >= progressFrom && p.updated_ms > endedMs) {
     const seen = JSON.stringify([p.stage, p.percent, p.bytes, p.updated_ms]);
     if (seen !== progressSeen) movedAt = Date.now();
     progressSeen = seen;
+    stage = Number(p.stage) || 0;
     if (isOver(p)) {
       endUpdate(p);
       return;
@@ -411,7 +424,8 @@ async function pollProgress() {
     if (p.done && !installingAt) installingAt = Date.now();
   }
   const waited = installingAt && !ownWindow ? Date.now() - installingAt > CLOSES_APP_MS : false;
-  if (waited || Date.now() - movedAt > QUIET_MS) {
+  // (get-kafka.ps1's window past the download may simply be waiting: silence there is not an end.)
+  if (waited || (Date.now() - movedAt > QUIET_MS && !(ownWindow && stage > 2 && !installingAt))) {
     endUpdate({ failed: true });
     return;
   }
@@ -424,6 +438,11 @@ async function pollProgress() {
 function endUpdate(p, title = '') {
   const late = Boolean(installingAt);
   const stopped = !p.current;
+  if (p.updated_ms) endedMs = p.updated_ms;
+  if (p.current) {   // (the newest is installed: nothing is ready any more)
+    available = null;
+    $('update-ready-dot').hidden = true;
+  }
   if (!cardShown() && !p.failed) {   // (closed by the player, or nothing to install)
     resetDownload();
     return;
@@ -467,6 +486,7 @@ function wire() {
 
   $('update-dismiss').addEventListener('click', () => {
     ended = false;
+    hushed = Boolean(running);
     putAway(available);
     hideBanner();
     $('btn-update').focus();

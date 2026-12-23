@@ -161,7 +161,8 @@
     </div>
     <!-- The server's state. Only its words are a live region: the buttons stand beside it. -->
     <div class="status-chip" id="status-chip" data-tauri-drag-region>
-      <p class="state-row" role="status" aria-live="polite" data-tauri-drag-region>
+      <p class="sr-only" id="state-said" role="status" aria-live="polite"></p>
+      <p class="state-row" data-tauri-drag-region>
         <span class="state-dot" aria-hidden="true"></span>
         <span class="state-line" id="state-line" data-tauri-drag-region>Checking TTS server...</span>
       </p>

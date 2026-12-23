@@ -87,6 +87,7 @@ function selectTab(index, via = 'start') {
     showCaption();
     if (previous >= 0) {
       TABS[previous].module.hide();
+      for (const p of popovers) p.open(false, false);   // (Ctrl+2 with Settings open: it would cover the new tab)
       enter($(`panel-${tab.module.id}`));
     }
     hero.setScene(tab.scene);
@@ -321,10 +322,20 @@ function setText(id, text) {
 }
 
 /** The state's words: what it is, then (after the first dot) the rest, quieter. Two spans for looks only: the
- *  text is one sentence, written once, so a screen reader hears it once. */
+ *  text is one sentence. A screen reader is told from a line of its own (#state-said), once per sentence: not again for
+ *  each second of a countdown or percent of a download in it. */
+let saidState = '';
+let saidTimer = 0;
 function setStateLine(text) {
   const el = $('state-line');
   if (el.textContent === text) return;
+  const gist = text.replace(/\d[\d.,]*/g, '#');
+  if (gist !== saidState) {
+    saidState = gist;
+    $('state-said').textContent = text;
+    clearTimeout(saidTimer);
+    saidTimer = setTimeout(() => { $('state-said').textContent = ''; }, 5000);   // (the visible line stays to be read)
+  }
   const cut = text.indexOf(DOT);
   const parts = cut < 0 ? [text] : [text.slice(0, cut), text.slice(cut)];
   el.replaceChildren(...parts.map((words, i) => {

@@ -329,6 +329,7 @@ export class Stage {
     scene.W = W;
     scene.H = H;
     scene.focus = [data.focus[0] * W, data.focus[1] * H];
+    scene.box = data.box || [0, 0, W, H];   // the part of the picture she fills
     scene.look = lightOf(entry.id);
     const from = { art: imageTexture(gl, art), clean: imageTexture(gl, clean), mask: imageTexture(gl, mask) };
     for (const bitmap of [art, clean, mask]) if (bitmap.close) bitmap.close();
@@ -363,7 +364,7 @@ export class Stage {
       scene.spot = { x, y, r, seconds: data.spot.beat || 1, length: geo.length, va, all: indexBuffer(gl, va.vao, geo.all), at: 0 };
     }
     scene.motes = this.motes(entry.id, W, H);
-    this.evict();
+    this.evict(scene);
     return scene;
   }
 
@@ -449,11 +450,12 @@ export class Stage {
     return out;
   }
 
-  /** Drops the scenes least recently shown, keeping a few (and never the one on screen). */
-  evict() {
+  /** Drops the scenes least recently shown, keeping a few: never the one on screen, the one asked for, or the one
+   *  that has just loaded (`fresh`). */
+  evict(fresh) {
     for (const [id, scene] of this.scenes) {
       if (this.scenes.size <= KEEP_SCENES) break;
-      if (scene === this.top || !scene.tex) continue;
+      if (scene === this.top || scene === fresh || id === this.wanted || !scene.tex) continue;
       this.dropScene(scene);
       this.scenes.delete(id);
     }
@@ -679,7 +681,7 @@ export class Stage {
   /** Keeps the picture on screen now, to be sliced away; the scene shown next settles under it. */
   startSlip(now) {
     const gl = this.gl;
-    if (!this.size.w) return;
+    if (!this.size.w || !this.top || !this.top.tex) return;
     const kept = target(gl, this.canvas.width, this.canvas.height);
     gl.bindFramebuffer(gl.FRAMEBUFFER, kept.fb);
     gl.viewport(0, 0, kept.width, kept.height);
@@ -801,7 +803,7 @@ export class Stage {
     const rim = RIM / this.view(scene)[2];
     gl.uniform2f(u.u_key, scene.look.key[0] * rim, scene.look.key[1] * rim);
     gl.uniform1f(u.u_rim, look.rim);
-    this.quadRect(0, 0, W, H);
+    this.quadRect(...scene.box);
     this.drawThreads(scene, cam, look, 'near');
     if (scene.spot) this.drawSpot(scene, cam);
     this.drawMotes(scene, cam, true, 1);

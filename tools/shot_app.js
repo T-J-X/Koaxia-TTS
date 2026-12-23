@@ -466,16 +466,31 @@ async function main() {
       check(b.download && b.pill === offered && await page.evaluate(() => document.getElementById('update-progress').hidden),
         `after a check by hand (${what}): ${JSON.stringify(b)}`);
     };
+    // get-kafka.ps1 says nothing for minutes while it checks and unpacks, or waits for the game to close: that is not an
+    // end. After a few minutes the card points at its window; a press on the pill still starts nothing.
+    const freeze = (progress) => page.evaluate((p) => {
+      window.__later = 0;
+      window.__kafkaMock.progress = { ...p, updated_ms: Date.now() };   // (written now, and never again)
+    }, progress);
     await page.evaluate(() => {
-      const progress = window.__kafkaMock.progress;
-      window.__kafkaMock.progress = { ...progress, updated_ms: Date.now() };   // (written now, and never again)
+      window.__later = 0;
       const now = Date.now.bind(Date);
       Date.now = () => now() + window.__later;
-      window.__later = 0;
     });
+    const later = (minutes) => page.evaluate((m) => { window.__later = m * 60 * 1000; }, minutes);
+    await freeze({ percent: 92, stage: 5, label: 'Unpacking' });
     await page.waitForTimeout(900);
-    await page.evaluate(() => { window.__later = 2 * 60 * 1000; });
-    await again('it has not moved for two minutes');
+    await later(5);
+    await saysNow('Look at the download window', 'waits in its window');
+    const waiting = await starts();
+    await page.click('#btn-update');
+    await page.waitForTimeout(200);
+    b = await banner();
+    check(!b.download && b.pill === 'Unpacking 92%' && await starts() === waiting, `the pill while the download window waits: ${JSON.stringify(b)}`);
+    await freeze({ percent: 36, stage: 2, label: 'Downloading', bytes: [1_500_000_000, 3_330_000_000] });
+    await page.waitForTimeout(900);
+    await later(2);
+    await again('no bytes have come for two minutes');
 
     // Each way it can stop: the card says why and stays (a check on its own does not take it away) with Try again,
     // which starts it once more. Once the kit is ready its installer has the next word: Windows told No is one of them.
@@ -665,7 +680,7 @@ async function main() {
     const active = () => page.evaluate(() => (document.activeElement ? document.activeElement.id : ''));
     const chip = await page.evaluate(() => {
       const line = document.getElementById('state-line');
-      const live = line.closest('[role="status"]');
+      const live = document.getElementById('state-said');
       return { text: line.textContent, main: line.querySelector('.state-main').textContent, inside: live.querySelectorAll('button').length,
         refresh: document.getElementById('status-chip').contains(document.getElementById('btn-refresh')),
         start: !document.getElementById('btn-start').hidden, clipped: line.scrollWidth > line.clientWidth };
@@ -714,6 +729,10 @@ async function main() {
     await page.click('#btn-voices');
     await page.click('#voice-kafka');
     check(await open() === '', 'choosing Kafka does not close the voice picker');
+    await page.click('#btn-settings');
+    await page.keyboard.press('Control+Digit3');
+    check(await open() === '', 'Settings stays open over the tab Ctrl+3 opened');
+    await page.keyboard.press('Control+Digit1');
     await page.click('#btn-voices');
     await page.click('#btn-settings');
     check(await open() === 'settings' && await active() === 'player-name', `with the picker open, Settings opens ${await open()}, the keyboard on ${await active()}`);
@@ -1260,13 +1279,14 @@ async function main() {
   // The hero stage recovers (C8's final pass):
   // - the GPU context lost while a scene loads (its images held until then) and given back: the GPU stage
   //   draws that scene again, not a still picture for good;
+  // - tabs opened for the first time in quick succession: the last one's scene is not dropped as the others load;
   // - picture mode (no WebGL2), pictures slow to decode, scenes changed three times at once: the newest
   //   picture is on the stage, alone.
   async function heroRecovers() {
     const label = 'hero-recovers';
     const serve = async (page, hold) => page.route('**/*', async (route) => {
       const url = route.request().url();
-      if (hold && url.includes(hold.match)) {
+      if (hold && hold.match.some((name) => url.includes(name))) {
         hold.seen += 1;
         await hold.gate;
       }
@@ -1284,7 +1304,7 @@ async function main() {
     let context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT } });
     try {
       let page = await context.newPage();
-      const hold = { match: 'kafka_hero_lace_finger', seen: 0 };
+      const hold = { match: ['kafka_hero_lace_finger'], seen: 0 };
       hold.gate = new Promise((release) => { hold.release = release; });
       await serve(page, hold);
       await up(page, '&shot=1');
@@ -1305,6 +1325,29 @@ async function main() {
       else if (!lost.canvas || !lost.probe || lost.probe.mode !== 'webgl' || lost.probe.scene !== 'studio_wow') {
         problems.push(`[${label}] the GPU context lost while a scene loaded leaves no GPU stage (${JSON.stringify(lost)})`);
       }
+      await context.close();
+
+      // Three tabs opened for the first time in quick succession, the last one's scene in first: it stays the one on
+      // the stage when the others come in, and the next change draws too.
+      context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT } });
+      page = await context.newPage();
+      const late = { match: ['kafka_hero_lace_finger', 'kafka_hero_lace_exam'], seen: 0 };
+      late.gate = new Promise((release) => { late.release = release; });
+      await serve(page, late);
+      await up(page, '&shot=1');
+      await page.evaluate(() => import('/js/hero.js').then((hero) => {
+        window.__hero = hero;
+        for (const id of ['studio_wow', 'studio_health', 'studio_models']) hero.setScene(id);
+      }));
+      const onStage = (id) => page.waitForFunction((want) => { const p = window.__kafkaHero.probe(); return p.mode === 'webgl' && p.scene === want; }, id, { timeout: 8000 })
+        .then(() => true, () => false);
+      const first = await onStage('studio_models');
+      late.release();
+      await page.waitForTimeout(700);
+      const stays = await onStage('studio_models');
+      await page.evaluate(() => window.__hero.setScene('studio_wow'));
+      const next = await onStage('studio_wow');
+      if (!first || !stays || !next) problems.push(`[${label}] tabs opened quickly for the first time: Models on the stage ${first}, still there ${stays}, WoW after it ${next}`);
       await context.close();
 
       context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT } });

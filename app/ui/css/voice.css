@@ -31,6 +31,9 @@
   font-size: 12.5px;
 }
 .feedback.tone-muted { color: var(--muted); }
+/* Something went wrong: its words get two lines, and the line counts make room for them. */
+.feedback.tone-bad, .feedback.tone-warn { white-space: normal; line-height: 17px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.chat-head:has(.feedback.tone-bad) #stats-line, .chat-head:has(.feedback.tone-warn) #stats-line { display: none; }
 /* The line counts (the frame's #stats-line, moved here by voice.js): quiet Geist Mono, beside Clear. */
 .chat-head #stats-line {
   position: static; flex: none; margin: 0 0 0 auto; padding: 0;

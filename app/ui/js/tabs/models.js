@@ -60,6 +60,7 @@ let searched = false;
 let cardsDownloading = false;
 let hfDownloading = false;
 let settingsAt = 0;
+let failedOn = null;        // the model in use when a Use or a Remove failed, while its reason shows
 let saveGen = 0;           // counts stability and idle saves: a settings read from before one is dropped
 let hardwareAt = 0;
 let hardwareText = '';     // this PC in one line (hardware_line), for the hint on the live line
@@ -98,6 +99,12 @@ function sentence(text) {
 
 /** The note beside the heading: a short "Active: ..." is a pill there; anything longer (offline, a swap, what went
  *  wrong) takes the place of the line under the heading, so it is read whole. */
+/** Why a Use or a Remove failed: it stays until the player's next step here, or until another model speaks. */
+function setFailure(line) {
+  failedOn = activeId;
+  setNote(line);
+}
+
 function setNote(line) {
   const pill = line.text.length <= PILL_CHARS && /^(?:Active|Selected): /.test(line.text);
   setLine(el.note, line, `models-note ${pill ? 'is-pill' : line.text.length > 90 ? 'is-line is-long' : 'is-line'}`);
@@ -107,8 +114,11 @@ function setNote(line) {
 /** A model's spec line without its download size, and that size ("2.2 GB VRAM · 1.7x RT", "2.4 GB"), which the
  *  Download button says. The host writes the line (kafka_app_core::models); one that ends differently stays whole. */
 function splitSpec(spec) {
-  const m = /^(.*\S)\s*·\s*(\d+(?:\.\d+)? GB) HF$/.exec(String(spec || ''));
-  return m ? { spec: m[1], size: m[2] } : { spec, size: '' };
+  // (an engine added by hand may leave its speed or its size out: no empty part, no "?" and no "0 GB" then)
+  const parts = String(spec || '').split('·').map((part) => part.trim()).filter((part) => part && part !== '?');
+  const at = parts.findIndex((part) => /^\d+(?:\.\d+)? GB HF$/.test(part));
+  const size = at < 0 ? '' : parts.splice(at, 1)[0].replace(/ HF$/, '');
+  return { spec: parts.join('  ·  '), size: parseFloat(size) > 0 ? size : '' };
 }
 
 /** A line from the host ({ text, tone }) into a node: its words and its colour. */
@@ -289,6 +299,7 @@ export function mount(panel, frameApi) {
 
 export function show({ focus = false } = {}) {
   shown = true;
+  failedOn = null;
   sayStatus(null);
   if (lastStats) drawLive();
   refreshAll(false);
@@ -432,7 +443,8 @@ function drawCards(panel) {
   lockHf(panel.hf_locked);
   // Only the kit's models fit the window by design; with more, or with the search, the tab scrolls.
   el.panel.classList.toggle('is-long', !panel.hf_locked || panel.cards.length > 3);
-  if (!inflight.has('card-act') && !confirming.size) setNote(panel.note);
+  if (failedOn !== null && failedOn !== activeId) failedOn = null;
+  if (!inflight.has('card-act') && !confirming.size && failedOn === null) setNote(panel.note);
   // What each model holds in VRAM is the VRAM meter's hint; the meter takes the keyboard for it.
   setTip(el.meters.vram.row, panel.vram_note);
   el.meters.vram.row.tabIndex = 0;
@@ -459,7 +471,9 @@ function drawCards(panel) {
     setClass(c.badge, `chip model-badge tone-${m.badge_tone}`);
     // The download's size is on the Download button; on any other row the spec keeps it.
     const offered = m.state === 'download';
-    const { spec, size } = offered ? splitSpec(m.spec) : { spec: m.spec, size: '' };
+    const part = splitSpec(m.spec);
+    const size = offered ? part.size : '';
+    const spec = offered || !part.size ? part.spec : `${part.spec}  ·  ${part.size} HF`;
     setText(c.spec, spec);
     setText(c.desc, m.desc);
     setText(c.actText, m.button);
@@ -512,12 +526,13 @@ async function onCardClick(e) {
     return;
   }
   await once('card-act', async () => {
+    failedOn = null;
     setNote({ text: `Switching to ${cardName(id)}...`, tone: 'accent' });
     try {
       const r = await call('model_use', { id });
       afterCardAction(r);
     } catch (err) {
-      setNote({ text: errorText(err), tone: 'bad' });
+      setFailure({ text: errorText(err), tone: 'bad' });
     }
   });
 }
@@ -527,6 +542,7 @@ async function removeModel(id, button) {
   if (!confirming.has(id)) {
     button.textContent = 'Delete files?';
     button.classList.add('is-confirming');
+    failedOn = null;
     setNote({ text: `Delete the downloaded files for ${cardName(id)}? Press again to delete.`, tone: 'warn' });
     confirming.set(id, setTimeout(() => resetRemove(id, button), CONFIRM_MS));
     return;
@@ -537,7 +553,7 @@ async function removeModel(id, button) {
     try {
       afterCardAction(await call('model_remove', { id }));
     } catch (err) {
-      setNote({ text: errorText(err), tone: 'bad' });
+      setFailure({ text: errorText(err), tone: 'bad' });
     }
   });
 }
@@ -551,7 +567,8 @@ function resetRemove(id, button) {
 
 function afterCardAction(r) {
   if (r.panel) drawCards(r.panel);
-  if (r.note) setNote(r.note);
+  if (r.note && (r.ok === false || r.note.tone === 'bad')) setFailure(r.note);
+  else if (r.note) setNote(r.note);
   else readCards();
   api.refresh();
   pokeStats();
@@ -642,6 +659,7 @@ async function freeVram() {
     sayStatus({ text: 'Freeing VRAM...', tone: 'accent' });
     try {
       sayStatus(await call('free_vram'));
+      settingsAt = Date.now();   // (the next read of the settings, which takes the line away, is a while off)
       hardwareAt = 0;
     } catch (err) {
       sayStatus({ text: errorText(err), tone: 'bad' });

@@ -21,11 +21,9 @@
   --faint: #8C93C2;
   --cyan: #4FB2FF;     /* information and focus: Koaxia's electric blue (the old cyan's role) */
   --blue: #3D7BFF;     /* data fills */
-  --indigo: #5270FA;
   --violet: #8B5CF6;   /* ambient light only, never text */
   --violet-hi: #A98BFF;
   --magenta: #F0509F;  /* Kafka: her voice level and the logo's K; never a button */
-  --magenta-hi: #F0509F;
   --green: #4FD8A0;
   --amber: #FFB84D;
   --red: #FF5C77;
@@ -37,18 +35,11 @@
   --state-red: var(--red);
   --state-grey: var(--muted);
 
-  /* one radius scale and one spacing scale (KCard 18, KWellCard/KInput 12, Shell 20) */
-  --r-1: 6px;
+  /* radii: containers are rounded rectangles, anything pressed is a pill */
   --r-2: 12px;
   --r-3: 16px;
-  --r-4: 20px;
   --r-pill: 999px;
-  --s-1: 4px;
   --s-2: 8px;
-  --s-3: 12px;
-  --s-4: 16px;
-  --s-5: 24px;
-  --s-6: 32px;
 
   /* the glass fills (KGlass) */
   --fill-a: rgba(14, 16, 40, 0.62);
@@ -196,7 +187,6 @@ img { -webkit-user-drag: none; user-select: none; }
 }
 .btn:disabled { cursor: default; opacity: 0.45; }
 .btn-sm { height: 32px; padding: 0 13px; font-size: 13.5px; }
-.btn-caps { text-transform: none; }
 .btn-primary, .btn-ghost, .btn-accent {
   --ta: 0; --tb: 0.3; --mx: 50%; --my: -10%;
   color: #FFFFFF;
@@ -281,8 +271,6 @@ html.fg-lite .btn-primary, html.fg-lite .btn-ghost, html.fg-lite .btn-accent { -
 .icon-btn-close:hover:not(:disabled) { color: #FF8FA3; filter: drop-shadow(0 0 6px rgba(255, 92, 119, 0.9)); }
 .icon-btn:disabled { cursor: default; opacity: 0.45; }
 .icon-btn-quiet { background: transparent; }
-.icon-btn-sm { width: 28px; height: 28px; }
-.icon-btn-sm svg { width: 10px; height: 10px; }
 
 /* ---- Chips and tags: pills, sentence case ---- */
 .chip {
@@ -313,7 +301,6 @@ html.fg-lite .btn-primary, html.fg-lite .btn-ghost, html.fg-lite .btn-accent { -
 .field:hover { border-color: rgba(173, 179, 217, 0.5); }
 .field:focus-visible { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 1px var(--cyan); background: rgba(5, 6, 15, 0.75); }
 @media (forced-colors: active) { .field:focus-visible { outline: 2px solid Highlight; outline-offset: 1px; } }
-.field-sm { height: 32px; padding: 0 12px; font-size: 13.5px; }
 
 /* ---- Motion: nothing moves for prefers-reduced-motion, or while the window is hidden ---- */
 body.is-asleep *, body.is-asleep *::before, body.is-asleep *::after { animation-play-state: paused !important; }

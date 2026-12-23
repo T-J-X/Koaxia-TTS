@@ -229,15 +229,8 @@
 .hf-act:disabled::before { display: none; }
 .hf-foot { margin-top: 10px; line-height: 1.45; }
 
-/* ---- The frame's live strip: CPU, GPU and the loaded model, one line of plain muted mono (no capitals) ---- */
+/* ---- The frame's live strip: CPU, GPU and VRAM, one line of plain mono (frame.css) ---- */
 .sys-stats .stat { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; flex: none; }
-.sys-stats .stat-k { color: var(--muted); font: 400 12.5px/1 var(--mono); letter-spacing: 0; text-transform: none; }
-.sys-stats .stat-v { color: var(--muted); font: 400 12.5px/1 var(--mono); white-space: pre; }
-.sys-stats .stat-model { flex: 0 1 auto; align-items: center; gap: 6px; overflow: hidden; }
-.sys-stats .stat-model .stat-v { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sys-stats .stat-model[data-state="none"] .stat-v, .sys-stats .stat-model[data-state="checking"] .stat-v { color: var(--faint); }
-.sys-stats .stat-model[data-state="offline"] .stat-v { color: var(--red-soft); }
-.sys-stats .model-dot { width: 6px; height: 6px; }
 @media (prefers-reduced-motion: reduce) { .meter-fill, .progress-fill { transition: none; } }
 
 /* High contrast: the bars keep a fill, and the option in use reads as selected. */

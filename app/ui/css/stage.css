@@ -48,11 +48,12 @@
    grows; no light passes over it. ---- */
 .load-line {
   position: absolute; left: 0; top: 0; height: 2px; z-index: 4; pointer-events: none;
-  width: var(--p, 0%); transition: width 2s linear;
+  width: 0;
   background: linear-gradient(90deg, rgba(255, 184, 77, 0), var(--amber) 40%);
 }
+.load-line.is-on { width: var(--p, 0%); transition: width 2s linear; }   /* (done, or off: it is gone at once) */
 
 @media (prefers-reduced-motion: reduce) {
-  .sheet, .stage-art, .load-line { transition: none; }
+  .sheet, .stage-art, .load-line.is-on { transition: none; }
 }
 @media (forced-colors: active) { .sheet, .stage[data-drawn="picture"]::after { display: none; } .load-line { background: Highlight; } }
