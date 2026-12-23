@@ -442,7 +442,7 @@ try {
         $leftFile = Join-Path $left $case[1]
         Write-Stub $leftFile $(if ($case.Count -gt 2) { $case[2] } else { 'left behind' })
         Set-StrictMode -Version 2
-        try { $said = @(Move-EarlierKitFolder -From $left -To $newDir 3>&1 | ForEach-Object { "$_" }) -join '; ' } catch { $said = "threw: $_" }
+        try { $said = @(Move-EarlierKitFolder -From $left -To $newDir 3>&1 6>&1 | ForEach-Object { "$_" }) -join '; ' } catch { $said = "threw: $_" }
         Set-StrictMode -Off
         if ($case[0]) {
             Check "left behind by an earlier update: $($case[0]) keeps the old folder, and is named" ((Test-Path -LiteralPath $leftFile) -and $said.Contains($leftFile)) $said

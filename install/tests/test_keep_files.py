@@ -52,7 +52,7 @@ def pattern(var):
 def kit_content():
     """$KitContent: what a kit brings that a player may put their own in the place of -> [(size, SHA-256 or "")]."""
     table = COMMON[COMMON.index("$KitContent = @{"):]
-    rows = re.findall(r"^    '([^']+)' += @\(([^)]*)\)$", table[:table.index("\n}")], re.M)
+    rows = re.findall(r"^    '([^']+)' += @\(([^)]*)\)$", table[:table.index("\n}")], re.M | re.S)
     return {rel: [tuple((known + " ").split(" ")[:2]) for known in re.findall(r"'([^']+)'", said)] for rel, said in rows}
 
 
@@ -84,9 +84,10 @@ def test_what_a_kit_brings_is_known_by_its_content():
     here = {f"{folder}\\{p.name}": p.read_bytes() for folder in ("refs", "piper") for p in (ROOT / folder).iterdir() if p.name != "README.md"}
     assert set(known) == set(here) | {"models\\Qwen--Qwen3-TTS-12Hz-1.7B-Base"}
     for rel, data in here.items():
-        if rel.endswith((".txt", ".json")):
-            data = data.replace(b"\r\n", b"\n")   # a checkout on Windows
-        assert (str(len(data)), hashlib.sha256(data).hexdigest()) in known[rel], f"{rel} has changed: add its size and SHA-256 to $KitContent, and keep the old ones"
+        # (text also with the line ends that a checkout on Windows gives it)
+        plain = data.replace(b"\r\n", b"\n")
+        for form in {plain, plain.replace(b"\n", b"\r\n")} if rel.endswith((".txt", ".json")) else {data}:
+            assert (str(len(form)), hashlib.sha256(form).hexdigest()) in known[rel], f"{rel} has changed: add its size and SHA-256 to $KitContent, and keep the old ones"
     sizes = dict((rel, size) for _, size, rel in re.findall(r"^([0-9a-f]{64}) +(\d+)  (.+)$", text("tools/kit-inputs/kit-files.sha256"), re.M))
     assert (sizes["models/Qwen--Qwen3-TTS-12Hz-1.7B-Base/model.safetensors"], "") in known["models\\Qwen--Qwen3-TTS-12Hz-1.7B-Base"]
     # asked for before anything is copied over it, and where an uninstall and a move decide whose it is

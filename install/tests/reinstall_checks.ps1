@@ -596,11 +596,10 @@ try {
         Check 'Protect-InstallFolder: code left there is gone, the lexicon stays' (-not (Test-Path -LiteralPath (Join-Path $chosen 'server\argparse.py')) -and
             -not (Test-Path -LiteralPath (Join-Path $chosen 'version.dll')) -and (Test-Path -LiteralPath (Join-Path $chosen 'server\lexicon.txt')))
         if ($Engine -eq 'ps') {
-            $named = @($lockSaid | Where-Object { $_ -like "moved what is not the kit's*" })
+            $named = @($lockSaid | Where-Object { $_ -like "moved *: it is not the kit's, *" })
             $aside = @('version.dll', 'server\argparse.py' | ForEach-Object { Join-Path (Join-Path $chosen $SetAsideName) $_ })
-            Check "Protect-InstallFolder: sets aside the code that is not the kit's, names it, and only that" ($named.Count -eq 1 -and
-                @($aside | Where-Object { $named[0].Contains($_) -and [IO.File]::ReadAllText($_) -eq 'planted' }).Count -eq 2 -and
-                -not $named[0].Contains('doctor.ps1') -and -not (Test-Path -LiteralPath (Join-Path $chosen 'doctor.ps1'))) ($lockSaid -join '; ')
+            Check "Protect-InstallFolder: sets aside the code that is not the kit's, names it, and only that" ($named.Count -eq 2 -and
+                @($aside | Where-Object { ($named -join '; ').Contains($_) -and [IO.File]::ReadAllText($_) -eq 'planted' }).Count -eq 2 -and -not (Test-Path -LiteralPath (Join-Path $chosen 'doctor.ps1'))) ($lockSaid -join '; ')
         }
         $lockedPaths += @($engineOff, (Join-Path $openEngine 'backend.py'))
     }

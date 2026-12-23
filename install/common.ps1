@@ -1879,14 +1879,17 @@ $KitServerNames = @('kafka_server.py', 'kafkatts', 'requirements.txt', 'requirem
 $KitServerKept = @('lexicon.txt', 'lexicon.default.txt', 'engines')   # in server\ too, and the player's once they change it
 # What a kit brings that a player may put their own in the place of: its Piper voice, the clips Kafka is cloned from, and the voice
 # model (its model.safetensors). Each with its size in bytes, and the SHA-256 of what is small enough to read each time.
-# The same in every kit so far; with a new one, its kit's numbers are added (test_keep_files.py).
+# The same in every kit so far, the text files also with Windows' line ends; those of a new one are added (test_keep_files.py).
 $KitContent = @{
     'piper\en_US-kafka-medium.onnx'         = @('63516050 4e77730294ebd545f26aea4e3c3396c21c763fbd9be97a80492a67e73056e71c')
-    'piper\en_US-kafka-medium.onnx.json'    = @('5944 c62411701a5a8c32cd775f273e111c754d0e52b79581d1db7f9690f84b5eb62b')
+    'piper\en_US-kafka-medium.onnx.json'    = @('5944 c62411701a5a8c32cd775f273e111c754d0e52b79581d1db7f9690f84b5eb62b',
+        '6523 524626a2d85258745039a8154f03f2126bded219e79d1e169ea68c54505ae73b')
     'refs\kafka_ref_clean.wav'              = @('456748 68b3569034f9291df6a9c6d86d3668f53840d5451f54f445de22ca3b30bbd980')
-    'refs\kafka_ref_clean.txt'              = @('113 906560f237f6402d5a8d3e9613af812686d91d1224cc4beefe12fde3f01f1fef')
+    'refs\kafka_ref_clean.txt'              = @('113 906560f237f6402d5a8d3e9613af812686d91d1224cc4beefe12fde3f01f1fef',
+        '114 c9d45b3b97fb2548a76187da08791ae15eb4a51056259186bfe18b69b3f326d2')
     'refs\kafka_ref_short.wav'              = @('228046 0c137762483b3ffa7eb59a3df03c806c284bbd0772707d98222c64c2e057246b')
-    'refs\kafka_ref_short.txt'              = @('61 3f4b9614d6798d46e4559870d731b845cea7923ef98870151120a0c179c9740b')
+    'refs\kafka_ref_short.txt'              = @('61 3f4b9614d6798d46e4559870d731b845cea7923ef98870151120a0c179c9740b',
+        '62 5d022cd5649ed765a6a7cfd12b4ee2ac7ff04c27f1a0736d4b71543f35514ba0')
     'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base' = @('3857413744')
 }
 $ModelNames = '^(?!(models|datasets)--)[\w.-]+--[\w.-]+$'   # as the installer names any model: owner--name
@@ -3124,7 +3127,7 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                     # short, by a move that stopped), keeps the old folder; not a clip or Piper voice of the kit's
                     foreach ($one in @(Get-ChildItem -LiteralPath $item -Force -ErrorAction SilentlyContinue)) {
                         $oneTarget = Join-Path $target $one.Name
-                        if ($WindowsFileNames -contains $one.Name) { continue }
+                        if ($WindowsFileNames -contains $one.Name -or ($rel -eq 'models' -and $one.Name -like '*.copying')) { continue }   # (half a copy)
                         if (Test-Path -LiteralPath $oneTarget) {
                             if ($rel -eq 'models') { Write-Host "  comparing the two copies of $($one.Name)" }
                             elseif (Test-KitContent $src "$rel\$($one.Name)") { continue }
@@ -3166,9 +3169,11 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                 Write-Left "$src stays, because these could not move, or $dst has others by the same name. Copy over what you need; the next install looks again:" $notMoved
             } else {
                 $others = @(Get-OthersInside $src) + @(Get-ExtrasInside $src 'assets')
+                $done = $true
                 if (-not $around -and -not $others.Count) {
                     try { Remove-KitTree $src; Write-Host "  removed what was left of $src" } catch {
-                        Write-Warning "could not remove what is left of $($src): $($_.Exception.Message). Delete it by hand once the install has finished."
+                        $done = $false
+                        Write-Warning "could not remove what is left of $($src): $($_.Exception.Message). Delete it by hand once the install has finished, or let the next one do it."
                     }
                 } else {
                     Remove-KitParts $src
@@ -3179,7 +3184,7 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                         Write-Left "the earlier Koaxia TTS is out of $src. What no kit put there stays:" $left
                     } else { Write-Host "  removed the earlier kit from $src" }
                 }
-                Set-MovedFrom $src $false   # (last: closed before that, the next install finishes it)
+                if ($done) { Set-MovedFrom $src $false }   # (last: closed before that, the next install finishes it)
             }
         } else { Set-MovedFrom $src $false }
         Write-EnginesOldPathNote $src $dst

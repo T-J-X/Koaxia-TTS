@@ -26,6 +26,7 @@ $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
 $substExe = Join-Path $env:SystemRoot 'System32\subst.exe'
 $savedProgramFiles = $env:ProgramFiles
 $hadSettings = Test-Path -LiteralPath $SettingsKey
+$locked = Join-Path $env:SystemDrive "\kafka_keep_locked_$PID"
 $substDrive = ''
 $model = 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base'
 
@@ -166,13 +167,12 @@ try {
     Check "Test-TheirPython: the kit's own is the one its environment was made from" (-not $own -and (Test-TheirPython $write))
     Remove-KitTree $write
     # An uninstall deletes in an earlier folder only while nobody can put another in its place
-    $locked = Join-Path $root 'Locked'
     [void][IO.Directory]::CreateDirectory($locked, (New-AdminOnlyAcl))
     $in = Join-Path $root 'Anybody\Locked'
     New-Item -ItemType Directory -Force -Path (Split-Path $in) | Out-Null
     [void][IO.Directory]::CreateDirectory($in, (New-AdminOnlyAcl))
     Open-Folder (Split-Path $in)
-    Check "Test-FixedPath: Program Files, and a locked folder; not one in a folder that others can rename" ((Test-FixedPath $savedProgramFiles) -and (Test-FixedPath $locked) -and
+    Check "Test-FixedPath: Program Files, and a locked folder right on the drive; not one in a folder that others can rename" ((Test-FixedPath $savedProgramFiles) -and (Test-FixedPath $locked) -and
         (Test-AdminOnlyAcl $in) -and -not (Test-FixedPath $in)) "$(Test-FixedPath $savedProgramFiles) $(Test-FixedPath $locked) $(Test-FixedPath $in)"
     Add-Mine $mixed
     Write-Stub (Join-Path $mixed 'assets\of the game.png') 'the game'
@@ -495,7 +495,7 @@ try {
     foreach ($t in $TaskName, $TrayTaskName) { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue }
     if (-not $hadSettings) { Remove-Item -LiteralPath $SettingsKey -Recurse -Force -ErrorAction SilentlyContinue }
     else { foreach ($name in 'InstallDir', 'MovedFrom', 'StartWithWindows') { Remove-ItemProperty -LiteralPath $SettingsKey -Name $name -ErrorAction SilentlyContinue } }
-    try { Remove-KitTree $root } catch { }
+    foreach ($f in $root, $locked) { try { Remove-KitTree $f } catch { } }
 }
 if ($failed) { Write-Host "$failed keep-files check(s) failed" -ForegroundColor Red; exit 1 }
 Write-Host 'all keep-files checks passed'
