@@ -218,7 +218,7 @@ jobs:
       - name: Lifecycle against a stub server (test build; one app, show and exit events, Quit, the job)
         shell: pwsh
         run: ./app/shell/tests/lifecycle/lifecycle.ps1 -Exe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path
-      - name: The installer's window (--setup) in WebView2 (test build): Setup, declined, a real install with the game running, a stop half way, closed
+      - name: The installer's window (--setup) in WebView2 (test build; Setup, declined, a real install with the game running, a stop half way, closed)
         shell: powershell
         run: ./install/tests/setup_window_checks.ps1 -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -BridgeDll (Resolve-Path 'bridge\dist\kafka_sapi.dll').Path -Python python
       - name: Clean reinstall over a simulated 0.12.2 install, with the exe players get (Windows PowerShell 5.1)
