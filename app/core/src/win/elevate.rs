@@ -16,11 +16,20 @@ use super::OwnedHandle;
 /// Starts `exe` (a full path) with `params` as administrator and does not wait for it to end. It blocks while Windows
 /// asks, for as long as the player takes. `false`: they answered No.
 pub fn start(exe: &Path, params: &str) -> io::Result<bool> {
-    launch(exe, params).map(|started| started.is_some())
+    ask(exe, params).map(|started| started.is_some())
 }
 
 /// [`start`], for a caller that waits for the program: its process. `None`: they answered No.
 pub fn launch(exe: &Path, params: &str) -> io::Result<Option<OwnedHandle>> {
+    match ask(exe, params)? {
+        Some(None) => Err(io::Error::other("Windows did not say what it started")),
+        Some(process) => Ok(process),
+        None => Ok(None),
+    }
+}
+
+/// `None`: they answered No. Windows may start a program and not say which process it is.
+fn ask(exe: &Path, params: &str) -> io::Result<Option<Option<OwnedHandle>>> {
     let file = HSTRING::from(exe.as_os_str());
     let params = HSTRING::from(params);
     // Never the folder of whoever asks, which would then be in use
@@ -46,9 +55,7 @@ pub fn launch(exe: &Path, params: &str) -> io::Result<Option<OwnedHandle>> {
         started
     };
     match started {
-        Ok(()) => OwnedHandle::new(info.hProcess.0)
-            .map(Some)
-            .ok_or_else(|| io::Error::other("Windows did not say what it started")),
+        Ok(()) => Ok(Some(OwnedHandle::new(info.hProcess.0))),
         Err(e) if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => Ok(None),
         Err(e) => Err(io::Error::other(format!("{} ({:#010x})", e.message(), e.code().0))),
     }
