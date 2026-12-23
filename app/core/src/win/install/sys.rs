@@ -279,20 +279,26 @@ pub fn new_beside(path: &Path) -> PathBuf {
     PathBuf::from(new)
 }
 
-/// Writes one of the installer's own files whole: beside its place first, and on the disk, then there. Whatever stops the
-/// installer, or the PC, leaves the old file or the new one, never half of one. For folders that only administrators can change
+/// Has one of the installer's files made whole: `make` makes it beside its place, then it goes there. Whatever stops the
+/// installer leaves the old file or the new one, never half of one. For folders that only administrators can change
 /// ([`write_user_file`] for any other).
-pub fn write_file(path: &Path, text: &[u8]) -> io::Result<()> {
+pub fn make_whole(path: &Path, make: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
     let new = new_beside(path);
     remove_tree(&new)?;
-    let done = std::fs::write(&new, text).and_then(|()| {
-        let _ = flush_file(&new);
-        replace_file(&new, path)
-    });
+    let done = make(&new).and_then(|()| replace_file(&new, path));
     if done.is_err() {
         let _ = std::fs::remove_file(&new);
     }
     done
+}
+
+/// Writes one of the installer's own files whole ([`make_whole`]), and on the disk first: a power cut takes no part of it.
+pub fn write_file(path: &Path, text: &[u8]) -> io::Result<()> {
+    make_whole(path, |new| {
+        std::fs::write(new, text)?;
+        let _ = flush_file(new);
+        Ok(())
+    })
 }
 
 /// `Write-UserFile`: writes a file in a folder a user can write, whole ([`write_file`]), and never through a link. It is made
@@ -690,31 +696,35 @@ pub fn pin_dir(path: &Path) -> io::Result<Held> {
 }
 
 /// Removes a pinned folder and what is in it: emptied while the pin keeps it in place, then the folder itself (a link
-/// put there in the last moment goes as a link). Something in use does not keep the rest; the first such is the error. The
-/// `marks`, which tell what the folder is, go when nothing else is left: until then the next run still knows it.
-pub fn remove_pinned(path: &Path, pin: Held, marks: &[&str]) -> io::Result<()> {
-    let mut stays = None;
-    let mut last = Vec::new();
-    for entry in std::fs::read_dir(path)? {
-        let gone = entry.and_then(|entry| {
-            if marks.iter().any(|mark| entry.file_name().eq_ignore_ascii_case(mark)) {
-                last.push(entry.path());
-                return Ok(());
-            }
-            remove_tree(&entry.path())
-        });
-        if let Err(e) = gone {
-            stays.get_or_insert(e);
-        }
-    }
-    if let Some(e) = stays {
-        return Err(e);
-    }
-    for mark in last {
-        remove_tree(&mark)?;
-    }
+/// put there in the last moment goes as a link).
+pub fn remove_pinned(path: &Path, pin: Held, last: &[&str]) -> io::Result<()> {
+    empty(path, last, remove_tree)?;
     drop(pin);
     remove_user_file(path).map(|_| ())
+}
+
+/// [`remove_user_tree`], what is named in `last` at the end.
+pub fn remove_user_tree_in_order(path: &Path, last: &[&str]) -> io::Result<()> {
+    if !is_link(path) && path.is_dir() {
+        empty(path, last, remove_user_tree)?;
+    }
+    remove_user_tree(path)
+}
+
+/// Empties a folder. Something in use does not keep the rest; the first such is the error. What is named in `last`, right in the
+/// folder, tells what the folder is: it goes when nothing else is left, so until then the next run still knows it.
+fn empty(path: &Path, last: &[&str], remove: fn(&Path) -> io::Result<()>) -> io::Result<()> {
+    let entries = std::fs::read_dir(path)?.collect::<io::Result<Vec<_>>>()?;
+    let is_last = |entry: &std::fs::DirEntry| last.iter().any(|name| entry.file_name().eq_ignore_ascii_case(name));
+    let (last, first): (Vec<_>, Vec<_>) = entries.into_iter().partition(is_last);
+    for part in [first, last] {
+        let mut stays = Ok(());
+        for entry in part {
+            stays = stays.and(remove(&entry.path()));
+        }
+        stays?;
+    }
+    Ok(())
 }
 
 /// Everything written to the disk `path` is on so far is on it, no longer only in Windows' memory: a power cut takes none
@@ -727,6 +737,14 @@ pub fn flush_disk(path: &Path) -> io::Result<()> {
         .write(true)
         .open(volume)?
         .sync_all()
+}
+
+/// What was written into a key of HKLM so far is on the disk ([`flush_disk`]).
+pub fn flush_key(path: &str) {
+    if let Ok(key) = open(HKLM, path, KEY_ALL_ACCESS) {
+        // SAFETY: the key is open.
+        let _ = unsafe { windows::Win32::System::Registry::RegFlushKey(key.0) };
+    }
 }
 
 /// One file just written is on the disk ([`flush_disk`]).
@@ -847,22 +865,22 @@ pub fn copy_tree_files(from: &Path, to: &Path) -> io::Result<u64> {
 /// on the way to the source may be a link (a junction in the kit's folder would let the elevated copy read another
 /// account's file into the install folder).
 pub fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
+    copy_file_after(from, to, || Ok(()))
+}
+
+/// [`copy_file`], which puts the copy in its place only `after` something else, once it is whole.
+pub fn copy_file_after(from: &Path, to: &Path, after: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
     if !no_link_on_way(from) {
         return Err(io::Error::other(format!(
             "{} is, or is reached through, a link: not copied",
             from.display()
         )));
     }
-    let part = new_beside(to);
-    remove_tree(&part)?;
-    let done = std::fs::copy(from, &part).and_then(|_| {
-        clear_readonly(&part);
-        replace_file(&part, to)
-    });
-    if done.is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
-    done
+    make_whole(to, |new| {
+        std::fs::copy(from, new)?;
+        clear_readonly(new);
+        after()
+    })
 }
 
 /// Gives a file another's name, in its place (a read-only one too).
@@ -1478,7 +1496,7 @@ pub fn real_path_to_be(path: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// A fresh folder for one test, by its long name (CI's `%TEMP%` has a short one in it).
@@ -1496,7 +1514,7 @@ mod tests {
     }
 
     /// A junction at `link` to `target`; false only under Wine.
-    fn junction(link: &Path, target: &Path) -> bool {
+    pub fn junction(link: &Path, target: &Path) -> bool {
         let made = std::process::Command::new("cmd.exe")
             .args(["/d", "/c", "mklink", "/J"])
             .arg(link)

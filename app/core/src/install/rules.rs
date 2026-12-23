@@ -3,6 +3,7 @@
 //! the facts and does what these say.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use super::names::{DEFAULT_VOICE_NAME, VENV_PINS};
 use super::ours;
@@ -357,10 +358,11 @@ pub fn under_dir<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
     (rest.is_empty() || rest.starts_with('\\')).then_some(rest)
 }
 
-/// Whether `path` is in the new folder already. That may be inside the old one, where a player chose it: then everything in it
-/// is in the old one too, and must not move with it once more.
+/// Whether `path` is in the new folder already, where that is the old one's name with more behind it: a folder inside the old
+/// one, where a player chose it, or `Koaxia TTS` beside `Koaxia`. Then it must not move once more.
 fn there_already(path: &str, old_dir: &str, new_dir: &str) -> bool {
-    under_dir(new_dir, old_dir).is_some_and(|rest| !rest.is_empty()) && under_dir(path, new_dir).is_some()
+    strip_prefix_ci(new_dir.trim_end_matches('\\'), old_dir.trim_end_matches('\\')).is_some_and(|more| !more.is_empty())
+        && under_dir(path, new_dir).is_some()
 }
 
 /// Where a path in the old folder is once that has moved to the new one. `None` for any other path.
@@ -378,12 +380,10 @@ pub fn rewrite_venv_cfg(cfg: &str, old_dir: &str, new_dir: &str) -> Option<Strin
     let new = new_dir.trim_end_matches('\\');
     // Each place the old folder starts a path: at the value's start or after a space, then a backslash, a space or the
     // end (never C:\KafkaTTS2 for C:\KafkaTTS), and not where it is the new folder's already
-    let starts_a_path = |v: &str, dir: &str| {
-        let rest = strip_prefix_ci(v, dir);
-        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('\\') || rest.starts_with(' '))
+    let to_change = |v: &str| {
+        let rest = strip_prefix_ci(v, old);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(['\\', ' '])) && !there_already(v, old, new)
     };
-    let new_inside = under_dir(new, old).is_some_and(|rest| !rest.is_empty());
-    let to_change = |v: &str| starts_a_path(v, old) && !(new_inside && starts_a_path(v, new));
     let replace_all = |v: &str| -> String {
         let mut out = String::with_capacity(v.len());
         let mut i = 0;
@@ -949,6 +949,21 @@ pub fn sha256_from_text(text: &str) -> Option<String> {
 /// Bytes as upper-case hex.
 pub fn hex_upper(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02X}")).collect()
+}
+
+/// A file's SHA-256, upper case.
+pub fn file_sha256(path: &Path) -> std::io::Result<String> {
+    use sha2::{Digest as _, Sha256};
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path)?;
+    let mut sum = Sha256::new();
+    let mut part = vec![0u8; 1 << 20];
+    loop {
+        match file.read(&mut part)? {
+            0 => return Ok(hex_upper(&sum.finalize())),
+            n => sum.update(&part[..n]),
+        }
+    }
 }
 
 /// A `<name>-<version>.dist-info` folder name as (name, version): the name lower case with `_` read as `-` (as the
@@ -1620,6 +1635,18 @@ mod move_tests {
         assert_eq!(rewrite_venv_cfg(&cfg(new), old, new), None);
         let half = format!("command = {new}\\python\\python.exe -m venv {old}\\venv\n");
         assert_eq!(rewrite_venv_cfg(&half, old, new), None, "it starts with the new one");
+        let beside = |dir: &str| format!("home = {dir}\\Koaxia TTS 2\\python\r\n");
+        assert_eq!(
+            rewrite_venv_cfg(&beside(old), old, new),
+            Some(beside(new)),
+            "only starts like it"
+        );
+        // A name that goes on where the old one ends, after a space too
+        let (short, long) = (r"D:\Koaxia", r"D:\Koaxia TTS");
+        assert_eq!(rewrite_venv_cfg(&cfg(short), short, long), Some(cfg(long)));
+        assert_eq!(rewrite_venv_cfg(&cfg(long), short, long), None);
+        assert_eq!(rewrite_venv_cfg(&cfg(long), long, short), Some(cfg(short)));
+        assert_eq!(moved_path(r"D:\Koaxia TTS\a.dll", short, long), None);
         // Out of a folder into the one around it: everything in the old one moves
         assert_eq!(rewrite_venv_cfg(&cfg(new), new, old), Some(cfg(old)));
         assert_eq!(

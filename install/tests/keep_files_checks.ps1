@@ -271,17 +271,19 @@ try {
     Write-Stub (Join-Path $open 'My Tool.exe') 'a second one'
     $weights = Join-Path $root 'Anybody\weights.bin'
     $linked = 'models\Linked--Voice\model.safetensors'
-    if ($Engine -eq 'rust') {   # (the script leaves such a file where it is)
+    if ($Engine -eq 'rust') {   # (the script leaves a file with a second name where it is, and deletes one named venv)
         Write-Stub $weights 'my other voice'
-        New-Item -ItemType Directory -Force -Path (Split-Path (Join-Path $open $linked)) | Out-Null
+        Write-Stub (Join-Path (Split-Path (Join-Path $open $linked)) 'config.json') 'its settings'
         New-Item -ItemType HardLink -Path (Join-Path $open $linked) -Target $weights | Out-Null
+        Write-Stub (Join-Path $open 'venv') 'a file of mine'
     }
     Check "a folder that was opened again is locked again, its 'set aside' folder with it" ((Get-InstallFolderProblem $open) -eq '') (Get-InstallFolderProblem $open)
     [void](Protect-InstallFolder $open 6>$null 3>$null)
     Check 'Protect-InstallFolder: a second one by the same name replaces neither' ((Get-Text (Join-Path $aside 'My Tool.exe')) -eq 'my own My Tool.exe' -and (Get-Text (Join-Path $aside 'My Tool.exe (2)')) -eq 'a second one')
     if ($Engine -eq 'rust') {
-        Check "Protect-InstallFolder: a voice's file with a second name elsewhere (a hard link) is set aside, not deleted" ((Get-Text (Join-Path $aside $linked)) -eq 'my other voice' -and (Get-Text $weights) -eq 'my other voice' -and
-            -not (Test-Path -LiteralPath (Split-Path (Join-Path $open $linked))) -and (Get-MovedAsideNote $open) -match 'model') (Get-MovedAsideNote $open)
+        Check "Protect-InstallFolder: a voice whose file has a second name elsewhere (a hard link) is set aside whole, not deleted" ((Get-Text (Join-Path $aside $linked)) -eq 'my other voice' -and (Get-Text $weights) -eq 'my other voice' -and
+            (Get-Text (Join-Path (Split-Path (Join-Path $aside $linked)) 'config.json')) -eq 'its settings' -and -not (Test-Path -LiteralPath (Split-Path (Join-Path $open $linked))) -and (Get-MovedAsideNote $open) -match 'model') (Get-MovedAsideNote $open)
+        Check "Protect-InstallFolder: a file by the name of a folder of the kit's too" ((Get-Text (Join-Path $aside 'venv')) -eq 'a file of mine')
     }
 
     # ---- An update into a folder that exists: links between the two ---------------------------------------------------
@@ -377,6 +379,17 @@ try {
         Invoke-Move $old $new
         Check 'a Python environment whose Python is in use stays with it, and the next install moves both' ($stayed -and (Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and
             (Test-Path -LiteralPath (Join-Path $new 'python\python.exe')) -and -not (Test-Path -LiteralPath $old)) "stayed: $stayed; $said"
+        # models\ of the old folder is a link to a bigger drive, and the new one has its own by now
+        New-Kit $old
+        Remove-KitTree (Join-Path $old 'models')
+        Write-Stub (Join-Path $far 'voices\My--Voice\model.safetensors') 'my voice'
+        New-Junction (Join-Path $old 'models') (Join-Path $far 'voices')
+        Reset-Known $new
+        Invoke-Move $old $new
+        Check 'an old folder whose models\ is a link to another place stays, and is named: nothing else leads there' ((Test-LinkPath (Join-Path $old 'models')) -and @(Get-MovedFrom) -contains $old -and
+            "$said`n".Contains("`n    $old\models`n")) $said
+        [IO.Directory]::Delete((Join-Path $old 'models'), $false)
+        Remove-KitTree $old
     }
     Remove-KitTree $new
 
@@ -390,14 +403,13 @@ try {
     Reset-Known $inside
     Check 'also when an earlier kit made that one (0.13.4 and 0.13.5 did)' (@(Get-EarlierKitFolders $inside) -contains $chosen)
     Reset-Known $chosen
+    if ($Engine -eq 'rust') { Write-Stub (Join-Path $inside 'kit-version.txt') 'unfinished' }   # (a run that stopped made it; the script then leaves the clips behind)
     Invoke-Move $chosen $inside
     Check 'a new folder inside the old install: everything moves in, and only the new one is left' ((Get-Text (Join-Path $inside 'models\My--Voice\model.safetensors')) -eq 'my voice' -and
-        (Get-Text (Join-Path $inside "$model\model.safetensors")) -like "the kit's*" -and (Test-Path -LiteralPath (Join-Path $inside 'server\engines\mine\engine.json')) -and
+        (Get-Text (Join-Path $inside "$model\model.safetensors")) -like "the kit's*" -and (Get-Text (Join-Path $inside 'refs\mine.wav')) -eq 'my clip' -and (Test-Path -LiteralPath (Join-Path $inside 'server\engines\mine\engine.json')) -and
         (@(Get-ChildItem -LiteralPath $chosen -Force | ForEach-Object { $_.Name }) -join '|') -eq 'Koaxia TTS') (@(Get-ChildItem -LiteralPath $chosen -Force | ForEach-Object { $_.Name }) -join '|')
-    if ($Engine -eq 'rust') {   # (the script's names the new folder twice in there: Update-MovedVenv)
-        $home_ = Get-VenvHome (Join-Path $inside 'venv')
-        Check 'and its Python environment finds its Python there' ($home_ -ieq (Join-Path $inside 'python') -and (Test-Path -LiteralPath (Join-Path $home_ 'python.exe'))) $home_
-    }
+    $home_ = Get-VenvHome (Join-Path $inside 'venv')
+    Check 'and its Python environment finds its Python there' ($home_ -ieq (Join-Path $inside 'python') -and (Test-Path -LiteralPath (Join-Path $home_ 'python.exe'))) $home_
     Remove-KitTree $chosen
     Remove-KitTree $mixed
     # (it has models and a Piper of its own, in folders that have the names of the kit's)
@@ -619,7 +631,7 @@ try {
         Write-Stub (Join-Path $mixed 'server\LEXICON.TXT') "raid=rayd`nmine=myne`n"
         Write-Stub (Join-Path $old 'refs\mine.wav') 'my clip'
         Reset-Known $mixed
-        Set-MovedFrom $old $true
+        foreach ($folder in $old, $gone) { Set-MovedFrom $folder $true }
         $r = Invoke-RustExe @('--uninstall', '--yes')
         $said = $r.Lines -join "`n"
         $left = @(foreach ($folder in $mixed, $old) { Get-ChildItem -LiteralPath $folder -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($pf.Length + 1) } }) | Sort-Object
@@ -629,13 +641,13 @@ try {
         Check "uninstall takes only the kit's own out of both, and names what stays" ($r.Code -eq 0 -and ($left -join '|') -eq ($expected -join '|') -and
             $said -match "Mixed Game stays, because this in it is, or may be, yours or another program's" -and $said -match "`n    Game\.exe" -and
             $said -match 'KafkaTTS stays, because this in it may be yours' -and $said -match "`n    refs\\mine\.wav") "exit $($r.Code): $($left -join '|') $said $($r.Error)"
-        Check 'and leaves no settings behind' (-not (Test-Path -LiteralPath $SettingsKey))
+        Check 'and leaves no settings behind, but says where another one is, on a drive that is not there' (-not (Test-Path -LiteralPath $SettingsKey) -and $said.Contains($gone)) $said
         foreach ($folder in $new, $chosen) { if (Test-Path -LiteralPath $folder) { Remove-KitTree $folder }; New-Kit $folder }
         Reset-Known $new
         Set-MovedFrom $chosen $true
         $held = [IO.File]::Open((Join-Path $chosen 'venv\Scripts\python.exe'), 'Open', 'Read', 'None')
         try { $r = Invoke-RustExe @('--uninstall', '--yes') } finally { $held.Dispose() }
-        Check 'with a file in use in an earlier one the next install looks into that again, and does not go there' ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $new) -and (Test-KitFolder $chosen) -and
+        Check 'with a file in use in an earlier one the next install looks into that again, and does not go there' ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $new) -and (Test-KitFolder $chosen) -and (Get-Text (Join-Path $chosen 'kit-version.txt')) -like 'unfinished*' -and
             -not (Get-RegValue $SettingsKey 'InstallDir') -and @(Get-EarlierKitFolders $new) -contains $chosen) "exit $($r.Code): $($r.Lines -join "`n") [$(Get-RegValue $SettingsKey 'InstallDir')] [$(@(Get-MovedFrom) -join '|')]"
     }
 } finally {
