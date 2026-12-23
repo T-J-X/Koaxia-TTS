@@ -1907,12 +1907,12 @@ mod tests {
         an_install(&old);
         std::fs::create_dir(&new).unwrap();
         let junction = |link: PathBuf, to: PathBuf| {
-            std::process::Command::new("cmd.exe")
+            let made = std::process::Command::new("cmd.exe")
                 .args(["/d", "/c", "mklink", "/J"])
-                .arg(link)
+                .arg(&link)
                 .arg(to)
-                .output()
-                .is_ok_and(|o| o.status.success())
+                .output();
+            made.is_ok_and(|o| o.status.success()) && sys::is_link(&link)
         };
         if !junction(new.join("models"), old.join("models")) {
             return; // (only Wine cannot make one: sys::tests)
