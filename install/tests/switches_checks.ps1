@@ -3,7 +3,7 @@
   All three Rust switches on, as a player has them who sets ServerEngine = rust, Transport = pipe and InstallerEngine =
   rust under HKCU\SOFTWARE\KafkaTTS. The kit players have now (a published one, by its own install.ps1) is updated to
   this kit, and that to a later one from the app's own button. After each the app opens, and a line goes from another
-  program through the bridge DLL the kit ships, over \\.\pipe\KafkaTTS, to the server in the exe. Quit leaves nothing
+  program through the bridge DLL the kit ships, over this user's named pipe, to the server in the exe. Quit leaves nothing
   running, and the uninstall nothing behind. Windows PowerShell 5.1, administrator rights, a CI runner only (it installs
   into the real Program Files, and refuses to run where the kit is installed).
 
@@ -84,8 +84,10 @@ function Get-Status([string]$Method, [string]$Route) {
     try { return [int](Invoke-WebRequest -Uri "http://127.0.0.1:$port$Route" -Method $Method -UseBasicParsing -TimeoutSec 5 @more).StatusCode }
     catch [Net.WebException] { if ($_.Exception.Response) { return [int]$_.Exception.Response.StatusCode }; return 0 }
 }
-# Listed, not opened: opening it would connect to the server
-function Test-Pipe { return @([IO.Directory]::GetFiles('\\.\pipe\', 'KafkaTTS*') | Where-Object { $_ -eq '\\.\pipe\KafkaTTS' }).Count -gt 0 }
+# The TTS server's pipes there are: listed, not opened, which would connect to a server. Each account has its own (the app's
+# launch::pipe_name); Alpha 0.13.4's had one name for everybody
+$myPipe = "\\.\pipe\KafkaTTS-$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)"
+function Get-Pipes { return @([IO.Directory]::GetFiles('\\.\pipe\', 'KafkaTTS*')) }
 # A script of the install's in a Windows PowerShell of its own: its exit code and what it printed
 function Invoke-Script([string]$Name, [string[]]$Arguments) {
     $said = Invoke-Native { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $home1 $Name) @Arguments }
@@ -116,7 +118,7 @@ function Test-Running([string]$When, [datetime]$Since) {
     Check "${When}: the app runs, its server is the exe's own, and is ready" $up "$(Format-Processes (Get-Ours)); health $(Get-Health | ConvertTo-Json -Compress -Depth 4)"
     $old = @(@(Get-App) + @(Get-Server) | Where-Object { "$($_.ExecutablePath)" -ne $appExe -or $_.CreationDate -lt $Since })
     Check "${When}: both from the installed exe, started after it" ($old.Count -eq 0) (Format-Processes $old)
-    Check "${When}: the pipe is served" (Test-Pipe)
+    Check "${When}: this user's pipe is served, and no other" ((@(Get-Pipes) -join '|') -eq $myPipe) (@(Get-Pipes) -join ', ')
     $got = @((Get-Status 'GET' '/health'), (Get-Status 'GET' '/models'), (Get-Status 'POST' '/speak'))
     Check "${When}: the port answers GET /health and nothing else" (($got -join ',') -eq '200,403,403') ($got -join ',')
 }
@@ -227,7 +229,7 @@ try {
     [void](Stop-VoiceStudio)
     Stop-KafkaServer
     Start-ScheduledTask -TaskName $TrayTaskName
-    Check "$Published opened again runs the server in its exe, with the pipe" (Wait-Until { @(Get-App).Count -eq 1 -and @(Get-Server).Count -eq 1 -and (Test-Ready) -and (Test-Pipe) } 120) (Format-Processes (Get-Ours))
+    Check "$Published opened again runs the server in its exe, with the pipe" (Wait-Until { @(Get-App).Count -eq 1 -and @(Get-Server).Count -eq 1 -and (Test-Ready) -and @(Get-Pipes).Count -eq 1 } 120) (Format-Processes (Get-Ours))
     # As that kit's own updater starts the next kit's installer
     $kit = Join-Path $root 'next\KafkaTTS_update'
     New-Code $kit 'v0.99.0' -RealServer
@@ -271,7 +273,7 @@ try {
     Open-App
     [void](Invoke-App 'quit_app' '{ confirmed: true }')
     Check 'Quit leaves nothing running' (Wait-Until { @(Get-Ours).Count -eq 0 } 30) (Format-Processes (Get-Ours))
-    Check 'the pipe and the port are gone' (-not (Test-Pipe) -and (Get-Status 'GET' '/health') -eq 0)
+    Check 'the pipe and the port are gone' (@(Get-Pipes).Count -eq 0 -and (Get-Status 'GET' '/health') -eq 0)
     $r = Invoke-Script 'test-voice.ps1' @('-NoPlay', '-Text', 'After Quit.')
     Start-Sleep -Seconds 10   # (what a line starts is up by then)
     Check 'a line after it starts nothing' ($r.Code -ne 0 -and @(Get-Ours).Count -eq 0) "exit $($r.Code); $(Format-Processes (Get-Ours))"
@@ -292,7 +294,7 @@ try {
              $SettingsKey, "HKLM:\SOFTWARE\Classes\CLSID\$Clsid", "$VoicesTokens\$(Get-TokenKeyName -VoiceName $voice)") { if (Test-Path -LiteralPath $path) { $left += $path } }
     $left += @(Get-ScheduledTask -TaskName 'KafkaTTS*' -ErrorAction SilentlyContinue | ForEach-Object { "task $($_.TaskName)" })
     $left += @(Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\TrustedPublisher | Where-Object { $_.Subject -eq $CertSubject } | ForEach-Object { "certificate $($_.Thumbprint)" })
-    if (Test-Pipe) { $left += 'the pipe' }
+    if (@(Get-Pipes).Count) { $left += 'the pipe' }
     Check 'nothing is left: files, shortcuts, tasks, registry, voice, certificate, pipe' ($left.Count -eq 0) ($left -join ', ')
 } catch {
     Write-Host "FAIL  stopped: $_" -ForegroundColor Red
