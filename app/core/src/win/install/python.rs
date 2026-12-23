@@ -31,7 +31,15 @@ use crate::win::CREATE_NO_WINDOW;
 /// root certificates in the player's own settings, which a program of theirs can point at itself: pip would take both
 /// (`NO_PROXY`, and its own list of certificates). The working folder is `System32`, never the kit's folder (Python puts
 /// its working folder first on `sys.path`). A finding of the R3 security review.
+///
+/// A Python gets the name of a shell that does not exist: its `platform` module (pip and PyTorch use it) asks one for
+/// Windows' version, and `cmd` would first run what the player's registry tells it to (`AutoRun`), as administrator.
+/// Without one `platform` asks Windows itself. The setups may need the real one.
 pub fn hardened(exe: &Path) -> Command {
+    let python = exe
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with("python"));
+    let shell = if python { "no-shell.exe" } else { "cmd.exe" };
     let windows = sys::windows_dir();
     let sys32 = format!(r"{windows}\System32");
     // Without its folder a program finds none and fails: never one that others can write
@@ -47,7 +55,7 @@ pub fn hardened(exe: &Path) -> Command {
         .env("SystemDrive", folder::path_root(&windows).trim_end_matches('\\'))
         .env("PATH", format!(r"{sys32};{windows};{sys32}\Wbem"))
         .env("PATHEXT", ".COM;.EXE;.BAT;.CMD")
-        .env("ComSpec", format!(r"{sys32}\cmd.exe"))
+        .env("ComSpec", format!(r"{sys32}\{shell}"))
         .env("TEMP", &tmp)
         .env("TMP", &tmp)
         .env("PIP_CONFIG_FILE", "nul")
@@ -253,7 +261,7 @@ pub fn make_venv(python: &Path, venv: &Path) -> io::Result<()> {
 /// (`run::set_aside`): pip's builds and Hugging Face's cache can leave gigabytes there.
 pub fn clear_temp() {
     let base = kit_data();
-    if !sys::admin_only_acl(&base) {
+    if !sys::admin_data_folder(&base) {
         return;
     }
     for entry in std::fs::read_dir(&base).into_iter().flatten().flatten() {
@@ -271,7 +279,7 @@ pub fn clear_temp() {
 /// Whether only administrators (and SYSTEM, TrustedInstaller) could change the interpreter: the file, its folder and
 /// the folders Python loads code from (`Lib`, `Lib\site-packages`, `DLLs`) let no one else add or change anything,
 /// and no folder above can be renamed by anyone else. `held`: the install folder, which the installer holds where it is
-/// while it runs anything in it (`sys::pin_dir`): what is above that one does not matter then.
+/// while it runs anything in it (`sys::pin_dir`): what is above that one does not matter then, only that it is locked.
 pub fn trusted_interpreter(exe: &Path, held: Option<&Path>) -> bool {
     use sys::only_admins_change as locked;
     let Some(dir) = exe.parent() else { return false };
@@ -292,7 +300,7 @@ pub fn trusted_interpreter(exe: &Path, held: Option<&Path>) -> bool {
             .iter()
             .filter(|d| d.is_dir())
             .all(|d| locked(d) && sys::no_link_on_way(d))
-        && (held.is_some_and(|h| folder::is_within(&root.display().to_string(), &h.display().to_string()))
+        && (held.is_some_and(|h| folder::is_within(&root.display().to_string(), &h.display().to_string()) && locked(h))
             || sys::open_parent(&root.display().to_string()).is_none())
 }
 
@@ -528,20 +536,11 @@ pub fn download_signed(url: &str, name: &str, publisher: &str) -> io::Result<Pat
 /// Stops unless `file` is signed by `publisher`, with a certificate this PC trusts for everyone (`Get-PublisherProblem`).
 fn check_publisher(file: &Path, publisher: &str) -> io::Result<()> {
     let (trust, signer) = crate::win::checks::publisher(file);
-    let why = match signer {
-        Some(s) if trust.valid() && s.organization == publisher => {
-            if s.trusted_by_the_pc {
-                return Ok(());
-            }
-            "with a certificate only this Windows account trusts".to_string()
-        }
-        Some(s) if trust.valid() => format!("by {}", s.organization),
-        _ => trust.status().0.to_string(),
-    };
-    Err(io::Error::other(format!(
-        "{} is not signed by {publisher} ({why})",
-        file.display()
-    )))
+    let signer = signer.as_ref().map(|s| (s.organization.as_str(), s.trusted_by_the_pc));
+    match rules::publisher_problem(trust.valid().then_some(signer).flatten(), trust.status().0, publisher) {
+        Some(why) => Err(io::Error::other(format!("{} {why}", file.display()))),
+        None => Ok(()),
+    }
 }
 
 /// Runs a checked setup while holding it open against writes (what runs is what was checked); its exit code.
@@ -620,5 +619,28 @@ pub fn install_vc_runtime(kit: &Path) -> bool {
             );
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `cmd` runs what `HKCU\Software\Microsoft\Command Processor` tells it to, and a Python's `platform` module starts one.
+    #[test]
+    fn no_python_finds_a_shell() {
+        let shell = |exe: &str| {
+            let program = hardened(Path::new(exe));
+            let found = program.get_envs().find(|(name, _)| *name == "ComSpec");
+            PathBuf::from(found.and_then(|(_, value)| value).unwrap())
+        };
+        for python in [
+            r"C:\K\python\python.exe",
+            r"C:\K\venv\Scripts\pythonw.exe",
+            r"C:\K\Python.EXE",
+        ] {
+            assert!(shell(python).is_absolute() && !shell(python).exists(), "{python}");
+        }
+        assert!(shell(r"C:\K\vc_redist.x64.exe").ends_with("cmd.exe"));
     }
 }

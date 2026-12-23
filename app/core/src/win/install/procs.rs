@@ -56,30 +56,7 @@ fn is_powershell(name: &str) -> bool {
 /// process holds, turned off). Without it an installer that another account's password started can neither read what the
 /// player's app and server are, nor end them. PowerShell turns it on for itself.
 pub fn may_end_any_program() {
-    use windows::Win32::Foundation::{CloseHandle, HANDLE};
-    use windows::Win32::Security::{
-        AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_DEBUG_NAME, SE_PRIVILEGE_ENABLED,
-        TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
-    };
-    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-    // SAFETY: this process's own token, closed below; the structure outlives the call. Refused, nothing changes.
-    unsafe {
-        let mut token = HANDLE::default();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut token).is_err() {
-            return;
-        }
-        let mut on = TOKEN_PRIVILEGES {
-            PrivilegeCount: 1,
-            Privileges: [LUID_AND_ATTRIBUTES {
-                Attributes: SE_PRIVILEGE_ENABLED,
-                ..Default::default()
-            }],
-        };
-        if LookupPrivilegeValueW(None, SE_DEBUG_NAME, &mut on.Privileges[0].Luid).is_ok() {
-            let _ = AdjustTokenPrivileges(token, false, Some(&on), 0, None, None);
-        }
-        let _ = CloseHandle(token);
-    }
+    super::sys::privilege(windows::Win32::Security::SE_DEBUG_NAME, true);
 }
 
 /// This exe's other processes, by its program's name, old or new, that are there for `what`.

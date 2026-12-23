@@ -136,8 +136,7 @@ pub fn clear_user_files(data_dir: &Path) {
 pub fn app_log_end(user: &str, lines: usize) -> Vec<String> {
     profile_dir(user)
         .map(|p| crate::paths::app_log(&p.join(r"AppData\Local\KafkaTTS")))
-        .filter(|log| sys::no_link_on_way(log))
-        .and_then(|log| std::fs::read(log).ok())
+        .and_then(|log| sys::read_user_file(&log, 64 * 1024))
         .map(|raw| rules::last_lines(&String::from_utf8_lossy(&raw), lines))
         .unwrap_or_default()
 }
@@ -241,14 +240,16 @@ pub fn new_app_shortcut(install_dir: &Path, exe: &Path) -> io::Result<PathBuf> {
 // ---- Tasks ---------------------------------------------------------------------------------------
 
 /// `Remove-KitTasks`: the kit's two tasks by name, whatever their triggers and actions: stopped, then removed.
-/// Returns the folders their actions ran from.
+/// Returns the folders of this PC their actions ran from (any account can make a task by that name, with a folder on
+/// another PC in it, where this administrator would then sign in).
 pub fn remove_kit_tasks(note: &str) -> Vec<String> {
     let mut from = Vec::new();
     for name in [SERVER_TASK, TRAY_TASK, VOICE_TEST_TASK] {
         let Some(xml) = com::task_xml(name) else { continue };
         for d in com::xml_values(&xml, "WorkingDirectory") {
             let d = d.trim_matches('"').to_string();
-            if !d.is_empty() && !from.iter().any(|f: &String| folder::same_dir(f, &d)) {
+            let on_this_pc = folder::path_root(&d).ends_with(r":\");
+            if on_this_pc && !from.iter().any(|f: &String| folder::same_dir(f, &d)) {
                 from.push(d);
             }
         }
@@ -383,7 +384,11 @@ pub fn registered_dir() -> Option<String> {
 /// The facts `Get-InstallFolderProblem` decides from.
 pub fn folder_facts(full: &str) -> FolderFacts {
     let p = Path::new(full);
-    let in_pf = in_program_files(full);
+    // The nearest folder there is, when it is still to be made
+    let there = std::iter::once(full.to_string())
+        .chain(folder::ancestors(full))
+        .find(|d| Path::new(d).exists());
+    let in_pf = in_program_files(full) && there.is_some_and(|d| sys::only_admins_change(Path::new(&d)));
     let exists = p.is_dir();
     let mut f = FolderFacts {
         link_on_way: !sys::no_link_on_way(p),
@@ -442,8 +447,9 @@ fn lock_unfinished(full: &str) -> bool {
 /// ([`sys::pin_dir`]) while the returned value lives: nobody can put another in its place, nor rename a folder above it,
 /// so what the checks said about it stays true while the installer works in it. When it had to be changed, anyone could
 /// have changed what is in it: its `venv\` and `python\` go (the PowerShell kept `python\`, a deferred item of the
-/// 0.13.1 review), links in it go as links, code goes whatever its name ([`remove_open_code`]), and engines added by hand
-/// are turned off. Nothing else in it is deleted before this has run.
+/// 0.13.1 review), links in it go as links ([`sys::lock_tree`]), code goes whatever its name ([`remove_open_code`]), and
+/// engines added by hand are turned off. Nothing else in it is deleted before this has run. An error leaves the
+/// [`locking`] value: the next run starts again.
 pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::Held>)> {
     let refuse = || match install_folder_problem(full) {
         Some(problem) => Err(io::Error::other(format!("{full} {problem}"))),
@@ -475,37 +481,24 @@ pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::
         return Ok((what, Some(pin)));
     }
     crate::win::settings::write_dword(sys::HKLM, SETTINGS_KEY, &locking(full), 1)?;
-    sys::set_admin_only(p)?;
-    if kit_folder(p) {
-        mark_unfinished(p)?; // its Python goes now
-    }
+    let _all = sys::EveryFile::open();
+    sys::lock_folder(p)?;
+    // Its Python goes now: no whole kit any more. And with a file in it that nobody else can delete, it stays a folder: an
+    // empty one can be turned into a link by who has it open from before
+    mark_unfinished(p)?;
+    sys::is_in_place(&p.join("kit-version.txt"))?;
     for d in ["venv", "python"] {
         let sub = p.join(d);
         if sub.exists() {
             sys::remove_tree(&sub)?;
         }
     }
-    // A link in it goes as a link: before icacls, which could follow one and change what it points at, and again after,
-    // when nobody else can make one any more
-    let unlink = || {
-        for link in sys::links_inside(p, &[]) {
-            let l = Path::new(&link);
-            if sys::is_link(l) {
-                console::warn(&format!(
-                    "removing {link}: a link made while anyone could change the folder"
-                ));
-                let _ = sys::remove_tree(l);
-            }
-        }
-    };
-    unlink();
-    // What is in it already: owned by administrators, then the folder's permissions
-    let icacls = sys::system32("icacls.exe");
-    let _ = python::capture(&icacls, &[full, "/setowner", "*S-1-5-32-544", "/T", "/C", "/L", "/Q"]);
-    if std::fs::read_dir(p).is_ok_and(|mut d| d.next().is_some()) {
-        let _ = python::capture(&icacls, &[&format!(r"{full}\*"), "/reset", "/T", "/C", "/L", "/Q"]);
-    }
-    unlink();
+    sys::lock_tree(p, &mut |link| {
+        console::warn(&format!(
+            "removed {}: a link made while anyone could change the folder",
+            link.display()
+        ));
+    })?;
     remove_open_code(p)?;
     turn_off_engines(p)?; // last, when nobody else can turn one on again
     sys::delete_value(sys::HKLM, SETTINGS_KEY, &locking(full))?;
@@ -530,7 +523,10 @@ fn remove_open_code(p: &Path) -> io::Result<()> {
     let server = p.join("server");
     let beside_server = entries(&server).filter(|e| !folder::kept_in_server(&e.file_name().to_string_lossy()));
     for found in beside_app.chain(beside_server) {
-        sys::remove_tree(&found.path())?;
+        sys::remove_user_tree(&found.path())?;
+    }
+    if std::fs::read_dir(&server).is_ok_and(|mut d| d.next().is_none()) {
+        sys::remove_user_file(&server)?; // (made again with the kit's: see sys::lock_tree)
     }
     Ok(())
 }
@@ -680,7 +676,7 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)]) -> io::Result<(
         if dir == "server" {
             for child in std::fs::read_dir(&path)?.flatten() {
                 if !folder::kept_in_server(&child.file_name().to_string_lossy()) {
-                    sys::remove_tree(&child.path())?;
+                    sys::remove_user_tree(&child.path())?;
                 }
             }
             let yours = engines(p);
@@ -726,7 +722,7 @@ pub fn kit_folder(dir: &Path) -> bool {
             || (server.join("kafka_server.py").is_file() && sys::no_link_on_way(&server)))
 }
 
-fn in_program_files(full: &str) -> bool {
+pub fn in_program_files(full: &str) -> bool {
     let x86 = sys::known_folder(&windows::Win32::UI::Shell::FOLDERID_ProgramFilesX86).unwrap_or_default();
     folder::is_within(full, &sys::program_files()) || (!x86.is_empty() && folder::is_within(full, &x86))
 }
@@ -1208,6 +1204,11 @@ mod tests {
             assert!(!dir.join(file).exists(), "{file} is still there");
         }
         assert!(!dir.join(r"server\kafkatts").exists());
+        // With nothing of the player's in it, an empty server folder goes too
+        std::fs::remove_dir_all(dir.join("server")).unwrap();
+        std::fs::create_dir(dir.join("server")).unwrap();
+        remove_open_code(&dir).unwrap();
+        assert!(!dir.join("server").exists());
         remove_open_code(&dir.join("nothing here")).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }

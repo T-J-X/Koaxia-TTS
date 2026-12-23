@@ -101,6 +101,7 @@ struct Course {
 /// full kit is needed: nothing changed).
 pub fn install(o: &InstallOptions) -> i32 {
     procs::may_end_any_program();
+    sys::files_belong_to_administrators();
     if o.check {
         return check(o);
     }
@@ -1277,7 +1278,7 @@ fn check_install_dir(install_dir: &str, kit: &str, earlier: &[String]) -> R<()> 
     }
     let facts = steps::folder_facts(install_dir);
     if let Some(parent) = facts.open_parent {
-        let better = if facts.in_program_files {
+        let better = if steps::in_program_files(install_dir) {
             "someone changed its owner or its permissions"
         } else {
             "Program Files is a safer place (uninstall, then install again, to move there)"
@@ -1527,7 +1528,7 @@ fn voice_test(user: &str, exe: Option<&Path>, voice: &str, player: &str, port: u
     let client = crate::server_api::Client::new(port);
     let started = Instant::now();
     let mut told = started;
-    let how = loop {
+    let (how, before) = loop {
         let health = client.health();
         let word = |key: &str| health.as_ref()?.get(key)?.as_str().map(str::to_string);
         match word("state").as_deref() {
@@ -1538,13 +1539,11 @@ fn voice_test(user: &str, exe: Option<&Path>, voice: &str, player: &str, port: u
                         "the graphics card makes speech at only {speed:.2}x real time: lines may stutter or start late in game. Update the NVIDIA driver, and lower WoW's graphics settings."
                     ));
                 }
-                break format!(
-                    "{}, {speed:.2}x real time",
-                    word("backend").unwrap_or_else(|| "?".into())
-                );
+                let backend = word("backend").unwrap_or_else(|| "?".into());
+                break (format!("{backend}, {speed:.2}x real time"), health);
             }
             // It let its model go to free the memory: the test line wakes it
-            Some("idle") => break "resting, woken by the line".to_string(),
+            Some("idle") => break ("resting, woken by the line".to_string(), health),
             Some("error") if health.as_ref().is_none_or(rules::gave_up) => {
                 return VoiceTest::Failed(format!(
                     "the server says: {}",
@@ -1594,7 +1593,6 @@ fn voice_test(user: &str, exe: Option<&Path>, voice: &str, player: &str, port: u
         priority: 4,
         restart_on_failure: false,
     };
-    let before = client.health();
     if com::register_task(VOICE_TEST_TASK, &spec.xml(), user).is_err() || com::run_task(VOICE_TEST_TASK).is_err() {
         let _ = com::delete_task(VOICE_TEST_TASK);
         return VoiceTest::Failed("the test could not be started as you".into());
@@ -1608,16 +1606,31 @@ fn voice_test(user: &str, exe: Option<&Path>, voice: &str, player: &str, port: u
         }
     };
     let _ = com::delete_task(VOICE_TEST_TASK);
+    // One answer can be missed: asked again for a moment
+    let answer = || {
+        let until = Instant::now() + Duration::from_secs(3);
+        loop {
+            let health = client.health();
+            if health.is_some() || Instant::now() >= until {
+                return health;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    };
     match code {
-        Some(0) => match rules::who_spoke(before.as_ref(), client.health().as_ref()) {
+        Some(0) => match rules::who_spoke(before.as_ref(), answer().as_ref()) {
             rules::Spoke::Kafka => VoiceTest::Real(how),
             rules::Spoke::Piper => VoiceTest::Not(
                 "her Piper backup voice spoke the line, not her real one: say another in Koaxia TTS in a minute."
                     .into(),
             ),
-            rules::Spoke::Windows => {
-                VoiceTest::Failed("a backup voice of Windows' spoke the line, not the TTS server".into())
-            }
+            rules::Spoke::NotTheServer => VoiceTest::Failed(
+                "the TTS server never got the line: a backup voice of Windows' spoke it, or nobody did".into(),
+            ),
+            rules::Spoke::Unknown => VoiceTest::Not(
+                "the TTS server did not answer after the line, so who spoke it is not known: say one in Koaxia TTS."
+                    .into(),
+            ),
         },
         // Windows could not start it at all: its own reason
         Some(c) if (c as u32) >> 16 == 0x8007 => {
