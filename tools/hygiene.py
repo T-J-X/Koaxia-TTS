@@ -41,7 +41,7 @@ USERS_RE = re.compile(
 )
 # Voice models and voices, by name (.gitignore and tools/make_kit.sh hold the same list; tools/kit.py uses this one).
 # The kit's Piper voice is the one model in the repository.
-WEIGHTS_RE = re.compile(r"\.(onnx([._]data)?|pth|pt|ckpt|safetensors|gguf|npz|f32)$|(^|/)voice\.json$", re.I)
+WEIGHTS_RE = re.compile(r"\.(onnx([._]data[^/]*)?|pth|pt|bin|ckpt|safetensors|gguf|npz|f32)$|(^|/)voice\.json$", re.I)
 WEIGHTS_OK = frozenset({"piper/en_US-kafka-medium.onnx"})
 TRAILER_RE = re.compile(r"^(co-authored-by|signed-off-by|generated[- ]with|generated[- ]by)\b", re.I | re.M)
 

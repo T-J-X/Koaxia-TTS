@@ -71,7 +71,8 @@ def test_known_commits_are_full_shas():
 
 # A name for every kind of file a trained voice can be in, wherever it is put.
 WEIGHTS = ("app/sovits/t2s.onnx", "server/engines/mine/vits.onnx.data", "server/engines/mine/kafka_e8_s248.pth", "kafka-e10.ckpt",
-           "x/model.safetensors", "x/VOICE.PTH", "x/a.pt", "x/a.gguf", "x/ref.npz", "refs/fx/ge.f32", "server/engines/mine/voice.json", "voice.json")
+           "x/model.safetensors", "x/VOICE.PTH", "x/a.pt", "x/pytorch_model.bin", "x/t2s.onnx_data", "x/t2s.onnx_data_1",
+           "x/a.gguf", "x/ref.npz", "refs/fx/ge.f32", "server/engines/mine/voice.json", "voice.json")
 NOT_WEIGHTS = ("piper/en_US-kafka-medium.onnx", "piper/en_US-kafka-medium.onnx.json", "app/sovits/src/voice.rs", "server/voices.json",
                "docs/R4_LUXTTS_ONNX.md", "refs/kafka_ref_short.wav", "tools/export_sovits_onnx.py")
 
@@ -117,3 +118,23 @@ def test_a_model_added_and_deleted_again_still_fails(tmp_path, monkeypatch):
     monkeypatch.setattr(hygiene, "ROOT", tmp_path)
     assert hygiene.added_files(base, "HEAD") == ["b.txt", "my voice.pth"]
     assert hygiene.main(["hygiene.py", base, "HEAD"]) == 1
+
+
+def test_a_model_added_by_a_merge_itself_fails(tmp_path, monkeypatch):
+    def git(*args):
+        who = ["-c", "user.name=TJX", "-c", "user.email=TJX@Ngage.com"]
+        return subprocess.run(["git", *who, *args], cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()
+
+    git("init", "-q", "-b", "base")
+    for branch, name in (("base", "a.txt"), ("one", "b.txt"), ("two", "c.txt")):
+        if branch != "base":
+            git("checkout", "-q", "-b", branch, "base")
+        (tmp_path / name).write_text(name)
+        git("add", "-A")
+        git("commit", "-qm", name)
+    git("merge", "-q", "--no-commit", "--no-ff", "one")
+    (tmp_path / "voice.json").write_text("{}")
+    git("add", "-A")
+    git("commit", "-qm", "merge")
+    monkeypatch.setattr(hygiene, "ROOT", tmp_path)
+    assert hygiene.main(["hygiene.py", "base", "HEAD"]) == 1
