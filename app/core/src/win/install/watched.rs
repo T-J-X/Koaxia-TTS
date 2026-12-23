@@ -17,7 +17,7 @@ use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
 use super::{console, steps, sys};
 use crate::setup::progress::{self, Note, Report, Step};
-use crate::win::{OwnedHandle, wide};
+use crate::win::{OwnedHandle, owner, wide};
 
 /// The window that watches this process's install.
 struct Watched {
@@ -132,7 +132,7 @@ fn player_sid() -> Option<String> {
     query(WTSUserName)
         .zip(query(WTSDomainName))
         .and_then(|(user, domain)| steps::user_sid(&format!(r"{domain}\{user}")))
-        .or_else(sys::current_user_sid)
+        .or_else(|| owner::my_sid().ok())
 }
 
 /// Who may do what with the event: administrators everything, the player set it (`EVENT_MODIFY_STATE`, 2). Its label is
