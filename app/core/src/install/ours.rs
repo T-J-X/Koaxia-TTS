@@ -595,12 +595,13 @@ pub fn kit_parts(folder: &Path, keep: Option<&str>, is_link: &dyn Fn(&Path) -> b
             }
         }
     }
+    last.sort_by_key(|part| LAST.iter().position(|name| part.ends_with(name)));
     go.extend(last);
     go
 }
 
-/// The last things to go from an install folder: what takes the rest away when the player runs it again, and what tells an
-/// install folder from any other (`Test-KitFolder`, beside the server).
+/// The last things to go from an install folder, in this order: what takes the rest away when the player runs it again, and what
+/// tells an install folder from any other (`Test-KitFolder`, beside the server).
 pub const LAST: [&str; 5] = [
     "Uninstall.cmd",
     "uninstall.ps1",
@@ -1069,12 +1070,15 @@ mod tests {
         }
         assert_eq!(sorted(players_things(&mixed, &link)), sorted(expected));
         let parts = kit_parts(&mixed, None, &link);
-        let last = &parts[parts.len() - 2..];
+        let last = parts[parts.len() - LAST.len()..]
+            .iter()
+            .map(|part| part.file_name().unwrap());
         assert!(
-            last.iter()
-                .all(|p| p.ends_with(BRIDGE) || p.ends_with("kit-version.txt")),
-            "until then the folder is still known as the kit's"
+            last.eq(LAST),
+            "until then it can be run again, and the folder is known as the kit's"
         );
+        let at = |name: &str| parts.iter().position(|part| *part == mixed.join(name));
+        assert!(at("python").unwrap() < at("venv").unwrap(), "that says whose it is");
         assert!(
             !kit_parts(&mixed, Some("models"), &link)
                 .iter()

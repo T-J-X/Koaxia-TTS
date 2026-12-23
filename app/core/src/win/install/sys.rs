@@ -712,11 +712,15 @@ pub fn remove_user_tree_in_order(path: &Path, last: &[&str]) -> io::Result<()> {
 }
 
 /// Empties a folder. Something in use does not keep the rest; the first such is the error. What is named in `last`, right in the
-/// folder, tells what the folder is: it goes when nothing else is left, so until then the next run still knows it.
+/// folder, tells what the folder is: it goes when nothing else is left, in this order, so until then the next run still knows it.
 fn empty(path: &Path, last: &[&str], remove: fn(&Path) -> io::Result<()>) -> io::Result<()> {
     let entries = std::fs::read_dir(path)?.collect::<io::Result<Vec<_>>>()?;
-    let is_last = |entry: &std::fs::DirEntry| last.iter().any(|name| entry.file_name().eq_ignore_ascii_case(name));
-    let (last, first): (Vec<_>, Vec<_>) = entries.into_iter().partition(is_last);
+    let place = |entry: &std::fs::DirEntry| {
+        last.iter()
+            .position(|name| entry.file_name().eq_ignore_ascii_case(name))
+    };
+    let (mut last, first): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| place(entry).is_some());
+    last.sort_by_key(place);
     for part in [first, last] {
         let mut stays = Ok(());
         for entry in part {
