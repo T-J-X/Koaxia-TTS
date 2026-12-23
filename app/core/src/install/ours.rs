@@ -939,9 +939,9 @@ mod tests {
         // One of the same size as the kit's is known by what is in it, and one whose end a stopped copy did not write is nobody's
         let model_of = |end: &[u8]| {
             use std::io::{Seek as _, Write as _};
-            let mut file = std::fs::File::create(&weights).unwrap();
+            let mut file = with_a_hole(&weights);
             file.write_all(b"mine").unwrap();
-            file.set_len(KIT_CONTENT.last().unwrap().1[0].0).unwrap(); // (takes no space: a file with a hole)
+            file.set_len(KIT_CONTENT.last().unwrap().1[0].0).unwrap();
             file.seek(std::io::SeekFrom::End(-(end.len() as i64))).unwrap();
             file.write_all(end).unwrap();
         };
@@ -964,6 +964,22 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// A new file that takes no space where nothing is written. Windows has to be told: else it writes all the zeros, and 4 GB
+    /// of them kept its disk from every other test for 20 seconds.
+    fn with_a_hole(path: &Path) -> std::fs::File {
+        let file = std::fs::File::create(path).unwrap();
+        #[cfg(windows)]
+        {
+            let fsutil = crate::win::install::sys::system32("fsutil.exe");
+            let said = std::process::Command::new(fsutil)
+                .args(["sparse", "setflag"])
+                .arg(path)
+                .output();
+            assert!(said.as_ref().is_ok_and(|o| o.status.success()), "{said:?}");
+        }
+        file
+    }
+
     /// The same size as the kit's voice model, and something else in it: 4 GB to read, so only when asked for (5 s with
     /// `cargo test --release -- --ignored same_size`).
     #[test]
@@ -972,7 +988,7 @@ mod tests {
         let root = scratch("same-size");
         let weights = under(&root, KIT_MODEL).join(WEIGHTS);
         std::fs::create_dir_all(weights.parent().unwrap()).unwrap();
-        let mut file = std::fs::File::create(&weights).unwrap();
+        let mut file = with_a_hole(&weights);
         file.set_len(KIT_CONTENT.last().unwrap().1[0].0).unwrap();
         std::io::Seek::seek(&mut file, std::io::SeekFrom::End(-4)).unwrap();
         std::io::Write::write_all(&mut file, b"mine").unwrap();
