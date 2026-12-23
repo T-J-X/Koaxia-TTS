@@ -262,6 +262,8 @@ img { -webkit-user-drag: none; user-select: none; }
 .btn-chip:active:not(:disabled) { background-color: rgba(150, 160, 255, 0.08); }
 /* Software rendering, no GPU compositing (hero stage sets html.fg-lite): tinted glass, no lens, no blur. */
 html.fg-lite .btn-primary, html.fg-lite .btn-ghost, html.fg-lite .btn-accent { --lens: ; -webkit-backdrop-filter: none; backdrop-filter: none; --tb: 0.86; }
+/* Windows high contrast takes the glass and its rim away: a plain edge says where a button is. */
+@media (forced-colors: active) { .btn:not(.btn-quiet) { border: 1px solid ButtonBorder; } }
 
 /* ---- Icon-only buttons: bare icons (owner: no circles round icons). Hover and focus light the icon itself
    with a soft glow; the keyboard also gets the focus ring. ---- */

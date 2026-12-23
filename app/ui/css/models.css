@@ -246,5 +246,6 @@
   .meter-bar, .progress-track { border: 1px solid CanvasText; }
   .seg-track .btn-chip[aria-pressed="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; }
   .model-card[data-state="active"] { outline: 1px solid CanvasText; }
+  .model-card[data-state="active"] .model-act { border: 0; }
   .model-dot { forced-color-adjust: none; border: 1px solid CanvasText; }
 }

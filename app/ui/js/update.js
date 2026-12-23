@@ -368,7 +368,7 @@ function wire() {
       showBanner({
         state: 'ready',
         title: 'Update starting',
-        desc: 'You can keep playing while it downloads. This app closes when the update installs.',
+        desc: 'Keep playing while it downloads. This app closes when it installs.',
       }, () => showProgress({ percent: 0, label: 'Starting', bytes: null }));
       startProgress();
     } catch (err) {

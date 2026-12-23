@@ -235,9 +235,16 @@ body.is-starting-server .state-dot { background: var(--state-amber); box-shadow:
 .tab[aria-selected="true"]::before { filter: drop-shadow(-1.5px 0 0 rgba(240, 80, 159, 0.7)) drop-shadow(1.5px 0 0 rgba(79, 178, 255, 0.85)); }
 html.fg-lite .tab[aria-selected="true"], html.fg-lite .rail-btn.is-open { -webkit-backdrop-filter: none; backdrop-filter: none; background-color: rgba(30, 36, 80, 0.9); }
 .tab:focus-visible, .rail-btn:focus-visible, .rail-voice:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; box-shadow: none; }
+/* Windows high contrast: the icons are painted through masks, which a forced background would leave empty; the open
+   tab takes the system's own selection colours; the logo's white letters keep the dark they are made for. */
 @media (forced-colors: active) {
-  .tab[aria-selected="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; }
+  .tab::before, .rail-btn::before, .rail-slot::before, .voice-lock::before { forced-color-adjust: none; background: CanvasText; }
+  html .tab[aria-selected="true"], html.fg-lite .tab[aria-selected="true"] { forced-color-adjust: none; background: SelectedItem; color: SelectedItemText; box-shadow: none; }
+  html .tab[aria-selected="true"]::before { background: SelectedItemText; filter: none; }
+  .tab[aria-selected="true"]::after { display: none; }
   .rail { border: 1px solid CanvasText; }
+  .logo-pill, .update-brand { forced-color-adjust: none; background: var(--void); }
+  .update-brand { width: fit-content; padding: 0 10px 0 3px; border-radius: var(--r-pill); }
 }
 /* With no server the button starts one, and only then does it carry a colour (amber: this needs doing). */
 #btn-server.is-start { color: var(--amber); }
@@ -391,6 +398,12 @@ body[data-tab="health"] .column, body[data-tab="models"] .column { width: 600px;
 .update-slot.is-open ~ .panels .voice-title { margin-bottom: 4px; }
 .update-slot.is-open ~ .panels .greet-row { margin: 8px 0 6px; }
 .update-slot.is-open ~ .panels .chat { margin-bottom: 8px; }
+/* The chat's header line comes down level with her knee: it takes the bubbles' dark glass there. */
+.update-slot.is-open ~ .panels .chat-head {
+  min-height: 30px; margin: 0 -4px 0 -12px; padding-left: 12px; border-radius: var(--r-pill);
+  background: rgba(10, 12, 32, 0.66); box-shadow: inset 0 0 0 1px rgba(173, 179, 217, 0.12);
+}
+.update-slot.is-open ~ .panels .chat-head .btn { margin-right: 0; }
 .update-slot.is-open ~ .panels .chat-list {
   padding-top: 2px;
   -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 6px);
@@ -464,13 +477,15 @@ html.fg-lite .update-banner, html.fg-lite #btn-update.is-pill { background-color
   position: absolute; left: 118px; bottom: 26px; z-index: 12;
   display: flex; align-items: center;
   font: 400 12px/16px var(--sans); color: var(--muted);
-  white-space: nowrap; text-shadow: 0 0 2px rgba(4, 5, 14, 0.9), 0 1px 3px rgba(4, 5, 14, 0.9);
+  white-space: nowrap;
+  /* (a soft dark round the letters alone: on the Voice tab the line passes over her shoe) */
+  text-shadow: 0 0 2px rgba(4, 5, 14, 0.95), 0 1px 3px rgba(4, 5, 14, 0.9), 0 0 6px rgba(4, 5, 14, 0.85), 0 0 10px rgba(4, 5, 14, 0.5);
 }
 /* The dot follows WoW: blue once the voice is loaded there, a hollow grey ring while it waits. */
 .footer-dot { width: 7px; height: 7px; border-radius: 50%; margin-right: 8px; flex: none; box-shadow: inset 0 0 0 1.5px var(--muted); }
 .footer-dot.is-on { background: var(--cyan); box-shadow: 0 0 6px rgba(79, 178, 255, 0.8); }
 .footer-meta { display: inline-flex; gap: 5px; }
-.sys-stats { display: inline-flex; align-items: center; gap: 12px; font: 400 12px/16px var(--mono); word-spacing: -0.22em; font-variant-numeric: tabular-nums; }
+.sys-stats { display: inline-flex; align-items: center; gap: 12px; color: #B8BEE0; font: 400 12px/16px var(--mono); word-spacing: -0.22em; font-variant-numeric: tabular-nums; }
 .sys-stats:not(:empty)::before { content: ""; width: 1px; height: 12px; background: rgba(173, 179, 217, 0.4); margin-left: 12px; flex: none; }
 .sys-stats:empty { display: none; }
 body[data-tab="models"] .sys-stats { display: none; }
