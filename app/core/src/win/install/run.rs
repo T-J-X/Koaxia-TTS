@@ -1438,7 +1438,7 @@ fn install_webview2() -> R<()> {
     let setup = e(python::download_signed(
         WEBVIEW2_BOOTSTRAPPER,
         "MicrosoftEdgeWebview2Setup.exe",
-        "O=Microsoft Corporation",
+        "Microsoft Corporation",
     ))?;
     let code = e(python::run_held(&setup, &["/silent", "/install"]))?;
     if let Some(d) = setup.parent() {
