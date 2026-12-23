@@ -23,6 +23,7 @@ TOOLS = Path(__file__).resolve().parent.parent
 REPO = TOOLS.parent
 sys.path.insert(0, str(TOOLS))
 import kit  # noqa: E402
+from test_hygiene import WEIGHTS  # noqa: E402
 
 KIT_NAME = "KafkaTTS_vT"
 
@@ -246,6 +247,20 @@ def test_someones_own_voice_stops_the_kit(stand_ins, built, tmp_path, stray):
     data = {"kit-manifest.txt": zipfile.ZipFile(built).read(f"{KIT_NAME}/kit-manifest.txt") + f"7 {stray}\n".encode()}
     packed = rewrite(built, tmp_path / "packed.zip", replace=data, add={stray: b"weights"})
     assert failed(packed) == ["no voice models or voices but the kit's own"]
+
+
+def test_every_kind_of_voice_file_stops_the_kit(stand_ins, tmp_path):
+    # make_kit.sh has its own copy of the list: the names of test_hygiene.py, all at once.
+    repo, offline, model = stand_ins
+    names = [f"server/engines/mine/{Path(p).name}" for p in WEIGHTS]
+    for name in names:
+        write(repo / name, "weights")
+    try:
+        with pytest.raises(subprocess.CalledProcessError) as stopped:
+            make_kit(repo, offline, model, tmp_path / "kit.zip", capture_output=True, text=True)
+        assert [n for n in names if n not in stopped.value.stderr] == []
+    finally:
+        shutil.rmtree(repo / "server/engines/mine")
 
 
 def test_not_a_zip_fails(tmp_path):
