@@ -35,6 +35,15 @@ pub struct Phones {
     pub ids: Vec<i64>,
 }
 
+impl Phones {
+    /// Whether there is anything to say: a line in another script comes to its punctuation alone.
+    pub fn has_sound(&self) -> bool {
+        self.symbols
+            .iter()
+            .any(|s| s.starts_with(|c: char| c.is_ascii_alphabetic()))
+    }
+}
+
 pub struct FrontEnd {
     g2p: EnglishG2p,
     ids: HashMap<String, i64>,
@@ -258,5 +267,19 @@ mod tests {
         );
         assert_eq!(fragments("Wait!!! Now...", Split::None), vec!["Wait! Now."]);
         assert!(fragments("...", Split::Periods).is_empty());
+    }
+
+    #[test]
+    fn a_line_of_another_script_has_no_sound() {
+        let has_sound = |symbols: &[&str]| {
+            Phones {
+                norm: String::new(),
+                symbols: symbols.iter().map(|s| s.to_string()).collect(),
+                ids: Vec::new(),
+            }
+            .has_sound()
+        };
+        assert!(has_sound(&[".", "HH", "AY1", "."]) && has_sound(&["UNK"]));
+        assert!(!has_sound(&[".", "-", "?"]) && !has_sound(&[]));
     }
 }

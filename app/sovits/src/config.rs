@@ -57,6 +57,7 @@ impl SovitsConfig {
             )));
         }
         let sizes = [
+            cfg.vocab,
             cfg.layers,
             cfg.heads,
             cfg.hidden,

@@ -106,6 +106,10 @@ impl Gpt {
             let n = logits.len();
             return Err(Error::Runtime(format!("logits have {n} values, want {}", self.vocab)));
         }
+        // A half-precision graph can overflow on some devices: an error now, not a minute of one token.
+        if logits.iter().any(|v| !v.is_finite()) {
+            return Err(Error::Runtime("the GPT gave values that are not numbers".into()));
+        }
         let cache = self
             .names
             .iter()

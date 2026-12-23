@@ -217,7 +217,7 @@ impl SovitsEngine {
             let t = Instant::now();
             let phones = self.front.phones(piece);
             let text_time = t.elapsed();
-            if phones.norm.trim().is_empty() {
+            if !phones.has_sound() {
                 continue;
             }
             let seed = seed.wrapping_add(i as u64);
@@ -289,6 +289,9 @@ impl SovitsEngine {
             "noise_scale" => Tensor::from_array(((), vec![self.cfg.noise_scale]))?,
         ])?;
         let mut audio = f32_out(&outputs, "audio")?.1;
+        if audio.iter().any(|s| !s.is_finite()) {
+            return Err(Error::Runtime("the decoder gave samples that are not numbers".into()));
+        }
         let peak = audio.iter().fold(0f32, |m, &s| m.max(s.abs()));
         if peak > 1.0 {
             audio.iter_mut().for_each(|s| *s /= peak);
