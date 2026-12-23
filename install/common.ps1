@@ -3210,16 +3210,13 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                 if ($maybeTheirs.Count) { Write-Left "These stay there too, because they may be another program's. Copy over what is yours:" $maybeTheirs }
             } else {
                 $others = @(Get-OthersInside $src) + @(Get-ExtrasInside $src 'assets')
-                $done = $true
                 if (-not $around -and -not $others.Count) {
                     try { Remove-EarlierFolder $src; Write-Host "  removed what was left of $src" } catch {
-                        $done = $false
                         Write-Warning "could not remove what is left of $($src): $($_.Exception.Message). Delete it by hand once the install has finished, or let the next one do it."
                     }
                 } else {
                     Remove-KitParts $src -KitsPython:(-not $theirPython) -Again
                     $kitsLeft = @(Get-KitParts $src -KitsPython:(-not $theirPython))   # (it was in use, and has been named)
-                    $done = -not $kitsLeft.Count
                     # (the new install itself is in there when the player chose a folder inside the old one)
                     $left = @(Get-Contents $src | Where-Object { $kitsLeft -notcontains (Join-Path $src $_) -and -not "$dst\".StartsWith("$src\$_\", 'OrdinalIgnoreCase') })
                     if ($left.Count) {
@@ -3227,7 +3224,8 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                         Write-Left "the earlier Koaxia TTS is out of $src. What no kit put there stays:" $left
                     } else { Write-Host "  removed the earlier kit from $src" }
                 }
-                if ($done) { Set-MovedFrom $src $false }   # (last: closed before that, the next install finishes it)
+                # (last: closed before that, or with something of the kit's in use, the next install still knows it and finishes it)
+                if (-not (Test-KitFolder $src)) { Set-MovedFrom $src $false }
             }
         } else { Set-MovedFrom $src $false }
         Write-EnginesOldPathNote $src $dst

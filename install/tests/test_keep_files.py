@@ -245,7 +245,7 @@ def test_a_move_that_stops_is_picked_up_again():
     assert move.index("[void](Protect-InstallFolder $dst)") < first < move.index("-Name 'InstallDir' -Value $dst", first) < move.index("foreach ($rel in $KitKeptItems")
     assert "@(Get-MovedFrom)" in function(COMMON, "Get-EarlierKitFolders")
     # forgotten only when nothing is left there to move, and not before the kit's own has gone from it
-    assert move.index("if ($notMoved.Count) {") < move.index("Remove-KitParts $src") < move.index("if ($done) { Set-MovedFrom $src $false }")
+    assert move.index("if ($notMoved.Count) {") < move.index("Remove-KitParts $src") < move.index("if (-not (Test-KitFolder $src)) { Set-MovedFrom $src $false }")
     # the environment names its new place, and its Python's, as soon as they are there
     assert "if ($rel -eq 'python') { & $venvMoved $src } elseif ($rel -eq 'venv') { & $venvMoved $dst }" in move
 
@@ -267,7 +267,7 @@ def test_what_is_in_use_is_taken_away_by_the_next_install():
     parts = function(COMMON, "Remove-KitParts")
     assert "if ($Again -and $inUse.Count -and $KitMarks -contains (Split-Path $path -Leaf)" in parts
     move = function(COMMON, "Move-EarlierKitFolder")
-    assert "$done = -not $kitsLeft.Count" in move and "$kitsLeft -notcontains (Join-Path $src $_)" in move
+    assert "if (-not (Test-KitFolder $src)) { Set-MovedFrom $src $false }" in move and "$kitsLeft -notcontains (Join-Path $src $_)" in move
     # an uninstall has no next one: there everything goes that can
     assert "-Again" not in UNINSTALL
 
