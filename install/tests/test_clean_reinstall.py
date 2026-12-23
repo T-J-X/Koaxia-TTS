@@ -59,7 +59,7 @@ def test_leftovers_are_found_by_task_name_command_line_and_shortcut_name_never_b
     assert "foreach ($name in $TaskName, $TrayTaskName, $VoiceTestTaskName)" in tasks and "Unregister-ScheduledTask -TaskName $name" in tasks
     # an old task's folder is only named in a warning, never removed
     earlier = function(COMMON, "Remove-EarlierKits")
-    assert "Write-Warning \"an earlier kit ran from" in earlier
+    assert "Write-Left \"an earlier Koaxia TTS ran from" in earlier
     assert "Remove-KitCode $InstallDir" in earlier and earlier.count("Remove-KitCode") == 1
     # every shortcut any kit made, by name
     for name in ("Koaxia TTS.lnk", "Koaxia TTS guide.lnk", "True Kafka TTS.lnk", "True Kafka Voice Studio.lnk",
@@ -93,7 +93,8 @@ def test_processes_are_matched_by_program_and_script_name_as_a_whole_word():
 def test_what_is_kept():
     code = function(COMMON, "Remove-KitCode")
     assert "foreach ($dir in 'install', 'venv', 'server')" in code
-    assert "$child.Name -in 'lexicon.txt', 'lexicon.default.txt'" in code
+    # in server\\ only what a kit put there goes, by name: not the lexicon, voice engines or anything else (test_keep_files.py)
+    assert "$KitServerKept -notcontains $_.Name" in code and "$children | Where-Object { Test-KitName $_.Name $KitServerNames }" in code
     for kept in ("models", "piper", "refs", "python"):
         assert f"'{kept}'" not in code
     # the logs folder: only the quit flag and the restarts record go
@@ -250,7 +251,7 @@ def test_the_install_folder_is_checked_again_after_the_setup_menu():
     assert "& $checkInstallDir" in menu
     assert INSTALL.index("[void](& $checkInstallDir)   # the folder as chosen") < INSTALL.index("Remove-EarlierKits -InstallDir")
     check = INSTALL[INSTALL.index("$checkInstallDir = {"):INSTALL.index("$drive = & $checkInstallDir")]
-    assert "drive's root" in check and "The kit was unzipped into" in check and "GB free" in check
+    assert "drive's root" in check and "Get-KitPlaceProblem $Kit $InstallDir" in check and "GB free" in check
 
 
 def test_a_dll_in_use_opens_the_closed_app_again():
@@ -284,7 +285,9 @@ def test_the_elevated_installer_treats_what_a_user_can_write_as_data():
     protect = function(COMMON, "Protect-InstallFolder")
     # icacls /T follows a junction: none may be in the tree when it runs (refused before, removed if made since)
     assert protect.index("Remove-KitTree $code") < protect.index("Get-LinksInside $full") < protect.index("/setowner")
-    assert "(Join-Path $full 'venv'), (Join-Path $full 'python')" in protect
+    assert "(Join-Path $full 'venv'), $(if (-not $theirPython) { $python })" in protect
+    # nothing is moved to another place in there either, while a link may be in the way
+    assert protect.index("if ($late.Count) { throw") < protect.index("Move-Aside")
     assert "Get-LinksInside $full @('venv', 'python')" in function(COMMON, "Get-InstallFolderProblem")
     assert "$acl = New-AdminOnlyAcl" in protect and "CreateDirectory($full, $acl)" in protect
     assert "S-1-5-32-545', 'ReadAndExecute'" in function(COMMON, "New-AdminOnlyAcl")

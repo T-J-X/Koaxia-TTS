@@ -27,6 +27,7 @@ $base = Join-Path ([IO.Path]::GetTempPath()) "kafka_elevated_$PID"
 $pyLocked = Join-Path $env:ProgramFiles "KafkaPythonCheck_$PID"
 $pyOpen = Join-Path $env:SystemDrive "\kafka_python_open_$PID"
 $pyVenv = Join-Path $env:ProgramFiles "KafkaVenvCheck_$PID"
+$pyInner = Join-Path $env:ProgramFiles "KafkaInnerPythonCheck_$PID"
 $autoRunKey = 'HKCU:\Software\Microsoft\Command Processor'
 $savedAutoRun = (Get-ItemProperty -LiteralPath $autoRunKey -Name 'AutoRun' -ErrorAction SilentlyContinue).AutoRun
 $hadSettings = Test-Path -LiteralPath $SettingsKey
@@ -72,12 +73,31 @@ try {
     Check 'Test-TrustedVenv: one in Program Files, made from a Python there, is accepted' (Test-TrustedVenv $pyVenv)
     Invoke-Quiet { & $icacls $lib /grant '*S-1-5-32-545:(OI)(CI)M' /Q } | Out-Null
     Check 'Test-TrustedVenv: one made from a Python users can change is refused' (-not (Test-TrustedVenv $pyVenv))
+    Check "Test-TrustedPython: so is that environment's own python.exe" (-not (Test-TrustedPython (Join-Path $pyVenv 'Scripts\python.exe')))
     Invoke-Quiet { & $icacls $lib /remove:g '*S-1-5-32-545' /Q } | Out-Null
     $venvLink = Join-Path $pyVenv 'Lib\site-packages\linked'
     New-Item -ItemType Junction -Path $venvLink -Target $base | Out-Null
     Check 'Test-TrustedVenv: one with a link in it is refused' (-not (Test-TrustedVenv $pyVenv))
     [IO.Directory]::Delete($venvLink, $false)
     Check 'Test-TrustedVenv: accepted again without them' (Test-TrustedVenv $pyVenv)
+    # A pyvenv.cfg that names another Python: beside a Python that is no environment's, or one folder up, where the kit's has the
+    # install folder
+    $beside = Join-Path $pyLocked 'pyvenv.cfg'
+    Write-Stub $beside "home = $pyOpen`r`n"
+    $led = "$(Invoke-Quiet { & $lockedExe -I -c 'import sys; print(sys._base_executable)' })"
+    Check 'setup: a Python follows a pyvenv.cfg beside it' ($led -ieq $openExe) "[$led]"
+    Check 'Test-TrustedPython: one with a pyvenv.cfg beside it is refused; the environment made from it reads its own' (-not (Test-TrustedPython $lockedExe) -and (Test-TrustedVenv $pyVenv))
+    Remove-Item -LiteralPath $beside -Force
+    $innerExe = Join-Path $pyInner 'python\python.exe'
+    Write-Stub $innerExe 'stands in for one'
+    Set-AdminOwner $pyInner
+    $plain = Test-TrustedPython $innerExe
+    Write-Stub (Join-Path $pyInner 'pyvenv.cfg') "home = $pyOpen`r`n"
+    $led = Test-TrustedPython $innerExe
+    Remove-Item -LiteralPath (Join-Path $pyInner 'pyvenv.cfg') -Force
+    Check 'Test-TrustedPython: one with a pyvenv.cfg one folder up is refused' ($plain -and -not $led -and (Test-TrustedPython $innerExe)) "without: $plain, with: $led"
+    Invoke-Quiet { & $icacls $pyInner /grant '*S-1-5-32-545:(WD)' /Q } | Out-Null
+    Check 'Test-TrustedPython: one where users can put a file one folder up is refused' (-not (Test-TrustedPython $innerExe) -and (Test-LockedPath (Split-Path $innerExe)))
     # Owned by the account the installer runs as: that account's other programs, which are not elevated, could change it
     Invoke-Quiet { & $icacls $lockedExe /setowner "$env:USERDOMAIN\$env:USERNAME" /Q } | Out-Null
     Check 'Test-TrustedPython: one this account owns is refused' (-not (Test-TrustedPython $lockedExe)) (Get-Owner $lockedExe)
@@ -154,7 +174,7 @@ try {
     foreach ($k in 'PATH', 'ProgramFiles') { Set-Item -Path "env:$k" -Value $savedEnv[$k] }
     if ($savedEnv.PYTHONPATH) { $env:PYTHONPATH = $savedEnv.PYTHONPATH } else { Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue }
     Remove-Item Env:KAFKA_CHECK_SECRET -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $pyLocked, $pyOpen, $pyVenv -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $pyLocked, $pyOpen, $pyVenv, $pyInner -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 try {

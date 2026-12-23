@@ -44,7 +44,8 @@
   registration, the quit flag, and the old code in the install folder. An earlier install folder
   (Program Files\KafkaTTS) moves into this one first (common.ps1 Move-EarlierKitFolder). The voice
   models, the voice engines added by hand (server\engines), the player's settings, server\lexicon.txt
-  edits and the logs stay.
+  edits and the logs stay, and so does anything else in the install folder that no kit put there. What
+  could not move, or was set aside, is named at the end.
 
   At the end the install proves itself: the voice checks (signed and Valid, the certificate trusted,
   the voice registered where 64-bit WoW reads it and listed by Windows) stop it with the fix if one
@@ -76,13 +77,14 @@ param(
     [string]$User,
     [switch]$SkipPython,
     [switch]$Standard,
-    [switch]$NoTask,
+    [switch]$NoTask,             # the app does not start with Windows
+    [switch]$StartWithWindows,   # it does; with neither, as it was before
     [switch]$Yes
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
-. (Join-Path $PSScriptRoot 'common.ps1')
+. "$PSScriptRoot\common.ps1"   # (no command is looked up before Protect-InstallerEnvironment)
 
 Assert-Admin
 Protect-InstallerEnvironment
@@ -99,6 +101,7 @@ if (-not $PSBoundParameters.ContainsKey('PlayerName')) {
     $PlayerName = "$savedName"
 }
 $PlayerName = Get-CleanPlayerName $PlayerName   # as the app keeps it (no quotes, no markup)
+if (-not $StartWithWindows -and (Get-StartWithWindows) -eq 'off') { $NoTask = $true }
 
 Disable-QuickEdit
 try { $Host.UI.RawUI.WindowTitle = 'Koaxia TTS by TJX - working, do not close this window' } catch { }
@@ -142,13 +145,12 @@ $checkInstallDir = {
     if ("$InstallDir\" -eq [IO.Path]::GetPathRoot("$InstallDir\")) {
         throw "The install folder $InstallDir is a drive's root: choose a folder of its own, such as $($InstallDir.TrimEnd('\'))\$DefaultInstallDirName."
     }
+    $kitProblem = Get-KitPlaceProblem $Kit $InstallDir
+    if ($kitProblem) { throw $kitProblem }
     # A folder the installer must not install into (a link, another account's, one with other things in it, a
     # drive without permissions) is refused before anything is removed or changed (common.ps1)
     $folderProblem = Get-InstallFolderProblem $InstallDir
     if ($folderProblem) { throw "The install folder $InstallDir $folderProblem" }
-    if ($Kit -ieq $InstallDir -or $Kit.StartsWith("$InstallDir\", 'OrdinalIgnoreCase') -or $InstallDir.StartsWith("$Kit\", 'OrdinalIgnoreCase')) {
-        throw "The kit was unzipped into $InstallDir. Unzip it somewhere else (Downloads is fine) and run Install Kafka from there."
-    }
     $drive = [IO.Path]::GetPathRoot($InstallDir)
     $freeGB = [Math]::Floor((New-Object IO.DriveInfo $drive).AvailableFreeSpace / 1GB)
     $hasModels = Test-Path -LiteralPath (Join-Path $InstallDir 'models')
@@ -254,6 +256,7 @@ if ($interactiveInstall) {
 $moveFrom = @(Get-EarlierKitFolders $InstallDir | Where-Object {
     -not ($Kit -ieq $_ -or $Kit.StartsWith("$_\", 'OrdinalIgnoreCase') -or $_.StartsWith("$Kit\", 'OrdinalIgnoreCase')) })
 foreach ($earlier in $moveFrom) { Write-Host "  earlier install: $earlier (it moves into $InstallDir)" -ForegroundColor Gray }
+$theirPython = Test-TheirPython $InstallDir   # (asked while the environment that says so is still there)
 # The small update keeps the Python environment that is there, also when it is started by hand: it has none to replace it,
 # and packages from the internet, which nothing here could check, are not run as administrator (a checkout of the repository
 # still gets them that way). When that environment cannot be kept, or others than administrators could change it, the install
@@ -333,7 +336,9 @@ foreach ($dllFolder in @($InstallDir) + $moveFrom) {
         throw "kafka_sapi.dll is in use (WoW, or another program speaking with the voice, is still running?): close it and run Install Kafka again. Nothing was removed."
     }
 }
-# Then whatever earlier kits left goes, and an earlier install folder moves into this one (common.ps1 Remove-EarlierKits).
+# Then whatever earlier kits left goes, and an earlier install folder moves into this one (common.ps1 Remove-EarlierKits). The
+# app's logon task goes too, until step 6: whether it starts with Windows is kept meanwhile
+Save-StartWithWindows (-not $NoTask)
 if (Remove-EarlierKits -InstallDir $InstallDir -User $User -MoveFrom $moveFrom) { $studioWasOpen = $true }
 # A -Checkpoint, -RefAudio or -RefText inside a folder that moved is in the new folder now
 foreach ($earlier in $moveFrom) {
@@ -392,7 +397,7 @@ $piperVoice = Join-Path $InstallDir 'piper\en_US-kafka-medium.onnx'
 $kitPiper = Join-Path $Kit 'piper'
 if (Test-Path -LiteralPath (Join-Path $kitPiper 'en_US-kafka-medium.onnx')) {
     New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'piper') | Out-Null
-    Get-ChildItem -LiteralPath $kitPiper -Filter 'en_US-kafka-medium.onnx*' -File | Copy-Item -Destination (Join-Path $InstallDir 'piper') -Force
+    foreach ($file in @(Get-ChildItem -LiteralPath $kitPiper -Filter 'en_US-kafka-medium.onnx*' -File)) { Copy-VoiceFile $file.FullName $InstallDir "piper\$($file.Name)" }
 } elseif (Test-Path -LiteralPath $piperVoice) {
     Write-Host "  keeping existing Piper voice ($piperVoice)"
 } else {
@@ -403,19 +408,18 @@ if ($clone) {
     $refsDir = Join-Path $InstallDir 'refs'
     New-Item -ItemType Directory -Force -Path $refsDir | Out-Null
     $refAudioTarget = Join-Path $refsDir (Split-Path $RefAudio -Leaf)
-    if ($RefAudio -ne $refAudioTarget) { Copy-Item -LiteralPath $RefAudio -Destination $refAudioTarget -Force }
+    Copy-VoiceFile $RefAudio $InstallDir "refs\$(Split-Path $RefAudio -Leaf)"
     $RefAudio = $refAudioTarget
     if ($RefText) {
         $refTextTarget = Join-Path $refsDir (Split-Path $RefText -Leaf)
-        if ($RefText -ne $refTextTarget) { Copy-Item -LiteralPath $RefText -Destination $refTextTarget -Force }
+        Copy-VoiceFile $RefText $InstallDir "refs\$(Split-Path $RefText -Leaf)"
         $RefText = $refTextTarget
     }
     # LuxTTS clones from the kit's 4.75 s clip beside the 9.5 s one (kafkatts/luxtts.py short_reference).
     $kitRefs = Join-Path $Kit 'refs'
     foreach ($name in @('kafka_ref_short.wav', 'kafka_ref_short.txt')) {
         $src = Join-Path $kitRefs $name
-        $dst = Join-Path $refsDir $name
-        if ((Test-Path -LiteralPath $src) -and ($src -ne $dst)) { Copy-Item -LiteralPath $src -Destination $dst -Force }
+        if (Test-Path -LiteralPath $src) { Copy-VoiceFile $src $InstallDir "refs\$name" }
     }
 }
 Write-Host "  bridge: $dll -> $dllTarget"
@@ -449,6 +453,7 @@ if (-not $SkipPython -or -not (Test-Path -LiteralPath $venvPython)) {
     if (-not $Python -and (Test-Path -LiteralPath $kitPython)) {
         $privatePython = Join-Path $InstallDir 'python'
         Write-Host "  copying the kit's Python to $privatePython"
+        if ($theirPython -and (Test-Path -LiteralPath $privatePython)) { Move-Aside $privatePython $InstallDir "it may be another program's, and this kit brings a Python by that name" }
         Remove-KitTree $privatePython
         Copy-Item -LiteralPath (Join-Path $Kit 'python') -Destination $privatePython -Recurse -Force
         Set-AdminOwner $privatePython
@@ -548,6 +553,10 @@ if ($isRepoId) {
         if ((-not (Test-Checkpoint -Folder $modelDir -Speaker $Speaker)) -and ((& $sizes $modelDir) -eq (& $sizes $bundled))) {
             Write-Step "The voice model is already installed"
         } else {
+            # A whole model by the kit's name with other weights in it is the player's
+            if (-not (Test-Checkpoint -Folder $modelDir -Speaker $Speaker) -and -not (Test-KitContent $InstallDir "models\$(Split-Path $modelDir -Leaf)")) {
+                Move-Aside $modelDir $InstallDir "it is not the kit's own, which goes there now"
+            }
             Write-Step "Copying the model that came with the kit (4.5 GB, a few minutes; the window may look still)"
             New-Item -ItemType Directory -Force -Path $modelDir | Out-Null
             Get-ChildItem -LiteralPath $bundled -Force | Copy-Item -Destination $modelDir -Recurse -Force
@@ -677,6 +686,7 @@ try {
         if (Test-Path -LiteralPath $appIco) { $glnk.IconLocation = "$appIco,0" }
         $glnk.Save()
     }
+    Update-DesktopShortcuts $User $InstallDir
 } catch { Write-Warning "could not add 'Koaxia TTS' to the Start menu: $($_.Exception.Message)" }
 
 # The app's window is WebView2 (built into Windows 11; most Windows 10 PCs have it from Edge). Without it the
@@ -737,7 +747,7 @@ if ($problems.Count) {
            "Do this: $($first.Fix). If it stops here again, double-click 'Kafka Doctor' on the desktop and send KafkaDoctor.txt.")
 }
 
-$trayState = 'not set up (-NoTask)'
+$trayState = 'does not start with Windows (it is in the Start menu)'
 if (-not $appExe) {
     $trayState = 'not in this kit'
 } elseif (-not $NoTask) {
@@ -761,6 +771,7 @@ if (-not $appExe) {
     }
     Write-Host "  Koaxia TTS: $trayState"
 }
+Remove-ItemProperty -LiteralPath $SettingsKey -Name 'StartWithWindows' -ErrorAction SilentlyContinue   # the task, or its absence, says it now
 
 # ---- 7. Prove it: start the server, wait, and speak through the real voice ---------------------------------
 Write-GlitchStep 7 7 'LIVE VOICE TEST // WARMING MODEL & SPEAKING PERSONAL STATUS LINE'
@@ -800,7 +811,11 @@ Write-Host "  Pronunciations: $lexicon (applies on the next line, no restart)"
 $enginesNote = Get-AddedEnginesNote $InstallDir
 if ($enginesNote) { Write-Host "  Your voice engines: $enginesNote" }   # the installer window repeats this line at the end
 $lostVoice = Get-LostVoiceNote $tokenKey
-if ($lostVoice) { Write-Host "  Backup voice: $lostVoice" -ForegroundColor Yellow }   # and this one
+if ($lostVoice) { Write-Host "  Backup voice: $lostVoice" -ForegroundColor Yellow }   # and these
+$leftNote = Get-EarlierLeftNote
+if ($leftNote) { Write-Host "  Earlier folder: $leftNote" -ForegroundColor Yellow }
+$asideNote = Get-MovedAsideNote $InstallDir
+if ($asideNote) { Write-Host "  Set aside: $asideNote" -ForegroundColor Yellow }
 if ($studioWasOpen) {
     Write-Host '  Opening Koaxia TTS again (it was open when the update started).'
     try { Start-VoiceStudio $InstallDir } catch { Write-Warning "could not open Koaxia TTS again ($($_.Exception.Message)): it is in the Start menu" }

@@ -203,7 +203,7 @@ try {
     Write-Stub (Join-Path $dir 'server\kafkatts\httpd.py') '# old code'
     Write-Stub (Join-Path $dir 'server\lexicon.default.txt') "Kafka KAHF-kah`n"
     Write-Stub (Join-Path $dir 'server\lexicon.txt') "Kafka KAHF-kah`nArthas AR-thus`n"
-    Write-Stub (Join-Path $dir 'install\install.ps1') '# an older kit copied its install folder'
+    foreach ($f in 'install.ps1', 'common.ps1') { Write-Stub (Join-Path $dir "install\$f") '# an older kit copied its install folder' }
     Write-Stub (Join-Path $dir 'kafka_tray.py') $sleeper
     Write-Stub (Join-Path $dir 'helper-ui.ps1') 'Start-Sleep -Seconds 900'
     Write-Stub (Join-Path $dir 'start-server.cmd') '@echo off'
@@ -302,8 +302,9 @@ try {
     Check 'a junction inside the old code is removed as a link: what it points at stays' (Test-Path -LiteralPath $outsideFile)
     Check "a folder that only shares a name with the kit's is left alone" (Test-Path -LiteralPath (Join-Path $dir 'notkit\server\keep.txt'))
     $serverLeft = @(Get-ChildItem -LiteralPath (Join-Path $dir 'server') -Force | ForEach-Object { $_.Name } | Sort-Object)
-    $serverKept = @('engines', 'lexicon.default.txt', 'lexicon.txt')
-    Check 'server\ keeps only the lexicon and the voice engines added by hand' (($serverLeft -join ',') -eq ($serverKept -join ',')) ($serverLeft -join ',')
+    # What no kit put there stays (keep_files_checks.ps1), here a link; the installer in the exe still removes it
+    $serverKept = @('engines', 'lexicon.default.txt', 'lexicon.txt') + @(if ($Engine -eq 'ps') { 'linked' })
+    Check "server\ keeps the lexicon, the voice engines added by hand and what is not the kit's" (($serverLeft -join ',') -eq ($serverKept -join ',')) ($serverLeft -join ',')
     $enginesNow = Get-TreeText (Join-Path $dir 'server\engines')
     Check 'the voice engines added by hand are as they were: code, packages, weights and links' ($enginesNow -eq $enginesBefore) $enginesNow
     Check 'the end of the install names them' ((Get-AddedEnginesNote $dir) -eq 'kept linked, sovits, tone') (Get-AddedEnginesNote $dir)
@@ -582,10 +583,10 @@ try {
     Check 'Protect-InstallFolder: code left there is gone, the lexicon stays' (-not (Test-Path -LiteralPath (Join-Path $chosen 'server\argparse.py')) -and
         -not (Test-Path -LiteralPath (Join-Path $chosen 'version.dll')) -and (Test-Path -LiteralPath (Join-Path $chosen 'server\lexicon.txt')))
     if ($Engine -eq 'ps') {
-        $named = @($lockSaid | Where-Object { $_ -like "removed code that is not the kit's*" })
-        Check "Protect-InstallFolder: names the code it removed that is not the kit's, and only that" ($named.Count -eq 1 -and
-            $named[0].Contains((Join-Path $chosen 'version.dll')) -and $named[0].Contains((Join-Path $chosen 'server\argparse.py')) -and
-            -not $named[0].Contains('doctor.ps1')) ($lockSaid -join '; ')
+        $named = @($lockSaid | Where-Object { $_ -like "moved *: it is not the kit's, *" })
+        $aside = @('version.dll', 'server\argparse.py' | ForEach-Object { Join-Path (Join-Path $chosen $SetAsideName) $_ })
+        Check "Protect-InstallFolder: sets aside the code that is not the kit's, names it, and only that" ($named.Count -eq 2 -and
+            @($aside | Where-Object { ($named -join '; ').Contains($_) -and [IO.File]::ReadAllText($_) -eq 'planted' }).Count -eq 2 -and -not (Test-Path -LiteralPath (Join-Path $chosen 'doctor.ps1'))) ($lockSaid -join '; ')
     }
     $lockedPaths += @($engineOff, (Join-Path $openEngine 'backend.py'))
     $open = @(foreach ($p in $lockedPaths) {

@@ -161,6 +161,20 @@ function Start-DownloadHud {
     }
 }
 
+function Assert-KitDir([string]$Dir) {
+    # The folder a kit is unpacked in. KAFKA_KIT_DIR may be a folder the player keeps other things in: one by this name that is
+    # not only a kit's is left, and the player told, before anything is downloaded.
+    $others = @(Get-ChildItem -LiteralPath $Dir -Force -ErrorAction SilentlyContinue | Where-Object { if ($_.PSIsContainer) { $_.Name -notlike 'KafkaTTS*' } else { $_.Name -notin 'desktop.ini', 'Thumbs.db' } })
+    if ($env:KAFKA_KIT_DIR -and $others.Count) { Fail "$Dir has something in it that is not a kit ($($others[0].Name))." "give the download a folder of its own (`$env:KAFKA_KIT_DIR), or move that out. $Again" }
+}
+
+function Remove-KitDir([string]$Dir) {
+    # The kit an earlier run unpacked
+    if (-not (Test-Path -LiteralPath $Dir)) { return }
+    Assert-KitDir $Dir
+    Remove-Item -LiteralPath $Dir -Recurse -Force
+}
+
 function Test-AdminsOnly([string]$Path, [switch]$InstallFolder) {
     # Whether only administrators, SYSTEM and TrustedInstaller own $Path and may change it (a copy of install\common.ps1's
     # Test-LockedPath; -InstallFolder: of Test-OnlyAdminsChange, which also asks about what is made in the folder and about a
@@ -338,6 +352,7 @@ try {
 
     $downloads = Join-Path $Root "download-$tag"
     $kitDir = Join-Path $Root 'kit'
+    Assert-KitDir $kitDir
     $zip = Join-Path $downloads $zipName
     $unpackedMark = Join-Path $Root "unpacked-$tag.txt"
     $kitFolder = Join-Path $kitDir ($zipName -replace '\.zip$', '')
@@ -444,7 +459,7 @@ try {
         if (-not (Test-Path -LiteralPath (Join-Path $topDir.FullName 'kit-version.txt'))) {
             Set-Content -LiteralPath (Join-Path $topDir.FullName 'kit-version.txt') -Value $tag
         }
-        if (Test-Path -LiteralPath $kitDir) { Remove-Item -LiteralPath $kitDir -Recurse -Force }
+        Remove-KitDir $kitDir
         Move-Item -LiteralPath $fresh -Destination $kitDir
         $kitFolder = Join-Path $kitDir $topDir.Name
         Remove-Item -LiteralPath $downloads -Recurse -Force -ErrorAction SilentlyContinue
@@ -597,7 +612,7 @@ try {
                 Fail "Unpacking the kit failed at $($Matches[2]) (antivirus, or the disk is full)." "make room on the disk, and if Windows Security > Protection history lists a Kafka file, allow it. $Again"
             }
         }
-        if (Test-Path -LiteralPath $kitDir) { Remove-Item -LiteralPath $kitDir -Recurse -Force }
+        Remove-KitDir $kitDir
         Move-Item -LiteralPath $fresh -Destination $kitDir
         Set-Content -LiteralPath $unpackedMark -Value $tag
         Remove-Item -LiteralPath $downloads -Recurse -Force -ErrorAction SilentlyContinue
@@ -605,10 +620,10 @@ try {
     } else {
         Say "  kit $tag is downloaded and unpacked already ($kitFolder)"
     }
-    # Older downloads and their marks.
-    Get-ChildItem -LiteralPath $Root -Filter 'download-*' -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne "download-$tag" } |
+    # Older downloads and their marks (by a kit's tag, not by any other name that starts so)
+    Get-ChildItem -LiteralPath $Root -Filter 'download-kit-*' -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne "download-$tag" } |
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-    Get-ChildItem -LiteralPath $Root -Filter 'unpacked-*.txt' -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne "unpacked-$tag.txt" } |
+    Get-ChildItem -LiteralPath $Root -Filter 'unpacked-kit-*.txt' -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne "unpacked-$tag.txt" } |
         Remove-Item -Force -ErrorAction SilentlyContinue
 
     # ---- 7. Install (one "allow changes" question from Windows) --------------------------------------
