@@ -119,7 +119,11 @@ says, tested on Linux) and `app/core/src/win/setup.rs`. It never runs as adminis
 - **Closed while it installs**, the window hides and waits for the installer. It comes back when the install stopped or
   left something to read.
 - **No window** as an administrator or without the WebView2 Runtime: `--setup` starts the console installer. It ends with the
-  installer's exit code (3: closed before anything began).
+  installer's exit code (3: closed before anything began). As an administrator it loads DLLs from `System32` only.
+- **What the app believes.** It opens the window of an update only when it does not run as an administrator itself, only once
+  the updater's folder is one that only administrators can change, and only from a kit in there.
+- **When the two lose each other.** An installer that could not make the event says so, and the window offers no Cancel. One
+  that is gone without a last word has "ended": the window does not say that it failed.
 
 Tests: `cargo test -p kafka_app_core setup`; `node tools/shot_installer.js` (a picture of every screen, every button);
 `install/tests/setup_window_checks.ps1` (Windows CI: a real install through the window's own buttons, with the game running,
@@ -298,7 +302,7 @@ Still open:
   decision.
 - **The first install, and an update by get-kafka.ps1,** unpack the kit into `%LOCALAPPDATA%\KafkaKit`, a folder the
   player's programs can write, and start it from there. A program already running as the player could swap a file
-  between the check and the start.
+  between the check and the start. With the window that time is longer: Windows asks once the player has pressed Install.
 - **A folder others could change** is locked before the installer works in it, but a program that had opened it before
   that, with the right to change its permissions, keeps that right until it closes it: it could open the folder again while
   the installer runs. Program Files has no such moment.

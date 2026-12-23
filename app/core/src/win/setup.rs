@@ -163,13 +163,18 @@ unsafe fn ask_folder(owner: HWND, start: Option<&str>) -> windows::core::Result<
 
 /// Whether this process may show the window: never as an administrator, and only with WebView2 to draw it.
 pub fn can_show() -> bool {
-    (!run::is_admin() || test_elevated()) && super::webview::runtime_version().is_some()
+    may_show() && super::webview::runtime_version().is_some()
+}
+
+/// Not as an administrator.
+pub fn may_show() -> bool {
+    !run::is_admin() || test_elevated()
 }
 
 /// First thing in `--setup`. Started as an administrator it shows nothing and starts the console installer, from a folder
 /// the player's programs can write: it loads DLLs as that installer does, from `System32` only.
 pub fn harden() {
-    if run::is_admin() && !test_elevated() {
+    if !may_show() {
         super::install::harden_dll_search();
     }
 }
