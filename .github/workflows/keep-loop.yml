@@ -46,7 +46,7 @@ jobs:
               $n++
               $said = if ($way -eq 'alone') { & $env:EXE --exact $name --nocapture 2>&1 } else { & $env:EXE --nocapture --skip only_one_server_of_this_user --skip gpu_counters_read 2>&1 }
               if ($LASTEXITCODE) { $bad++; $said | Select-String 'panicked|FAILED' | Select-Object -First 4 | ForEach-Object { "  run $n $way $_" } }
-              $lines += @($said | ForEach-Object { "$_" } | Where-Object { $_ -match 'MEASURE' } | ForEach-Object { $_.Substring($_.IndexOf('MEASURE')) })
+              $lines += @($said | ForEach-Object { "$_" } | Where-Object { $_.Contains('MEASURE old') } | ForEach-Object { $_.Substring($_.IndexOf('MEASURE old')) })
             }
             "$way`: $n runs, $bad with a failed test, $($lines.Count) measured"
             $lines | Where-Object { $_ -notmatch 'right after=\(false, true\)' } | ForEach-Object { "  LATE $_" }
