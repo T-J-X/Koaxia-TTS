@@ -169,8 +169,8 @@ pub fn ordinal_from_digits(digits: &str) -> String {
     ordinal_words(&cardinal(digits, "and"))
 }
 
-/// `inflect.number_to_words(n, andword="", zero="oh", group=2)` for a four-digit number: two pairs,
-/// "nineteen, eighty-four", "ten, oh one", "eleven, oh oh".
+/// `inflect.number_to_words(n, andword="", zero="oh", group=2).replace(", ", " ")` for a four-digit number: two
+/// pairs, "nineteen eighty-four", "ten oh one", "eleven oh oh".
 pub fn pairs(n: u32) -> String {
     let pair = |p: u32| -> String {
         if p >= 10 {
@@ -181,7 +181,7 @@ pub fn pairs(n: u32) -> String {
             "oh oh".into()
         }
     };
-    format!("{}, {}", pair(n / 100), pair(n % 100))
+    format!("{} {}", pair(n / 100), pair(n % 100))
 }
 
 /// Upstream's `_expand_number`: 1001..=2999 read as years, everything else as a cardinal without "and".
@@ -247,8 +247,8 @@ mod tests {
         assert_eq!(ordinal_from_digits("0"), "zeroth");
         assert_eq!(ordinal_suffix("22"), "22nd");
         assert_eq!(ordinal_suffix("113"), "113th");
-        assert_eq!(expand_number("1984"), "nineteen, eighty-four");
-        assert_eq!(expand_number("1009"), "ten, oh nine");
+        assert_eq!(expand_number("1984"), "nineteen eighty-four");
+        assert_eq!(expand_number("1009"), "ten oh nine");
         assert_eq!(expand_number("1900"), "nineteen hundred");
         assert_eq!(expand_number("2005"), "two thousand five");
         assert_eq!(expand_number("2000"), "two thousand");
