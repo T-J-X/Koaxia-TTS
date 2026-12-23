@@ -206,6 +206,9 @@ Still open:
 - **A folder others could change** is locked before the installer works in it, but a program that had opened it before
   that, with the right to change its permissions, keeps that right until it closes it: it could open the folder again while
   the installer runs. Program Files has no such moment.
+- Started from a PowerShell window (get-kafka.ps1), the installer can end up writing and asking in that window, where a
+  program of the player's could answer for them. Its questions are yes or no (install now; install Python or WebView2 from their makers),
+  never a folder or a command.
 - Any program can start the installed exe as administrator with `--update` or `--uninstall`, and any user can create
   the `Global\KafkaTTS-Install` mutex first and block installs. Windows still asks for the first.
 - Windows' Settings > Apps does not list Koaxia TTS: `--uninstall` is started by hand, or `Uninstall.cmd` runs
