@@ -18,3 +18,7 @@ jobs:
       - name: Keep-files checks
         shell: powershell
         run: ./install/tests/keep_files_checks.ps1
+      - name: The installer whole
+        if: always()
+        shell: powershell
+        run: ./install/tests/whole_install_checks.ps1

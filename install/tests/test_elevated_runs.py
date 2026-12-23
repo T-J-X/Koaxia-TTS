@@ -65,12 +65,12 @@ def test_cmd_never_runs_the_players_autorun_and_never_reads_a_path_as_a_command(
     """cmd runs the AutoRun of the account's registry unless it gets /d, and replaces %...% in its command before it reads it."""
     lines = [line.strip() for src in (code(COMMON), INSTALL, UI, UNINSTALL) for line in src.splitlines() if re.search(r"cmd\.exe", line)]
     starts = [line for line in lines if "/c" in line]
-    assert len(starts) == 3, starts   # Remove-KitTree, uninstall.ps1's last step, and the voice's own command (run by WoW, as the player)
+    assert len(starts) == 4, starts   # Remove-KitTree, uninstall.ps1's last step (one of two), and the voice's own command (run by WoW, as the player)
     for line in starts:
         assert " /d " in line, line
         assert "/v:on" in line or "$StartCmd" in line, line
     assert "!KTTS_REMOVE!" in function(COMMON, "Remove-KitTree") and "!KTTS_REMOVE!" in UNINSTALL
-    assert not re.search(r"rmdir[^\n]*\$", code(COMMON) + UNINSTALL)
+    assert not re.search(r"\b(rmdir|del) [^\n]*\$", "\n".join(starts))
     start = function(COMMON, "New-InstallerStartInfo")
     assert '"/v:on /d /c' in start and "!KTTS_DIR!" in start
     # and Python has no cmd to ask for Windows' version
@@ -82,8 +82,9 @@ def test_every_entry_of_a_folders_permissions_counts():
     """.NET's GetAccessRules leaves out object entries, which Windows counts like any other."""
     plain = function(COMMON, "Test-PlainAcl")
     assert "RawSecurityDescriptor" in plain and "-isnot [Security.AccessControl.CommonAce]" in plain and "if ($null -eq $all) { return $false }" in plain
-    for name in ("Test-AdminOnlyAcl", "Test-LockedPath"):
+    for name in ("Test-AdminOnlyAcl", "Test-LockedAcl"):
         assert "-not (Test-PlainAcl $acl)" in function(COMMON, name), name
+    assert "return (Test-LockedAcl $acl -Inside:$Inside)" in function(COMMON, "Test-LockedPath")
     copy = function(GET_KAFKA, "Test-AdminsOnly")
     assert "RawSecurityDescriptor" in copy and "-isnot [Security.AccessControl.CommonAce]" in copy and "$null -eq $all" in copy
 
@@ -93,7 +94,7 @@ def test_program_files_counts_by_its_permissions():
     folder is locked like one outside Program Files, and the install goes on."""
     locked = function(COMMON, "Test-ProgramFilesLocked")
     assert "Test-InProgramFiles $Full" in locked and "Test-LockedPath $there -Inside" in locked
-    assert "(-not $Inside -or $rule.IdentityReference.Value -eq 'S-1-3-0')" in function(COMMON, "Test-LockedPath")
+    assert "(-not $Inside -or $rule.IdentityReference.Value -eq 'S-1-3-0')" in function(COMMON, "Test-LockedAcl")
     only = function(COMMON, "Test-OnlyAdminsChange")
     assert "Test-ProgramFilesLocked $Full" in only and "Test-AdminOnlyAcl $Full" in only and "Test-LockUnfinished $Full" in only
     assert "if (Test-ProgramFilesLocked $full) { return '' }" in function(COMMON, "Get-InstallFolderProblem")
@@ -218,7 +219,7 @@ def test_the_installers_log_is_where_only_administrators_write():
 
 
 def test_get_kafka_takes_the_small_update_only_where_the_installer_will():
-    ours, copy = function(COMMON, "Test-LockedPath"), function(GET_KAFKA, "Test-AdminsOnly")
+    ours, copy = function(COMMON, "Test-LockedAcl"), function(GET_KAFKA, "Test-AdminsOnly")
     sids = set(re.findall(r"S-1-5-[\d-]+", COMMON[COMMON.index("$TrustedSids = "):].split("\n")[0]))
     assert sids == set(re.findall(r"S-1-5-[\d-]+", copy)) and len(sids) == 3
     rights = re.search(r"\$ChangeRights = \[int\]\[Security\.AccessControl\.FileSystemRights\]('.*?' -bor \w+)", COMMON).group(1)

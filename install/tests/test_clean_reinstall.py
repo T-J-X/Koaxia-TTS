@@ -93,7 +93,8 @@ def test_processes_are_matched_by_program_and_script_name_as_a_whole_word():
 def test_what_is_kept():
     code = function(COMMON, "Remove-KitCode")
     assert "foreach ($dir in 'install', 'venv', 'server')" in code
-    assert "$child.Name -in 'lexicon.txt', 'lexicon.default.txt'" in code
+    # in server\\ only what a kit put there goes, by name: not the lexicon, voice engines or anything else (test_keep_files.py)
+    assert "$KitServerKept -notcontains $_.Name" in code and "$children | Where-Object { $KitServerNames -contains $_.Name }" in code
     for kept in ("models", "piper", "refs", "python"):
         assert f"'{kept}'" not in code
     # the logs folder: only the quit flag and the restarts record go

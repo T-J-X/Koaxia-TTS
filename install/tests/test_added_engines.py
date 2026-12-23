@@ -31,8 +31,8 @@ INSTALLER_UI = text("install/installer-ui.ps1")
 
 def test_the_clean_reinstall_keeps_server_engines_and_says_so():
     code = function(COMMON, "Remove-KitCode")
-    assert "if ($child.Name -in 'lexicon.txt', 'lexicon.default.txt', 'engines') { continue }" in code
-    assert code.index("'engines') { continue }") < code.index("Remove-KitTree $child.FullName")
+    only = code.index("$children = @(Get-ChildItem -LiteralPath $path -Force -ErrorAction SilentlyContinue | Where-Object { $KitServerKept -notcontains $_.Name })")
+    assert only < code.index("foreach ($child in @($children | ") < code.index("Remove-KitTree $child.FullName")
     assert "keeping the voice engines added by hand" in code
 
 
@@ -89,7 +89,8 @@ def test_engines_in_a_folder_users_could_change_are_turned_off_once_it_is_locked
     # nothing made while it was being locked counts as the kit's: another look for links, and no code from before
     late = code.index("$late = @(Get-LinksInside $full)")
     assert code.index("/reset /T") < late < code.index("if ($late.Count) { throw") < code.index("foreach ($item in $code)") < off
-    assert "-notin 'lexicon.txt', 'lexicon.default.txt', 'engines'" in code and "-ne 'kafka_sapi.dll'" in code
+    assert "$KitServerKept -notcontains $_.Name" in code and "-ne 'kafka_sapi.dll'" in code
+    assert "$KitServerKept = @('lexicon.txt', 'lexicon.default.txt', 'engines')" in COMMON
     for extension in (".dll", ".exe", ".py", ".ps1", ".cmd"):
         assert f"'{extension}'" in COMMON[COMMON.index("$CodeExtensions = @("):].split("\n")[0], extension
     # a value left for an earlier folder by the same name does not make a new one half locked
@@ -120,11 +121,11 @@ def test_engines_move_one_by_one_and_one_that_cannot_move_keeps_the_old_folder()
     assert "$notMoved += $engines.NotMoved" in move
     assert move.index("$notMoved += $engines.NotMoved") < move.index("if ($notMoved.Count)") < move.index("Remove-KitTree $src")
     # the new folder has its permissions before anything goes in, and the old one before anything comes out
-    assert move.index("[void](Protect-InstallFolder $dst)") < move.index("foreach ($rel in $KitKeptItems)")
+    assert move.index("[void](Protect-InstallFolder $dst)") < move.index("foreach ($rel in $KitKeptItems + ")
     lock = move.index("[void](Protect-InstallFolder $src); $trusted = $true")
     assert lock < move.index("[IO.Directory]::Move($src, $dst)") < move.index("Move-KitItem")
     left = move[lock:move.index("return $false", lock)]
-    assert "leaving $($src)" in left and "$script:EnginesLeft += " in left  # one that cannot be locked stays whole, and is named
+    assert "& $stays " in left and "$script:EnginesLeft += " in left  # one that cannot be locked stays whole, and is named
 
 
 def test_a_copy_to_another_drive_counts_only_when_nothing_was_left_to_copy():
@@ -143,23 +144,27 @@ def test_what_an_earlier_update_left_behind_goes_only_when_nothing_is_lost_with_
     deleted that folder, because the new one had an item of the same name by then."""
     move = function(COMMON, "Move-EarlierKitFolder")
     assert move.count("if ($lost) { $notMoved += $lost }") == 2 and "Get-LostWith $model.FullName $modelTarget" in move
-    assert "$rel -in 'piper', 'refs'" in move and "Test-LexiconLost $src $dst" in move
+    assert "$rel -in 'models', 'piper', 'refs', $SetAsideName" in move and "Test-LexiconLost $src $dst" in move
     assert move.rindex("$notMoved += $lost") < move.index("if ($notMoved.Count)") < move.index("Remove-KitTree $src")
+    # one that cannot be read counts, and so does a file with something else in it: a copy cut short has its full size already
     lost = function(COMMON, "Get-LostWith")
-    assert "catch { return $folder }" in lost and "$here.Length -ne $entry.Length" in lost  # unreadable or cut short counts too
+    assert "catch { $lost.Add($folder); continue }" in lost and "Test-SameFile $entry.FullName $here" in lost
+    assert function(COMMON, "Test-SameFile").count("Get-FileHash") == 2
     # only the kit's own voice files do not count, each by its whole name: a clip of the player's may start like them
-    ours = re.compile(re.search(r"\$rel -match '([^']+)'", lost).group(1), re.IGNORECASE)
+    assert "$rel -match $KitVoiceFiles" in lost
+    ours = re.compile(re.search(r"^\$KitVoiceFiles = '([^']+)'", COMMON, re.M).group(1), re.IGNORECASE)
     kit = [p.name for folder in ("refs", "piper") for p in (ROOT / folder).iterdir() if p.name != "README.md"]
     assert len(kit) == 6 and all(ours.search(name) for name in kit), kit
     for name in ("kafka_ref_mine.wav", "kafka_ref_clean.wav.bak", "kafka_ref_clean2.wav", "en_US-kafka-medium.onnx.old", "sub\\kafka_ref_clean.wav"):
         assert not ours.search(name), name
 
 
-def test_code_that_goes_from_a_folder_anyone_could_change_is_named_unless_it_is_the_kits():
+def test_only_the_kits_own_code_goes_from_a_folder_anyone_could_change():
+    """Anything else is set aside, where nothing runs it (test_keep_files.py)."""
     code = function(COMMON, "Protect-InstallFolder")
-    gone, named = code.index("foreach ($item in $code)"), code.index("Write-Warning \"removed code that is not the kit's")
-    assert gone < named and "$KitCodeNames -notcontains $_.Name" in code[gone:named]
-    names = COMMON[COMMON.index("$KitCodeNames = @("):COMMON.index("$CodeExtensions = @(")]
+    aside, gone = code.index("($KitFileNames + $KitServerNames) -notcontains $item.Name) { Move-Aside $item.FullName $full }"), code.index("Remove-KitTree $item.FullName")
+    assert code.index("foreach ($item in $code)") < aside < gone
+    names = COMMON[COMMON.index("$KitFileNames = @("):COMMON.index("$KitServerKept = @(")]
     copied = INSTALL[INSTALL.index("Copy-Item -LiteralPath @('common.ps1'"):INSTALL.index("-Destination $InstallDir -Force")]
     copied += INSTALL[INSTALL.index("Copy-Item -LiteralPath (Join-Path $Kit 'server\\kafka_server.py')"):INSTALL.index("$lexicon = Join-Path $InstallDir")]
     kit = re.findall(r"'(?:server\\)?([\w .-]+\.(?:ps1|cmd|py|txt)|kafkatts)'", copied)
@@ -173,7 +178,7 @@ def test_the_end_of_the_install_names_the_engines():
     assert "$enginesNote = Get-AddedEnginesNote $InstallDir" in INSTALL and said in INSTALL
     # the window repeats that line (its log is folded), and the one about a backup voice that is gone
     done = INSTALLER_UI[INSTALLER_UI.index("function Show-InstallDone"):INSTALLER_UI.index("function Show-InstallFailed")]
-    assert "foreach ($start in 'Your voice engines', 'Backup voice')" in done and "($notes -join '')" in done
+    assert "foreach ($start in 'Your voice engines', 'Backup voice', 'Earlier folder', 'Set aside')" in done and "($notes -join '')" in done
     assert '$script:logLines | Where-Object { $_ -match "^\\s*${start}: " }' in done
     assert 'if ($lostVoice) { Write-Host "  Backup voice: $lostVoice"' in INSTALL
     note = function(COMMON, "Get-AddedEnginesNote")
