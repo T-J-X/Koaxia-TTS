@@ -141,6 +141,7 @@ fn one(step: &str, a: &[String]) -> Result<String, String> {
         }
         "clean-player-name" => Ok(crate::health::clean_player_name(need(a, "--name")?)),
         // What the keep-files checks ask (install/tests/keep_files_checks.ps1 -Engine rust)
+        "kit-folder" => Ok(tf(steps::kit_folder(Path::new(need(a, "--path")?)))),
         "kits-alone" => Ok(tf(ours::kits_alone(Path::new(need(a, "--path")?)))),
         "players-things" => Ok(ours::players_things(Path::new(need(a, "--path")?), &sys::is_link).join("|")),
         "remove-kit-parts" => Ok(tf(steps::remove_kit_parts(Path::new(need(a, "--path")?), None))),

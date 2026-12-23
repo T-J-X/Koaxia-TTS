@@ -845,8 +845,8 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)]) -> io::Result<(
     if sys::is_file_or_link(&planted) {
         let now = set_aside(&planted, p)?;
         console::warn(&format!(
-            "moved {} to {}: no kit puts one there, and it would send the kit's Python to another folder's code",
-            planted.display(),
+            "moved {} to {}: it is not the kit's, and the Python in {full} would have followed it to another one",
+            folder::PYTHON_HOME_FILE,
             now.display()
         ));
         left().aside.push(now.display().to_string());
@@ -1114,7 +1114,12 @@ fn move_earlier(src: &str, dst: &str) -> io::Result<bool> {
         return Ok(false);
     }
     let stays = |why: &str| {
-        let yours = ours::players_things(Path::new(&real_src), &sys::is_link);
+        let real = Path::new(&real_src);
+        let mut yours = ours::players_things(real, &sys::is_link);
+        if copy_edited_lexicon(real, dst) {
+            console::line(&format!("copied your lexicon.txt from {src} to {dst}"));
+            yours.retain(|rel| rel != r"server\lexicon.txt");
+        }
         let said = match yours.is_empty() {
             true => String::new(),
             false => format!(
@@ -1261,6 +1266,27 @@ fn move_earlier(src: &str, dst: &str) -> io::Result<bool> {
         let _ = crate::win::settings::write_string(sys::HKLM, SETTINGS_KEY, "InstallDir", dst);
     }
     Ok(whole || !moved.is_empty())
+}
+
+/// `Copy-EditedLexicon`: the player's word list out of an earlier folder that nothing may move from (others can change it, or
+/// a link leads to it), into the install folder `to` that has none. It is only text, and is read through a handle, so nobody
+/// can put a link to another file in its place. Whether it came along.
+fn copy_edited_lexicon(from: &Path, to: &str) -> bool {
+    const MOST: u64 = 1 << 20;
+    let there = Path::new(to).join("server");
+    let target = there.join("lexicon.txt");
+    if std::fs::symlink_metadata(&target).is_ok() || !ours::lexicon_edited(from) {
+        return false;
+    }
+    let text = sys::read_user_file(&from.join("server").join("lexicon.txt"), MOST + 1).unwrap_or_default();
+    if text.is_empty() || text.len() as u64 > MOST || text.contains(&0) {
+        return false;
+    }
+    let copied = protect_install_folder(to).and_then(|(_, _held)| {
+        std::fs::create_dir_all(&there)?;
+        std::fs::write(&target, &text)
+    });
+    copied.is_ok()
 }
 
 /// Renames an earlier install's folder into the new one's place. False when something held it all along.

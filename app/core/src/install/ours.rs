@@ -323,7 +323,7 @@ pub fn under(folder: &Path, rel: &str) -> PathBuf {
 }
 
 /// `Test-LexiconEdited`: whether `server\lexicon.txt` is not the one its kit brought (or there is none to compare it with).
-fn lexicon_edited(folder: &Path) -> bool {
+pub fn lexicon_edited(folder: &Path) -> bool {
     let read = |name: &str| std::fs::read(folder.join("server").join(name)).ok();
     let yours = read("lexicon.txt");
     yours.is_some() && yours != read("lexicon.default.txt")
