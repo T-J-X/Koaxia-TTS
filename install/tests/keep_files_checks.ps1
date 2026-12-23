@@ -7,9 +7,16 @@
   or a test PC only, and not one where Koaxia TTS is installed: it changes the kit's settings in HKLM (and puts them back),
   its tasks and its shortcuts. Exits 1 on any failure.
 
+  -Engine rust runs the same checks against the installer in the exe (rust_steps.ps1): app.yml's windows job does.
+
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File install\tests\keep_files_checks.ps1
+  powershell -ExecutionPolicy Bypass -File install\tests\keep_files_checks.ps1 -Engine rust -StepExe C:\t\true_kafka_tts.exe
 #>
+param(
+    [ValidateSet('ps', 'rust')][string]$Engine = 'ps',
+    [string]$StepExe
+)
 $ErrorActionPreference = 'Stop'
 $install = Split-Path $PSScriptRoot -Parent
 $failed = 0
@@ -17,6 +24,7 @@ function Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
     if ($Ok) { Write-Host "ok    $Name" } else { Write-Host "FAIL  $Name $Detail" -ForegroundColor Red; $script:failed++ }
 }
 . (Join-Path $install 'common.ps1')
+if ($Engine -eq 'rust') { . (Join-Path $PSScriptRoot 'rust_steps.ps1') }
 Set-StrictMode -Version 2   # as install.ps1 and uninstall.ps1 run these functions
 if (Get-RegValue $SettingsKey 'InstallDir') { throw 'Koaxia TTS is installed here: these checks change its settings, tasks and shortcuts' }
 
@@ -70,7 +78,7 @@ function Reset-Known([string]$InstallDir = '') {
     Confirm-Key $SettingsKey
     foreach ($name in 'InstallDir', 'MovedFrom') { Remove-ItemProperty -LiteralPath $SettingsKey -Name $name -ErrorAction SilentlyContinue }
     if ($InstallDir) { Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $InstallDir }
-    $script:EarlierLeft = @(); $script:EnginesLeft = @()   # (as a run of the installer starts)
+    $script:EarlierLeft = @(); $script:EnginesLeft = @(); $script:RustLeft = ''   # (as a run of the installer starts)
 }
 function Invoke-Move([string]$From, [string]$To) {
     # Move-EarlierKitFolder, its words in $script:said
@@ -82,9 +90,11 @@ function Invoke-Move([string]$From, [string]$To) {
 
 if (Test-Path -LiteralPath $root) { Remove-KitTree $root }
 try {
-    New-Item -ItemType Directory -Force -Path $root | Out-Null
+    [void][IO.Directory]::CreateDirectory($root, (New-AdminOnlyAcl))   # (a new install folder's parent must be nobody else's, for the exe)
     $env:ProgramFiles = $pf
+    $env:KAFKA_APP_TEST_PROGRAM_FILES = $pf   # (the exe asks Windows, not the variable)
     [void][IO.Directory]::CreateDirectory($pf, (New-AdminOnlyAcl))
+    foreach ($name in 'Open', 'Games') { New-Item -ItemType Directory -Force -Path (Join-Path $root $name) | Out-Null; Open-Folder (Join-Path $root $name) }   # others can change what is in these
 
     # ---- Which folders may be installed into ----------------------------------------------------------------------
     $game = Join-Path $pf 'Some Game'
@@ -166,6 +176,7 @@ try {
     Write-Stub (Join-Path $write 'venv\pyvenv.cfg') "home = $env:SystemDrive\Python312`r`n"
     Check "Test-TheirPython: the kit's own is the one its environment was made from" (-not $own -and (Test-TheirPython $write))
     Remove-KitTree $write
+    if ($Engine -eq 'ps') {   # (the exe holds the folder itself in place: sys::pin_dir and its tests)
     # An uninstall deletes in an earlier folder only while nobody can put another in its place
     [void][IO.Directory]::CreateDirectory($locked, (New-AdminOnlyAcl))
     $in = Join-Path $root 'Anybody\Locked'
@@ -174,6 +185,7 @@ try {
     Open-Folder (Split-Path $in)
     Check "Test-FixedPath: Program Files, and a locked folder right on the drive; not one in a folder that others can rename" ((Test-FixedPath $savedProgramFiles) -and (Test-FixedPath $locked) -and
         (Test-AdminOnlyAcl $in) -and -not (Test-FixedPath $in)) "$(Test-FixedPath $savedProgramFiles) $(Test-FixedPath $locked) $(Test-FixedPath $in)"
+    }
     Add-Mine $mixed
     Write-Stub (Join-Path $mixed 'assets\of the game.png') 'the game'
     $far = Join-Path $root 'far'
@@ -198,6 +210,7 @@ try {
     Check 'Remove-KitParts: a folder with nothing else in it goes' (-not (Test-Path -LiteralPath $plain)) (@(Get-ChildItem -LiteralPath $plain -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) -join ', ')
 
     # ---- Uninstall also clears what the app's own installer downloaded ----------------------------------------------
+    if ($Engine -eq 'ps') {   # (that installer's own uninstall: update_checks.ps1)
     $savedData = $env:ProgramData
     $env:ProgramData = Join-Path $root 'ProgramData'
     $data = Join-Path $env:ProgramData 'KafkaTTS'
@@ -213,6 +226,7 @@ try {
         Remove-InstallerData
         Check 'Remove-InstallerData: nothing in a folder others could have made' (Test-Path -LiteralPath (Join-Path $data 'update\big.bin'))
     } finally { $env:ProgramData = $savedData }
+    }
 
     # ---- A clean reinstall keeps what is not the kit's in server\ ----------------------------------------------------
     $again = Join-Path $pf 'Again'
@@ -235,7 +249,7 @@ try {
     foreach ($rel in 'My Tool.exe', 'server\mine.py') { Write-Stub (Join-Path $open $rel) "my own $rel" }
     Write-Stub (Join-Path $open 'venv\pyvenv.cfg') "home = $env:SystemDrive\Python312`r`n"   # made from the PC's Python: whose python\ this is, is not known
     Write-Stub (Join-Path $open 'notes.txt') 'my notes'
-    Reset-Known
+    Reset-Known $open
     $said = @(Protect-InstallFolder $open 6>&1 3>&1) -join "`n"
     $aside = Join-Path $open $SetAsideName
     Check "Protect-InstallFolder: the player's program and everything of theirs beside the server's code is set aside, whole and named" ($said -match 'changed' -and
@@ -245,7 +259,7 @@ try {
         -not (Test-Path -LiteralPath (Join-Path $open 'python')) -and -not (Test-Path -LiteralPath (Join-Path $open 'venv')))
     Check "Protect-InstallFolder: the kit's own code goes, notes and the lexicon stay where they are" (-not (Test-Path -LiteralPath (Join-Path $open 'common.ps1')) -and
         (Get-Text (Join-Path $open 'notes.txt')) -eq 'my notes' -and (Get-Text (Join-Path $open 'server\lexicon.txt')) -match 'myne')
-    Reset-Known   # a run that stopped here has told nobody: the next one does
+    Reset-Known $open   # a run that stopped here has told nobody: the next one does
     Check 'the end of the install names what was set aside, and where, also when an earlier run did it' ((Get-MovedAsideNote $open) -match 'My Tool\.exe' -and (Get-MovedAsideNote $open).Contains($aside)) (Get-MovedAsideNote $open)
     $busy = Join-Path $open 'Busy.exe'
     Write-Stub $busy 'in use'
@@ -255,9 +269,22 @@ try {
     Remove-Item -LiteralPath $busy -Force
     Open-Folder $open
     Write-Stub (Join-Path $open 'My Tool.exe') 'a second one'
+    $weights = Join-Path $root 'Anybody\weights.bin'
+    $linked = 'models\Linked--Voice\model.safetensors'
+    if ($Engine -eq 'rust') {   # (the script leaves a file with a second name where it is, and deletes one named venv)
+        Write-Stub $weights 'my other voice'
+        Write-Stub (Join-Path (Split-Path (Join-Path $open $linked)) 'config.json') 'its settings'
+        New-Item -ItemType HardLink -Path (Join-Path $open $linked) -Target $weights | Out-Null
+        Write-Stub (Join-Path $open 'venv') 'a file of mine'
+    }
     Check "a folder that was opened again is locked again, its 'set aside' folder with it" ((Get-InstallFolderProblem $open) -eq '') (Get-InstallFolderProblem $open)
     [void](Protect-InstallFolder $open 6>$null 3>$null)
     Check 'Protect-InstallFolder: a second one by the same name replaces neither' ((Get-Text (Join-Path $aside 'My Tool.exe')) -eq 'my own My Tool.exe' -and (Get-Text (Join-Path $aside 'My Tool.exe (2)')) -eq 'a second one')
+    if ($Engine -eq 'rust') {
+        Check "Protect-InstallFolder: a voice whose file has a second name elsewhere (a hard link) is set aside whole, not deleted" ((Get-Text (Join-Path $aside $linked)) -eq 'my other voice' -and (Get-Text $weights) -eq 'my other voice' -and
+            (Get-Text (Join-Path (Split-Path (Join-Path $aside $linked)) 'config.json')) -eq 'its settings' -and -not (Test-Path -LiteralPath (Split-Path (Join-Path $open $linked))) -and (Get-MovedAsideNote $open) -match 'model') (Get-MovedAsideNote $open)
+        Check "Protect-InstallFolder: a file by the name of a folder of the kit's too" ((Get-Text (Join-Path $aside 'venv')) -eq 'a file of mine')
+    }
 
     # ---- An update into a folder that exists: links between the two ---------------------------------------------------
     $old = Join-Path $pf 'KafkaTTS'
@@ -332,6 +359,38 @@ try {
     Check 'edits to the lexicon take the place of one that has none' ((Get-Text (Join-Path $new 'server\lexicon.txt')) -match 'myne') (Get-Text (Join-Path $new 'server\lexicon.txt'))
     Check 'a voice engine and a file that the player copied over, and what a model download leaves, keep nothing back' (-not (Test-Path -LiteralPath $old) -and @(Get-MovedFrom).Count -eq 0 -and (Get-EarlierLeftNote) -eq '' -and
         (Test-Path -LiteralPath (Join-Path $new 'server\engines\mine\engine.json'))) $said
+    if ($Engine -eq 'rust') {   # (the script takes away first what tells that the folder is the kit's)
+        New-Kit $old
+        Reset-Known $new
+        $held = [IO.File]::Open((Join-Path $old 'venv\Scripts\python.exe'), 'Open', 'Read', 'None')
+        try { Invoke-Move $old $new } finally { $held.Dispose() }
+        Check 'with a file in use in the old folder the rest of it goes, and the next install still knows whose it is' ((Test-KitFolder $old) -and -not (Test-Path -LiteralPath (Join-Path $old 'server')) -and
+            @(Get-EarlierKitFolders $new) -contains $old -and (Get-EarlierLeftNote).Contains($old)) "$said [$(@(Get-MovedFrom) -join '|')]"
+        Invoke-Move $old $new
+        Check 'and takes the last of it away' (-not (Test-Path -LiteralPath $old) -and @(Get-MovedFrom).Count -eq 0) $said
+        # The kit's Python in use, and none in the new folder yet
+        Remove-KitTree $new
+        New-Kit $old
+        New-Item -ItemType Directory -Force -Path $new | Out-Null
+        Reset-Known $old
+        $held = [IO.File]::Open((Join-Path $old 'python\python.exe'), 'Open', 'Read', 'None')
+        try { Invoke-Move $old $new } finally { $held.Dispose() }
+        $stayed = (Get-VenvHome (Join-Path $old 'venv')) -ieq (Join-Path $old 'python') -and -not (Test-Path -LiteralPath (Join-Path $new 'venv'))
+        Invoke-Move $old $new
+        Check 'a Python environment whose Python is in use stays with it, and the next install moves both' ($stayed -and (Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and
+            (Test-Path -LiteralPath (Join-Path $new 'python\python.exe')) -and -not (Test-Path -LiteralPath $old)) "stayed: $stayed; $said"
+        # models\ of the old folder is a link to a bigger drive, and the new one has its own by now
+        New-Kit $old
+        Remove-KitTree (Join-Path $old 'models')
+        Write-Stub (Join-Path $far 'voices\My--Voice\model.safetensors') 'my voice'
+        New-Junction (Join-Path $old 'models') (Join-Path $far 'voices')
+        Reset-Known $new
+        Invoke-Move $old $new
+        Check 'an old folder whose models\ is a link to another place stays, and is named: nothing else leads there' ((Test-LinkPath (Join-Path $old 'models')) -and @(Get-MovedFrom) -contains $old -and
+            "$said`n".Contains("`n    $old\models`n")) $said
+        [IO.Directory]::Delete((Join-Path $old 'models'), $false)
+        Remove-KitTree $old
+    }
     Remove-KitTree $new
 
     # ---- A new install inside the old one, and an old one in a game's folder ------------------------------------------
@@ -344,10 +403,13 @@ try {
     Reset-Known $inside
     Check 'also when an earlier kit made that one (0.13.4 and 0.13.5 did)' (@(Get-EarlierKitFolders $inside) -contains $chosen)
     Reset-Known $chosen
+    if ($Engine -eq 'rust') { Write-Stub (Join-Path $inside 'kit-version.txt') 'unfinished' }   # (a run that stopped made it; the script then leaves the clips behind)
     Invoke-Move $chosen $inside
     Check 'a new folder inside the old install: everything moves in, and only the new one is left' ((Get-Text (Join-Path $inside 'models\My--Voice\model.safetensors')) -eq 'my voice' -and
-        (Get-Text (Join-Path $inside "$model\model.safetensors")) -like "the kit's*" -and (Test-Path -LiteralPath (Join-Path $inside 'server\engines\mine\engine.json')) -and
+        (Get-Text (Join-Path $inside "$model\model.safetensors")) -like "the kit's*" -and (Get-Text (Join-Path $inside 'refs\mine.wav')) -eq 'my clip' -and (Test-Path -LiteralPath (Join-Path $inside 'server\engines\mine\engine.json')) -and
         (@(Get-ChildItem -LiteralPath $chosen -Force | ForEach-Object { $_.Name }) -join '|') -eq 'Koaxia TTS') (@(Get-ChildItem -LiteralPath $chosen -Force | ForEach-Object { $_.Name }) -join '|')
+    $home_ = Get-VenvHome (Join-Path $inside 'venv')
+    Check 'and its Python environment finds its Python there' ($home_ -ieq (Join-Path $inside 'python') -and (Test-Path -LiteralPath (Join-Path $home_ 'python.exe'))) $home_
     Remove-KitTree $chosen
     Remove-KitTree $mixed
     # (it has models and a Piper of its own, in folders that have the names of the kit's)
@@ -394,7 +456,9 @@ try {
         if (++$script:stopAt -ge 2) { throw 'closed' }
         return (& $realMove $Item $Target -ResetAcl:$ResetAcl)
     }
+    $env:KAFKA_APP_TEST_STOP_MOVE = '2'   # (the same in the exe)
     Invoke-Move $from $to
+    Remove-Item Env:KAFKA_APP_TEST_STOP_MOVE
     Set-Item function:Move-KitItem $realMove
     Check 'a move that stopped: the new folder is the install folder now, and the old one is remembered' ((Get-RegValue $SettingsKey 'InstallDir') -ieq $to -and @(Get-MovedFrom) -contains $from -and (Test-KitFolder $to) -and (Resolve-KitInstallDir '') -ieq $to) $said
     $third = Join-Path $root 'Third\Kafka'
@@ -413,7 +477,9 @@ try {
         if ((Split-Path $Item -Leaf) -eq 'venv') { throw 'closed' }
         return (& $realMove $Item $Target -ResetAcl:$ResetAcl)
     }
+    $env:KAFKA_APP_TEST_STOP_MOVE = 'venv'
     Invoke-Move $old $new
+    Remove-Item Env:KAFKA_APP_TEST_STOP_MOVE
     Set-Item function:Move-KitItem $realMove
     $home_ = Get-VenvHome (Join-Path $old 'venv')
     Check "a move that stopped after the kit's Python: the environment, still in the old folder, finds it" ($home_ -ieq (Join-Path $new 'python') -and (Test-Path -LiteralPath (Join-Path $home_ 'python.exe')) -and -not (Test-Path -LiteralPath (Join-Path $old 'python'))) $home_
@@ -421,7 +487,38 @@ try {
     Check 'and it moves with the next one' ((Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and (Test-Path -LiteralPath (Join-Path $new 'venv\.kafka-ok')) -and -not (Test-Path -LiteralPath $old)) $said
     Remove-KitTree $new
 
-    # ---- An old folder that others can change, with other programs' folders in it: it cannot be locked -------------------
+    if ($Engine -eq 'rust') {   # (install.ps1 forgets the outer one)
+        # Two earlier installs, one inside the other, as 0.13.4 and 0.13.5 could make them, and the move of the first stops
+        $user = "$env:USERDOMAIN\$env:USERNAME"
+        foreach ($folder in $chosen, $inside) { New-Kit $folder }
+        Write-Stub (Join-Path $chosen 'refs\mine.wav') 'my clip'
+        Write-Stub (Join-Path $inside 'refs\second.wav') 'my second clip'
+        Write-Stub (Join-Path $new 'kit-version.txt') 'kit-v0.13.5'
+        Reset-Known $inside
+        $env:KAFKA_APP_TEST_STOP_MOVE = '1'
+        try { [void](Remove-EarlierKits -InstallDir $new -User $user -MoveFrom @(Get-EarlierKitFolders $new)) } catch { }
+        Remove-Item Env:KAFKA_APP_TEST_STOP_MOVE
+        $known = @(Get-EarlierKitFolders $new)
+        Check 'two earlier installs, and the move of the first stops: the next install finds both' (($known -join '|') -ieq "$inside|$chosen") ($known -join '|')
+        [void](Remove-EarlierKits -InstallDir $new -User $user -MoveFrom $known)
+        Check 'and everything in both moves' ((Get-Text (Join-Path $new 'refs\mine.wav')) -eq 'my clip' -and (Get-Text (Join-Path $new 'refs\second.wav')) -eq 'my second clip' -and
+            -not (Test-Path -LiteralPath $chosen) -and @(Get-MovedFrom).Count -eq 0) (@(Get-MovedFrom) -join '|')
+        Set-MovedFrom $chosen $true
+        [void](Remove-EarlierKits -InstallDir $new -User $user -MoveFrom @())
+        Check 'an earlier folder that is not there stays known: another disk may have its letter today' (@(Get-MovedFrom) -contains $chosen) (@(Get-MovedFrom) -join '|')
+        Set-MovedFrom $chosen $false
+        Remove-KitTree $new
+    }
+
+    # ---- An old folder that others can change ----------------------------------------------------------------------------
+    New-Kit $from
+    Write-Stub (Join-Path $from 'My notes.txt') 'my notes'
+    Reset-Known $from
+    Invoke-Move $from $to
+    Check "one that stays for a file of the player's is locked by now, and they are told" ((Get-Text (Join-Path $from 'My notes.txt')) -eq 'my notes' -and (Test-AdminOnlyAcl $from) -and
+        $said.Contains("$from now has Program Files' permissions") -and ($Engine -eq 'ps' -or $said -match 'you need administrator rights')) $said
+    Remove-KitTree $from
+    # With other programs' folders in it, it cannot be locked
     Remove-KitTree $to
     New-Kit $from
     Add-Mine $from
@@ -527,9 +624,40 @@ try {
         Save-StartWithWindows $true
         Check 'a first install that stops leaves no settings behind' (-not (Test-Path -LiteralPath $SettingsKey))
     }
+
+    # ---- The whole uninstall out of a game's folder, with an earlier one that was left for a clip in it --------------------
+    if ($Engine -eq 'rust') {   # (uninstall.ps1's: whole_install_checks.ps1)
+        foreach ($folder in $mixed, $old) { if (Test-Path -LiteralPath $folder) { Remove-KitTree $folder }; New-Kit $folder }
+        foreach ($rel in 'Game.exe', 'Data\maps.bin') { Write-Stub (Join-Path $mixed $rel) 'the game' }
+        Add-Mine $mixed
+        # (in other letters, as another program may save it: the same file to Windows)
+        Remove-Item -LiteralPath (Join-Path $mixed 'server\lexicon.txt') -Force
+        Write-Stub (Join-Path $mixed 'server\LEXICON.TXT') "raid=rayd`nmine=myne`n"
+        Write-Stub (Join-Path $old 'refs\mine.wav') 'my clip'
+        Reset-Known $mixed
+        foreach ($folder in $old, $gone) { Set-MovedFrom $folder $true }
+        $r = Invoke-RustExe @('--uninstall', '--yes')
+        $said = $r.Lines -join "`n"
+        $left = @(foreach ($folder in $mixed, $old) { Get-ChildItem -LiteralPath $folder -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($pf.Length + 1) } }) | Sort-Object
+        # (a voice model in the one an update left may be the reason why: it stays, by the kit's name too)
+        $expected = 'KafkaTTS\refs\mine.wav', "KafkaTTS\$model\config.json", "KafkaTTS\$model\model.safetensors", 'Mixed Game\Data\maps.bin', 'Mixed Game\Game.exe',
+            'Mixed Game\models\My--Voice\model.safetensors', 'Mixed Game\refs\mine.wav', 'Mixed Game\server\engines\mine\engine.json', 'Mixed Game\server\lexicon - Copy.txt', 'Mixed Game\server\lexicon.txt' | Sort-Object
+        Check "uninstall takes only the kit's own out of both, and names what stays" ($r.Code -eq 0 -and ($left -join '|') -eq ($expected -join '|') -and
+            $said -match "Mixed Game stays, because this in it is, or may be, yours or another program's" -and $said -match "`n    Game\.exe" -and
+            $said -match 'KafkaTTS stays, because this in it may be yours' -and $said -match "`n    refs\\mine\.wav") "exit $($r.Code): $($left -join '|') $said $($r.Error)"
+        Check 'and leaves no settings behind, but says where another one is, on a drive that is not there' (-not (Test-Path -LiteralPath $SettingsKey) -and $said.Contains($gone)) $said
+        foreach ($folder in $new, $chosen) { if (Test-Path -LiteralPath $folder) { Remove-KitTree $folder }; New-Kit $folder }
+        Reset-Known $new
+        Set-MovedFrom $chosen $true
+        $held = [IO.File]::Open((Join-Path $chosen 'venv\Scripts\python.exe'), 'Open', 'Read', 'None')
+        try { $r = Invoke-RustExe @('--uninstall', '--yes') } finally { $held.Dispose() }
+        Check 'with a file in use in an earlier one the next install looks into that again, and does not go there' ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $new) -and (Test-KitFolder $chosen) -and (Get-Text (Join-Path $chosen 'kit-version.txt')) -like 'unfinished*' -and
+            -not (Get-RegValue $SettingsKey 'InstallDir') -and @(Get-EarlierKitFolders $new) -contains $chosen) "exit $($r.Code): $($r.Lines -join "`n") [$(Get-RegValue $SettingsKey 'InstallDir')] [$(@(Get-MovedFrom) -join '|')]"
+    }
 } finally {
     if ($substDrive) { Invoke-Quiet { & $substExe $substDrive /D } | Out-Null }
     $env:ProgramFiles = $savedProgramFiles
+    Remove-Item Env:KAFKA_APP_TEST_PROGRAM_FILES, Env:KAFKA_APP_TEST_STOP_MOVE -ErrorAction SilentlyContinue
     foreach ($t in $TaskName, $TrayTaskName) { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue }
     if (-not $hadSettings) { Remove-Item -LiteralPath $SettingsKey -Recurse -Force -ErrorAction SilentlyContinue }
     else { foreach ($name in 'InstallDir', 'MovedFrom', 'StartWithWindows') { Remove-ItemProperty -LiteralPath $SettingsKey -Name $name -ErrorAction SilentlyContinue } }

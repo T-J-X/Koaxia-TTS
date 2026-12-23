@@ -27,7 +27,7 @@ $ProjectAuthor = 'TJX'
 $ProjectGitHub = 'https://github.com/T-J-X/True-Kafka-TTS'
 # What repairs an install, in every tool's words. Most players never saw the kit: the one-line installer and the app's
 # Download update run its installer themselves, and after a fast update there is no 'Install Kafka' on the PC.
-$InstallAgain = "install Koaxia TTS again (the one-line installer from the Setup Guide, or 'Install Kafka' in the kit)"
+$InstallAgain = "install Koaxia TTS again (Start menu > Koaxia TTS guide has the install command to paste into PowerShell; or run 'Install Kafka' in the kit)"
 
 # 24-bit TrueColor ANSI palette matching tutorial.html:
 # Deep Storm Slate (#1E2638), Electric Magenta (#C82E86), Neon Cyan (#3EE6FF), Industrial Rust (#9B5334), HUD White (#F2F5F9)
@@ -228,7 +228,7 @@ function Show-ArchitecturePreview {
         '                +--> HTTP 127.0.0.1:41729 (TTS server)'
         '                       |-- [READY] Qwen3-TTS 1.7B GPU (~0.2 s)'
         '                       |-- [AMBER] Kafka Piper ONNX CPU (at once)'
-        '                       +-- [RED]   Windows backup (auto-wakes)'
+        '                       +-- [RED]   Backup voice (a line wakes the server)'
         ''
         'GitHub: https://github.com/T-J-X/True-Kafka-TTS'
     ) 'Cyan'
@@ -1762,7 +1762,7 @@ function Get-ServerSays([int]$Port) {
 function Invoke-VoiceTest([string]$InstallDir, [string]$VoiceName, [string]$User, [int]$Port) {
     # test-voice.ps1 as the player, through Windows as WoW speaks: it starts the server when it is down, says the line in
     # her Piper voice while the real one loads (up to 10 minutes), then again in the real one. Says how far the server is
-    # meanwhile. Returns the test's exit code (0 Kafka, 2 Piper, 3 Windows' voice), or $null when it did not run.
+    # meanwhile. Returns the test's exit code (0 Kafka, 2 Piper, 3 the backup voice, 5 unknown), or $null when it did not run.
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $arguments = '-WindowStyle Hidden ' + (Get-KitScriptArguments $InstallDir 'test-voice.ps1' $VoiceName '-StartServer -WaitSeconds 600')
     $script:voiceTestSaid = Get-Date
@@ -2777,10 +2777,14 @@ function Update-MovedVenv([string]$Venv, [string]$From, [string]$To) {
     # Test-KeptVenv keeps the venv. A home outside $From (a Python installed on the PC) stays as it is.
     $cfg = Join-Path $Venv 'pyvenv.cfg'
     if (-not (Test-Path -LiteralPath $cfg -PathType Leaf)) { return $false }
-    # A path that is $From or inside it: at the start of the value or after a space, then a backslash, a space or the end
-    $inside = New-Object Text.RegularExpressions.Regex(('(?:^|(?<=\s))' + [regex]::Escape($From.TrimEnd('\')) + '(?=\\|\s|$)'),
+    # A path that is $From or inside it: at the start of the value or after a space, then a backslash, a space or the end. Not
+    # one that is in $To already: $To may be inside $From, or its name with more behind it (Koaxia TTS beside Koaxia), and this
+    # is asked twice in a move (its Python goes first)
+    $old = $From.TrimEnd('\'); $new = $To.TrimEnd('\')
+    $there = if ($new.Length -gt $old.Length -and $new.StartsWith($old, [StringComparison]::OrdinalIgnoreCase)) { '(?!' + [regex]::Escape($new.Substring($old.Length)) + '(?:\\|$))' } else { '' }
+    $inside = New-Object Text.RegularExpressions.Regex(('(?:^|(?<=\s))' + [regex]::Escape($old) + $there + '(?=\\|\s|$)'),
         [Text.RegularExpressions.RegexOptions]::IgnoreCase)
-    $newPrefix = $To.TrimEnd('\').Replace('$', '$$')   # a replacement pattern: $ is doubled
+    $newPrefix = $new.Replace('$', '$$')   # a replacement pattern: $ is doubled
     $changed = $false
     $lines = @()
     foreach ($line in @(Get-Content -LiteralPath $cfg -ErrorAction Stop)) {

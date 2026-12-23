@@ -233,6 +233,10 @@ try {
     # As that kit's own updater starts the next kit's installer
     $kit = Join-Path $root 'next\KafkaTTS_update'
     New-Code $kit 'v0.99.0' -RealServer
+    # (what a kit brings is told by content: these are its clips and, installed already, its voice model)
+    $hooks['KAFKA_APP_TEST_KIT_CONTENT'] = "$(Get-KitContent $kit);$(Get-KitContent $home1)"
+    $env:KAFKA_APP_TEST_KIT_CONTENT = $hooks['KAFKA_APP_TEST_KIT_CONTENT']
+    [Environment]::SetEnvironmentVariable('KAFKA_APP_TEST_KIT_CONTENT', $env:KAFKA_APP_TEST_KIT_CONTENT, 'User')
     $since = Get-Date
     $r = Invoke-Exe (Join-Path $kit "app\$exeName") @('--install', '--kit', $kit, '--fast-update', '--yes')
     Show-Log

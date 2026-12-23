@@ -133,7 +133,7 @@ try {
     Write-Stub (Join-Path $legacy 'server\kafka_server.py') $sleeper
     Write-Stub (Join-Path $legacy 'server\lexicon.default.txt') "Kafka KAHF-kah`n"
     Write-Stub (Join-Path $legacy 'server\lexicon.txt') "Kafka KAHF-kah`nArthas AR-thus`n"
-    Write-Stub (Join-Path $legacy 'install\install.ps1') '# an older kit copied its install folder'
+    foreach ($f in 'install.ps1', 'common.ps1') { Write-Stub (Join-Path $legacy "install\$f") '# an older kit copied its install folder' }
     Write-Stub (Join-Path $legacy 'start-server.cmd') '@echo off'
     Copy-Item -LiteralPath $BridgeDll (Join-Path $legacy 'kafka_sapi.dll')
     Write-Stub (Join-Path $legacy 'kit-version.txt') 'kit-v0.13.3 (abc1234)'
@@ -148,6 +148,8 @@ try {
         $kept[$m] = Write-Random (Join-Path $legacy $m) $seed
         $seed++
     }
+    # The Piper voice, the clip and the voice model are the kit's here, though not the real ones
+    $env:KAFKA_APP_TEST_KIT_CONTENT = (@('piper\en_US-kafka-medium.onnx', 'refs\kafka_ref_clean.wav', 'refs\kafka_ref_clean.txt' | ForEach-Object { "$_=65536 $($kept[$_])" }) + "$model=65536") -join ';'
     $kept['server\lexicon.txt'] = (Get-FileHash -LiteralPath (Join-Path $legacy 'server\lexicon.txt')).Hash
     Confirm-Key $SettingsKey
     Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $legacy
@@ -236,19 +238,21 @@ try {
 
     # ---- What an earlier update could not move (a file was in use): still the player's ---------------------------
     # As migration_checks.ps1 has it for install.ps1: an item both folders have keeps the old one when something would be
-    # lost with it, and only then
+    # lost with it, and only then; a clip the new one lacks moves in beside its own
     $other = 'models\Another-Engine--voice'
-    foreach ($case in @(@("a clip of the player's", 'refs\my_clip.wav'), @('lexicon edits', 'server\lexicon.txt'), @('the rest of a model that moved in part', "$other\second.bin"),
-                        @('a file of a model whose copy here is cut short', "$other\weights.bin"), @('', 'refs\kafka_ref_clean.txt'))) {
+    $kitText = [IO.File]::ReadAllText((Join-Path $repo 'refs\kafka_ref_clean.txt')).Replace("`r`n", "`n")
+    foreach ($case in @(@("a clip of the player's by the name of the kit's", 'refs\kafka_ref_clean.wav'), @('lexicon edits', 'server\lexicon.txt'), @('the rest of a model that moved in part', "$other\second.bin"),
+                        @('a file of a model whose copy here is cut short', "$other\weights.bin"), @('', 'refs\my_clip.wav'), @('', 'refs\kafka_ref_clean.txt', $kitText))) {
         Write-Stub (Join-Path $left 'kit-version.txt') 'kit-v0.13.4 (abc1234)'
         Write-Stub (Join-Path $left 'server\lexicon.default.txt') "the kit's`n"
         $leftFile = Join-Path $left $case[1]
-        Write-Stub $leftFile 'left behind'
+        Write-Stub $leftFile $(if ($case.Count -gt 2) { $case[2] } else { 'left behind' })
         $said = Invoke-Step @('move-earlier-folder', '--from', $left, '--to', $newDir)
         if ($case[0]) {
             Check "left behind by an earlier update: $($case[0]) keeps the old folder, and is named" ((Test-Path -LiteralPath $leftFile) -and $said.Contains($leftFile)) $said
         } else {
-            Check 'left behind by an earlier update: a folder with nothing that would be lost goes' (-not (Test-Path -LiteralPath $left)) $said
+            Check "left behind by an earlier update: a folder with nothing that would be lost goes ($(Split-Path $case[1] -Leaf))" (-not (Test-Path -LiteralPath $left) -and
+                (Test-Path -LiteralPath (Join-Path $newDir $case[1]))) $said
         }
         if (Test-Path -LiteralPath $left) { Remove-Item -LiteralPath $left -Recurse -Force }
     }
@@ -262,17 +266,23 @@ try {
         (Test-Path -LiteralPath (Join-Path $game 'game.exe')) -and (Get-Acl -LiteralPath $game).Sddl -eq $before) $said
 
     # ---- Uninstall --------------------------------------------------------------------------------------------
-    $u = Start-Process -FilePath $StepExe -ArgumentList '--uninstall', '--yes' -PassThru -Wait -NoNewWindow
+    $said = Join-Path $root 'uninstall.txt'
+    $u = Start-Process -FilePath $StepExe -ArgumentList '--uninstall', '--yes' -PassThru -Wait -NoNewWindow -RedirectStandardOutput $said
+    $said = @(Get-Content -LiteralPath $said)
+    Write-Host ($said -join "`n")
     Check 'Koaxia TTS.exe --uninstall exits 0' ($u.ExitCode -eq 0) "exit $($u.ExitCode)"
     Start-Sleep -Seconds 5
     Check 'uninstall: both tasks are gone' (@(Get-ScheduledTask -TaskName 'KafkaTTS*' -ErrorAction SilentlyContinue).Count -eq 0)
-    Check 'uninstall: the install folder is gone' (Wait-Until { -not (Test-Path -LiteralPath $newDir) } 20)
+    $stays = @(Get-ChildItem -LiteralPath $newDir -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($newDir.Length + 1) } | Sort-Object)
+    $mine = @("$other\weights.bin", 'refs\my_clip.wav', 'server\lexicon.txt' | Sort-Object)
+    $unnamed = @($other, 'refs\my_clip.wav', 'server\lexicon.txt' | Where-Object { $said -notcontains "    $_" })
+    Check "uninstall: only another engine's model, the player's clip and their edited lexicon stay in the install folder, and are named" (($stays -join '|') -eq ($mine -join '|') -and $unnamed.Count -eq 0) "$($stays -join '|') $($unnamed -join ', ')"
     Check 'uninstall: the Start menu folder is gone' (-not (Test-Path -LiteralPath $newPrograms))
     $certs = @(Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\TrustedPublisher | Where-Object { $_.Subject -eq $CertSubject })
     Check 'uninstall: the signing certificate is gone' ($certs.Count -eq 0)
     Check 'uninstall: the voice token is gone' (-not (Test-Path -LiteralPath $token))
 } finally {
-    Remove-Item Env:KAFKA_APP_TEST_VENV_PINS, Env:KAFKA_APP_TEST_SKIP_TORCH, Env:KAFKA_APP_TEST_SKIP_GPU -ErrorAction SilentlyContinue
+    Remove-Item Env:KAFKA_APP_TEST_VENV_PINS, Env:KAFKA_APP_TEST_SKIP_TORCH, Env:KAFKA_APP_TEST_SKIP_GPU, Env:KAFKA_APP_TEST_KIT_CONTENT -ErrorAction SilentlyContinue
     Remove-Leftovers
     Remove-Item -LiteralPath $token -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $SettingsKey -Recurse -Force -ErrorAction SilentlyContinue

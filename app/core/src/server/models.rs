@@ -1138,6 +1138,8 @@ struct State {
     pct: i64,
     status: String,
     error: String,
+    /// The model it is about: only that one's row in `/models` has it.
+    error_id: String,
     /// [`NEEDS_HF_LOGIN`], or "" for any other error.
     error_kind: String,
 }
@@ -1659,13 +1661,14 @@ impl ModelManager {
 
     /// `/models`'s catalog rows.
     pub fn list_models(&self) -> Vec<Json> {
-        let (dl_id, dl_pct, dl_status, dl_err, active) = {
+        let (dl_id, dl_pct, dl_status, dl_err, err_id, active) = {
             let st = self.lock();
             (
                 st.downloading_id.clone(),
                 st.pct,
                 st.status.clone(),
                 st.error.clone(),
+                st.error_id.clone(),
                 st.active_id.clone(),
             )
         };
@@ -1700,7 +1703,7 @@ impl ModelManager {
                     .with("download_status", if is_dl { dl_status.as_str() } else { "" })
                     .with(
                         "download_error",
-                        if !is_dl && !dl_err.is_empty() && !installed {
+                        if spec.id == err_id && !is_dl && !installed {
                             dl_err.as_str()
                         } else {
                             ""
@@ -1797,6 +1800,7 @@ impl ModelManager {
         st.pct = 1;
         st.status = status;
         st.error.clear();
+        st.error_id = spec.id.clone();
         st.error_kind.clear();
     }
 

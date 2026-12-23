@@ -4,8 +4,7 @@
 //! (`New-AppShortcut`, `Set-ShortcutAppId`, `Get-ShortcutAppId`).
 
 use std::io;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::path::Path;
 
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
@@ -88,6 +87,13 @@ pub fn register_task(name: &str, xml: &str, user: &str) -> io::Result<()> {
 /// Whether a task of that name is registered.
 pub fn task_exists(name: &str) -> bool {
     root().is_ok_and(|(_c, f)| task(&f, name).is_some())
+}
+
+/// Whether a task is on (`None` when there is no such task): the player can turn one off in Windows' own lists.
+pub fn task_enabled(name: &str) -> Option<bool> {
+    let (_c, f) = root().ok()?;
+    // SAFETY: a COM call on an initialised interface.
+    unsafe { task(&f, name)?.Enabled().ok().map(|on| on.as_bool()) }
 }
 
 /// The task's XML as Task Scheduler holds it (`None` when there is no such task).
@@ -192,33 +198,14 @@ fn text_value(text: &str) -> windows::core::Result<PROPVARIANT> {
 }
 
 /// Makes (or replaces) a `.lnk`, with the AppUserModelID when given, so Windows shows the app's window as this
-/// entry. Beside its place first ([`new_beside`]), then in it: Windows empties a shortcut before it writes it, and an install
-/// that ended just then left an entry that opens nothing.
+/// entry. Whole ([`sys::make_whole`]): Windows empties a shortcut before it writes it, and an install that ended just then left
+/// an entry that opens nothing.
 pub fn save_shortcut(lnk: &Path, s: &Shortcut<'_>) -> io::Result<()> {
-    let new = new_beside(lnk);
-    sys::remove_tree(&new)?;
-    let saved = write_shortcut(&new, s).and_then(|()| {
-        let _ = sys::flush_file(&new);
-        // A program that reads the old one (Explorer, the search index) may let nobody replace it meanwhile
-        let from = Instant::now();
-        loop {
-            match sys::replace_file(&new, lnk) {
-                Err(_) if from.elapsed() < Duration::from_secs(3) => std::thread::sleep(Duration::from_millis(50)),
-                done => return done,
-            }
-        }
-    });
-    if saved.is_err() {
-        let _ = std::fs::remove_file(&new);
-    }
-    saved
-}
-
-/// Where a shortcut is made before it takes its place. No entry of the Start menu has such a name.
-pub fn new_beside(lnk: &Path) -> PathBuf {
-    let mut new = lnk.as_os_str().to_owned();
-    new.push(".new");
-    PathBuf::from(new)
+    sys::make_whole(lnk, |new| {
+        write_shortcut(new, s)?;
+        let _ = sys::flush_file(new);
+        Ok(())
+    })
 }
 
 fn write_shortcut(lnk: &Path, s: &Shortcut<'_>) -> io::Result<()> {
@@ -382,7 +369,7 @@ mod tests {
             .open(&lnk)
             .unwrap();
         let reader = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(300));
+            std::thread::sleep(std::time::Duration::from_millis(300));
             drop(reading);
         });
         save_shortcut(&lnk, &to(r"C:\Windows\System32\notepad.exe")).unwrap();

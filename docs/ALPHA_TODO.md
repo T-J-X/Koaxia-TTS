@@ -1,7 +1,7 @@
 # Koaxia TTS: what is left (Alpha)
 
-As of 2026-12-23, with everything for Alpha 0.13.6 in the phase branch. The owner's dated decisions in
-`PHASE2_DECISIONS.md` win over this file.
+As of 2026-12-23, after Alpha 0.13.6 (published that day). The owner's dated decisions in `PHASE2_DECISIONS.md` win
+over this file.
 
 ## Start here
 
@@ -23,27 +23,18 @@ As of 2026-12-23, with everything for Alpha 0.13.6 in the phase branch. The owne
     (administrator). Both take `-Engine ps` or `-Engine rust`.
   - `bridge\tests\sapi_smoke.ps1 -Dll <kafka_sapi.dll>`: Windows speaking through the voice (administrator).
 
-## 1. Alpha 0.13.6: what is in it
+## 1. The next build: what is in it so far
 
-- **An install, update or uninstall keeps what is not the kit's** (#106): the player's own clips, voices, models, engines
-  and word list, and another program's files in a shared folder. "Start with Windows" and the player's own desktop
-  shortcut stay as they were.
-- **The one-line installer** (#107) waits for WoW without a key, never offers an older kit, and on the Stable channel says
-  how to get the newest Alpha until there is a stable version.
-- **The penthouse** takes turns with the microphone on the Voice tab, and the footer goes by the player's clock (#109).
-- **The Rust server and the pipe never leave a player without a voice** (#99): when the Rust server cannot run, the
-  Python one steps in. It leaves a Piper that keeps crashing alone for longer and longer (#105), and looks at the graphics
-  card once for many questions (#108). Both stay switched off by default.
-- **Only administrators decide what the installer runs as administrator** (#101). For players: the one-line installer
-  works from PowerShell 7 too, the voice test at the end of an install runs as the player, and the installer's log is
-  `C:\ProgramData\KafkaTTS\install-live.log`.
-- **The installer in the exe** (#102, #104) updates every kind of install and says why it stops. CI installs, updates and
-  uninstalls with all three Rust settings on. It stays switched off.
-- **What the tools and the app say is true** (#111): Kafka Doctor, the voice test, Simulate WoW, the server's errors and
-  the app's advice. A box says so when the app's window does not come up (#108).
+- **The tools and the app give a next step that works** (#115). Kafka Doctor's report holds the address to send it to, a
+  second model download says to wait for the first, a failed download shows only at its own model and says when the drive
+  is full, Simulate WoW says which voice spoke, and the Setup Guide says where to paste the install line.
+- **The installer in the exe keeps what is not the kit's** (#118), by the rules the PowerShell installer has since #106:
+  the player's own files and another program's stay, are set aside or come along, and are named. A stop at any moment
+  leaves whole files, and the next install finishes the work. It stays switched off.
+- **Its Start menu entry is whole at every moment** (#117): a stop no longer leaves one that opens nothing.
 
-The three settings below stay at their defaults in it. The owner said on 23 December to publish it as soon as it is
-ready, for this release only. Ready means that every check is green on the exact commit released.
+It needs the owner's OK for that release, and every check green on the exact commit released. What Alpha 0.13.6 brought
+is in this file's history (5447634) and in the pull requests #99 to #111.
 
 ## 2. Next: the full Rust build
 
@@ -54,7 +45,7 @@ Each one needs its findings fixed, green Windows CI with all three on, the owner
 | :-- | :-- | :-- | :-- |
 | `ServerEngine` | `python` | `rust` | Never tried on a real PC with WoW: the owner's check in section 10. The audit's findings are fixed in 0.13.6 |
 | `Transport` | `http` | `pipe` | The same. Only from 0.13.6 on: the bridge up to 0.13.4 has no pipe, and with 0.13.5 a Rust server that cannot run leaves only the backup voice |
-| `InstallerEngine` | `ps` | `rust` | It does not keep what is not the kit's yet, as #106 does for `ps` (written, in review), and it works in a console: `REDESIGN.md` section 12 has its window |
+| `InstallerEngine` | `ps` | `rust` | From the kit after 0.13.6 on it keeps what is not the kit's, as `ps` does. Never tried on a real PC, and it works in a console: `REDESIGN.md` section 12 has its window |
 
 `get-kafka.ps1` on `main` changes its default only after a kit with the fixed installer is out.
 
@@ -65,9 +56,8 @@ app only after those numbers and the owner's go. Until then `SOVITS_V2PRO.md` is
 ## 3. The rest of the look
 
 - The window for the installer in the exe (`REDESIGN.md` section 12). It is designed, not built.
-- What waits for the owner in `REDESIGN.md` section 15: how mature art reaches players, a streamer mode, whether the
-  stage should stand still at rest (it moves gently, as decided on 14 December), and whether players see the engine
-  switch.
+- What waits for the owner in `REDESIGN.md` section 15: how mature art reaches players, a streamer mode, and whether
+  players see the engine switch.
 - The Setup Guide has no `<main>` landmark for screen readers.
 
 ## 4. Smaller things
@@ -128,7 +118,9 @@ what they find goes into the next one.
 - [ ] 7. The Health tab says "All 6 checks passed".
 - [ ] 8. WoW tab, **Edit lexicon**: Windows asks in front of the app, Notepad opens, and a saved line counts from the
   next chat line. Click No once: the app says why the file did not open.
-- [ ] 9. Start the update while a line is being spoken: the line stops, and the app does not hold up the install.
+- [ ] 9. Start an update while a line is being spoken: the line stops, and the app does not hold up the install. (With
+  the newest version installed the app offers none. Then paste the install line from the Guide into PowerShell, and type
+  `y` when it asks to install again. The same goes for the update with WoW open, below.)
 - [ ] 10. Right-click the tray icon: the menu highlights what the mouse is on, in dark and in light Windows mode.
 - [ ] 11. The window's rounded edge and the glow along it look clean on the desktop, and clicks just outside the window
   do nothing in the app.
@@ -142,7 +134,8 @@ what they find goes into the next one.
 
 **New in Alpha 0.13.6**
 
-- [ ] The end of the install says that Kafka spoke the test line: the test now runs as the player.
+- [ ] At the end of an install, **Show log** has "Test: KAFKA spoke the test line" near its end: the test now runs as the
+  player.
 - [ ] A resting voice (ten quiet minutes, or Free VRAM now) is normal everywhere: Test Kafka Voice says that Piper says
   the line, and Simulate WoW does not call it a failure.
 - [ ] Start an update while WoW is open: its window asks to close the game, and goes on by itself once it is closed.
@@ -167,10 +160,10 @@ what they find goes into the next one.
   ```
 
 - [ ] 5. Start WoW and let her read some lines. Also switch the voice model once, and use Free VRAM once.
-- [ ] 6. Paste this. It shows Wow.exe, "runs go over it" and the lines she said:
+- [ ] 6. Paste this. It shows Wow.exe and, under it, "runs go over it":
 
   ```powershell
-  Select-String "$env:LOCALAPPDATA\KafkaTTS\bridge.log" -Pattern 'loaded into|pipe|said' | Select-Object -Last 5
+  Select-String "$env:LOCALAPPDATA\KafkaTTS\bridge.log" -Pattern 'loaded into .*Wow|runs go over it' | Select-Object -Last 4
   ```
 
 - [ ] 7. To go back, paste this, then quit Koaxia TTS from its icon and open it again:
@@ -184,9 +177,10 @@ what they find goes into the next one.
 
 - [ ] 16. Uninstall removes the app, its Start menu folder and both tasks. The Voicepack's own Kafka is back, unless an
   earlier kit had lost it (the end of the install says so). What is yours in the install folder stays, and is named.
-- [ ] 17. (Optional) On a PC without WebView2, the installer offers it and the app opens afterwards.
+- [ ] 17. (Optional) On a PC without WebView2, the installer downloads it by itself, and the app opens afterwards.
 
-**Not yet:** `InstallerEngine` `rust`. It waits for #106's rules in the installer in the exe, and for the owner's OK.
+**Not yet:** `InstallerEngine` `rust`. It waits for the kit after 0.13.6, which has #106's rules in the installer in the
+exe, and for the owner's OK.
 
 **Passed on 0.13.1 (15 December):** the update check and the channel button; Free VRAM and switching between the three
 voices; the CPU and GPU numbers against Task Manager; the tray's Check for updates after a logon; browser shortcuts
