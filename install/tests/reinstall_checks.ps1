@@ -554,15 +554,17 @@ try {
     Write-Stub (Join-Path $chosen 'venv\pyvenv.cfg') 'home = C:\Python'
     New-Item -ItemType Junction -Path (Join-Path $chosen 'venv\Lib') -Target $kept | Out-Null
     if ($keepsEngines) {
-        # A voice engine in it that cannot be turned off (its engine.json is in use): the install stops, and the folder is
-        # not locked yet, so the next run does not take what is in it for safe
+        # A voice engine in it, and a run that stops after the folder is locked, because a file is in use (of the venv, then
+        # the engine's own): each next run still deals with everything in it, and does not take the locked folder for safe
         $openEngine = Write-Engine $chosen 'mine'
         $openBefore = Get-TreeText $openEngine
-        $inUse = [IO.File]::Open((Join-Path $openEngine 'engine.json'), 'Open', 'Read', 'Read')
-        $threw = ''
-        try { [void](Protect-InstallFolder $chosen) } catch { $threw = "$_" } finally { $inUse.Dispose() }
-        Check 'Protect-InstallFolder: a voice engine it cannot turn off stops the install before the folder is locked' (
-            $threw -like '*could not turn off the voice engine*' -and -not (Test-AdminOnlyAcl $chosen) -and (Get-TreeText $openEngine) -eq $openBefore) $threw
+        foreach ($stuck in (Join-Path $chosen 'venv\pyvenv.cfg'), (Join-Path $openEngine 'engine.json')) {
+            $inUse = [IO.File]::Open($stuck, 'Open', 'Read', 'Read')
+            $threw = ''
+            try { [void](Protect-InstallFolder $chosen) } catch { $threw = "$_" } finally { $inUse.Dispose() }
+            Check "Protect-InstallFolder: stops when $(Split-Path $stuck -Leaf) is in use, the folder locked and the voice engine whole" (
+                $threw -and (Test-AdminOnlyAcl $chosen) -and (Get-TreeText $openEngine) -eq $openBefore) $threw
+        }
     }
     $changed = Protect-InstallFolder $chosen
     $keptAfter = (Get-Acl -LiteralPath $kept).Sddl + '|' + (Get-Acl -LiteralPath (Join-Path $kept 'inside.txt')).Sddl

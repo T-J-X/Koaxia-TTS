@@ -738,7 +738,6 @@ if ($tested -eq 0 -and $speed -gt 0 -and $speed -lt 1.3) {
                    "Update the NVIDIA driver, and lower WoW's graphics settings.")
 }
 
-$enginesNote = Get-AddedEnginesNote $InstallDir   # the voice engines the player added by hand
 Write-GlitchBox 'KOAXIA TTS // INSTALLATION COMPLETE' @(
     "Project    : $ProjectName by $ProjectAuthor"
     "GitHub     : $ProjectGitHub"
@@ -747,7 +746,6 @@ Write-GlitchBox 'KOAXIA TTS // INSTALLATION COMPLETE' @(
     "WoW Setup  : Close & restart WoW, type /sp, pick '$VoiceName'"
     "Logs       : %LOCALAPPDATA%\KafkaTTS (server.log, qwen.log, bridge.log, app.log)"
     "Lexicon    : $lexicon (live reload on next line)"
-    if ($enginesNote) { "Engines    : $enginesNote" }   # added by hand
 ) 'Green'
 if ($RestartNeeded) { Write-Host "  Restart the PC once to finish installing the Visual C++ runtime." -ForegroundColor Yellow }
 Write-Host "  Checked: the voice engine is signed (Valid) and trusted, '$VoiceName' is registered where WoW looks, and Windows lists it." -ForegroundColor Green
@@ -762,6 +760,8 @@ Write-Host "  In WoW: start the game AFTER this install (it reads the voice list
 Write-Host "  Koaxia TTS lives in the tray: its icon turns green when Kafka is ready; click it to open the app, right-click for Test voice, Kafka Doctor or Quit."
 Write-Host "  Logs: %LOCALAPPDATA%\KafkaTTS (server.log, qwen.log, bridge.log, app.log)"
 Write-Host "  Pronunciations: $lexicon (applies on the next line, no restart)"
+$enginesNote = Get-AddedEnginesNote $InstallDir
+if ($enginesNote) { Write-Host "  Your voice engines: $enginesNote" }   # the installer window repeats this line at the end
 if ($studioWasOpen) {
     Write-Host '  Opening Koaxia TTS again (it was open when the update started).'
     try { Start-VoiceStudio $InstallDir } catch { Write-Warning "could not open Koaxia TTS again ($($_.Exception.Message)): it is in the Start menu" }

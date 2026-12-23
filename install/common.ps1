@@ -1494,6 +1494,12 @@ function Get-AdminDataFolder([string]$Folder) {
     return [bool]((Test-NoReparsePoint $full) -and (Test-AdminOnlyAcl $full))
 }
 
+# While Protect-InstallFolder has locked a folder and not yet dealt with what is in it, HKLM ($SettingsKey) has this value.
+# When it stops part way (a file in use, the window closed), the next run then does all of it and does not take the
+# locked folder for a safe one.
+function Get-LockingName([string]$Folder) { return "Locking $($Folder.TrimEnd('\'))" }
+function Test-LockUnfinished([string]$Folder) { return [bool](Get-RegValue $SettingsKey (Get-LockingName $Folder)) }
+
 function Protect-InstallFolder([string]$Folder) {
     # A folder of the user's choosing outside Program Files gets Program Files' kind of permissions: administrators
     # and SYSTEM may change it, users may only read and run it. Elsewhere a new folder inherits its drive's
@@ -1501,7 +1507,7 @@ function Protect-InstallFolder([string]$Folder) {
     # installer runs pip or the server. Program Files already has them. Makes the folder when it is not there, with
     # those permissions from the start. Returns '' (Program Files: left as it is), 'made', 'already' (it had them)
     # or 'changed' (it had not: what is in it may have been changed by anyone, so its venv\ goes and is made again, and
-    # the voice engines added by hand stay but are turned off, Disable-AddedEngine). Throws for a folder
+    # the voice engines added by hand stay but are turned off, Disable-AddedEngines). Throws for a folder
     # Get-InstallFolderProblem refuses.
     $full = [IO.Path]::GetFullPath($Folder).TrimEnd('\')
     $problem = Get-InstallFolderProblem $full
@@ -1519,10 +1525,9 @@ function Protect-InstallFolder([string]$Folder) {
         if (-not (Test-AdminOwned $full) -or -not (Test-NoReparsePoint $full)) { throw "$full was made by another account while the installer ran: choose a new folder" }
         if (Test-AdminOnlyAcl $full) { return 'made' }
     }
-    if (Test-AdminOnlyAcl $full) { return 'already' }
-    # Before the folder is locked: when an engine cannot be turned off the install stops here, and the next run finds the
-    # folder as it was and starts over (once locked, it would count as 'already')
-    $enginesOff = @(Disable-AddedEngines $full)
+    if ((Test-AdminOnlyAcl $full) -and -not (Test-LockUnfinished $full)) { return 'already' }
+    Confirm-Key $SettingsKey
+    Set-ItemProperty -LiteralPath $SettingsKey -Name (Get-LockingName $full) -Value 1
     Set-Acl -LiteralPath $full -AclObject $acl
     # The venv anyone could change goes (rmdir does not follow a link in it), and a link made since
     # Get-InstallFolderProblem looked goes as a link: icacls /T below would follow it
@@ -1539,8 +1544,15 @@ function Protect-InstallFolder([string]$Folder) {
     if (@(Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue).Count -gt 0) {
         Invoke-Quiet { & $icacls (Join-Path $full '*') /reset /T /C /L /Q } | Out-Null
     }
-    $enginesOff += @(Disable-AddedEngines $full)   # one put there, or turned on again, while the folder was being locked
-    if ($enginesOff.Count) { Write-EnginesOffNote $full @($enginesOff | Select-Object -Unique) }
+    # Last, when nobody else can turn one on again
+    $enginesOff = @(Disable-AddedEngines $full)
+    if ($enginesOff.Count) {
+        Write-Warning ("voice engines kept but turned off: $($enginesOff -join ', ') in $(Join-Path $full 'server\engines'). Other people or programs " +
+                       "could change that folder, and a voice engine's code runs with the TTS server. To use one, look through its files, rename " +
+                       "engine.json.off in it to engine.json (as administrator), then restart the TTS server.")
+    }
+    # (-Name takes wildcards here, and a folder's name may hold [ and ])
+    Remove-ItemProperty -LiteralPath $SettingsKey -Name ([Management.Automation.WildcardPattern]::Escape((Get-LockingName $full)))
     return 'changed'
 }
 
@@ -1643,10 +1655,11 @@ function Remove-KitTree([string]$Path) {
 # often its weights (docs/ADD_AN_ENGINE.md). An install or update keeps all of them (owner, 2026-12-22). No kit puts an
 # engine of its own there: the example the kits carry (server\engines\tone) stays in the kit, so a folder by that name
 # is the player's copy.
+$script:EnginesLeft = @()   # the ones Move-AddedEngines left in an earlier install folder, by path
 
 function Get-AddedEngines([string]$InstallDir) {
     # Each folder in $InstallDir\server\engines: its Name, whether it is On (it has an engine.json) and whether it was
-    # turned Off (Disable-AddedEngine). Never looks behind a link: an engine that is one has only its name, and
+    # turned Off (Disable-AddedEngines). Never looks behind a link: an engine that is one has only its name, and
     # server\engines that is one gives nothing.
     $root = Join-Path $InstallDir 'server\engines'
     if (-not (Test-Path -LiteralPath $root -PathType Container) -or -not (Test-NoReparsePoint $root)) { return }
@@ -1658,35 +1671,22 @@ function Get-AddedEngines([string]$InstallDir) {
     }
 }
 
-function Disable-AddedEngine([string]$Folder) {
-    # Turns off the voice engine in $Folder and removes nothing: its engine.json becomes engine.json.off, and the TTS
-    # server skips a folder without engine.json. For an engine from a folder that users could change: its code runs
-    # with the server, so someone looks at it first. $true when no engine.json is left in it.
-    $manifest = Join-Path $Folder 'engine.json'
-    if (-not (Test-Path -LiteralPath $manifest)) { return $true }
-    $to = "$manifest.off"
-    for ($n = 2; Test-Path -LiteralPath $to; $n++) { $to = "$manifest.off$n" }
-    try { [IO.File]::Move($manifest, $to) } catch { return $false }
-    return $true
-}
 
 function Disable-AddedEngines([string]$InstallDir) {
-    # Turns off every voice engine in $InstallDir (Disable-AddedEngine) and returns their names; throws when one
-    # cannot be turned off, so that the install stops rather than leave it on.
+    # Turns off every voice engine in a folder that users could change until now, and removes nothing: engine.json becomes
+    # engine.json.off, and the TTS server skips a folder without engine.json. An engine's code runs with the server, so
+    # someone looks at it first. Returns their names; throws when one cannot be turned off. Only once the folder is locked.
     foreach ($engine in @(Get-AddedEngines $InstallDir | Where-Object { $_.On })) {
-        $folder = Join-Path $InstallDir "server\engines\$($engine.Name)"
-        if (-not (Disable-AddedEngine $folder)) {
-            throw "could not turn off the voice engine in $folder (its engine.json is in use?): close what uses it and run Install Kafka again"
+        $manifest = Join-Path $InstallDir "server\engines\$($engine.Name)\engine.json"
+        $to = "$manifest.off"
+        for ($n = 2; Test-Path -LiteralPath $to; $n++) { $to = "$manifest.off$n" }
+        try { [IO.File]::Move($manifest, $to) } catch {
+            throw "could not turn off the voice engine in $(Split-Path $manifest) ($($_.Exception.Message)): close what uses it and run Install Kafka again"
         }
         $engine.Name
     }
 }
 
-function Write-EnginesOffNote([string]$InstallDir, [string[]]$Names) {
-    Write-Warning ("kept but turned off: $($Names -join ', ') in $(Join-Path $InstallDir 'server\engines'). Other people or programs could change " +
-                   "that folder, and a voice engine's code runs with the TTS server. To use it, look through its files, rename engine.json.off " +
-                   "in it to engine.json (as administrator), then restart the TTS server.")
-}
 
 function Get-AddedEnginesNote([string]$InstallDir) {
     # What became of the player's voice engines, for the end of the install ('' when there are none)
@@ -1696,6 +1696,7 @@ function Get-AddedEnginesNote([string]$InstallDir) {
     $parts = @()
     if ($kept.Count) { $parts += "kept $($kept -join ', ')" }
     if ($off.Count) { $parts += "kept but turned off: $($off -join ', ') (to use it, look through its files, then rename engine.json.off in it to engine.json)" }
+    if ($script:EnginesLeft.Count) { $parts += "not moved: $($script:EnginesLeft -join ', ') (the log says why)" }
     return ($parts -join '; ')
 }
 
@@ -1901,41 +1902,81 @@ $KitFileExtensions = @('.ps1', '.cmd', '.exe')   # the kit's scripts (every kit'
 
 function Move-AddedEngines([string]$From, [string]$To, [bool]$Trusted) {
     # The voice engines added by hand in an earlier install folder ($From) into this install's ($To), one by one, each
-    # with everything in it. What cannot move is never removed: it is returned in NotMoved, and $From then stays. That is
-    # an engine $To has one of the same name for, one that is in use, and one that is or holds a link when users could
-    # change $From (not $Trusted) or it would have to be copied to another drive (a rename follows no link). From a folder
-    # users could change an engine is turned off, before it moves and again once it is in $To.
+    # with everything in it. One that cannot move stays whole where it is, and so does $From: when $To has one of the same
+    # name (neither replaces the other), when it is in use, and when it is or holds a link and would have to be copied to
+    # another drive. When users could change $From (not $Trusted) none is touched: an engine's code runs with the TTS
+    # server, so the player looks at it and copies it over. Returns what moved and the paths of what did not.
     $result = [pscustomobject]@{ Moved = @(); NotMoved = @() }
     $old = Join-Path $From 'server\engines'
     $new = Join-Path $To 'server\engines'
     if (-not (Test-Path -LiteralPath $old)) { return $result }
-    if (-not (Test-NoReparsePoint $old) -or -not (Test-NoReparsePoint $new)) {
-        Write-Warning "not moving $($old): it, or $new, is a link to another folder"
+    $direct = Test-NoReparsePoint $old
+    if ($direct -and @(Get-ChildItem -LiteralPath $old -Force -ErrorAction Stop).Count -eq 0) { return $result }
+    $why = ''
+    if (-not $Trusted) {
+        $why = "users could change that folder, and a voice engine's code runs with the TTS server. To use one, look through its files and copy its folder to $new (as administrator)"
+    } elseif (-not $direct -or -not (Test-NoReparsePoint $new)) { $why = "it, or $new, is a link to another folder" }
+    if ($why) {
+        Write-Warning "not moving the voice engines in $($old): $why"
         $result.NotMoved = @($old)
+        $script:EnginesLeft += $old
         return $result
     }
     $rename = [IO.Path]::GetPathRoot($old) -ieq [IO.Path]::GetPathRoot($new)
     foreach ($engine in @(Get-ChildItem -LiteralPath $old -Force -ErrorAction Stop)) {
         $target = Join-Path $new $engine.Name
-        $why = ''
-        if (Test-Path -LiteralPath $target) { $why = "$new has one called $($engine.Name) already, and neither replaces the other" }
-        elseif (-not ($Trusted -and $rename) -and (Test-KitItemLinked $engine.FullName)) { $why = 'it is, or holds, a link to another folder' }
-        elseif (-not $Trusted -and -not (Disable-AddedEngine $engine.FullName)) { $why = 'its engine.json is in use' }
-        if ($why) {
-            Write-Warning "not moving the voice engine $($engine.FullName): $why"
-        } elseif (Move-KitItem $engine.FullName $target -ResetAcl:(-not $Trusted)) {
-            $result.Moved += "server\engines\$($engine.Name)"
-            if (-not $Trusted -and -not (Disable-AddedEngine $target)) { Write-Warning "could not turn off the voice engine $($target): look through its files before you use it" }
-            continue
+        $moved = $false
+        if (Test-Path -LiteralPath $target) {
+            Write-Warning "not moving the voice engine $($engine.FullName): $new has one called $($engine.Name) already, and neither replaces the other"
+        } elseif ($rename) {
+            $moved = Move-KitItem $engine.FullName $target   # renamed, or left as it is
+        } elseif (Test-KitItemLinked $engine.FullName) {
+            Write-Warning "not moving the voice engine $($engine.FullName): it is, or holds, a link, which cannot go to another drive"
+        } else {
+            $moved = Copy-EngineToDrive $engine.FullName $target (Join-Path $To 'server\engines-copying')
         }
-        $result.NotMoved += $engine.FullName
-    }
-    if (-not $Trusted) {
-        $off = @(Get-AddedEngines $To | Where-Object { $_.Off -and $result.Moved -contains "server\engines\$($_.Name)" } | ForEach-Object { $_.Name })
-        if ($off.Count) { Write-EnginesOffNote $To $off }
+        if ($moved) { $result.Moved += "server\engines\$($engine.Name)" }
+        else { $result.NotMoved += $engine.FullName; $script:EnginesLeft += $engine.FullName }
     }
     return $result
 }
+
+function Copy-EngineToDrive([string]$Item, [string]$Target, [string]$Part) {
+    # One engine to another drive: copied whole into $Part (Remove-KitCode clears it after a stop), then put in its place,
+    # and only then removed from the old one. So it is never half in each, and a copy that fails leaves the old one whole.
+    $copy = Join-Path $Part (Split-Path $Item -Leaf)
+    try {
+        New-Item -ItemType Directory -Force -Path $Part, (Split-Path $Target) | Out-Null
+        if (Test-Path -LiteralPath $Item -PathType Container) {
+            $robocopy = Join-Path $env:SystemRoot 'System32\robocopy.exe'
+            Invoke-Quiet { & $robocopy $Item $copy /E /XJ /COPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP } | Out-Null
+            if ($LASTEXITCODE -ge 8) { throw "robocopy stopped (exit code $LASTEXITCODE): is the disk full?" }
+            [IO.Directory]::Move($copy, $Target)
+        } else {
+            Copy-Item -LiteralPath $Item -Destination $copy
+            [IO.File]::Move($copy, $Target)
+        }
+    } catch {
+        Write-Warning "could not copy the voice engine $Item to $($Target): $($_.Exception.Message) (it stays where it is)"
+        return $false
+    } finally {
+        try { Remove-KitTree $Part } catch { }
+    }
+    try { Remove-KitTree $Item } catch { }   # what is in use there stays until the old folder goes
+    return $true
+}
+
+function Write-EnginesOldPathNote([string]$From, [string]$To) {
+    # An engine.json may give a full path into the folder that moved (its weights): said, never changed
+    foreach ($engine in @(Get-AddedEngines $To | Where-Object { $_.On })) {
+        $manifest = Join-Path $To "server\engines\$($engine.Name)\engine.json"
+        $said = "$(Get-Content -LiteralPath $manifest -Raw -ErrorAction SilentlyContinue)".Replace('\\', '\').Replace('/', '\')
+        if ($said.IndexOf("$From\", [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            Write-Warning "the voice engine $($engine.Name) names the folder that moved: in $manifest, change $From to $To"
+        }
+    }
+}
+
 
 function Move-EarlierKitFolder([string]$From, [string]$To) {
     # An earlier install folder ($From, the registered one or Program Files\KafkaTTS) into this install's ($To). Runs
@@ -1962,7 +2003,7 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
         $problem = Get-InstallFolderProblem $dst
         if ($problem) { Write-Warning "leaving $($src): the new folder $dst $problem"; return $false }
         # Program Files, or a folder with its permissions: nobody but administrators could change what runs from it
-        $trusted = ((Test-InProgramFiles $src) -and (Test-AdminOwned $src)) -or (Test-AdminOnlyAcl $src)
+        $trusted = ((Test-InProgramFiles $src) -and (Test-AdminOwned $src)) -or ((Test-AdminOnlyAcl $src) -and -not (Test-LockUnfinished $src))
         Write-Host "  moving the earlier install $src to $dst (voice models, voice engines added by hand, Python and lexicon kept)"
         $whole = $false
         if (-not (Test-Path -LiteralPath $dst) -and $trusted -and (Test-InProgramFiles $src) -and (Test-InProgramFiles $dst) -and
@@ -1980,8 +2021,8 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
         $moved = @()
         $notMoved = @()
         if (-not $whole) {
-            # Made with Program Files' kind of permissions when it is not there (Protect-InstallFolder), as install.ps1 would
-            if (-not (Test-Path -LiteralPath $dst)) { [void](Protect-InstallFolder $dst) }
+            # Made with Program Files' kind of permissions, or given them, before anything goes in (as install.ps1 would)
+            [void](Protect-InstallFolder $dst)
             foreach ($rel in $KitKeptItems) {
                 $item = Join-Path $src $rel
                 $target = Join-Path $dst $rel
@@ -2021,7 +2062,7 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                 else { ($KitFileNames -notcontains $_.Name) -and ($KitFileExtensions -notcontains $_.Extension.ToLowerInvariant()) }
             } | ForEach-Object { $_.Name })
             if ($notMoved.Count) {
-                Write-Warning "$src stays (not everything in it could move: $($notMoved -join ', ')). Delete it by hand once the install has finished, if you no longer need it."
+                Write-Warning "$src stays, with what did not move: $($notMoved -join ', '). Copy what you need from it before you delete it by hand."
             } elseif ($others.Count) {
                 Write-Warning "$src stays: it holds things that are not the kit's ($($others -join ', ')). Delete it by hand if you no longer need it."
             } else {
@@ -2036,6 +2077,7 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
         try {
             if (($whole -or $moved -contains 'venv') -and (Update-MovedVenv $venv $src $dst)) { Write-Host "  the Python environment now names $dst (it is kept, not made again)" }
         } catch { Write-Warning "could not update $(Join-Path $venv 'pyvenv.cfg') ($($_.Exception.Message)): the Python environment may be made again" }
+        Write-EnginesOldPathNote $src $dst
         # The voice's COM class at the bridge DLL in the new folder, now (install.ps1 step 5 writes it again)
         $inproc = "HKLM:\SOFTWARE\Classes\CLSID\$Clsid\InprocServer32"
         $dll = "$(Get-RegValue $inproc '')"

@@ -55,10 +55,11 @@ def test_no_kit_installs_an_engine_of_its_own():
 
 
 def test_an_engine_that_is_turned_off_is_one_the_server_skips(tmp_path, monkeypatch):
-    """The name Disable-AddedEngine gives engine.json is one neither TTS server reads."""
-    code = function(COMMON, "Disable-AddedEngine")
-    assert "Join-Path $Folder 'engine.json'" in code and '$to = "$manifest.off"' in code
+    """The name Disable-AddedEngines gives engine.json is one neither TTS server reads."""
+    code = function(COMMON, "Disable-AddedEngines")
+    assert "\\engine.json\"" in code and '$to = "$manifest.off"' in code and "[IO.File]::Move($manifest, $to)" in code
     assert "Remove-" not in code and "WriteAll" not in code and "Set-Content" not in code  # nothing removed or rewritten
+    assert "throw" in code  # one that cannot be turned off stops the install
     spec = importlib.util.spec_from_file_location("engines_for_this_test", ROOT / "server/kafkatts/engines.py")
     engines = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, spec.name, engines)  # its dataclass looks itself up there
@@ -72,40 +73,48 @@ def test_an_engine_that_is_turned_off_is_one_the_server_skips(tmp_path, monkeypa
     assert 'folder.join("engine.json")' in rust and "if !manifest.is_file()" in rust
 
 
-def test_engines_from_a_folder_users_could_change_are_turned_off_not_removed():
-    protect = function(COMMON, "Protect-InstallFolder")
-    off = "@(Disable-AddedEngines $full)"
-    # before the folder is locked (one that cannot be turned off stops the install, and the next run starts over), and
-    # again after (one put there meanwhile); a folder that was admin-only already is left as it is
-    first, second = [m.start() for m in re.finditer(re.escape(off), protect)]
-    assert protect.index("{ return 'already' }") < first < protect.index("Set-Acl -LiteralPath $full") < second
-    assert protect.rindex("/reset /T") < second < protect.index("return 'changed'")
-    assert "throw" in function(COMMON, "Disable-AddedEngines")
-    move = function(COMMON, "Move-AddedEngines")
-    assert move.count("Disable-AddedEngine $") == 2
-    assert move.index("Disable-AddedEngine $engine.FullName") < move.index("Move-KitItem $engine.FullName") < move.index("Disable-AddedEngine $target")
-    note = function(COMMON, "Write-EnginesOffNote")
-    assert "rename engine.json.off" in note and "restart the TTS server" in note
+def test_engines_in_a_folder_users_could_change_are_turned_off_once_it_is_locked():
+    code = function(COMMON, "Protect-InstallFolder")
+    off = code.index("@(Disable-AddedEngines $full)")
+    # after every file in it belongs to administrators (its owner could turn one on again), and only once
+    assert code.index("Set-Acl -LiteralPath $full") < code.index("/setowner") < code.index("/reset /T") < off < code.index("return 'changed'")
+    assert code.count("Disable-AddedEngines") == 1
+    # a run that stops after the lock is not taken for a finished one: HKLM says so from before the lock to the end
+    assert "(Test-AdminOnlyAcl $full) -and -not (Test-LockUnfinished $full)) { return 'already' }" in code
+    begun = code.index("Set-ItemProperty -LiteralPath $SettingsKey -Name (Get-LockingName $full)")
+    done = code.index("Remove-ItemProperty -LiteralPath $SettingsKey")
+    assert begun < code.index("Set-Acl -LiteralPath $full") and off < done < code.index("return 'changed'")
+    assert "return" not in code[begun:done]
+    # one mark per folder, and a move from a folder that was never finished trusts nothing in it either
+    assert "\"Locking $($Folder.TrimEnd('\\'))\"" in COMMON
+    assert "(Test-AdminOnlyAcl $src) -and -not (Test-LockUnfinished $src)" in function(COMMON, "Move-EarlierKitFolder")
 
 
 def test_engines_move_one_by_one_and_one_that_cannot_move_keeps_the_old_folder():
     code = function(COMMON, "Move-AddedEngines")
-    assert "Remove-" not in code
-    # never through a link, on either side
-    assert "-not (Test-NoReparsePoint $old) -or -not (Test-NoReparsePoint $new)" in code
-    # one of the same name in the new folder is not replaced; a link moves only with a rename from a trusted folder
-    assert "if (Test-Path -LiteralPath $target)" in code
-    assert "-not ($Trusted -and $rename) -and (Test-KitItemLinked $engine.FullName)" in code
-    assert "-ErrorAction Stop" in code  # a folder that cannot be listed is not an empty one
+    assert "Remove-" not in code and "-ErrorAction Stop" in code  # a folder that cannot be listed is not an empty one
+    # in a folder users could change nothing is moved or renamed: said, and left to the player
+    untrusted = code.index("if (-not $Trusted)")
+    assert untrusted < code.index("return $result\n    }\n    $rename") < code.index("Move-KitItem")
+    # never through a link, on either side; one of the same name in the new folder is not replaced
+    assert "-not $direct -or -not (Test-NoReparsePoint $new)" in code and "$direct = Test-NoReparsePoint $old" in code
+    assert code.index("if (Test-Path -LiteralPath $target)") < code.index("Move-KitItem")
+    # to another drive: nothing with a link, and copied whole before the old one goes
+    assert code.index("Test-KitItemLinked $engine.FullName") < code.index("Copy-EngineToDrive")
+    copy = function(COMMON, "Copy-EngineToDrive")
+    assert "/MOVE" not in copy and copy.index("robocopy stopped") < copy.index("[IO.Directory]::Move($copy, $Target)") < copy.index("Remove-KitTree $Item")
     move = function(COMMON, "Move-EarlierKitFolder")
     assert "$notMoved += $engines.NotMoved" in move
     assert move.index("$notMoved += $engines.NotMoved") < move.index("if ($notMoved.Count)") < move.index("Remove-KitTree $src")
+    # the new folder has its permissions before anything goes in
+    assert move.index("[void](Protect-InstallFolder $dst)") < move.index("foreach ($rel in $KitKeptItems)")
 
 
 def test_the_end_of_the_install_names_the_engines():
-    assert "$enginesNote = Get-AddedEnginesNote $InstallDir" in INSTALL
-    assert 'if ($enginesNote) { "Engines    : $enginesNote" }' in INSTALL
-    # how to turn one on is in the note itself: a later install names it again, without the warning of the first
-    assert "rename engine.json.off in it to engine.json" in function(COMMON, "Get-AddedEnginesNote")
+    said = 'if ($enginesNote) { Write-Host "  Your voice engines: $enginesNote" }'
+    assert "$enginesNote = Get-AddedEnginesNote $InstallDir" in INSTALL and said in INSTALL
+    # the window repeats that line (its log is folded), so what the install did with them is said once
     done = INSTALLER_UI[INSTALLER_UI.index("function Show-InstallDone"):INSTALLER_UI.index("function Show-InstallFailed")]
-    assert "Get-AddedEnginesNote $script:finalDir" in done and "Your voice engines: $enginesNote." in done
+    assert "$script:logLines | Where-Object { $_ -match '^\\s*Your voice engines: ' }" in done and '" $enginesNote."' in done
+    note = function(COMMON, "Get-AddedEnginesNote")
+    assert "rename engine.json.off in it to engine.json" in note and "$script:EnginesLeft" in note
