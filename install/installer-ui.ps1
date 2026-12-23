@@ -1628,7 +1628,7 @@ $xamlRaw = @'
                 </Grid>
               </StackPanel>
             </Border>
-            <TextBlock Style="{StaticResource KxHelp}" Margin="9,10,0,0">
+            <TextBlock Style="{StaticResource KxHelp}" Margin="0,10,0,0">
               <Run Text="Voices for World of Warcraft &#x00B7; built by "/><Hyperlink x:Name="TaglineTjx" Foreground="#E6EEF0FF" TextDecorations="{x:Null}" Cursor="Hand"
                 ToolTip="TJX on GitHub"><Run Text="T J X" FontWeight="SemiBold"/></Hyperlink>
             </TextBlock>
