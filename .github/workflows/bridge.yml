@@ -2,10 +2,17 @@ name: bridge and server
 
 on:
   push:
+    branches: [main]
     paths: ["bridge/**", "rustfmt.toml", "server/**", "install/**", "piper/**", ".github/workflows/bridge.yml"]
   pull_request:
     paths: ["bridge/**", "rustfmt.toml", "server/**", "install/**", "piper/**", ".github/workflows/bridge.yml"]
   workflow_dispatch:
+
+# A newer push to a pull request ends the run of the commit it replaces. On main every run is a group of its own, so
+# nothing there is ever cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   server:
