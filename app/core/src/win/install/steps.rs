@@ -776,7 +776,16 @@ fn move_item(item: &Path, target: &Path) -> bool {
                 "it is, or holds, a link to another folder, which cannot go to another drive",
             ));
         }
-        let part = PathBuf::from(format!("{}.moving", target.display()));
+        // An engine where no server looks for one: half of it there would be started
+        let engines = target.parent().filter(|p| p.ends_with(folder::ENGINES));
+        let aside = engines.map(|e| e.with_file_name("engines-copying"));
+        let part = match (&aside, target.file_name()) {
+            (Some(aside), Some(name)) => aside.join(name),
+            _ => PathBuf::from(format!("{}.copying", target.display())),
+        };
+        if let Some(aside) = &aside {
+            std::fs::create_dir_all(aside)?;
+        }
         sys::remove_tree(&part)?;
         if item.is_dir() {
             if let Err(why) = copy_whole(item, &part) {
@@ -787,6 +796,9 @@ fn move_item(item: &Path, target: &Path) -> bool {
             sys::copy_file(item, &part)?;
         }
         std::fs::rename(&part, target)?;
+        if let Some(aside) = &aside {
+            let _ = std::fs::remove_dir(aside); // (only when it is empty)
+        }
         let _ = sys::remove_tree(item); // what is in use there stays until the old folder goes
         Ok(())
     })();
@@ -1253,6 +1265,51 @@ mod tests {
         let _ = std::fs::remove_dir_all(&to);
         copy_whole(&from, &to).unwrap();
         assert!(std::fs::read(from.join(weights)).unwrap() == std::fs::read(to.join(weights)).unwrap());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn what_goes_to_another_drive_is_whole_there_and_gone_here() {
+        let root = std::env::temp_dir().join(format!("kafka-other-drive-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (old, new) = (root.join("old"), root.join("new"));
+        let files = [
+            r"server\engines\mine\engine.json",
+            r"server\engines\mine\deps\pkg\a.py",
+            r"models\m\sub\weights.bin",
+            r"server\lexicon.txt",
+        ];
+        for file in files {
+            std::fs::create_dir_all(old.join(file).parent().unwrap()).unwrap();
+            std::fs::write(old.join(file), file).unwrap();
+        }
+        std::fs::create_dir_all(&new).unwrap();
+        // A letter that stands for a folder is another drive to every program
+        let subst = |args: &[&str]| {
+            std::process::Command::new(sys::system32("subst.exe"))
+                .args(args)
+                .status()
+                .is_ok_and(|s| s.success())
+        };
+        let letter = ('G'..='Z')
+            .rev()
+            .map(|c| format!("{c}:"))
+            .find(|d| {
+                let there = || Path::new(&format!(r"{d}\")).exists();
+                !there() && subst(&[d, &new.display().to_string()]) && there()
+            })
+            .expect("a free drive letter");
+        let there = PathBuf::from(format!(r"{letter}\"));
+        let items = [r"server\engines\mine", r"models\m", r"server\lexicon.txt"];
+        let moved = items.map(|item| move_item(&old.join(item), &there.join(item)));
+        let whole = files.map(|file| std::fs::read_to_string(there.join(file)).unwrap_or_default() == file);
+        subst(&[&letter, "/d"]);
+        assert_eq!((moved, whole), ([true; 3], [true; 4]));
+        assert!(items.iter().all(|item| !old.join(item).exists()));
+        let names = |dir: &str| names_in(&new.join(dir)).collect::<Vec<_>>();
+        assert_eq!(names("models"), ["m"]);
+        assert_eq!(names(r"server\engines"), ["mine"]);
+        assert!(!names("server").contains(&"engines-copying".to_string()));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
