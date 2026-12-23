@@ -267,13 +267,12 @@ pub fn clean_player_name(raw: &str) -> String {
 pub struct BridgeSummary {
     /// "WoW: waiting", or "WoW: voice loaded" once the bridge was loaded into WoW.
     pub wow: String,
-    /// "Last: none yet", or "Last: Kafka (12:34 UTC)" / "Last: Backup (12:34 UTC)" (the log's time).
+    /// "Last: none yet", or "Last: Kafka (12:34)" / "Last: Backup (12:34)" (the log's UTC time).
     pub last: String,
 }
 
-/// How many of the log's last lines count: all of the 64 KB that are read. WoW's voice logs that it was loaded once,
-/// when WoW starts, so with the PowerShell window's 80 lines a busy chat soon read as "WoW: waiting".
-pub const BRIDGE_LOG_TAIL: usize = 10_000;
+/// How many of the log's last lines are read (`Get-Content -Tail 80`).
+pub const BRIDGE_LOG_TAIL: usize = 80;
 
 /// `Read-BridgeSummary` over the bridge log's lines (oldest first; only the last [`BRIDGE_LOG_TAIL`] count).
 pub fn bridge_summary(lines: &[&str]) -> BridgeSummary {
@@ -289,7 +288,7 @@ pub fn bridge_summary(lines: &[&str]) -> BridgeSummary {
             } else {
                 "Kafka"
             };
-            last = Some(format!("Last: {who} ({time} UTC)"));
+            last = Some(format!("Last: {who} ({time})"));
         }
         wow = wow || loaded_into_wow(&lower);
         if last.is_some() && wow {
@@ -302,7 +301,7 @@ pub fn bridge_summary(lines: &[&str]) -> BridgeSummary {
     }
 }
 
-/// Reads the bridge's log (`%LOCALAPPDATA%\KafkaTTS\bridge.log`), its last 64 KB.
+/// Reads the bridge's log (`%LOCALAPPDATA%\KafkaTTS\bridge.log`): its last 64 KB are more than 80 lines.
 /// No log (WoW never spoke) reads as waiting.
 pub fn read_bridge_summary(log: &std::path::Path) -> BridgeSummary {
     use std::io::{Read, Seek, SeekFrom};
@@ -826,10 +825,10 @@ mod tests {
         ];
         let s = bridge_summary(&log);
         assert_eq!(s.wow, "WoW: voice loaded");
-        assert_eq!(s.last, "Last: Backup (09:14 UTC)");
+        assert_eq!(s.last, "Last: Backup (09:14)");
 
         let s = bridge_summary(&log[..2]);
-        assert_eq!(s.last, "Last: Kafka (09:00 UTC)");
+        assert_eq!(s.last, "Last: Kafka (09:00)");
 
         // Not a said line: no stamp, no space after "said", no closing quote, or "not said" with no quote.
         for line in [
@@ -843,7 +842,7 @@ mod tests {
         }
         assert_eq!(
             bridge_summary(&["09:00:05Z [1] SAID   \"x\" ok"]).last,
-            "Last: Kafka (09:00 UTC)"
+            "Last: Kafka (09:00)"
         );
         // The app's own speak mode loading the voice is not WoW, even from a folder named WoW.
         let app = "09:00:01Z [7] Kafka voice 0.12.2 loaded into D:\\WoW\\KafkaTTS\\True Kafka TTS.exe";
@@ -857,7 +856,7 @@ mod tests {
             "WoW: waiting"
         );
 
-        // Only the last lines count, and a whole evening of chat is fewer: WoW logs "loaded into" once, at its start.
+        // Only the last 80 lines count.
         let mut many = vec!["09:00:01Z [1] loaded into C:\\Games\\Wow.exe"];
         many.extend(std::iter::repeat_n("09:00:02Z [1] filler", BRIDGE_LOG_TAIL));
         assert_eq!(bridge_summary(&many).wow, "WoW: waiting");
@@ -881,7 +880,7 @@ mod tests {
             s,
             BridgeSummary {
                 wow: "WoW: waiting".into(),
-                last: "Last: Kafka (21:47 UTC)".into()
+                last: "Last: Kafka (21:47)".into()
             }
         );
         std::fs::remove_dir_all(&dir).unwrap();
