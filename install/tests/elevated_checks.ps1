@@ -237,10 +237,11 @@ $said | ConvertTo-Json -Compress
         Check 'Invoke-AsPlayer: the exit code comes back (7, 0, 2)' (($codes -join ',') -eq '7,0,2') ($codes -join ',')
         $who = Join-Path $base 'whoami.txt'
         $script:asked = 0
-        $code = "$(Invoke-AsPlayer $signedIn $cmdExe "/d /c whoami /user /groups /fo csv /nh > `"$who`" & ping -n 4 127.0.0.1 >nul" $env:SystemRoot -WaitSeconds 60 -WhileWaiting { $script:asked++ })"
+        $whoArguments = "/d /c whoami /user /groups /fo csv /nh > `"$who`" & ping -n 4 127.0.0.1 >nul"   # on its own line: inside "$( )" the backticks would go
+        $code = "$(Invoke-AsPlayer $signedIn $cmdExe $whoArguments $env:SystemRoot -WaitSeconds 60 -WhileWaiting { $script:asked++ })"
         $whoSaid = "$(Get-Content -LiteralPath $who -Raw -ErrorAction SilentlyContinue)"
         Check 'Invoke-AsPlayer: it runs as the signed-in player, and what to do meanwhile is done' ($whoSaid.Contains("$(Get-UserSid $signedIn)") -and $script:asked -gt 0) "[$code] asked $script:asked times; $whoSaid"
-        if ($uac -eq 1) { Check 'Invoke-AsPlayer: it runs without administrator rights' (-not $whoSaid.Contains('S-1-16-12288')) $whoSaid }
+        if ($uac -eq 1) { Check 'Invoke-AsPlayer: it runs without administrator rights' ($whoSaid -and -not $whoSaid.Contains('S-1-16-12288')) $whoSaid }
         $code = "$(Invoke-AsPlayer $signedIn (Join-Path $base 'not-there.exe') '' $env:SystemRoot -WaitSeconds 30)"
         Check 'Invoke-AsPlayer: a program that cannot start is never a 0' ($code -ne '0') "[$code]"
         $began = Get-Date
