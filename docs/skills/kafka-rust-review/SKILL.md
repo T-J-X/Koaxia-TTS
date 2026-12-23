@@ -36,7 +36,9 @@ that fails without the fix.
   a crash.
 - Named objects keep the phase 1 names (`Local\KafkaTTS-App`, `-Show`, `-Exit`).
 - The app never runs elevated and never writes to Program Files. Only `--install` and `--uninstall` do
-  (`docs/R3_INSTALLER.md`).
+  (`docs/R3_INSTALLER.md`). The app starts two things as administrator, and Windows asks first: an update's installer,
+  and Windows' own Notepad for Edit lexicon (`win/elevate.rs`), only on the registered install folder's `lexicon.txt`.
+  Anything else elevated needs a security review.
 
 ## Concurrency and the UI thread
 

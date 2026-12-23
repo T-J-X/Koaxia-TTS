@@ -17,8 +17,6 @@ $TorchProbe = 'import sys, torch; ok = torch.cuda.is_available(); print(sys.vers
 # (with commas in it) instead, while a card with a warning (a corrupted infoROM: exit code 14) still
 # prints its line.
 $GpuLinePattern = '^[^,]+,\s*\d+(\.\d+)+\s*,'
-# The installed version of each package named after the code (name=version;...; '' when it is not there).
-$VenvPinsProbe = 'import importlib.metadata as m, sys; d = {x.metadata[''Name''].lower().replace(''_'', ''-''): x.version for x in m.distributions() if x.metadata[''Name'']}; print('';''.join(p + ''='' + d.get(p, '''') for p in sys.argv[1:]))'
 # What a kept venv must have, exactly (Alpha 0.13.0's pins: tools/kit-inputs/requirements-lock.txt). get-kafka.ps1
 # keeps its own copy for choosing a fast update; install/tests/test_clean_reinstall.py checks the three agree.
 $VenvPins = [ordered]@{ 'torch' = '2.9.1+cu128'; 'torchaudio' = '2.9.1+cu128'; 'faster-qwen3-tts' = '0.5.4'; 'transformers' = '5.15.1'; 'piper-tts' = '1.9.0' }
@@ -290,11 +288,101 @@ function Get-NvidiaGpus {
         Where-Object { $_ -match $GpuLinePattern })
 }
 
-function Assert-Admin {
+function Test-Elevated {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
-    if (-not (New-Object Security.Principal.WindowsPrincipal $id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        throw 'Run this as administrator: double-click "Install Kafka" and click Yes.'
+    return (New-Object Security.Principal.WindowsPrincipal $id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Assert-Admin {
+    if (-not (Test-Elevated)) { throw 'Run this as administrator: double-click "Install Kafka" and click Yes.' }
+}
+
+# ---- What a script that runs as administrator starts with -------------------------------------------------------------
+# An elevated program still gets the environment variables the player's account set, and its %TEMP% is a folder that any
+# program of the player's can change. install.ps1, installer-ui.ps1 and uninstall.ps1 call Protect-InstallerEnvironment
+# first thing after Assert-Admin.
+
+function New-AdminFolder {
+    # A new folder in C:\ProgramData that only administrators can change, under a name nobody can have made first.
+    # Nothing here compiles C# (Add-Type): Protect-InstallerEnvironment makes TEMP with it.
+    $path = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) "KafkaTTS-$([Guid]::NewGuid().ToString('N'))"
+    [void][IO.Directory]::CreateDirectory($path, (New-AdminOnlyAcl))
+    if (-not (Test-AdminOnlyAcl $path)) { throw "$path could not be made a folder only administrators can change" }
+    return $path
+}
+
+function Test-AdminFolder([string]$Path) {
+    # True for a folder New-AdminFolder made: by its place and name, itself (not a link), and with its permissions.
+    if (-not $Path) { return $false }
+    try {
+        return ((Split-Path $Path -Parent) -ieq [Environment]::GetFolderPath('CommonApplicationData') -and
+            (Split-Path $Path -Leaf) -match '^KafkaTTS-[0-9a-f]{32}$' -and
+            -not ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint) -and (Test-AdminOnlyAcl $Path))
+    } catch { return $false }
+}
+
+$script:InstallerTemp = ''
+
+function Protect-InstallerEnvironment {
+    # Windows' own folders come from Windows, not from variables; programs and PowerShell modules are looked for only in
+    # Windows' folders; and TEMP is a new folder only administrators can change (PowerShell compiles C# there, setups and
+    # Python unpack there). Nothing that uses Add-Type may run before this. The other variables stay as they are:
+    # PowerShell keeps -ExecutionPolicy in one, and Python gets a short list of its own (Invoke-InstallerPython).
+    $system = [Environment]::SystemDirectory
+    $windows = [IO.Path]::GetDirectoryName($system)
+    $set = [ordered]@{
+        'PSModulePath' = "$system\WindowsPowerShell\v1.0\Modules"
+        'SystemRoot' = $windows; 'windir' = $windows; 'SystemDrive' = [IO.Path]::GetPathRoot($windows).TrimEnd('\')
+        'ComSpec' = "$system\cmd.exe"; 'PATHEXT' = '.COM;.EXE;.BAT;.CMD'; 'NoDefaultCurrentDirectoryInExePath' = '1'
+        'PATH' = "$system;$windows;$system\Wbem;$system\WindowsPowerShell\v1.0"
     }
+    foreach ($name in @($set.Keys)) { [Environment]::SetEnvironmentVariable($name, $set[$name]) }
+    # Then the two folders for all users as HKLM has them, and the others: GetFolderPath may expand these variables
+    foreach ($name in 'ProgramData', 'Public') {
+        $path = "$(Get-RegValue 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' $name)"
+        if ($path -match '^[A-Za-z]:\\') { [Environment]::SetEnvironmentVariable($name, $path) }
+    }
+    $folders = @{
+        'ProgramFiles' = 'ProgramFiles'; 'ProgramW6432' = 'ProgramFiles'; 'ProgramFiles(x86)' = 'ProgramFilesX86'
+        'CommonProgramFiles' = 'CommonProgramFiles'; 'CommonProgramW6432' = 'CommonProgramFiles'; 'CommonProgramFiles(x86)' = 'CommonProgramFilesX86'
+        'ProgramData' = 'CommonApplicationData'; 'ALLUSERSPROFILE' = 'CommonApplicationData'
+    }
+    foreach ($name in @($folders.Keys)) { [Environment]::SetEnvironmentVariable($name, [Environment]::GetFolderPath($folders[$name])) }
+    # What makes .NET load another library into the PowerShell and the setups this starts, and the kit's own switches for
+    # screenshots and tests
+    foreach ($name in @([Environment]::GetEnvironmentVariables().Keys)) {
+        if ($name -match '^(COR_|CORECLR_|COMPLUS_|DOTNET_|__COMPAT_LAYER|KAFKA_UI_|KAFKA_TTS_)') { [Environment]::SetEnvironmentVariable($name, $null) }
+    }
+    # install.ps1, started by the installer window, has the window's folder already
+    if (-not (Test-AdminFolder $env:TEMP)) {
+        $script:InstallerTemp = New-AdminFolder
+        $env:TEMP = $script:InstallerTemp
+    }
+    $env:TMP = $env:TEMP
+    # Folders of runs that could not remove theirs (the window was closed)
+    foreach ($old in @(Get-ChildItem -LiteralPath $env:ProgramData -Filter 'KafkaTTS-*' -Force -ErrorAction SilentlyContinue)) {
+        if ($old.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddDays(-2) -and (Test-AdminFolder $old.FullName)) { try { Remove-KitTree $old.FullName } catch { } }
+    }
+}
+
+function Remove-InstallerTemp {
+    # At the end of the script that made it (not of one it started). Its console may stay open: TEMP is then Windows' own
+    if (-not $script:InstallerTemp) { return }
+    try { Remove-KitTree $script:InstallerTemp } catch { }
+    $script:InstallerTemp = ''
+    $env:TEMP = $env:TMP = Join-Path $env:SystemRoot 'Temp'
+}
+
+function Start-Program([string]$Exe, [string]$Arguments = '', [string]$WorkingDirectory = '', [switch]$Hidden) {
+    # Starts a program by its full path and returns its process. Start-Process would ask the shell how to open an .exe, and
+    # the player's own settings answer that, for an administrator too.
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $Exe
+    $psi.Arguments = $Arguments
+    $psi.WorkingDirectory = if ($WorkingDirectory) { $WorkingDirectory } else { [Environment]::SystemDirectory }
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = [bool]$Hidden
+    return [Diagnostics.Process]::Start($psi)
 }
 
 # Creates a registry key if it is missing. (New-Item -Force on a key that exists empties it,
@@ -318,6 +406,16 @@ function Invoke-Quiet([scriptblock]$Command) {
     try { & $Command 2>$null } finally { $ErrorActionPreference = $saved }
 }
 
+function Set-AdminOwner([string]$Folder) {
+    # What the installer has just made in the install folder belongs to the administrators group, so that the next update
+    # trusts it. Windows sees to that for an administrator's files, unless a policy of the PC gives them to the account.
+    $files = @(Get-ChildItem -LiteralPath $Folder -File -Force | Select-Object -First 1 | ForEach-Object { $_.FullName })
+    if (@(@($Folder) + $files | Where-Object { -not (Test-LockedPath $_) }).Count -eq 0) { return }
+    $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+    Invoke-Quiet { & $icacls $Folder /setowner '*S-1-5-32-544' /T /C /L /Q } | Out-Null
+    Invoke-Quiet { & $icacls $Folder /reset /T /C /L /Q } | Out-Null
+}
+
 function Assert-Exit([string]$what) {
     if ($LASTEXITCODE -ne 0) { throw "$what failed (exit code $LASTEXITCODE)" }
 }
@@ -338,17 +436,17 @@ function Get-TokenKeyName([string]$VoiceName) {
 # A checkpoint's model type: "base" (clones a reference clip) or "custom_voice" (fine-tuned speakers).
 function Get-CheckpointKind([string]$Folder) {
     $config = Join-Path $Folder 'config.json'
-    if (-not (Test-Path $config)) { return $null }
-    try { return (Get-Content $config -Raw | ConvertFrom-Json).tts_model_type } catch { return $null }
+    if (-not (Test-Path -LiteralPath $config)) { return $null }
+    try { return (Get-Content -LiteralPath $config -Raw | ConvertFrom-Json).tts_model_type } catch { return $null }
 }
 
 # Why a folder is not a usable checkpoint, or $null when it is.
 function Test-Checkpoint([string]$Folder, [string]$Speaker) {
     $config = Join-Path $Folder 'config.json'
-    if (-not (Test-Path $config)) { return 'no config.json' }
-    if (-not (Get-ChildItem $Folder -Filter '*.safetensors' -ErrorAction SilentlyContinue)) { return 'no *.safetensors weights' }
-    if (-not (Test-Path (Join-Path $Folder 'speech_tokenizer\config.json'))) { return 'no speech_tokenizer\ folder' }
-    try { $json = Get-Content $config -Raw | ConvertFrom-Json } catch { return "config.json does not parse: $_" }
+    if (-not (Test-Path -LiteralPath $config)) { return 'no config.json' }
+    if (-not (Get-ChildItem -LiteralPath $Folder -Filter '*.safetensors' -ErrorAction SilentlyContinue)) { return 'no *.safetensors weights' }
+    if (-not (Test-Path -LiteralPath (Join-Path $Folder 'speech_tokenizer\config.json'))) { return 'no speech_tokenizer\ folder' }
+    try { $json = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json } catch { return "config.json does not parse: $_" }
     if ($json.tts_model_type -eq 'base') { return $null }  # clones the reference clip
     if ($json.tts_model_type -ne 'custom_voice') { return "it is a '$($json.tts_model_type)' model, not base or custom_voice" }
     $speakers = @($json.talker_config.spk_id.PSObject.Properties.Name)
@@ -356,96 +454,172 @@ function Test-Checkpoint([string]$Folder, [string]$Speaker) {
     return $null
 }
 
-# The bridge DLL: built here, or the prebuilt one in the kit, newest first.
-function Find-BridgeDll([string]$Kit) {
-    $paths = @(
-        'bridge\target\x86_64-pc-windows-msvc\release\kafka_sapi.dll',
-        'bridge\target\release\kafka_sapi.dll',
-        'bridge\target\x86_64-pc-windows-gnu\release\kafka_sapi.dll',
-        'bridge\dist\kafka_sapi.dll'
-    ) | ForEach-Object { Join-Path $Kit $_ }
-    $candidates = @($paths | Where-Object { Test-Path $_ })
-    if ($candidates.Count -eq 0 -and (Get-Command cargo -ErrorAction SilentlyContinue)) {
-        Push-Location (Join-Path $Kit 'bridge')
-        try { & cargo build --release; Assert-Exit 'building the bridge' } finally { Pop-Location }
-        $candidates = @($paths | Where-Object { Test-Path $_ })
-    }
-    if ($candidates.Count -eq 0) { throw "no kafka_sapi.dll in $Kit\bridge (dist\ or a cargo build)" }
-    return ($candidates | Get-Item | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+function Test-KitWheels([string]$Kit) {
+    return (@(Get-ChildItem -LiteralPath (Join-Path $Kit 'wheels') -Filter 'torch-*.whl' -ErrorAction SilentlyContinue).Count -gt 0)
 }
 
-# A Python 3.10-3.13 (PyTorch's CUDA builds support those), installing 3.12 with winget if allowed.
+function Test-SmallKit([string]$Kit) {
+    # Whether $Kit is the small update (KafkaTTS_update.zip, made by kit.yml): a kit's version, and no Python packages in it
+    return [bool]((Test-Path -LiteralPath (Join-Path $Kit 'kit-version.txt')) -and -not (Test-Path -LiteralPath (Join-Path $Kit 'kit-manifest.txt')) -and
+        -not (Test-KitWheels $Kit))
+}
+
+# The bridge DLL: a kit's prebuilt one (install.ps1 checks it against its SHA-256), or in a checkout of the repository
+# the newest of that and the ones built there. It is not built here: this runs as administrator, and cargo is in the
+# player's profile.
+function Find-BridgeDll([string]$Kit) {
+    $built = 'bridge\target\x86_64-pc-windows-msvc\release\kafka_sapi.dll', 'bridge\target\release\kafka_sapi.dll',
+        'bridge\target\x86_64-pc-windows-gnu\release\kafka_sapi.dll'
+    if (Test-Path -LiteralPath (Join-Path $Kit 'kit-version.txt')) { $built = @() }
+    $candidates = @(@('bridge\dist\kafka_sapi.dll') + $built | ForEach-Object { Join-Path $Kit $_ } | Where-Object { Test-Path -LiteralPath $_ })
+    if ($candidates.Count -eq 0) { throw "no kafka_sapi.dll in $Kit\bridge\dist (in a checkout of the repository, run 'cargo build --release' in bridge\ first)" }
+    return ($candidates | ForEach-Object { Get-Item -LiteralPath $_ } | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+}
+
+# Runs Python as administrator ($Exe passed Test-TrustedPython), isolated: -I leaves out the current folder, the PYTHON*
+# variables and the player's own packages. It starts in System32 and gets only the variables in $keep and those set
+# here, because pip, PyTorch, OpenSSL and Hugging Face read others of their own (python.rs hardened() does the same).
+# A statement: its output is Python's, and $LASTEXITCODE its exit code.
+function Invoke-InstallerPython([string]$Exe, [string[]]$Arguments) {
+    $keep = 'SystemRoot', 'windir', 'SystemDrive', 'PATH', 'PATHEXT', 'TEMP', 'TMP', 'ProgramData', 'ALLUSERSPROFILE', 'ProgramFiles', 'ProgramFiles(x86)',
+        'ProgramW6432', 'CommonProgramFiles', 'CommonProgramFiles(x86)', 'CommonProgramW6432', 'OS', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE',
+        'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY'
+    $set = @{
+        'USERPROFILE' = $env:TEMP; 'APPDATA' = $env:TEMP; 'LOCALAPPDATA' = $env:TEMP   # where PyTorch and pip would look for the player's
+        'PIP_CONFIG_FILE' = 'nul'; 'PIP_NO_CACHE_DIR' = '1'; 'PIP_DISABLE_PIP_VERSION_CHECK' = '1'   # 'nul': no pip.ini, C:\ProgramData's neither
+        'PYTHONNOUSERSITE' = '1'; 'PYTHONIOENCODING' = 'utf-8'; 'HF_HOME' = "$env:TEMP\hf"; 'XDG_CACHE_HOME' = $env:TEMP
+        # Python's platform module asks a shell for Windows' version (pip and PyTorch both use it), and cmd would first run what
+        # the player's registry tells it to. There is no such program, so platform asks Windows itself
+        'ComSpec' = "$([Environment]::SystemDirectory)\no-shell.exe"
+    }
+    $had = [Environment]::GetEnvironmentVariables()
+    Push-Location -LiteralPath ([Environment]::SystemDirectory)
+    try {
+        foreach ($name in @($had.Keys)) { if ($keep -notcontains $name) { [Environment]::SetEnvironmentVariable($name, $null) } }
+        foreach ($name in @($set.Keys)) { [Environment]::SetEnvironmentVariable($name, $set[$name]) }
+        & $Exe -I @Arguments
+    } finally {
+        foreach ($name in @($set.Keys)) { [Environment]::SetEnvironmentVariable($name, $null) }
+        foreach ($name in @($had.Keys)) { [Environment]::SetEnvironmentVariable($name, "$($had[$name])") }
+        Pop-Location
+    }
+}
+
+# A Python 3.10-3.13 (PyTorch's CUDA builds support those) that only administrators can change; python.org's 3.12 is
+# offered when $AllowInstall. It runs as administrator, so it is looked for only where installs for every user are:
+# HKLM's PythonCore keys (python.org writes them) and Program Files. Not the py launcher, PATH, HKCU or the player's
+# profile, which any program of the player's can change, nor winget, which is an alias in that profile.
 function Find-Python([switch]$AllowInstall) {
-    $probe = $PythonProbe
-    if (Get-Command py -ErrorAction SilentlyContinue) {
-        foreach ($v in '3.12', '3.13', '3.11', '3.10') {
-            $exe = Invoke-Quiet { & py "-$v" -c $probe }
-            if ($LASTEXITCODE -eq 0 -and $exe) { return $exe.Trim() }
-        }
-    }
-    foreach ($cmd in Get-Command python, python3 -All -ErrorAction SilentlyContinue) {
-        if ($cmd.Source -like '*\WindowsApps\*') { continue }  # the Store's placeholder
-        $exe = Invoke-Quiet { & $cmd.Source -c $probe }
-        if ($LASTEXITCODE -eq 0 -and $exe) { return $exe.Trim() }
-    }
-    # Installs the py launcher and PATH miss: the registry (python.org writes PythonCore keys for
-    # every install), then the default folders, the playing user's own included (this runs elevated).
+    $versions = '3.12', '3.13', '3.11', '3.10'
     $found = @()
-    foreach ($root in 'HKLM:\SOFTWARE\Python\PythonCore', 'HKCU:\SOFTWARE\Python\PythonCore', 'HKLM:\SOFTWARE\WOW6432Node\Python\PythonCore') {
-        foreach ($v in '3.12', '3.13', '3.11', '3.10') {
-            $key = "$root\$v\InstallPath"
-            $exe = Get-RegValue $key 'ExecutablePath'
-            if (-not $exe) { $dir = Get-RegValue $key ''; if ($dir) { $exe = Join-Path $dir 'python.exe' } }  # '' is the key's default value
+    foreach ($root in 'HKLM:\SOFTWARE\Python\PythonCore', 'HKLM:\SOFTWARE\WOW6432Node\Python\PythonCore') {
+        foreach ($v in $versions) {
+            $exe = "$(Get-RegValue "$root\$v\InstallPath" 'ExecutablePath')"
+            $dir = "$(Get-RegValue "$root\$v\InstallPath" '')"   # '' is the key's default value
+            if (-not $exe -and $dir) { $exe = $dir.TrimEnd('\') + '\python.exe' }
             if ($exe) { $found += $exe }
         }
     }
-    $profiles = @($env:LOCALAPPDATA)
-    $player = (Get-PlayingUser) -replace '^.*\\', ''
-    if ($player) { $profiles += "$env:SystemDrive\Users\$player\AppData\Local" }
-    foreach ($v in '312', '313', '311', '310') {
-        $found += "$env:ProgramFiles\Python$v\python.exe"
-        foreach ($p in $profiles) { $found += "$p\Programs\Python\Python$v\python.exe" }
+    foreach ($v in $versions) { $found += "$env:ProgramFiles\Python$($v.Replace('.', ''))\python.exe" }
+    $refused = @()
+    foreach ($exe in @($found | Select-Object -Unique)) {
+        if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { continue }
+        if (-not (Test-TrustedPython $exe)) { $refused += $exe; continue }
+        $version = "$(Invoke-Quiet { Invoke-InstallerPython $exe @('-c', $PythonProbe) } | Select-Object -Last 1)"
+        if ($LASTEXITCODE -eq 0 -and $version.Trim()) { return $exe }
     }
-    foreach ($exe in $found) {
-        if (-not (Test-Path $exe)) { continue }
-        $ok = Invoke-Quiet { & $exe -c $probe }
-        if ($LASTEXITCODE -eq 0 -and $ok) { return $ok.Trim() }
+    if ($refused.Count) {
+        Write-Warning "not using $($refused -join ', '): programs without administrator rights could change it, and the installer runs it as administrator"
     }
-    $manual = "Install Python 3.12 yourself: python.org/downloads/windows, 'Python 3.12.10 Windows installer (64-bit)'. " +
-              "Tick 'Add python.exe to PATH', click Install Now (or Repair, if it offers that), then run Install Kafka again."
-    if (-not $AllowInstall) { throw "No Python 3.10-3.13 found. $manual Or pass -Python <python.exe>." }
-    $answer = Read-Host '  No Python 3.10-3.13 found. Install Python 3.12 now? (y/n)'
+    $manual = "Install Python 3.12 for all users: python.org/downloads/windows, 'Python 3.12.10 Windows installer (64-bit)', " +
+              "Customize installation, Next, tick 'Install Python 3.12 for all users'. Then run Install Kafka again."
+    if (-not $AllowInstall) { throw "No Python 3.10-3.13 installed for all users was found. $manual" }
+    $answer = Read-Host '  No Python 3.10-3.13 installed for all users was found. Install Python 3.12 now? (y/n)'
     if ($answer -notmatch '^[yY]') { throw "Python is needed for the server. $manual" }
-    if (Get-Command winget -ErrorAction SilentlyContinue) {
-        # Out-Host: winget's text goes to the screen, not into this function's return value (the path).
-        & winget install -e --id Python.Python.3.12 --scope machine --silent --accept-package-agreements --accept-source-agreements | Out-Host
-        if ($LASTEXITCODE -eq 0) { return Find-Python }
-        Write-Warning "winget could not install Python (exit code $LASTEXITCODE); trying python.org's installer directly"
-    }
     # python.org's own installer. 3.12.10 is the last 3.12 with a Windows installer.
-    $url = 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe'
-    $setup = Join-Path $env:TEMP 'python-3.12.10-amd64.exe'
     try {
-        Write-Host "  downloading $url"
-        Invoke-WebRequest -Uri $url -OutFile $setup -UseBasicParsing
-    } catch { throw "Downloading Python failed ($($_.Exception.Message)). $manual" }
-    $run = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList '/quiet', 'InstallAllUsers=1', 'PrependPath=1', 'Include_launcher=1', 'Include_test=0'
-    if ($run.ExitCode -ne 0 -and $run.ExitCode -ne 3010) {
-        throw "Python's installer failed (exit code $($run.ExitCode); its log is in $env:TEMP, named 'Python 3.12.10*.log'). $manual"
-    }
-    if (Test-Path "$env:ProgramFiles\Python312\python.exe") { return "$env:ProgramFiles\Python312\python.exe" }
-    return Find-Python
+        $code = Invoke-Setup 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' 'python-3.12.10-amd64.exe' 'Python Software Foundation' `
+            '/quiet InstallAllUsers=1 PrependPath=1 Include_launcher=1 Include_test=0'
+    } catch { throw "Installing Python failed ($($_.Exception.Message)). $manual" }
+    if ($code -ne 0 -and $code -ne 3010) { throw "Python's installer failed (exit code $code). $manual" }
+    $exe = "$env:ProgramFiles\Python312\python.exe"
+    if (-not (Test-TrustedPython $exe)) { throw "Python's installer finished, but $exe is not there or not an administrator's. $manual" }
+    return $exe
 }
 
-# Whether a venv was made from this Python (pyvenv.cfg's home is its folder) and still runs.
+# Whether a venv was made from this Python (pyvenv.cfg's home is its folder) and still runs. The caller has checked that
+# only administrators can change it (Test-TrustedVenv).
 function Test-VenvBase([string]$Venv, [string]$Python) {
-    $cfg = Join-Path $Venv 'pyvenv.cfg'
-    if (-not (Test-Path $cfg)) { return $false }
-    $home_ = (Get-Content $cfg | Where-Object { $_ -match '^\s*home\s*=' } | Select-Object -First 1) -replace '^\s*home\s*=\s*', ''
+    $home_ = Get-VenvHome $Venv
     $want = Split-Path ([IO.Path]::GetFullPath($Python)) -Parent
     if (-not $home_ -or ($home_.TrimEnd('\') -ne $want.TrimEnd('\'))) { return $false }
-    Invoke-Quiet { & (Join-Path $Venv 'Scripts\python.exe') -c 'import sys' } | Out-Null
+    Invoke-Quiet { Invoke-InstallerPython (Join-Path $Venv 'Scripts\python.exe') @('-c', 'import sys') } | Out-Null
     return ($LASTEXITCODE -eq 0)
+}
+
+function Get-PublisherProblem([string]$File, [string]$Publisher) {
+    # Why $File is not a setup by $Publisher that this PC trusts, or ''. The name is the certificate's organisation,
+    # read as a field of its own: a name such as CN="x, O=Microsoft Corporation, y" does not pass.
+    $sig = Get-AuthenticodeSignature -LiteralPath $File
+    if ("$($sig.Status)" -ne 'Valid' -or -not $sig.SignerCertificate) { return "is not signed by $Publisher ($($sig.Status))" }
+    if ($sig.SignerCertificate.Subject -match '[\x00-\x1F]') { return "is not signed by $Publisher (its name has a line break in it)" }
+    $fields = @($sig.SignerCertificate.SubjectName.Format($true) -split "`r?`n" | ForEach-Object { ($_ -replace '^\s*([\w.]+)\s*=\s*', '$1=').Trim() })
+    if ($fields -cnotcontains "O=$Publisher") { return "is not signed by $Publisher ($($sig.SignerCertificate.Subject))" }
+    # Valid counts the roots this Windows account trusts too, and any program of the player's can add one. The certificate
+    # must lead to a root the PC trusts for every account; a chain that ends anywhere else does not count.
+    $chain = New-Object Security.Cryptography.X509Certificates.X509Chain
+    try {
+        try {
+            $inFile = New-Object Security.Cryptography.X509Certificates.X509Certificate2Collection
+            $inFile.Import($File)
+            $chain.ChainPolicy.ExtraStore.AddRange($inFile)
+        } catch { }
+        $chain.ChainPolicy.RevocationMode = [Security.Cryptography.X509Certificates.X509RevocationMode]::NoCheck
+        # (a certificate that has expired since it signed is fine: Valid above says that it was good then)
+        $chain.ChainPolicy.VerificationFlags = 'IgnoreNotTimeValid, IgnoreNotTimeNested, IgnoreCtlNotTimeValid'
+        # Build is false when a signature in the chain is wrong: a certificate can carry the name of one of the PC's roots
+        $whole = $chain.Build($sig.SignerCertificate)
+        $last = @($chain.ChainElements | ForEach-Object { $_.Certificate })[-1]
+        foreach ($store in 'Root', 'AuthRoot') { if ($whole -and (Test-Path -LiteralPath "Cert:\LocalMachine\$store\$($last.Thumbprint)")) { return '' } }
+        return "is signed in the name of $Publisher, but not under a certificate this PC trusts for every account ($($last.Subject))"
+    } finally { $chain.Reset() }
+}
+
+function Invoke-SignedSetup([string]$Path, [string]$Publisher, [string]$Arguments) {
+    # Runs the setup $Path as administrator and returns its exit code; throws when it is not signed by $Publisher. It is
+    # held open, readable but not writable, from the check until it has run: what runs is what was checked.
+    $hold = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $why = Get-PublisherProblem $Path $Publisher
+        if ($why) { throw "$(Split-Path $Path -Leaf) $why" }
+        $run = Start-Program $Path $Arguments (Split-Path $Path -Parent)
+        $run.WaitForExit()
+        return $run.ExitCode
+    } finally { $hold.Dispose() }
+}
+
+function Invoke-Setup([string]$Source, [string]$Name, [string]$Publisher, [string]$Arguments) {
+    # A setup from its https address, or the kit's copy of it, run from a new folder of its own that only administrators
+    # can change: no other program can put a file in its place or a DLL beside it. Returns its exit code, or throws.
+    $dir = New-AdminFolder
+    try {
+        $file = Join-Path $dir $Name
+        if ($Source -match '^https://') {
+            Write-Host "  downloading $Source"
+            $ProgressPreference = 'SilentlyContinue'   # its progress bar makes a download many times slower in 5.1
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            Invoke-WebRequest -Uri $Source -OutFile $file -UseBasicParsing -TimeoutSec 600
+        } else {
+            if (Test-LinkPath $Source) { throw "$Source is a link" }   # (a folder on the way may be: the copy is what is checked)
+            [IO.File]::Copy($Source, $file)
+        }
+        for ($try = 1; $true; $try++) {
+            $code = Invoke-SignedSetup $file $Publisher $Arguments
+            if ($code -ne 1618 -or $try -ge 5) { return $code }   # 1618: another installer (Windows Update) is busy
+            Write-Host "  another installation is running: waiting 30 s"
+            Start-Sleep -Seconds 30
+        }
+    } finally { try { Remove-KitTree $dir } catch { } }
 }
 
 # PyTorch on Windows needs the Microsoft Visual C++ 2015-2022 runtime. A full kit carries its
@@ -454,40 +628,29 @@ function Install-VCRuntime([string]$Kit) {
     $sys = Join-Path $env:SystemRoot 'System32'
     $setup = Join-Path $Kit 'vcredist\vc_redist.x64.exe'
     # The kit's copy always runs: an older runtime left by an old game can stop PyTorch loading.
-    if (-not (Test-Path $setup) -and (Test-Path "$sys\msvcp140.dll") -and (Test-Path "$sys\vcruntime140_1.dll")) { return }
-    if (-not (Test-Path $setup)) {
-        $setup = Join-Path $env:TEMP 'vc_redist.x64.exe'
-        try {
-            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-            Invoke-WebRequest -Uri 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile $setup -UseBasicParsing
-        } catch {
-            Write-Warning "could not download the Visual C++ runtime ($($_.Exception.Message)); if PyTorch fails to load, install 'vc_redist.x64.exe' from Microsoft"
-            return
-        }
+    if (-not (Test-Path -LiteralPath $setup)) {
+        if ((Test-Path -LiteralPath "$sys\msvcp140.dll") -and (Test-Path -LiteralPath "$sys\vcruntime140_1.dll")) { return }
+        $setup = 'https://aka.ms/vs/17/release/vc_redist.x64.exe'
     }
     Write-Host "  installing the Microsoft Visual C++ runtime (PyTorch needs it)"
-    for ($try = 1; $try -le 5; $try++) {
-        $run = Start-Process -FilePath $setup -ArgumentList '/install', '/quiet', '/norestart' -Wait -PassThru
-        if ($run.ExitCode -ne 1618) { break }  # another installer (Windows Update) is busy: wait
-        Write-Host "  another installation is running: waiting 30 s"
-        Start-Sleep -Seconds 30
+    try { $code = Invoke-Setup $setup 'vc_redist.x64.exe' 'Microsoft Corporation' '/install /quiet /norestart' } catch {
+        Write-Warning "could not install the Visual C++ runtime ($($_.Exception.Message)); if PyTorch fails to load, install 'vc_redist.x64.exe' from Microsoft"
+        return
     }
-    if ($run.ExitCode -in 3010, 1641) { $script:RestartNeeded = $true }
-    elseif ($run.ExitCode -notin 0, 1638) { Write-Warning "the Visual C++ runtime installer returned $($run.ExitCode)" }
+    if ($code -in 3010, 1641) { $script:RestartNeeded = $true }
+    elseif ($code -notin 0, 1638) { Write-Warning "the Visual C++ runtime installer returned $code" }
 }
 
 function Stop-KafkaServer {
     if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
         Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     }
-    $find = { @(Get-CimInstance Win32_Process -Filter "Name LIKE 'python%'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -like '*kafka_server.py*' }) }
-    foreach ($p in (& $find)) {
+    foreach ($p in @(Get-KafkaServerProcesses)) {
         # Stopping the task ends the server a moment later: it may be gone by now ("Not found"), which is fine.
         try { Invoke-CimMethod -InputObject $p -MethodName Terminate -ErrorAction Stop | Out-Null } catch { }
     }
-    # Until it has exited it holds the venv's DLLs, which a reinstall replaces.
-    for ($i = 0; $i -lt 30 -and @(& $find).Count -gt 0; $i++) { Start-Sleep -Milliseconds 500 }  # @(): one result is not an array
+    # Until it has exited it holds the venv's DLLs (and the app's exe), which a reinstall replaces.
+    for ($i = 0; $i -lt 30 -and @(Get-KafkaServerProcesses).Count -gt 0; $i++) { Start-Sleep -Milliseconds 500 }
 }
 
 # start-server.cmd, which the voice runs when a line finds the server down: it starts the server's
@@ -602,9 +765,7 @@ function Clear-LoadTries([string]$User) {
         if ($userDir) { $dirs += Join-Path $userDir 'AppData\Local\KafkaTTS' }
     }
     foreach ($d in $dirs) {
-        $file = Join-Path $d 'restarts.txt'
-        # Elevated, in a folder the player can write: never through a link they made (Test-SafeUserPath)
-        if (Test-SafeUserPath $file) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
+        [void](Remove-UserFile (Join-Path $d 'restarts.txt'))
     }
 }
 
@@ -615,9 +776,47 @@ function Copy-RegistryKey([string]$From, [string]$To) {
     Assert-Exit "copying $From to $To"
 }
 
-# The fallback voice's token id: the kept voicepack voice, else a Windows voice.
+function Test-VoiceEngine([string]$Token) {
+    # Whether the voice under this key can still speak: its engine is registered (for everyone, or for a user who is
+    # logged on) and the engine's file is there. False once its program has been uninstalled, and for no voice at all.
+    $class = "$(Get-RegValue -Path $Token -Name 'CLSID')"
+    if ($class -notmatch '^\{[0-9A-Fa-f-]{36}\}$') { return $false }
+    foreach ($key in @(Get-Item -Path "HKLM:\SOFTWARE\Classes\CLSID\$class", "Registry::HKEY_USERS\*_Classes\CLSID\$class" -ErrorAction SilentlyContinue)) {
+        $file = "$(Get-RegValue -Path "Registry::$($key.Name)\InprocServer32" -Name '')".Trim('" ')
+        if ($file -notmatch '^[A-Za-z]:\\' -or (Test-Path -LiteralPath $file)) { return $true }
+    }
+    return $false
+}
+
+function Save-OtherVoice([string]$TokenKey) {
+    # Another engine's voice under the name this kit's voice takes (the voicepack's own Kafka): kept whole, as the
+    # backup voice and to put back on uninstall. What is registered now is the newest: the copy an earlier install
+    # kept (Remove-KitVoiceRegistration has just put that back), or what the voicepack's setup has written since.
+    # Its CLSID, or $null when there is no such voice.
+    $token = "$VoicesTokens\$TokenKey"
+    $owner = Get-RegValue -Path $token -Name 'CLSID'
+    if (-not $owner -or $owner -eq $Clsid) { return $null }
+    $backup = "$BackupRoot\Tokens\$TokenKey"
+    Confirm-Key "$BackupRoot\Tokens"
+    if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force }   # reg copy would only add to it
+    Copy-RegistryKey -From $token -To $backup
+    return $owner
+}
+
+function Get-LostVoiceNote([string]$TokenKey) {
+    # How to get the voicepack's own Kafka back when no copy of it is kept though the voicepack is on this PC (its
+    # other voices are registered): kits 0.12.3 to 0.13.4 lost the copy on an update. '' when there is nothing to say.
+    if ($TokenKey -ne 'SpokenPlayers_kafka' -or (Test-VoiceEngine "$BackupRoot\Tokens\$TokenKey")) { return '' }
+    $others = @(Get-ChildItem -LiteralPath $VoicesTokens -ErrorAction SilentlyContinue | Where-Object {
+        ($_.PSChildName -like 'SpokenPlayers_*' -or "$($_.GetValue(''))" -like 'Spoken Players *') -and
+        "$($_.GetValue('CLSID'))" -and $_.GetValue('CLSID') -ne $Clsid })
+    if (-not $others.Count) { return '' }
+    return "the voicepack's own Kafka is not on this PC any more (an earlier update could lose it). To have it back as the backup voice, run the voicepack's setup, then install Koaxia TTS again"
+}
+
+# The fallback voice's token id: the kept voicepack voice (while its engine is there), else a Windows voice.
 function Find-FallbackToken([string]$BackupToken) {
-    if ($BackupToken -and (Test-Path $BackupToken)) {
+    if ($BackupToken -and (Test-VoiceEngine $BackupToken)) {
         return ($BackupToken -replace '^HKLM:\\', 'HKEY_LOCAL_MACHINE\')
     }
     foreach ($key in 'TTS_MS_EN-US_ZIRA_11.0', 'TTS_MS_EN-GB_HAZEL_11.0', 'TTS_MS_EN-US_DAVID_11.0') {
@@ -1018,13 +1217,16 @@ $KitShortcutNames = @('Koaxia TTS.lnk', 'Koaxia TTS guide.lnk', 'True Kafka TTS.
 $WebView2ClientId = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
 $WebView2Bootstrapper = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'
 
+# The app's exe when it is not the app: the TTS server in Rust, and the exe's own installer
+$AppOtherModes = '(?i)(^|\s)--(server|install|uninstall|install-step)(\s|$)'
+
 function Get-VoiceStudioProcesses {
-    # The app: Koaxia TTS.exe by its program's name (its speak mode too), and helper-ui.ps1 under Windows
-    # PowerShell or pwsh.
+    # The app: Koaxia TTS.exe by its program's name (its speak mode too, but not when it runs as the server or the
+    # installer), and helper-ui.ps1 under Windows PowerShell or pwsh.
     return @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
         Where-Object {
             $_.ProcessId -ne $PID -and (
-                ($AppImageNames -contains "$($_.Name)") -or
+                ($AppImageNames -contains "$($_.Name)" -and "$($_.CommandLine)" -notmatch $AppOtherModes) -or
                 (($PowerShellImageNames -contains "$($_.Name)") -and (Test-CommandLineNames "$($_.CommandLine)" 'helper-ui.ps1')))
         })
 }
@@ -1053,19 +1255,15 @@ function Stop-VoiceStudio {
 }
 
 function Start-VoiceStudio([string[]]$InstallDir) {
-    # Through Explorer and the Start menu entry when there is one, so that from an elevated installer it still
-    # opens as the signed-in user (not as administrator); else the exe straight from the install folder: the first
-    # of the folders given that has it, by today's name or an earlier kit's (an install that stopped before it moved).
-    $lnk = Join-Path (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) $StartMenuFolderName) $AppShortcutName
-    if (Test-Path -LiteralPath $lnk) {
-        try { Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList "`"$lnk`""; return } catch { }
-    }
+    # As the signed-in user, never as administrator (Open-AsUser): the Start menu entry when there is one, else the exe
+    # from the install folder: the first of the folders given that has it, by today's name or an earlier kit's (an
+    # install that stopped before it moved).
+    $open = @(Join-Path (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) $StartMenuFolderName) $AppShortcutName)
     foreach ($dir in @($InstallDir | Where-Object { $_ })) {
-        foreach ($name in @($AppExeName) + $LegacyAppExeNames) {
-            $exe = Join-Path $dir $name
-            if (Test-Path -LiteralPath $exe) { Start-Process -FilePath $exe -WorkingDirectory $dir; return }
-        }
+        foreach ($name in @($AppExeName) + $LegacyAppExeNames) { $open += Join-Path $dir $name }
     }
+    $first = @($open | Where-Object { Test-Path -LiteralPath $_ }) | Select-Object -First 1
+    if ($first) { Open-AsUser $first }
 }
 
 function Install-AppExe([string]$Kit, [string]$InstallDir) {
@@ -1122,25 +1320,12 @@ function Test-WebView2Runtime {
 function Install-WebView2Runtime {
     # Microsoft's Evergreen bootstrapper: downloaded, checked (signed by Microsoft, and the signature Valid), run
     # silently. Returns '' when the runtime is there afterwards, else what went wrong.
-    $setup = Join-Path ([IO.Path]::GetTempPath()) "MicrosoftEdgeWebview2Setup_$PID.exe"
-    $hold = $null
     try {
-        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -Uri $WebView2Bootstrapper -OutFile $setup -UseBasicParsing -TimeoutSec 120
-        # Held open, readable but not writable, from the check until it has run: what runs is what was checked.
-        $hold = [IO.File]::Open($setup, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
-        $sig = Get-AuthenticodeSignature -LiteralPath $setup
-        if ($sig.Status -ne 'Valid' -or "$($sig.SignerCertificate.Subject)" -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
-            return "the downloaded setup is not signed by Microsoft ($($sig.Status))"
-        }
-        $run = Start-Process -FilePath $setup -ArgumentList '/silent', '/install' -Wait -PassThru
+        $code = Invoke-Setup $WebView2Bootstrapper 'MicrosoftEdgeWebview2Setup.exe' 'Microsoft Corporation' '/silent /install'
         if (Test-WebView2Runtime) { return '' }
-        return "its setup ended with code $($run.ExitCode)"
+        return "its setup ended with code $code"
     } catch {
         return $_.Exception.Message
-    } finally {
-        if ($hold) { $hold.Dispose() }
-        Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -1312,28 +1497,230 @@ function Test-SafeUserPath([string]$Path) {
     return [bool]($Path -and (Test-NoReparsePoint $Path))
 }
 
+function Import-UserFileCode {
+    # [KafkaKit.UserFile] removes or writes a file in a folder the player can change, through a handle to the file itself
+    # that is checked to be where its path says. A path that is checked and then used again could be another file by then.
+    if ('KafkaKit.UserFile' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+namespace KafkaKit {
+    public static class UserFile {
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle, StringBuilder path, uint size, uint flags);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern uint GetLongPathNameW(string path, StringBuilder full, uint size);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool SetFileInformationByHandle(SafeFileHandle handle, int infoClass, byte[] info, uint size);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetFileInformationByHandle(SafeFileHandle handle, [In, Out] uint[] info);
+        const uint Itself = 0x02200000;   // FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT: a link itself, or a folder
+        static string LongName(string path) {
+            // Windows gives an open file's path with every name in full: a short name (RUNNER~1) is written out first
+            if (path.IndexOf('~') < 0) return path;
+            StringBuilder b = new StringBuilder(32768);
+            uint n = GetLongPathNameW(path, b, (uint)b.Capacity);
+            if (n > 0 && n < b.Capacity) return b.ToString();
+            string parent = Path.GetDirectoryName(path);   // not there yet: its folder's
+            return string.IsNullOrEmpty(parent) ? path : Path.Combine(LongName(parent), Path.GetFileName(path));
+        }
+        static bool IsAt(SafeFileHandle handle, string path) {
+            StringBuilder b = new StringBuilder(32768);
+            uint n = GetFinalPathNameByHandleW(handle, b, (uint)b.Capacity, 0);
+            if (n == 0 || n >= b.Capacity) return false;
+            string real = b.ToString();
+            if (real.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) real = @"\\" + real.Substring(8);
+            else if (real.StartsWith(@"\\?\", StringComparison.Ordinal)) real = real.Substring(4);
+            return string.Equals(real, LongName(path), StringComparison.OrdinalIgnoreCase);
+        }
+        static bool Drop(SafeFileHandle handle) {
+            byte[] yes = { 1 };
+            if (SetFileInformationByHandle(handle, 4, yes, 1)) return true;   // FileDispositionInfo
+            byte[] plain = new byte[40];   // FILE_BASIC_INFO: no times, FILE_ATTRIBUTE_NORMAL (it was read-only)
+            plain[32] = 0x80;
+            return SetFileInformationByHandle(handle, 0, plain, 40) && SetFileInformationByHandle(handle, 4, yes, 1);
+        }
+        // A file, a link itself or an empty folder. True when nothing is there afterwards
+        public static bool Delete(string path) {
+            string full = Path.GetFullPath(path);
+            // DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, any sharing, OPEN_EXISTING
+            using (SafeFileHandle h = CreateFileW(full, 0x00010180, 7, IntPtr.Zero, 3, Itself, IntPtr.Zero)) {
+                if (h.IsInvalid) { int e = Marshal.GetLastWin32Error(); return e == 2 || e == 3; }   // not there
+                return IsAt(h, full) && Drop(h);
+            }
+        }
+        // Made new, never written where it is: a hard link left in its place keeps what it points at
+        public static bool Write(string path, byte[] data) {
+            string full = Path.GetFullPath(path);
+            if (!Delete(full)) return false;
+            // GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, others may read, CREATE_NEW
+            using (SafeFileHandle h = CreateFileW(full, 0x40010180, 1, IntPtr.Zero, 1, 0x80, IntPtr.Zero)) {
+                if (h.IsInvalid) return false;
+                if (!IsAt(h, full)) { Drop(h); return false; }
+                using (FileStream file = new FileStream(h, FileAccess.Write)) file.Write(data, 0, data.Length);
+                return true;
+            }
+        }
+        // What is in a file from an offset on (from its start when it is shorter than that), at most max bytes; a negative
+        // offset counts from its end. null for a link, a folder, or a file that has another name too (a hard link)
+        public static byte[] Read(string path, ref long offset, int max) {
+            string full = Path.GetFullPath(path);
+            // GENERIC_READ, any sharing, OPEN_EXISTING
+            using (SafeFileHandle h = CreateFileW(full, 0x80000000, 7, IntPtr.Zero, 3, Itself, IntPtr.Zero)) {
+                uint[] info = new uint[13];   // BY_HANDLE_FILE_INFORMATION: [0] the attributes, [10] how many names
+                if (h.IsInvalid || !IsAt(h, full) || !GetFileInformationByHandle(h, info)) return null;
+                if ((info[0] & 0x410) != 0 || info[10] != 1) return null;   // a folder, a link
+                using (FileStream file = new FileStream(h, FileAccess.Read)) {
+                    if (offset < 0) offset = Math.Max(0, file.Length + offset);
+                    if (offset > file.Length) offset = 0;
+                    file.Seek(offset, SeekOrigin.Begin);
+                    byte[] data = new byte[(int)Math.Min(max, file.Length - offset)];
+                    int n = file.Read(data, 0, data.Length);
+                    Array.Resize(ref data, n);
+                    offset += n;
+                    return data;
+                }
+            }
+        }
+    }
+}
+'@
+}
+
+function Remove-UserFile([string]$Path) {
+    # Removes $Path, one file (or link, or empty folder) in a folder the player can change, never through a link on the way
+    # to it. $true when nothing is there afterwards.
+    if (-not $Path) { return $false }
+    try { Import-UserFileCode; return [KafkaKit.UserFile]::Delete($Path) } catch { return $false }
+}
+
 function Write-UserFile([string]$Path, [string]$Text) {
-    # Writes $Text to $Path (making its folder) only when Test-SafeUserPath allows it; $false when it did not.
+    # Writes $Text to $Path in a folder the player can change (making the folder), never through a link; $false when it did not.
     if (-not (Test-SafeUserPath $Path)) { Write-Warning "not writing $($Path): a folder on the way to it is a link to somewhere else"; return $false }
-    New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
-    if (-not (Test-SafeUserPath $Path)) { return $false }
-    # Removed and made new (CreateNew), never opened where it is: a hard link the player left in its place would
-    # otherwise have its target rewritten
     try {
-        if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Force }
-        $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes($Text)
-        $fs = New-Object IO.FileStream($Path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::Read)
-        try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Dispose() }
-    } catch { Write-Warning "not writing $($Path): $($_.Exception.Message)"; return $false }
-    return $true
+        New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
+        Import-UserFileCode
+        if ([KafkaKit.UserFile]::Write($Path, (New-Object Text.UTF8Encoding($false)).GetBytes($Text))) { return $true }
+        Write-Warning "not writing $($Path): it is in use, or it is reached through a link"
+    } catch { Write-Warning "not writing $($Path): $($_.Exception.Message)" }
+    return $false
+}
+
+function Read-UserFile([string]$Path, [ref]$Offset, [int]$Max = 65536) {
+    # The bytes of $Path, a file in a folder the player can change, from $Offset on (which moves on; negative: from the end),
+    # at most $Max. $null when there is none, or when it is, or is reached through, a link: what an administrator reads goes
+    # into a log that every account can read.
+    try {
+        Import-UserFileCode
+        $at = [long]$Offset.Value
+        $data = [KafkaKit.UserFile]::Read($Path, [ref]$at, $Max)
+    } catch { return $null }
+    if ($null -eq $data) { return $null }
+    $Offset.Value = $at
+    return , $data
 }
 
 function Open-AsUser([string]$Path) {
     # A page, file, folder or https address opened as the signed-in user, not as administrator: through Explorer,
-    # which hands it to the running desktop (as Start-VoiceStudio opens the app).
+    # which hands it to the running desktop. When another account than the player's approved the install, Explorer is
+    # started as the player too.
     if (-not $Path) { return }
     if ($Path -notmatch '^https://[^"\s]+$' -and -not (Test-Path -LiteralPath $Path)) { return }
-    Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList "`"$Path`""
+    $explorer = Join-Path $env:SystemRoot 'explorer.exe'
+    if (Test-Elevated) {
+        $player = Get-PlayingUser
+        $sid = Get-UserSid $player
+        if ($sid -and $sid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value -and
+            $null -ne (Invoke-AsPlayer $player $explorer "`"$Path`"" $env:SystemRoot)) { return }
+    }
+    [void](Start-Program $explorer "`"$Path`"" $env:SystemRoot)
+}
+
+$VoiceTestTaskName = 'KafkaTTS Voice Test'   # app/core/src/install/names.rs VOICE_TEST_TASK
+
+function Invoke-AsPlayer([string]$User, [string]$Exe, [string]$Arguments, [string]$WorkingDirectory, [int]$WaitSeconds = 0, [scriptblock]$WhileWaiting) {
+    # Runs a program as the player and without administrator rights, also when the installer is another account: a
+    # scheduled task of theirs, run once and removed (which does not end what it started). Returns the program's exit
+    # code; without -WaitSeconds, 0 once it runs. $null when it did not start, or did not end in time (it is ended then).
+    $code = $null
+    try {
+        $action = if ($Arguments) { New-ScheduledTaskAction -Execute "`"$Exe`"" -Argument $Arguments -WorkingDirectory $WorkingDirectory }
+                  else { New-ScheduledTaskAction -Execute "`"$Exe`"" -WorkingDirectory $WorkingDirectory }
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) `
+            -MultipleInstances IgnoreNew -Priority 4
+        $principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Limited
+        Register-ScheduledTask -TaskName $VoiceTestTaskName -Action $action -Settings $settings -Principal $principal `
+            -Description 'Koaxia TTS: one of its programs, run as you by the installer (removed at once).' -Force | Out-Null
+        Start-ScheduledTask -TaskName $VoiceTestTaskName
+        $until = (Get-Date).AddSeconds(30)   # to start; $WaitSeconds counts from then
+        $started = $false
+        while ((Get-Date) -lt $until) {
+            Start-Sleep -Milliseconds 300
+            $state = "$((Get-ScheduledTask -TaskName $VoiceTestTaskName).State)"
+            if ($state -eq 'Running') {
+                if (-not $WaitSeconds) { $code = 0; break }
+                if (-not $started) { $started = $true; $until = (Get-Date).AddSeconds($WaitSeconds) }
+                if ($WhileWaiting) { & $WhileWaiting | Out-Null }
+                continue
+            }
+            $last = [int64](Get-ScheduledTaskInfo -TaskName $VoiceTestTaskName).LastTaskResult
+            if ($state -eq 'Queued' -or $last -in 267009, 267011, 267045) { continue }   # running, not run yet, queued
+            # 0x8007....: Windows could not start it (that program or folder is not there, or not theirs to open)
+            if (($last -shr 16) -eq 0x8007) { throw (New-Object ComponentModel.Win32Exception ([int]($last -band 0xFFFF))) }
+            $code = $last
+            break
+        }
+        if ($null -eq $code) { Stop-ScheduledTask -TaskName $VoiceTestTaskName -ErrorAction SilentlyContinue }
+    } catch { Write-Warning "could not run $(Split-Path $Exe -Leaf) as $($User): $($_.Exception.Message)" } finally {
+        Unregister-ScheduledTask -TaskName $VoiceTestTaskName -Confirm:$false -ErrorAction SilentlyContinue
+    }
+    return $code
+}
+
+function Get-KitScriptArguments([string]$InstallDir, [string]$Script, [string]$VoiceName, [string]$Rest = '') {
+    # powershell.exe's arguments for one of the kit's scripts and a voice: no quote or trailing backslash of the name can
+    # end its argument, and no leading dash can make it a switch (as New-InstallerStartInfo)
+    $voice = (("$VoiceName" -replace '"', '') -replace '^[\s-]+|[\s\\]+$', '')
+    return "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $InstallDir $Script)`" -Voice `"$voice`" $Rest".TrimEnd()
+}
+
+function Start-KitWindow([string]$User, [string]$InstallDir, [string]$Script, [string]$VoiceName, [string]$Rest = '', [switch]$StaysOpen) {
+    # One of the kit's scripts in a console window of the player's own. $true when it started.
+    $first = if ($StaysOpen) { '-NoExit ' } else { '' }
+    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    return ($null -ne (Invoke-AsPlayer $User $powershell ($first + (Get-KitScriptArguments $InstallDir $Script $VoiceName $Rest)) $InstallDir))
+}
+
+function Get-ServerSays([int]$Port) {
+    # What the TTS server's /health says, as text for the screen: '' when nothing answers. Another program may hold the
+    # port, so a field may be missing or hold anything.
+    $health = try { Invoke-RestMethod -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 3 } catch { $null }
+    $said = @(foreach ($name in 'state', 'error') {
+        if ($health -and $health.PSObject.Properties[$name]) { ("$($health.PSObject.Properties[$name].Value)" -replace '[\x00-\x1F\x7F]', ' ').Trim() }
+    } ) | Where-Object { $_ }
+    $text = @($said) -join ': '
+    return $text.Substring(0, [Math]::Min(300, $text.Length))
+}
+
+function Invoke-VoiceTest([string]$InstallDir, [string]$VoiceName, [string]$User, [int]$Port) {
+    # test-voice.ps1 as the player, through Windows as WoW speaks: it starts the server when it is down, says the line in
+    # her Piper voice while the real one loads (up to 10 minutes), then again in the real one. Says how far the server is
+    # meanwhile. Returns the test's exit code (0 Kafka, 2 Piper, 3 Windows' voice), or $null when it did not run.
+    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $arguments = '-WindowStyle Hidden ' + (Get-KitScriptArguments $InstallDir 'test-voice.ps1' $VoiceName '-StartServer -WaitSeconds 600')
+    $script:voiceTestSaid = Get-Date
+    return (Invoke-AsPlayer $User $powershell $arguments $InstallDir -WaitSeconds 800 -WhileWaiting {
+        if (((Get-Date) - $script:voiceTestSaid).TotalSeconds -ge 15) {
+            $script:voiceTestSaid = Get-Date
+            $says = Get-ServerSays $Port
+            Write-Host "  ... the TTS server: $(if ($says) { $says } else { 'not answering yet' })"
+        }
+    })
 }
 
 function Get-CleanPlayerName([string]$Raw) {
@@ -1418,15 +1805,40 @@ function Get-LinksInside([string]$Folder, [string[]]$Skip = @()) {
     return $found.ToArray()   # callers take it with @()
 }
 
+function Test-ProgramFilesLocked([string]$Full) {
+    # Whether $Full is in Program Files and has its permissions (the nearest folder above it, when it is not there yet).
+    # Not one that is open to users: some games' launchers open their folder there, and a player may have opened the kit's.
+    # Such a folder is treated as any other folder outside Program Files.
+    if (-not (Test-InProgramFiles $Full)) { return $false }
+    $there = $Full
+    while ($there -and -not (Test-Path -LiteralPath $there)) { $there = Split-Path $there -Parent }
+    return [bool]($there -and (Test-LockedPath $there -Inside))
+}
+
+function Test-OnlyAdminsChange([string]$Full) {
+    # Whether nobody but administrators could change what is in the install folder $Full, now or since an earlier install:
+    # it is in Program Files with its permissions, or has the ones Protect-InstallFolder gives, and no lock of it stopped part way
+    return [bool](((Test-ProgramFilesLocked $Full) -or (Test-AdminOnlyAcl $Full)) -and -not (Test-LockUnfinished $Full))
+}
+
+function Get-OthersInside([string]$Folder) {
+    # The names in an install folder that no kit put there
+    return @(Get-ChildItem -LiteralPath $Folder -Force -ErrorAction SilentlyContinue | Where-Object {
+        if ($_.PSIsContainer) { $KitFolderNames -notcontains $_.Name }
+        else { ($KitFileNames -notcontains $_.Name) -and ($KitFileExtensions -notcontains $_.Extension.ToLowerInvariant()) }
+    } | ForEach-Object { $_.Name })
+}
+
 function Get-InstallFolderProblem([string]$Folder) {
     # Why the installer must not install into $Folder ('' when it may): it is, or is inside, a link to another folder
-    # (Protect-InstallFolder would then lock that folder's tree); or, outside Program Files, it is there already and
-    # another account made it (its owner could change it again), or it holds things that are not the kit's (its
-    # whole tree would become read-only for users, a game folder's updater included).
+    # (Protect-InstallFolder would then lock that folder's tree); or, outside Program Files or in a part of it that is open
+    # to users, it is there already and another account made it (its owner could change it again), or it holds things that
+    # are not the kit's (its whole tree would become read-only for users, a game folder's updater included). Kits before
+    # 0.13.0 went into any folder, so one with a kit in it may have other programs' folders too.
     try { $full = [IO.Path]::GetFullPath($Folder).TrimEnd('\') } catch { return 'is not a folder path' }
     if ("$full\" -eq [IO.Path]::GetPathRoot("$full\")) { return "is a drive's root: install Koaxia TTS into a folder of its own (for example $($full)\$DefaultInstallDirName)" }
     if (-not (Test-NoReparsePoint $full)) { return 'is, or is inside, a link to another folder: choose another folder' }
-    if (Test-InProgramFiles $full) { return '' }
+    if (Test-ProgramFilesLocked $full) { return '' }
     # FAT and exFAT keep no permissions: the folder could not be made admin-only
     try { $format = (New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($full))).DriveFormat } catch { $format = '' }
     if ($format -and $format -notin 'NTFS', 'ReFS') { return "is on a $format drive, which keeps no permissions: choose a folder on an NTFS drive (Program Files is best)" }
@@ -1439,9 +1851,13 @@ function Get-InstallFolderProblem([string]$Folder) {
         return "has other things in it: choose a new or empty folder (for example $($full)\$DefaultInstallDirName)"
     }
     # A folder anyone could change may have links in it, made then: the installer (and icacls) would follow them.
-    # Said, not removed (a player may have moved their models with one). venv\ is made again, never looked into.
+    # Said, not removed (a player may have moved their models with one). venv\ and python\ are made again, never looked into.
     if (-not (Test-AdminOnlyAcl $full)) {
-        $links = @(Get-LinksInside $full @('venv'))
+        $others = @(Get-OthersInside $full | Where-Object { Test-Path -LiteralPath (Join-Path $full $_) -PathType Container })
+        if ($others.Count -gt 0) {
+            return "has other folders in it, which would be locked with it: move them out, or choose a new folder ($(@($others | Select-Object -First 3) -join ', '))"
+        }
+        $links = @(Get-LinksInside $full @('venv', 'python'))
         if ($links.Count -gt 0) {
             return "has links to other folders in it, which the installer would follow: remove them (what they point at stays) and run Install Kafka again: $(@($links | Select-Object -First 3) -join ', ')"
         }
@@ -1449,19 +1865,77 @@ function Get-InstallFolderProblem([string]$Folder) {
     return ''
 }
 
+# The rights that change something. Generic write and all (0x40000000, 0x10000000) too: an inherit-only entry keeps
+# them as they are
+$ChangeRights = [int][Security.AccessControl.FileSystemRights]'CreateFiles, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes, Delete, ChangePermissions, TakeOwnership' -bor 0x50000000
+# SYSTEM, the administrators group, TrustedInstaller
+$TrustedSids = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+
+function Test-PlainAcl($Acl) {
+    # Whether GetAccessRules lists all there is in $Acl: .NET leaves out object entries, which Windows counts
+    try { $all = (New-Object Security.AccessControl.RawSecurityDescriptor ($Acl.GetSecurityDescriptorBinaryForm()), 0).DiscretionaryAcl } catch { return $false }
+    if ($null -eq $all) { return $false }   # no list: everyone may do everything
+    return (@($all | Where-Object { $_ -isnot [Security.AccessControl.CommonAce] }).Count -eq 0)
+}
+
 function Test-AdminOnlyAcl([string]$Path) {
     # True when $Path already has the permissions Protect-InstallFolder gives: not inherited, owned by
     # administrators, and nobody but administrators and SYSTEM may change anything in it.
     try { $acl = Get-Acl -LiteralPath $Path } catch { return $false }
-    if (-not $acl.AreAccessRulesProtected) { return $false }
+    if (-not $acl.AreAccessRulesProtected -or -not (Test-PlainAcl $acl)) { return $false }
     if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544') { return $false }
-    # Generic write and all (0x40000000, 0x10000000) too: an inherit-only entry keeps them as they are
-    $writes = [int][Security.AccessControl.FileSystemRights]'CreateFiles, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes, Delete, ChangePermissions, TakeOwnership' -bor 0x50000000
     foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
-        if ($rule.AccessControlType -eq 'Allow' -and ([int]$rule.FileSystemRights -band $writes) -and
+        if ($rule.AccessControlType -eq 'Allow' -and ([int]$rule.FileSystemRights -band $ChangeRights) -and
             $rule.IdentityReference.Value -notin @('S-1-5-18', 'S-1-5-32-544')) { return $false }
     }
     return $true
+}
+
+function Test-LockedPath([string]$Path, [switch]$Inside) {
+    # True when only administrators, SYSTEM and TrustedInstaller own $Path and may change it, however it got its
+    # permissions (Program Files' are inherited). The account running the installer does not count: elevated, it is the
+    # player's, whose other programs are not elevated. An inherit-only entry says nothing about $Path itself, but with
+    # $Inside about what is made in it (not CREATOR OWNER's, which Program Files has: an administrator makes it there).
+    try { $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop } catch { return $false }
+    if ($TrustedSids -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -or -not (Test-PlainAcl $acl)) { return $false }
+    foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ($rule.AccessControlType -ne 'Allow') { continue }
+        if (($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and (-not $Inside -or $rule.IdentityReference.Value -eq 'S-1-3-0')) { continue }
+        if (([int]$rule.FileSystemRights -band $ChangeRights) -and $TrustedSids -notcontains $rule.IdentityReference.Value) { return $false }
+    }
+    return $true
+}
+
+function Test-TrustedPython([string]$Exe) {
+    # Whether the installer may run this python.exe as administrator: nobody else can change it, its folder or the folders
+    # it loads code from, and no link is on the way. A venv's Scripts\python.exe loads from the venv's Lib, one folder up.
+    if (-not $Exe -or $Exe -notmatch '^[A-Za-z]:\\') { return $false }
+    try { $full = [IO.Path]::GetFullPath($Exe) } catch { return $false }
+    if (-not (Test-Path -LiteralPath $full -PathType Leaf) -or -not (Test-NoReparsePoint $full)) { return $false }
+    $dir = Split-Path $full -Parent
+    $base = if ((Split-Path $dir -Leaf) -ieq 'Scripts') { Split-Path $dir -Parent } else { $dir }
+    foreach ($path in $full, $dir, $base) { if (-not (Test-LockedPath $path)) { return $false } }
+    foreach ($rel in 'Lib', 'Lib\site-packages', 'DLLs') {
+        $code = Join-Path $base $rel
+        if ((Test-Path -LiteralPath $code) -and (-not (Test-NoReparsePoint $code) -or -not (Test-LockedPath $code))) { return $false }
+    }
+    return $true
+}
+
+function Get-VenvHome([string]$Venv) {
+    # The folder of the Python a venv was made from (pyvenv.cfg's home), or ''
+    foreach ($line in @(Get-Content -LiteralPath (Join-Path $Venv 'pyvenv.cfg') -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+        if ("$line" -match '^\s*home\s*=\s*(.*?)\s*$') { return $Matches[1] }
+    }
+    return ''
+}
+
+function Test-TrustedVenv([string]$Venv) {
+    # Whether the installer may run this venv as administrator: its python.exe and the one it was made from pass
+    # Test-TrustedPython, and nothing in it is a link.
+    $home_ = Get-VenvHome $Venv
+    return [bool]($home_ -and (Test-TrustedPython (Join-Path $Venv 'Scripts\python.exe')) -and
+        (Test-TrustedPython ($home_.TrimEnd('\') + '\python.exe')) -and @(Get-LinksInside $Venv).Count -eq 0)
 }
 
 function New-AdminOnlyAcl {
@@ -1482,31 +1956,53 @@ function New-AdminOnlyAcl {
 function Get-AdminDataFolder([string]$Folder) {
     # $true when the elevated installer may write a file in $Folder, a folder outside the install folder such as
     # C:\ProgramData\KafkaTTS: any user may make a folder in C:\ProgramData first, as a junction or link that turns
-    # the write into one anywhere on the PC. Made with New-AdminOnlyAcl when it is not there; one already there
-    # must have no link on the way and be owned by administrators or this account, and is then given those
-    # permissions (any file in it the installer writes is removed first by the caller).
+    # the write into one anywhere on the PC. Made with New-AdminOnlyAcl when it is not there. One that is there with other
+    # permissions gets another name, whoever made it, and a new one is made: giving it the right ones would not take it
+    # back from a program that has it open already (any file in it the installer writes is removed first by the caller).
     $full = [IO.Path]::GetFullPath($Folder).TrimEnd('\')
     try {
+        if ((Test-Path -LiteralPath $full) -and (-not (Test-NoReparsePoint $full) -or -not (Test-AdminOnlyAcl $full))) {
+            [IO.Directory]::Move($full, "$full.untrusted-$([Guid]::NewGuid().ToString('N').Substring(0, 8))")
+        }
         if (-not (Test-Path -LiteralPath $full)) { [void][IO.Directory]::CreateDirectory($full, (New-AdminOnlyAcl)) }
-        if (-not (Test-NoReparsePoint $full) -or -not (Test-AdminOwned $full)) { return $false }
-        if (-not (Test-AdminOnlyAcl $full)) { Set-Acl -LiteralPath $full -AclObject (New-AdminOnlyAcl) }
     } catch { return $false }
     return [bool]((Test-NoReparsePoint $full) -and (Test-AdminOnlyAcl $full))
 }
+
+# While Protect-InstallFolder has locked a folder and not yet dealt with what is in it, HKLM ($SettingsKey) has this value.
+# When it stops part way (a file in use, the window closed), the next run then does all of it and does not take the
+# locked folder for a safe one.
+function Get-LockingName([string]$Folder) { return "Locking $($Folder.TrimEnd('\'))" }
+function Test-LockUnfinished([string]$Folder) { return [bool](Get-RegValue $SettingsKey (Get-LockingName $Folder)) }
+function Clear-LockUnfinished([string]$Folder) {
+    # Throws when the value stays. With -LiteralPath the name is taken as it is: a folder's may hold [ and ]
+    if (-not (Test-LockUnfinished $Folder)) { return }
+    Remove-ItemProperty -LiteralPath $SettingsKey -Name (Get-LockingName $Folder)
+    if (Test-LockUnfinished $Folder) { throw "could not clear '$(Get-LockingName $Folder)' in $SettingsKey" }
+}
+
+# The kit's own code at the top of an install folder and in its server\, by name (this kit's and earlier ones'):
+# Protect-InstallFolder names any other code it removes
+$KitCodeNames = @($AppExeName) + $LegacyAppExeNames + @('common.ps1', 'uninstall.ps1', 'test-voice.ps1', 'simulate-wow.ps1', 'doctor.ps1', 'tray-helper.ps1', 'helper-ui.ps1',
+    'Test Kafka Voice.cmd', 'Kafka Doctor.cmd', 'Uninstall.cmd', 'start-server.cmd', 'kafka_tray.py', 'kafka_server.py', 'kafkatts', 'requirements.txt', 'requirements-fast.txt', '__pycache__', 'engines-copying')
+$CodeExtensions = @('.exe', '.dll', '.com', '.scr', '.ps1', '.psm1', '.psd1', '.ps1xml', '.cmd', '.bat', '.vbs', '.js', '.wsf', '.hta', '.lnk', '.py', '.pyw', '.pyc', '.pyd', '.pth')
 
 function Protect-InstallFolder([string]$Folder) {
     # A folder of the user's choosing outside Program Files gets Program Files' kind of permissions: administrators
     # and SYSTEM may change it, users may only read and run it. Elsewhere a new folder inherits its drive's
     # permissions (often anyone may write a folder on D:\), and code planted there would run when the elevated
-    # installer runs pip or the server. Program Files already has them. Makes the folder when it is not there, with
-    # those permissions from the start. Returns '' (Program Files: left as it is), 'made', 'already' (it had them)
-    # or 'changed' (it had not: what is in it may have been changed by anyone, so its venv\ goes and is made again).
-    # Throws for a folder Get-InstallFolderProblem refuses.
+    # installer runs pip or the server. Program Files already has them, and a folder there that was opened to users gets
+    # them back. Makes the folder when it is not there, with those permissions from the start. Returns '' (Program Files:
+    # left as it is), 'made', 'already' (it had them) or 'changed' (it had not: what is in it may have been changed by
+    # anyone, so its venv\ and python\ go and are made again, and the voice engines added by hand stay but are turned off,
+    # Disable-AddedEngines). Throws for a folder Get-InstallFolderProblem refuses.
     $full = [IO.Path]::GetFullPath($Folder).TrimEnd('\')
     $problem = Get-InstallFolderProblem $full
     if ($problem) { throw "$full $problem" }
-    if (Test-InProgramFiles $full) {
+    if ((Test-ProgramFilesLocked $full) -and -not (Test-LockUnfinished $full)) {
+        if (Test-Path -LiteralPath $full) { return '' }
         New-Item -ItemType Directory -Force -Path $full | Out-Null
+        Set-AdminOwner $full
         return ''
     }
     $acl = New-AdminOnlyAcl
@@ -1516,14 +2012,20 @@ function Protect-InstallFolder([string]$Folder) {
         [void][IO.Directory]::CreateDirectory($full, $acl)
         # Made by someone else in the meantime (CreateDirectory then leaves it as it is), or a link: refused
         if (-not (Test-AdminOwned $full) -or -not (Test-NoReparsePoint $full)) { throw "$full was made by another account while the installer ran: choose a new folder" }
-        if (Test-AdminOnlyAcl $full) { return 'made' }
+        # (a value left for an earlier folder by this name says nothing about this one)
+        if (Test-AdminOnlyAcl $full) {
+            Clear-LockUnfinished $full
+            Write-Host "  made $full with Program Files' permissions (administrators change it, users read and run it)"
+            return 'made'
+        }
     }
-    if (Test-AdminOnlyAcl $full) { return 'already' }
+    if ((Test-AdminOnlyAcl $full) -and -not (Test-LockUnfinished $full)) { return 'already' }
+    Confirm-Key $SettingsKey
+    Set-ItemProperty -LiteralPath $SettingsKey -Name (Get-LockingName $full) -Value 1
     Set-Acl -LiteralPath $full -AclObject $acl
-    # The venv anyone could change goes (rmdir does not follow a link in it), and a link made since
+    # The venv and the Python anyone could change go (rmdir does not follow a link in them), and a link made since
     # Get-InstallFolderProblem looked goes as a link: icacls /T below would follow it
-    $venv = Join-Path $full 'venv'
-    if (Test-Path -LiteralPath $venv) { Remove-KitTree $venv }
+    foreach ($code in (Join-Path $full 'venv'), (Join-Path $full 'python')) { if (Test-Path -LiteralPath $code) { Remove-KitTree $code } }
     foreach ($link in @(Get-LinksInside $full)) {
         Write-Warning "removing $($link): a link made while anyone could change the folder"
         if (Test-Path -LiteralPath $link -PathType Container) { [IO.Directory]::Delete($link, $false) } else { Remove-Item -LiteralPath $link -Force }
@@ -1535,6 +2037,25 @@ function Protect-InstallFolder([string]$Folder) {
     if (@(Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue).Count -gt 0) {
         Invoke-Quiet { & $icacls (Join-Path $full '*') /reset /T /C /L /Q } | Out-Null
     }
+    # Nobody else can change anything now. A link made while icacls ran, or a folder that cannot be read: the next run
+    # starts again (the value in HKLM stays)
+    $late = @(Get-LinksInside $full)
+    if ($late.Count) { throw "$($late[0]) was made, or could not be read, while the folder was being locked: run Install Kafka again" }
+    # Code anyone could have put there goes, whatever its name: the kit's own is copied again. The bridge DLL stays until
+    # then (WoW's voice), and so does what is the player's: models, lexicon edits, and voice engines, turned off below.
+    $code = @(Get-ChildItem -LiteralPath $full -File -Force | Where-Object { $_.Extension -in $CodeExtensions -and $_.Name -ne 'kafka_sapi.dll' }) +
+        @(Get-ChildItem -LiteralPath (Join-Path $full 'server') -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin 'lexicon.txt', 'lexicon.default.txt', 'engines' })
+    foreach ($item in $code) { if ($item.PSIsContainer) { Remove-KitTree $item.FullName } else { Remove-Item -LiteralPath $item.FullName -Force } }
+    $notOurs = @($code | Where-Object { $KitCodeNames -notcontains $_.Name } | ForEach-Object { $_.FullName })
+    if ($notOurs.Count) { Write-Warning "removed code that is not the kit's (anyone could change this folder until now): $($notOurs -join ', ')" }
+    $enginesOff = @(Disable-AddedEngines $full)
+    if ($enginesOff.Count) {
+        Write-Warning ("voice engines kept but turned off: $($enginesOff -join ', ') in $(Join-Path $full 'server\engines'). Other people or programs " +
+                       "could change that folder, and a voice engine's code runs with the TTS server. To use one, look through its files, rename " +
+                       "engine.json.off in it to engine.json (as administrator), then restart the TTS server.")
+    }
+    Clear-LockUnfinished $full
+    Write-Host "  $full now has Program Files' permissions (administrators change it, users read and run it). Others could change it before, so a Python environment in it is made again"
     return 'changed'
 }
 
@@ -1545,30 +2066,25 @@ function Remove-KitShortcuts([string]$User) {
     foreach ($folder in @(Get-KitShortcutFolders $User)) {
         foreach ($name in $KitShortcutNames) {
             $lnk = Join-Path $folder $name
-            if ((Test-Path -LiteralPath $lnk -PathType Leaf) -and (Test-NoReparsePoint $lnk)) {
-                Remove-Item -LiteralPath $lnk -Force -ErrorAction SilentlyContinue
-                if (-not (Test-Path -LiteralPath $lnk)) { $removed++ }
-            }
+            if ((Test-Path -LiteralPath $lnk -PathType Leaf) -and (Remove-UserFile $lnk)) { $removed++ }
         }
         if ((@($StartMenuFolderName) + $LegacyStartMenuFolderNames) -contains (Split-Path $folder -Leaf) -and
-            (Test-Path -LiteralPath $folder -PathType Container) -and
-            (Test-NoReparsePoint $folder) -and
-            @(Get-ChildItem -LiteralPath $folder -Force -ErrorAction SilentlyContinue).Count -eq 0) {
-            Remove-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue
-        }
+            (Test-Path -LiteralPath $folder -PathType Container)) { [void](Remove-UserFile $folder) }   # only when it is empty
     }
     return $removed
 }
 
 function Remove-KitTasks([string]$Note = ' (it is made again below)') {
-    # The kit's two scheduled tasks by name, whatever their triggers and actions: stopped, then removed (the
-    # install registers them again with today's definitions). Returns the folders their actions ran from.
+    # The kit's scheduled tasks by name (and one a stopped install left, Invoke-AsPlayer), whatever their triggers and
+    # actions: stopped, then removed (the install registers them again with today's definitions). Returns the folders
+    # of this PC their actions ran from (any account can make a task by that name, with a folder on another PC in it).
     $from = @()
-    foreach ($name in $TaskName, $TrayTaskName) {
+    foreach ($name in $TaskName, $TrayTaskName, $VoiceTestTaskName) {
         $task = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
         if (-not $task) { continue }
         foreach ($a in @($task.Actions)) {
-            if ($a.PSObject.Properties['WorkingDirectory'] -and $a.WorkingDirectory) { $from += "$($a.WorkingDirectory)".Trim('"') }
+            $dir = if ($a.PSObject.Properties['WorkingDirectory']) { "$($a.WorkingDirectory)".Trim('"') } else { '' }
+            if ($dir -match '^[A-Za-z]:\\') { $from += $dir }
         }
         Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
         Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
@@ -1588,10 +2104,23 @@ function Remove-KitVoiceRegistration {
             $path = "$root\$($token.PSChildName)"
             Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue
             $backup = "$BackupRoot\Tokens\$($token.PSChildName)"
-            if ($root -eq $VoicesTokens -and (Test-Path -LiteralPath $backup)) { Copy-RegistryKey -From $backup -To $path }
+            if ($root -eq $VoicesTokens -and (Test-VoiceEngine $backup)) { Copy-RegistryKey -From $backup -To $path }
         }
     }
     foreach ($key in $classKeys) { Remove-Item -LiteralPath $key -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+function Get-VenvPackages([string]$Venv) {
+    # The version of each package in a venv by its name, read from its <name>-<version>.dist-info folders. A package that is
+    # there twice has no version that matches a pin.
+    $have = @{}
+    foreach ($info in @(Get-ChildItem -LiteralPath (Join-Path $Venv 'Lib\site-packages') -Force -ErrorAction SilentlyContinue)) {
+        if ($info.Name -notmatch '^([^-]+)-(.+)\.dist-info$') { continue }
+        $version = $Matches[2]
+        $name = ($Matches[1] -replace '[-_.]+', '-').ToLowerInvariant()
+        $have[$name] = if ($have.ContainsKey($name)) { "$($have[$name]) and $version" } else { $version }
+    }
+    return $have
 }
 
 function Test-KeptVenv([string]$Venv) {
@@ -1599,22 +2128,13 @@ function Test-KeptVenv([string]$Venv) {
     # interpreter it was made from is still there (pyvenv.cfg's home), and its packages are this kit's pins
     # ($VenvPins), whichever kit made it: a fast update then reuses it instead of a 3 GB online rebuild. Its
     # processes were ended by command line already, so nothing of an earlier kit runs from it. A stale, half made
-    # or broken one goes (get-kafka.ps1 gives that PC the full kit).
-    if (-not (Test-Path -LiteralPath (Join-Path $Venv '.kafka-ok'))) { return $false }
-    $cfg = Join-Path $Venv 'pyvenv.cfg'
-    $python = Join-Path $Venv 'Scripts\python.exe'
-    if (-not (Test-Path -LiteralPath $cfg) -or -not (Test-Path -LiteralPath $python)) { return $false }
-    $line = @(Get-Content -LiteralPath $cfg -ErrorAction SilentlyContinue | Where-Object { "$_" -match '^\s*home\s*=' }) | Select-Object -First 1
-    $home_ = "$line" -replace '^\s*home\s*=\s*', ''
-    if (-not $home_ -or -not (Test-Path -LiteralPath (Join-Path $home_.Trim() 'python.exe'))) { return $false }
-    $names = @($VenvPins.Keys)
-    $said = "$(@(Invoke-Quiet { & $python -c $VenvPinsProbe @names }) | Select-Object -Last 1)"
-    $have = @{}
-    foreach ($pair in $said.Split(';')) {
-        $kv = $pair.Split('=', 2)
-        if ($kv.Count -eq 2) { $have[$kv[0].Trim()] = $kv[1].Trim() }
-    }
-    foreach ($name in $names) {
+    # or broken one goes (get-kafka.ps1 gives that PC the full kit). Read only, its Python never started: this comes
+    # before the folder is made admin-only (Protect-InstallFolder), and anyone may have changed it until then.
+    foreach ($rel in '.kafka-ok', 'Scripts\python.exe') { if (-not (Test-Path -LiteralPath (Join-Path $Venv $rel) -PathType Leaf)) { return $false } }
+    $home_ = Get-VenvHome $Venv
+    if (-not $home_ -or -not (Test-Path -LiteralPath ($home_.TrimEnd('\') + '\python.exe') -PathType Leaf)) { return $false }
+    $have = Get-VenvPackages $Venv
+    foreach ($name in @($VenvPins.Keys)) {
         if ($have[$name] -ne $VenvPins[$name]) {
             Write-Host "  the Python environment has $name $(if ($have[$name]) { $have[$name] } else { '(none)' }), this kit needs $($VenvPins[$name]): it is made again"
             return $false
@@ -1629,16 +2149,69 @@ function Remove-KitTree([string]$Path) {
     $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
     if (-not $item) { return }
     if (Test-LinkPath $item.FullName) { [IO.Directory]::Delete($item.FullName, $false); return }
-    & (Join-Path $env:SystemRoot 'System32\cmd.exe') /d /c "rmdir /s /q `"$($item.FullName)`"" 2>&1 | Out-Null
+    # cmd gets the path in a variable that it puts in after it has read the command (/v:on): in the command itself, a name
+    # with %...% in it would be replaced by that variable first
+    $env:KTTS_REMOVE = $item.FullName
+    try { Invoke-Quiet { & (Join-Path $env:SystemRoot 'System32\cmd.exe') /v:on /d /c 'rmdir /s /q "!KTTS_REMOVE!"' } | Out-Null }
+    finally { Remove-Item Env:KTTS_REMOVE -ErrorAction SilentlyContinue }
     if (Test-Path -LiteralPath $Path) { throw "could not remove $Path (a file in it is in use?): close what uses it and run Install Kafka again" }
+}
+
+# Voice engines the player added by hand: one folder each in server\engines, with its engine.json, code, packages and
+# often its weights (docs/ADD_AN_ENGINE.md). An install or update keeps all of them (owner, 2026-12-22). No kit puts an
+# engine of its own there: the example the kits carry (server\engines\tone) stays in the kit, so a folder by that name
+# is the player's copy.
+$script:EnginesLeft = @()   # the ones Move-AddedEngines left in an earlier install folder, by path
+
+function Get-AddedEngines([string]$InstallDir) {
+    # Each folder in $InstallDir\server\engines: its Name, whether it is On (it has an engine.json) and whether it was
+    # turned Off (Disable-AddedEngines). Never looks behind a link: an engine that is one has only its name, and
+    # server\engines that is one gives nothing.
+    $root = Join-Path $InstallDir 'server\engines'
+    if (-not (Test-Path -LiteralPath $root -PathType Container) -or -not (Test-NoReparsePoint $root)) { return }
+    foreach ($folder in @(Get-ChildItem -LiteralPath $root -Force -ErrorAction SilentlyContinue | Where-Object { $_.PSIsContainer })) {
+        $link = Test-LinkPath $folder.FullName
+        $on = -not $link -and (Test-Path -LiteralPath (Join-Path $folder.FullName 'engine.json') -PathType Leaf)
+        $off = -not $link -and -not $on -and (Test-Path -LiteralPath (Join-Path $folder.FullName 'engine.json.off') -PathType Leaf)
+        [pscustomobject]@{ Name = $folder.Name; On = $on; Off = $off }
+    }
+}
+
+
+function Disable-AddedEngines([string]$InstallDir) {
+    # Turns off every voice engine in a folder that users could change until now, and removes nothing: engine.json becomes
+    # engine.json.off, and the TTS server skips a folder without engine.json. An engine's code runs with the server, so
+    # someone looks at it first. Returns their names; throws when one cannot be turned off. Only once the folder is locked.
+    foreach ($engine in @(Get-AddedEngines $InstallDir | Where-Object { $_.On })) {
+        $manifest = Join-Path $InstallDir "server\engines\$($engine.Name)\engine.json"
+        $to = "$manifest.off"
+        for ($n = 2; Test-Path -LiteralPath $to; $n++) { $to = "$manifest.off$n" }
+        try { [IO.File]::Move($manifest, $to) } catch {
+            throw "could not turn off the voice engine in $(Split-Path $manifest) ($($_.Exception.Message)): close what uses it and run Install Kafka again"
+        }
+        $engine.Name
+    }
+}
+
+
+function Get-AddedEnginesNote([string]$InstallDir) {
+    # What became of the player's voice engines, for the end of the install ('' when there are none)
+    $engines = @(Get-AddedEngines $InstallDir)
+    $off = @($engines | Where-Object { $_.Off } | ForEach-Object { $_.Name })
+    $kept = @($engines | Where-Object { -not $_.Off } | ForEach-Object { $_.Name })
+    $parts = @()
+    if ($kept.Count) { $parts += "kept $($kept -join ', ')" }
+    if ($off.Count) { $parts += "kept but turned off: $($off -join ', ') (to use it, look through its files, then rename engine.json.off in it to engine.json)" }
+    if ($script:EnginesLeft.Count) { $parts += "not moved: $($script:EnginesLeft -join ', ') (the log says why)" }
+    return ($parts -join '; ')
 }
 
 function Remove-KitCode([string]$InstallDir) {
     # The code of earlier kits in the folder this install goes into, each only when it is the kit's (its own
     # files are in it): install\ (install.ps1 and common.ps1), server\ (kafka_server.py; all but lexicon.txt and
-    # lexicon.default.txt, so edits are kept), venv\ (pyvenv.cfg; only a half-made or broken one, see
-    # Test-KeptVenv), and start-server.cmd (written again). Not models\, piper\, refs\, python\ or anything else.
-    # Never a drive's root.
+    # lexicon.default.txt, so edits are kept, and engines\, the voice engines added by hand, left as it is and not
+    # looked into: one may hold a link), venv\ (pyvenv.cfg; only a half-made or broken one, see Test-KeptVenv), and
+    # start-server.cmd (written again). Not models\, piper\, refs\, python\ or anything else. Never a drive's root.
     if (-not $InstallDir -or -not (Test-Path -LiteralPath $InstallDir -PathType Container)) { return }
     $full = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
     if ("$full\" -eq [IO.Path]::GetPathRoot("$full\")) { throw "$InstallDir is a drive's root: install Koaxia TTS into a folder of its own (for example $($full)\$DefaultInstallDirName)" }
@@ -1655,17 +2228,26 @@ function Remove-KitCode([string]$InstallDir) {
         if (-not (Test-NoReparsePoint $path)) { Write-Warning "leaving $($path): it is a link to another folder"; continue }
         $marks = @($ours[$dir] | Where-Object { Test-Path -LiteralPath (Join-Path $path $_) -PathType Leaf })
         if ($dir -eq 'venv' -and -not ($kitHere -or (Test-Path -LiteralPath (Join-Path $path '.kafka-ok')))) { $marks = @() }
-        if ($marks.Count -eq 0) { Write-Warning "leaving $($path): it does not look like the kit's"; continue }
+        if ($marks.Count -eq 0) {
+            # (not of a server\ with only what stays in it: Protect-InstallFolder has cleared it already)
+            $other = @(Get-ChildItem -LiteralPath $path -Force -ErrorAction SilentlyContinue | Where-Object { $dir -ne 'server' -or $_.Name -notin 'lexicon.txt', 'lexicon.default.txt', 'engines' })
+            if ($other.Count) { Write-Warning "leaving $($path): it does not look like the kit's" }
+            continue
+        }
         if ($dir -eq 'venv' -and (Test-KeptVenv $path)) { Write-Host '  keeping the Python environment (complete; nothing runs from it now)'; continue }
         if ($dir -eq 'server') {
             foreach ($child in @(Get-ChildItem -LiteralPath $path -Force -ErrorAction SilentlyContinue)) {
-                if ($child.Name -in 'lexicon.txt', 'lexicon.default.txt') { continue }
+                if ($child.Name -in 'lexicon.txt', 'lexicon.default.txt', 'engines') { continue }
                 if ($child.PSIsContainer) { Remove-KitTree $child.FullName } else { Remove-Item -LiteralPath $child.FullName -Force -ErrorAction Stop }
             }
         } else {
             Remove-KitTree $path
         }
         Write-Host "  removed $path$(if ($dir -eq 'server') { ' (lexicon.txt kept)' })"
+        if ($dir -eq 'server') {
+            $engines = @(Get-AddedEngines $full | ForEach-Object { $_.Name })
+            if ($engines.Count) { Write-Host "  keeping the voice engines added by hand: $($engines -join ', ') (server\engines)" }
+        }
     }
     Remove-Item -LiteralPath (Join-Path $full 'start-server.cmd') -Force -ErrorAction SilentlyContinue
     # The app under the names of earlier kits (True Kafka TTS.exe; true_kafka_tts.exe, cargo's): no second copy of it.
@@ -1689,10 +2271,10 @@ function Remove-KitCode([string]$InstallDir) {
 
 # ---- Koaxia TTS: the install folder moves (the rename, after Alpha 0.13.3) ------------------------------------------
 # Earlier kits installed into Program Files\KafkaTTS; this one into Program Files\Koaxia TTS. An update moves the
-# earlier install folder there, so that it keeps the voice models (every engine's), Piper, the reference clips, the
-# kit's Python and a whole Python environment (no 3 GB rebuild) and server\lexicon.txt edits, and leaves no second
-# copy. A folder the player chose (D:\Games\KafkaTTS) stays where it is. The registry keys, the tasks' names, the
-# SAPI voice and %LOCALAPPDATA%\KafkaTTS keep their names.
+# earlier install folder there, so that it keeps the voice models (every engine's), the voice engines added by hand,
+# Piper, the reference clips, the kit's Python and a whole Python environment (no 3 GB rebuild) and server\lexicon.txt
+# edits, and leaves no second copy. A folder the player chose (D:\Games\KafkaTTS) stays where it is. The registry keys,
+# the tasks' names, the SAPI voice and %LOCALAPPDATA%\KafkaTTS keep their names.
 
 function Get-DefaultInstallDir { return (Join-Path $env:ProgramFiles $DefaultInstallDirName) }
 function Get-LegacyDefaultInstallDir { return (Join-Path $env:ProgramFiles $LegacyInstallDirName) }
@@ -1767,9 +2349,23 @@ function Update-MovedVenv([string]$Venv, [string]$From, [string]$To) {
     return $true
 }
 
+function Copy-FolderWhole([string]$From, [string]$To) {
+    # The folder $From copied to $To, on another drive, with everything in it, or it throws: the caller deletes $From next.
+    # robocopy's exit code alone does not say so. One that is ended part way (Task Manager, the installer's window closed)
+    # gives 1, as a finished copy does. So it runs twice, and only a second run that found nothing left to copy (0) counts.
+    # /XJ: a junction made meanwhile is left out.
+    $robocopy = Join-Path $env:SystemRoot 'System32\robocopy.exe'
+    for ($run = 1; $run -le 2; $run++) {
+        Invoke-Quiet { & $robocopy $From $To /E /XJ /COPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP } | Out-Null
+        if ($LASTEXITCODE -lt 0 -or $LASTEXITCODE -ge 8) { throw "robocopy stopped (exit code $LASTEXITCODE): is the disk full?" }
+    }
+    if ($LASTEXITCODE -ne 0) { throw 'the copy was stopped part way' }
+}
+
 function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
     # One file or folder of an earlier install into this one: renamed on the same drive (a link is moved as a link,
-    # never followed), else copied with robocopy (links left out) and removed. $ResetAcl: what moved takes the new
+    # never followed), else copied whole beside its place, put there, and only then removed: a copy that stops part way
+    # leaves the old one whole. One with a link in it stays. $ResetAcl: what moved is administrators' and takes the new
     # folder's permissions. $true when it moved; never throws.
     try {
         $parent = Split-Path $Target -Parent
@@ -1781,15 +2377,13 @@ function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
             Write-Warning "not moving $($Item): it is a link to another folder, which cannot go to another drive (what it points at stays)"
             return $false
         } elseif ($isDir) {
-            # /MOVE removes what it copied; /XJ leaves junctions out; robocopy's exit codes under 8 mean it copied
-            $robocopy = Join-Path $env:SystemRoot 'System32\robocopy.exe'
-            Invoke-Quiet { & $robocopy $Item $Target /E /MOVE /XJ /COPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP } | Out-Null
-            if ($LASTEXITCODE -ge 8) { throw "robocopy stopped (exit code $LASTEXITCODE): is the disk full?" }
-            # robocopy may leave the emptied folder itself: that goes; anything still in it did not move
-            if ((Test-Path -LiteralPath $Item) -and @(Get-ChildItem -LiteralPath $Item -Force -ErrorAction SilentlyContinue).Count -eq 0) {
-                [IO.Directory]::Delete($Item, $false)
-            }
-            if (Test-Path -LiteralPath $Item) { throw "some of it could not be moved" }
+            $links = @(Get-LinksInside $Item)
+            if ($links.Count) { throw "it holds a link, which cannot go to another drive: $($links[0])" }
+            $part = "$Target.copying"
+            Remove-KitTree $part   # of a run that stopped
+            try { Copy-FolderWhole $Item $part } catch { $why = $_.Exception.Message; try { Remove-KitTree $part } catch { }; throw $why }
+            [IO.Directory]::Move($part, $Target)
+            try { Remove-KitTree $Item } catch { }   # what is in use there stays until the old folder goes
         } else {
             Copy-Item -LiteralPath $Item -Destination $Target -Force
             Remove-Item -LiteralPath $Item -Force
@@ -1802,13 +2396,48 @@ function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
                 Write-Warning "removing $($link): a link made while it moved"
                 if (Test-Path -LiteralPath $link -PathType Container) { [IO.Directory]::Delete($link, $false) } else { Remove-Item -LiteralPath $link -Force }
             }
-            Invoke-Quiet { & (Join-Path $env:SystemRoot 'System32\icacls.exe') $Target /reset /T /C /L /Q } | Out-Null
+            # The owner first: a rename keeps it, and an owner may always change a file's permissions
+            $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+            Invoke-Quiet { & $icacls $Target /setowner '*S-1-5-32-544' /T /C /L /Q } | Out-Null
+            Invoke-Quiet { & $icacls $Target /reset /T /C /L /Q } | Out-Null
         }
         return $true
     } catch {
         Write-Warning "could not move $Item to $($Target): $($_.Exception.Message) (it stays where it is; the install carries on)"
         return $false
     }
+}
+
+function Get-LostWith([string]$Old, [string]$New) {
+    # The first file or link in the folder $Old that $New, the same folder of this install, does not have by that path (or
+    # has in another size, as when a copy stopped part way): it would be lost with $Old. A folder that cannot be read counts
+    # too. '' when there is none. The kit's own Piper voice and reference clips do not count: every kit brings them.
+    $todo = New-Object Collections.Generic.Stack[string]
+    $todo.Push('')
+    while ($todo.Count) {
+        $at = $todo.Pop()
+        $folder = if ($at) { Join-Path $Old $at } else { $Old }
+        try { $entries = @(Get-ChildItem -LiteralPath $folder -Force -ErrorAction Stop) } catch { return $folder }
+        foreach ($entry in $entries) {
+            $rel = if ($at) { Join-Path $at $entry.Name } else { $entry.Name }
+            $link = Test-LinkPath $entry.FullName
+            if ($entry.PSIsContainer -and -not $link) { $todo.Push($rel); continue }
+            if ($rel -match '^(en_US-kafka-medium\.onnx(\.json)?|kafka_ref_(clean|short)\.(wav|txt))$') { continue }
+            $here = Get-Item -LiteralPath (Join-Path $New $rel) -Force -ErrorAction SilentlyContinue
+            if (-not $here) { return $entry.FullName }
+            if (-not $link -and ($here.PSIsContainer -or $here.Length -ne $entry.Length)) { return $entry.FullName }
+        }
+    }
+    return ''
+}
+
+function Test-LexiconLost([string]$From, [string]$To) {
+    # Whether server\lexicon.txt in $From has edits that would be lost with it: it is not the lexicon of $To, nor the
+    # unedited one of either kit
+    $hash = { param($f) if (Test-Path -LiteralPath $f -PathType Leaf) { (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash } }
+    $old = & $hash (Join-Path $From 'server\lexicon.txt')
+    $known = @((Join-Path $From 'server\lexicon.default.txt'), (Join-Path $To 'server\lexicon.txt'), (Join-Path $To 'server\lexicon.default.txt') | ForEach-Object { & $hash $_ })
+    return [bool]($old -and $known -notcontains $old)
 }
 
 function Test-KitItemLinked([string]$Path) {
@@ -1820,7 +2449,8 @@ function Test-KitItemLinked([string]$Path) {
 }
 
 # What an update keeps from an earlier install folder, when the new folder has none of its own (models\ model by
-# model). The bridge DLL too: the voice keeps working if the install stops before it is copied again.
+# model; the voice engines added by hand are Move-AddedEngines'). The bridge DLL too: the voice keeps working if the
+# install stops before it is copied again.
 $KitKeptItems = @('models', 'piper', 'refs', 'python', 'venv', 'kafka_sapi.dll', 'server\lexicon.txt', 'server\lexicon.default.txt')
 # The folders and files an install of the kit has: anything else in an earlier install folder (a fine-tuned
 # checkpoint, the player's own files) keeps that folder from being removed.
@@ -1828,16 +2458,98 @@ $KitFolderNames = @('models', 'piper', 'refs', 'python', 'venv', 'server', 'inst
 $KitFileNames = @('kafka_sapi.dll', 'kit-version.txt', 'start-server.cmd', 'tutorial.html', 'kafka_tray.py')
 $KitFileExtensions = @('.ps1', '.cmd', '.exe')   # the kit's scripts (every kit's), its app and its launchers
 
+function Move-AddedEngines([string]$From, [string]$To, [bool]$Trusted) {
+    # The voice engines added by hand in an earlier install folder ($From) into this install's ($To), one by one, each
+    # with everything in it. One that cannot move stays whole where it is, and so does $From: when $To has one of the same
+    # name (neither replaces the other), when it is in use, and when it is or holds a link and would have to be copied to
+    # another drive. When users can change $From (not $Trusted: on a drive without permissions) none is touched: an engine's
+    # code runs with the TTS server, so the player looks at it and copies it over. Returns what moved and the paths of what
+    # did not.
+    $result = [pscustomobject]@{ Moved = @(); NotMoved = @() }
+    $old = Join-Path $From 'server\engines'
+    $new = Join-Path $To 'server\engines'
+    if (-not (Test-Path -LiteralPath $old)) { return $result }
+    $direct = Test-NoReparsePoint $old
+    if ($direct -and @(Get-ChildItem -LiteralPath $old -Force -ErrorAction Stop).Count -eq 0) { return $result }
+    $why = ''
+    if (-not $Trusted) {
+        $why = "users could change that folder, and a voice engine's code runs with the TTS server. To use one, look through its files and copy its folder to $new (as administrator)"
+    } elseif (-not $direct -or -not (Test-NoReparsePoint $new)) { $why = "it, or $new, is a link to another folder" }
+    if ($why) {
+        Write-Warning "not moving the voice engines in $($old): $why"
+        $result.NotMoved = @($old)
+        $script:EnginesLeft += $old
+        return $result
+    }
+    $rename = [IO.Path]::GetPathRoot($old) -ieq [IO.Path]::GetPathRoot($new)
+    foreach ($engine in @(Get-ChildItem -LiteralPath $old -Force -ErrorAction Stop)) {
+        $target = Join-Path $new $engine.Name
+        $moved = $false
+        if (Test-Path -LiteralPath $target) {
+            Write-Warning "not moving the voice engine $($engine.FullName): $new has one called $($engine.Name) already, and neither replaces the other"
+        } elseif ($rename) {
+            $moved = Move-KitItem $engine.FullName $target   # renamed, or left as it is
+        } elseif (Test-KitItemLinked $engine.FullName) {
+            Write-Warning "not moving the voice engine $($engine.FullName): it is, or holds, a link, which cannot go to another drive"
+        } else {
+            $moved = Copy-EngineToDrive $engine.FullName $target (Join-Path $To 'server\engines-copying')
+        }
+        if ($moved) { $result.Moved += "server\engines\$($engine.Name)" }
+        else { $result.NotMoved += $engine.FullName; $script:EnginesLeft += $engine.FullName }
+    }
+    return $result
+}
+
+function Copy-EngineToDrive([string]$Item, [string]$Target, [string]$Part) {
+    # One engine to another drive: copied whole into $Part (Remove-KitCode clears it after a stop), then put in its place,
+    # and only then removed from the old one. So it is never half in each, and a copy that fails leaves the old one whole.
+    $copy = Join-Path $Part (Split-Path $Item -Leaf)
+    try {
+        Remove-KitTree $Part   # of a run that stopped
+        New-Item -ItemType Directory -Force -Path $Part, (Split-Path $Target) | Out-Null
+        if (Test-Path -LiteralPath $Item -PathType Container) {
+            Copy-FolderWhole $Item $copy
+            [IO.Directory]::Move($copy, $Target)
+        } else {
+            Copy-Item -LiteralPath $Item -Destination $copy
+            [IO.File]::Move($copy, $Target)
+        }
+    } catch {
+        Write-Warning "could not copy the voice engine $Item to $($Target): $($_.Exception.Message) (it stays where it is)"
+        return $false
+    } finally {
+        try { Remove-KitTree $Part } catch { }
+    }
+    try { Remove-KitTree $Item } catch { }   # what is in use there stays until the old folder goes
+    return $true
+}
+
+function Write-EnginesOldPathNote([string]$From, [string]$To) {
+    # An engine.json may give a full path into the folder that moved (its weights): said, never changed
+    foreach ($engine in @(Get-AddedEngines $To | Where-Object { $_.On -or $_.Off })) {
+        $manifest = Join-Path $To "server\engines\$($engine.Name)\engine.json$(if ($engine.Off) { '.off' })"
+        $said = "$(Get-Content -LiteralPath $manifest -Raw -ErrorAction SilentlyContinue)".Replace('\\', '\').Replace('/', '\')
+        if ($said.IndexOf("$From\", [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            Write-Warning "the voice engine $($engine.Name) names the folder that moved: in $manifest, change $From to $To"
+        }
+    }
+}
+
+
 function Move-EarlierKitFolder([string]$From, [string]$To) {
     # An earlier install folder ($From, the registered one or Program Files\KafkaTTS) into this install's ($To). Runs
     # in Remove-EarlierKits once nothing of an earlier kit runs, before Remove-KitCode. Only a folder that is the
     # kit's (Test-KitFolder) with no link on the way to it, into a folder the installer may install into.
     #  - $To not there: the whole folder is renamed (Program Files to Program Files on one drive; else as below).
-    #  - $To there: what it lacks of $KitKeptItems moves, then what is left of $From goes (Remove-KitTree, never
-    #    following a link), unless something could not move or $From holds folders that are not the kit's.
+    #  - $To there: what it lacks of $KitKeptItems moves, and the voice engines added by hand (Move-AddedEngines); then
+    #    what is left of $From goes (Remove-KitTree, never following a link), unless something could not move or $From
+    #    holds folders that are not the kit's.
     # The venv's pyvenv.cfg then names the new folder, and the voice's COM class points at the bridge DLL there, so
-    # WoW's voice keeps working even if the install stops before step 5. Code (venv\, python\) moves only from a
-    # folder users cannot change, and from any other folder nothing that is or holds a link moves (Test-KitItemLinked).
+    # WoW's voice keeps working even if the install stops before step 5.
+    # A $From that others could change is locked first, as an install folder is (Protect-InstallFolder): its venv\, python\
+    # and other code go, its voice engines are turned off, and nobody can put a link on the way while things move out by
+    # their path. One that cannot be locked stays whole. On a drive without permissions (exFAT) nothing can be locked, but no
+    # link can be made there either: code stays, and nothing that is or holds a link moves (Test-KitItemLinked).
     # Says what moved, and never throws: what cannot move stays, and the install carries on into $To (the models are
     # copied or downloaded again). $true when something moved.
     try {
@@ -1851,9 +2563,17 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
         if (-not (Test-NoReparsePoint $src)) { Write-Warning "leaving $($src): it is, or is inside, a link to another folder"; return $false }
         $problem = Get-InstallFolderProblem $dst
         if ($problem) { Write-Warning "leaving $($src): the new folder $dst $problem"; return $false }
-        # Program Files, or a folder with its permissions: nobody but administrators could change what runs from it
-        $trusted = ((Test-InProgramFiles $src) -and (Test-AdminOwned $src)) -or (Test-AdminOnlyAcl $src)
-        Write-Host "  moving the earlier install $src to $dst (voice models, Python and lexicon kept)"
+        $wasOpen = -not (Test-OnlyAdminsChange $src)
+        $trusted = -not $wasOpen
+        $format = try { (New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($src))).DriveFormat } catch { '' }
+        if ($wasOpen -and $format -in 'NTFS', 'ReFS') {
+            try { [void](Protect-InstallFolder $src); $trusted = $true } catch {
+                Write-Warning "leaving $($src): others could change it, and it could not be locked first ($($_.Exception.Message)). Copy what you need from it before you delete it by hand."
+                if (@(Get-AddedEngines $src).Count) { $script:EnginesLeft += (Join-Path $src 'server\engines') }
+                return $false
+            }
+        }
+        Write-Host "  moving the earlier install $src to $dst (voice models, voice engines added by hand, Python and lexicon kept)"
         $whole = $false
         if (-not (Test-Path -LiteralPath $dst) -and $trusted -and (Test-InProgramFiles $src) -and (Test-InProgramFiles $dst) -and
             ([IO.Path]::GetPathRoot($src) -ieq [IO.Path]::GetPathRoot($dst))) {
@@ -1870,8 +2590,8 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
         $moved = @()
         $notMoved = @()
         if (-not $whole) {
-            # Made with Program Files' kind of permissions when it is not there (Protect-InstallFolder), as install.ps1 would
-            if (-not (Test-Path -LiteralPath $dst)) { [void](Protect-InstallFolder $dst) }
+            # Made with Program Files' kind of permissions, or given them, before anything goes in (as install.ps1 would)
+            [void](Protect-InstallFolder $dst)
             foreach ($rel in $KitKeptItems) {
                 $item = Join-Path $src $rel
                 $target = Join-Path $dst $rel
@@ -1883,32 +2603,43 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                 if ($rel -eq 'models' -and (Test-Path -LiteralPath $target -PathType Container) -and -not (Test-LinkPath $item)) {
                     foreach ($model in @(Get-ChildItem -LiteralPath $item -Force -ErrorAction SilentlyContinue)) {
                         $modelTarget = Join-Path $target $model.Name
-                        if (Test-Path -LiteralPath $modelTarget) { continue }   # the new folder has this one
+                        if (Test-Path -LiteralPath $modelTarget) {   # the new folder has this one, unless a move stopped part way
+                            $lost = if ($model.PSIsContainer) { Get-LostWith $model.FullName $modelTarget } else { '' }
+                            if ($lost) { $notMoved += $lost }
+                            continue
+                        }
                         if (-not $trusted -and (Test-KitItemLinked $model.FullName)) {
                             Write-Warning "not moving $($model.FullName): it is, or holds, a link to another folder"
                             $notMoved += $model.FullName
                             continue
                         }
-                        if (Move-KitItem $model.FullName $modelTarget -ResetAcl:(-not $trusted)) { $moved += "models\$($model.Name)" } else { $notMoved += $model.FullName }
+                        if (Move-KitItem $model.FullName $modelTarget -ResetAcl:$wasOpen) { $moved += "models\$($model.Name)" } else { $notMoved += $model.FullName }
                     }
                     continue
                 }
-                if (Test-Path -LiteralPath $target) { continue }   # the new folder has its own
+                if (Test-Path -LiteralPath $target) {
+                    # The new folder has its own. The player's in the old one (a clip, lexicon edits an earlier update could
+                    # not move) keeps that folder; the kit's code does not
+                    $lost = if ($rel -in 'piper', 'refs') { Get-LostWith $item $target }
+                            elseif ($rel -eq 'server\lexicon.txt' -and (Test-LexiconLost $src $dst)) { $item }
+                    if ($lost) { $notMoved += $lost }
+                    continue
+                }
                 if (-not $trusted -and (Test-KitItemLinked $item)) {
                     Write-Warning "not moving $($item): it is, or holds, a link to another folder"
                     $notMoved += $item
                     continue
                 }
-                if (Move-KitItem $item $target -ResetAcl:(-not $trusted)) { $moved += $rel } else { $notMoved += $item }
+                if (Move-KitItem $item $target -ResetAcl:$wasOpen) { $moved += $rel } else { $notMoved += $item }
             }
+            $engines = Move-AddedEngines -From $src -To $dst -Trusted $trusted
+            $moved += $engines.Moved
+            $notMoved += $engines.NotMoved
             if ($moved.Count) { Write-Host "  moved $($moved -join ', ') from $src to $dst" }
             # What is left of the earlier install (its old code, the old exe, models the new folder has too) goes
-            $others = @(Get-ChildItem -LiteralPath $src -Force -ErrorAction SilentlyContinue | Where-Object {
-                if ($_.PSIsContainer) { $KitFolderNames -notcontains $_.Name }
-                else { ($KitFileNames -notcontains $_.Name) -and ($KitFileExtensions -notcontains $_.Extension.ToLowerInvariant()) }
-            } | ForEach-Object { $_.Name })
+            $others = @(Get-OthersInside $src)
             if ($notMoved.Count) {
-                Write-Warning "$src stays (not everything in it could move: $($notMoved -join ', ')). Delete it by hand once the install has finished, if you no longer need it."
+                Write-Warning "$src stays, with what did not move: $($notMoved -join ', '). Copy what you need from it before you delete it by hand."
             } elseif ($others.Count) {
                 Write-Warning "$src stays: it holds things that are not the kit's ($($others -join ', ')). Delete it by hand if you no longer need it."
             } else {
@@ -1923,6 +2654,7 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
         try {
             if (($whole -or $moved -contains 'venv') -and (Update-MovedVenv $venv $src $dst)) { Write-Host "  the Python environment now names $dst (it is kept, not made again)" }
         } catch { Write-Warning "could not update $(Join-Path $venv 'pyvenv.cfg') ($($_.Exception.Message)): the Python environment may be made again" }
+        Write-EnginesOldPathNote $src $dst
         # The voice's COM class at the bridge DLL in the new folder, now (install.ps1 step 5 writes it again)
         $inproc = "HKLM:\SOFTWARE\Classes\CLSID\$Clsid\InprocServer32"
         $dll = "$(Get-RegValue $inproc '')"
@@ -1965,9 +2697,12 @@ function Remove-EarlierKits([string]$InstallDir, [string]$User, [string[]]$MoveF
     Clear-AppQuitFlag -User $User
     Clear-LoadTries -User $User
     # 4. Earlier install folders move into this one (Program Files\KafkaTTS to Program Files\Koaxia TTS), before
-    # anything in it is removed: the voice models, the Python environment and lexicon edits come along.
+    # anything in it is removed: the voice models, voice engines added by hand, the Python environment and lexicon
+    # edits come along.
     foreach ($from in @($MoveFrom | Where-Object { $_ })) { [void](Move-EarlierKitFolder -From $from -To $InstallDir) }
-    # 5. Code in the install folder.
+    # 5. Code in the install folder, once nobody else can change it: things go by their path, and others could put a link
+    # to another folder on the way.
+    [void](Protect-InstallFolder $InstallDir)
     Remove-KitCode $InstallDir
     $here = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
     foreach ($d in $taskDirs) {
@@ -2014,7 +2749,7 @@ function Set-AppQuitFlag {
 
 function Clear-AppQuitFlag([string]$User) {
     foreach ($path in @((Get-AppQuitFlagPath), (Get-AppQuitFlagPath -User $User))) {
-        if (Test-SafeUserPath $path) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
+        [void](Remove-UserFile $path)
     }
 }
 
@@ -2034,8 +2769,39 @@ function Get-BasePythonw([string]$VenvPythonw) {
 }
 
 function Get-KafkaServerProcesses {
-    return @(Get-CimInstance Win32_Process -Filter "Name LIKE 'python%'" -ErrorAction SilentlyContinue |
-        Where-Object { "$($_.CommandLine)" -like '*kafka_server.py*' })
+    # The TTS server and what it runs, whichever supervisor it is (app/core/src/launch.rs is_server_process): Python on
+    # kafka_server.py (the server or its model worker), or the app's exe with --server and the Python of its Piper voice.
+    return @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+        ("$($_.Name)" -like 'python*' -and ("$($_.CommandLine)" -like '*kafka_server.py*' -or "$($_.CommandLine)" -like '*kafkatts.piper_proc*')) -or
+        ($AppImageNames -contains "$($_.Name)" -and "$($_.CommandLine)" -match '(?i)(^|\s)--server(\s|$)') })
+}
+
+function Send-ServerPost([int]$Port, [string]$Path) {
+    # A POST to the TTS server with nothing in it (/wake). '' when the server took it, else why not. With the pipe switched on
+    # its port refuses all but /health, and the rest goes through the pipe that only this account can open.
+    $why = ''
+    try {
+        [void](Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$Port$Path" -ContentType 'application/json' -Body '{}' -TimeoutSec 5)
+        return ''
+    } catch { $why = $_.Exception.Message }
+    $request = [Text.Encoding]::ASCII.GetBytes("POST $Path HTTP/1.1`r`nHost: 127.0.0.1`r`nContent-Type: application/json`r`nContent-Length: 2`r`nConnection: close`r`n`r`n{}")
+    # app/core/src/launch.rs; the second name is that of servers before the pipe became one for each account
+    foreach ($name in "KafkaTTS-$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)", 'KafkaTTS') {
+        # Identification: a program that took the name while no server runs cannot act as this account
+        $pipe = New-Object IO.Pipes.NamedPipeClientStream('.', $name, [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous,
+            [Security.Principal.TokenImpersonationLevel]::Identification)
+        try {
+            try { $pipe.Connect(2000) } catch { continue }   # no such pipe
+            $answer = New-Object byte[] 256
+            $sent = $pipe.WriteAsync($request, 0, $request.Length)
+            $read = $pipe.ReadAsync($answer, 0, $answer.Length)
+            if (-not $sent.Wait(5000) -or -not $read.Wait(5000)) { return 'its pipe does not answer' }
+            $said = ([Text.Encoding]::ASCII.GetString($answer, 0, $read.Result) -split "`r`n")[0]
+            if ($said -match '^HTTP/1\.1 2\d\d ') { return '' }
+            return "its pipe answered [$said]"
+        } catch { return $_.Exception.GetBaseException().Message } finally { $pipe.Dispose() }
+    }
+    return $why
 }
 
 function Start-KafkaServerDirect([string]$TokenKey = 'SpokenPlayers_kafka') {

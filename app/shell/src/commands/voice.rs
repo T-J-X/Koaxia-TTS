@@ -7,7 +7,6 @@
 //! While it runs, a thread reads its sound level and emits [`LEVEL_EVENT`] every 65 ms, then
 //! [`DONE_EVENT`] once it has ended (spoken, failed, or stopped).
 
-use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -16,6 +15,7 @@ use std::time::{Duration, Instant, SystemTime};
 use kafka_app_core::health::{self, BridgeSummary};
 use kafka_app_core::paths;
 use kafka_app_core::speech::{self, SpeakExit, SpeakRequest};
+use kafka_app_core::tools;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
@@ -156,24 +156,11 @@ fn bridge_summary() -> BridgeSummary {
 /// Opens the Setup Guide (`tutorial.html` in the install folder) in the browser.
 #[tauri::command(async)]
 fn open_guide(host: State<'_, HostState>) -> Result<(), String> {
-    let guide = guide_candidates(&host.install_dir)
+    let guide = tools::kit_file_candidates(&host.install_dir, "tutorial.html")
         .into_iter()
         .find(|p| p.is_file())
         .ok_or("The Setup Guide (tutorial.html) is missing: install Koaxia TTS again")?;
     super::app::open_in_browser(&guide.to_string_lossy()).map_err(|e| format!("the browser did not open: {e}"))
-}
-
-/// Where the guide may be: the install folder (the installed kit), or `install\` beside it (a checkout).
-fn guide_candidates(install_dir: &Path) -> Vec<PathBuf> {
-    let mut out = vec![
-        install_dir.join("tutorial.html"),
-        install_dir.join("install").join("tutorial.html"),
-    ];
-    if let Some(parent) = install_dir.parent() {
-        out.push(parent.join("tutorial.html"));
-        out.push(parent.join("install").join("tutorial.html"));
-    }
-    out
 }
 
 /// Ends the line being spoken; it is reported as stopped. True when one was. The host calls it too, when
@@ -370,15 +357,6 @@ impl Meter {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_guide_is_looked_for_in_the_install_folder_first() {
-        let dir = Path::new("kit").join("KafkaTTS");
-        let found = guide_candidates(&dir);
-        assert_eq!(found[0], dir.join("tutorial.html"));
-        assert_eq!(found[1], dir.join("install").join("tutorial.html"));
-        assert_eq!(found.len(), 4);
-    }
 
     #[test]
     fn outcomes_by_exit_code() {

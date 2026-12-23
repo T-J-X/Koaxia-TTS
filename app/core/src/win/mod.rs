@@ -1,16 +1,18 @@
 //! Windows-only calls, each in its own file: the app's settings in the registry and the speak mode (C3); the
 //! mutex and events, the Job Object, processes and the tray balloon (C2); the voice checks (WinVerifyTrust, the
-//! certificate stores, SAPI's voice list) and where WoW is (C4); the update check's HTTPS request (C6); the
-//! window's page suspended at rest (C2); the supervisor's Hugging Face downloads and hardware readout (R1); the
-//! named pipe the supervisor serves and the app opens (R2).
+//! certificate stores, SAPI's voice list) and where WoW is (C4); the HTTPS requests of the update check (C6) and of
+//! the supervisor's Hugging Face downloads (R1); the window's page suspended at rest (C2); the supervisor's hardware
+//! readout (R1); the named pipe the supervisor serves and the app opens, and whose process is at the other end (R2);
+//! a program started as administrator (Edit lexicon).
 
 pub mod checks;
+pub mod elevate;
 pub mod hardware;
-pub mod http;
 pub mod install;
 pub mod instance;
 pub mod job;
 pub mod notify;
+pub mod owner;
 pub mod pipe;
 pub mod process;
 pub mod settings;
@@ -25,6 +27,24 @@ use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 
 /// `CreateProcess` flag: a console program gets no console window (pythonw needs none either way).
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// A crash ends this process at once, and so whoever waits for it sees it end: Windows would otherwise keep it alive
+/// behind a "has stopped working" box that a fullscreen game hides, a server still holding its port (`die_on_crash`
+/// in `server/kafkatts/launch.py`). The processes it starts get the same.
+pub fn no_crash_boxes() {
+    use windows_sys::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode};
+    // SAFETY: sets a process-wide flag; no pointers.
+    unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX) };
+}
+
+/// Fills `buf` from Windows' random number generator.
+pub fn random(buf: &mut [u8]) -> std::io::Result<()> {
+    use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
+    // SAFETY: writes `buf.len()` bytes into `buf`; no algorithm handle is needed for the system's own generator.
+    unsafe { BCryptGenRandom(None, buf, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }
+        .ok()
+        .map_err(std::io::Error::other)
+}
 
 /// `s` as a NUL-terminated UTF-16 string.
 pub(crate) fn wide(s: &str) -> Vec<u16> {

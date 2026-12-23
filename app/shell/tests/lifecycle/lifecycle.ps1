@@ -13,6 +13,8 @@
     5. A server the app did not start is adopted: Quit ends it by its command line.
     6. With no WebView2 Runtime the window cannot be made: the app logs it, tells the player in a box of its
        own and stays in the tray (it is not ended by the failure).
+    7. The Rust supervisor (ServerEngine rust) fails right after its start: its exit code and its words are in the
+       logs, and the Python server is started in its place at once.
   The port and the three server values come from KAFKA_APP_TEST_* (core/src/launch.rs); %LOCALAPPDATA% is a
   scratch folder, so app.log and app-quit.flag are the test's own. Quit is asked of the page through the
   WebView2 DevTools port, which the app opens for a test (KAFKA_APP_TEST_BROWSER_ARGS).
@@ -562,6 +564,32 @@ try {
     $exit.Dispose()
     Assert-True ($a.WaitForExit(20000)) 'the exit event still closes the app with no window'
     Write-Host 'ok: no WebView2: the app says so and stays in the tray'
+    Stop-Leftovers
+
+    # ---- 7. The Rust supervisor cannot run: the Python server is started in its place at once ----
+    $serverLog = Join-Path $dataDir 'server.log'
+    $consoleLog = Join-Path $dataDir 'server_console.log'
+    $env:KAFKA_APP_TEST_RUST_FAILS = '1'
+    $began = Get-Date
+    $a = Start-App @('--minimized')
+    $s = Wait-Stub
+    Write-Host ("measure: with a Rust supervisor that fails at once, the server answered {0:N1} s after the app started" -f ((Get-Date) - $began).TotalSeconds)
+    Remove-Item Env:KAFKA_APP_TEST_RUST_FAILS
+    $log = Read-Log
+    Assert-True ($log -match 'the server ended by itself after \d+\.\d s with exit code 2 ') 'app.log: how the Rust supervisor ended'
+    Assert-True ($log -match 'starting the server \(the Rust one failed, so the Python one\): direct') 'app.log: the Python server was started in its place'
+    Assert-True ($s.supervisor -eq 'python') 'the Python server is told not to hand over to the Rust one again'
+    Assert-True ((Get-Content -LiteralPath $serverLog -Raw) -match 'the server did not start: .*--no-such-option') 'server.log: why the Rust supervisor did not start'
+    Assert-True ((Get-Content -LiteralPath $consoleLog -Raw) -match '--no-such-option') "$consoleLog has what it printed"
+    Assert-True (@(Get-ServerProcesses).Count -eq 1) 'one server process'
+    # One that ends later is logged too, and left to the watchdog (it is not a Rust one that failed at its start)
+    Stop-Process -Id $s.pid -Force
+    Wait-Until { ([regex]::Matches((Read-Log), 'the server ended by itself after')).Count -ge 2 } 15 'app.log: the Python server ended by itself'
+    $exit = [Threading.EventWaitHandle]::OpenExisting('Local\KafkaTTS-App-Exit')
+    [void]$exit.Set()
+    $exit.Dispose()
+    Assert-True ($a.WaitForExit(20000)) 'the exit event closes the app (7)'
+    Write-Host 'ok: a Rust supervisor that cannot run gives way to the Python server'
     Write-Host "`nall lifecycle checks passed"
 } catch {
     $failed = $true

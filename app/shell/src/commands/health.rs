@@ -26,7 +26,7 @@ pub struct HealthAnswer {
 /// Reads `/health` once. `who` is the player's name as the greeting says it.
 #[tauri::command]
 async fn health(host: State<'_, HostState>, who: Option<String>) -> Result<HealthAnswer, String> {
-    let client = host.client;
+    let client = host.client();
     let answer = tauri::async_runtime::spawn_blocking(move || client.health())
         .await
         .map_err(|e| e.to_string())?;
@@ -52,7 +52,7 @@ pub struct VoiceChecks {
 /// run on a blocking thread; the page asks when the tab opens and on F5, never on a timer.
 #[tauri::command]
 async fn voice_checks(host: State<'_, HostState>) -> Result<VoiceChecks, String> {
-    let port = host.client.port();
+    let port = host.client().port();
     let checks = tauri::async_runtime::spawn_blocking(read_checks)
         .await
         .map_err(|e| e.to_string())??;

@@ -151,7 +151,9 @@ def test_the_move_is_safe():
     assert "Remove-KitTree $src" in code and "Remove-Item" not in code
     assert code.index("if ($notMoved.Count)") < code.index("Remove-KitTree $src")
     # anything that is not the kit's, a folder or a file at its root, keeps the old folder
-    assert "$KitFolderNames -notcontains $_.Name" in code and "$KitFileNames -notcontains $_.Name" in code
+    assert "$others = @(Get-OthersInside $src)" in code
+    others = code_only(function(COMMON, "Get-OthersInside"))
+    assert "$KitFolderNames -notcontains $_.Name" in others and "$KitFileNames -notcontains $_.Name" in others
     assert code.index("elseif ($others.Count)") < code.index("Remove-KitTree $src")
     # it never throws: every step is caught and said
     assert move.count("Write-Warning") >= 5 and "throw" not in code
@@ -160,7 +162,9 @@ def test_the_move_is_safe():
     assert "HKLM:\\SOFTWARE\\Classes\\CLSID\\$Clsid\\InprocServer32" in code and "$dll.StartsWith(\"$src\\\", 'OrdinalIgnoreCase')" in code
     assert "Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $dst" in code
     item = code_only(function(COMMON, "Move-KitItem"))
-    assert "[IO.Directory]::Move($Item, $Target)" in item and "/XJ" in item and "/MOVE" in item and "throw" in item
+    assert "[IO.Directory]::Move($Item, $Target)" in item and "throw" in item
+    # to another drive: copied whole beside its place, put there, and only then removed; never moved file by file
+    assert item.index("Copy-FolderWhole $Item $part") < item.index("[IO.Directory]::Move($part, $Target)") < item.index("Remove-KitTree $Item")
     assert "return $false" in item  # a failure is said and returned, not thrown
 
 
@@ -248,6 +252,11 @@ def test_get_kafka_runs_the_rust_installer_with_install_and_kit():
     assert "Start-Process -FilePath $rustExe -Verb RunAs -Wait -PassThru -ArgumentList $rustArgs" in step
     # 3: cancelled before it began; anything else but 0 failed, with the log named
     assert "if ($run.ExitCode -eq $RustInstallerCancelled)" in step and "cancelled before starting" in step
+    # 5: the small update cannot keep the Python environment there: once more, with the full kit (never a third time)
+    assert "$RustInstallerNeedsFullKit = 5" in GET_KAFKA
+    again = step[step.index("$run.ExitCode -eq $RustInstallerNeedsFullKit -and $fastUpdateMode"):step.index("if ($run.ExitCode -ne 0)")]
+    assert again.index("$env:KAFKA_FULL_KIT = '1'") < again.index("& $MyInvocation.MyCommand.ScriptBlock") < again.index("return")
+    assert "($env:KAFKA_FULL_KIT -ne '1')" in GET_KAFKA
     assert "check the installer log ($liveLog)" in step
     assert "$liveLog = Join-Path $instLogRoot 'install-live.log'" in GET_KAFKA
     # no exe in the kit: the PowerShell installer, said so

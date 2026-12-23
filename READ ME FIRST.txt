@@ -94,11 +94,12 @@ The window has four tabs, with Guide, Restart and Settings (your name) below:
    Models   which voice model speaks.
 
 The icon is the Koaxia K:
-   in full colour      her real voice is ready;
+   without a dot       her real voice is ready;
    with an amber dot   Piper speaks for now, because the real voice is loading,
                        resting or failed;
    with a red dot      the TTS server is off or has a problem, so WoW uses a
-                       Windows backup voice.
+                       Windows backup voice;
+   grey                it is still checking the TTS server.
 It follows the TTS server, not WoW. If it looks fine and WoW is silent, open the
 Health tab.
 
@@ -137,10 +138,11 @@ clock it does not look, so open it now and then.
 
 Close WoW and click "Download update", or run "Install Kafka" from a newer kit.
 Click Yes when Windows asks, then "Update". Most updates are about 20 MB. Leave
-the channel button on "Channel: Alpha": Stable has nothing new yet.
+the update card on "Alpha channel": Stable has nothing new yet.
 
 An update keeps the voice models, your name and settings, your changes to
-lexicon.txt, and the logs. Everything else of the old kit goes.
+lexicon.txt, the logs, and voice engines you added by hand in server\engines.
+Everything else of the old kit goes.
 
 Koaxia TTS was called True Kafka TTS up to Alpha 0.13.3. An update from there
 moves it from C:\Program Files\KafkaTTS to C:\Program Files\Koaxia TTS. The
@@ -153,9 +155,15 @@ Close WoW, open C:\Program Files\Koaxia TTS and double-click Uninstall.cmd.
 Click Yes when Windows asks. Koaxia TTS is not in Windows' own list of apps.
 
 It removes the app, its icons, the voice, the model that came with the kit and
-both scheduled tasks, and puts the Voicepack's own Kafka back. Two folders stay.
-To remove them too, paste each into the Explorer address bar and delete what is
-in it:
+both scheduled tasks, and puts the Voicepack's own Kafka back. If she is not
+back, an earlier kit had lost her: run the Voicepack's setup again.
+
+The rest of that folder goes too. Copy out first what you want to keep: your
+lexicon.txt (in server), voice engines you added by hand (server\engines), and
+clips (refs) and models (models) of your own.
+
+Two folders stay. To remove them too, paste each into the Explorer address bar
+and delete what is in it:
    %LOCALAPPDATA%\KafkaTTS   logs, settings and models you downloaded in the app
    %LOCALAPPDATA%\KafkaKit   kits downloaded by the one-line installer or by the
                              app's updates
@@ -184,9 +192,9 @@ holds the last chat lines she read.
 - Lines start late or stutter: WoW is using the whole graphics card. Lower "Max
   Foreground FPS" in WoW's graphics options, or pick a lighter model. The top of
   the app's window shows her speed: below 1x realtime the card cannot keep up.
-- She says a name wrong: open Notepad as administrator (or Windows will not save
-  the file) and edit C:\Program Files\Koaxia TTS\server\lexicon.txt. One line
-  for each word, without brackets or quotes:
+- She says a name wrong: in the app, open the WoW tab and click "Edit lexicon"
+  (and Yes when Windows asks). Write one line for each word, without brackets or
+  quotes, and save:
      YourName = how it sounds
   It counts from the next chat line, for every voice.
 - The app's window does not open: install Microsoft's WebView2 Runtime from

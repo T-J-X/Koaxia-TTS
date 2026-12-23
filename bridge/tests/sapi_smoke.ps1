@@ -18,20 +18,9 @@ $ErrorActionPreference = 'Stop'
 $Root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $Dll = (Resolve-Path $Dll).Path
 . (Join-Path $Root 'install\common.ps1')   # the installer's signing, tried here too
-$Clsid = '{fb2427b7-6214-4ca4-8b52-aaf531bd0ae1}'
-$ClassKey = "HKLM:\SOFTWARE\Classes\CLSID\$Clsid"
-$TokenKey = 'HKLM:\SOFTWARE\Microsoft\Speech\Voices\Tokens\KafkaTTS_Smoke'
-$VoiceName = 'Kafka Smoke Test'
 $Work = Join-Path ([IO.Path]::GetTempPath()) "kafka_smoke_$PID"
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
-$env:KAFKA_TTS_LOG_DIR = $Work   # the DLL logs here (it runs in this process)
-$failures = @()
-
-function Check([string]$name, [bool]$ok, [string]$detail) {
-    $mark = if ($ok) { 'ok  ' } else { 'FAIL' }
-    Write-Host ("[{0}] {1}: {2}" -f $mark, $name, $detail)
-    if (-not $ok) { $script:failures += $name }
-}
+. (Join-Path $PSScriptRoot 'sapi_common.ps1')   # the test voice, Check and Speak-ToFile
 
 function Start-Stub {
     $log = Join-Path $Work 'server.log'
@@ -42,38 +31,6 @@ function Start-Stub {
         Start-Sleep -Milliseconds 200
     }
     throw "the stub server did not start (log: $log)"
-}
-
-# Speaks $text into a 24 kHz WAV; returns @(seconds of audio, milliseconds taken).
-function Speak-ToFile([string]$text, [int]$flags = 0, [int]$rate = 0, [int]$volume = 100) {
-    $wav = Join-Path $Work ("line_{0}.wav" -f [guid]::NewGuid().ToString('N'))
-    $voice = New-Object -ComObject SAPI.SpVoice
-    $token = $null
-    foreach ($t in $voice.GetVoices()) { if ($t.GetDescription() -eq $VoiceName) { $token = $t } }
-    if (-not $token) { throw "SAPI does not list the voice '$VoiceName'" }
-    $voice.Voice = $token
-    $voice.Rate = $rate
-    $voice.Volume = $volume
-    $format = New-Object -ComObject SAPI.SpAudioFormat
-    $format.Type = 26  # SAFT24kHz16BitMono
-    $stream = New-Object -ComObject SAPI.SpFileStream
-    $stream.Format = $format
-    $stream.Open($wav, 3)
-    $voice.AudioOutputStream = $stream
-    $started = Get-Date
-    try {
-        [void]$voice.Speak($text, $flags)
-    } finally {
-        $stream.Close()
-    }
-    $ms = [int]((Get-Date) - $started).TotalMilliseconds
-    $seconds = ((Get-Item $wav).Length - 44) / 48000.0
-    return @($seconds, $ms)
-}
-
-# Runs one check; an exception fails that check (with its message) instead of the whole run.
-function Try-Check([string]$name, [scriptblock]$body) {
-    try { & $body } catch { Check $name $false "threw: $($_.Exception.Message)" }
 }
 
 $fallback = $null
@@ -95,21 +52,16 @@ Check 'signed and trusted (DLL + script)' ((Get-AuthenticodeSignature -LiteralPa
 $keyLeft = @(Get-ChildItem Cert:\CurrentUser\My, Cert:\LocalMachine\My | Where-Object { $_.Thumbprint -eq $thumbprint }).Count
 Check 'signing key deleted' ($keyLeft -eq 0) 'no private key left to sign anything else with'
 $Dll = $signedDll
-$installedDll = (Get-ItemProperty "$ClassKey\InprocServer32" -ErrorAction SilentlyContinue).'(default)'
+# This run sets no Transport, so it is what every player gets by default: each line over the port. All the while
+# there is a pipe with the name the TTS server's would have, which takes a caller and never answers: no line may
+# go near it.
+$decoy = $null
 try {
-    if (-not (Test-Path "$ClassKey\InprocServer32")) { New-Item "$ClassKey\InprocServer32" -Force | Out-Null }
-    Set-ItemProperty "$ClassKey\InprocServer32" -Name '(default)' -Value $Dll
-    Set-ItemProperty "$ClassKey\InprocServer32" -Name 'ThreadingModel' -Value 'Both'
-    New-Item "$TokenKey\Attributes" -Force | Out-Null
-    Set-ItemProperty $TokenKey -Name '(default)' -Value $VoiceName
-    Set-ItemProperty $TokenKey -Name 'CLSID' -Value $Clsid
-    Set-ItemProperty $TokenKey -Name 'ServerPort' -Value $Port -Type DWord
-    Set-ItemProperty $TokenKey -Name 'FirstAudioMs' -Value 3000 -Type DWord
-    Set-ItemProperty "$TokenKey\Attributes" -Name 'Name' -Value $VoiceName
-    Set-ItemProperty "$TokenKey\Attributes" -Name 'Language' -Value '409'
-    foreach ($pair in @(@('Gender', 'Female'), @('Age', 'Adult'), @('Vendor', 'Spoken Players'))) {   # as install.ps1 sets them
-        Set-ItemProperty "$TokenKey\Attributes" -Name $pair[0] -Value $pair[1]
-    }
+    $decoy = New-Object IO.Pipes.NamedPipeServerStream($PipeName, [IO.Pipes.PipeDirection]::InOut, 1, [IO.Pipes.PipeTransmissionMode]::Byte, [IO.Pipes.PipeOptions]::Asynchronous)
+    $decoyMet = $decoy.BeginWaitForConnection($null, $null)
+} catch { Write-Host "[skip] the pipe's name is taken on this PC (a TTS server in pipe mode?): $($_.Exception.Message)" }
+try {
+    Register-TestVoice $Dll
 
     # What the installer, Kafka Doctor and the tray check (common.ps1): all pass for this voice ...
     $checks = @(Get-VoiceChecks -TokenKey 'KafkaTTS_Smoke' -WineKey 'HKCU:\Software\KafkaTTS_SmokeWine')
@@ -401,7 +353,9 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
     $log = Get-Content (Join-Path $Work 'bridge.log') -Raw -ErrorAction SilentlyContinue
     Check 'bridge log written' ([bool]($log -match 'loaded into')) 'bridge.log'
+    if ($decoy) { Check 'by default no line goes near a pipe' (-not $decoyMet.IsCompleted) "one with the TTS server's pipe name was there all the time" }
 } finally {
+    if ($decoy) { $decoy.Dispose() }
     Remove-BridgeCertificates
     Unregister-ScheduledTask -TaskName 'KafkaTTS_Smoke' -Confirm:$false -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName 'KafkaTTS_SmokeTray' -Confirm:$false -ErrorAction SilentlyContinue
@@ -416,12 +370,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     Write-Host '--- server.log ---'
     Get-Content (Join-Path $Work 'server.log') -ErrorAction SilentlyContinue | Select-Object -Last 30 | Write-Host
     if ($server) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
-    if ($installedDll) {
-        Set-ItemProperty "$ClassKey\InprocServer32" -Name '(default)' -Value $installedDll
-    } else {
-        Remove-Item $ClassKey -Recurse -Force -ErrorAction SilentlyContinue
-    }
-    Remove-Item $TokenKey -Recurse -Force -ErrorAction SilentlyContinue
+    Unregister-TestVoice
 }
 
 if ($failures.Count) { Write-Host "FAILED: $($failures -join ', ')"; exit 1 }

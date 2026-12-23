@@ -7,6 +7,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A newer push to a pull request ends the run of the commit it replaces. On main every run is a group of its own, so
+# nothing there is ever cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   commits:
     runs-on: ubuntu-latest

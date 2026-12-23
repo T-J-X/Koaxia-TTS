@@ -12,12 +12,17 @@
  * conversation, typed and clicked through the real composer) and, when ready, DIR/ready-voice-speaking.png
  * (while she speaks); each scene checks what the tab did (the bubbles, the voice they name, Stop and Esc).
  * The window is transparent round its rounded shell, so every PNG keeps its alpha; DIR/corners@2x.png shows
- * the shell's four corners at 2x over a dark and a light desktop, and the run checks that the margin is clear
- * and the corners are cut round.
+ * the shell's four corners at 2x over a dark and a light desktop, and the run checks that the margin is clear,
+ * the corners are cut round and the edge light is there at that scale too.
  * The tray menu window (tray.html) is shot too, at the size it asks the host for: DIR/tray-<state>.png,
  * and the quit question as DIR/tray-confirm.png.
- * The Models tab also gets DIR/<state>-models-settings.png and DIR/<state>-models-search.png (a search, all rows),
- * and its buttons are pressed: DIR/ready-models-actions.png.
+ * The WoW and Health tabs must fit the window with nothing cut short; WoW's two copy buttons are pressed
+ * (DIR/<state>-wow-copied.png).
+ * The Models tab also gets DIR/<state>-models-search.png (the search as it is once the host allows Hugging Face,
+ * all rows), and its buttons are pressed: DIR/ready-models-actions.png, DIR/piper-models-refused.png.
+ * The frame's own scenes run on the Voice tab: DIR/<state>-frame-voices.png (the voice picker, with a rail hint)
+ * and DIR/<state>-frame-settings.png; the update card gets a picture ready, starting, downloading and declined. In every
+ * picture the shell's corners must not look like the magenta desktop tools/app_window_check.ps1 tests with.
  *
  * The page is served the way the exe serves it: from http://tauri.localhost/, with app/ui at the root and the
  * art listed in app/shell/ui-assets.txt from install/assets under assets/ (as app/shell/build.rs stages it).
@@ -135,12 +140,13 @@ async function main() {
   // part of the look.
   const browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
 
-  // mode: 'menu' or 'confirm' (the tray menu window), or 'update' (the window with an update ready, then the
-  // update banner driven through its buttons).
+  // mode: 'menu' or 'confirm' (the tray menu window), or 'update' (the window with an update ready, then the update
+  // card driven through its buttons; 'update-rust': with the installer in the exe, which has no window of its own
+  // while it downloads).
   async function shoot(state, tab, mode) {
-    const update = mode === 'update';
+    const update = mode === 'update' || mode === 'update-rust';
     const tray = Boolean(mode) && !update;
-    const label = tray ? (mode === 'confirm' ? 'tray-confirm' : `tray-${state}`) : update ? `${state}-update` : `${state}-${tab}`;
+    const label = tray ? (mode === 'confirm' ? 'tray-confirm' : `tray-${state}`) : update ? `${state}-${mode}` : `${state}-${tab}`;
     const context = await browser.newContext({
       viewport: tray ? { width: 460, height: 640 } : { width: WIDTH, height: HEIGHT },
       deviceScaleFactor: opts.scale,
@@ -186,7 +192,7 @@ async function main() {
         saved.push(file);
         return;
       }
-      await page.goto(`${ORIGIN}/index.html?state=${state}&tab=${tab}&shot=1${update ? '&update=ready' : ''}`, { waitUntil: 'load' });
+      await page.goto(`${ORIGIN}/index.html?state=${state}&tab=${tab}&shot=1${update ? '&update=ready' : ''}${mode === 'update-rust' ? '&engine=rust' : ''}`, { waitUntil: 'load' });
       await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
       await page.evaluate(() => document.fonts.ready);
       const report = await page.evaluate(() => window.__kafkaMock.ready);
@@ -262,13 +268,19 @@ async function main() {
         console.log(`${label}: threads light ${rest} px at rest, ${loud} px speaking; ${seen.join('; ')}`);
       }
       const file = path.join(opts.out, `${label}.png`);
-      await page.screenshot({ path: file, animations: 'disabled', omitBackground: true });
+      const picture = await page.screenshot({ path: file, animations: 'disabled', omitBackground: true });
       saved.push(file);
-      if (update) await updateScenes(page, label);
+      await cornerColours(context, picture, label);
+      await wholeRings(page, label);
+      if (mode === 'update-rust') await rustUpdateScenes(page, label);
+      else if (update) await updateScenes(page, label);
       else {
         if (tab === 'voice') await voiceScenes(page, state, label);
+        if (tab === 'voice') await frameScenes(page, state, label);
         if (tab === 'voice' && state === 'ready') await cornerSheet(label);
         if (tab === 'voice' && state === 'ready') await hiddenStart(label);
+        if (tab === 'wow') await wowScenes(page, state, label);
+        if (tab === 'health') await healthScenes(page, label);
         if (tab === 'models') {
           await modelsScenes(page, state, label);
           await modelsActions(page, state, label);
@@ -281,44 +293,118 @@ async function main() {
     }
   }
 
-  // The update banner (C6): an update found by the check at start shows it ready with Download update; Dismiss
-  // hides it; the top bar's button asks again by hand and it is back; the channel button switches to Stable.
+  // The shell just inside each corner, at (32, 32) from the window's: tools/app_window_check.ps1 puts a magenta
+  // desktop behind the real window and fails when that pixel looks like it (R > 70, B > 70, G < 60). Here it must
+  // stay clear of that by a margin, so an edge light too strong fails now and not on Windows CI.
+  async function cornerColours(context, png, label) {
+    const sheet = await context.newPage();
+    try {
+      const pixels = await sheet.evaluate(async ({ data, w, h }) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${data}`;
+        await img.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width; canvas.height = img.height;
+        const x = canvas.getContext('2d');
+        x.drawImage(img, 0, 0);
+        const k = img.width / w;
+        return [['top left', 32, 32], ['top right', w - 33, 32], ['bottom left', 32, h - 33], ['bottom right', w - 33, h - 33]]
+          .map(([name, px, py]) => [name, ...x.getImageData(Math.round(px * k), Math.round(py * k), 1, 1).data.slice(0, 3)]);
+      }, { data: png.toString('base64'), w: WIDTH, h: HEIGHT });
+      for (const [name, r, g, b] of pixels) {
+        if (!(r <= 62 || b <= 62 || g >= 68)) {
+          problems.push(`[${label}] the ${name} corner at (32, 32) is ${r},${g},${b}: too close to the magenta desktop of tools/app_window_check.ps1`);
+        }
+      }
+    } finally {
+      await sheet.close();
+    }
+  }
+
+  // The update card and the top bar's update control (C6). An update found by the check at start shows the card
+  // ready with Download update, in the column above the tab (nothing under it), and a pill that names the version.
+  // Later puts it away and leaves the pill; the pill asks again by hand and the card is back; the channel button
+  // switches to Stable. Download update fills the pill and the card's bar; every way it can end says so.
   async function updateScenes(page, label) {
+    const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
+    const text = (id) => page.evaluate((i) => document.getElementById(i).textContent, id);
     const banner = () => page.evaluate(() => {
       const el = document.getElementById('update-banner');
+      const control = document.getElementById('btn-update');
       return { hidden: el.hidden, state: el.dataset.state, title: document.getElementById('update-title').textContent,
         dot: !document.getElementById('update-ready-dot').hidden,
-        download: getComputedStyle(document.getElementById('update-download')).display !== 'none' };
+        download: getComputedStyle(document.getElementById('update-download')).display !== 'none',
+        later: document.getElementById('update-dismiss').textContent, version: document.getElementById('update-version').textContent,
+        pill: document.getElementById('update-word').hidden ? '' : document.getElementById('update-word').textContent,
+        name: control.getAttribute('aria-label') };
     });
+    const still = () => page.waitForFunction(() => !document.querySelector('.update-slot.is-sliding'), null, { timeout: 5000 });
+    const gone = () => page.waitForFunction(() => document.getElementById('update-banner').hidden, null, { timeout: 5000 })
+      .catch(() => problems.push(`[${label}] Later does not close the card`));
+    const offered = 'Update ready: 0.13.5';
     let b = await banner();
     if (b.hidden || b.state !== 'ready' || !b.download || !b.dot) {
       problems.push(`[${label}] an update at start did not show ready with Download update: ${JSON.stringify(b)}`);
     }
+    check(b.pill === offered && b.name === offered, `the update control does not say "${offered}": ${JSON.stringify(b)}`);
+    check(b.version === '0.13.5' && b.later === 'Later', `the card's badge or its Later: ${JSON.stringify(b)}`);
+    // In the flow: the card is the column's width and the tab starts below it.
+    const place = await page.evaluate(() => {
+      const box = (s) => document.querySelector(s).getBoundingClientRect();
+      const [card, panels, column, dock] = ['.update-banner', '#panels', '#column', '.dock'].map(box);
+      const gap = [...document.querySelectorAll('.update-actions button')].filter((e) => e.offsetWidth).map((e) => e.getBoundingClientRect());
+      return { width: card.width - column.width, below: panels.top - card.bottom, dock: column.bottom - dock.bottom,
+        gaps: gap.slice(1).map((r, i) => Math.round(r.left - gap[i].right)) };
+    });
+    check(Math.abs(place.width) < 1 && place.below >= 8 && place.dock >= -1, `the card does not sit above the tab: ${JSON.stringify(place)}`);
+    check(place.gaps.length === 2 && place.gaps.every((g) => g >= 12), `the card's buttons are ${place.gaps} px apart (want 12 or more)`);
+    const maps = () => page.evaluate(() => document.querySelectorAll('.lens-defs filter').length);
+
     await page.click('#update-dismiss');
+    await gone();
     b = await banner();
-    if (!b.hidden || !b.dot) problems.push(`[${label}] Dismiss left the banner, or took the top bar's dot: ${JSON.stringify(b)}`);
+    if (!b.hidden || !b.dot) problems.push(`[${label}] Later left the card, or took the top bar's dot: ${JSON.stringify(b)}`);
+    check(b.pill === offered, 'the pill went with the card');
+    check(await page.evaluate(() => document.activeElement.id) === 'btn-update', 'Later does not hand the keyboard to the update control');
+    // Typing goes on while the card opens over the tab (a check on its own finds the update again).
+    const before = await maps();
+    await page.focus('#speak-input');
+    await page.keyboard.type('For the');
     await page.click('#btn-update');
     await page.waitForFunction(() => !document.getElementById('update-banner').hidden);
+    await page.focus('#speak-input');
+    await page.keyboard.type(' Horde!', { delay: 25 });
+    await still();
+    check(await page.evaluate(() => document.activeElement.id === 'speak-input' && document.activeElement.value === 'For the Horde!'),
+      'the card opening disturbed typing in the message box');
+    await page.fill('#speak-input', '');
+    check(await maps() === before, `opening the card and typing built ${await maps() - before} button lens map(s) again`);
+
     await page.click('#update-channel');
     await page.waitForFunction(() => /Stable/i.test(document.getElementById('update-channel').textContent));
     await page.waitForFunction(() => window.__kafkaMock.calls.filter((c) => c === 'check_updates').length >= 3);
+    await page.waitForFunction(() => /ready/i.test(document.getElementById('update-title').textContent));
     b = await banner();
     if (b.state !== 'ready') problems.push(`[${label}] a check by hand on the stable channel: ${JSON.stringify(b)}`);
-    // By keyboard: the button disables itself, and the keyboard stays in the banner (not on <body>)
+    await still();
+    // By keyboard: the button rests, and the keyboard stays on the card (not on <body>)
     await page.focus('#update-download');
     await page.keyboard.press('Enter');
     const started = await page.waitForFunction(() => window.__kafkaMock.windowActions.includes('download_update') &&
       document.getElementById('update-download').disabled, null, { timeout: 5000 }).then(() => true, () => false);
     if (!started) problems.push(`[${label}] Download update did not call download_update and rest its button`);
+    await page.waitForFunction(() => document.getElementById('update-title').textContent === 'Update starting', null, { timeout: 5000 }).catch(() => {});
     const focused = await page.evaluate(() => document.activeElement && document.activeElement.id);
     if (focused !== 'update-channel') problems.push(`[${label}] after Download update the keyboard went to ${focused || 'the page'}`);
     b = await banner();
     const said = await page.evaluate(() => ({ title: document.getElementById('update-title').textContent,
-      desc: document.getElementById('update-desc').textContent,
+      desc: document.getElementById('update-desc').textContent, bar: !document.getElementById('update-progress').hidden,
       tip: document.getElementById('update-desc').title || document.getElementById('update-desc').dataset.tip || '' }));
-    if (b.state !== 'ready' || !b.download || said.title !== 'Update starting' || said.tip !== said.desc) {
-      problems.push(`[${label}] after Download update: the ready banner titled 'Update starting', its tooltip the new line: ${JSON.stringify({ ...b, ...said })}`);
+    // The bar stands where Download was (approved): the button is not there to press, and stays disabled too.
+    if (b.state !== 'ready' || b.download || !said.bar || said.title !== 'Update starting' || said.tip !== said.desc) {
+      problems.push(`[${label}] after Download update: the card titled 'Update starting' with its bar, its tooltip the new line: ${JSON.stringify({ ...b, ...said })}`);
     }
+    await still();
     const file = path.join(opts.out, `${label}-started.png`);
     await page.screenshot({ path: file, animations: 'disabled', omitBackground: true });
     saved.push(file);
@@ -330,15 +416,381 @@ async function main() {
     // A check on its own (the 30-minute timer) does not offer Download again while the update starts
     await page.evaluate(() => window.__kafkaUpdateCheck(false));
     await page.waitForTimeout(200);
-    const still = await page.evaluate(() => ({ disabled: document.getElementById('update-download').disabled,
+    const same = await page.evaluate(() => ({ disabled: document.getElementById('update-download').disabled,
       title: document.getElementById('update-title').textContent }));
-    if (!still.disabled || still.title !== 'Update starting') {
-      problems.push(`[${label}] a check on its own offered Download again while the update starts: ${JSON.stringify(still)}`);
+    if (!same.disabled || same.title !== 'Update starting') {
+      problems.push(`[${label}] a check on its own offered Download again while the update starts: ${JSON.stringify(same)}`);
     }
+    // While it downloads the pill says how far it is, and so does its name.
+    const at = (progress) => page.evaluate((p) => { window.__kafkaMock.progress = p; }, progress);
+    await at({ percent: 35, stage: 2, label: 'Downloading', bytes: [1_420_000_000, 3_330_000_000] });
+    await page.waitForFunction(() => /35%/.test(document.getElementById('update-word').textContent), null, { timeout: 5000 })
+      .catch(() => problems.push(`[${label}] the pill does not follow the download`));
+    b = await banner();
+    check(b.pill === 'Downloading 35%' && b.name === 'Downloading 35%', `the pill while downloading: ${JSON.stringify(b)}`);
+    check(b.title === 'Downloading 0.13.5' && /1\.4 of 3\.3 GB/.test(await text('update-step')), `the card while downloading: ${JSON.stringify(b)}`);
+    await page.waitForTimeout(700);   // the bar's own move
+    await page.mouse.move(700, 660);
+    const loading = path.join(opts.out, `${label}-downloading.png`);
+    await page.screenshot({ path: loading, animations: 'disabled', omitBackground: true });
+    saved.push(loading);
+
+    // The update runs: put away, its card comes back from the pill as it was, and nothing starts again.
+    const starts = () => page.evaluate(() => window.__kafkaMock.windowActions.filter((c) => c === 'download_update').length);
+    const running = await starts();
+    await page.click('#update-dismiss');
+    await gone();
+    check((await banner()).pill === 'Downloading 35%', 'Later took the running download from the pill');
     await page.click('#btn-update');
-    const back = await page.waitForFunction(() => !document.getElementById('update-download').disabled &&
-      /ready/i.test(document.getElementById('update-title').textContent), null, { timeout: 5000 }).then(() => true, () => false);
-    if (!back) problems.push(`[${label}] a check by hand did not offer Download update again`);
+    await still();
+    b = await banner();
+    check(!b.hidden && !b.download && b.title === 'Downloading 0.13.5' && b.pill === 'Downloading 35%' && await starts() === running &&
+      await page.evaluate(() => !document.getElementById('update-progress').hidden), `the pill of a running update: ${JSON.stringify(b)}`);
+    // The game still runs when the kit is ready: the card says what to do, in words that fit the pill too.
+    await at({ percent: 97, stage: 5, label: 'Ready: close World of Warcraft to install it' });
+    await page.waitForFunction(() => document.getElementById('update-title').textContent === 'Close World of Warcraft to install', null, { timeout: 5000 })
+      .catch(() => problems.push(`[${label}] an update that waits for the game does not say so`));
+    check((await banner()).pill === 'Ready: close WoW', `the pill while it waits for the game: ${JSON.stringify(await banner())}`);
+
+    const saysNow = (title, what) => page.waitForFunction((t) => document.getElementById('update-title').textContent === t, title, { timeout: 5000 })
+      .catch(() => problems.push(`[${label}] an update that ${what} does not say "${title}"`));
+    // Once it has ended (or not moved for a while: its window closed without a word), a check by hand offers it as new.
+    const again = async (what) => {
+      await page.click('#btn-update');
+      const back = await page.waitForFunction(() => document.getElementById('update-download').textContent === 'Download update' &&
+        !document.getElementById('update-download').disabled && /ready/i.test(document.getElementById('update-title').textContent),
+      null, { timeout: 5000 }).then(() => true, () => false);
+      if (!back) problems.push(`[${label}] a check by hand did not offer Download update again (${what})`);
+      await still();
+      b = await banner();
+      check(b.download && b.pill === offered && await page.evaluate(() => document.getElementById('update-progress').hidden),
+        `after a check by hand (${what}): ${JSON.stringify(b)}`);
+    };
+    // get-kafka.ps1 says nothing for minutes while it checks and unpacks, or waits for the game to close: that is not an
+    // end. After a few minutes the card points at its window; a press on the pill still starts nothing.
+    const freeze = (progress) => page.evaluate((p) => {
+      window.__later = 0;
+      window.__kafkaMock.progress = { ...p, updated_ms: Date.now() };   // (written now, and never again)
+    }, progress);
+    await page.evaluate(() => {
+      window.__later = 0;
+      const now = Date.now.bind(Date);
+      Date.now = () => now() + window.__later;
+    });
+    const later = (minutes) => page.evaluate((m) => { window.__later = m * 60 * 1000; }, minutes);
+    await freeze({ percent: 92, stage: 5, label: 'Unpacking' });
+    await page.waitForTimeout(900);
+    await later(5);
+    await saysNow('Look at the download window', 'waits in its window');
+    const waiting = await starts();
+    await page.click('#btn-update');
+    await page.waitForTimeout(200);
+    b = await banner();
+    check(!b.download && b.pill === 'Unpacking 92%' && await starts() === waiting, `the pill while the download window waits: ${JSON.stringify(b)}`);
+    await freeze({ percent: 36, stage: 2, label: 'Downloading', bytes: [1_500_000_000, 3_330_000_000] });
+    await page.waitForTimeout(900);
+    await later(2);
+    await again('no bytes have come for two minutes');
+
+    // Each way it can stop: the card says why and stays (a check on its own does not take it away) with Try again,
+    // which starts it once more. Once the kit is ready its installer has the next word: Windows told No is one of them.
+    const ready = { percent: 100, stage: 5, label: 'Ready to install', done: true };
+    const no = 'the installer needs administrator rights, and Windows did not give them (No was clicked?)';
+    for (const [what, first, end, title, why] of [
+      ['failed', null, { percent: 40, stage: 2, label: 'Download stopped', failed: true }, 'Update stopped', /download window says why/],
+      ['was closed', null, { percent: 40, stage: 2, label: 'Closed', closed: true }, 'Update stopped', /window was closed before it finished/],
+      ['was declined', ready, { percent: 100, stage: 5, label: 'Download stopped', failed: true, error: no }, 'Update not installed', /^The installer needs administrator rights.*\.$/],
+    ]) {
+      await at(first || end);
+      await page.click('#update-download');
+      if (first) {
+        await saysNow('Update downloaded', 'is ready to install');
+        b = await banner();
+        check(b.pill === 'Ready to install' && b.name === 'Ready to install', `the pill of an update that is ready to install: ${JSON.stringify(b)}`);
+        // Put away meanwhile, the card comes back when the update stops: the player asked for it.
+        await page.click('#update-dismiss');
+        await gone();
+        await at(end);
+      }
+      await saysNow(title, what);
+      await still();
+      await page.evaluate(() => window.__kafkaUpdateCheck(false));
+      await page.waitForTimeout(150);
+      const now = await page.evaluate(() => ({ word: document.getElementById('update-download').textContent, off: document.getElementById('update-download').disabled,
+        why: document.getElementById('update-desc').textContent, bar: !document.getElementById('update-progress').hidden,
+        pill: document.getElementById('update-word').textContent, card: !document.getElementById('update-banner').hidden }));
+      check(now.card && now.word === 'Try again' && !now.off && !now.bar && why.test(now.why) && now.pill === offered,
+        `an update that ${what}: ${JSON.stringify(now)}`);
+      if (first) {
+        const declined = path.join(opts.out, `${label}-declined.png`);
+        await page.screenshot({ path: declined, animations: 'disabled', omitBackground: true });
+        saved.push(declined);
+      }
+      const before = await starts();
+      await at({ percent: 41, stage: 2, label: 'Downloading' });
+      await page.focus('#update-download');
+      await page.keyboard.press('Enter');
+      await saysNow('Downloading 0.13.5', `${what} and is tried again`);
+      check(await starts() === before + 1, `Try again after an update that ${what} started ${await starts() - before} download(s)`);
+      await at({ percent: 41, stage: 2, label: 'Closed', closed: true });
+      await saysNow('Update stopped', 'was tried again and closed');
+      await again(what);
+    }
+    // The page is made again (five minutes in the tray let it go). The card that was put away stays away, and an update
+    // that runs in its own window is still followed.
+    await page.click('#update-dismiss');
+    await gone();
+    await page.evaluate(() => localStorage.setItem('koaxia-update', JSON.stringify({ ...JSON.parse(localStorage.getItem('koaxia-update')), started: performance.timeOrigin + performance.now() })));   // (the clock itself: Date.now is moved on above)
+    await page.goto(`${ORIGIN}/index.html?state=ready&tab=voice&shot=1&update=ready&downloading=35`, { waitUntil: 'load' });
+    await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
+    await page.waitForFunction(() => document.getElementById('update-word').textContent === 'Downloading 35%', null, { timeout: 5000 })
+      .catch(() => problems.push(`[${label}] a page made again forgets the update that runs`));
+    b = await banner();
+    check(b.hidden && b.pill === 'Downloading 35%', `a page made again brings the card back, or loses the download: ${JSON.stringify(b)}`);
+    await page.click('#btn-update');
+    await still();
+    b = await banner();
+    check(!b.hidden && !b.download && b.title === 'Downloading 0.13.5', `the pill of an update followed again: ${JSON.stringify(b)}`);
+
+    // With reduced motion the card goes at once, with no slide.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const atOnce = await page.evaluate(() => {
+      document.getElementById('update-dismiss').click();
+      return document.getElementById('update-banner').hidden && !document.querySelector('.update-slot.is-sliding');
+    });
+    check(atOnce, 'with reduced motion the card still slides');
+  }
+
+  // Download update with the installer in the exe (InstallerEngine rust): it has no download window, so the card is the
+  // only place that says how it goes. window.__kafkaMock.progress is what the host answers to update_progress.
+  async function rustUpdateScenes(page, label) {
+    const card = () => page.evaluate(() => {
+      const button = document.getElementById('update-download');
+      return { hidden: document.getElementById('update-banner').hidden, title: document.getElementById('update-title').textContent,
+        desc: document.getElementById('update-desc').textContent, step: document.getElementById('update-step').textContent,
+        pill: document.getElementById('update-word').textContent, bar: !document.getElementById('update-progress').hidden, word: button.textContent,
+        offered: getComputedStyle(button).display !== 'none' && !button.disabled };
+    });
+    const until = (what, test) => page.waitForFunction(test, null, { timeout: 5000 })
+      .catch(async () => problems.push(`[${label}] ${what}: ${JSON.stringify(await card())}`));
+    const host = (progress) => page.evaluate((p) => { window.__kafkaMock.progress = p && { percent: 0, stage: 2, label: 'Downloading', ...p }; }, progress);
+    const asked = () => page.evaluate(() => window.__kafkaMock.calls.filter((c) => c === 'update_progress').length);
+    const later = (minutes) => page.evaluate((m) => {
+      const now = Date.now.bind(Date);
+      Date.now = () => now() + m * 60 * 1000;
+    }, minutes);
+
+    await host(null);   // nothing is written yet: Windows asks
+    await page.click('#update-download');
+    await until('Download update does not say to click Yes when Windows asks', () => document.getElementById('update-title').textContent === 'Update starting' &&
+      /Click Yes when Windows asks/.test(document.getElementById('update-desc').textContent));
+    let c = await card();
+    if (/window/i.test(c.desc.replace('Windows', '')) || !c.bar || c.offered) problems.push(`[${label}] a started update: ${JSON.stringify(c)}`);
+    await host({ percent: 40, bytes: [3.1e9, 7.3e9] });
+    await until('the download is not followed', () => /3\.1 of 7\.3 GB/.test(document.getElementById('update-step').textContent) &&
+      !/Click Yes/.test(document.getElementById('update-desc').textContent));
+    // A full kit takes longer than half an hour on many connections.
+    await later(45);
+    const before = await asked();
+    await page.waitForTimeout(2500);
+    if ((await asked()) < before + 2) problems.push(`[${label}] the card stops following a download after half an hour`);
+    // The pill never offers a second one while this one runs, however long ago it last moved.
+    await page.click('#btn-update');
+    c = await card();
+    if (c.offered || c.hidden || !/^Downloading/.test(c.title)) problems.push(`[${label}] the pill of a running update: ${JSON.stringify(c)}`);
+
+    // It stops: why, and Try again.
+    const why = 'not enough room on C: the update needs about 16 GB free and there is 9 GB. Empty the Recycle Bin or delete what you do not need, then try again: it carries on where it stopped';
+    await host({ failed: true, label: 'Download stopped', error: why });
+    await until('a stopped update does not say why', () => /^Not enough room on C:.*stopped\.$/.test(document.getElementById('update-desc').textContent));
+    c = await card();
+    if (c.title !== 'Update stopped' || !c.offered || c.word !== 'Try again' || c.bar || /internet|own window/i.test(`${c.desc} ${c.step}`)) {
+      problems.push(`[${label}] a stopped update must say only why, and offer Try again: ${JSON.stringify(c)}`);
+    }
+    await page.waitForFunction(() => !document.querySelector('.update-slot.is-sliding'));
+    const file = path.join(opts.out, `${label}-stopped.png`);
+    await page.screenshot({ path: file, animations: 'disabled', omitBackground: true });
+    saved.push(file);
+    await host(null);
+    await page.click('#update-download');
+    await until('Try again does not start it again', () => document.getElementById('update-title').textContent === 'Update starting' &&
+      window.__kafkaMock.windowActions.filter((a) => a === 'download_update').length === 2);
+
+    // Its installer has started. It closes this app; if it stops before that, the update is offered again.
+    await host({ percent: 100, stage: 5, label: 'Ready to install', done: true });
+    await until('the finished download does not say the installer opens', () => document.getElementById('update-title').textContent === 'Update downloaded');
+    c = await card();
+    if (c.offered || /Click Yes/.test(c.desc)) problems.push(`[${label}] while its installer opens: ${JSON.stringify(c)}`);
+    await later(2);
+    await until('Try again does not come when the installer did not close the app', () => !document.getElementById('update-download').disabled &&
+      document.getElementById('update-title').textContent === 'Update not installed');
+
+    // The page is made again (five minutes in the tray let it go) while the update runs: it is followed at once.
+    await page.goto(`${ORIGIN}/index.html?state=ready&tab=voice&shot=1&update=ready&engine=rust&updating=1`, { waitUntil: 'load' });
+    await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
+    await host({ percent: 60, bytes: [5.5e9, 7.3e9] });
+    await until('a page made again forgets the running update', () => /5\.5 of 7\.3 GB/.test(document.getElementById('update-step').textContent) &&
+      document.getElementById('update-title').textContent === 'Downloading 0.13.5');
+    c = await card();
+    if (c.offered || c.hidden || c.pill !== 'Downloading 60%') problems.push(`[${label}] a running update on a page made again: ${JSON.stringify(c)}`);
+  }
+
+  // No focus ring is cut: each control on the page is given the keyboard's focus, and its ring (its outline or the outer
+  // shadows that draw one) must fit inside every box round it that clips. (A box that scrolls brings a control into view
+  // up and down by itself.)
+  async function wholeRings(page, label) {
+    await page.keyboard.press('Shift');   // (the focus is the keyboard's from here)
+    const cut = await page.evaluate(() => {
+      const had = document.activeElement;
+      const found = [];
+      for (const el of document.querySelectorAll('button, input, a[href], [tabindex="0"]')) {
+        if (!el.offsetWidth || el.disabled || el.closest('[hidden], [inert], .sr-only')) continue;
+        el.focus({ preventScroll: true });
+        const style = getComputedStyle(el);
+        let reach = style.outlineStyle === 'none' ? 0 : parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+        for (const shadow of style.boxShadow.split(/,(?![^(]*\))/)) {
+          const [x, y, blur, spread] = (shadow.match(/-?[\d.]+px/g) || []).map(parseFloat);
+          if (!/inset/.test(shadow) && x === 0 && y === 0 && blur === 0) reach = Math.max(reach, spread);
+        }
+        const r = el.getBoundingClientRect();
+        for (let box = el.parentElement; box && reach > 0 && box !== document.body; box = box.parentElement) {
+          const c = getComputedStyle(box);
+          if (c.overflowX === 'visible' && c.overflowY === 'visible') continue;
+          const b = box.getBoundingClientRect();
+          const room = c.overflowX === 'clip' ? parseFloat(c.overflowClipMargin) || 0 : 0;
+          const scrolls = c.overflowY !== 'clip' && box.scrollHeight > box.clientHeight + 1;
+          const over = [b.left - room - (r.left - reach), r.right + reach - (b.right + room),
+            scrolls ? 0 : b.top - room - (r.top - reach), scrolls ? 0 : r.bottom + reach - (b.bottom + room)].map((n) => Math.round(n * 10) / 10);
+          if (over.some((n) => n > 0.5)) {
+            found.push(`${el.id || el.textContent.trim().slice(0, 24) || el.className} by ${box.id || box.className}: left ${over[0]}, right ${over[1]}, top ${over[2]}, bottom ${over[3]}`);
+            break;
+          }
+        }
+      }
+      if (had && had.focus) had.focus({ preventScroll: true });
+      return found;
+    });
+    for (const what of cut) problems.push(`[${label}] a focus ring is cut: ${what}`);
+  }
+
+  // The frame round the tabs, on the Voice tab: the status chip, the footer's one line, the rail's popovers and
+  // hints, and offline the chip's Start server.
+  async function frameScenes(page, state, label) {
+    const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
+    const active = () => page.evaluate(() => (document.activeElement ? document.activeElement.id : ''));
+    const chip = await page.evaluate(() => {
+      const line = document.getElementById('state-line');
+      const live = document.getElementById('state-said');
+      return { text: line.textContent, main: line.querySelector('.state-main').textContent, inside: live.querySelectorAll('button').length,
+        refresh: document.getElementById('status-chip').contains(document.getElementById('btn-refresh')),
+        start: !document.getElementById('btn-start').hidden, clipped: line.scrollWidth > line.clientWidth };
+    });
+    check(chip.inside === 0 && chip.refresh, `the chip's buttons: ${JSON.stringify(chip)}`);
+    check(chip.text.startsWith(chip.main) && !chip.main.includes('\u00b7') && !chip.clipped, `the chip's words: ${JSON.stringify(chip)}`);
+    check(chip.start === (state === 'offline'), `Start server in the chip, ${state}: ${chip.start}`);
+
+    // The footer: one line, no model in it (the hint and the description name it), VRAM labelled, clear of her leg.
+    const foot = await page.evaluate(() => {
+      const stats = document.getElementById('sys-stats');
+      return { text: stats.textContent, about: stats.getAttribute('aria-description') || '', hint: stats.title || stats.dataset.tip || '',
+        right: document.getElementById('footer').getBoundingClientRect().right, height: document.getElementById('footer').offsetHeight,
+        on: document.getElementById('footer-dot').classList.contains('is-on'), wow: document.getElementById('meta-wow').textContent };
+    });
+    check(/CPU \d+%/.test(foot.text) && /GPU \d+%/.test(foot.text) && /VRAM [\d.]+ \/ [\d.]+ GB/.test(foot.text) && !/Qwen|model/i.test(foot.text),
+      `the footer's readout says ${JSON.stringify(foot.text)}`);
+    check(/Voice model:/.test(foot.about) && foot.about === foot.hint, `the readout's hint and description do not name the model: ${JSON.stringify(foot)}`);
+    check(foot.right <= 640 && foot.height <= 20, `the footer is not one line left of 640: ${JSON.stringify(foot)}`);
+    check(foot.on === /loaded/.test(foot.wow), `the footer's dot does not follow "${foot.wow}"`);
+
+    // The voice picker: her portrait opens it, Esc gives the keyboard back, one popover at a time.
+    const open = () => page.evaluate(() => ['voices', 'settings'].filter((id) => !document.getElementById(id).hidden).join());
+    await page.focus('#btn-voices');
+    await page.keyboard.press('Enter');
+    check(await open() === 'voices' && await active() === 'voice-kafka', `the portrait opens ${await open() || 'nothing'}, the keyboard on ${await active()}`);
+    check(await page.getAttribute('#btn-voices', 'aria-expanded') === 'true', 'the portrait does not say it is expanded');
+    const words = await page.textContent('#voices');
+    check(/Kafka/.test(words) && /Spoken Players Kafka/.test(words) && /In use/.test(words) && /Coming soon/.test(words) && /Locked slot/.test(words),
+      `the voice picker says ${JSON.stringify(words)}`);
+    // A rail hint opens beside the rail, level with its item.
+    await page.hover('#tab-models');
+    await page.waitForFunction(() => !document.querySelector('.tip').hidden, null, { timeout: 3000 })
+      .catch(() => problems.push(`[${label}] a rail item shows no hint`));
+    const hint = await page.evaluate(() => {
+      const [tip, item, rail] = ['.tip', '#tab-models', '#rail'].map((s) => document.querySelector(s).getBoundingClientRect());
+      return { text: document.querySelector('.tip').textContent, right: tip.left >= rail.right, off: Math.abs((tip.top + tip.bottom) - (item.top + item.bottom)) / 2 };
+    });
+    check(hint.right && hint.off <= 2 && /^Models.*Ctrl 4$/.test(hint.text), `the rail's hint: ${JSON.stringify(hint)}`);
+    const voices = path.join(opts.out, `${state}-frame-voices.png`);
+    await page.screenshot({ path: voices, animations: 'disabled', omitBackground: true });
+    saved.push(voices);
+    await page.mouse.move(700, 660);
+    await page.keyboard.press('Escape');
+    check(await open() === '' && await active() === 'btn-voices', `Esc leaves ${await open() || 'nothing'} open, the keyboard on ${await active()}`);
+    await page.click('#btn-voices');
+    await page.click('#voice-kafka');
+    check(await open() === '', 'choosing Kafka does not close the voice picker');
+    await page.click('#btn-settings');
+    await page.keyboard.press('Control+Digit3');
+    check(await open() === '', 'Settings stays open over the tab Ctrl+3 opened');
+    await page.keyboard.press('Control+Digit1');
+    await page.click('#btn-voices');
+    await page.click('#btn-settings');
+    check(await open() === 'settings' && await active() === 'player-name', `with the picker open, Settings opens ${await open()}, the keyboard on ${await active()}`);
+    const settings = path.join(opts.out, `${state}-frame-settings.png`);
+    await page.screenshot({ path: settings, animations: 'disabled', omitBackground: true });
+    saved.push(settings);
+    await page.mouse.click(700, 660);
+    check(await open() === '', 'a press outside Settings does not close it');
+    // "Your name" on the Voice tab opens it too: Esc gives the keyboard back to that, and Enter in the field saves the
+    // name, closes Settings and goes on to the message bar, which it would cover.
+    await page.focus('#btn-name');
+    await page.keyboard.press('Enter');
+    check(await open() === 'settings' && await active() === 'player-name', `Your name opens ${await open() || 'nothing'}, the keyboard on ${await active()}`);
+    await page.keyboard.press('Escape');
+    check(await open() === '' && await active() === 'btn-name', `Esc after Your name leaves the keyboard on ${await active()}`);
+    for (const name of ['Bo', '']) {   // (and back to no name, which the next checks count on)
+      await page.click('#btn-name');
+      await page.fill('#player-name', name);
+      await page.keyboard.press('Enter');
+      await page.waitForFunction((n) => document.querySelector('#btn-name .name-text').textContent === (n || 'Your name')
+        && document.getElementById('settings').hidden && document.activeElement.id === 'speak-input', name, { timeout: 3000 })
+        .catch(async () => problems.push(`[${label}] Enter in the name field ("${name}") leaves ${await open() || 'nothing'} open, the keyboard on ${await active()}`));
+    }
+
+    // Settings' Check for updates is the top bar's: the card says what it found.
+    await page.click('#btn-settings');
+    await page.click('#settings-update');
+    await page.waitForFunction(() => /^Up to date/.test(document.getElementById('update-title').textContent), null, { timeout: 5000 })
+      .catch(() => problems.push(`[${label}] Check for updates in Settings finds nothing out`));
+    check(await open() === '' && await page.textContent('#update-dismiss') === 'Close', 'after Check for updates, Settings stays open or the card has no Close');
+    await page.click('#update-dismiss');
+    await page.waitForFunction(() => document.getElementById('update-banner').hidden, null, { timeout: 5000 })
+      .catch(() => problems.push(`[${label}] Close does not close the card`));
+
+    // The open tab and the lenses: going through the tabs again builds no map a second time.
+    const maps = () => page.evaluate(() => document.querySelectorAll('.lens-defs filter').length);
+    const tour = async () => {
+      for (const key of ['Digit2', 'Digit3', 'Digit4', 'Digit1']) await page.keyboard.press(`Control+${key}`);
+      await page.waitForTimeout(200);
+    };
+    await tour();
+    const built = await maps();
+    await tour();
+    check(await maps() === built, `going through the tabs again built ${await maps() - built} button lens map(s)`);
+
+    if (state !== 'offline') return;
+    // Start server does what the rail's Start does, once, and both rest until the host is done.
+    await page.evaluate(() => { window.__kafkaMock.serverMs = 500; });
+    const starts = () => page.evaluate(() => window.__kafkaMock.calls.filter((c) => c === 'restart_server').length);
+    const was = await starts();
+    await page.focus('#btn-start');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => /^Starting TTS server/.test(document.getElementById('state-line').textContent));
+    check(await page.isDisabled('#btn-start') && await page.isDisabled('#btn-server'), 'a Start button is on while a start runs');
+    await page.waitForFunction(() => !document.getElementById('btn-start').disabled, null, { timeout: 5000 })
+      .catch(() => problems.push(`[${label}] Start server never came back`));
+    check(await starts() === was + 1 && await active() === 'btn-start', `Start server called restart_server ${await starts() - was} time(s), the keyboard on ${await active()}`);
+    await page.evaluate(() => { delete window.__kafkaMock.serverMs; });
   }
 
   // The rounded shell at 2x: its four corners over a dark and a light desktop, and checks on the alpha.
@@ -374,6 +826,8 @@ async function main() {
           // (16, 16) is outside a 20px curve but inside one under about 13px: the radius is the kit's.
           cut: [alpha(14, 14), alpha(w - 15, 14), alpha(14, h - 15), alpha(w - 15, h - 15), alpha(16, 16), alpha(w - 17, 16)],
           inside: [alpha(40, 40), alpha(w - 41, h - 41), alpha(w / 2, h / 2)],
+          // The neon edge light in the middle of the left side, at this scale (200%): red and blue of it.
+          edge: [...fx.getImageData(Math.round(18 * scale), Math.round((h / 2) * scale), 1, 1).data],
         };
         // The sheet: each corner (64px square) over a dark and a light desktop, drawn twice as large again.
         const tile = 64 * scale;
@@ -399,7 +853,8 @@ async function main() {
       const file = path.join(opts.out, 'corners@2x.png');
       fs.writeFileSync(file, Buffer.from(result.sheet, 'base64'));
       saved.push(file);
-      const { margin, cut, inside } = result.checks;
+      const { margin, cut, inside, edge } = result.checks;
+      if (edge[0] + edge[2] < 110) problems.push(`[${label}] the edge light is gone at 200% display scaling: ${edge.slice(0, 3)} on the left side`);
       if (margin.some((a) => a > 2)) problems.push(`[${label}] the window's corners are not clear: alpha ${margin}`);
       if (cut.some((a) => a > 96)) problems.push(`[${label}] the shell's corners are not cut round: alpha ${cut}`);
       if (inside.some((a) => a !== 255)) problems.push(`[${label}] the shell is not opaque inside: alpha ${inside}`);
@@ -442,6 +897,8 @@ async function main() {
     check(name === '', `the name field shows "${name}" with no name saved`);
     check((await page.getAttribute('#player-name', 'placeholder')) === 'Your name', 'the empty name field has no "Your name" placeholder');
     check((await page.textContent('#greeting-text')).startsWith('Hi there,'), 'the greeting does not say "Hi there" with no name saved');
+    const resting = await page.textContent('#speak-feedback');
+    check(resting === (state === 'offline' ? 'TTS server offline' : "Ready through 'Spoken Players Kafka'"), `before anything is said, the line above the chat says: "${resting}"`);
     // The chat opens with Kafka's first line, as the WPF app does.
     check((await page.$$('.bubble.is-intro')).length === 1, 'the chat does not open with Kafka\'s first line');
     check(!(await page.isVisible('#chat-empty')), 'the empty hint shows over Kafka\'s first line');
@@ -509,12 +966,12 @@ async function main() {
     await page.keyboard.press('Control+Digit1');
     check(await page.getAttribute('#tab-voice', 'aria-selected') === 'true', 'Ctrl+1 does not open the Voice tab');
 
-    // Restart: the words and dot say so (the rings keep the state), and a start nothing could make is told.
+    // Restart: the words and dot say so (the stage keeps the state), and a start nothing could make is told.
     await page.evaluate(() => { window.__kafkaMock.startHow = ''; });
     const rings = await page.evaluate(() => document.body.dataset.state);
     await page.click('#btn-server');
     await page.waitForFunction(() => /TTS server\.\.\.$/.test(document.getElementById('state-line').textContent));
-    check(await page.evaluate(() => document.body.dataset.state) === rings, 'Restart changed the rings\' state colour');
+    check(await page.evaluate(() => document.body.dataset.state) === rings, 'Restart changed the state\'s colour');
     await page.waitForFunction(() => /^Nothing could restart/.test(document.getElementById('speak-feedback').textContent));
     await page.evaluate(() => { delete window.__kafkaMock.startHow; });
 
@@ -544,8 +1001,68 @@ async function main() {
     await page.evaluate(() => { delete window.__kafkaMock.serverMs; });
   }
 
-  // The Models tab's lower half: voice stability and memory, then Find more voices, which only the kit's voices
-  // leave greyed out for now (owner, 2026-12-15): in view, its hint shown, and nothing sent.
+  /** What a tab that must fit the window leaves outside it: how far it scrolls, and the texts cut short. */
+  const fitOf = (page, id) => page.evaluate((tab) => {
+    const panel = document.getElementById(`panel-${tab}`);
+    return {
+      over: panel.scrollHeight - panel.clientHeight,
+      cut: [...panel.querySelectorAll('*')].filter((el) => el.clientWidth && getComputedStyle(el).overflowX === 'hidden'
+        && !el.closest('.sr-only') && !el.querySelector('.progress-fill, .meter-fill')
+        && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)).map((el) => el.textContent.slice(0, 60)),
+    };
+  }, id);
+
+  // The WoW tab fits, and its two copies: Copy /sp and the pill with the voice's name put exactly that on the
+  // clipboard, say so on the button (which keeps its width) and to a screen reader, and go back to their words.
+  async function wowScenes(page, state, label) {
+    const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
+    const fit = await fitOf(page, 'wow');
+    check(fit.over <= 0 && fit.cut.length === 0, `the tab does not fit: ${JSON.stringify(fit)}`);
+    await page.evaluate(() => {
+      window.__copied = [];
+      document.addEventListener('copy', () => window.__copied.push(String(document.activeElement.value)));
+      if (navigator.clipboard) navigator.clipboard.writeText = async (text) => { window.__copied.push(text); };
+    });
+    const name = 'Spoken Players Kafka';
+    for (const [id, text] of [['btn-copy-sp', '/sp'], ['wow-voice', name]]) {
+      const word = 'Copied';
+      const button = page.locator(`#${id}`);
+      const before = await button.evaluate((el) => ({ width: el.offsetWidth, words: el.textContent.trim() }));
+      await button.focus();
+      await page.keyboard.press('Enter');
+      await page.waitForFunction((el) => el[1] === document.getElementById(el[0]).textContent.trim(), [id, word]);
+      check((await page.evaluate(() => window.__copied.at(-1))) === text, `#${id} copied ${JSON.stringify(await page.evaluate(() => window.__copied))}`);
+      check(Math.abs(await button.evaluate((el) => el.offsetWidth) - before.width) <= 1, `#${id} changes its width as it says ${word}`);
+      await page.waitForFunction((t) => document.getElementById('wow-status').textContent.startsWith(`${t} copied`), text, { timeout: 2000 })
+        .catch(() => problems.push(`[${label}] #${id} does not tell a screen reader it copied`));
+      if (id === 'wow-voice') {
+        const shot = path.join(opts.out, `${state}-wow-copied.png`);
+        await page.screenshot({ path: shot, animations: 'disabled', omitBackground: true });
+        saved.push(shot);
+      }
+      await page.waitForFunction((el) => el[1] === document.getElementById(el[0]).textContent.trim(), [id, before.words], { timeout: 4000 })
+        .catch(() => problems.push(`[${label}] #${id} never went back to ${before.words}`));
+    }
+    check(await page.getByRole('button', { name: `Copy ${name}` }).count() === 1, 'the voice pill is not a button named with what it copies');
+  }
+
+  // The Health tab fits in every state (some have failed checks), its three cards are one height with their titles
+  // on one line, and a row that says less than its hint takes the keyboard.
+  async function healthScenes(page, label) {
+    const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
+    const fit = await fitOf(page, 'health');
+    check(fit.over <= 0 && fit.cut.length === 0, `the tab does not fit: ${JSON.stringify(fit)}`);
+    const cards = await page.$$eval('.tier', (els) => els.map((el) => ({ height: Math.round(el.getBoundingClientRect().height),
+      title: Math.round(el.querySelector('.tier-title').getBoundingClientRect().height), active: !el.querySelector('.tier-tag').hidden, text: el.textContent })));
+    check(new Set(cards.map((c) => c.height)).size === 1 && cards.every((c) => c.title < 24), `the voice cards are uneven: ${JSON.stringify(cards)}`);
+    check(cards.filter((c) => c.active).length === 1, 'not exactly one voice says Active');
+    const failed = await page.$$eval('.check[data-level="problem"]', (els) => els.map((el) => el.tabIndex));
+    check(failed.every((t) => t === 0), 'the reason a check failed cannot be reached by keyboard');
+  }
+
+  // The Models tab: with the kit's models it fits the window (no scrolling, nothing cut short), and Find more
+  // voices, which only the kit's voices leave greyed out for now (owner, 2026-12-15), is one line in the tab
+  // order with its hint, which sends nothing. Then the search as it is once the host allows Hugging Face.
   async function modelsScenes(page, state, label) {
     const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
     const strip = await page.textContent('#sys-stats');
@@ -575,28 +1092,51 @@ async function main() {
       check(reads.same === 0 && reads.changed === 1,
         `the cards are read ${reads.same} time(s) on an unchanged status and ${reads.changed} on a new model (want 0 and 1)`);
     }
-    await page.evaluate(() => document.querySelector('.settings-card').scrollIntoView({ block: 'start' }));
-    await page.waitForTimeout(200);
-    const settings = path.join(opts.out, `${state}-models-settings.png`);
-    await page.screenshot({ path: settings, animations: 'disabled', omitBackground: true });
-    saved.push(settings);
+    const fit = { ...await fitOf(page, 'models'), ...await page.evaluate(() => {
+      const panel = document.getElementById('panel-models');
+      const lines = (el) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight));
+      return {
+        heading: lines(document.querySelector('.models-heading')),
+        tile: [...panel.querySelectorAll('.model-card')].every((el) => {
+          const [t, p] = [el.getBoundingClientRect(), panel.getBoundingClientRect()];
+          return t.left >= p.left && t.right <= p.right;
+        }),
+      };
+    }) };
+    check(fit.over <= 0, `the tab scrolls by ${fit.over} px with the kit's models`);
+    check(fit.heading === 1, `the heading takes ${fit.heading} lines`);
+    check(fit.cut.length === 0, `cut short: ${JSON.stringify(fit.cut)}`);
+    check(fit.tile, 'a model row is cut by the panel');
 
     const tip = 'Coming later: only the voices in the kit for now';
-    const lock = await page.evaluate(() => ({
-      card: document.querySelector('.hf-card').classList.contains('is-locked'),
-      query: document.querySelector('#hf-query').readOnly,
-      search: document.querySelector('#btn-hf-search').getAttribute('aria-disabled'),
-      box: document.querySelector('#hf-show-all').disabled,
-      status: document.querySelector('#hf-status').textContent,
-    }));
-    check(lock.card && lock.query && lock.search === 'true' && lock.box, `Find more voices is not greyed out: ${JSON.stringify(lock)}`);
-    check(lock.status === tip, `the search's status says ${JSON.stringify(lock.status)}`);
+    const lock = await page.evaluate(() => {
+      const line = document.querySelector('#hf-locked');
+      return { shown: line.offsetHeight > 0, off: line.getAttribute('aria-disabled'), tab: line.tabIndex,
+        tip: line.title || line.dataset.tip, search: document.querySelector('.hf-card').hidden };
+    });
+    check(lock.shown && lock.off === 'true' && lock.tab === 0 && lock.search, `Find more voices is not one greyed line: ${JSON.stringify(lock)}`);
+    check(lock.tip === tip, `its hint says ${JSON.stringify(lock.tip)}`);
+    await page.focus('#hf-locked');
+    await page.keyboard.press('Enter');
+    await page.click('#hf-locked', { force: true });   // Playwright will not click an aria-disabled one: a player can
+    await page.waitForTimeout(700);   // (its hint shows after half a second)
+    const sent = await page.evaluate(() => window.__kafkaMock.calls.filter((c) => /^hf_(search|download|use)$/.test(c)).length);
+    check(sent === 0, `the greyed line still sent ${sent} call(s)`);
+
+    // The search once the host allows it (modelsActions uses it, then locks it again).
+    await page.evaluate(() => { window.__kafkaMock.hfOpen = true; dispatchEvent(new CustomEvent('kafka:refresh')); });
+    await page.waitForFunction(() => !document.querySelector('.hf-card').hidden && document.querySelector('#hf-locked').hidden);
+    await page.fill('#hf-query', 'qwen');
     await page.press('#hf-query', 'Enter');
-    await page.click('#btn-hf-search', { force: true });   // Playwright will not click an aria-disabled one: a player can
-    await page.waitForTimeout(300);
-    const sent = await page.evaluate(() => window.__kafkaMock.calls.filter((c) => c === 'hf_search').length);
-    check(sent === 0, `a greyed-out search still called hf_search ${sent} time(s)`);
-    check(await page.$$eval('.hf-row', (els) => els.length) === 0, 'a greyed-out search shows rows');
+    await page.waitForFunction(() => !document.querySelector('#btn-hf-search').hasAttribute('aria-disabled')
+      && !/Searching/.test(document.querySelector('#hf-status').textContent));
+    const rows = await page.$$eval('.hf-row', (els) => els.length);
+    check(state === 'offline' ? rows === 0 : rows > 0, `the search shows ${rows} rows`);
+    if (state !== 'offline') {
+      await page.check('#hf-show-all');
+      const all = await page.$$eval('.hf-row', (els) => els.length);
+      check(all > rows, 'ticking the box shows no more rows');
+    }
     await page.evaluate(() => document.querySelector('.hf-card').scrollIntoView({ block: 'start' }));
     await page.waitForTimeout(200);
     const found = path.join(opts.out, `${state}-models-search.png`);
@@ -604,11 +1144,12 @@ async function main() {
     saved.push(found);
   }
 
-  // The Models tab's buttons pressed through the page, as a player would: the chips, Free VRAM (by keyboard),
-  // Remove (its two-step confirm, and no delete when the time runs out), and the Download of the voices True
-  // Kafka TTS ships (owner, 0.13.1).
+  // The Models tab's buttons pressed through the page, as a player would: on the open search (see modelsScenes) a
+  // download that is cancelled, one that finishes and Use; then, locked again as it ships, the chips, Free VRAM (by
+  // keyboard), Remove (its two-step confirm, and no delete when the time runs out), and the Download of the voices
+  // the kit names (owner, 0.13.1). 'piper' has a server that refuses downloads: the reason must stay on the
+  // search's status line (C8 audit).
   async function modelsActions(page, state, label) {
-    if (state !== 'ready') return;
     const check = (ok, what) => { if (!ok) problems.push(`[${label}] ${what}`); };
     const calls = () => page.evaluate(() => window.__kafkaMock.calls.slice());
     const text = (sel) => page.textContent(sel);
@@ -616,15 +1157,55 @@ async function main() {
       [sel, re.source], { timeout: 8000 }).catch(() => problems.push(`[${label}] ${what}: ${sel} never matched ${re}`));
     const focusedId = () => page.evaluate(() => document.activeElement && (document.activeElement.id || document.activeElement.dataset.id));
 
-    // The chips and Free VRAM.
+    if (state === 'piper') {
+      await page.click('#hf-results button[data-kind="download"]');
+      await waitText('#hf-status', /Another download is running/, 'a refused download');
+      // The rows are drawn again without the player doing anything: the model in use changes (a frame status
+      // naming another one redraws them through hf_view). The reason must survive that redraw.
+      const views = (await calls()).filter((c) => c === 'hf_view').length;
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('kafka:status', {
+        detail: { status: {}, health: { state: 'ready', model_id: 'luxtts', model_name: 'LuxTTS Turbo' } } })));
+      await page.waitForFunction((n) => window.__kafkaMock.calls.filter((c) => c === 'hf_view').length > n, views,
+        { timeout: 8000 }).catch(() => problems.push(`[${label}] the rows were not drawn again`));
+      await page.waitForTimeout(300);
+      check(/Another download is running/.test(await text('#hf-status')), 'the refused download\'s reason was replaced by a redraw');
+      const refused = path.join(opts.out, 'piper-models-refused.png');
+      await page.screenshot({ path: refused, animations: 'disabled', omitBackground: true });
+      saved.push(refused);
+    }
+    if (state !== 'ready') return;
+
+    // The open search: Search by keyboard keeps the keyboard; a download, cancelled; again, to the end; then Use.
+    await page.focus('#btn-hf-search');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => !document.querySelector('#btn-hf-search').hasAttribute('aria-disabled')
+      && !/Searching/.test(document.querySelector('#hf-status').textContent));
+    check(await focusedId() === 'btn-hf-search', `Search dropped the keyboard to ${await focusedId()}`);
+    const download = '#hf-results button[data-kind="download"]';
+    await page.click(download);
+    await page.waitForSelector('#btn-hf-cancel:not([hidden])');
+    await page.click('#btn-hf-cancel');
+    await waitText('#hf-progress-text', /Download cancelled/, 'Cancel');
+    await page.click(download);
+    await waitText('#hf-progress-text', /Download finished/, 'a finished download');
+    const use = '#hf-results button[data-kind="use"]';
+    check(await page.$(use) !== null, 'no row says USE after the download');
+    await page.click(use);
+    await waitText('#hf-status', /Switching models/, 'Use on a row');
+    await page.evaluate(() => { window.__kafkaMock.hfOpen = false; dispatchEvent(new CustomEvent('kafka:refresh')); });
+    await page.waitForFunction(() => document.querySelector('.hf-card').hidden && !document.querySelector('#hf-locked').hidden);
+
+    // The chips and Free VRAM: the one status line under them says what each did.
+    check(await page.isVisible('#settings-hint'), 'the standing hint does not show before a change');
     await page.click('#panel-models button[data-kind="stability"][data-value="deterministic"]');
-    await waitText('#stability-hint', /Reloading the voice as Steady/, 'Steady');
+    await waitText('#settings-status', /Reloading the voice as Steady/, 'Steady');
     check(await page.getAttribute('button[data-value="deterministic"]', 'aria-pressed') === 'true', 'Steady is not pressed');
     await page.click('#panel-models button[data-kind="idle"][data-value="30"]');
-    await waitText('#memory-note', /Unloads after 30 idle min/, 'the 30 min chip');
+    await waitText('#settings-status', /Unloads after 30 idle min/, 'the 30 min chip');
     await page.focus('#btn-free-vram');
     await page.keyboard.press('Enter');
-    await waitText('#memory-note', /VRAM freed/, 'Free VRAM');
+    await waitText('#settings-status', /VRAM freed/, 'Free VRAM');
+    check(!(await page.isVisible('#settings-hint')), 'the standing hint shows under what a change did');
     check(await focusedId() === 'btn-free-vram', `Free VRAM dropped the keyboard to ${await focusedId()}`);
 
     // The voices True Kafka TTS ships are all usable (owner, 2026-12-15): none of their cards is greyed out, and
@@ -635,6 +1216,9 @@ async function main() {
       check(greyed === null, `${id}, a voice True Kafka TTS ships, is greyed out`);
     }
     const half = '.model-card[data-id="qwen-0.6b"] .model-act';
+    // The download's size is on its button, for a screen reader too, and gone from the spec.
+    check(await page.getByRole('button', { name: /^download 2\.4 GB$/i }).count() === 1, 'the Download button is not named with its size');
+    check(!/HF/.test(await text('.model-card[data-id="qwen-0.6b"] .model-spec')), 'the spec still carries the download size');
     await page.focus(half);
     await page.keyboard.press('Enter');
     await waitText(half, /ACTIVE/, 'Qwen3-TTS 0.6B\'s Download');
@@ -665,8 +1249,8 @@ async function main() {
   }
 
   // The page as the app runs it (not a screenshot run) where WebGL is really the CPU (headless Chromium's
-  // SwiftShader): the hero stage must stand still, leave the glass to the CSS blur, and leave the main
-  // thread idle (no task over 50 ms, no frame drawn for 2 s once the page is up).
+  // SwiftShader): the hero stage must stand still, the page's glass must drop its lenses and blur (html.fg-lite),
+  // and the main thread must be idle (no task over 50 ms, no frame drawn for 2 s once the page is up).
   async function stillWithoutGpu() {
     const label = 'no-gpu';
     const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT } });
@@ -692,15 +1276,15 @@ async function main() {
         const seen = canvas.dataset.motion;
         setTimeout(() => {
           watch.disconnect();
-          resolve({ motion: seen, lens: document.querySelector('.lens').dataset.hero, longTasks });
+          resolve({ motion: seen, plain: document.documentElement.classList.contains('fg-lite'), longTasks });
         }, 2000);
       }));
       if (!r) problems.push(`[${label}] no hero canvas`);
       else {
         if (r.motion !== 'still') problems.push(`[${label}] the hero stage moves on a software renderer`);
-        if (r.lens !== 'picture') problems.push(`[${label}] the GPU draws the glass on a software renderer`);
+        if (!r.plain) problems.push(`[${label}] the glass keeps its lenses and blur on a software renderer (no html.fg-lite)`);
         if (r.longTasks) problems.push(`[${label}] ${r.longTasks} long task(s) on the main thread in 2 s`);
-        console.log(`${label}: stage ${r.motion}, glass ${r.lens}, ${r.longTasks} long tasks in 2 s`);
+        console.log(`${label}: stage ${r.motion}, glass ${r.plain ? 'plain' : 'full'}, ${r.longTasks} long tasks in 2 s`);
       }
     } catch (error) {
       problems.push(`[${label}] ${error.message.split('\n')[0]}`);
@@ -712,13 +1296,14 @@ async function main() {
   // The hero stage recovers (C8's final pass):
   // - the GPU context lost while a scene loads (its images held until then) and given back: the GPU stage
   //   draws that scene again, not a still picture for good;
+  // - tabs opened for the first time in quick succession: the last one's scene is not dropped as the others load;
   // - picture mode (no WebGL2), pictures slow to decode, scenes changed three times at once: the newest
   //   picture is on the stage, alone.
   async function heroRecovers() {
     const label = 'hero-recovers';
     const serve = async (page, hold) => page.route('**/*', async (route) => {
       const url = route.request().url();
-      if (hold && url.includes(hold.match)) {
+      if (hold && hold.match.some((name) => url.includes(name))) {
         hold.seen += 1;
         await hold.gate;
       }
@@ -736,7 +1321,7 @@ async function main() {
     let context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT } });
     try {
       let page = await context.newPage();
-      const hold = { match: 'kafka_hero_lace_finger', seen: 0 };
+      const hold = { match: ['kafka_hero_lace_finger'], seen: 0 };
       hold.gate = new Promise((release) => { hold.release = release; });
       await serve(page, hold);
       await up(page, '&shot=1');
@@ -757,6 +1342,29 @@ async function main() {
       else if (!lost.canvas || !lost.probe || lost.probe.mode !== 'webgl' || lost.probe.scene !== 'studio_wow') {
         problems.push(`[${label}] the GPU context lost while a scene loaded leaves no GPU stage (${JSON.stringify(lost)})`);
       }
+      await context.close();
+
+      // Three tabs opened for the first time in quick succession, the last one's scene in first: it stays the one on
+      // the stage when the others come in, and the next change draws too.
+      context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT } });
+      page = await context.newPage();
+      const late = { match: ['kafka_hero_lace_finger', 'kafka_hero_lace_exam'], seen: 0 };
+      late.gate = new Promise((release) => { late.release = release; });
+      await serve(page, late);
+      await up(page, '&shot=1');
+      await page.evaluate(() => import('/js/hero.js').then((hero) => {
+        window.__hero = hero;
+        for (const id of ['studio_wow', 'studio_health', 'studio_models']) hero.setScene(id);
+      }));
+      const onStage = (id) => page.waitForFunction((want) => { const p = window.__kafkaHero.probe(); return p.mode === 'webgl' && p.scene === want; }, id, { timeout: 8000 })
+        .then(() => true, () => false);
+      const first = await onStage('studio_models');
+      late.release();
+      await page.waitForTimeout(700);
+      const stays = await onStage('studio_models');
+      await page.evaluate(() => window.__hero.setScene('studio_wow'));
+      const next = await onStage('studio_wow');
+      if (!first || !stays || !next) problems.push(`[${label}] tabs opened quickly for the first time: Models on the stage ${first}, still there ${stays}, WoW after it ${next}`);
       await context.close();
 
       context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT } });
@@ -798,6 +1406,7 @@ async function main() {
       await shoot(state, null, 'menu');
     }
     await shoot(opts.states[0], 'voice', 'update');
+    await shoot(opts.states[0], 'voice', 'update-rust');
     await shoot(opts.states[0], null, 'confirm');
     await stillWithoutGpu();
     await heroRecovers();

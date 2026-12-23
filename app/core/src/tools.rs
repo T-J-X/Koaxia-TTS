@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::install::folder::same_dir;
 use crate::paths;
 
 /// A tool of the Health tab, by the name the page uses.
@@ -61,24 +62,28 @@ pub struct Launch {
     pub quote_args: bool,
 }
 
-/// Where a kit file may be: the install folder (the installed kit), `install\` in it, then the same beside
-/// it (a checkout, where the exe is in `app\target\...` or the scripts are in `install\`).
-pub fn kit_file_candidates(install_dir: &Path, name: &str) -> Vec<PathBuf> {
-    let mut out = vec![install_dir.join(name), install_dir.join("install").join(name)];
-    if let Some(parent) = install_dir.parent() {
-        out.push(parent.join(name));
-        out.push(parent.join("install").join(name));
-    }
-    out
+/// The folder the kit's files are in, for an app in `exe_dir`: that folder (the install folder); or, for an app
+/// run in place from an unpacked kit (`<kit>\app\Koaxia TTS.exe`, alone in `app\`), the kit's folder above it.
+/// Never the folder above an install: only administrators may change an install folder, but anyone may often add
+/// files beside it (a custom folder on `D:\`), and what is found here is run. A folder that has the server or
+/// `kit-version.txt` in it, or that cannot be read, is an install, whatever its name.
+pub fn kit_root(exe_dir: &Path) -> &Path {
+    let there = |name: &str| exe_dir.join(name).try_exists().unwrap_or(true);
+    let in_a_kit = exe_dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("app"))
+        && !there("server")
+        && !there("kit-version.txt");
+    exe_dir.parent().filter(|_| in_a_kit).unwrap_or(exe_dir)
 }
 
-/// Where the lexicon may be: `server\lexicon.txt` in the install folder, then beside it.
-pub fn lexicon_candidates(install_dir: &Path) -> Vec<PathBuf> {
-    let mut out = vec![install_dir.join("server").join(paths::LEXICON)];
-    if let Some(parent) = install_dir.parent() {
-        out.push(parent.join("server").join(paths::LEXICON));
-    }
-    out
+/// Where a kit file may be: the kit's folder ([`kit_root`]), then `install\` in it (an unpacked kit).
+pub fn kit_file_candidates(exe_dir: &Path, name: &str) -> Vec<PathBuf> {
+    let root = kit_root(exe_dir);
+    vec![root.join(name), root.join("install").join(name)]
+}
+
+/// Where the lexicon may be: `server\lexicon.txt` in the kit's folder ([`kit_root`]).
+pub fn lexicon_candidates(exe_dir: &Path) -> Vec<PathBuf> {
+    vec![kit_root(exe_dir).join("server").join(paths::LEXICON)]
 }
 
 /// Windows' own programs, by full path under `%SystemRoot%` (never a `PATH` lookup).
@@ -152,6 +157,25 @@ pub fn lexicon_launch(found: Option<PathBuf>, system_root: &Path) -> Result<Laun
     })
 }
 
+/// Whether Edit lexicon needs Notepad as administrator: `file` is the `server\lexicon.txt` of the installed kit, and
+/// the player's account may not write it. The installer lets only administrators change the install folder, so an
+/// ordinary Notepad opened the file and then could not save it. `installed` is the folder the installer registered,
+/// where only administrators can write: a copy of the app in any other folder never asks for more rights.
+pub fn lexicon_needs_admin(installed: Option<&Path>, file: &Path) -> bool {
+    let is_file = |dir: &Path| {
+        let own = dir.join("server").join(paths::LEXICON);
+        same_dir(&own.to_string_lossy(), &file.to_string_lossy())
+    };
+    installed.is_some_and(is_file) && write_refused(file)
+}
+
+/// Whether Windows refuses this account the right to write `file` (which is opened, never changed). A file that is
+/// gone, or that another program holds, is no matter of rights.
+fn write_refused(file: &Path) -> bool {
+    let opened = std::fs::OpenOptions::new().write(true).open(file);
+    matches!(opened, Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied)
+}
+
 /// `%SystemRoot%`, or `C:\Windows` when it is not set.
 pub fn system_root() -> PathBuf {
     std::env::var_os("SystemRoot")
@@ -186,27 +210,47 @@ mod tests {
         assert_eq!(Tool::Logs.file(), None);
     }
 
+    /// A planted file beside the install folder is never a candidate.
     #[test]
-    fn kit_files_are_looked_for_in_the_install_folder_first() {
-        let dir = Path::new("kit").join("KafkaTTS");
-        let found = kit_file_candidates(&dir, "Kafka Doctor.cmd");
-        assert_eq!(
-            found,
-            [
-                dir.join("Kafka Doctor.cmd"),
-                dir.join("install").join("Kafka Doctor.cmd"),
-                Path::new("kit").join("Kafka Doctor.cmd"),
-                Path::new("kit").join("install").join("Kafka Doctor.cmd"),
-            ]
-        );
-        let lexicon = lexicon_candidates(&dir);
-        assert_eq!(
-            lexicon,
-            [
-                dir.join("server").join("lexicon.txt"),
-                Path::new("kit").join("server").join("lexicon.txt")
-            ]
-        );
+    fn an_installed_apps_kit_files_are_only_in_its_own_folder() {
+        for name in ["KafkaTTS", "Koaxia TTS", "release"] {
+            let dir = Path::new("D").join(name);
+            assert_eq!(kit_root(&dir), dir);
+            assert_eq!(
+                kit_file_candidates(&dir, "Kafka Doctor.cmd"),
+                [
+                    dir.join("Kafka Doctor.cmd"),
+                    dir.join("install").join("Kafka Doctor.cmd")
+                ]
+            );
+            assert_eq!(lexicon_candidates(&dir), [dir.join("server").join("lexicon.txt")]);
+        }
+    }
+
+    #[test]
+    fn an_app_run_in_place_from_a_kit_finds_the_kits_files() {
+        let kit = Path::new("KafkaTTS_update");
+        for name in ["app", "App"] {
+            let dir = kit.join(name);
+            assert_eq!(kit_root(&dir), kit);
+            assert_eq!(
+                kit_file_candidates(&dir, "tutorial.html"),
+                [kit.join("tutorial.html"), kit.join("install").join("tutorial.html")]
+            );
+            assert_eq!(lexicon_candidates(&dir), [kit.join("server").join("lexicon.txt")]);
+        }
+    }
+
+    /// An install in a folder the player named `app` is an install.
+    #[test]
+    fn an_install_folder_named_app_never_looks_beside_it() {
+        let root = std::env::temp_dir().join(format!("kafka-tools-{}", std::process::id()));
+        for (i, mark) in ["server", "kit-version.txt"].into_iter().enumerate() {
+            let dir = root.join(i.to_string()).join("app");
+            std::fs::create_dir_all(dir.join(mark)).unwrap();
+            assert_eq!(kit_root(&dir), dir, "{mark}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -283,5 +327,52 @@ mod tests {
             lexicon_launch(None, &root()).unwrap_err(),
             "lexicon.txt is missing: install Koaxia TTS again"
         );
+    }
+
+    #[test]
+    fn notepad_is_administrator_only_for_the_installed_lexicon_the_player_may_not_write() {
+        let dir = std::env::temp_dir().join(format!("kafka-lexicon-{}", std::process::id()));
+        let (kit, copy) = (dir.join("kit"), dir.join("copy"));
+        let [own, elsewhere] = [&kit, &copy].map(|d| lexicon_candidates(d)[0].clone());
+        assert!(!lexicon_needs_admin(Some(&kit), &own), "no such file");
+        for file in [&own, &elsewhere] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "brb = be right back\n").unwrap();
+        }
+        assert!(!lexicon_needs_admin(Some(&kit), &own), "the player may write it");
+        assert_eq!(
+            std::fs::read_to_string(&own).unwrap(),
+            "brb = be right back\n",
+            "only looked at"
+        );
+
+        // Read-only stands in for a folder only administrators may change: the same refusal, here for every account
+        // on Windows, and on Linux for all but root.
+        read_only(&own, true);
+        read_only(&elsewhere, true);
+        let refused = std::fs::OpenOptions::new().write(true).open(&own).is_err();
+        assert!(refused || cfg!(unix), "Windows refuses to write a read-only file");
+        assert_eq!(lexicon_needs_admin(Some(&kit), &own), refused);
+        let again = PathBuf::from(format!("{}{}", kit.display(), std::path::MAIN_SEPARATOR));
+        assert_eq!(
+            lexicon_needs_admin(Some(&again), &own),
+            refused,
+            "the same folder, written another way"
+        );
+        assert!(
+            !lexicon_needs_admin(Some(&kit), &elsewhere),
+            "a copy of the app elsewhere"
+        );
+        assert!(!lexicon_needs_admin(None, &own), "nothing is installed");
+        read_only(&own, false);
+        read_only(&elsewhere, false);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn read_only(file: &Path, on: bool) {
+        let mut rights = std::fs::metadata(file).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)] // a file of this test's own, removed next
+        rights.set_readonly(on);
+        std::fs::set_permissions(file, rights).unwrap();
     }
 }

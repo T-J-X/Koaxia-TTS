@@ -41,6 +41,7 @@ try {
 
 if (-not $PreviewOnly) {
     Assert-Admin
+    Protect-InstallerEnvironment   # before anything here compiles or starts a program
 }
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms
@@ -85,12 +86,13 @@ function Get-EarlierInstalls([string]$Folder) {
     # The earlier install folders that move into $Folder (common.ps1 Get-EarlierKitFolders); none for a path that is not one
     try { return @(Get-EarlierKitFolders $Folder) } catch { return @() }
 }
-$existingInstall = (Test-Path (Join-Path $InstallDir 'server\kafka_server.py')) -or (@(Get-EarlierInstalls $InstallDir).Count -gt 0)
-$hasOfflineKit = Test-Path (Join-Path $Kit 'wheels\torch-*.whl')
+$existingInstall = (Test-Path -LiteralPath (Join-Path $InstallDir 'server\kafka_server.py')) -or (@(Get-EarlierInstalls $InstallDir).Count -gt 0)
+$hasOfflineKit = Test-KitWheels $Kit
 $savedPlayer = Get-RegValue 'HKCU:\SOFTWARE\KafkaTTS' 'PlayerName'
 if (-not $savedPlayer) { $savedPlayer = Get-RegValue $SettingsKey 'PlayerName' }
 if ($savedPlayer -and -not $PSBoundParameters.ContainsKey('PlayerName')) { $PlayerName = "$savedPlayer" }
-$sourceText = if ($FastUpdate -and $existingInstall) { 'Fast update: keeps the voice model and Python' } elseif ($hasOfflineKit) { 'All-in-one kit: installs without downloading' } else { 'Online setup: downloads what the kit does not carry' }
+$smallKit = Test-SmallKit $Kit
+$sourceText = if (($FastUpdate -or $smallKit) -and $existingInstall) { 'Fast update: keeps the voice model and Python' } elseif ($hasOfflineKit) { 'All-in-one kit: installs without downloading' } elseif ($smallKit) { 'Fast update: needs Koaxia TTS installed already' } else { 'Online setup: downloads what the kit does not carry' }
 # The kit's version for the badge (kit-version.txt, as Get-KitVersion reads it); none in a checkout of the repository
 $kitVersionText = ''
 try {
@@ -268,56 +270,6 @@ $xamlRaw = @'
       </Setter>
     </Style>
 
-    <!-- Sheen: the kit's one moving light, a soft white band that crosses a surface at one angle, strength and speed.
-         The primary button runs it once on hover; KSheenLayer runs it over a whole screen (the hero, the glass cards
-         and their buttons catch the same light) once every KSheenEvery while the layer can be seen. No screen
-         tunes its own: change these values and every sheen changes with them. -->
-    <Point x:Key="KSheenFrom">0,0</Point>
-    <Point x:Key="KSheenTo">1,0.35</Point>
-    <Color x:Key="KSheenLight">#38FFFFFF</Color>
-    <Color x:Key="KSheenClear">#00FFFFFF</Color>
-    <Duration x:Key="KSheenPass">0:0:0.9</Duration>
-    <Duration x:Key="KSheenEvery">0:0:14</Duration>
-    <!-- The screen-wide sheen. It runs only while it is visible: a screen collapses it to stop it (when its window is
-         hidden or minimised, or Windows' animations are off), and the light starts again with a pass when it shows.
-         Its corners match the screens' glass shell (19). -->
-    <Style x:Key="KSheenLayer" TargetType="ContentControl">
-      <Setter Property="IsHitTestVisible" Value="False"/>
-      <Setter Property="Focusable" Value="False"/>
-      <Setter Property="IsTabStop" Value="False"/>
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="ContentControl">
-            <Border x:Name="sheen" CornerRadius="19" IsHitTestVisible="False">
-              <Border.Background>
-                <LinearGradientBrush StartPoint="{StaticResource KSheenFrom}" EndPoint="{StaticResource KSheenTo}">
-                  <GradientStop Color="{StaticResource KSheenClear}" Offset="-0.3"/>
-                  <GradientStop Color="{StaticResource KSheenLight}" Offset="-0.15"/>
-                  <GradientStop Color="{StaticResource KSheenClear}" Offset="0"/>
-                </LinearGradientBrush>
-              </Border.Background>
-            </Border>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsVisible" Value="True">
-                <Trigger.EnterActions>
-                  <BeginStoryboard Name="sweep">
-                    <Storyboard Duration="{StaticResource KSheenEvery}" RepeatBehavior="Forever">
-                      <DoubleAnimation Storyboard.TargetName="sheen" Storyboard.TargetProperty="(Panel.Background).(GradientBrush.GradientStops)[0].(GradientStop.Offset)" From="-0.3" To="1" Duration="{StaticResource KSheenPass}"/>
-                      <DoubleAnimation Storyboard.TargetName="sheen" Storyboard.TargetProperty="(Panel.Background).(GradientBrush.GradientStops)[1].(GradientStop.Offset)" From="-0.15" To="1.15" Duration="{StaticResource KSheenPass}"/>
-                      <DoubleAnimation Storyboard.TargetName="sheen" Storyboard.TargetProperty="(Panel.Background).(GradientBrush.GradientStops)[2].(GradientStop.Offset)" From="0" To="1.3" Duration="{StaticResource KSheenPass}"/>
-                    </Storyboard>
-                  </BeginStoryboard>
-                </Trigger.EnterActions>
-                <Trigger.ExitActions>
-                  <StopStoryboard BeginStoryboardName="sweep"/>
-                </Trigger.ExitActions>
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-
     <!-- Buttons. Every one has the same states: hover and press are a veil of the button's own text colour
          (matching the dark glass kit), press also sinks 3%, disabled fades, Tab shows the ring.
          KBtnPrimary: the one main action of a screen. KBtnGlass: other actions. KBtnGhost: quiet actions
@@ -352,15 +304,6 @@ $xamlRaw = @'
                   </LinearGradientBrush>
                 </Border.Background>
               </Border>
-              <Border x:Name="sheen" CornerRadius="18" Opacity="0" IsHitTestVisible="False">
-                <Border.Background>
-                  <LinearGradientBrush StartPoint="{StaticResource KSheenFrom}" EndPoint="{StaticResource KSheenTo}">
-                    <GradientStop Color="{StaticResource KSheenClear}" Offset="-0.3"/>
-                    <GradientStop Color="{StaticResource KSheenLight}" Offset="-0.15"/>
-                    <GradientStop Color="{StaticResource KSheenClear}" Offset="0"/>
-                  </LinearGradientBrush>
-                </Border.Background>
-              </Border>
               <Border x:Name="hov" CornerRadius="18" Background="{TemplateBinding Foreground}" Opacity="0" IsHitTestVisible="False"/>
               <Border CornerRadius="18" BorderThickness="1" IsHitTestVisible="False">
                 <Border.BorderBrush>
@@ -380,10 +323,6 @@ $xamlRaw = @'
                     <Storyboard>
                       <DoubleAnimation Storyboard.TargetName="hov" Storyboard.TargetProperty="Opacity" To="0.10" Duration="0:0:0.12"/>
                       <DoubleAnimation Storyboard.TargetName="lift" Storyboard.TargetProperty="Opacity" To="0.6" Duration="0:0:0.2"/>
-                      <DoubleAnimation Storyboard.TargetName="sheen" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.05"/>
-                      <DoubleAnimation Storyboard.TargetName="sheen" Storyboard.TargetProperty="(Panel.Background).(GradientBrush.GradientStops)[0].(GradientStop.Offset)" From="-0.3" To="1" Duration="{StaticResource KSheenPass}"/>
-                      <DoubleAnimation Storyboard.TargetName="sheen" Storyboard.TargetProperty="(Panel.Background).(GradientBrush.GradientStops)[1].(GradientStop.Offset)" From="-0.15" To="1.15" Duration="{StaticResource KSheenPass}"/>
-                      <DoubleAnimation Storyboard.TargetName="sheen" Storyboard.TargetProperty="(Panel.Background).(GradientBrush.GradientStops)[2].(GradientStop.Offset)" From="0" To="1.3" Duration="{StaticResource KSheenPass}"/>
                     </Storyboard>
                   </BeginStoryboard>
                 </Trigger.EnterActions>
@@ -392,7 +331,6 @@ $xamlRaw = @'
                     <Storyboard>
                       <DoubleAnimation Storyboard.TargetName="hov" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.18"/>
                       <DoubleAnimation Storyboard.TargetName="lift" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.18"/>
-                      <DoubleAnimation Storyboard.TargetName="sheen" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.1"/>
                     </Storyboard>
                   </BeginStoryboard>
                 </Trigger.ExitActions>
@@ -1677,19 +1615,6 @@ $xamlRaw = @'
                       </LinearGradientBrush>
                     </Border.Background>
                   </Border>
-                  <Border CornerRadius="13">
-                    <Border.Background>
-                      <LinearGradientBrush StartPoint="0,0.3" EndPoint="1,0.7">
-                        <LinearGradientBrush.RelativeTransform>
-                          <TranslateTransform x:Name="HoloSheenTx" X="-1.5"/>
-                        </LinearGradientBrush.RelativeTransform>
-                        <GradientStop Color="#00FFFFFF" Offset="0.35"/>
-                        <GradientStop Color="#D9FFFFFF" Offset="0.48"/>
-                        <GradientStop Color="#99BEF0FF" Offset="0.52"/>
-                        <GradientStop Color="#00BEF0FF" Offset="0.65"/>
-                      </LinearGradientBrush>
-                    </Border.Background>
-                  </Border>
                   <Border CornerRadius="13" BorderThickness="0,1,0,1">
                     <Border.BorderBrush>
                       <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
@@ -1705,7 +1630,7 @@ $xamlRaw = @'
                 </Grid>
               </StackPanel>
             </Border>
-            <TextBlock Style="{StaticResource KxHelp}" Margin="9,10,0,0">
+            <TextBlock Style="{StaticResource KxHelp}" Margin="0,10,0,0">
               <Run Text="Voices for World of Warcraft &#x00B7; built by "/><Hyperlink x:Name="TaglineTjx" Foreground="#E6EEF0FF" TextDecorations="{x:Null}" Cursor="Hand"
                 ToolTip="TJX on GitHub"><Run Text="T J X" FontWeight="SemiBold"/></Hyperlink>
             </TextBlock>
@@ -1854,7 +1779,7 @@ $xamlRaw = @'
                 </Grid>
               </UniformGrid>
 
-              <!-- The progress bar: dark glass with a liquid fill (glossy surface line, violet-blue body, a slow shimmer,
+              <!-- The progress bar: dark glass with a liquid fill (glossy surface line, violet-blue body,
                    rising bubbles and a leading edge of two waves moving at different speeds) -->
               <Grid x:Name="ProgTrack" Grid.Row="1" Height="60">
                 <Border CornerRadius="30" Background="#B3161A33" BorderBrush="#26ADB3D9" BorderThickness="1"/>
@@ -1882,21 +1807,6 @@ $xamlRaw = @'
                         </PathGeometry>
                       </Path.Data>
                     </Path>
-                    <Rectangle x:Name="LiquidShine" Margin="0,0,14,0">
-                      <Rectangle.Fill>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.3">
-                          <LinearGradientBrush.RelativeTransform>
-                            <TransformGroup>
-                              <ScaleTransform ScaleX="2.5"/>
-                              <TranslateTransform x:Name="LiquidShineTx" X="-0.9"/>
-                            </TransformGroup>
-                          </LinearGradientBrush.RelativeTransform>
-                          <GradientStop Color="#00FFFFFF" Offset="0.35"/>
-                          <GradientStop Color="#47FFFFFF" Offset="0.5"/>
-                          <GradientStop Color="#00FFFFFF" Offset="0.65"/>
-                        </LinearGradientBrush>
-                      </Rectangle.Fill>
-                    </Rectangle>
                     <Canvas x:Name="LiquidBubbles" Opacity="0.85">
                       <Canvas.RenderTransform>
                         <TranslateTransform x:Name="LiquidBubblesTx" Y="0"/>
@@ -2019,9 +1929,6 @@ $xamlRaw = @'
           </Grid>
         </StackPanel>
       </Border>
-      <!-- The kit's sheen over the whole screen (KSheenLayer): the hero, the glass card and its buttons catch the same
-           light. The HERO block shows it only while the window can be seen and Windows' animations are on. -->
-      <ContentControl x:Name="SheenLayer" Style="{StaticResource KSheenLayer}" Visibility="Collapsed"/>
     </Grid>
   </Grid>
 </Window>
@@ -2090,8 +1997,8 @@ $script:heroTilt = @(0.0, 0.0)
 $script:heroTimer = $null
 $script:heroVoice = 0.0
 # Whether anyone can see the window. While nobody can (hidden to the tray, or minimised) everything that moves only
-# for show is stopped: the hero, the screen's own show timers (Add-HeroTimer), its endless spins (Add-HeroSpin) and
-# the kit's sheen layer, so an idle app costs next to nothing (Suspend-Hero, Resume-Hero).
+# for show is stopped: the hero, the screen's own show timers (Add-HeroTimer) and its endless spins (Add-HeroSpin), so
+# an idle app costs next to nothing (Suspend-Hero, Resume-Hero).
 $script:heroAwake = $true
 $script:heroWatching = $false
 $script:heroTimers = New-Object Collections.ArrayList
@@ -2679,7 +2586,6 @@ function Show-Hero([string]$Id) {
             Start-HeroLens
             Start-HeroParallax
             Watch-HeroWindow
-            Update-HeroSheen
         }
         $old = $script:heroTop
         $new = if ([object]::ReferenceEquals($old, $script:heroSlots[0])) { $script:heroSlots[1] } else { $script:heroSlots[0] }
@@ -2861,20 +2767,11 @@ function Remove-HeroSpin($Target) {
     }
 }
 
-function Update-HeroSheen {
-    # The kit's sheen (KSheenLayer) runs while its layer is visible: it shows only while the window can be seen and
-    # Windows' animations are on (so the screenshot runs, which turn motion off, stay still)
-    $layer = Find-El 'SheenLayer'
-    if ($null -eq $layer) { return }
-    $layer.Visibility = if ($script:heroAwake -and $script:heroMotion) { [Windows.Visibility]::Visible } else { [Windows.Visibility]::Collapsed }
-}
-
 function Suspend-Hero {
     if (-not $script:heroAwake) { return }
     $script:heroAwake = $false
     foreach ($showTimer in @($script:heroTimers)) { try { $showTimer.Stop() } catch { } }
     foreach ($spin in @($script:heroSpins)) { try { $spin[0].BeginAnimation($spin[1], $null) } catch { } }
-    try { Update-HeroSheen } catch { }
     try {
         if ($script:heroTimer) { $script:heroTimer.Stop() }
         if ($script:heroMotion) {
@@ -2892,7 +2789,6 @@ function Resume-Hero {
     $script:heroAwake = $true
     foreach ($spin in @($script:heroSpins)) { try { $spin[0].BeginAnimation($spin[1], $spin[2]) } catch { } }
     foreach ($showTimer in @($script:heroTimers)) { try { $showTimer.Start() } catch { } }
-    try { Update-HeroSheen } catch { }
     try {
         # The same scene again (an alternate stays itself), rebuilt moving
         if ($script:heroMotion -and $script:heroTop -and $script:heroShown) {
@@ -2938,20 +2834,12 @@ function Start-ShowMotion($Target, $Property, $Animation) {
     } catch { Write-HeroNote 'warn' "show motion: $($_.Exception.Message)" }
 }
 
-# The version badge: holographic foil drifting slowly, with a sheen that passes now and then
+# The version badge: holographic foil drifting slowly
 if ($kitVersionText) {
     (Find-El 'VersionText').Text = $kitVersionText
     (Find-El 'VersionBadge').Visibility = 'Visible'
     $drift = New-Object Windows.Media.Animation.DoubleAnimation(0.0, -3.0, [TimeSpan]::FromSeconds(12))
     Start-ShowMotion (Find-El 'HoloDriftTx') ([Windows.Media.TranslateTransform]::XProperty) $drift
-    $pass = New-Object Windows.Media.Animation.DoubleAnimationUsingKeyFrames
-    $pass.Duration = [TimeSpan]::FromSeconds(4.8)
-    [void]$pass.KeyFrames.Add((New-Object Windows.Media.Animation.DiscreteDoubleKeyFrame(-1.5, [Windows.Media.Animation.KeyTime]::FromTimeSpan([TimeSpan]::Zero))))
-    [void]$pass.KeyFrames.Add((New-Object Windows.Media.Animation.LinearDoubleKeyFrame(-1.5, [Windows.Media.Animation.KeyTime]::FromTimeSpan([TimeSpan]::FromSeconds(2.64)))))
-    $sweep = New-Object Windows.Media.Animation.EasingDoubleKeyFrame(1.5, [Windows.Media.Animation.KeyTime]::FromTimeSpan([TimeSpan]::FromSeconds(4.8)))
-    $sweep.EasingFunction = New-HeroEase 'Sine'
-    [void]$pass.KeyFrames.Add($sweep)
-    Start-ShowMotion (Find-El 'HoloSheenTx') ([Windows.Media.TranslateTransform]::XProperty) $pass
 }
 
 # ::new, not New-Object: the resource indexer takes an object, and New-Object's PSObject wrapper would reach WPF as is
@@ -3115,16 +3003,12 @@ $script:stepLabels = @('', 'Check: pre-flight checks', 'Sign: signing the Rust v
     'Server: the TTS server task', 'Voice: the 64-bit SAPI 5 voice', 'Tray: WoW check and the tray', 'Test: a live voice test')
 
 function Start-LiquidMotion {
-    # The liquid fill moves while it fills: its two wave edges at different speeds, the shimmer and the bubbles
+    # The liquid fill moves while it fills: its two wave edges at different speeds and the bubbles
     # (Start-ShowMotion: still under reduced motion, off while nobody can see the window)
     if ($script:liquidMoving) { return }
     $script:liquidMoving = $true
     Start-ShowMotion (Find-El 'LiquidWaveATx') ([Windows.Media.TranslateTransform]::YProperty) (New-Object Windows.Media.Animation.DoubleAnimation(-80.0, 0.0, [TimeSpan]::FromSeconds(2.4)))
     Start-ShowMotion (Find-El 'LiquidWaveBTx') ([Windows.Media.TranslateTransform]::YProperty) (New-Object Windows.Media.Animation.DoubleAnimation(0.0, -84.0, [TimeSpan]::FromSeconds(2.4)))
-    $shine = New-Object Windows.Media.Animation.DoubleAnimation(-1.5, 0.0, [TimeSpan]::FromSeconds(1.9))
-    $shine.AutoReverse = $true
-    $shine.EasingFunction = New-HeroEase 'Sine'
-    Start-ShowMotion (Find-El 'LiquidShineTx') ([Windows.Media.TranslateTransform]::XProperty) $shine
     Start-ShowMotion (Find-El 'LiquidBubblesTx') ([Windows.Media.TranslateTransform]::YProperty) (New-Object Windows.Media.Animation.DoubleAnimation(16.0, -30.0, [TimeSpan]::FromSeconds(3.2)))
     $fade = New-Object Windows.Media.Animation.DoubleAnimationUsingKeyFrames
     $fade.Duration = [TimeSpan]::FromSeconds(3.2)
@@ -3137,7 +3021,7 @@ function Start-LiquidMotion {
 function Stop-LiquidMotion {
     # Done or stopped: the liquid settles (and stays still when the window shows again)
     $script:liquidMoving = $false
-    foreach ($partName in 'LiquidWaveATx', 'LiquidWaveBTx', 'LiquidShineTx', 'LiquidBubblesTx', 'LiquidBubbles') { Remove-HeroSpin (Find-El $partName) }
+    foreach ($partName in 'LiquidWaveATx', 'LiquidWaveBTx', 'LiquidBubblesTx', 'LiquidBubbles') { Remove-HeroSpin (Find-El $partName) }
 }
 
 function Set-ProgressBar([double]$pct, [string]$mode = 'running') {
@@ -3274,18 +3158,15 @@ function Init-CompanionLogs {
 function Read-CompanionLogs {
     foreach ($src in $script:sideLogs) {
         if (-not (Test-Path -LiteralPath $src.Path)) { continue }
-        $fs = $null
         try {
-            $fs = New-Object IO.FileStream($src.Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
-            if ($fs.Length -lt $src.Offset) { $src.Offset = [int64]0; $src.Tail = '' }
-            if ($fs.Length -le $src.Offset) { continue }
-            [void]$fs.Seek($src.Offset, [IO.SeekOrigin]::Begin)
-            $len = [int][Math]::Min(65536, $fs.Length - $src.Offset)
-            $buf = New-Object byte[] $len
-            $got = $fs.Read($buf, 0, $len)
-            $src.Offset += $got
-            if ($got -le 0) { continue }
-            $chunk = $src.Tail + [Text.Encoding]::UTF8.GetString($buf, 0, $got)
+            # In the player's folder, and this window runs as administrator: never through a link (common.ps1)
+            $at = [long]$src.Offset
+            $buf = Read-UserFile $src.Path ([ref]$at)
+            if ($null -eq $buf) { continue }
+            if ($at -lt [long]$src.Offset + $buf.Length) { $src.Tail = '' }   # a new, shorter file: read from its start
+            $src.Offset = $at
+            if ($buf.Length -eq 0) { continue }
+            $chunk = $src.Tail + [Text.Encoding]::UTF8.GetString($buf)
             $parts = $chunk -split "`r?`n"
             if ($chunk -match "`n$") {
                 $src.Tail = ''
@@ -3299,9 +3180,7 @@ function Read-CompanionLogs {
                     Add-ConsoleLine "[$($src.Tag)] $clean" $true
                 }
             }
-        } catch { } finally {
-            if ($fs) { $fs.Dispose() }
-        }
+        } catch { }
     }
 }
 
@@ -3380,7 +3259,13 @@ function Show-InstallDone {
     Set-ProgressBar 100 'done'
     (Find-El 'HeroTitle').Text = if ($script:isUpdate) { 'Koaxia TTS is up to date' } else { 'Koaxia TTS is installed' }
     (Find-El 'BarLabel').Text = 'Done: all 7 steps passed'
-    (Find-El 'StepSub').Text = "Restart WoW, type /sp, and pick '$($script:finalVoice)'. Open Koaxia TTS any time from the tray."
+    # What install.ps1 said about the voice engines the player added by hand, and about a backup voice that is gone
+    # (the log is folded)
+    $notes = @(foreach ($start in 'Your voice engines', 'Backup voice') {
+        $said = "$(@($script:logLines | Where-Object { $_ -match "^\s*${start}: " }) | Select-Object -Last 1)".Trim()
+        if ($said) { " $said." }
+    })
+    (Find-El 'StepSub').Text = "Restart WoW, type /sp, and pick '$($script:finalVoice)'. Open Koaxia TTS any time from the tray." + ($notes -join '')
     (Find-El 'StepSub').Foreground = Brush '#C9CCF2'
     (Find-El 'FailedDock').Visibility = 'Collapsed'
     (Find-El 'DoneDock').Visibility   = 'Visible'
@@ -3423,11 +3308,7 @@ function Open-LiveLogFile {
 (Find-El 'CopyLogBtn').Add_Click({ Copy-ConsoleToClipboard })
 (Find-El 'FailCopyLogBtn').Add_Click({ Copy-ConsoleToClipboard })
 (Find-El 'OpenLogBtn').Add_Click({ Open-LiveLogFile })
-(Find-El 'FailOpenLogsBtn').Add_Click({
-    $dir = Join-Path $env:LOCALAPPDATA 'KafkaTTS'
-    if (Test-SafeUserPath $dir) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
-    Open-AsUser $dir
-})
+(Find-El 'FailOpenLogsBtn').Add_Click({ Open-AsUser (Split-Path $script:logFile) })
 (Find-El 'RetryInstallBtn').Add_Click({
     (Find-El 'ProgressPanel').Visibility = 'Collapsed'
     (Find-El 'SetupPanel').Visibility = 'Visible'
@@ -3489,14 +3370,13 @@ $pollTimer.Add_Tick({
     Flush-ConsoleBox
     Set-StepUi 1 $script:stepLabels[1]
 
-    $logRoot = Join-Path $env:LOCALAPPDATA 'KafkaTTS'
+    # cmd writes the log as administrator all through the install: in C:\ProgramData\KafkaTTS, where only
+    # administrators may change a file and everyone can read it, or else in this run's own folder
+    $logRoot = Join-Path $env:ProgramData 'KafkaTTS'
+    if (-not (Get-AdminDataFolder $logRoot) -or -not (Remove-UserFile (Join-Path $logRoot 'install-live.log'))) { $logRoot = $env:TEMP }
     $script:logFile = Join-Path $logRoot 'install-live.log'
     $script:logOffset = [int64]0
-    # This window runs as administrator, and the folder is the player's: never written through a link (common.ps1)
-    if (-not (Write-UserFile $script:logFile '')) {
-        [Windows.MessageBox]::Show("$logRoot is a link to another folder. Remove the link (or the folder) and run Install Kafka again.", 'Koaxia TTS by TJX') | Out-Null
-        return
-    }
+    [IO.File]::WriteAllText($script:logFile, '')
     Init-CompanionLogs
 
     $instScript = Join-Path $PSScriptRoot 'install.ps1'
@@ -3512,7 +3392,7 @@ $pollTimer.Add_Tick({
     # such as  x" & calc & "  is text, never a command run as administrator.
     $psi = New-InstallerStartInfo -PsExe $psExe -Script $instScript -InstallDir $script:finalDir -VoiceName $script:finalVoice `
         -PlayerName $chosenName -Switches $switches -LogFile $script:logFile
-    $psi.WorkingDirectory = $PSScriptRoot
+    $psi.WorkingDirectory = [Environment]::SystemDirectory
 
     $p = New-Object System.Diagnostics.Process
     $p.StartInfo = $psi
@@ -3530,16 +3410,15 @@ $pollTimer.Add_Tick({
     # The installed Koaxia TTS.exe, opened as the signed-in user (this window runs as administrator): common.ps1
     Start-VoiceStudio $script:finalDir
 })
-(Find-El 'DoneTestBtn').Add_Click({
-    $cmd = Join-Path $script:finalDir 'Test Kafka Voice.cmd'
-    if (Test-Path -LiteralPath $cmd) { Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', "`"$cmd`"" -WorkingDirectory $script:finalDir }
-})
-(Find-El 'DoneSimBtn').Add_Click({
-    $sim = Join-Path $script:finalDir 'simulate-wow.ps1'
-    if (Test-Path -LiteralPath $sim) {
-        Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoExit', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$sim`""
+# Both open as the player, without administrator rights (this window has them)
+$startForPlayer = {
+    param([string]$Script, [string]$Rest, [bool]$StaysOpen)
+    if (-not (Start-KitWindow (Get-PlayingUser) $script:finalDir $Script $script:finalVoice $Rest -StaysOpen:$StaysOpen)) {
+        [Windows.MessageBox]::Show('It did not start. Use the Test Kafka Voice icon on the desktop.', 'Koaxia TTS by TJX') | Out-Null
     }
-})
+}
+(Find-El 'DoneTestBtn').Add_Click({ & $startForPlayer 'test-voice.ps1' '-StartServer -Interactive' $false })
+(Find-El 'DoneSimBtn').Add_Click({ & $startForPlayer 'simulate-wow.ps1' '' $true })
 
 $window.Add_Closing({
     param($sender, $e)
@@ -3659,7 +3538,9 @@ if ($env:KAFKA_UI_SHOT) {
 [void]$window.ShowDialog()
 if (-not $PreviewOnly -and -not $script:installSucceeded) {
     if (-not $script:installStarted) {
+        # get-kafka.ps1 reads either: the note (kits up to 0.13.4 only wrote that), or the exit code of the exe's installer
         try { [void](Write-UserFile (Join-Path (Join-Path $env:LOCALAPPDATA 'KafkaTTS') 'installer-status.txt') 'cancelled') } catch { }
+        exit 3
     }
     exit 1
 }
@@ -3667,4 +3548,6 @@ if (-not $PreviewOnly -and -not $script:installSucceeded) {
 } catch {
     Write-FatalInstallerError "$($_.Exception.Message)`n$($_.ScriptStackTrace)"
     exit 1
+} finally {
+    if (Get-Command Remove-InstallerTemp -ErrorAction SilentlyContinue) { Remove-InstallerTemp }
 }
