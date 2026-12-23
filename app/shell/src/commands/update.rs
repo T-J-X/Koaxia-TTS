@@ -41,6 +41,8 @@ pub struct UpdateInfo {
     check_every_ms: u64,
     /// The update that runs now without a window of its own: a page made again shows it at once.
     updating: Option<Started>,
+    /// Why the last one stopped, when it did while no page was there to say so.
+    stopped: Option<String>,
 }
 
 /// An update that has started.
@@ -59,11 +61,14 @@ struct Updater {
     /// Why the last one stopped. The updater writes that too, but not when it never started (No in the Windows
     /// prompt) or was ended.
     stopped: Option<kit_progress::KitProgress>,
+    /// A page has read that.
+    told: bool,
 }
 
 static UPDATER: Mutex<Updater> = Mutex::new(Updater {
     running: None,
     stopped: None,
+    told: false,
 });
 
 fn now_ms() -> u64 {
@@ -73,12 +78,16 @@ fn now_ms() -> u64 {
 }
 
 fn info(channel: Channel) -> UpdateInfo {
+    let mut updater = lock(&UPDATER);
+    let stopped = (!updater.told).then(|| updater.stopped.clone()).flatten();
+    updater.told = true;
     UpdateInfo {
         channel,
         checking: update::checking_banner(channel),
         tooltip: update::idle_tooltip(channel),
         check_every_ms: update::CHECK_EVERY.as_millis() as u64,
-        updating: lock(&UPDATER).running,
+        updating: updater.running,
+        stopped: stopped.map(|s| s.error.unwrap_or_default()),
     }
 }
 
@@ -178,6 +187,7 @@ fn download_update() -> Result<Started, String> {
                 if let Err(e) = result {
                     host::log(&format!("download update stopped: {e}"));
                     updater.stopped = Some(kit_progress::KitProgress::stopped(&e.to_string(), now_ms()));
+                    updater.told = false;
                 }
             });
             return Ok(started);
@@ -204,7 +214,11 @@ fn update_progress() -> Option<kit_progress::KitProgress> {
         std::env::var_os("KAFKA_KIT_DIR").as_deref(),
         std::env::var_os("LOCALAPPDATA").as_deref(),
     );
-    let stopped = lock(&UPDATER).stopped.clone();
+    let stopped = {
+        let mut updater = lock(&UPDATER);
+        updater.told |= updater.stopped.is_some();
+        updater.stopped.clone()
+    };
     kit_progress::newest(
         [script, sys::updater_progress_file()]
             .into_iter()

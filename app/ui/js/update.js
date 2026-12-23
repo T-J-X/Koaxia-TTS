@@ -24,6 +24,7 @@ let running = null;      // the check under way (a promise)
 let manualAgain = false; // a check by hand asked for while one on its own ran
 let lastCheck = 0;
 let downloading = false; // Download update was started: its button rests until it stopped, or a check by hand says again
+let unread = false;      // the banner says why an update stopped: a check on its own does not take that away
 let ownWindow = true;    // it runs in a window of its own (get-kafka.ps1), which says how it goes; else only the banner does
 let timer = 0;
 let awake = document.visibilityState === 'visible';
@@ -73,7 +74,7 @@ function apply(view, manual) {
     $('update-ready-dot').hidden = !available;
     $('btn-update').title = view.tooltip;
   }
-  if (downloading && !manual) return;
+  if ((downloading || unread) && !manual) return;
   if (view.banner) {
     showBanner(view.banner);
     // A banner from a new check offers Download again (an update that failed can be started once more).
@@ -103,6 +104,7 @@ export function check(manual = false) {
     return Promise.resolve();
   }
   if (manual) {
+    unread = false;
     dismissed = null;
     if (checking) showBanner(checking);
   }
@@ -186,6 +188,7 @@ function showProgress(p) {
  * when it started. */
 function follow(run) {
   ownWindow = !run || run.window !== false;
+  unread = false;
   setDownloading(true);
   showBanner(ownWindow ? {
     // Still the ready banner (green, as in the WPF app), saying what happens now; a check by hand brings Download back
@@ -215,10 +218,16 @@ function stopProgress() {
 
 /** The update is not going on: Download is offered again. */
 function endUpdate(title, desc) {
+  unread = true;
   setDownloading(false);
   stopProgress();
   $('update-progress').hidden = true;
   showBanner({ state: 'failed', retry: true, title, desc });
+}
+
+/** The exe's own update stopped: why is only said here. */
+function stopped(why) {
+  endUpdate('Update stopped', sentence(why) || 'It did not say why. Press Download update to try again.');
 }
 
 /** The host's words as a sentence of the banner. */
@@ -240,7 +249,7 @@ function endedInItsWindow(p) {
 /** What the exe's own update has come to; true when there is nothing more to follow. */
 function endedHere(p) {
   if (p.failed || (p.closed && !p.done)) {
-    endUpdate('Update stopped', sentence(p.error) || 'It did not say why. Press Download update to try again.');
+    stopped(p.error);
     return true;
   }
   const now = p.done ? 'installer' : 'download';
@@ -313,6 +322,7 @@ function wire() {
 
   $('update-dismiss').addEventListener('click', () => {
     dismissed = available;
+    unread = false;
     hideBanner();
     $('btn-update').focus();
   });
@@ -333,6 +343,7 @@ async function start() {
     const info = await call('update_info');
     showChannel(info);
     if (info.updating && !downloading) follow(info.updating);
+    else if (info.stopped) stopped(info.stopped);
   } catch (err) {
     console.warn('update_info', err);
   }

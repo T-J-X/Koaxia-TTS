@@ -417,6 +417,12 @@ async function main() {
       document.getElementById('update-title').textContent === 'Updating');
     b = await banner();
     if (b.offered || b.state !== 'ready') problems.push(`[${label}] a running update on a page made again: ${JSON.stringify(b)}`);
+    // It stopped while there was no page to say so
+    await page.goto(`${ORIGIN}/index.html?state=ready&tab=voice&shot=1&update=ready&engine=rust&stopped=1`, { waitUntil: 'load' });
+    await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
+    await until('a page made again does not say why the update stopped', () => document.getElementById('update-title').textContent === 'Update stopped' &&
+      /could not reach GitHub/i.test(document.getElementById('update-desc').textContent));
+    if (!(await banner()).offered) problems.push(`[${label}] a page made again after a stop does not offer Download`);
   }
 
   // The rounded shell at 2x: its four corners over a dark and a light desktop, and checks on the alpha.

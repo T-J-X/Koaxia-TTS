@@ -60,7 +60,7 @@ const BRIDGE = {
 let updateChannel = 'alpha';
 let downloadStarted = 0;   // when the preview's Download update was pressed (update_progress)
 // index.html?engine=rust: the update runs in the exe (InstallerEngine rust), without a window of its own;
-// ?updating=1: it runs already when the page is made
+// ?updating=1: it runs already when the page is made; ?stopped=1: it stopped while there was no page
 const rustUpdate = params.get('engine') === 'rust';
 function updateInfo() {
   const title = updateChannel === 'stable' ? 'Stable' : 'Alpha';
@@ -70,6 +70,7 @@ function updateInfo() {
     tooltip: `Check for updates (${updateChannel} channel)`,
     check_every_ms: 30 * 60 * 1000,
     updating: params.get('updating') === '1' ? { window: false, since_ms: Date.now() - 60000 } : null,
+    stopped: params.get('stopped') === '1' ? 'could not reach GitHub: check the internet connection and try again' : null,
   };
 }
 
