@@ -180,13 +180,20 @@ pub fn shortcut_folders(user: &str) -> Vec<PathBuf> {
     out
 }
 
-/// `Remove-KitShortcuts`: every shortcut any kit made, by name, then the kit's Start menu folders (new and old)
-/// when nothing else is in them. Returns how many went.
-pub fn remove_kit_shortcuts(user: &str) -> usize {
+/// `Remove-KitShortcuts`: every shortcut any kit made, by name, but `keep` (the app's new Start menu entry), then the
+/// kit's Start menu folders (new and old) when nothing else is in them. Returns how many went.
+pub fn remove_kit_shortcuts(user: &str, keep: Option<&Path>) -> usize {
+    let keep = keep.map(|k| k.display().to_string());
     let mut removed = 0;
     for f in shortcut_folders(user) {
         for name in KIT_SHORTCUTS {
             let lnk = f.join(name);
+            if keep
+                .as_deref()
+                .is_some_and(|k| folder::same_dir(k, &lnk.display().to_string()))
+            {
+                continue;
+            }
             match sys::remove_user_file(&lnk) {
                 Ok(true) => removed += 1,
                 Ok(false) => {}
@@ -381,7 +388,10 @@ pub fn folder_facts(full: &str) -> FolderFacts {
     let mut f = FolderFacts {
         link_on_way: !sys::no_link_on_way(p),
         in_program_files: in_pf,
-        registered: registered_dir().is_some_and(|r| folder::same_dir(&r, full)),
+        known: registered_dir()
+            .into_iter()
+            .chain([folder::resolve_install_dir(None, None, &sys::program_files())])
+            .any(|d| folder::same_dir(&d, full)),
         remote: sys::is_remote(full),
         open_parent: sys::open_parent(full),
         drive_format: sys::drive_format(full),
@@ -472,22 +482,27 @@ pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::
             sys::remove_tree(&sub)?;
         }
     }
-    // What is in it already: owned by administrators, then the folder's permissions (/L: a link is changed, not
-    // followed). Only then are links looked for: nobody else can make one any more.
+    // A link in it goes as a link: before icacls, which could follow one and change what it points at, and again after,
+    // when nobody else can make one any more
+    let unlink = || {
+        for link in sys::links_inside(p, &[]) {
+            let l = Path::new(&link);
+            if sys::is_link(l) {
+                console::warn(&format!(
+                    "removing {link}: a link made while anyone could change the folder"
+                ));
+                let _ = sys::remove_tree(l);
+            }
+        }
+    };
+    unlink();
+    // What is in it already: owned by administrators, then the folder's permissions
     let icacls = sys::system32("icacls.exe");
     let _ = python::capture(&icacls, &[full, "/setowner", "*S-1-5-32-544", "/T", "/C", "/L", "/Q"]);
     if std::fs::read_dir(p).is_ok_and(|mut d| d.next().is_some()) {
         let _ = python::capture(&icacls, &[&format!(r"{full}\*"), "/reset", "/T", "/C", "/L", "/Q"]);
     }
-    for link in sys::links_inside(p, &[]) {
-        console::warn(&format!(
-            "removing {link}: a link made while anyone could change the folder"
-        ));
-        let l = Path::new(&link);
-        if std::fs::remove_dir(l).is_err() {
-            let _ = std::fs::remove_file(l);
-        }
-    }
+    unlink();
     remove_open_code(p)?;
     turn_off_engines(p)?; // last, when nobody else can turn one on again
     sys::delete_value(sys::HKLM, SETTINGS_KEY, &locking(full))?;
@@ -786,7 +801,9 @@ fn same_drive(a: &Path, b: &Path) -> bool {
 /// Whether only administrators could have changed an earlier kit's folder: then its code moves too, and what is in it
 /// cannot be swapped while it moves.
 pub fn trusted_folder(full: &str) -> bool {
-    !lock_unfinished(full) && sys::only_admins_change(Path::new(full)) && sys::open_parent(full).is_none()
+    !lock_unfinished(full)
+        && sys::only_admins_change(Path::new(full))
+        && (in_program_files(full) || sys::open_parent(full).is_none())
 }
 
 /// The Koaxia rename's migration (`Move-EarlierKitFolder`): an earlier install folder (the registered one, or
@@ -1016,7 +1033,7 @@ pub fn remove_earlier_kits(
     let app_was_open = procs::stop_app();
     stop_all()?;
     let task_dirs = take_over(install_dir, earlier)?;
-    clean(install_dir, user, earlier, &task_dirs, pins)?;
+    clean(install_dir, user, earlier, &task_dirs, pins, None)?;
     Ok(app_was_open)
 }
 
@@ -1056,8 +1073,9 @@ pub fn clean(
     earlier: &[String],
     task_dirs: &[String],
     pins: &[(&str, &str)],
+    entry: Option<&Path>,
 ) -> io::Result<()> {
-    let shortcuts = remove_kit_shortcuts(user);
+    let shortcuts = remove_kit_shortcuts(user, entry);
     if shortcuts > 0 {
         console::line(&format!("removed {shortcuts} shortcut(s) of earlier kits"));
     }

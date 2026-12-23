@@ -208,6 +208,13 @@ fn put_back(o: &InstallOptions, course: &Course) {
     }
 }
 
+/// The app has its Start menu entry again long before the install ends, and the player may have opened it: it is closed, its
+/// server too, and opened again at the end.
+fn close_again(course: &mut Course) -> R<()> {
+    course.app_was_open |= procs::stop_app();
+    e(steps::stop_all())
+}
+
 /// What the checks before any change have settled.
 struct Plan {
     kit: PathBuf,
@@ -523,12 +530,26 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     let task_dirs = e(steps::take_over(install_dir, earlier))?;
     // Locked, and held where it is until the install ends, before anything in it is deleted
     let (protected, _pin) = e(steps::protect_install_folder(install_dir))?;
-    if protected == steps::Protected::Changed {
-        e(steps::install_app_exe(kit, &dir))?; // its own went with the code anyone could change: an app to open after a stop
-    }
     // From here on no kit is installed: a stop leaves this, and the app offers the update again
     e(std::fs::write(dir.join("kit-version.txt"), format!("{UNFINISHED}\r\n")))?;
-    e(steps::clean(install_dir, user, earlier, &task_dirs, &pins))?;
+    // The app first, in the Start menu and in the tray at logon: whatever stops the rest (an error, this window closed,
+    // the power gone), there is one to open. The old entries go only then
+    let app_exe = e(steps::install_app_exe(kit, &dir))?;
+    let mut entry = None;
+    if let Some(exe) = &app_exe {
+        entry = steps::new_app_shortcut(&dir, exe).ok();
+        if !o.no_task {
+            let _ = steps::register_tray_task(user, exe);
+        }
+    }
+    e(steps::clean(
+        install_dir,
+        user,
+        earlier,
+        &task_dirs,
+        &pins,
+        entry.as_deref(),
+    ))?;
     // A checkpoint or reference clip given inside a folder that just moved is followed to where it is now
     let follow = |p: &str| -> String {
         if Path::new(p).exists() {
@@ -582,7 +603,6 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         Lexicon::Copy => e(sys::copy_file(&kit_lexicon, &lexicon))?,
     }
     e(sys::copy_file(&kit_lexicon, &lexicon_default))?;
-    let app_exe = e(steps::install_app_exe(kit, &dir))?;
     for f in KIT_TOOL_FILES {
         let from = kit.join("install").join(f);
         if from.is_file() {
@@ -639,6 +659,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     if let Some(exe) = &app_exe {
         to_sign.push(exe.clone());
     }
+    close_again(course)?; // (a program that runs cannot be signed)
     let sign_refs: Vec<&Path> = to_sign.iter().map(PathBuf::as_path).collect();
     let thumbprint = e(sign::sign_and_trust(&sign_refs))?;
     sys::replace_file(&dll_new, &dll_target).map_err(|err| {
@@ -650,15 +671,6 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         "signed kafka_sapi.dll and {} more files (the app and the scripts), and trusted the signature on this PC only (certificate {thumbprint}, private key deleted)",
         to_sign.len() - 1
     ));
-
-    // From here on there is an app to open, whatever becomes of the rest (the window closed, the power gone): made again
-    // below, once the voice is there
-    if let Some(exe) = &app_exe {
-        let _ = steps::new_app_shortcut(&dir, exe);
-        if !o.no_task {
-            let _ = steps::register_tray_task(user, exe);
-        }
-    }
 
     // ---- 3. Python, PyTorch and qwen-tts --------------------------------------------------------------
     let venv = dir.join("venv");
@@ -694,6 +706,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             },
         );
         restart_needed = python::install_vc_runtime(kit);
+        close_again(course)?; // its server runs from the Python that goes now
         let mut py: Option<PathBuf> = o.python.clone().map(PathBuf::from);
         if py.is_none() && kit_python.is_file() {
             let private = dir.join("python");
@@ -874,6 +887,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     }
 
     // ---- 4. The server's scheduled task ---------------------------------------------------------------
+    close_again(course)?; // a server started since would be one in an environment that was not whole
     let server_dir = dir.join("server");
     let spec = ServerSpec {
         server_py: server_dir.join("kafka_server.py").display().to_string(),
@@ -1244,10 +1258,22 @@ fn check_install_dir(install_dir: &str, kit: &str, earlier: &[String]) -> R<()> 
         return Err(format!("The install folder {install_dir} {problem}"));
     }
     let facts = steps::folder_facts(install_dir);
-    if let Some(parent) = facts.open_parent.filter(|_| facts.registered) {
+    if let Some(parent) = facts.open_parent {
+        let better = if facts.in_program_files {
+            "someone changed its owner or its permissions"
+        } else {
+            "Program Files is a safer place (uninstall, then install again, to move there)"
+        };
         console::warn(&format!(
-            "any program you run could rename {parent}, and so change what WoW loads from {install_dir}: Program Files is a safer place (uninstall, then install again, to move there)"
+            "any program you run could rename {parent}, and so change what WoW loads from {install_dir}: {better}"
         ));
+    }
+    // It is held where it is while the installer works in it (steps::protect_install_folder): tried now, while a disk that
+    // does not know how can still be said
+    if facts.exists {
+        sys::pin_dir(Path::new(install_dir)).map_err(|why| {
+            format!("the install folder {install_dir} cannot be held in place while the installer works in it ({why}): uninstall, then install again, to move to Program Files")
+        })?;
     }
     if folder::is_within(kit, install_dir) || folder::is_within(install_dir, kit) {
         return Err(format!(
@@ -1683,7 +1709,7 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
     steps::remove_kit_tasks("");
     procs::stop_server();
     steps::clear_quit_flag_and_tries(&user);
-    steps::remove_kit_shortcuts(&user);
+    steps::remove_kit_shortcuts(&user, None);
     if let Ok(d) = steps::start_menu_dir() {
         let _ = sys::remove_tree(&d);
         if let Some(parent) = d.parent() {
@@ -1791,19 +1817,25 @@ fn remove_install(d: &str, all: bool, registered: bool) -> bool {
 /// How the name starts that this program's own exe gets when it has to go while it runs.
 pub const ASIDE: &str = "removed-";
 
-/// Takes this program's own exe out of its folder: a running exe cannot be deleted, but it can be renamed on its disk. It
-/// goes to the installer's own folder (or stays beside itself, when that is on another disk) under a name nothing else
-/// has, and Windows deletes that at its next start. By its own name, a kit installed before that start would lose its
-/// new exe with it.
+/// Takes this program's own exe out of its folder, so that the folder can go: a running exe cannot be deleted, but it can be
+/// renamed on its disk. It goes to the installer's own data folder, or from another disk beside the folder it was in, under
+/// a name nothing else has, and Windows deletes that at its next start. By its own name, a kit installed before that start
+/// would lose its new exe with it.
 pub fn set_aside(exe: &Path) -> bool {
     use windows::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW};
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     let name = format!("{ASIDE}{}-{stamp}.exe", std::process::id());
-    let ours = Some(python::kit_data()).filter(|d| sys::admin_data_folder(d));
-    for dir in ours.iter().map(PathBuf::as_path).chain(exe.parent()) {
-        let aside = dir.join(&name);
+    let ours = Some(python::kit_data())
+        .filter(|d| sys::admin_data_folder(d))
+        .map(|d| d.join(&name));
+    let folder = exe.parent();
+    let beside = folder
+        .and_then(Path::parent)
+        .map(|d| d.join(format!("{INSTALL_DIR_NAME} {name}")));
+    let there = folder.map(|d| d.join(&name));
+    for aside in [ours, beside, there].into_iter().flatten() {
         if std::fs::rename(exe, &aside).is_ok() {
             // SAFETY: the string outlives the call.
             unsafe {

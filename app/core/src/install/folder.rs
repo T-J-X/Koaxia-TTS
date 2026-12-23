@@ -124,9 +124,9 @@ pub struct FolderFacts {
     /// The folder or a folder on the way to it is a junction or link (or could not be read).
     pub link_on_way: bool,
     pub in_program_files: bool,
-    /// It is the folder an earlier kit installed into (HKLM `InstallDir`, which only an administrator writes), not one
-    /// named on the command line.
-    pub registered: bool,
+    /// It is the folder an earlier kit installed into (HKLM `InstallDir`, which only an administrator writes) or the usual
+    /// one, not one that is only named on the command line.
+    pub known: bool,
     /// On another computer, which says itself who owns what.
     pub remote: bool,
     /// `NTFS`, `ReFS`, `FAT32`, `exFAT`... (empty when unknown).
@@ -159,10 +159,11 @@ pub fn registered_here(registered: Option<&str>, disk_there: impl Fn(&str) -> bo
 
 /// `Get-InstallFolderProblem`: why the installer must not install into `full` ('' when it may), from its facts.
 ///
-/// The folder an earlier kit registered is taken where it is, as install.ps1 takes it: with a folder above it that the
-/// player could rename, or made by the player's own account. The installer holds it in place while it works in it,
-/// gives it Program Files' permissions first, and keeps no code it finds there (`steps::protect_install_folder`). One
-/// that is only named on the command line gets none of that: any program can start the installer with it.
+/// The folder an earlier kit registered, and the usual one, are taken where they are, as install.ps1 takes them: with a
+/// folder above that the player could rename (also `C:\Program Files` itself, once they made it theirs), or made by the
+/// player's own account. The installer holds it in place while it works in it, gives it Program Files' permissions first,
+/// and keeps no code it finds there (`steps::protect_install_folder`). One that is only named on the command line gets none
+/// of that: any program can start the installer with it.
 pub fn install_folder_problem(full: &str, f: &FolderFacts) -> Option<String> {
     let full = trim_dir(full);
     if is_drive_root(&full) {
@@ -175,7 +176,7 @@ pub fn install_folder_problem(full: &str, f: &FolderFacts) -> Option<String> {
     }
     // The deferred item of PR #57: a folder above it that its user could rename would let them put a link in its
     // place after these checks.
-    if let Some(parent) = f.open_parent.as_ref().filter(|_| !f.registered) {
+    if let Some(parent) = f.open_parent.as_ref().filter(|_| !f.known) {
         return Some(format!(
             "is inside {parent}, which a user who is not an administrator can rename or replace: choose a folder in Program Files or one at a drive's root"
         ));
@@ -183,7 +184,7 @@ pub fn install_folder_problem(full: &str, f: &FolderFacts) -> Option<String> {
     if f.in_program_files {
         return None;
     }
-    if f.remote && !f.registered {
+    if f.remote && !f.known {
         return Some("is on another computer: choose a folder on this PC".into());
     }
     if !f.drive_format.is_empty() && !matches!(f.drive_format.as_str(), "NTFS" | "ReFS") {
@@ -198,10 +199,11 @@ pub fn install_folder_problem(full: &str, f: &FolderFacts) -> Option<String> {
     if !f.exists {
         return None;
     }
-    if !f.admin_owned && !(f.registered && f.kit_marks) {
+    if !f.admin_owned && !(f.known && f.kit_marks) {
         return Some("was made by another account, which could change what runs from it: choose a new folder (Program Files is best)".into());
     }
-    if !f.kit_marks && f.has_entries {
+    // (nobody else could have put anything into a locked one: an uninstall left it, with a file that was in use)
+    if !f.kit_marks && f.has_entries && !(f.known && f.admin_only_acl) {
         return Some(format!(
             r"has other things in it: choose a new or empty folder (for example {full}\{INSTALL_DIR_NAME})"
         ));
@@ -623,7 +625,7 @@ mod tests {
     fn the_registered_install_folder_is_kept_where_the_player_put_it() {
         let games = FolderFacts {
             drive_format: "NTFS".into(),
-            registered: true,
+            known: true,
             exists: true,
             kit_marks: true,
             has_entries: true,
@@ -652,7 +654,7 @@ mod tests {
         // The same folder, only named on a command line: any program can start the installer with one
         for f in [&games, &theirs, &gone] {
             let given = FolderFacts {
-                registered: false,
+                known: false,
                 ..f.clone()
             };
             assert!(problem(&given).unwrap().contains("rename or replace"));
@@ -663,6 +665,26 @@ mod tests {
             ..theirs.clone()
         };
         assert!(problem(&other).unwrap().contains("another account"));
+        let full = FolderFacts {
+            admin_owned: true,
+            ..other.clone()
+        };
+        assert!(problem(&full).unwrap().contains("other things"));
+        // Locked: what an uninstall could not take away is no stranger's
+        let left = FolderFacts {
+            admin_only_acl: true,
+            ..full.clone()
+        };
+        assert_eq!(problem(&left), None);
+        assert!(
+            problem(&FolderFacts {
+                known: false,
+                open_parent: None,
+                ..left
+            })
+            .unwrap()
+            .contains("other things")
+        );
         let links = FolderFacts {
             links_inside: vec![r"D:\Games\Koaxia TTS\models".into()],
             ..theirs.clone()
@@ -685,11 +707,16 @@ mod tests {
         };
         let problem = |f: &FolderFacts| install_folder_problem(r"C:\Program Files (x86)\Game\K", f);
         assert!(problem(&game).unwrap().contains("rename or replace"));
-        let registered = FolderFacts {
-            registered: true,
-            ..game
-        };
+        let registered = FolderFacts { known: true, ..game };
         assert_eq!(problem(&registered), None);
+        // The usual folder, when the player has made Program Files itself theirs: there is no better place
+        let theirs = FolderFacts {
+            in_program_files: true,
+            known: true,
+            open_parent: Some(r"C:\Program Files".into()),
+            ..Default::default()
+        };
+        assert_eq!(install_folder_problem(r"C:\Program Files\Koaxia TTS", &theirs), None);
         // Right in Program Files, where only an administrator makes one: whoever owns it now, it is locked first
         let odd = FolderFacts {
             in_program_files: true,

@@ -133,7 +133,7 @@ fn one(step: &str, a: &[String]) -> Result<String, String> {
             steps::clear_quit_flag_and_tries(need(a, "--user")?);
             Ok("ok".into())
         }
-        "remove-kit-shortcuts" => Ok(steps::remove_kit_shortcuts(need(a, "--user")?).to_string()),
+        "remove-kit-shortcuts" => Ok(steps::remove_kit_shortcuts(need(a, "--user")?, None).to_string()),
         "remove-kit-tasks" => Ok(steps::remove_kit_tasks("").join(";")),
         "task-xml" => Ok(com::task_xml(need(a, "--name")?)
             .unwrap_or_default()

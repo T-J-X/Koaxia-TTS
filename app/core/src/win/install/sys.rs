@@ -911,7 +911,10 @@ pub fn program_files() -> String {
 }
 
 pub fn program_data() -> String {
-    known_folder(&windows::Win32::UI::Shell::FOLDERID_ProgramData).unwrap_or_else(|_| r"C:\ProgramData".into())
+    // Where it is, past a junction of the PC's owner (moved to another disk): a link below it is still nobody's to trust
+    real_path(
+        &known_folder(&windows::Win32::UI::Shell::FOLDERID_ProgramData).unwrap_or_else(|_| r"C:\ProgramData".into()),
+    )
 }
 
 pub fn windows_dir() -> String {
