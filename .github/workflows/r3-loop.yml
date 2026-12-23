@@ -39,7 +39,7 @@ jobs:
         run: cargo build --release --locked
       - name: Unit tests of the Windows side
         working-directory: app
-        run: cargo test -p kafka_app_core --locked --lib win::
+        run: "cargo test -p kafka_app_core --locked --lib win::"
       - shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
