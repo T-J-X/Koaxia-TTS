@@ -10,7 +10,7 @@ use ort::value::{DynValue, Tensor};
 
 use crate::config::SovitsConfig;
 use crate::sampler::{Sampler, Sampling};
-use crate::{Device, Error, Result};
+use crate::{Device, Error, Result, Stop};
 
 /// The most tokens upstream makes for one line (`range(1500)`): a minute of speech.
 const MAX_STEPS: usize = 1500;
@@ -23,8 +23,8 @@ pub struct Generated {
     pub tokens: Vec<i64>,
     /// The first call, over the clip's and the line's phonemes and the clip's tokens.
     pub prefill: Duration,
-    /// Every call after it, one a token.
-    pub decode: Duration,
+    /// Every token after it, one call each.
+    pub steps: Vec<Duration>,
 }
 
 pub struct Gpt {
@@ -89,7 +89,7 @@ impl Gpt {
         let here = match self.device {
             Device::Cpu => cpu.clone(),
             Device::Cuda => MemoryInfo::new(AllocationDevice::CUDA, 0, AllocatorType::Device, MemoryType::Default)?,
-            Device::DirectMl => MemoryInfo::new(
+            Device::DirectMl | Device::DirectMlSoftware => MemoryInfo::new(
                 AllocationDevice::DIRECTML,
                 0,
                 AllocatorType::Device,
@@ -123,11 +123,19 @@ impl Gpt {
     }
 
     /// The semantic tokens of a line: `phones` are the clip's transcript's then the line's, `prompt` the
-    /// clip's own tokens.
-    pub fn generate(&mut self, phones: &[i64], prompt: &[i64], sampling: &Sampling, seed: u64) -> Result<Generated> {
+    /// clip's own tokens. `stop` is asked before every call.
+    pub fn generate(
+        &mut self,
+        phones: &[i64],
+        prompt: &[i64],
+        sampling: &Sampling,
+        seed: u64,
+        stop: &Stop,
+    ) -> Result<Generated> {
         if phones.is_empty() || prompt.is_empty() {
             return Err(Error::Format("a line needs phonemes and a voice's prompt".into()));
         }
+        stop.check()?;
         let eos = self.vocab - 1;
         let mut sampler = Sampler::new(seed, self.vocab);
         let mut tokens = prompt.to_vec();
@@ -139,9 +147,10 @@ impl Gpt {
         let (mut logits, mut cache) = self.call(phones, prompt, 0, &empty)?;
         let prefill = t.elapsed();
 
-        let t = Instant::now();
+        let mut steps = Vec::new();
         let mut step = 0;
         loop {
+            let t = Instant::now();
             // The end token is the last of the vocabulary: out of reach for the first steps.
             let live = if step < MIN_STEPS { eos } else { self.vocab };
             let logits_now = &mut logits[..live];
@@ -157,17 +166,15 @@ impl Gpt {
                 tokens.remove(prompt.len());
                 break;
             }
+            stop.check()?;
             step += 1;
             (logits, cache) = self.call(&[], &tokens[tokens.len() - 1..], tokens.len() - 1, &cache)?;
+            steps.push(t.elapsed());
         }
         let tokens = tokens.split_off(prompt.len());
         if tokens.is_empty() {
             return Err(Error::Runtime("the model said nothing for this line".into()));
         }
-        Ok(Generated {
-            tokens,
-            prefill,
-            decode: t.elapsed(),
-        })
+        Ok(Generated { tokens, prefill, steps })
     }
 }

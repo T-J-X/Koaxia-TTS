@@ -18,7 +18,7 @@ use crate::gpt::{Generated, Gpt};
 use crate::sampler::Sampling;
 use crate::text::{FrontEnd, Phones, Split, fragments, with_stop};
 use crate::voice::Voice;
-use crate::{Device, EngineOptions, Error, Result};
+use crate::{Device, EngineOptions, Error, Result, Stop};
 
 /// How a line is said. The defaults are the recipe's (`docs/SOVITS_V2PRO.md`): top_k 15, top_p 0.85,
 /// temperature 0.85, repetition penalty 1.35, speed 0.95, split at full stops ("cut4"), 0.3 s after each
@@ -57,7 +57,8 @@ pub struct Fragment {
     pub tokens: Vec<i64>,
     pub text_time: Duration,
     pub prefill_time: Duration,
-    pub decode_time: Duration,
+    /// Every token after the first, one each.
+    pub step_times: Vec<Duration>,
     pub vits_time: Duration,
 }
 
@@ -207,12 +208,13 @@ impl SovitsEngine {
 
     /// One line of text to audio.
     pub fn say(&mut self, text: &str) -> Result<Synthesis> {
-        self.say_streaming(text, &mut |_| {})
+        self.say_streaming(text, &Stop::new(), &mut |_| {})
     }
 
     /// [`SovitsEngine::say`], handing each fragment to `each` as soon as it is made, so playback can start
-    /// after the first.
-    pub fn say_streaming(&mut self, text: &str, each: &mut dyn FnMut(&Fragment)) -> Result<Synthesis> {
+    /// after the first. It ends within one token once `stop` is told ([`Error::Stopped`]; the fragments handed over by
+    /// then are whole), or while the decoder runs, right after it. A line without a word is [`Error::NothingToSay`].
+    pub fn say_streaming(&mut self, text: &str, stop: &Stop, each: &mut dyn FnMut(&Fragment)) -> Result<Synthesis> {
         let t0 = Instant::now();
         let seed = self.line_seed();
         let rate = self.cfg.sample_rate;
@@ -229,10 +231,12 @@ impl SovitsEngine {
                 continue;
             }
             let seed = seed.wrapping_add(i as u64);
-            let made = self.generate(&phones.ids, seed)?;
+            let made = self.generate(&phones.ids, seed, stop)?;
+            stop.check()?;
             let t = Instant::now();
             let mut audio = self.vocode(&made.tokens, &phones.ids, seed)?;
             let vits_time = t.elapsed();
+            stop.check()?;
             audio.resize(audio.len() + pause, 0.0);
             let fragment = Fragment {
                 audio,
@@ -240,7 +244,7 @@ impl SovitsEngine {
                 tokens: made.tokens,
                 text_time,
                 prefill_time: made.prefill,
-                decode_time: made.decode,
+                step_times: made.steps,
                 vits_time,
             };
             if out.fragments.is_empty() {
@@ -251,7 +255,7 @@ impl SovitsEngine {
             out.fragments.push(fragment);
         }
         if out.fragments.is_empty() {
-            return Err(Error::Format("nothing to say in this line".into()));
+            return Err(Error::NothingToSay);
         }
         out.elapsed = t0.elapsed();
         Ok(out)
@@ -270,10 +274,10 @@ impl SovitsEngine {
     }
 
     /// The semantic tokens of a fragment's phonemes, in this voice.
-    pub fn generate(&mut self, line_ids: &[i64], seed: u64) -> Result<Generated> {
+    pub fn generate(&mut self, line_ids: &[i64], seed: u64, stop: &Stop) -> Result<Generated> {
         let phones = [&self.transcript_ids[..], line_ids].concat();
         self.gpt
-            .generate(&phones, &self.voice.prompt, &self.settings.sampling, seed)
+            .generate(&phones, &self.voice.prompt, &self.settings.sampling, seed, stop)
     }
 
     /// Upstream's `SynthesizerTrn.decode`: semantic tokens and the fragment's phonemes to 32 kHz audio, with

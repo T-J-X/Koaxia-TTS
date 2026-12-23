@@ -9,13 +9,15 @@ pub mod dsp;
 pub mod engine;
 pub mod gpt;
 pub mod sampler;
+pub mod stop;
 pub mod text;
 pub mod voice;
 
 pub use config::{SovitsConfig, onnx_status};
 pub use engine::{Fragment, Settings, SovitsEngine, Synthesis};
-pub use kafka_lux::{Device, EngineOptions, Error, Provider, Result};
+pub use kafka_lux::{Card, Device, EngineOptions, Error, Provider, Result};
 pub use sampler::Sampling;
+pub use stop::Stop;
 pub use text::Split;
 pub use voice::Voice;
 

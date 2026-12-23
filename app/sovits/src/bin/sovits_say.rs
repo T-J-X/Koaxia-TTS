@@ -3,8 +3,8 @@
 //! ```text
 //! sovits-say --model <onnx folder> [--voice <voice.json>] [--provider auto|cpu|cuda|directml] [--threads N]
 //!            [--int8] [--runtime <onnxruntime library>] [--seed N] [--top-k N] [--top-p F] [--temperature F]
-//!            [--speed F] [--split cut0|cut3|cut4] [--interval S] [--bench N] [--json <file>] [--out <folder>]
-//!            "<text>" ["<text>" ...]
+//!            [--speed F] [--split cut0|cut3|cut4] [--interval S] [--bench N] [--for SECONDS] [--json <file>]
+//!            [--out <folder>] [--lines <file>] "<text>" ["<text>" ...]
 //! sovits-say --model <onnx folder> --ref <clip> --ref-text <file> [--aux <clip>]... [--save-voice <file>] ...
 //! sovits-say --model <onnx folder> --phones "<text>" ...
 //! ```
@@ -12,17 +12,29 @@
 //! The voice is the folder's `voice.json` unless `--voice` names another, or `--ref` encodes clips (which
 //! needs a folder exported with `--voice-graphs`). `--save-voice` writes that to a `voice.json`. Neither it nor the
 //! takes may go into a checkout of this repository, which is public: a trained voice is private. The settings default
-//! to the recipe's (`docs/SOVITS_V2PRO.md`). Each line is said once (to `<out>/line<i>.wav` at 32 kHz), then `--bench N` more
-//! times; the report gives the time to the first audio, the real-time factor, each stage's time, the take's
-//! length, loudness and pauses and, on Linux, peak memory. `--phones` only prints the phonemes.
+//! to the recipe's (`docs/SOVITS_V2PRO.md`). `--phones` only prints the phonemes.
+//!
+//! Every line is said once (to `<out>/line<i>.wav` at 32 kHz). That round is the warm-up, and its first line is the
+//! first one after loading. `--bench N` says all of them N more times, round by round, and only these takes are
+//! measured (without `--bench`, the warm-up is). `--for` ends the measuring after so many seconds, warm-up included,
+//! wherever a line then is: a slow device gives fewer takes, not a longer wait.
+//!
+//! The report (`--json`) has the device, its card and driver, the ONNX Runtime version, the load, the first line after
+//! it, the middle and 95th percentile of the time to the first sound, for a second of speech, for a token, for the
+//! start of a line and for the decoder, the peak memory of the process and of the card, and each line with its takes.
+//! It is written too when a line fails, with the reason in `error`. It holds no path but one that such a reason names.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use kafka_lux::card::peak_memory_mb;
 use kafka_lux::dsp::wav_bytes;
+use kafka_lux::engine::runtime_version;
 use kafka_sovits::text::{FrontEnd, fragments};
-use kafka_sovits::{EngineOptions, Fragment, Settings, SovitsConfig, SovitsEngine, Synthesis, Voice};
+use kafka_sovits::{Card, EngineOptions, Error, Settings, SovitsConfig, SovitsEngine, Stop, Synthesis, Voice};
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -35,6 +47,7 @@ struct Args {
     opts: EngineOptions,
     settings: Settings,
     bench: usize,
+    limit: Option<Duration>,
     json: Option<PathBuf>,
     out: Option<PathBuf>,
     phones_only: bool,
@@ -44,8 +57,8 @@ struct Args {
 const USAGE: &str = "usage: sovits-say --model <folder> [--voice file | --ref clip --ref-text file [--aux clip]... \
                      [--save-voice file]] [--provider auto|cpu|cuda|directml] [--threads N] [--int8] \
                      [--runtime lib] [--seed N] [--top-k N] [--top-p F] [--temperature F] [--speed F] \
-                     [--split cut0|cut3|cut4] [--interval S] [--bench N] [--json file] [--out folder] [--phones] \
-                     \"text\" [\"text\" ...]";
+                     [--split cut0|cut3|cut4] [--interval S] [--bench N] [--for seconds] [--json file] \
+                     [--out folder] [--phones] [--lines file] \"text\" [\"text\" ...]";
 
 /// The checkout of this repository that `path` is in, or would be made in: this one, another clone or a worktree.
 fn checkout_around(path: &Path) -> Option<PathBuf> {
@@ -109,6 +122,13 @@ fn parse() -> Result<Args, String> {
             "--split" => a.settings.split = value()?.parse()?,
             "--interval" => a.settings.fragment_interval = number(name, value()?)?,
             "--bench" => a.bench = number(name, value()?)?,
+            "--for" => a.limit = Some(Duration::from_secs(number(name, value()?)?)),
+            "--lines" => {
+                let file = value()?;
+                let text = std::fs::read_to_string(&file).map_err(|e| format!("cannot read {file}: {e}"))?;
+                let lines = text.trim_start_matches('\u{feff}').lines().map(str::trim);
+                a.lines.extend(lines.filter(|l| !l.is_empty()).map(String::from));
+            }
             "--json" => a.json = Some(value()?.into()),
             "--out" => a.out = Some(value()?.into()),
             "--phones" => a.phones_only = true,
@@ -129,13 +149,6 @@ fn parse() -> Result<Args, String> {
     a.clips.extend(aux);
     keep_private(a.save_voice.as_deref(), a.out.as_deref())?;
     Ok(a)
-}
-
-/// Peak resident memory in MB (Linux; None elsewhere).
-fn peak_rss_mb() -> Option<f64> {
-    let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    let line = status.lines().find(|l| l.starts_with("VmHWM:"))?;
-    Some(line.split_whitespace().nth(1)?.parse::<f64>().ok()? / 1024.0)
 }
 
 /// A take's length, loudness and pauses: RMS and peak in dBFS, and the silences of 0.2 s or more inside the
@@ -166,14 +179,131 @@ fn levels(audio: &[f32], rate: u32) -> Value {
     })
 }
 
-fn median(mut v: Vec<f64>) -> f64 {
+/// The value below which `part` of them lie, between two of them where it falls there (as NumPy's `percentile`).
+/// `None` without any.
+fn at_part(mut v: Vec<f64>, part: f64) -> Option<f64> {
     v.sort_by(f64::total_cmp);
-    let m = v.len() / 2;
-    if v.len().is_multiple_of(2) {
-        (v[m - 1] + v[m]) / 2.0
-    } else {
-        v[m]
+    let place = part * v.len().checked_sub(1)? as f64;
+    let (low, high) = (v[place.floor() as usize], v[place.ceil() as usize]);
+    Some(low + (high - low) * place.fract())
+}
+
+/// The middle and the 95th percentile, and how many there were.
+fn spread(v: Vec<f64>) -> Value {
+    json!({"n": v.len(), "median": at_part(v.clone(), 0.5), "p95": at_part(v, 0.95)})
+}
+
+/// The most of the card's memory this process held, looked at ten times a second on a thread of its own.
+struct CardWatch {
+    done: Arc<AtomicBool>,
+    peak: std::thread::JoinHandle<Option<f64>>,
+}
+
+impl CardWatch {
+    fn start(card: Card) -> Self {
+        let done = Arc::new(AtomicBool::new(false));
+        let stop = done.clone();
+        let peak = std::thread::spawn(move || {
+            let mut peak: Option<f64> = None;
+            loop {
+                let last = stop.load(Ordering::Relaxed);
+                if let Some(mb) = card.used_mb() {
+                    peak = Some(peak.unwrap_or(0.0).max(mb));
+                }
+                if last {
+                    return peak;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        CardWatch { done, peak }
     }
+
+    fn finish(self) -> Option<f64> {
+        self.done.store(true, Ordering::Relaxed);
+        self.peak.join().ok()?
+    }
+}
+
+/// What one take took. The takes themselves are not kept: a hundred of them would be most of the memory measured.
+#[derive(Clone)]
+struct Take {
+    seconds: f64,
+    first_audio: f64,
+    total: f64,
+    text_ms: f64,
+    /// For each fragment.
+    start_ms: Vec<f64>,
+    decoder_ms: Vec<f64>,
+    /// For each token but the first of a fragment.
+    token_ms: Vec<f64>,
+    tokens: usize,
+}
+
+impl Take {
+    fn of(s: &Synthesis) -> Self {
+        let ms = |d: Duration| 1000.0 * d.as_secs_f64();
+        Take {
+            seconds: s.seconds(),
+            first_audio: s.first_audio.as_secs_f64(),
+            total: s.elapsed.as_secs_f64(),
+            text_ms: ms(s.sum(|f| f.text_time)),
+            start_ms: s.fragments.iter().map(|f| ms(f.prefill_time)).collect(),
+            decoder_ms: s.fragments.iter().map(|f| ms(f.vits_time)).collect(),
+            token_ms: s.fragments.iter().flat_map(|f| &f.step_times).map(|&d| ms(d)).collect(),
+            tokens: s.tokens(),
+        }
+    }
+
+    /// Seconds spent for each second of speech.
+    fn cost(&self) -> f64 {
+        self.total / self.seconds.max(1e-9)
+    }
+}
+
+/// One line: the take that was kept, and what each measured take took.
+fn line_report(text: &str, first: &Synthesis, takes: &[Take]) -> Value {
+    let each = |f: &dyn Fn(&Take) -> f64| takes.iter().map(f).collect::<Vec<_>>();
+    let mid = |f: &dyn Fn(&Take) -> f64| at_part(each(f), 0.5);
+    json!({
+        "text": text,
+        "fragments": first.fragments.iter().map(|f| json!({
+            "norm": f.phones.norm, "symbols": f.phones.symbols, "ids": f.phones.ids, "tokens": f.tokens,
+            "audio_s": f.audio.len() as f64 / f64::from(first.sample_rate),
+        })).collect::<Vec<_>>(),
+        "runs": takes.len(),
+        "warm_up_first_audio_s": first.first_audio.as_secs_f64(),
+        "first_audio_s": mid(&|t| t.first_audio),
+        "first_audio_all_s": each(&|t| t.first_audio),
+        "total_s": mid(&|t| t.total),
+        "rtf": mid(&Take::cost),
+        "rtf_all": each(&Take::cost),
+        "text_ms": mid(&|t| t.text_ms),
+        "prefill_ms": mid(&|t| t.start_ms.iter().sum()),
+        "decode_ms": mid(&|t| t.token_ms.iter().sum()),
+        "decode_ms_per_token": mid(&|t| t.token_ms.iter().sum::<f64>() / t.tokens.max(1) as f64),
+        "vits_ms": mid(&|t| t.decoder_ms.iter().sum()),
+        "levels": levels(&first.audio, first.sample_rate),
+    })
+}
+
+/// All the measured takes together.
+fn totals(takes: &[Take]) -> Value {
+    let all = |f: &dyn Fn(&Take) -> &Vec<f64>| takes.iter().flat_map(f).copied().collect::<Vec<_>>();
+    let audio: f64 = takes.iter().map(|t| t.seconds).sum();
+    let spent: f64 = takes.iter().map(|t| t.total).sum();
+    let decoder: f64 = all(&|t| &t.decoder_ms).iter().sum();
+    json!({
+        "takes": takes.len(),
+        "audio_s": audio,
+        "first_audio_s": spread(takes.iter().map(|t| t.first_audio).collect()),
+        "cost_per_second": spread(takes.iter().map(Take::cost).collect()),
+        "cost_per_second_overall": (audio > 0.0).then(|| spent / audio),
+        "token_ms": spread(all(&|t| &t.token_ms)),
+        "start_of_line_ms": spread(all(&|t| &t.start_ms)),
+        "decoder_ms": spread(all(&|t| &t.decoder_ms)),
+        "decoder_per_second": (audio > 0.0).then(|| decoder / 1000.0 / audio),
+    })
 }
 
 fn write(path: &Path, data: &[u8]) -> Result<(), String> {
@@ -210,96 +340,115 @@ fn run(a: Args) -> Result<(), String> {
         voice.write(path).map_err(e)?;
         eprintln!("wrote {}", path.display());
     }
-    let t = Instant::now();
-    let mut engine = match voice {
+    if let Some(dir) = &a.out {
+        std::fs::create_dir_all(dir).map_err(|err| format!("cannot create {}: {err}", dir.display()))?;
+    }
+    let started = Instant::now();
+    let engine = match voice {
         Some(voice) => SovitsEngine::load_with_voice(&a.model, voice, &a.opts),
         None => SovitsEngine::load(&a.model, &a.opts),
+    };
+    let load = started.elapsed();
+    let mut report = json!({
+        "asked_for": format!("{:?}", a.opts.provider),
+        "runtime_version": runtime_version(),
+        "int8": a.opts.int8,
+        "threads": a.opts.threads,
+        "seed": a.opts.seed,
+        "voice_encode_ms": encode.as_millis() as u64,
+        "load_ms": load.as_millis() as u64,
+        "settings": format!("{:?}", a.settings),
+    });
+    let result = engine.map_err(e).and_then(|engine| measure(&a, engine, &mut report));
+    if let Err(why) = &result {
+        report["error"] = json!(why);
     }
-    .map_err(e)?;
+    if let Some(path) = &a.json {
+        write(path, format!("{report:#}\n").as_bytes())?;
+    }
+    result
+}
+
+/// Says the lines and fills in the report as far as it gets.
+fn measure(a: &Args, mut engine: SovitsEngine, report: &mut Value) -> Result<(), String> {
     engine.settings = a.settings;
-    let load = t.elapsed();
-    let loaded_mb = peak_rss_mb();
+    let device = engine.device();
+    let card = device.card();
+    report["device"] = json!(device.name());
+    report["card"] = json!(card.as_ref().map(|c| &c.name));
+    report["driver"] = json!(card.as_ref().and_then(|c| c.driver.as_ref()));
+    report["card_memory_mb"] = json!(card.as_ref().map(|c| c.memory_mb));
+    report["peak_rss_mb_after_load"] = json!(peak_memory_mb());
     eprintln!(
-        "loaded on {} in {} ms (voice of {} clips, {} tokens; {} phonemes in its transcript)",
-        engine.device().name(),
-        load.as_millis(),
+        "loaded on {}{} in {} ms (voice of {} clips, {} tokens; {} phonemes in its transcript)",
+        device.name(),
+        card.as_ref().map(|c| format!(" ({})", c.name)).unwrap_or_default(),
+        report["load_ms"],
         engine.voice().clips,
         engine.voice().prompt.len(),
         engine.transcript_ids().len()
     );
-    if let Some(dir) = &a.out {
-        std::fs::create_dir_all(dir).map_err(|err| format!("cannot create {}: {err}", dir.display()))?;
-    }
+    let watch = card.map(CardWatch::start);
 
-    let mut report = Vec::new();
-    for (i, line) in a.lines.iter().enumerate() {
-        let mut runs = (0..=a.bench)
-            .map(|_| engine.say(line).map_err(e))
-            .collect::<Result<Vec<_>, _>>()?;
-        // The first run also pays for ONNX Runtime's first allocations: it is only timed when it is alone.
-        let first = runs[0].clone();
-        if runs.len() > 1 {
-            runs.remove(0);
+    let stop = match a.limit {
+        Some(limit) => Stop::at(Instant::now() + limit),
+        None => Stop::new(),
+    };
+    // The first take of each line, and the ones that count.
+    let mut first: Vec<Synthesis> = Vec::new();
+    let mut takes: Vec<Vec<Take>> = vec![Vec::new(); a.lines.len()];
+    let mut result = Ok(());
+    'rounds: for round in 0..=a.bench {
+        for (i, line) in a.lines.iter().enumerate() {
+            match engine.say_streaming(line, &stop, &mut |_| {}) {
+                Ok(take) if round == 0 => {
+                    if let Some(dir) = &a.out {
+                        let wav = wav_bytes(&take.audio, take.sample_rate);
+                        write(&dir.join(format!("line{i}.wav")), &wav)?;
+                    }
+                    first.push(take);
+                }
+                Ok(take) => takes[i].push(Take::of(&take)),
+                Err(Error::Stopped) => break 'rounds,
+                Err(e) => {
+                    result = Err(e.to_string());
+                    break 'rounds;
+                }
+            }
         }
-        let mid = |f: &dyn Fn(&Synthesis) -> f64| median(runs.iter().map(f).collect());
-        let ms = |f: &dyn Fn(&Fragment) -> Duration| 1000.0 * mid(&|s| s.sum(f).as_secs_f64());
-        let first_audio = mid(&|s| s.first_audio.as_secs_f64());
-        let total = mid(&|s| s.elapsed.as_secs_f64());
-        let rtf = mid(&|s| 1.0 / s.speed());
-        let per_token = 1000.0 * mid(&|s| s.sum(|f| f.decode_time).as_secs_f64() / s.tokens().max(1) as f64);
+    }
+    report["out_of_time"] = json!(stop.is_stopped());
+    report["first_line_after_load_s"] = json!(first.first().map(|s| s.first_audio.as_secs_f64()));
+    report["peak_rss_mb"] = json!(peak_memory_mb());
+    report["peak_card_mb"] = json!(watch.and_then(CardWatch::finish));
+    if a.bench == 0 {
+        takes = first.iter().map(|s| vec![Take::of(s)]).collect();
+    }
+    let lines = a.lines.iter().zip(&first).zip(&takes);
+    report["lines"] = lines.map(|((text, first), t)| line_report(text, first, t)).collect();
+    report["all"] = totals(&takes.concat());
+    report["warm_up"] = totals(&first.iter().map(Take::of).collect::<Vec<_>>());
+
+    let number = |v: &Value| v.as_f64().map_or("-".into(), |v| format!("{v:.2}"));
+    for (i, line) in report["lines"].as_array().into_iter().flatten().enumerate() {
         eprintln!(
-            "line {i}: {} fragments, {} tokens, {:.2} s of audio; first audio {first_audio:.2} s, all {total:.2} s \
-             (RTF {rtf:.2}); prefill {:.0} ms, {per_token:.1} ms a token, decoder {:.0} ms",
-            first.fragments.len(),
-            first.tokens(),
-            first.seconds(),
-            ms(&|f| f.prefill_time),
-            ms(&|f| f.vits_time),
+            "line {i}: {} takes; first sound {} s, all {} s, {} s for a second of speech; start {} ms, {} ms a token, \
+             decoder {} ms",
+            line["runs"],
+            number(&line["first_audio_s"]),
+            number(&line["total_s"]),
+            number(&line["rtf"]),
+            number(&line["prefill_ms"]),
+            number(&line["decode_ms_per_token"]),
+            number(&line["vits_ms"]),
         );
-        report.push(json!({
-            "text": line,
-            "fragments": first.fragments.iter().map(|f| json!({
-                "norm": f.phones.norm, "symbols": f.phones.symbols, "ids": f.phones.ids, "tokens": f.tokens,
-                "audio_s": f.audio.len() as f64 / f64::from(first.sample_rate),
-            })).collect::<Vec<_>>(),
-            "runs": runs.len(),
-            "first_run_first_audio_s": first.first_audio.as_secs_f64(),
-            "first_audio_s": first_audio,
-            "total_s": total,
-            "rtf": rtf,
-            "text_ms": ms(&|f| f.text_time),
-            "prefill_ms": ms(&|f| f.prefill_time),
-            "decode_ms": ms(&|f| f.decode_time),
-            "decode_ms_per_token": per_token,
-            "vits_ms": ms(&|f| f.vits_time),
-            "levels": levels(&first.audio, first.sample_rate),
-        }));
-        if let Some(dir) = &a.out {
-            write(
-                &dir.join(format!("line{i}.wav")),
-                &wav_bytes(&first.audio, first.sample_rate),
-            )?;
-        }
     }
-    let peak_mb = peak_rss_mb();
-    if let Some(mb) = peak_mb {
-        eprintln!("peak memory {mb:.0} MB");
-    }
-    if let Some(path) = &a.json {
-        let summary = json!({
-            "device": engine.device().name(),
-            "int8": a.opts.int8,
-            "threads": a.opts.threads,
-            "voice_encode_ms": encode.as_millis() as u64,
-            "load_ms": load.as_millis() as u64,
-            "peak_rss_mb_after_load": loaded_mb,
-            "peak_rss_mb": peak_mb,
-            "settings": format!("{:?}", engine.settings),
-            "lines": report,
-        });
-        write(path, format!("{summary:#}\n").as_bytes())?;
-    }
-    Ok(())
+    eprintln!(
+        "peak memory {} MB, of the card {} MB",
+        number(&report["peak_rss_mb"]),
+        number(&report["peak_card_mb"])
+    );
+    result
 }
 
 fn main() -> ExitCode {
@@ -363,8 +512,12 @@ mod tests {
     }
 
     #[test]
-    fn the_middle_run() {
-        assert_eq!(median(vec![3.0, 1.0, 2.0]), 2.0);
-        assert_eq!(median(vec![4.0, 1.0]), 2.5);
+    fn the_middle_and_the_slow_end() {
+        assert_eq!(at_part(vec![3.0, 1.0, 2.0], 0.5), Some(2.0));
+        assert_eq!(at_part(vec![4.0, 1.0], 0.5), Some(2.5));
+        assert_eq!(at_part((0..=100).map(f64::from).rev().collect(), 0.95), Some(95.0));
+        assert_eq!(at_part(vec![7.0], 0.95), Some(7.0));
+        assert_eq!(at_part(vec![], 0.5), None);
+        assert_eq!(totals(&[])["cost_per_second_overall"], Value::Null);
     }
 }

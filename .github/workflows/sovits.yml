@@ -3,15 +3,18 @@ name: sovits
 # The Rust GPT-SoVITS v2 Pro engine (app/sovits, cluster R6) on the public base weights. Linux: the ONNX export held
 # to PyTorch (tiny random weights, then the real ones), the Rust engine held to PyTorch stage by stage, and first
 # audio, real-time factor and peak memory on the CPU, fp32 and int8, in the job summary with the takes uploaded for
-# listening. Windows (MSVC): the same graphs, the same parity test and the same numbers. No GPT-SoVITS code runs: its
-# weights and data files are read (tools/fetch_sovits_weights.py), the networks are tools/sovits_arch.py.
+# listening. Windows (MSVC): the same graphs, the same parity test and the same numbers on the ONNX Runtime that ships
+# (1.24.4, the DirectML build), and one line through DirectML on Windows' software renderer, since no runner has a card.
+# Then the owner's speed test (tools/sovits_bundle.py) is packed, and run on another machine as the owner runs it. No
+# GPT-SoVITS code runs: its weights and data files are read (tools/fetch_sovits_weights.py), the networks are
+# tools/sovits_arch.py. Everything uploaded here is made from the public weights.
 
 on:
   push:
     branches: [main]
-    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*.py", "tools/tests/test_export_sovits_onnx.py", "refs/kafka_ref_short.*", ".github/workflows/sovits.yml"]
+    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*", "tools/tests/*sovits*", "refs/kafka_ref_short.*", ".github/workflows/sovits.yml"]
   pull_request:
-    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*.py", "tools/tests/test_export_sovits_onnx.py", "refs/kafka_ref_short.*", ".github/workflows/sovits.yml"]
+    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*", "tools/tests/*sovits*", "refs/kafka_ref_short.*", ".github/workflows/sovits.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -20,6 +23,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read  # the speed test fetches its zip as a browser does
 
 env:
   CARGO_TERM_COLOR: always
@@ -54,7 +58,7 @@ jobs:
           pip install --no-deps g2p_en==2.1.0 wordsegment==1.3.1
           echo "ORT_DYLIB_PATH=$(python -c "import glob, os, onnxruntime as o; print(sorted(glob.glob(os.path.join(os.path.dirname(o.__file__), 'capi', 'libonnxruntime.so*')))[0])")" >> "$GITHUB_ENV"
       - name: Export matches PyTorch (tiny random weights; other versions and planted code refused)
-        run: python -m pytest -q -rs tools/tests/test_export_sovits_onnx.py
+        run: python -m pytest -q -rs tools/tests/test_export_sovits_onnx.py tools/tests/test_sovits_bundle.py
       - name: Rust tests and lints
         working-directory: app
         run: |
@@ -80,9 +84,8 @@ jobs:
       - name: Speed, memory and samples (CPU)
         run: |
           S="$RUNNER_TEMP/sovits-samples"; mkdir -p "$S"
-          mapfile -t LINES < app/sovits/tests/data/lines.txt
           (cd app && cargo build --release -p kafka_sovits --locked)
-          say() { app/target/release/sovits-say --model "$RUNNER_TEMP/sovits-onnx" --provider cpu --seed 1234 --bench 1 --out "$S/$1" --json "$S/$1.json" "${@:2}" "${LINES[@]}"; }
+          say() { app/target/release/sovits-say --model "$RUNNER_TEMP/sovits-onnx" --provider cpu --seed 1234 --bench 1 --out "$S/$1" --json "$S/$1.json" "${@:2}" --lines app/sovits/tests/data/lines.txt; }
           say linux-fp32
           say linux-int8 --int8
           {
@@ -126,9 +129,9 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Install (onnxruntime, for its DLL)
+      - name: Install (the ONNX Runtime that ships, for its DLLs)
         run: |
-          pip install onnxruntime==1.32.0
+          pip install onnxruntime-directml==1.24.4 pytest
           $dll = python -c "import os, onnxruntime as o; print(os.path.join(os.path.dirname(o.__file__), 'capi', 'onnxruntime.dll'))"
           "ORT_DYLIB_PATH=$dll" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           '{0}: {1:N1} MB' -f $dll, ((Get-Item $dll).Length / 1MB)
@@ -145,21 +148,11 @@ jobs:
       - name: Speed, memory and samples (CPU)
         run: |
           $S = "$env:RUNNER_TEMP/sovits-samples"; New-Item -ItemType Directory -Force $S | Out-Null
-          $lines = Get-Content app/sovits/tests/data/lines.txt -Encoding utf8
           Push-Location app; cargo build --release -p kafka_sovits --locked; Pop-Location
           $exe = (Resolve-Path app/target/release/sovits-say.exe).Path
           function Say($name, $more) {
-            $info = [Diagnostics.ProcessStartInfo]::new($exe)
-            $info.UseShellExecute = $false
-            $all = @('--model', "$env:RUNNER_TEMP/sovits/sovits-onnx", '--provider', 'cpu', '--seed', '1234', '--bench', '1', '--out', "$S/$name", '--json', "$S/$name.json") + $more + $lines
-            foreach ($a in $all) { $info.ArgumentList.Add($a) }
-            $p = [Diagnostics.Process]::Start($info)
-            $peak = 0
-            while (-not $p.WaitForExit(200)) { $p.Refresh(); try { $peak = [Math]::Max($peak, $p.PeakWorkingSet64) } catch { } }
-            if ($p.ExitCode -ne 0) { throw "sovits-say $name ended with $($p.ExitCode)" }
-            $report = Get-Content "$S/$name.json" -Raw | ConvertFrom-Json
-            $report.peak_rss_mb = $peak / 1MB
-            $report | ConvertTo-Json -Depth 12 | Out-File -Encoding utf8 "$S/$name.json"
+            & $exe --model "$env:RUNNER_TEMP/sovits/sovits-onnx" --provider cpu --seed 1234 --bench 1 --out "$S/$name" --json "$S/$name.json" @more --lines app/sovits/tests/data/lines.txt
+            if ($LASTEXITCODE -ne 0) { throw "sovits-say $name ended with $LASTEXITCODE" }
           }
           Say 'windows-fp32' @()
           Say 'windows-int8' @('--int8')
@@ -173,3 +166,92 @@ jobs:
         with:
           name: sovits-samples-windows
           path: ${{ runner.temp }}/sovits-samples
+      - name: The same words through DirectML (Windows' software renderer) as on the processor
+        timeout-minutes: 15
+        run: |
+          $exe = (Resolve-Path app/target/release/sovits-say.exe).Path
+          $tokens = foreach ($provider in 'cpu', 'directml-software') {
+            $json = "$env:RUNNER_TEMP/$provider.json"
+            & $exe --model "$env:RUNNER_TEMP/sovits/sovits-onnx" --provider $provider --top-k 1 --for 600 --json $json 'Keep your voice down.' | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "sovits-say on $provider ended with $LASTEXITCODE" }
+            $report = Get-Content $json -Raw | ConvertFrom-Json
+            "$($report.device), $($report.card), driver $($report.driver), ONNX Runtime $($report.runtime_version): $($report.warm_up.token_ms.median) ms a token, card memory $($report.peak_card_mb) MB" | Out-Host
+            if ($report.lines.Count -ne 1) { throw "$provider said nothing in its time" }
+            $report.lines[0].fragments[0].tokens -join ' '
+          }
+          if ($tokens[0] -ne $tokens[1]) { throw "other tokens on DirectML:`n$($tokens -join "`n")" }
+      - name: The owner's speed test, packed
+        run: |
+          pip download --no-deps --only-binary=:all: -d "$env:RUNNER_TEMP/wheels" onnxruntime-directml==1.24.4 onnxruntime-gpu==1.26.0
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $wheel = { param($name) (Get-ChildItem "$env:RUNNER_TEMP/wheels/$name-*.whl").FullName }
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -find 'VC\Redist\MSVC\**\x64\Microsoft.VC*.CRT\msvcp140.dll'
+          $crt = $vs | Where-Object { $_ -notmatch 'debug|onecore|spectre' } | Sort-Object | Select-Object -Last 1
+          "Visual C++ runtime: $crt, $((Get-Item $crt).VersionInfo.FileVersion)"
+          python tools/sovits_bundle.py --model "$env:RUNNER_TEMP/sovits/sovits-onnx" --exe app/target/release/sovits-say.exe `
+            --directml (& $wheel onnxruntime_directml) --cuda (& $wheel onnxruntime_gpu) --vc-runtime (Split-Path $crt) `
+            --made-from (git rev-parse --short HEAD) --out "$env:RUNNER_TEMP/koaxia-speed-test" `
+            --torch-files 'https://download.pytorch.org/whl/cu128/torch-2.9.1%2Bcu128-cp312-cp312-win_amd64.whl'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: koaxia-speed-test
+          retention-days: 30
+          path: ${{ runner.temp }}/koaxia-speed-test
+
+  speed-test:
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: tools
+      - name: The zip in Downloads, as a browser puts it there
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $id = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID/artifacts?name=koaxia-speed-test" --jq '.artifacts[0].id'
+          $to = (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path
+          New-Item -ItemType Directory -Force $to | Out-Null
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$id/zip" -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } -OutFile "$to/koaxia-speed-test.zip"
+          '{0:N0} MB' -f ((Get-Item "$to/koaxia-speed-test.zip").Length / 1MB)
+      - name: The owner's paste, on Windows PowerShell 5.1
+        shell: powershell
+        env:
+          KOAXIA_SPEED_TEST: ci
+        run: |
+          $before = @(Get-ChildItem $env:TEMP, $env:LOCALAPPDATA, $env:APPDATA -Name)
+          Invoke-Expression (Get-Content tools/sovits_speed_test_paste.txt -Raw)
+          if ($LASTEXITCODE -ne 0) { throw "the speed test ended with $LASTEXITCODE" }
+          $new = @(Get-ChildItem $env:TEMP, $env:LOCALAPPDATA, $env:APPDATA -Name) | Where-Object { $before -notcontains $_ }
+          "New in the temporary and settings folders: $(if ($new) { $new -join ', ' } else { 'nothing' })"
+      - name: Its report has the numbers, and nothing private
+        shell: powershell
+        run: |
+          $to = Join-Path (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path 'koaxia-speed-test'
+          $report = Get-Content "$to\report.txt" -Raw
+          $runs = @($report -split "`r?`n" | Where-Object { $_ -like '{*' } | ForEach-Object { $_ | ConvertFrom-Json })
+          if ($runs.Count -ne 9) { throw "$($runs.Count) runs, not 9" }
+          foreach ($run in $runs) {
+            if ($run.way -eq 'cpu') {
+              if ($run.error -or $run.device -ne 'CPU' -or $run.onnx_runtime -ne '1.24.4' -or -not $run.warm_up_cost -and -not $run.cost) { throw "the processor was not measured: $($run | ConvertTo-Json -Compress)" }
+            } elseif (-not $run.error) { throw "$($run.way) has no reason, on a machine without a card" }
+          }
+          foreach ($private in ':\', '\\', $env:USERNAME, $env:COMPUTERNAME) {
+            if ($report.ToLower().Contains($private.ToLower())) { throw "the report has $private in it" }
+          }
+          $ast = [Management.Automation.Language.Parser]::ParseFile("$to\speed-test.ps1", [ref]$null, [ref]$null)
+          Invoke-Expression ($ast.Find({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Hide-Private' }, $true)).Extent.Text
+          $home1 = Split-Path $env:USERPROFILE -Leaf
+          foreach ($case in @(
+              @("cannot load $env:USERPROFILE\My games\x.dll: 0x7e", 'cannot load x.dll: 0x7e'),
+              @('D:\a\_work\1\s\dml\factory.cc(12) Exception(1) 887A0005 gone', 'factory.cc(12) Exception(1) 887A0005 gone'),
+              @('no "\\server\share\voice.json" here', 'no "voice.json" here'),
+              @("$env:USERPROFILE is locked", '<name> is locked'))) {
+            $said = Hide-Private $case[0]
+            if ($said -cne $case[1]) { throw "Hide-Private: '$said', not '$($case[1])'" }
+          }
+          if (Get-Content "$to\files.txt" | Where-Object { -not (Test-Path -LiteralPath (Join-Path $to ($_ -split ' ', 2)[1])) }) { throw 'a file of the bundle is gone' }

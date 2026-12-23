@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use kafka_lux::dsp::read_wav;
 use kafka_sovits::voice::Clip;
-use kafka_sovits::{EngineOptions, Provider, Settings, SovitsConfig, SovitsEngine, Split, Voice};
+use kafka_sovits::{EngineOptions, Provider, Settings, SovitsConfig, SovitsEngine, Split, Stop, Voice};
 
 fn floats(path: PathBuf) -> Vec<f32> {
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -98,7 +98,7 @@ fn rust_matches_pytorch() {
         let symbols: Vec<String> = serde_json::from_value(line["symbols"].clone()).unwrap();
         assert_eq!(phones.symbols, symbols, "line {i}: the phonemes of {}", line["text"]);
         let theirs = ints(&line["semantic"]);
-        let ours = engine.generate(&phones.ids, 1).unwrap().tokens;
+        let ours = engine.generate(&phones.ids, 1, &Stop::new()).unwrap().tokens;
         assert_eq!(ours, theirs, "line {i}: greedy tokens");
         let seed = summary["seed"].as_u64().unwrap();
         let audio = engine.vocode(&theirs, &phones.ids, seed).unwrap();
