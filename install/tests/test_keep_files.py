@@ -5,6 +5,8 @@ These read the scripts as text; install/tests/keep_files_checks.ps1 runs the fun
 the whole installer and uninstaller (both from installer_checks.ps1).
 """
 
+import hashlib
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -47,7 +49,16 @@ def pattern(var):
     return re.compile(re.search(rf"^\${var} = '([^']+)'", COMMON, re.M).group(1), re.IGNORECASE)
 
 
-def git(*args):
+def kit_content():
+    """$KitContent: what a kit brings that a player may put their own in the place of -> [(size, SHA-256 or "")]."""
+    table = COMMON[COMMON.index("$KitContent = @{"):]
+    rows = re.findall(r"^    '([^']+)' += @\(([^)]*)\)$", table[:table.index("\n}")], re.M)
+    return {rel: [tuple((known + " ").split(" ")[:2]) for known in re.findall(r"'([^']+)'", said)] for rel, said in rows}
+
+
+def git(*args, raw=False):
+    if raw:
+        return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True).stdout
     return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, encoding="utf-8")
 
 
@@ -64,17 +75,44 @@ def known_by_name(install, assets):
 def test_everything_this_kit_installs_is_known_by_name():
     folder = ROOT / "install/assets"
     known_by_name(INSTALL, [p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()])
-    model = "Qwen--Qwen3-TTS-12Hz-1.7B-Base"
-    assert pattern("KitModelNames").search(model) and pattern("ModelNames").search(model)
+    assert pattern("ModelNames").search("Qwen--Qwen3-TTS-12Hz-1.7B-Base")
 
 
-def test_everything_a_released_kit_installed_is_known_by_name():
+def test_what_a_kit_brings_is_known_by_its_content():
+    """The player may put a clip, a Piper voice or a model of their own in the place of the kit's, by the same name."""
+    known = kit_content()
+    here = {f"{folder}\\{p.name}": p.read_bytes() for folder in ("refs", "piper") for p in (ROOT / folder).iterdir() if p.name != "README.md"}
+    assert set(known) == set(here) | {"models\\Qwen--Qwen3-TTS-12Hz-1.7B-Base"}
+    for rel, data in here.items():
+        if rel.endswith((".txt", ".json")):
+            data = data.replace(b"\r\n", b"\n")   # a checkout on Windows
+        assert (str(len(data)), hashlib.sha256(data).hexdigest()) in known[rel], f"{rel} has changed: add its size and SHA-256 to $KitContent, and keep the old ones"
+    sizes = dict((rel, size) for _, size, rel in re.findall(r"^([0-9a-f]{64}) +(\d+)  (.+)$", text("tools/kit-inputs/kit-files.sha256"), re.M))
+    assert (sizes["models/Qwen--Qwen3-TTS-12Hz-1.7B-Base/model.safetensors"], "") in known["models\\Qwen--Qwen3-TTS-12Hz-1.7B-Base"]
+    # asked for before anything is copied over it, and where an uninstall and a move decide whose it is
+    copy = function(COMMON, "Copy-VoiceFile")
+    assert copy.index("-not (Test-KitContent $InstallDir $Rel)") < copy.index("Move-Aside $to $InstallDir") < copy.index("Copy-Item -LiteralPath $From")
+    voices = INSTALL[INSTALL.index("$piperVoice = "):INSTALL.index('Write-Host "  bridge: ')]
+    assert voices.count("Copy-VoiceFile ") == 4 and "Copy-Item" not in voices
+    model = INSTALL[INSTALL.index("The voice model is already installed"):INSTALL.index("Copying the model that came with the kit")]
+    assert "-not (Test-KitContent $InstallDir" in model and "Move-Aside $modelDir $InstallDir" in model
+    assert "Test-KitContent $Folder $rel" in function(COMMON, "Get-PlayersThings")
+
+
+def test_everything_a_released_kit_installed_is_known():
     kits = git("tag", "-l", "kit-v*").stdout.split()
     if not kits:
+        assert not os.environ.get("KAFKA_TTS_REQUIRE_KITS"), "the released kits' tags were not fetched"
         pytest.skip("this checkout has no released kits in it")
+    known = kit_content()
     for tag in kits:
         assets = git("ls-tree", "-r", "--name-only", tag, "install/assets").stdout.split("\n")
         known_by_name(git("show", f"{tag}:install/install.ps1").stdout, [a.removeprefix("install/assets/") for a in assets if a])
+        for rel in git("ls-tree", "-r", "--name-only", tag, "refs", "piper").stdout.split():
+            if rel.endswith("README.md"):
+                continue
+            data = git("show", f"{tag}:{rel}", raw=True)
+            assert (str(len(data)), hashlib.sha256(data).hexdigest()) in known[rel.replace("/", "\\")], (tag, rel)
 
 
 def test_the_folders_of_a_kit_and_what_it_puts_in_server():
@@ -94,6 +132,9 @@ def test_a_folder_with_somebody_elses_things_is_refused_also_in_program_files():
     assert problem.index("$not = @(Get-NotKept $full)") < refused < problem.index("if (Test-ProgramFilesLocked $full) { return '' }")
     # not one with the kit in it, nor one by the kit's own name (an uninstall leaves the player's things there)
     guard = problem[problem.index("if ($there -and -not $kit"):refused]
+    # (the kit's marks, or the folder HKLM names; another program may have an install\\install.ps1 too)
+    assert "$kit = (Test-KitFolder $full) -or $full -ieq \"$(Get-RegValue $SettingsKey 'InstallDir')\".TrimEnd('\\')" in problem
+    assert "$marks.Count -lt $ours[$dir].Count" in function(COMMON, "Remove-KitCode")
     assert "-notin $DefaultInstallDirName, $LegacyInstallDirName" in guard
     # nor one with only what an install keeps: models by the installer's names, the lexicon, voice engines, clips
     kept = function(COMMON, "Get-NotKept")
@@ -105,16 +146,37 @@ def test_a_folder_with_somebody_elses_things_is_refused_also_in_program_files():
         assert src.index("Get-KitPlaceProblem $Kit ") < src.index("$folderProblem = Get-InstallFolderProblem")
 
 
-def test_an_install_folder_goes_whole_only_when_it_is_the_kits_alone():
-    alone = function(COMMON, "Test-KitsAlone")
-    assert "Get-OthersInside $Folder" in alone and "-notmatch $ModelNames" in alone and "-not (Split-Path $Folder -Parent)" in alone
+def test_a_folder_goes_whole_only_when_nothing_in_it_is_the_players():
     # a folder that cannot be read is no answer
     assert "catch { return @('(it cannot be read)') }" in function(COMMON, "Get-OthersInside")
-    parts, whole = UNINSTALL.index("-not (Test-KitsAlone $installDir)) {"), UNINSTALL.index("Remove-KitTree $installDir")
+    parts, whole = UNINSTALL.index("@(Get-PlayersThings $installDir).Count) {"), UNINSTALL.index("Remove-KitTree $installDir")
     assert parts < UNINSTALL.index("Remove-KitParts $installDir") < whole < UNINSTALL.index("foreach ($earlierDir in")
-    # an earlier folder with something of the player's in it: an update left it for that, and said so
     loop = UNINSTALL[UNINSTALL.index("foreach ($earlierDir in"):]
-    assert loop.index("$mine = @(Get-PlayersThings $earlierDir)") < loop.index("if ($mine.Count) {") < loop.index("continue\n    }\n    try { Remove-KitTree $earlierDir }")
+    ask = loop.index("-not @(Get-PlayersThings $earlierDir).Count) {")
+    assert ask < loop.index("Remove-KitTree $earlierDir") < loop.index("Remove-KitParts $earlierDir")
+    # a model in one that an update had to leave stays by any name, and nothing goes where others could swap the folder
+    assert "$models = $movedFrom -contains $earlierDir" in loop[:ask] and "-Keep $(if ($models) { 'models' })" in loop
+    assert loop.index("-not (Test-OnlyAdminsChange $earlierDir) -or -not (Test-FixedPath $earlierDir)") < ask
+    assert "or $Keep -contains $dir) { continue }" in function(COMMON, "Remove-KitParts")
+    # the settings go last: one that was closed half way can run again
+    files = UNINSTALL.index("Remove-InstallerData")
+    assert files < UNINSTALL.index("Remove-Item -LiteralPath $SettingsKey") and UNINSTALL.count("$SettingsKey -Recurse") == 1
+
+
+def test_an_earlier_folder_that_stays_has_no_uninstaller():
+    """It would take away the folder HKLM names, which is the new install's."""
+    old = function(COMMON, "Remove-OldUninstaller")
+    assert "'Uninstall.cmd', 'uninstall.ps1'" in old and "Remove-UserFile" in old
+    move = function(COMMON, "Move-EarlierKitFolder")
+    stays = move[move.index("$stays = {"):move.index("$venvMoved = {")]
+    assert "Remove-OldUninstaller $real" in stays and "Set-MovedFrom $src $true" in stays and "$script:EarlierLeft += $src" in stays
+    named = move.index("-Name 'InstallDir' -Value $dst")
+    assert named < move.index("Remove-OldUninstaller $src") < move.index("foreach ($rel in $KitKeptItems")
+    # nor has one that a task ran from, and one on a drive that is away is looked for again
+    earlier = function(COMMON, "Remove-EarlierKits")
+    assert "Remove-OldUninstaller $top" in earlier and "$known -contains $real" in earlier
+    assert earlier.index("Save-InstallElsewhere") < earlier.index("Move-EarlierKitFolder -From $from")
+    assert "Set-MovedFrom $registered $true" in function(COMMON, "Save-InstallElsewhere")
 
 
 def test_only_the_kits_own_goes_from_a_folder_that_stays():
@@ -141,9 +203,12 @@ def test_what_a_player_adds_in_server_stays():
     assert "Where-Object { Test-KitName $_.Name $KitServerNames }" in clean and "keeping what is not the kit's in $($path)" in clean
     # the first lock of a folder others could change: out of the way of anything that runs, and named at the end
     lock = function(COMMON, "Protect-InstallFolder")
-    assert "Move-Aside $item.FullName $full" in lock and "$script:MovedAside += $aside" in lock
+    assert "Move-Aside $item.FullName $full" in lock and "if ($theirPython) { Move-Aside $python $full " in lock
     aside = function(COMMON, "Move-Aside")
     assert "Remove-" not in aside and "for ($n = 2; Test-Path -LiteralPath $free; $n++)" in aside
+    # each is said as it happens, and the end of the install reads the folder: one that stopped has told nobody
+    assert 'Write-Warning "moved $Path to $($free): $Why"' in aside and 'throw "could not move $Path out of the way' in aside
+    assert "Get-Contents $aside" in function(COMMON, "Get-MovedAsideNote") and "$asideNote = Get-MovedAsideNote $InstallDir" in INSTALL
     assert "'Set aside'" in UI and 'Write-Host "  Set aside: $asideNote"' in INSTALL
 
 
@@ -151,8 +216,8 @@ def test_a_link_in_the_new_folder_is_no_copy():
     move = function(COMMON, "Move-EarlierKitFolder")
     link = move.index("(Test-Path -LiteralPath $target) -and -not (Test-NoReparsePoint $target)")
     assert move.index("foreach ($rel in $KitKeptItems") < link < move.index("if ($rel -eq 'models'")
-    assert "if (-not (Test-NoReparsePoint $modelTarget)) { @($model.FullName) }" in move
     lost = function(COMMON, "Get-LostWith")
+    assert "if ((Test-NoReparsePoint $New) -and (Test-SameFile $Old $New)) { return }; return $Old }" in lost
     assert "-not (Test-NoReparsePoint $there)" in lost and "(Test-NoReparsePoint $here) -and (Test-SameFile" in lost
     # one folder by two paths (subst, a short name) is not two folders
     same = move.index("$src -ieq $dst -or $realSrc -ieq $realDst) { return $false }")
@@ -171,16 +236,20 @@ def test_only_the_kits_own_folder_moves_in_one_go():
 
 def test_a_move_that_stops_is_picked_up_again():
     move = function(COMMON, "Move-EarlierKitFolder")
-    first = move.index("Set-MovedFrom $src $true")
+    first = move.index("Set-MovedFrom $src $true", move.index("$moved = @()"))
     assert move.index("[void](Protect-InstallFolder $dst)") < first < move.index("-Name 'InstallDir' -Value $dst", first) < move.index("foreach ($rel in $KitKeptItems")
     assert "@(Get-MovedFrom)" in function(COMMON, "Get-EarlierKitFolders")
-    # forgotten only when nothing of the player's is left there
-    assert move.index("if ($notMoved.Count) {") < move.index("Set-MovedFrom $src $false")
+    # forgotten only when nothing is left there to move, and not before the kit's own has gone from it
+    assert move.index("if ($notMoved.Count) {") < move.index("Remove-KitParts $src") < move.index("Set-MovedFrom $src $false")
+    # the environment names its new place as soon as it is there
+    assert "if ($rel -eq 'venv') { & $venvMoved }" in move
 
 
 def test_all_of_what_stays_behind_is_named_and_none_of_it_is_to_be_deleted():
     move = function(COMMON, "Move-EarlierKitFolder")
-    assert "$src stays, with what did not move: $(Join-Names $notMoved 40)" in move and "before you delete it by hand" not in COMMON
+    assert move.count("Write-Left ") == 3 and "before you delete it by hand" not in COMMON
+    said = function(COMMON, "Write-Left")
+    assert "foreach ($name in $Names)" in said and "Join-Names" not in move
     assert "Delete that folder by hand" not in COMMON
     assert "return $lost.ToArray()" in function(COMMON, "Get-LostWith")
     assert "'Earlier folder'" in UI and 'Write-Host "  Earlier folder: $leftNote"' in INSTALL
@@ -205,7 +274,11 @@ def test_an_update_leaves_the_players_shortcuts_and_start_with_windows():
     assert "Remove-KitShortcuts $User -Update" in function(COMMON, "Remove-EarlierKits") and "Remove-KitShortcuts $player" in UNINSTALL
     # replaced only once the new one is in the Start menu, and never read by Windows' own shortcut code as administrator
     new = function(COMMON, "Update-DesktopShortcuts")
-    assert "CreateShortcut" not in new and "Read-UserFile $place" in new and "Write-UserFile $place -Bytes" in new
+    assert "CreateShortcut" not in new and "Read-UserFile $file" in new and "Write-UserFile $place -Bytes" in new
+    # one that leads to something else of the player's stays, and so does a folder on the desktop by the Start menu folder's name
+    assert new.index("$said[0] -notmatch $kits") < new.index("Write-UserFile $place")
+    folders = function(COMMON, "Get-KitShortcutFolders")
+    assert folders.index("$all += Join-Path $f $name") < folders.index("Get-DesktopFolders $User")
     assert INSTALL.index("New-AppShortcut -InstallDir") < INSTALL.index("Update-DesktopShortcuts $User $InstallDir")
     # the box as it was, whoever starts the install; the window says what it has
     assert "(Find-El 'ChkTasks').IsChecked = ((Get-StartWithWindows) -ne 'off')" in UI
@@ -220,5 +293,7 @@ def test_get_kafka_deletes_only_its_own_folders():
     src = code(GET_KAFKA)
     assert "-Filter 'download-kit-*'" in src and "-Filter 'unpacked-kit-*.txt'" in src and "-Filter 'download-*'" not in src
     drop = function(GET_KAFKA, "Remove-KitDir")
-    assert drop.index("Fail ") < drop.index("Remove-Item -LiteralPath $Dir")
+    assert drop.index("Assert-KitDir $Dir") < drop.index("Remove-Item -LiteralPath $Dir") and "Fail " in function(GET_KAFKA, "Assert-KitDir")
+    # and it looks before it downloads
+    assert src.index("Assert-KitDir $kitDir") < src.index("Remove-KitDir $kitDir")
     assert "Remove-Item -LiteralPath $kitDir" not in src and src.count("Remove-KitDir $kitDir") == 2

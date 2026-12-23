@@ -143,27 +143,26 @@ def test_what_an_earlier_update_left_behind_goes_only_when_nothing_is_lost_with_
     """An update that could not move an item (a file in use) leaves the old folder and tells the player. The next one
     deleted that folder, because the new one had an item of the same name by then."""
     move = function(COMMON, "Move-EarlierKitFolder")
-    assert move.count("if ($lost) { $notMoved += $lost }") == 2 and "Get-LostWith $model.FullName $modelTarget" in move
-    assert "$rel -in 'models', 'piper', 'refs', $SetAsideName" in move and "Test-LexiconLost $src $dst" in move
-    assert move.rindex("$notMoved += $lost") < move.index("if ($notMoved.Count)") < move.index("Remove-KitTree $src")
+    assert "$notMoved += @(Get-LostWith $one.FullName $oneTarget)" in move and move.count("$notMoved += @(Get-LostWith $item $target)") == 2
+    assert move.count("$rel -in 'models', 'piper', 'refs', $SetAsideName") == 2 and "Test-LexiconLost $src $dst" in move
+    assert move.rindex("$notMoved += ") < move.index("if ($notMoved.Count)") < move.index("Remove-KitTree $src")
     # one that cannot be read counts, and so does a file with something else in it: a copy cut short has its full size already
     lost = function(COMMON, "Get-LostWith")
     assert "catch { $lost.Add($folder); continue }" in lost and "Test-SameFile $entry.FullName $here" in lost
     assert function(COMMON, "Test-SameFile").count("Get-FileHash") == 2
-    # only the kit's own voice files do not count, each by its whole name: a clip of the player's may start like them
-    assert "$rel -match $KitVoiceFiles" in lost
-    ours = re.compile(re.search(r"^\$KitVoiceFiles = '([^']+)'", COMMON, re.M).group(1), re.IGNORECASE)
-    kit = [p.name for folder in ("refs", "piper") for p in (ROOT / folder).iterdir() if p.name != "README.md"]
-    assert len(kit) == 6 and all(ours.search(name) for name in kit), kit
-    for name in ("kafka_ref_mine.wav", "kafka_ref_clean.wav.bak", "kafka_ref_clean2.wav", "en_US-kafka-medium.onnx.old", "sub\\kafka_ref_clean.wav"):
-        assert not ours.search(name), name
+    # nothing is passed over by its name alone, but for what huggingface_hub keeps beside the kit's own model
+    assert "$skip = if (Test-KitContent " in lost and "@('.cache', '.gitattributes', 'README.md')" in lost
+    # an engine that is in both folders, and the same in both, keeps nothing back (the player copies them over, as told)
+    engines = function(COMMON, "Move-AddedEngines")
+    assert engines.index("-not @(Get-LostWith $old $new).Count) { return $result }") < engines.index("if (-not $Trusted) {")
+    assert "if (-not @(Get-LostWith $engine.FullName $target).Count) { continue }" in engines
 
 
 def test_only_the_kits_own_code_goes_from_a_folder_anyone_could_change():
     """Anything else is set aside, where nothing runs it (test_keep_files.py)."""
     code = function(COMMON, "Protect-InstallFolder")
-    aside, gone = code.index("-not (Test-KitName $item.Name ($KitFileNames + $KitServerNames))) { Move-Aside $item.FullName $full }"), code.index("Remove-KitTree $item.FullName")
-    assert code.index("foreach ($item in $code)") < aside < gone
+    ask, aside, gone = code.index("if (-not (Test-KitName $item.Name ($KitFileNames + $KitServerNames))) {"), code.index("Move-Aside $item.FullName $full "), code.index("Remove-KitTree $item.FullName")
+    assert code.index("foreach ($item in $code)") < ask < aside < gone
     names = COMMON[COMMON.index("$KitFileNames = @("):COMMON.index("$KitServerKept = @(")]
     copied = INSTALL[INSTALL.index("Copy-Item -LiteralPath @('common.ps1'"):INSTALL.index("-Destination $InstallDir -Force")]
     copied += INSTALL[INSTALL.index("Copy-Item -LiteralPath (Join-Path $Kit 'server\\kafka_server.py')"):INSTALL.index("$lexicon = Join-Path $InstallDir")]

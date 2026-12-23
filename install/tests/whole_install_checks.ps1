@@ -80,12 +80,19 @@ try {
     foreach ($f in 'requirements.txt', 'requirements-fast.txt', 'lexicon.txt') { Copy-Item -LiteralPath (Join-Path $repo "server\$f") (Join-Path $kit 'server') }
     Write-Stub (Join-Path $kit 'server\kafka_server.py') "import time`nwhile True:`n    time.sleep(1)`n"
     Write-Stub (Join-Path $kit 'server\kafkatts\__init__.py') '# the kit stand-in'
+    $kitClip = Join-Path $kit 'refs\kafka_ref_clean.wav'
     Write-Random (Join-Path $kit 'piper\en_US-kafka-medium.onnx')
     $model = Join-Path $kit 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base'
     Write-Stub (Join-Path $model 'config.json') '{"tts_model_type": "base"}'
     Write-Stub (Join-Path $model 'speech_tokenizer\config.json') '{}'
     Write-Random (Join-Path $model 'model.safetensors')
-    $text = [IO.File]::ReadAllText((Join-Path $install 'common.ps1'))
+    # What this kit brings is the kit's: its stand-ins by their own size and SHA-256 (a checkout on Windows may have changed the
+    # line ends of the text files too)
+    $content = @(foreach ($rel in @($KitContent.Keys)) {
+        $file = Get-Item -LiteralPath (Join-Path $kit "$rel$(if ($rel -like 'models\*') { '\model.safetensors' })") -ErrorAction SilentlyContinue
+        if ($file) { "`$KitContent['$rel'] = @('$($file.Length)$(if ($rel -notlike 'models\*') { " $((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash)" })')" }
+    }) -join "`r`n"
+    $text = [IO.File]::ReadAllText((Join-Path $install 'common.ps1')) + "`r`n$content`r`n"
     [IO.File]::WriteAllText((Join-Path $kit 'install\common.ps1'), $text + @'
 
 # whole_install_checks.ps1: a CI runner has no NVIDIA card and no speakers
@@ -179,6 +186,8 @@ for pin in sys.argv[2:]:
     # ---- The small update, as get-kafka.ps1 has the installer window start it ---------------------------------------
     Set-SmallKit $true
     Write-Stub (Join-Path $dir 'server\engines\mine\engine.json') '{"id": "mine"}'
+    $clip = Join-Path $dir 'refs\kafka_ref_clean.wav'
+    Write-Stub $clip 'the voice of the player, in the place of the kit''s'
     Set-ItemProperty $SettingsKey -Name 'LuxStream' -Value 'on'
     $made = "$(Get-Content -LiteralPath $marker -Raw)"
     Set-KitVersion '0.99.1'
@@ -186,6 +195,8 @@ for pin in sys.argv[2:]:
     Check 'the update ends well and keeps the Python environment' ($code -eq 0 -and (Get-InstalledVersion) -like 'kit-v0.99.1*' -and "$(Get-Content -LiteralPath $marker -Raw)" -eq $made) "exit $code"
     Check 'the update keeps the voice engine added by hand and the switch set for everyone' ((Test-Path -LiteralPath (Join-Path $dir 'server\engines\mine\engine.json')) -and
         (Get-RegValue $SettingsKey 'LuxStream') -eq 'on' -and $said -match 'Yourvoiceengines:keptmine')
+    Check "the update sets a clip of the player's aside that has the name of the kit's, and says so" ((Get-FileHash -LiteralPath $clip).Hash -eq (Get-FileHash -LiteralPath $kitClip).Hash -and
+        [IO.File]::ReadAllText((Join-Path $dir 'set aside\refs\kafka_ref_clean.wav')) -like 'the voice of the player*' -and $said -match 'Setaside:refs.kafka_ref_clean\.wav')
 
     # ---- The same (started by hand: without -SkipPython) when users can change the Python environment, then the whole
     # install folder: refused before anything changes
@@ -208,7 +219,8 @@ for pin in sys.argv[2:]:
     Check "none of it ran a Python with the player's PYTHONPATH" (-not (Test-Path -LiteralPath $ran))
     Check "another engine's voice model is still there" ((Get-FileHash -LiteralPath $otherModel).Hash -eq $otherHash)
 
-    # ---- Uninstall, from the install folder as Uninstall.cmd runs it ------------------------------------------------
+    # ---- Uninstall, from the install folder as Uninstall.cmd runs it, once nothing of the player's is in it any more ----
+    foreach ($theirs in 'set aside', 'server\engines', 'models\Another-Engine--voice') { Remove-KitTree (Join-Path $dir $theirs) }
     $code = Invoke-Script 'uninstall.ps1' (Join-Path $dir 'uninstall.ps1') @()
     $until = (Get-Date).AddSeconds(60)
     while ((Test-Path -LiteralPath $dir) -and (Get-Date) -lt $until) { Start-Sleep -Seconds 1 }
@@ -232,6 +244,7 @@ for pin in sys.argv[2:]:
     Write-Stub (Join-Path $legacy 'kit-version.txt') 'kit-v0.13.3'
     Write-Stub (Join-Path $legacy 'refs\mine.wav') 'another clip'
     Write-Stub (Join-Path $legacy 'server\kafka_server.py') 'an earlier server'
+    foreach ($f in 'Uninstall.cmd', 'uninstall.ps1') { Write-Stub (Join-Path $legacy $f) 'this would remove what HKLM names' }
     Write-Stub (Join-Path $legacy 'server\lexicon - Copy.txt') 'mine=myne'
     # and a pyvenv.cfg that no kit put there names another Python: the kit's own, one folder down, would follow it
     $another = Join-Path $root 'another python'
@@ -242,15 +255,15 @@ for pin in sys.argv[2:]:
     Check "a pyvenv.cfg in the install folder is set aside, and the Python environment is made from the kit's own Python" ((Get-VenvHome (Join-Path $shared 'venv')) -ieq (Join-Path $shared 'python') -and
         -not (Test-Path -LiteralPath (Join-Path $shared 'pyvenv.cfg')) -and [IO.File]::ReadAllText((Join-Path $shared 'set aside\pyvenv.cfg')) -eq "home = $another" -and $said -match 'Setaside:pyvenv\.cfg') (Get-VenvHome (Join-Path $shared 'venv'))
     Check 'the clip that could not move keeps the earlier folder, and the end of the install says so' ([IO.File]::ReadAllText((Join-Path $legacy 'refs\mine.wav')) -eq 'another clip' -and
-        $said -match 'Earlierfolder:[^:]*:?[^:]*KafkaTTSstillhasthingsofyours')
+        $said -match 'Earlierfolder:[^:]*:?[^:]*KafkaTTSisstillthere' -and -not (Test-Path -LiteralPath (Join-Path $legacy 'Uninstall.cmd')) -and -not (Test-Path -LiteralPath (Join-Path $legacy 'uninstall.ps1')))
     $code = Invoke-Script 'uninstall.ps1, from there' (Join-Path $shared 'uninstall.ps1') @()
     $until = (Get-Date).AddSeconds(60)
     while ((Test-Path -LiteralPath (Join-Path $shared 'Uninstall.cmd')) -and (Get-Date) -lt $until) { Start-Sleep -Seconds 1 }
     $left = @(Get-ChildItem -LiteralPath $shared -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($shared.Length + 1) } | Sort-Object)
     $expected = @(@($theirs.Keys) + 'refs\mine.wav' + 'server\lexicon - Copy.txt' + 'set aside\pyvenv.cfg' | Sort-Object)
-    Check "uninstall takes only the kit's own out of it, and names what stays" ($code -eq 0 -and ($left -join '|') -eq ($expected -join '|') -and $said -match 'stays,withwhatisnotKoaxiaTTS' -and $said -match 'Program\.exe') "exit $($code): $($left -join '|')"
+    Check "uninstall takes only the kit's own out of it, and names what stays" ($code -eq 0 -and ($left -join '|') -eq ($expected -join '|') -and $said -match 'stays,becausethisinitis,ormaybe,yoursoranotherprogram' -and $said -match 'Program\.exe' -and $said -match 'refs.mine\.wav') "exit $($code): $($left -join '|')"
     $left = @(Get-ChildItem -LiteralPath $legacy -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($legacy.Length + 1) })
-    Check "uninstall leaves the player's clip in the earlier folder, and says so" (($left -join '|') -eq 'refs\mine.wav' -and $said -match 'KafkaTTSstays,becauseitstillhasthingsofyours') ($left -join '|')
+    Check "uninstall leaves the player's clip in the earlier folder, and says so" (($left -join '|') -eq 'refs\mine.wav' -and $said -match 'KafkaTTSstays,becausethisinitmaybeyours') ($left -join '|')
 } finally {
     Remove-Item Env:PYTHONPATH, Env:PIP_INDEX_URL -ErrorAction SilentlyContinue
     try { Stop-KafkaServer } catch { }

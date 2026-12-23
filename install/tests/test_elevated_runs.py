@@ -194,7 +194,7 @@ def test_python_follows_no_pyvenv_cfg_but_its_environments():
     assert "Test-TrustedPython (Join-Path $Venv 'Scripts\\python.exe')" in function(COMMON, "Test-TrustedVenv")
     # one right in the install folder, where no kit puts any, is moved away in every install, once the folder is locked and before any Python
     clean = function(COMMON, "Remove-KitCode")
-    assert "$stray = Join-Path $full 'pyvenv.cfg'" in clean and "$aside = Move-Aside $stray $full" in clean and "$script:MovedAside += $aside" in clean
+    assert "$stray = Join-Path $full 'pyvenv.cfg'" in clean and "if (Test-Path -LiteralPath $stray) { Move-Aside $stray $full " in clean
     first = function(COMMON, "Remove-EarlierKits")
     assert first.index("Move-EarlierKitFolder -From $from") < first.index("Protect-InstallFolder $InstallDir") < first.index("Remove-KitCode $InstallDir")
     assert INSTALL.index("Remove-EarlierKits -InstallDir") < INSTALL.index("Invoke-InstallerPython")

@@ -205,7 +205,7 @@ try {
     Write-Stub (Join-Path $dir 'server\kafkatts\httpd.py') '# old code'
     Write-Stub (Join-Path $dir 'server\lexicon.default.txt') "Kafka KAHF-kah`n"
     Write-Stub (Join-Path $dir 'server\lexicon.txt') "Kafka KAHF-kah`nArthas AR-thus`n"
-    Write-Stub (Join-Path $dir 'install\install.ps1') '# an older kit copied its install folder'
+    foreach ($f in 'install.ps1', 'common.ps1') { Write-Stub (Join-Path $dir "install\$f") '# an older kit copied its install folder' }
     Write-Stub (Join-Path $dir 'kafka_tray.py') $sleeper
     Write-Stub (Join-Path $dir 'helper-ui.ps1') 'Start-Sleep -Seconds 900'
     Write-Stub (Join-Path $dir 'start-server.cmd') '@echo off'

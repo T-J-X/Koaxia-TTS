@@ -225,7 +225,7 @@ try {
     Write-Stub (Join-Path $legacy 'server\kafkatts\httpd.py') '# old code'
     Write-Stub (Join-Path $legacy 'server\lexicon.default.txt') "Kafka KAHF-kah`n"
     Write-Stub (Join-Path $legacy 'server\lexicon.txt') "Kafka KAHF-kah`nArthas AR-thus`n"
-    Write-Stub (Join-Path $legacy 'install\install.ps1') '# an older kit copied its install folder'
+    foreach ($f in 'install.ps1', 'common.ps1') { Write-Stub (Join-Path $legacy "install\$f") '# an older kit copied its install folder' }
     Write-Stub (Join-Path $legacy 'start-server.cmd') '@echo off'
     Write-Stub (Join-Path $legacy 'tutorial.html') '<!doctype html><title>guide</title>'
     Write-Stub (Join-Path $legacy 'kafka_sapi.dll') 'a stand-in: nothing loads it here'
@@ -431,22 +431,24 @@ try {
     Check 'the end of the install names the engines it kept, turned off and did not move' ($note -like 'kept extra, sovits; kept but turned off: open (*; not moved: *' -and
         $note.Contains($clash) -and $note.Contains((Join-Path $openLinked 'server\engines'))) $note
     # What an earlier update could not move (a file was in use) is still the player's. An item both folders have keeps the old
-    # one when something would be lost with it, and only then
+    # one when something would be lost with it, and only then; a clip the new one lacks moves in beside its own
     $left = Join-Path $fakePF 'KafkaTTS left behind'
     $extraModel = 'models\Extra-Engine--voice'
-    foreach ($case in @(@("a clip of the player's", 'refs\my_clip.wav'), @("one of the player's named like the kit's", 'refs\kafka_ref_mine.wav'), @("lexicon edits", 'server\lexicon.txt'), @('the rest of a model that moved in part', "$extraModel\second.bin"),
-                        @('a file of a model whose copy here is cut short', "$extraModel\weights.bin"), @('', 'refs\kafka_ref_clean.txt'))) {
+    $kitText = [IO.File]::ReadAllText((Join-Path (Split-Path $install -Parent) 'refs\kafka_ref_clean.txt')).Replace("`r`n", "`n")
+    foreach ($case in @(@("a clip of the player's by the name of the kit's", 'refs\kafka_ref_clean.wav'), @("lexicon edits", 'server\lexicon.txt'), @('the rest of a model that moved in part', "$extraModel\second.bin"),
+                        @('a file of a model whose copy here is cut short', "$extraModel\weights.bin"), @('', 'refs\my_clip.wav'), @('', 'refs\kafka_ref_clean.txt', $kitText))) {
         Write-Stub (Join-Path $left 'kit-version.txt') 'kit-v0.13.4 (abc1234)'
         Write-Stub (Join-Path $left 'server\lexicon.default.txt') "the kit's`n"
         $leftFile = Join-Path $left $case[1]
-        Write-Stub $leftFile 'left behind'
+        Write-Stub $leftFile $(if ($case.Count -gt 2) { $case[2] } else { 'left behind' })
         Set-StrictMode -Version 2
         try { $said = @(Move-EarlierKitFolder -From $left -To $newDir 3>&1 | ForEach-Object { "$_" }) -join '; ' } catch { $said = "threw: $_" }
         Set-StrictMode -Off
         if ($case[0]) {
             Check "left behind by an earlier update: $($case[0]) keeps the old folder, and is named" ((Test-Path -LiteralPath $leftFile) -and $said.Contains($leftFile)) $said
         } else {
-            Check 'left behind by an earlier update: a folder with nothing that would be lost goes' (-not (Test-Path -LiteralPath $left)) $said
+            Check "left behind by an earlier update: a folder with nothing that would be lost goes ($(Split-Path $case[1] -Leaf))" (-not (Test-Path -LiteralPath $left) -and
+                ($case[1] -ne 'refs\my_clip.wav' -or (Test-Path -LiteralPath (Join-Path $newDir $case[1])))) $said
         }
         if (Test-Path -LiteralPath $left) { Remove-Item -LiteralPath $left -Recurse -Force }
     }
@@ -545,6 +547,7 @@ try {
     } else {
         Remove-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -ErrorAction SilentlyContinue
     }
+    Remove-ItemProperty -LiteralPath $SettingsKey -Name 'MovedFrom' -ErrorAction SilentlyContinue
     if ($null -ne $savedName) { Set-ItemProperty $hkcu -Name 'PlayerName' -Value $savedName } else { Remove-ItemProperty $hkcu -Name 'PlayerName' -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }

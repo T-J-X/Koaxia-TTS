@@ -218,11 +218,11 @@ def test_old_exes_shortcuts_and_start_menu_folders_go():
 
 def test_uninstall_removes_both_names_both_folders_and_the_old_install_folder():
     assert "foreach ($name in @($AppExeName) + $LegacyAppExeNames)" in UNINSTALL
-    assert "foreach ($folderName in @($StartMenuFolderName) + $LegacyStartMenuFolderNames)" in UNINSTALL
-    # read before HKLM's settings go, the default of earlier kits and any folder a move left something in
-    earlier = UNINSTALL.index("$earlierDirs = @(Get-LegacyDefaultInstallDir) + @(Get-MovedFrom)")
-    assert earlier < UNINSTALL.index("Remove-Item $SettingsKey")
-    loop = UNINSTALL[UNINSTALL.index("foreach ($earlierDir in @($earlierDirs | Select-Object -Unique)) {"):]
+    # the Start menu folders go with the shortcuts in them, when nothing else is in there
+    assert "Remove-KitShortcuts $player" in UNINSTALL and "CommonPrograms" not in UNINSTALL
+    # the default of earlier kits, and any folder a move left something in
+    loop = UNINSTALL[UNINSTALL.index("foreach ($earlierDir in @(@(Get-LegacyDefaultInstallDir) + $movedFrom | Select-Object -Unique)) {"):]
+    loop = loop[:loop.index("Remove-InstallerData")]
     assert "$KeepFiles -or -not (Test-KitFolder $earlierDir)" in loop and "Test-NoReparsePoint $earlierDir" in loop
     assert "Remove-KitTree $earlierDir" in loop and "Remove-Item" not in loop
 

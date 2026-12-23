@@ -256,6 +256,7 @@ if ($interactiveInstall) {
 $moveFrom = @(Get-EarlierKitFolders $InstallDir | Where-Object {
     -not ($Kit -ieq $_ -or $Kit.StartsWith("$_\", 'OrdinalIgnoreCase') -or $_.StartsWith("$Kit\", 'OrdinalIgnoreCase')) })
 foreach ($earlier in $moveFrom) { Write-Host "  earlier install: $earlier (it moves into $InstallDir)" -ForegroundColor Gray }
+$theirPython = Test-TheirPython $InstallDir   # (asked while the environment that says so is still there)
 # The small update keeps the Python environment that is there, also when it is started by hand: it has none to replace it,
 # and packages from the internet, which nothing here could check, are not run as administrator (a checkout of the repository
 # still gets them that way). When that environment cannot be kept, or others than administrators could change it, the install
@@ -396,7 +397,7 @@ $piperVoice = Join-Path $InstallDir 'piper\en_US-kafka-medium.onnx'
 $kitPiper = Join-Path $Kit 'piper'
 if (Test-Path -LiteralPath (Join-Path $kitPiper 'en_US-kafka-medium.onnx')) {
     New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'piper') | Out-Null
-    Get-ChildItem -LiteralPath $kitPiper -Filter 'en_US-kafka-medium.onnx*' -File | Copy-Item -Destination (Join-Path $InstallDir 'piper') -Force
+    foreach ($file in @(Get-ChildItem -LiteralPath $kitPiper -Filter 'en_US-kafka-medium.onnx*' -File)) { Copy-VoiceFile $file.FullName $InstallDir "piper\$($file.Name)" }
 } elseif (Test-Path -LiteralPath $piperVoice) {
     Write-Host "  keeping existing Piper voice ($piperVoice)"
 } else {
@@ -407,19 +408,18 @@ if ($clone) {
     $refsDir = Join-Path $InstallDir 'refs'
     New-Item -ItemType Directory -Force -Path $refsDir | Out-Null
     $refAudioTarget = Join-Path $refsDir (Split-Path $RefAudio -Leaf)
-    if ($RefAudio -ne $refAudioTarget) { Copy-Item -LiteralPath $RefAudio -Destination $refAudioTarget -Force }
+    Copy-VoiceFile $RefAudio $InstallDir "refs\$(Split-Path $RefAudio -Leaf)"
     $RefAudio = $refAudioTarget
     if ($RefText) {
         $refTextTarget = Join-Path $refsDir (Split-Path $RefText -Leaf)
-        if ($RefText -ne $refTextTarget) { Copy-Item -LiteralPath $RefText -Destination $refTextTarget -Force }
+        Copy-VoiceFile $RefText $InstallDir "refs\$(Split-Path $RefText -Leaf)"
         $RefText = $refTextTarget
     }
     # LuxTTS clones from the kit's 4.75 s clip beside the 9.5 s one (kafkatts/luxtts.py short_reference).
     $kitRefs = Join-Path $Kit 'refs'
     foreach ($name in @('kafka_ref_short.wav', 'kafka_ref_short.txt')) {
         $src = Join-Path $kitRefs $name
-        $dst = Join-Path $refsDir $name
-        if ((Test-Path -LiteralPath $src) -and ($src -ne $dst)) { Copy-Item -LiteralPath $src -Destination $dst -Force }
+        if (Test-Path -LiteralPath $src) { Copy-VoiceFile $src $InstallDir "refs\$name" }
     }
 }
 Write-Host "  bridge: $dll -> $dllTarget"
@@ -453,6 +453,7 @@ if (-not $SkipPython -or -not (Test-Path -LiteralPath $venvPython)) {
     if (-not $Python -and (Test-Path -LiteralPath $kitPython)) {
         $privatePython = Join-Path $InstallDir 'python'
         Write-Host "  copying the kit's Python to $privatePython"
+        if ($theirPython -and (Test-Path -LiteralPath $privatePython)) { Move-Aside $privatePython $InstallDir "it may be another program's, and this kit brings a Python by that name" }
         Remove-KitTree $privatePython
         Copy-Item -LiteralPath (Join-Path $Kit 'python') -Destination $privatePython -Recurse -Force
         Set-AdminOwner $privatePython
@@ -552,6 +553,10 @@ if ($isRepoId) {
         if ((-not (Test-Checkpoint -Folder $modelDir -Speaker $Speaker)) -and ((& $sizes $modelDir) -eq (& $sizes $bundled))) {
             Write-Step "The voice model is already installed"
         } else {
+            # A whole model by the kit's name with other weights in it is the player's
+            if (-not (Test-Checkpoint -Folder $modelDir -Speaker $Speaker) -and -not (Test-KitContent $InstallDir "models\$(Split-Path $modelDir -Leaf)")) {
+                Move-Aside $modelDir $InstallDir "it is not the kit's own, which goes there now"
+            }
             Write-Step "Copying the model that came with the kit (4.5 GB, a few minutes; the window may look still)"
             New-Item -ItemType Directory -Force -Path $modelDir | Out-Null
             Get-ChildItem -LiteralPath $bundled -Force | Copy-Item -Destination $modelDir -Recurse -Force
@@ -809,7 +814,7 @@ $lostVoice = Get-LostVoiceNote $tokenKey
 if ($lostVoice) { Write-Host "  Backup voice: $lostVoice" -ForegroundColor Yellow }   # and these
 $leftNote = Get-EarlierLeftNote
 if ($leftNote) { Write-Host "  Earlier folder: $leftNote" -ForegroundColor Yellow }
-$asideNote = Get-MovedAsideNote
+$asideNote = Get-MovedAsideNote $InstallDir
 if ($asideNote) { Write-Host "  Set aside: $asideNote" -ForegroundColor Yellow }
 if ($studioWasOpen) {
     Write-Host '  Opening Koaxia TTS again (it was open when the update started).'
