@@ -6,7 +6,7 @@
 //!   '"' and "’" fall to the final filter and vanish ("don’t" becomes "dont");
 //! - " - " between two operands, a letter counting as one, is read as arithmetic ("Thrall - the" becomes
 //!   "Thrall minus the");
-//! - 1001 to 2999 are read as years ("1,234" becomes "twelve, thirty-four");
+//! - 1001 to 2999 are read as years ("1,234" becomes "twelve thirty-four");
 //! - a negative number swallows the space before it;
 //! - a capital letter not after a space starts a new word ("WoW" -> "Wo W", "DPS" -> "D P S").
 
@@ -252,12 +252,12 @@ mod tests {
         assert_eq!(expand("I read 25 books"), "I read twenty-five books");
         assert_eq!(expand("$3.50 each"), "three dollars and fifty cents each");
         assert_eq!(expand("at 13:30"), "at one thirty p.m.");
-        assert_eq!(expand("in 1984"), "in nineteen, eighty-four");
+        assert_eq!(expand("in 1984"), "in nineteen eighty-four");
         assert_eq!(expand("the 2nd boss"), "the second boss");
         assert_eq!(expand("3/4 of it"), "three fourths of it");
         assert_eq!(expand("1/2"), "one half");
         assert_eq!(expand("50% off"), "fifty percent off");
-        assert_eq!(expand("1,234 gold"), "twelve, thirty-four gold");
+        assert_eq!(expand("1,234 gold"), "twelve thirty-four gold");
         assert_eq!(
             expand("31,234 gold"),
             "thirty-one thousand, two hundred thirty-four gold"

@@ -4,7 +4,7 @@
 //!
 //! One difference from upstream: it picks a homograph's reading by NLTK's part-of-speech tagger, whose model
 //! is not shipped here; [`homograph_reading`] reads the words around it instead (about 370 words, nearly all
-//! verb-or-noun pairs such as "record", "live", "read").
+//! verb-or-noun pairs such as "record", "use", "close"). `tests/packages.rs` scores both on 151 lines.
 
 use std::collections::HashMap;
 
@@ -216,6 +216,7 @@ fn parse_homographs(text: &str) -> HashMap<String, Homograph> {
 
 /// The tokens of nltk's `TweetTokenizer` for a normalised line (letters, spaces and `'.,?!-` only): words
 /// with inner apostrophes or hyphens, runs of word characters, "..." with optional spaces, single others.
+/// A web address, which nltk keeps whole, comes apart at its stops; the recipe's `cut4` splits it there first.
 pub fn tokenize(text: &str) -> Vec<String> {
     // HANG_RE: a non-alphanumeric character repeated four or more times becomes three.
     let chars: Vec<char> = {
@@ -292,75 +293,78 @@ pub fn tokenize(text: &str) -> Vec<String> {
     tokens
 }
 
+/// Words a verb follows.
+#[rustfmt::skip]
 const VERB_CUES: &[&str] = &[
-    "to",
-    "will",
-    "would",
-    "shall",
-    "should",
-    "can",
-    "could",
-    "may",
-    "might",
-    "must",
-    "do",
-    "does",
-    "did",
-    "dont",
-    "don't",
-    "doesn't",
-    "didn't",
-    "won't",
-    "wouldn't",
-    "can't",
-    "cannot",
-    "couldn't",
-    "shouldn't",
-    "i",
-    "you",
-    "we",
-    "they",
-    "please",
-    "let's",
-    "lets",
-    "not",
-    "never",
-    "always",
-    "often",
-    "also",
-    "just",
-    "i'll",
-    "you'll",
-    "we'll",
-    "they'll",
-    "i'd",
-    "you'd",
-    "we'd",
-    "they'd",
+    "to", "will", "would", "shall", "should", "can", "could", "may", "might", "must", "do", "does", "did", "dont",
+    "don't", "doesn't", "didn't", "won't", "wouldn't", "can't", "cannot", "couldn't", "shouldn't", "i", "you", "we",
+    "they", "please", "let's", "lets", "not", "never", "always", "often", "also", "just", "i'll", "you'll", "we'll",
+    "they'll", "i'd", "you'd", "we'd", "they'd",
 ];
+/// Words a noun follows.
+#[rustfmt::skip]
 const NOUN_CUES: &[&str] = &[
     "the", "a", "an", "my", "your", "his", "her", "our", "their", "its", "this", "that", "these", "those", "some",
     "any", "no", "every", "each", "of", "in", "on", "at", "for", "with", "from", "by", "very", "so", "too", "more",
     "most", "quite",
 ];
-const PASSIVE_CUES: &[&str] = &[
-    "was", "were", "is", "are", "be", "been", "being", "get", "gets", "got", "it's", "has", "have", "had",
+/// Forms of "be", and what else a participle or an adjective follows.
+#[rustfmt::skip]
+const STATE_CUES: &[&str] = &[
+    "am", "is", "are", "was", "were", "be", "been", "being", "i'm", "you're", "he's", "she's", "it's", "we're",
+    "they're", "that's", "get", "gets", "got", "feel", "feels", "seem", "seems", "look", "looks",
+];
+#[rustfmt::skip]
+const HAVE: &[&str] = &["have", "has", "had", "haven't", "hasn't", "hadn't", "having", "i've", "you've", "we've", "they've"];
+/// The verbs that come before their subject in a question, and "let".
+#[rustfmt::skip]
+const ASKING: &[&str] = &["do", "does", "did", "don't", "doesn't", "didn't", "can", "could", "will", "would", "should", "let"];
+const SUBJECTS: &[&str] = &["he", "she", "it", "this", "that", "me", "us", "him", "her", "them"];
+/// What a command at the start of a line does something to.
+#[rustfmt::skip]
+const OBJECTS: &[&str] = &[
+    "the", "a", "an", "my", "your", "his", "her", "our", "their", "its", "this", "that", "these", "those", "all", "it",
+    "me", "us", "him", "them", "yourself", "to",
+];
+/// The homographs that start a line as a command whatever comes next ("Invite Thrall").
+const COMMANDS: &[&str] = &[
+    "use", "read", "invite", "excuse", "refuse", "permit", "increase", "decrease", "escort",
 ];
 
-/// Which reading of a homograph: `true` for the first (the one upstream gives when NLTK's tag starts with
-/// the entry's part of speech). `prev` and `next` are the neighbouring tokens, lower case ("" at the edges
-/// of the line; a sentence end counts as an edge for `prev`).
-pub fn homograph_reading(pos1: &str, prev: &str, next: &str) -> bool {
-    let at_start = prev.is_empty() || matches!(prev, "." | "?" | "!");
-    let verb = VERB_CUES.contains(&prev) || at_start;
-    let noun = NOUN_CUES.contains(&prev);
-    match pos1 {
-        "VBN" => PASSIVE_CUES.contains(&prev) && next != "to",
-        p if p.starts_with('V') => verb,
-        // nltk's tags never start with "ADJ": upstream's JJ override ("complex") is the adjective.
-        "JJ" => !(noun && (next.is_empty() || next.chars().all(|c| !c.is_alphabetic()))),
-        "N" => noun,
-        _ => false,
+/// Which reading of the homograph `words[at]` (lower case): `true` for the first of its entry, whose part of
+/// speech is `pos1`. GPT-SoVITS gives the first when nltk's tag of the word starts with `pos1`; this looks at
+/// the two words before it and the one after instead.
+pub fn homograph_reading(pos1: &str, words: &[impl AsRef<str>], at: usize) -> bool {
+    let word = |i: Option<usize>| i.and_then(|i| words.get(i)).map_or("", AsRef::as_ref);
+    let (this, next) = (word(Some(at)), word(Some(at + 1)));
+    let (prev, before) = (word(at.checked_sub(1)), word(at.checked_sub(2)));
+    let at_start = matches!(prev, "" | "." | "?" | "!");
+    let at_end = !next.chars().any(char::is_alphabetic);
+    let is = |cues: &[&str], w: &str| cues.contains(&w);
+    let verb = if at_start {
+        is(OBJECTS, next) || is(COMMANDS, this)
+    } else {
+        // "It's not perfect": what follows "be not" is no verb.
+        let described = prev == "not" && is(STATE_CUES, before);
+        is(VERB_CUES, prev) && !described || is(ASKING, before) && is(SUBJECTS, prev)
+    };
+    let noun = is(NOUN_CUES, prev);
+    match (this, pos1) {
+        // "Have you read", "I've never read": the participle, "red".
+        ("read", _) => verb && !is(HAVE, prev) && !is(HAVE, before),
+        // The adjective sounds like the verb: only "an upset" is the other.
+        ("upset", _) => !matches!(prev, "a" | "an" | "the" | "big" | "major"),
+        // Nearly always the comparative of "close"; "a good closer" is the other.
+        ("closer", _) => noun && at_end,
+        // The noun, unless someone is content.
+        ("content", _) => !(is(STATE_CUES, prev) || is(STATE_CUES, before) && !noun),
+        // "I used it", but "I used to" and "I'm used to".
+        ("used", _) => next != "to",
+        // Its entry has the readings the wrong way round for the verb: "learn-ed" is only the adjective.
+        ("learned", _) => false,
+        // "complex": nltk's tags for adjectives start with "JJ", which is what GPT-SoVITS's own entry asks for.
+        (_, "JJ") => !(noun && (at_end || is(STATE_CUES, next))),
+        (_, p) => p.starts_with('V') && verb,
     }
 }
 
@@ -480,9 +484,7 @@ impl EnglishG2p {
                     self.letter(word)
                 }
             } else if let Some(h) = self.homographs.get(word) {
-                let prev = if i > 0 { lower[i - 1].as_str() } else { "" };
-                let next = lower.get(i + 1).map(String::as_str).unwrap_or("");
-                if homograph_reading(&h.pos1, prev, next) {
+                if homograph_reading(&h.pos1, &lower, i) {
                     h.pron1.clone()
                 } else {
                     h.pron2.clone()
@@ -520,12 +522,23 @@ mod tests {
 
     #[test]
     fn homographs_read_their_neighbours() {
-        assert!(homograph_reading("V", "to", "the"));
-        assert!(!homograph_reading("V", "the", "is"));
-        assert!(homograph_reading("VBP", "i", "books"));
-        assert!(homograph_reading("VBN", "was", "for"));
-        assert!(!homograph_reading("VBN", "i", "to"));
-        assert!(homograph_reading("JJ", "a", "system"));
-        assert!(!homograph_reading("JJ", "the", "."));
+        let first = |pos1, line: &str, word| {
+            let words: Vec<String> = tokenize(line).iter().map(|t| t.to_lowercase()).collect();
+            homograph_reading(pos1, &words, words.iter().position(|w| w == word).unwrap())
+        };
+        assert!(first("V", "I want to record the raid.", "record"));
+        assert!(!first("V", "The record is ours.", "record"));
+        assert!(first("V", "Does it increase crit?", "increase"));
+        assert!(first("VBP", "I read books.", "read"));
+        assert!(!first("VBP", "Have you read it?", "read"));
+        assert!(first("VBN", "It was used for that.", "used"));
+        assert!(!first("VBN", "I used to raid.", "used"));
+        assert!(first("V", "Close the portal.", "close"));
+        assert!(!first("V", "Close call.", "close"));
+        assert!(!first("V", "It's not perfect.", "perfect"));
+        assert!(first("JJ", "A complex system.", "complex"));
+        assert!(!first("JJ", "Enter the complex.", "complex"));
+        assert!(first("N", "New content!", "content"));
+        assert!(!first("N", "I am content.", "content"));
     }
 }
