@@ -1,10 +1,14 @@
 # Rust-first plan and the PowerShell question
 
-Decision doc for section 8 of `ALPHA_TODO.md`. It recommends; it does not survey.
+Decision doc, written on 2026-12-11. It recommends; it does not survey.
+
+**Status (2026-12-22).** Phases 1 and 2 shipped: the one app in 0.12.3, the Rust app in 0.13.0 (now Koaxia TTS). The
+named pipe (section 3), the server in Rust, the installer in the exe and LuxTTS on ONNX (section 5) are built, each
+behind a switch or not used yet. What is left is in `ALPHA_TODO.md`. "Today" below means December 11.
 
 Every number is tagged:
 
-- **[measured]**: timed on a real PC (numbers carried over from `ALPHA_TODO.md` and earlier logs).
+- **[measured]**: timed on a real PC (numbers carried over from earlier logs).
 - **[code]**: read from the code as it is on this branch.
 - **[estimate]**: worked out or expected, not yet timed. Time it before building on it.
 
@@ -78,7 +82,7 @@ Task Manager lists four entries.
   Qwen this fast). The host first starts `supervisor.py` as it is, then takes its routes over one at a
   time, keeping the same paths and JSON.
 - Tray menu: Tauri's tray uses the native Win32 menu, so keep the `SetForegroundWindow`-before-popup fix
-  for the hover highlight (TODO section 2).
+  for the hover highlight. (As built, the menu is a window of the app's own.)
 - Watch out: Piper's phonemizer is espeak-ng, which is GPL-3.0. Keep it in its own process or DLL, never
   linked into the exe.
 

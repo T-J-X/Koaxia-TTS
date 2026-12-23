@@ -1,6 +1,6 @@
 ---
 name: kafka-windows-ci
-description: Prove Windows-only behaviour of the True Kafka TTS app from a Linux machine using GitHub Actions (app.yml windows job), read its logs and artifacts, and fix red CI. Use when code is behind cfg(windows), when a CI job fails, or when you need the built exe or the screenshots from CI.
+description: Prove Windows-only behaviour of the Koaxia TTS app from a Linux machine using GitHub Actions (app.yml windows job), read its logs and artifacts, and fix red CI. Use when code is behind cfg(windows), when a CI job fails, or when you need the built exe or the screenshots from CI.
 ---
 
 # Windows behaviour through CI
@@ -30,6 +30,17 @@ This catches type and API errors in `cfg(windows)` code. It does not run it.
 - Assert outcomes the owner's live checks care about: one instance, the show and exit events, Quit leaves
   `app-quit.flag` and no server process, killing the exe kills its children (Job Object), no Visual C++
   runtime DLL needed.
+
+## When the checks run
+
+Once for every push to an open pull request; a newer push ends the runs of the commit it replaces, so push as often as
+you like and look at the newest commit only. `main` is checked on every push. A branch without a pull request gets no
+checks, and nor does a merge into the phase branch: start them there by hand (`app.yml`, `bridge.yml`, `ui.yml`,
+`kit-tools.yml`; `hygiene.yml` needs an open pull request):
+
+```
+gh api -X POST repos/T-J-X/True-Kafka-TTS/actions/workflows/app.yml/dispatches -f ref=<branch>
+```
 
 ## Reading CI from here (REST only; `gh pr` and GraphQL are not available)
 

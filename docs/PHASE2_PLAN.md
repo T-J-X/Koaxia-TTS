@@ -1,9 +1,16 @@
 # Phase 2: the app in Rust (build plan)
 
+**Status (2026-12-22): done.** Phase 2 shipped as Alpha 0.13.0 on 2026-12-15, and PR #12 is merged. This file is the
+record of how it was built. Read these changes with it:
+
+- The look in decision 5 gave way to the Stage redesign (`REDESIGN.md`), in kits since 0.13.3.
+- The exe is `Koaxia TTS.exe` since 0.13.4.
+- Of "everything in Rust that can be" below, R1 to R4 are in the phase branch, each behind a switch or not used yet.
+  Finishing them comes first; SoVITS in Rust (R6) follows, and R5 may fold into it. What is left is in `ALPHA_TODO.md`.
+
 `docs/RUST_PLAN.md` section 2 decides what phase 2 is. This file says how it is built: the layout, the
-decisions every cluster shares, and the clusters in order. Each cluster is built, reviewed and merged on
-its own branch, in its own work session, into the phase branch (draft PR #12). The phase branch
-goes to `main` only after `docs/ALPHA_TODO.md` section 10 passes, live checks included.
+decisions every cluster shares, and the clusters in order. Each cluster was built, reviewed and merged on
+its own branch, in its own work session, into the phase branch.
 
 ## What phase 2 delivers
 
@@ -165,7 +172,7 @@ file, they win.
     gets a test for the exe that says the same thing. Windows CI starts the exe against a stub server.
 12. **Agent guide and skills.** `AGENTS.md` and `SKILLS.md` at the root, project skills in
     `docs/skills/`; every cluster reads them first and finishes with `kafka-cluster-finish`.
-13. **Repo rules** (`docs/ALPHA_TODO.md`, Start here) apply: commit as `TJX <TJX@Ngage.com>`, no
+13. **Repo rules** (`AGENTS.md`) apply: commit as `TJX <TJX@Ngage.com>`, no
     attribution trailers, no real names or personal paths or AI tool names in committed files, `.ps1`
     pure ASCII with LF endings, the `KIT:BEGIN..KIT:END` block identical in the three WPF screens while
     they exist.

@@ -1,33 +1,41 @@
-# Working on True Kafka TTS (for coding agents)
+# Working on Koaxia TTS (for coding agents)
 
 Read this first, then `SKILLS.md`. It holds for every session that touches this repo, and above all for the
-phase 2 Rust app (`app/`).
+Rust app (`app/`).
 
 ## What this is
 
-A Windows text-to-speech kit for World of Warcraft.
+Koaxia TTS (named True Kafka TTS up to Alpha 0.13.3; the repo keeps that name) is a Windows text-to-speech kit for
+World of Warcraft.
 
-- `bridge/`: a Rust SAPI 5 voice DLL. WoW loads it; it POSTs `/speak` to the server and plays the PCM frames.
+- `bridge/`: a Rust SAPI 5 voice DLL. WoW loads it; it sends each line to the server and plays the PCM frames.
 - `server/`: the Python supervisor on `127.0.0.1:41729` (`kafkatts/supervisor.py`), the model worker
-  (Qwen3-TTS, LuxTTS) and the Piper fallback. `kafkatts/guard.py` refuses browsers except `GET /health`.
-- `install/`: the installer and the phase 1 WPF app, Windows PowerShell 5.1 (`helper-ui.ps1` is the app window
-  that phase 2 replaces; `tutorial.html` is the Setup Guide).
-- `app/`: phase 2, `Koaxia TTS.exe` (was `True Kafka TTS.exe`; cargo builds `true_kafka_tts.exe`), also the installer
-  (`--install`, `--uninstall`, R3: `docs/R3_INSTALLER.md`). Tauri 2 with a WebView2 UI. `app/core` (logic, builds and tests on
-  Linux), `app/shell` (the Tauri binary), `app/ui` (static HTML, CSS and ES modules; no framework, no bundler).
+  (Qwen3-TTS, LuxTTS), the Piper fallback, and voice engines added by hand (`engines/`, `docs/ADD_AN_ENGINE.md`).
+  `kafkatts/guard.py` refuses browsers except `GET /health`.
+- `install/`: the installer (Windows PowerShell 5.1), the Setup Guide (`tutorial.html`), and the old WPF window
+  (`helper-ui.ps1`: still shipped as a fallback, started by nothing).
+- `app/`: `Koaxia TTS.exe` (cargo builds `true_kafka_tts.exe`): the window and tray, the server in Rust (`--server`)
+  and the installer in the exe (`--install`, `--uninstall`: `docs/R3_INSTALLER.md`). Tauri 2 with a WebView2 UI.
+  `app/core` (logic, builds and tests on Linux), `app/shell` (the Tauri binary), `app/ui` (static HTML, CSS and ES
+  modules; no framework, no bundler), `app/lux` (LuxTTS on ONNX, `docs/R4_LUXTTS_ONNX.md`).
 - `tools/`: kit building, screenshots (`shot_app.js`, `shot_tutorial.js`, `ui_shots.py`).
+
+What players run is chosen by settings under `SOFTWARE\KafkaTTS` (HKCU first, then HKLM): `ServerEngine` `python` or
+`rust`, `Transport` `http` or `pipe` (the pipe only with the Rust server) and `InstallerEngine` `ps` or `rust`. The
+first value of each is the default, and stays it until the owner says otherwise.
 
 ## The documents that decide things
 
 1. `docs/PHASE2_DECISIONS.md`: the owner's dated decisions. They win over everything below.
-2. `docs/PHASE2_PLAN.md`: the build plan, the shared decisions and the clusters (your scope is your
-   cluster's section).
-3. `docs/RUST_PLAN.md`: why phase 2 looks the way it does.
-4. `docs/ALPHA_TODO.md`: what is left, the repo rules ("Start here") and the release checklist (section 10).
-5. `docs/VERSIONING.md`: the version rule (`kit-v0.MINOR.PATCH`, shown as "Alpha 0.x.y").
+2. `docs/REDESIGN.md`: the look (the owner's "Stage" redesign), with renders in `docs/design/shots/`.
+3. `docs/ALPHA_TODO.md`: what is left, and the release checklist (section 10).
+4. `docs/PHASE2_PLAN.md`: the build plan, the shared decisions and the clusters.
+5. `docs/VERSIONING.md`: the version rule (`kit-v0.MINOR.PATCH`, shown as "Alpha 0.x.y") and the release flow.
+6. `docs/RUST_PLAN.md`: why the Rust app and server look the way they do.
 
-The feature reference for the Rust app is `install/helper-ui.ps1`; the look is its `KIT:BEGIN..KIT:END`
-and `HERO:BEGIN..HERO:END` blocks, made better, not replaced.
+What a feature must do comes from `install/helper-ui.ps1`, which the app was ported from. How everything looks, the
+installer's screens too, comes from `docs/REDESIGN.md`. The `KIT` and `HERO` blocks in the `.ps1` screens are shared
+code now, not the look to copy.
 
 ## Rules (the owner's; no exceptions)
 
@@ -40,11 +48,11 @@ and `HERO:BEGIN..HERO:END` blocks, made better, not replaced.
 - `.ps1` files are pure ASCII with LF endings. `KIT:BEGIN..KIT:END` and `HERO:BEGIN..HERO:END` stay identical
   in `helper-ui.ps1`, `installer-ui.ps1` and `download-ui.ps1` (`install/tests/test_ui_design.py`).
 - The installer and `get-kafka.ps1` stay Windows PowerShell 5.1.
-- The server's HTTP API and `guard.py` do not change in phase 2. The web page never calls the server: every
-  call goes through a Tauri command and `core::server_api`.
+- The server's HTTP API and `guard.py` do not change. The web page never calls the server: every call goes through a
+  Tauri command and `core::server_api`.
 - Piper and espeak-ng (GPL-3.0) stay in their own process; nothing of theirs is linked into the exe.
-- Never push to `main`, never merge PR #12, until `docs/ALPHA_TODO.md` section 10 passes with the owner's live
-  checks. Cluster PRs go into the phase branch.
+- Never push to `main`. Work goes into the phase branch by PR. Nothing goes to `main`, and no kit is published,
+  without the owner's OK for that release (`docs/ALPHA_TODO.md` section 10 has the checks before it).
 - The owner is hands-off: review your own work with the skills in `SKILLS.md`. Ask the owner only for what they
   alone can do (money, accounts, physical access such as live checks on their Windows PC with an RTX GPU).
 - Rust work (`app/`, `bridge/`) uses the best Rust skills, in every session and every agent it starts (owner,

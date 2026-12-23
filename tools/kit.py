@@ -802,40 +802,61 @@ def joiner_cmd(zip_name: str, parts: list[tuple[str, int]], zip_sha256: str, zip
     return text
 
 
+def one_line_paragraphs(text: str) -> str:
+    """The text with each paragraph and list item on one line: GitHub's release page shows every line break."""
+    out: list[str] = []
+    code = False
+    for line in text.split("\n"):
+        fence = line.startswith("```")
+        starts = code or fence or not line.strip() or re.match(r"\s*(#|\||[-*] |\d+\. )", line)
+        if starts or not out or not out[-1].strip() or re.match(r"#|\||```", out[-1]):
+            out.append(line)
+        else:
+            out[-1] += " " + line.strip()
+        code = code != fence
+    return "\n".join(out)
+
+
 def release_notes(zip_name: str, parts: list[tuple[str, int]], zip_sha256: str, zip_size: int, version: str) -> str:
     join_gb = zip_size // 1024 ** 3 + 1
     rows = "\n".join(f"| `{p}` | {s / 1024 ** 3:.2f} GB |" for p, s in parts)
     number = version.lstrip("vV")
     shown = f"Alpha {number}" if number.startswith("0.") else number  # docs/VERSIONING.md
-    return f"""# Koaxia TTS {shown}
+    return one_line_paragraphs(f"""# Koaxia TTS {shown}
 
-Koaxia TTS by TJX for World of Warcraft (Spoken Players Chat TTS), with everything it needs:
-Python, PyTorch, the Qwen3-TTS 1.7B voice model, Kafka's Piper CPU fallback and the Visual C++
-runtime. Nothing else is downloaded while installing.
+World of Warcraft's chat, read aloud in Kafka's voice, made on your own NVIDIA graphics card. For the
+[Spoken Players - Chat TTS](https://www.curseforge.com/wow/addons/spoken-players-chat-tts) addon. By TJX.
 
-GitHub only takes files under 2 GB, so the kit comes in {len(parts)} parts, plus a small file that puts
-them back together.
+**Is Koaxia TTS on your PC already?** Open it, click the download arrow at the top right, then
+**Download update**. You need nothing from this page.
 
 ## What you need
 
-- Windows 10 or 11 (64-bit) and an NVIDIA graphics card (RTX 20-series or newer) with a recent driver.
-- About {2 * join_gb + 13} GB free on the disk while installing ({join_gb} GB for the parts, as much again
-  for the joined zip, then the unzipped folder and the install). Afterwards you can delete the parts,
-  the zip and the unzipped folder: the voice keeps about 13 GB.
+- Windows 10 or 11 (64-bit) and an NVIDIA graphics card, RTX 20-series or newer, with a recent driver.
+- About {2 * join_gb + 13} GB free on C: while installing. The voice keeps about 13 GB.
+- World of Warcraft with the Spoken Players - Chat TTS addon.
+
+The kit has everything else in it: Python, PyTorch, the Qwen3-TTS 1.7B voice model, Kafka's Piper voice
+and the Visual C++ runtime. The app's window needs Microsoft Edge WebView2, which Windows 11 and most
+Windows 10 PCs have; if yours does not, the installer downloads it.
 
 ## The easy way: one line in PowerShell
 
-Click Start, type **PowerShell**, press Enter, then paste this line and press Enter:
+Close World of Warcraft. Click Start, type **Windows PowerShell** and press Enter (not PowerShell 7, if
+you have it). Paste this line and press Enter:
 
 ```
 irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex
 ```
 
-It downloads every part (and carries on where it stopped if the connection drops), checks them,
-unpacks the kit and starts the installer (click **Yes** when Windows asks to allow changes). Run the
-same line again later to update. If it stops, it says why and what to do.
+It downloads the kit (about {join_gb} GB), checks it and opens the installer. Click **Yes** when Windows
+asks to allow changes, then **Install**. If the download stops, paste the same line again: it carries on
+where it was. If something else stops it, it says why and what to do.
 
 ## By hand, if the line does not work
+
+GitHub only takes files under 2 GB, so the kit comes in {len(parts)} parts, plus a small file that puts them back
+together. The parts need another {join_gb} GB of room until you delete them.
 
 1. Make a new, empty folder, for example `Kafka` in your Downloads.
 2. Under **Assets** below, click each of these files to download it, and save every one into that
@@ -848,15 +869,14 @@ same line again later to update. If it stops, it says why and what to do.
    Wait until every download has finished.
 3. Double-click `{JOINER}` in that folder. If a blue "Windows protected your PC" box appears, click
    **More info**, then **Run anyway**. If Windows asks "Do you want to run this file?", click **Run**.
-   It checks every part, joins them into `{zip_name}`, and checks the result. If a part is missing
-   or did not download completely, it names it: download that one again into the same folder and
-   double-click `{JOINER}` again.
+   It checks every part, joins them into `{zip_name}`, checks the result, and offers to delete the
+   parts. If a part is missing or did not download completely, it names it: download that one again
+   into the same folder and double-click `{JOINER}` again.
 4. When it says the kit is complete: right-click `{zip_name}` and choose **Extract All...**, then
    **Extract**, and wait (it is big).
-5. Close World of Warcraft. Open the folder it made, read `READ ME FIRST.txt`, and double-click
-   **Install Kafka**. At the end it starts the voice and has her speak, and says plainly whether it
-   was Kafka or the backup voice. A Kafka icon in the taskbar's notification area then shows whether
-   the voice is ready.
+5. Close World of Warcraft. Open the folder it made and double-click **Install Kafka**, then click
+   **Install** in the window that opens. `READ ME FIRST.txt` in the same folder has every step. Kafka
+   speaks at the end, and the Koaxia K by the clock then shows whether her voice is ready.
 
 ## Files
 
@@ -866,7 +886,7 @@ same line again later to update. If it stops, it says why and what to do.
 
 SHA-256 of `{zip_name}` ({zip_size} bytes):
 `{zip_sha256}`
-"""
+""")
 
 
 def cmd_split(args) -> int:
