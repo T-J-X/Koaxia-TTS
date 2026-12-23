@@ -86,7 +86,7 @@ function Get-EarlierInstalls([string]$Folder) {
     # The earlier install folders that move into $Folder (common.ps1 Get-EarlierKitFolders); none for a path that is not one
     try { return @(Get-EarlierKitFolders $Folder) } catch { return @() }
 }
-$existingInstall = (Test-Path (Join-Path $InstallDir 'server\kafka_server.py')) -or (@(Get-EarlierInstalls $InstallDir).Count -gt 0)
+$existingInstall = (Test-Path -LiteralPath (Join-Path $InstallDir 'server\kafka_server.py')) -or (@(Get-EarlierInstalls $InstallDir).Count -gt 0)
 $hasOfflineKit = Test-KitWheels $Kit
 $savedPlayer = Get-RegValue 'HKCU:\SOFTWARE\KafkaTTS' 'PlayerName'
 if (-not $savedPlayer) { $savedPlayer = Get-RegValue $SettingsKey 'PlayerName' }

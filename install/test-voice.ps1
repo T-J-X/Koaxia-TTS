@@ -228,7 +228,7 @@ function Say([string]$Line) {
     [void]$sapi.Speak($Line, 0)
     $stream.Close()
     $ms = [int]((Get-Date) - $started).TotalMilliseconds
-    $seconds = ((Get-Item $Wav).Length - 44) / 48000.0
+    $seconds = ((Get-Item -LiteralPath $Wav).Length - 44) / 48000.0
     $after = Get-Health
     $new = @(Get-BridgeLines | Select-Object -Skip $bridgeBefore) -join ' | '
     $first = $null

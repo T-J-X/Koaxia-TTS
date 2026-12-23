@@ -316,6 +316,12 @@ $said | ConvertTo-Json -Compress
     Check "Protect-InstallerEnvironment: an old run's folder goes, another program's stays" (-not (Test-Path -LiteralPath $old) -and (Test-Path -LiteralPath $notOurs))
     Remove-Item -LiteralPath $notOurs -Force -ErrorAction SilentlyContinue
 
+    # ---- A folder's name is never a pattern: [ and ] in one --------------------------------------------------------
+    $model = Join-Path $base 'Voices [old]\Qwen--Base'
+    foreach ($f in 'speech_tokenizer\config.json', 'model.safetensors') { Write-Stub (Join-Path $model $f) '{}' }
+    Write-Stub (Join-Path $model 'config.json') '{"tts_model_type": "base"}'
+    Check 'Test-Checkpoint: a voice model in a folder with [ ] in its name is found' (-not (Test-Checkpoint $model 'kafka') -and (Get-CheckpointKind $model) -eq 'base') "$(Test-Checkpoint $model 'kafka')"
+
     # ---- Files in the player's folders: by a handle to the file itself -------------------------------------------
     $theirs = Join-Path $base 'theirs'
     $far = Join-Path $base 'far'

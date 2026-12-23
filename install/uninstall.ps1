@@ -76,12 +76,12 @@ if (-not $KeepFiles -and $installDir -and (Test-Path -LiteralPath $installDir) -
     Write-Step "Removing $installDir"
     $dll = Join-Path $installDir 'kafka_sapi.dll'
     try {
-        if (Test-Path $dll) { Remove-Item $dll -Force }
+        if (Test-Path -LiteralPath $dll) { Remove-Item -LiteralPath $dll -Force }
     } catch {
         Write-Warning "kafka_sapi.dll is in use (WoW still running?): close it and delete $installDir by hand"
     }
     # This script may be running from inside the folder: remove the rest after it exits (ping waits about 3 seconds).
-    $here = (Resolve-Path $PSScriptRoot).Path.TrimEnd('\')
+    $here = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\')
     if ($here -eq $installDir.TrimEnd('\')) {
         $system = [Environment]::SystemDirectory
         $env:KTTS_REMOVE = $installDir   # put in after cmd has read the command (common.ps1 Remove-KitTree)

@@ -41,7 +41,7 @@ def test_nothing_in_the_install_walks_through_the_players_engines():
     PowerShell 5.1 through any link in one."""
     code = [line.strip() for line in INSTALL.splitlines() if not line.lstrip().startswith("#")]
     caches = [line for line in code if "__pycache__" in line]
-    assert len(caches) == 1 and caches[0].startswith("Get-ChildItem (Join-Path $InstallDir 'server\\kafkatts') -Recurse")
+    assert len(caches) == 1 and caches[0].startswith("Get-ChildItem -LiteralPath (Join-Path $InstallDir 'server\\kafkatts') -Recurse")
     whole = re.compile(r"(Get-ChildItem|Remove-Item)\b[^|]*\$InstallDir 'server'\)[^|]*-Recurse")
     assert whole.search("Get-ChildItem (Join-Path $InstallDir 'server') -Recurse -Directory")  # the line this replaced
     assert not [line for line in code if whole.search(line)]
@@ -160,8 +160,8 @@ def test_code_that_goes_from_a_folder_anyone_could_change_is_named_unless_it_is_
     gone, named = code.index("foreach ($item in $code)"), code.index("Write-Warning \"removed code that is not the kit's")
     assert gone < named and "$KitCodeNames -notcontains $_.Name" in code[gone:named]
     names = COMMON[COMMON.index("$KitCodeNames = @("):COMMON.index("$CodeExtensions = @(")]
-    copied = INSTALL[INSTALL.index("Copy-Item -Path @('common.ps1'"):INSTALL.index("-Destination $InstallDir -Force")]
-    copied += INSTALL[INSTALL.index("Copy-Item (Join-Path $Kit 'server\\kafka_server.py')"):INSTALL.index("$lexicon = Join-Path $InstallDir")]
+    copied = INSTALL[INSTALL.index("Copy-Item -LiteralPath @('common.ps1'"):INSTALL.index("-Destination $InstallDir -Force")]
+    copied += INSTALL[INSTALL.index("Copy-Item -LiteralPath (Join-Path $Kit 'server\\kafka_server.py')"):INSTALL.index("$lexicon = Join-Path $InstallDir")]
     kit = re.findall(r"'(?:server\\)?([\w .-]+\.(?:ps1|cmd|py|txt)|kafkatts)'", copied)
     assert len(set(kit)) >= 14
     for name in kit:

@@ -25,7 +25,7 @@ if ($env:CI -ne 'true') { throw 'this check installs into the real Program Files
 $dir = Get-DefaultInstallDir
 foreach ($d in $dir, (Get-LegacyDefaultInstallDir)) { if (Test-Path -LiteralPath $d) { throw "$d exists: this check needs a PC without the kit" } }
 $root = if (Test-Path 'D:\') { 'D:\kafka_whole' } else { 'C:\kafka_whole' }
-$kit = Join-Path $root 'kit'
+$kit = Join-Path $root 'kit [1]'   # [ and ] are a pattern to a file command without -LiteralPath
 $voiceName = 'Whole Install Voice'
 $token = "$VoicesTokens\$(Get-TokenKeyName $voiceName)"
 $venv = Join-Path $dir 'venv'

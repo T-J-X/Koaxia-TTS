@@ -436,17 +436,17 @@ function Get-TokenKeyName([string]$VoiceName) {
 # A checkpoint's model type: "base" (clones a reference clip) or "custom_voice" (fine-tuned speakers).
 function Get-CheckpointKind([string]$Folder) {
     $config = Join-Path $Folder 'config.json'
-    if (-not (Test-Path $config)) { return $null }
-    try { return (Get-Content $config -Raw | ConvertFrom-Json).tts_model_type } catch { return $null }
+    if (-not (Test-Path -LiteralPath $config)) { return $null }
+    try { return (Get-Content -LiteralPath $config -Raw | ConvertFrom-Json).tts_model_type } catch { return $null }
 }
 
 # Why a folder is not a usable checkpoint, or $null when it is.
 function Test-Checkpoint([string]$Folder, [string]$Speaker) {
     $config = Join-Path $Folder 'config.json'
-    if (-not (Test-Path $config)) { return 'no config.json' }
-    if (-not (Get-ChildItem $Folder -Filter '*.safetensors' -ErrorAction SilentlyContinue)) { return 'no *.safetensors weights' }
-    if (-not (Test-Path (Join-Path $Folder 'speech_tokenizer\config.json'))) { return 'no speech_tokenizer\ folder' }
-    try { $json = Get-Content $config -Raw | ConvertFrom-Json } catch { return "config.json does not parse: $_" }
+    if (-not (Test-Path -LiteralPath $config)) { return 'no config.json' }
+    if (-not (Get-ChildItem -LiteralPath $Folder -Filter '*.safetensors' -ErrorAction SilentlyContinue)) { return 'no *.safetensors weights' }
+    if (-not (Test-Path -LiteralPath (Join-Path $Folder 'speech_tokenizer\config.json'))) { return 'no speech_tokenizer\ folder' }
+    try { $json = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json } catch { return "config.json does not parse: $_" }
     if ($json.tts_model_type -eq 'base') { return $null }  # clones the reference clip
     if ($json.tts_model_type -ne 'custom_voice') { return "it is a '$($json.tts_model_type)' model, not base or custom_voice" }
     $speakers = @($json.talker_config.spk_id.PSObject.Properties.Name)
@@ -473,7 +473,7 @@ function Find-BridgeDll([string]$Kit) {
     if (Test-Path -LiteralPath (Join-Path $Kit 'kit-version.txt')) { $built = @() }
     $candidates = @(@('bridge\dist\kafka_sapi.dll') + $built | ForEach-Object { Join-Path $Kit $_ } | Where-Object { Test-Path -LiteralPath $_ })
     if ($candidates.Count -eq 0) { throw "no kafka_sapi.dll in $Kit\bridge\dist (in a checkout of the repository, run 'cargo build --release' in bridge\ first)" }
-    return ($candidates | Get-Item | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+    return ($candidates | ForEach-Object { Get-Item -LiteralPath $_ } | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
 }
 
 # Runs Python as administrator ($Exe passed Test-TrustedPython), isolated: -I leaves out the current folder, the PYTHON*
@@ -629,7 +629,7 @@ function Install-VCRuntime([string]$Kit) {
     $setup = Join-Path $Kit 'vcredist\vc_redist.x64.exe'
     # The kit's copy always runs: an older runtime left by an old game can stop PyTorch loading.
     if (-not (Test-Path -LiteralPath $setup)) {
-        if ((Test-Path "$sys\msvcp140.dll") -and (Test-Path "$sys\vcruntime140_1.dll")) { return }
+        if ((Test-Path -LiteralPath "$sys\msvcp140.dll") -and (Test-Path -LiteralPath "$sys\vcruntime140_1.dll")) { return }
         $setup = 'https://aka.ms/vs/17/release/vc_redist.x64.exe'
     }
     Write-Host "  installing the Microsoft Visual C++ runtime (PyTorch needs it)"

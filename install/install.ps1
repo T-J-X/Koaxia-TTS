@@ -112,8 +112,8 @@ if (-not $owned) { Remove-InstallerTemp; throw 'The Kafka installer is already r
 $finished = $false
 try {
 $versionFile = Join-Path $Kit 'kit-version.txt'
-$kitVersion = if (Test-Path $versionFile) { (Get-Content $versionFile -TotalCount 1).Trim() } else { 'from the repository' }
-$fullKit = Test-Path (Join-Path $Kit 'kit-manifest.txt')
+$kitVersion = if (Test-Path -LiteralPath $versionFile) { (Get-Content -LiteralPath $versionFile -TotalCount 1).Trim() } else { 'from the repository' }
+$fullKit = Test-Path -LiteralPath (Join-Path $Kit 'kit-manifest.txt')
 $interactiveInstall = (Test-InteractiveConsole) -and (-not $Yes)
 
 Show-GlitchBanner 'INTERACTIVE INSTALLER // WOW SPOKEN PLAYERS CHAT TTS' -NoAnimate:$Yes
@@ -151,10 +151,10 @@ $checkInstallDir = {
     }
     $drive = [IO.Path]::GetPathRoot($InstallDir)
     $freeGB = [Math]::Floor((New-Object IO.DriveInfo $drive).AvailableFreeSpace / 1GB)
-    $hasModels = Test-Path (Join-Path $InstallDir 'models')
+    $hasModels = Test-Path -LiteralPath (Join-Path $InstallDir 'models')
     foreach ($earlier in @(Get-EarlierKitFolders $InstallDir)) {
         # An earlier install folder on the same drive moves here with its models (step 2)
-        if ([IO.Path]::GetPathRoot($earlier) -ieq $drive -and (Test-Path (Join-Path $earlier 'models'))) { $hasModels = $true }
+        if ([IO.Path]::GetPathRoot($earlier) -ieq $drive -and (Test-Path -LiteralPath (Join-Path $earlier 'models'))) { $hasModels = $true }
     }
     $needGB = if ($hasModels) { 7 } else { 13 }
     if ($freeGB -lt $needGB) {
@@ -193,8 +193,8 @@ while (Test-WowRunning) {
 # Interactive configuration menu (skipped in -Yes / CI / redirected runs).
 if ($interactiveInstall) {
     $gpuSummary = if ($gpus.Count -gt 0) { $gpus[0] } else { 'NVIDIA GPU (driver check warning)' }
-    $existingInstall = (Test-Path (Join-Path $InstallDir 'server\kafka_server.py')) -or (@(Get-EarlierKitFolders $InstallDir).Count -gt 0)
-    $existingVenv = Test-Path (Join-Path $InstallDir 'venv\Scripts\python.exe')
+    $existingInstall = (Test-Path -LiteralPath (Join-Path $InstallDir 'server\kafka_server.py')) -or (@(Get-EarlierKitFolders $InstallDir).Count -gt 0)
+    $existingVenv = Test-Path -LiteralPath (Join-Path $InstallDir 'venv\Scripts\python.exe')
     $hasKitOffline = Test-KitWheels $Kit
     while ($true) {
         $modeLabel = if ($existingInstall) { 'CLEAN REINSTALL (voice models, name and lexicon kept)' } else { 'FRESH install' }
@@ -310,8 +310,8 @@ if ($clone) {
 Write-GlitchStep 2 7 'CLEAN REINSTALL // REMOVING EARLIER KITS, DEPLOYING THE APP, BRIDGE & PIPER'
 $dll = Find-BridgeDll -Kit $Kit
 $dllSum = Join-Path $Kit 'bridge\dist\kafka_sapi.dll.sha256'
-if ($dll -like '*\bridge\dist\kafka_sapi.dll' -and (Test-Path $dllSum)) {
-    $want = (((Get-Content $dllSum -TotalCount 1) -split '\s+')[0]).ToUpper()
+if ($dll -like '*\bridge\dist\kafka_sapi.dll' -and (Test-Path -LiteralPath $dllSum)) {
+    $want = (((Get-Content -LiteralPath $dllSum -TotalCount 1) -split '\s+')[0]).ToUpper()
     if ((Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash -ne $want) {
         throw ("kafka_sapi.dll in the kit has been changed or damaged (antivirus?). Open Windows Security > Protection history, " +
                "restore or allow kafka_sapi.dll if it is listed, or extract the zip again; then run Install Kafka again.")
@@ -353,46 +353,46 @@ if (Test-Path -LiteralPath $versionFile) { Copy-Item -LiteralPath $versionFile (
 else { Remove-Item -LiteralPath (Join-Path $InstallDir 'kit-version.txt') -Force -ErrorAction SilentlyContinue }
 $dllTarget = Join-Path $InstallDir 'kafka_sapi.dll'
 try {
-    Copy-Item $dll $dllTarget -Force
+    Copy-Item -LiteralPath $dll -Destination $dllTarget -Force
 } catch {
     throw "cannot replace $dllTarget (is WoW, or another program speaking with the voice, still running? close it and run Install Kafka again): $_"
 }
-Copy-Item (Join-Path $Kit 'server\kafka_server.py'), (Join-Path $Kit 'server\requirements.txt'), (Join-Path $Kit 'server\requirements-fast.txt') (Join-Path $InstallDir 'server') -Force
-Copy-Item (Join-Path $Kit 'server\kafkatts') (Join-Path $InstallDir 'server') -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $Kit 'server\kafka_server.py'), (Join-Path $Kit 'server\requirements.txt'), (Join-Path $Kit 'server\requirements-fast.txt') -Destination (Join-Path $InstallDir 'server') -Force
+Copy-Item -LiteralPath (Join-Path $Kit 'server\kafkatts') -Destination (Join-Path $InstallDir 'server') -Recurse -Force
 # Only in what was just copied: server\engines\ is the player's, and one of their engines may hold a link
-Get-ChildItem (Join-Path $InstallDir 'server\kafkatts') -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
+Get-ChildItem -LiteralPath (Join-Path $InstallDir 'server\kafkatts') -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
 $lexicon = Join-Path $InstallDir 'server\lexicon.txt'
 $lexiconDefault = Join-Path $InstallDir 'server\lexicon.default.txt'
 if (Test-Path -LiteralPath $lexicon) {   # (the folder's name may hold [ and ])
     $uneditedLexicon = (Test-Path -LiteralPath $lexiconDefault) -and ((Get-FileHash -LiteralPath $lexicon -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $lexiconDefault -Algorithm SHA256).Hash)
     if ($uneditedLexicon) {
-        Copy-Item (Join-Path $Kit 'server\lexicon.txt') $lexicon -Force
+        Copy-Item -LiteralPath (Join-Path $Kit 'server\lexicon.txt') -Destination $lexicon -Force
         Write-Host "  updated lexicon.txt with new pronunciations"
     } else {
         Write-Host "  keeping your edited lexicon.txt (the kit's is lexicon.default.txt)"
     }
 } else {
-    Copy-Item (Join-Path $Kit 'server\lexicon.txt') $lexicon
+    Copy-Item -LiteralPath (Join-Path $Kit 'server\lexicon.txt') -Destination $lexicon
 }
-Copy-Item (Join-Path $Kit 'server\lexicon.txt') $lexiconDefault -Force
+Copy-Item -LiteralPath (Join-Path $Kit 'server\lexicon.txt') -Destination $lexiconDefault -Force
 # The app (Koaxia TTS.exe): from the kit's app\ folder. A kit without it (one made from the repository
 # without --app) installs the voice and says so.
 $appExe = Install-AppExe -Kit $Kit -InstallDir $InstallDir
-Copy-Item -Path @('common.ps1', 'uninstall.ps1', 'test-voice.ps1', 'simulate-wow.ps1', 'Test Kafka Voice.cmd', 'doctor.ps1',
+Copy-Item -LiteralPath @('common.ps1', 'uninstall.ps1', 'test-voice.ps1', 'simulate-wow.ps1', 'Test Kafka Voice.cmd', 'doctor.ps1',
                   'Kafka Doctor.cmd', 'Uninstall.cmd', 'kafka_tray.py', 'tray-helper.ps1', 'helper-ui.ps1', 'tutorial.html' | ForEach-Object { Join-Path $PSScriptRoot $_ }) `
           -Destination $InstallDir -Force
 $kitAssets = Join-Path $PSScriptRoot 'assets'
 if (Test-Path -LiteralPath $kitAssets) {
     $assetsDst = Join-Path $InstallDir 'assets'
     New-Item -ItemType Directory -Force -Path $assetsDst | Out-Null
-    Copy-Item -Path (Join-Path $kitAssets '*') -Destination $assetsDst -Recurse -Force
+    Get-ChildItem -LiteralPath $kitAssets -Force | Copy-Item -Destination $assetsDst -Recurse -Force
 }
 # Kafka's Piper voice: the server speaks with it while the real voice cannot.
 $piperVoice = Join-Path $InstallDir 'piper\en_US-kafka-medium.onnx'
 $kitPiper = Join-Path $Kit 'piper'
-if (Test-Path (Join-Path $kitPiper 'en_US-kafka-medium.onnx')) {
+if (Test-Path -LiteralPath (Join-Path $kitPiper 'en_US-kafka-medium.onnx')) {
     New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'piper') | Out-Null
-    Copy-Item -Path (Join-Path $kitPiper 'en_US-kafka-medium.onnx*') -Destination (Join-Path $InstallDir 'piper') -Force
+    Get-ChildItem -LiteralPath $kitPiper -Filter 'en_US-kafka-medium.onnx*' -File | Copy-Item -Destination (Join-Path $InstallDir 'piper') -Force
 } elseif (Test-Path -LiteralPath $piperVoice) {
     Write-Host "  keeping existing Piper voice ($piperVoice)"
 } else {
@@ -446,11 +446,11 @@ if ($smallKit -and -not (Test-Path -LiteralPath $venvPython)) { throw "The Pytho
 if (-not $SkipPython -or -not (Test-Path -LiteralPath $venvPython)) {
     Write-GlitchStep 3 7 $(if ($offline) { 'PYTHON & PYTORCH RUNTIME (OFFLINE KIT, NO DOWNLOAD)' } else { 'PYTHON & PYTORCH CUDA 12.8 RUNTIME (~3 GB DOWNLOAD FIRST TIME)' })
     Install-VCRuntime -Kit $Kit
-    if (-not $Python -and (Test-Path $kitPython)) {
+    if (-not $Python -and (Test-Path -LiteralPath $kitPython)) {
         $privatePython = Join-Path $InstallDir 'python'
         Write-Host "  copying the kit's Python to $privatePython"
         Remove-KitTree $privatePython
-        Copy-Item -Path (Join-Path $Kit 'python') -Destination $privatePython -Recurse -Force
+        Copy-Item -LiteralPath (Join-Path $Kit 'python') -Destination $privatePython -Recurse -Force
         Set-AdminOwner $privatePython
         $Python = Join-Path $privatePython 'python.exe'
     } elseif (-not $Python -and $fullKit) {
@@ -550,7 +550,7 @@ if ($isRepoId) {
         } else {
             Write-Step "Copying the model that came with the kit (4.5 GB, a few minutes; the window may look still)"
             New-Item -ItemType Directory -Force -Path $modelDir | Out-Null
-            Copy-Item -Path (Join-Path $bundled '*') -Destination $modelDir -Recurse -Force
+            Get-ChildItem -LiteralPath $bundled -Force | Copy-Item -Destination $modelDir -Recurse -Force
             $why = Test-Checkpoint -Folder $modelDir -Speaker $Speaker
             if ($why) { throw "copying the model to $modelDir failed: $why" }
         }
