@@ -57,6 +57,11 @@ impl Drop for InstallMutex {
     }
 }
 
+/// Whether an installer is at work on this PC (either engine's; not one that only waits for Enter).
+pub fn installer_runs() -> bool {
+    InstallMutex::take().is_err()
+}
+
 /// Whether this process runs as an administrator (elevated).
 pub fn is_admin() -> bool {
     // SAFETY: a plain query.
@@ -107,9 +112,6 @@ pub fn install(o: &InstallOptions) -> i32 {
                 put_back(o, &course);
             }
             python::clear_temp();
-            if matches!(result, Ok(EXIT_OK)) {
-                fetch::forget(Path::new(&o.kit));
-            }
             result
         }
         Err(why) => Err(why.into()),
@@ -134,11 +136,14 @@ pub fn install(o: &InstallOptions) -> i32 {
                     "  Nothing was changed. To install the full kit, run in PowerShell:",
                 );
                 console::say(Tone::Yellow, &format!("  $env:KAFKA_FULL_KIT = '1'; {ONE_LINER}"));
-            } else if course.began {
+            } else if course.began && fetch::is_ours(Path::new(&o.kit)) {
+                // (get-kafka.ps1 has a folder of its own, and would download all of it again)
                 console::say(
                     Tone::Yellow,
-                    "  To try again (nothing is downloaded twice): press Download update in Koaxia TTS, or run in PowerShell:",
+                    "  To try again: press Download update in Koaxia TTS. What it downloaded is kept.",
                 );
+            } else if course.began {
+                console::say(Tone::Yellow, "  To try again, run in PowerShell:");
                 console::say(Tone::Yellow, &format!("  {ONE_LINER}"));
             }
             console::say(
@@ -337,16 +342,21 @@ fn prepare(o: &InstallOptions) -> Result<Plan, Stopped> {
 }
 
 /// The kit's voice engine is there, as it was built (step 2 puts it in place).
-fn check_bridge(kit: &Path) -> R<()> {
+pub fn check_bridge(kit: &Path) -> R<()> {
     let dll = kit.join(KIT_BRIDGE);
+    let bad = |what: &str| {
+        format!(
+            "kafka_sapi.dll in the kit {what} (antivirus?). Open Windows Security > Protection history, restore or allow kafka_sapi.dll if it is listed, then try again."
+        )
+    };
     if !dll.is_file() {
-        return Err(format!("no kafka_sapi.dll in {}", dll.display()));
+        return Err(bad("is missing"));
     }
     let sum = PathBuf::from(format!("{}.sha256", dll.display()));
     if let Ok(text) = std::fs::read_to_string(&sum) {
         let want = rules::sha256_from_text(&text).ok_or("kafka_sapi.dll.sha256 in the kit does not hold a SHA-256")?;
         if file_sha256(&dll).map_err(|e| e.to_string())? != want {
-            return Err("kafka_sapi.dll in the kit has been changed or damaged (antivirus?). Open Windows Security > Protection history, restore or allow kafka_sapi.dll if it is listed, or extract the zip again; then run the install again.".into());
+            return Err(bad("has been changed or damaged"));
         }
     }
     Ok(())
@@ -1111,6 +1121,8 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         Some(_) => e(sys::copy_file(&kit.join("kit-version.txt"), &version))?,
         None => e(std::fs::remove_file(&version))?,
     }
+    // Nothing below needs the kit again, and this window may be closed during the voice test
+    fetch::forget();
     let mut tray_state = "not set up (--no-task)".to_string();
     if app_exe.is_none() {
         tray_state = "not in this kit".into();
@@ -1209,7 +1221,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
 }
 
 /// `Test-KitManifest`: what is missing or cut short.
-fn kit_manifest_missing(kit: &Path) -> Vec<String> {
+pub fn kit_manifest_missing(kit: &Path) -> Vec<String> {
     let Ok(text) = std::fs::read_to_string(kit.join("kit-manifest.txt")) else {
         return vec!["kit-manifest.txt".into()];
     };

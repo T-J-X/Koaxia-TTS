@@ -131,6 +131,7 @@ function Get-Installed([string]$Dir, [string]$Package) {
     return @(Get-ChildItem -LiteralPath (Join-Path $Dir 'venv\Lib\site-packages') -Directory -Filter "$($Package -replace '-', '_')-*.dist-info" -ErrorAction SilentlyContinue | ForEach-Object { ($_.Name -replace '\.dist-info$', '') -replace '^[^-]+-', '' }) -join ','
 }
 function Get-Requests { return @(Get-Content -LiteralPath $requests -ErrorAction SilentlyContinue) }
+function Get-PartRequests { return @(Get-Requests | Where-Object { $_ -match '\.zip\.0' }) }
 function Reset-Requests { Set-Content -LiteralPath $requests -Value $null }
 function Get-VoiceText([string]$Key) { return "$(Get-RegValue $Key 'CLSID') $(Get-RegValue $Key 'ModelPath') $(Get-RegValue "$Key\Attributes" 'Vendor')" }
 function Test-VoiceKept { return ((Get-RegValue $token 'CLSID') -eq $Clsid -and (Get-VoiceText $keptVoice) -eq $voicepack -and (Get-RegValue $token 'FallbackToken') -eq ($keptVoice -replace '^HKLM:\\', 'HKEY_LOCAL_MACHINE\')) }
@@ -355,15 +356,24 @@ try {
     $parts = @(Get-ChildItem -LiteralPath (Join-Path $releases 'kit-v0.99.2') -Filter '*.zip.0*' | Sort-Object Name | ForEach-Object { $_.Name })
     Check 'setup: the full kit has several parts' ($parts.Count -ge 2) "$($parts.Count)"
     Set-Faults (@{ drop = @($parts[1]) } | ConvertTo-Json)
+    # The installer of an earlier try still waits for Enter: it runs from its kit, which cannot go
+    $open = Join-Path $updates 'kit\kit-v0.99.2-1\app\open.exe'
+    Write-Stub $open 'in use'
+    $inUse = [IO.File]::Open($open, 'Open', 'Read', 'Read')
     Reset-Requests
     $r = Update-FromApp
+    $inUse.Dispose()
     Show-Log (Join-Path $updates 'update.log'); Show-Log
     Check 'the update goes through' ($r.Code -eq 0 -and (Get-Version) -like 'kit-v0.99.2*') "$($r.Said) $(Get-Version)"
     $asked = Get-Requests
-    Check 'the new kit''s own installer said the small archive does not do, then the parts came' (@($asked | Where-Object { $_ -match '\.zip\.0' }).Count -ge $parts.Count) ($asked -join '; ')
+    $small = @($asked | Select-String -Pattern 'KafkaTTS_update\.zip range' | ForEach-Object { $_.LineNumber })
+    $large = @($asked | Select-String -Pattern '\.zip\.0' | ForEach-Object { $_.LineNumber })
+    Check 'the new kit''s own installer said the small archive does not do, then the parts came' ($small.Count -ge 1 -and $large.Count -ge $parts.Count -and $small[-1] -lt $large[0]) ($asked -join '; ')
     Check 'the part that stopped half way was carried on, not started again' (@($asked | Where-Object { $_ -match [regex]::Escape($parts[1]) -and $_ -match 'range=bytes=[1-9]' }).Count -eq 1) ($asked -join '; ')
     Check 'the Python environment has the new package' ((Get-Installed $home1 'transformers') -eq '5.16.0') (Get-Installed $home1 'transformers')
     Check 'the engines are still there' (Test-Path (Join-Path $home1 'server\engines\mine\engine.json'))
+    $left = @(Get-ChildItem -LiteralPath $updates -Force | Where-Object { $_.Name -notin 'ui', 'update.log', 'kit' }) + @(Get-ChildItem -LiteralPath (Join-Path $updates 'kit') -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'kit-v0.99.2-1' })
+    Check 'nothing it downloaded or unpacked is left' ($left.Count -eq 0) (@($left | ForEach-Object { $_.FullName }) -join ', ')
     Set-Faults
 
     # ---- 4. Updates that cannot go ahead change nothing -------------------------------------------------------------
@@ -377,6 +387,9 @@ try {
     $r = Update-FromApp
     Check 'a file that comes damaged twice stops it, and the app is told why' ($r.Code -eq 1 -and $r.Said -match 'came down damaged twice') $r.Said
     Check 'nothing was changed' (Test-Untouched)
+    Set-Faults '{"longer": ["KafkaTTS_update.zip"]}'
+    $r = Update-FromApp -Seconds 120
+    Check 'a file that is not the one in the list stops it at once' ($r.Code -eq 1 -and $r.Said -match 'sent another KafkaTTS_update\.zip than its list names') $r.Said
     Set-Faults
     $lock = [IO.File]::Open((Join-Path $updates 'lock'), 'OpenOrCreate', 'ReadWrite', 'None')
     $r = Update-FromApp
@@ -411,13 +424,20 @@ try {
     Check 'the stopped install does not pass for the new kit' ((Get-Version) -eq 'unfinished') (Get-Version)
     Check 'there is an app to open: Start menu, tray task, exe' ((Test-Path (Join-Path $programs 'Koaxia TTS.lnk')) -and (Get-ScheduledTask -TaskName $TrayTaskName -ErrorAction SilentlyContinue) -and (Test-Path (Join-Path $home1 $exeName)))
     Check 'WoW still has a voice engine it may load' ((Get-AuthenticodeSignature -LiteralPath $dll).Status -eq 'Valid' -and (Get-RegValue "HKLM:\SOFTWARE\Classes\CLSID\$Clsid\InprocServer32" '') -ieq $dll)
-    $first = @(Get-Requests | Where-Object { $_ -match '/dl/' }).Count
+    $first = @(Get-PartRequests).Count
     $kept = @(Get-ChildItem -LiteralPath (Join-Path $updates 'kit') -Recurse -Directory -Filter 'wheels' -ErrorAction SilentlyContinue) | Select-Object -First 1
     Check 'the unpacked kit is kept for the next try' $kept
+    # An antivirus takes a file out of it: it is not used again, but got again
+    Remove-Item -LiteralPath (Join-Path (Split-Path $kept.FullName) 'bridge\dist\kafka_sapi.dll') -Force
+    $r = Update-FromApp
+    $second = @(Get-PartRequests).Count
+    Check 'one that is no longer whole is got again, not used for ever' ($r.Code -eq 0 -and $second -gt $first -and (Get-Content -LiteralPath (Join-Path $updates 'update.log') -Raw) -match 'not used again: .*kafka_sapi\.dll') "$($r.Said); $first requests for parts, then $second"
+    $first = $second
+    $kept = @(Get-ChildItem -LiteralPath (Join-Path $updates 'kit') -Recurse -Directory -Filter 'wheels' -ErrorAction SilentlyContinue) | Select-Object -First 1
     if ($kept) { Copy-Item -LiteralPath (Join-Path $root $wheel) $kept.FullName }
     $r = Update-FromApp
     Show-Log (Join-Path $updates 'update.log'); Show-Log
-    Check 'the next try installs it, without a second download' ($r.Code -eq 0 -and (Get-Version) -like 'kit-v0.99.4*' -and @(Get-Requests | Where-Object { $_ -match '/dl/' }).Count -eq $first) "$(Get-Version); $((Get-Requests) -join '; ')"
+    Check 'the next try installs it, without a second download' ($r.Code -eq 0 -and (Get-Version) -like 'kit-v0.99.4*' -and @(Get-PartRequests).Count -eq $first) "$(Get-Version); $((Get-Requests) -join '; ')"
     Check 'with its packages' ((Get-Installed $home1 'transformers') -eq '5.17.0') (Get-Installed $home1 'transformers')
 
     # ---- 6. The uninstall, from the installed exe itself --------------------------------------------------------------

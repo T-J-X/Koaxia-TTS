@@ -111,20 +111,21 @@ pub fn no_room(free: u64, need: u64, drive: &str) -> Option<String> {
     })
 }
 
-/// A kit that was downloaded, checked and unpacked, remembered (`unpacked.json`) until its install has finished: a
-/// stop after the download costs no second one (get-kafka.ps1's `unpacked-<tag>.txt`).
+/// A full kit that was downloaded, checked and unpacked, remembered (`unpacked.json`) until an install has finished: a
+/// stop after the download costs no second one (get-kafka.ps1's `unpacked-<tag>.txt`). A fast update is not: its small
+/// archive stays, and is unpacked again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unpacked {
     pub tag: String,
-    /// The kit's folder in `kit\`.
+    /// Its folder in `kit\` ([`kit_place`]).
     pub folder: String,
-    /// It is the fast update's archive, not the full kit.
-    pub fast: bool,
+    /// The SHA-256 of the archive it came out of: a release can be uploaded again under the same tag.
+    pub sha: String,
 }
 
 impl Unpacked {
     pub fn text(&self) -> String {
-        serde_json::json!({ "tag": self.tag, "folder": self.folder, "fast": self.fast }).to_string()
+        serde_json::json!({ "tag": self.tag, "folder": self.folder, "sha256": self.sha }).to_string()
     }
 
     pub fn read(text: &str) -> Option<Unpacked> {
@@ -133,9 +134,18 @@ impl Unpacked {
         Some(Unpacked {
             tag: word("tag")?,
             folder: word("folder")?,
-            fast: v.get("fast")?.as_bool()?,
+            sha: hex64(&word("sha256")?)?,
         })
     }
+}
+
+/// The folder in `kit\` a kit is unpacked into: the first of `<tag>-1`, `<tag>-2`... that is not `taken`. An earlier try's
+/// can still be in use (its installer runs from it, and waits for Enter), and must not stop this one.
+pub fn kit_place(tag: &str, taken: impl Fn(&str) -> bool) -> String {
+    (1..)
+        .map(|n| format!("{tag}-{n}"))
+        .find(|name| !taken(name))
+        .unwrap_or_default()
 }
 
 /// The download folders of other kits among `names`.
@@ -288,12 +298,6 @@ pub fn parse_sums(text: &str, zip_name: &str) -> Result<Hashes, String> {
     Ok(h)
 }
 
-/// The unpacked kit's folder in the staging folder: the zip's name without `.zip` (full kit) or the archive's
-/// only top folder (fast update).
-pub fn kit_folder_name(zip_name: &str) -> String {
-    zip_name.strip_suffix(".zip").unwrap_or(zip_name).to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -348,7 +352,6 @@ mod tests {
         assert_eq!(zip_name, "KafkaTTS_0.14.0.zip");
         assert_eq!(zip_size, 15);
         assert_eq!(hashes, HashSource::KitJson("https://x/kit.json".into()));
-        assert_eq!(kit_folder_name(&zip_name), "KafkaTTS_0.14.0");
         // A release without the checksum file never takes the fast update
         let mut r = rel();
         r["assets"]
@@ -423,19 +426,35 @@ mod tests {
     fn an_unpacked_kit_is_remembered_and_only_a_plain_one_believed() {
         let k = Unpacked {
             tag: "kit-v0.14.0".into(),
-            folder: "KafkaTTS_0.14.0".into(),
-            fast: false,
+            folder: "kit-v0.14.0-1".into(),
+            sha: "A".repeat(64),
         };
-        assert_eq!(Unpacked::read(&k.text()), Some(k.clone()));
-        let fast = Unpacked { fast: true, ..k };
-        assert_eq!(Unpacked::read(&fast.text()), Some(fast));
-        for bad in ["", "{}", "not json", r#"{"tag":"","folder":"K","fast":true}"#] {
-            assert_eq!(Unpacked::read(bad), None, "{bad}");
+        assert_eq!(Unpacked::read(&k.text()), Some(k));
+        let of =
+            |tag: &str, folder: &str, sha: &str| json!({ "tag": tag, "folder": folder, "sha256": sha }).to_string();
+        let sha = "a".repeat(64);
+        assert!(Unpacked::read(&of("t", "t-1", &sha)).is_some());
+        for bad in [
+            "".into(),
+            "{}".into(),
+            "not json".into(),
+            of("", "t-1", &sha),
+            of("t", "t-1", "a"),
+        ] {
+            assert_eq!(Unpacked::read(&bad), None, "{bad}");
         }
         for folder in ["", "..", r"a\b", "a/b", "C:"] {
-            let text = json!({ "tag": "kit-v0.14.0", "folder": folder, "fast": true }).to_string();
-            assert_eq!(Unpacked::read(&text), None, "{folder}");
+            assert_eq!(Unpacked::read(&of("t", folder, &sha)), None, "{folder}");
         }
+    }
+
+    /// The installer of an earlier try can still be open, waiting for Enter: its folder cannot go then.
+    #[test]
+    fn a_kit_is_never_unpacked_over_another() {
+        assert_eq!(kit_place("kit-v0.14.0", |_| false), "kit-v0.14.0-1");
+        let there = ["kit-v0.14.0-1", "kit-v0.14.0-2"];
+        assert_eq!(kit_place("kit-v0.14.0", |n| there.contains(&n)), "kit-v0.14.0-3");
+        assert!(plain_name(&kit_place("kit-v0.14.0", |_| false)));
     }
 
     #[test]

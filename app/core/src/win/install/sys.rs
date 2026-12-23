@@ -493,6 +493,18 @@ pub fn remove_pinned(path: &Path, pin: Held) -> io::Result<()> {
     remove_user_file(path).map(|_| ())
 }
 
+/// Everything written to the disk `path` is on so far is on it, no longer only in Windows' memory: a power cut takes none
+/// of it back.
+pub fn flush_disk(path: &Path) -> io::Result<()> {
+    let root = crate::install::folder::path_root(&path.display().to_string());
+    let volume = format!(r"\\.\{}", root.trim_end_matches('\\'));
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(volume)?
+        .sync_all()
+}
+
 /// `Remove-KitTree`: a folder and what is in it, never following a junction or link (each is removed as a link): a
 /// link in the folder's place is removed as a link, and the rest goes with `std::fs::remove_dir_all`, which on
 /// Windows works from handles relative to the folder it opened and never follows a reparse point inside (the fix of

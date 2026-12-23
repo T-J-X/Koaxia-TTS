@@ -156,8 +156,7 @@ pub fn complete_check(
                     Banner {
                         state: "ready",
                         title: format!("Install not finished  {DOT}  {name}"),
-                        desc: "The last install stopped part way. Download update finishes it, and downloads nothing twice."
-                            .into(),
+                        desc: "The last install stopped part way. Download update finishes it.".into(),
                     }
                 } else {
                     Banner {
