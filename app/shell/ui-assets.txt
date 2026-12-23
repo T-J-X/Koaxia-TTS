@@ -6,8 +6,9 @@ fonts/*.woff2
 kafka_app.ico
 kafka_avatar*.png
 koaxia_lockup.svg
-# The scenes of heroes/*.json: her four tabs, and the two the installer's window will show
+# The scenes of heroes/*.json: her four tabs (the Voice tab has two), and the two the installer's window will show
 kafka_hero_lace_mic*
+kafka_hero_penthouse*
 kafka_hero_lace_finger*
 kafka_hero_lace_exam*
 kafka_hero_lace_runway*

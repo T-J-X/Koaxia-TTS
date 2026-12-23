@@ -357,6 +357,8 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   ready, and otherwise in the build after. All three switches stay off by default. The owner's first check on it: WoW
   speaks on the default settings, since it carries the first new bridge since the 0.12 kits.
   Published on 23 December from `main` 1d82f01 (phase branch 9aef6a2); #99, #101, #102 and #104 go into the next build.
+  Live check passed the same day: WoW speaks normally after the update, on the default settings (the first new bridge
+  since the 0.12 kits).
 - **2026-12-23. No moving sheen anywhere.** Owner, in the general note of the 0.13.1 checklist (15 Dec): "also the shine
   or sheen on every page get rid of this". It was missed then and is in 0.13.5: the sweep across the window, the one on
   the version badge (window and tray) and those in the installer and download screens go. Still highlights on the glass
@@ -365,6 +367,14 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   "yes to both". The penthouse scene takes turns with the microphone scene on the Voice tab, in the build after 0.13.5.
   On GitHub, the About text changes to Koaxia TTS, and kits v1 to v8 become pre-releases, so an old kit no longer shows
   as Latest. Not done yet: only the owner's own account can change these, so they do it by hand.
+- **2026-12-23. Alpha 0.13.6 is published as soon as it is ready.** Owner, in the design session: "Yes publish 0.13.6 as
+  soon as it's ready". This covers 0.13.6 only, as a pre-release. Ready means: the installer's file-loss and security
+  fixes (#106) and the Rust installer fixes (#102) have landed beside #99, #101, #105, #109 and the `get-kafka.ps1` fixes
+  (#107); their reviews are done; and every check is green on the exact commit released. #104, #108 and the wording
+  fixes go in if they are ready. All three switches stay off by default. The owner then checks the Rust server and the
+  pipe in WoW (steps in #99); turning them on for everyone is a separate decision after that.
+- **2026-12-23. The `get-kafka.ps1` fixes go live with 0.13.6, not before.** The owner told the merge orchestrator "You
+  have my okay"; whether that meant `main` at once was never confirmed, so nothing was pushed ahead of the release.
 
 ## Rulings between clusters
 

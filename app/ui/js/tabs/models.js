@@ -30,7 +30,8 @@ const CONFIRM_MS = 4000;
 const SUB_TEXT = "Hot-swap Kafka models. Switching frees the old model's VRAM.";
 // The longest note that fits the pill beside the heading ("Active: Qwen3-TTS 1.7B").
 const PILL_CHARS = 26;
-const STABILITY_HINT = 'Qwen3-TTS models only. A change reloads the voice; Piper speaks until it is back.';
+// (it stands under both settings, so it says which one it is about)
+const STABILITY_HINT = 'Voice stability is for Qwen3-TTS models. A change reloads the voice; Piper speaks until it is back.';
 const HF_LOCKED_TEXT = "Find more voices on Hugging Face (only the kit's voices for now)";
 // Phosphor icons (regular, MIT): a download arrow, a lock.
 const ICON_DOWNLOAD = '<svg viewBox="0 0 256 256" aria-hidden="true"><path fill="currentColor" d="M224,144v64a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V144a8,8,0,0,1,16,0v56H208V144a8,8,0,0,1,16,0Zm-101.66,5.66a8,8,0,0,0,11.32,0l40-40a8,8,0,0,0-11.32-11.32L136,124.69V32a8,8,0,0,0-16,0v92.69L93.66,98.34a8,8,0,0,0-11.32,11.32Z"/></svg>';

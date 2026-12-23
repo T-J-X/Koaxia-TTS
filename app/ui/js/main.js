@@ -13,6 +13,7 @@
 
 import { call, errorText, inApp, listen, windowAction } from './api.js';
 import * as hero from './hero.js';
+import { voiceScene } from './hero/turns.js';
 import * as lens from './lens.js';
 import * as sysstats from './sysstats.js';
 import * as updates from './update.js';
@@ -28,11 +29,13 @@ const DOT = '·';
 
 // Tab order is the tab bar's; the caption and hero scene follow the WPF app (the caption in sentence case, shown in capitals by .k-label like every top-bar label; headings in sentence case).
 const TABS = [
-  { module: voice, caption: 'Voice', scene: 'studio' },
+  { module: voice, caption: 'Voice', scene: () => voiceScene({ speaking: document.body.classList.contains('is-speaking') }) },
   { module: wow, caption: 'World of Warcraft setup', scene: 'studio_wow' },
   { module: health, caption: 'Bridge and health', scene: 'studio_health' },
   { module: models, caption: 'Voice model swapper', scene: 'studio_models' },
 ];
+
+const sceneOf = ({ scene }) => (typeof scene === 'function' ? scene() : scene);   // (the Voice tab has two)
 
 const $ = (id) => document.getElementById(id);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -90,7 +93,7 @@ function selectTab(index, via = 'start') {
       for (const p of popovers) p.open(false, false);   // (Ctrl+2 with Settings open: it would cover the new tab)
       enter($(`panel-${tab.module.id}`));
     }
-    hero.setScene(tab.scene);
+    hero.setScene(sceneOf(tab));
   }
   tab.module.show({ focus: via !== 'keys' });
   const button = $(`tab-${tab.module.id}`);
@@ -661,7 +664,7 @@ async function boot() {
     showCaption();
   }).catch((err) => console.warn('app_info', err));
 
-  await Promise.all([refresh(), document.fonts.ready, hero.setScene(TABS[current].scene)]);
+  await Promise.all([refresh(), document.fonts.ready, hero.setScene(sceneOf(TABS[current]))]);
   if (awake) schedulePoll();
 
   document.body.classList.add('is-ready');
