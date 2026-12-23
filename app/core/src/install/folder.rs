@@ -3,7 +3,9 @@
 //! facts the Windows side reads (`win::install::fs`). Paths are Windows paths as text and compare without
 //! regard to case.
 
-use super::names::{INSTALL_DIR_NAME, KEPT_FOLDERS, LEGACY_INSTALL_DIR_NAME};
+use std::path::{Path, PathBuf};
+
+use super::names::{BRIDGE, INSTALL_DIR_NAME, KEPT_FOLDERS, LEGACY_INSTALL_DIR_NAME, PIPER_VOICE};
 
 /// A path without a trailing backslash (a drive's root keeps its own: `C:\`).
 pub fn trim_dir(path: &str) -> String {
@@ -350,6 +352,68 @@ pub fn foreign_entries(entries: &[(String, bool)]) -> Vec<String> {
         })
         .map(|(n, _)| n.clone())
         .collect()
+}
+
+/// `Get-LostWith`: the first file or link in the folder `old` that `new`, the same folder of this install, does not have
+/// by that path, or has in another size (a copy that stopped part way): it would be lost with `old`. A folder that cannot
+/// be read counts too. The kit's own Piper voice and reference clips do not: every kit brings them.
+pub fn lost_with(old: &Path, new: &Path, is_link: &impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    let mut todo = vec![(old.to_path_buf(), new.to_path_buf())];
+    while let Some((folder, here)) = todo.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            return Some(folder);
+        };
+        for entry in entries {
+            let Ok(entry) = entry else { return Some(folder) };
+            let (path, there) = (entry.path(), here.join(entry.file_name()));
+            let link = is_link(&path);
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                return Some(path);
+            };
+            if meta.is_dir() && !link {
+                todo.push((path, there));
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            if folder == *old && (name.starts_with(&PIPER_VOICE.to_lowercase()) || name.starts_with("kafka_ref_")) {
+                continue;
+            }
+            match std::fs::symlink_metadata(&there) {
+                Ok(same) if link || (!same.is_dir() && same.len() == meta.len()) => {}
+                _ => return Some(path),
+            }
+        }
+    }
+    None
+}
+
+/// `Test-LexiconLost`: the lexicon in the old folder has edits that would be lost with it: it is not the one in the new
+/// folder, nor the unedited one of either kit.
+pub fn lexicon_lost(from: &Path, to: &Path) -> bool {
+    let read = |dir: &Path, name: &str| std::fs::read(dir.join("server").join(name)).ok();
+    let (yours, default) = ("lexicon.txt", "lexicon.default.txt");
+    let old = read(from, yours);
+    old.is_some() && ![read(from, default), read(to, yours), read(to, default)].contains(&old)
+}
+
+/// What runs by itself, or is loaded by what runs (`$CodeExtensions`).
+const CODE_EXTENSIONS: [&str; 20] = [
+    "exe", "dll", "com", "scr", "ps1", "psm1", "psd1", "ps1xml", "cmd", "bat", "vbs", "js", "wsf", "hta", "lnk", "py",
+    "pyw", "pyc", "pyd", "pth",
+];
+
+/// A file beside the app that goes when anyone could change the folder until now: code, whatever its name (the kit's own
+/// is copied again). Not the bridge DLL: it is WoW's voice until the new one is in its place.
+pub fn open_code(name: &str) -> bool {
+    let extension = name.rsplit_once('.').map(|(_, x)| x.to_ascii_lowercase());
+    extension.is_some_and(|x| CODE_EXTENSIONS.contains(&x.as_str())) && !name.eq_ignore_ascii_case(BRIDGE)
+}
+
+/// What is the player's in `server\`: all else in it is the kit's code, or somebody's beside it.
+pub fn kept_in_server(name: &str) -> bool {
+    ["lexicon.txt", "lexicon.default.txt", "engines"]
+        .iter()
+        .any(|kept| name.eq_ignore_ascii_case(kept))
 }
 
 /// Whether the whole earlier folder may be renamed into the new one: the new one is not there, the old one is
@@ -817,5 +881,128 @@ mod tests {
         );
         assert_eq!(com_repoint(r"D:\Other\kafka_sapi.dll", from, to, true, true), None);
         assert!(kept_items().iter().all(|i| !i.is_empty()));
+    }
+
+    /// A folder of its own with these files in it (their path and text).
+    fn scratch(name: &str, files: &[(&str, &str)]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("kafka-folder-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (path, text) in files {
+            let file = dir.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        dir
+    }
+
+    /// `Get-LostWith`: a copy an earlier update left half done, or the player's own file, keeps the old folder.
+    #[test]
+    fn what_only_the_old_folder_has_is_named() {
+        let old = scratch(
+            "lost-old",
+            &[
+                ("model/config.json", "{}"),
+                ("model/sub/weights.bin", "all the weights"),
+                ("refs/kafka_ref_clean.wav", "the kit's"),
+                ("refs/KAFKA_REF_SHORT.txt", "the kit's"),
+                ("piper/en_US-kafka-medium.onnx.json", "the kit's"),
+            ],
+        );
+        let new = scratch(
+            "lost-new",
+            &[("model/config.json", "{}"), ("model/sub/weights.bin", "all the we")],
+        );
+        let lost = |rel: &str| lost_with(&old.join(rel), &new.join(rel), &|p| p.is_symlink());
+        assert_eq!(
+            lost("model"),
+            Some(old.join("model/sub/weights.bin")),
+            "cut short in the new folder"
+        );
+        std::fs::write(new.join("model/sub/weights.bin"), "all the weights").unwrap();
+        assert_eq!(lost("model"), None);
+        std::fs::remove_file(new.join("model/config.json")).unwrap();
+        assert_eq!(lost("model"), Some(old.join("model/config.json")), "not there at all");
+        std::fs::create_dir(new.join("model/config.json")).unwrap();
+        assert_eq!(lost("model"), Some(old.join("model/config.json")), "a folder is not it");
+        // Every kit brings these; a clip of the player's beside them is theirs
+        std::fs::create_dir_all(new.join("refs")).unwrap();
+        assert_eq!((lost("refs"), lost("piper")), (None, None));
+        std::fs::write(old.join("refs/my_clip.wav"), "mine").unwrap();
+        assert_eq!(lost("refs"), Some(old.join("refs/my_clip.wav")));
+        assert_eq!(lost("gone"), Some(old.join("gone")), "what cannot be read counts");
+        #[cfg(unix)]
+        {
+            // A link is compared by its name, and never looked behind
+            std::fs::remove_file(old.join("refs/my_clip.wav")).unwrap();
+            std::os::unix::fs::symlink(old.join("model"), old.join("refs/link")).unwrap();
+            assert_eq!(lost("refs"), Some(old.join("refs/link")));
+            std::fs::create_dir(new.join("refs/link")).unwrap();
+            assert_eq!(lost("refs"), None);
+        }
+        for d in [old, new] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    /// `Test-LexiconLost`.
+    #[test]
+    fn lexicon_edits_only_the_old_folder_has_are_not_lost() {
+        let old = scratch(
+            "lexicon-old",
+            &[
+                ("server/lexicon.txt", "mine"),
+                ("server/lexicon.default.txt", "old kit"),
+            ],
+        );
+        let new = scratch(
+            "lexicon-new",
+            &[
+                ("server/lexicon.txt", "this kit"),
+                ("server/lexicon.default.txt", "this kit"),
+            ],
+        );
+        assert!(lexicon_lost(&old, &new));
+        std::fs::write(new.join("server/lexicon.txt"), "mine").unwrap();
+        assert!(!lexicon_lost(&old, &new), "the new folder has the same edits");
+        std::fs::write(new.join("server/lexicon.txt"), "other edits").unwrap();
+        assert!(lexicon_lost(&old, &new));
+        for unedited in ["old kit", "this kit"] {
+            std::fs::write(old.join("server/lexicon.txt"), unedited).unwrap();
+            assert!(!lexicon_lost(&old, &new), "{unedited}");
+        }
+        std::fs::remove_file(old.join("server/lexicon.txt")).unwrap();
+        assert!(!lexicon_lost(&old, &new), "there is none");
+        for d in [old, new] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    #[test]
+    fn code_in_a_folder_anyone_could_change_goes_whatever_its_name() {
+        for goes in [
+            "Koaxia TTS.exe",
+            "version.dll",
+            "VERSION.DLL",
+            "doctor.ps1",
+            "a.b.pyc",
+            "kafka_sapi.new.dll",
+            "python312._pth.pth",
+        ] {
+            assert!(open_code(goes), "{goes}");
+        }
+        for stays in [
+            "kafka_sapi.dll",
+            "KAFKA_SAPI.DLL",
+            "kit-version.txt",
+            "tutorial.html",
+            "dll",
+            "notes.txt",
+        ] {
+            assert!(!open_code(stays), "{stays}");
+        }
+        for stays in ["lexicon.txt", "Lexicon.Default.txt", "engines"] {
+            assert!(kept_in_server(stays), "{stays}");
+        }
+        assert!(!kept_in_server("argparse.py") && !kept_in_server("kafkatts"));
     }
 }

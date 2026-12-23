@@ -513,6 +513,9 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     let task_dirs = e(steps::take_over(install_dir, earlier))?;
     // Locked, and held where it is until the install ends, before anything in it is deleted
     let (protected, _pin) = e(steps::protect_install_folder(install_dir))?;
+    if protected == steps::Protected::Changed {
+        e(steps::install_app_exe(kit, &dir))?; // its own went with the code anyone could change: an app to open after a stop
+    }
     // From here on no kit is installed: a stop leaves this, and the app offers the update again
     e(std::fs::write(dir.join("kit-version.txt"), format!("{UNFINISHED}\r\n")))?;
     e(steps::clean(install_dir, user, earlier, &task_dirs, &pins))?;

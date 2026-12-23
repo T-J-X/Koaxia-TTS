@@ -432,8 +432,8 @@ fn lock_unfinished(full: &str) -> bool {
 /// ([`sys::pin_dir`]) while the returned value lives: nobody can put another in its place, nor rename a folder above it,
 /// so what the checks said about it stays true while the installer works in it. When it had to be changed, anyone could
 /// have changed what is in it: its `venv\` and `python\` go (the PowerShell kept `python\`, a deferred item of the
-/// 0.13.1 review), links in it go as links, and engines added by hand are turned off. Nothing else in it is deleted
-/// before this has run.
+/// 0.13.1 review), links in it go as links, code goes whatever its name ([`remove_open_code`]), and engines added by hand
+/// are turned off. Nothing else in it is deleted before this has run.
 pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::Held>)> {
     let refuse = || match install_folder_problem(full) {
         Some(problem) => Err(io::Error::other(format!("{full} {problem}"))),
@@ -485,9 +485,23 @@ pub fn protect_install_folder(full: &str) -> io::Result<(Protected, Option<sys::
             let _ = std::fs::remove_file(l);
         }
     }
+    remove_open_code(p)?;
     turn_off_engines(p)?; // last, when nobody else can turn one on again
     sys::delete_value(sys::HKLM, SETTINGS_KEY, &locking(full))?;
     Ok((Protected::Changed, Some(pin)))
+}
+
+/// Code in a folder anyone could change until now: beside the app, and beside the server (which imports from its own
+/// folder first). The kit's own is copied again.
+fn remove_open_code(p: &Path) -> io::Result<()> {
+    let beside_app = entries(p)
+        .filter(|e| !e.file_type().is_ok_and(|t| t.is_dir()) && folder::open_code(&e.file_name().to_string_lossy()));
+    let server = p.join("server");
+    let beside_server = entries(&server).filter(|e| !folder::kept_in_server(&e.file_name().to_string_lossy()));
+    for found in beside_app.chain(beside_server) {
+        sys::remove_tree(&found.path())?;
+    }
+    Ok(())
 }
 
 // ---- Voice engines added by hand ----------------------------------------------------------------------
@@ -619,7 +633,11 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)]) -> io::Result<(
             marked = false;
         }
         if !marked {
-            console::warn(&format!("leaving {}: it does not look like the kit's", path.display()));
+            // (a server\ that has only the player's own things left is no news)
+            let only_yours = |e: std::fs::DirEntry| folder::kept_in_server(&e.file_name().to_string_lossy());
+            if dir != "server" || !entries(&path).all(only_yours) {
+                console::warn(&format!("leaving {}: it does not look like the kit's", path.display()));
+            }
             continue;
         }
         if dir == "venv" && python::kept_venv(&path, pins) {
@@ -628,14 +646,9 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)]) -> io::Result<(
         }
         if dir == "server" {
             for child in std::fs::read_dir(&path)?.flatten() {
-                let name = child.file_name().to_string_lossy().to_string();
-                if ["lexicon.txt", "lexicon.default.txt", "engines"]
-                    .iter()
-                    .any(|kept| name.eq_ignore_ascii_case(kept))
-                {
-                    continue;
+                if !folder::kept_in_server(&child.file_name().to_string_lossy()) {
+                    sys::remove_tree(&child.path())?;
                 }
-                sys::remove_tree(&child.path())?;
             }
             let yours = engines(p);
             let names: Vec<String> = yours.kept.into_iter().chain(yours.off).collect();
@@ -749,6 +762,17 @@ fn move_item(item: &Path, target: &Path) -> bool {
             false
         }
     }
+}
+
+/// The new folder has this item of an earlier one too: what of the player's would be lost with the old one all the same (a
+/// model an earlier update moved in part, a clip of theirs, lexicon edits). The kit's code does not count.
+fn lost_with_old(rel: &str, from: &Path, to: &Path) -> Option<PathBuf> {
+    let old = from.join(rel);
+    let folder = rel.starts_with(r"models\") || rel == "piper" || rel == "refs";
+    if folder && old.is_dir() {
+        return folder::lost_with(&old, &to.join(rel), &sys::is_link);
+    }
+    (rel == r"server\lexicon.txt" && folder::lexicon_lost(from, to)).then_some(old)
 }
 
 fn same_drive(a: &Path, b: &Path) -> bool {
@@ -872,6 +896,8 @@ pub fn move_earlier_folder(from: &str, to: &str) -> bool {
                     ));
                     engine_stays(&item);
                     not_moved.push(item.display().to_string());
+                } else if let Some(lost) = lost_with_old(&rel, &sp, &dp) {
+                    not_moved.push(lost.display().to_string());
                 }
                 continue;
             }
@@ -1084,4 +1110,84 @@ pub fn strip_zone(path: &Path) {
 /// Speaks a line in the console's colours for the outcome of a step (Write-Host -ForegroundColor).
 pub fn note(ok: bool, text: &str) {
     console::say(if ok { Tone::Green } else { Tone::Yellow }, &format!("  {text}"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Protect-InstallFolder` once the folder is locked: what others may have put there is gone, what is the player's is
+    /// not, and WoW keeps its voice.
+    #[test]
+    fn code_others_left_goes_and_what_is_the_players_stays() {
+        let dir = std::env::temp_dir().join(format!("kafka-open-code-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let stays = [
+            r"kafka_sapi.dll",
+            r"kit-version.txt",
+            r"models\one\weights.bin",
+            r"models\one\tool.py",
+            r"server\engines\mine\backend.py",
+            r"server\engines\mine\engine.json",
+            r"server\lexicon.txt",
+        ];
+        let goes = [
+            r"Koaxia TTS.exe",
+            r"version.dll",
+            r"doctor.ps1",
+            r"server\argparse.py",
+            r"server\kafka_server.py",
+            r"server\kafkatts\httpd.py",
+            r"server\notes.txt",
+        ];
+        for file in stays.iter().chain(&goes) {
+            let file = dir.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "x").unwrap();
+        }
+        remove_open_code(&dir).unwrap();
+        for file in stays {
+            assert!(dir.join(file).is_file(), "{file} is gone");
+        }
+        for file in goes {
+            assert!(!dir.join(file).exists(), "{file} is still there");
+        }
+        assert!(!dir.join(r"server\kafkatts").exists());
+        remove_open_code(&dir.join("nothing here")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_old_folder_stays_for_what_only_it_has() {
+        let root = std::env::temp_dir().join(format!("kafka-lost-with-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (old, new) = (root.join("old"), root.join("new"));
+        let put = |file: PathBuf, text: &str| {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        for dir in [&old, &new] {
+            put(dir.join(r"models\m\weights.bin"), "whole");
+            put(dir.join(r"refs\kafka_ref_clean.wav"), "the kit's");
+            put(dir.join(r"python\python.exe"), "the kit's");
+            put(dir.join(r"server\lexicon.txt"), "mine");
+        }
+        let items = [r"models\m", "refs", "python", r"server\lexicon.txt"];
+        let lost = |rel: &str| lost_with_old(rel, &old, &new);
+        assert_eq!(items.map(lost), [None, None, None, None]);
+        put(new.join(r"models\m\weights.bin"), "wh");
+        put(old.join(r"refs\my clip.wav"), "mine");
+        put(old.join(r"python\extra.py"), "code is the kit's");
+        put(old.join(r"server\lexicon.txt"), "edited since");
+        assert_eq!(
+            items.map(lost),
+            [
+                Some(old.join(r"models\m\weights.bin")),
+                Some(old.join(r"refs\my clip.wav")),
+                None,
+                Some(old.join(r"server\lexicon.txt"))
+            ]
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

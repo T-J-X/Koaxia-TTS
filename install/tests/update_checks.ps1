@@ -51,7 +51,10 @@ $data = Join-Path $env:ProgramData 'KafkaTTS'
 $log = Join-Path $data 'install-live.log'
 $updates = Join-Path $data 'update'
 $exeName = 'Koaxia TTS.exe'
-$voiceName = 'Update Test Voice'
+$voiceName = 'UpdateTestVoice'
+$token = "$VoicesTokens\$(Get-TokenKeyName -VoiceName $voiceName)"
+$keptVoice = "$BackupRoot\Tokens\$(Split-Path $token -Leaf)"
+$otherClsid = '{0c4a3a5e-52a1-4b1e-9d1c-6f7a5e1b2c31}'   # a stand-in for the voicepack's engine
 $programs = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Koaxia TTS'
 $hkcu = 'HKCU:\SOFTWARE\KafkaTTS'
 $savedName = Get-RegValue $hkcu 'PlayerName'
@@ -129,6 +132,8 @@ function Get-Installed([string]$Dir, [string]$Package) {
 }
 function Get-Requests { return @(Get-Content -LiteralPath $requests -ErrorAction SilentlyContinue) }
 function Reset-Requests { Set-Content -LiteralPath $requests -Value $null }
+function Get-VoiceText([string]$Key) { return "$(Get-RegValue $Key 'CLSID') $(Get-RegValue $Key 'ModelPath') $(Get-RegValue "$Key\Attributes" 'Vendor')" }
+function Test-VoiceKept { return ((Get-RegValue $token 'CLSID') -eq $Clsid -and (Get-VoiceText $keptVoice) -eq $voicepack -and (Get-RegValue $token 'FallbackToken') -eq ($keptVoice -replace '^HKLM:\\', 'HKEY_LOCAL_MACHINE\')) }
 function Set-Faults([string]$Json = '{}') { [IO.File]::WriteAllText((Join-Path $releases 'faults.json'), $Json) }
 
 # ---- The stand-in kits ----------------------------------------------------------------------------------------------
@@ -252,7 +257,7 @@ try {
     $env:KAFKA_APP_TEST_SKIP_GPU = '1'
     $env:KAFKA_APP_TEST_VOICE_WAIT = '90'
     $env:KAFKA_APP_TEST_GITHUB = "http://127.0.0.1:$Port"
-    $env:KAFKA_APP_TEST_INSTALL_ARGS = "--yes --no-launch --no-voice-test --port $ServerPort --voice-name UpdateTestVoice"
+    $env:KAFKA_APP_TEST_INSTALL_ARGS = "--yes --no-launch --no-voice-test --port $ServerPort --voice-name $voiceName"
 
     # ---- 1. A full install on a PC without the kit, from a kit behind a junction ------------------------------------
     Write-Host '==== 1. A full install'
@@ -269,6 +274,17 @@ try {
     [void](Invoke-Native { & (Join-Path $kit 'python\python.exe') -c 'pass' })
     Check "setup: the planted folder reaches a Python that is not isolated" (Test-Path -LiteralPath $marker)
     Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+    # The voicepack's own voice has the name this kit's takes
+    $engineFile = Join-Path $root 'voicepack\engine.dll'
+    Write-Stub $engineFile 'the voicepack''s engine'
+    Confirm-Key "HKLM:\SOFTWARE\Classes\CLSID\$otherClsid\InprocServer32"
+    Set-ItemProperty "HKLM:\SOFTWARE\Classes\CLSID\$otherClsid\InprocServer32" -Name '(default)' -Value $engineFile
+    Confirm-Key "$token\Attributes"
+    Set-ItemProperty $token -Name '(default)' -Value $voiceName
+    Set-ItemProperty $token -Name 'CLSID' -Value $otherClsid
+    Set-ItemProperty $token -Name 'ModelPath' -Value 'kafka-1.onnx'
+    Set-ItemProperty "$token\Attributes" -Name 'Vendor' -Value 'The voicepack'
+    $voicepack = Get-VoiceText $token
     $r = Invoke-Exe (Join-Path $link "KafkaTTS_v0.99.0\app\$exeName") @('--install', '--kit', (Join-Path $link 'KafkaTTS_v0.99.0'), '--yes', '--no-launch', '--port', "$ServerPort", '--voice-name', $voiceName)
     Show-Log
     Check 'the install ends well' ($r.Code -eq 0) "exit $($r.Code)"
@@ -286,6 +302,7 @@ try {
         (Get-RegValue "HKLM:\SOFTWARE\Classes\CLSID\$Clsid\InprocServer32" '') -ieq $dll -and -not (Test-Path (Join-Path $home1 'kafka_sapi.new.dll')))
     Check 'one certificate is trusted for it' (@(Get-ChildItem Cert:\LocalMachine\Root | Where-Object { $_.Subject -eq $CertSubject }).Count -eq 1)
     Check 'the voice test asked the server, then spoke through the task (a runner has no sound device)' ((Get-Log) -match 'Test: .*(stand-in, 2\.50x real time|ended with code 1[01])') ((Get-Log) -split "`n" | Where-Object { $_ -match 'Test:' })
+    Check "the voicepack's own voice is kept as the backup voice" (Test-VoiceKept) "[$(Get-VoiceText $keptVoice)] [$(Get-RegValue $token 'FallbackToken')]"
     Check 'the kit brought no engine of its own' (-not (Test-Path (Join-Path $home1 'server\engines')))
     $left = @(Get-ChildItem -LiteralPath $data -Force | Where-Object { $_.Name -like 'setup-*' }) + @(Get-ChildItem -LiteralPath (Join-Path $data 'tmp') -Force -ErrorAction SilentlyContinue)
     Check "nothing is left in the installer's own temporary folders" ($left.Count -eq 0) (@($left | ForEach-Object { $_.FullName }) -join ', ')
@@ -305,6 +322,8 @@ try {
     Write-Stub (Join-Path $home1 'server\kafkatts\old_module.py') '# gone in the next kit'
     Add-Content -LiteralPath (Join-Path $home1 'server\lexicon.txt') -Value 'Arthas AR-thus'
     $engines = @(Get-ChildItem -LiteralPath (Join-Path $home1 'server\engines') -Recurse -File | ForEach-Object { "$($_.FullName) $((Get-FileHash -LiteralPath $_.FullName).Hash)" }) -join "`n"
+    $switches = @{ 'Transport' = 'http'; 'LuxStream' = 'on' }
+    foreach ($n in $switches.Keys) { Set-ItemProperty -LiteralPath $SettingsKey -Name $n -Value $switches[$n] }
     New-Release 'v0.99.1'
     Check 'the installed exe may start its own update' ((Invoke-Exe (Join-Path $home1 $exeName) @('--install-step', 'can-update')).Said -match 'result=True')
     Check 'a copy of it somewhere else may not' ((Invoke-Exe $StepExe @('--install-step', 'can-update')).Said -match 'result=False')
@@ -319,6 +338,8 @@ try {
     Check 'the engines added by hand are as they were, one named like the kit''s sample too' ($enginesNow -eq $engines) $enginesNow
     Check 'the installer says so' ((Get-Log) -match 'Your voice engines: kept mine, tone')
     Check 'the lexicon keeps the edit, the old module is gone' ((Get-Content -LiteralPath (Join-Path $home1 'server\lexicon.txt') -Raw) -match 'Arthas AR-thus' -and -not (Test-Path (Join-Path $home1 'server\kafkatts\old_module.py')))
+    Check "the voicepack's voice is still kept, and is the backup voice" (Test-VoiceKept) "[$(Get-VoiceText $keptVoice)] [$(Get-RegValue $token 'FallbackToken')]"
+    Check 'the switches set for everyone on the PC are still set' (@($switches.Keys | Where-Object { (Get-RegValue $SettingsKey $_) -ne $switches[$_] }).Count -eq 0)
     $progress = Get-Content -LiteralPath (Join-Path $updates 'ui\progress.json') -Raw | ConvertFrom-Json
     Check 'the app''s bar reads that it is done' ($progress.done -eq $true -and -not $progress.error)
     $acl = Get-Acl -LiteralPath $updates
@@ -408,6 +429,8 @@ try {
     Check 'tasks, Start menu, voice, certificate and settings are gone' (@(Get-ScheduledTask -TaskName 'KafkaTTS*' -ErrorAction SilentlyContinue).Count -eq 0 -and -not (Test-Path -LiteralPath $programs) -and
         -not (Test-Path -LiteralPath "HKLM:\SOFTWARE\Classes\CLSID\$Clsid") -and -not (Test-Path -LiteralPath $SettingsKey) -and
         @(Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\TrustedPublisher | Where-Object { $_.Subject -eq $CertSubject }).Count -eq 0)
+    Check "the voicepack's own voice is back, as it was" ((Get-VoiceText $token) -eq $voicepack) "[$(Get-VoiceText $token)]"
+    Remove-Item -LiteralPath $token -Recurse -Force -ErrorAction SilentlyContinue
     Check 'the updater''s folder is gone' (-not (Test-Path -LiteralPath $updates))
     $pending = @((Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue).PendingFileRenameOperations | Where-Object { "$_" -match 'Koaxia|KafkaTTS' })
     Check 'at its next start Windows deletes only names nothing else will have' (@($pending | Where-Object { "$_" -notmatch 'KafkaTTS\\removed-\d+-\d+\.exe$' }).Count -eq 0 -and $pending.Count -ge 1) ($pending -join '; ')
@@ -429,6 +452,8 @@ try {
     Write-Stub (Join-Path $custom 'server\engines\mine\engine.json') '{"id": "mine"}'
     Write-Random (Join-Path $custom 'models\Another-Engine--voice\weights.bin') 11
     $weights = (Get-FileHash -LiteralPath (Join-Path $custom 'models\Another-Engine--voice\weights.bin')).Hash
+    foreach ($f in 'version.dll', 'server\argparse.py') { Write-Stub (Join-Path $custom $f) 'planted' }
+    Write-Stub (Join-Path $custom 'server\lexicon.txt') 'Arthas AR-thus'
     Write-Stub (Join-Path $custom 'venv\pyvenv.cfg') 'home = C:\nowhere'
     Write-Stub (Join-Path $custom 'venv\Scripts\python.exe') 'the player''s programs could change this'
     Write-Stub (Join-Path $custom 'venv\.kafka-ok') 'x'
@@ -447,6 +472,8 @@ try {
         (Get-FileHash -LiteralPath (Join-Path $custom 'models\Another-Engine--voice\weights.bin')).Hash -eq $weights)
     Check 'an engine others could change is kept, turned off, and named' ((Test-Path (Join-Path $custom 'server\engines\mine\engine.json.off')) -and -not (Test-Path (Join-Path $custom 'server\engines\mine\engine.json')) -and
         (Get-Log) -match 'Your voice engines: kept but turned off: mine ')
+    Check 'code somebody else left there is gone, the lexicon keeps the edit' (-not (Test-Path (Join-Path $custom 'version.dll')) -and -not (Test-Path (Join-Path $custom 'server\argparse.py')) -and
+        (Get-Content -LiteralPath (Join-Path $custom 'server\lexicon.txt') -Raw) -match 'Arthas AR-thus' -and (Test-Path (Join-Path $custom $exeName)))
     # Locked now, it takes a fast update like any other install
     $r = Invoke-Exe (Join-Path $fast "app\$exeName") (@('--install', '--kit', $fast, '--fast-update') + $common)
     Check 'then a fast update goes through there, with the Python environment kept' ($r.Code -eq 0 -and "$(Get-Content -LiteralPath (Join-Path $custom 'kit-version.txt'))" -like 'kit-v0.99.3*' -and
@@ -468,7 +495,7 @@ try {
     if ($mock) { try { Stop-Process -Id $mock.Id -Force -ErrorAction Stop } catch { } }
     foreach ($n in 'SKIP_GPU', 'VOICE_WAIT', 'GITHUB', 'INSTALL_ARGS', 'VENV_PINS') { Remove-Item "Env:KAFKA_APP_TEST_$n" -ErrorAction SilentlyContinue }
     Remove-Leftovers
-    foreach ($k in 'UpdateTestVoice', ($voiceName -replace ' ', '_')) { Remove-Item -LiteralPath "$VoicesTokens\KafkaTTS_$k" -Recurse -Force -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath $token, "HKLM:\SOFTWARE\Classes\CLSID\$otherClsid" -Recurse -Force -ErrorAction SilentlyContinue
     if ($null -ne $savedName) { Set-ItemProperty $hkcu -Name 'PlayerName' -Value $savedName } else { Remove-ItemProperty $hkcu -Name 'PlayerName' -ErrorAction SilentlyContinue }
 }
 if ($failed) { Write-Host "$failed check(s) failed" -ForegroundColor Red; exit 1 }

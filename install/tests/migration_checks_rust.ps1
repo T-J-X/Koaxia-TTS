@@ -40,6 +40,7 @@ $newDir = Join-Path $pf 'Koaxia TTS'
 foreach ($d in $legacy, $newDir) { if (Test-Path -LiteralPath $d) { throw "$d exists: this test needs a PC without the kit" } }
 $root = if (Test-Path 'D:\') { 'D:\kafka_migration_rust' } else { 'C:\kafka_migration_rust' }
 $kit = Join-Path $root 'kit'
+$left = Join-Path $pf 'KafkaTTS left behind'
 $oldExe = Join-Path $legacy 'True Kafka TTS.exe'
 $user = "$env:USERDOMAIN\$env:USERNAME"
 $commonPrograms = [Environment]::GetFolderPath('CommonPrograms')
@@ -96,12 +97,18 @@ function New-Lnk([string]$Path, [string]$Target) {
     $l.TargetPath = $Target
     $l.Save()
 }
+# One step of the installer in the test build: what it printed
+function Invoke-Step([string[]]$Arguments) {
+    $out = Join-Path $root 'step.txt'
+    $p = Start-Process -FilePath $StepExe -ArgumentList (@('--install-step') + @($Arguments | ForEach-Object { "`"$_`"" })) -PassThru -Wait -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError "$out.err"
+    return "exit $($p.ExitCode): $(@(Get-Content -LiteralPath $out, "$out.err" -ErrorAction SilentlyContinue) -join '; ')"
+}
 function Remove-Leftovers {
     Stop-Ours
     foreach ($t in $TaskName, $TrayTaskName, 'KafkaTTS Voice Test') { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue }
     foreach ($f in $oldPrograms, $newPrograms) { Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction SilentlyContinue }
     foreach ($l in 'Test Kafka Voice.lnk', 'Kafka Doctor.lnk') { Remove-Item -LiteralPath (Join-Path $publicDesktop $l) -Force -ErrorAction SilentlyContinue }
-    foreach ($d in $legacy, $newDir, $root) { if (Test-Path -LiteralPath $d) { & cmd.exe /d /c "rmdir /s /q `"$d`"" 2>&1 | Out-Null } }
+    foreach ($d in $legacy, $newDir, $root, $left) { if (Test-Path -LiteralPath $d) { & cmd.exe /d /c "rmdir /s /q `"$d`"" 2>&1 | Out-Null } }
 }
 
 Remove-Leftovers
@@ -223,6 +230,25 @@ try {
     Check 'Start menu > Koaxia TTS > Koaxia TTS guide is there' (Test-Path -LiteralPath (Join-Path $newPrograms 'Koaxia TTS guide.lnk'))
     $apps = @(Get-AppProcesses | Where-Object { $LegacyAppExeNames -contains "$($_.Name)" })
     Check 'no second app: nothing runs under an old name' ($apps.Count -eq 0)
+
+    # ---- What an earlier update could not move (a file was in use): still the player's ---------------------------
+    # As migration_checks.ps1 has it for install.ps1: an item both folders have keeps the old one when something would be
+    # lost with it, and only then
+    $other = 'models\Another-Engine--voice'
+    foreach ($case in @(@("a clip of the player's", 'refs\my_clip.wav'), @('lexicon edits', 'server\lexicon.txt'), @('the rest of a model that moved in part', "$other\second.bin"),
+                        @('a file of a model whose copy here is cut short', "$other\weights.bin"), @('', 'refs\kafka_ref_clean.txt'))) {
+        Write-Stub (Join-Path $left 'kit-version.txt') 'kit-v0.13.4 (abc1234)'
+        Write-Stub (Join-Path $left 'server\lexicon.default.txt') "the kit's`n"
+        $leftFile = Join-Path $left $case[1]
+        Write-Stub $leftFile 'left behind'
+        $said = Invoke-Step @('move-earlier-folder', '--from', $left, '--to', $newDir)
+        if ($case[0]) {
+            Check "left behind by an earlier update: $($case[0]) keeps the old folder, and is named" ((Test-Path -LiteralPath $leftFile) -and $said.Contains($leftFile)) $said
+        } else {
+            Check 'left behind by an earlier update: a folder with nothing that would be lost goes' (-not (Test-Path -LiteralPath $left)) $said
+        }
+        if (Test-Path -LiteralPath $left) { Remove-Item -LiteralPath $left -Recurse -Force }
+    }
 
     # ---- Uninstall --------------------------------------------------------------------------------------------
     $u = Start-Process -FilePath $StepExe -ArgumentList '--uninstall', '--yes' -PassThru -Wait -NoNewWindow
