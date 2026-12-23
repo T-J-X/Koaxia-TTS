@@ -59,6 +59,22 @@ def test_the_name_check_sees_one():
     assert _checked_parameters(code) == {"engine"}
 
 
+FILE_COMMAND = re.compile(r"(?<![\w-])(Test-Path|Get-Content|Set-Content|Add-Content|Get-ChildItem|Get-Item|Remove-Item|Copy-Item|Move-Item|Rename-Item|"
+                          r"Resolve-Path|Get-FileHash|Get-Acl|Set-Acl|Unblock-File)\b([^|;{}\n]*)")
+# Registry keys, variables and certificates (this kit's names, no player's), and a command that gets its files from a pipe
+NOT_A_FILE = re.compile(r"""\s*(?:-Path\s+)?["']?(?:-(?!Path\b)\w|HKLM:|HKCU:|Env:|\$(?:SettingsKey|UserSettingsKey|VoicesTokens|token|store)\b)|\s*$""")
+
+
+@pytest.mark.parametrize("path", [p for p in SCRIPTS if p.parent in (ROOT, ROOT / "install")], ids=lambda p: str(p.relative_to(ROOT)))
+def test_no_file_command_reads_a_folders_name_as_a_pattern(path):
+    """Without -LiteralPath, [ and ] in a folder's name are a pattern: the command finds nothing there, and says nothing."""
+    code = "\n".join(line.split(" #", 1)[0] for line in path.read_bytes().decode("ascii").replace("\r\n", "\n").splitlines()
+                     if not line.lstrip().startswith("#"))
+    code = re.sub(r"(?ms)^function (?:Confirm-Key|Get-RegValue)\b.*?^}", "", re.sub(r"(?s)<#.*?#>", "", code))   # registry keys
+    plain = [m.group(0).strip() for m in FILE_COMMAND.finditer(code) if "-LiteralPath" not in m.group(2) and not NOT_A_FILE.match(m.group(2))]
+    assert not plain, plain
+
+
 def _array_functions(texts):
     """Script functions that return an array: return @(...), or a body that is one @(...) or ,(...)."""
     found = set()

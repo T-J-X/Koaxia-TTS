@@ -5,7 +5,6 @@ under it) that turns `reg.exe export ... /y` into an administrator's write to an
 backup is written only in a folder Get-AdminDataFolder vouches for (installer_checks.ps1 runs it on Windows).
 """
 
-import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,11 +21,14 @@ def test_the_wine_key_backup_is_written_only_in_a_vouched_folder():
     assert "New-Item -ItemType Directory -Force -Path (Split-Path $wineBackup)" not in INSTALL
 
 
-def test_the_folder_check_refuses_links_and_other_owners():
-    body = COMMON[COMMON.index("function Get-AdminDataFolder"):COMMON.index("function Protect-InstallFolder")]
-    for needed in ("Test-NoReparsePoint", "Test-AdminOwned", "Test-AdminOnlyAcl", "New-AdminOnlyAcl"):
-        assert needed in body, needed
-    assert re.search(r"CreateDirectory\(\$full, \(New-AdminOnlyAcl\)\)", body)
+def test_the_folder_check_puts_every_folder_aside_that_others_could_change():
+    body = COMMON[COMMON.index("function Get-AdminDataFolder"):COMMON.index("function Get-LockingName")]
+    body = "\n".join(line for line in body.splitlines() if not line.lstrip().startswith("#"))
+    aside = body.index("(-not (Test-NoReparsePoint $full) -or -not (Test-AdminOnlyAcl $full))")
+    assert aside < body.index("[IO.Directory]::Move($full,") < body.index("CreateDirectory($full, (New-AdminOnlyAcl))")
+    assert body.rindex("(Test-NoReparsePoint $full) -and (Test-AdminOnlyAcl $full)") > body.index("CreateDirectory(")
+    # never made safe where it is: a program that has it open would keep its rights, whichever account it runs as
+    assert "Set-Acl" not in body and "Test-AdminOwned" not in body
 
 
 def test_the_signing_key_and_its_trust_never_pass_through_the_players_files():

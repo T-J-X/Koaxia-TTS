@@ -83,9 +83,11 @@ struct State {
     /// "off", "idle", "loading", "ready" or "error".
     name: &'static str,
     error: Option<String>,
-    /// How many loads failed in a row, and when the next is due.
+    /// How many starts in a row came to nothing (it did not load, or ended soon after), and when the next is due.
     failures: u32,
     retry_at: Option<Instant>,
+    /// Since when it is ready (the last time it was).
+    ready_at: Option<Instant>,
 }
 
 pub struct Piper {
@@ -147,6 +149,7 @@ impl Piper {
                 error,
                 failures: 0,
                 retry_at: None,
+                ready_at: None,
             }),
             proc: Mutex::new(None),
             current: Mutex::new(None),
@@ -172,7 +175,7 @@ impl Piper {
     }
 
     /// Its state. A process that ended while idle is seen here (not only at the next line): the state goes back
-    /// to "loading" and [`Piper::needs_restart`] says so.
+    /// to "loading", or to "error" until its next start is due ([`Piper::needs_restart`]).
     pub fn state(&self) -> &'static str {
         let state = self.lock_state().name;
         if state != "ready" || self.stopping() {
@@ -186,10 +189,37 @@ impl Piper {
             return state;
         };
         *slot = None;
-        let why = format!("the Piper process stopped (exit code {code})");
-        self.log.error(&format!("{why}: starting it again"));
-        self.set_state("loading", Some(why));
-        "loading"
+        self.ended(format!("the Piper process stopped (exit code {code})"))
+    }
+
+    /// It ended by itself, and `why`: it is started again at once. But one that ends soon after each start (sooner than
+    /// the first wait) waits longer and longer, as one that does not load: every start takes a second or two of the CPU.
+    /// Returns its state.
+    fn ended(&self, why: String) -> &'static str {
+        let (first, max) = self.restart;
+        let mut state = self.lock_state();
+        let wait = if state.ready_at.is_none_or(|at| at.elapsed() >= first) {
+            state.failures = 0;
+            Duration::ZERO
+        } else {
+            state.failures += 1;
+            match state.failures {
+                1 => Duration::ZERO,
+                n => first.saturating_mul(1 << (n - 2).min(16)).min(max),
+            }
+        };
+        let when = if wait.is_zero() {
+            String::new()
+        } else {
+            format!(" in {} s", wait.as_secs_f64())
+        };
+        state.name = if wait.is_zero() { "loading" } else { "error" };
+        state.retry_at = (!wait.is_zero()).then(|| Instant::now() + wait);
+        state.error = Some(why.clone());
+        let name = state.name;
+        drop(state);
+        self.log.error(&format!("{why}: starting it again{when}"));
+        name
     }
 
     pub fn error(&self) -> Option<String> {
@@ -222,12 +252,10 @@ impl Piper {
         match self.start(model) {
             Ok(running) => {
                 *slot = Some(running);
-                *self.lock_state() = State {
-                    name: "ready",
-                    error: None,
-                    failures: 0,
-                    retry_at: None,
-                };
+                let mut state = self.lock_state();
+                (state.name, state.error, state.retry_at) = ("ready", None, None);
+                state.ready_at = Some(Instant::now()); // whether this start came to something shows when it ends
+                drop(state);
                 self.log.info(&format!(
                     "Piper fallback voice ready in {:.1} s ({})",
                     started.elapsed().as_secs_f64(),
@@ -389,15 +417,14 @@ impl Piper {
                     Some(c) => format!("the Piper process stopped (exit code {c})"),
                     None => format!("the Piper process failed: {e}"),
                 };
-                self.log.error(&format!("{why}: starting it again"));
-                self.set_state("loading", Some(why.clone()));
+                self.ended(why.clone());
                 Said::Failed(why)
             }
         }
     }
 
-    /// Whether the process must be started again: it ended (a failed line left it down, or [`Piper::state`] saw it),
-    /// or it did not load and its next try is due. The caller who is told so has the start to itself.
+    /// Whether the process must be started again: it ended (a failed line left it down, or [`Piper::state`] saw it) or
+    /// did not load, and its next start is due. The caller who is told so has the start to itself.
     pub fn needs_restart(&self) -> bool {
         let due = match self.state() {
             "loading" => true,
@@ -427,6 +454,11 @@ mod tests {
     /// A Piper whose interpreter is a shell script (it gets `-m kafkatts.piper_proc --piper <model>`), in a folder of
     /// its own. A failed load is tried again after 50 ms, then 100 ms.
     fn piper(tag: &str, script: &str) -> (Arc<Piper>, PathBuf) {
+        piper_waiting(tag, script, 50)
+    }
+
+    /// The same with another first wait; the longest is twice that.
+    fn piper_waiting(tag: &str, script: &str, first_ms: u64) -> (Arc<Piper>, PathBuf) {
         let dir = std::env::temp_dir().join(format!("kafka-piper-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -434,8 +466,8 @@ mod tests {
         std::fs::write(&python, format!("#!/bin/sh\n{script}\n")).unwrap();
         std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
         let t = Timings {
-            restart_first: Duration::from_millis(50),
-            restart_max: Duration::from_millis(100),
+            restart_first: Duration::from_millis(first_ms),
+            restart_max: Duration::from_millis(2 * first_ms),
             ..Timings::default()
         };
         let piper = Piper::new(
@@ -479,6 +511,58 @@ mod tests {
         for wait in ["0.05 s", "0.1 s", "0.1 s"] {
             assert!(log.contains(&format!("trying again in {wait}")), "{wait}: {log}");
         }
+        piper.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Looks after it as the server does (`run.rs`, `watch`), only faster, until it was started `most` times or `time` is
+    /// over; how often it was.
+    fn starts(piper: &Piper, dir: &std::path::Path, most: usize, time: Duration) -> usize {
+        let runs = || std::fs::read_to_string(dir.join("runs")).unwrap().lines().count();
+        let until = Instant::now() + time;
+        while Instant::now() < until && runs() < most {
+            if piper.needs_restart() {
+                piper.load();
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        runs()
+    }
+
+    #[test]
+    fn one_that_ends_soon_after_every_start_is_left_alone_for_longer_and_longer() {
+        // It loads each time, which takes a second or two of the CPU, and is gone again
+        let (piper, dir) = piper_waiting(
+            "dies",
+            r#"echo x >> runs; printf '\022\000\000\000{"state": "ready"}'"#,
+            400,
+        );
+        piper.load();
+        // Once more at once, then after 0.4 s, 0.8 s, 0.8 s ...
+        let starts = starts(&piper, &dir, 100, Duration::from_secs(2));
+        assert!((3..=6).contains(&starts), "{starts}");
+        let log = std::fs::read_to_string(dir.join("server.log")).unwrap();
+        for next in [
+            ": starting it again\n",
+            ": starting it again in 0.4 s\n",
+            ": starting it again in 0.8 s\n",
+        ] {
+            assert!(log.contains(next), "{next}: {log}");
+        }
+        piper.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn one_that_ran_for_a_while_is_started_again_at_once_each_time() {
+        let (piper, dir) = piper(
+            "lives",
+            r#"echo x >> runs; printf '\022\000\000\000{"state": "ready"}'; exec sleep 0.1"#,
+        );
+        piper.load();
+        assert_eq!(starts(&piper, &dir, 5, Duration::from_secs(20)), 5);
+        let log = std::fs::read_to_string(dir.join("server.log")).unwrap();
+        assert!(!log.contains("again in"), "{log}");
         piper.stop();
         let _ = std::fs::remove_dir_all(&dir);
     }
