@@ -1,8 +1,8 @@
 <#
 .SYNOPSIS
   The PowerShell installer whole, on Windows PowerShell 5.1: install.ps1 from its first line to its last over a stand-in
-  kit, then the small update, small updates that must refuse, a full install that repairs it, and uninstall.ps1. Then the
-  same in another program's folder, where uninstall takes only the kit's own. Run by
+  kit, after one that stops half way. Then the small update, small updates that must refuse, a full install that repairs it,
+  and uninstall.ps1. Then the same in another program's folder, where uninstall takes only the kit's own. Run by
   installer_checks.ps1 on a CI runner only: it installs into the real Program Files, signs, registers the voice and the
   tasks for real, and refuses to run where the kit is installed. Exits 1 on any failure.
 
@@ -28,6 +28,7 @@ foreach ($d in $dir, (Get-LegacyDefaultInstallDir)) { if (Test-Path -LiteralPath
 $root = if (Test-Path 'D:\') { 'D:\kafka_whole' } else { 'C:\kafka_whole' }
 $kit = Join-Path $root 'kit [1]'   # [ and ] are a pattern to a file command without -LiteralPath
 $shared = Join-Path $env:ProgramFiles 'Some Program [2]'
+$chosen = Join-Path $env:ProgramFiles 'My Voice [3]'
 $legacy = Get-LegacyDefaultInstallDir
 $voiceName = 'Whole Install Voice'
 $token = "$VoicesTokens\$(Get-TokenKeyName $voiceName)"
@@ -152,6 +153,21 @@ for pin in sys.argv[2:]:
     Check 'the small update has nothing to keep here: it stops, and nothing was changed' ($code -ne 0 -and $said -match 'Thisisthesmallupdate' -and $said -match 'Nothingwaschanged' -and
         -not (Test-Path -LiteralPath (Join-Path $dir 'server')) -and (Test-Path -LiteralPath $SettingsKey) -eq $hadKey) "exit $code"
     Set-SmallKit $false
+    # Into a folder of the player's choice, and it stops while it makes the Python environment (this Python does not start)
+    $kitPython = Join-Path $kit 'python\python.exe'
+    [IO.File]::Move($kitPython, "$kitPython.away")
+    Write-Stub $kitPython 'no program'
+    Set-KitVersion '0.98.1'
+    $code = Invoke-Script "install.ps1, whole, into a folder of the player's choice, stopped half way" $installer ($common + @('-InstallDir', $chosen))
+    $known = Resolve-KitInstallDir ''
+    Check 'a first install that stops: the next one goes on in the folder it was to go to, and it does not count as installed' ($code -ne 0 -and $known -ieq $chosen -and (Test-KitFolder $chosen) -and
+        -not (Test-Path -LiteralPath (Join-Path $chosen 'kit-version.txt')) -and -not (Get-RegValue $SettingsKey 'TokenKey')) "exit $code, $known"
+    $code = Invoke-Script 'uninstall.ps1, of that one' (Join-Path $chosen 'uninstall.ps1') @()
+    $until = (Get-Date).AddSeconds(60)
+    while ((Test-Path -LiteralPath $chosen) -and (Get-Date) -lt $until) { Start-Sleep -Seconds 1 }
+    Check 'and uninstall takes that one away' ($code -eq 0 -and -not (Test-Path -LiteralPath $chosen) -and -not (Test-Path -LiteralPath $SettingsKey)) "exit $code"
+    [IO.File]::Delete($kitPython)
+    [IO.File]::Move("$kitPython.away", $kitPython)
     Set-KitVersion '0.99.0'
     $code = Invoke-Script 'install.ps1, whole' $installer $common
     Check 'the first install ends well' ($code -eq 0 -and $said -match 'INSTALLATIONCOMPLETE') "exit $code"
@@ -292,7 +308,7 @@ for pin in sys.argv[2:]:
     foreach ($l in 'Test Kafka Voice.lnk', 'Kafka Doctor.lnk') { Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) $l) -Force -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) $StartMenuFolderName) -Recurse -Force -ErrorAction SilentlyContinue
     if ($null -ne $savedName) { Set-ItemProperty $hkcu -Name 'PlayerName' -Value $savedName } else { Remove-ItemProperty $hkcu -Name 'PlayerName' -ErrorAction SilentlyContinue }
-    foreach ($d in $dir, $shared, $legacy, $root) { if (Test-Path -LiteralPath $d) { & cmd.exe /d /c "rmdir /s /q `"$d`"" 2>&1 | Out-Null } }
+    foreach ($d in $dir, $chosen, $shared, $legacy, $root) { if (Test-Path -LiteralPath $d) { & cmd.exe /d /c "rmdir /s /q `"$d`"" 2>&1 | Out-Null } }
 }
 if ($failed) { Write-Host "$failed whole-install check(s) failed" -ForegroundColor Red; exit 1 }
 Write-Host 'all whole-install checks passed'

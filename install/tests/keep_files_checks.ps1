@@ -227,6 +227,14 @@ try {
     $at = if ($locked[0] -eq $root[0]) { Join-Path $write "$SetAsideName\$model" } else { Join-Path $locked "voices\$name ($SetAsideName)" }
     Check "Move-Aside: a voice model behind a link to another drive gets another name there" ((Get-Text "$at\model.safetensors") -eq 'my own fine-tuned one' -and (Get-Text "$at (2)\model.safetensors") -eq 'my second one' -and
         -not (Test-Path -LiteralPath (Join-Path $write $model)) -and $said -match ' to .* \(2\): it is mine') "$at $said"
+    $note = Get-MovedAsideNote $write
+    Check 'and the end of the install names it where it is' ($note -match "$name.* in " -and ($locked[0] -eq $root[0] -or ($note.Contains("models\$name ($SetAsideName), models\$name ($SetAsideName) (2) in $($write):")))) $note
+    # The config.json of another kind of model has nothing of what a voice model's says
+    foreach ($config in '{"architectures": ["LlamaForCausalLM"]}', '{"tts_model_type": "custom_voice"}', '{"tts_model_type": "custom_voice", "talker_config": {"spk_id": {}}}', '[]', '') {
+        foreach ($pair in @('config.json', $config), @('model.safetensors', 'weights'), @('speech_tokenizer\config.json', '{}')) { Write-Stub (Join-Path $locked "voices\another\$($pair[0])") $pair[1] }
+        $why = try { Test-Checkpoint (Join-Path $locked 'voices\another') 'kafka' } catch { "THREW $_" }
+        Check "Test-Checkpoint: a config.json that says '$config' is not Kafka's, and stops nothing" ($why -and $why -notlike 'THREW*') $why
+    }
     Remove-KitTree (Join-Path $locked 'voices')
     # An earlier folder is held while it is emptied: nobody can put another in its place meanwhile
     $sits = Join-Path $root 'Anybody\Earlier'
@@ -617,6 +625,46 @@ try {
         if (Test-Path -LiteralPath $earlier) { Remove-KitTree $earlier }
         Remove-KitTree $new
     }
+    # A link in the old folder that leads into the new one (the player made room on the disk before): nothing is lost with it
+    foreach ($linked in 'models', 'models\My--Voice') {
+        New-Kit $old
+        New-Kit $new
+        Write-Stub (Join-Path $new 'models\My--Voice\model.safetensors') 'my voice'
+        if ($linked -eq 'models') { Remove-KitTree (Join-Path $old 'models') }
+        New-Junction (Join-Path $old $linked) (Join-Path $new $linked)
+        Reset-Known $new
+        Invoke-Move $old $new
+        Check "an old folder whose $linked is a link into the new one goes, and what that leads to stays" (-not (Test-Path -LiteralPath $old) -and @(Get-MovedFrom).Count -eq 0 -and (Get-EarlierLeftNote) -eq '' -and
+            (Get-Text (Join-Path $new 'models\My--Voice\model.safetensors')) -eq 'my voice' -and (Get-Text (Join-Path $new "$model\model.safetensors")) -like "the kit's*") $said
+        Remove-KitTree $new
+    }
+    # Two installs, one inside the other, and the Python of the inner one is in use: its environment goes on naming that one while
+    # the Python of the outer one moves
+    foreach ($folder in $chosen, $inside) { New-Kit $folder }
+    New-Item -ItemType Directory -Force -Path $new | Out-Null
+    Reset-Known $inside
+    Set-MovedFrom $chosen $true
+    $held = [IO.File]::Open((Join-Path $inside 'python\python.exe'), 'Open', 'Read', 'None')
+    try { foreach ($folder in $inside, $chosen) { Invoke-Move $folder $new } } finally { $held.Dispose() }
+    $names = Get-VenvHome (Join-Path $inside 'venv')
+    Check 'an environment whose own Python is in use names that one still, once the Python of the install around it has moved' ($names -ieq (Join-Path $inside 'python') -and
+        (Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python')) "$names; $said"
+    foreach ($folder in $inside, $chosen) { Invoke-Move $folder $new }
+    Check 'and the next install takes the rest of both away' (-not (Test-Path -LiteralPath $chosen) -and @(Get-MovedFrom).Count -eq 0 -and (Get-VenvHome (Join-Path $new 'venv')) -ieq (Join-Path $new 'python') -and
+        (Test-Path -LiteralPath (Join-Path $new 'python\python.exe'))) $said
+    Remove-KitTree $new
+    # The python.exe of the kit's own Python was in use when that went to another drive, and the environment is there by now
+    $earlier = Join-Path $pf 'Mixed Game'
+    New-Kit $earlier
+    New-Kit $new
+    Remove-KitTree (Join-Path $earlier 'venv')
+    Write-Stub (Join-Path $earlier 'My notes.txt') 'my notes'
+    Reset-Known $new
+    Set-MovedFrom $earlier $true
+    Invoke-Move $earlier $new
+    Check "the kit's own python\, left because its python.exe was in use, is not taken for another program's" ((@(Get-Contents $earlier) -join '|') -eq 'My notes.txt' -and "$said`n" -match "What no kit put there stays:\n    My notes\.txt\n" -and
+        @(Get-MovedFrom).Count -eq 0 -and (Test-Path -LiteralPath (Join-Path $new 'python\python.exe'))) $said
+    foreach ($folder in $earlier, $new) { Remove-KitTree $folder }
     # The kit's Python beside a game: its environment tells whose it is, so that stays with it until both can go
     Write-Stub (Join-Path $earlier 'Game.exe') 'the game'
     New-Kit $earlier

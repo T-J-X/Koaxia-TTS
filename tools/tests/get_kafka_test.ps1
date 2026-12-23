@@ -6,7 +6,8 @@
   second run that finds it installed; a newer kit with a part that always comes damaged (it stops,
   naming it); then the same kit undamaged (it updates); a pinned older version; Windows PowerShell (x86) and PowerShell 7;
   the Stable channel, before and after a first stable version; the download window's files; World of
-  Warcraft open when the kit is ready; and when the small update is enough. Needs administrator rights.
+  Warcraft open when the kit is ready; when the small update is enough; and a first install that stopped. Needs administrator
+  rights.
   Used by CI (.github/workflows/kit-tools.yml).
 
 .EXAMPLE
@@ -36,6 +37,7 @@ Set-Content -LiteralPath (Join-Path $root 'fake-installed.txt') -Value (Split-Pa
 Set-Content -LiteralPath (Join-Path $root 'fake-ps.txt') -Value $PSVersionTable.PSVersion.Major
 Set-Content -LiteralPath (Join-Path $root 'fake-wow.txt') -Value ([bool](Get-Process -Name Wow -ErrorAction SilentlyContinue))
 New-Item -Path 'HKCU:\Software\KafkaKitTest' -Force | Out-Null
+Set-ItemProperty -Path 'HKCU:\Software\KafkaKitTest' -Name 'TokenKey' -Value 'SpokenPlayers_kafka'
 '@
     $bytes = New-Object byte[] 700000
     (New-Object Random ($Version.Length)).NextBytes($bytes)
@@ -296,6 +298,16 @@ class Wow {
         $parts = @(Get-Requests | Where-Object { $_ -match '\.zip\.\d{3} ' }).Count
         Check $name ($code -eq 0 -and (Get-Content (Join-Path $root 'fake-installed.txt')) -eq $expected -and ($parts -eq 0) -eq ($expected -eq 'KafkaTTS_update')) "exit $code, $parts parts downloaded`n$out"
     }
+
+    # 15. A first install that stopped has its folder in the settings and nothing else. The note is still there of the same kit, which
+    #     was installed once and has been uninstalled since: it is not installed now, and the run goes on.
+    foreach ($name in 'TokenKey', 'MovedFrom') { Remove-ItemProperty -Path 'HKCU:\Software\KafkaKitTest' -Name $name -ErrorAction SilentlyContinue }
+    Set-ItemProperty -Path 'HKCU:\Software\KafkaKitTest' -Name 'InstallDir' -Value $now
+    Remove-Item -LiteralPath (Join-Path $root 'fake-installed.txt')
+    $note = "$(Get-Content -LiteralPath (Join-Path $root 'installed.txt'))"
+    $code, $out = Invoke-Get
+    Check 'a first install that stopped goes on: it is not "already installed"' ($note -eq 'kit-v1.5.0' -and $code -eq 0 -and $out -notmatch 'already installed' -and
+        "$(Get-Content -LiteralPath (Join-Path $root 'fake-installed.txt') -ErrorAction SilentlyContinue)" -eq 'KafkaTTS_v1.5.0') "note: $note, exit $code`n$out"
 } finally {
     Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
     if ($wow -and -not $wow.HasExited) { Stop-Process -Id $wow.Id -Force -ErrorAction SilentlyContinue }

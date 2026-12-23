@@ -312,10 +312,13 @@ try {
 
     # ---- 2. Already there? -----------------------------------------------------------------------
     New-Item -ItemType Directory -Force -Path $Root | Out-Null
-    $hasVoice = Test-Path $SettingsKey
+    $hasVoice = $false
     $existingInstallDir = $null
-    if ($hasVoice) {
+    if (Test-Path $SettingsKey) {
         try { $existingInstallDir = (Get-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -ErrorAction SilentlyContinue).InstallDir } catch { }
+        # (an install writes TokenKey near its end: a first one that stopped has only its folder here, and the note below may be of
+        # one that has been uninstalled since)
+        $hasVoice = [bool](Get-Item -LiteralPath $SettingsKey).GetValue('TokenKey')
     }
     $installedFile = Join-Path $Root 'installed.txt'
     $installedTag = Get-InstalledKitTag $existingInstallDir $installedFile

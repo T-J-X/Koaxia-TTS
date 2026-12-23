@@ -351,6 +351,9 @@ foreach ($earlier in $moveFrom) {
 # Only administrators may change what runs from the install folder: Remove-EarlierKits saw to it before it removed
 # anything, and this makes sure of it before anything new goes in
 [void](Protect-InstallFolder $InstallDir)
+# Known from here on, also when this is the first install and it stops: the next run goes on in this folder, and uninstall finds it
+Confirm-Key $SettingsKey
+Set-ItemProperty $SettingsKey -Name 'InstallDir' -Value $InstallDir
 New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'server') | Out-Null
 $dllTarget = Join-Path $InstallDir 'kafka_sapi.dll'
 try {
@@ -457,7 +460,7 @@ if (-not $SkipPython -or -not (Test-Path -LiteralPath $venvPython)) {
         Remove-KitTree "$privatePython.copying"
         Copy-Item -LiteralPath (Join-Path $Kit 'python') -Destination "$privatePython.copying" -Recurse -Force
         if ($script:TheirPython -and (Test-Path -LiteralPath $privatePython)) { Move-Aside $privatePython $InstallDir "it may be another program's, and this kit brings a Python by that name" }
-        Remove-MarkedFolder $privatePython
+        try { Remove-MarkedFolder $privatePython } catch { throw "$($_.Exception.Message): close what uses it (or restart the PC) and run Install Kafka again" }
         try { Move-ByName "$privatePython.copying" $privatePython } catch {   # (an antivirus has a file in it open, say)
             Copy-Item -LiteralPath (Join-Path $Kit 'python') -Destination $privatePython -Recurse -Force
         }
