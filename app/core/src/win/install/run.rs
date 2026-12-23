@@ -292,7 +292,8 @@ fn prepare(o: &InstallOptions) -> Result<Plan, Stopped> {
     console::boxed(
         "KOAXIA TTS // INSTALLER (RUST)",
         &[
-            format!("kit:          {kit_s} (version {})", plan.kit_version),
+            format!("version:      {}", plan.kit_version),
+            format!("from:         {kit_s}"),
             format!("install into: {install_dir}"),
             format!("for user:     {}", plan.user),
             format!("github:       {}", crate::GITHUB_URL),
@@ -362,12 +363,12 @@ fn kept_python_problem(plan: &Plan) -> Option<String> {
     let here = Some(plan.install_dir.as_str()).filter(has_venv);
     let moving = plan.earlier.iter().map(String::as_str).find(has_venv);
     let (dir, safe) = match (here, moving) {
-        (Some(dir), _) => (dir, steps::code_is_kept(dir)),
+        (Some(dir), _) => (dir, steps::code_is_kept(dir)), // held while it is worked in
         (None, Some(dir)) => (dir, steps::trusted_folder(dir)),
         (None, None) => return Some("there is no Python environment on this PC to keep".into()),
     };
     let venv = Path::new(dir).join("venv");
-    let why = if !safe || !python::trusted_venv(&venv) {
+    let why = if !safe || !python::trusted_venv(&venv, here.map(Path::new)) {
         "other programs could change it"
     } else if !python::kept_venv(&venv, &plan.pins()) {
         "it is not whole, or not this kit's"
@@ -648,7 +649,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     let mut restart_needed = false;
     // A venv the installer did not make in a locked folder is never run as administrator: it is made again. A fast update
     // cannot make one (`kept_python_problem` has asked before anything changed)
-    if venv_python.is_file() && !python::trusted_venv(&venv) {
+    if venv_python.is_file() && !python::trusted_venv(&venv, Some(&dir)) {
         console::line("the Python environment could be changed by users: making it again");
         e(sys::remove_tree(&venv))?;
     }
@@ -695,7 +696,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             Some(p) => p,
             None => e(python::find_python(!o.yes))?,
         };
-        if !python::trusted_interpreter(&py) {
+        if !python::trusted_interpreter(&py, Some(&dir)) {
             return Err(format!(
                 "{} is a Python a program you run could change; the installer runs as administrator and will not run it",
                 py.display()

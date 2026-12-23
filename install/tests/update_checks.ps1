@@ -272,7 +272,9 @@ try {
     $r = Invoke-Exe (Join-Path $link "KafkaTTS_v0.99.0\app\$exeName") @('--install', '--kit', (Join-Path $link 'KafkaTTS_v0.99.0'), '--yes', '--no-launch', '--port', "$ServerPort", '--voice-name', $voiceName)
     Show-Log
     Check 'the install ends well' ($r.Code -eq 0) "exit $($r.Code)"
-    Check 'no Python the installer started read the planted folder' (-not (Test-Path -LiteralPath $marker)) "$(Get-Content -LiteralPath $marker -ErrorAction SilentlyContinue)"
+    # (the TTS server is the player's own program: it runs with their rights, not an administrator's)
+    $ran = @(Get-Content -LiteralPath $marker -ErrorAction SilentlyContinue | Where-Object { $_ -notmatch 'kafka_server\.py' })
+    Check 'no Python the installer started read the planted folder' ($ran.Count -eq 0) ($ran -join '; ')
     Remove-Item -LiteralPath "$pythonPathKey\$pyVersion\PythonPath" -Recurse -Force -ErrorAction SilentlyContinue
     if (-not $hadPythonKey) { Remove-Item -LiteralPath $pythonPathKey -Recurse -Force -ErrorAction SilentlyContinue }
     $have = @($pins.Keys | Where-Object { (Get-Installed $home1 $_) -ne $pins[$_] } | ForEach-Object { "$_ $(Get-Installed $home1 $_)" })
@@ -445,6 +447,10 @@ try {
         (Get-FileHash -LiteralPath (Join-Path $custom 'models\Another-Engine--voice\weights.bin')).Hash -eq $weights)
     Check 'an engine others could change is kept, turned off, and named' ((Test-Path (Join-Path $custom 'server\engines\mine\engine.json.off')) -and -not (Test-Path (Join-Path $custom 'server\engines\mine\engine.json')) -and
         (Get-Log) -match 'Your voice engines: kept but turned off: mine ')
+    # Locked now, it takes a fast update like any other install
+    $r = Invoke-Exe (Join-Path $fast "app\$exeName") (@('--install', '--kit', $fast, '--fast-update') + $common)
+    Check 'then a fast update goes through there, with the Python environment kept' ($r.Code -eq 0 -and "$(Get-Content -LiteralPath (Join-Path $custom 'kit-version.txt'))" -like 'kit-v0.99.3*' -and
+        "$(Get-Content -LiteralPath (Join-Path $custom 'venv\.kafka-ok') -Raw)" -match 'v0\.99\.0') "exit $($r.Code) $($r.Said)"
     # A lock an earlier run did not finish (common.ps1 leaves the same note): the folder looks safe and is not
     Set-ItemProperty -LiteralPath $SettingsKey -Name "Locking $custom" -Value 1
     $r = Invoke-Exe (Join-Path $fast "app\$exeName") (@('--install', '--kit', $fast, '--fast-update') + $common)

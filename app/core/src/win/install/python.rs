@@ -20,6 +20,7 @@ use windows::Win32::UI::Shell::{
 
 use super::console::{self, Tone};
 use super::sys;
+use crate::install::folder;
 use crate::install::rules::{self, PYTHON_PROBE};
 use crate::win::CREATE_NO_WINDOW;
 
@@ -43,10 +44,7 @@ pub fn hardened(exe: &Path) -> Command {
     c.env_clear()
         .env("SystemRoot", &windows)
         .env("windir", &windows)
-        .env(
-            "SystemDrive",
-            crate::install::folder::path_root(&windows).trim_end_matches('\\'),
-        )
+        .env("SystemDrive", folder::path_root(&windows).trim_end_matches('\\'))
         .env("PATH", format!(r"{sys32};{windows};{sys32}\Wbem"))
         .env("PATHEXT", ".COM;.EXE;.BAT;.CMD")
         .env("ComSpec", format!(r"{sys32}\cmd.exe"))
@@ -264,8 +262,9 @@ pub fn clear_temp() {
 
 /// Whether only administrators (and SYSTEM, TrustedInstaller) could change the interpreter: the file, its folder and
 /// the folders Python loads code from (`Lib`, `Lib\site-packages`, `DLLs`) let no one else add or change anything,
-/// and no folder above can be renamed by anyone else.
-pub fn trusted_interpreter(exe: &Path) -> bool {
+/// and no folder above can be renamed by anyone else. `held`: the install folder, which the installer holds where it is
+/// while it runs anything in it (`sys::pin_dir`): what is above that one does not matter then.
+pub fn trusted_interpreter(exe: &Path, held: Option<&Path>) -> bool {
     use sys::only_admins_change as locked;
     let Some(dir) = exe.parent() else { return false };
     if !sys::no_link_on_way(exe) {
@@ -285,13 +284,14 @@ pub fn trusted_interpreter(exe: &Path) -> bool {
             .iter()
             .filter(|d| d.is_dir())
             .all(|d| locked(d) && sys::no_link_on_way(d))
-        && sys::open_parent(&root.display().to_string()).is_none()
+        && (held.is_some_and(|h| folder::is_within(&root.display().to_string(), &h.display().to_string()))
+            || sys::open_parent(&root.display().to_string()).is_none())
 }
 
 /// A usable interpreter's own path when it is 3.10 to 3.13 (`$PythonProbe`), run isolated (`-I`: no environment, no
 /// user site, not its working folder) and only once it passed [`trusted_interpreter`].
 fn probe(exe: &Path) -> Option<PathBuf> {
-    if !trusted_interpreter(exe) {
+    if !trusted_interpreter(exe, None) {
         return None;
     }
     let (code, out) = capture(exe, &["-I", "-c", PYTHON_PROBE]);
@@ -326,12 +326,12 @@ pub fn find_python(allow_install: bool) -> io::Result<PathBuf> {
         if !c.exists() {
             continue;
         }
-        if !trusted_interpreter(&c) {
+        if !trusted_interpreter(&c, None) {
             refused.push(c.display().to_string());
             continue;
         }
         if let Some(p) = probe(&c)
-            && trusted_interpreter(&p)
+            && trusted_interpreter(&p, None)
         {
             return Ok(p);
         }
@@ -389,7 +389,7 @@ pub fn venv_base_ok(venv: &Path, python: &Path) -> bool {
         return false;
     };
     let want = python.parent().map(|p| p.display().to_string()).unwrap_or_default();
-    if !crate::install::folder::same_dir(&home, &want) {
+    if !folder::same_dir(&home, &want) {
         return false;
     }
     capture(&venv.join(r"Scripts\python.exe"), &["-I", "-c", "import sys"]).0 == 0
@@ -441,12 +441,12 @@ pub fn installed_packages(site: &Path) -> std::collections::HashMap<String, Stri
 
 /// Whether the installer may run a venv's Python: the venv's own interpreter and the one it was made from (`home`)
 /// pass [`trusted_interpreter`] and nothing in the venv is a link.
-pub fn trusted_venv(venv: &Path) -> bool {
+pub fn trusted_venv(venv: &Path, held: Option<&Path>) -> bool {
     let home = std::fs::read_to_string(venv.join("pyvenv.cfg"))
         .ok()
         .and_then(|c| rules::venv_home(&c));
-    trusted_interpreter(&venv.join(r"Scripts\python.exe"))
-        && home.is_some_and(|h| trusted_interpreter(&Path::new(&h).join("python.exe")))
+    trusted_interpreter(&venv.join(r"Scripts\python.exe"), held)
+        && home.is_some_and(|h| trusted_interpreter(&Path::new(&h).join("python.exe"), held))
         && sys::links_inside(venv, &[]).is_empty()
 }
 
