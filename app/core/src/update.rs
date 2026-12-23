@@ -14,7 +14,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::version::{format_kit_version, select_kit_update};
+use crate::version::{UNFINISHED, format_kit_version, select_kit_update};
 
 /// Where the releases are: `https://api.github.com/repos/T-J-X/True-Kafka-TTS/releases?per_page=50`.
 pub const RELEASES_HOST: &str = "api.github.com";
@@ -151,13 +151,23 @@ pub fn complete_check(
                 } else {
                     format!("You have {installed_name}. ")
                 };
-                view.banner = Some(Banner {
-                    state: "ready",
-                    title: format!("Update ready  {DOT}  {name}"),
-                    desc: format!(
-                        "{from}A fast update from the {} channel keeps your voice model and settings.",
-                        channel.as_str()
-                    ),
+                // The installer in the exe stopped part way (it says so in kit-version.txt)
+                view.banner = Some(if installed.trim() == UNFINISHED {
+                    Banner {
+                        state: "ready",
+                        title: format!("Install not finished  {DOT}  {name}"),
+                        desc: "The last install stopped part way. Download update finishes it, and downloads nothing twice."
+                            .into(),
+                    }
+                } else {
+                    Banner {
+                        state: "ready",
+                        title: format!("Update ready  {DOT}  {name}"),
+                        desc: format!(
+                            "{from}A fast update from the {} channel keeps your voice model and settings.",
+                            channel.as_str()
+                        ),
+                    }
                 });
             }
             view.available = Some(tag);
@@ -283,6 +293,16 @@ mod tests {
         assert_eq!(b.title, "Checking for updates  \u{00B7}  Stable channel");
         assert_eq!(b.desc, "Asking GitHub Releases for the newest kit...");
         assert_eq!(idle_tooltip(Channel::Alpha), "Check for updates (alpha channel)");
+    }
+
+    #[test]
+    fn an_install_that_stopped_part_way_is_offered_again() {
+        let v = complete_check(Some(&releases()), UNFINISHED, Channel::Alpha, false, None);
+        assert_eq!(v.available.as_deref(), Some("kit-v0.13.0"));
+        let b = v.banner.unwrap();
+        assert_eq!(b.state, "ready");
+        assert_eq!(b.title, "Install not finished  \u{00B7}  Alpha 0.13.0");
+        assert!(b.desc.contains("Download update finishes it"), "{}", b.desc);
     }
 
     #[test]

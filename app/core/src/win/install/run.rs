@@ -638,6 +638,15 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         to_sign.len() - 1
     ));
 
+    // From here on there is an app to open, whatever becomes of the rest (the window closed, the power gone): made again
+    // below, once the voice is there
+    if let Some(exe) = &app_exe {
+        let _ = steps::new_app_shortcut(&dir, exe);
+        if !o.no_task {
+            let _ = steps::register_tray_task(user, exe);
+        }
+    }
+
     // ---- 3. Python, PyTorch and qwen-tts --------------------------------------------------------------
     let venv = dir.join("venv");
     let venv_python = venv.join(r"Scripts\python.exe");

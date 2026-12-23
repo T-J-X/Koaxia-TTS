@@ -165,11 +165,12 @@ fn releases() -> Result<Value, String> {
 fn download_update() -> Result<Started, String> {
     let channel = sys::channel();
     if sys::rust_installer() {
+        let by_itself = sys::can_update_itself();
         let mut updater = lock(&UPDATER);
         if let Some(running) = updater.running {
             return Ok(running); // the page follows the one that runs
         }
-        if sys::can_update_itself() {
+        if by_itself {
             host::log(&format!(
                 "download update: the Rust installer on the {} channel",
                 channel.as_str()
@@ -193,7 +194,9 @@ fn download_update() -> Result<Started, String> {
             return Ok(started);
         }
         // get-kafka.ps1 reads InstallerEngine too: the kit's own exe still installs, started from its window
-        host::log("download update: other programs could change this app's folder, so get-kafka.ps1 gets the kit");
+        host::log(
+            "download update: this exe is not the installed one, or other programs could change its folder: get-kafka.ps1 gets the kit",
+        );
     }
     host::log(&format!(
         "download update: get-kafka.ps1 on the {} channel",
