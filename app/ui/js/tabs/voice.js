@@ -30,12 +30,14 @@ let el = {};
 let status = null;          // the last 'kafka:status' status
 let playerName = '';
 let voiceName = 'Spoken Players Kafka';
+let resting = true;         // the line above the chat says what it says before anything happened (showReady)
 const history = [];
 let historyAt = 0;
 let pinned = true;          // the chat shows its newest line (the player has not scrolled up)
 let following = false;      // a smooth scroll to the newest line is on its way
 let sizes = null;           // watches the chat and each line for a change of height
 let keptTop = -1;           // where keepEnd last put the chat's scroll
+let shape = '';             // the chat's height and its lines' at the last change of either
 let current = null;         // { id, reply } while a line is spoken; id is null until 'speak' answers
 const replies = new Map();  // speak id -> the reply bubble it updates
 const early = new Map();    // 'voice://done' that came before 'speak' answered, by id
@@ -55,7 +57,7 @@ function make(tag, props = {}, ...children) {
 
 export function mount(panel, frameApi) {
   api = frameApi;
-  el.greeting = make('p', { class: 'greeting', id: 'greeting-text', text: 'Checking Kafka TTS status...' });
+  el.greeting = make('p', { class: 'greeting', id: 'greeting-text', text: 'Checking the TTS server...' });
   el.greet = make('button', { type: 'button', class: 'btn btn-ghost', id: 'btn-greet', title: "Hear this greeting in Kafka's voice", html: `${PLAY_ICON}<span>Play greeting</span>` });
   // Beside Play greeting: the name she greets, which opens Settings at the name box (the frame's #btn-settings).
   el.nameLink = make('button', {
@@ -69,8 +71,13 @@ export function mount(panel, frameApi) {
   // The newest line stays in view when the list gets shorter (the update banner comes in above it) or a line
   // grows (the fonts arrive, a reply's state words wrap), unless the player scrolled up to read an older one.
   el.list.addEventListener('scroll', () => {
-    // Only the player's scrolling decides: not this page's own (which may land a frame after a resize).
+    // Only the player's scrolling decides: not this page's own, nor the browser's as the chat changes height (both
+    // may be told a frame later, when it is another height again).
     if (following || el.list.scrollTop === keptTop) return;
+    if (shapeOf() !== shape) {
+      keepEnd();
+      return;
+    }
     pinned = el.list.scrollTop + el.list.clientHeight >= el.list.scrollHeight - 8;
   }, { passive: true });
   // A smooth scroll to a new line aims where the end was when it started: when it ends, the end is caught up.
@@ -158,11 +165,11 @@ export function mount(panel, frameApi) {
   listen('voice://level', onLevel);
   listen('voice://done', onDone);
   // Kafka's first line, as the WPF app opens (helper-ui.ps1, after the window's start).
-  const intro = addBubble({ player: false, sender: 'Kafka', text: 'Type a sentence below and press Enter to hear my voice through Spoken Players, or click Play greeting above.' });
+  const intro = addBubble({ player: false, sender: 'Kafka', text: 'Type a line below and press Enter to hear it in my voice, as WoW would, or click Play greeting above.' });
   intro.classList.add('is-intro');
   api.voiceInfo.then((info) => {
     voiceName = info.voice_name || voiceName;
-    if (!current) setFeedback(`Ready through '${voiceName}'`);
+    if (resting) showReady();
   });
   syncEmpty();
 }
@@ -177,6 +184,7 @@ export function hide() {}
 function applyStatus(next) {
   status = next;
   if (el.greeting.textContent !== next.greeting) el.greeting.textContent = next.greeting;
+  if (resting) showReady();
 }
 
 /** A frame button's outcome (the name saved, Guide, Restart), in the feedback line. */
@@ -239,9 +247,9 @@ function onDone(done) {
   const secs = Number(done.secs).toFixed(1);
   const words = {
     spoken: [`spoken in ${secs}s`, `Spoken in ${secs}s`, 'ok'],
-    default_voice: [`spoken in ${secs}s, Windows voice`, `Spoken in ${secs}s with the Windows default voice: '${voiceName}' is not installed`, 'warn'],
+    default_voice: [`spoken in ${secs}s, Windows voice`, "Kafka's voice is not installed: Windows' own voice spoke. The Health tab has the fix.", 'warn'],
     stopped: ['stopped', 'Speech stopped', 'muted'],
-    failed: ['not spoken', 'Kafka could not speak: Windows speech failed. Kafka Doctor (Health tab) can find out why.', 'bad'],
+    failed: ['not spoken', 'Kafka could not speak. Run Kafka Doctor (Health tab).', 'bad'],
   }[done.outcome] || ['not spoken', 'Kafka could not speak', 'bad'];
   // Its bubble may be gone (Clear while she spoke); the tab still leaves the speaking state.
   if (reply.isConnected) setReplyState(reply, words[0]);
@@ -343,7 +351,10 @@ function addBubble({ player, sender, text, speaker }) {
   return bubble;
 }
 
+const shapeOf = () => `${el.list.clientHeight} ${el.list.scrollHeight}`;
+
 function keepEnd() {
+  shape = shapeOf();
   if (!pinned || following) return;
   el.list.scrollTop = el.list.scrollHeight;
   keptTop = el.list.scrollTop;
@@ -375,7 +386,15 @@ function syncEmpty() {
   el.clear.disabled = empty;
 }
 
+/** The line above the chat before anything is said: the voice a line goes through, or that there is no server. */
+function showReady() {
+  const text = status && !status.online ? 'TTS server offline' : `Ready through '${voiceName}'`;
+  if (el.feedback.textContent !== text) setFeedback(text);
+  resting = true;
+}
+
 function setFeedback(text, tone = 'muted') {
+  resting = false;
   el.feedback.textContent = text;
   el.feedback.className = `k-meta feedback tone-${tone}`;
   el.feedback.title = text;

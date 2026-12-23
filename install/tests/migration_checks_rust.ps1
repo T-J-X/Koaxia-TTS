@@ -41,6 +41,7 @@ foreach ($d in $legacy, $newDir) { if (Test-Path -LiteralPath $d) { throw "$d ex
 $root = if (Test-Path 'D:\') { 'D:\kafka_migration_rust' } else { 'C:\kafka_migration_rust' }
 $kit = Join-Path $root 'kit'
 $left = Join-Path $pf 'KafkaTTS left behind'
+$game = Join-Path $pf 'Kafka Game Check'
 $oldExe = Join-Path $legacy 'True Kafka TTS.exe'
 $user = "$env:USERDOMAIN\$env:USERNAME"
 $commonPrograms = [Environment]::GetFolderPath('CommonPrograms')
@@ -108,7 +109,7 @@ function Remove-Leftovers {
     foreach ($t in $TaskName, $TrayTaskName, 'KafkaTTS Voice Test') { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue }
     foreach ($f in $oldPrograms, $newPrograms) { Remove-Item -LiteralPath $f -Recurse -Force -ErrorAction SilentlyContinue }
     foreach ($l in 'Test Kafka Voice.lnk', 'Kafka Doctor.lnk') { Remove-Item -LiteralPath (Join-Path $publicDesktop $l) -Force -ErrorAction SilentlyContinue }
-    foreach ($d in $legacy, $newDir, $root, $left) { if (Test-Path -LiteralPath $d) { & cmd.exe /d /c "rmdir /s /q `"$d`"" 2>&1 | Out-Null } }
+    foreach ($d in $legacy, $newDir, $root, $left, $game) { if (Test-Path -LiteralPath $d) { & cmd.exe /d /c "rmdir /s /q `"$d`"" 2>&1 | Out-Null } }
 }
 
 Remove-Leftovers
@@ -251,6 +252,14 @@ try {
         }
         if (Test-Path -LiteralPath $left) { Remove-Item -LiteralPath $left -Recurse -Force }
     }
+
+    # ---- A game's folder in Program Files that every user may change (some launchers open theirs) ------------------
+    Write-Stub (Join-Path $game 'game.exe') 'the game'
+    & icacls.exe $game /grant '*S-1-5-32-545:(OI)(CI)M' /T /C /Q | Out-Null
+    $before = (Get-Acl -LiteralPath $game).Sddl
+    $said = Invoke-Step @('protect-folder', '--install-dir', $game)
+    Check "a game's folder in Program Files is no install folder, and nothing in it changes" ($said -match 'exit 1:.*has other things in it' -and
+        (Test-Path -LiteralPath (Join-Path $game 'game.exe')) -and (Get-Acl -LiteralPath $game).Sddl -eq $before) $said
 
     # ---- Uninstall --------------------------------------------------------------------------------------------
     $u = Start-Process -FilePath $StepExe -ArgumentList '--uninstall', '--yes' -PassThru -Wait -NoNewWindow

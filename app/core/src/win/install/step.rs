@@ -3,9 +3,9 @@
 //! PowerShell ones. Only in a test build (the `test-hooks` feature); the exe players get has no such entry.
 //! Prints `result=<value>` and exits 0, or prints why on stderr and exits 1.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use super::{com, fetch, procs, sign, steps, sys};
+use super::{com, fetch, procs, steps, sys};
 use crate::install::rules;
 use crate::update::Channel;
 
@@ -129,39 +129,16 @@ fn one(step: &str, a: &[String]) -> Result<String, String> {
             steps::clear_user_files(Path::new(need(a, "--data-dir")?));
             Ok("ok".into())
         }
-        "clear-quit-flag" => {
-            steps::clear_quit_flag_and_tries(need(a, "--user")?);
-            Ok("ok".into())
-        }
-        "remove-kit-shortcuts" => Ok(steps::remove_kit_shortcuts(need(a, "--user")?, None).to_string()),
-        "remove-kit-tasks" => Ok(steps::remove_kit_tasks("").join(";")),
-        "task-xml" => Ok(com::task_xml(need(a, "--name")?)
-            .unwrap_or_default()
-            .replace(['\r', '\n'], "")),
-        "sign" => {
-            let files: Vec<PathBuf> = all(a, "--file").into_iter().map(PathBuf::from).collect();
-            let refs: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
-            sign::sign_and_trust(&refs).map_err(|e| e.to_string())
-        }
-        "remove-certificates" => Ok(sign::remove_certificates().to_string()),
         "clean-player-name" => Ok(crate::health::clean_player_name(need(a, "--name")?)),
         "engines-note" => Ok(steps::engines_note(Path::new(need(a, "--install-dir")?)).unwrap_or_default()),
         "added-engines" => {
             let e = steps::engines(Path::new(need(a, "--install-dir")?));
             Ok(e.kept.into_iter().chain(e.off).collect::<Vec<_>>().join(";"))
         }
-        "save-other-voice" => steps::save_other_voice(need(a, "--token-key")?)
-            .map(Option::unwrap_or_default)
-            .map_err(|e| e.to_string()),
-        "voice-can-speak" => Ok(tf(steps::voice_can_speak(need(a, "--token")?))),
-        "lost-voice-note" => Ok(steps::lost_voice_note(need(a, "--token-key")?)
-            .unwrap_or_default()
-            .into()),
         // The app's half of Download update: from the installed exe, as administrator already (a CI runner asks nothing)
         "can-update" => Ok(tf(fetch::updater().is_some())),
         "start-update" => io(fetch::start(Channel::parse(arg(a, "--channel")))),
         "playing-user" => Ok(steps::playing_user()),
-        "registered-dll" => Ok(steps::registered_dll().unwrap_or_default()),
         other => Err(format!("no step '{other}'")),
     }
 }

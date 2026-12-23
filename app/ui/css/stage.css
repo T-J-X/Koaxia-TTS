@@ -1,0 +1,59 @@
+/* The hero stage (js/hero.js) and what lies right over it, under the edge light and every control: the sheet
+   behind the text of Health and Models, and the line along the top edge while a voice model loads. The scrim
+   behind the text column is drawn by the stage itself, under Kafka; only the still picture needs one here. */
+
+.stage { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+.stage-art {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; object-position: 100% 0%;   /* UniformToFill, right-aligned */
+  opacity: 0;
+  transition: opacity 0.6s ease;
+}
+.stage-art.is-on { opacity: 1; }
+
+/* The still picture (no WebGL2): Health and Models stand 90 px further right, as on the GPU, and the text gets
+   the scrim's curve. The art is one flat picture here, so the scrim cannot go behind her. */
+.stage.has-sheet > img.stage-art { transform: translateX(90px); }
+.stage[data-drawn="picture"]::after {
+  content: ""; position: absolute; inset: 0; z-index: 1;
+  background:
+    linear-gradient(180deg, rgba(5, 6, 15, 0.35), rgba(5, 6, 15, 0) 70px),
+    linear-gradient(0deg, rgba(10, 8, 22, 0.5), rgba(10, 8, 22, 0) 130px),
+    linear-gradient(90deg, rgba(10, 8, 22, 0.9) 0, rgba(10, 8, 22, 0.9) 464px, rgba(10, 8, 22, 0.79) 485px, rgba(10, 8, 22, 0.6) 511px,
+      rgba(10, 8, 22, 0.39) 534px, rgba(10, 8, 22, 0.17) 557px, rgba(10, 8, 22, 0.05) 576px, rgba(10, 8, 22, 0) 599px);
+}
+
+/* ---- The sheet: solid under the text (from the rail's right side), a 56 px feather at its right edge, and on
+   the feather two slanted cuts at the app's one seam angle, each a hair of cyan, white and magenta ---- */
+.sheet {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 768px; z-index: 2; pointer-events: none;
+  background: linear-gradient(90deg, transparent 0 100px, var(--sheet) 112px 712px, rgba(13, 16, 40, 0));
+  transform: translateX(-102%);
+  transition: transform 0.45s var(--ease);
+}
+.stage.has-sheet ~ .sheet { transform: none; }
+.sheet-seams {
+  position: absolute; top: 0; bottom: 0; right: 4px; width: 52px;
+  /* (the cuts and the tint between them end softly at the band's sides, not on an upright line) */
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 12px calc(100% - 12px), transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 12px calc(100% - 12px), transparent);
+  background:
+    linear-gradient(100deg,
+      transparent calc(30% - 1.5px), rgba(94, 225, 255, 0.34) calc(30% - 0.5px), rgba(255, 255, 255, 0.4) 30%, rgba(236, 90, 168, 0.3) calc(30% + 0.75px), transparent calc(30% + 1.75px),
+      transparent calc(64% - 1.5px), rgba(94, 225, 255, 0.25) calc(64% - 0.5px), rgba(255, 255, 255, 0.3) 64%, rgba(236, 90, 168, 0.23) calc(64% + 0.75px), transparent calc(64% + 1.75px)),
+    linear-gradient(100deg, transparent 30%, rgba(94, 225, 255, 0.04) 30% 64%, rgba(139, 92, 246, 0.06) 64%);
+}
+
+/* ---- A voice model is loading: an amber line along the top edge, as long as the load is far (js/hero.js). It only
+   grows; no light passes over it. ---- */
+.load-line {
+  position: absolute; left: 0; top: 0; height: 2px; z-index: 4; pointer-events: none;
+  width: 0;
+  background: linear-gradient(90deg, rgba(255, 184, 77, 0), var(--amber) 40%);
+}
+.load-line.is-on { width: var(--p, 0%); transition: width 2s linear; }   /* (done, or off: it is gone at once) */
+
+@media (prefers-reduced-motion: reduce) {
+  .sheet, .stage-art, .load-line.is-on { transition: none; }
+}
+@media (forced-colors: active) { .sheet, .stage[data-drawn="picture"]::after { display: none; } .load-line { background: Highlight; } }

@@ -123,6 +123,8 @@ pub fn without_kit(earlier: Vec<String>, kit: &str) -> Vec<String> {
 pub struct FolderFacts {
     /// The folder or a folder on the way to it is a junction or link (or could not be read).
     pub link_on_way: bool,
+    /// In Program Files, with its permissions: one there that was opened to users (some games do that to theirs) is a folder
+    /// like any other.
     pub in_program_files: bool,
     /// It is the folder an earlier kit installed into (HKLM `InstallDir`, which only an administrator writes) or the usual
     /// one, not one that is only named on the command line.
@@ -133,7 +135,7 @@ pub struct FolderFacts {
     pub drive_format: String,
     pub is_file: bool,
     pub exists: bool,
-    /// Owned by Administrators, SYSTEM, TrustedInstaller or the account running the installer.
+    /// Owned by Administrators, SYSTEM or TrustedInstaller (`sys::admin_owned`).
     pub admin_owned: bool,
     /// The kit's own files are in it (`kafka_sapi.dll`, `kit-version.txt`, `server\kafka_server.py`,
     /// `install\install.ps1`).
@@ -288,6 +290,9 @@ pub fn admin_only(protected: bool, owner_sid: &str, aces: &[Ace]) -> bool {
 /// The permissions `New-AdminOnlyAcl` gives, as SDDL: owner Administrators, not inherited, SYSTEM and
 /// Administrators full control, Users read and run, inherited by what is inside.
 pub const ADMIN_ONLY_SDDL: &str = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)";
+/// What a folder and a file in it then have from it.
+pub const INHERITED_FOLDER_SDDL: &str = "O:BAD:ARAI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;0x1200a9;;;BU)";
+pub const INHERITED_FILE_SDDL: &str = "O:BAD:ARAI(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;0x1200a9;;;BU)";
 
 /// The Koaxia rename's migration (`Move-EarlierKitFolder`): what an earlier kit's folder holds that is kept, in the
 /// order it moves (`$KitKeptItems`): the voice models, Piper, the reference clips, the kit's Python and venv, the

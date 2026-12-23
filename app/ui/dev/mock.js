@@ -39,8 +39,8 @@ const APP_INFO = {
   author: 'TJX',
   github: 'https://github.com/T-J-X/True-Kafka-TTS',
   app_version: '0.1.0',
-  kit_tag: 'kit-v0.13.0',
-  kit_version: 'Alpha 0.13.0',
+  kit_tag: 'kit-v0.13.4',
+  kit_version: 'Alpha 0.13.4',
   port: 41729,
   data_dir: '%LOCALAPPDATA%\\KafkaTTS',
 };
@@ -59,9 +59,11 @@ const BRIDGE = {
 // The update channel as the preview has it (HKCU UpdateChannel).
 let updateChannel = 'alpha';
 let downloadStarted = 0;   // when the preview's Download update was pressed (update_progress)
-// index.html?engine=rust: the update runs in the exe (InstallerEngine rust), without a window of its own;
-// ?updating=1: it runs already when the page is made; ?stopped=1: it stopped while there was no page
+// index.html?engine=rust: the update runs in the exe itself (InstallerEngine rust), without a window of its own;
+// ?updating=1: one runs already when the page is made; ?stopped=1: one stopped while there was no page
 const rustUpdate = params.get('engine') === 'rust';
+// ?downloading=35: get-kafka.ps1 is at 35% (for a page made again while it runs)
+const downloadingAt = Number(params.get('downloading')) || 0;
 function updateInfo() {
   const title = updateChannel === 'stable' ? 'Stable' : 'Alpha';
   return {
@@ -104,8 +106,8 @@ function voiceChecks(broken) {
   const name = registry.voiceName;
   const rows = [
     ['64-bit SAPI registered (WoW)', `'${name}' (${registry.tokenKey})`],
-    ['Rust COM engine (kafka_sapi.dll)', 'C:\\Program Files\\KafkaTTS\\kafka_sapi.dll'],
-    ['Authenticode signature valid', 'Valid, CN=Kafka TTS Local Signing'],
+    ['Rust COM engine (kafka_sapi.dll)', 'C:\\Program Files\\Koaxia TTS\\kafka_sapi.dll'],
+    ['Authenticode signature valid', 'Valid, CN=Kafka TTS voice (signed on this PC only)'],
     ['Per-PC signing cert trusted', `certificate ${THUMB} in Trusted Root and Trusted Publishers`],
     [`Windows lists '${name}'`, `as '${name}', one of 4 voices`],
     ['WoW allowed to list voices', 'no Wine key'],
@@ -140,13 +142,14 @@ const modelsData = fetch(new URL('./models.json', import.meta.url)).then((r) => 
 const models = async () => (await modelsData).answers[state];
 const pick = (map, key) => (key in map ? map[key] : Object.values(map)[0]);
 // The host's refusals while only the kit's voices are allowed: the panel says so (hf_locked), and a card outside
-// the kit is locked.
+// the kit is locked. window.__kafkaMock.hfOpen shows the tab as it is once the host allows Hugging Face again.
+const opened = (panel) => (log.hfOpen ? { ...panel, hf_locked: null } : panel);
 async function refuseHf() {
-  const tip = (await models()).models_panel.hf_locked;
+  const tip = opened((await models()).models_panel).hf_locked;
   if (tip) throw new Error(tip);
 }
 async function refuseOutsideKit(id) {
-  const panel = (await models()).models_panel;
+  const panel = opened((await models()).models_panel);
   const card = panel.cards.find((c) => c.id === id);
   if (panel.hf_locked && card && card.locked) throw new Error(panel.hf_locked);
 }
@@ -317,14 +320,14 @@ const ANSWERS = {
       return { channel: ch, banner: manual ? banner : null, available: null, tooltip, installed: APP_INFO.kit_version, failed: true };
     }
     if (mode === 'ready') {
-      const tag = 'kit-v0.13.1';
+      const tag = 'kit-v0.13.5';
       const show = manual || dismissed !== tag;
       const banner = {
         state: 'ready',
-        title: 'Update ready  ·  Alpha 0.13.1',
+        title: 'Update ready  ·  Alpha 0.13.5',
         desc: `You have ${APP_INFO.kit_version}. A fast update from the ${ch} channel keeps your voice model and settings.`,
       };
-      return { channel: ch, banner: show ? banner : null, available: tag, tooltip: 'Update ready: Alpha 0.13.1 (click to see it)', installed: APP_INFO.kit_version, failed: false };
+      return { channel: ch, banner: show ? banner : null, available: tag, tooltip: 'Update ready: Alpha 0.13.5 (click to see it)', installed: APP_INFO.kit_version, failed: false };
     }
     const banner = { state: 'current', title: `Up to date  ·  ${APP_INFO.kit_version}`, desc: `Nothing newer is ready on the ${ch} channel.` };
     return { channel: ch, banner: manual ? banner : null, available: null, tooltip, installed: APP_INFO.kit_version, failed: false };
@@ -336,9 +339,12 @@ const ANSWERS = {
   },
   // get-kafka.ps1's progress file as kafka_app_core::kit_progress reads it: none until Download update, then
   // a kit download that runs through its stages over about 30 seconds (the same in every server state: the
-  // download does not need the TTS server). window.__kafkaMock.progress, once set, is the answer instead.
+  // download does not need the TTS server).
+  // window.__kafkaMock.progress set: that answer, as written now, or null: nothing is written yet
+  // (tools/shot_app.js holds one for a picture).
   update_progress() {
-    if (log.progress !== undefined) return log.progress;
+    if (log.progress !== undefined) return log.progress && { bytes: null, done: false, failed: false, closed: false, current: false, error: null, updated_ms: Date.now(), ...log.progress };
+    if (!downloadStarted && downloadingAt) return { percent: downloadingAt, stage: 2, label: 'Downloading', bytes: [1_420_000_000, 3_330_000_000], done: false, failed: false, closed: false, current: false, error: null, updated_ms: Date.now() };
     if (!downloadStarted) return null;
     const t = (Date.now() - downloadStarted) / 1000;
     const total = 3_330_000_000;
@@ -376,17 +382,19 @@ const ANSWERS = {
 
   // The Models tab and the live readout (C5).
   // The cards stay as a Use or a Remove left them (the server's list after it), as the server's would.
-  models_panel: async () => hfMock.panel || (await models()).models_panel,
+  models_panel: async () => opened(hfMock.panel || (await models()).models_panel),
   async model_use({ id }) {
     await refuseOutsideKit(id);
     const answer = pick((await models()).model_use, id);
-    if (answer.panel) hfMock.panel = answer.panel;
-    return answer;
+    if (!answer.panel) return answer;
+    hfMock.panel = answer.panel;
+    return { ...answer, panel: opened(answer.panel) };
   },
   async model_remove({ id }) {
     const answer = pick((await models()).model_remove, id);
-    if (answer.panel) hfMock.panel = answer.panel;
-    return answer;
+    if (!answer.panel) return answer;
+    hfMock.panel = answer.panel;
+    return { ...answer, panel: opened(answer.panel) };
   },
   voice_settings: async () => (await models()).voice_settings,
   set_stability: async ({ preset }) => pick((await models()).set_stability, preset),

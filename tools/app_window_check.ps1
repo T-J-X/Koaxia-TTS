@@ -28,6 +28,24 @@ public struct RECT { public int Left, Top, Right, Bottom; }
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+private delegate bool EnumProc(IntPtr hWnd, IntPtr param);
+[DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc proc, IntPtr param);
+[DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+[DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
+// A visible top-level window of this process, at least this large; zero when there is none
+public static IntPtr FindAppWindow(int processId, int width, int height) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows(delegate(IntPtr hWnd, IntPtr param) {
+        uint owner;
+        RECT rect;
+        GetWindowThreadProcessId(hWnd, out owner);
+        if (owner != (uint)processId || !IsWindowVisible(hWnd) || !GetWindowRect(hWnd, out rect)) return true;
+        if (rect.Right - rect.Left < width || rect.Bottom - rect.Top < height) return true;
+        found = hWnd;
+        return false;
+    }, IntPtr.Zero);
+    return found;
+}
 '@
 [void][KafkaCi.Win]::SetProcessDPIAware()
 # The window is 1224 wide; a runner's screen may be smaller. Ask for a larger one where Windows allows it.
@@ -109,19 +127,25 @@ function Invoke-WindowRun([string]$Label, [string]$Path, [bool]$Opaque) {
     Remove-Item Env:KAFKA_APP_TEST_OPAQUE_WINDOW -ErrorAction SilentlyContinue
     try {
         $deadline = (Get-Date).AddSeconds(90)
-        while ($proc.MainWindowHandle -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline) {
+        # The app's own window by its size (app/shell/tauri.conf.json; Windows keeps it to a smaller screen), not
+        # MainWindowHandle: that is any visible window of the process, and its event loop has one of 16 x 16 first.
+        $width = [Math]::Min(1224, $screen.Width)
+        $height = [Math]::Min(700, $screen.Height)
+        $window = [IntPtr]::Zero
+        while ($window -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline) {
             Wait-Pumping 0.5
             $proc.Refresh()
             if ($proc.HasExited) { throw "$Label`: the app exited with $($proc.ExitCode) before it showed a window" }
+            $window = [KafkaCi.Win]::FindAppWindow($proc.Id, $width, $height)
         }
-        if ($proc.MainWindowHandle -eq [IntPtr]::Zero) { throw "$Label`: no window within 90 s" }
+        if ($window -eq [IntPtr]::Zero) { throw "$Label`: no window of $width x $height within 90 s" }
         # To the screen's top left (SWP_NOSIZE | SWP_NOZORDER), so as much of it as possible is on screen.
-        if (-not [KafkaCi.Win]::SetWindowPos($proc.MainWindowHandle, [IntPtr]::Zero, $screen.Left, $screen.Top, 0, 0, 0x0005)) {
+        if (-not [KafkaCi.Win]::SetWindowPos($window, [IntPtr]::Zero, $screen.Left, $screen.Top, 0, 0, 0x0005)) {
             throw "$Label`: the window could not be moved to the screen's top left"
         }
         Wait-Pumping 8   # the page, its fonts and the hero's first frames
         $rect = New-Object KafkaCi.Win+RECT
-        [void][KafkaCi.Win]::GetWindowRect($proc.MainWindowHandle, [ref]$rect)
+        [void][KafkaCi.Win]::GetWindowRect($window, [ref]$rect)
         $w = $rect.Right - $rect.Left
         $h = $rect.Bottom - $rect.Top
         $after = Get-Screen

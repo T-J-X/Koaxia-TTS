@@ -615,9 +615,47 @@ function Copy-RegistryKey([string]$From, [string]$To) {
     Assert-Exit "copying $From to $To"
 }
 
-# The fallback voice's token id: the kept voicepack voice, else a Windows voice.
+function Test-VoiceEngine([string]$Token) {
+    # Whether the voice under this key can still speak: its engine is registered (for everyone, or for a user who is
+    # logged on) and the engine's file is there. False once its program has been uninstalled, and for no voice at all.
+    $class = "$(Get-RegValue -Path $Token -Name 'CLSID')"
+    if ($class -notmatch '^\{[0-9A-Fa-f-]{36}\}$') { return $false }
+    foreach ($key in @(Get-Item -Path "HKLM:\SOFTWARE\Classes\CLSID\$class", "Registry::HKEY_USERS\*_Classes\CLSID\$class" -ErrorAction SilentlyContinue)) {
+        $file = "$(Get-RegValue -Path "Registry::$($key.Name)\InprocServer32" -Name '')".Trim('" ')
+        if ($file -notmatch '^[A-Za-z]:\\' -or (Test-Path -LiteralPath $file)) { return $true }
+    }
+    return $false
+}
+
+function Save-OtherVoice([string]$TokenKey) {
+    # Another engine's voice under the name this kit's voice takes (the voicepack's own Kafka): kept whole, as the
+    # backup voice and to put back on uninstall. What is registered now is the newest: the copy an earlier install
+    # kept (Remove-KitVoiceRegistration has just put that back), or what the voicepack's setup has written since.
+    # Its CLSID, or $null when there is no such voice.
+    $token = "$VoicesTokens\$TokenKey"
+    $owner = Get-RegValue -Path $token -Name 'CLSID'
+    if (-not $owner -or $owner -eq $Clsid) { return $null }
+    $backup = "$BackupRoot\Tokens\$TokenKey"
+    Confirm-Key "$BackupRoot\Tokens"
+    if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force }   # reg copy would only add to it
+    Copy-RegistryKey -From $token -To $backup
+    return $owner
+}
+
+function Get-LostVoiceNote([string]$TokenKey) {
+    # How to get the voicepack's own Kafka back when no copy of it is kept though the voicepack is on this PC (its
+    # other voices are registered): kits 0.12.3 to 0.13.4 lost the copy on an update. '' when there is nothing to say.
+    if ($TokenKey -ne 'SpokenPlayers_kafka' -or (Test-VoiceEngine "$BackupRoot\Tokens\$TokenKey")) { return '' }
+    $others = @(Get-ChildItem -LiteralPath $VoicesTokens -ErrorAction SilentlyContinue | Where-Object {
+        ($_.PSChildName -like 'SpokenPlayers_*' -or "$($_.GetValue(''))" -like 'Spoken Players *') -and
+        "$($_.GetValue('CLSID'))" -and $_.GetValue('CLSID') -ne $Clsid })
+    if (-not $others.Count) { return '' }
+    return "the voicepack's own Kafka is not on this PC any more (an earlier update could lose it). To have it back as the backup voice, run the voicepack's setup, then install Koaxia TTS again"
+}
+
+# The fallback voice's token id: the kept voicepack voice (while its engine is there), else a Windows voice.
 function Find-FallbackToken([string]$BackupToken) {
-    if ($BackupToken -and (Test-Path $BackupToken)) {
+    if ($BackupToken -and (Test-VoiceEngine $BackupToken)) {
         return ($BackupToken -replace '^HKLM:\\', 'HKEY_LOCAL_MACHINE\')
     }
     foreach ($key in 'TTS_MS_EN-US_ZIRA_11.0', 'TTS_MS_EN-GB_HAZEL_11.0', 'TTS_MS_EN-US_DAVID_11.0') {
@@ -1494,14 +1532,29 @@ function Get-AdminDataFolder([string]$Folder) {
     return [bool]((Test-NoReparsePoint $full) -and (Test-AdminOnlyAcl $full))
 }
 
+# While Protect-InstallFolder has locked a folder and not yet dealt with what is in it, HKLM ($SettingsKey) has this value.
+# When it stops part way (a file in use, the window closed), the next run then does all of it and does not take the
+# locked folder for a safe one.
+function Get-LockingName([string]$Folder) { return "Locking $($Folder.TrimEnd('\'))" }
+function Test-LockUnfinished([string]$Folder) { return [bool](Get-RegValue $SettingsKey (Get-LockingName $Folder)) }
+function Clear-LockUnfinished([string]$Folder) {
+    # Throws when the value stays. With -LiteralPath the name is taken as it is: a folder's may hold [ and ]
+    if (-not (Test-LockUnfinished $Folder)) { return }
+    Remove-ItemProperty -LiteralPath $SettingsKey -Name (Get-LockingName $Folder)
+    if (Test-LockUnfinished $Folder) { throw "could not clear '$(Get-LockingName $Folder)' in $SettingsKey" }
+}
+
+$CodeExtensions = @('.exe', '.dll', '.com', '.scr', '.ps1', '.psm1', '.psd1', '.ps1xml', '.cmd', '.bat', '.vbs', '.js', '.wsf', '.hta', '.lnk', '.py', '.pyw', '.pyc', '.pyd', '.pth')
+
 function Protect-InstallFolder([string]$Folder) {
     # A folder of the user's choosing outside Program Files gets Program Files' kind of permissions: administrators
     # and SYSTEM may change it, users may only read and run it. Elsewhere a new folder inherits its drive's
     # permissions (often anyone may write a folder on D:\), and code planted there would run when the elevated
     # installer runs pip or the server. Program Files already has them. Makes the folder when it is not there, with
     # those permissions from the start. Returns '' (Program Files: left as it is), 'made', 'already' (it had them)
-    # or 'changed' (it had not: what is in it may have been changed by anyone, so its venv\ goes and is made again).
-    # Throws for a folder Get-InstallFolderProblem refuses.
+    # or 'changed' (it had not: what is in it may have been changed by anyone, so its venv\ goes and is made again, and
+    # the voice engines added by hand stay but are turned off, Disable-AddedEngines). Throws for a folder
+    # Get-InstallFolderProblem refuses.
     $full = [IO.Path]::GetFullPath($Folder).TrimEnd('\')
     $problem = Get-InstallFolderProblem $full
     if ($problem) { throw "$full $problem" }
@@ -1516,9 +1569,12 @@ function Protect-InstallFolder([string]$Folder) {
         [void][IO.Directory]::CreateDirectory($full, $acl)
         # Made by someone else in the meantime (CreateDirectory then leaves it as it is), or a link: refused
         if (-not (Test-AdminOwned $full) -or -not (Test-NoReparsePoint $full)) { throw "$full was made by another account while the installer ran: choose a new folder" }
-        if (Test-AdminOnlyAcl $full) { return 'made' }
+        # (a value left for an earlier folder by this name says nothing about this one)
+        if (Test-AdminOnlyAcl $full) { Clear-LockUnfinished $full; return 'made' }
     }
-    if (Test-AdminOnlyAcl $full) { return 'already' }
+    if ((Test-AdminOnlyAcl $full) -and -not (Test-LockUnfinished $full)) { return 'already' }
+    Confirm-Key $SettingsKey
+    Set-ItemProperty -LiteralPath $SettingsKey -Name (Get-LockingName $full) -Value 1
     Set-Acl -LiteralPath $full -AclObject $acl
     # The venv anyone could change goes (rmdir does not follow a link in it), and a link made since
     # Get-InstallFolderProblem looked goes as a link: icacls /T below would follow it
@@ -1535,6 +1591,22 @@ function Protect-InstallFolder([string]$Folder) {
     if (@(Get-ChildItem -LiteralPath $full -Force -ErrorAction SilentlyContinue).Count -gt 0) {
         Invoke-Quiet { & $icacls (Join-Path $full '*') /reset /T /C /L /Q } | Out-Null
     }
+    # Nobody else can change anything now. A link made while icacls ran, or a folder that cannot be read: the next run
+    # starts again (the value in HKLM stays)
+    $late = @(Get-LinksInside $full)
+    if ($late.Count) { throw "$($late[0]) was made, or could not be read, while the folder was being locked: run Install Kafka again" }
+    # Code anyone could have put there goes, whatever its name: the kit's own is copied again. The bridge DLL stays until
+    # then (WoW's voice), and so does what is the player's: models, lexicon edits, and voice engines, turned off below.
+    $code = @(Get-ChildItem -LiteralPath $full -File -Force | Where-Object { $_.Extension -in $CodeExtensions -and $_.Name -ne 'kafka_sapi.dll' }) +
+        @(Get-ChildItem -LiteralPath (Join-Path $full 'server') -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin 'lexicon.txt', 'lexicon.default.txt', 'engines' })
+    foreach ($item in $code) { if ($item.PSIsContainer) { Remove-KitTree $item.FullName } else { Remove-Item -LiteralPath $item.FullName -Force } }
+    $enginesOff = @(Disable-AddedEngines $full)
+    if ($enginesOff.Count) {
+        Write-Warning ("voice engines kept but turned off: $($enginesOff -join ', ') in $(Join-Path $full 'server\engines'). Other people or programs " +
+                       "could change that folder, and a voice engine's code runs with the TTS server. To use one, look through its files, rename " +
+                       "engine.json.off in it to engine.json (as administrator), then restart the TTS server.")
+    }
+    Clear-LockUnfinished $full
     return 'changed'
 }
 
@@ -1588,7 +1660,7 @@ function Remove-KitVoiceRegistration {
             $path = "$root\$($token.PSChildName)"
             Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue
             $backup = "$BackupRoot\Tokens\$($token.PSChildName)"
-            if ($root -eq $VoicesTokens -and (Test-Path -LiteralPath $backup)) { Copy-RegistryKey -From $backup -To $path }
+            if ($root -eq $VoicesTokens -and (Test-VoiceEngine $backup)) { Copy-RegistryKey -From $backup -To $path }
         }
     }
     foreach ($key in $classKeys) { Remove-Item -LiteralPath $key -Recurse -Force -ErrorAction SilentlyContinue }
@@ -1633,12 +1705,61 @@ function Remove-KitTree([string]$Path) {
     if (Test-Path -LiteralPath $Path) { throw "could not remove $Path (a file in it is in use?): close what uses it and run Install Kafka again" }
 }
 
+# Voice engines the player added by hand: one folder each in server\engines, with its engine.json, code, packages and
+# often its weights (docs/ADD_AN_ENGINE.md). An install or update keeps all of them (owner, 2026-12-22). No kit puts an
+# engine of its own there: the example the kits carry (server\engines\tone) stays in the kit, so a folder by that name
+# is the player's copy.
+$script:EnginesLeft = @()   # the ones Move-AddedEngines left in an earlier install folder, by path
+
+function Get-AddedEngines([string]$InstallDir) {
+    # Each folder in $InstallDir\server\engines: its Name, whether it is On (it has an engine.json) and whether it was
+    # turned Off (Disable-AddedEngines). Never looks behind a link: an engine that is one has only its name, and
+    # server\engines that is one gives nothing.
+    $root = Join-Path $InstallDir 'server\engines'
+    if (-not (Test-Path -LiteralPath $root -PathType Container) -or -not (Test-NoReparsePoint $root)) { return }
+    foreach ($folder in @(Get-ChildItem -LiteralPath $root -Force -ErrorAction SilentlyContinue | Where-Object { $_.PSIsContainer })) {
+        $link = Test-LinkPath $folder.FullName
+        $on = -not $link -and (Test-Path -LiteralPath (Join-Path $folder.FullName 'engine.json') -PathType Leaf)
+        $off = -not $link -and -not $on -and (Test-Path -LiteralPath (Join-Path $folder.FullName 'engine.json.off') -PathType Leaf)
+        [pscustomobject]@{ Name = $folder.Name; On = $on; Off = $off }
+    }
+}
+
+
+function Disable-AddedEngines([string]$InstallDir) {
+    # Turns off every voice engine in a folder that users could change until now, and removes nothing: engine.json becomes
+    # engine.json.off, and the TTS server skips a folder without engine.json. An engine's code runs with the server, so
+    # someone looks at it first. Returns their names; throws when one cannot be turned off. Only once the folder is locked.
+    foreach ($engine in @(Get-AddedEngines $InstallDir | Where-Object { $_.On })) {
+        $manifest = Join-Path $InstallDir "server\engines\$($engine.Name)\engine.json"
+        $to = "$manifest.off"
+        for ($n = 2; Test-Path -LiteralPath $to; $n++) { $to = "$manifest.off$n" }
+        try { [IO.File]::Move($manifest, $to) } catch {
+            throw "could not turn off the voice engine in $(Split-Path $manifest) ($($_.Exception.Message)): close what uses it and run Install Kafka again"
+        }
+        $engine.Name
+    }
+}
+
+
+function Get-AddedEnginesNote([string]$InstallDir) {
+    # What became of the player's voice engines, for the end of the install ('' when there are none)
+    $engines = @(Get-AddedEngines $InstallDir)
+    $off = @($engines | Where-Object { $_.Off } | ForEach-Object { $_.Name })
+    $kept = @($engines | Where-Object { -not $_.Off } | ForEach-Object { $_.Name })
+    $parts = @()
+    if ($kept.Count) { $parts += "kept $($kept -join ', ')" }
+    if ($off.Count) { $parts += "kept but turned off: $($off -join ', ') (to use it, look through its files, then rename engine.json.off in it to engine.json)" }
+    if ($script:EnginesLeft.Count) { $parts += "not moved: $($script:EnginesLeft -join ', ') (the log says why)" }
+    return ($parts -join '; ')
+}
+
 function Remove-KitCode([string]$InstallDir) {
     # The code of earlier kits in the folder this install goes into, each only when it is the kit's (its own
     # files are in it): install\ (install.ps1 and common.ps1), server\ (kafka_server.py; all but lexicon.txt and
-    # lexicon.default.txt, so edits are kept), venv\ (pyvenv.cfg; only a half-made or broken one, see
-    # Test-KeptVenv), and start-server.cmd (written again). Not models\, piper\, refs\, python\ or anything else.
-    # Never a drive's root.
+    # lexicon.default.txt, so edits are kept, and engines\, the voice engines added by hand, left as it is and not
+    # looked into: one may hold a link), venv\ (pyvenv.cfg; only a half-made or broken one, see Test-KeptVenv), and
+    # start-server.cmd (written again). Not models\, piper\, refs\, python\ or anything else. Never a drive's root.
     if (-not $InstallDir -or -not (Test-Path -LiteralPath $InstallDir -PathType Container)) { return }
     $full = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
     if ("$full\" -eq [IO.Path]::GetPathRoot("$full\")) { throw "$InstallDir is a drive's root: install Koaxia TTS into a folder of its own (for example $($full)\$DefaultInstallDirName)" }
@@ -1659,13 +1780,17 @@ function Remove-KitCode([string]$InstallDir) {
         if ($dir -eq 'venv' -and (Test-KeptVenv $path)) { Write-Host '  keeping the Python environment (complete; nothing runs from it now)'; continue }
         if ($dir -eq 'server') {
             foreach ($child in @(Get-ChildItem -LiteralPath $path -Force -ErrorAction SilentlyContinue)) {
-                if ($child.Name -in 'lexicon.txt', 'lexicon.default.txt') { continue }
+                if ($child.Name -in 'lexicon.txt', 'lexicon.default.txt', 'engines') { continue }
                 if ($child.PSIsContainer) { Remove-KitTree $child.FullName } else { Remove-Item -LiteralPath $child.FullName -Force -ErrorAction Stop }
             }
         } else {
             Remove-KitTree $path
         }
         Write-Host "  removed $path$(if ($dir -eq 'server') { ' (lexicon.txt kept)' })"
+        if ($dir -eq 'server') {
+            $engines = @(Get-AddedEngines $full | ForEach-Object { $_.Name })
+            if ($engines.Count) { Write-Host "  keeping the voice engines added by hand: $($engines -join ', ') (server\engines)" }
+        }
     }
     Remove-Item -LiteralPath (Join-Path $full 'start-server.cmd') -Force -ErrorAction SilentlyContinue
     # The app under the names of earlier kits (True Kafka TTS.exe; true_kafka_tts.exe, cargo's): no second copy of it.
@@ -1689,10 +1814,10 @@ function Remove-KitCode([string]$InstallDir) {
 
 # ---- Koaxia TTS: the install folder moves (the rename, after Alpha 0.13.3) ------------------------------------------
 # Earlier kits installed into Program Files\KafkaTTS; this one into Program Files\Koaxia TTS. An update moves the
-# earlier install folder there, so that it keeps the voice models (every engine's), Piper, the reference clips, the
-# kit's Python and a whole Python environment (no 3 GB rebuild) and server\lexicon.txt edits, and leaves no second
-# copy. A folder the player chose (D:\Games\KafkaTTS) stays where it is. The registry keys, the tasks' names, the
-# SAPI voice and %LOCALAPPDATA%\KafkaTTS keep their names.
+# earlier install folder there, so that it keeps the voice models (every engine's), the voice engines added by hand,
+# Piper, the reference clips, the kit's Python and a whole Python environment (no 3 GB rebuild) and server\lexicon.txt
+# edits, and leaves no second copy. A folder the player chose (D:\Games\KafkaTTS) stays where it is. The registry keys,
+# the tasks' names, the SAPI voice and %LOCALAPPDATA%\KafkaTTS keep their names.
 
 function Get-DefaultInstallDir { return (Join-Path $env:ProgramFiles $DefaultInstallDirName) }
 function Get-LegacyDefaultInstallDir { return (Join-Path $env:ProgramFiles $LegacyInstallDirName) }
@@ -1767,10 +1892,24 @@ function Update-MovedVenv([string]$Venv, [string]$From, [string]$To) {
     return $true
 }
 
+function Copy-FolderWhole([string]$From, [string]$To) {
+    # The folder $From copied to $To, on another drive, with everything in it, or it throws: the caller deletes $From next.
+    # robocopy's exit code alone does not say so. One that is ended part way (Task Manager, the installer's window closed)
+    # gives 1, as a finished copy does. So it runs twice, and only a second run that found nothing left to copy (0) counts.
+    # /XJ: a junction made meanwhile is left out.
+    $robocopy = Join-Path $env:SystemRoot 'System32\robocopy.exe'
+    for ($run = 1; $run -le 2; $run++) {
+        Invoke-Quiet { & $robocopy $From $To /E /XJ /COPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP } | Out-Null
+        if ($LASTEXITCODE -lt 0 -or $LASTEXITCODE -ge 8) { throw "robocopy stopped (exit code $LASTEXITCODE): is the disk full?" }
+    }
+    if ($LASTEXITCODE -ne 0) { throw 'the copy was stopped part way' }
+}
+
 function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
     # One file or folder of an earlier install into this one: renamed on the same drive (a link is moved as a link,
-    # never followed), else copied with robocopy (links left out) and removed. $ResetAcl: what moved takes the new
-    # folder's permissions. $true when it moved; never throws.
+    # never followed), else copied whole beside its place, put there, and only then removed: a copy that stops part way
+    # leaves the old one whole. One with a link in it stays. $ResetAcl: what moved takes the new folder's permissions.
+    # $true when it moved; never throws.
     try {
         $parent = Split-Path $Target -Parent
         if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
@@ -1781,15 +1920,13 @@ function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
             Write-Warning "not moving $($Item): it is a link to another folder, which cannot go to another drive (what it points at stays)"
             return $false
         } elseif ($isDir) {
-            # /MOVE removes what it copied; /XJ leaves junctions out; robocopy's exit codes under 8 mean it copied
-            $robocopy = Join-Path $env:SystemRoot 'System32\robocopy.exe'
-            Invoke-Quiet { & $robocopy $Item $Target /E /MOVE /XJ /COPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP } | Out-Null
-            if ($LASTEXITCODE -ge 8) { throw "robocopy stopped (exit code $LASTEXITCODE): is the disk full?" }
-            # robocopy may leave the emptied folder itself: that goes; anything still in it did not move
-            if ((Test-Path -LiteralPath $Item) -and @(Get-ChildItem -LiteralPath $Item -Force -ErrorAction SilentlyContinue).Count -eq 0) {
-                [IO.Directory]::Delete($Item, $false)
-            }
-            if (Test-Path -LiteralPath $Item) { throw "some of it could not be moved" }
+            $links = @(Get-LinksInside $Item)
+            if ($links.Count) { throw "it holds a link, which cannot go to another drive: $($links[0])" }
+            $part = "$Target.copying"
+            Remove-KitTree $part   # of a run that stopped
+            try { Copy-FolderWhole $Item $part } catch { $why = $_.Exception.Message; try { Remove-KitTree $part } catch { }; throw $why }
+            [IO.Directory]::Move($part, $Target)
+            try { Remove-KitTree $Item } catch { }   # what is in use there stays until the old folder goes
         } else {
             Copy-Item -LiteralPath $Item -Destination $Target -Force
             Remove-Item -LiteralPath $Item -Force
@@ -1811,6 +1948,38 @@ function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
     }
 }
 
+function Get-LostWith([string]$Old, [string]$New) {
+    # The first file or link in the folder $Old that $New, the same folder of this install, does not have by that path (or
+    # has in another size, as when a copy stopped part way): it would be lost with $Old. A folder that cannot be read counts
+    # too. '' when there is none. The kit's own Piper voice and reference clips do not count: every kit brings them.
+    $todo = New-Object Collections.Generic.Stack[string]
+    $todo.Push('')
+    while ($todo.Count) {
+        $at = $todo.Pop()
+        $folder = if ($at) { Join-Path $Old $at } else { $Old }
+        try { $entries = @(Get-ChildItem -LiteralPath $folder -Force -ErrorAction Stop) } catch { return $folder }
+        foreach ($entry in $entries) {
+            $rel = if ($at) { Join-Path $at $entry.Name } else { $entry.Name }
+            $link = Test-LinkPath $entry.FullName
+            if ($entry.PSIsContainer -and -not $link) { $todo.Push($rel); continue }
+            if ($rel -match '^(en_US-kafka-medium\.onnx|kafka_ref_)') { continue }
+            $here = Get-Item -LiteralPath (Join-Path $New $rel) -Force -ErrorAction SilentlyContinue
+            if (-not $here) { return $entry.FullName }
+            if (-not $link -and ($here.PSIsContainer -or $here.Length -ne $entry.Length)) { return $entry.FullName }
+        }
+    }
+    return ''
+}
+
+function Test-LexiconLost([string]$From, [string]$To) {
+    # Whether server\lexicon.txt in $From has edits that would be lost with it: it is not the lexicon of $To, nor the
+    # unedited one of either kit
+    $hash = { param($f) if (Test-Path -LiteralPath $f -PathType Leaf) { (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash } }
+    $old = & $hash (Join-Path $From 'server\lexicon.txt')
+    $known = @((Join-Path $From 'server\lexicon.default.txt'), (Join-Path $To 'server\lexicon.txt'), (Join-Path $To 'server\lexicon.default.txt') | ForEach-Object { & $hash $_ })
+    return [bool]($old -and $known -notcontains $old)
+}
+
 function Test-KitItemLinked([string]$Path) {
     # True when $Path is a junction or link, or a folder with one inside (Get-LinksInside): moved out of a folder users
     # can change into the install folder, it would let a later copy as administrator write where it points.
@@ -1820,7 +1989,8 @@ function Test-KitItemLinked([string]$Path) {
 }
 
 # What an update keeps from an earlier install folder, when the new folder has none of its own (models\ model by
-# model). The bridge DLL too: the voice keeps working if the install stops before it is copied again.
+# model; the voice engines added by hand are Move-AddedEngines'). The bridge DLL too: the voice keeps working if the
+# install stops before it is copied again.
 $KitKeptItems = @('models', 'piper', 'refs', 'python', 'venv', 'kafka_sapi.dll', 'server\lexicon.txt', 'server\lexicon.default.txt')
 # The folders and files an install of the kit has: anything else in an earlier install folder (a fine-tuned
 # checkpoint, the player's own files) keeps that folder from being removed.
@@ -1828,13 +1998,90 @@ $KitFolderNames = @('models', 'piper', 'refs', 'python', 'venv', 'server', 'inst
 $KitFileNames = @('kafka_sapi.dll', 'kit-version.txt', 'start-server.cmd', 'tutorial.html', 'kafka_tray.py')
 $KitFileExtensions = @('.ps1', '.cmd', '.exe')   # the kit's scripts (every kit's), its app and its launchers
 
+function Move-AddedEngines([string]$From, [string]$To, [bool]$Trusted) {
+    # The voice engines added by hand in an earlier install folder ($From) into this install's ($To), one by one, each
+    # with everything in it. One that cannot move stays whole where it is, and so does $From: when $To has one of the same
+    # name (neither replaces the other), when it is in use, and when it is or holds a link and would have to be copied to
+    # another drive. When users could change $From (not $Trusted) none is touched: an engine's code runs with the TTS
+    # server, so the player looks at it and copies it over. Returns what moved and the paths of what did not.
+    $result = [pscustomobject]@{ Moved = @(); NotMoved = @() }
+    $old = Join-Path $From 'server\engines'
+    $new = Join-Path $To 'server\engines'
+    if (-not (Test-Path -LiteralPath $old)) { return $result }
+    $direct = Test-NoReparsePoint $old
+    if ($direct -and @(Get-ChildItem -LiteralPath $old -Force -ErrorAction Stop).Count -eq 0) { return $result }
+    $why = ''
+    if (-not $Trusted) {
+        $why = "users could change that folder, and a voice engine's code runs with the TTS server. To use one, look through its files and copy its folder to $new (as administrator)"
+    } elseif (-not $direct -or -not (Test-NoReparsePoint $new)) { $why = "it, or $new, is a link to another folder" }
+    if ($why) {
+        Write-Warning "not moving the voice engines in $($old): $why"
+        $result.NotMoved = @($old)
+        $script:EnginesLeft += $old
+        return $result
+    }
+    $rename = [IO.Path]::GetPathRoot($old) -ieq [IO.Path]::GetPathRoot($new)
+    foreach ($engine in @(Get-ChildItem -LiteralPath $old -Force -ErrorAction Stop)) {
+        $target = Join-Path $new $engine.Name
+        $moved = $false
+        if (Test-Path -LiteralPath $target) {
+            Write-Warning "not moving the voice engine $($engine.FullName): $new has one called $($engine.Name) already, and neither replaces the other"
+        } elseif ($rename) {
+            $moved = Move-KitItem $engine.FullName $target   # renamed, or left as it is
+        } elseif (Test-KitItemLinked $engine.FullName) {
+            Write-Warning "not moving the voice engine $($engine.FullName): it is, or holds, a link, which cannot go to another drive"
+        } else {
+            $moved = Copy-EngineToDrive $engine.FullName $target (Join-Path $To 'server\engines-copying')
+        }
+        if ($moved) { $result.Moved += "server\engines\$($engine.Name)" }
+        else { $result.NotMoved += $engine.FullName; $script:EnginesLeft += $engine.FullName }
+    }
+    return $result
+}
+
+function Copy-EngineToDrive([string]$Item, [string]$Target, [string]$Part) {
+    # One engine to another drive: copied whole into $Part (Remove-KitCode clears it after a stop), then put in its place,
+    # and only then removed from the old one. So it is never half in each, and a copy that fails leaves the old one whole.
+    $copy = Join-Path $Part (Split-Path $Item -Leaf)
+    try {
+        New-Item -ItemType Directory -Force -Path $Part, (Split-Path $Target) | Out-Null
+        if (Test-Path -LiteralPath $Item -PathType Container) {
+            Copy-FolderWhole $Item $copy
+            [IO.Directory]::Move($copy, $Target)
+        } else {
+            Copy-Item -LiteralPath $Item -Destination $copy
+            [IO.File]::Move($copy, $Target)
+        }
+    } catch {
+        Write-Warning "could not copy the voice engine $Item to $($Target): $($_.Exception.Message) (it stays where it is)"
+        return $false
+    } finally {
+        try { Remove-KitTree $Part } catch { }
+    }
+    try { Remove-KitTree $Item } catch { }   # what is in use there stays until the old folder goes
+    return $true
+}
+
+function Write-EnginesOldPathNote([string]$From, [string]$To) {
+    # An engine.json may give a full path into the folder that moved (its weights): said, never changed
+    foreach ($engine in @(Get-AddedEngines $To | Where-Object { $_.On })) {
+        $manifest = Join-Path $To "server\engines\$($engine.Name)\engine.json"
+        $said = "$(Get-Content -LiteralPath $manifest -Raw -ErrorAction SilentlyContinue)".Replace('\\', '\').Replace('/', '\')
+        if ($said.IndexOf("$From\", [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            Write-Warning "the voice engine $($engine.Name) names the folder that moved: in $manifest, change $From to $To"
+        }
+    }
+}
+
+
 function Move-EarlierKitFolder([string]$From, [string]$To) {
     # An earlier install folder ($From, the registered one or Program Files\KafkaTTS) into this install's ($To). Runs
     # in Remove-EarlierKits once nothing of an earlier kit runs, before Remove-KitCode. Only a folder that is the
     # kit's (Test-KitFolder) with no link on the way to it, into a folder the installer may install into.
     #  - $To not there: the whole folder is renamed (Program Files to Program Files on one drive; else as below).
-    #  - $To there: what it lacks of $KitKeptItems moves, then what is left of $From goes (Remove-KitTree, never
-    #    following a link), unless something could not move or $From holds folders that are not the kit's.
+    #  - $To there: what it lacks of $KitKeptItems moves, and the voice engines added by hand (Move-AddedEngines); then
+    #    what is left of $From goes (Remove-KitTree, never following a link), unless something could not move or $From
+    #    holds folders that are not the kit's.
     # The venv's pyvenv.cfg then names the new folder, and the voice's COM class points at the bridge DLL there, so
     # WoW's voice keeps working even if the install stops before step 5. Code (venv\, python\) moves only from a
     # folder users cannot change, and from any other folder nothing that is or holds a link moves (Test-KitItemLinked).
@@ -1852,8 +2099,8 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
         $problem = Get-InstallFolderProblem $dst
         if ($problem) { Write-Warning "leaving $($src): the new folder $dst $problem"; return $false }
         # Program Files, or a folder with its permissions: nobody but administrators could change what runs from it
-        $trusted = ((Test-InProgramFiles $src) -and (Test-AdminOwned $src)) -or (Test-AdminOnlyAcl $src)
-        Write-Host "  moving the earlier install $src to $dst (voice models, Python and lexicon kept)"
+        $trusted = ((Test-InProgramFiles $src) -and (Test-AdminOwned $src)) -or ((Test-AdminOnlyAcl $src) -and -not (Test-LockUnfinished $src))
+        Write-Host "  moving the earlier install $src to $dst (voice models, voice engines added by hand, Python and lexicon kept)"
         $whole = $false
         if (-not (Test-Path -LiteralPath $dst) -and $trusted -and (Test-InProgramFiles $src) -and (Test-InProgramFiles $dst) -and
             ([IO.Path]::GetPathRoot($src) -ieq [IO.Path]::GetPathRoot($dst))) {
@@ -1870,8 +2117,8 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
         $moved = @()
         $notMoved = @()
         if (-not $whole) {
-            # Made with Program Files' kind of permissions when it is not there (Protect-InstallFolder), as install.ps1 would
-            if (-not (Test-Path -LiteralPath $dst)) { [void](Protect-InstallFolder $dst) }
+            # Made with Program Files' kind of permissions, or given them, before anything goes in (as install.ps1 would)
+            [void](Protect-InstallFolder $dst)
             foreach ($rel in $KitKeptItems) {
                 $item = Join-Path $src $rel
                 $target = Join-Path $dst $rel
@@ -1883,7 +2130,11 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                 if ($rel -eq 'models' -and (Test-Path -LiteralPath $target -PathType Container) -and -not (Test-LinkPath $item)) {
                     foreach ($model in @(Get-ChildItem -LiteralPath $item -Force -ErrorAction SilentlyContinue)) {
                         $modelTarget = Join-Path $target $model.Name
-                        if (Test-Path -LiteralPath $modelTarget) { continue }   # the new folder has this one
+                        if (Test-Path -LiteralPath $modelTarget) {   # the new folder has this one, unless a move stopped part way
+                            $lost = if ($model.PSIsContainer) { Get-LostWith $model.FullName $modelTarget } else { '' }
+                            if ($lost) { $notMoved += $lost }
+                            continue
+                        }
                         if (-not $trusted -and (Test-KitItemLinked $model.FullName)) {
                             Write-Warning "not moving $($model.FullName): it is, or holds, a link to another folder"
                             $notMoved += $model.FullName
@@ -1893,7 +2144,14 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                     }
                     continue
                 }
-                if (Test-Path -LiteralPath $target) { continue }   # the new folder has its own
+                if (Test-Path -LiteralPath $target) {
+                    # The new folder has its own. The player's in the old one (a clip, lexicon edits an earlier update could
+                    # not move) keeps that folder; the kit's code does not
+                    $lost = if ($rel -in 'piper', 'refs') { Get-LostWith $item $target }
+                            elseif ($rel -eq 'server\lexicon.txt' -and (Test-LexiconLost $src $dst)) { $item }
+                    if ($lost) { $notMoved += $lost }
+                    continue
+                }
                 if (-not $trusted -and (Test-KitItemLinked $item)) {
                     Write-Warning "not moving $($item): it is, or holds, a link to another folder"
                     $notMoved += $item
@@ -1901,6 +2159,9 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                 }
                 if (Move-KitItem $item $target -ResetAcl:(-not $trusted)) { $moved += $rel } else { $notMoved += $item }
             }
+            $engines = Move-AddedEngines -From $src -To $dst -Trusted $trusted
+            $moved += $engines.Moved
+            $notMoved += $engines.NotMoved
             if ($moved.Count) { Write-Host "  moved $($moved -join ', ') from $src to $dst" }
             # What is left of the earlier install (its old code, the old exe, models the new folder has too) goes
             $others = @(Get-ChildItem -LiteralPath $src -Force -ErrorAction SilentlyContinue | Where-Object {
@@ -1908,7 +2169,7 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                 else { ($KitFileNames -notcontains $_.Name) -and ($KitFileExtensions -notcontains $_.Extension.ToLowerInvariant()) }
             } | ForEach-Object { $_.Name })
             if ($notMoved.Count) {
-                Write-Warning "$src stays (not everything in it could move: $($notMoved -join ', ')). Delete it by hand once the install has finished, if you no longer need it."
+                Write-Warning "$src stays, with what did not move: $($notMoved -join ', '). Copy what you need from it before you delete it by hand."
             } elseif ($others.Count) {
                 Write-Warning "$src stays: it holds things that are not the kit's ($($others -join ', ')). Delete it by hand if you no longer need it."
             } else {
@@ -1923,6 +2184,7 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
         try {
             if (($whole -or $moved -contains 'venv') -and (Update-MovedVenv $venv $src $dst)) { Write-Host "  the Python environment now names $dst (it is kept, not made again)" }
         } catch { Write-Warning "could not update $(Join-Path $venv 'pyvenv.cfg') ($($_.Exception.Message)): the Python environment may be made again" }
+        Write-EnginesOldPathNote $src $dst
         # The voice's COM class at the bridge DLL in the new folder, now (install.ps1 step 5 writes it again)
         $inproc = "HKLM:\SOFTWARE\Classes\CLSID\$Clsid\InprocServer32"
         $dll = "$(Get-RegValue $inproc '')"
@@ -1965,7 +2227,8 @@ function Remove-EarlierKits([string]$InstallDir, [string]$User, [string[]]$MoveF
     Clear-AppQuitFlag -User $User
     Clear-LoadTries -User $User
     # 4. Earlier install folders move into this one (Program Files\KafkaTTS to Program Files\Koaxia TTS), before
-    # anything in it is removed: the voice models, the Python environment and lexicon edits come along.
+    # anything in it is removed: the voice models, voice engines added by hand, the Python environment and lexicon
+    # edits come along.
     foreach ($from in @($MoveFrom | Where-Object { $_ })) { [void](Move-EarlierKitFolder -From $from -To $InstallDir) }
     # 5. Code in the install folder.
     Remove-KitCode $InstallDir

@@ -3,8 +3,10 @@
    takes the height that is left and scrolls on its own; the tab itself never scrolls. No cards: the text sits on
    the column's scrim, and only the bubbles and the dock are glass. */
 
-/* 4px of room past the content on each side and below, so a focus ring (3px out) is not cut by the tab's edge. */
-#panel-voice { display: flex; flex-direction: column; overflow: hidden; inset: 0 -4px -4px; padding: 0 4px 4px; }
+/* Room past the content, so nothing of it is cut by the tab's edge: 6px for a focus ring (5px out), and 10px more on the
+   right for Clear, whose padding reaches past the column. The tab itself never moves: clip, not hidden, which a focus or
+   a script could still scroll. The bar's soft shadow may fall past the edge. */
+#panel-voice { display: flex; flex-direction: column; overflow: clip; overflow-clip-margin: 40px; inset: 0 -16px -6px -6px; padding: 0 16px 6px 6px; }
 #panel-voice[hidden] { display: none; }
 
 /* ---- Heading, greeting and Play greeting ---- */
@@ -21,7 +23,7 @@
 .btn svg { width: 8px; height: 10px; flex: none; }
 
 /* ---- The chat log: a header line, then the bubbles ---- */
-.chat { flex: 1; min-height: 0; display: flex; flex-direction: column; margin-bottom: 12px; }
+.chat { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; margin-bottom: 12px; }
 .chat-head { flex: none; display: flex; align-items: center; gap: 12px; min-height: 28px; }
 .feedback {
   flex: 1 1 auto; min-width: 0;
@@ -29,10 +31,13 @@
   font-size: 12.5px;
 }
 .feedback.tone-muted { color: var(--muted); }
-/* The line counts (the frame's #stats-line, moved here by voice.js): faint Geist Mono, beside Clear. */
+/* Something went wrong: its words get two lines, and the line counts make room for them. */
+.feedback.tone-bad, .feedback.tone-warn { white-space: normal; line-height: 17px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.chat-head:has(.feedback.tone-bad) #stats-line, .chat-head:has(.feedback.tone-warn) #stats-line { display: none; }
+/* The line counts (the frame's #stats-line, moved here by voice.js): quiet Geist Mono, beside Clear. */
 .chat-head #stats-line {
   position: static; flex: none; margin: 0 0 0 auto; padding: 0;
-  color: var(--faint); font: 400 12.5px/1 var(--mono); letter-spacing: 0;
+  color: var(--muted); font: 400 12.5px/1 var(--mono); letter-spacing: 0;
   white-space: nowrap; text-shadow: none; background: none;
 }
 /* Pulled right so the word, not the button's padding, lines up with the column's edge. */
@@ -41,15 +46,25 @@
 .chat-empty { flex: 1; display: grid; place-items: center; margin-top: 8px; text-align: center; color: var(--muted); }
 .chat-list {
   flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
-  display: flex; flex-direction: column; padding: 14px 6px 2px 0; margin-right: -6px;
+  display: flex; flex-direction: column; padding: 14px 5px 2px 0; margin-right: -5px;
+  --bar: rgba(173, 179, 217, 0.2);
   /* Older lines fade out under the header instead of being cut by it. */
   -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 22px);
   mask-image: linear-gradient(180deg, transparent 0, #000 22px);
 }
 .chat-list > :first-child { margin-top: auto; }
-.chat-list:focus-visible { outline-offset: 2px; border-radius: var(--r-2); }
-.chat-list::-webkit-scrollbar-thumb { background-color: rgba(173, 179, 217, 0.4); }
-.chat-list::-webkit-scrollbar-thumb:hover { background-color: rgba(173, 179, 217, 0.7); }
+/* Its fade would cut a ring of its own, so the chat round it draws the ring. */
+.chat-list:focus-visible { outline: none; }
+.chat:has(.chat-list:focus-visible)::after {
+  content: ""; position: absolute; inset: 30px -4px -4px; pointer-events: none;
+  border: 2px solid var(--cyan); border-radius: var(--r-2);
+}
+/* Its bar: a thin, faint line at the column's edge, over the picture; brighter while the pointer or the keyboard is
+   on the chat, and brightest while it is held. */
+.chat-list:hover, .chat-list:focus-visible { --bar: rgba(173, 179, 217, 0.55); }
+.chat-list::-webkit-scrollbar { width: 9px; }
+.chat-list::-webkit-scrollbar-thumb { border-width: 0 3px; background-color: var(--bar); }
+.chat-list::-webkit-scrollbar-thumb:hover, .chat-list::-webkit-scrollbar-thumb:active { background-color: rgba(200, 206, 240, 0.9); }
 
 /* Bubbles: rounded rectangles. Kafka's are dark glass; the player's are dark violet (never pink). */
 .bubble {
@@ -157,8 +172,7 @@ body[data-state="red"] .stop-btn .level i { background: var(--red); box-shadow: 
 }
 
 /* The name she greets, beside Play greeting: bare words with a pencil; it opens Settings. */
-.name-link { height: 40px; gap: 8px; color: var(--muted); font-weight: 500; }
+.name-link { flex: 0 1 auto; min-width: 0; height: 40px; gap: 8px; color: var(--muted); font-weight: 500; }
 .name-link svg { width: 14px; height: 14px; flex: none; }
 .name-link:hover:not(:disabled) { color: var(--white); }
-
-
+.name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 1.4; }

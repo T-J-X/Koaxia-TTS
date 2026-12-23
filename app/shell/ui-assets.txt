@@ -1,14 +1,16 @@
 # The art the UI uses, copied from install/assets into the staged UI (ui-dist/assets/) by build.rs and by
 # tools/shot_app.js. install/assets stays the only copy in git. One pattern per line, relative to
 # install/assets; "*" matches any run of characters within one name.
-# The TTF fonts the app's CSS loads (the Sora and Geist TTFs beside them are the WPF installer's copies)
-fonts/Exo2-*.ttf
-fonts/JetBrainsMono-*.ttf
+# The fonts css/kit.css loads (the TTFs beside them are the WPF screens' own copies)
 fonts/*.woff2
 kafka_app.ico
 kafka_avatar*.png
-koaxia_*.svg
-kafka_ring_*.png
-kafka_hero_lace_*.jpg
-kafka_hero_lace_*_mask.png
+koaxia_lockup.svg
+# The scenes of heroes/*.json: her four tabs, and the two the installer's window will show
+kafka_hero_lace_mic*
+kafka_hero_lace_finger*
+kafka_hero_lace_exam*
+kafka_hero_lace_runway*
+kafka_hero_lace_balcony*
+kafka_hero_lace_walk*
 tjx_logo*.png

@@ -182,7 +182,7 @@ function focusFirst() {
   else $('tray-items').focus({ preventScroll: true });
 }
 
-/** Draws `view` (or what tray_state says) and hands the host its size (the rounded shell and its 12px margin). */
+/** Draws `view` (or what tray_state says) and hands the host its size (the rounded shell and its 10px margin). */
 async function open(view) {
   const next = view || (await call('tray_state'));
   // The state line's breaks are measured, so its font must be in first (it loads with font-display: block).
@@ -192,7 +192,7 @@ async function open(view) {
   sleep(false);
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const box = $('tray-shell').getBoundingClientRect();
-  await call('tray_layout', { width: Math.ceil(box.width + 24), height: Math.ceil(box.height + 24) });
+  await call('tray_layout', { width: Math.ceil(box.width + 20), height: Math.ceil(box.height + 20) });
   focusFirst();
 }
 

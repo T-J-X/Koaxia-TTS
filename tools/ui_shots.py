@@ -60,7 +60,8 @@ def main() -> int:
     else:
         branch = args.branch or current_branch()
         runs = gh(f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?branch={branch}&per_page=20")["workflow_runs"]
-        done = [r for r in runs if r["status"] == "completed"]
+        # A run that a newer push replaced also ends as "completed", with no renders in it
+        done = [r for r in runs if r["status"] == "completed" and r["conclusion"] != "cancelled"]
         if not done:
             waiting = [r for r in runs if r["status"] != "completed"]
             sys.exit(f"no finished '{WORKFLOW}' run for {branch}" + (f" ({len(waiting)} still running)" if waiting else ""))

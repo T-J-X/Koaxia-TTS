@@ -1,7 +1,7 @@
-// The live readout in the frame (owner, 2026-12-11): CPU use, GPU use with its dedicated memory, and the model
-// the server has loaded, on every tab, in the drag bar's #sys-stats slot. The host reads the numbers natively
-// (the system_stats command: GetSystemTimes, the GPU performance counters, DXGI); the model comes from the
-// /health the frame already reads (its 'kafka:status' event), so the readout adds no call to the server.
+// The live readout in the footer's #sys-stats (owner, 2026-12-11): CPU use, GPU use and its dedicated memory. The
+// host reads the numbers natively (the system_stats command: GetSystemTimes, the GPU performance counters, DXGI).
+// The top bar's chip names the model in words; here it is in the hint and the description, from the /health the
+// frame already reads (its 'kafka:status' event), so the readout adds no call to the server.
 //
 // It asks every 2 s while the window can be seen, and not at all while it cannot (the page's visibility, or the
 // host's 'app://visibility'); then the host closes its GPU query (system_stats_pause) until the next reading.
@@ -10,7 +10,6 @@
 import { call, listen } from './api.js';
 
 const POLL_MS = 2000;
-const DOT = '·';
 
 let strip = null;
 let parts = null;
@@ -18,6 +17,7 @@ let timer = 0;
 let busy = false;
 let awake = true;
 let health = null;
+let counted = false; // the GPU's use has been read once (a PC without its counters never says it)
 let known = false;   // a 'kafka:status' has come: the model can be named
 
 function span(cls, text = '') {
@@ -28,19 +28,14 @@ function span(cls, text = '') {
   return el;
 }
 
-function stat(key) {
-  const el = span('stat');
-  el.append(span('stat-k', key), span('stat-v'));
-  return el;
-}
+const stat = () => span('stat');
 
 /** Builds the strip and starts reading. */
 export function init() {
   strip = document.getElementById('sys-stats');
   if (!strip) return;
   strip.setAttribute('data-tauri-drag-region', '');   // the gaps and the empty part still move the window
-  parts = { cpu: stat('CPU'), gpu: stat('GPU'), model: span('stat stat-model') };
-  parts.model.append(span('stat-k', 'Model'), span('model-dot'), span('stat-v'));
+  parts = { cpu: stat(), gpu: stat(), vram: stat() };
 
   window.addEventListener('kafka:status', (e) => {
     health = e.detail.health;
@@ -93,31 +88,35 @@ function setText(el, text) {
   if (el.textContent !== text) el.textContent = text;
 }
 
-function setTip(el, text) {
+/** The whole readout's hint, for the pointer and for a screen reader. */
+function setHint(text) {
+  if (strip.getAttribute('aria-description') !== text) strip.setAttribute('aria-description', text);
   // The frame's tooltips move a title to data-tip once shown; a newer title wins.
-  if (el.dataset.tip !== text && el.title !== text) el.title = text;
+  if (strip.dataset.tip !== text && strip.title !== text) strip.title = text;
 }
 
-/** One line of words for each part; the hint says it in full. */
+/** Plain words for each number, and one hint that says them in full with the voice model. Without GPU counters
+ *  (or its memory's) those parts are not there. */
 function render(s) {
-  const { cpu, gpu, model } = parts;
-  setText(cpu.lastChild, s.cpu_text);
-  setTip(cpu, s.cpu_pct == null ? 'CPU in use: reading...' : `CPU in use, all cores: ${s.cpu_text}`);
+  const { cpu, gpu, vram } = parts;
+  const hint = [s.cpu_pct == null ? 'CPU in use: reading...' : `CPU in use, all cores: ${s.cpu_text}.`];
+  setText(cpu, `CPU ${s.cpu_text}`);
 
+  const memory = (s.gpu && s.gpu.vram_text) || '';
   if (s.gpu) {
-    const mem = s.gpu.vram_used_text ? `  ${DOT}  ${s.gpu.vram_used_text}` : '';
-    setText(gpu.lastChild, `${s.gpu.busy_text}${mem}`);
-    const memTip = s.gpu.vram_text ? `, ${s.gpu.vram_text} dedicated memory in use` : '';
-    setTip(gpu, `${s.gpu.name}: ${s.gpu.busy_text === '--' ? 'reading' : `${s.gpu.busy_text} busy`}${memTip}`);
+    if (s.gpu.busy_pct != null) counted = true;
+    setText(gpu, `GPU ${s.gpu.busy_text}`);
+    setText(vram, `VRAM ${memory}`);
+    hint.push(`${s.gpu.name}: ${s.gpu.busy_text === '--' ? 'reading...' : `${s.gpu.busy_text} busy`}${memory ? `, ${memory} dedicated memory in use` : ''}.`);
   }
-  gpu.hidden = !s.gpu;
+  gpu.hidden = !s.gpu || !counted;
+  vram.hidden = !memory;
 
-  const m = known ? s.model : { state: 'checking', text: 'checking', detail: 'Checking the TTS server...' };
-  model.dataset.state = m.state;
-  setText(model.lastChild, m.text);
-  setTip(model, `Voice model: ${m.text}. ${m.detail}`);
+  const m = known ? s.model : { text: 'checking', detail: 'Checking the TTS server...' };
+  hint.push(`Voice model: ${m.text}. ${m.detail}`);
+  setHint(hint.join(' '));
 
-  if (!strip.firstChild) strip.append(cpu, gpu, model);
+  if (!strip.firstChild) strip.append(cpu, gpu, vram);
 }
 
 /** Reads again now (the Models tab freed VRAM or switched models). */

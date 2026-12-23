@@ -648,14 +648,29 @@ pub fn gave_up(health: &serde_json::Value) -> bool {
     !again || starts.unwrap_or(0) >= 3
 }
 
-/// Who spoke the line said between two answers of the server's `/health`: it counts its lines by voice, and the bridge
-/// speaks with a backup voice of Windows' by itself when the server does not (then SAPI too says that all went well).
+/// Why a file is not a setup by `wanted` that this PC trusts, or `None` (`Get-PublisherProblem`). `signer`: the organisation
+/// in the certificate and whether it rests on a root this PC trusts for everyone, of a signature that is valid; `status`:
+/// Windows' word for the signature.
+pub fn publisher_problem(signer: Option<(&str, bool)>, status: &str, wanted: &str) -> Option<String> {
+    let why = match signer {
+        Some((who, true)) if who == wanted => return None,
+        Some((who, false)) if who == wanted => "with a certificate only this Windows account trusts".to_string(),
+        Some((who, _)) => format!("by {who}"),
+        None => status.to_string(),
+    };
+    Some(format!("is not signed by {wanted} ({why})"))
+}
+
+/// Who spoke the line said between two answers of the server's `/health`: it counts its lines by voice. The bridge speaks
+/// with a backup voice of Windows' by itself when the server does not, or with none; SAPI then too says that all went well.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Spoke {
     /// Her real voice, or a server that does not say.
     Kafka,
     Piper,
-    Windows,
+    NotTheServer,
+    /// The server did not answer after the line.
+    Unknown,
 }
 
 pub fn who_spoke(before: Option<&serde_json::Value>, after: Option<&serde_json::Value>) -> Spoke {
@@ -670,8 +685,10 @@ pub fn who_spoke(before: Option<&serde_json::Value>, after: Option<&serde_json::
         Spoke::Kafka
     } else if more("piper") {
         Spoke::Piper
-    } else if lines(after, "qwen").is_some() || after.is_none() {
-        Spoke::Windows
+    } else if after.is_none() {
+        Spoke::Unknown
+    } else if lines(after, "qwen").is_some() {
+        Spoke::NotTheServer
     } else {
         Spoke::Kafka
     }
@@ -1255,16 +1272,27 @@ mod tests {
         assert_eq!(who_spoke(Some(&none), Some(&piper)), Spoke::Piper);
         assert_eq!(
             who_spoke(Some(&none), Some(&none)),
-            Spoke::Windows,
+            Spoke::NotTheServer,
             "the server said no line"
         );
-        assert_eq!(who_spoke(Some(&none), None), Spoke::Windows, "the server has gone");
+        assert_eq!(who_spoke(Some(&none), None), Spoke::Unknown, "it did not answer");
         let old = serde_json::json!({ "state": "ready" });
         assert_eq!(
             who_spoke(Some(&old), Some(&old)),
             Spoke::Kafka,
             "a server that does not count"
         );
+    }
+
+    #[test]
+    fn a_setup_is_its_publishers_only_under_a_root_the_whole_pc_trusts() {
+        const WANTED: &str = "Microsoft Corporation";
+        let problem = |signer| publisher_problem(signer, "NotSigned", WANTED).unwrap_or_default();
+        assert_eq!(problem(Some((WANTED, true))), "");
+        assert!(problem(Some((WANTED, false))).contains("only this Windows account trusts"));
+        assert!(problem(Some(("Microsoft Corporation, Inc", true))).contains("by Microsoft Corporation, Inc"));
+        assert!(problem(Some(("", true))).contains("not signed by Microsoft Corporation"));
+        assert!(problem(None).contains("NotSigned"));
     }
 
     #[test]

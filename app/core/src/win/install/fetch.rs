@@ -113,6 +113,7 @@ fn wait_for(process: &OwnedHandle) -> io::Result<i32> {
 /// `update.log` beside it.
 pub fn main(o: &UpdateOptions) -> i32 {
     procs::may_end_any_program(); // the app can be another account's (an administrator's password at the prompt)
+    sys::files_belong_to_administrators();
     let root = root();
     // Nothing may be downloaded into any other folder
     if !run::is_admin() || !sys::admin_data_folder(&python::kit_data()) || !sys::admin_data_folder(&root) {
@@ -820,10 +821,13 @@ pub fn forget() {
     clear_others(&root, "", None);
 }
 
-/// Everything the updater keeps, with the uninstall.
+/// Everything the updater keeps, with the uninstall. Only from the installer's own folder: a user could have made one by its
+/// name first, as a link to somewhere else.
 pub fn remove_all() {
-    forget();
-    let _ = sys::remove_tree(&root());
+    if sys::admin_data_folder(&python::kit_data()) {
+        forget();
+        let _ = sys::remove_tree(&root());
+    }
 }
 
 // ---- GitHub -----------------------------------------------------------------------------------------------
