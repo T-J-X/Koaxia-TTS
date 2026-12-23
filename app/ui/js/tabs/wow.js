@@ -70,7 +70,7 @@ export function mount(panel, frameApi) {
     make('span', { id: 'copy-sp-label', text: COPY_LABEL }));
   el.badge = make('span', { class: 'chip wow-badge tone-muted', id: 'addon-badge', text: sentence('CHECKING') });
   el.addonTitle = make('h3', { class: 'wow-step-title', id: 'wow-step-1-title', text: 'Install the addon' });
-  el.addonText = make('p', { class: 'wow-step-text', id: 'addon-text', text: 'Install Spoken Players - Chat TTS from CurseForge. If you use the Voicepack, install that first.' });
+  el.addonText = make('p', { class: 'wow-step-text', id: 'addon-text', text: 'Install Spoken Players - Chat TTS from CurseForge. If you install or update the Voicepack, install Koaxia TTS again afterwards.' });
   el.curseLabel = make('span', { text: sentence('CURSEFORGE') });
   el.curse = make('button', { type: 'button', class: 'btn btn-sm btn-ghost wow-curse', id: 'btn-curse', title: 'Open the Spoken Players page on CurseForge', html: ICON_OUT }, el.curseLabel);
   el.pickText = make('p', { class: 'wow-step-text', id: 'pick-text', text: "Type /sp in WoW chat and select 'Spoken Players Kafka'. It is also under Esc > Options > Accessibility > Text to Speech." });

@@ -64,7 +64,7 @@ Below the tabs are the **Guide**, **Restart** for the TTS server, and **Settings
 
 - **without a dot:** her real voice is ready;
 - **with an amber dot:** Piper speaks for now, because the real voice is loading, resting or failed;
-- **with a red dot:** the TTS server is off or has a problem, so WoW uses a Windows backup voice;
+- **with a red dot:** the TTS server is off or has a problem, so WoW uses the backup voice (a Windows voice, or the Voicepack's own Kafka);
 - **grey:** it is still checking the TTS server.
 
 It follows the TTS server, not WoW. If it looks fine and WoW is silent, open the **Health** tab. Right-click the icon for the menu: Open Koaxia TTS, Test voice, Start TTS server (Restart TTS server while it runs), Free VRAM now, Check for updates, Run Kafka Doctor, Open logs folder and Quit Koaxia TTS.
@@ -90,7 +90,9 @@ Pick one in the **Models** tab with **Download** or **Use model**. Only one is l
 
 The app looks for a new kit when you open its window, every 30 minutes while the window is open, and when you ask (the download arrow at the top right, or **Check for updates** in the icon's menu). Hidden by the clock it does not look, so open it now and then.
 
-To update, close WoW and press **Download update**. The update runs in its own window: click **Yes** when Windows asks, then **Update**. The app closes for it and opens again afterwards. Pasting the install line again does the same, and also repairs a broken install. If it stops, the card in the app says why and offers **Try again**. Leave that card on **Alpha channel**: every kit so far is an Alpha, so Stable has nothing new.
+To update, close WoW and press **Download update**. The update runs in its own window: click **Yes** when Windows asks, then **Update**. The app closes for it and opens again afterwards. If it stops, the card in the app says why and offers **Try again**. Leave that card on **Alpha channel**: every kit so far is an Alpha, so Stable has nothing new.
+
+Pasting the install line again updates too. It also repairs a broken install: when the PowerShell window asks "Install it again anyway?", type `y` and press Enter.
 
 Every update is a clean install:
 
@@ -115,12 +117,12 @@ Double-click **Kafka Doctor** on the desktop first. It checks everything, starts
 | What happens | What to do |
 | :-- | :-- |
 | Kafka is not in WoW's list of voices | Close WoW completely and start it again. Still missing: run Kafka Doctor. |
-| A Windows voice speaks instead of Kafka | The TTS server is off. Open Koaxia TTS from the Start menu. |
+| The backup voice speaks: a Windows voice, or the Voicepack's own Kafka | The TTS server is off. Open Koaxia TTS from the Start menu. If you installed or updated the Voicepack after Koaxia TTS, install Koaxia TTS again instead: the Voicepack puts its own Kafka voice back. |
 | She sounds flatter than usual | That is Piper, covering while the real voice loads or rests. If it stays that way, run Kafka Doctor. |
 | Lines start late or stutter in raids | WoW is using the whole graphics card. Lower **Max Foreground FPS** in WoW's graphics options, or pick a lighter model. The top of the app's window shows her speed: below 1x realtime, the card cannot keep up. |
 | The app's window does not open | Install Microsoft's [WebView2 Runtime](https://go.microsoft.com/fwlink/p/?LinkId=2124703) and open Koaxia TTS again. WoW can use the voice without it. |
 
-Still stuck? [Open an issue](https://github.com/T-J-X/True-Kafka-TTS/issues) and attach `KafkaDoctor.txt`, which Kafka Doctor saves on your desktop. Read it first: it names your PC and your Windows user, and holds the last chat lines she read.
+Still stuck? [Open an issue](https://github.com/T-J-X/True-Kafka-TTS/issues) and attach `KafkaDoctor.txt`, which Kafka Doctor saves on your desktop. Everyone can read an issue, so read the file first and delete what you do not want to share: it names your PC and your Windows user, and holds the last chat lines she read.
 
 ## Good to know
 

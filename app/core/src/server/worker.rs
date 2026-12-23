@@ -351,7 +351,10 @@ impl Worker {
                 st.ever_ready = false;
                 st.starts += 1;
             }
-            Err(e) => self.could_not_start(st, &format!("could not start the Qwen3-TTS worker ({}): {e}", argv[0])),
+            Err(e) => self.could_not_start(
+                st,
+                &format!("could not start the voice model's process ({}): {e}", argv[0]),
+            ),
         }
     }
 

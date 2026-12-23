@@ -345,12 +345,25 @@ fn prepare(o: &InstallOptions) -> Result<Plan, Stopped> {
     }
     check_bridge(kit)?;
     check_install_dir(install_dir, &kit_s, &plan.earlier)?;
+    if let Some(why) = own_model_in_the_way(Path::new(install_dir), o) {
+        return Err(why.into());
+    }
     if o.skip_python
         && let Some(why) = kept_python_problem(&plan)
     {
         return Err(Stopped {
             code: EXIT_FULL_KIT,
             why: format!("{why}, and a fast update brings no Python. This PC needs the full kit."),
+        });
+    }
+    let in_there = |folder: &String| Path::new(folder).join(CLIP).is_file();
+    let clip = in_there(&kit_s) || in_there(install_dir) || plan.earlier.iter().any(in_there);
+    if o.skip_python && o.ref_audio.is_none() && o.checkpoint.is_none() && !clip {
+        return Err(Stopped {
+            code: EXIT_FULL_KIT,
+            why: format!(
+                r"the clip that Kafka's voice is cloned from is gone ({install_dir}\{CLIP}), and a fast update brings none. This PC needs the full kit."
+            ),
         });
     }
     e(python::temp_dir().map(drop))?;
@@ -374,7 +387,7 @@ pub fn check_bridge(kit: &Path) -> R<()> {
     let sum = PathBuf::from(format!("{}.sha256", dll.display()));
     if let Ok(text) = std::fs::read_to_string(&sum) {
         let want = rules::sha256_from_text(&text).ok_or("kafka_sapi.dll.sha256 in the kit does not hold a SHA-256")?;
-        if file_sha256(&dll).map_err(|e| e.to_string())? != want {
+        if rules::file_sha256(&dll).map_err(|e| e.to_string())? != want {
             return Err(bad("has been changed or damaged"));
         }
     }
@@ -383,6 +396,8 @@ pub fn check_bridge(kit: &Path) -> R<()> {
 
 /// The bridge DLL in a kit.
 const KIT_BRIDGE: &str = r"bridge\dist\kafka_sapi.dll";
+/// The clip Kafka's voice is cloned from, in a kit and in an install folder.
+const CLIP: &str = r"refs\kafka_ref_clean.wav";
 
 /// Why this PC's Python environment cannot be kept (`None`: it can), for an install that brings none: the one in the
 /// install folder, or in the earlier folder that moves there. The same questions the install asks later, when the
@@ -391,13 +406,11 @@ fn kept_python_problem(plan: &Plan) -> Option<String> {
     let has_venv = |d: &&str| Path::new(d).join(r"venv\Scripts\python.exe").is_file();
     let here = Some(plan.install_dir.as_str()).filter(has_venv);
     let moving = plan.earlier.iter().map(String::as_str).find(has_venv);
-    let (dir, safe) = match (here, moving) {
-        (Some(dir), _) => (dir, steps::code_is_kept(dir)), // held while it is worked in
-        (None, Some(dir)) => (dir, steps::code_is_kept(dir)),
-        (None, None) => return Some("there is no Python environment on this PC to keep".into()),
+    let Some(dir) = here.or(moving) else {
+        return Some("there is no Python environment on this PC to keep".into());
     };
     let venv = Path::new(dir).join("venv");
-    let why = if !safe || !python::trusted_venv(&venv, here.map(Path::new)) {
+    let why = if !steps::code_is_kept(dir) || !python::trusted_venv(&venv, here.map(Path::new)) {
         "other programs could change it"
     } else if !python::kept_venv(&venv, &plan.pins()) {
         "it is not whole, or not this kit's"
@@ -485,18 +498,17 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     let clone = kind == "base";
     let mut ref_audio = match &o.ref_audio {
         Some(r) => PathBuf::from(full(r)?),
-        None => kit.join(r"refs\kafka_ref_clean.wav"),
+        None => kit.join(CLIP),
     };
     let mut ref_text: Option<PathBuf> = None;
     if clone {
         if !ref_audio.is_file() {
             // A fast update has no refs\: the clip an earlier install copied is used, where it is after the move
-            let rel = r"refs\kafka_ref_clean.wav";
             let kept = std::iter::once(dir.clone())
                 .chain(earlier.iter().map(PathBuf::from))
-                .any(|d| d.join(rel).is_file());
+                .any(|d| d.join(CLIP).is_file());
             if o.ref_audio.is_none() && kept {
-                ref_audio = dir.join(rel);
+                ref_audio = dir.join(CLIP);
             } else {
                 return Err(format!("no reference clip at {} (pass --ref-audio)", ref_audio.display()).into());
             }
@@ -545,8 +557,9 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     course.began = true;
     // The app's logon task goes until step 6: whether it was there is kept meanwhile
     e(steps::save_start_with_windows(!no_task))?;
-    let their_python = ours::their_python(&dir); // (asked while the environment that says so is still there)
     let task_dirs = e(steps::take_over(install_dir, earlier))?;
+    // (an earlier folder that became this one whole may have brought one; asked while the environment that tells is there)
+    let their_python = ours::their_python(&dir);
     // Locked, and held where it is until the install ends, before anything in it is deleted
     let (protected, _pin) = e(steps::protect_install_folder(install_dir))?;
     e(steps::mark_unfinished(&dir, version_text.as_deref()))?;
@@ -560,6 +573,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             let _ = steps::register_tray_task(user, exe);
         }
     }
+    let python_comes = !o.skip_python && o.python.is_none() && kit.join(r"python\python.exe").is_file();
     e(steps::clean(
         install_dir,
         user,
@@ -567,6 +581,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         &task_dirs,
         &pins,
         entry.as_deref(),
+        python_comes,
     ))?;
     // A checkpoint or reference clip given inside a folder that just moved is followed to where it is now
     let follow = |p: &str| -> String {
@@ -612,7 +627,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     // (this kit's own is no edit either: an install may have stopped between the two files)
     let same = [&lexicon_default, &kit_lexicon]
         .iter()
-        .any(|its| lexicon.is_file() && its.is_file() && file_sha256(&lexicon).ok() == file_sha256(its).ok());
+        .any(|its| folder::same_file(&lexicon, its));
     match rules::lexicon_action(lexicon.is_file(), same) {
         Lexicon::Update => {
             e(sys::copy_file(&kit_lexicon, &lexicon))?;
@@ -699,7 +714,6 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     let venv = dir.join("venv");
     let venv_python = venv.join(r"Scripts\python.exe");
     let venv_pythonw = venv.join(r"Scripts\pythonw.exe");
-    let kit_python = kit.join(r"python\python.exe");
     let kit_wheels = kit.join("wheels");
     let offline = has_torch_wheel(&kit_wheels) && !o.standard;
     let marker = venv.join(".kafka-ok");
@@ -711,11 +725,19 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         e(sys::remove_tree(&venv))?;
     }
     if o.skip_python && !venv_python.is_file() {
+        let stayed = earlier
+            .iter()
+            .find(|from| Path::new(from).join(r"venv\Scripts\python.exe").is_file());
         return Err(Stopped {
             code: EXIT_FAILED,
-            why: format!(
-                "the Python environment in {install_dir} is gone, and a fast update brings none. Get the full kit, in PowerShell: $env:KAFKA_FULL_KIT = '1'; {ONE_LINER}"
-            ),
+            why: match stayed {
+                Some(from) => format!(
+                    "the Python environment could not move out of {from}: something in it is in use. Restart the PC, then update again"
+                ),
+                None => format!(
+                    "the Python environment in {install_dir} is gone, and a fast update brings none. Get the full kit, in PowerShell: $env:KAFKA_FULL_KIT = '1'; {ONE_LINER}"
+                ),
+            },
         });
     }
     if !o.skip_python {
@@ -729,22 +751,31 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             },
         );
         restart_needed = python::install_vc_runtime(kit);
+        // The kit's Python is whole before it has its name, and the one that is there stays until then. (The next install may
+        // have an earlier folder's environment go on with what is here by that name)
+        let (private, coming) = (dir.join("python"), dir.join(format!("python{}", ours::COPYING)));
+        if python_comes {
+            console::line(&format!("copying the kit's Python to {}", private.display()));
+            e(sys::remove_tree(&coming))?;
+            e(sys::copy_tree_files(&kit.join("python"), &coming))?;
+        }
         close_again(course)?; // a server runs from the Python that goes now
         // Not whole while its Python is replaced and pip works on it: a stop in between must not pass for a finished one at
         // the next update
         let finished = marker.is_file();
         let _ = std::fs::remove_file(&marker);
         let mut py: Option<PathBuf> = o.python.clone().map(PathBuf::from);
-        if py.is_none() && kit_python.is_file() {
-            let private = dir.join("python");
-            console::line(&format!("copying the kit's Python to {}", private.display()));
+        if python_comes {
             if private.exists() && their_python {
                 let why = "it may be another program's, and this kit brings a Python by that name";
                 e(steps::set_aside(&private, &dir, why))?;
             } else if private.exists() {
                 e(sys::remove_tree(&private))?;
             }
-            e(sys::copy_tree_files(&kit.join("python"), &private))?;
+            if sys::patiently(|| std::fs::rename(&coming, &private)).is_err() {
+                e(sys::copy_tree_files(&coming, &private))?; // (an antivirus still looks at something in it)
+                let _ = sys::remove_tree(&coming);
+            }
             py = Some(private.join("python.exe"));
         } else if py.is_none() && *full_kit {
             return Err(
@@ -878,32 +909,37 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         }
     }
     if is_repo {
-        let model_dir = dir.join("models").join(checkpoint.replace('/', "--"));
-        let bundled = kit.join("models").join(checkpoint.replace('/', "--"));
-        if checkpoint_problem(&bundled, &o.speaker).is_none() {
-            if checkpoint_problem(&model_dir, &o.speaker).is_none()
-                && sys::tree_sizes(&model_dir) == sys::tree_sizes(&bundled)
-            {
-                console::line("The voice model is already installed");
-            } else {
-                // A whole model by the kit's name with other weights in it is the player's
-                let rel = format!(r"models\{}", checkpoint.replace('/', "--"));
-                if checkpoint_problem(&model_dir, &o.speaker).is_none() && !ours::kit_content(&dir, &rel) {
-                    let why = "it is not the kit's own, which goes there now";
-                    e(steps::set_aside(&model_dir, &dir, why))?;
-                }
-                console::line(
-                    "Copying the model that came with the kit (4.5 GB, a few minutes; the window may look still)",
-                );
-                e(sys::copy_tree_files(&bundled, &model_dir))?;
-                if let Some(why) = checkpoint_problem(&model_dir, &o.speaker) {
-                    return Err(format!("copying the model to {} failed: {why}", model_dir.display()).into());
-                }
-                // Its size is all a later install compares: after a power cut it would be right with nothing in the file
-                let _ = sys::flush_disk(&model_dir);
-            }
-        } else if checkpoint_problem(&model_dir, &o.speaker).is_none() {
+        if let Some(why) = own_model_in_the_way(&dir, o) {
+            return Err(why.into()); // (it came with an earlier folder)
+        }
+        let rel = model_place(&checkpoint);
+        let (model_dir, bundled) = (ours::under(&dir, &rel), ours::under(kit, &rel));
+        let half = rel.eq_ignore_ascii_case(ours::KIT_MODEL) && ours::half_model(&dir);
+        let whole = !half && checkpoint_problem(&model_dir, &o.speaker).is_none();
+        let comes = checkpoint_problem(&bundled, &o.speaker).is_none(); // (a full kit has it)
+        let installed = whole && (!comes || sys::tree_sizes(&model_dir) == sys::tree_sizes(&bundled));
+        if !installed {
+            steps::say_model_is_read(&dir);
+        }
+        // Weights that no kit brought are the player's, also when something else that a voice needs is missing
+        let own = !installed && ours::own_model(&dir, &rel);
+        let kept = own && steps::stays_behind_a_link(&model_dir);
+        if own && !kept {
+            let why = "it is not the kit's own, which goes there now";
+            e(steps::set_aside(&model_dir, &dir, why))?;
+        }
+        if installed || kept {
             console::line("The voice model is already installed");
+        } else if comes {
+            console::line(
+                "Copying the model that came with the kit (4.5 GB, a few minutes; the window may look still)",
+            );
+            e(sys::copy_tree_files(&bundled, &model_dir))?;
+            if let Some(why) = checkpoint_problem(&model_dir, &o.speaker) {
+                return Err(format!("copying the model to {} failed: {why}", model_dir.display()).into());
+            }
+            // Its size is all a later install compares: after a power cut it would be right with nothing in the file
+            let _ = sys::flush_disk(&model_dir);
         } else {
             console::line(&format!("Downloading {checkpoint} (about 4.5 GB the first time)"));
             let md = model_dir.display().to_string();
@@ -1304,8 +1340,7 @@ fn check_install_dir(install_dir: &str, kit: &str, earlier: &[String]) -> R<()> 
     if let Some(problem) = steps::install_folder_problem(install_dir) {
         return Err(format!("The install folder {install_dir} {problem}"));
     }
-    let facts = steps::folder_facts(install_dir);
-    if let Some(parent) = facts.open_parent {
+    if let Some(parent) = sys::open_parent(install_dir) {
         let better = if steps::in_program_files(install_dir) {
             "someone changed its owner or its permissions"
         } else {
@@ -1393,6 +1428,29 @@ fn check_gpu() -> R<()> {
     Ok(())
 }
 
+/// Where a voice model of Hugging Face's is, by its path in an install folder.
+fn model_place(repo: &str) -> String {
+    format!(r"models\{}", repo.replace('/', "--"))
+}
+
+/// Why the voice model in an install folder stops the install: it is the player's own and lacks something this voice needs, and
+/// it is behind a link, so it cannot be set aside for the kit's.
+fn own_model_in_the_way(dir: &Path, o: &InstallOptions) -> Option<String> {
+    let repo = o.checkpoint.as_deref().unwrap_or(BASE_MODEL);
+    let rel = model_place(repo);
+    let model = ours::under(dir, &rel);
+    let stops = rules::is_repo_id(repo)
+        && checkpoint_problem(&model, &o.speaker).is_some()
+        && !sys::no_link_on_way(&model)
+        && ours::own_model(dir, &rel);
+    stops.then(|| {
+        format!(
+            "the voice model in {} is no whole one for this voice. Move it away, then run the install again",
+            model.display()
+        )
+    })
+}
+
 fn checkpoint_problem(folder: &Path, speaker: &str) -> Option<String> {
     let config = std::fs::read_to_string(folder.join("config.json")).ok();
     let weights = std::fs::read_dir(folder).is_ok_and(|d| {
@@ -1430,22 +1488,6 @@ fn remove_pycache(dir: &Path) {
             }
         }
     }
-}
-
-pub fn file_sha256(path: &Path) -> io::Result<String> {
-    use sha2::{Digest, Sha256};
-    use std::io::Read;
-    let mut f = std::fs::File::open(path)?;
-    let mut h = Sha256::new();
-    let mut buf = vec![0u8; 1 << 20];
-    loop {
-        let n = f.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        h.update(&buf[..n]);
-    }
-    Ok(rules::hex_upper(&h.finalize()))
 }
 
 /// Whether a DLL is loaded by a program (it cannot be opened for writing with no sharing).
@@ -1769,6 +1811,13 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
     let mut dirs: Vec<String> = main.clone().into_iter().collect();
     let earlier = [usual(INSTALL_DIR_NAME), usual(LEGACY_INSTALL_DIR_NAME)];
     let moved_from = steps::moved_from(); // where an update left something
+    for away in main.iter().chain(&moved_from) {
+        if !sys::drive_there(&folder::path_root(away)) {
+            console::warn(&format!(
+                "there is a Koaxia TTS in {away} too, on a drive that is not there now: delete it by hand once the drive is back"
+            ));
+        }
+    }
     for d in earlier.into_iter().chain(moved_from.clone()).filter(there) {
         if !dirs.iter().any(|known| folder::same_dir(known, &d)) {
             dirs.push(d);
@@ -1824,9 +1873,20 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
     fetch::remove_all();
     python::clear_temp();
     let _ = sys::delete_tree(sys::HKLM, SETTINGS_KEY); // (last: closed before this, it can run again)
-    if let Some(d) = left.first() {
-        // Where it is stays known: the next install takes it again
-        let _ = crate::win::settings::write_string(sys::HKLM, SETTINGS_KEY, "InstallDir", d);
+    // (the one-line installer's note of what is installed)
+    if let Some(profile) = steps::profile_dir(&user) {
+        let _ = sys::remove_user_file(&profile.join(r"AppData\Local\KafkaKit\installed.txt"));
+    }
+    // Where something of the kit's is left stays known, but for no whole kit: the next install takes this install's folder
+    // again, and looks into an earlier one
+    for d in left {
+        if Path::new(d).join("kit-version.txt").is_file() {
+            let _ = steps::mark_unfinished(Path::new(d), None);
+        }
+        let _ = match main.as_ref() == Some(d) {
+            true => crate::win::settings::write_string(sys::HKLM, SETTINGS_KEY, "InstallDir", d),
+            false => steps::set_moved_from(d, true),
+        };
     }
     Ok(())
 }
@@ -1910,11 +1970,14 @@ fn remove_install(d: &str, all: bool, whose: Whose) -> bool {
             )
         }
     };
+    if keep.is_none() {
+        steps::say_model_is_read(dir);
+    }
     let whole = keep.is_none() && ours::players_things(dir, &sys::is_link).is_empty() && !folder::is_drive_root(d);
     if !whole {
         console::line(&format!("Removing Koaxia TTS from {d}"));
         let all = steps::remove_kit_parts(dir, keep, Some(pin));
-        let stays = steps::what_stays(dir, but);
+        let stays = steps::what_stays(dir, keep, but);
         if !stays.is_empty() {
             steps::say_left(
                 &format!("{d} stays, because this in it {may_be}. Delete what you no longer need by hand:"),
@@ -1924,7 +1987,7 @@ fn remove_install(d: &str, all: bool, whose: Whose) -> bool {
         return all;
     }
     console::line(&format!("Removing {d}"));
-    match sys::remove_pinned(dir, pin) {
+    match sys::remove_pinned(dir, pin, &ours::LAST) {
         Ok(()) => true,
         Err(why) => {
             console::warn(&format!("{why}. Close what uses it, then delete {d} by hand"));
@@ -1961,4 +2024,43 @@ pub fn set_aside(exe: &Path) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::win::install::sys::tests::junction;
+
+    /// A voice model of the player's that lacks something and is behind a link is asked for before anything changes. One that can
+    /// be set aside stops nothing, nor does a whole one, nor what is left of the kit's.
+    #[test]
+    fn only_a_model_that_can_go_nowhere_stops_the_install() {
+        let root = sys::long_path(&std::env::temp_dir()).join(format!("kafka-own-model-{}", std::process::id()));
+        let _ = sys::remove_tree(&root);
+        let (plain, linked, far) = (root.join("plain"), root.join("linked"), root.join("far"));
+        let write = |models: &Path, file: &str, text: &str| {
+            let to = models.join("Qwen--Qwen3-TTS-12Hz-1.7B-Base").join(file);
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::write(to, text).unwrap();
+        };
+        let whole = r#"{"tts_model_type":"base"}"#;
+        for models in [&plain.join("models"), &far] {
+            write(models, "model.safetensors", "mine");
+            write(models, "config.json", whole);
+        }
+        std::fs::create_dir_all(&linked).unwrap();
+        if junction(&linked.join("models"), &far) {
+            let o = InstallOptions::default();
+            let why = own_model_in_the_way(&linked, &o).expect("it has no speech_tokenizer");
+            assert!(why.contains(&linked.display().to_string()), "{why}");
+            assert_eq!(own_model_in_the_way(&plain, &o), None);
+            write(&far, r"speech_tokenizer\config.json", "{}");
+            assert_eq!(own_model_in_the_way(&linked, &o), None);
+            write(&far, "config.json", "");
+            assert!(own_model_in_the_way(&linked, &o).is_some());
+            write(&far, "model.safetensors", "the kit's");
+            assert_eq!(own_model_in_the_way(&linked, &o), None);
+        }
+        sys::remove_tree(&root).unwrap();
+    }
 }
