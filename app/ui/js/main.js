@@ -61,7 +61,7 @@ function notify(text, tone = 'muted') {
   el.textContent = text;
   el.className = `toast k-meta tone-${tone} is-on`;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('is-on'), 4500);
+  toastTimer = setTimeout(() => el.classList.remove('is-on'), Math.max(4500, 75 * text.length));   // (time to read it)
 }
 
 function tabIndex(id) {
