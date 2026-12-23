@@ -85,6 +85,7 @@ Set-StrictMode -Version 2
 . (Join-Path $PSScriptRoot 'common.ps1')
 
 Assert-Admin
+Protect-InstallerEnvironment
 $Kit = Split-Path $PSScriptRoot -Parent
 # Without -InstallDir: where the kit is installed, or Program Files\Koaxia TTS for a new install and for one in
 # earlier kits' Program Files\KafkaTTS (that folder moves there in step 2)
@@ -105,14 +106,14 @@ $RestartNeeded = $false
 # One installer at a time: a second one would delete files the first is still copying.
 $mutex = New-Object Threading.Mutex($false, 'Global\KafkaTTS-Install')
 try { $owned = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owned = $true }
-if (-not $owned) { throw 'The Kafka installer is already running in another window: let that one finish, and close this one.' }
+if (-not $owned) { Remove-InstallerTemp; throw 'The Kafka installer is already running in another window: let that one finish, and close this one.' }
 # Install.cmd keeps this window open after the end (-NoExit), so the mutex must be let go however the
 # script ends, or a second run after a failure would stop with "already running in another window".
 $finished = $false
 try {
 $versionFile = Join-Path $Kit 'kit-version.txt'
-$kitVersion = if (Test-Path $versionFile) { (Get-Content $versionFile -TotalCount 1).Trim() } else { 'from the repository' }
-$fullKit = Test-Path (Join-Path $Kit 'kit-manifest.txt')
+$kitVersion = if (Test-Path -LiteralPath $versionFile) { (Get-Content -LiteralPath $versionFile -TotalCount 1).Trim() } else { 'from the repository' }
+$fullKit = Test-Path -LiteralPath (Join-Path $Kit 'kit-manifest.txt')
 $interactiveInstall = (Test-InteractiveConsole) -and (-not $Yes)
 
 Show-GlitchBanner 'INTERACTIVE INSTALLER // WOW SPOKEN PLAYERS CHAT TTS' -NoAnimate:$Yes
@@ -150,10 +151,10 @@ $checkInstallDir = {
     }
     $drive = [IO.Path]::GetPathRoot($InstallDir)
     $freeGB = [Math]::Floor((New-Object IO.DriveInfo $drive).AvailableFreeSpace / 1GB)
-    $hasModels = Test-Path (Join-Path $InstallDir 'models')
+    $hasModels = Test-Path -LiteralPath (Join-Path $InstallDir 'models')
     foreach ($earlier in @(Get-EarlierKitFolders $InstallDir)) {
         # An earlier install folder on the same drive moves here with its models (step 2)
-        if ([IO.Path]::GetPathRoot($earlier) -ieq $drive -and (Test-Path (Join-Path $earlier 'models'))) { $hasModels = $true }
+        if ([IO.Path]::GetPathRoot($earlier) -ieq $drive -and (Test-Path -LiteralPath (Join-Path $earlier 'models'))) { $hasModels = $true }
     }
     $needGB = if ($hasModels) { 7 } else { 13 }
     if ($freeGB -lt $needGB) {
@@ -192,12 +193,12 @@ while (Test-WowRunning) {
 # Interactive configuration menu (skipped in -Yes / CI / redirected runs).
 if ($interactiveInstall) {
     $gpuSummary = if ($gpus.Count -gt 0) { $gpus[0] } else { 'NVIDIA GPU (driver check warning)' }
-    $existingInstall = (Test-Path (Join-Path $InstallDir 'server\kafka_server.py')) -or (@(Get-EarlierKitFolders $InstallDir).Count -gt 0)
-    $existingVenv = Test-Path (Join-Path $InstallDir 'venv\Scripts\python.exe')
-    $hasKitOffline = Test-Path (Join-Path $Kit 'wheels\torch-*.whl')
+    $existingInstall = (Test-Path -LiteralPath (Join-Path $InstallDir 'server\kafka_server.py')) -or (@(Get-EarlierKitFolders $InstallDir).Count -gt 0)
+    $existingVenv = Test-Path -LiteralPath (Join-Path $InstallDir 'venv\Scripts\python.exe')
+    $hasKitOffline = Test-KitWheels $Kit
     while ($true) {
         $modeLabel = if ($existingInstall) { 'CLEAN REINSTALL (voice models, name and lexicon kept)' } else { 'FRESH install' }
-        $sourceLabel = if ($hasKitOffline) { 'Offline kit (bundled Python, PyTorch, Qwen3-TTS 1.7B, Piper)' } else { 'Auto-setup (downloads model & runtime automatically if needed; Piper bundled)' }
+        $sourceLabel = if ($hasKitOffline) { 'Offline kit (bundled Python, PyTorch, Qwen3-TTS 1.7B, Piper)' } elseif (Test-SmallKit $Kit) { 'Small update (keeps the voice model and Python that are here)' } else { 'Auto-setup (downloads model & runtime automatically if needed; Piper bundled)' }
         Write-GlitchBox 'KOAXIA TTS // INTERACTIVE SETUP' @(
             "Mode         : $modeLabel"
             "Source       : $sourceLabel"
@@ -253,6 +254,25 @@ if ($interactiveInstall) {
 $moveFrom = @(Get-EarlierKitFolders $InstallDir | Where-Object {
     -not ($Kit -ieq $_ -or $Kit.StartsWith("$_\", 'OrdinalIgnoreCase') -or $_.StartsWith("$Kit\", 'OrdinalIgnoreCase')) })
 foreach ($earlier in $moveFrom) { Write-Host "  earlier install: $earlier (it moves into $InstallDir)" -ForegroundColor Gray }
+# The small update keeps the Python environment that is there, also when it is started by hand: it has none to replace it,
+# and packages from the internet, which nothing here could check, are not run as administrator (a checkout of the repository
+# still gets them that way). When that environment cannot be kept, or others than administrators could change it, the install
+# stops now, while everything is still in place (step 3 looks again where it is then)
+$fullKitHow = "Get the full kit, which makes it again: in PowerShell, run `$env:KAFKA_FULL_KIT = '1' and then the one-line installer."
+$smallKit = Test-SmallKit $Kit
+if ($smallKit) { $SkipPython = $true }
+if ($SkipPython) {
+    $keptVenv = @(@($InstallDir) + $moveFrom | ForEach-Object { Join-Path $_ 'venv' } | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'Scripts\python.exe') }) | Select-Object -First 1
+    $why = ''
+    if ($keptVenv -and (-not (Test-OnlyAdminsChange (Split-Path $keptVenv)) -or -not (Test-TrustedVenv $keptVenv))) {
+        $why = "Programs without administrator rights could change the Python environment in $keptVenv, and the installer runs it as administrator."
+    } elseif ($smallKit -and -not $keptVenv) {
+        $why = 'This is the small update: it has no Python in it, and there is none here to keep.'
+    } elseif ($smallKit -and -not (Test-KeptVenv $keptVenv)) {
+        $why = "The Python environment in $keptVenv is not the one this version needs."
+    }
+    if ($why) { throw "$why Nothing was changed. $fullKitHow" }
+}
 
 # ---- 1. The voice model ----------------------------------------------------------------------
 $BaseModel = 'Qwen/Qwen3-TTS-12Hz-1.7B-Base'
@@ -290,8 +310,8 @@ if ($clone) {
 Write-GlitchStep 2 7 'CLEAN REINSTALL // REMOVING EARLIER KITS, DEPLOYING THE APP, BRIDGE & PIPER'
 $dll = Find-BridgeDll -Kit $Kit
 $dllSum = Join-Path $Kit 'bridge\dist\kafka_sapi.dll.sha256'
-if ($dll -like '*\bridge\dist\kafka_sapi.dll' -and (Test-Path $dllSum)) {
-    $want = (((Get-Content $dllSum -TotalCount 1) -split '\s+')[0]).ToUpper()
+if ($dll -like '*\bridge\dist\kafka_sapi.dll' -and (Test-Path -LiteralPath $dllSum)) {
+    $want = (((Get-Content -LiteralPath $dllSum -TotalCount 1) -split '\s+')[0]).ToUpper()
     if ((Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash -ne $want) {
         throw ("kafka_sapi.dll in the kit has been changed or damaged (antivirus?). Open Windows Security > Protection history, " +
                "restore or allow kafka_sapi.dll if it is listed, or extract the zip again; then run Install Kafka again.")
@@ -324,58 +344,55 @@ foreach ($earlier in $moveFrom) {
         if (Test-Path -LiteralPath $there) { Set-Variable -Name $name -Value $there }
     }
 }
-# A folder of the player's choosing outside Program Files: only administrators may change what runs from it (made
-# with those permissions, or given them)
-$protected = Protect-InstallFolder $InstallDir
-if ($protected -in 'made', 'changed') { Write-Host "  $InstallDir now has Program Files' permissions (administrators change it, users read and run it)" }
-# Anyone could change the venv before: Protect-InstallFolder removed it, and it is made again from the kit's packages
-if ($protected -eq 'changed') { Write-Host '  the Python environment is made again (users could change it before)' }
+# Only administrators may change what runs from the install folder: Remove-EarlierKits saw to it before it removed
+# anything, and this makes sure of it before anything new goes in
+[void](Protect-InstallFolder $InstallDir)
 New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'server') | Out-Null
 # What Voice Studio and the tray show as the installed version (Alpha 0.x.y): this kit's, or none
 if (Test-Path -LiteralPath $versionFile) { Copy-Item -LiteralPath $versionFile (Join-Path $InstallDir 'kit-version.txt') -Force }
 else { Remove-Item -LiteralPath (Join-Path $InstallDir 'kit-version.txt') -Force -ErrorAction SilentlyContinue }
 $dllTarget = Join-Path $InstallDir 'kafka_sapi.dll'
 try {
-    Copy-Item $dll $dllTarget -Force
+    Copy-Item -LiteralPath $dll -Destination $dllTarget -Force
 } catch {
     throw "cannot replace $dllTarget (is WoW, or another program speaking with the voice, still running? close it and run Install Kafka again): $_"
 }
-Copy-Item (Join-Path $Kit 'server\kafka_server.py'), (Join-Path $Kit 'server\requirements.txt'), (Join-Path $Kit 'server\requirements-fast.txt') (Join-Path $InstallDir 'server') -Force
-Copy-Item (Join-Path $Kit 'server\kafkatts') (Join-Path $InstallDir 'server') -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $Kit 'server\kafka_server.py'), (Join-Path $Kit 'server\requirements.txt'), (Join-Path $Kit 'server\requirements-fast.txt') -Destination (Join-Path $InstallDir 'server') -Force
+Copy-Item -LiteralPath (Join-Path $Kit 'server\kafkatts') -Destination (Join-Path $InstallDir 'server') -Recurse -Force
 # Only in what was just copied: server\engines\ is the player's, and one of their engines may hold a link
-Get-ChildItem (Join-Path $InstallDir 'server\kafkatts') -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
+Get-ChildItem -LiteralPath (Join-Path $InstallDir 'server\kafkatts') -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
 $lexicon = Join-Path $InstallDir 'server\lexicon.txt'
 $lexiconDefault = Join-Path $InstallDir 'server\lexicon.default.txt'
 if (Test-Path -LiteralPath $lexicon) {   # (the folder's name may hold [ and ])
     $uneditedLexicon = (Test-Path -LiteralPath $lexiconDefault) -and ((Get-FileHash -LiteralPath $lexicon -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $lexiconDefault -Algorithm SHA256).Hash)
     if ($uneditedLexicon) {
-        Copy-Item (Join-Path $Kit 'server\lexicon.txt') $lexicon -Force
+        Copy-Item -LiteralPath (Join-Path $Kit 'server\lexicon.txt') -Destination $lexicon -Force
         Write-Host "  updated lexicon.txt with new pronunciations"
     } else {
         Write-Host "  keeping your edited lexicon.txt (the kit's is lexicon.default.txt)"
     }
 } else {
-    Copy-Item (Join-Path $Kit 'server\lexicon.txt') $lexicon
+    Copy-Item -LiteralPath (Join-Path $Kit 'server\lexicon.txt') -Destination $lexicon
 }
-Copy-Item (Join-Path $Kit 'server\lexicon.txt') $lexiconDefault -Force
+Copy-Item -LiteralPath (Join-Path $Kit 'server\lexicon.txt') -Destination $lexiconDefault -Force
 # The app (Koaxia TTS.exe): from the kit's app\ folder. A kit without it (one made from the repository
 # without --app) installs the voice and says so.
 $appExe = Install-AppExe -Kit $Kit -InstallDir $InstallDir
-Copy-Item -Path @('common.ps1', 'uninstall.ps1', 'test-voice.ps1', 'simulate-wow.ps1', 'Test Kafka Voice.cmd', 'doctor.ps1',
+Copy-Item -LiteralPath @('common.ps1', 'uninstall.ps1', 'test-voice.ps1', 'simulate-wow.ps1', 'Test Kafka Voice.cmd', 'doctor.ps1',
                   'Kafka Doctor.cmd', 'Uninstall.cmd', 'kafka_tray.py', 'tray-helper.ps1', 'helper-ui.ps1', 'tutorial.html' | ForEach-Object { Join-Path $PSScriptRoot $_ }) `
           -Destination $InstallDir -Force
 $kitAssets = Join-Path $PSScriptRoot 'assets'
 if (Test-Path -LiteralPath $kitAssets) {
     $assetsDst = Join-Path $InstallDir 'assets'
     New-Item -ItemType Directory -Force -Path $assetsDst | Out-Null
-    Copy-Item -Path (Join-Path $kitAssets '*') -Destination $assetsDst -Recurse -Force
+    Get-ChildItem -LiteralPath $kitAssets -Force | Copy-Item -Destination $assetsDst -Recurse -Force
 }
 # Kafka's Piper voice: the server speaks with it while the real voice cannot.
 $piperVoice = Join-Path $InstallDir 'piper\en_US-kafka-medium.onnx'
 $kitPiper = Join-Path $Kit 'piper'
-if (Test-Path (Join-Path $kitPiper 'en_US-kafka-medium.onnx')) {
+if (Test-Path -LiteralPath (Join-Path $kitPiper 'en_US-kafka-medium.onnx')) {
     New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'piper') | Out-Null
-    Copy-Item -Path (Join-Path $kitPiper 'en_US-kafka-medium.onnx*') -Destination (Join-Path $InstallDir 'piper') -Force
+    Get-ChildItem -LiteralPath $kitPiper -Filter 'en_US-kafka-medium.onnx*' -File | Copy-Item -Destination (Join-Path $InstallDir 'piper') -Force
 } elseif (Test-Path -LiteralPath $piperVoice) {
     Write-Host "  keeping existing Piper voice ($piperVoice)"
 } else {
@@ -418,16 +435,23 @@ $venvPythonw = Join-Path $venv 'Scripts\pythonw.exe'
 # already on the PC matters.
 $kitPython = Join-Path $Kit 'python\python.exe'
 $kitWheels = Join-Path $Kit 'wheels'
-$offline = (Test-Path (Join-Path $kitWheels 'torch-*.whl')) -and -not $Standard
+$offline = (Test-KitWheels $Kit) -and -not $Standard
 $marker = Join-Path $venv '.kafka-ok'   # written once every package is in: a venv without it is half made
-if (-not $SkipPython -or -not (Test-Path $venvPython)) {
+if ((Test-Path -LiteralPath $venvPython) -and -not (Test-TrustedVenv $venv)) {
+    if ($SkipPython) { throw "Programs without administrator rights could change the Python environment in $venv, and the installer runs it as administrator. $fullKitHow" }
+    Write-Host '  programs without administrator rights could change the Python environment: making it again'
+    Remove-KitTree $venv
+}
+if ($smallKit -and -not (Test-Path -LiteralPath $venvPython)) { throw "The Python environment of the earlier install could not be kept. $fullKitHow" }
+if (-not $SkipPython -or -not (Test-Path -LiteralPath $venvPython)) {
     Write-GlitchStep 3 7 $(if ($offline) { 'PYTHON & PYTORCH RUNTIME (OFFLINE KIT, NO DOWNLOAD)' } else { 'PYTHON & PYTORCH CUDA 12.8 RUNTIME (~3 GB DOWNLOAD FIRST TIME)' })
     Install-VCRuntime -Kit $Kit
-    if (-not $Python -and (Test-Path $kitPython)) {
+    if (-not $Python -and (Test-Path -LiteralPath $kitPython)) {
         $privatePython = Join-Path $InstallDir 'python'
         Write-Host "  copying the kit's Python to $privatePython"
-        if (Test-Path $privatePython) { Remove-Item -Recurse -Force $privatePython }
-        Copy-Item -Path (Join-Path $Kit 'python') -Destination $privatePython -Recurse -Force
+        Remove-KitTree $privatePython
+        Copy-Item -LiteralPath (Join-Path $Kit 'python') -Destination $privatePython -Recurse -Force
+        Set-AdminOwner $privatePython
         $Python = Join-Path $privatePython 'python.exe'
     } elseif (-not $Python -and $fullKit) {
         throw "the kit's Python (python\python.exe) is missing: extract the zip again and run Install Kafka again"
@@ -439,51 +463,64 @@ if (-not $SkipPython -or -not (Test-Path $venvPython)) {
         $Python = $keptPython
     }
     if (-not $Python) { $Python = Find-Python -AllowInstall:(-not $Yes) }
+    if (-not (Test-TrustedPython $Python)) {
+        throw "Programs without administrator rights could change $Python (or there is no Python there), and the installer runs it as administrator. Use one installed for all users."
+    }
     Write-Host "  python: $Python"
     # A venv left by an earlier install may point at a Python that has gone or changed, or be half
     # made (the window closed part way): start again.
-    if ((Test-Path $venvPython) -and -not (Test-VenvBase -Venv $venv -Python $Python)) {
+    if ((Test-Path -LiteralPath $venvPython) -and -not (Test-VenvBase -Venv $venv -Python $Python)) {
         Write-Host "  the old virtual environment was made with another Python: making it again"
-        Remove-Item -Recurse -Force $venv
-    } elseif ((Test-Path $venvPython) -and -not (Test-Path $marker)) {
+        Remove-KitTree $venv
+    } elseif ((Test-Path -LiteralPath $venvPython) -and -not (Test-Path -LiteralPath $marker)) {
         Write-Host "  an earlier install stopped part way (or was an older version): making the virtual environment again"
-        Remove-Item -Recurse -Force $venv
+        Remove-KitTree $venv
     }
-    if (-not (Test-Path $venvPython)) { & $Python -m venv $venv; Assert-Exit "creating the virtual environment" }
+    # Every Python here runs isolated (common.ps1 Invoke-InstallerPython). Not the ones pip starts itself to build a package
+    # from its source: a kit has every package built, a checkout of the repository gets them from the internet
+    if (-not (Test-Path -LiteralPath $venvPython)) {
+        # pip in a step of its own: venv would start it without -I
+        Invoke-InstallerPython $Python @('-m', 'venv', '--without-pip', $venv); Assert-Exit "creating the virtual environment"
+        Invoke-InstallerPython $venvPython @('-m', 'ensurepip', '--upgrade', '--default-pip'); Assert-Exit "adding pip to the virtual environment"
+    }
     $from = if ($offline) { @('--no-index', '--find-links', $kitWheels) } else { @() }
-    & $venvPython -m pip install --upgrade pip --quiet --disable-pip-version-check @from; Assert-Exit "updating pip"
+    $pip = @('-m', 'pip', 'install')
+    $unpip = @('-m', 'pip', 'uninstall', '-y')
+    Invoke-InstallerPython $venvPython ($pip + @('--upgrade', 'pip', '--quiet') + $from); Assert-Exit "updating pip"
     $lock = Join-Path $kitWheels 'requirements-lock.txt'
-    if ($offline -and (Test-Path $lock)) {
+    if ($offline -and (Test-Path -LiteralPath $lock)) {
         # Every package at the exact version the kit was built and tested with.
         Write-Host "  installing PyTorch and the voice's packages from the kit (5 to 10 minutes; the window may look still)"
-        Invoke-Quiet { & $venvPython -m pip uninstall -y qwen-tts } | Out-Null
-        & $venvPython -m pip install @from --no-cache-dir --disable-pip-version-check -r $lock; Assert-Exit "installing the packages from the kit"
+        Invoke-Quiet { Invoke-InstallerPython $venvPython ($unpip + 'qwen-tts') } | Out-Null
+        Invoke-InstallerPython $venvPython ($pip + $from + @('-r', $lock)); Assert-Exit "installing the packages from the kit"
     } else {
+        $torch = @("torch==$TorchVersion", "torchaudio==$TorchVersion")
         if ($offline) {
             # Pinned, so a newer PyTorch left by an older installer is replaced (2.9.1 matches the kit's 2.9.1+cu128).
-            & $venvPython -m pip install @from "torch==$TorchVersion" "torchaudio==$TorchVersion"; Assert-Exit "installing PyTorch from the kit"
+            Invoke-InstallerPython $venvPython ($pip + $from + $torch); Assert-Exit "installing PyTorch from the kit"
         } else {
-            & $venvPython -m pip install "torch==$TorchVersion" "torchaudio==$TorchVersion" --index-url $TorchIndex; Assert-Exit "installing PyTorch from $TorchIndex (check the internet connection and run Install Kafka again)"
+            Invoke-InstallerPython $venvPython ($pip + $torch + @('--index-url', $TorchIndex)); Assert-Exit "installing PyTorch from $TorchIndex (check the internet connection and run Install Kafka again)"
         }
         # qwen-tts and qwen-tts-hf (which the fast engine needs) both provide the qwen_tts package:
         # one or the other.
         if (-not $Standard) {
-            Invoke-Quiet { & $venvPython -m pip uninstall -y qwen-tts } | Out-Null
-            & $venvPython -m pip install @from -r (Join-Path $InstallDir 'server\requirements-fast.txt'); Assert-Exit "installing faster-qwen3-tts"
+            Invoke-Quiet { Invoke-InstallerPython $venvPython ($unpip + 'qwen-tts') } | Out-Null
+            Invoke-InstallerPython $venvPython ($pip + $from + @('-r', (Join-Path $InstallDir 'server\requirements-fast.txt'))); Assert-Exit "installing faster-qwen3-tts"
         } else {
-            Invoke-Quiet { & $venvPython -m pip uninstall -y faster-qwen3-tts qwen-tts-hf } | Out-Null
-            & $venvPython -m pip install -r (Join-Path $InstallDir 'server\requirements.txt'); Assert-Exit "installing qwen-tts"
+            Invoke-Quiet { Invoke-InstallerPython $venvPython ($unpip + @('faster-qwen3-tts', 'qwen-tts-hf')) } | Out-Null
+            Invoke-InstallerPython $venvPython ($pip + @('-r', (Join-Path $InstallDir 'server\requirements.txt'))); Assert-Exit "installing qwen-tts"
         }
         # The Piper fallback voice and the tray icon.
-        & $venvPython -m pip install @from 'piper-tts==1.9.0' 'pystray==0.19.5'; Assert-Exit "installing piper-tts and pystray"
+        Invoke-InstallerPython $venvPython ($pip + $from + @('piper-tts==1.9.0', 'pystray==0.19.5')); Assert-Exit "installing piper-tts and pystray"
     }
+    Set-AdminOwner $venv
     Set-Content -LiteralPath $marker -Value "installed $(Get-Date -Format s), kit $kitVersion"
 }
 # PyTorch must load and run on the card: an import error is shown as it is, not as "no GPU".
 $probe = "import torch; ok = torch.cuda.is_available() and float((torch.ones(8, device='cuda') * 2).sum()) == 16.0; " +
          "print(torch.__version__, '|', torch.cuda.get_device_name(0) if ok else 'none')"
 $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-$probeOut = @(& $venvPython -c $probe 2>&1 | ForEach-Object { "$_" })
+$probeOut = @(Invoke-InstallerPython $venvPython @('-c', $probe) 2>&1 | ForEach-Object { "$_" })
 $probeCode = $LASTEXITCODE
 $ErrorActionPreference = $saved
 if ($probeCode -ne 0) {
@@ -513,7 +550,7 @@ if ($isRepoId) {
         } else {
             Write-Step "Copying the model that came with the kit (4.5 GB, a few minutes; the window may look still)"
             New-Item -ItemType Directory -Force -Path $modelDir | Out-Null
-            Copy-Item -Path (Join-Path $bundled '*') -Destination $modelDir -Recurse -Force
+            Get-ChildItem -LiteralPath $bundled -Force | Copy-Item -Destination $modelDir -Recurse -Force
             $why = Test-Checkpoint -Folder $modelDir -Speaker $Speaker
             if ($why) { throw "copying the model to $modelDir failed: $why" }
         }
@@ -521,7 +558,7 @@ if ($isRepoId) {
         Write-Step "The voice model is already installed"
     } else {
         Write-Step "Downloading $Checkpoint (about 4.5 GB the first time)"
-        & $venvPython -c "import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2])" $Checkpoint $modelDir
+        Invoke-InstallerPython $venvPython @('-c', 'import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2])', $Checkpoint, $modelDir)
         Assert-Exit "downloading $Checkpoint"
     }
     $Checkpoint = $modelDir
@@ -718,7 +755,9 @@ if (-not $appExe) {
         $profileDir = Get-UserProfileDir $User
         $appLog = if ($profileDir) { Join-Path $profileDir 'AppData\Local\KafkaTTS\app.log' } else { Join-Path (Get-LogDir) 'app.log' }
         Write-Warning "Koaxia TTS did not start in the tray (the voice works without it). $appLog says:"
-        Get-Content -LiteralPath $appLog -Tail 8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "    $_" }
+        $from = [long]-4096
+        $tail = Read-UserFile $appLog ([ref]$from) 4096
+        if ($tail) { [Text.Encoding]::UTF8.GetString($tail) -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 8 | ForEach-Object { Write-Host "    $($_ -replace '[\x00-\x1F\x7F]', ' ')" } }
     }
     Write-Host "  Koaxia TTS: $trayState"
 }
@@ -726,8 +765,7 @@ if (-not $appExe) {
 # ---- 7. Prove it: start the server, wait, and speak through the real voice ---------------------------------
 Write-GlitchStep 7 7 'LIVE VOICE TEST // WARMING MODEL & SPEAKING PERSONAL STATUS LINE'
 Write-Host "  The server loads Kafka's model (1 to 8 minutes the first time), then she speaks (turn your speakers up)." -ForegroundColor Cyan
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $InstallDir 'test-voice.ps1') -StartServer -WaitSeconds 600 -Voice $VoiceName -PlayerName $PlayerName
-$tested = $LASTEXITCODE
+$tested = Invoke-VoiceTest -InstallDir $InstallDir -VoiceName $VoiceName -User $User -Port $Port   # as the player, never as administrator
 try { $speed = [double](Invoke-RestMethod -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 3).speed } catch { $speed = 0 }
 if ($tested -eq 0 -and $speed -gt 0 -and $speed -lt 1.3) {
     Write-Warning ("the graphics card makes speech at only $([Math]::Round($speed, 2))x real time: lines may stutter or start late in game. " +
@@ -746,10 +784,13 @@ Write-GlitchBox 'KOAXIA TTS // INSTALLATION COMPLETE' @(
 if ($RestartNeeded) { Write-Host "  Restart the PC once to finish installing the Visual C++ runtime." -ForegroundColor Yellow }
 Write-Host "  Checked: the voice engine is signed (Valid) and trusted, '$VoiceName' is registered where WoW looks, and Windows lists it." -ForegroundColor Green
 Write-Host "  Koaxia TTS: $trayState"
-switch ($tested) {
-    0 { Write-Host "  Test: KAFKA spoke the test line through the real Windows voice. Everything works." -ForegroundColor Green }
-    2 { Write-Host "  Test: her Piper backup voice spoke; her real voice was not ready within 10 minutes (see the report above)." -ForegroundColor Yellow }
-    default { Write-Host "  Test: Kafka did not speak the test line (see RESULT above): do what it says." -ForegroundColor Red }
+$serverSays = Get-ServerSays $Port
+switch ("$tested") {
+    '0' { Write-Host "  Test: KAFKA spoke the test line through the real Windows voice. Everything works." -ForegroundColor Green }
+    '2' { Write-Host "  Test: her Piper backup voice spoke; her real voice was not ready within 10 minutes (the TTS server: $serverSays). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Yellow }
+    '3' { Write-Host "  Test: the Windows backup voice spoke, not Kafka: $(if ($serverSays) { "the TTS server had no voice ready in time ($serverSays)" } else { 'the TTS server is not running' }). 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Red }
+    '' { Write-Host "  Test: the voice test did not run as $User. Double-click 'Test Kafka Voice' on the desktop to hear her." -ForegroundColor Yellow }
+    default { Write-Host "  Test: Kafka did not speak the test line. 'Kafka Doctor' on the desktop finds out why." -ForegroundColor Red }
 }
 Write-Host ''
 Write-Host "  In WoW: start the game AFTER this install (it reads the voice list when it starts), type /sp and pick '$VoiceName'."
@@ -783,9 +824,9 @@ if ($interactiveInstall) {
         } elseif ($next -eq '2') {
             Start-VoiceStudio $InstallDir
         } elseif ($next -eq '3') {
-            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $InstallDir 'test-voice.ps1') -Interactive -Voice $VoiceName
+            [void](Start-KitWindow $User $InstallDir 'test-voice.ps1' $VoiceName '-Interactive')   # in a window of the player's
         } elseif ($next -eq '4') {
-            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $InstallDir 'simulate-wow.ps1') -Voice $VoiceName
+            [void](Start-KitWindow $User $InstallDir 'simulate-wow.ps1' $VoiceName -StaysOpen)
         }
     }
 }
@@ -794,6 +835,7 @@ if ($interactiveInstall) {
     # run): the red text says what to do, and running Install Kafka again finishes it.
     if ($owned) { try { $mutex.ReleaseMutex() } catch { } }
     $mutex.Dispose()
+    Remove-InstallerTemp
     $title = if ($finished) { 'Koaxia TTS by TJX - finished, you can close this window' } else { 'Koaxia TTS by TJX - stopped (read the red text), you can close this window' }
     try { $Host.UI.RawUI.WindowTitle = $title } catch { }
 }

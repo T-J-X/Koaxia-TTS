@@ -192,6 +192,10 @@ try {
         # The Rust installer also refuses a custom folder under one a user who is not an administrator could rename
         # (a deferred item of PR #57): the test's own root is made admin-only, as a drive's own folder would be.
         Set-Acl -LiteralPath $root -AclObject (New-AdminOnlyAcl)
+    } else {
+        # As kits since 0.13.0 leave a folder of the player's choosing, and Program Files is: the clean reinstall locks one that
+        # is not before it removes anything (elevated_checks.ps1), and refuses one with links in it
+        [void][IO.Directory]::CreateDirectory($dir, (New-AdminOnlyAcl))
     }
     New-Item -ItemType Directory -Force -Path $dir, $kit, (Split-Path $oldApp), $data | Out-Null
     New-Venv 'kit-v0.12.2 (fe8886b)'
@@ -540,7 +544,7 @@ try {
     # A folder of the user's choosing gets Program Files' permissions; Program Files itself is left as it is
     $chosen = Join-Path $root 'custom-install'
     Write-Stub (Join-Path $chosen 'kit-version.txt') 'kit-v0.12.2'
-    Write-Stub (Join-Path $chosen 'old\file.txt') 'from before'
+    Write-Stub (Join-Path $chosen 'models\old\file.txt') 'from before'
     # A junction already in it (planted while anyone could write it): icacls changes the link, never what it points at
     $kept = Join-Path $root 'kept-acl'
     Write-Stub (Join-Path $kept 'inside.txt') 'keeps its permissions'
@@ -565,10 +569,12 @@ try {
         Write-Stub (Join-Path $chosen 'server\argparse.py') 'planted'
         Write-Stub (Join-Path $chosen 'server\lexicon.txt') 'Arthas AR-thus'
         Write-Stub (Join-Path $chosen 'version.dll') 'planted'
+        Write-Stub (Join-Path $chosen 'doctor.ps1') "an earlier kit's"
+        $lockSaid = New-Object Collections.Generic.List[string]
         foreach ($stuck in (Join-Path $chosen 'venv\pyvenv.cfg'), (Join-Path $openEngine 'engine.json')) {
             $inUse = [IO.File]::Open($stuck, 'Open', 'Read', 'Read')
             $threw = ''
-            try { [void](Protect-InstallFolder $chosen) } catch { $threw = "$_" } finally { $inUse.Dispose() }
+            try { Protect-InstallFolder $chosen 3>&1 | ForEach-Object { $lockSaid.Add("$_") } } catch { $threw = "$_" } finally { $inUse.Dispose() }
             Check "Protect-InstallFolder: stops when $(Split-Path $stuck -Leaf) is in use, the folder locked and the voice engine whole" (
                 $threw -and (Test-AdminOnlyAcl $chosen) -and (Get-TreeText $openEngine) -eq $openBefore) $threw
         }
@@ -580,7 +586,7 @@ try {
     $unsafe = @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545')
     # Only the bits that change something (Modify and FullControl include the read bits users keep)
     $writes = [Security.AccessControl.FileSystemRights]'CreateFiles, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes, Delete, ChangePermissions, TakeOwnership'
-    $lockedPaths = @($chosen, (Join-Path $chosen 'old\file.txt'))
+    $lockedPaths = @($chosen, (Join-Path $chosen 'models\old\file.txt'))
     if ($keepsEngines) {
         $engineOff = Join-Path $openEngine 'engine.json.off'
         $offWanted = @(($openBefore -replace '\\engine\.json ', '\engine.json.off ') -split "`n" | Sort-Object) -join "`n"
@@ -588,6 +594,12 @@ try {
         Check 'the end of the install says it is off' ((Get-AddedEnginesNote $chosen) -like 'kept but turned off: mine *') (Get-AddedEnginesNote $chosen)
         Check 'Protect-InstallFolder: code left there is gone, the lexicon stays' (-not (Test-Path -LiteralPath (Join-Path $chosen 'server\argparse.py')) -and
             -not (Test-Path -LiteralPath (Join-Path $chosen 'version.dll')) -and (Test-Path -LiteralPath (Join-Path $chosen 'server\lexicon.txt')))
+        if ($Engine -eq 'ps') {
+            $named = @($lockSaid | Where-Object { $_ -like "removed code that is not the kit's*" })
+            Check "Protect-InstallFolder: names the code it removed that is not the kit's, and only that" ($named.Count -eq 1 -and
+                $named[0].Contains((Join-Path $chosen 'version.dll')) -and $named[0].Contains((Join-Path $chosen 'server\argparse.py')) -and
+                -not $named[0].Contains('doctor.ps1')) ($lockSaid -join '; ')
+        }
         $lockedPaths += @($engineOff, (Join-Path $openEngine 'backend.py'))
     }
     $open = @(foreach ($p in $lockedPaths) {
@@ -596,7 +608,7 @@ try {
             ($unsafe -contains $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value) } |
             ForEach-Object { "$p $($_.IdentityReference) $($_.FileSystemRights)" } })
     Check 'Protect-InstallFolder: users can no longer write the folder or what is in it' ($changed -eq 'changed' -and $open.Count -eq 0) "[$changed] $($open -join '; ')"
-    $fileOwner = (Get-Acl -LiteralPath (Join-Path $chosen 'old\file.txt')).GetOwner([Security.Principal.SecurityIdentifier]).Value
+    $fileOwner = (Get-Acl -LiteralPath (Join-Path $chosen 'models\old\file.txt')).GetOwner([Security.Principal.SecurityIdentifier]).Value
     Check 'Protect-InstallFolder: what was in it is owned by administrators' ($fileOwner -eq 'S-1-5-32-544') "owner $fileOwner"
     if ($keepsEngines) { [IO.File]::Move($engineOff, (Join-Path $openEngine 'engine.json')) }   # the player looked, and turned it on again
     Check 'Protect-InstallFolder: the folder keeps them, and a second run sees it' ((Test-AdminOnlyAcl $chosen) -and (Protect-InstallFolder $chosen) -eq 'already')
