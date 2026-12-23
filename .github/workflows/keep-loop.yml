@@ -1,0 +1,51 @@
+# Temporary, on a branch of its own: what the installer looks for on the disk and in the registry, traced
+name: keep loop
+on:
+  push:
+    branches: [claude/p2-keep-loop]
+concurrency:
+  group: keep-loop
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  trace:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: the kit's Python, first in PATH
+        shell: powershell
+        run: |
+          $own = (Get-Command python).Source
+          "OWNPY=$own" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          & $own -m pip install --quiet procmon-parser
+          & $own -c "import sys, urllib.request, hashlib; sys.path.insert(0, 'tools'); import kit; d = urllib.request.urlopen(kit.PYTHON_URL).read(); assert hashlib.sha256(d).hexdigest() == kit.PYTHON_SHA256; open(r'D:\kitpy.tar.gz', 'wb').write(d)"
+          New-Item -ItemType Directory D:\kitpy | Out-Null
+          & "$env:SystemRoot\System32\tar.exe" -xzf D:\kitpy.tar.gz -C D:\kitpy
+          'D:\kitpy\python' | Out-File $env:GITHUB_PATH -Append -Encoding utf8
+          & D:\kitpy\python\python.exe -I -c "import sys, ssl; print(sys.version); print(ssl.OPENSSL_VERSION); print(ssl.get_default_verify_paths())"
+      - name: trace
+        shell: powershell
+        run: |
+          (Get-Command python).Source
+          Invoke-WebRequest https://download.sysinternals.com/files/ProcessMonitor.zip -OutFile D:\pm.zip -UseBasicParsing
+          Expand-Archive D:\pm.zip D:\pm
+          $pm = 'D:\pm\Procmon64.exe'
+          "$((Get-AuthenticodeSignature $pm).Status) $((Get-AuthenticodeSignature $pm).SignerCertificate.Subject)"
+          Start-Process $pm -ArgumentList '/AcceptEula', '/Quiet', '/Minimized', '/BackingFile', 'D:\trace.pml'
+          Start-Sleep -Seconds 8
+          Start-Process $pm -ArgumentList '/WaitForIdle' -Wait
+          powershell -NoProfile -ExecutionPolicy Bypass -File install\tests\whole_install_checks.ps1 > D:\whole.log 2>&1
+          "whole install checks: exit $LASTEXITCODE"
+          Get-Content D:\whole.log | Select-String '^(ok|FAIL)|whole-install' | ForEach-Object { "$_" }
+          Start-Process $pm -ArgumentList '/Terminate', '/Quiet' -Wait
+          Get-ChildItem D:\*.pml | Format-Table Name, Length | Out-String
+      - name: what it looked for
+        shell: powershell
+        run: |
+          foreach ($f in Get-ChildItem D:\trace*.pml) { "==== $($f.Name)"; & $env:OWNPY loop\trace.py $f.FullName }
