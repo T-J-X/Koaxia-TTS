@@ -9,10 +9,14 @@ use std::path::Path;
 use serde::Serialize;
 
 use super::progress::{Follower, Reading, State, Step};
-use crate::install::options::{EXIT_BUSY, EXIT_CANCELLED, EXIT_FAILED, EXIT_FULL_KIT, EXIT_OK};
+use crate::install::options::{EXIT_BUSY, EXIT_CANCELLED, EXIT_FAILED, EXIT_FULL_KIT, EXIT_NO_FOLDER, EXIT_OK};
 
 /// An installer that somebody else started has this long to say something.
 const FIRST_WORD_MS: u64 = 60_000;
+
+const UNCHANGED: &str = "Nothing was changed.";
+/// In its place when an earlier try in this window stopped half way.
+const UNFINISHED: &str = "The earlier try stopped half way: press Try again to finish it.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -76,6 +80,10 @@ pub struct Session {
     follower: Follower,
     began_ms: u64,
     cancelling: bool,
+    /// Its cancel event is not this window's to set.
+    deaf: bool,
+    /// An earlier try changed this PC and did not finish.
+    unfinished: bool,
 }
 
 impl Session {
@@ -86,6 +94,17 @@ impl Session {
             follower: Follower::new(run),
             began_ms: now_ms,
             cancelling: false,
+            deaf: false,
+            unfinished: false,
+        }
+    }
+
+    /// Try again, after `earlier`.
+    pub fn again(run: &str, now_ms: u64, earlier: &Session) -> Session {
+        let changed = earlier.follower.last().is_some_and(|r| r.changed);
+        Session {
+            unfinished: earlier.unfinished || changed,
+            ..Session::asking(run, now_ms)
         }
     }
 
@@ -138,9 +157,14 @@ impl Session {
         self.cancelling = true;
     }
 
+    /// The installer cannot be told: Windows does not let this window.
+    pub fn cannot_cancel(&mut self) {
+        self.deaf = true;
+    }
+
     /// The installer is still to be told (its event is there once it has said its first word).
     pub fn wants_cancel(&self) -> bool {
-        self.cancelling && !self.is_over()
+        self.cancelling && !self.deaf && !self.is_over()
     }
 
     /// Nothing more comes of it.
@@ -154,7 +178,7 @@ impl Session {
 
     /// How it ended, for whoever started the window (get-kafka.ps1 reads the same codes from the installer).
     pub fn exit_code(&self) -> i32 {
-        match (self.ended(), &self.phase) {
+        let code = match (self.ended(), &self.phase) {
             (Some(end), _) => match end.state {
                 State::Done => EXIT_OK,
                 State::Cancelled => EXIT_CANCELLED,
@@ -164,10 +188,40 @@ impl Session {
             (None, Phase::Declined) => EXIT_CANCELLED,
             (None, Phase::Gone(Some(code))) => *code,
             _ => EXIT_FAILED,
+        };
+        // (cancelled is for a PC that is as it was)
+        if code == EXIT_CANCELLED && self.unfinished {
+            EXIT_FAILED
+        } else {
+            code
         }
     }
 
     pub fn view(&mut self, now_ms: u64) -> View {
+        let mut view = self.this_try(now_ms);
+        if self.unfinished {
+            if view.more == UNCHANGED {
+                view.more = UNFINISHED;
+            }
+            if view.line == UNCHANGED {
+                view.line = UNFINISHED.into();
+            }
+            if view.screen == Screen::Declined {
+                view.line = format!("Windows did not give permission. {UNFINISHED}");
+            }
+        }
+        view
+    }
+
+    /// The view, as if there had been no earlier try.
+    fn this_try(&mut self, now_ms: u64) -> View {
+        let cancelling = self.cancelling;
+        // (`heard`: the installer would hear it)
+        let cancel_words = |heard: bool| match (cancelling, heard) {
+            (true, true) => "Cancelling...",
+            (true, false) => "Setup cannot cancel this install. It goes on.",
+            (false, _) => "",
+        };
         let percent = self.follower.percent(now_ms);
         let last = self.follower.last();
         let bar = last.map(|r| bar(r, percent, now_ms));
@@ -193,7 +247,7 @@ impl Session {
                 ..match r.state {
                     State::Game => View {
                         more: "The install goes on by itself when the game has closed.",
-                        can_cancel: r.can_cancel() && !self.cancelling,
+                        can_cancel: r.can_cancel() && !self.deaf && !self.cancelling,
                         ..plain(
                             Screen::Game,
                             "World of Warcraft is running",
@@ -201,9 +255,9 @@ impl Session {
                         )
                     },
                     State::Working => View {
-                        can_cancel: r.can_cancel() && !self.cancelling,
-                        more: if self.cancelling && r.can_cancel() {
-                            "Cancelling..."
+                        can_cancel: r.can_cancel() && !self.deaf && !self.cancelling,
+                        more: if !r.changed && self.cancelling {
+                            cancel_words(r.can_cancel() && !self.deaf)
                         } else if r.step == Step::Test {
                             "This takes 1 to 8 minutes the first time. Then she speaks: turn your speakers up."
                         } else {
@@ -217,7 +271,7 @@ impl Session {
                         more: if r.changed {
                             "Try again carries on with the same choices."
                         } else {
-                            "Nothing was changed."
+                            UNCHANGED
                         },
                         can_retry: true,
                         ..plain(
@@ -250,7 +304,7 @@ impl Session {
                 )
             },
             Phase::NotStarted(why) => View {
-                more: "Nothing was changed.",
+                more: UNCHANGED,
                 can_retry: true,
                 ..plain(Screen::Stopped, "The installer could not start", why)
             },
@@ -263,7 +317,7 @@ impl Session {
                     seconds: None,
                 }),
                 can_cancel: !self.cancelling,
-                more: if self.cancelling { "Cancelling..." } else { "" },
+                more: cancel_words(!self.deaf),
                 ..plain(Screen::Installing, "Installing Koaxia TTS", "")
             },
             Phase::Gone(Some(EXIT_OK)) => done(&plain),
@@ -271,12 +325,22 @@ impl Session {
             Phase::Gone(Some(EXIT_FULL_KIT)) => full_kit(&plain),
             // Another installer holds the PC: this one did not begin
             Phase::Gone(Some(EXIT_BUSY)) => View {
-                more: "Nothing was changed.",
+                more: UNCHANGED,
                 can_retry: true,
                 ..plain(
                     Screen::Stopped,
                     "Another install is running",
                     "Let that one finish, then press Try again.",
+                )
+            },
+            // Before its first word, which had nowhere to go
+            Phase::Gone(Some(EXIT_NO_FOLDER)) => View {
+                more: UNCHANGED,
+                can_retry: true,
+                ..plain(
+                    Screen::Stopped,
+                    "The installer has no safe folder",
+                    r"Restart the PC, delete the folder KafkaTTS in C:\ProgramData, then press Try again.",
                 )
             },
             // Nobody told how it ended: an installer this window did not start, whose last word never came
@@ -327,14 +391,14 @@ fn done(plain: Plain<'_>) -> View {
 fn cancelled(plain: Plain<'_>) -> View {
     View {
         can_retry: true,
-        ..plain(Screen::Cancelled, "Install cancelled", "Nothing was changed.")
+        ..plain(Screen::Cancelled, "Install cancelled", UNCHANGED)
     }
 }
 
 /// Trying again would end the same way: whoever got this kit gets the full one.
 fn full_kit(plain: Plain<'_>) -> View {
     View {
-        more: "Nothing was changed.",
+        more: UNCHANGED,
         ..plain(
             Screen::Stopped,
             "This PC needs the full download",
@@ -430,9 +494,62 @@ mod tests {
         assert!(!s.view(T0).can_cancel);
         // Pressed before its first word: the window does not promise what will not happen
         s.cancel();
-        assert_eq!(s.view(T0).more, "");
+        assert_eq!(s.view(T0).more, "Setup cannot cancel this install. It goes on.");
         r.game(true, T0);
         assert!(!after(&r, "deaf-game").view(T0).can_cancel);
+    }
+
+    #[test]
+    fn a_window_that_may_not_cancel_says_so_and_stops_asking() {
+        let mut s = after(&Report::new(RUN, false, T0), "denied");
+        s.cancel();
+        assert!(s.wants_cancel());
+        s.cannot_cancel();
+        assert!(!s.wants_cancel());
+        let v = s.view(T0);
+        assert_eq!(
+            (v.can_cancel, v.more),
+            (false, "Setup cannot cancel this install. It goes on.")
+        );
+    }
+
+    #[test]
+    fn a_try_after_one_that_stopped_half_way_never_says_that_nothing_was_changed() {
+        let mut r = Report::new(RUN, false, T0);
+        r.changes();
+        r.step(Step::Python, T0);
+        r.stopped("no internet", false);
+        let half = after(&r, "half");
+        let nothing = |v: &View| format!("{} {}", v.line, v.more).to_lowercase().contains("nothing was");
+        // No at Windows' question, twice
+        let mut no = Session::again("def67890", T0, &half);
+        no.answered(Ok(false));
+        let mut no = Session::again("ghi67890", T0, &no);
+        no.answered(Ok(false));
+        let v = no.view(T0);
+        assert!(
+            v.screen == Screen::Declined && v.line.contains("half way") && !nothing(&v),
+            "{v:?}"
+        );
+        assert_eq!(no.exit_code(), EXIT_FAILED);
+        // Cancelled, another installer, Windows cannot start it
+        for code in [EXIT_CANCELLED, EXIT_BUSY, EXIT_NO_FOLDER] {
+            let mut s = Session::again(RUN, T0, &half);
+            s.answered(Ok(true));
+            s.gone(Some(code));
+            let v = s.view(T0);
+            assert!(v.can_retry && !nothing(&v), "{v:?}");
+            assert_ne!(s.exit_code(), EXIT_CANCELLED);
+        }
+        let mut s = Session::again(RUN, T0, &half);
+        s.answered(Err("Windows says why".into()));
+        assert!(!nothing(&s.view(T0)));
+        // One that stopped before it changed anything leaves nothing to finish
+        let mut r = Report::new(RUN, false, T0);
+        r.stopped("the disk is full", false);
+        let mut s = Session::again(RUN, T0, &after(&r, "early-stop"));
+        s.answered(Ok(false));
+        assert!(nothing(&s.view(T0)) && s.exit_code() == EXIT_CANCELLED);
     }
 
     #[test]

@@ -16,7 +16,8 @@ use super::{com, fetch, procs, python, sign, sys, watched};
 use crate::install::folder;
 use crate::install::names::*;
 use crate::install::options::{
-    CHECK_SAYS, EXIT_BUSY, EXIT_CANCELLED, EXIT_FAILED, EXIT_FULL_KIT, EXIT_OK, InstallOptions, UninstallOptions,
+    CHECK_SAYS, EXIT_BUSY, EXIT_CANCELLED, EXIT_FAILED, EXIT_FULL_KIT, EXIT_NO_FOLDER, EXIT_OK, InstallOptions,
+    UninstallOptions,
 };
 use crate::install::ours;
 use crate::install::rules::{self, Lexicon, ServerSpec, VoiceSpec};
@@ -113,7 +114,8 @@ impl Course {
 }
 
 /// `--install`: the whole install. Returns the exit code (0 done, 1 failed, 3 cancelled before anything changed, 5 the
-/// full kit is needed: nothing changed).
+/// full kit is needed: nothing changed). With a window also 4, another installer runs, and 6, no safe folder to say in
+/// where it is: nothing changed.
 pub fn install(o: &InstallOptions) -> i32 {
     procs::may_end_any_program();
     sys::files_belong_to_administrators();
@@ -128,11 +130,14 @@ pub fn install(o: &InstallOptions) -> i32 {
     let result = match InstallMutex::take() {
         Ok(_mutex) => {
             console::start_log();
-            let result = match &o.window {
-                Some(run) => watched::begin(run, o.skip_python).map_err(|e| Stopped::from(e.to_string())),
-                None => Ok(()),
+            // Without it nobody would hear why it stops: this code says it
+            if let Some(run) = &o.window
+                && let Err(e) = watched::begin(run, o.skip_python)
+            {
+                console::to_log(&e.to_string());
+                return EXIT_NO_FOLDER;
             }
-            .and_then(|()| install_inner(o, &mut course));
+            let result = install_inner(o, &mut course);
             if result.is_err() {
                 put_back(o, &mut course);
             }

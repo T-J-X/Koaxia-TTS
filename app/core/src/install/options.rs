@@ -21,11 +21,12 @@ pub const STEP_ARG: &str = "--install-step";
 pub const EXIT_OK: i32 = 0;
 pub const EXIT_FAILED: i32 = 1;
 pub const EXIT_CANCELLED: i32 = 3;
-/// The updater: another one is downloading on this PC.
+/// The updater: another one is downloading on this PC. The installer with a window: another one is installing.
 pub const EXIT_BUSY: i32 = 4;
 /// A fast update cannot keep this PC's Python environment: nothing was changed, and the full kit installs.
 pub const EXIT_FULL_KIT: i32 = 5;
-/// The updater: its folder cannot be made one that only administrators can change (then it has nowhere to say so).
+/// The updater, and the installer with a window: its folder cannot be made one that only administrators can change (then
+/// it has nowhere to say so).
 pub const EXIT_NO_FOLDER: i32 = 6;
 /// The voice test spoke with the Piper backup (the real voice was not ready in time): installed, with a note.
 pub const EXIT_PIPER_ONLY: i32 = 0;

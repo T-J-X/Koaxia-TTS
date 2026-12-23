@@ -47,6 +47,7 @@ $requests = Join-Path $root 'requests.log'
 $data = Join-Path $env:ProgramData 'KafkaTTS'
 $log = Join-Path $data 'install-live.log'
 $logs = Join-Path $env:LOCALAPPDATA 'KafkaTTS'
+$appLog = Join-Path $logs 'app.log'
 $exeName = 'Koaxia TTS.exe'
 $appExe = Join-Path $home1 $exeName
 $port = 41729
@@ -276,6 +277,7 @@ try {
     $where = Get-Content -LiteralPath (Join-Path $data 'install-progress.json') -Raw | ConvertFrom-Json
     Check 'the window was told how it ended' ($where.state -eq 'done' -and $where.step -eq 7 -and $where.fast) ($where | ConvertTo-Json -Compress)
     Check 'the window closed by itself' (Wait-Until { @(Get-Exe '--setup --kit').Count -eq 0 } 60) (Format-Processes (Get-Exe '--setup --kit'))
+    Check 'and it had seen the end' ("$(Get-Content -LiteralPath $appLog -Tail 40 -ErrorAction SilentlyContinue)" -match 'the install is over: Done \(0\)') "$(Get-Content -LiteralPath $appLog -Tail 5 -ErrorAction SilentlyContinue)"
     Check 'the app that asked was closed, and one runs again' (Wait-Until { @(Get-App).Count -eq 1 -and @(Get-App)[0].ProcessId -ne $first } 60) (Format-Processes (Get-App))
     Test-Running 'after the app''s update' $since
     Test-Line 'after the app''s update'

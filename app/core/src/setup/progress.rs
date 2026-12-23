@@ -86,19 +86,6 @@ impl Step {
         Step::ALL.get(usize::try_from(n.checked_sub(1)?).ok()?).copied()
     }
 
-    /// The word under its marker.
-    pub fn marker(self) -> &'static str {
-        match self {
-            Step::Check => "Check",
-            Step::Files => "Files",
-            Step::Python => "Python",
-            Step::Server => "Server",
-            Step::Voice => "Voice",
-            Step::App => "App",
-            Step::Test => "Test",
-        }
-    }
-
     /// The words on the bar. `fast`: a fast update keeps the Python environment that is there.
     pub fn doing(self, fast: bool) -> &'static str {
         match self {
@@ -135,13 +122,12 @@ impl Step {
         Step::ALL[..self as usize].iter().map(|s| s.weight(fast).share).sum()
     }
 
-    /// How far the bar is `seconds` into the step, `within` (0 to 1) of whose work is known to be done. Most of a step says
-    /// nothing while it runs, so the bar goes by the time the step takes on other PCs: slower and slower, and never to
+    /// How far the bar is `seconds` into the step. Most of a step says nothing while it runs, so the bar goes by the time the step takes on other PCs: slower and slower, and never to
     /// the step's end, which only the next step reaches.
-    fn percent(self, fast: bool, within: f64, seconds: f64) -> f64 {
+    fn percent(self, fast: bool, seconds: f64) -> f64 {
         let weight = self.weight(fast);
         let by_time = 0.95 * (1.0 - (-1.6 * seconds.max(0.0) / weight.seconds).exp());
-        self.begins(fast) + weight.share * by_time.max(within.clamp(0.0, 1.0))
+        self.begins(fast) + weight.share * by_time
     }
 }
 
@@ -250,8 +236,6 @@ pub struct Report {
     step: Step,
     /// When the step began.
     since_ms: u64,
-    /// The part of the step that is known to be done, 0 to 1.
-    within: f64,
     /// Something on the PC has changed: cancel comes too late.
     changed: bool,
     /// The installer has no event that a window could cancel it with.
@@ -270,7 +254,6 @@ impl Report {
             state: State::Working,
             step: Step::Check,
             since_ms: now_ms,
-            within: 0.0,
             changed: false,
             no_cancel: false,
             why: None,
@@ -284,14 +267,6 @@ impl Report {
         if step > self.step && !self.state.is_end() {
             self.step = step;
             self.since_ms = now_ms;
-            self.within = 0.0;
-        }
-    }
-
-    /// How much of this step is done, 0 to 1.
-    pub fn within(&mut self, done: f64) {
-        if done.is_finite() {
-            self.within = done.clamp(self.within, 1.0);
         }
     }
 
@@ -343,7 +318,6 @@ impl Report {
             "step": self.step.number(),
             "since_ms": self.since_ms,
             "written_ms": now_ms,
-            "within": self.within,
             "fast": self.fast,
             "changed": self.changed,
             "no_cancel": self.no_cancel,
@@ -383,7 +357,6 @@ pub struct Reading {
     pub notes: Vec<Note>,
     since_ms: u64,
     written_ms: u64,
-    within: f64,
 }
 
 impl Reading {
@@ -422,7 +395,6 @@ impl Reading {
                 }),
             since_ms,
             written_ms: get("written_ms").and_then(Value::as_u64).unwrap_or(since_ms),
-            within: get("within").and_then(Value::as_f64).unwrap_or(0.0),
         })
     }
 
@@ -436,8 +408,8 @@ impl Reading {
         match self.state {
             State::Done => 100.0,
             // (while the game runs nothing is done, however long it is)
-            State::Game => self.step.percent(self.fast, self.within, 0.0),
-            _ => self.step.percent(self.fast, self.within, self.seconds(now_ms)),
+            State::Game => self.step.percent(self.fast, 0.0),
+            _ => self.step.percent(self.fast, self.seconds(now_ms)),
         }
     }
 }
@@ -617,10 +589,6 @@ mod tests {
         // The installer's own report does not go back either
         r.step(Step::Check, T0 + 1);
         assert_eq!(r.step, Step::Server);
-        r.within(0.8);
-        r.within(0.2);
-        r.within(f64::NAN);
-        assert_eq!(r.within, 0.8);
     }
 
     #[test]
@@ -698,7 +666,7 @@ mod tests {
         }
         // What is not known in a file that is right otherwise is left out
         let r = Reading::parse(
-            r#"{"run":"abc12345","state":"done","step":7,"since_ms":1,"within":1e300,"notes":["restart","restart",3,"rm -rf"],"why":7,"more":{}}"#,
+            r#"{"run":"abc12345","state":"done","step":7,"since_ms":1,"notes":["restart","restart",3,"rm -rf"],"why":7,"more":{}}"#,
             RUN,
         )
         .unwrap();

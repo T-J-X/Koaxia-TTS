@@ -569,9 +569,8 @@ one (below, "How the window looks").
 
 ### The window for the installer in the exe
 
-`Koaxia TTS.exe --install` (R3, `docs/R3_INSTALLER.md`) works in a console window today: seven headings in capitals, grey
-lines, a typed Y or Q. It needs the screens above before `InstallerEngine` `rust` becomes the default. This is the
-design, and it is built that way (`docs/R3_INSTALLER.md`, "The window").
+`Koaxia TTS.exe --install` (R3, `docs/R3_INSTALLER.md`) worked in a console window only: seven headings in capitals, grey
+lines, a typed Y or Q. This is the design of its window, and it is built that way (`docs/R3_INSTALLER.md`, "The window").
 
 **Two processes, so nothing on screen runs as administrator**
 - **The window** is the kit's own exe, not elevated: `--setup --kit <kit>`. It draws `installer.html` (the app's own
