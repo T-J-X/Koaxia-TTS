@@ -100,7 +100,7 @@ function Test-AppThere {
     $lnk = Join-Path $programs 'Koaxia TTS.lnk'
     if (-not (Test-Path -LiteralPath $lnk)) { return $false }
     $target = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath
-    if (-not (Test-Path -LiteralPath $target)) { return $false }
+    if (-not $target -or -not (Test-Path -LiteralPath $target)) { return $false }   # (no target: an entry cut short)
     # Whole: as the kit has it, or signed by an installer
     return ((Get-Item -LiteralPath $target).Length -eq (Get-Item -LiteralPath $StepExe).Length -or (Get-AuthenticodeSignature -LiteralPath $target).Status -eq 'Valid')
 }
@@ -292,6 +292,10 @@ try {
     $says = @(Get-Content -LiteralPath $versionFile)
     Check 'what is installed then does not pass for a kit, and says which one was being installed' ($says[0] -eq 'unfinished' -and $says[1] -like 'kit-v0.99.3*') ($says -join ' | ')
     Check 'the app starts in the tray at the next logon too' (Get-ScheduledTask -TaskName $TrayTaskName -ErrorAction SilentlyContinue)
+    # An entry cut short as it was written (0.13.6 wrote it in its place), and one that was being made beside it
+    [IO.File]::WriteAllBytes((Join-Path $programs 'Koaxia TTS.lnk'), (New-Object byte[] 0))
+    Write-Stub (Join-Path $programs 'Koaxia TTS.lnk.new') 'half an entry'
+    Check 'an entry that was cut short does not pass for an app to open' (-not (Test-AppThere))
     # On the stable channel, as GitHub has it today: every kit whose installer can finish this is a pre-release, and the newest
     # that is none is from long before
     Write-Stub (Join-Path $releases 'kit-v8\kit.json') '{"files": []}'
@@ -301,6 +305,7 @@ try {
     $r = Update-FromApp -Channel 'stable'
     Check 'and the next update finishes it, on the stable channel too, never with an older kit' ($r.Code -eq 0 -and (Get-Version) -like 'kit-v0.99.3*' -and
         @(Get-Requests | Where-Object { $_ -match '/dl/kit-v8/' }).Count -eq 0) "$($r.Said) $(Get-Version)"
+    Check 'its Start menu entry is whole again, with nothing left beside it' ((Test-AppThere) -and @(Get-ChildItem -LiteralPath $programs -Filter '*.new' -Force).Count -eq 0) "$(@(Get-ChildItem -LiteralPath $programs -Force | ForEach-Object { "$($_.Name) $($_.Length)" }) -join ', ')"
     Set-Faults
     Remove-Folder (Join-Path $releases 'kit-v8')
 
