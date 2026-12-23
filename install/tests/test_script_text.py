@@ -128,7 +128,7 @@ def test_what_the_player_sees_never_says_voice_studio(path):
 def test_the_installer_never_waits_for_an_answer_nobody_can_give():
     """The installer window runs install.ps1 with no console: a Read-Host there would wait for ever. (It did, when World
     of Warcraft was open.) Each one is behind Test-InteractiveConsole, itself or through $interactiveInstall."""
-    src = (ROOT / "install" / "install.ps1").read_bytes().decode("ascii")
+    src = (ROOT / "install" / "install.ps1").read_bytes().decode("ascii").replace("\r\n", "\n")
     assert "$interactiveInstall = (Test-InteractiveConsole) -and (-not $Yes)" in src
     asks = [m.start() for m in re.finditer(r"Read-(Host|GlitchChoice)\b", src)]
     wow = src.index("while (Test-WowRunning) {")
