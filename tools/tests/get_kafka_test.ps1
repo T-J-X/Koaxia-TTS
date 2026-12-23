@@ -4,7 +4,7 @@
   GitHub's releases (mock_release.py), with a small fake kit whose installer only leaves a mark:
   a fresh install with one part half-downloaded before and one dropping half way (both resumed); a
   second run that finds it installed; a newer kit with a part that always comes damaged (it stops,
-  naming it); then the same kit undamaged (it updates); a pinned older version; Windows PowerShell (x86);
+  naming it); then the same kit undamaged (it updates); a pinned older version; Windows PowerShell (x86) and PowerShell 7;
   the Stable channel, before and after a first stable version; the download window's files; and World of
   Warcraft open when the kit is ready.
   Used by CI (.github/workflows/kit-tools.yml).
@@ -33,6 +33,7 @@ function New-Kit([string]$Version) {
     Set-Content -LiteralPath (Join-Path $top 'install\install.ps1') -Value @'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 Set-Content -LiteralPath (Join-Path $root 'fake-installed.txt') -Value (Split-Path (Split-Path $PSScriptRoot) -Leaf)
+Set-Content -LiteralPath (Join-Path $root 'fake-ps.txt') -Value $PSVersionTable.PSVersion.Major
 Set-Content -LiteralPath (Join-Path $root 'fake-wow.txt') -Value ([bool](Get-Process -Name Wow -ErrorAction SilentlyContinue))
 New-Item -Path 'HKCU:\Software\KafkaKitTest' -Force | Out-Null
 '@
@@ -158,6 +159,13 @@ try {
     $code, $out = Invoke-Get @{} $x86
     Check 'Windows PowerShell (x86): stops at once and says which one to open (exit 1)' ($code -eq 1 -and $out -match 'open Windows PowerShell without \(x86\) and paste the line there' -and @(Get-Requests).Count -eq 0) "exit $code`n$out`n$((Get-Requests) -join "`n")"
 
+    #    PowerShell 7, which "PowerShell" in the Start menu opens on a PC that has it, is fine: the kit's installer still runs
+    #    in Windows PowerShell.
+    $seven = Join-Path $work 'powershell 7'
+    $code, $out = Invoke-Get @{ KAFKA_KIT_DIR = $seven; KAFKA_KIT_SETTINGS_KEY = 'HKCU:\Software\KafkaKitTestNone' } (Get-Command pwsh.exe).Source
+    $ran = foreach ($f in 'fake-installed.txt', 'fake-ps.txt') { "$(Get-Content -LiteralPath (Join-Path $seven $f) -ErrorAction SilentlyContinue)" }
+    Check 'PowerShell 7: the same line installs, with the installer in Windows PowerShell' ($code -eq 0 -and ($ran -join ' ') -eq 'KafkaTTS_v0.12.0 5') "exit $code, ran [$ran]`n$out"
+
     # 9. The Stable channel with only Alphas on GitHub: there is no stable version yet, also while an old kit is not marked as
     #    a pre-release (kit-v1 to kit-v8 were not; here kit-v11). With a newer Alpha installed, and on a PC with nothing.
     $alphas = 'kit-v0.12.0', 'kit-v11', 'kit-vT1', 'kit-vT2'
@@ -212,11 +220,27 @@ try {
 
     # 12. World of Warcraft is open when the kit is ready: the install waits, and goes on by itself once the game is closed.
     New-Kit 'v1.2.0'
-    Add-Type -TypeDefinition 'class Wow { static void Main() { System.Threading.Thread.Sleep(20000); } }' -OutputAssembly (Join-Path $work 'Wow.exe') -OutputType ConsoleApplication
-    $wow = Start-Process -FilePath (Join-Path $work 'Wow.exe') -PassThru -WindowStyle Hidden
-    [void]$wow.Handle   # keeps its times readable after it has ended
+    #     (The game stays open until the run has said that it waits, and four seconds more: a download takes as long as it takes.)
+    Add-Type -TypeDefinition @'
+using System; using System.IO; using System.Threading;
+class Wow {
+    static int Main(string[] args) {
+        for (int i = 0; i < 1800; i++, Thread.Sleep(100)) {
+            try {
+                using (FileStream f = new FileStream(args[0], FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    if (new StreamReader(f).ReadToEnd().Contains("World of Warcraft is running")) { Thread.Sleep(4000); return 0; }
+            } catch (IOException) { }
+        }
+        return 1;
+    }
+}
+'@ -OutputAssembly (Join-Path $work 'Wow.exe') -OutputType ConsoleApplication
+    $said = Join-Path $work 'run.out'   # what Invoke-Get's run prints
+    Remove-Item -LiteralPath $said -Force
+    $wow = Start-Process -FilePath (Join-Path $work 'Wow.exe') -ArgumentList "`"$said`"" -PassThru -WindowStyle Hidden
+    [void]$wow.Handle   # keeps its exit code readable after it has ended
     $code, $out = Invoke-Get
-    Check 'the stand-in for WoW was open meanwhile, and has ended by itself' ($wow.HasExited -and ($wow.ExitTime - $wow.StartTime).TotalSeconds -gt 15) "$($wow.StartTime) to $($wow.ExitTime)"
+    Check 'the stand-in for WoW was open until the run waited for it, and has ended by itself' ($wow.HasExited -and $wow.ExitCode -eq 0) "ended: $($wow.HasExited)"
     Check 'WoW open: it says so, waits, and installs once the game is closed, without a key' ($code -eq 0 -and $out -match 'World of Warcraft is running.*by itself.*click Yes' -and
         (Get-Content (Join-Path $root 'fake-installed.txt')) -eq 'KafkaTTS_v1.2.0' -and (Get-Content (Join-Path $root 'fake-wow.txt')) -eq 'False') "exit $code, WoW open while it installed: $(Get-Content (Join-Path $root 'fake-wow.txt'))`n$out"
 
