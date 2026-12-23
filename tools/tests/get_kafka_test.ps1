@@ -186,6 +186,23 @@ try {
         "$($first): $(($asked | Sort-Object) -join ' ')"
     }
     Check 'the download window: a new icon reaches a PC that has the old one' ($again -match '^1\d: download-ui\.ps1 kafka_app\.ico$') "first time, then again: $again"
+
+    # 12. While it waits for WoW it says so again each minute. The app's update card takes a state that has not moved for
+    #     4 minutes for a window that wants a key. (The script's own lines, with a game that stays open for 10 minutes.)
+    $lines = [IO.File]::ReadAllText((Join-Path $repo 'get-kafka.ps1'))
+    $from = $lines.IndexOf('$wow = ')
+    $told = & {
+        $seconds = 0; $states = New-Object Collections.Generic.List[string]; $gap = 0; $last = 0
+        function Get-Process { if ($seconds -lt 600) { 'Wow' } }
+        function Start-Sleep([int]$Seconds) { Set-Variable -Name seconds -Value ($script:clock += $Seconds) -Scope 1 }
+        function Say { }
+        function Set-DownloadHud([hashtable]$Data) { $states.Add("$($script:clock) $($Data.title)") }
+        $script:clock = 0
+        . ([scriptblock]::Create($lines.Substring($from, $lines.IndexOf("Step 'Installing:", $from) - $from)))
+        foreach ($state in $states) { $at = [int]($state -split ' ')[0]; $gap = [Math]::Max($gap, $at - $last); $last = $at }
+        "$($script:clock) s, a state at least every $([Math]::Max($gap, $script:clock - $last)) s: $($states[-1] -replace '^\d+ ', '')"
+    }
+    Check 'waiting for WoW: the app hears each minute what it waits for' ($told -match '^600 s, a state at least every (\d+) s: Close World of Warcraft$' -and [int]$Matches[1] -le 60) $told
 } finally {
     Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
     if ($wow -and -not $wow.HasExited) { Stop-Process -Id $wow.Id -Force -ErrorAction SilentlyContinue }

@@ -7,7 +7,7 @@
 # carries on where it was: finished downloads are kept, a part cut short is resumed.
 # Options, set before the line:  $env:KAFKA_KIT_VERSION = 'v0.12.0'   a given kit instead of the newest
 #                                $env:KAFKA_KIT_DIR = 'D:\KafkaKit'   where the kit goes (default: %LOCALAPPDATA%\KafkaKit)
-#                                $env:KAFKA_UPDATE_CHANNEL = 'stable'   skip Alpha pre-releases
+#                                $env:KAFKA_UPDATE_CHANNEL = 'stable'   only stable versions, once there is one (1.0.0)
 #                                $env:KAFKA_KIT_PAUSE = '1'   wait for Enter after a stop (the update buttons set it)
 # The installer that runs the kit: InstallerEngine in HKCU, then HKLM, SOFTWARE\KafkaTTS (the first one set) = 'rust'
 # runs the app's own installer (app\Koaxia TTS.exe --install); anything else, or nothing, the PowerShell one.
@@ -130,7 +130,7 @@ function Start-DownloadHud {
             @{ Url = "$rawBase/assets/kafka_hero_lace_balcony_clean.jpg"; Dst = (Join-Path $assetsDir 'kafka_hero_lace_balcony_clean.jpg'); Always = $false },
             @{ Url = "$rawBase/assets/kafka_hero_lace_balcony_mask.png"; Dst = (Join-Path $assetsDir 'kafka_hero_lace_balcony_mask.png'); Always = $false },
             @{ Url = "$rawBase/assets/koaxia_lockup.png"; Dst = (Join-Path $assetsDir 'koaxia_lockup.png'); Always = $false },
-            @{ Url = "$rawBase/assets/kafka_app.ico"; Dst = (Join-Path $assetsDir 'kafka_app.ico'); Always = $false },
+            @{ Url = "$rawBase/assets/kafka_app.ico"; Dst = (Join-Path $assetsDir 'kafka_app.ico'); Always = $true },   # it changes with the kits
             @{ Url = "$rawBase/assets/kafka_ring_green.png"; Dst = (Join-Path $assetsDir 'kafka_ring_green.png'); Always = $false },
             @{ Url = "$rawBase/assets/tjx_logo.png"; Dst = (Join-Path $assetsDir 'tjx_logo.png'); Always = $false },
             @{ Url = "$rawBase/assets/tjx_logo_cyan.png"; Dst = (Join-Path $assetsDir 'tjx_logo_cyan.png'); Always = $false },
@@ -190,6 +190,8 @@ try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     Show-BootstrapBanner
     if (-not [Environment]::Is64BitOperatingSystem) { Fail 'This Windows is 32-bit.' 'the Kafka voice needs 64-bit Windows 10 or 11.' }
+    # The installer runs in the PowerShell this runs in: a 32-bit one would register the voice where WoW (64-bit) does not look
+    if (-not [Environment]::Is64BitProcess) { Fail 'This is the 32-bit PowerShell, called Windows PowerShell (x86).' 'close this window, open Windows PowerShell without (x86) from the Start menu and paste the same line there.' }
     Start-DownloadHud
 
     # ---- 1. Which kit ----------------------------------------------------------------------------
@@ -209,12 +211,17 @@ try {
             $release = Invoke-RestMethod -Uri "$Api/repos/$Repo/releases/tags/kit-$want" -Headers $headers -TimeoutSec 30
         } else {
             $all = @(Invoke-RestMethod -Uri "$Api/repos/$Repo/releases?per_page=50" -Headers $headers -TimeoutSec 30)
-            $release = @($all | ForEach-Object { $_ } | Where-Object {
+            $kits = @($all | ForEach-Object { $_ } | Where-Object {
                 $ra = @($_.assets)
                 $ready = (@($ra | Where-Object { $_.name -eq 'kit.json' -or $_.name -eq 'SHA256SUMS.txt' }).Count -gt 0)
-                (-not $_.draft) -and $ready -and ($_.tag_name -like 'kit-*') -and (($Channel -eq 'alpha') -or (-not $_.prerelease))
+                (-not $_.draft) -and $ready -and ($_.tag_name -like 'kit-*')
             } | Sort-Object @{ Expression = { Get-KitVersion "$($_.tag_name)" }; Descending = $true },
-                            @{ Expression = { try { [datetime]$_.published_at } catch { [datetime]::MinValue } }; Descending = $true })[0]
+                            @{ Expression = { try { [datetime]$_.published_at } catch { [datetime]::MinValue } }; Descending = $true })
+            # Stable starts with 1.0.0 (docs/VERSIONING.md): every 0.x is an Alpha, also the first kits, which GitHub does not
+            # mark as pre-releases. Until there is a stable one, the newest Alpha is the kit there is
+            $stable = @(if ($Channel -eq 'stable') { $kits | Where-Object { -not $_.prerelease -and (Get-KitVersion "$($_.tag_name)").Major -ge 1 } })
+            if ($Channel -eq 'stable' -and $stable.Count -eq 0) { Say '  There is no stable version yet: this takes the newest Alpha.' 'Yellow' }
+            $release = @(if ($stable.Count) { $stable } else { $kits })[0]
         }
     } catch {
         $code = try { [int]$_.Exception.Response.StatusCode } catch { 0 }
@@ -554,9 +561,15 @@ try {
         Remove-Item -Force -ErrorAction SilentlyContinue
 
     # ---- 7. Install (one "allow changes" question from Windows) --------------------------------------
-    while (Get-Process -Name 'Wow', 'WowT', 'WowB', 'WowClassic', 'WowClassicT', 'WowClassicB' -ErrorAction SilentlyContinue) {
-        if ($Unattended) { break }
-        Read-Host '  World of Warcraft is running: close it completely, then press Enter here' | Out-Null
+    $wow = 'Wow', 'WowT', 'WowB', 'WowClassic', 'WowClassicT', 'WowClassicB'
+    if (Get-Process -Name $wow -ErrorAction SilentlyContinue) {
+        # No key to press: the app's update card says that it installs once the game is closed. The state is written again each
+        # minute, as the card takes one that has not moved for 4 minutes for a window that wants a key
+        Say '  World of Warcraft is running. Close it completely: the install then goes on by itself.' 'Yellow'
+        for ($waited = 0; Get-Process -Name $wow -ErrorAction SilentlyContinue; $waited++) {
+            if ($waited % 60 -eq 0) { Set-DownloadHud @{ stage = 5; pct = 96; title = 'Close World of Warcraft'; sub = 'The install then goes on by itself'; detail = 'The kit is downloaded and checked.' } }
+            Start-Sleep -Seconds 1
+        }
     }
     Step 'Installing: click Yes when Windows asks to allow changes. The Koaxia TTS installer opens its own window.'
     Set-DownloadHud @{ stage = 5; pct = 100; done = $true; title = 'Ready: opening the installer'; sub = 'Click Yes when Windows asks to allow changes'; detail = 'This window closes and the Koaxia TTS installer opens.' }
@@ -636,7 +649,7 @@ try {
     Set-Content -LiteralPath $installedFile -Value $tag
     Step 'KOAXIA TTS // DONE'
     Say "  Koaxia TTS $kitName by TJX is installed. Start WoW, type /sp and pick 'Spoken Players Kafka'." 'Green'
-    Say "  Kafka's avatar icon by the clock shows live status (Red = offline, Amber = Piper backup, Green/Blue/Purple = full Kafka); click it to open Koaxia TTS."
+    Say '  The Koaxia K by the clock: no dot = her real voice is ready, amber dot = Piper speaks for now, red dot = the TTS server is off. Click it to open Koaxia TTS.'
     Say '  GitHub: https://github.com/T-J-X/True-Kafka-TTS' 'Cyan'
     if (-not $fastUpdateMode) {
         Say "  The kit stays in $kitFolder (about $(GB $unpacked) GB); you can delete that folder if you need the room."

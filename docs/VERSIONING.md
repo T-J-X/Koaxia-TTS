@@ -58,7 +58,8 @@ The rule:
 - The setting is `UpdateChannel` under `HKCU\SOFTWARE\KafkaTTS`: `alpha` (default) or `stable`. The channel button in
   the app's update card switches it.
 - For the one-liner, `$env:KAFKA_UPDATE_CHANNEL` overrides it for one run.
-- `alpha` takes pre-releases. `stable` skips them.
+- `alpha` takes pre-releases. `stable` skips them. A 0.x release never counts as stable, whatever GitHub marks it as: while
+  there is no 1.0.0, the one-liner says so and takes the newest Alpha, and the app offers nothing.
 - An update is the newest release that:
   - is not a draft,
   - has a `kit-*` tag,
