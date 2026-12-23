@@ -41,7 +41,14 @@ function Set-Setting([string]$name, $value) {
     if (-not (Test-Path $SettingsKey)) { New-Item $SettingsKey -Force | Out-Null }
     Set-ItemProperty $SettingsKey -Name $name -Value $value
 }
-# Listed, not opened (Test-Path would connect to it); by pattern, as other programs' pipes may have names .NET refuses.
+# Another program (a second WoW) that has the server's pipe open.
+function Connect-Other {
+    $client = New-Object IO.Pipes.NamedPipeClientStream('.', $PipeName, [IO.Pipes.PipeDirection]::InOut)
+    $client.Connect(5000)
+    return $client
+}
+# Whether a server has the pipe. Listed, not opened (Test-Path would connect to it); by pattern, as other programs' pipes
+# may have names .NET refuses. Windows lists no pipe whose server has gone, also while a client still holds its end.
 function Test-PipeThere { @([IO.Directory]::GetFiles('\\.\pipe\', "$PipeName*") | Where-Object { $_ -eq "\\.\pipe\$PipeName" }).Count -gt 0 }
 
 # The server as the app starts it: its own exe with --server and the install's server command. -Launcher: as the voice
@@ -136,14 +143,17 @@ try {
     }
     Test-Line 'the line after a skip is whole' 'This line comes right after a skipped one.'
 
-    # WoW stays open while the app restarts the server: this program holds its pipe to the old one, which keeps
-    # the pipe's name alive. The new server must come up all the same, and the next line find it.
-    Try-Check 'the server restarts while a program holds its pipe' {
+    # WoW stays open while the app restarts the server: the bridge keeps its end of the pipe to the old one, and so does
+    # $other. The new server must come up all the same, and the next line find it.
+    $other = $null
+    Try-Check 'the server restarts while programs hold its pipe' {
+        $script:other = Connect-Other
         Stop-Server
-        $held = Test-PipeThere
+        $gone = -not (Test-PipeThere)
         Start-Server
-        Check 'the server restarts while a program holds its pipe' ($held -and (Test-PipeThere)) "the name was still there without a server: $held; pid $($script:server.Id)"
+        Check 'the server restarts while programs hold its pipe' ($gone -and (Test-PipeThere)) "no server had it in between: $gone; pid $($script:server.Id)"
     }
+    if ($other) { $other.Dispose() }
     Test-Line 'the first line after a restart' 'The server was restarted, and this line finds it.'
 
     # Test Kafka Voice, in a program of its own.
@@ -166,20 +176,23 @@ try {
     }
 
     # The exe is missing, or an antivirus holds it: the launcher runs the Python server, which has no pipe. This program
-    # has met the pipe, and speaks through this user's server on the port all the same; also while another program (a
-    # second WoW, here $other) still holds its end of a pipe whose server has gone, which keeps the name there.
+    # has met the pipe, and speaks through this user's server on the port all the same; also while $other still holds its
+    # end of the pipe whose server has gone.
     $other = $null
+    Try-Check 'the server is back' { Start-Server }
+    Test-Line 'the server is back: over its pipe' 'She is back, and this goes over the pipe.'
+    $from = @(Get-Content $BridgeLog).Count
     Try-Check 'without the exe the Python server steps in' {
-        Start-Server
-        $script:other = New-Object IO.Pipes.NamedPipeClientStream('.', $PipeName, [IO.Pipes.PipeDirection]::InOut)
-        $script:other.Connect(5000)
+        $script:other = Connect-Other
         Stop-Server
         Start-Server -Launcher
-        Check 'without the exe the Python server steps in' ((Test-PipeThere) -and (Get-Content $ServerLog -Raw) -match 'is not in the kit: running the Python supervisor') (@(Get-Content $ServerLog | Where-Object { $_ -match 'supervisor' })[-1])
+        Check 'without the exe the Python server steps in' (-not (Test-PipeThere) -and (Get-Content $ServerLog -Raw) -match 'is not in the kit: running the Python supervisor') (@(Get-Content $ServerLog | Where-Object { $_ -match 'supervisor' })[-1])
     }
     Test-Line 'a line goes to this user''s server on the port' 'The Python server says this line instead.'
+    Test-Line 'and the next one does too' 'It says this one as well.'
     if ($other) { $other.Dispose() }
-    Check 'the bridge says why, once' (@(Get-Content $BridgeLog | Where-Object { $_ -match 'until it opens runs go over port' }).Count -eq 1) (@(Get-Content $BridgeLog)[-2, -1] -join ' | ')
+    $why = @(Get-Content $BridgeLog | Select-Object -Skip $from | Where-Object { $_ -match 'until it opens runs go over port' })
+    Check 'the bridge says why, once' ($why.Count -eq 1) ($why -join ' | ')
     Try-Check 'with the exe back the pipe is used again' {
         Stop-Server
         Start-Server
