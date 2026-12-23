@@ -2050,8 +2050,9 @@ function Test-TrustedPython([string]$Exe, [switch]$FromVenv) {
     $base = if ($inVenv) { Split-Path $dir -Parent } else { $dir }
     foreach ($path in $full, $dir, $base) { if (-not (Test-LockedPath $path)) { return $false } }
     if ($inVenv) {
-        $home_ = Get-VenvHome $base
-        if ($FromVenv -or -not $home_ -or -not (Test-TrustedPython ($home_.TrimEnd('\') + '\python.exe') -FromVenv)) { return $false }
+        $home_ = Get-VenvHome $base   # (one in Scripts\ would come first, and venv puts none there)
+        if ($FromVenv -or -not $home_ -or (Test-Path -LiteralPath (Join-Path $dir 'pyvenv.cfg')) -or
+            -not (Test-TrustedPython ($home_.TrimEnd('\') + '\python.exe') -FromVenv)) { return $false }
     } elseif (-not $FromVenv) {
         $above = Split-Path $dir -Parent   # ('' when the Python is right in a drive's root)
         if ($above -and -not (Test-LockedPath $above)) { return $false }
