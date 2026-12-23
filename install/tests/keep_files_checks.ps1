@@ -83,10 +83,11 @@ function Invoke-Move([string]$From, [string]$To) {
 
 if (Test-Path -LiteralPath $root) { Remove-KitTree $root }
 try {
-    New-Item -ItemType Directory -Force -Path $root | Out-Null
+    [void][IO.Directory]::CreateDirectory($root, (New-AdminOnlyAcl))   # (a new install folder's parent must be nobody else's, for the exe)
     $env:ProgramFiles = $pf
     $env:KAFKA_APP_TEST_PROGRAM_FILES = $pf   # (the exe asks Windows, not the variable)
     [void][IO.Directory]::CreateDirectory($pf, (New-AdminOnlyAcl))
+    foreach ($name in 'Open', 'Games') { New-Item -ItemType Directory -Force -Path (Join-Path $root $name) | Out-Null; Open-Folder (Join-Path $root $name) }   # others can change what is in these
 
     # ---- Which folders may be installed into ----------------------------------------------------------------------
     $game = Join-Path $pf 'Some Game'
@@ -189,7 +190,7 @@ try {
     Add-Mine $open
     foreach ($rel in 'My Tool.exe', 'server\mine.py') { Write-Stub (Join-Path $open $rel) "my own $rel" }
     Write-Stub (Join-Path $open 'notes.txt') 'my notes'
-    Reset-Known
+    Reset-Known $open
     $said = @(Protect-InstallFolder $open 6>&1 3>&1) -join "`n"
     $aside = Join-Path $open $SetAsideName
     Check "Protect-InstallFolder: the player's program and everything of theirs beside the server's code is set aside, whole and named" ($said -match 'changed' -and
