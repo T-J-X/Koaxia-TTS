@@ -1,6 +1,6 @@
 //! Which folder the kit installs into, whether it may, and how an earlier kit's folder moves into it: the
 //! decisions of `Get-InstallFolderProblem`, `Remove-KitCode` and the Koaxia rename's migration, made from
-//! facts the Windows side reads (`win::install::fs`). Paths are Windows paths as text and compare without
+//! facts the Windows side reads (`win::install::sys`). Paths are Windows paths as text and compare without
 //! regard to case.
 
 use std::path::{Path, PathBuf};
@@ -512,13 +512,6 @@ pub fn whole_move_allowed(
         && to_in_pf
         && !is_within(to, from)
         && path_root(from).eq_ignore_ascii_case(&path_root(to))
-}
-
-/// The voice's COM class after a move: the same file under the new folder, when the registered DLL was in the old
-/// folder and the new one exists (or the old one is gone). `None`: leave it.
-pub fn com_repoint(dll: &str, from: &str, to: &str, new_exists: bool, old_exists: bool) -> Option<String> {
-    let moved = crate::install::rules::moved_path(dll, from, to)?;
-    (new_exists || !old_exists).then_some(moved)
 }
 
 #[cfg(test)]
@@ -1078,17 +1071,6 @@ mod tests {
             "not into itself"
         );
         assert!(kept_items().contains(&"kafka_sapi.dll") && kept_items().contains(&r"server\lexicon.txt"));
-        let dll = r"C:\Program Files\KafkaTTS\kafka_sapi.dll";
-        assert_eq!(
-            com_repoint(dll, from, to, true, false).as_deref(),
-            Some(r"C:\Program Files\Koaxia TTS\kafka_sapi.dll")
-        );
-        assert_eq!(
-            com_repoint(dll, from, to, false, true),
-            None,
-            "the DLL did not move: the voice keeps the old one"
-        );
-        assert_eq!(com_repoint(r"D:\Other\kafka_sapi.dll", from, to, true, true), None);
         assert!(kept_items().iter().all(|i| !i.is_empty()));
     }
 

@@ -712,11 +712,15 @@ pub fn remove_user_tree_in_order(path: &Path, last: &[&str]) -> io::Result<()> {
 }
 
 /// Empties a folder. Something in use does not keep the rest; the first such is the error. What is named in `last`, right in the
-/// folder, tells what the folder is: it goes when nothing else is left, so until then the next run still knows it.
+/// folder, tells what the folder is: it goes when nothing else is left, in this order, so until then the next run still knows it.
 fn empty(path: &Path, last: &[&str], remove: fn(&Path) -> io::Result<()>) -> io::Result<()> {
     let entries = std::fs::read_dir(path)?.collect::<io::Result<Vec<_>>>()?;
-    let is_last = |entry: &std::fs::DirEntry| last.iter().any(|name| entry.file_name().eq_ignore_ascii_case(name));
-    let (last, first): (Vec<_>, Vec<_>) = entries.into_iter().partition(is_last);
+    let place = |entry: &std::fs::DirEntry| {
+        last.iter()
+            .position(|name| entry.file_name().eq_ignore_ascii_case(name))
+    };
+    let (mut last, first): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| place(entry).is_some());
+    last.sort_by_key(place);
     for part in [first, last] {
         let mut stays = Ok(());
         for entry in part {
@@ -752,6 +756,25 @@ pub fn flush_file(path: &Path) -> io::Result<()> {
     std::fs::OpenOptions::new().write(true).open(path)?.sync_all()
 }
 
+/// What was just copied to `path` is on its disk ([`flush_disk`]). Where Windows opens no disk (a drive letter that stands for
+/// a folder, a guard against programs that write to a disk) file by file, but for those it opens for nobody to write (a
+/// read-only one). An error is the disk's own.
+pub fn flush_copy(path: &Path) -> io::Result<()> {
+    if flush_disk(path).is_ok() {
+        return Ok(());
+    }
+    let files = match path.is_dir() {
+        true => tree_sizes(path).into_iter().map(|(file, _)| path.join(file)).collect(),
+        false => vec![path.to_path_buf()],
+    };
+    for file in files {
+        if let Ok(file) = std::fs::OpenOptions::new().write(true).open(file) {
+            file.sync_all()?;
+        }
+    }
+    Ok(())
+}
+
 /// `Remove-KitTree`: a folder and what is in it, never following a junction or link (each is removed as a link): a
 /// link in the folder's place is removed as a link, and the rest goes with `std::fs::remove_dir_all`, which on
 /// Windows works from handles relative to the folder it opened and never follows a reparse point inside (the fix of
@@ -763,16 +786,17 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
     if is_link(path) || meta.file_type().is_symlink() {
         return std::fs::remove_dir(path).or_else(|_| std::fs::remove_file(path));
     }
-    if !meta.is_dir() {
-        clear_readonly(path);
-        return std::fs::remove_file(path);
-    }
-    std::fs::remove_dir_all(path).map_err(|e| {
+    let named = |what: &str, e: io::Error| {
         io::Error::new(
             e.kind(),
-            format!("could not remove {} (a file in it is in use?): {e}", path.display()),
+            format!("could not remove {} ({what} in use?): {e}", path.display()),
         )
-    })
+    };
+    if !meta.is_dir() {
+        clear_readonly(path);
+        return std::fs::remove_file(path).map_err(|e| named("is it", e));
+    }
+    std::fs::remove_dir_all(path).map_err(|e| named("a file in it is", e))
 }
 
 fn clear_readonly(path: &Path) {
@@ -1022,27 +1046,6 @@ fn read_security(
             });
         }
         Ok((owner_sid, protected, aces))
-    }
-}
-
-/// The account running this process (its SID as text).
-pub fn current_user_sid() -> Option<String> {
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
-    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-    // SAFETY: the token handle is closed below; the buffer is sized by the first call.
-    unsafe {
-        let mut token = HANDLE::default();
-        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
-        let mut len = 0u32;
-        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
-        // u64 words: TOKEN_USER holds a pointer and must be 8-byte aligned
-        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
-        let got = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr().cast()), len, &mut len);
-        let _ = windows::Win32::Foundation::CloseHandle(token);
-        got.ok()?;
-        let user = &*(buf.as_ptr() as *const TOKEN_USER);
-        sid_string(user.User.Sid)
     }
 }
 
