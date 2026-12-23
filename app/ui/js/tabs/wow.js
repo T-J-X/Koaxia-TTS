@@ -15,8 +15,7 @@ export const title = 'WoW';
 
 const CURSEFORGE = 'https://www.curseforge.com/wow/addons/spoken-players-chat-tts';
 const COPY_LABEL = 'Copy /sp';
-const COPIED_LABEL = 'Copied /sp';
-const COPIED_NAME = 'Copied';
+const COPIED_LABEL = 'Copied';   // (shorter than either button's own words, so neither grows)
 // Phosphor icons (regular, MIT): copy, an arrow out of a box, a pencil; and the done step's tick.
 const ICON_COPY = '<svg viewBox="0 0 256 256" aria-hidden="true"><path fill="currentColor" d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z"/></svg>';
 const ICON_OUT = '<svg viewBox="0 0 256 256" aria-hidden="true"><path fill="currentColor" d="M224,104a8,8,0,0,1-16,0V59.32l-66.33,66.34a8,8,0,0,1-11.32-11.32L196.68,48H152a8,8,0,0,1,0-16h64a8,8,0,0,1,8,8Zm-40,24a8,8,0,0,0-8,8v72H48V80h72a8,8,0,0,0,0-16H48A16,16,0,0,0,32,80V208a16,16,0,0,0,16,16H176a16,16,0,0,0,16-16V136A8,8,0,0,0,184,128Z"/></svg>';
@@ -103,8 +102,8 @@ export function mount(panel, frameApi) {
     el.found,
   );
 
-  el.copy.addEventListener('click', () => copy('/sp', el.copy, document.getElementById('copy-sp-label'), COPIED_LABEL, 'paste it into WoW chat'));
-  el.voice.addEventListener('click', () => copy(voiceName, el.voice, el.voiceLabel, COPIED_NAME, "find it in WoW's list of voices"));
+  el.copy.addEventListener('click', () => copy('/sp', el.copy, document.getElementById('copy-sp-label'), 'paste it into WoW chat'));
+  el.voice.addEventListener('click', () => copy(voiceName, el.voice, el.voiceLabel, "find it in WoW's list of voices"));
   el.curse.addEventListener('click', () => {
     api.call('open_link', { url: CURSEFORGE }).catch((err) => api.notify(`CurseForge did not open: ${errorText(err)}`, 'bad'));
   });
@@ -185,7 +184,7 @@ function showVoice(name, sentence) {
 // ---- Copy ----
 
 /** Puts `text` on the clipboard, and the button says so for a moment (its width stays) and to a screen reader. */
-async function copy(text, button, label, copiedLabel, next) {
+async function copy(text, button, label, next) {
   let copied = false;
   try {
     await navigator.clipboard.writeText(text);
@@ -202,7 +201,7 @@ async function copy(text, button, label, copiedLabel, next) {
     copiedTimers.set(button, { words: label.textContent });
     button.style.minWidth = `${button.offsetWidth}px`;
   }
-  label.textContent = copiedLabel;
+  label.textContent = COPIED_LABEL;
   button.classList.add('is-done');
   // Emptied first, so copying the same thing again is said again.
   el.found.textContent = '';

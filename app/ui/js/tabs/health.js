@@ -108,9 +108,9 @@ export function mount(panel, frameApi) {
 
   panel.append(
     make('h2', { class: 'k-title health-title', text: 'Bridge and health' }),
-    make('section', { class: 'voices', ariaLabelledby: 'voices-title' },
-      make('h3', { class: 'health-sub', id: 'voices-title', text: 'Which voice is speaking' }),
-      make('ul', { class: 'tiers', ariaLabelledby: 'voices-title' }, ...el.tiers)),
+    make('section', { class: 'health-voices', ariaLabelledby: 'health-voices-title' },
+      make('h3', { class: 'health-sub', id: 'health-voices-title', text: 'Which voice is speaking' }),
+      make('ul', { class: 'tiers', ariaLabelledby: 'health-voices-title' }, ...el.tiers)),
     make('section', { class: 'health-card', ariaLabelledby: 'health-title' },
       make('div', { class: 'health-head' },
         make('h3', { class: 'health-sub', id: 'health-title', text: 'Windows voice health' }),

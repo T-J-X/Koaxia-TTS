@@ -36,6 +36,7 @@ let pinned = true;          // the chat shows its newest line (the player has no
 let following = false;      // a smooth scroll to the newest line is on its way
 let sizes = null;           // watches the chat and each line for a change of height
 let keptTop = -1;           // where keepEnd last put the chat's scroll
+let shape = '';             // the chat's height and its lines' at the last change of either
 let current = null;         // { id, reply } while a line is spoken; id is null until 'speak' answers
 const replies = new Map();  // speak id -> the reply bubble it updates
 const early = new Map();    // 'voice://done' that came before 'speak' answered, by id
@@ -69,8 +70,13 @@ export function mount(panel, frameApi) {
   // The newest line stays in view when the list gets shorter (the update banner comes in above it) or a line
   // grows (the fonts arrive, a reply's state words wrap), unless the player scrolled up to read an older one.
   el.list.addEventListener('scroll', () => {
-    // Only the player's scrolling decides: not this page's own (which may land a frame after a resize).
+    // Only the player's scrolling decides: not this page's own, nor the browser's as the chat changes height (both
+    // may be told a frame later, when it is another height again).
     if (following || el.list.scrollTop === keptTop) return;
+    if (shapeOf() !== shape) {
+      keepEnd();
+      return;
+    }
     pinned = el.list.scrollTop + el.list.clientHeight >= el.list.scrollHeight - 8;
   }, { passive: true });
   // A smooth scroll to a new line aims where the end was when it started: when it ends, the end is caught up.
@@ -343,7 +349,10 @@ function addBubble({ player, sender, text, speaker }) {
   return bubble;
 }
 
+const shapeOf = () => `${el.list.clientHeight} ${el.list.scrollHeight}`;
+
 function keepEnd() {
+  shape = shapeOf();
   if (!pinned || following) return;
   el.list.scrollTop = el.list.scrollHeight;
   keptTop = el.list.scrollTop;

@@ -41,7 +41,7 @@ html, body { width: 100%; height: 100%; overflow: hidden; }
     radial-gradient(130px 110px at 100% 0, rgba(50, 170, 255, 0.24), transparent 76%),
     radial-gradient(150px 130px at 100% 100%, rgba(50, 160, 255, 0.24), transparent 76%);
 }
-@media (forced-colors: active) { .edge, .scrim { display: none; } }
+@media (forced-colors: active) { .edge { display: none; } }
 
 /* ---- Top bar: the logo pill and the server's state left; the update control, minimise and close right ---- */
 .drag-bar {
@@ -391,6 +391,12 @@ body[data-tab="health"] .column, body[data-tab="models"] .column { width: 600px;
 .update-slot.is-open ~ .panels .voice-title { margin-bottom: 4px; }
 .update-slot.is-open ~ .panels .greet-row { margin: 8px 0 6px; }
 .update-slot.is-open ~ .panels .chat { margin-bottom: 8px; }
+.update-slot.is-open ~ .panels .chat-list {
+  padding-top: 2px;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 6px);
+  mask-image: linear-gradient(180deg, transparent 0, #000 6px);
+}
+.update-slot.is-open ~ .panels .chat-list > :last-child { margin-bottom: 0; }
 .update-slot.is-open ~ .panels .quick-row { margin-bottom: 10px; }
 /* Download only with an update to download, and not while it runs: the bar stands in for it. */
 .update-banner:not([data-state="ready"]) #update-download, .update-banner.is-downloading #update-download { display: none; }
@@ -435,8 +441,6 @@ html.fg-lite .update-banner, html.fg-lite #btn-update.is-pill { background-color
 }
 @keyframes liq-shine { 0%, 100% { background-position: 0 0, -60% 0; } 50% { background-position: 0 0, 160% 0; } }
 .update-progress.is-done .liquid i { animation: liq-shine 3.8s ease-in-out infinite; }
-.update-progress.is-failed .liquid i { animation: none; filter: saturate(0.3) brightness(0.8); }
-.update-progress.is-closed .liquid i { animation: none; }
 
 /* The open tab. Each panel scrolls on its own. */
 .panels { position: relative; flex: 1; min-height: 0; }

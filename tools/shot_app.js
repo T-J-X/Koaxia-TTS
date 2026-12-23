@@ -21,7 +21,7 @@
  * The Models tab also gets DIR/<state>-models-search.png (the search as it is once the host allows Hugging Face,
  * all rows), and its buttons are pressed: DIR/ready-models-actions.png, DIR/piper-models-refused.png.
  * The frame's own scenes run on the Voice tab: DIR/<state>-frame-voices.png (the voice picker, with a rail hint)
- * and DIR/<state>-frame-settings.png; the update card gets a picture ready, starting and downloading. In every
+ * and DIR/<state>-frame-settings.png; the update card gets a picture ready, starting, downloading and declined. In every
  * picture the shell's corners must not look like the magenta desktop tools/app_window_check.ps1 tests with.
  *
  * The page is served the way the exe serves it: from http://tauri.localhost/, with app/ui at the root and the
@@ -432,30 +432,63 @@ async function main() {
     await page.screenshot({ path: loading, animations: 'disabled', omitBackground: true });
     saved.push(loading);
 
-    // Each way it can end: the card's title says it, and the pill offers the update again (or that it is ready).
-    // Pressing the pill then checks by hand, which offers Download update again.
+    // A check by hand offers Download update again, whatever the card said.
     const again = async (what) => {
       await page.click('#btn-update');
-      const back = await page.waitForFunction(() => !document.getElementById('update-download').disabled &&
-        /ready/i.test(document.getElementById('update-title').textContent), null, { timeout: 5000 }).then(() => true, () => false);
+      const back = await page.waitForFunction(() => document.getElementById('update-download').textContent === 'Download update' &&
+        !document.getElementById('update-download').disabled && /ready/i.test(document.getElementById('update-title').textContent),
+      null, { timeout: 5000 }).then(() => true, () => false);
       if (!back) problems.push(`[${label}] a check by hand did not offer Download update again (${what})`);
       await still();
       b = await banner();
       check(b.download && b.pill === offered && await page.evaluate(() => document.getElementById('update-progress').hidden),
         `after a check by hand (${what}): ${JSON.stringify(b)}`);
     };
+    const saysNow = (title, what) => page.waitForFunction((t) => document.getElementById('update-title').textContent === t, title, { timeout: 5000 })
+      .catch(() => problems.push(`[${label}] an update that ${what} does not say "${title}"`));
     await again('while it downloads');
-    for (const [what, end, title, pill] of [
-      ['stopped', { percent: 40, stage: 2, label: 'Download stopped', failed: true }, 'Download stopped', offered],
-      ['closed', { percent: 40, stage: 2, label: 'Closed', closed: true }, 'Download closed', offered],
-      ['done', { percent: 100, stage: 5, label: 'Ready to install', done: true }, 'Update downloaded', 'Ready to install'],
+    // Each way it can stop: the card says why and stays (a check on its own does not take it away) with Try again,
+    // which starts it once more. Once the kit is ready its installer has the next word: Windows told No is one of them.
+    const ready = { percent: 100, stage: 5, label: 'Ready to install', done: true };
+    const no = 'The installer needs administrator rights, and Windows did not give them (No was clicked?).';
+    for (const [what, first, end, title, why] of [
+      ['stopped', null, { percent: 40, stage: 2, label: 'Download stopped', failed: true }, 'Download stopped', /download window says why/],
+      ['was closed', null, { percent: 40, stage: 2, label: 'Closed', closed: true }, 'Download closed', /kept for the next try/],
+      ['was declined', ready, { percent: 100, stage: 5, label: 'Download stopped', failed: true, reason: no }, 'Update not installed', /administrator rights/],
     ]) {
-      await at(end);
+      await at(first || end);
       await page.click('#update-download');
-      await page.waitForFunction((t) => document.getElementById('update-title').textContent === t, title, { timeout: 5000 })
-        .catch(() => problems.push(`[${label}] a download that ${what} does not say "${title}"`));
-      b = await banner();
-      check(b.pill === pill && b.name === pill, `a download that ${what}: the pill says ${JSON.stringify(b.pill)}, not "${pill}"`);
+      if (first) {
+        await saysNow('Update downloaded', 'is ready to install');
+        b = await banner();
+        check(b.pill === 'Ready to install' && b.name === 'Ready to install', `the pill of an update that is ready to install: ${JSON.stringify(b)}`);
+        // Put away meanwhile, the card comes back when the update stops: the player asked for it.
+        await page.click('#update-dismiss');
+        await gone();
+        await at(end);
+      }
+      await saysNow(title, what);
+      await still();
+      const over = () => page.evaluate(() => ({ word: document.getElementById('update-download').textContent, off: document.getElementById('update-download').disabled,
+        why: document.getElementById('update-desc').textContent, bar: !document.getElementById('update-progress').hidden,
+        pill: document.getElementById('update-word').textContent, card: !document.getElementById('update-banner').hidden }));
+      await page.evaluate(() => window.__kafkaUpdateCheck(false));
+      await page.waitForTimeout(150);
+      const now = await over();
+      check(now.card && now.word === 'Try again' && !now.off && !now.bar && why.test(now.why) && now.pill === offered,
+        `an update that ${what}: ${JSON.stringify(now)}`);
+      if (first) {
+        const declined = path.join(opts.out, `${label}-declined.png`);
+        await page.screenshot({ path: declined, animations: 'disabled', omitBackground: true });
+        saved.push(declined);
+      }
+      const starts = () => page.evaluate(() => window.__kafkaMock.windowActions.filter((c) => c === 'download_update').length);
+      const before = await starts();
+      await at({ percent: 41, stage: 2, label: 'Downloading' });
+      await page.focus('#update-download');
+      await page.keyboard.press('Enter');
+      await saysNow('Downloading 0.13.5', `${what} and is tried again`);
+      check(await starts() === before + 1, `Try again after an update that ${what} started ${await starts() - before} download(s)`);
       await again(what);
     }
     // With reduced motion the card goes at once, with no slide.
@@ -794,7 +827,8 @@ async function main() {
       if (navigator.clipboard) navigator.clipboard.writeText = async (text) => { window.__copied.push(text); };
     });
     const name = 'Spoken Players Kafka';
-    for (const [id, text, word] of [['btn-copy-sp', '/sp', 'Copied /sp'], ['wow-voice', name, 'Copied']]) {
+    for (const [id, text] of [['btn-copy-sp', '/sp'], ['wow-voice', name]]) {
+      const word = 'Copied';
       const button = page.locator(`#${id}`);
       const before = await button.evaluate((el) => ({ width: el.offsetWidth, words: el.textContent.trim() }));
       await button.focus();

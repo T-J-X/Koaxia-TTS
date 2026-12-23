@@ -26,7 +26,8 @@ let dismissed = null;    // the tag whose banner was closed
 let running = null;      // the check under way (a promise)
 let manualAgain = false; // a check by hand asked for while one on its own ran
 let lastCheck = 0;
-let downloading = false; // Download update was started: its button rests until a check by hand says again
+let downloading = false; // Download update was started: its button rests until the update ends or a check by hand
+let ended = false;       // the card says how an update stopped: it stays until the player presses something
 let timer = 0;
 let awake = document.visibilityState === 'visible';
 
@@ -95,6 +96,7 @@ function showBanner(banner, change = () => {}) {
     change();
     el.dataset.state = banner.state;
     $('update-dismiss').textContent = banner.state === 'ready' ? 'Later' : 'Close';
+    $('update-download').textContent = banner.again ? 'Try again' : 'Download update';
     $('update-title').textContent = banner.title;
     $('update-desc').textContent = banner.desc;
     $('update-desc').title = banner.desc;
@@ -135,7 +137,8 @@ function showChannel(info) {
 }
 
 /** What a check found. While an update is starting, only a check by hand may show a banner (and so offer Download
- * again): a check on its own seconds later must not, or a second press would start a second installer. */
+ * again): a check on its own seconds later must not, or a second press would start a second installer. Nor may it
+ * take away the card that says why an update stopped. */
 function apply(view, manual) {
   // A check that could not read GitHub keeps what an earlier one found (the dot and its tooltip), as the WPF app.
   if (!view.failed) {
@@ -145,8 +148,9 @@ function apply(view, manual) {
     showControl();
     $('btn-update').title = view.tooltip;
   }
-  if (downloading && !manual) return;
+  if ((downloading || ended) && !manual) return;
   if (view.banner) {
+    ended = false;
     // A banner from a new check offers Download again (an update that failed can be started once more).
     showBanner(view.banner, () => { if (downloading) resetDownload(); });
   }
@@ -222,15 +226,23 @@ function wake(on) {
 }
 
 // ---- The download's progress: the card's liquid bar and the top bar's pill (docs/REDESIGN.md, section 9) ----
-// The host reads get-kafka.ps1's own progress file for its download screen (update_progress). The page asks
-// only after Download update was pressed here, only while the window can be seen, and stops when the kit is
-// ready, the download stopped or its window closed (or after 30 minutes).
+// The host reads the download's own progress file (update_progress). The page asks only after Download update was
+// pressed here and only while the window can be seen. Once the kit is ready its installer runs, which closes this
+// app: if the app is still here and the file says it was declined or stopped, the card says why and offers it again.
+// The same if nothing has moved for half an hour.
 
 const PROGRESS_EVERY = 700;
+const INSTALL_EVERY = 2000;
+const QUIET_MS = 30 * 60 * 1000;
 let progressTimer = 0;
 let progressFrom = 0;    // when this download started: a file written before it is from an earlier one
 let progressUntil = 0;
+let progressSeen = '';   // the last answer, to tell whether anything moves
+let installing = false;  // the kit is ready: its installer has the next word
 const gb = (bytes) => (bytes / 1e9).toFixed(1);
+
+/** The update has ended (an update that is ready stays so when its download window closes behind it). */
+const isOver = (p) => Boolean(p.failed || p.current || (p.closed && !p.done));
 
 function showProgress(p) {
   const box = $('update-progress');
@@ -244,7 +256,7 @@ function showProgress(p) {
   const parts = [p.label];
   if (p.bytes) parts.push(`${gb(p.bytes[0])} of ${gb(p.bytes[1])} GB`);
   parts.push(whole);
-  const over = p.failed || p.closed || p.current;
+  const over = isOver(p);
   $('update-step').textContent = over ? '' : parts.join(' \u00b7 ');
   // A screen reader hears each stage once, not every percent (those are the bar's and the pill's).
   const stage = over || p.stage === 2 ? '' : p.label;
@@ -252,16 +264,16 @@ function showProgress(p) {
   // The card's title follows once the download itself runs (a live region: written once).
   const title = `Downloading ${versionOf(available)}`.trim();
   if (!over && !p.done && p.stage >= 2 && $('update-title').textContent !== title) $('update-title').textContent = title;
-  box.classList.toggle('is-failed', Boolean(p.failed));
   box.classList.toggle('is-done', Boolean(p.done || p.current));
-  box.classList.toggle('is-closed', Boolean(p.closed));
   progress = over ? null : { words: p.done ? p.label : `${p.label} ${whole}`, percent };
   showControl();
 }
 
 function startProgress() {
   progressFrom = Date.now() - 2000;
-  progressUntil = Date.now() + 30 * 60 * 1000;
+  progressUntil = Date.now() + QUIET_MS;
+  progressSeen = '';
+  installing = false;
   pollProgress();
 }
 
@@ -270,6 +282,7 @@ function stopProgress() {
   progressTimer = 0;
   progressFrom = 0;
   progress = null;
+  installing = false;
   showControl();
 }
 
@@ -284,35 +297,47 @@ async function pollProgress() {
   }
   if (!progressFrom) return;
   if (p && p.updated_ms >= progressFrom) {
-    showProgress(p);
-    if (p.done || p.failed || p.closed || p.current) {
+    const seen = JSON.stringify([p.stage, p.percent, p.bytes, p.updated_ms]);
+    if (seen !== progressSeen) progressUntil = Date.now() + QUIET_MS;
+    progressSeen = seen;
+    if (isOver(p)) {
       endProgress(p);
       return;
     }
+    if (!installing) showProgress(p);
+    if (p.done && !installing) {
+      installing = true;
+      if (cardShown()) showBanner({ state: 'ready', title: 'Update downloaded', desc: 'Its installer opens now. Click Yes when Windows asks; this app closes while it installs.' });
+    }
   }
   if (Date.now() > progressUntil) {
-    stopProgress();
+    endProgress({ failed: true, reason: installing ? 'The installer did not finish.' : 'Nothing was downloaded for half an hour.' });
     return;
   }
-  progressTimer = setTimeout(pollProgress, PROGRESS_EVERY);
+  progressTimer = setTimeout(pollProgress, installing ? INSTALL_EVERY : PROGRESS_EVERY);
 }
 
-/** How a download ended, in the card's own title and line (Download still rests until a check by hand). A card the
- *  player closed stays closed. A kit that is ready keeps its full bar and pill: its installer starts, and closes
- *  this app. */
+const cardShown = () => !$('update-banner').hidden && !closing;
+
+/** How an update ended without installing: the card says why, stays until the player presses something, and offers it
+ *  again (the first try is over, so a second cannot race it). An update that failed opens a card the player had put
+ *  away: they asked for it. */
 function endProgress(p) {
-  const ready = p.done && !p.failed && !p.current;
-  const last = progress;
-  stopProgress();
-  if (ready) {
-    progress = last;
-    showControl();
+  const late = installing;
+  if (p.current || !p.failed) {
+    if (!cardShown()) {
+      resetDownload();
+      return;
+    }
   }
-  if ($('update-banner').hidden || closing) return;
-  if (ready) showBanner({ state: 'ready', title: 'Update downloaded', desc: 'Its installer starts now, and closes this app when it installs.' });
-  else if (p.failed) showBanner({ state: 'ready', title: 'Download stopped', desc: 'Its own window says why. Press the update button at the top to try again.' });
-  else if (p.current) showBanner({ state: 'current', title: 'Already up to date', desc: 'The newest Koaxia TTS is installed.' });
-  else showBanner({ state: 'ready', title: 'Download closed', desc: 'Its window was closed. Press the update button at the top to try again.' });
+  const reason = typeof p.reason === 'string' ? p.reason.trim() : '';
+  let banner;
+  if (p.current) banner = { state: 'current', title: 'Already up to date', desc: 'The newest Koaxia TTS is installed.' };
+  else if (late) banner = { state: 'ready', again: true, title: 'Update not installed', desc: reason || 'The installer was closed or Windows was told No. Your voice still works as before.' };
+  else if (p.failed) banner = { state: 'ready', again: true, title: 'Download stopped', desc: reason || 'The download window says why. What it has is kept for the next try.' };
+  else banner = { state: 'ready', again: true, title: 'Download closed', desc: reason || 'It was closed before it finished. What it has is kept for the next try.' };
+  ended = Boolean(banner.again);
+  showBanner(banner, resetDownload);
 }
 
 /** Wires the buttons and events; resolves once the host's events are heard. */
@@ -334,6 +359,7 @@ function wire() {
 
   $('update-download').addEventListener('click', async () => {
     if (downloading) return;
+    ended = false;
     setDownloading(true);   // at once, before the call: a double click does not start two
     try {
       await call('download_update');
@@ -342,15 +368,18 @@ function wire() {
       showBanner({
         state: 'ready',
         title: 'Update starting',
-        desc: 'The update runs in its own window, and closes this app when it installs.',
+        desc: 'You can keep playing while it downloads. This app closes when the update installs.',
       }, () => showProgress({ percent: 0, label: 'Starting', bytes: null }));
       startProgress();
     } catch (err) {
-      showBanner({ state: 'failed', title: 'Update did not start', desc: `${errorText(err)} ${NEXT}` }, resetDownload);
+      ended = true;
+      const why = errorText(err);
+      showBanner({ state: 'ready', again: true, title: 'Update did not start', desc: `${why.charAt(0).toUpperCase()}${why.slice(1)}${/[.!?]$/.test(why) ? '' : '.'}` }, resetDownload);
     }
   });
 
   $('update-dismiss').addEventListener('click', () => {
+    ended = false;
     dismissed = available;
     hideBanner();
     $('btn-update').focus();

@@ -3,8 +3,10 @@
    takes the height that is left and scrolls on its own; the tab itself never scrolls. No cards: the text sits on
    the column's scrim, and only the bubbles and the dock are glass. */
 
-/* 4px of room past the content on each side and below, so a focus ring (3px out) is not cut by the tab's edge. */
-#panel-voice { display: flex; flex-direction: column; overflow: hidden; inset: 0 -4px -4px; padding: 0 4px 4px; }
+/* Room past the content, so nothing of it is cut by the tab's edge: 4px on the left and below for a focus ring (3px
+   out), 10px on the right for Clear, whose padding reaches past the column. The tab itself never moves: clip, not
+   hidden, which a focus or a script could still scroll. */
+#panel-voice { display: flex; flex-direction: column; overflow: clip; inset: 0 -10px -4px -4px; padding: 0 10px 4px 4px; }
 #panel-voice[hidden] { display: none; }
 
 /* ---- Heading, greeting and Play greeting ---- */

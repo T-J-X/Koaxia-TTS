@@ -17,7 +17,7 @@
 }
 #panel-health[hidden] { display: none; }
 .health-title { grid-row: 1; }
-.voices { grid-row: 3; }
+.health-voices { grid-row: 3; }
 .health-card { grid-row: 5 / span 5; display: grid; grid-template-rows: subgrid; }
 .health-head { grid-row: 1; }
 .checks { grid-row: 3; }
