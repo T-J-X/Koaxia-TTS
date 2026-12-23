@@ -119,6 +119,7 @@ try {
     Check "the updater's curl reaches GitHub over https, in the environment it is given" ($r.Said -match 'result=(200|403|429)') "exit $($r.Code) $($r.Said)"
     $env:KAFKA_APP_TEST_SKIP_GPU = '1'
     $env:KAFKA_APP_TEST_VOICE_WAIT = '90'
+    $env:KAFKA_APP_TEST_KIT_CONTENT = Get-KitContent $kit   # (the same in every kit here)
     $env:KAFKA_APP_TEST_GITHUB = "http://127.0.0.1:$Port"
     $env:KAFKA_APP_TEST_INSTALL_ARGS = "--yes --no-launch --no-voice-test --port $ServerPort --voice-name $voiceName"
 
@@ -361,7 +362,12 @@ try {
     $r = Invoke-Exe (Join-Path $home1 $exeName) @('--uninstall', '--yes')
     Write-Host $r.Said
     Check 'it ends well' ($r.Code -eq 0) "exit $($r.Code)"
-    Check 'the install folder is gone at once' (-not (Test-Path -LiteralPath $home1))
+    $left = @(Get-ChildItem -LiteralPath $home1 -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($home1.Length + 1) } | Sort-Object)
+    $mine = @('server\engines\mine\__pycache__\mine.cpython-312.pyc', 'server\engines\mine\engine.json', 'server\engines\tone\engine.json', 'server\lexicon.txt' | Sort-Object)
+    $unnamed = @('server\engines', 'server\lexicon.txt' | Where-Object { -not $r.Said.Contains("`n    $_`n") })
+    Check "only the player's voice engines and their edited lexicon stay in the install folder, and are named" (($left -join '|') -eq ($mine -join '|') -and $unnamed.Count -eq 0 -and
+        $r.Said.Contains("$home1 stays, because")) "$($left -join '|') $($unnamed -join ', ')"
+    Remove-Folder $home1
     Check 'tasks, Start menu, voice, certificate and settings are gone' (@(Get-ScheduledTask -TaskName 'KafkaTTS*' -ErrorAction SilentlyContinue).Count -eq 0 -and -not (Test-Path -LiteralPath $programs) -and
         -not (Test-Path -LiteralPath "HKLM:\SOFTWARE\Classes\CLSID\$Clsid") -and -not (Test-Path -LiteralPath $SettingsKey) -and
         @(Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\TrustedPublisher | Where-Object { $_.Subject -eq $CertSubject }).Count -eq 0)
@@ -419,6 +425,9 @@ try {
         (Get-Log) -match 'Your voice engines: kept but turned off: mine ')
     Check 'code somebody else left there is gone, the lexicon keeps the edit' (-not (Test-Path (Join-Path $custom 'version.dll')) -and -not (Test-Path (Join-Path $custom 'server\argparse.py')) -and
         (Get-Content -LiteralPath (Join-Path $custom 'server\lexicon.txt') -Raw) -match 'Arthas AR-thus' -and (Test-Path (Join-Path $custom $exeName)))
+    $aside = Join-Path $custom $SetAsideName
+    $there = @('version.dll', 'server\argparse.py', 'pyvenv.cfg' | Where-Object { Test-Path -LiteralPath (Join-Path $aside $_) -PathType Leaf })
+    Check 'it is set aside in there, and the end of the install says so' ($there.Count -eq 3 -and (Get-Log) -match "Set aside: .*version\.dll.* in $([regex]::Escape($aside)): not the kit's") "$($there -join ', ') $(@((Get-Log) -split "`n" | Where-Object { $_ -match 'Set aside' }) -join '; ')"
     $ran = @(Get-Content -LiteralPath $marker -ErrorAction SilentlyContinue)
     Check 'the pyvenv.cfg somebody put above the kit''s Python is gone, and no Python read it' ($ran.Count -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $custom 'pyvenv.cfg'))) ($ran -join '; ')
     # Locked now, it takes a fast update like any other install
@@ -440,6 +449,8 @@ try {
     Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $custom
     $r = Invoke-Exe (Join-Path $fast "app\$exeName") (@('--install', '--kit', $fast, '--fast-update') + $common)
     Check 'an install over what it kept goes through' ($r.Code -eq 0) "exit $($r.Code) $($r.Said)"
+    # (the player has taken out what is theirs: with it there, the folder would stay)
+    foreach ($theirs in $SetAsideName, 'server\engines', 'server\lexicon.txt', 'models\Another-Engine--voice') { Remove-Item -LiteralPath (Join-Path $custom $theirs) -Recurse -Force }
     $r = Invoke-Exe (Join-Path $custom $exeName) @('--uninstall', '--yes')
     $around = @(Get-ChildItem -LiteralPath $games -Force)
     Check 'the uninstall takes the folder away at once' ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $custom) -and (Test-Path -LiteralPath $games)) "exit $($r.Code) $($r.Said)"
@@ -450,7 +461,7 @@ try {
     $failed++
 } finally {
     if ($mock) { try { Stop-Process -Id $mock.Id -Force -ErrorAction Stop } catch { } }
-    foreach ($n in 'SKIP_GPU', 'VOICE_WAIT', 'GITHUB', 'INSTALL_ARGS', 'VENV_PINS') { Remove-Item "Env:KAFKA_APP_TEST_$n" -ErrorAction SilentlyContinue }
+    foreach ($n in 'SKIP_GPU', 'VOICE_WAIT', 'KIT_CONTENT', 'GITHUB', 'INSTALL_ARGS', 'VENV_PINS') { Remove-Item "Env:KAFKA_APP_TEST_$n" -ErrorAction SilentlyContinue }
     Remove-Leftovers
     Remove-Item -LiteralPath $token, "HKLM:\SOFTWARE\Classes\CLSID\$otherClsid" -Recurse -Force -ErrorAction SilentlyContinue
     if ($null -ne $savedName) { Set-ItemProperty $hkcu -Name 'PlayerName' -Value $savedName } else { Remove-ItemProperty $hkcu -Name 'PlayerName' -ErrorAction SilentlyContinue }

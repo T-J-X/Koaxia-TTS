@@ -266,7 +266,7 @@ pub fn clear_temp() {
     }
     for entry in std::fs::read_dir(&base).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with("setup-") || name.starts_with(super::run::ASIDE) {
+        if name.starts_with("setup-") || name.starts_with(crate::install::ours::REMOVED) {
             let _ = sys::remove_tree(&entry.path());
         } else if name == "tmp" {
             for old in std::fs::read_dir(entry.path()).into_iter().flatten().flatten() {
@@ -278,9 +278,9 @@ pub fn clear_temp() {
 
 /// Whether only administrators (and SYSTEM, TrustedInstaller) could change the interpreter: the file, its folder and
 /// the folders Python loads code from (`Lib`, `Lib\site-packages`, `DLLs`) let no one else add or change anything,
-/// and no folder above can be renamed by anyone else. An interpreter that is no venv's also has no `pyvenv.cfg` beside it
-/// or in the folder above, and nobody else could put one there: Python reads it even with `-I`, and takes code from the
-/// folder it names. `held`: the install folder, which the installer holds where it is while it runs anything in it
+/// and no folder above can be renamed by anyone else. None has a `pyvenv.cfg` beside it, and one that is no venv's has none in
+/// the folder above either, where nobody else could put one: Python reads it even with `-I`, the one beside it first, and takes
+/// code from the folder it names. `held`: the install folder, which the installer holds where it is while it runs anything in it
 /// (`sys::pin_dir`): what is above that one does not matter then, only that it is locked.
 pub fn trusted_interpreter(exe: &Path, held: Option<&Path>) -> bool {
     use sys::only_admins_change as locked;
@@ -296,11 +296,8 @@ pub fn trusted_interpreter(exe: &Path, held: Option<&Path>) -> bool {
     };
     let code_dirs = [root.join("Lib"), root.join(r"Lib\site-packages"), root.join("DLLs")];
     let planted = |d: &Path| sys::is_file_or_link(&d.join(folder::PYTHON_HOME_FILE));
-    let sent_elsewhere = root == dir
-        && (planted(dir)
-            || dir
-                .parent()
-                .is_some_and(|up| planted(up) || !sys::only_admins_add_files(up)));
+    let above = dir.parent().filter(|_| root == dir); // (there a venv has its own)
+    let sent_elsewhere = planted(dir) || above.is_some_and(|up| planted(up) || !sys::only_admins_add_files(up));
     !sent_elsewhere
         && locked(exe)
         && locked(dir)
@@ -663,7 +660,11 @@ mod tests {
             assert!(trusted(venv), "a venv has its own, and reads no other");
             std::fs::remove_file(dir.join(planted)).unwrap();
         }
-        assert!(trusted(base));
+        put(r"venv\Scripts\pyvenv.cfg");
+        assert!(
+            trusted(base) && !trusted(venv),
+            "but the one beside its exe before that"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

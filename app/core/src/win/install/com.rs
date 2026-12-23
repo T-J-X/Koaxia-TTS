@@ -87,6 +87,13 @@ pub fn task_exists(name: &str) -> bool {
     root().is_ok_and(|(_c, f)| task(&f, name).is_some())
 }
 
+/// Whether a task is on (`None` when there is no such task): the player can turn one off in Windows' own lists.
+pub fn task_enabled(name: &str) -> Option<bool> {
+    let (_c, f) = root().ok()?;
+    // SAFETY: a COM call on an initialised interface.
+    unsafe { task(&f, name)?.Enabled().ok().map(|on| on.as_bool()) }
+}
+
 /// The task's XML as Task Scheduler holds it (`None` when there is no such task).
 pub fn task_xml(name: &str) -> Option<String> {
     let (_c, f) = root().ok()?;

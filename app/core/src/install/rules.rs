@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use super::names::{DEFAULT_VOICE_NAME, VENV_PINS};
+use super::ours;
 
 /// `Get-TokenKeyName`: the voicepack's own key for "Spoken Players Kafka", else one made from the name.
 pub fn token_key_name(voice_name: &str) -> String {
@@ -758,6 +759,71 @@ pub fn engines_note(kept: &[String], off: &[String], left: &[String]) -> Option<
     (!parts.is_empty()).then(|| parts.join("; "))
 }
 
+/// `Get-EarlierLeftNote`: for the end of the install: the earlier folders that are still there. `None` when there is nothing to
+/// say.
+pub fn earlier_note(folders: &[String]) -> Option<String> {
+    let mut named: Vec<&str> = Vec::new();
+    for folder in folders {
+        if !named.iter().any(|n| n.eq_ignore_ascii_case(folder)) {
+            named.push(folder);
+        }
+    }
+    let are = if named.len() == 1 { "is" } else { "are" };
+    (!named.is_empty()).then(|| {
+        format!(
+            "{} {are} still there, with what did not move (the log lists it)",
+            named.join(", ")
+        )
+    })
+}
+
+/// `Get-MovedAsideNote`: the same for what is in the install's `set aside` folder (`names`, by their paths in there), from this
+/// install or one before it: one that stopped has told nobody.
+pub fn aside_note(names: &[String], folder: &str) -> Option<String> {
+    (!names.is_empty()).then(|| {
+        format!(
+            "{} in {folder}: not the kit's, and nothing uses it there. Take out what you need and delete the rest",
+            ours::join_names(names, 5)
+        )
+    })
+}
+
+/// `Get-StartWithWindows`: whether the app starts with Windows, as the player last had it; `None` when no kit is installed.
+/// Its logon task says so (`task`: whether it is on, when there is one). An install takes that away and makes it again, so
+/// one that stopped in between has left the answer in HKLM (`said`). An install without it has only the server's task.
+pub fn start_with_windows(task: Option<bool>, said: Option<&str>, server_task: bool) -> Option<bool> {
+    let left = match said.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("on") => Some(true),
+        Some("off") => Some(false),
+        _ => None,
+    };
+    task.or(left).or(server_task.then_some(false))
+}
+
+/// Whether a shortcut's bytes name the file `path`: in UTF-16 or in the PC's own 8-bit letters (`narrow`), ASCII letters in
+/// any case. (Windows is not asked to read a shortcut that anybody could have made.)
+pub fn shortcut_names(lnk: &[u8], path: &str, narrow: &[u8]) -> bool {
+    let wide: Vec<u8> = path.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    [narrow, &wide[..]]
+        .iter()
+        .any(|text| !text.is_empty() && lnk.windows(text.len()).any(|at| at.eq_ignore_ascii_case(text)))
+}
+
+/// Whether a shortcut's bytes name a program or page of a kit, wherever it is: one that does not is something else of the
+/// player's, whatever it is called.
+pub fn names_a_kit(lnk: &[u8]) -> bool {
+    [
+        "Koaxia TTS.exe",
+        "True Kafka TTS.exe",
+        "true_kafka_tts.exe",
+        "helper-ui.ps1",
+        "kafka_tray.py",
+        "tutorial.html",
+    ]
+    .iter()
+    .any(|name| shortcut_names(lnk, name, name.as_bytes()))
+}
+
 /// Whether an `engine.json` names a file in the folder `from` (`Write-EnginesOldPathNote`): its weights, say, by a full
 /// path that no longer holds once the install has moved.
 pub fn names_folder(engine_json: &str, from: &str) -> bool {
@@ -1356,6 +1422,64 @@ mod tests {
         assert!(!same_place(r"C:\K\a", r"\\?\UNC\nas\K\a"));
         assert!(!same_place(r"C:\K\a", r"\\?\C:\K\ab"));
         assert!(!same_place("", ""));
+    }
+
+    #[test]
+    fn the_end_names_what_stayed_behind_and_what_was_set_aside() {
+        assert_eq!(earlier_note(&[]), None);
+        let one = [r"D:\Old".to_string(), r"d:\old".into()];
+        assert_eq!(
+            earlier_note(&one).as_deref(),
+            Some(r"D:\Old is still there, with what did not move (the log lists it)")
+        );
+        let two = [r"D:\Old".to_string(), r"E:\Older".into()];
+        assert!(
+            earlier_note(&two)
+                .unwrap()
+                .starts_with(r"D:\Old, E:\Older are still there, ")
+        );
+        assert_eq!(aside_note(&[], r"D:\K\set aside"), None);
+        let aside = ["My Tool.exe".to_string(), r"server\mine.py".into()];
+        assert_eq!(
+            aside_note(&aside, r"D:\K\set aside").as_deref(),
+            Some(
+                r"My Tool.exe, server\mine.py in D:\K\set aside: not the kit's, and nothing uses it there. Take out what you need and delete the rest"
+            )
+        );
+    }
+
+    #[test]
+    fn start_with_windows_stays_as_the_player_had_it() {
+        // Nothing installed; the box unticked; ticked; turned off in Task Manager; an install that stopped in between
+        assert_eq!(start_with_windows(None, None, false), None);
+        assert_eq!(start_with_windows(None, None, true), Some(false));
+        assert_eq!(start_with_windows(Some(true), None, true), Some(true));
+        assert_eq!(start_with_windows(Some(false), Some("on"), true), Some(false));
+        assert_eq!(start_with_windows(None, Some("off"), false), Some(false));
+        assert_eq!(start_with_windows(None, Some("On "), true), Some(true));
+        assert_eq!(start_with_windows(None, Some("?"), false), None);
+    }
+
+    #[test]
+    fn a_shortcut_says_where_it_leads() {
+        let path = r"C:\Program Files\Koaxia TTS\Koaxia TTS.exe";
+        let narrow = path.as_bytes();
+        let wide: Vec<u8> = path.to_uppercase().encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let lnk = |inside: &[u8]| [&[0x4c, 0, 0, 0, 1][..], inside, &[0, 0, 9]].concat();
+        assert!(shortcut_names(&lnk(narrow), path, narrow));
+        assert!(
+            shortcut_names(&lnk(&wide), path, narrow),
+            "at an odd place, in capitals"
+        );
+        assert!(!shortcut_names(
+            &lnk(br"C:\Program Files\KafkaTTS\Koaxia TTS.exe"),
+            path,
+            narrow
+        ));
+        assert!(!shortcut_names(&[], path, narrow) && !shortcut_names(&lnk(b"x"), "", b""));
+        // Any kit's, by any name the app or its guide ever had; a shortcut of the player's own only shares its name with one
+        assert!(names_a_kit(&lnk(narrow)) && names_a_kit(&lnk(br"C:\Kafka\TUTORIAL.html")));
+        assert!(!names_a_kit(&lnk(br"C:\My clips\Koaxia TTS")) && !names_a_kit(&[]));
     }
 
     #[test]
