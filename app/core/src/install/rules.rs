@@ -456,14 +456,20 @@ pub fn kit_pins() -> &'static [(&'static str, &'static str)] {
     &VENV_PINS
 }
 
-/// What a folder lacks to be an unpacked kit. Each says which one it is and has the server, and the one that brings Python, the
-/// full kit, lists its files.
-pub fn not_a_kit(folder: &Path) -> Option<&'static str> {
+/// What the kit in a folder says of itself (`kit-version.txt`, its version first), or what the folder lacks to be a whole kit: each
+/// says which one it is and has the server, and the one that brings Python, the full kit, lists its files.
+pub fn kit_version_text(folder: &Path) -> Result<String, &'static str> {
+    let text = std::fs::read(folder.join("kit-version.txt")).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text).into_owned();
+    if kit_version_label(&text).is_empty() {
+        return Err("kit-version.txt");
+    }
     let lists = folder.join("python").exists().then_some("kit-manifest.txt");
-    ["kit-version.txt", "server/kafka_server.py"]
+    let lacks = [Some("server/kafka_server.py"), lists]
         .into_iter()
-        .chain(lists)
-        .find(|file| !folder.join(file).is_file())
+        .flatten()
+        .find(|file| !folder.join(file).is_file());
+    lacks.map_or(Ok(text), Err)
 }
 
 /// Whether a 64-bit program carries a signature, by the start of its file: the fifth of its directories says how long that is.
@@ -945,12 +951,9 @@ pub fn same_place(path: &str, opened: &str) -> bool {
 /// The probe that finds a usable interpreter (`$PythonProbe`): its own path when it is 3.10 to 3.13.
 pub const PYTHON_PROBE: &str = "import sys; print(sys.executable if (3,10) <= sys.version_info[:2] <= (3,13) else '')";
 
-/// `kit-version.txt`'s first line, or "from the repository" for a kit without one.
-pub fn kit_version_label(text: Option<&str>) -> String {
-    text.and_then(|t| t.lines().next())
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .map_or_else(|| "from the repository".to_string(), str::to_string)
+/// `kit-version.txt`'s first line.
+pub fn kit_version_label(text: &str) -> String {
+    text.lines().next().unwrap_or_default().trim().to_string()
 }
 
 /// A file's SHA-256 as the kit's `.sha256` files hold it (the first word), upper case; `None` when the text does
@@ -1507,21 +1510,24 @@ mod tests {
     fn a_kit_says_which_one_it_is_and_a_full_one_lists_its_files() {
         let root = std::env::temp_dir().join(format!("kafka-a-kit-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let put = |file: &str| {
+        let put = |file: &str, text: &str| {
             let to = root.join(file);
             std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-            std::fs::write(to, "x").unwrap();
+            std::fs::write(to, text).unwrap();
         };
-        put("server/requirements.txt");
-        assert_eq!(not_a_kit(&root), Some("kit-version.txt"));
-        put("kit-version.txt");
-        assert_eq!(not_a_kit(&root), Some("server/kafka_server.py"));
-        put("server/kafka_server.py");
-        assert_eq!(not_a_kit(&root), None);
-        put("python/python.exe");
-        assert_eq!(not_a_kit(&root), Some("kit-manifest.txt"));
-        put("kit-manifest.txt");
-        assert_eq!(not_a_kit(&root), None);
+        let says = || kit_version_text(&root);
+        put("server/requirements.txt", "");
+        assert_eq!(says(), Err("kit-version.txt"));
+        put("kit-version.txt", "\r\n");
+        assert_eq!(says(), Err("kit-version.txt"), "it says nothing");
+        put("kit-version.txt", "kit-v0.14.0 (abc)\r\n");
+        assert_eq!(says(), Err("server/kafka_server.py"));
+        put("server/kafka_server.py", "");
+        assert_eq!(says().as_deref(), Ok("kit-v0.14.0 (abc)\r\n"));
+        put("python/python.exe", "");
+        assert_eq!(says(), Err("kit-manifest.txt"));
+        put("kit-manifest.txt", "");
+        assert!(says().is_ok());
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -1623,11 +1629,7 @@ mod tests {
         assert_eq!(parse_gpu_line("No devices were found"), None);
         assert!(torch_too_old("RuntimeError: CUDA error: no kernel image is available"));
         assert!(!torch_too_old("ImportError: DLL load failed"));
-        assert_eq!(
-            kit_version_label(Some("kit-v0.13.3 (abc)\r\nmore")),
-            "kit-v0.13.3 (abc)"
-        );
-        assert_eq!(kit_version_label(None), "from the repository");
+        assert_eq!(kit_version_label("kit-v0.13.3 (abc)\r\nmore"), "kit-v0.13.3 (abc)");
         let sha = "ab".repeat(32);
         assert_eq!(
             sha256_from_text(&format!("{sha}  KafkaTTS_update.zip\n")),

@@ -278,9 +278,12 @@ fn prepare(o: &InstallOptions) -> Result<Plan, Stopped> {
     // below that refuses a link on the way means one in the kit
     let kit_s = sys::real_path(&full(&o.kit)?);
     let kit = PathBuf::from(&kit_s);
-    if let Some(lacks) = rules::not_a_kit(&kit) {
-        return Err(format!("{kit_s} is not an unpacked kit (it has no {lacks})").into());
-    }
+    let version_text = rules::kit_version_text(&kit).map_err(|lacks| {
+        format!(
+            "{kit_s} is not a whole kit (it has no {}): extract the kit's zip again, with room on the disk for all of it, or use the one-line installer",
+            lacks.replace('/', "\\")
+        )
+    })?;
     own_kit(&kit_s)?;
     let named = steps::registered_dir();
     let registered = folder::registered_here(named.as_deref(), sys::drive_there);
@@ -294,9 +297,8 @@ fn prepare(o: &InstallOptions) -> Result<Plan, Stopped> {
         Some(n) => n.clone(),
         None => crate::win::settings::player_name().unwrap_or_default(),
     };
-    let version_text = e(std::fs::read_to_string(kit.join("kit-version.txt")))?;
     let plan = Plan {
-        kit_version: rules::kit_version_label(Some(&version_text)),
+        kit_version: rules::kit_version_label(&version_text),
         version_text,
         full_kit: kit.join("kit-manifest.txt").is_file(),
         install_dir,

@@ -29,19 +29,27 @@ function Get-Answer([string]$Place, [string]$Kit) {
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
     $p = [Diagnostics.Process]::Start($psi)
-    $said = $p.StandardOutput.ReadToEnd()
+    $said = $p.StandardOutput.ReadToEndAsync()
     if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force; return '(no answer)' }
-    return "[$($p.ExitCode)] $(@($said -split "`r?`n" | Where-Object { $_ -like '*cannot install: *' }) -join ' ')"
+    return "[$($p.ExitCode)] $(@($said.Result -split "`r?`n" | Where-Object { $_ -like '*cannot install: *' }) -join ' ')"
 }
 $name = 'Koaxia TTS.exe'
 $other = '*did not come with that kit*'
+$next = '*cannot install: kafka_sapi.dll in the kit is missing*'
 $code = 'kit-version.txt', 'server\kafka_server.py'
 try {
     $kit = Join-Path $root 'kit'
     New-Kit $kit $code
     # (this one has no voice engine: the next question after whose kit it is)
     $says = Get-Answer (Join-Path $kit "app\$name") $kit
-    Check "a kit's own exe goes on to the next question" ($says -like '*cannot install: kafka_sapi.dll in the kit is missing*') $says
+    Check "a kit's own exe goes on to the next question" ($says -like $next) $says
+    $link = Join-Path $root 'link'
+    New-Item -ItemType Junction -Path $link -Target $kit | Out-Null
+    $says = Get-Answer (Join-Path $link "app\$name") $link
+    Check 'also when a link leads to that kit' ($says -like $next) $says
+    $says = Get-Answer (Join-Path $kit "app\$name") $link
+    [IO.Directory]::Delete($link)
+    Check 'or to only one of the two' ($says -like $next) $says
     foreach ($place in $name, "bin\$name", "app\old\$name", "another\app\$name") {
         $says = Get-Answer (Join-Path $kit $place) $kit
         Check "one in $place does not install it" ($says -like $other) $says
@@ -65,11 +73,11 @@ try {
     $python = Join-Path $root 'python'
     New-Kit $python ($code + 'python\python.exe')
     $says = Get-Answer (Join-Path $python "app\$name") $python
-    Check 'a kit with Python lists its files' ($says -like '*is not an unpacked kit (it has no kit-manifest.txt)*') $says
+    Check 'a kit with Python lists its files' ($says -like '*is not a whole kit (it has no kit-manifest.txt)*') $says
     $bare = Join-Path $root 'bare'
     New-Kit $bare 'server\kafka_server.py'
     $says = Get-Answer (Join-Path $bare "app\$name") $bare
-    Check 'a kit says which one it is' ($says -like '*is not an unpacked kit (it has no kit-version.txt)*') $says
+    Check 'a kit says which one it is' ($says -like '*is not a whole kit (it has no kit-version.txt)*') $says
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }
