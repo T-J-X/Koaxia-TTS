@@ -5,6 +5,7 @@
  *
  *   node tools/ui_contrast.js [--state ready|loading|piper|offline|all] [--tab voice|wow|health|models|all]
  *                             [--voice 0..1] [--update] [--scale N] [--list]
+ *   node tools/ui_contrast.js --guide [--scale N] [--list]
  *
  * Defaults: every state and tab at scale 1. Text over the hero stage has no one background colour, so each visible
  * line is measured against the pixels behind it: the page is pictured with its text hidden (the dark halo round it
@@ -12,18 +13,21 @@
  * text against the darkest 2%. WCAG 2.2 AA: 4.5:1, or 3:1 from 24 px (18.66 px bold). A disabled control's
  * words are reported, not failed.
  *
- * --voice draws the threads as while she speaks that loudly, --update opens the page with an update ready, --list prints every
+ * --guide measures the Setup Guide instead (install/tutorial.html, opened from disk): every section with its own scene, at
+ * a desktop and a phone width. --voice draws the threads as while she speaks that loudly, --update opens the page with an update ready, --list prints every
  * line instead of the lowest ones. Exits 1 when a line is under its limit. The page is served from disk with the preview
  * answers of app/ui/dev/mock.js, as in tools/shot_app.js. Needs only the playwright package (and its Chromium).
  */
 
 const fs = require('fs');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const { chromium } = require('playwright');
 
 const ROOT = path.resolve(__dirname, '..');
 const UI = path.join(ROOT, 'app', 'ui');
 const ASSETS = path.join(ROOT, 'install', 'assets');
+const GUIDE = path.join(ROOT, 'install', 'tutorial.html');
 const STATES = ['ready', 'loading', 'piper', 'offline'];
 const TABS = ['voice', 'wow', 'health', 'models'];
 const TYPES = {
@@ -32,7 +36,7 @@ const TYPES = {
 };
 
 function parseArgs(argv) {
-  const opts = { states: STATES, tabs: TABS, voice: 0, update: false, scale: 1, list: false };
+  const opts = { states: STATES, tabs: TABS, voice: 0, update: false, guide: false, scale: 1, list: false };
   const pick = (value, all) => {
     if (value === 'all') return all;
     if (!all.includes(value)) usage();
@@ -44,6 +48,7 @@ function parseArgs(argv) {
     else if (argv[i] === '--voice') opts.voice = Number(argv[++i]);
     else if (argv[i] === '--scale') opts.scale = Number(argv[++i]);
     else if (argv[i] === '--update') opts.update = true;
+    else if (argv[i] === '--guide') opts.guide = true;
     else if (argv[i] === '--list') opts.list = true;
     else usage();
   }
@@ -52,7 +57,7 @@ function parseArgs(argv) {
 }
 
 function usage() {
-  console.error('usage: node tools/ui_contrast.js [--state S|all] [--tab T|all] [--voice 0..1] [--update] [--scale N] [--list]');
+  console.error('usage: node tools/ui_contrast.js [--state S|all] [--tab T|all] [--voice 0..1] [--update] [--scale N] [--list], or --guide');
   process.exit(2);
 }
 
@@ -134,6 +139,42 @@ async function main() {
     return route.fulfill({ status: 200, contentType: TYPES[path.extname(file)] || 'application/octet-stream', body: fs.readFileSync(file) });
   });
   let failed = 0;
+  /** Measures the page as it is now, says how it went, and closes it. */
+  async function report(page, label) {
+    const lines = await page.evaluate(textLines);
+    await page.addStyleTag({ content: '*, *::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; caret-color: transparent !important; } svg text { fill: transparent !important; }' });
+    await page.waitForTimeout(150);
+    const png = (await page.screenshot({ animations: 'disabled' })).toString('base64');
+    const rows = (await page.evaluate(measure, { png, lines, scale: opts.scale })).sort((a, b) => a.ratio / a.need - b.ratio / b.need);
+    await page.close();
+    const low = rows.filter((r) => r.ratio < r.need && !r.off);
+    failed += low.length;
+    const lowest = rows.find((r) => !r.off);
+    console.log(`${label}: ${rows.length} lines of text, ${low.length} under the limit, lowest ${lowest ? lowest.ratio.toFixed(2) : '-'}`);
+    for (const r of opts.list ? rows : low) {
+      console.log(`  ${r.ratio < r.need ? (r.off ? 'off ' : 'LOW ') : 'ok  '}${r.ratio.toFixed(2)} of ${r.need}  ${r.px}px ${r.weight}  at ${Math.round(r.left)},${Math.round(r.top)} over ${r.behind}  "${r.text}"  ${r.at}`);
+    }
+  }
+
+  if (opts.guide) {
+    const guide = await browser.newContext({ deviceScaleFactor: opts.scale });
+    for (const width of [1440, 390]) {
+      for (const section of ['wow', 'bridge', 'certs', 'tools', 'models']) {
+        const page = await guide.newPage();
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(`${pathToFileURL(GUIDE).href}#${section}`, { waitUntil: 'load' });
+        await page.evaluate(() => document.fonts.ready);
+        await page.waitForFunction((id) => document.querySelectorAll('.scene').length === 1 && document.querySelector(`.scene.is-active[data-scene="${id}"]`), section, { timeout: 15000 });
+        // (as high as the page, so every line is on the picture)
+        await page.setViewportSize({ width, height: await page.evaluate(() => document.documentElement.scrollHeight) });
+        await page.waitForTimeout(900);
+        await report(page, `guide-${width}-${section}`);
+      }
+    }
+    await browser.close();
+    process.exit(failed ? 1 : 0);
+  }
+
   for (const state of opts.states) {
     for (const tab of opts.tabs) {
       const page = await context.newPage();
@@ -142,19 +183,7 @@ async function main() {
       await page.evaluate(() => document.fonts.ready);
       await page.waitForTimeout(900);   // the panel's entrance and the first readings
       if (opts.voice) await page.evaluate((level) => window.__kafkaHero.voice(level), opts.voice);
-      const lines = await page.evaluate(textLines);
-      await page.addStyleTag({ content: '*, *::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; caret-color: transparent !important; }' });
-      await page.waitForTimeout(150);
-      const png = (await page.screenshot({ animations: 'disabled' })).toString('base64');
-      const rows = (await page.evaluate(measure, { png, lines, scale: opts.scale })).sort((a, b) => a.ratio / a.need - b.ratio / b.need);
-      await page.close();
-      const low = rows.filter((r) => r.ratio < r.need && !r.off);
-      failed += low.length;
-      const lowest = rows.find((r) => !r.off);
-      console.log(`${state}-${tab}: ${rows.length} lines of text, ${low.length} under the limit, lowest ${lowest ? lowest.ratio.toFixed(2) : '-'}`);
-      for (const r of opts.list ? rows : low) {
-        console.log(`  ${r.ratio < r.need ? (r.off ? 'off ' : 'LOW ') : 'ok  '}${r.ratio.toFixed(2)} of ${r.need}  ${r.px}px ${r.weight}  at ${Math.round(r.left)},${Math.round(r.top)} over ${r.behind}  "${r.text}"  ${r.at}`);
-      }
+      await report(page, `${state}-${tab}`);
     }
   }
   await browser.close();
