@@ -39,6 +39,8 @@ import zlib
 from html.parser import HTMLParser
 from pathlib import Path
 
+from hygiene import is_weights
+
 ROOT = Path(__file__).resolve().parent.parent
 INPUTS = ROOT / "tools" / "kit-inputs"
 KIT_FILES = INPUTS / "kit-files.sha256"
@@ -534,6 +536,8 @@ def verify_zip(zip_path: Path, name: str | None = None, input_hashes: bool = Tru
         junk = [p for p in files if ({"__pycache__", ".pytest_cache"} & set(p.split("/")[:-1]))
                 or (not p.startswith("python/") and "tests" in p.split("/")[:-1])]
         c.add("no tests or __pycache__ folders", not junk, f"{junk[:3]}" if junk else "")
+        stray = [p for p in files if is_weights(p) and p not in kit_files and not p.startswith("python/")]
+        c.add("no voice models or voices but the kit's own", not stray, f"{stray[:3]}" if stray else "")
 
         # Every member read whole: zipfile checks its CRC at the end. Hashes in the same pass.
         texts: dict[str, str] = {}

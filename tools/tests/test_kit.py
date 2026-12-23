@@ -89,12 +89,12 @@ def fake_inputs(base: Path) -> tuple[Path, Path]:
     return offline, model
 
 
-def make_kit(repo: Path, offline: Path, model: Path, out: Path, app: bool = True) -> Path:
+def make_kit(repo: Path, offline: Path, model: Path, out: Path, app: bool = True, **run) -> Path:
     """make_kit.sh with the stand-ins; the app exe is the one fake_inputs wrote next to offline/."""
     env = dict(os.environ, KIT_NAME=KIT_NAME, KIT_VERSION="test")
     exe = ["--app", str(offline.parent / "app-exe" / "Koaxia TTS.exe")] if app else []
     subprocess.run(["bash", str(repo / "tools" / "make_kit.sh"), "--with-model", str(model),
-                    "--offline", str(offline), *exe, str(out)], check=True, env=env, cwd=repo)
+                    "--offline", str(offline), *exe, str(out)], check=True, env=env, cwd=repo, **run)
     return out
 
 
@@ -229,6 +229,23 @@ def test_an_app_that_is_not_a_64_bit_exe_fails(built, tmp_path):
 def test_junk_folders_fail(built, tmp_path):
     junk = rewrite(built, tmp_path / "junk.zip", add={"server/kafkatts/__pycache__/httpd.cpython-312.pyc": b"x"})
     assert "no tests or __pycache__ folders" in failed(junk)
+
+
+@pytest.mark.parametrize("stray", ["server/engines/mine/t2s.onnx", "server/engines/mine/voice.json", "refs/mine_e8.pth",
+                                   "outputs/mine-e10.ckpt", "server/lexicon.safetensors", "piper/en_GB-mine.onnx"])
+def test_someones_own_voice_stops_the_kit(stand_ins, built, tmp_path, stray):
+    repo, offline, model = stand_ins
+    write(repo / stray, "weights")
+    try:
+        with pytest.raises(subprocess.CalledProcessError) as stopped:
+            make_kit(repo, offline, model, tmp_path / "kit.zip", capture_output=True, text=True)
+        assert stray in stopped.value.stderr and not (tmp_path / "kit.zip").exists()
+    finally:
+        (repo / stray).unlink()
+    # And in a finished kit, however it was made.
+    data = {"kit-manifest.txt": zipfile.ZipFile(built).read(f"{KIT_NAME}/kit-manifest.txt") + f"7 {stray}\n".encode()}
+    packed = rewrite(built, tmp_path / "packed.zip", replace=data, add={stray: b"weights"})
+    assert failed(packed) == ["no voice models or voices but the kit's own"]
 
 
 def test_not_a_zip_fails(tmp_path):

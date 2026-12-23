@@ -7,6 +7,7 @@
   API author with the account's personal email, so merges are made locally).
 - No attribution trailers (Co-Authored-By and the like) in commit messages.
 - Lines the range adds contain no AI tool names and no C:\\Users\\<name> paths.
+- No voice model or voice file is added: someone's own trained voice is private and this repository is public.
 
 Commits listed in tools/hygiene-known-commits.txt are reported but do not fail the check: they are already
 published and are rewritten once, before the phase branch goes to main (docs/PHASE2_PLAN.md, C8).
@@ -38,6 +39,10 @@ USERS_RE = re.compile(
     + r")(?![A-Za-z0-9_ ]*[A-Za-z0-9_]))[A-Za-z0-9][^\\\s\"'`<>)]*",
     re.I,
 )
+# Voice models and voices, by name (.gitignore and tools/make_kit.sh hold the same list; tools/kit.py uses this one).
+# The kit's Piper voice is the one model in the repository.
+WEIGHTS_RE = re.compile(r"\.(onnx([._]data)?|pth|pt|ckpt|safetensors|gguf|npz)$|(^|/)voice\.json$", re.I)
+WEIGHTS_OK = frozenset({"piper/en_US-kafka-medium.onnx"})
 TRAILER_RE = re.compile(r"^(co-authored-by|signed-off-by|generated[- ]with|generated[- ]by)\b", re.I | re.M)
 
 SEP = "\x1e"
@@ -88,6 +93,14 @@ def line_problems(path: str, line: str) -> list[str]:
     return problems
 
 
+def is_weights(path: str) -> bool:
+    return bool(WEIGHTS_RE.search(path)) and path not in WEIGHTS_OK
+
+
+def file_problems(path: str) -> list[str]:
+    return [f"{path}: adds a voice model or a voice (keep it outside the repository)"] if is_weights(path) else []
+
+
 def range_commits(base: str, head: str):
     fmt = SEP.join(["%H", "%an", "%ae", "%cn", "%ce", "%B"]) + "\x1d"
     for rec in git("log", f"--format={fmt}", f"{base}..{head}").split("\x1d"):
@@ -96,6 +109,12 @@ def range_commits(base: str, head: str):
             continue
         sha, an, ae, cn, ce, body = rec.split(SEP, 5)
         yield sha, (an, ae), (cn, ce), body
+
+
+def added_files(base: str, head: str) -> list[str]:
+    """Every file any commit of the range adds or changes: one that a later commit deletes is still published."""
+    names = git("log", "-m", "-z", "--format=", "--name-only", "--diff-filter=ACMRT", f"{base}..{head}")
+    return sorted({n.strip("\n") for n in names.split("\0")} - {""})
 
 
 def added_lines(base: str, head: str):
@@ -118,6 +137,8 @@ def main(argv: list[str]) -> int:
         found = commit_problems(sha, author, committer, body)
         (waived if sha.lower() in known else problems).extend(found)
         notes.extend(message_notes(sha, body))
+    for path in added_files(base, head):
+        problems.extend(file_problems(path))
     for path, line in added_lines(base, head):
         if path == "tools/hygiene-known-commits.txt":
             continue
