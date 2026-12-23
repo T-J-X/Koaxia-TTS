@@ -7,7 +7,7 @@
 # carries on where it was: finished downloads are kept, a part cut short is resumed.
 # Options, set before the line:  $env:KAFKA_KIT_VERSION = 'v0.12.0'   a given kit instead of the newest
 #                                $env:KAFKA_KIT_DIR = 'D:\KafkaKit'   where the kit goes (default: %LOCALAPPDATA%\KafkaKit)
-#                                $env:KAFKA_UPDATE_CHANNEL = 'stable'   only stable versions, once there is one (1.0.0)
+#                                $env:KAFKA_UPDATE_CHANNEL = 'stable'   stable versions only: 1.0.0 and later, no pre-release
 #                                $env:KAFKA_KIT_PAUSE = '1'   wait for Enter after a stop (the update buttons set it)
 # The installer that runs the kit: InstallerEngine in HKCU, then HKLM, SOFTWARE\KafkaTTS (the first one set) = 'rust'
 # runs the app's own installer (app\Koaxia TTS.exe --install); anything else, or nothing, the PowerShell one.
@@ -123,14 +123,15 @@ function Start-DownloadHud {
         $fontsDir = Join-Path $assetsDir 'fonts'
         New-Item -ItemType Directory -Force -Path $fontsDir | Out-Null
         $rawBase = "https://raw.githubusercontent.com/$Repo/main/install"
-        # download-ui.ps1 and every file it shows (install/tests/test_ui_design.py checks the hero art against its HeroSpec)
+        # download-ui.ps1 and every file it shows (install/tests/test_ui_design.py checks the hero art against its HeroSpec).
+        # Always: fetched every time, because it changes under the same name; the others only when they are missing.
         $files = @(
             @{ Url = "$rawBase/download-ui.ps1"; Dst = (Join-Path $uiDir 'download-ui.ps1'); Always = $true },
             @{ Url = "$rawBase/assets/kafka_hero_lace_balcony.jpg"; Dst = (Join-Path $assetsDir 'kafka_hero_lace_balcony.jpg'); Always = $false },
             @{ Url = "$rawBase/assets/kafka_hero_lace_balcony_clean.jpg"; Dst = (Join-Path $assetsDir 'kafka_hero_lace_balcony_clean.jpg'); Always = $false },
             @{ Url = "$rawBase/assets/kafka_hero_lace_balcony_mask.png"; Dst = (Join-Path $assetsDir 'kafka_hero_lace_balcony_mask.png'); Always = $false },
             @{ Url = "$rawBase/assets/koaxia_lockup.png"; Dst = (Join-Path $assetsDir 'koaxia_lockup.png'); Always = $false },
-            @{ Url = "$rawBase/assets/kafka_app.ico"; Dst = (Join-Path $assetsDir 'kafka_app.ico'); Always = $true },   # it changes with the kits
+            @{ Url = "$rawBase/assets/kafka_app.ico"; Dst = (Join-Path $assetsDir 'kafka_app.ico'); Always = $true },
             @{ Url = "$rawBase/assets/kafka_ring_green.png"; Dst = (Join-Path $assetsDir 'kafka_ring_green.png'); Always = $false },
             @{ Url = "$rawBase/assets/tjx_logo.png"; Dst = (Join-Path $assetsDir 'tjx_logo.png'); Always = $false },
             @{ Url = "$rawBase/assets/tjx_logo_cyan.png"; Dst = (Join-Path $assetsDir 'tjx_logo_cyan.png'); Always = $false },
@@ -190,8 +191,8 @@ try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     Show-BootstrapBanner
     if (-not [Environment]::Is64BitOperatingSystem) { Fail 'This Windows is 32-bit.' 'the Kafka voice needs 64-bit Windows 10 or 11.' }
-    # The installer runs in the PowerShell this runs in: a 32-bit one would register the voice where WoW (64-bit) does not look
-    if (-not [Environment]::Is64BitProcess) { Fail 'This is the 32-bit PowerShell, called Windows PowerShell (x86).' 'close this window, open Windows PowerShell without (x86) from the Start menu and paste the same line there.' }
+    # Windows shows a 32-bit program other settings (WOW6432Node): from here an installed kit is not found
+    if (-not [Environment]::Is64BitProcess) { Fail 'This is the 32-bit PowerShell, "Windows PowerShell (x86)". The Kafka voice cannot be installed from it.' 'open Windows PowerShell without (x86) and paste the line there.' }
     Start-DownloadHud
 
     # ---- 1. Which kit ----------------------------------------------------------------------------
@@ -211,23 +212,25 @@ try {
             $release = Invoke-RestMethod -Uri "$Api/repos/$Repo/releases/tags/kit-$want" -Headers $headers -TimeoutSec 30
         } else {
             $all = @(Invoke-RestMethod -Uri "$Api/repos/$Repo/releases?per_page=50" -Headers $headers -TimeoutSec 30)
-            $kits = @($all | ForEach-Object { $_ } | Where-Object {
+            $release = @($all | ForEach-Object { $_ } | Where-Object {
                 $ra = @($_.assets)
                 $ready = (@($ra | Where-Object { $_.name -eq 'kit.json' -or $_.name -eq 'SHA256SUMS.txt' }).Count -gt 0)
-                (-not $_.draft) -and $ready -and ($_.tag_name -like 'kit-*')
+                # Every 0.x is an Alpha (docs/VERSIONING.md), also where GitHub does not call it a pre-release (kit-v1 to kit-v8)
+                $stable = (-not $_.prerelease) -and ((Get-KitVersion "$($_.tag_name)").Major -ge 1)
+                (-not $_.draft) -and $ready -and ($_.tag_name -like 'kit-*') -and (($Channel -eq 'alpha') -or $stable)
             } | Sort-Object @{ Expression = { Get-KitVersion "$($_.tag_name)" }; Descending = $true },
-                            @{ Expression = { try { [datetime]$_.published_at } catch { [datetime]::MinValue } }; Descending = $true })
-            # Stable starts with 1.0.0 (docs/VERSIONING.md): every 0.x is an Alpha, also the first kits, which GitHub does not
-            # mark as pre-releases. Until there is a stable one, the newest Alpha is the kit there is
-            $stable = @(if ($Channel -eq 'stable') { $kits | Where-Object { -not $_.prerelease -and (Get-KitVersion "$($_.tag_name)").Major -ge 1 } })
-            if ($Channel -eq 'stable' -and $stable.Count -eq 0) { Say '  There is no stable version yet: this takes the newest Alpha.' 'Yellow' }
-            $release = @(if ($stable.Count) { $stable } else { $kits })[0]
+                            @{ Expression = { try { [datetime]$_.published_at } catch { [datetime]::MinValue } }; Descending = $true })[0]
         }
     } catch {
         $code = try { [int]$_.Exception.Response.StatusCode } catch { 0 }
         if ($code -eq 404) { Fail "No Kafka kit $(if ($env:KAFKA_KIT_VERSION) { "'$($env:KAFKA_KIT_VERSION)' " })was found on GitHub ($Repo)." 'ask whoever sent you this line: the kit may not be published yet, or the repository may still be private.' }
         if ($code -eq 403) { Fail 'GitHub refused to answer (too many tries from this network in the last hour).' "wait an hour. $Again" }
         Fail "Could not reach GitHub: $($_.Exception.Message)" "check the internet connection. $Again"
+    }
+    if (-not $release -and $Channel -eq 'stable') {
+        Fail 'There is no stable version of Koaxia TTS yet: every version so far is an Alpha.' ("paste this line, which gets the newest Alpha:`n" +
+            "    `$env:KAFKA_UPDATE_CHANNEL = 'alpha'; irm https://raw.githubusercontent.com/$Repo/main/get-kafka.ps1 | iex`n" +
+            "  In the app: click the download arrow at the top right, then 'Stable channel' on the card. That goes back to Alpha.")
     }
     if (-not $release) { Fail "No Kafka kit was found on GitHub ($Repo)." 'ask whoever sent you this line: the kit may not be published yet.' }
     $tag = "$($release.tag_name)"
@@ -284,11 +287,17 @@ try {
         }
     }
     if ($isAlreadyInstalled) {
-        Say "  The Kafka voice $kitLabel is already installed: nothing to download." 'Green'
-        $answer = if ($Unattended) { 'n' } else { Read-Host '  Install it again anyway (it repairs a broken install)? (y/n)' }
+        if ($instVer -gt $tagVer) {
+            # The installed one is newer (a release was taken back, or Stable is behind it): an older kit is never offered
+            Say "  $(Get-KitName $installedTag) is installed, and nothing newer is on the $Channel channel (the newest there is $kitName): nothing to download." 'Green'
+            $answer = 'n'
+        } else {
+            Say "  The Kafka voice $kitLabel is already installed: nothing to download." 'Green'
+            $answer = if ($Unattended) { 'n' } else { Read-Host '  Install it again anyway (it repairs a broken install)? (y/n)' }
+        }
         if ($answer -notmatch '^[yY]') {
             Set-DownloadHud @{ close = $true; current = $true }
-            Say "  To hear her: right-click the Kafka tray icon > Test voice. Problems: 'Kafka Doctor' on the desktop."
+            Say "  To hear her: right-click the Koaxia K by the clock > Test voice. Problems: 'Kafka Doctor' on the desktop."
             return
         }
     } elseif ($installedTag -and $hasVoice) {
@@ -649,15 +658,18 @@ try {
     Set-Content -LiteralPath $installedFile -Value $tag
     Step 'KOAXIA TTS // DONE'
     Say "  Koaxia TTS $kitName by TJX is installed. Start WoW, type /sp and pick 'Spoken Players Kafka'." 'Green'
-    Say '  The Koaxia K by the clock: no dot = her real voice is ready, amber dot = Piper speaks for now, red dot = the TTS server is off. Click it to open Koaxia TTS.'
+    Say '  The Koaxia K by the clock opens the app. No dot: her real voice is ready. An amber dot: Piper speaks for now. A red dot: the TTS server is off or has a problem.'
     Say '  GitHub: https://github.com/T-J-X/True-Kafka-TTS' 'Cyan'
     if (-not $fastUpdateMode) {
         Say "  The kit stays in $kitFolder (about $(GB $unpacked) GB); you can delete that folder if you need the room."
     }
 } catch {
-    Set-DownloadHud @{ stage = 2; error = "$($_.Exception.Message)"; title = 'Download stopped'; detail = 'You can close this window and run the same PowerShell line again: it carries on where it stopped.' }
+    $said = "$($_.Exception.Message)"
+    # (a stop that says what to do may name another line than this one)
+    $next = if ($said -match 'Do this: ') { 'You can close this window: the PowerShell window says the same.' } else { 'You can close this window and run the same PowerShell line again: it carries on where it stopped.' }
+    Set-DownloadHud @{ stage = 2; error = $said; title = 'Download stopped'; detail = $next }
     Say ''
-    Say "  STOPPED: $($_.Exception.Message)" 'Red'
+    Say "  STOPPED: $said" 'Red'
     Say ''
     if ($Unattended) { exit 1 }   # tests: run as a file, the exit code tells
     if ($env:KAFKA_KIT_PAUSE -eq '1') {

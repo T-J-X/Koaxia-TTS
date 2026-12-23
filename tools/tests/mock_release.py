@@ -8,7 +8,7 @@ kit-v2 after kit-v1, is a newer release); GET /dl/<tag>/<file> serves a file, wi
 request goes to <log>. Faults, read from <folder>/faults.json at each request:
     {"drop": ["<file>"]}     the first full download of that file stops half way (the connection drops)
     {"corrupt": ["<file>"]}  that file comes with one byte changed (same size), every time
-    {"stable": ["<tag>"]}    that release is not marked as a pre-release (the others are, as every Alpha)
+    {"prerelease": ["<tag>"]}  that release is marked as a pre-release, as every Alpha is
 """
 
 import json
@@ -31,7 +31,8 @@ def faults() -> dict:
 
 def release(tag: str, order: int) -> dict:
     folder = ROOT / tag
-    return {"tag_name": tag, "draft": False, "prerelease": tag not in faults().get("stable", []), "published_at": f"2026-12-{order + 1:02d}T00:00:00Z",
+    return {"tag_name": tag, "draft": False, "prerelease": tag in faults().get("prerelease", []),
+            "published_at": f"2026-12-{order + 1:02d}T00:00:00Z",
             "assets": [{"name": f.name, "size": f.stat().st_size,
                         "browser_download_url": f"http://127.0.0.1:{PORT}/dl/{tag}/{f.name}"}
                        for f in sorted(folder.iterdir()) if f.is_file()]}
