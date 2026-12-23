@@ -71,16 +71,17 @@ function showSetup() {
 /** The folder line, its room, and what to do when it has none. */
 function showFolder({ folder: now, drives }) {
   folder = now;
-  const disk = now.free ? [{ ok: now.ok, text: now.free }] : [];
-  $('probes').replaceChildren(...[info.gpu, ...disk, info.wow].map(probe));
+  $('probes').replaceChildren(...[info.gpu, info.wow].map(probe));
   text('folder-path', now.path);
   $('folder-path').title = now.path;
+  text('folder-free', now.free);
+  show('folder-free', now.ok && Boolean(now.free));   // (with no room there, the line below says how much there is)
   text('folder-why', now.why);
   $('folder').classList.toggle('is-full', !now.ok);
   $('install').disabled = !now.ok;
   // With no room there, another drive is the way on: Change is the main button then
   const change = $('change');
-  change.className = now.ok ? 'btn btn-sm btn-quiet' : 'btn btn-sm btn-primary';
+  change.className = now.ok ? 'btn btn-sm btn-ghost' : 'btn btn-sm btn-primary';
   $('drives').replaceChildren(...(drives || []).map((drive) => {
     const b = node('button', 'btn btn-chip', `Use ${drive.name} (${drive.free_gb} GB free)`);
     b.type = 'button';
@@ -310,7 +311,8 @@ async function boot() {
   else await poll();
   if (!inApp && document.visibilityState !== 'visible') wake(false);
   else startBurst();
-  await Promise.all([document.fonts.ready, hero.setScene('install')]);
+  // (the log's font too: no word on the first screen may use it yet)
+  await Promise.all([document.fonts.load('12.5px "Geist Mono"'), document.fonts.ready, hero.setScene('install')]);
   document.body.classList.add('is-ready');
   await call('setup_ready', {
     report: {
