@@ -1891,7 +1891,10 @@ fn uninstall_inner(o: &UninstallOptions) -> R<()> {
         if !sys::drive_there(&folder::path_root(away)) {
             let then = match o.keep_files {
                 true => "",
-                false => " Delete that folder by hand once the drive is back.",
+                false => {
+                    " Once the drive is back, copy what is yours out of that folder (voice models, clips, voice engines, \
+                     lexicon edits), then delete it by hand."
+                }
             };
             console::warn(&format!(
                 "Koaxia TTS is in {away}, on a drive that is not there now.{then}"
