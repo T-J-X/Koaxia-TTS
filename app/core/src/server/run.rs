@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use super::cli::{self, Args};
 use super::log::{self, Log};
-use super::models::ModelManager;
+use super::models::{ModelManager, ModelSpec};
 use super::piper::Piper;
 use super::proc::Spawner;
 use super::settings;
@@ -83,6 +83,15 @@ fn default_python() -> String {
     }
 }
 
+/// The voices this exe speaks itself. None yet: only a test build has one, in the folder that
+/// `KAFKA_TTS_TEST_VOICE` names.
+fn own_voices(_state_dir: &Path) -> Vec<ModelSpec> {
+    super::hooks::test_env("KAFKA_TTS_TEST_VOICE")
+        .map(|folder| ModelSpec::own_voice(Path::new(&folder)))
+        .into_iter()
+        .collect()
+}
+
 /// Runs the supervisor until it is stopped. Returns the process's exit code: 0, or 2 for a bad option or a
 /// port that cannot be had (as the Python server).
 pub fn main(argv: Vec<String>) -> i32 {
@@ -146,10 +155,19 @@ fn run(args: &Args, python: &str) -> i32 {
     let bundled = args.checkpoint.as_ref().map(PathBuf::from).filter(|p| p.is_dir());
     let models = Arc::new(
         ModelManager::new(&state_dir, bundled.as_deref(), None)
-            .with_engines(&args.server_dir().join("engines"), log.clone()),
+            .with_engines(&args.server_dir().join("engines"), log.clone())
+            .with_voices(own_voices),
     );
     let worker_log = log_path.with_file_name("qwen.log");
-    let mut command = cli::worker_command(&args.raw, &args.script.display().to_string(), python);
+    let programs = cli::Programs {
+        python: python.to_string(),
+        script: args.script.display().to_string(),
+        // Without a path the start fails, which the worker's watch says in /health.
+        own: std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default(),
+    };
+    let mut command = cli::worker_command(&args.raw, &programs);
     command.extend(["--log".into(), worker_log.display().to_string()]);
     if args.consistency.is_none() {
         command.extend(["--consistency".into(), consistency.clone()]);
@@ -164,7 +182,7 @@ fn run(args: &Args, python: &str) -> i32 {
     }
     if !args.stub {
         let (checkpoint, backend) = models.active_checkpoint_and_backend();
-        command = cli::replace_worker_model_args(&command, &checkpoint, &backend);
+        command = cli::replace_worker_model_args(&command, &checkpoint, &backend, &programs);
     }
     let t = Timings::from_env();
     let (spawner, no_job) = Spawner::new();
@@ -218,6 +236,7 @@ fn run(args: &Args, python: &str) -> i32 {
     let active_id = models.active_id();
     let sup = Arc::new(Supervisor::new(
         worker,
+        programs,
         piper,
         lexicon,
         Some(models),

@@ -8,7 +8,8 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess,
+    GetCurrentProcess, INFINITE, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+    PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
 };
 
 use super::OwnedHandle;
@@ -111,6 +112,24 @@ pub fn terminate(pid: u32) -> bool {
         };
         TerminateProcess(process.raw(), 1) != 0
     }
+}
+
+/// Waits until the process has ended; at once when there is none by that id.
+pub fn wait_for_end(pid: u32) {
+    // SAFETY: opening a process by id to wait on it; the handle is owned and stays open while it waits.
+    unsafe {
+        if let Some(process) = OwnedHandle::new(OpenProcess(PROCESS_SYNCHRONIZE, 0, pid)) {
+            WaitForSingleObject(process.raw(), INFINITE);
+        }
+    }
+}
+
+/// Ends this process at once with `code`. A normal end first lets every DLL clean up, and a graphics driver whose card
+/// is gone can hang there.
+pub fn leave(code: i32) -> ! {
+    // SAFETY: this process's own pseudo handle; no pointers.
+    unsafe { TerminateProcess(GetCurrentProcess(), code as u32) };
+    std::process::exit(code)
 }
 
 /// The server's processes now, whoever started them.

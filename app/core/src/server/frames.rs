@@ -76,7 +76,8 @@ impl FrameEnd {
     }
 }
 
-/// Writes to the client from a thread of its own, and tells whether the client is still there (`Writer`).
+/// Writes to the client from a thread of its own, and tells whether the client is still there (`Writer`). A write that
+/// fails sets `gone` too, so that flag alone says whether anyone still wants the line.
 pub struct Writer {
     tx: Option<Sender<Vec<u8>>>,
     failed: Arc<AtomicBool>,
@@ -89,7 +90,7 @@ impl Writer {
         let mut out = stream.try_clone()?;
         let failed = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel::<Vec<u8>>();
-        let f = failed.clone();
+        let (f, g) = (failed.clone(), gone.clone());
         let thread = std::thread::Builder::new()
             .name("kafkatts-writer".into())
             .spawn(move || {
@@ -99,6 +100,7 @@ impl Writer {
                     }
                     if out.write_all(&data).and_then(|()| out.flush()).is_err() {
                         f.store(true, Ordering::SeqCst);
+                        g.store(true, Ordering::SeqCst);
                     }
                 }
             })?;

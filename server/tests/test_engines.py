@@ -43,6 +43,7 @@ def test_an_engine_json_is_checked_and_a_bad_one_is_skipped(tmp_path):
     write_engine(tmp_path, "a", dict(GOOD, enabled=True))
     write_engine(tmp_path, "b", "{ not json")
     write_engine(tmp_path, "c", dict(GOOD, id="qwen"))            # a curated backend's name
+    write_engine(tmp_path, "c2", dict(GOOD, id="sovits-v2pro"))   # the one that only the Rust server can start
     write_engine(tmp_path, "d", dict(GOOD, id="Bad Id"))
     write_engine(tmp_path, "e", dict(GOOD, module="missing"))
     write_engine(tmp_path, "f", dict(GOOD, paths=["../outside"]))

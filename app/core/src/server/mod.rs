@@ -21,4 +21,5 @@ pub mod settings;
 pub mod supervisor;
 pub mod textnorm;
 pub mod timings;
+pub mod voice_worker;
 pub mod worker;
