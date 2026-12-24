@@ -390,14 +390,13 @@ try {
         # so it counts too.
         $places = @(@($existingInstallDir) + @((Get-Item -LiteralPath $SettingsKey).GetValue('MovedFrom')) | Where-Object { "$_" -match '^[A-Za-z]:\\.' -and (Test-Path -LiteralPath "$_") })
         # The first whole environment in them, as install.ps1 takes it (install\common.ps1 Test-WholeVenv; this is its copy): with the
-        # interpreter it was made from still there (pyvenv.cfg's home, a path on a drive of this PC)
+        # interpreter it was made from still there (pyvenv.cfg's home)
         $venvDir = ''
         foreach ($venv in @($places | ForEach-Object { "$_\venv" })) {
             $cfgLine = @(Get-Content -LiteralPath "$venv\pyvenv.cfg" -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { "$_" -match '^\s*home\s*=' }) | Select-Object -First 1
             $venvHome = ("$cfgLine" -replace '^\s*home\s*=\s*', '').Trim()
-            if ($venvHome -notmatch '^[A-Za-z]:\\') { continue }
             $lacks = @("$venv\.kafka-ok", "$venv\Scripts\python.exe", "$venv\Scripts\pythonw.exe", "$venvHome\python.exe" | Where-Object { -not (Test-Path -LiteralPath $_) })
-            if (-not $lacks.Count) { $venvDir = $venv; break }
+            if ($venvHome -and -not $lacks.Count) { $venvDir = $venv; break }
         }
         $hasVenvOk = [bool]$venvDir
         if ($hasVenvOk) {
@@ -669,7 +668,7 @@ try {
         }
     }
     # (the installer closes the app and puts a new one in its place: once it has started, there may be no button to click)
-    $afterThat = if ($FromApp) { "Then open PowerShell from the Start menu and paste this line, which carries on where it stopped:`n    irm https://raw.githubusercontent.com/$Repo/main/get-kafka.ps1 | iex" } else { $Again }
+    $afterThat = if ($FromApp) { "Then open PowerShell from the Start menu, paste this line and press Enter: irm https://raw.githubusercontent.com/$Repo/main/get-kafka.ps1 | iex   It carries on where it stopped." } else { $Again }
     Step 'Installing: click Yes when Windows asks to allow changes. The Koaxia TTS installer opens its own window.'
     Set-DownloadHud @{ stage = 5; pct = 100; done = $true; title = 'Ready: opening the installer'; sub = 'Click Yes when Windows asks to allow changes'; detail = 'This window closes and the Koaxia TTS installer opens.' }
     Start-Sleep -Milliseconds 600
