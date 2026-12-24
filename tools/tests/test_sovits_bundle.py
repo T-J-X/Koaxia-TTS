@@ -67,7 +67,7 @@ def test_the_bundle_has_what_the_script_looks_for(parts):
     assert "voice/hubert.onnx" not in listed and "voice/en_g2p.bin" in listed
     for script in SCRIPTS.values():
         for name in re.findall(r"Join-Path \$(?:here|Pack) '([\w.\\-]+\.\w+)'", script):
-            assert name.replace("\\", "/") in {*listed, "files.txt", "report.txt", "work.json"}, name
+            assert name.replace("\\", "/") in {*listed, "files.txt", "work.json"}, name
     python = {name.removeprefix("python/") for name in listed if name.startswith("python/")}
     assert python == {"python.exe", "python3.dll", "python312.dll", "python312._pth", *bundle.VC_RUNTIME,
                       *(f"Lib/site-packages/{n}" for n in ("torch/lib/torch_cpu.dll", "torch/test/kept.py", "numpy/testing/x.py", "g2p_en/homographs.en"))}
@@ -147,7 +147,8 @@ def test_the_script_names_every_device_and_never_auto():
     assert "'--provider', 'cpu'" in SCRIPTS["sovits_pack.ps1"] and not any("auto" in s.split() for s in SCRIPTS.values())
     paste = (TOOLS / "sovits_pack_paste.txt").read_text(encoding="ascii")
     assert paste.count("\n") == 1 and "koaxia-starter-pack*.zip" in paste and "start.ps1" in paste
-    assert re.findall(r"Remove-Item (\S+)", paste) == ['"$f.part"'], "a second paste keeps the first report"
+    assert re.findall(r"foreach\(\$o in ([^)]*)\)", paste) == ['"$f.part",$f'] and re.findall(r"Remove-Item (\S+)", paste) == ["$o"]
+    assert "$measured 'report.txt'" in SCRIPTS["sovits_speed_test.ps1"], "a pack that is unpacked once more keeps the reports"
 
 
 def test_the_script_and_the_export_agree():

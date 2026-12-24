@@ -133,7 +133,7 @@ function Ask-Voice {
     if (-not $clip) { return $null }
     $words = ''
     while (-not $words) { $words = Ask-Line 'Type exactly what she says in it, then Enter' }
-    Say '  Two or three more clips of her, for the sound of the voice (hold Ctrl to pick several; close the window for none).' 'Cyan'
+    Say '  Two or three more clips of her, each under a minute, for the sound of the voice (hold Ctrl to pick several; close the window for none).' 'Cyan'
     return @{ Clip = $clip; Words = $words; Extra = @(Ask-Files 'Two or three more clips' $sound -Many) }
 }
 
@@ -150,8 +150,16 @@ function Test-Voice([string]$Name) {
     return ($Name -and (Test-Path -LiteralPath (Join-Path (Join-Path $voicesFolder $Name) 'sovits-onnx.json')))
 }
 
-# A program of the pack, out of sight, until it ends. $Progress says what to show meanwhile.
-function Start-Quiet([string]$File, [string[]]$Arguments, [scriptblock]$Progress) {
+# The voice that the menu is about: the last one that works, else the one that was tried last (Add-Voice puts it first).
+function Get-Last($Made) {
+    $works = @($Made | Where-Object { Test-Voice $_.name })
+    if ($works.Count) { return $works[-1] }
+    return @($Made)[0]
+}
+
+# A program of the pack, out of sight, until it ends. $Progress says what to show meanwhile, and $Temp is its folder for
+# files on the way.
+function Start-Quiet([string]$File, [string[]]$Arguments, [scriptblock]$Progress, [string]$Temp) {
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = $File
     $info.Arguments = (@($Arguments | ForEach-Object { if ($_ -match '[\s]' -or $_ -eq '') { "`"$_`"" } else { $_ } }) -join ' ')
@@ -160,13 +168,14 @@ function Start-Quiet([string]$File, [string[]]$Arguments, [scriptblock]$Progress
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
-    $info.RedirectStandardInput = $true   # it ends with this window, and the export ends when it does (--until-closed)
+    $info.RedirectStandardInput = $true   # it ends with this window, and the program with it (--until-closed)
     # Both programs write UTF-8. Read as anything else, a folder's name is not known again, and so not hidden.
     $info.StandardOutputEncoding = $info.StandardErrorEncoding = New-Object System.Text.UTF8Encoding $false
     # What its packages keep stays in the pack, and none of them looks on the internet.
     $cache = Join-Path $here 'cache'
     [void](New-Item -ItemType Directory -Force -Path $cache)
-    foreach ($setting in 'NUMBA_CACHE_DIR', 'HF_HOME', 'TORCH_HOME', 'TORCHINDUCTOR_CACHE_DIR', 'TEMP', 'TMP') { $info.EnvironmentVariables[$setting] = $cache }
+    foreach ($setting in 'NUMBA_CACHE_DIR', 'HF_HOME', 'TORCH_HOME', 'TORCHINDUCTOR_CACHE_DIR') { $info.EnvironmentVariables[$setting] = $cache }
+    foreach ($setting in 'TEMP', 'TMP') { $info.EnvironmentVariables[$setting] = $(if ($Temp) { $Temp } else { $cache }) }
     foreach ($setting in 'HF_HUB_OFFLINE', 'TRANSFORMERS_OFFLINE') { $info.EnvironmentVariables[$setting] = '1' }
     $process = [System.Diagnostics.Process]::Start($info)
     $said = $process.StandardOutput.ReadToEndAsync()
@@ -210,6 +219,8 @@ function Export-Voice($Choice) {
     if ($drive.AvailableFreeSpace -lt 3GB) { Say "  Drive $($drive.Name) needs 3 GB free for a voice, and has less. Please make room and try again." 'Yellow'; return $false }
     $out = Join-Path $voicesFolder $Choice.name
     [void](New-Item -ItemType Directory -Force -Path $out)
+    # The export writes the whole model there on its way: never into the pack, which is in Downloads.
+    $temp = Join-Path $out 'on the way'
     $words = Join-Path $out 'words.txt'
     [System.IO.File]::WriteAllText($words, $Choice.words)
     $small = '--int8'; $half = '--fp16'
@@ -224,13 +235,16 @@ function Export-Voice($Choice) {
         foreach ($file in $Choice.extra) { $arguments += '--aux-wav', $file }
         $arguments += @($small, $half | Where-Object { $_ })
         $guess = @{ Step = 0; Total = 0 }
+        if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
+        [void](New-Item -ItemType Directory -Path $temp)
         $result = Start-Quiet (Join-Path $here 'python\python.exe') $arguments {
             $done = @($steps | Where-Object { Test-Path -LiteralPath (Join-Path $out $_) }).Count
             $gone = $clock.Elapsed.TotalSeconds
             if ($done -ne $guess.Step) { $guess.Step = $done; $guess.Total = $gone / $stepShare[$done] }
             $left = if ($guess.Total) { ', about {0} min left' -f [Math]::Max(1, [Math]::Ceiling(($guess.Total - $gone) / 60)) } else { '' }
             "Step $($done + 1) of $($steps.Count + 1): $($stepNames[$done])$left"
-        }
+        } $temp
+        Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
         # Kept with the voice, on this PC, for when something is asked later.
         [System.IO.File]::WriteAllText((Join-Path $out 'made.log'), "$($result.Said)`r`n$($result.Errors)")
         if ($result.Code -eq 0) { Say ('  Done in {0:0} min.' -f [Math]::Max(1, $result.Seconds / 60)); return $true }
@@ -255,7 +269,7 @@ function Export-Voice($Choice) {
 function Say-Lines([string]$Name, [string]$Folder) {
     $out = Join-Path $listen $Name
     [void](New-Item -ItemType Directory -Force -Path $out)
-    $arguments = @('--model', $Folder, '--runtime', (Join-Path $here 'directml\onnxruntime.dll'), '--provider', 'cpu', '--seed', '1234', '--out', $out, '--lines', (Join-Path $here 'lines.txt'))
+    $arguments = @('--model', $Folder, '--runtime', (Join-Path $here 'directml\onnxruntime.dll'), '--provider', 'cpu', '--seed', '1234', '--out', $out, '--lines', (Join-Path $here 'lines.txt'), '--until-closed')
     if (Test-Path -LiteralPath (Join-Path $Folder 't2s_int8.onnx')) { $arguments += '--int8' }
     $result = Start-Quiet (Join-Path $here 'sovits-say.exe') $arguments { "She says six lines: $Name" }
     if ($result.Code -ne 0) { Say "  She could not say the lines: $(Get-Reason $result)" 'Red'; return $false }
@@ -300,13 +314,13 @@ function Add-Voice($Choice) {
     $made = @(Read-Choices)
     $Choice.name = Get-VoiceName $Choice $made
     [void](New-Item -ItemType Directory -Force -Path $voicesFolder)
-    Save-Choices (@($made | Where-Object { $_.name -ne $Choice.name }) + @([pscustomobject]$Choice))
+    # First in the list, for its clips and words, and the last one only when it works: whatever ends this window on the
+    # way, the menu is still about a voice that does.
+    $others = @($made | Where-Object { $_.name -ne $Choice.name })
+    Save-Choices (@([pscustomobject]$Choice) + $others)
     Set-OwnFiles $Choice
-    if (-not (Export-Voice $Choice)) {
-        # Kept, for its clips and words, but a voice that works stays the last one.
-        Save-Choices (@([pscustomobject]$Choice) + @($made | Where-Object { $_.name -ne $Choice.name }))
-        return
-    }
+    if (-not (Export-Voice $Choice)) { return }
+    Save-Choices ($others + @([pscustomobject]$Choice))
     if (-not (Test-Path -LiteralPath (Join-Path $listen 'public voice\line5.wav'))) { [void](Say-Lines 'public voice' (Join-Path $here 'voice')) }
     if (Say-Lines $Choice.name (Join-Path $voicesFolder $Choice.name)) {
         Say "  She has said six lines, and so has the public voice. The folder `"Listen`" opens: play the same number in each." 'White'
@@ -316,7 +330,7 @@ function Add-Voice($Choice) {
 
 # $Keep: 'clips' asks only for the epochs, 'epochs' only for the clips.
 function New-Voice([string]$Keep) {
-    $last = @(Read-Choices)[-1]
+    $last = Get-Last @(Read-Choices)
     $choice = @{}
     if ($Keep -eq 'epochs') { $choice.install = $last.install; $choice.gpt = $last.gpt; $choice.sovits = $last.sovits }
     else {
@@ -339,7 +353,16 @@ Say ''
 Say 'Koaxia starter pack: Kafka''s new voice' 'White'
 Say 'Your weights, your clips, what she says and every name and folder stay on this PC. Nothing is sent anywhere.'
 Say 'Your GPT-SoVITS folder is only read. The voices go to the folder "Koaxia voices" in your user folder.'
-if (-not (Test-Whole $here)) { exit 1 }
+if (-not (Test-Whole $here)) {
+    # The pasted line unpacks the download once more when this file is gone.
+    Remove-Item -LiteralPath $PSCommandPath -Force
+    Say 'Please paste the same line again: it unpacks the download once more. If you see this a second time, download it again first.' 'Yellow'
+    exit 1
+}
+
+# What the export of an earlier pack may have left of a model in Downloads.
+Get-ChildItem -Path (Join-Path (Split-Path $here -Parent) 'Koaxia starter pack *\cache\ort.quant.*') -Directory -ErrorAction SilentlyContinue |
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
 # One thing that goes wrong (a file that something holds, a full disk) does not close the window.
 function Invoke-Safely([scriptblock]$Do) {
@@ -352,7 +375,7 @@ if (-not @(Read-Choices).Count) {
     Invoke-Safely { New-Voice '' }
 }
 while ($true) {
-    $last = @(Read-Choices)[-1]
+    $last = Get-Last @(Read-Choices)
     $ready = $last -and (Test-Voice $last.name)
     Say ''
     Say "What now?$(if ($ready) { " (Your voice: $($last.name))" })" 'White'
@@ -368,6 +391,7 @@ while ($true) {
     if ($answer -eq '1') {
         Invoke-Safely {
             if ($last) { Set-OwnFiles $last }
+            if (-not $ready) { Say '  Your own voice is not ready, so this measures the public voice only.' 'Yellow' }
             & (Join-Path $here 'speed-test.ps1') -Own $(if ($ready) { Join-Path $voicesFolder $last.name } else { '' })
         }
     }

@@ -4,7 +4,7 @@
 # run the voice by name, never "auto": the graphics card through DirectML, the graphics card through CUDA (with the CUDA
 # files of the installed kit's own PyTorch) and the processor. First with nothing else running, then twice while the
 # player plays. It installs nothing, changes no setting, needs no administrator rights, sends nothing anywhere and writes
-# only into the pack's own folder and, what she said, into "Koaxia voices".
+# only into the pack's own folder and into "Koaxia voices\Measured": the report, and what she said.
 #
 # The report names the graphics card, its driver and the Windows version, and nothing else about the PC. Of the voices it
 # says only "public voice" and "own voice".
@@ -14,6 +14,8 @@ param([string]$Own)
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 . (Join-Path $here 'common.ps1')
+$measured = Join-Path $env:USERPROFILE 'Koaxia voices\Measured'
+$reportFile = Join-Path $measured 'report.txt'
 $idleSeconds = if ($attended) { 100 } else { 45 }
 $gameSeconds = if ($attended) { 100 } else { 45 }   # the processor gets half: a graphics card is the question
 $listenSeconds = if ($attended) { 40 } else { 20 }   # for the voice that is there to be compared by ear
@@ -81,7 +83,7 @@ if ($Own) { $voices = @(@{ Name = 'own voice'; Folder = $Own }) + $voices }
 # The version of the model for this way: half precision on a card, the small one on the processor, else the full one.
 function Get-Options($Way, $Voice) {
     $has = { param($File) Test-Path -LiteralPath (Join-Path $Voice.Folder $File) }
-    if ($Way.Card -and $Way.Half -and (& $has 't2s_step_fp16.onnx')) { return "$($Way.Options) --fp16" }
+    if ($Way.Card -and ($Way.Half -or -not (& $has 't2s_step.onnx')) -and (& $has 't2s_step_fp16.onnx')) { return "$($Way.Options) --fp16" }
     if (-not $Way.Card -and (& $has 't2s_int8.onnx')) { return "$($Way.Options) --int8" }
     return $Way.Options
 }
@@ -101,13 +103,14 @@ function Measure-Way($Way, $Voice, [string]$State, [int]$Seconds, [int]$LeftAfte
     if (Test-Path -LiteralPath $json) { Remove-Item -LiteralPath $json }
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = Join-Path $here 'sovits-say.exe'
-    $info.Arguments = '--model "{0}" --runtime "{1}" {2} --seed 1234 --bench {3} --for {4} --json "{5}" --lines "{6}"' -f `
+    $info.Arguments = '--model "{0}" --runtime "{1}" {2} --seed 1234 --bench {3} --for {4} --json "{5}" --lines "{6}" --until-closed' -f `
         $Voice.Folder, (Join-Path $here "$($Way.Runtime)\onnxruntime.dll"), $options, $takes, $Seconds, $json,
         (Join-Path $here 'lines.txt')
-    if ($State -eq 'idle') { $info.Arguments += ' --out "{0}"' -f (Join-Path $env:USERPROFILE "Koaxia voices\Measured\$($Voice.Name), $($Way.Id)") }
+    if ($State -eq 'idle') { $info.Arguments += ' --out "{0}"' -f (Join-Path $measured "$($Voice.Name), $($Way.Id)") }
     $info.WorkingDirectory = $here
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $true   # it ends with this window, and the program with it
     $info.RedirectStandardError = $true
     $info.StandardErrorEncoding = New-Object System.Text.UTF8Encoding $false   # what sovits-say writes
     if ($Way.Id -eq 'cuda') { $info.EnvironmentVariables['PATH'] = "$($cuda.Lib);$env:PATH" }
@@ -258,6 +261,12 @@ function Wait-Koaxia {
     }
 }
 
+# Whatever came up while it measured took its share of the card: the numbers are then too slow.
+function Add-Disturbed([string]$State) {
+    if (Test-Koaxia) { [void]$notes.Add("${State}: Koaxia TTS was on at the end"); Say '  Koaxia TTS came on while it measured, so these numbers may be too slow.' 'Yellow' }
+    if ($State -eq 'idle' -and (Test-Running $game)) { [void]$notes.Add("${State}: World of Warcraft was on at the end"); Say '  The game came on while it measured, so these numbers may be too slow.' 'Yellow' }
+}
+
 function Test-Running([string]$Pattern) {
     return (@(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match $Pattern }).Count -gt 0)
 }
@@ -297,6 +306,7 @@ function Measure-Game([string]$State, [string]$Title, [string[]]$Ask) {
         Start-Sleep -Seconds 20
     }
     Measure-State $State $gameSeconds
+    Add-Disturbed $State
     if ($attended -and -not (Test-Running $game)) { [void]$notes.Add("${State}: World of Warcraft was closed before the end") }
     Invoke-Sound
 }
@@ -311,7 +321,7 @@ function Save-Report {
     [void]$text.Add("Card: $(if ($first) { "$($first.card), driver $($first.driver), $($first.card_memory_mb) MB" } else { 'none was used' })")
     foreach ($note in $notes) { [void]$text.Add("Note: $note") }
     if ($Own -and (Test-Path -LiteralPath (Join-Path $Own 'left-out.txt'))) {
-        foreach ($line in @(Get-Content -LiteralPath (Join-Path $Own 'left-out.txt') | Where-Object { $_ })) { [void]$text.Add("Own voice, a smaller version left out: $line") }
+        foreach ($line in @(Get-Content -LiteralPath (Join-Path $Own 'left-out.txt') -Encoding UTF8 | Where-Object { $_ })) { [void]$text.Add("Own voice, a smaller version left out: $line") }
     }
     [void]$text.Add('')
     [void]$text.Add('First sound: ordinary sentences, the middle, 95 of 100 and the slowest, then the long line. Work: seconds for a second of speech (lower is better).')
@@ -329,11 +339,16 @@ function Save-Report {
     [void]$text.Add('')
     [void]$text.Add('--- numbers ---')
     foreach ($r in $runs) { [void]$text.Add((ConvertTo-Json -InputObject $r -Compress -Depth 6)) }
-    [System.IO.File]::WriteAllLines((Join-Path $here 'report.txt'), [string[]]$text)
+    [System.IO.File]::WriteAllLines($reportFile, [string[]]$text)
 }
 
-$earlier = Join-Path $here 'report.txt'
-if (Test-Path -LiteralPath $earlier) { Move-Item -LiteralPath $earlier -Destination (Join-Path $here "report before $(Get-Date -Format 'dd.MM HH.mm.ss').txt") }
+# One that an earlier window left behind would be measured beside.
+Get-Process -Name 'sovits-say' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $here 'sovits-say.exe') } | ForEach-Object {
+    Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+    [void]$_.WaitForExit(5000)
+}
+[void](New-Item -ItemType Directory -Force -Path $measured)
+if (Test-Path -LiteralPath $reportFile) { Move-Item -LiteralPath $reportFile -Destination (Join-Path $measured "report before $(Get-Date -Format 'dd.MM HH.mm.ss').txt") }
 Say ''
 Say 'How fast is the voice on this PC?' 'White'
 Say "About $(if ($Own) { 20 } else { 17 }) minutes: $(if ($Own) { 9 } else { 6 }) on its own, then twice 5 while you play. You will not hear her."
@@ -344,6 +359,7 @@ Wait-Until 'World of Warcraft' '  Please close World of Warcraft. The test goes 
 Wait-Koaxia
 if ($attended) { Say "  Leave the PC alone for about $(if ($Own) { 9 } else { 6 }) minutes, please. You can go and make a tea." }
 Measure-State 'idle' $idleSeconds
+Add-Disturbed 'idle'
 Invoke-Sound
 
 Measure-Game 'game with a frame limit' 'Part 2 of 3: while you play, with a frame limit' @(
@@ -360,10 +376,10 @@ Save-Report
 Say ''
 Say 'Done. Thank you!' 'White'
 if ($attended) {
-    try { Set-Clipboard -Value (Get-Content -LiteralPath (Join-Path $here 'report.txt') -Raw); Say 'The report is copied: paste it into the chat with Ctrl+V.' 'White' } catch { }
-    Say 'It is also the file report.txt in the folder that opens now. What she said is in "Koaxia voices", in the folder "Measured".'
+    try { Set-Clipboard -Value (Get-Content -LiteralPath $reportFile -Raw -Encoding UTF8); Say 'The report is copied: paste it into the chat with Ctrl+V.' 'White' } catch { }
+    Say 'It is also the file report.txt in the folder that opens now. What she said is beside it.'
     Say 'You can set the frame limit back and start Koaxia TTS again.'
-    Start-Process explorer.exe -ArgumentList ('/select,"{0}"' -f (Join-Path $here 'report.txt'))
+    Start-Process explorer.exe -ArgumentList ('/select,"{0}"' -f $reportFile)
 } else {
-    Get-Content -LiteralPath (Join-Path $here 'report.txt')
+    Get-Content -LiteralPath $reportFile -Encoding UTF8
 }

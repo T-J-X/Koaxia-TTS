@@ -386,7 +386,8 @@ jobs:
           $to = @(Get-ChildItem (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path -Directory)
           if ($to.Count -ne 1) { throw "not one folder in Downloads: $($to.Name -join ', ')" }
           $to = $to[0].FullName
-          $report = Get-Content "$to\report.txt" -Raw
+          $report = Get-Content "$voices\Measured\report.txt" -Raw -Encoding UTF8
+          if (Get-ChildItem -Recurse -Directory $voices -Filter 'on the way') { throw 'the export left its files on the way' }
           $runs = @($report -split "`r?`n" | Where-Object { $_ -like '{*' } | ForEach-Object { $_ | ConvertFrom-Json })
           if ($runs.Count -ne 12 -or @($runs | Where-Object { $_.voice -eq 'own voice' }).Count -ne 9) { throw "$($runs.Count) runs, not 12, or not 9 with the own voice" }
           foreach ($run in $runs) {
@@ -431,6 +432,37 @@ jobs:
           function Measure-State([string]$State, [int]$Seconds) { $seen.measured = "$State, $Seconds" }
           Measure-Game 'game' 'Part 2' @('Start the game')
           if ($seen.asked -ne 2 -or $seen.measured -ne 'game, 1' -or $notes.Count) { throw "asked $($seen.asked) times, measured '$($seen.measured)', notes: $notes" }
+      - name: A window closed half way takes its programs with it, the finished voice stays, and a pack with a file gone mends itself
+        shell: powershell
+        env:
+          KOAXIA_PACK: ci
+          KOAXIA_ANSWERS: ${{ runner.temp }}\closed.json
+        run: |
+          $to = @(Get-ChildItem (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path -Directory)[0].FullName
+          $ours = { @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($to) }) }
+          [System.IO.File]::WriteAllText($env:KOAXIA_ANSWERS, '["4"]')
+          $window = Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$to\start.ps1`"" -PassThru
+          for ($i = 0; $i -lt 60 -and -not (Test-Path "$env:USERPROFILE\Koaxia voices\*, made again\t2s.onnx"); $i++) { Start-Sleep 2 }
+          if (-not (& $ours).Count) { throw 'the export did not start' }
+          Stop-Process -Id $window.Id -Force
+          for ($i = 0; $i -lt 10 -and (& $ours).Count; $i++) { Start-Sleep 1 }
+          if ((& $ours).Count) { throw 'the export went on without its window' }
+          [System.IO.File]::WriteAllText($env:KOAXIA_ANSWERS, '[""]')
+          Remove-Item "$to\lines.txt"
+          $paste = { Invoke-Expression (Get-Content tools/sovits_pack_paste.txt -Raw) 6>&1 | Out-String }
+          $said = & $paste; $said
+          if ($said -notmatch 'such as lines.txt' -or $said -notmatch 'paste the same line again') { throw 'a file that is gone was not seen' }
+          $said = & $paste; $said
+          if ($LASTEXITCODE -ne 0 -or $said -notmatch 'Unpacking' -or $said -notmatch 'Your voice: GPT my b.st one, SoVITS hers\)') { throw 'it did not mend itself, or lost the voice that works' }
+          if (@(Get-ChildItem (Split-Path $to)).Count -ne 2) { throw "not the download and one folder: $((Get-ChildItem (Split-Path $to)).Name -join ', ')" }
+          # A program whose input ends, ends.
+          $info = New-Object System.Diagnostics.ProcessStartInfo -Property @{ FileName = "$to\sovits-say.exe"; UseShellExecute = $false; RedirectStandardInput = $true }
+          $info.Arguments = "--model `"$to\voice`" --runtime `"$to\directml\onnxruntime.dll`" --provider cpu --bench 50 --until-closed Hello."
+          $process = [System.Diagnostics.Process]::Start($info)
+          Start-Sleep 3
+          if ($process.HasExited) { throw "sovits-say did not wait: $($process.ExitCode)" }
+          $process.StandardInput.Close()
+          if (-not $process.WaitForExit(10000) -or $process.ExitCode -ne 3) { throw 'sovits-say went on without its window' }
       - name: The remembered choices survive being read and saved again, the list of clips above all
         shell: powershell
         run: |
@@ -454,4 +486,6 @@ jobs:
           $names = (Get-VoiceName $one @()), (Get-VoiceName $one @($one)), (Get-VoiceName $other @($one)), (Get-VoiceName $third @($one)), (Get-VoiceName $other @($one, $half))
           $want = 'GPT 5, SoVITS 8', 'GPT 5, SoVITS 8, made again', 'GPT 5, SoVITS 8, other clips', 'GPT 5, SoVITS 8, other files', 'half'
           if (Compare-Object $names $want -SyncWindow 0) { throw "the names are $($names -join ' / ')" }
+          $tried = $one | Select-Object *; $tried.name = 'tried last'
+          if ((Get-Last @($tried, $one, $half)).name -ne 'GPT 5, SoVITS 8' -or (Get-Last @($tried, $half)).name -ne 'tried last' -or (Get-Last @())) { throw 'the menu is about another voice' }
           if ($now.Count -ne $was.Count + 1 -or "$($now[0].extra)" -ne "$($was[0].extra)" -or @($now[0].extra).Count -ne 1 -or @($now[-1].extra).Count) { throw "the choices came back as $(Get-Content $choicesFile -Raw)" }

@@ -4,12 +4,15 @@
 //! sovits-say --model <onnx folder> [--voice <voice.json>] [--provider auto|cpu|cuda|directml] [--pick]
 //!            [--threads N] [--int8|--fp16] [--cache fixed|growing] [--runtime <onnxruntime library>] [--seed N]
 //!            [--top-k N] [--top-p F] [--temperature F] [--speed F] [--split cut0|cut3|cut4] [--interval S]
-//!            [--bench N] [--for SECONDS] [--json <file>] [--out <folder>] [--lines <file>] "<text>" ["<text>" ...]
+//!            [--bench N] [--for SECONDS] [--json <file>] [--out <folder>] [--until-closed]
+//!            [--lines <file>] "<text>" ["<text>" ...]
 //! sovits-say --model <onnx folder> --ref <clip> --ref-text <file> [--aux <clip>]... [--save-voice <file>] ...
 //! sovits-say --model <onnx folder> --phones "<text>" ...
 //! ```
 //!
 //! `--pick` takes the first of the provider's devices, or the processor, that says a test line right and in time.
+//!
+//! `--until-closed` ends it when its standard input ends: with the program that started it.
 //!
 //! The voice is the folder's `voice.json` unless `--voice` names another, or `--ref` encodes clips (which
 //! needs a folder exported with `--voice-graphs`). `--save-voice` writes that to a `voice.json`. Neither it nor the
@@ -61,7 +64,7 @@ const USAGE: &str = "usage: sovits-say --model <folder> [--voice file | --ref cl
                      [--save-voice file]] [--provider auto|cpu|cuda|directml] [--pick] [--threads N] [--int8|--fp16] [--cache fixed|growing] \
                      [--runtime lib] [--seed N] [--top-k N] [--top-p F] [--temperature F] [--speed F] \
                      [--split cut0|cut3|cut4] [--interval S] [--bench N] [--for seconds] [--json file] \
-                     [--out folder] [--phones] [--lines file] \"text\" [\"text\" ...]";
+                     [--out folder] [--until-closed] [--phones] [--lines file] \"text\" [\"text\" ...]";
 
 /// The checkout of this repository that `path` is in, or would be made in: this one, another clone or a worktree.
 fn checkout_around(path: &Path) -> Option<PathBuf> {
@@ -144,6 +147,12 @@ fn parse() -> Result<Args, String> {
             "--json" => a.json = Some(value()?.into()),
             "--out" => a.out = Some(value()?.into()),
             "--phones" => a.phones_only = true,
+            "--until-closed" => {
+                std::thread::spawn(|| {
+                    let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+                    std::process::exit(3);
+                });
+            }
             "-h" | "--help" => return Err(USAGE.into()),
             _ if name.starts_with("--") => return Err(format!("unknown option {name}\n{USAGE}")),
             _ => a.lines.push(arg),
