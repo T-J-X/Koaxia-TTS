@@ -149,12 +149,14 @@ async function main() {
 
   // mode: 'menu' or 'confirm' (the tray menu window), 'update' (the window with an update ready, then the update
   // card driven through its buttons; 'update-rust': with the installer in the exe, which has no window of its own
-  // while it downloads), or 'penthouse' (the Voice tab with its other scene, looked at and not driven).
+  // while it downloads), 'penthouse' (the Voice tab with its other scene, looked at and not driven), or 'own-...' (the
+  // Models tab with a voice of the player's own; the names are in app/ui/dev/mock.js).
   async function shoot(state, tab, mode) {
     const update = mode === 'update' || mode === 'update-rust';
     const penthouse = mode === 'penthouse';
+    const own = mode && mode.startsWith('own-') ? mode.slice(4) : '';
     const tray = mode === 'menu' || mode === 'confirm';
-    const label = tray ? (mode === 'confirm' ? 'tray-confirm' : `tray-${state}`) : update ? `${state}-${mode}` : penthouse ? `${state}-${tab}-${mode}` : `${state}-${tab}`;
+    const label = tray ? (mode === 'confirm' ? 'tray-confirm' : `tray-${state}`) : update ? `${state}-${mode}` : penthouse || own ? `${state}-${tab}-${mode}` : `${state}-${tab}`;
     const context = await browser.newContext({
       viewport: tray ? { width: 460, height: 640 } : { width: WIDTH, height: HEIGHT },
       deviceScaleFactor: opts.scale,
@@ -201,7 +203,7 @@ async function main() {
         saved.push(file);
         return;
       }
-      await page.goto(`${ORIGIN}/index.html?state=${state}&tab=${tab}&shot=1${update ? '&update=ready' : ''}${mode === 'update-rust' ? '&engine=rust' : ''}`, { waitUntil: 'load' });
+      await page.goto(`${ORIGIN}/index.html?state=${state}&tab=${tab}&shot=1${update ? '&update=ready' : ''}${mode === 'update-rust' ? '&engine=rust' : ''}${own ? `&own=${own}` : ''}`, { waitUntil: 'load' });
       await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
       await page.evaluate(() => document.fonts.ready);
       const report = await page.evaluate(() => window.__kafkaMock.ready);
@@ -278,12 +280,28 @@ async function main() {
         }
         console.log(`${label}: threads light ${rest} px at rest, ${loud} px speaking; ${seen.join('; ')}`);
       }
+      if (own && tab === 'models') {   // the readout comes round again once the page knows the server's state
+        await page.waitForFunction(() => /^(?!.*Checking).*Model /.test(document.getElementById('live-model').textContent), null, { timeout: 5000 });
+      }
       const file = path.join(opts.out, `${label}.png`);
       const picture = await page.screenshot({ path: file, animations: 'disabled', omitBackground: true });
       saved.push(file);
       await cornerColours(context, picture, label);
       await wholeRings(page, label);
       if (penthouse) return;   // (the tab's own work is checked with the microphone scene)
+      if (own) {
+        const cards = await page.locator('.model-card').allTextContents();
+        if (cards.some((text) => /\b0 GB/.test(text))) problems.push(`[${label}] a card says 0 GB: ${cards.join(' | ')}`);
+        const fit = await fitOf(page, tab);
+        if (fit.over > 0 || fit.cut.length) problems.push(`[${label}] the tab does not fit: ${JSON.stringify(fit)}`);
+        const names = tab === 'health' ? await page.locator('.tier').first().textContent() : await page.textContent('#live-model');
+        if (/RTX/.test(names) && own !== 'card' && tab === 'health') problems.push(`[${label}] it names the card: ${names}`);
+        if (own === 'offered') {
+          await page.locator('.model-card').last().getByRole('button', { name: 'Use model' }).click();
+          await page.waitForFunction(() => document.querySelector('.model-card:last-child').dataset.state === 'active', null, { timeout: 5000 });
+        }
+        return;
+      }
       if (mode === 'update-rust') await rustUpdateScenes(page, label);
       else if (update) await updateScenes(page, label);
       else {
@@ -1550,6 +1568,12 @@ async function main() {
       for (const tab of opts.tabs) await shoot(state, tab);
       if (opts.tabs.includes('voice')) await shoot(state, 'voice', 'penthouse');
       await shoot(state, null, 'menu');
+    }
+    if (opts.tabs.includes('models') && opts.states.includes('ready')) {
+      for (const own of ['offered', 'incomplete', 'python', 'card', 'processor', 'resting']) await shoot('ready', 'models', `own-${own}`);
+    }
+    if (opts.tabs.includes('health') && opts.states.includes('ready')) {
+      for (const own of ['card', 'processor', 'resting']) await shoot('ready', 'health', `own-${own}`);
     }
     await shoot(opts.states[0], 'voice', 'update');
     await shoot(opts.states[0], 'voice', 'update-rust');

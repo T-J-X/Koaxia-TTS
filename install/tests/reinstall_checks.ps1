@@ -219,9 +219,20 @@ try {
     Start-Process -FilePath $pythonw -ArgumentList "`"$(Join-Path $dir 'server\kafka_server.py')`""
     Start-Process -FilePath $pythonw -ArgumentList "`"$(Join-Path $dir 'server\kafka_server.py')`"", '--worker'
     Start-Process -FilePath $oldApp -ArgumentList '--minimized'
-    $running = Wait-Until { @(Get-TrayProcesses).Count -ge 2 -and @(Get-KafkaServerProcesses).Count -ge 2 -and @(Get-VoiceStudioProcesses).Count -ge 2 } 30
+    # What speaks for the server in Rust, after a server that is gone: programs of those names that only wait
+    $orphans = Join-Path $root 'outlived'
+    New-Item -ItemType Directory -Force -Path $orphans | Out-Null
+    Add-Type -OutputType WindowsApplication -OutputAssembly "$orphans\koaxia-phonemes.exe" -TypeDefinition 'class Waits { static void Main() { System.Threading.Thread.Sleep(600000); } }'
+    Copy-Item "$orphans\koaxia-phonemes.exe" "$orphans\Koaxia TTS.exe"
+    $outlived = @((Start-Process -FilePath "$orphans\Koaxia TTS.exe" -ArgumentList '--voice-worker', '--port', '1' -PassThru),
+                  (Start-Process -FilePath "$orphans\Koaxia TTS.exe" -ArgumentList '--backup-voice' -PassThru),
+                  (Start-Process -FilePath "$orphans\koaxia-phonemes.exe" -PassThru))
+    $running = Wait-Until { @(Get-TrayProcesses).Count -ge 2 -and @(Get-KafkaServerProcesses).Count -ge 5 -and @(Get-VoiceStudioProcesses).Count -ge 2 } 30
     Check 'setup: helper-ui.ps1, the tray pair, the server, its worker and an older exe run' $running `
         "(app $(@(Get-VoiceStudioProcesses).Count), tray $(@(Get-TrayProcesses).Count), server $(@(Get-KafkaServerProcesses).Count))"
+    $asApp = @(Get-VoiceStudioProcesses | ForEach-Object { $_.ProcessId })
+    Check 'setup: what speaks for the server runs, and none of it counts as the open app' (
+        @($outlived | Where-Object { $_.HasExited -or $asApp -contains $_.Id }).Count -eq 0)
     Start-Sleep -Seconds 3   # the older exe sets up its exit event
 
     # The kit's pins name PyTorch and the voice packages, which a runner does not have: here the pins are what this
@@ -240,6 +251,7 @@ try {
     Check 'Remove-EarlierKits runs in strict mode and says the app was open' ($wasOpen -eq $true) $why
     Check 'no helper-ui.ps1, no Python tray, no server or worker, no older exe' (
         @(Get-TrayProcesses).Count -eq 0 -and @(Get-KafkaServerProcesses).Count -eq 0 -and @(Get-VoiceStudioProcesses).Count -eq 0)
+    Check 'what outlived its server is ended too' (@($outlived | Where-Object { -not $_.HasExited }).Count -eq 0)
     Check 'the old tasks are gone' (@(Get-ScheduledTask -TaskName 'KafkaTTS*' -ErrorAction SilentlyContinue).Count -eq 0)
     $oldNames = @('Kafka voice tray.lnk', 'True Kafka Voice Studio.lnk', 'True Kafka TTS.lnk', 'Kafka voice guide.lnk' | ForEach-Object { Join-Path $programs $_ }) +
                 @('Test Kafka Voice.lnk', 'Kafka Doctor.lnk' | ForEach-Object { Join-Path $desktop $_ })

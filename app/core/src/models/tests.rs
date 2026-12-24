@@ -201,6 +201,44 @@ fn the_stability_names_are_the_server_presets() {
 }
 
 #[test]
+fn a_voice_of_the_players_own_is_a_card_like_no_other() {
+    let row = |more: Value| {
+        let mut m = json!({"id": "sovits-v2pro:0a1b2c3d4e5f", "name": "My Kafka", "badge": "YOUR VOICE",
+            "repo": "voices/sovits-v2pro:0a1b2c3d4e5f", "backend": "sovits-v2pro", "tagline": "Your own.",
+            "size_gb": 0.0, "vram_gb": 0.0, "speed_hint": "", "installed": true, "active": false, "can_delete": false});
+        m.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        m
+    };
+    let mut list = fixture()["models"]["models"].clone();
+    assert_eq!(own_voice_hint(Some(&list), false), None);
+    assert_eq!(own_voice_hint(None, true), None, "nobody knows which server it is");
+    assert!(own_voice_hint(Some(&list), true).unwrap().contains("ServerEngine"));
+    list.as_array_mut().unwrap().push(row(json!({})));
+    assert_eq!(own_voice_hint(Some(&list), true), None);
+    let panel = models_panel(Some(&list));
+    let mine = panel.cards.last().unwrap();
+    assert_eq!(
+        (mine.button.as_str(), mine.enabled, mine.locked),
+        ("USE MODEL", true, false)
+    );
+    assert_eq!(
+        (mine.name.as_str(), mine.spec.as_str(), mine.can_delete),
+        ("My Kafka", "", false)
+    );
+    assert!(!panel.vram_note.contains("My Kafka"), "{}", panel.vram_note);
+    assert!(may_use("sovits-v2pro:0a1b2c3d4e5f", Some(&list)));
+
+    let not_whole = json!({"installed": false, "download_error": "Make it again."});
+    let broken = card(&row(not_whole.clone()));
+    assert_eq!((broken.button.as_str(), broken.enabled), ("INCOMPLETE", false));
+    assert_eq!(broken.progress.unwrap().text, "Make it again.");
+    let mut picked = row(not_whole);
+    picked["active"] = json!(true);
+    let picked = card(&picked);
+    assert_eq!((picked.state, picked.progress.is_some()), (CardState::Active, true));
+}
+
+#[test]
 fn every_model_the_server_lists_gets_a_card() {
     // Engines are data (owner, 2026-12-14): a model the server adds gets its own card, in the server's order.
     let mut list = fixture()["models"]["models"].clone();

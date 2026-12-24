@@ -10,9 +10,9 @@ name: app
 on:
   push:
     branches: [main]
-    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/keep_files_checks.ps1", "install/tests/kit_exe_checks.ps1", "install/tests/rust_steps.ps1", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "install/tests/switches_checks.ps1", "install/tests/setup_window_checks.ps1", "install/tests/kit_stand_in.ps1", "tools/kit.py", "tools/hygiene.py", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/shot_installer.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/keep_files_checks.ps1", "install/tests/kit_exe_checks.ps1", "install/tests/rust_steps.ps1", "install/tests/process_vectors.txt", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "install/tests/switches_checks.ps1", "install/tests/setup_window_checks.ps1", "install/tests/kit_stand_in.ps1", "tools/kit.py", "tools/hygiene.py", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/shot_installer.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   pull_request:
-    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/keep_files_checks.ps1", "install/tests/kit_exe_checks.ps1", "install/tests/rust_steps.ps1", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "install/tests/switches_checks.ps1", "install/tests/setup_window_checks.ps1", "install/tests/kit_stand_in.ps1", "tools/kit.py", "tools/hygiene.py", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/shot_installer.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
+    paths: ["app/**", "rustfmt.toml", "install/assets/**", "install/common.ps1", "install/install.ps1", "install/uninstall.ps1", "install/tests/reinstall_checks.ps1", "install/tests/keep_files_checks.ps1", "install/tests/kit_exe_checks.ps1", "install/tests/rust_steps.ps1", "install/tests/process_vectors.txt", "install/tests/migration_checks.ps1", "install/tests/migration_checks_rust.ps1", "install/tests/update_checks.ps1", "install/tests/switches_checks.ps1", "install/tests/setup_window_checks.ps1", "install/tests/kit_stand_in.ps1", "tools/kit.py", "tools/hygiene.py", "tools/tests/mock_release.py", "get-kafka.ps1", "bridge/**", "install/tests/test_version_rule.py", "server/**", "piper/**", "tools/shot_app.js", "tools/shot_installer.js", "tools/app_window_check.ps1", "tools/hero_threads.py", "tools/tests/test_hero_threads.py", ".github/workflows/app.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -84,7 +84,7 @@ jobs:
           NUMBA_CACHE_DIR: ${{ runner.temp }}/numba
         run: |
           pip install numpy scipy psutil "piper-tts==1.9.0"
-          python -m pytest -q -rs tests/test_supervisor.py tests/test_guard.py tests/test_memory.py tests/test_hardware_hf.py tests/test_models.py tests/test_launch.py tests/test_httpd.py tests/test_textnorm.py tests/test_engines.py tests/test_voice_worker.py
+          python -m pytest -q -rs tests/test_supervisor.py tests/test_guard.py tests/test_memory.py tests/test_hardware_hf.py tests/test_models.py tests/test_launch.py tests/test_httpd.py tests/test_textnorm.py tests/test_engines.py tests/test_voice_worker.py tests/test_own_voices.py
       - name: Playwright and Chromium
         run: |
           npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright@1.63.0
@@ -267,7 +267,7 @@ jobs:
         run: |
           pip install pytest numpy scipy psutil "piper-tts==1.9.0"
           $env:KAFKA_TTS_RUST_SUPERVISOR = (Resolve-Path '..\app\target\release\true_kafka_tts.exe').Path
-          python -m pytest -q -rs tests/test_supervisor.py tests/test_guard.py tests/test_memory.py tests/test_hardware_hf.py tests/test_models.py tests/test_launch.py tests/test_httpd.py tests/test_textnorm.py tests/test_engines.py tests/test_voice_worker.py tests/test_pipe.py
+          python -m pytest -q -rs tests/test_supervisor.py tests/test_guard.py tests/test_memory.py tests/test_hardware_hf.py tests/test_models.py tests/test_launch.py tests/test_httpd.py tests/test_textnorm.py tests/test_engines.py tests/test_voice_worker.py tests/test_own_voices.py tests/test_pipe.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # After the step above: it installs the server's Python packages. Windows PowerShell 5.1, as players have it.
       - name: Pipe mode end to end (the DLL the kit ships and the exe players get, over the real pipe, by the real settings)

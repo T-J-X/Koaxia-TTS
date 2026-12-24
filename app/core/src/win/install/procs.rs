@@ -82,7 +82,7 @@ pub fn window_of(exe: &Path, run: &str) -> bool {
 }
 
 /// The app: the exe (its speak mode too), and `helper-ui.ps1` under Windows PowerShell or pwsh. Never the server in
-/// Rust, an installer or the updater, which are the exe too.
+/// Rust or what speaks for it, an installer or the updater, which are the exe too.
 pub fn app_processes() -> Vec<Proc> {
     let script = snapshot().into_iter().filter(|p| {
         is_powershell(&p.name) && command_line(p.pid).is_some_and(|c| command_line_names(&c, "helper-ui.ps1"))
@@ -128,7 +128,7 @@ pub fn tray_processes() -> Vec<Proc> {
     matched.into_iter().chain(children).collect()
 }
 
-/// The server and its worker (Python, or the app's exe as `--server`).
+/// The server and its worker and what else speaks for it (`launch::is_server_process`).
 pub fn server_processes() -> Vec<u32> {
     crate::win::process::server_processes()
 }
