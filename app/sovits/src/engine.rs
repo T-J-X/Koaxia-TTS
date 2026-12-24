@@ -20,6 +20,33 @@ use crate::text::{FrontEnd, Phones, Split, fragments, with_stop};
 use crate::voice::Voice;
 use crate::{Device, EngineOptions, Error, Result, Stop};
 
+/// The lengths the decoder's tokens are padded to with [`Faster::padded_decoder`], so that DirectML builds its program
+/// once for a length instead of once for every sentence. More tokens than the longest go as they are.
+const CODE_ROOMS: [usize; 6] = [64, 128, 192, 256, 384, 512];
+/// The lengths the sentence's phonemes are padded to, with [`CODE_ROOMS`]. Nearly every sentence has under 128, so
+/// the pieces of [`Faster::chunks`] all take one shape: 64 tokens and 128 phonemes.
+const PHONE_ROOMS: [usize; 2] = [128, 256];
+/// The decoder's samples for one of its frames: 20 ms at 32 kHz.
+const FRAME: usize = 640;
+
+/// What a sentence's first piece waits for where [`Faster::chunks`] is switched on (the app's `SpeedTrial`,
+/// `sovits-say --stream-chunks`): 24 tokens are 0.96 s of speech.
+pub const FIRST_CHUNK: usize = 24;
+/// The fewest tokens a first piece may be. Asked for fewer, a sentence is made whole.
+const LEAST_CHUNK: usize = 16;
+/// The tokens of every piece after the first.
+const NEXT_CHUNK: usize = 48;
+/// The tokens a piece is decoded with before it and after it. Their sound is not used: the decoder reads its
+/// neighbours, and a piece without any would start and end as a sentence does.
+const BEFORE: usize = 6;
+const AFTER: usize = 4;
+/// The end of a piece that is held back and faded into the start of the next: 20 ms.
+const FADE: usize = 640;
+// Every piece fits the shortest padded length, so with the padding they all have one shape: the first with the tokens
+// after it, and the others (the rest of a sentence too) with those before and after.
+const _: () = assert!(FIRST_CHUNK + AFTER <= CODE_ROOMS[0]);
+const _: () = assert!(BEFORE + NEXT_CHUNK + AFTER <= CODE_ROOMS[0]);
+
 /// How a line is said. The defaults are the recipe's (`docs/SOVITS_V2PRO.md`): top_k 15, top_p 0.85,
 /// temperature 0.85, repetition penalty 1.35, speed 0.95, split at full stops ("cut4"), 0.3 s after each
 /// fragment.
@@ -49,10 +76,26 @@ impl Default for Settings {
     }
 }
 
+/// Speed work that changes the samples of a line, and so how it may sound. All of it is off unless it is asked for: a
+/// change to a voice's sound waits for the owner's ear (`docs/R6_SOVITS_ONNX.md`, "Speed work behind a switch").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Faster {
+    /// The decoder's tokens and phonemes padded to fixed lengths ([`CODE_ROOMS`], [`PHONE_ROOMS`]): meant for DirectML,
+    /// which builds its program again for every new length. The decoder has no masks, so it reads the padding as a
+    /// part of the sentence, and what it says is another take of it, not the same one.
+    pub padded_decoder: bool,
+    /// A sentence's sound in pieces while its tokens are still being made: the first after this many tokens (16 or
+    /// more), the others every 48, joined by fades of 20 ms. Each piece is decoded apart from the rest of the sentence.
+    pub chunks: Option<usize>,
+}
+
 /// One fragment as it is made: its audio (with the pause after it) and what it took.
 #[derive(Debug, Clone, Default)]
 pub struct Fragment {
     pub audio: Vec<f32>,
+    /// More of this sentence's sound follows: this is one piece of it ([`Faster::chunks`]), and only `audio` is filled
+    /// in. The last piece, which has the pause, says whether the sentence was `cut`.
+    pub more: bool,
     pub phones: Phones,
     pub tokens: Vec<i64>,
     /// The voice did not end it: it stops at the most tokens it may take.
@@ -113,6 +156,8 @@ pub struct SovitsEngine {
     transcript_ids: Vec<i64>,
     device: Device,
     pub settings: Settings,
+    /// Off unless whoever holds the engine switches it on.
+    pub faster: Faster,
     seed: Option<u64>,
     lines: u64,
 }
@@ -207,6 +252,7 @@ impl SovitsEngine {
             transcript_ids,
             device,
             settings: Settings::default(),
+            faster: Faster::default(),
             seed: opts.seed,
             lines: 0,
         })
@@ -250,15 +296,20 @@ impl SovitsEngine {
     /// [`SovitsEngine::say`], handing each fragment to `each` as soon as it is made, so playback can start
     /// after the first. It ends within one token once `stop` is told ([`Error::Stopped`]; the fragments handed over by
     /// then are whole), or while the decoder runs, right after it. A line without a word is [`Error::NothingToSay`].
+    ///
+    /// With [`Faster::chunks`] a fragment is handed over in pieces ([`Fragment::more`]), and a line that is stopped
+    /// may end in the middle of one.
     pub fn say_streaming(&mut self, text: &str, stop: &Stop, each: &mut dyn FnMut(&Fragment)) -> Result<Synthesis> {
         let t0 = Instant::now();
         let seed = self.line_seed();
         let rate = self.cfg.sample_rate;
         let pause = (self.settings.fragment_interval.clamp(0.0, 5.0) * rate as f32) as usize;
+        let first_piece = self.faster.chunks.filter(|&tokens| tokens >= LEAST_CHUNK);
         let mut out = Synthesis {
             sample_rate: rate,
             ..Synthesis::default()
         };
+        let mut heard = false;
         for (i, piece) in fragments(text, self.settings.split).iter().enumerate() {
             let t = Instant::now();
             let phones = self.front.phones(piece);
@@ -267,15 +318,33 @@ impl SovitsEngine {
                 continue;
             }
             let seed = seed.wrapping_add(i as u64);
-            let made = self.generate(&phones.ids, seed, stop)?;
+            // What of the sentence went out before its last piece: nothing, unless it is said in pieces.
+            let mut early = Vec::new();
+            let (made, mut last, vits_time) = match first_piece {
+                Some(first) => self.say_in_pieces(&phones.ids, seed, first, stop, &mut |piece| {
+                    if !std::mem::replace(&mut heard, true) {
+                        out.first_audio = t0.elapsed();
+                    }
+                    early.extend_from_slice(&piece);
+                    each(&Fragment {
+                        audio: piece,
+                        more: true,
+                        ..Fragment::default()
+                    });
+                })?,
+                None => {
+                    let made = self.generate(&phones.ids, seed, stop)?;
+                    stop.check()?;
+                    let t = Instant::now();
+                    let audio = self.vocode(&made.tokens, &phones.ids, seed)?;
+                    (made, audio, t.elapsed())
+                }
+            };
             stop.check()?;
-            let t = Instant::now();
-            let mut audio = self.vocode(&made.tokens, &phones.ids, seed)?;
-            let vits_time = t.elapsed();
-            stop.check()?;
-            audio.resize(audio.len() + pause, 0.0);
-            let fragment = Fragment {
-                audio,
+            last.resize(last.len() + pause, 0.0);
+            let mut fragment = Fragment {
+                audio: last,
+                more: false,
                 phones,
                 tokens: made.tokens,
                 cut: made.cut,
@@ -284,10 +353,15 @@ impl SovitsEngine {
                 step_times: made.steps,
                 vits_time,
             };
-            if out.fragments.is_empty() {
+            if !std::mem::replace(&mut heard, true) {
                 out.first_audio = t0.elapsed();
             }
             each(&fragment);
+            // What is kept of the fragment is all of its sound, however it went out.
+            if !early.is_empty() {
+                early.append(&mut fragment.audio);
+                fragment.audio = early;
+            }
             out.audio.extend_from_slice(&fragment.audio);
             out.fragments.push(fragment);
         }
@@ -298,10 +372,77 @@ impl SovitsEngine {
         Ok(out)
     }
 
+    /// One sentence with [`Faster::chunks`]: while the GPT makes its tokens, the decoder makes the sound of those that
+    /// are there and `early` gets it. Gives the tokens, the sentence's last piece, and the decoder's time for all of
+    /// them. A sentence that ends before its first piece is due is decoded whole, as without chunks.
+    fn say_in_pieces(
+        &mut self,
+        line_ids: &[i64],
+        seed: u64,
+        first: usize,
+        stop: &Stop,
+        early: &mut dyn FnMut(Vec<f32>),
+    ) -> Result<(Generated, Vec<f32>, Duration)> {
+        let phones = [&self.transcript_ids[..], line_ids].concat();
+        let limit = token_limit(line_ids.len());
+        let mut decoder = Decoder {
+            vits: &mut self.vits,
+            cfg: &self.cfg,
+            voice: &self.voice,
+            speed: self.settings.speed,
+            padded: self.faster.padded_decoder,
+        };
+        let mut pieces = Pieces::new(first);
+        let mut time = Duration::ZERO;
+        let mut decode = |pieces: &mut Pieces, tokens: &[i64], window: Window| -> Result<Vec<f32>> {
+            let t = Instant::now();
+            let decoded = decoder.run(&tokens[window.from..window.to], line_ids, pieces.seed(seed))?;
+            time += t.elapsed();
+            Ok(pieces.join(&decoded, window))
+        };
+        let made = self.gpt.generate_with_callback(
+            &phones,
+            &self.voice.prompt,
+            limit,
+            &self.settings.sampling,
+            seed,
+            stop,
+            |tokens| {
+                if let Some(window) = pieces.ready(tokens.len()) {
+                    let piece = decode(&mut pieces, tokens, window)?;
+                    if !piece.is_empty() {
+                        early(piece);
+                    }
+                }
+                Ok(())
+            },
+        )?;
+        stop.check()?;
+        let window = pieces.rest(made.tokens.len(), made.cut);
+        let last = decode(&mut pieces, &made.tokens, window)?;
+        Ok((made, last, time))
+    }
+
     /// Says a short line that nobody hears, so that the first real one does not wait for what a device does once.
     /// Gives the seconds of work it took for a second of speech.
     pub fn warm_up(&mut self, stop: &Stop) -> Result<f64> {
         Ok(self.say_warm_up(stop)?.cost())
+    }
+
+    /// With [`Faster::padded_decoder`], runs the decoder once at the lengths that most sentences take, so that the
+    /// first of each does not wait for DirectML to build its program: one length when sentences come in pieces
+    /// ([`Faster::chunks`]), the two shortest otherwise. Nobody hears it. Without the padding it does nothing.
+    pub fn warm_decoder(&mut self, stop: &Stop) -> Result<()> {
+        if !self.faster.padded_decoder {
+            return Ok(());
+        }
+        let lengths = if self.faster.chunks.is_some() { 1 } else { 2 };
+        let phones = vec![0i64; PHONE_ROOMS[0]];
+        for &tokens in &CODE_ROOMS[..lengths] {
+            stop.check()?;
+            self.decoder().run(&vec![0i64; tokens], &phones, 0)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn say_warm_up(&mut self, stop: &Stop) -> Result<Synthesis> {
@@ -337,7 +478,60 @@ impl SovitsEngine {
     /// the noise `torch.manual_seed(seed)` would draw. Samples past full scale are scaled back, as
     /// `TTS.audio_postprocess` does.
     pub fn vocode(&mut self, tokens: &[i64], line_ids: &[i64], seed: u64) -> Result<Vec<f32>> {
-        let speed = self.settings.speed;
+        Ok(self.decoder().run(tokens, line_ids, seed)?.audio)
+    }
+
+    fn decoder(&mut self) -> Decoder<'_> {
+        Decoder {
+            vits: &mut self.vits,
+            cfg: &self.cfg,
+            voice: &self.voice,
+            speed: self.settings.speed,
+            padded: self.faster.padded_decoder,
+        }
+    }
+}
+
+/// The decoder and what it reads of the engine, apart from the GPT: it also runs between two of the GPT's tokens.
+struct Decoder<'a> {
+    vits: &'a mut Session,
+    cfg: &'a SovitsConfig,
+    voice: &'a Voice,
+    speed: f32,
+    /// [`Faster::padded_decoder`].
+    padded: bool,
+}
+
+/// What the decoder made of some tokens.
+struct Decoded {
+    audio: Vec<f32>,
+    /// Its samples for one token: token `i` starts at `i` times this.
+    per_token: f64,
+}
+
+/// The lengths that `tokens` and `phones` are padded to, where both fit one.
+fn rooms(tokens: usize, phones: usize) -> Option<(usize, usize)> {
+    let room = |rooms: &[usize], len: usize| rooms.iter().copied().find(|&room| room >= len);
+    if tokens == 0 {
+        return None; // nothing to pad with
+    }
+    Some((room(&CODE_ROOMS, tokens)?, room(&PHONE_ROOMS, phones)?))
+}
+
+/// The noise of `frames` frames, drawn as (channels, frames), in a tensor of `all` frames: the sentence's own frames
+/// get the noise they get without padding, and the padding gets none.
+fn spread(noise: &[f32], channels: usize, frames: usize, all: usize) -> Vec<f32> {
+    let mut wide = vec![0f32; channels * all];
+    let kept = frames.min(all);
+    for (from, to) in noise.chunks_exact(frames.max(1)).zip(wide.chunks_exact_mut(all.max(1))) {
+        to[..kept].copy_from_slice(&from[..kept]);
+    }
+    wide
+}
+
+impl Decoder<'_> {
+    fn run(&mut self, tokens: &[i64], line_ids: &[i64], seed: u64) -> Result<Decoded> {
+        let speed = self.speed;
         if !(0.5..=2.0).contains(&speed) {
             return Err(Error::Format(format!("the speed is {speed}: it can be 0.5 to 2")));
         }
@@ -345,15 +539,31 @@ impl SovitsEngine {
         let n = channels * frames;
         let mut noise = torch_randn(seed, n.max(16)); // PyTorch draws fewer than 16 another way
         noise.truncate(n);
-        let ge = &self.voice.ge;
-        let outputs = self.vits.run(ort::inputs![
-            "codes" => TensorRef::from_array_view(([1, tokens.len()], tokens))?,
-            "phones" => TensorRef::from_array_view(([1, line_ids.len()], line_ids))?,
-            "ge" => TensorRef::from_array_view(([1, ge.len(), 1], &ge[..]))?,
-            "noise" => TensorRef::from_array_view(([1, channels, frames], &noise[..]))?,
-            "noise_scale" => Tensor::from_array(((), vec![self.cfg.noise_scale]))?,
-        ])?;
-        let mut audio = f32_out(&outputs, "audio")?.1;
+        let padded = if self.padded {
+            rooms(tokens.len(), line_ids.len())
+        } else {
+            None
+        };
+        let (mut audio, per_token) = match padded {
+            None => {
+                let audio = self.call(tokens, line_ids, &noise, frames)?;
+                let per_token = audio.len() as f64 / tokens.len().max(1) as f64;
+                (audio, per_token)
+            }
+            // The padding is the last token again, and phoneme 0. The decoder stretches all it is given by one
+            // factor, so the sentence ends where its share of the frames ends: within a frame of where it ends alone.
+            Some((code_room, phone_room)) => {
+                let mut codes = tokens.to_vec();
+                codes.resize(code_room, tokens.last().copied().unwrap_or(0));
+                let mut phones = line_ids.to_vec();
+                phones.resize(phone_room, 0);
+                let all = frames_for(code_room, speed);
+                let mut audio = self.call(&codes, &phones, &spread(&noise, channels, frames, all), all)?;
+                let per_token = audio.len() as f64 / code_room as f64;
+                audio.truncate((tokens.len() * all).div_ceil(code_room) * FRAME);
+                (audio, per_token)
+            }
+        };
         if audio.iter().any(|s| !s.is_finite()) {
             return Err(Error::Runtime("the decoder gave samples that are not numbers".into()));
         }
@@ -361,7 +571,114 @@ impl SovitsEngine {
         if peak > 1.0 {
             audio.iter_mut().for_each(|s| *s /= peak);
         }
-        Ok(audio)
+        Ok(Decoded { audio, per_token })
+    }
+
+    fn call(&mut self, codes: &[i64], phones: &[i64], noise: &[f32], frames: usize) -> Result<Vec<f32>> {
+        let (channels, ge) = (self.cfg.inter_channels, &self.voice.ge);
+        let outputs = self.vits.run(ort::inputs![
+            "codes" => TensorRef::from_array_view(([1, codes.len()], codes))?,
+            "phones" => TensorRef::from_array_view(([1, phones.len()], phones))?,
+            "ge" => TensorRef::from_array_view(([1, ge.len(), 1], &ge[..]))?,
+            "noise" => TensorRef::from_array_view(([1, channels, frames], noise))?,
+            "noise_scale" => Tensor::from_array(((), vec![self.cfg.noise_scale]))?,
+        ])?;
+        Ok(f32_out(&outputs, "audio")?.1)
+    }
+}
+
+/// The tokens of a sentence that are decoded together, counted from the sentence's first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Window {
+    from: usize,
+    to: usize,
+    /// Where the sound that is new ends: before the tokens after it ([`AFTER`]). `None`: the sentence ends here.
+    upto: Option<usize>,
+}
+
+/// A sentence's sound in pieces ([`Faster::chunks`]): which tokens to decode next, and how a piece joins the one
+/// before it. The first piece is short so that it is heard early; the rest are longer, for the decoder's sake.
+struct Pieces {
+    first: usize,
+    /// The tokens whose sound has gone out.
+    sent: usize,
+    /// The end of the last piece, held back to be faded into the next.
+    held: Vec<f32>,
+    /// The windows decoded so far. Each draws its own noise.
+    count: u64,
+}
+
+impl Pieces {
+    fn new(first: usize) -> Self {
+        Pieces {
+            first,
+            sent: 0,
+            held: Vec::new(),
+            count: 0,
+        }
+    }
+
+    /// The noise of the next window. The first has the sentence's own seed: a sentence in one piece is the same take
+    /// with and without chunks.
+    fn seed(&self, seed: u64) -> u64 {
+        seed.wrapping_add(self.count.wrapping_mul(31))
+    }
+
+    /// The next window, once the sentence has `made` tokens and that is enough for it.
+    fn ready(&self, made: usize) -> Option<Window> {
+        let upto = if self.sent == 0 {
+            self.first
+        } else {
+            self.sent + NEXT_CHUNK
+        };
+        (made >= upto + AFTER).then(|| Window {
+            from: self.sent.saturating_sub(BEFORE),
+            to: upto + AFTER,
+            upto: Some(upto),
+        })
+    }
+
+    /// The last window of a sentence of `made` tokens. One that was `cut` has lost its first token since the pieces
+    /// were counted (`Gpt::generate`), so every token is one place earlier.
+    fn rest(&mut self, made: usize, cut: bool) -> Window {
+        if cut {
+            self.sent = self.sent.saturating_sub(1);
+        }
+        self.sent = self.sent.min(made);
+        Window {
+            from: self.sent.saturating_sub(BEFORE),
+            to: made,
+            upto: None,
+        }
+    }
+
+    /// The new sound of a decoded window: from the place the last piece went up to, with the held end of that piece
+    /// faded into its start, and without its own end, which is held back for the next.
+    fn join(&mut self, decoded: &Decoded, window: Window) -> Vec<f32> {
+        let audio = &decoded.audio;
+        let at = |tokens: usize| ((tokens as f64 * decoded.per_token).round() as usize).min(audio.len());
+        let begin = at(self.sent - window.from).saturating_sub(self.held.len());
+        let end = window.upto.map_or(audio.len(), |upto| at(upto - window.from));
+        let mut piece = audio[begin..end.max(begin)].to_vec();
+        crossfade(&self.held, &mut piece);
+        self.held.clear();
+        if let Some(upto) = window.upto {
+            let hold = FADE.min(piece.len() / 4);
+            self.held = piece.split_off(piece.len() - hold);
+            self.sent = upto;
+        }
+        self.count += 1;
+        piece
+    }
+}
+
+/// Fades `held`, the end of the piece before, into the start of `piece`, which is the same stretch of the sentence
+/// decoded again: a raised cosine from all of the one to all of the other.
+fn crossfade(held: &[f32], piece: &mut [f32]) {
+    let n = held.len().min(piece.len());
+    for (i, (new, old)) in piece.iter_mut().zip(held).enumerate() {
+        let w = 0.5 * (1.0 - (std::f32::consts::PI * (i as f32 + 0.5) / n as f32).cos());
+        *new = old * (1.0 - w) + *new * w;
     }
 }
 
@@ -390,6 +707,134 @@ mod tests {
             (1.35, 0.95, 0.3)
         );
         assert_eq!(s.split, Split::Periods);
+    }
+
+    #[test]
+    fn nothing_that_changes_a_lines_samples_is_on_by_itself() {
+        assert_eq!(
+            Faster::default(),
+            Faster {
+                padded_decoder: false,
+                chunks: None
+            }
+        );
+    }
+
+    #[test]
+    fn padding_takes_the_shortest_length_that_fits_or_none() {
+        assert_eq!(rooms(1, 1), Some((64, 128)));
+        assert_eq!(rooms(64, 128), Some((64, 128)));
+        assert_eq!(rooms(65, 129), Some((128, 256)));
+        assert_eq!(rooms(512, 256), Some((512, 256)));
+        // Longer than every length: as it is, never cut. And no tokens, no padding with a last one.
+        assert_eq!(rooms(513, 10), None);
+        assert_eq!(rooms(10, 257), None);
+        assert_eq!(rooms(0, 10), None);
+    }
+
+    #[test]
+    fn a_padded_sentence_keeps_the_noise_it_has_alone() {
+        // Two channels of three frames, in five: each frame of the sentence keeps its place, the padding has none.
+        let noise = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        assert_eq!(
+            spread(&noise, 2, 3, 5),
+            [1.0, 2.0, 3.0, 0.0, 0.0, 4.0, 5.0, 6.0, 0.0, 0.0]
+        );
+        assert_eq!(spread(&noise, 2, 3, 3), noise);
+    }
+
+    /// A decoder whose sample at a place is the place itself: the tokens `from..to` of a sentence, `lead` tokens
+    /// after its start, each `per_token` samples long.
+    fn ramp(window: Window, lead: usize, per_token: f64) -> Decoded {
+        let start = ((window.from + lead) as f64 * per_token).round() as f32;
+        let len = ((window.to - window.from) as f64 * per_token).round() as usize;
+        Decoded {
+            audio: (0..len).map(|i| start + i as f32).collect(),
+            per_token,
+        }
+    }
+
+    /// A sentence of `tokens` tokens through [`Pieces`] as `say_in_pieces` drives it, and how many pieces it came in.
+    fn in_pieces(tokens: usize, first: usize, per_token: f64, cut: bool) -> (Vec<f32>, usize) {
+        let mut pieces = Pieces::new(first);
+        let (mut out, mut count) = (Vec::new(), 0);
+        // A line that is cut is not told of its last token, and then loses its first.
+        let (told, kept) = if cut {
+            (tokens - 1, tokens - 1)
+        } else {
+            (tokens, tokens)
+        };
+        for made in 1..=told {
+            if let Some(window) = pieces.ready(made) {
+                assert!(window.to <= made && window.from <= pieces.sent);
+                out.extend(pieces.join(&ramp(window, 0, per_token), window));
+                count += 1;
+            }
+        }
+        let window = pieces.rest(kept, cut);
+        out.extend(pieces.join(&ramp(window, usize::from(cut), per_token), window));
+        (out, count + 1)
+    }
+
+    #[test]
+    fn pieces_join_where_the_one_before_ended() {
+        // 1280 samples a token is speed 1; 58 tokens in 123 frames is a window at the recipe's 0.95.
+        for per_token in [1280.0, 123.0 * 640.0 / 58.0, 59.0 * 640.0 / 28.0] {
+            for (tokens, pieces) in [(20, 1), (27, 1), (28, 2), (75, 2), (76, 3), (200, 5)] {
+                for cut in [false, true] {
+                    let (out, count) = in_pieces(tokens + usize::from(cut), FIRST_CHUNK, per_token, cut);
+                    let what = format!("{tokens} tokens of {per_token} samples, cut: {cut}");
+                    assert_eq!(count, pieces, "{what}");
+                    // Nothing of the sentence twice and nothing left out: every sample is the one after the last.
+                    // (A cut sentence that went out whole never had its first token's sound, as without chunks.)
+                    let start = if cut && count == 1 { per_token as f32 } else { 0.0 };
+                    assert_eq!(out[0], start.round(), "{what}");
+                    let steps = out.windows(2).map(|w| w[1] - w[0]);
+                    let (least, most) = steps.fold((f32::MAX, f32::MIN), |(a, b), d| (a.min(d), b.max(d)));
+                    assert!(least >= -0.01 && most <= 2.01, "{what}: steps of {least} to {most}");
+                    let end = ((tokens + usize::from(cut)) as f64 * per_token) as f32;
+                    assert!(
+                        (out[out.len() - 1] + 1.0 - end).abs() <= 2.0,
+                        "{what}: it ends at {}",
+                        out[out.len() - 1]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_short_sentence_is_one_piece_with_the_sentences_own_noise() {
+        let mut pieces = Pieces::new(FIRST_CHUNK);
+        assert!((1..FIRST_CHUNK + AFTER).all(|made| pieces.ready(made).is_none()));
+        assert_eq!(pieces.seed(1234), 1234);
+        let window = pieces.rest(27, false);
+        assert_eq!(
+            window,
+            Window {
+                from: 0,
+                to: 27,
+                upto: None
+            }
+        );
+        let whole = ramp(window, 0, 1280.0);
+        assert_eq!(pieces.join(&whole, window), whole.audio);
+        assert_ne!(pieces.seed(1234), 1234);
+    }
+
+    #[test]
+    fn a_fade_goes_from_all_of_the_old_to_all_of_the_new() {
+        let mut piece = vec![1.0f32; 1000];
+        crossfade(&[0.0; FADE], &mut piece);
+        assert!(piece[0] < 1e-5 && piece[FADE - 1] > 1.0 - 1e-5 && piece[FADE..].iter().all(|&s| s == 1.0));
+        assert!(piece[..FADE].windows(2).all(|w| w[1] >= w[0]));
+        assert!((piece[FADE / 2 - 1] + piece[FADE / 2] - 1.0).abs() < 1e-3);
+        // The same sound on both sides stays what it is, and nothing held changes nothing.
+        let mut same = vec![0.25f32; 700];
+        crossfade(&[0.25; FADE], &mut same);
+        assert!(same.iter().all(|&s| (s - 0.25).abs() < 1e-6));
+        crossfade(&[], &mut same);
+        assert!(same.iter().all(|&s| (s - 0.25).abs() < 1e-6));
     }
 
     #[test]
