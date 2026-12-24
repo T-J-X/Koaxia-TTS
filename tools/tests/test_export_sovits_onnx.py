@@ -24,7 +24,7 @@ sys.path.insert(0, str(TOOLS))
 import export_sovits_onnx as tool  # noqa: E402
 import sovits_arch as arch  # noqa: E402
 
-SYMBOLS = [*sorted({*tool.LINE.split(), *tool.TRANSCRIPT.split()}), *(f"other{i}" for i in range(20))]
+SYMBOLS = [*sorted({*" ".join([*tool.LINES, tool.TRANSCRIPT]).split()}), *(f"other{i}" for i in range(20))]
 GPT = {
     "model": {"hidden_dim": 32, "embedding_dim": 32, "head": 4, "n_layer": 2, "vocab_size": 1025, "EOS": 1024,
               "phoneme_vocab_size": len(SYMBOLS)},
@@ -41,6 +41,7 @@ SOVITS = {
 
 @pytest.fixture(scope="module", autouse=True)
 def no_grad():
+    tool.LONGEST = 40  # tiny random weights never end a line
     with torch.no_grad():
         yield
 
@@ -101,7 +102,7 @@ def nets(tiny):
 @pytest.fixture(scope="module")
 def exported(nets, tmp_path_factory):
     out = tmp_path_factory.mktemp("sovits-onnx")
-    for name in ("t2s", "vits"):
+    for name in ("t2s", *tool.TWO_GRAPHS, "vits"):
         tool.export(nets, name, {}, out)
     tool.quantize(out)
     return out
@@ -184,15 +185,18 @@ def test_a_gpt_of_another_kind_is_refused(tiny):
 # --- the graphs and their checks -----------------------------------------------------------------------------------
 
 
+GRAPHS = ["t2s", *tool.TWO_GRAPHS, "vits"]
+
+
 def test_the_graphs_match_pytorch(nets, exported):
-    assert tool.verify(nets, ["t2s", "vits"], None, voice(), SYMBOLS, exported).failed == []
+    assert tool.verify(nets, GRAPHS, None, voice(), SYMBOLS, exported).failed == []
 
 
 def test_graphs_of_other_weights_fail(nets, exported):
     torch.manual_seed(8)
     other = tool.Networks(arch.Gpt(GPT).eval(), arch.Sovits(SOVITS, len(SYMBOLS)).eval())
-    failed = " ".join(tool.verify(other, ["t2s", "vits"], None, voice(), SYMBOLS, exported).failed)
-    for what in ("logits", "greedy tokens", "int8", "audio at speed 1", "audio at speed 0.95"):
+    failed = " ".join(tool.verify(other, GRAPHS, None, voice(), SYMBOLS, exported).failed)
+    for what in ("the first call's logits", "greedy tokens", "the start graph's logits", "the two graphs' greedy tokens", "int8", "audio at speed 1", "audio at speed 0.95"):
         assert what in failed, failed
 
 
@@ -208,6 +212,37 @@ def test_a_damaged_int8_gpt_fails(nets, exported, tmp_path):
     onnx.save(model, str(tmp_path / "t2s_int8.onnx"))
     failed = tool.verify(nets, ["t2s", "vits"], None, voice(), SYMBOLS, tmp_path).failed
     assert failed and all("int8" in what for what in failed), failed
+
+
+def test_a_step_graph_directml_would_build_again_is_refused(nets, exported):
+    import onnx
+    from onnx import TensorProto, helper
+
+    good = onnx.load(str(exported / "t2s_step.onnx"))
+    assert tool.rebuilds(good, 512) == []
+
+    def with_nodes(*nodes):
+        model = onnx.ModelProto.FromString(good.SerializeToString())
+        model.graph.node.extend(nodes)
+        return " ".join(tool.rebuilds(model, 512))
+
+    # The write position as a parameter: here, and after sums that hide where it came from.
+    axes = helper.make_node("Constant", [], ["zero"], value=helper.make_tensor("", TensorProto.INT64, [1], [0]))
+    assert "Slice cut takes a changing value, place," in with_nodes(
+        axes, helper.make_node("Slice", ["k0", "zero", "place"], ["cut"], name="cut"))
+    assert "Expand wide takes a changing value, sum," in with_nodes(
+        helper.make_node("Add", ["at", "place"], ["sum"]), helper.make_node("Expand", ["at", "sum"], ["wide"], name="wide"))
+    # A length that depends on a value, though none is a parameter.
+    assert "a free shape" in with_nodes(helper.make_node("NonZero", ["hidden"], ["where"], name="where"))
+    # The shape of a changing value does not change.
+    assert with_nodes(helper.make_node("Shape", ["k0"], ["shape"]), helper.make_node("Reshape", ["v0", "shape"], ["same"])) == ""
+
+    free = onnx.ModelProto.FromString(good.SerializeToString())
+    next(v for v in free.graph.input if v.name == "k0").type.tensor_type.shape.dim[2].dim_param = "S"
+    assert "the input k0 has a free shape" in " ".join(tool.rebuilds(free, 512))
+    newer = onnx.ModelProto.FromString(good.SerializeToString())
+    newer.opset_import[0].version = 21
+    assert "opset 17 to 20" in " ".join(tool.rebuilds(newer, 512))
 
 
 def test_a_line_that_never_ends_loses_its_first_token_as_in_gpt_sovits():

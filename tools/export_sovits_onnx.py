@@ -2,7 +2,7 @@
 
     python -I tools/export_sovits_onnx.py --gpt-sovits <GPT-SoVITS folder> --out <onnx folder> \\
         [--gpt <GPT .ckpt>] [--sovits <SoVITS .pth>] [--ref-wav <clip> --ref-text <transcript>] [--aux-wav <clip>]... \\
-        [--int8] [--voice-graphs] [--verify] [--fixtures <folder>] [--reference <folder>]
+        [--two-graphs] [--int8] [--voice-graphs] [--verify] [--fixtures <folder>] [--reference <folder>]
 
 `--gpt-sovits` is a GPT-SoVITS install or checkout. Its data files are read (the symbol table, the English
 dictionaries, and by default the pretrained weights in GPT_SoVITS/pretrained_models); none of its code is imported or
@@ -24,6 +24,17 @@ What a line needs (float32; the names are the Rust engine's contract):
 - sovits-onnx.json, symbols.txt, en_dict.txt, en_names.txt, en_homographs.txt, en_g2p.bin, en_unigrams.txt,
   en_bigrams.txt (see `app/sovits/src/text`), LICENSES.txt.
 
+--two-graphs also writes the GPT as two graphs, for graphics cards: DirectML builds its program again whenever a shape
+differs from the last call's, or a value it reads as a parameter does, and the cache of t2s.onnx grows with every token.
+
+- t2s_start.onnx: phones (1, N) int64, real (1) int64, tokens (1, M) int64, room (1) int64 -> logits (1, 1025),
+  k<i>_out and v<i>_out (1, heads, room, head). Of the phonemes the first `real` count, so they can be padded to a
+  length that seldom changes. A cache holds the clip's tokens, then the phonemes, then room for the line's.
+- t2s_step.onnx: token (1, 1) int64, at (1) int64, place (1) int64, hidden (1, 1, 1, room) bool, k<i> and v<i> (1,
+  heads, room, head) -> logits, k<i>_out, v<i>_out, as long as they came. `at` is the token's place among the clip's
+  and the line's, `place` = M + real + the line's tokens before it is where the cache takes it, and `hidden` is true
+  for every place after that. With `room` set (512, 1024 or 2048), no shape in the graph is free.
+
 --voice-graphs also writes the four graphs that encode clips, so the engine can take a new clip by itself (some 600 MB
 more): hubert.onnx (wav16k (1, T) -> ssl (1, 768, F)), vq_encode.onnx (ssl -> codes (1, F / 2) int64), sv.onnx (fbank
 (1, F, 80) -> sv_emb (1, 20480)), ref_ge.onnx (refer (1, 1025, F), sv_emb -> ge).
@@ -31,7 +42,8 @@ more): hubert.onnx (wav16k (1, T) -> ssl (1, 768, F)), vq_encode.onnx (ssl -> co
 --int8 also writes t2s_int8.onnx (dynamic int8 weights in the GPT).
 
 --verify runs every graph written against PyTorch on the clip and one line, and holds each error to a limit: greedy
-tokens must be the same. One over its limit ends the export with exit code 1 and no sovits-onnx.json, without which the
+tokens must be the same. The two graphs say all six lines, and the step graph may have no free shape and nothing that
+changes from token to token among the parameters DirectML builds its program with. One over its limit ends the export with exit code 1 and no sovits-onnx.json, without which the
 engine does not load the folder.
 
 --fixtures writes what these networks make of the clip and the line, for the Rust engine's parity test
@@ -66,16 +78,35 @@ import sovits_arch as arch  # noqa: E402
 OPSET = 17
 STOPS = "，。？！,.?!~:：—…"
 VOICE_GRAPHS = ("hubert", "vq_encode", "sv", "ref_ge")
+TWO_GRAPHS = ("t2s_start", "t2s_step")
 CONFIG = "sovits-onnx.json"
 # How far the int8 GPT's logits may be from PyTorch's (RMS over RMS). The public weights give 0.03; with one of the 24
 # layers zeroed, 0.06 to 0.15.
 INT8_DRIFT = 0.05
 ROOT = Path(__file__).resolve().parents[1]
 KIT_CLIP, KIT_WORDS = ROOT / "refs" / "kafka_ref_short.wav", ROOT / "refs" / "kafka_ref_short.txt"
-# The line the checks say, and the kit's clip's transcript, as ARPAbet: `LINE_TEXT` and "Before I joined the Stellaron
-# Hunters, the nature of my work."
+# The cache lengths the step graph is for: a clip's tokens, a line's phonemes and up to a minute of speech.
+ROOMS = (512, 1024, 2048)
+# The most tokens the checks make of a line. Ten seconds: a voice that never ends one greedily is not their business.
+LONGEST = 250
+# The phonemes are padded to a multiple of this in the two graphs' check.
+PADDED = 64
+# The lines of `tools/sovits_reference.py` as ARPAbet, the first of them (`LINE_TEXT`) the one most checks say, and the
+# kit's clip's transcript: "Before I joined the Stellaron Hunters, the nature of my work."
 LINE_TEXT = "Hello there, Trailblazer. Shall we take a little walk?"
-LINE = ("HH AH0 L OW1 DH EH1 R , T R EY1 L B L EY2 Z ER0 . SH AE1 L W IY1 T EY1 K AH0 L IH1 T AH0 L W AO1 K ?")
+LINES = [
+    "HH AH0 L OW1 DH EH1 R , T R EY1 L B L EY2 Z ER0 . SH AE1 L W IY1 T EY1 K AH0 L IH1 T AH0 L W AO1 K ?",
+    "K IY1 P Y AO1 R V OY1 S D AW1 N . DH AH0 G AA1 R D Z AE1 T DH AH0 G EY1 T AA1 R W AA1 CH IH0 NG AH1 S .",
+    "AY1 F AW1 N D TH R IY1 HH AH1 N D R AH0 D AH0 N D T W EH1 L V S IH1 L V ER0 K OY1 N Z IH0 N DH AH0 CH EH1 S T !",
+    "M IY1 T M IY1 AE1 T DH AH0 IH1 N IH0 N S T AO1 R M W IH0 N D AE1 F T ER0 DH AH0 R EY1 D , AH0 N D B R IH1 NG DH "
+    "AH0 P OW1 SH AH0 N Z .",
+    "R IH1 L IY0 ? Y UW1 TH IH1 NG K DH AE1 T W IH1 L W ER1 K ?",
+    "IH2 M AE1 JH AH0 N G EH1 T IH0 NG AE0 K S EH1 P T IH0 D L AY1 K EH1 L JH IY1 D IY1 , S EH1 L AH0 B R EY2 T IH0 NG "
+    "W IH1 DH T UW1 L IH1 K ER0 CH AO1 K L AH0 T S , AH0 N D S T R OW1 L IH0 NG IH1 N T UW0 W ER1 K IH0 N AH0 D R EH1 S "
+    ". AE1 F T ER0 N IH1 R L IY0 G EH1 T IH0 NG HH IH1 T B AY1 AH0 F IH1 K ER0 , AY1 D S EY1 R IH0 T AY1 R IH0 NG IH1 Z "
+    "DH AH0 OW1 N L IY0 S EH1 N S AH0 B AH0 L TH IH1 NG L EH1 F T T UW1 D UW1 .",
+]
+LINE = LINES[0]
 TRANSCRIPT = ("B IH0 F AO1 R AY1 JH OY1 N D DH AH0 S T EH1 L ER0 AA1 N HH AH1 N T ER0 Z , DH AH0 N EY1 CH ER0 AH1 V M "
               "AY1 W ER1 K .")
 
@@ -94,6 +125,19 @@ class T2s(nn.Module):
     def forward(self, phones, tokens, start, *cache):
         n = len(cache) // 2
         logits, keys, values = self.gpt(phones, tokens, start, cache[:n], cache[n:])
+        return (logits, *keys, *values)
+
+
+class T2sStep(nn.Module):
+    """`Gpt.step` with its caches as separate inputs and outputs."""
+
+    def __init__(self, gpt):
+        super().__init__()
+        self.gpt = gpt
+
+    def forward(self, token, at, place, hidden, *cache):
+        n = len(cache) // 2
+        logits, keys, values = self.gpt.step(token, at, place, hidden, cache[:n], cache[n:])
         return (logits, *keys, *values)
 
 
@@ -149,6 +193,8 @@ class Networks:
     def graph(self, name: str) -> nn.Module:
         return {
             "t2s": lambda: T2s(self.gpt),
+            "t2s_start": lambda: Call(self.gpt, "start"),
+            "t2s_step": lambda: T2sStep(self.gpt),
             "vits": lambda: Call(self.sovits, "decode"),
             "hubert": lambda: self.hubert,
             "vq_encode": lambda: Call(self.sovits, "prompt"),
@@ -173,6 +219,17 @@ def export(nets: Networks, name: str, clip: dict, out: Path) -> None:
         inputs, outputs = ["phones", "tokens", "start", *cache_names(layers)], ["logits", *cache_names(layers, "_out")]
         free = {"phones": {1: "N"}, "tokens": {1: "M"}, **{c: {2: "S"} for c in cache_names(layers)},
                 **{c: {2: "S_out"} for c in cache_names(layers, "_out")}}
+    elif name == "t2s_start":
+        args = (phones, torch.tensor([30]), torch.arange(23).unsqueeze(0), torch.tensor([ROOMS[0]]))
+        inputs, outputs = ["phones", "real", "tokens", "room"], ["logits", *cache_names(layers, "_out")]
+        free = {"phones": {1: "N"}, "tokens": {1: "M"}, **{c: {2: "room"} for c in cache_names(layers, "_out")}}
+    elif name == "t2s_step":
+        cache = [torch.zeros(1, gpt.heads, ROOMS[0], gpt.width // gpt.heads) for _ in range(2 * layers)]
+        hidden = torch.arange(ROOMS[0]).view(1, 1, 1, -1) > 60
+        args = (torch.tensor([[7]]), torch.tensor([23]), torch.tensor([60]), hidden, *cache)
+        inputs = ["token", "at", "place", "hidden", *cache_names(layers)]
+        outputs = ["logits", *cache_names(layers, "_out")]
+        free = {"hidden": {3: "room"}, **{c: {2: "room"} for c in inputs[4:] + outputs[1:]}}
     elif name == "vits":
         args = (torch.arange(31).unsqueeze(0), phones, torch.zeros(1, m["gin_channels"], 1),
                 torch.zeros(1, m["inter_channels"], 65), torch.tensor(0.5))
@@ -433,6 +490,66 @@ class OnnxT2s:
         return logits[0]
 
 
+class TwoGraphs:
+    """t2s_start.onnx and t2s_step.onnx as one GPT."""
+
+    def __init__(self, start, step, layers: int, room: int):
+        self.start, self.step, self.names, self.room = start, step, cache_names(layers), room
+
+    def __call__(self, phones, tokens, start):
+        if start == 0:
+            padded = phones + [0] * (-len(phones) % PADDED)
+            self.place = len(tokens) + len(phones) - 1
+            logits, *self.cache = self.start.run(None, {
+                "phones": np.array([padded], np.int64), "real": np.array([len(phones)], np.int64),
+                "tokens": np.array([tokens], np.int64), "room": np.array([self.room], np.int64)})
+            return logits[0]
+        self.place += 1
+        logits, *self.cache = self.step.run(None, {
+            "token": np.array([tokens], np.int64), "at": np.array([start], np.int64),
+            "place": np.array([self.place], np.int64),
+            "hidden": np.arange(self.room).reshape(1, 1, 1, -1) > self.place, **dict(zip(self.names, self.cache))})
+        return logits[0]
+
+
+# What these operators take after their data decides the program DirectML builds (the first such input of each).
+PARAMETERS = {"ConstantOfShape": 0, "Range": 0, "CumSum": 1, "Expand": 1, "OneHot": 1, "Pad": 1, "ReduceSum": 1,
+              "Reshape": 1, "Resize": 1, "Slice": 1, "Split": 1, "Squeeze": 1, "Tile": 1, "TopK": 1, "Trilu": 1,
+              "Unsqueeze": 1}
+
+
+def rebuilds(model, room: int) -> list[str]:
+    """Why DirectML would build the step graph's program again at a token, with its caches `room` long; empty is good."""
+    import onnx
+
+    model = onnx.ModelProto.FromString(model.SerializeToString())
+    graph = model.graph
+    for value in [*graph.input, *graph.output]:
+        for dim in value.type.tensor_type.shape.dim:
+            if dim.dim_param == "room":
+                dim.dim_value = room
+    del graph.value_info[:]
+    graph = onnx.shape_inference.infer_shapes(model, strict_mode=True, data_prop=True).graph
+    shapes = {v.name: v.type.tensor_type.shape for v in [*graph.input, *graph.output, *graph.value_info]}
+    fixed = {name for name, shape in shapes.items() if all(d.HasField("dim_value") for d in shape.dim)}
+    found = [f"{o.domain or 'ai.onnx'} {o.version} is not opset 17 to 20 of the standard operators"
+             for o in model.opset_import if o.domain not in ("", "ai.onnx") or not 17 <= o.version <= 20]
+    found += [f"the input {v.name} has a free shape" for v in graph.input if v.name not in fixed]
+    # Every input changes from token to token, and so does all that is made of one, except its shape.
+    changing = {v.name for v in graph.input}
+    for node in graph.node:
+        if any(a.type in (onnx.AttributeProto.GRAPH, onnx.AttributeProto.GRAPHS) for a in node.attribute):
+            found.append(f"{node.op_type} {node.name} holds a graph of its own")
+        first = PARAMETERS.get(node.op_type)
+        if first is not None and (bad := changing.intersection(node.input[first:])):
+            found.append(f"{node.op_type} {node.name} takes a changing value, {sorted(bad)[0]}, as a parameter")
+        if node.op_type not in ("Shape", "Size") and changing.intersection(node.input):
+            changing.update(node.output)
+        found += [f"{node.op_type} {node.name} gives {out}, a free shape" for out in node.output
+                  if out and out not in fixed]
+    return found
+
+
 def noise_for(tokens: int, speed: float, channels: int, seed: int = 1234) -> torch.Tensor:
     frames = 2 * tokens if speed == 1.0 else int(2 * tokens / speed) + 1
     torch.manual_seed(seed)
@@ -466,12 +583,29 @@ def verify(nets: Networks, names: list[str], clip: dict | None, voice: dict, sym
         report.check("voice embedding", apart(made, nets.sovits.voice(clip["refer"], speaker)), 1e-3)
 
     transcript, line = spoken(symbols)
-    # Ten seconds: a voice that never ends the line greedily is not this check's business.
-    said = (voice["prompt"], transcript + line, nets.gpt.eos, 250)
+    said = (voice["prompt"], transcript + line, nets.gpt.eos, LONGEST)
     want, first = greedy(TorchT2s(nets.gpt), *said)
     got, first_onnx = greedy(OnnxT2s(session("t2s"), nets.gpt), *said)
     report.check("the first call's logits", apart(first, first_onnx), 1e-2)
     report.check(f"greedy tokens that differ, of {len(want)}", differing(want, got), 0)
+    if "t2s_step" in names:
+        import onnx
+
+        model = onnx.load(str(out / "t2s_step.onnx"))
+        for room in ROOMS:
+            found = rebuilds(model, room)
+            print("".join(f"    {what}\n" for what in found[:5]), end="")
+            report.check(f"the step graph with {room} places: what DirectML would build again for", len(found), 0)
+        graphs = TwoGraphs(session("t2s_start"), session("t2s_step"), len(nets.gpt.layers), ROOMS[1])
+        ids, apart_, other, made = {s: i for i, s in enumerate(symbols)}, 0.0, 0, 0
+        for text in LINES:
+            said = (voice["prompt"], transcript + [ids[p] for p in text.split()], nets.gpt.eos, LONGEST)
+            theirs, logits = greedy(TorchT2s(nets.gpt), *said)
+            ours, logits_onnx = greedy(graphs, *said)
+            apart_, other = max(apart_, apart(logits, logits_onnx)), other + differing(theirs, ours)
+            made += len(theirs)
+        report.check("the start graph's logits", apart_, 1e-2)
+        report.check(f"the two graphs' greedy tokens that differ, of {made} in {len(LINES)} lines", other, 0)
     if (out / "t2s_int8.onnx").is_file():
         share, drift = side_by_side(TorchT2s(nets.gpt), OnnxT2s(session("t2s_int8"), nets.gpt), *said[:3], want)
         report.check("int8: the share of those tokens it would not pick", share, 0.2)
@@ -578,6 +712,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ref-text", type=Path, default=KIT_WORDS, help="its exact transcript, a file")
     ap.add_argument("--aux-wav", type=Path, action="append", default=[], help="a clip for the timbre only (repeatable)")
     ap.add_argument("--voice-graphs", action="store_true", help="also write the graphs that encode clips")
+    ap.add_argument("--two-graphs", action="store_true", help="also write the GPT as two graphs, for graphics cards")
     ap.add_argument("--int8", action="store_true", help="also write the GPT with int8 weights")
     ap.add_argument("--verify", action="store_true", help="hold every graph to PyTorch; exit code 1 if one is off")
     ap.add_argument("--fixtures", type=Path, help="write the Rust parity test's fixtures there")
@@ -613,13 +748,13 @@ def main(argv: list[str] | None = None) -> int:
     # What an earlier export left would be mixed with this one's (an int8 GPT of other weights, say). The settings
     # file is written last: without it the engine does not load the folder.
     args.out.mkdir(parents=True, exist_ok=True)
-    for name in (CONFIG, "voice.json", *(f"{g}.onnx" for g in ("t2s", "t2s_int8", "vits", *VOICE_GRAPHS))):
+    for name in (CONFIG, "voice.json", *(f"{g}.onnx" for g in ("t2s", "t2s_int8", *TWO_GRAPHS, "vits", *VOICE_GRAPHS))):
         (args.out / name).unlink(missing_ok=True)
     write_text_data(text, symbols, args.out)
     (args.out / "voice.json").write_text(json.dumps(voice), encoding="utf-8", newline="\n")
     print(f"voice.json: {voice['clips']} clip(s), {len(voice['prompt'])} tokens")
 
-    names = ["t2s", "vits", *(VOICE_GRAPHS if args.voice_graphs else ())]
+    names = ["t2s", *(TWO_GRAPHS if args.two_graphs else ()), "vits", *(VOICE_GRAPHS if args.voice_graphs else ())]
     for name in names:
         export(nets, name, clips[0], args.out)
     if args.int8:

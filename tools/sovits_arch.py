@@ -90,14 +90,34 @@ class GptLayer(nn.Module):
         self.up, self.down = nn.Linear(width, inner), nn.Linear(inner, width)
         self.norm1, self.norm2 = nn.LayerNorm(width), nn.LayerNorm(width)
 
-    def forward(self, x, hidden, k_past, v_past):
-        """New positions after the cached ones; `hidden` marks what each may not see."""
-        q, k, v = (t.reshape(1, -1, self.heads, self.head).transpose(1, 2) for t in self.qkv(x).chunk(3, dim=-1))
-        k, v = torch.cat([k_past, k], dim=2), torch.cat([v_past, v], dim=2)
-        scores = torch.matmul(q, k.transpose(2, 3)) * (1.0 / math.sqrt(self.head))
-        a = torch.matmul(torch.softmax(scores.masked_fill(hidden, float("-inf")), dim=-1), v)
+    def split(self, x):
+        """The queries, keys and values of new positions."""
+        return (t.reshape(1, -1, self.heads, self.head).transpose(1, 2) for t in self.qkv(x).split(self.width, dim=-1))
+
+    def rest(self, x, scores, hidden, v):
+        """The layer after its scores (1, heads, new, seen); `hidden` marks what each new position may not see."""
+        scores = (scores * (1.0 / math.sqrt(self.head))).masked_fill(hidden, float("-inf"))
+        a = torch.matmul(torch.softmax(scores, dim=-1), v)
         x = self.norm1(x + self.out(a.transpose(1, 2).reshape(1, -1, self.width)))
-        return self.norm2(x + self.down(torch.relu(self.up(x)))), k, v
+        return self.norm2(x + self.down(torch.relu(self.up(x))))
+
+    def forward(self, x, hidden, k_past, v_past):
+        """New positions after the cached ones."""
+        q, k, v = self.split(x)
+        k, v = torch.cat([k_past, k], dim=2), torch.cat([v_past, v], dim=2)
+        return self.rest(x, torch.matmul(q, k.transpose(2, 3)), hidden, v), k, v
+
+    def start(self, x, hidden):
+        """Every position of a line's start, with nothing cached."""
+        q, k, v = self.split(x)
+        return self.rest(x, torch.matmul(q, k.transpose(2, 3)), hidden, v), k, v
+
+    def step(self, x, hidden, place, k_cache, v_cache):
+        """One new position, written into caches of a fixed length at `place` (1, heads, 1, head size)."""
+        q, k, v = self.split(x)
+        k, v = k_cache.scatter(2, place, k), v_cache.scatter(2, place, v)
+        # The other way round than above, so that the long cache is not turned over for one position.
+        return self.rest(x, torch.matmul(k, q.transpose(2, 3)).transpose(2, 3), hidden, v), k, v
 
 
 def sinusoids(positions: int, width: int) -> torch.Tensor:
@@ -184,6 +204,50 @@ class Gpt(nn.Module):
             k_out.append(k)
             v_out.append(v)
         return self.predict(x[:, -1]), k_out, v_out
+
+    # The same network as two graphs, for devices that build their program again for every new shape. A cache has a
+    # fixed number of places: the clip's tokens, then the phonemes, then the line's tokens as they come. The order is
+    # free, since where a position stands is in its embedding, and this one lets the phonemes be padded: the padding's
+    # places are the next to be written.
+
+    def start(self, phones, real, tokens, room):
+        """A line's first call: the logits, and caches of `room` (1) places.
+
+        `phones` (1, N) are the clip's then the line's phonemes and then any padding, of which the first `real` (1)
+        count; `tokens` (1, P) are the clip's semantic tokens.
+        """
+        y = self.audio(tokens)
+        p = y.shape[1]
+        y = y + self.audio_alpha * self.table[:, :p]
+        x = self.text(phones) + self.no_bert
+        n = x.shape[1]
+        x = torch.cat([y, x + self.text_alpha * self.table[:, :n]], dim=1)
+        # Everything sees every phoneme; tokens see those before them too.
+        row, col = torch.arange(p + n).unsqueeze(1), torch.arange(p + n).unsqueeze(0)
+        hidden = (col < p) & ((row >= p) | (col > row)) | (col >= p + real)
+        keys, values = [], []
+        for layer in self.layers:
+            x, k, v = layer.start(x, hidden)
+            rest = torch.zeros(1, self.heads, room - (p + n), self.width // self.heads, dtype=k.dtype)
+            keys.append(torch.cat([k, rest], dim=2))
+            values.append(torch.cat([v, rest], dim=2))
+        return self.predict(x[:, p - 1]), keys, values
+
+    def step(self, token, at, place, hidden, keys, values):
+        """The logits after one more token, and the caches with it in them. No shape depends on anything.
+
+        `token` (1, 1) is the last one, `at` (1) its place among the semantic tokens and `place` (1) its place in the
+        caches (1, heads, room, head size); `hidden` (1, 1, 1, room) is true for every place after that one.
+        """
+        x = self.audio(token) + self.audio_alpha * self.table.index_select(1, at)
+        # An index for every value written. Picked, not expanded: the exporter works out an expansion's size in the graph.
+        place = place.index_select(0, torch.zeros(self.width, dtype=torch.long)).reshape(1, self.heads, 1, -1)
+        k_out, v_out = [], []
+        for layer, k, v in zip(self.layers, keys, values):
+            x, k, v = layer.step(x, hidden, place, k, v)
+            k_out.append(k)
+            v_out.append(v)
+        return self.predict(x[:, 0]), k_out, v_out
 
 
 # ---------------------------------------------------------------------------------------------------------------
