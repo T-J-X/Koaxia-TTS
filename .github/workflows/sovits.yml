@@ -248,7 +248,7 @@ jobs:
             if ($report.ToLower().Contains($private.ToLower())) { throw "the report has $private in it" }
           }
           $ast = [Management.Automation.Language.Parser]::ParseFile("$to\speed-test.ps1", [ref]$null, [ref]$null)
-          Invoke-Expression ($ast.Find({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Hide-Private' }, $true)).Extent.Text
+          $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { Invoke-Expression $_.Extent.Text }
           $home1 = Split-Path $env:USERPROFILE -Leaf
           foreach ($case in @(
               @("cannot load $env:USERPROFILE\My games\x.dll: 0x7e", 'cannot load x.dll: 0x7e'),
@@ -260,3 +260,20 @@ jobs:
             if ($said -cne $case[1]) { throw "Hide-Private: '$said', not '$($case[1])'" }
           }
           if (Get-Content "$to\files.txt" | Where-Object { -not (Test-Path -LiteralPath (Join-Path $to ($_ -split ' ', 2)[1])) }) { throw 'a file of the bundle is gone' }
+          # What only a person at the PC meets: the window that a click cannot stop, a voice server that is still on, and
+          # an Enter before the game runs.
+          Set-Quiet
+          if (-not ('KoaxiaTest' -as [type])) { throw 'Set-Quiet did nothing' }
+          $server = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback, 41729)
+          $server.Start()
+          if (-not (Test-Koaxia)) { throw 'a voice server that is on was not seen' }
+          $server.Stop()
+          if (Test-Koaxia) { throw 'a voice server was seen where there is none' }
+          $attended = $true; $game = 'wow'; $gameSeconds = 1; $notes = New-Object System.Collections.ArrayList
+          $seen = @{ asked = 0; measured = '' }
+          function Read-Host { $seen.asked++; '' }
+          function Start-Sleep { }
+          function Test-Running([string]$Pattern) { $Pattern -eq $game -and $seen.asked -ge 2 }
+          function Measure-State([string]$State, [int]$Seconds) { $seen.measured = "$State, $Seconds" }
+          Measure-Game 'game' 'Part 2' @('Start the game')
+          if ($seen.asked -ne 2 -or $seen.measured -ne 'game, 1' -or $notes.Count) { throw "asked $($seen.asked) times, measured '$($seen.measured)', notes: $notes" }
