@@ -6,8 +6,9 @@
 //!   FirstAudioMs (DWORD, default 6000): no audio by then and the line goes to the fallback,
 //!   StartCommand: run (hidden) when the server is down, at most once every 30 s,
 //!   FallbackToken: the full registry id of the voice token that speaks when the server cannot.
-//! and, like the app, `Transport` under HKCU then HKLM `SOFTWARE\KafkaTTS` (R2): `pipe`, with
-//! `ServerEngine` `rust`, says every run goes over the TTS server's named pipe (pipe.rs).
+//! and, like the app, `Transport` and `ServerEngine` under HKCU then HKLM `SOFTWARE\KafkaTTS` (R2):
+//! unless the first says `http` or the second `python`, every run goes over the TTS server's named
+//! pipe (pipe.rs).
 //!
 //! WoW creates an engine and sets its token for every line, so SetObjectToken only reads those
 //! values; nothing touches the network until Speak.
@@ -44,7 +45,8 @@ pub const SPDFID_WAVEFORMATEX: GUID = GUID::from_u128(0xc31adbae_527f_4ff5_a230_
 pub struct Settings {
     pub name: String,
     pub server: ServerConfig,
-    /// `ServerEngine` is rust: should that server fail, the Python one takes its place.
+    /// The server is the Rust one (`ServerEngine` does not say python): should it fail, the Python one
+    /// takes its place.
     pub rust_server: bool,
     pub start_command: Option<String>,
     pub fallback_token: Option<String>,
@@ -590,7 +592,7 @@ mod tests {
         start_unless_running(&cfg, &command, Duration::ZERO);
         assert!(!comes(&mark, Duration::from_millis(500)), "one runs");
         drop(listener);
-        // By default at once; with the Rust server after the time another one may need to follow it
+        // With the Python server at once; with the Rust one after the time another may need to follow it
         for patience in [Duration::ZERO, Duration::from_secs(1)] {
             let started = Instant::now();
             start_unless_running(&cfg, &command, patience);

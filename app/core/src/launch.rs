@@ -259,22 +259,23 @@ pub const BACKUP_VOICE_ARG: &str = "--backup-voice";
 pub const PHONEMES_IMAGE: &str = "koaxia-phonemes.exe";
 /// The backup voice in Python, which the supervisor in Rust starts (`server/kafkatts/piper_proc.py`).
 const PIPER_MODULE: &str = "kafkatts.piper_proc";
-/// Which supervisor runs: `ServerEngine` under `HKCU` or `HKLM\SOFTWARE\KafkaTTS`, `python` (the default) or `rust`.
+/// Which supervisor runs: `ServerEngine` under `HKCU` or `HKLM\SOFTWARE\KafkaTTS`, `rust` (the default) or `python`.
 pub const SERVER_ENGINE_VALUE: &str = "ServerEngine";
 
 /// The supervisor the install runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Engine {
-    /// `kafka_server.py --piper ...` (server/kafkatts/supervisor.py): the default until the owner's live checks.
+    /// `kafka_server.py --piper ...` (server/kafkatts/supervisor.py): for a player who saved `python`, and what runs
+    /// when the Rust one cannot ([`gives_way`]).
     Python,
-    /// `Koaxia TTS.exe --server` (app/core/src/server).
+    /// `Koaxia TTS.exe --server` (app/core/src/server): the default (task B2.12).
     Rust,
 }
 
 /// The engine when `ServerEngine` is not set, or says something else. The launcher (`kafka_server.py`) and the bridge
 /// (`bridge/src/client.rs`) each have this default too, and must change with it: `server/tests/switch_vectors.txt`,
 /// which all three test against, holds them equal.
-pub const DEFAULT_ENGINE: Engine = Engine::Python;
+pub const DEFAULT_ENGINE: Engine = Engine::Rust;
 
 /// The value that counts: the player's (`HKCU`) unless it is empty, else the machine's (`HKLM`).
 fn chosen<'a>(user: Option<&'a str>, machine: Option<&'a str>) -> &'a str {
@@ -366,14 +367,16 @@ pub fn pipe_name(sid: &str) -> String {
 /// How the bridge and the app reach the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transport {
-    /// HTTP on 127.0.0.1:41729, a connection per line: the default, as every install before R2.
+    /// HTTP on 127.0.0.1:41729, a connection per line: as every install before R2, and always with the Python
+    /// supervisor.
     Http,
     /// HTTP/1.1 over the user's pipe ([`pipe_name`]), kept open between lines; TCP then answers only `GET /health`.
+    /// The default with the Rust supervisor (task B2.12).
     Pipe,
 }
 
 /// The transport when `Transport` is not set, or says something else (the bridge has it too: see [`DEFAULT_ENGINE`]).
-pub const DEFAULT_TRANSPORT: Transport = Transport::Http;
+pub const DEFAULT_TRANSPORT: Transport = Transport::Pipe;
 
 /// The transport from the player's value and the machine's, as [`engine`] reads them: `pipe` or `http`, else
 /// [`DEFAULT_TRANSPORT`]; the pipe only with the Rust supervisor, the one that serves it. The bridge reads the same
@@ -725,7 +728,7 @@ mod tests {
             assert_eq!(Some(name), want_transport, "{line}");
             cases += 1;
         }
-        assert!(cases >= 19, "{cases}");
+        assert!(cases >= 29, "{cases}");
     }
 
     #[test]
