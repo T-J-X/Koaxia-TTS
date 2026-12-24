@@ -2653,13 +2653,35 @@ function Remove-KitCode([string]$InstallDir) {
     }
 }
 
+function Get-HalfCopies([string]$InstallDir) {
+    # Half copies in the install folder, up to all the voice models: a move to here was stopped, and the next one did not go on
+    # with it (it came from another folder first, say). Nothing through a link
+    foreach ($name in $KitFolderNames + $SetAsideName) { Join-Path $InstallDir "$name.copying" | Where-Object { Test-Path -LiteralPath $_ } }
+    foreach ($dir in 'models', 'piper', 'refs', 'server') {
+        $path = Join-Path $InstallDir $dir
+        if (Test-NoReparsePoint $path) { Get-ChildItem -LiteralPath $path -Filter '*.copying' -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName } }
+    }
+}
 function Remove-HalfCopies([string]$InstallDir) {
-    # Half a copy in the install folder, up to all the voice models: a move to here was stopped, and the next one did not go on
-    # with it (it came from another folder first, say). Nothing through a link; one in use goes next time.
-    $models = Join-Path $InstallDir 'models'
-    $halves = @($KitFolderNames + $SetAsideName | ForEach-Object { Join-Path $InstallDir "$_.copying" }) +
-        @(if (Test-NoReparsePoint $models) { Get-ChildItem -LiteralPath $models -Filter '*.copying' -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName } })
-    foreach ($half in $halves) { try { Remove-KitTree $half } catch { } }
+    # (one in use goes next time)
+    foreach ($half in @(Get-HalfCopies $InstallDir)) {
+        try { if (Test-Path -LiteralPath $half -PathType Container) { Remove-KitTree $half } else { Remove-Item -LiteralPath $half -Force -ErrorAction Stop } } catch { }
+    }
+}
+
+function Get-RoomFor([string]$InstallDir, [bool]$SmallKit) {
+    # What an install into $InstallDir needs on its drive and what is free there, in whole GB: @{ Drive; Needs; Free }. What is there
+    # already, or in an earlier install folder on the same drive that moves here (step 2), needs no room: the voice models, and for
+    # the small update the Python environment, which it keeps. Half copies go before anything big comes (Remove-HalfCopies).
+    $drive = [IO.Path]::GetPathRoot($InstallDir)
+    $folders = @(@($InstallDir) + @(Get-EarlierKitFolders $InstallDir) | Where-Object { [IO.Path]::GetPathRoot($_) -ieq $drive })
+    $has = { param([string]$Rel) @($folders | Where-Object { Test-Path -LiteralPath (Join-Path $_ $Rel) }).Count -gt 0 }
+    $needs = if (-not (& $has 'models')) { 13 } elseif ($SmallKit -and (& $has 'venv\.kafka-ok') -and (& $has 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors')) { 1 } else { 7 }
+    $free = (New-Object IO.DriveInfo $drive).AvailableFreeSpace
+    foreach ($half in @(Get-HalfCopies $InstallDir)) {
+        foreach ($file in @(Get-ChildItem -LiteralPath $half -Recurse -File -Force -ErrorAction SilentlyContinue)) { $free += $file.Length }
+    }
+    return @{ Drive = $drive; Needs = $needs; Free = [Math]::Floor($free / 1GB) }
 }
 
 # ---- An install folder with other things in it: only the kit's own goes ---------------------------------------------
@@ -3301,13 +3323,16 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
             ([IO.Path]::GetPathRoot($src) -ieq [IO.Path]::GetPathRoot($dst))) {
             $parent = Split-Path $dst -Parent
             if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+            # (it is known before it is there: nothing else says where the install is when this stops right after the rename)
+            if (Test-Path -LiteralPath $SettingsKey) { Set-MovedFrom $dst $true }
             # A process just ended (the app's WebView2 helpers) can hold the folder for a moment: tried a few times
             $why = ''
             for ($try = 1; $try -le 5 -and -not $whole; $try++) {
                 try { [IO.Directory]::Move($src, $dst); $whole = $true } catch { $why = $_.Exception.Message; Start-Sleep -Seconds 1 }
             }
+            if ($whole -and (Test-Path -LiteralPath $SettingsKey)) { Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $dst }
+            Set-MovedFrom $dst $false
             if ($whole) {
-                if (Test-Path -LiteralPath $SettingsKey) { Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $dst }   # (at once: nothing else says where it is)
                 Write-Host "  moved $src to $dst in one go"
                 & $tellVenvs
                 $script:TheirPython = $theirPython

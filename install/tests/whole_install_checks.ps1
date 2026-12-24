@@ -264,6 +264,13 @@ for pin in sys.argv[2:]:
         @(Get-ScheduledTask -TaskName 'KafkaTTS*' -ErrorAction SilentlyContinue).Count -eq 0 -and
         @(Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\TrustedPublisher | Where-Object { $_.Subject -eq $CertSubject }).Count -eq 0)
     Check 'uninstall: its temporary folder is gone' (@(Get-TempFolders).Count -eq $temps)
+    # With the install on a drive that is not there now (an unplugged one)
+    $gone = @('Q', 'R', 'S', 'T', 'U', 'V' | Where-Object { -not (Test-Path -LiteralPath "$($_):\") })[0] + ':\Kafka'
+    Confirm-Key $SettingsKey
+    Set-ItemProperty $SettingsKey -Name 'InstallDir' -Value $gone
+    Set-ItemProperty $SettingsKey -Name 'TokenKey' -Value (Get-TokenKeyName $voiceName)
+    $code = Invoke-Script 'uninstall.ps1, with the install on a drive that is not there' (Join-Path $kit 'install\uninstall.ps1') @()
+    Check 'uninstall without the drive of the install ends well, and names the folder that is left' ($code -eq 0 -and $said.Contains("$($gone)too,onadrivethatisnottherenow") -and -not (Test-Path -LiteralPath $SettingsKey)) "exit $code"
 
     # ---- Another program's folder in Program Files, as a player may type it -----------------------------------------
     $theirs = @{ 'Program.exe' = 'another program'; 'Data\settings.ini' = 'its settings'; 'models\checkpoints\big.bin' = 'its model' }

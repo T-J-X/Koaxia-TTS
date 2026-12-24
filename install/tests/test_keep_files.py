@@ -283,6 +283,10 @@ def test_a_move_that_stops_is_picked_up_again():
     assert item.index("Move-ByName $part $Target") < item.rindex("& $Placed | Out-Null") < item.index("Remove-MarkedFolder $Item")
     # half a copy that no run went on with goes, and the version is written last: until then there is none to be "installed already"
     assert "Remove-HalfCopies $InstallDir" in function(COMMON, "Remove-EarlierKits")
+    assert "foreach ($dir in 'models', 'piper', 'refs', 'server')" in function(COMMON, "Get-HalfCopies")
+    # the new folder is known before the old one is renamed to it: a stop right after that forgets nothing
+    renamed = move.index("[IO.Directory]::Move($src, $dst)")
+    assert move.index("Set-MovedFrom $dst $true") < renamed < move.index("-Name 'InstallDir' -Value $dst") < move.index("Set-MovedFrom $dst $false")
     assert INSTALL.index("The voice is installed but WoW could not use it") < INSTALL.index("(Join-Path $InstallDir 'kit-version.txt') -Force }") < INSTALL.index("Register-StudioTrayTask")
     # and the kit's Python is whole before it takes the place of the one that is there
     assert INSTALL.index('-Destination "$privatePython.copying" -Recurse') < INSTALL.index("Remove-MarkedFolder $privatePython") < INSTALL.index('Move-ByName "$privatePython.copying" $privatePython')
@@ -379,6 +383,23 @@ def test_a_drive_that_is_not_there_stops_nothing():
     assert "if ($InstallDir -and -not (Test-Path -LiteralPath $InstallDir)) { return '' }" in function(get, "Get-InstalledKitTag")
     assert 'Get-MovedFrom | Where-Object { Test-Path -LiteralPath "$_\\venv\\Scripts\\python.exe" }' in INSTALL
     assert "-or -not (Test-Path -LiteralPath ([IO.Path]::GetPathRoot($full)))) { return $new }" in function(COMMON, "Resolve-KitInstallDir")
+
+
+def test_a_drive_that_is_unplugged_is_said():
+    """The uninstall stopped at Join-Path, half way. The one-line installer got the whole kit without a word."""
+    assert "Join-Path $installDir $name" not in UNINSTALL
+    away = UNINSTALL.index("on a drive that is not there now")
+    assert UNINSTALL.index("Removing the voice") < away < UNINSTALL.index("Remove-Item -LiteralPath $SettingsKey -Recurse")
+    asked = GET_KAFKA.index("Go on without that drive?")
+    assert GET_KAFKA.index("$gone = if ($hasVoice -and") < asked < GET_KAFKA.index("$fastUpdateMode = ")
+
+
+def test_the_room_an_install_needs():
+    """A small update wanted 7 GB, and half a copy that goes before anything comes counted as taken."""
+    room = function(COMMON, "Get-RoomFor")
+    assert "$SmallKit -and (& $has 'venv\\.kafka-ok') -and (& $has 'models\\Qwen--Qwen3-TTS-12Hz-1.7B-Base\\model.safetensors')) { 1 }" in room and "Get-HalfCopies $InstallDir" in room
+    # the window and the installer count it alike
+    assert "Get-RoomFor $InstallDir (Test-SmallKit $Kit)" in INSTALL and "Get-RoomFor $cleanDir $smallKit" in UI
 
 
 def test_the_environment_stays_with_its_python():
