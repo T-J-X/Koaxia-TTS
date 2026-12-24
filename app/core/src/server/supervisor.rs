@@ -489,7 +489,7 @@ impl Supervisor {
             "switched active model to {} ({} -> {})",
             spec.id,
             spec.backend,
-            local.display()
+            spec.place(&local)
         ));
         Ok(())
     }

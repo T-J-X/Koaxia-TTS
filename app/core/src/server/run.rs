@@ -9,13 +9,14 @@ use std::time::Duration;
 
 use super::cli::{self, Args};
 use super::log::{self, Log};
-use super::models::{ModelManager, ModelSpec};
+use super::models::ModelManager;
 use super::piper::Piper;
 use super::proc::Spawner;
 use super::settings;
 use super::supervisor::Supervisor;
 use super::textnorm::LexiconFile;
 use super::timings::Timings;
+use super::voices::{OwnVoices, VoiceCheck};
 use super::worker::{self, Worker};
 use crate::PRODUCT_NAME;
 use crate::launch::{PLACE_TAKEN, Transport};
@@ -83,18 +84,9 @@ fn default_python() -> String {
     }
 }
 
-/// The voices this exe speaks itself. None yet: only a test build has one, in the folder that
-/// `KAFKA_TTS_TEST_VOICE` names.
-fn own_voices(_state_dir: &Path) -> Vec<ModelSpec> {
-    super::hooks::test_env("KAFKA_TTS_TEST_VOICE")
-        .map(|folder| ModelSpec::own_voice(Path::new(&folder)))
-        .into_iter()
-        .collect()
-}
-
 /// Runs the supervisor until it is stopped. Returns the process's exit code: 0, or 2 for a bad option or a
-/// port that cannot be had (as the Python server).
-pub fn main(argv: Vec<String>) -> i32 {
+/// port that cannot be had (as the Python server). `check` says whether a voice of the player's own can be spoken with.
+pub fn main(argv: Vec<String>, check: VoiceCheck) -> i32 {
     let mut argv = argv;
     let mut python_from_install = None;
     if argv.is_empty() {
@@ -125,10 +117,10 @@ pub fn main(argv: Vec<String>) -> i32 {
         .clone()
         .or(python_from_install)
         .unwrap_or_else(default_python);
-    run(&args, &python)
+    run(&args, &python, check)
 }
 
-fn run(args: &Args, python: &str) -> i32 {
+fn run(args: &Args, python: &str, check: VoiceCheck) -> i32 {
     let log_path = args.log.clone().unwrap_or_else(default_log_path);
     log::note_panics(&log_path);
     #[cfg(windows)]
@@ -156,7 +148,7 @@ fn run(args: &Args, python: &str) -> i32 {
     let models = Arc::new(
         ModelManager::new(&state_dir, bundled.as_deref(), None)
             .with_engines(&args.server_dir().join("engines"), log.clone())
-            .with_voices(own_voices),
+            .with_voices(OwnVoices::of_this_user(check)),
     );
     let worker_log = log_path.with_file_name("qwen.log");
     let programs = cli::Programs {

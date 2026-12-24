@@ -159,7 +159,8 @@ pub fn bridge_log(data_dir: &Path) -> PathBuf {
     data_dir.join(BRIDGE_LOG)
 }
 
-fn home_dir() -> Option<PathBuf> {
+/// The user's own folder.
+pub(crate) fn home_dir() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .filter(|v| !v.is_empty())
