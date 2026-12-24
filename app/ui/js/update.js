@@ -98,8 +98,9 @@ function slide(change, shut = false) {
   run.onfinish = () => { if (sliding === run) end(); };
 }
 
-/** The version a kit's tag names: "0.13.5" of "kit-v0.13.5". */
-const versionOf = (tag) => String(tag || '').replace(/^kit-v/i, '').replace(/^Alpha\s+/i, '');
+/** The version a kit's tag names: "0.13.5" of "kit-v0.13.5", "Beta 0.1.0" of "kit-v0.100.0" (docs/VERSIONING.md). */
+const versionOf = (tag) => String(tag || '').replace(/^kit-v/i, '').replace(/^Alpha\s+/i, '')
+  .replace(/^0\.([1-9]\d*)00\.(\d+)/, 'Beta 0.$1.$2');
 
 /** The top bar's one update control: an icon, or a pill that says what is ready or how far the download is. */
 function showControl() {
@@ -113,9 +114,9 @@ function showControl() {
   button.querySelector('.update-fill').style.setProperty('--p', `${progress ? progress.percent.toFixed(1) : 0}%`);
 }
 
-/** The badge on the card: the version it is about. */
+/** The badge on the card: the version it is about, the number alone. */
 function showVersion() {
-  $('update-version').textContent = versionOf(available || installed);
+  $('update-version').textContent = versionOf(available || installed).replace(/^Beta\s+/, '');
 }
 
 const cardShown = () => !$('update-banner').hidden && !closing;

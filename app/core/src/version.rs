@@ -64,14 +64,18 @@ fn digits(bytes: &[u8], start: usize) -> Option<(u32, usize)> {
     Some((n, end))
 }
 
-/// "Alpha 0.12.0" (a 1.x or later is just "1.2.0"); "" when the tag has no version.
+/// "Alpha 0.12.0", "Beta 0.1.0" for kit-v0.100.0 (a Beta 0.X.Y is tagged 0.(X times 100).Y, so that it sorts above every
+/// Alpha), just "1.2.0" from 1.0.0 on; "" when the tag has no version.
 pub fn format_kit_version(tag: &str) -> String {
     let v = parse_kit_version(tag);
     if v == (0, 0, 0) {
         return String::new();
     }
-    let num = format!("{}.{}.{}", v.0, v.1, v.2);
-    if v.0 == 0 { format!("Alpha {num}") } else { num }
+    match v {
+        (0, minor, patch) if minor >= 100 && minor % 100 == 0 => format!("Beta 0.{}.{patch}", minor / 100),
+        (0, minor, patch) => format!("Alpha 0.{minor}.{patch}"),
+        (major, minor, patch) => format!("{major}.{minor}.{patch}"),
+    }
 }
 
 /// What the installer in the exe writes into `kit-version.txt` while it works, with the kit it installs on the second line;

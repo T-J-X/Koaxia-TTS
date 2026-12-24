@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -38,6 +39,14 @@ TABLE = {
     "kit-v0.12.3-rc1": ((0, 12, 3), "Alpha 0.12.3"),
     "  kit-v0.12.2  ": ((0, 12, 2), "Alpha 0.12.2"),
     "KafkaTTS_v11": ((0, 11, 0), "Alpha 0.11.0"),
+    # Beta 0.X.Y is tagged 0.(X times 100).Y
+    "kit-v0.100.0": ((0, 100, 0), "Beta 0.1.0"),
+    "kit-v0.100.1": ((0, 100, 1), "Beta 0.1.1"),
+    "kit-v0.200.0": ((0, 200, 0), "Beta 0.2.0"),
+    "v0.100.0 (abc1234)": ((0, 100, 0), "Beta 0.1.0"),
+    "kit-v0.1000.2": ((0, 1000, 2), "Beta 0.10.2"),
+    "kit-v0.99.0": ((0, 99, 0), "Alpha 0.99.0"),
+    "kit-v0.150.0": ((0, 150, 0), "Alpha 0.150.0"),
     "kit-v1.0.0": ((1, 0, 0), "1.0.0"),
     "kit-v2.3": ((2, 3, 0), "2.3.0"),
     "kit-v1234567": ((0, 123456, 0), "Alpha 0.123456.0"),
@@ -76,6 +85,10 @@ UPDATE_CASES = [
     ([ready("kit-vT2")], "kit-v11", "alpha"),
     ([ready("Kit-v0.12.2"), ready("other-v0.20.0")], "kit-v11", "alpha"),
     ([], "kit-v11", "alpha"),
+    # The first Beta is above every Alpha, a later Alpha is not offered over it, and 1.0.0 is above both.
+    ([ready("kit-v0.13.7", prerelease=True), ready("kit-v0.100.0", prerelease=True)], "kit-v0.13.6", "alpha"),
+    ([ready("kit-v0.14.0", prerelease=True), ready("kit-v0.100.0", prerelease=True)], "kit-v0.100.0", "alpha"),
+    ([ready("kit-v0.100.1", prerelease=True), ready("kit-v1.0.0")], "kit-v0.100.0", "alpha"),
 ]
 
 
@@ -125,7 +138,8 @@ def test_python_installed_version_prefers_kit_version_txt(tmp_path):
 
 def test_python_update_choices():
     want = ["kit-v0.12.2", "kit-v11", None, None, "kit-v0.12.2", "kit-v0.12.2", "kit-v0.11.0", "kit-v11",
-            "kit-v0.12.2", "kit-v0.12.2", "kit-vT2", None, None, "Kit-v0.12.2", None]
+            "kit-v0.12.2", "kit-v0.12.2", "kit-vT2", None, None, "Kit-v0.12.2", None,
+            "kit-v0.100.0", None, "kit-v1.0.0"]
     got = [tray.find_ready_release(rels, inst, channel=ch) for rels, inst, ch in UPDATE_CASES]
     assert got == want
 
@@ -194,3 +208,17 @@ def test_rust_vectors_match_these_tables():
     for row in data["updates"]:
         assert row["want"] == tray.find_ready_release(row["releases"], row["installed"], channel=row["channel"])
     assert [(row["kit_version"], row["note"], row["want"]) for row in data["installed"]] == INSTALL_CASES
+
+
+def test_the_apps_page_names_a_ready_update_alike():
+    # The page has only the tag of an update that is ready; update.js names it, an Alpha by its number alone.
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("no node on PATH")
+    text = (HERE.parents[1] / "app" / "ui" / "js" / "update.js").read_text(encoding="utf-8")
+    rule = re.search(r"^const versionOf = .*?;$", text, re.M | re.S).group(0)
+    tags = [t for t in TABLE if re.fullmatch(r"kit-v\d+\.\d+\.\d+", t)]   # what the release workflow makes
+    code = f"{rule}\nconsole.log(JSON.stringify({json.dumps(tags)}.map(versionOf)))"
+    said = json.loads(subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=60, check=True).stdout)
+    assert said == [TABLE[t][1].removeprefix("Alpha ") for t in tags]
+    assert "Beta 0.1.0" in said
