@@ -20,7 +20,7 @@ import sovits_table as table  # noqa: E402
 
 # A real Windows library of this repository.
 DLL = (TOOLS.parent / "bridge" / "dist" / "kafka_sapi.dll").read_bytes()
-SCRIPT = (TOOLS / "sovits_speed_test.ps1").read_text(encoding="ascii")
+SCRIPTS = {name: (TOOLS / name).read_text(encoding="ascii") for name in bundle.SCRIPTS if name.endswith(".ps1")}
 
 
 @pytest.fixture
@@ -38,12 +38,23 @@ def parts(tmp_path, monkeypatch):
                 z.writestr(f"onnxruntime/capi/{name}", DLL)
             z.writestr("onnxruntime/ThirdPartyNotices.txt", "MIT")
     (tmp_path / "say.exe").write_text("exe")
+    packages = tmp_path / "python" / "Lib" / "site-packages"
+    for name in ("torch/lib/torch_cpu.dll", "torch/lib/torch_cpu.lib", "torch/test/kept.py", "torch/include/a.h", "numpy/testing/x.py",
+                 "numpy/tests/x.py", "pip/x.py", "g2p_en/homographs.en"):
+        (packages / name).parent.mkdir(parents=True, exist_ok=True)
+        (packages / name).write_text("x")
+    for name in ("python.exe", "python3.dll", "python312.dll"):
+        (tmp_path / "python" / name).write_text("x")
+    for folder in (*bundle.PUBLIC, "GPT_SoVITS/pretrained_models/v2Pro"):
+        (tmp_path / "public" / folder).mkdir(parents=True)
+        (tmp_path / "public" / folder / "file").write_text("x")
     return tmp_path
 
 
 def run(parts, *more) -> int:
     return bundle.main(["--model", str(parts / "model"), "--exe", str(parts / "say.exe"), "--directml", str(parts / "directml.whl"),
-                        "--cuda", str(parts / "cuda.whl"), "--vc-runtime", str(parts / "vc"), "--made-from", "abc1234",
+                        "--cuda", str(parts / "cuda.whl"), "--vc-runtime", str(parts / "vc"), "--python", str(parts / "python"),
+                        "--public", str(parts / "public"), "--made-from", "abc1234",
                         "--out", str(parts / "out"), *more])
 
 
@@ -54,9 +65,14 @@ def test_the_bundle_has_what_the_script_looks_for(parts):
     there = {p.relative_to(out).as_posix(): str(p.stat().st_size) for p in out.rglob("*") if p.is_file()}
     assert there.pop("files.txt") and listed == there
     assert "voice/hubert.onnx" not in listed and "voice/en_g2p.bin" in listed
-    for name in re.findall(r"Join-Path \$here '([\w.-]+\.\w+)'", SCRIPT):
-        assert name in {*listed, "files.txt", "report.txt", "work.json"}, name
-    for way in re.findall(r"Runtime = '(\w+)'", SCRIPT):
+    for script in SCRIPTS.values():
+        for name in re.findall(r"Join-Path \$(?:here|Pack) '([\w.\\-]+\.\w+)'", script):
+            assert name.replace("\\", "/") in {*listed, "files.txt", "report.txt", "work.json"}, name
+    python = {name.removeprefix("python/") for name in listed if name.startswith("python/")}
+    assert python == {"python.exe", "python3.dll", "python312.dll", "python312._pth", *bundle.VC_RUNTIME,
+                      *(f"Lib/site-packages/{n}" for n in ("torch/lib/torch_cpu.dll", "torch/test/kept.py", "numpy/testing/x.py", "g2p_en/homographs.en"))}
+    assert "public/GPT_SoVITS/text/file" in listed and not any("v2Pro" in name for name in listed)
+    for way in re.findall(r"Runtime = '(\w+)'", SCRIPTS["sovits_speed_test.ps1"]):
         # An older C++ runtime of Windows' must not get in: beside the library is where Windows looks first.
         assert {f"{way}/{name}" for name in ("onnxruntime.dll", *bundle.VC_RUNTIME)} <= set(listed)
 
@@ -117,10 +133,22 @@ def test_a_wheel_on_a_server_is_listed_in_pieces(tmp_path):
 
 
 def test_the_script_names_every_device_and_never_auto():
-    assert re.findall(r"--provider (\w+)", SCRIPT) == ["directml", "cuda", "cpu"]
-    paste = (TOOLS / "sovits_speed_test_paste.txt").read_text(encoding="ascii")
-    assert paste.count("\n") == 1 and "koaxia-speed-test*.zip" in paste and "speed-test.ps1" in paste
-    assert "Remove-Item" not in paste, "a second paste keeps the first report"
+    assert re.findall(r"--provider (\w+)", SCRIPTS["sovits_speed_test.ps1"]) == ["directml", "cuda", "cpu"]
+    assert "'--provider', 'cpu'" in SCRIPTS["sovits_pack.ps1"] and not any("auto" in s.split() for s in SCRIPTS.values())
+    paste = (TOOLS / "sovits_pack_paste.txt").read_text(encoding="ascii")
+    assert paste.count("\n") == 1 and "koaxia-starter-pack*.zip" in paste and "start.ps1" in paste
+    assert re.findall(r"Remove-Item (\S+)", paste) == ['"$f.part"'], "a second paste keeps the first report"
+
+
+def test_the_script_and_the_export_agree():
+    """The files it counts to say how far it is, the options it gives, and the words it finds in a failed check."""
+    pack, export = SCRIPTS["sovits_pack.ps1"], (TOOLS / "export_sovits_onnx.py").read_text(encoding="utf-8")
+    steps = re.findall(r"'([\w.]+)'", re.search(r"^\$steps = (.*)$", pack, re.M)[1])
+    assert steps == ["voice.json", *(f"{n}.onnx" for n in ("t2s", "t2s_start", "t2s_step", "vits", "t2s_start_fp16", "t2s_step_fp16", "vits_fp16", "t2s_int8"))]
+    assert re.search(r"^\$stepNames = (.*)$", pack, re.M)[1].count("', '") == len(steps)
+    for option in set(re.findall(r"'(--[a-z][a-z0-9-]+)'", pack.split("export_sovits_onnx.py")[1].split("python.exe")[0])):
+        assert f'add_argument("{option}"' in export, option
+    assert 'report.check("int8: ' in export and 'report.check("half precision: ' in export and 'print(f"FAILED, so no {CONFIG}' in export
 
 
 def test_the_table_reads_whole_and_broken_reports(tmp_path, capsys, monkeypatch):

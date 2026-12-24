@@ -210,31 +210,46 @@ Runners differ, so this says nothing about 1.24.4 against 1.32.
 (`--provider directml-software`) and gets the processor's greedy tokens, all of them. So the graphs work there. Its speed
 means nothing for a card.
 
-## The speed test for the owner
+## The starter pack for the owner
 
-One download, one line to paste, one report: how fast each way to run the voice is on that PC, first with nothing else
-running, then twice beside the game.
+One download, one line to paste: it puts the owner's own trained voice into the form Koaxia TTS will speak with, says the
+same lines with it and with the public voice, and measures how fast each way to run it is on that PC.
 
-1. The `sovits` workflow packs it (`tools/sovits_bundle.py`): the artifact `koaxia-speed-test`, about 600 MB, on the
-   page of a run under the repository's Actions tab. GitHub gives artifacts only to people who are signed in, and keeps
-   this one for 30 days. It holds `sovits-say.exe`, both ONNX Runtime builds, the public voice and the script.
-2. When it is in Downloads, paste the line of `tools/sovits_speed_test_paste.txt` into PowerShell. It unpacks the
-   download beside itself and starts the test: 6 minutes alone, then twice 5 while the game runs.
-3. The report is on the clipboard at the end, and in `report.txt` in that folder. It names the card, its driver and the
-   Windows version, and nothing else about the PC.
+1. The `sovits` workflow packs it (`tools/sovits_bundle.py`): the artifact `koaxia-starter-pack`, on the page of a run
+   under the repository's Actions tab. GitHub gives artifacts only to people who are signed in, and keeps this one for 30
+   days. It holds `sovits-say.exe`, both ONNX Runtime builds, the public voice, the export with a Python of its own, and
+   the scripts.
+2. When it is in Downloads, paste the line of `tools/sovits_pack_paste.txt` into PowerShell. It unpacks the download
+   beside itself and starts `tools/sovits_pack.ps1`.
+3. **Own voice.** It asks for the GPT-SoVITS folder and lists the epochs in `GPT_weights_v2Pro` and
+   `SoVITS_weights_v2Pro`; then for the main clip, its words, and more clips. The export makes the voice, checked with
+   `--verify`, in "Koaxia voices" in the user's folder, one folder for each choice of epochs and clips. If the int8 or the
+   half precision model is over its limit, the voice is made again without it.
+4. **Listen.** Both voices say the six lines on the processor, into "Koaxia voices\Listen".
+5. **Measure** (`tools/sovits_speed_test.ps1`): about 9 minutes alone, then twice 5 while the game runs, with the own
+   voice. The report is on the clipboard at the end, and in `report.txt` in the pack's folder. It names the card, its
+   driver and the Windows version, and nothing else about the PC; of the voices it says "public voice" and "own voice".
 
-CUDA needs NVIDIA's libraries, which the bundle does not hold: it takes those of the installed kit's PyTorch, and says
-so when there are none. The folder and the download are all it leaves. A second paste makes a second folder.
+The same line pasted again comes back to a menu: another epoch, other clips, the last voice again, or the measurement.
+The choices are in "Koaxia voices", so a newer pack makes the last voice again with one key.
 
-The workflow runs that same line on a second Windows machine and checks the report. No runner has a graphics card, so
-the two card rows are only seen there to fail with a reason. How the card is picked, what CUDA does and how fast either
+**GPT-SoVITS's own Python is not used.** The pack brings the versions CI exports with, so it makes no difference whether
+GPT-SoVITS is the Windows package or a conda install, and nothing in its folder is run or changed: two weight files are
+read. The public files the export needs (HuBERT, the speaker model, the dictionaries) are in the pack too.
+
+CUDA needs NVIDIA's libraries, which the pack does not hold: it takes those of the installed kit's PyTorch, and says so
+when there are none. The pack leaves its folder, the download and "Koaxia voices".
+
+The workflow runs that same line on a second Windows machine, with the public weights under other names in the place of
+the owner's, and checks the voice, the report and that the GPT-SoVITS folder is as it was. No runner has a graphics card,
+so the card rows are only seen there to fail with a reason. How the card is picked, what CUDA does and how fast either
 is, only the owner's PC can show.
 
 ## Not measured
 
 - **On a graphics card**: speed, memory, and what DirectML's building its program again for every token costs (the cache
   grows). The caches are bound on the device, so they should not cross main memory; that is untested.
-- **The owner's trained weights**: the export takes them (below); only they have them. Its test loads a checkpoint
+- **The owner's trained weights**: the export takes them (the starter pack, or by hand as below); only they have them. Its test loads a checkpoint
   saved the way GPT-SoVITS saves trained ones.
 - **With the game running.** It was not, for any number here.
 - **v2 Pro Plus.**

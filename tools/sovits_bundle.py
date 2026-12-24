@@ -1,10 +1,12 @@
-"""The speed test for the owner's PC as one folder: `sovits-say.exe`, two builds of ONNX Runtime, the public voice and
-the script that runs it all (`tools/sovits_speed_test.ps1`).
+"""The starter pack for the owner's PC as one folder: `sovits-say.exe`, two builds of ONNX Runtime, the public voice, the
+export with a Python of its own, and the scripts that run it all (`SCRIPTS`; `tools/sovits_pack.ps1` is the start).
 
     python tools/sovits_bundle.py --model <onnx folder> --exe <sovits-say.exe> --directml <wheel> --cuda <wheel>
-                                  --vc-runtime <folder> --made-from <commit> --out <folder> [--torch-files <url or wheel>]
+                                  --vc-runtime <folder> --python <folder> --public <folder> --made-from <commit>
+                                  --out <folder> [--torch-files <url or wheel>]
 
-The `sovits` workflow makes it from the public weights only and uploads it as the artifact `koaxia-speed-test`.
+The `sovits` workflow makes it from the public weights only and uploads it as the artifact `koaxia-starter-pack`.
+`--python` is a Python for Windows with the export's packages in it, `--public` what tools/fetch_sovits_weights.py wrote.
 `--torch-files` checks, without downloading it, that the kit's PyTorch wheel has every CUDA library the CUDA build of
 ONNX Runtime asks for: they are not in the bundle, the player's installed kit has them. The bundle's `files.txt` lists
 every file with its size, and the script checks that before it starts.
@@ -24,13 +26,24 @@ from pathlib import Path
 TOOLS = Path(__file__).resolve().parent
 LINES = TOOLS.parent / "app" / "sovits" / "tests" / "data" / "lines.txt"
 # What speaking needs of an export. Not the graphs that encode a clip.
-VOICE = ("sovits-onnx.json", "voice.json", "t2s.onnx", "t2s_int8.onnx", "vits.onnx")
+VOICE = ("sovits-onnx.json", "voice.json", "t2s_int8.onnx", "vits.onnx", "t2s_start_fp16.onnx", "t2s_step_fp16.onnx", "vits_fp16.onnx")
 RUNTIMES = {
     "directml": ("onnxruntime.dll", "DirectML.dll"),
     "cuda": ("onnxruntime.dll", "onnxruntime_providers_shared.dll", "onnxruntime_providers_cuda.dll"),
 }
-# Microsoft's C++ runtime, beside each ONNX Runtime: a library that is loaded by its path finds its own folder first, and
-# not the exe's. Windows may have an older one, which these builds crash with; the exe itself needs none.
+# What makes the player's own voice: the export with its own Python, and what it reads that is public.
+SCRIPTS = {"sovits_pack.ps1": "start.ps1", "sovits_speed_test.ps1": "speed-test.ps1", "sovits_pack_common.ps1": "common.ps1",
+           "export_sovits_onnx.py": "export/export_sovits_onnx.py", "sovits_arch.py": "export/sovits_arch.py"}
+START = '@powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0start.ps1"\r\n'
+PUBLIC = ("GPT_SoVITS/text", "GPT_SoVITS/pretrained_models/chinese-hubert-base", "GPT_SoVITS/pretrained_models/sv")
+# Nothing of these is needed to run it: headers, link libraries, the packages' own tests, what installs packages.
+UNUSED = ("*.lib", "*.pyi", "__pycache__", "include", "tests", "test", "testing_data", "pip", "pip-*", "setuptools*", "Scripts", "Doc",
+          "libs", "tcl", "idlelib", "ensurepip", "tkinter", "turtledemo")
+# Where the player's download is unpacked, a path may be about 90 long already, and Windows stops at 260.
+LONGEST_PATH = 165
+# Microsoft's C++ runtime, beside each ONNX Runtime and the pack's Python: a library that is loaded by its path finds
+# its own folder first, and not the exe's. Windows may have an older one, which these builds crash with; the exe itself
+# needs none.
 VC_RUNTIME = ("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll")
 # A DLL of these belongs to Windows or is in the bundle; any other has to come from PyTorch.
 KNOWN = {"kernel32.dll", "advapi32.dll", "dbghelp.dll", "setupapi.dll", "dxgi.dll", "onnxruntime_providers_shared.dll", *VC_RUNTIME}
@@ -41,9 +54,14 @@ NOTICE = """What is in this folder, and whose it is
 sovits-say.exe            Koaxia TTS's own test program. In it: ort, rustfft, regex, serde, windows-rs (MIT or Apache-2.0)
 voice/                    GPT-SoVITS v2 Pro's public weights (RVC-Boss and lj1995, MIT) as ONNX, with CMUdict (BSD-2-Clause)
                           and the data of g2p_en and wordsegment (Apache-2.0 and MIT)
+python/                   Python (PSF licence) with PyTorch and torchaudio (BSD-3-Clause), transformers, ONNX, g2p_en and
+                          others; each has its licence in its .dist-info folder
+export/                   Koaxia TTS's own export of a GPT-SoVITS voice
+public/                   GPT-SoVITS's symbol table and dictionaries (RVC-Boss, MIT), chinese-hubert-base (TencentGameMate, MIT)
+                          and the speaker model ERes2NetV2 (3D-Speaker, Apache-2.0)
 directml/, cuda/          ONNX Runtime (Microsoft, MIT; ThirdPartyNotices.txt beside it). DirectML.dll is under
                           Microsoft's own licence for the DirectML package
-msvcp140*.dll, vcruntime140*.dll in both   Microsoft Visual C++ runtime, redistributed under its terms
+msvcp140*.dll, vcruntime140*.dll too   Microsoft Visual C++ runtime, redistributed under its terms
 """
 
 
@@ -120,6 +138,24 @@ def runtime(wheel: Path, names: tuple[str, ...], out: Path) -> None:
         (out / "ThirdPartyNotices.txt").write_bytes(z.read("onnxruntime/ThirdPartyNotices.txt"))
 
 
+def copy_python(source: Path, out: Path) -> str:
+    """The Python of `source` with its packages, without what `UNUSED` names. It finds its own packages only: not those of
+    another Python on the PC, whatever the registry and the environment say."""
+    # numpy, torch and others import their own `testing`, so only whole folders called test or tests go, and torch's stay.
+    unused = shutil.ignore_patterns(*UNUSED)
+
+    def skip(folder: str, names: list[str]) -> set[str]:
+        keep = {"test", "tests", "testing_data"} if "torch" in Path(folder).parts else set()
+        return unused(folder, names) - keep
+
+    shutil.copytree(source, out, ignore=skip)
+    version = "".join(sorted(p.stem for p in source.glob("python3[0-9]*.dll"))[:1])
+    if not version:
+        raise SystemExit(f"{source} is not a Python for Windows")
+    (out / f"{version}._pth").write_text("Lib\nDLLs\nLib\\site-packages\n", encoding="ascii", newline="\n")
+    return version
+
+
 def build(args: argparse.Namespace) -> list[str]:
     """Fills `args.out`; what is wrong comes back as a list, empty when the bundle is good."""
     out: Path = args.out
@@ -135,11 +171,17 @@ def build(args: argparse.Namespace) -> list[str]:
         shutil.copyfile(args.model / name, out / "voice" / name)
     runtime(args.directml, RUNTIMES["directml"], out / "directml")
     runtime(args.cuda, RUNTIMES["cuda"], out / "cuda")
-    for folder in RUNTIMES:
+    print("Python:", copy_python(args.python, out / "python"))
+    for folder in PUBLIC:
+        shutil.copytree(args.public / folder, out / "public" / folder)
+    for folder in (*RUNTIMES, "python"):
         for name in VC_RUNTIME:
             shutil.copyfile(args.vc_runtime / name, out / folder / name)
     shutil.copyfile(args.exe, out / "sovits-say.exe")
-    shutil.copyfile(TOOLS / "sovits_speed_test.ps1", out / "speed-test.ps1")
+    (out / "export").mkdir()
+    for name, to in SCRIPTS.items():
+        shutil.copyfile(TOOLS / name, out / to)
+    (out / "start.cmd").write_text(START, encoding="ascii", newline="")
     shutil.copyfile(LINES, out / "lines.txt")
     (out / "made-from.txt").write_text(args.made_from + "\n", encoding="ascii", newline="\n")
     (out / "NOTICE.txt").write_text(NOTICE, encoding="ascii", newline="\n")
@@ -147,7 +189,8 @@ def build(args: argparse.Namespace) -> list[str]:
     listing = [f"{p.stat().st_size} {p.relative_to(out).as_posix()}" for p in files]
     (out / "files.txt").write_text("\n".join(listing) + "\n", encoding="ascii", newline="\n")
 
-    problems = []
+    long = max((p.relative_to(out).as_posix() for p in files), key=len)
+    problems = [f"a path of {len(long)}: {long}"] if len(long) > LONGEST_PATH else []
     for folder, names in RUNTIMES.items():
         for dll in (out / folder / name for name in names):
             others = [n for n in imports(dll.read_bytes()) if n not in KNOWN and not n.startswith("api-ms-win-")]
@@ -164,7 +207,7 @@ def build(args: argparse.Namespace) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for name in ("--model", "--exe", "--directml", "--cuda", "--vc-runtime", "--out"):
+    for name in ("--model", "--exe", "--directml", "--cuda", "--vc-runtime", "--python", "--public", "--out"):
         p.add_argument(name, type=Path, required=True)
     p.add_argument("--made-from", required=True)
     p.add_argument("--torch-files")
