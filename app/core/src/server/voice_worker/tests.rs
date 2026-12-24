@@ -626,6 +626,7 @@ fn loaded_as(found: fn(&mut Hum)) -> Load {
     Box::new(move |_| {
         let mut voice = Hum {
             speed: 50.0,
+            tuning: Tuning::RECIPE,
             on_card: false,
             device_reason: None,
             card_refused: false,
