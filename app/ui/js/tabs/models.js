@@ -442,8 +442,10 @@ function setHardware(text) {
 function drawCards(panel) {
   cardsDownloading = panel.downloading;
   lockHf(panel.hf_locked);
-  // Only the kit's models fit the window by design; with more, or with the search, the tab scrolls.
-  el.panel.classList.toggle('is-long', !panel.hf_locked || panel.cards.length > 3);
+  // The kit's models fit the window by design, and one more (a voice of the player's own) with the rows a little
+  // closer; with more, or with the search, the tab scrolls.
+  el.panel.classList.toggle('is-long', !panel.hf_locked || panel.cards.length > 4);
+  el.panel.classList.toggle('is-four', Boolean(panel.hf_locked) && panel.cards.length === 4);
   if (failedOn !== null && failedOn !== activeId) failedOn = null;
   setText(el.sub, panel.hint || SUB_TEXT);
   if (!inflight.has('card-act') && !confirming.size && failedOn === null) setNote(panel.note);
