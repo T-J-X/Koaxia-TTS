@@ -450,9 +450,11 @@ function Test-Checkpoint([string]$Folder, [string]$Speaker) {
     if (-not (Get-ChildItem -LiteralPath $Folder -Filter '*.safetensors' -ErrorAction SilentlyContinue)) { return 'no *.safetensors weights' }
     if (-not (Test-Path -LiteralPath (Join-Path $Folder 'speech_tokenizer\config.json'))) { return 'no speech_tokenizer\ folder' }
     try { $json = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json } catch { return "config.json does not parse: $_" }
-    if ($json.tts_model_type -eq 'base') { return $null }  # clones the reference clip
-    if ($json.tts_model_type -ne 'custom_voice') { return "it is a '$($json.tts_model_type)' model, not base or custom_voice" }
-    $speakers = @($json.talker_config.spk_id.PSObject.Properties.Name)
+    try {   # (another kind of model has none of these)
+        if ($json.tts_model_type -eq 'base') { return $null }  # clones the reference clip
+        if ($json.tts_model_type -ne 'custom_voice') { return "it is a '$($json.tts_model_type)' model, not base or custom_voice" }
+        $speakers = @($json.talker_config.spk_id.PSObject.Properties.Name)
+    } catch { return "config.json is not a Qwen3-TTS model's: $($_.Exception.Message)" }
     if ($speakers -notcontains $Speaker.ToLower()) { return "no speaker '$Speaker' (it has: $($speakers -join ', '))" }
     return $null
 }
@@ -711,7 +713,7 @@ function Write-StartServerCmd([string]$Path, [string]$Task, [string]$Pythonw, [s
         'exit /b 1'
     )
     $oem = [Text.Encoding]::GetEncoding([Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage)
-    [IO.File]::WriteAllLines($Path, [string[]]$lines, $oem)
+    Write-Whole $Path (($lines -join "`r`n") + "`r`n") $oem
 }
 
 # The voice token's StartCommand (bridge/src/engine.rs runs it hidden with CreateProcess).
@@ -1131,7 +1133,7 @@ function Format-KitVersion([string]$Tag) {
 }
 
 function Get-InstalledKitTag([string[]]$Folders) {
-    # What is installed: the install folder's kit-version.txt (install.ps1 writes it while it installs),
+    # What is installed: the install folder's kit-version.txt (install.ps1 writes it once WoW can use the voice),
     # else get-kafka.ps1's note (it writes that only after the installer window closes, so it lags).
     foreach ($base in $Folders) {
         if (-not $base) { continue }
@@ -1589,6 +1591,17 @@ namespace KafkaKit {
                 return real.StartsWith(@"\\?\", StringComparison.Ordinal) && real.Length > 6 && real[5] == ':' ? real.Substring(4) : real;
             }
         }
+        // A folder held where it is: until the handle is closed nobody can rename it, or one above it, and put another in its
+        // place. null when it is not where its path says, as a link is not: that leads to another folder
+        public static SafeFileHandle Hold(string path) {
+            string full = Path.GetFullPath(path);
+            // FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES, others may read and write but not rename it, OPEN_EXISTING,
+            // FILE_FLAG_BACKUP_SEMANTICS (a folder)
+            SafeFileHandle h = CreateFileW(full, 0x81, 3, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+            if (!h.IsInvalid && IsAt(h, full)) return h;
+            h.Dispose();
+            return null;
+        }
         // The owner and permissions of a link itself, not of what it points at; null when they cannot be read
         public static byte[] LinkSecurity(string path) {
             // READ_CONTROL, any sharing, OPEN_EXISTING; OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
@@ -1881,8 +1894,8 @@ $KitFileNames = @($AppExeName) + $LegacyAppExeNames + @('kafka_sapi.dll', 'kit-v
 $KitServerNames = @('kafka_server.py', 'kafkatts', 'requirements.txt', 'requirements-fast.txt', '__pycache__', 'engines-copying')
 $KitServerKept = @('lexicon.txt', 'lexicon.default.txt', 'engines')   # in server\ too, and the player's once they change it
 # What a kit brings that a player may put their own in the place of: its Piper voice, the clips Kafka is cloned from, and the voice
-# model (its model.safetensors). Each with its size in bytes, and the SHA-256 of what is small enough to read each time.
-# The same in every kit so far, the text files also with Windows' line ends; those of a new one are added (test_keep_files.py).
+# model (its model.safetensors: a fine-tuned one has the same size). Each with its size in bytes and its SHA-256
+# (tools/kit-inputs/kit-files.sha256). The same in every kit so far, the text files also with Windows' line ends; those of a new one are added (test_keep_files.py).
 $KitContent = @{
     'piper\en_US-kafka-medium.onnx'         = @('63516050 4e77730294ebd545f26aea4e3c3396c21c763fbd9be97a80492a67e73056e71c')
     'piper\en_US-kafka-medium.onnx.json'    = @('5944 c62411701a5a8c32cd775f273e111c754d0e52b79581d1db7f9690f84b5eb62b',
@@ -1893,10 +1906,11 @@ $KitContent = @{
     'refs\kafka_ref_short.wav'              = @('228046 0c137762483b3ffa7eb59a3df03c806c284bbd0772707d98222c64c2e057246b')
     'refs\kafka_ref_short.txt'              = @('61 3f4b9614d6798d46e4559870d731b845cea7923ef98870151120a0c179c9740b',
         '62 5d022cd5649ed765a6a7cfd12b4ee2ac7ff04c27f1a0736d4b71543f35514ba0')
-    'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base' = @('3857413744')
+    'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base' = @('3857413744 38fc7fc51c5e776e840414b6fd443962e9411b9654888fd7913e4da643cb857c')
 }
 $ModelNames = '^(?!(models|datasets)--)[\w.-]+--[\w.-]+$'   # as the installer names any model: owner--name
 $KitAssetNames = '^((kafka|koaxia|tjx)_[^\\]+\.(png|jpg|ico|svg)|voice\\Kafka_[^\\]+\.wav|fonts\\((JetBrainsMono|Exo2|Sora|Geist|GeistMono)-[^\\]+\.(ttf|woff2)|OFL-[^\\]+\.txt))$'
+$KitMarks = @('kafka_sapi.dll', 'kit-version.txt')   # what tells a folder an install is in (Test-KitFolder; else server\kafka_server.py)
 $KitLeftNames = '^(kafka_sapi\.new\.dll|removed-\d+-\d+\.exe)$'   # what an install by the app's own installer leaves when it stops
 $WindowsFileNames = @('desktop.ini', 'Thumbs.db')   # Explorer's own, in any folder
 $SetAsideName = 'set aside'   # where an install puts what must not run, or stay, where it is (Move-Aside)
@@ -1914,20 +1928,76 @@ function Test-KitName([string]$Name, [string[]]$Names) {
     return [bool]($Names -contains ($Name -replace '\.(new|copying)$', '') -or $Name -match $KitLeftNames)
 }
 
-function Test-KitContent([string]$Folder, [string]$Rel) {
-    # Whether $Rel in an install folder is what a kit brings by that name ($KitContent). With anything else in it, it is the
-    # player's own. A model folder without its weights is what a stopped install left.
-    if (-not $KitContent.ContainsKey($Rel)) { return $false }
-    $path = Join-Path $Folder $Rel
-    if ($Rel -like 'models\*') { $path = Join-Path $path 'model.safetensors' }
-    $file = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
-    if (-not $file) { return ($Rel -like 'models\*') }
-    foreach ($known in $KitContent[$Rel]) {
-        $size, $sum = $known -split ' '
-        if ($file.PSIsContainer -or $file.Length -ne [long]$size) { continue }
-        if (-not $sum -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -eq $sum) { return $true }
+$WeightsNames = '\.(safetensors|bin|pt|pth|ckpt|gguf|onnx)$'   # what a voice model's weights are saved in
+$script:Sums = @{}
+
+function Get-Sum([string]$Path) {
+    # The SHA-256 of a file, worked out once: the voice model has 4 GB, and is asked about more than once
+    $file = Get-Item -LiteralPath $Path -Force
+    $key = "$($file.FullName)|$($file.Length)|$($file.LastWriteTimeUtc.Ticks)"
+    if (-not $script:Sums.ContainsKey($key)) {
+        if ($file.Length -gt 1GB) { Write-Host "  reading $Path to know whose it is (it has $([Math]::Round($file.Length / 1GB, 1)) GB: a moment)" }
+        $script:Sums[$key] = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+    }
+    return $script:Sums[$key]
+}
+
+function Test-HalfCopy([string]$Path) {
+    # Whether a file is a copy that was stopped: Windows gives a copy its whole size at the start, so its end is all zeros
+    try { $file = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite) } catch { return $false }
+    try {
+        $end = New-Object byte[] ([int][Math]::Min([long]65536, $file.Length))
+        [void]$file.Seek(-$end.Length, [IO.SeekOrigin]::End)
+        [void]$file.Read($end, 0, $end.Length)
+    } finally { $file.Dispose() }
+    return ($end.Length -gt 0 -and [BitConverter]::ToString($end) -notmatch '[1-9A-F]')
+}
+
+function Test-SameContent([string]$Path, [string[]]$Known) {
+    # Whether a file is one of $Known (each a size and a SHA-256), or a copy of it that was stopped
+    $file = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $file -or $file.PSIsContainer) { return $false }
+    foreach ($one in $Known) {
+        $size, $sum = $one -split ' '
+        if ($file.Length -ne [long]$size) { continue }
+        # (a small one is never half there; one that cannot be read is not known to be the kit's)
+        if ($file.Length -gt 1MB -and (Test-HalfCopy $Path)) { return $true }
+        if ($(try { Get-Sum $Path } catch { '' }) -eq $sum) { return $true }
     }
     return $false
+}
+
+function Test-OtherWeights([string]$ModelDir) {
+    # Whether a voice model's folder has weights beside its model.safetensors: a model saved in parts, one the player switches to
+    # by renaming, or one in a folder of its own. Nothing is looked for through a link.
+    $todo = New-Object Collections.Generic.Stack[string]
+    $todo.Push($ModelDir)
+    while ($todo.Count) {
+        $at = $todo.Pop()
+        foreach ($entry in @(Get-ChildItem -LiteralPath $at -Force -ErrorAction SilentlyContinue)) {
+            if ($at -eq $ModelDir -and 'model.safetensors', 'speech_tokenizer', '.cache' -contains $entry.Name) { continue }
+            if (-not $entry.PSIsContainer) { if ($entry.Name -match $WeightsNames) { return $true } }
+            elseif (-not (Test-LinkPath $entry.FullName)) { $todo.Push($entry.FullName) }
+        }
+    }
+    return $false
+}
+
+function Test-KitWeights([string]$Folder, [string]$Rel) {
+    # Whether the kit's voice model may be written into its folder in an install folder: its model.safetensors is the kit's, or
+    # there are no weights in it at all (what a stopped install left). With any others it is the player's.
+    $dir = Join-Path $Folder $Rel
+    $weights = Join-Path $dir 'model.safetensors'
+    if (Test-Path -LiteralPath $weights) { return (Test-SameContent $weights $KitContent[$Rel]) }
+    return (-not (Test-OtherWeights $dir))
+}
+
+function Test-KitContent([string]$Folder, [string]$Rel) {
+    # Whether $Rel in an install folder is what a kit brings by that name ($KitContent), and nothing else: with anything else in it,
+    # it is the player's own. So is the folder of the kit's voice model once there are other weights in it too.
+    if (-not $KitContent.ContainsKey($Rel)) { return $false }
+    if ($Rel -like 'models\*') { return ((Test-KitWeights $Folder $Rel) -and -not (Test-OtherWeights (Join-Path $Folder $Rel))) }
+    return (Test-SameContent (Join-Path $Folder $Rel) $KitContent[$Rel])
 }
 
 function Get-OthersInside([string]$Folder) {
@@ -1936,7 +2006,7 @@ function Get-OthersInside([string]$Folder) {
     return @($entries | Where-Object {
         if ($_.PSIsContainer) {
             # (X.copying is what a stopped move to another drive left; install\ only with the kit's own scripts in it)
-            $KitFolderNames -notcontains ($_.Name -replace '\.copying$', '') -and -not ($_.Name -eq 'install' -and (Test-Path -LiteralPath (Join-Path $_.FullName 'install.ps1')) -and (Test-Path -LiteralPath (Join-Path $_.FullName 'common.ps1')))
+            $KitFolderNames -notcontains ($_.Name -replace '\.copying$', '') -and $_.Name -ne "$SetAsideName.copying" -and -not ($_.Name -eq 'install' -and (Test-Path -LiteralPath (Join-Path $_.FullName 'install.ps1')) -and (Test-Path -LiteralPath (Join-Path $_.FullName 'common.ps1')))
         } else { -not (Test-KitName $_.Name $KitFileNames) -and $WindowsFileNames -notcontains $_.Name }
     } | ForEach-Object { $_.Name })
 }
@@ -2171,15 +2241,21 @@ $CodeExtensions = @('.exe', '.dll', '.com', '.scr', '.ps1', '.psm1', '.psd1', '.
 
 function Move-Aside([string]$Path, [string]$Folder, [string]$Why) {
     # A file or folder in the install folder $Folder that is not the kit's, into its 'set aside' folder by the same path, where
-    # nothing runs it (with a number behind its name when that one is taken), and says so. Throws when it is in use.
-    $to = Join-Path (Join-Path $Folder $SetAsideName) $Path.Substring($Folder.Length + 1)
-    New-Item -ItemType Directory -Force -Path (Split-Path $to -Parent) | Out-Null
-    $free = $to
-    for ($n = 2; Test-Path -LiteralPath $free; $n++) { $free = "$to ($n)" }
-    try {
-        if (Test-Path -LiteralPath $Path -PathType Container) { [IO.Directory]::Move($Path, $free) } else { [IO.File]::Move($Path, $free) }
-    } catch { throw "could not move $Path out of the way ($($_.Exception.Message)): close what uses it and run Install Kafka again" }
-    Write-Warning "moved $Path to $($free): $Why"
+    # nothing runs it (with a number behind its name when that one is taken), and says so. A folder behind a link to another drive
+    # (a voice model, with models\ there) cannot go to that one: it gets another name where it is. Throws when it is in use.
+    $aside = Join-Path (Join-Path $Folder $SetAsideName) $Path.Substring($Folder.Length + 1)
+    New-Item -ItemType Directory -Force -Path (Split-Path $aside -Parent) | Out-Null
+    $failed = ''
+    foreach ($to in $aside, "$Path ($SetAsideName)") {
+        $free = $to
+        for ($n = 2; Test-Path -LiteralPath $free; $n++) { $free = "$to ($n)" }
+        try {
+            if (Test-Path -LiteralPath $Path -PathType Container) { [IO.Directory]::Move($Path, $free) } else { [IO.File]::Move($Path, $free) }
+            Write-Warning "moved $Path to $($free): $Why"
+            return
+        } catch { if (-not $failed) { $failed = $_.Exception.Message } }
+    }
+    throw "could not move $Path out of the way ($failed): close what uses it and run Install Kafka again"
 }
 
 function Protect-InstallFolder([string]$Folder) {
@@ -2297,8 +2373,10 @@ function Update-DesktopShortcuts([string]$User, [string]$InstallDir) {
                 $bytes = Read-UserFile $file ([ref]$from)
                 if ($bytes) { [Text.Encoding]::Default.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1) } else { '' }
             }
-            # (one that says nothing of a kit's program is something else of the player's; so is one by today's name in the way)
-            if ($said[0] -notmatch $kits -or ($said[1] -and $said[1] -notmatch $kits)) { continue }
+            # (one that says nothing of a kit's program is something else of the player's; so is one by today's name in the way. An
+            # empty one is what an update left that was closed while it wrote it)
+            $empty = -not (Test-LinkPath $lnk) -and (Get-Item -LiteralPath $lnk -Force).Length -eq 0
+            if (($said[0] -notmatch $kits -and -not $empty) -or ($said[1] -and $said[1] -notmatch $kits)) { continue }
             if ($said[1].IndexOf($target, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
                 if (-not (Write-UserFile $place -Bytes ([IO.File]::ReadAllBytes($new)))) { continue }
                 Write-Host "  your desktop shortcut leads to $InstallDir now: $place"
@@ -2487,8 +2565,13 @@ function Get-MovedAsideNote([string]$InstallDir) {
     # The same for what is in its 'set aside' folder, from this install or one before it (one that stopped has told nobody)
     $aside = Join-Path $InstallDir $SetAsideName
     $names = @(Get-Contents $aside)
-    if (-not $names.Count) { return '' }
-    return "$(Join-Names $names 5) in $($aside): not the kit's, and nothing uses it there. Take out what you need and delete the rest"
+    # (one behind a link to another drive has got another name where it is)
+    $there = @(foreach ($dir in 'models', 'piper', 'refs') {
+        Get-ChildItem -LiteralPath (Join-Path $InstallDir $dir) -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match " \($SetAsideName\)( \(\d+\))?$" } | ForEach-Object { "$dir\$($_.Name)" }
+    })
+    if (-not $names.Count -and -not $there.Count) { return '' }
+    $where = @(if ($names.Count) { "$(Join-Names $names 5) in $aside" }; if ($there.Count) { "$(Join-Names $there 5) in $InstallDir" }) -join ', '
+    return "$($where): not the kit's, and nothing uses it there. Take out what you need and delete the rest"
 }
 
 function Copy-VoiceFile([string]$From, [string]$InstallDir, [string]$Rel) {
@@ -2569,6 +2652,15 @@ function Remove-KitCode([string]$InstallDir) {
     }
 }
 
+function Remove-HalfCopies([string]$InstallDir) {
+    # Half a copy in the install folder, up to all the voice models: a move to here was stopped, and the next one did not go on
+    # with it (it came from another folder first, say). Nothing through a link; one in use goes next time.
+    $models = Join-Path $InstallDir 'models'
+    $halves = @($KitFolderNames + $SetAsideName | ForEach-Object { Join-Path $InstallDir "$_.copying" }) +
+        @(if (Test-NoReparsePoint $models) { Get-ChildItem -LiteralPath $models -Filter '*.copying' -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName } })
+    foreach ($half in $halves) { try { Remove-KitTree $half } catch { } }
+}
+
 # ---- An install folder with other things in it: only the kit's own goes ---------------------------------------------
 # Uninstall takes an install folder away whole only when nothing in it is the player's or another program's
 # (Get-PlayersThings). From any other, Remove-KitParts takes the kit's own.
@@ -2600,11 +2692,23 @@ function Get-PlayersThings([string]$Folder) {
     return $mine   # callers take it with @()
 }
 
+function Test-KitsVenv([string]$Folder) {
+    # Whether venv\ in an install folder is the kit's environment: it has the kit's mark, it is what was left of one when a file in
+    # it was in use (no pyvenv.cfg any more), or it is not finished yet: made from the python\ there, where the kit is installed.
+    # In a folder that the kit has left, a program that shares it may have made one of its own
+    $venv = Join-Path $Folder 'venv'
+    $has = { param([string[]]$Names) @($Names | Where-Object { Test-Path -LiteralPath (Join-Path $venv $_) }).Count -gt 0 }
+    if (& $has '.kafka-ok') { return $true }
+    if (-not (& $has 'pyvenv.cfg')) { return (& $has 'Scripts', 'Lib') }
+    return ("$(Get-RegValue $SettingsKey 'InstallDir')".TrimEnd('\') -ieq $Folder.TrimEnd('\') -and (Get-VenvHome $venv).TrimEnd('\') -ieq (Join-Path $Folder 'python'))
+}
+
 function Test-TheirPython([string]$Folder) {
     # Whether python\ in an install folder may be another program's: there are other things than the kit's in the folder, and
     # the kit's environment was not made from that Python
     $python = Join-Path $Folder 'python'
-    return [bool]((Test-Path -LiteralPath $python) -and @(Get-OthersInside $Folder).Count -and (Get-VenvHome (Join-Path $Folder 'venv')).TrimEnd('\') -ine $python)
+    return [bool]((Test-Path -LiteralPath $python) -and @(Get-OthersInside $Folder | Where-Object { $_ -ne $SetAsideName }).Count -and
+        -not ((Test-KitsVenv $Folder) -and (Get-VenvHome (Join-Path $Folder 'venv')).TrimEnd('\') -ieq $python))
 }
 
 function Get-Contents([string]$Folder) {
@@ -2615,50 +2719,87 @@ function Get-Contents([string]$Folder) {
     }
 }
 
-function Remove-KitParts([string]$Folder, [string[]]$Keep = @()) {
-    # The kit's own out of an install folder that stays, each thing by its name and only when it is the kit's; then the folders
-    # that are empty by then, $Folder itself among them. What Get-PlayersThings names stays, and nothing is reached through a
-    # link. $Keep: files and folders right in $Folder to leave as well. Never throws: what is in use stays, and is named.
-    $full = [IO.Path]::GetFullPath($Folder)
-    $root = -not (Split-Path $full -Parent)
-    if (-not $root) { $full = $full.TrimEnd('\') }   # (D: without its backslash is the folder this runs in)
-    $mine = @(Get-PlayersThings $full)
-    $venv = Join-Path $full 'venv'
-    $python = Join-Path $full 'python'
-    $go = @(Get-ChildItem -LiteralPath $full -File -Force -ErrorAction SilentlyContinue | Where-Object { (Test-KitName $_.Name $KitFileNames) -and $Keep -notcontains $_.Name } |
+function Get-KitParts([string]$Folder, [string[]]$Keep = @(), [switch]$KitsPython) {
+    # The kit's own in an install folder, by full path: each thing by its name and only when it is the kit's (Get-PlayersThings
+    # names the rest), and nothing through a link. What marks the folder as the kit's comes last: when taking them away is closed
+    # half way, the next run still knows it. $Keep: files and folders right in $Folder to leave out. -KitsPython: python\ is the
+    # kit's (the environment that says so has moved).
+    $mine = @(Get-PlayersThings $Folder)
+    $go = @(Get-ChildItem -LiteralPath $Folder -File -Force -ErrorAction SilentlyContinue | Where-Object { (Test-KitName $_.Name $KitFileNames) -and $Keep -notcontains $_.Name } |
         ForEach-Object { $_.FullName })
-    if ((Test-Path -LiteralPath (Join-Path $venv 'pyvenv.cfg')) -or (Test-Path -LiteralPath (Join-Path $venv '.kafka-ok'))) { $go += $venv }
-    if (-not (Test-TheirPython $full)) { $go += $python }
-    $go += @($KitFolderNames | ForEach-Object { Join-Path $full "$_.copying" })
+    # (python\ first: the environment tells whose it is)
+    if ($KitsPython -or -not (Test-TheirPython $Folder)) { $go += Join-Path $Folder 'python' }
+    if (Test-KitsVenv $Folder) { $go += Join-Path $Folder 'venv' }
+    $go += @($KitFolderNames + $SetAsideName | ForEach-Object { Join-Path $Folder "$_.copying" })
     foreach ($dir in 'models', 'piper', 'refs', 'server', 'install') {
-        $path = Join-Path $full $dir
+        $path = Join-Path $Folder $dir
         if (-not (Test-Path -LiteralPath $path -PathType Container) -or -not (Test-NoReparsePoint $path) -or $Keep -contains $dir) { continue }
-        if ($dir -eq 'install') { if (@(Get-OthersInside $full) -notcontains 'install') { $go += $path }; continue }
-        foreach ($entry in @(Get-ChildItem -LiteralPath $path -Force -ErrorAction SilentlyContinue)) {
+        if ($dir -eq 'install') { if (@(Get-OthersInside $Folder) -notcontains 'install') { $go += $path }; continue }
+        # (lexicon.default.txt last: it tells that lexicon.txt is the kit's)
+        foreach ($entry in @(Get-ChildItem -LiteralPath $path -Force -ErrorAction SilentlyContinue | Sort-Object { $_.Name -eq 'lexicon.default.txt' })) {
             if ($mine -notcontains "$dir\$($entry.Name)" -and $entry.Name -ne 'engines') { $go += $entry.FullName }
         }
     }
-    $assets = Join-Path $full 'assets'
+    $assets = Join-Path $Folder 'assets'
     if ((Test-Path -LiteralPath $assets) -and @(Get-LinksInside $assets).Count -eq 0 -and (Test-NoReparsePoint $assets)) {
         $go += @(Get-ChildItem -LiteralPath $assets -Recurse -File -Force -ErrorAction SilentlyContinue |
             Where-Object { ($_.FullName.Substring($assets.Length + 1) -replace '\.new$', '') -match $KitAssetNames } | ForEach-Object { $_.FullName })
     }
-    # What marks the folder as the kit's goes last: when this is closed half way, the next run still knows it
-    $marks = @('kafka_sapi.dll', 'kit-version.txt' | ForEach-Object { Join-Path $full $_ })
-    $inUse = @(foreach ($path in @($go | Where-Object { $marks -notcontains $_ }) + @($go | Where-Object { $marks -contains $_ })) {
-        if (-not (Test-Path -LiteralPath $path)) { continue }
+    # (just before them what an uninstall runs from: one that was closed can be started again)
+    $marks = @(@('Uninstall.cmd', 'uninstall.ps1', 'common.ps1') + $KitMarks | ForEach-Object { Join-Path $Folder $_ })
+    return @(@($go | Where-Object { $marks -notcontains $_ }) + @($marks | Where-Object { $go -contains $_ }) | Where-Object { Test-Path -LiteralPath $_ })   # callers take it with @()
+}
+
+function Remove-KitParts([string]$Folder, [string[]]$Keep = @(), [switch]$KitsPython, [switch]$Again) {
+    # The kit's own (Get-KitParts) out of an install folder that stays; then the folders that are empty by then, $Folder itself
+    # among them. Never throws: what is in use stays, and is named. -Again: the next install comes back to it, so with something
+    # in use what marks the folder as the kit's stays too, and with its Python the environment that says so.
+    $full = [IO.Path]::GetFullPath($Folder)
+    $root = -not (Split-Path $full -Parent)
+    if (-not $root) { $full = $full.TrimEnd('\') }   # (D: without its backslash is the folder this runs in)
+    $inUse = @()
+    foreach ($path in @(Get-KitParts $full $Keep -KitsPython:$KitsPython)) {
+        $tells = @($KitMarks | ForEach-Object { Join-Path $full $_ }) + @(if ($inUse -contains (Join-Path $full 'python')) { Join-Path $full 'venv' })
+        if ($Again -and $inUse.Count -and $tells -contains $path) { continue }
         try {
-            if (Test-Path -LiteralPath $path -PathType Container) { Remove-KitTree $path }
+            if (Test-Path -LiteralPath $path -PathType Container) { Remove-MarkedFolder $path '.kafka-ok' }   # (of the environment)
             elseif (Test-NoReparsePoint $path) { Remove-Item -LiteralPath $path -Force -ErrorAction Stop }
-        } catch { $path }
-    })
-    if ($inUse.Count) { Write-Warning "still in use, and left: $(Join-Names $inUse). Delete it by hand once nothing uses it." }
+        } catch { $inUse += $path }
+    }
+    if ($inUse.Count) { Write-Warning "still in use, and left: $(Join-Names $inUse). $(if ($Again) { 'The next install takes it away.' } else { 'Delete it by hand once nothing uses it.' })" }
     foreach ($dir in 'assets\voice', 'assets\fonts', 'assets', 'models', 'piper', 'refs', 'server\engines', 'server', '') {
         if (-not $dir -and $root) { continue }
         $path = if ($dir) { Join-Path $full $dir } else { $full }
         # (only an empty one goes; one with something in it is left, and so is a link)
         if ((Test-Path -LiteralPath $path -PathType Container) -and (Test-NoReparsePoint $path)) { try { [IO.Directory]::Delete($path, $false) } catch { } }
     }
+}
+
+function Remove-MarkedFolder([string]$Folder, [string[]]$Marks = @()) {
+    # A folder of the kit's, whole, in an order that leaves no doubt when a file of it is in use or the window is closed half way.
+    # What tells that it is the kit's ($Marks, right in it) goes last, and only once all the rest has: the next run knows it again
+    # and finishes this. A python.exe goes first (an environment's is in Scripts): half a Python does not pass for one. Throws when
+    # something is in use.
+    # It is held in place meanwhile: where others can rename it, they could put a link to another folder there.
+    Import-UserFileCode
+    $held = [KafkaKit.UserFile]::Hold($Folder)
+    if (-not $held) {
+        # (it is a link, which goes as one, or it cannot be held; but never through a link that is above it by now)
+        if (-not (Test-LinkPath $Folder) -and -not (Test-NoReparsePoint $Folder)) { throw "$Folder is reached through a link now" }
+        Remove-KitTree $Folder
+        return
+    }
+    try {
+        foreach ($turn in 'first', 'then', 'last') {
+            $now = @(Get-ChildItem -LiteralPath $Folder -Force -ErrorAction SilentlyContinue |
+                Where-Object { $turn -eq $(if ($_.Name -in 'python.exe', 'Scripts') { 'first' } elseif ($Marks -contains $_.Name) { 'last' } else { 'then' }) })
+            $inUse = @(foreach ($entry in $now) {
+                try { if ($entry.PSIsContainer) { Remove-KitTree $entry.FullName } else { Remove-Item -LiteralPath $entry.FullName -Force -ErrorAction Stop } } catch { $entry.FullName }
+            })
+            if ($inUse.Count) { throw "$(Join-Names $inUse) is still in use" }
+        }
+    } finally { $held.Dispose() }
+    Invoke-Again { [IO.Directory]::Delete($Folder, $false) }   # (empty by now)
 }
 
 function Remove-InstallerData {
@@ -2712,8 +2853,8 @@ function Get-LinkedInstall([string]$Folder) {
 function Resolve-KitInstallDir([string]$Requested) {
     # The folder this install goes into, full and without a trailing backslash. -InstallDir always wins. Without
     # it: the folder the kit is installed in (HKLM InstallDir) when the player chose it, or where that one leads when it is a
-    # link (Get-LinkedInstall); with none, or earlier kits' default (Program Files\KafkaTTS, whatever its case), Program
-    # Files\Koaxia TTS.
+    # link (Get-LinkedInstall); with none, or earlier kits' default (Program Files\KafkaTTS, whatever its case), or one on a
+    # drive that is not there (Save-InstallElsewhere), Program Files\Koaxia TTS.
     if ($Requested -and $Requested.Trim()) { return [IO.Path]::GetFullPath($Requested.Trim()).TrimEnd('\') }
     $new = Get-DefaultInstallDir
     $registered = "$(Get-RegValue $SettingsKey 'InstallDir')".Trim()
@@ -2721,7 +2862,7 @@ function Resolve-KitInstallDir([string]$Requested) {
     try { $full = [IO.Path]::GetFullPath($registered).TrimEnd('\') } catch { return $new }
     $real = Get-LinkedInstall $full
     if ($real -and -not (Get-InstallFolderProblem $real)) { return $real }
-    if ($full -ieq (Get-LegacyDefaultInstallDir).TrimEnd('\')) { return $new }
+    if ($full -ieq (Get-LegacyDefaultInstallDir).TrimEnd('\') -or -not (Test-Path -LiteralPath ([IO.Path]::GetPathRoot($full)))) { return $new }
     return $full
 }
 
@@ -2730,13 +2871,23 @@ function Get-MovedFrom {
     # something in one was in use
     return @(@(Get-RegValue $SettingsKey 'MovedFrom') | Where-Object { "$_" -match '^[A-Za-z]:\\.' } | ForEach-Object { "$_" })
 }
-function Set-MovedFrom([string]$Folder, [bool]$SomethingLeft) {
-    $folders = @(Get-MovedFrom | Where-Object { $_ -ine $Folder })
-    if ($SomethingLeft) { $folders += $Folder }
-    if ($folders.Count) {
+function Save-MovedFrom([string[]]$Folders) {
+    # They move in this order, each once
+    $list = @()
+    foreach ($folder in $Folders) { if ($folder -and $list -notcontains $folder) { $list += $folder } }
+    if ($list.Count) {
         Confirm-Key $SettingsKey
-        Set-ItemProperty -LiteralPath $SettingsKey -Name 'MovedFrom' -Value ([string[]]$folders) -Type MultiString
+        Set-ItemProperty -LiteralPath $SettingsKey -Name 'MovedFrom' -Value ([string[]]$list) -Type MultiString
     } elseif (@(Get-MovedFrom).Count) { Remove-ItemProperty -LiteralPath $SettingsKey -Name 'MovedFrom' }
+}
+function Set-MovedFrom([string]$Folder, [bool]$SomethingLeft) {
+    if ($SomethingLeft) { Save-MovedFrom (@(Get-MovedFrom) + $Folder) } else { Save-MovedFrom @(Get-MovedFrom | Where-Object { $_ -ine $Folder }) }
+}
+
+function Save-MoveOrder([string[]]$MoveFrom) {
+    # All of them are remembered before the first one moves, in this order: one around another is known only through that one. (With
+    # no install in HKLM there is only the usual folder, which is looked into anyway)
+    if (Test-Path -LiteralPath $SettingsKey) { Save-MovedFrom (@($MoveFrom) + @(Get-MovedFrom)) }
 }
 
 function Save-InstallElsewhere {
@@ -2750,15 +2901,16 @@ function Save-InstallElsewhere {
 
 function Get-EarlierKitFolders([string]$InstallDir) {
     # The folders an earlier install of the kit is in that this install moves into $InstallDir: the registered one
-    # (HKLM InstallDir) and the folder around it (the window of 0.13.4 and 0.13.5 made a second install in there), earlier
-    # kits' default (Program Files\KafkaTTS) and those a move left something in (HKLM MovedFrom), each when it is there, is the
+    # (HKLM InstallDir) and the folder around it (the window of 0.13.4 and 0.13.5 made a second install in there), those a move
+    # left something in (HKLM MovedFrom) and earlier kits' default (Program Files\KafkaTTS), each when it is there, is the
     # kit's, is not $InstallDir and is not a drive's root. One that is a link: the install it leads to (Get-LinkedInstall).
-    # One may be inside the other: a player may choose a folder inside the one it is in now.
+    # One may be inside the other: a player may choose a folder inside the one it is in now. They move in this order, the newest
+    # first: what it brings stays, and the same by another one is named.
     $to = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
     $found = @()
     $registered = "$(Get-RegValue $SettingsKey 'InstallDir')".Trim()
     $around = if ($registered -match '^[A-Za-z]:\\.') { Split-Path $registered -Parent } else { '' }
-    foreach ($candidate in @($registered, $around, (Get-LegacyDefaultInstallDir)) + @(Get-MovedFrom)) {
+    foreach ($candidate in @($registered, $around) + @(Get-MovedFrom) + @(Get-LegacyDefaultInstallDir)) {
         if (-not $candidate) { continue }
         try { $full = [IO.Path]::GetFullPath($candidate).TrimEnd('\') } catch { continue }
         if ("$full\" -eq [IO.Path]::GetPathRoot("$full\")) { continue }
@@ -2787,7 +2939,7 @@ function Update-MovedVenv([string]$Venv, [string]$From, [string]$To) {
     $newPrefix = $new.Replace('$', '$$')   # a replacement pattern: $ is doubled
     $changed = $false
     $lines = @()
-    foreach ($line in @(Get-Content -LiteralPath $cfg -ErrorAction Stop)) {
+    foreach ($line in @(Get-Content -LiteralPath $cfg -Encoding UTF8 -ErrorAction Stop)) {
         $text = "$line"
         if ($text -match '^(\s*(?:home|executable|command)\s*=\s*)(.*)$') {
             $head = $Matches[1]; $value = $Matches[2]
@@ -2801,8 +2953,20 @@ function Update-MovedVenv([string]$Venv, [string]$From, [string]$To) {
         $lines += $text
     }
     if (-not $changed) { return $false }
-    [IO.File]::WriteAllText($cfg, (($lines -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding($false)))
+    Write-Whole $cfg (($lines -join "`r`n") + "`r`n") (New-Object Text.UTF8Encoding($false))
     return $true
+}
+
+function Invoke-Again([scriptblock]$Do) {
+    # Something with a file or folder that an antivirus may hold for a moment: tried for some 3 seconds
+    for ($try = 1; $true; $try++) { try { & $Do; return } catch { if ($try -ge 5) { throw }; Start-Sleep -Milliseconds 600 } }
+}
+
+function Write-Whole([string]$Path, [string]$Text, [Text.Encoding]$Encoding) {
+    # A file in the install folder that is whole at every moment: written beside its place, as a new file, then put there
+    [IO.File]::Delete("$Path.new")
+    [IO.File]::WriteAllText("$Path.new", $Text, $Encoding)
+    Invoke-Again { if (Test-Path -LiteralPath $Path) { [IO.File]::Replace("$Path.new", $Path, [NullString]::Value) } else { [IO.File]::Move("$Path.new", $Path) } }
 }
 
 function Copy-FolderWhole([string]$From, [string]$To) {
@@ -2818,17 +2982,23 @@ function Copy-FolderWhole([string]$From, [string]$To) {
     if ($LASTEXITCODE -ne 0) { throw 'the copy was stopped part way' }
 }
 
-function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
+function Move-ByName([string]$From, [string]$To) {
+    # A file or folder (a link as a link) to another place on the same drive
+    Invoke-Again { if (Test-Path -LiteralPath $From -PathType Container) { [IO.Directory]::Move($From, $To) } else { [IO.File]::Move($From, $To) } }
+}
+
+function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl, [scriptblock]$Placed = { }) {
     # One file or folder of an earlier install into this one: renamed on the same drive (a link is moved as a link,
     # never followed), else copied whole beside its place, put there, and only then removed: a copy that stops part way
     # leaves the old one whole. One with a link in it stays. $ResetAcl: what moved is administrators' and takes the new
-    # folder's permissions. $true when it moved; never throws.
+    # folder's permissions. $Placed runs once it has its new place, before the old one goes. $true when it moved; never throws.
     try {
         $parent = Split-Path $Target -Parent
         if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
         $isDir = Test-Path -LiteralPath $Item -PathType Container
         if ([IO.Path]::GetPathRoot($Item) -ieq [IO.Path]::GetPathRoot($Target)) {
-            if ($isDir) { [IO.Directory]::Move($Item, $Target) } else { [IO.File]::Move($Item, $Target) }
+            Move-ByName $Item $Target
+            & $Placed | Out-Null
         } elseif (Test-LinkPath $Item) {
             Write-Warning "not moving $($Item): it is a link to another folder, which cannot go to another drive (what it points at stays)"
             return $false
@@ -2837,12 +3007,12 @@ function Move-KitItem([string]$Item, [string]$Target, [switch]$ResetAcl) {
             if ($links.Count) { throw "it holds a link, which cannot go to another drive: $($links[0])" }
             $part = "$Target.copying"
             Remove-KitTree $part   # of a run that stopped
-            try { Copy-FolderWhole $Item $part } catch { $why = $_.Exception.Message; try { Remove-KitTree $part } catch { }; throw $why }
-            [IO.Directory]::Move($part, $Target)
-            try { Remove-KitTree $Item } catch { }   # what is in use there stays until the old folder goes
+            try { Copy-FolderWhole $Item $part; Move-ByName $part $Target } catch { $why = $_.Exception.Message; try { Remove-KitTree $part } catch { }; throw $why }
+            & $Placed | Out-Null
+            try { Remove-MarkedFolder $Item '.kafka-ok' } catch { }   # what is in use there stays until the old folder goes
         } else {
             Copy-Item -LiteralPath $Item -Destination "$Target.copying" -Force
-            [IO.File]::Move("$Target.copying", $Target)
+            Move-ByName "$Target.copying" $Target
             Remove-Item -LiteralPath $Item -Force
         }
         if ($ResetAcl) {
@@ -2869,14 +3039,16 @@ function Test-SameFile([string]$One, [string]$Other) {
     # Whether two files hold the same. (Not by their sizes alone: a copy that was stopped part way has the whole size already.)
     $files = @(Get-Item -LiteralPath $One, $Other -Force -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer })
     if ($files.Count -ne 2 -or $files[0].Length -ne $files[1].Length) { return $false }
-    return ((Get-FileHash -LiteralPath $One -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $Other -Algorithm SHA256).Hash)
+    return ((Get-Sum $One) -eq (Get-Sum $Other))
 }
 
 function Get-LostWith([string]$Old, [string]$New) {
     # What would be lost with $Old, a file or a folder: each file, link or folder in it that $New, the same one of this install,
     # does not have by that path (or has with something else in it), by its full path. What $New has through a link does not
     # count: that may lead back into $Old. A folder that cannot be read counts as lost.
-    if (Test-LinkPath $Old) { if (Test-Path -LiteralPath $New) { return }; return $Old }   # (what a link points at stays)
+    # (a link is no loss when $New has one to the same place, or is that place)
+    $sameLink = { param([string]$One, [string]$Other) $leads = Get-RealPath $One; $leads -and (Test-Path -LiteralPath $Other) -and $leads -ieq (Get-RealPath $Other) }
+    if (Test-LinkPath $Old) { if (& $sameLink $Old $New) { return }; return $Old }   # (what a link points at stays, but not the way to it)
     if (-not (Test-Path -LiteralPath $Old -PathType Container)) { if ((Test-NoReparsePoint $New) -and (Test-SameFile $Old $New)) { return }; return $Old }
     # (what huggingface_hub keeps beside a model it downloaded is not the player's: here, beside the kit's own)
     $skip = if (Test-KitContent (Split-Path (Split-Path $Old -Parent) -Parent) "models\$(Split-Path $Old -Leaf)") { @('.cache', '.gitattributes', 'README.md') } else { @() }
@@ -2895,8 +3067,7 @@ function Get-LostWith([string]$Old, [string]$New) {
             if ($skip -contains $rel -or $WindowsFileNames -contains $entry.Name) { continue }
             if ($entry.PSIsContainer -and -not $link) { $todo.Enqueue($rel); continue }
             $here = Join-Path $New $rel
-            # (a link in $Old goes as a link: what it points at stays)
-            $same = if ($link) { Test-Path -LiteralPath $here } else { (Test-NoReparsePoint $here) -and (Test-SameFile $entry.FullName $here) }
+            $same = if ($link) { & $sameLink $entry.FullName $here } else { (Test-NoReparsePoint $here) -and (Test-SameFile $entry.FullName $here) }
             if (-not $same) { $lost.Add($entry.FullName) }
         }
     }
@@ -2977,11 +3148,10 @@ function Copy-EngineToDrive([string]$Item, [string]$Target, [string]$Part) {
         New-Item -ItemType Directory -Force -Path $Part, (Split-Path $Target) | Out-Null
         if (Test-Path -LiteralPath $Item -PathType Container) {
             Copy-FolderWhole $Item $copy
-            [IO.Directory]::Move($copy, $Target)
         } else {
             Copy-Item -LiteralPath $Item -Destination $copy
-            [IO.File]::Move($copy, $Target)
         }
+        Move-ByName $copy $Target
     } catch {
         Write-Warning "could not copy the voice engine $Item to $($Target): $($_.Exception.Message) (it stays where it is)"
         return $false
@@ -3005,6 +3175,7 @@ function Write-EnginesOldPathNote([string]$From, [string]$To) {
 
 
 $script:EarlierLeft = @()   # earlier install folders that are still there, by path
+$script:TheirPython = $false   # whether python\ in the install folder may be another program's (Remove-EarlierKits asks)
 
 function Copy-EditedLexicon([string]$From, [string]$To) {
     # The player's word list out of an earlier folder that nothing may move from (others can change it, or a link leads to it),
@@ -3021,6 +3192,23 @@ function Copy-EditedLexicon([string]$From, [string]$To) {
         [IO.File]::WriteAllBytes($target, $bytes)
         return $true
     } catch { return $false }
+}
+
+function Clear-VenvPlaces([string]$From, [string]$To) {
+    # Before things move from $From to $To: an environment and the Python that its pyvenv.cfg names belong together. When $To has no
+    # whole environment, what is left of one gives way to the one that comes. When the environment that is there then names the
+    # Python in $From, that one has to come: the kit's own python\ gives way, and another program's is set aside. In any other case
+    # only what is left of a python\ gives way to a whole one.
+    $python = Join-Path $From 'python'
+    $there = Join-Path $To 'python'
+    $whole = { param([string]$In) (Test-Path -LiteralPath (Join-Path $In 'venv\.kafka-ok')) -and (Test-Path -LiteralPath (Join-Path $In 'venv\Scripts\python.exe')) }
+    $comes = (& $whole $From) -and -not (& $whole $To)
+    if ($comes) { Remove-KitTree (Join-Path $To 'venv') }
+    if (-not (Test-Path -LiteralPath $there) -or -not (Test-Path -LiteralPath (Join-Path $python 'python.exe'))) { return }
+    $needed = (Get-VenvHome (Join-Path $(if ($comes) { $From } else { $To }) 'venv')).TrimEnd('\') -ieq $python
+    if (Test-TheirPython $To) {
+        if ($needed) { Move-Aside $there $To "it may be another program's, and the kit's own goes there"; $script:TheirPython = $false }
+    } elseif ($needed -or -not (Test-Path -LiteralPath (Join-Path $there 'python.exe'))) { Remove-MarkedFolder $there }
 }
 
 function Move-EarlierKitFolder([string]$From, [string]$To) {
@@ -3062,21 +3250,27 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
         Write-Left "leaving $($src), with the earlier Koaxia TTS in it: $Why.$(if ($mine.Count) { ' Copy over what you need of yours in it:' })" $mine
     }
     $venvMoved = {
-        # The venv in $In names the folder it was made in, and the kit's Python it was made from
+        # The venv in $In names the folder it was made in, and the kit's Python it was made from. One that a stopped run left in
+        # another earlier folder is told only when it names the Python that has just moved: one with a Python of its own stays as it
+        # is. (That folder may be on a drive that is not there, and others may be able to change it: it has not been locked yet)
         param([string]$In)
-        $venv = Join-Path $In 'venv'
+        $venv = "$In\venv"
+        if ($In -notin $src, $dst -and (-not (Test-Path -LiteralPath $venv) -or -not (Test-NoReparsePoint $venv) -or -not (Test-OnlyAdminsChange $In) -or
+            (Get-VenvHome $venv).TrimEnd('\') -ine "$src\python")) { return }
         try { if (Update-MovedVenv $venv $src $dst) { Write-Host "  the Python environment now names $dst (it is kept, not made again)" } } catch {
-            Write-Warning "could not update $(Join-Path $venv 'pyvenv.cfg') ($($_.Exception.Message)): the Python environment may be made again"
+            Write-Warning "could not update $venv\pyvenv.cfg ($($_.Exception.Message)): the Python environment may be made again"
         }
     }
+    $tellVenvs = { foreach ($in in @($src, $dst) + @(Get-MovedFrom)) { & $venvMoved $in } }
+    $driveThere = { Test-Path -LiteralPath ([IO.Path]::GetPathRoot($src)) }
     try {
-        if (-not (Test-Path -LiteralPath $src -PathType Container)) { return $false }
+        if (-not (Test-Path -LiteralPath $src -PathType Container)) { if (& $driveThere) { Set-MovedFrom $src $false }; return $false }
         # One folder by two paths (a drive made with subst, a short name), or one inside the other
         $realSrc = Get-RealPath $src -ToCompare
         $realDst = Get-RealPath $dst -ToCompare
-        if ($src -ieq $dst -or $realSrc -ieq $realDst) { return $false }
+        if ($src -ieq $dst -or $realSrc -ieq $realDst) { Set-MovedFrom $src $false; return $false }
         $around = $realDst.StartsWith("$realSrc\", 'OrdinalIgnoreCase')
-        if (-not (Test-KitFolder $src)) { Write-Warning "leaving $($src): it does not look like the kit's"; return $false }
+        if (-not (Test-KitFolder $src)) { Write-Warning "leaving $($src): it does not look like the kit's"; Set-MovedFrom $src $false; return $false }
         if (-not (Test-NoReparsePoint $src)) { & $stays 'it is, or is inside, a link to another folder'; return $false }
         $problem = Get-InstallFolderProblem $dst
         if ($problem) { Write-Warning "leaving $($src): the new folder $dst $problem"; return $false }   # (the install stops over it next)
@@ -3092,8 +3286,17 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
         }
         Write-Host "  moving the earlier install $src to $dst (voice models, voice engines added by hand, Python and lexicon kept)"
         $whole = $false
-        $kits = (Split-Path $src -Leaf) -in $DefaultInstallDirName, $LegacyInstallDirName -or -not @(Get-OthersInside $src | Where-Object { $_ -ne $SetAsideName }).Count
-        if ($kits -and -not $around -and -not (Test-Path -LiteralPath $dst) -and $trusted -and (Test-InProgramFiles $src) -and (Test-InProgramFiles $dst) -and
+        # Whose python\ and venv\ these are, asked while what says so is still there. (The environment that names the Python may be in
+        # the new folder by now, and of the kit's own the new folder has all that is left once a file in it was in use)
+        $python = Join-Path $src 'python'
+        $theirPython = (Test-TheirPython $src) -and (Get-VenvHome (Join-Path $dst 'venv')).TrimEnd('\') -ine $python -and
+            @(Get-LostWith $python (Join-Path $dst 'python')).Count -gt 0
+        $theirVenv = -not (Test-KitsVenv $src)
+        # (the new folder may be in it already, and another earlier one that has not moved yet: that would go along, and out of sight)
+        $inside = @(@($dst) + @(Get-MovedFrom) | Where-Object { $_.StartsWith("$src\", 'OrdinalIgnoreCase') })
+        $kits = (Split-Path $src -Leaf) -in $DefaultInstallDirName, $LegacyInstallDirName -or
+            -not @(Get-OthersInside $src | Where-Object { $name = $_; $name -ne $SetAsideName -and -not @($inside | Where-Object { "$_\".StartsWith("$src\$name\", 'OrdinalIgnoreCase') }).Count }).Count
+        if ($kits -and -not $around -and -not $inside.Count -and -not (Test-Path -LiteralPath $dst) -and $trusted -and (Test-InProgramFiles $src) -and (Test-InProgramFiles $dst) -and
             ([IO.Path]::GetPathRoot($src) -ieq [IO.Path]::GetPathRoot($dst))) {
             $parent = Split-Path $dst -Parent
             if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
@@ -3102,8 +3305,12 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
             for ($try = 1; $try -le 5 -and -not $whole; $try++) {
                 try { [IO.Directory]::Move($src, $dst); $whole = $true } catch { $why = $_.Exception.Message; Start-Sleep -Seconds 1 }
             }
-            if ($whole) { Write-Host "  moved $src to $dst in one go"; & $venvMoved $dst }
-            else { Write-Host "  $src cannot move in one go ($why): moving what is kept, one by one" }
+            if ($whole) {
+                if (Test-Path -LiteralPath $SettingsKey) { Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $dst }   # (at once: nothing else says where it is)
+                Write-Host "  moved $src to $dst in one go"
+                & $tellVenvs
+                $script:TheirPython = $theirPython
+            } else { Write-Host "  $src cannot move in one go ($why): moving what is kept, one by one" }
         }
         $moved = @()
         $notMoved = @()
@@ -3112,23 +3319,29 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
             [void](Protect-InstallFolder $dst)
             # From here on $dst is the install folder, and every install looks into $src until there is nothing more in it to move:
             # also when this one stops part way (a copy to another drive takes minutes), whichever folder the next one is given.
+            Set-MovedFrom $src $true
+            Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $dst
             # The DLL (or the version) marks $dst as the kit's; the one in $src stays for WoW until then.
             foreach ($mark in 'kafka_sapi.dll', 'kit-version.txt' | ForEach-Object { Join-Path $src $_ }) {
                 if (-not (Test-KitFolder $dst) -and (Test-Path -LiteralPath $mark)) { Copy-Item -LiteralPath $mark -Destination $dst }
             }
-            Set-MovedFrom $src $true
-            Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $dst
             Remove-OldUninstaller $src
-            $theirPython = Test-TheirPython $src
             # Beside another program's things (not $kits) its models may be in models\ too, and its own piper\ and server\ be here:
             # only what has a name of the kit's goes along, and a model named as the installer names one. The rest stays, and is named
             $maybeTheirs = @(if (-not $kits) { Get-ExtrasInside $src 'server' | ForEach-Object { Join-Path $src $_ } })
+            $itsPython = (Get-VenvHome (Join-Path $src 'venv')).TrimEnd('\')
+            if ($trusted) { Clear-VenvPlaces $src $dst }
             foreach ($rel in $KitKeptItems + @(if ($kits) { Get-ExtrasInside $src 'server' })) {
                 $item = Join-Path $src $rel
                 $target = Join-Path $dst $rel
-                if (-not (Test-Path -LiteralPath $item) -or ($rel -eq 'python' -and $theirPython)) { continue }
+                if (-not (Test-Path -LiteralPath $item) -or ($rel -eq 'python' -and $theirPython) -or ($rel -eq 'venv' -and $theirVenv -and -not $kits)) { continue }
                 if (($rel -eq 'venv' -or $rel -eq 'python') -and -not $trusted) {
                     Write-Host "  not moving $item (users could change it there): it is made again"
+                    continue
+                }
+                if ($rel -eq 'venv' -and $notMoved -contains $python -and $itsPython -ieq $python) {
+                    Write-Warning "not moving $($item): the Python it was made from could not move, and it is no good without it"
+                    $notMoved += $item
                     continue
                 }
                 if ($KitKeptItems -notcontains $rel -and -not $trusted) { $notMoved += @(Get-LostWith $item $target); continue }   # beside the server's code
@@ -3139,9 +3352,10 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                     continue
                 }
                 if (-not $kits -and $rel -in 'models', 'piper', 'refs' -and (Test-LinkPath $item)) { $maybeTheirs += $item; continue }
-                if ($rel -in 'models', 'piper', 'refs', $SetAsideName -and (-not $kits -or (Test-Path -LiteralPath $target -PathType Container)) -and -not (Test-LinkPath $item)) {
-                    # The new folder has its own: what that lacks moves, one by one. One that is in both, but not the same (or cut
-                    # short, by a move that stopped), keeps the old folder; not a clip or Piper voice of the kit's
+                if ($rel -in 'models', 'piper', 'refs', $SetAsideName -and -not (Test-LinkPath $item)) {
+                    if ($kits -and -not (Test-Path -LiteralPath $target) -and ($trusted -or -not (Test-KitItemLinked $item)) -and (Move-KitItem $item $target -ResetAcl:$wasOpen)) { $moved += $rel; continue }
+                    # The new folder has its own, or not all of it can move: one by one, what that lacks. One that is in both, but not
+                    # the same (or cut short, by a move that stopped), keeps the old folder; not a clip or Piper voice of the kit's
                     foreach ($one in @(Get-ChildItem -LiteralPath $item -Force -ErrorAction SilentlyContinue)) {
                         $oneTarget = Join-Path $target $one.Name
                         if ($WindowsFileNames -contains $one.Name -or ($rel -eq 'models' -and $one.Name -like '*.copying')) { continue }   # (half a copy)
@@ -3176,15 +3390,19 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                     $notMoved += $item
                     continue
                 }
-                if (-not (Move-KitItem $item $target -ResetAcl:$wasOpen)) { $notMoved += $item; continue }
-                $moved += $rel
-                # (its Python moves before the venv does: a run that stops in between leaves a venv that still finds it)
-                if ($rel -eq 'python') { & $venvMoved $src } elseif ($rel -eq 'venv') { & $venvMoved $dst }
+                # (its Python moves before the venv does, which is told at once: a run that stops there leaves a venv that still finds it)
+                $tell = switch ($rel) { 'python' { $tellVenvs } 'venv' { { & $venvMoved $dst } } default { { } } }
+                if (Move-KitItem $item $target -ResetAcl:$wasOpen -Placed $tell) { $moved += $rel } else { $notMoved += $item }
             }
             $engines = Move-AddedEngines -From $src -To $dst -Trusted $trusted
             $moved += $engines.Moved
             $notMoved += $engines.NotMoved
             if ($moved.Count) { Write-Host "  moved $($moved -join ', ') from $src to $dst" }
+            if (-not (& $driveThere)) {   # (nothing on it is found by now, which does not mean that it moved)
+                $script:EarlierLeft += $src
+                Write-Warning "the drive with $src is not there any more: what has not moved is still on it, and the next install looks again"
+                return ($moved.Count -gt 0)
+            }
             # What is left of the earlier install (its old code, the old exe, models the new folder has too) goes
             if ($notMoved.Count) {
                 $script:EarlierLeft += $src
@@ -3192,22 +3410,22 @@ function Move-EarlierKitFolder([string]$From, [string]$To) {
                 if ($maybeTheirs.Count) { Write-Left "These stay there too, because they may be another program's. Copy over what is yours:" $maybeTheirs }
             } else {
                 $others = @(Get-OthersInside $src) + @(Get-ExtrasInside $src 'assets')
-                $done = $true
                 if (-not $around -and -not $others.Count) {
-                    try { Remove-KitTree $src; Write-Host "  removed what was left of $src" } catch {
-                        $done = $false
+                    try { Remove-MarkedFolder $src $KitMarks; Write-Host "  removed what was left of $src" } catch {
+                        $script:EarlierLeft += $src
                         Write-Warning "could not remove what is left of $($src): $($_.Exception.Message). Delete it by hand once the install has finished, or let the next one do it."
                     }
                 } else {
-                    Remove-KitParts $src
+                    Remove-KitParts $src -KitsPython:(-not $theirPython) -Again
+                    $kitsLeft = @(Get-KitParts $src -KitsPython:(-not $theirPython))   # (it was in use, and has been named)
                     # (the new install itself is in there when the player chose a folder inside the old one)
-                    $left = @(Get-Contents $src | Where-Object { -not "$dst\".StartsWith("$src\$_\", 'OrdinalIgnoreCase') })
-                    if ($left.Count) {
-                        $script:EarlierLeft += $src
-                        Write-Left "the earlier Koaxia TTS is out of $src. What no kit put there stays:" $left
-                    } else { Write-Host "  removed the earlier kit from $src" }
+                    $left = @(Get-Contents $src | Where-Object { $kitsLeft -notcontains (Join-Path $src $_) -and -not "$dst\".StartsWith("$src\$_\", 'OrdinalIgnoreCase') })
+                    if ($left.Count -or $kitsLeft.Count) { $script:EarlierLeft += $src }
+                    if ($left.Count) { Write-Left "the earlier Koaxia TTS is out of $src. What no kit put there stays:" $left }
+                    elseif (-not $kitsLeft.Count) { Write-Host "  removed the earlier kit from $src" }
                 }
-                if ($done) { Set-MovedFrom $src $false }   # (last: closed before that, the next install finishes it)
+                # (last: closed before that, or with something of the kit's in use, the next install still knows it and finishes it)
+                if ((& $driveThere) -and -not (Test-KitFolder $src)) { Set-MovedFrom $src $false }
             }
         } else { Set-MovedFrom $src $false }
         Write-EnginesOldPathNote $src $dst
@@ -3256,13 +3474,17 @@ function Remove-EarlierKits([string]$InstallDir, [string]$User, [string[]]$MoveF
     # 4. Earlier install folders move into this one (Program Files\KafkaTTS to Program Files\Koaxia TTS), before
     # anything in it is removed: the voice models, voice engines added by hand, the Python environment and lexicon
     # edits come along.
+    $script:TheirPython = Test-TheirPython $InstallDir   # (asked while the environment that says so is still there)
     Save-InstallElsewhere
-    foreach ($from in @($MoveFrom | Where-Object { $_ })) { [void](Move-EarlierKitFolder -From $from -To $InstallDir) }
+    $MoveFrom = @($MoveFrom | Where-Object { $_ })
+    Save-MoveOrder $MoveFrom
+    foreach ($from in $MoveFrom) { [void](Move-EarlierKitFolder -From $from -To $InstallDir) }
     Set-MovedFrom ([IO.Path]::GetFullPath($InstallDir).TrimEnd('\')) $false   # (an earlier one that is the install folder again)
     # 5. Code in the install folder, once nobody else can change it: things go by their path, and others could put a link
     # to another folder on the way.
     [void](Protect-InstallFolder $InstallDir)
     Remove-KitCode $InstallDir
+    Remove-HalfCopies $InstallDir
     # An install the tasks ran from that nothing else knows of (the ones that moved have been spoken of already)
     # (by where it really is: the tasks may name a link to the install folder)
     $here = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
@@ -3327,7 +3549,7 @@ function Get-BasePythonw([string]$VenvPythonw) {
     if (-not $VenvPythonw) { return $null }
     $cfg = Join-Path (Split-Path (Split-Path $VenvPythonw -Parent) -Parent) 'pyvenv.cfg'
     if (-not (Test-Path -LiteralPath $cfg)) { return $null }
-    foreach ($line in @(Get-Content -LiteralPath $cfg -ErrorAction SilentlyContinue)) {
+    foreach ($line in @(Get-Content -LiteralPath $cfg -Encoding UTF8 -ErrorAction SilentlyContinue)) {
         if ("$line" -match '^\s*home\s*=\s*(.+?)\s*$') {
             $exe = Join-Path $Matches[1] (Split-Path $VenvPythonw -Leaf)
             if (Test-Path -LiteralPath $exe) { return $exe }
