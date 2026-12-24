@@ -53,6 +53,11 @@ key.
 `u32` little-endian byte count, then that many bytes of 16-bit mono at 24 kHz. A count of 0 ends the line.
 
 - Between 2 and 24,000 bytes in a frame, always an even number, never an empty frame before the end.
+- The line comes cleaned, and at her own pace. The worker adds what belongs to its voice: in Rust its own word list
+  (`lexicon.txt` in the voice's folder), then letters spelled out, plain punctuation and one sentence at a time
+  (`textnorm::for_own_voice`). A voice makes the pause after a sentence itself.
+- `rate` is WoW's speed, -10 to 10: 0.4 to 2.5 times the pace at the same pitch (`stretch.rs`). Python and Rust are held
+  to the same text and sound by `server/tests/voice_vectors.json`.
 - **Nothing to say** (no word in the line): only the end frame. The line counts as said.
 - **Failed before the first sound:** close without a frame, also after a 200. The backup voice then says the line.
 - **Failed after the first sound:** close without the end frame. The line stops there. Nobody says it again.

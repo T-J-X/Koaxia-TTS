@@ -57,8 +57,10 @@ def test_a_line_goes_through_the_server_to_the_worker_and_back(run):
     status, voice, seconds, ended = speak(sup.port, "This line is said by the exe itself.")
     assert (status, voice, ended) == (200, "qwen", True) and 2 < seconds < 3
     assert speak(sup.port, "...") == (200, "qwen", 0, True)
-    wait_for(lambda: sup.health()["lines"] == 2, 5, "the worker's own count")  # as of the server's last look
-    assert sup.health()["lines_by_voice"]["qwen"] == 2
+    # WoW's speed setting goes all the way: 28 letters are 2 s at her own pace.
+    assert speak(sup.port, "Hello there this is a line x", 10) == (200, "qwen", 0.8, True)
+    wait_for(lambda: sup.health()["lines"] == 3, 5, "the worker's own count")  # as of the server's last look
+    assert sup.health()["lines_by_voice"]["qwen"] == 3
 
 
 def test_health_has_the_keys_of_the_python_worker(run):

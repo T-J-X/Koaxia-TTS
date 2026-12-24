@@ -311,6 +311,95 @@ pub fn normalize_max(text: &str, lexicon: Option<&Lexicon>, max_chars: usize) ->
     }
 }
 
+// ---- the rules a voice of its own reads best with (`text_rules` in engine.json) ------------------------------------
+
+static INITIALS: LazyLock<Regex> = LazyLock::new(|| re(r"(?<![\w'])([A-Z]{2,6})(?![\w'])"));
+static ROMAN: LazyLock<Regex> = LazyLock::new(|| re(r"^M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$"));
+static ELLIPSIS: LazyLock<Regex> = LazyLock::new(|| re(r"\.{2,}|\x{2026}"));
+static SHOUTED: LazyLock<Regex> = LazyLock::new(|| re(r"[!?]+"));
+static TO_COMMA: LazyLock<Regex> = LazyLock::new(|| re(r"(?<!\d)[:;](?!\d)|;|\s*[\x{2013}\x{2014}]\s*|\s+-{1,2}\s+"));
+static DROPPED: LazyLock<Regex> = LazyLock::new(|| re(r#"["\x{201c}\x{201d}()\[\]{}*]"#));
+static STACKED: LazyLock<Regex> = LazyLock::new(|| re(r"\s*([,.])(?:\s*[,.])+"));
+static SPACE_BEFORE: LazyLock<Regex> = LazyLock::new(|| re(r"\s+([,.])"));
+static NO_SPACE_AFTER: LazyLock<Regex> = LazyLock::new(|| re(r"([,.])(?=[^\s\d,.])"));
+static SENTENCE_END: LazyLock<Regex> = LazyLock::new(|| re(r"(?<=[.!?])\s+(?=\S)"));
+
+/// "LGD" becomes "L G D,": a word of 2 to 6 capitals is spelled, with a comma after it unless a mark follows. Not a
+/// Roman numeral, and not before an apostrophe (`spell_initials`).
+pub fn spell_initials(text: &str) -> String {
+    sub(&INITIALS, text, |c| {
+        let word = group(c, 1);
+        if ROMAN.is_match(word).unwrap_or(false) {
+            return word.to_string();
+        }
+        let after = c.get(1).and_then(|m| text[m.end()..].chars().next());
+        let spelled: Vec<String> = word.chars().map(String::from).collect();
+        let comma = if after.is_some_and(|a| ",.!?;:".contains(a)) {
+            ""
+        } else {
+            ","
+        };
+        spelled.join(" ") + comma
+    })
+}
+
+/// Commas and periods only: `!`, `?` and dots end a sentence with a period; colons, semicolons and dashes become commas,
+/// but not inside a number ("3:30"); quotes and brackets go (`plain_punctuation`).
+pub fn plain_punctuation(text: &str) -> String {
+    let text = sub_str(&ELLIPSIS, text, ".");
+    let text = sub_str(&SHOUTED, &text, ".");
+    let text = sub_str(&TO_COMMA, &text, ", ");
+    let text = sub_str(&DROPPED, &text, "");
+    // Of several marks in a row a period wins.
+    let text = sub(&STACKED, &text, |c| {
+        if group(c, 0).contains('.') { "." } else { "," }.to_string()
+    });
+    let text = sub(&SPACE_BEFORE, &text, |c| group(c, 1).to_string());
+    let text = sub(&NO_SPACE_AFTER, &text, |c| format!("{} ", group(c, 1)));
+    collapse_spaces(&text).trim_matches([' ', ',']).to_string()
+}
+
+/// Every sentence by itself, and one of more than 180 characters in pieces, cut at a comma or a space
+/// (`split_sentences` with `min_chars=0`, "split_at_periods").
+pub fn sentences(text: &str) -> Vec<String> {
+    const MOST: usize = 180;
+    let mut out = Vec::new();
+    let mut rest = text;
+    let mut pieces = Vec::new();
+    while let Ok(Some(gap)) = SENTENCE_END.find(rest) {
+        pieces.push(&rest[..gap.start()]);
+        rest = &rest[gap.end()..];
+    }
+    pieces.push(rest);
+    for piece in pieces {
+        let mut piece: Vec<char> = py_strip(piece).chars().collect();
+        while piece.len() > MOST {
+            let start = &piece[..MOST];
+            let cut = start
+                .windows(2)
+                .rposition(|w| matches!(w, [',' | ';', ' ']))
+                .filter(|&at| at >= MOST / 3)
+                .or_else(|| start.iter().rposition(|&c| c == ' '))
+                .filter(|&at| at > 0)
+                .unwrap_or(MOST);
+            let after = piece.split_off((cut + 1).min(piece.len()));
+            out.push(py_strip(&String::from_iter(piece)).to_string());
+            piece = py_strip(&String::from_iter(after)).chars().collect();
+        }
+        if !piece.is_empty() {
+            out.push(piece.into_iter().collect());
+        }
+    }
+    out
+}
+
+/// A cleaned line as the voice gets it, sentence by sentence: its own word list first, then the rules above, for this
+/// voice only (`Service.speak` in httpd.py).
+pub fn for_own_voice(line: &str, words: &Lexicon) -> Vec<String> {
+    let line = collapse_spaces(&words.apply(line));
+    sentences(&plain_punctuation(&spell_initials(py_strip(&line))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -443,6 +532,20 @@ mod tests {
         for case in cases {
             let (text, said) = (case[0].as_str().unwrap(), case[1].as_str().unwrap());
             assert_eq!(normalize(text, Some(&lexicon)), said, "{text:?}");
+        }
+    }
+
+    /// What textnorm.py makes of the same lines (test_textnorm.py checks the file against it).
+    #[test]
+    fn a_voice_of_its_own_gets_the_sentences_that_python_makes() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../server/tests/voice_vectors.json");
+        let data: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let words = Lexicon::parse(data["words"].as_str().unwrap());
+        let cases = data["sentences"].as_array().unwrap();
+        assert!(cases.len() >= 20);
+        for case in cases {
+            let line = case[0].as_str().unwrap();
+            assert_eq!(serde_json::json!(for_own_voice(line, &words)), case[1], "{line:?}");
         }
     }
 

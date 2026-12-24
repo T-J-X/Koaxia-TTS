@@ -467,11 +467,13 @@ fn a_load_that_hangs_ends_the_process() {
 
 #[test]
 fn a_voice_that_does_not_stop_ends_the_process() {
+    let (tx, begun) = mpsc::channel();
     let w = serve_in(
         None,
         "watch=0.02,unwanted_limit=0.1",
         "",
-        scripted(|text, _, sound| {
+        scripted(move |text, _, sound| {
+            tx.send(()).unwrap();
             // A driver that does not answer: it never comes to its next token.
             let stuck = if text == "stuck" { 30_000 } else { 400 };
             sound(&[0.5; 240]);
@@ -483,9 +485,10 @@ fn a_voice_that_does_not_stop_ends_the_process() {
     .ready();
     // As long as somebody listens a line may take its time.
     assert!(w.speak("slow").1);
+    begun.recv().unwrap();
     assert!(w.left.try_recv().is_err());
-    let mut stuck = w.send("POST", "/speak", "", r#"{"text": "stuck"}"#);
-    stuck.read_exact(&mut [0; 12]).unwrap();
+    let stuck = w.send("POST", "/speak", "", r#"{"text": "stuck"}"#);
+    begun.recv().unwrap();
     drop(stuck);
     assert_eq!(w.left.recv_timeout(Duration::from_secs(10)), Ok(FRESH));
 }
@@ -556,4 +559,50 @@ fn only_a_voice_on_a_card_rests_unless_somebody_chose() {
         ("0.0".into(), "3.0".into())
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_voice_gets_sentences_with_its_own_words_and_stops_between_them() {
+    let dir = folder("words");
+    std::fs::write(dir.join("lexicon.txt"), "breakroom = break room\n").unwrap();
+    let (tx, asked) = mpsc::channel();
+    let voice = scripted(move |text, _, sound| {
+        tx.send(text.to_string()).unwrap();
+        sound(&[0.5; 240]);
+        match text {
+            "long." => std::thread::sleep(Duration::from_millis(500)), // and does not look whether it is wanted
+            "bad." => return Err(SayError::Failed("no".into())),
+            _ => {}
+        }
+        Ok(())
+    });
+    let w = serve(&format!("--checkpoint {}", dir.display()), voice, None).ready();
+    let (samples, ended) = w.speak("LGD: meet in the breakroom! At 3:30.");
+    assert_eq!((samples.len(), ended), (480, true));
+    assert_eq!(
+        asked.try_iter().collect::<Vec<_>>(),
+        ["L G D, meet in the break room.", "At 3:30."]
+    );
+    // A sentence that fails ends the line, and so does nobody listening.
+    assert_eq!(w.speak("bad. never.").0.len(), 240);
+    let long = w.send("POST", "/speak", "", r#"{"text": "long. never."}"#);
+    assert_eq!(
+        (asked.recv().unwrap(), asked.recv().unwrap()),
+        ("bad.".into(), "long.".into())
+    );
+    drop(long);
+    assert!(w.speak("Next.").1);
+    assert_eq!(asked.recv().unwrap(), "Next.");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wows_speed_changes_the_pace() {
+    let w = serve("--stub-speed 100", Box::new(hum), None).ready();
+    for (rate, samples) in [(0, 48_000), (10, 19_200), (-10, 120_000), (99, 19_200)] {
+        let line = format!(r#"{{"text": "Hello there this is a line x", "rate": {rate}}}"#); // 28 letters: 2 s
+        let (status, body) = w.ask("POST", "/speak", "", &line);
+        let (said, ended) = unframe(&body);
+        assert_eq!((status, said.len(), ended), (200, samples, true), "{rate}");
+    }
 }
