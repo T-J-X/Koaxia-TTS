@@ -575,13 +575,11 @@ fn folder_facts(full: &str) -> FolderFacts {
     };
     if exists {
         f.kit_marks = kit_folder(p);
-        // (its server goes first when it is being locked, too: that one has not been left yet)
-        f.left = moved_from().iter().any(|d| folder::same_dir(d, full))
-            && !p.join(r"server\kafka_server.py").is_file()
-            && !lock_unfinished(full);
+        f.left = kit_has_left(p);
         if f.left {
             f.not_kept = ours::others_inside(p);
             f.not_kept.retain(|name| !name.eq_ignore_ascii_case(ours::SET_ASIDE));
+            f.not_kept.extend(theirs(p).venv.then(|| "venv".into()));
         } else if !f.kit_marks {
             f.not_kept = ours::not_kept(p);
         }
@@ -609,6 +607,16 @@ pub fn install_folder_problem(full: &str) -> Option<String> {
     folder::install_folder_problem(full, &facts)
 }
 
+/// Whether the kit has left a folder that is still remembered (`MovedFrom`), but for a file that was in use and what marks it: its
+/// server is gone. (That goes first when a folder is being locked, too: the kit has not left that one yet.)
+fn kit_has_left(p: &Path) -> bool {
+    let full = p.display().to_string();
+    kit_folder(p)
+        && !p.join(r"server\kafka_server.py").is_file()
+        && moved_from().iter().any(|d| folder::same_dir(d, &full))
+        && !lock_unfinished(&full)
+}
+
 /// What an install needs on its disk, and what comes free there before it does.
 pub struct Room {
     pub needs_gb: u64,
@@ -617,15 +625,21 @@ pub struct Room {
 }
 
 /// `Get-RoomFor`: the room for an install into `install_dir`. What is in there, or in an `earlier` folder on the same disk that
-/// moves there, needs none: the voice models, and for a fast update the Python environment, which it keeps.
+/// moves there, needs none: the voice models, and for a fast update the Python environment, which it keeps. One on another disk is
+/// copied, and may come first, unless `install_dir` has its own.
 pub fn room_for(install_dir: &str, earlier: &[String], fast: bool) -> Room {
-    let comes = |d: &&String| moves_by_name(d, install_dir);
-    let folders = || std::iter::once(install_dir).chain(earlier.iter().filter(comes).map(String::as_str));
-    let has = |rel: &str| folders().any(|d| ours::under(Path::new(d), rel).exists());
+    let (near, far): (Vec<&Path>, Vec<&Path>) = std::iter::once(install_dir)
+        .chain(earlier.iter().map(String::as_str))
+        .map(Path::new)
+        .partition(|d| same_drive(d, Path::new(install_dir)));
+    let copied = far.iter().any(|d| d.join("models").exists() || d.join("venv").exists());
+    let keeps_all = |folders: &[&Path]| {
+        folders.iter().any(|d| whole_environment(d)) && folders.iter().any(|d| kit_weights(d).exists())
+    };
     let halves = ours::half_copies(Path::new(install_dir), &sys::is_link);
-    let model = || folders().any(|d| kit_weights(Path::new(d)).exists());
+    let fast = fast && (keeps_all(&near[..1]) || (!copied && keeps_all(&near)));
     Room {
-        needs_gb: rules::install_needs_gb(has("models"), fast && has(r"venv\.kafka-ok") && model()),
+        needs_gb: rules::install_needs_gb(near.iter().any(|d| d.join("models").exists()), fast),
         comes_free: halves.iter().map(|half| size(half)).sum(),
     }
 }
@@ -927,7 +941,11 @@ pub fn theirs(install_dir: &Path) -> Theirs {
     let named = registered_dir().into_iter().flat_map(|d| [past_the_link(d.clone()), d]);
     let version = install_dir.join("kit-version.txt");
     let begun = || crate::version::said_in(&version).is_some_and(|kit| kit.stopped.is_some());
-    let kit = if named.into_iter().any(|d| folder::same_dir(&d, &full)) || begun() {
+    let kit = if named.into_iter().any(|d| folder::same_dir(&d, &full)) {
+        Kit::Installed
+    } else if kit_has_left(install_dir) {
+        Kit::Left
+    } else if begun() {
         Kit::Installed
     } else if kit_folder(install_dir) {
         Kit::There
@@ -1141,7 +1159,7 @@ pub fn code_is_kept(full: &str) -> bool {
 
 /// `Remove-KitCode`: the code of earlier kits in the install folder, each only when all of the kit's marks are in it: `install\`,
 /// `server\` (only what a kit put there, by name: lexicon edits stay, the engines added by hand, not looked into, and any
-/// other file, such as a copy of the lexicon), a `venv\` of the kit's that is not kept
+/// other file, such as a copy of the lexicon), a `venv\` of the kit's that is not kept (another program's is set aside)
 /// (`kept_venv`), `start-server.cmd`, and the app's exe under its earlier names (no second copy after the rename; the
 /// only one keeps today's name, so a stop before the kit's exe is in leaves an app). `python\` only with its `venv\`, when
 /// this install brings another (`python_comes`). Never `models\`, `piper\`, `refs\`, but for half copies in here (`Remove-HalfCopies`).
@@ -1165,7 +1183,7 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)], python_comes: b
         set_aside(&planted, p, why)?;
     }
     set_files_aside(p)?;
-    let theirs = theirs(p);
+    make_room(p, theirs(p))?;
     for (dir, marks) in [
         ("install", &["install.ps1", "common.ps1"][..]),
         ("venv", &[][..]),
@@ -1180,7 +1198,7 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)], python_comes: b
             continue;
         }
         let marked = marks.iter().all(|m| path.join(m).is_file());
-        if !marked || (dir == "venv" && theirs.venv) {
+        if !marked {
             // (a server\ without it holds only what stays: a lock, or a run that stopped, has cleared it already)
             if dir != "server" {
                 console::warn(&format!("leaving {}: it does not look like the kit's", path.display()));
@@ -1535,7 +1553,7 @@ fn move_earlier(src: &str, dst: &str) -> io::Result<bool> {
         };
         name.eq_ignore_ascii_case(ours::SET_ASIDE) || installs.iter().any(way)
     };
-    let kits = folder::kits_name(src) || ours::others_inside(sp).iter().all(kits_own);
+    let kits = !theirs.venv && (folder::kits_name(src) || ours::others_inside(sp).iter().all(kits_own));
     // (a folder that is held cannot be renamed: only where nobody else could take its place meanwhile)
     let stays_itself = trusted && sys::open_parent(src).is_none();
     // (another install in it is looked for by its path: it does not go along unseen)

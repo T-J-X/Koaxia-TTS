@@ -154,12 +154,13 @@ another program's:
   (`run::own_model_in_the_way`). A `pyvenv.cfg` right in the folder goes there too: the Python in there would follow it
   to another one. So does a file by the name of one of the kit's folders (`models`, say).
 - **Whose Python and environment.** Another program may have a `python\` and a `venv\` of its own in a folder it shares with a
-  kit, or with what a kit left there. An environment is the kit's by its mark (`.kafka-ok`), and what is left of one is too
-  (it has no `pyvenv.cfg` any more, as those of conda and of an old virtualenv, but these have a Python in them). So
-  is one that is not finished, but beside other things only when it was made from the `python\` there, where the kit is
-  installed. That `python\` is the kit's when the kit's environment was made from it (`ours::theirs`). It is asked once, before
-  anything moves or goes and before HKLM or `kit-version.txt` says that the kit is installed there (`steps::theirs`). What is
-  not the kit's stays in an earlier folder and is named, and is set aside where the kit's own goes (`steps::make_room`).
+  kit, or with what a kit left there. An environment is the kit's by its mark (`.kafka-ok`), and what is left of one is too: it
+  has no `pyvenv.cfg` any more, as those of conda and of an old virtualenv, but these have a Python in them. One that is not
+  finished is the kit's where nothing else is in the folder, or where the kit is installed and it was made from the `python\`
+  there; once the kit has left the folder, only when both are true. That `python\` is the kit's when the kit's environment was
+  made from it (`ours::theirs`). It is asked once, before anything moves or goes and before HKLM or `kit-version.txt` says that
+  the kit is installed there (`steps::theirs`). What is not the kit's stays in an earlier folder and is named, and is set aside
+  where the kit's own goes (`steps::make_room`).
 - **The old kit's code** goes by name. Other files in `server\`, such as a copy of the lexicon, stay
   (`steps::remove_kit_code`). An environment that is not kept goes after its `python\`, whose owner it names. Half copies of a
   move to here that nothing went on with, up to all the voice models, go too (`ours::half_copies`).
