@@ -42,6 +42,21 @@ fn main() {
             .collect();
         std::process::exit(kafka_app_core::server::run::main(rest));
     }
+    // `--voice-worker ...`: the process that speaks for the server, so far only in a test build and with a voice that
+    // hums. Before anything starts a thread.
+    #[cfg(feature = "test-hooks")]
+    {
+        use kafka_app_core::{launch::VOICE_WORKER_ARG, server::voice_worker};
+        let args: Vec<String> = std::env::args_os()
+            .skip(1)
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        if let Some((first, rest)) = args.split_first()
+            && first == VOICE_WORKER_ARG
+        {
+            std::process::exit(voice_worker::main(rest, Box::new(voice_worker::hum)));
+        }
+    }
     // `--speak ...`: speak one line through SAPI and exit (the Voice tab's test lines). First, so that a
     // speak process never shows a window or takes the single instance.
     commands::voice::speak_mode();

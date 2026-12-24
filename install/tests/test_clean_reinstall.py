@@ -105,7 +105,9 @@ def test_what_is_kept():
     assert "HKCU" not in CLEAN and "$SettingsKey" not in CLEAN
     # a whole venv stays (a fast update reuses it; its processes were ended by command line); a half-made one goes
     kept = function(COMMON, "Test-KeptVenv")
-    assert "'.kafka-ok'" in kept and "Get-VenvHome $Venv" in kept and "'Scripts\\python.exe'" in kept
+    whole = function(COMMON, "Test-WholeVenv")
+    assert "if (-not (Test-WholeVenv $Venv)) { return $false }" in kept and "Get-VenvHome $Venv" in whole
+    assert "'.kafka-ok', 'Scripts\\python.exe', 'Scripts\\pythonw.exe'" in whole
     # read from its files: nothing of it runs before the folder is known to be administrators' (test_elevated_runs.py)
     assert "$have = Get-VenvPackages $Venv" in kept and "$have[$name] -ne $VenvPins[$name]" in kept
 
@@ -217,7 +219,7 @@ def test_webview2_is_checked_and_its_setup_offered():
 
 def test_uninstall_removes_the_exe_its_shortcut_and_its_task():
     assert "Remove-KitTasks" in UNINSTALL and "Remove-KitShortcuts" in UNINSTALL
-    assert "foreach ($name in @($AppExeName) + $LegacyAppExeNames)" in UNINSTALL and "Join-Path $installDir $name" in UNINSTALL
+    assert "foreach ($name in @($AppExeName) + $LegacyAppExeNames)" in UNINSTALL and '"$installDir\\$name"' in UNINSTALL
     # before -KeepFiles decides about the rest of the folder
     assert UNINSTALL.index("$AppExeName") < UNINSTALL.index("if (-not $KeepFiles")
 
@@ -284,8 +286,8 @@ def test_the_elevated_installer_treats_what_a_user_can_write_as_data():
     assert earlier.index("[void](Protect-InstallFolder $InstallDir)") < earlier.index("Remove-KitCode $InstallDir")
     protect = function(COMMON, "Protect-InstallFolder")
     # icacls /T follows a junction: none may be in the tree when it runs (refused before, removed if made since)
-    assert protect.index("Remove-KitTree $code") < protect.index("Get-LinksInside $full") < protect.index("/setowner")
-    assert "(Join-Path $full 'venv'), $(if (-not $theirPython) { $python })" in protect
+    assert protect.index("Remove-KitTree (Join-Path $full $code)") < protect.index("Get-LinksInside $full") < protect.index("/setowner")
+    assert "foreach ($code in 'venv', 'python') { if ($theirs -notcontains $code -and" in protect
     # nothing is moved to another place in there either, while a link may be in the way
     assert protect.index("if ($late.Count) { throw") < protect.index("Move-Aside")
     assert "Get-LinksInside $full @('venv', 'python')" in function(COMMON, "Get-InstallFolderProblem")
