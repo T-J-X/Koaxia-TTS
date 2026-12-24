@@ -238,15 +238,16 @@ same lines with it and with the public voice, and measures how fast each way to 
    the half precision model is over its limit, the voice is made again without it.
 4. **Listen.** Both voices say the six lines on the processor, into "Koaxia voices\Listen".
 5. **Measure** (`tools/sovits_speed_test.ps1`): about 9 minutes alone, then twice 5 while the game runs, with the own
-   voice. The report is on the clipboard at the end, and in `report.txt` in the pack's folder. It names the card, its
+   voice. The report is on the clipboard at the end, and in "Koaxia voices\Measured". It names the card, its
    driver and the Windows version, and nothing else about the PC; of the voices it says "public voice" and "own voice".
-   What was said for it is in "Koaxia voices\Measured".
+   What was said for it is beside it. When Koaxia TTS came on while it measured, the report says so.
 
 The same line pasted again comes back to a menu: another epoch, other clips, the same voice again, or the measurement.
 The choices are in "Koaxia voices", so a newer pack makes the same voice again with one key, beside the old one.
 
 `--verify` says its line after the kit's clip, whatever clip the voice is made of (`--verify-with`): the weights are what
-it is to judge. With the words of the kit's clip and the tokens of another, the GPT rambled, and good weights came out
+it is to judge. The logits are compared along PyTorch's own line, so that two tokens as good as equal do not send one of
+them another way and refuse a good voice. With the words of the kit's clip and the tokens of another, the GPT rambled, and good weights came out
 at up to 0.086 for int8, over the limit of 0.05. Now they are at 0.031 with the kit's clip and with another.
 
 Every program and library in the pack is checked for the libraries it asks for: each has to be in the pack or belong to

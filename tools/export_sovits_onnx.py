@@ -44,8 +44,8 @@ more): hubert.onnx (wav16k (1, T) -> ssl (1, 768, F)), vq_encode.onnx (ssl -> co
 
 --int8 also writes t2s_int8.onnx (dynamic int8 weights in the GPT), for processors.
 
---verify runs every graph written against PyTorch and holds each error to a limit: greedy tokens must be the same. It says
-one line after the kit's clip, whatever clip the voice is made of, so that only the weights differ from one voice to the
+--verify runs every graph written against PyTorch and holds each error to a limit: at every token of the line that
+PyTorch says with top_k 1, the logits must be the same but for rounding. It says one line after the kit's clip, whatever clip the voice is made of, so that only the weights differ from one voice to the
 next. The two graphs say all six lines, and the step graph may have no free shape and nothing that changes from token to
 token among the parameters DirectML builds its program with. One over its limit ends the export with exit code 1 and no
 sovits-onnx.json, without which the engine does not load the folder.
@@ -99,6 +99,8 @@ KIT_CLIP, KIT_WORDS = ROOT / "refs" / "kafka_ref_short.wav", ROOT / "refs" / "ka
 ROOMS = (512, 1024, 2048)
 # The most tokens the checks make of a line. Ten seconds: a voice that never ends one greedily is not their business.
 LONGEST = 250
+# Of a clip for the timbre, as in the Rust engine: the speaker model wants 13 GB for five minutes. In seconds.
+LONGEST_CLIP = 60
 # The phonemes are padded to a multiple of this in the two graphs' check.
 PADDED = 64
 # The lines of `tools/sovits_reference.py` as ARPAbet, the first of them (`LINE_TEXT`) the one most checks say, and the
@@ -271,17 +273,21 @@ def export(nets: Networks, name: str, clip: dict, out: Path) -> None:
 def quantize(out: Path, seven_bits: bool = False) -> None:
     """Eight bits is what the engine speaks with. Its sums can overflow on a processor without VNNI, which seven avoid;
     the public weights stay clear of that (3 % off with and without VNNI) and lose more to the missing bit (5 %)."""
+    import onnx
     from onnxruntime.quantization import QuantType, quantize_dynamic
 
-    dst, back = out / "t2s_int8.onnx", Path.cwd()
-    # By their names alone: on Windows onnx writes one file on the way through an interface that knows no other letters
-    # than the ones of the PC's language.
-    os.chdir(out)
+    def infer_shapes_path(model: str, to: str) -> None:
+        onnx.save(infer_shapes(onnx.load(model)), to)
+
+    dst, infer_shapes, theirs = out / "t2s_int8.onnx", onnx.shape_inference.infer_shapes, onnx.shape_inference.infer_shapes_path
+    # onnx's own function writes its file, on Windows, through an interface that knows no other letters than the ones of
+    # the PC's language. Neither the voice's folder nor the temporary one may depend on that.
+    onnx.shape_inference.infer_shapes_path = infer_shapes_path
     try:
-        quantize_dynamic("t2s.onnx", dst.name, weight_type=QuantType.QInt8, op_types_to_quantize=["MatMul"],
+        quantize_dynamic(str(out / "t2s.onnx"), str(dst), weight_type=QuantType.QInt8, op_types_to_quantize=["MatMul"],
                          reduce_range=seven_bits)
     finally:
-        os.chdir(back)
+        onnx.shape_inference.infer_shapes_path = theirs
     print(f"{dst.name}: {dst.stat().st_size / 1e6:.0f} MB")
 
 
@@ -296,6 +302,8 @@ def read_clip(path: Path, rate: int, n_fft: int, hop: int) -> dict:
     import soundfile as sf
     import torchaudio
 
+    if (seconds := sf.info(str(path)).duration) > LONGEST_CLIP:
+        raise SystemExit(f"a clip is {seconds:.0f} s long: the main one may have 10 s, any other {LONGEST_CLIP} s")
     audio, sr = sf.read(str(path), dtype="float32", always_2d=True)
     mono = torch.from_numpy(audio.mean(axis=1).copy()).unsqueeze(0)
     wav16k = resampy.resample(mono[0].numpy(), sr, 16000, filter="kaiser_best").astype(np.float32) if sr != 16000 \
@@ -477,6 +485,23 @@ def greedy(call, prompt: list[int], phones: list[int], eos: int, longest: int) -
     return tokens[n + 1:], first
 
 
+class Kept:
+    """A GPT that keeps what it was asked and what it said."""
+
+    def __init__(self, call):
+        self.call, self.calls = call, []
+
+    def __call__(self, *asked):
+        self.calls.append((asked, self.call(*asked)))
+        return self.calls[-1][1]
+
+
+def led(calls: list, theirs) -> float:
+    """Another GPT asked the same: the largest difference in its logits. The tokens are the first one's, so where two are
+    as good as equal, a last digit does not send the rest of the line another way."""
+    return max(apart(theirs(*asked), said) for asked, said in calls)
+
+
 def side_by_side(ours, theirs, prompt: list[int], phones: list[int], eos: int, line: list[int]) -> tuple[float, float]:
     """Two GPTs led along the same line: the share of its steps they would pick another token at, and the second's
     logits' RMS distance from the first's, over the first's RMS."""
@@ -609,10 +634,9 @@ def verify(nets: Networks, names: list[str], clip: dict | None, voice: dict, sym
 
     transcript, line = spoken(symbols)
     said = (voice["prompt"], transcript + line, nets.gpt.eos, LONGEST)
-    want, first = greedy(TorchT2s(nets.gpt), *said)
-    got, first_onnx = greedy(OnnxT2s(session("t2s"), nets.gpt), *said)
-    report.check("the first call's logits", apart(first, first_onnx), 1e-2)
-    report.check(f"greedy tokens that differ, of {len(want)}", differing(want, got), 0)
+    kept = Kept(TorchT2s(nets.gpt))
+    want, _ = greedy(kept, *said)
+    report.check(f"the logits of a line's {len(kept.calls)} calls", led(kept.calls, OnnxT2s(session("t2s"), nets.gpt)), 1e-2)
     for name in (n for n in names if n.startswith("t2s_step")):
         import onnx
 
@@ -623,15 +647,13 @@ def verify(nets: Networks, names: list[str], clip: dict | None, voice: dict, sym
             report.check(f"{name} with {room} places: what DirectML would build again for", len(found), 0)
     if "t2s_step" in names:
         graphs = TwoGraphs(session("t2s_start"), session("t2s_step"), len(nets.gpt.layers), ROOMS[1])
-        ids, apart_, other, made = {s: i for i, s in enumerate(symbols)}, 0.0, 0, 0
+        ids, apart_, made = {s: i for i, s in enumerate(symbols)}, 0.0, 0
         for text in LINES:
             other_line = (voice["prompt"], transcript + [ids[p] for p in text.split()], nets.gpt.eos, LONGEST)
-            theirs, logits = greedy(TorchT2s(nets.gpt), *other_line)
-            ours, logits_onnx = greedy(graphs, *other_line)
-            apart_, other = max(apart_, apart(logits, logits_onnx)), other + differing(theirs, ours)
-            made += len(theirs)
-        report.check("the start graph's logits", apart_, 1e-2)
-        report.check(f"the two graphs' greedy tokens that differ, of {made} in {len(LINES)} lines", other, 0)
+            kept = Kept(TorchT2s(nets.gpt))
+            greedy(kept, *other_line)
+            apart_, made = max(apart_, led(kept.calls, graphs)), made + len(kept.calls)
+        report.check(f"the two graphs' logits in {made} calls for {len(LINES)} lines", apart_, 1e-2)
     if "t2s_step_fp16" in names:
         halves = TwoGraphs(session("t2s_start_fp16"), session("t2s_step_fp16"), len(nets.gpt.layers), ROOMS[1])
         share, drift = side_by_side(TorchT2s(nets.gpt), halves, *said[:3], want)
@@ -787,7 +809,10 @@ def main(argv: list[str] | None = None) -> int:
     text = args.gpt_sovits / "GPT_SoVITS" / "text"
     symbols = read_symbols((text / "symbols2.py").read_text(encoding="utf-8"))
     known = nets.sovits.enc_p.text_embedding.num_embeddings
-    if len(symbols) != known or nets.gpt.phoneme_vocab < known:
+    if (theirs := nets.gpt.phoneme_vocab) < known:
+        raise SystemExit(f"the GPT's file, {args.gpt}: not the weights of v2 Pro but of an older version, probably v1: it "
+                         f"knows {theirs} sounds, not {known}")
+    if len(symbols) != known:
         raise SystemExit(f"the symbol table has {len(symbols)} entries; the weights were trained on {known}")
 
     clips = [read_clip(p, data["sampling_rate"], data["filter_length"], data["hop_length"])

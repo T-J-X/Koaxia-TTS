@@ -208,7 +208,7 @@ def test_graphs_of_other_weights_fail(nets, exported):
     torch.manual_seed(8)
     other = tool.Networks(arch.Gpt(GPT).eval(), arch.Sovits(SOVITS, len(SYMBOLS)).eval())
     failed = " ".join(tool.verify(other, GRAPHS, None, voice(), SYMBOLS, exported).failed)
-    for what in ("the first call's logits", "greedy tokens", "the start graph's logits", "the two graphs' greedy tokens",
+    for what in ("the logits of a line's", "the two graphs' logits",
                  "half precision: its logits", "half precision: audio", "int8", "audio at speed 1", "audio at speed 0.95"):
         assert what in failed, failed
 
@@ -301,6 +301,33 @@ def test_a_number_that_is_not_one_fails():
     assert report.failed == ["nan", "over"]
     assert tool.apart([1.0, 2.0], [1.0]) == float("inf")
     assert tool.differing([1, 2, 3], [1, 5]) == 2
+
+
+def test_a_near_tie_does_not_refuse_good_weights_and_a_real_difference_does():
+    """Two tokens as good as equal: rounding alone sends one GPT another way than the other."""
+    def gpt(shift: float):
+        def call(phones, tokens, start):
+            logits = np.zeros(1025)
+            logits[[7, 9]] = 3.0, 3.0 + shift
+            if start > 14:
+                logits[1024] = 9.0
+            return logits
+        return call
+
+    kept = tool.Kept(gpt(1e-6))
+    line, _ = tool.greedy(kept, [1, 2], [3], 1024, 50)
+    other, _ = tool.greedy(gpt(-1e-6), [1, 2], [3], 1024, 50)
+    assert line != other and len(kept.calls) == len(line) + 1
+    assert tool.led(kept.calls, gpt(-1e-6)) < 1e-5 and tool.led(kept.calls, gpt(0.5)) > 0.4
+
+
+def test_a_long_clip_is_refused_before_it_is_read(tmp_path):
+    sf = pytest.importorskip("soundfile")
+    for package in ("torchaudio", "resampy"):
+        pytest.importorskip(package)
+    sf.write(tmp_path / "long.wav", np.zeros(61 * 8000, np.float32), 8000)
+    with pytest.raises(SystemExit, match="61 s long"):
+        tool.read_clip(tmp_path / "long.wav", 32000, 2048, 640)
 
 
 # --- the command ---------------------------------------------------------------------------------------------------
