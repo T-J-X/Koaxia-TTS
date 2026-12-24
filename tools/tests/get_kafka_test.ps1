@@ -33,6 +33,7 @@ function New-Kit([string]$Version) {
     New-Item -ItemType Directory -Force -Path (Join-Path $top 'install') | Out-Null
     Set-Content -LiteralPath (Join-Path $top 'install\install.ps1') -Value @'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
+if (Test-Path -LiteralPath (Join-Path $root 'fake-stop.txt')) { throw 'stopped by the test' }
 Set-Content -LiteralPath (Join-Path $root 'fake-installed.txt') -Value (Split-Path (Split-Path $PSScriptRoot) -Leaf)
 Set-Content -LiteralPath (Join-Path $root 'fake-ps.txt') -Value $PSVersionTable.PSVersion.Major
 Set-Content -LiteralPath (Join-Path $root 'fake-wow.txt') -Value ([bool](Get-Process -Name Wow -ErrorAction SilentlyContinue))
@@ -138,7 +139,12 @@ try {
     Check 'a kit folder with something else in it: left, and said (exit 1)' ($code -eq 1 -and $out -match 'mine\.txt' -and (Test-Path (Join-Path $root 'kit\mine.txt')) -and (Test-Path (Join-Path $root 'kit\KafkaTTS_vT2'))) "exit $code`n$out"
     Remove-Item -LiteralPath (Join-Path $root 'kit\mine.txt')
 
-    # 5. A pinned version.
+    # 5. A pinned version. Its installer stops the first time.
+    Set-Content -LiteralPath (Join-Path $root 'fake-stop.txt') -Value 'stop'
+    $code, $out = Invoke-Get @{ KAFKA_KIT_VERSION = 'vT1'; KAFKA_KIT_PAUSE = '1' }
+    Check 'the installer stops, started by Download update in the app: the line to paste, on a line of its own (exit 1)' ($code -eq 1 -and $out -match 'The installer stopped' -and
+        $out -match '(?m)^ +irm https://raw\.githubusercontent\.com/T-J-X/True-Kafka-TTS/main/get-kafka\.ps1 \| iex\r?$') "exit $code`n$out"
+    Remove-Item -LiteralPath (Join-Path $root 'fake-stop.txt')
     $code, $out = Invoke-Get @{ KAFKA_KIT_VERSION = 'vT1' }
     Check 'a pinned version is installed' ($code -eq 0 -and (Get-Content (Join-Path $root 'fake-installed.txt')) -eq 'KafkaTTS_vT1') "exit $code`n$out"
     $code, $out = Invoke-Get @{ KAFKA_KIT_VERSION = 'v999' }

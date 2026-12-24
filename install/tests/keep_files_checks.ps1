@@ -114,6 +114,12 @@ try {
     foreach ($rel in 'server\kafka_server.py', 'server\kafkatts', 'server\lexicon - Copy.txt') { Remove-Item -LiteralPath (Join-Path $kept $rel) -Recurse -Force }
     $why = Get-InstallFolderProblem $kept
     Check 'a folder with only what an install keeps (models, voices, clips, the lexicon, voice engines) is fine' ($why -eq '' -and -not (Test-KitFolder $kept)) "[$why]"
+    # (an uninstall while the kit's Python was in use left that, with the player's models)
+    foreach ($rel in 'venv\Scripts\python.exe', 'python\python.exe', 'python\python312.dll') { Write-Stub (Join-Path $kept $rel) 'was in use' }
+    $why = Get-InstallFolderProblem $kept
+    Write-Stub (Join-Path $kept 'venv\pyvenv.cfg') "home = $kept\python`r`n"
+    $theirs = Get-InstallFolderProblem $kept
+    Check "so is one with what is left of the kit's environment and its Python, but not one with an environment that is no kit's" ($why -eq '' -and $theirs -like 'has other things in it (*' -and $theirs -match 'python' -and $theirs -match 'venv') "[$why] [$theirs]"
     $other = Join-Path $pf 'Other voices'
     Write-Stub (Join-Path $other 'models\checkpoints\big.safetensors') 'of another program'
     $why = Get-InstallFolderProblem $other
@@ -169,8 +175,8 @@ try {
     [IO.File]::WriteAllBytes($weights, $bytes)
     $KitContent[$model] = @("$($bytes.Length) $((Get-FileHash -LiteralPath $weights -Algorithm SHA256).Hash)")
     & $whose "the kit's weights" $true
-    foreach ($rel in 'speech_tokenizer\model.safetensors', '.cache\huggingface\download\x.bin', 'README.md') { Write-Stub (Join-Path $alone "$model\$rel") 'of the model' }
-    & $whose "the kit's weights and all that comes with them" $true
+    foreach ($rel in 'speech_tokenizer\model.safetensors', '.cache\huggingface\download\x.bin', 'README.md', 'model.safetensors.new') { Write-Stub (Join-Path $alone "$model\$rel") 'of the model' }
+    & $whose "the kit's weights and all that comes with them (and half a copy that the app's own installer left)" $true
     foreach ($rel in 'my-lora.safetensors', 'last.ckpt', 'checkpoint-500\model.safetensors', 'my run\checkpoint-500\model.safetensors', 'model.safetensors.bak', 'model.safetensors_old', 'my run.zip') {
         $theirs = Join-Path $alone "$model\$rel"
         Write-Stub $theirs $(if ($rel -like '*.zip') { 'a fine-tune of mine' * 1MB } else { 'a fine-tune of mine' })
@@ -690,6 +696,50 @@ try {
     $still = Get-InstallFolderProblem $earlier
     Check "a folder that the kit has left may be chosen again when it is the kit's alone, and not with a game in it" ($own -eq '' -and $why -like 'has other things in it (Game.exe)*' -and $still -eq '') "[$own] [$why] [$still]"
     Remove-KitTree $earlier
+    # The same folder while it is being locked: its program has gone by then too, and nothing has moved yet
+    foreach ($rel in 'kit-version.txt', 'My notes.txt', 'models\My--Voice\model.safetensors') { Write-Stub (Join-Path $earlier $rel) 'mine' }
+    $why = Get-InstallFolderProblem $earlier
+    Set-ItemProperty -LiteralPath $SettingsKey -Name (Get-LockingName $earlier) -Value 1
+    $locking = Get-InstallFolderProblem $earlier
+    Clear-LockUnfinished $earlier
+    Check 'one whose lock was cut off is locked again, whatever the player has in it' ($why -like 'has other things in it (My notes.txt)*' -and $locking -eq '') "[$why] [$locking]"
+    Remove-KitTree $earlier
+    # Another program has made an environment there since, and nothing else
+    $theirs = 'venv\Scripts\python.exe', 'venv\Lib\site-packages\flask\app.py'
+    foreach ($rel in $theirs) { Write-Stub (Join-Path $earlier $rel) 'of another program' }
+    Write-Stub (Join-Path $earlier 'venv\pyvenv.cfg') "home = $env:SystemDrive\Python312`r`n"
+    foreach ($rel in 'kit-version.txt', 'tutorial.html') { Write-Stub (Join-Path $earlier $rel) 'was in use' }
+    New-Kit $new
+    $why = Get-InstallFolderProblem $earlier
+    Check "nor with another program's environment in it" ($why -like 'has other things in it (venv)*') "[$why]"
+    Invoke-Move $earlier $new
+    Check 'and what the next install takes away there is only the kit''s' ((@(Get-Contents $earlier) -join '|') -eq 'venv' -and @($theirs | Where-Object { (Get-Text (Join-Path $earlier $_)) -ne 'of another program' }).Count -eq 0 -and
+        "$said`n" -match "What no kit put there stays:\n    venv\n" -and @(Get-MovedFrom).Count -eq 0 -and (Test-WholeVenv (Join-Path $new 'venv'))) $said
+    foreach ($folder in $earlier, $new) { Remove-KitTree $folder }
+    # The player has deleted the folder by hand, as they were told, and uses its name for something else. The installer still remembers it
+    Set-MovedFrom $earlier $true
+    foreach ($rel in 'server\app.py', 'server\requirements.txt', 'venv\Scripts\python.exe', 'models\base.gguf') { Write-Stub (Join-Path $earlier $rel) 'of another program' }
+    Write-Stub (Join-Path $earlier 'venv\pyvenv.cfg') "home = $env:SystemDrive\Python312`r`n"
+    $why = Get-InstallFolderProblem $earlier
+    Check 'a remembered folder with nothing of the kit in it is asked like any other' ($why -like 'has other things in it (models, server, venv)*') "[$why]"
+    Set-MovedFrom $earlier $false
+    Remove-KitTree $earlier
+    # An environment that is not finished: made from the Python beside it, with nothing else in the folder, it is what a stopped install left
+    foreach ($rel in 'venv\Scripts\python.exe', 'python\python.exe') { Write-Stub (Join-Path $earlier $rel) 'x' }
+    Write-Stub (Join-Path $earlier 'venv\pyvenv.cfg') "home = $earlier\python`r`n"
+    $own = Test-KitsVenv $earlier
+    Write-Stub (Join-Path $earlier 'Another.exe') 'of another program'
+    $beside = Test-KitsVenv $earlier
+    Set-ItemProperty -LiteralPath $SettingsKey -Name 'InstallDir' -Value $earlier
+    Check "an unfinished environment is the kit's where nothing else is, or where the kit is installed" ($own -and -not $beside -and (Test-KitsVenv $earlier)) "$own $beside $(Test-KitsVenv $earlier)"
+    Remove-KitTree $earlier
+    # The Python that an environment names is only looked for on this PC
+    New-Kit $new
+    $whole = Test-WholeVenv (Join-Path $new 'venv')
+    $share = "\\localhost\$($new.Substring(0, 1))$" + $new.Substring(2)
+    Write-Stub (Join-Path $new 'venv\pyvenv.cfg') "home = $share\python`r`n"
+    Check 'an environment whose Python is named by a network path is not whole' ($whole -and -not (Test-WholeVenv (Join-Path $new 'venv'))) "$whole ($share\python\python.exe is there: $(Test-Path -LiteralPath "$share\python\python.exe"))"
+    Remove-KitTree $new
     # Environments that conda or an old virtualenv made have no pyvenv.cfg either
     foreach ($rel in 'python.exe', 'conda-meta\history', 'Lib\os.py', '') {
         foreach ($f in 'Scripts\pip.exe', 'Lib\site-packages\six.py', $rel) { if ($f) { Write-Stub (Join-Path $earlier "venv\$f") 'x' } }
@@ -872,6 +922,17 @@ try {
     $asked += & $needs $true
     Check 'Get-RoomFor: 13 GB for a new install, 7 with the voice models there, and 1 for the small update that keeps the environment too' (($asked -join ' ') -eq '13 13 7 1 7') ($asked -join ' ')
     Remove-KitTree $old
+    if ([IO.Path]::GetPathRoot($locked) -ine [IO.Path]::GetPathRoot($new)) {
+        New-Kit $old
+        New-Kit $locked
+        Reset-Known $locked
+        $both = & $needs $true
+        foreach ($rel in 'models', 'venv') { Remove-KitTree (Join-Path $locked $rel) }
+        $one = & $needs $true
+        Check 'Get-RoomFor: 7 for the small update too when an install on another drive comes along, but not for what one left there' ("$both $one" -eq '7 1') "$both $one"
+        foreach ($folder in $old, $locked) { Remove-KitTree $folder }
+        Reset-Known
+    }
     $before = (Get-RoomFor $new $false).Free
     $half = Join-Path $new 'models.copying\big.bin'
     Write-Stub $half 'x'
