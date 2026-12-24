@@ -95,7 +95,8 @@ def test_what_a_kit_brings_is_known_by_its_content():
     # the folder of the kit's model is the player's once their weights are in it too: beside the kit's, or in a folder of their own
     assert "((Test-KitWeights $Folder $Rel) -and -not (Test-OtherWeights (Join-Path $Folder $Rel)))" in asked
     others = function(COMMON, "Test-OtherWeights")
-    assert "'model.safetensors', 'speech_tokenizer', '.cache' -contains $entry.Name" in others
+    # (X.new: half a copy that the app's own installer left)
+    assert "'model.safetensors', 'model.safetensors.new', 'speech_tokenizer', '.cache' -contains $entry.Name" in others
     # theirs also under a name that has more behind it (put aside by renaming), or any name when they are big. No other file of the kit's is
     assert "if ($entry.Name -match $WeightsNames -or $entry.Length -gt 10MB) { return $true }" in others
     names = pattern("WeightsNames")
@@ -149,18 +150,22 @@ def test_a_folder_with_somebody_elses_things_is_refused_also_in_program_files():
     refused = problem.index("has other things in it")
     # whatever its permissions are: Program Files is no exception
     assert problem.index("else { Get-NotKept $full })") < refused < problem.index("if (Test-ProgramFilesLocked $full) { return '' }")
-    # nor is a folder that the kit has left, where only a file in use and what marks it are still there
-    left = problem.index("$left = @(Get-MovedFrom) -contains $full -and -not (Test-Path -LiteralPath (Join-Path $full 'server\\kafka_server.py'))")
-    assert left < problem.index("$kit = ") < problem.index("$not = @(if ($left) { Get-OthersInside $full")
+    # nor is a folder that the kit has left, where only a file in use and what marks it are still there. (One that is remembered, but
+    # has nothing of the kit in it any more, is asked like any other. While a folder is being locked its program is gone too)
+    left = problem.index("$left = $marked -and @(Get-MovedFrom) -contains $full -and -not (Test-KitProgram $full) -and -not (Test-LockUnfinished $full)")
+    assert problem.index("$marked = Test-KitFolder $full") < left < problem.index("$kit = ") < problem.index("$not = @(if ($left) { @(Get-OthersInside $full")
+    assert "@(if (Test-TheirVenv $full) { 'venv' })" in problem
     # not one with the kit in it, nor one by the kit's own name (an uninstall leaves the player's things there)
     guard = problem[problem.index("if ($there -and -not $kit"):refused]
     # (the kit's marks, or the folder HKLM names; another program may have an install\\install.ps1 too)
-    assert "$kit = ((Test-KitFolder $full) -and -not $left) -or $full -ieq \"$(Get-RegValue $SettingsKey 'InstallDir')\".TrimEnd('\\')" in problem
+    assert "$kit = ($marked -and -not $left) -or $full -ieq \"$(Get-RegValue $SettingsKey 'InstallDir')\".TrimEnd('\\')" in problem
     assert "$marks.Count -lt $ours[$dir].Count" in function(COMMON, "Remove-KitCode")
     assert "-notin $DefaultInstallDirName, $LegacyInstallDirName" in guard
     # nor one with only what an install keeps: models by the installer's names, the lexicon, voice engines, clips
     kept = function(COMMON, "Get-NotKept")
     assert "$_ -notmatch $ModelNames" in kept and "($KitServerKept + $KitServerNames) -notcontains $_" in kept and "'piper', 'refs', $SetAsideName" in kept
+    # and what an uninstall left of the kit's environment, not another tool's Python with an environment made from it
+    assert "(-not (Test-Path -LiteralPath (Join-Path $Folder 'venv\\pyvenv.cfg')) -and (Test-KitsVenv $Folder))" in kept
     # the same answer in the installer window, before it starts anything
     assert "$folderProblem = Get-InstallFolderProblem $script:finalDir" in UI and "$folderProblem = Get-InstallFolderProblem $InstallDir" in INSTALL
     # a kit unzipped into the folder is named as that, before anything is said about what else is in it
@@ -267,7 +272,9 @@ def test_only_the_kits_own_folder_moves_in_one_go():
     assert kits < move.index("if ($kits -and -not $around -and") < move.index("[IO.Directory]::Move($src, $dst)")
     # and the old folder is never removed whole with the new one, or anything else, in it
     whole = move.index("Remove-MarkedFolder $src $KitMarks")
-    assert move.rindex("if (-not $around -and -not $others.Count) {", 0, whole) < whole
+    assert move.rindex("if ($kits -and -not $around -and -not $others.Count) {", 0, whole) < whole
+    # nor with an environment that another program made there once the kit had left
+    assert kits < move.index("if (Test-TheirVenv $src) { $kits = $false }") < move.index("if ($kits -and -not $around -and")
 
 
 def test_a_move_that_stops_is_picked_up_again():
@@ -373,8 +380,11 @@ def test_whose_a_venv_is():
     # (one without a pyvenv.cfg is what was left of the kit's, or was made by conda or an old virtualenv: those have a Python in them)
     left = "if (-not (& $has 'pyvenv.cfg')) { return ((& $has 'Scripts', 'Lib') -and -not (& $has 'python.exe', 'conda-meta', 'Lib\\os.py')) }"
     assert kits.index("if (& $has '.kafka-ok') { return $true }") < kits.index(left)
-    # one that is not finished is the kit's where the kit is installed
-    assert "\"$(Get-RegValue $SettingsKey 'InstallDir')\".TrimEnd('\\') -ieq $Folder.TrimEnd('\\') -and (Get-VenvHome $venv)" in kits
+    # one that is not finished is the kit's when it was made from the Python beside it, where the kit is installed or nothing else is
+    own = kits.index("if ((Get-VenvHome $venv).TrimEnd('\\') -ine (Join-Path $Folder 'python')) { return $false }")
+    assert own < kits.index("\"$(Get-RegValue $SettingsKey 'InstallDir')\".TrimEnd('\\') -ieq $Folder.TrimEnd('\\') -or -not @(Get-OthersInside $Folder")
+    theirs = function(COMMON, "Test-TheirVenv")
+    assert "-not (Test-KitProgram $Folder) -and -not (Test-KitsVenv $Folder)" in theirs
     assert "(Test-KitsVenv $Folder) -and (Get-VenvHome " in function(COMMON, "Test-TheirPython")
 
 
@@ -383,6 +393,21 @@ def test_an_environment_is_read_as_python_writes_it():
     for name, src in ("common.ps1", COMMON), ("get-kafka.ps1", text("get-kafka.ps1")):
         reads = [line for line in src.splitlines() if "Get-Content" in line and ("pyvenv.cfg" in line or "-LiteralPath $cfg" in line)]
         assert reads and all("-Encoding UTF8" in line for line in reads), name
+
+
+def test_the_python_of_an_environment_is_looked_for_on_this_pc():
+    """pyvenv.cfg names it. Only a path on a drive of this PC counts."""
+    whole = function(COMMON, "Test-WholeVenv")
+    assert "$home_ -match '^[A-Za-z]:\\\\' -and (Test-Path -LiteralPath \"$home_\\python.exe\" -PathType Leaf)" in whole
+    assert GET_KAFKA.index("if ($venvHome -notmatch '^[A-Za-z]:\\\\') { continue }") < GET_KAFKA.index("$lacks = @(") < GET_KAFKA.index('if (-not $lacks.Count) { $venvDir = $venv; break }')
+
+
+def test_the_line_to_paste_stands_alone():
+    """Once the installer has started, the app that began the download may be gone: the player gets the line itself, to copy as it is."""
+    line = next(line for line in GET_KAFKA.splitlines() if line.lstrip().startswith("$afterThat = "))
+    assert ":`n    irm https://raw.githubusercontent.com/$Repo/main/get-kafka.ps1 | iex\" }" in line
+    stops = GET_KAFKA[GET_KAFKA.index(line) + len(line):]
+    assert len(re.findall(r'\$afterThat"$', stops, re.M)) == 3 and stops.count("$afterThat") == 3   # nothing comes after it
 
 
 def test_a_drive_that_is_not_there_stops_nothing():
@@ -407,7 +432,9 @@ def test_a_drive_that_is_unplugged_is_said():
 def test_the_room_an_install_needs():
     """A small update wanted 7 GB, and half a copy that goes before anything comes counted as taken."""
     room = function(COMMON, "Get-RoomFor")
-    assert "$SmallKit -and (& $has 'venv\\.kafka-ok') -and (& $has 'models\\Qwen--Qwen3-TTS-12Hz-1.7B-Base\\model.safetensors')) { 1 }" in room and "Get-HalfCopies $InstallDir" in room
+    assert "$SmallKit -and -not $copied -and (& $has 'venv\\.kafka-ok') -and (& $has 'models\\Qwen--Qwen3-TTS-12Hz-1.7B-Base\\model.safetensors')) { 1 }" in room and "Get-HalfCopies $InstallDir" in room
+    # what comes from another drive is copied, and takes room
+    assert "$copied = @($earlier | Where-Object { [IO.Path]::GetPathRoot($_) -ine $drive -and" in room
     # the window and the installer count it alike
     assert "Get-RoomFor $InstallDir (Test-SmallKit $Kit)" in INSTALL and "Get-RoomFor $cleanDir $smallKit" in UI
 
