@@ -650,7 +650,8 @@ pub fn role(command_line: &str) -> Role {
     };
     match rest.split_whitespace().next().unwrap_or("") {
         UPDATE_ARG => Role::Updater,
-        INSTALL_ARG | UNINSTALL_ARG | STEP_ARG => Role::Installer,
+        // (the installer's window is a part of it: it stays while the app is closed)
+        INSTALL_ARG | UNINSTALL_ARG | STEP_ARG | crate::setup::choices::SETUP_ARG => Role::Installer,
         crate::launch::SERVER_ARG => Role::Server,
         _ => Role::App,
     }
@@ -1289,6 +1290,7 @@ mod tests {
             (" --install --kit C:\\k", Role::Installer),
             (" --uninstall", Role::Installer),
             (" --install-step stop-app", Role::Installer),
+            (" --setup --kit C:\\k", Role::Installer),
             (" --update --channel alpha --owner 12", Role::Updater),
         ] {
             assert_eq!(role(&format!("{exe}{args}")), want, "{args}");

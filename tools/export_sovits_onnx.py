@@ -197,11 +197,14 @@ def export(nets: Networks, name: str, clip: dict, out: Path) -> None:
     print(f"{path.name}: {path.stat().st_size / 1e6:.0f} MB in {time.time() - t0:.1f} s", flush=True)
 
 
-def quantize(out: Path) -> None:
+def quantize(out: Path, seven_bits: bool = False) -> None:
+    """Eight bits is what the engine speaks with. Its sums can overflow on a processor without VNNI, which seven avoid;
+    the public weights stay clear of that (3 % off with and without VNNI) and lose more to the missing bit (5 %)."""
     from onnxruntime.quantization import QuantType, quantize_dynamic
 
     dst = out / "t2s_int8.onnx"
-    quantize_dynamic(str(out / "t2s.onnx"), str(dst), weight_type=QuantType.QInt8, op_types_to_quantize=["MatMul"])
+    quantize_dynamic(str(out / "t2s.onnx"), str(dst), weight_type=QuantType.QInt8, op_types_to_quantize=["MatMul"],
+                     reduce_range=seven_bits)
     print(f"{dst.name}: {dst.stat().st_size / 1e6:.0f} MB")
 
 
