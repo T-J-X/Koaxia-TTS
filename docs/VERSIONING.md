@@ -41,7 +41,8 @@ The rule:
 
 1. **First: `kit-version.txt` in the install folder** (`C:\Program Files\Koaxia TTS` by default,
    `C:\Program Files\KafkaTTS` before 0.13.4; its path is `InstallDir` under `HKLM\SOFTWARE\KafkaTTS`).
-   - The installer copies it from the kit while it installs, so it is always the version that is actually there.
+   - The installer copies it from the kit once WoW can use the voice, so it is always a version that is whole. An install that
+     stopped before that is no newer version, and the next update goes on with it.
    - A full kit writes a line like `v0.12.2 (abc1234)`. The fast-update zip writes
      `kit-v0.12.2 (abc1234)`.
 2. **Only if that file is missing: `%LOCALAPPDATA%\KafkaKit\installed.txt`.**
@@ -49,6 +50,9 @@ The rule:
    - It is written only after the installer window closes, so it can lag behind or go stale. The app
      once showed V9 with v11 installed because it read this file first.
    - Never prefer it over `kit-version.txt`.
+   - `get-kafka.ps1` deletes it before the installer starts and writes it again once that has finished, so an install that
+     stopped does not count. It asks it only where an install has finished once (`TokenKey` under
+     `HKLM\SOFTWARE\KafkaTTS`): the note may be of one that has been uninstalled since.
 
 `installed_kit_tag` (`version.rs`), `Get-InstalledKitTag` (`common.ps1`), `installed_kit_version()`
 (`kafka_tray.py`) and the "Already there?" step of `get-kafka.ps1` all use this order.
