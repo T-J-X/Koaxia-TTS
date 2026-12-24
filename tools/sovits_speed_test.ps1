@@ -48,6 +48,7 @@ function Say([string]$Text, [string]$Color = 'Gray') { Write-Host $Text -Foregro
 # go, the file's own name stays, and so does the rest of the reason.
 function Hide-Private([string]$Text) {
     $Text = $Text -replace '(?i)(?:\b[a-z]:|\\)[\\/](?:[^\\/"''<>|\r\n:]+[\\/])*', ''
+    $Text = $Text -replace '(?i)hostname=\S*', 'hostname=<name>'   # ONNX Runtime puts it in every CUDA failure
     foreach ($name in @($env:USERNAME, $env:COMPUTERNAME, $env:USERDOMAIN, (Split-Path "$env:USERPROFILE" -Leaf))) {
         if ("$name".Length -ge 3) { $Text = $Text -replace ('(?i)(?<![a-z0-9])' + [regex]::Escape($name) + '(?![a-z0-9])'), '<name>' }
     }
