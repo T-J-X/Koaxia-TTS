@@ -28,17 +28,21 @@ over this file.
 - **The installer in the exe has its own window** (#116). It stays switched off, so a player sees nothing of it.
 - **Voice models and voices stay out of this repository and its kits** (#124). A pull request that adds one fails, and
   the kit tools refuse it. Someone's own trained voice is private.
+- **The PowerShell installer: what the review of #122 found** (#141), all rare:
+  - An uninstall also keeps the player's own weights in the kit's model folder under a name like
+    `model.safetensors.bak`.
+  - In a folder shared with another program, that program's `venv` stays or is set aside.
+  - An uninstall while something still runs the kit's Python takes all the rest and names what was in use. A Python
+    environment without `pythonw.exe` is made again by a full install.
+  - An uninstall whose drive is not there finishes, and names the folder. With the install's drive unplugged, the
+    one-line installer asks before it gets the full kit.
+  - A small update asks for 1 GB of free space, not 7, and half copies count as free. A move to another drive asks for
+    what it copies there, the player's own voice models too, before anything changes.
+  - After a Download update that stopped, the player is told which button to click, or gets the line to paste.
 
-On their way, each as one small pull request:
+On its way, as one small pull request:
 
-- **The PowerShell installer.** The points of section 4 from the review of #122, and these, all rare:
-  - An uninstall still deletes the player's own weights when they are in the kit's model folder under a name like
-    `model.safetensors.bak`. Until this is in: copy them out first.
-  - In a folder shared with another program, several rare steps in a row can delete that program's `venv`.
-  - An uninstall while something still runs the kit's Python, with a file of the player's in the folder, leaves about
-    6 GB of Python packages, and names them. A full install after that keeps a Python environment without `pythonw.exe`:
-    the voice works, and each start of its server takes about 20 s longer.
-- **The installer in the exe**: the same rules for another program's `venv` and for the player's weights.
+- **The installer in the exe** (#139): the same rules for another program's `venv` and for the player's weights.
 
 It needs the owner's OK for that release, and every check green on the exact commit released. What Alpha 0.13.7 brought
 is in this file's history (e6047cc) and in the pull requests #115 and #117 to #123.
@@ -73,11 +77,7 @@ Each one needs its findings fixed, green Windows CI with all three on, the owner
 - Pipe mode: with two accounts signed in, one on `pipe` and one on `http`, the second gets the backup voice. A server
   that runs without the port, because another account has it, is not seen by Kafka Doctor and Test Kafka Voice. A Python
   server started as administrator is not used over the port.
-- Found in the review of #122, all older than it, for one small PR: an uninstall whose drive is not there stops with a
-  raw error; the check for free space counts half copies that the next run would delete, and wants 7 GB for a small
-  update; with the install's drive unplugged the one-line installer gets the full kit without a word; and after a
-  stopped Download update the player is told to paste a line they never saw.
-- The installer in the exe, from the same review: in a folder shared with another program it takes that program's
+- The installer in the exe, from the review of #122: in a folder shared with another program it takes that program's
   `venv` for the kit's, and it does not see the player's weights two folders deep in the kit's model folder. Before it
   is switched on for anyone.
 - LuxTTS on ONNX (`R4_LUXTTS_ONNX.md`) is built and tested, but nothing in the app uses it yet.
