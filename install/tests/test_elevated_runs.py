@@ -268,16 +268,25 @@ def test_get_kafka_takes_the_small_update_only_where_the_installer_will():
 
 
 def test_doctor_knows_both_servers_and_the_pipe():
-    assert "@(Get-KafkaServerProcesses).Count -eq 0" in DOCTOR and "Win32_Process" not in DOCTOR
+    assert "@(Get-KafkaServerProcesses | Where-Object" in DOCTOR and "Win32_Process" not in DOCTOR
     assert "Send-ServerPost $Port '/wake'" in DOCTOR and "'piper_console.log'" in DOCTOR
     # whoever took the pipe's name while no server runs learns who asked, and can do nothing in their name
     assert "[Security.Principal.TokenImpersonationLevel]::Identification" in function(COMMON, "Send-ServerPost")
     assert "Test-KitFolder $_" in DOCTOR and "Get-DefaultInstallDir" in DOCTOR
     servers = function(COMMON, "Get-KafkaServerProcesses")
-    assert "--server" in servers and "kafkatts.piper_proc" in servers
+    assert "-match $AppServerModes" in servers
     # the app's exe is the app only when it is not the server or the installer
     assert "-notmatch $AppOtherModes" in function(COMMON, "Get-VoiceStudioProcesses")
-    modes = re.search(r"\$AppOtherModes = '(.*)'", COMMON).group(1)
-    for line, other in ((r'"C:\Program Files\Koaxia TTS\Koaxia TTS.exe" --server --port 41729', True), (r'"C:\x\Koaxia TTS.exe" --install --kit C:\k', True),
-                        (r'"C:\Program Files\Koaxia TTS\Koaxia TTS.exe" --minimized', False), (r'"C:\x\Koaxia TTS.exe" --speak "--servers"', False)):
-        assert bool(re.search(modes, line)) == other, line
+    other_modes, server_modes = (re.search(rf"\${name} = '(.*)'", COMMON).group(1) for name in ("AppOtherModes", "AppServerModes"))
+    images = [i.lower() for i in re.findall(r"'([^']+)'", re.search(r"\$AppImageNames = @\((.*)\)", COMMON).group(1))]
+    python_lines = re.findall(r"-like '\*(.+?)\*'", servers)
+    helper = re.search(r"-eq '(.+?)'", servers).group(1)
+    # the same table as the Rust side's (app/core/src/launch.rs); -like, -eq, -contains and -match ignore case
+    rows = [r.split(" | ", 2) for r in (Path(__file__).parent / "process_vectors.txt").read_text(encoding="ascii").splitlines() if r and not r.startswith("#")]
+    assert len(rows) > 20
+    for what, image, line in rows:
+        image, exe = image.lower(), image.lower() in images
+        server = (image.startswith("python") and any(n.lower() in line.lower() for n in python_lines)) or image == helper \
+            or (exe and bool(re.search(server_modes, line, re.I)))
+        app = exe and not re.search(other_modes, line, re.I)
+        assert (server, app) == (what == "server", what == "app"), line

@@ -9,10 +9,12 @@
 
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
+use kafka_app_core::health;
 use kafka_app_core::models::{
     self, Answer, HfProgressed, HfSearch, HfSearched, HfView, Line, ModelAction, ModelsPanel, SettingsChange,
     VoiceSettingsView, timeouts,
 };
+use kafka_app_core::server::voices::OwnVoices;
 use kafka_app_core::server_api::{Client, Method};
 use kafka_app_core::sysstats::{self, Monitor, SystemStats};
 use serde::Serialize;
@@ -102,12 +104,20 @@ async fn models_panel(host: State<'_, HostState>) -> Result<ModelsPanel, String>
         match list {
             Some(list) => {
                 tab.models = Some(list.clone());
-                models::models_panel_in(Some(list), &server_state)
+                ModelsPanel {
+                    hint: models::own_voice_hint(Some(list), has_own_voice()),
+                    ..models::models_panel_in(Some(list), &server_state)
+                }
             }
             None => models::models_offline(tab.models.as_ref()),
         }
     })
     .await
+}
+
+/// Whether the player has a voice of their own, whichever server runs.
+fn has_own_voice() -> bool {
+    !OwnVoices::of_this_user(|_| true).specs().is_empty()
 }
 
 /// A card's button: switch to the model (downloading it first when it is not there yet).
@@ -305,6 +315,12 @@ async fn hf_use(host: State<'_, HostState>, id: String) -> Result<Line, String> 
 
 // ---- The live readout ----
 
+/// The card Windows calls the fast one, looked up once.
+fn fast_card() -> Option<&'static str> {
+    static CARD: LazyLock<Option<String>> = LazyLock::new(|| kafka_sovits::Card::fast().map(|c| c.name));
+    CARD.as_deref()
+}
+
 /// One reading of the CPU, the GPU and the loaded model. `health`: the last `/health` the frame read (the
 /// health command), so the readout adds no call to the server. The page asks every 2 s while the window
 /// can be seen, and calls [`system_stats_pause`] when it cannot.
@@ -315,6 +331,12 @@ async fn system_stats(health: Option<Value>) -> Result<SystemStats, String> {
         let (cpu, gpu) = monitor.sample();
         let mut stats = sysstats::system_stats(cpu, gpu.as_ref(), health.as_ref().filter(|h| h.is_object()));
         stats.gpu_error = monitor.gpu_error().map(str::to_string);
+        // SoVITS takes the card Windows calls the fast one, which on a PC with two may not be the one read above.
+        if health.as_ref().is_some_and(health::speaks_with_sovits)
+            && let Some(card) = fast_card()
+        {
+            stats.voice = health::voice_card(health.as_ref(), Some(card));
+        }
         stats
     })
     .await

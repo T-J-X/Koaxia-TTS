@@ -2,7 +2,7 @@
    (CPU, GPU and VRAM as segmented meters in blue, then the GPU and the loaded model in one line), the model rows
    (the active one a clear glass tile with an even hairline rim and its "Active" word, no stripe), voice stability
    and memory as segmented pills with one status line, then one greyed line for Hugging Face. No cards: sections
-   sit on the sheet. With the kit's three models it all fits the window; more models, or the search once the host
+   sit on the sheet. With the kit's three models, or one more, it all fits the window; more models, or the search once the host
    allows it, scroll.
    And the frame's live strip (#sys-stats), which js/sysstats.js fills. */
 
@@ -21,6 +21,7 @@
 #panel-models > .settings-card { grid-row: 7; }
 #panel-models > .hf-locked { grid-row: 9; }
 #panel-models > .hf-card { grid-row: 10; }
+#panel-models.is-four .model-card { padding-top: 5px; padding-bottom: 5px; }
 #panel-models.is-long { grid-template-rows: auto 22px auto 14px auto 16px auto 9px auto auto; }
 
 /* A word in a colour the kit has no tone class for (ThemeInkHi). */
@@ -122,6 +123,7 @@
 }
 .model-act:disabled::before { display: none; }
 .model-act:disabled.tone-ok { color: var(--cyan); }
+.model-act:disabled.tone-warn { color: var(--amber); }
 .model-act:disabled.tone-ok::after {
   content: ""; order: -1; width: 7px; height: 7px; border-radius: 50%;
   background: var(--cyan); box-shadow: 0 0 6px rgba(79, 178, 255, 0.7);
