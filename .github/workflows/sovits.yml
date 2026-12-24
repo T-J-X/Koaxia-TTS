@@ -593,9 +593,14 @@ jobs:
           $other = $one | Select-Object *; $other.clip = 'e.wav'
           $third = $one | Select-Object *; $third.gpt = 'D:\b\x-e5.ckpt'
           $half = $other | Select-Object *; $half.name = 'half'
+          # v2 Pro Plus by GPT-SoVITS's folder and by nothing else; and a voice that an older pack made of such files, which
+          # did not say Plus, keeps its name when it is made again.
           $plus = $one | Select-Object *; $plus.sovits = 'D:\a\SoVITS_weights_v2ProPlus\x_e8_s320.pth'
-          $names = (Get-VoiceName $one @()), (Get-VoiceName $one @($one)), (Get-VoiceName $other @($one)), (Get-VoiceName $third @($one)), (Get-VoiceName $other @($one, $half)), (Get-VoiceName $plus @($one))
-          $want = 'GPT 5, SoVITS 8', 'GPT 5, SoVITS 8, made again', 'GPT 5, SoVITS 8, other clips', 'GPT 5, SoVITS 8, other files', 'half', 'GPT 5, SoVITS 8 Plus'
+          $elsewhere = $one | Select-Object *; $elsewhere.gpt = 'D:\Kafka Plus\x-e5.ckpt'; $elsewhere.sovits = 'D:\Kafka Plus\x_e8_s320.pth'
+          $names = (Get-VoiceName $one @()), (Get-VoiceName $one @($one)), (Get-VoiceName $other @($one)), (Get-VoiceName $third @($one)), (Get-VoiceName $other @($one, $half)), (Get-VoiceName $plus @($one)),
+            (Get-VoiceName $plus @($plus)), (Get-VoiceName $elsewhere @())
+          $want = 'GPT 5, SoVITS 8', 'GPT 5, SoVITS 8, made again', 'GPT 5, SoVITS 8, other clips', 'GPT 5, SoVITS 8, other files', 'half', 'GPT 5, SoVITS 8 Plus',
+            'GPT 5, SoVITS 8, made again', 'GPT 5, SoVITS 8'
           if (Compare-Object $names $want -SyncWindow 0) { throw "the names are $($names -join ' / ')" }
           $tried = $one | Select-Object *; $tried.name = 'tried last'
           if ((Get-Last @($tried, $one, $half)).name -ne 'GPT 5, SoVITS 8' -or (Get-Last @($tried, $half)).name -ne 'tried last' -or (Get-Last @())) { throw 'the menu is about another voice' }
