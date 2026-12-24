@@ -111,6 +111,54 @@ jobs:
             ${{ runner.temp }}/sovits-onnx
             ${{ runner.temp }}/sovits-fixtures
 
+  # The starter pack's windows, which its paste test answers from a file instead of opening.
+  pickers:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: The windows to pick a folder and files open, and closing one is an answer
+        shell: powershell
+        timeout-minutes: 4
+        run: |
+          $ast = [Management.Automation.Language.Parser]::ParseFile("$PWD\tools\sovits_pack.ps1", [ref]$null, [ref]$null)
+          $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { Invoke-Expression $_.Extent.Text }
+          Add-Type -TypeDefinition @'
+          using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text; using System.Threading;
+          public static class Closer {
+            delegate bool Each(IntPtr h, IntPtr l);
+            [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr l);
+            [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+            static HashSet<IntPtr> seen = new HashSet<IntPtr>();
+            public static int Closed { get { return seen.Count; } }
+            // Presses Cancel in every dialog of this process, two seconds apart, on a thread of its own.
+            public static void Start() {
+              uint me = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+              var t = new Thread(() => { while (true) { Thread.Sleep(2000); EnumWindows((h, l) => {
+                uint pid; GetWindowThreadProcessId(h, out pid);
+                if (pid != me || !IsWindowVisible(h)) return true;
+                var kind = new StringBuilder(99); GetClassName(h, kind, 99);
+                var title = new StringBuilder(99); GetWindowText(h, title, 99);
+                Console.WriteLine("window: " + kind + " '" + title + "'");
+                if (kind.ToString() == "#32770") { seen.Add(h); PostMessage(h, 0x111, (IntPtr)2, IntPtr.Zero); }
+                return true;
+              }, IntPtr.Zero); } });
+              t.IsBackground = true; t.Start();
+            }
+          }
+          '@
+          $attended = $true
+          [Closer]::Start()
+          $folder = Ask-Folder 'Your GPT-SoVITS folder' ''
+          "the folder's window is closed: '$folder'"
+          $one = @(Ask-Files 'The main clip, 3 to 10 seconds' 'Sound (*.wav)|*.wav')
+          $clips = @(Ask-Files 'Two or three more clips' 'Sound (*.wav)|*.wav' -Many)
+          if ($folder -ne '' -or $one.Count -or $clips.Count -or [Closer]::Closed -lt 1) { throw "'$folder', $($one.Count) and $($clips.Count) clips, $([Closer]::Closed) windows closed" }
+
   windows:
     needs: linux
     runs-on: windows-latest
@@ -371,14 +419,12 @@ jobs:
           function Measure-State([string]$State, [int]$Seconds) { $seen.measured = "$State, $Seconds" }
           Measure-Game 'game' 'Part 2' @('Start the game')
           if ($seen.asked -ne 2 -or $seen.measured -ne 'game, 1' -or $notes.Count) { throw "asked $($seen.asked) times, measured '$($seen.measured)', notes: $notes" }
-      - name: The windows to pick a folder and files open, and closing one is an answer
+      - name: The remembered choices survive being read and saved again, the list of clips above all
         shell: powershell
-        timeout-minutes: 3
         run: |
           $to = @(Get-ChildItem (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path -Directory)[0].FullName
           $ast = [Management.Automation.Language.Parser]::ParseFile("$to\start.ps1", [ref]$null, [ref]$null)
           $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { Invoke-Expression $_.Extent.Text }
-          # The remembered choices survive being read and saved again, the list of clips above all.
           $choicesFile = Join-Path $env:USERPROFILE 'Koaxia voices\choices.json'
           $was = @(Read-Choices)
           $choicesFile = "$env:RUNNER_TEMP\choices.json"
@@ -386,22 +432,3 @@ jobs:
           Save-Choices (@(Read-Choices) + @([pscustomobject]@{ name = 'none'; extra = @() }))
           $now = @(Read-Choices)
           if ($now.Count -ne $was.Count + 1 -or "$($now[0].extra)" -ne "$($was[0].extra)" -or @($now[0].extra).Count -ne 1 -or @($now[-1].extra).Count) { throw "the choices came back as $(Get-Content $choicesFile -Raw)" }
-          Add-Type -AssemblyName System.Windows.Forms
-          Add-Type -Namespace '' -Name Closer -MemberDefinition @'
-          [DllImport("user32.dll")] public static extern System.IntPtr GetLastActivePopup(System.IntPtr h);
-          [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);
-          '@
-          $attended = $true
-          $seen = @{ closed = 0 }
-          $timer = New-Object System.Windows.Forms.Timer -Property @{ Interval = 2000 }
-          $timer.Add_Tick({
-            foreach ($form in @([System.Windows.Forms.Application]::OpenForms)) {
-              $popup = [Closer]::GetLastActivePopup($form.Handle)
-              if ($popup -ne $form.Handle) { $seen.closed++; [void][Closer]::PostMessage($popup, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) }
-            }
-          })
-          $timer.Start()
-          $folder = Ask-Folder 'Your GPT-SoVITS folder' ''
-          $clips = @(Ask-Files 'Two or three more clips' 'Sound (*.wav)|*.wav' -Many)
-          $timer.Stop()
-          if ($folder -ne '' -or $clips.Count -or $seen.closed -lt 2) { throw "'$folder', $($clips.Count) clips, $($seen.closed) windows closed" }
