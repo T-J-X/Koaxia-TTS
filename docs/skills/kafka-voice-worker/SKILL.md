@@ -105,8 +105,9 @@ hung up while it waited its turn is never begun.
 `app/shell/src/sovits.rs` is the one place that knows both `kafka_sovits` and the server; `app/core` never links ONNX
 Runtime. `kafka_sovits::pick` tries DirectML, then the processor, each with test lines. `onnxruntime.dll` comes from
 beside the exe by its full path: Windows has one of its own in System32, of another version. On a card the process gets
-above-normal priority; on the processor it keeps normal and takes a quarter of the logical cores (2 to 4). Raise `SOUND`
-there when a change to the engine changes how a voice sounds, or old lines play from the cache.
+above-normal priority. On the processor it sets the normal one, or it would take over a lower one from the app that
+starts with Windows, and takes a quarter of the logical cores (2 to 4). Raise `SOUND` there when a change to the engine
+changes how a voice sounds, or old lines play from the cache.
 
 ## The backup voice is asked another way
 

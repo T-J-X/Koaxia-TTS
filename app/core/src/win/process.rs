@@ -8,18 +8,26 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Threading::{
-    ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, INFINITE, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-    PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, SetPriorityClass, TerminateProcess, WaitForSingleObject,
+    ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, INFINITE, NORMAL_PRIORITY_CLASS, OpenProcess,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, SetPriorityClass, TerminateProcess,
+    WaitForSingleObject,
 };
 
 use super::OwnedHandle;
 use crate::{launch, wow};
 
-/// Gives this process a little more of the processor than a game gets, so that the small steps it hands to the graphics
-/// card do not wait (`boost_worker_priority` in `kafka_server.py`). Not for one that computes on the processor.
-pub fn go_before_the_game() {
+/// Gives this process its share of the processor. `before_the_game`: a little more than a game gets, so that the small
+/// steps it hands to the graphics card do not wait (`boost_worker_priority` in `kafka_server.py`). Else the usual one,
+/// which has to be said too: a process takes over a lower one from whoever started it, and the app that starts with
+/// Windows has a lower one (its task's priority is 7).
+pub fn set_priority(before_the_game: bool) {
+    let class = if before_the_game {
+        ABOVE_NORMAL_PRIORITY_CLASS
+    } else {
+        NORMAL_PRIORITY_CLASS
+    };
     // SAFETY: plain calls on this process's own handle, which needs no closing.
-    unsafe { SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS) };
+    unsafe { SetPriorityClass(GetCurrentProcess(), class) };
 }
 
 /// A running process: its id and image name (`python.exe`).

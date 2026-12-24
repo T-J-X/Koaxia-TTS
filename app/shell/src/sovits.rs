@@ -59,7 +59,7 @@ pub fn load(options: &Options) -> Result<Box<dyn Voice>, String> {
         .refused
         .iter()
         .filter(|r| r.way.device != Device::Cpu)
-        .map(|r| format!("{}: {}", r.way.device.name(), r.why))
+        .map(|r| format!("{}: {}", r.way.device.name(), r.why.trim_end()))
         .collect();
     whys.dedup();
     // Into the worker's console log, whatever was picked in the end.

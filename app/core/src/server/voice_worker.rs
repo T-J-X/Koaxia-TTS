@@ -273,13 +273,14 @@ impl Service {
             let mut st = lock(&self.st);
             (st.state, st.error, st.loading_since) = (State::Loading, None, since);
         }
+        // The load too; a card gets more once it is known to work.
+        #[cfg(windows)]
+        crate::win::process::set_priority(false);
         match (self.load)(&self.options) {
             Ok(voice) => {
                 let (device, on_card, reason) = (voice.device(), voice.on_card(), voice.device_reason());
                 #[cfg(windows)]
-                if on_card {
-                    crate::win::process::go_before_the_game();
-                }
+                crate::win::process::set_priority(on_card);
                 self.cache.set_voice(voice.identity());
                 *lock(&self.voice) = Some(voice);
                 let took = since.elapsed();
