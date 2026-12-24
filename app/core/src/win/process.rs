@@ -162,8 +162,9 @@ pub fn server_processes() -> Vec<u32> {
 /// from: a process id freed (the job ended, the task stopped) and given to another process in between is
 /// never ended by number.
 pub fn stop_servers(wait: Duration) -> usize {
-    // The same names `server_processes` counts (Python, and the app's exe run as `--server`), never this
-    // process: a Rust supervisor the logon task started would otherwise be counted and never ended.
+    // The same names `server_processes` counts (Python, the app's exe as the server or what speaks for it, the
+    // phoneme helper), never this process: a Rust supervisor the logon task started would otherwise be counted and
+    // never ended.
     let me = std::process::id();
     for p in list()
         .into_iter()
