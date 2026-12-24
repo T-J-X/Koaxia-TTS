@@ -231,6 +231,8 @@ def test_a_step_graph_directml_would_build_again_is_refused(nets, exported):
         axes, helper.make_node("Slice", ["k0", "zero", "place"], ["cut"], name="cut"))
     assert "Expand wide takes a changing value, sum," in with_nodes(
         helper.make_node("Add", ["at", "place"], ["sum"]), helper.make_node("Expand", ["at", "sum"], ["wide"], name="wide"))
+    assert "Clip kept takes a changing value, low," in with_nodes(
+        helper.make_node("ReduceMin", ["k0"], ["low"], keepdims=0), helper.make_node("Clip", ["v0", "low"], ["kept"], name="kept"))
     # A length that depends on a value, though none is a parameter.
     assert "a free shape" in with_nodes(helper.make_node("NonZero", ["hidden"], ["where"], name="where"))
     # The shape of a changing value does not change.

@@ -290,7 +290,7 @@ pub fn output<'a>(outputs: &'a ort::session::SessionOutputs<'_>, name: &str) -> 
 }
 
 fn rt(e: impl std::fmt::Display) -> Error {
-    Error::Runtime(e.to_string())
+    crate::failure(&e.to_string())
 }
 
 /// The most of a card's memory one graph may keep in hand on CUDA. A voice is to stay under 2 GB beside a game, and
@@ -348,7 +348,7 @@ pub fn session_with(
     sizes: &[(&str, i64)],
 ) -> Result<Session> {
     if !path.is_file() {
-        return Err(Error::Format(format!("missing {}", path.display())));
+        return Err(Error::Format(format!("missing {}", crate::file_name(path))));
     }
     let mut b = Session::builder(env)?
         .with_optimization_level(GraphOptimizationLevel::All)
@@ -371,7 +371,7 @@ pub fn session_with(
         Device::DirectMlSoftware => on_software(b.with_memory_pattern(false).map_err(rt)?)?,
     };
     b.commit_from_file(path)
-        .map_err(|e| Error::Runtime(format!("{}: {e}", path.display())))
+        .map_err(|e| crate::load_failure(path, &e.to_string()))
 }
 
 /// The devices to try, in order, for a provider choice.
