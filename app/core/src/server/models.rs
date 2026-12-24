@@ -239,7 +239,7 @@ impl ModelSpec {
 
 /// What a voice of the player's own says that this build cannot speak with.
 pub const VOICE_NOT_WHOLE: &str =
-    "This voice is not complete, or another version made it. Make it again with the starter pack.";
+    "Not complete, or made by another version. Make it again with the starter pack.";
 
 /// One row of [`CATALOG_TABLE`].
 pub struct CatalogEntry {
