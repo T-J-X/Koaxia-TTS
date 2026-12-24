@@ -14,9 +14,9 @@ name: sovits
 on:
   push:
     branches: [main]
-    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*", "tools/tests/*sovits*", "refs/kafka_ref_short.*", "app/shell/src/sovits.rs", "app/shell/Cargo.toml", "app/core/src/server/voice_worker.rs", "app/core/src/server/worker.rs", "app/core/src/server/supervisor.rs", "app/shell/src/main.rs", "bridge/tests/sapi_common.ps1", "bridge/tests/sapi_sovits.ps1", "tools/kit.py", "tools/kit-inputs/**", "install/common.ps1", "install/tests/switches_checks.ps1", "install/tests/kit_stand_in.ps1", "install/tests/voice_worker.ps1", "install/tests/vc_runtime_checks.ps1", ".github/workflows/sovits.yml"]
+    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*", "tools/tests/*sovits*", "refs/kafka_ref_short.*", "app/shell/src/sovits.rs", "app/shell/Cargo.toml", "app/core/src/server/voice_worker.rs", "app/core/src/server/worker.rs", "app/core/src/server/supervisor.rs", "app/shell/src/main.rs", "bridge/tests/sapi_common.ps1", "bridge/tests/sapi_sovits.ps1", "tools/kit.py", "tools/kit-inputs/**", "install/common.ps1", "app/core/src/install/**", "app/core/src/win/install/**", "install/tests/switches_checks.ps1", "install/tests/kit_stand_in.ps1", "install/tests/voice_worker.ps1", "install/tests/vc_runtime_checks.ps1", "get-kafka.ps1", "tools/tests/mock_release.py", ".github/workflows/sovits.yml"]
   pull_request:
-    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*", "tools/tests/*sovits*", "refs/kafka_ref_short.*", "app/shell/src/sovits.rs", "app/shell/Cargo.toml", "app/core/src/server/voice_worker.rs", "app/core/src/server/worker.rs", "app/core/src/server/supervisor.rs", "app/shell/src/main.rs", "bridge/tests/sapi_common.ps1", "bridge/tests/sapi_sovits.ps1", "tools/kit.py", "tools/kit-inputs/**", "install/common.ps1", "install/tests/switches_checks.ps1", "install/tests/kit_stand_in.ps1", "install/tests/voice_worker.ps1", "install/tests/vc_runtime_checks.ps1", ".github/workflows/sovits.yml"]
+    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*", "tools/tests/*sovits*", "refs/kafka_ref_short.*", "app/shell/src/sovits.rs", "app/shell/Cargo.toml", "app/core/src/server/voice_worker.rs", "app/core/src/server/worker.rs", "app/core/src/server/supervisor.rs", "app/shell/src/main.rs", "bridge/tests/sapi_common.ps1", "bridge/tests/sapi_sovits.ps1", "tools/kit.py", "tools/kit-inputs/**", "install/common.ps1", "app/core/src/install/**", "app/core/src/win/install/**", "install/tests/switches_checks.ps1", "install/tests/kit_stand_in.ps1", "install/tests/voice_worker.ps1", "install/tests/vc_runtime_checks.ps1", "get-kafka.ps1", "tools/tests/mock_release.py", ".github/workflows/sovits.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -323,7 +323,7 @@ jobs:
         shell: powershell
         timeout-minutes: 10
         run: ./bridge/tests/sapi_sovits.ps1 -Dll bridge/dist/kafka_sapi.dll -Exe "$env:RUNNER_TEMP\app with SoVITS\Koaxia TTS.exe" -Voice "$env:RUNNER_TEMP\sovits\sovits-onnx"
-      - name: The small update over the published kit, and the voice worker of that install
+      - name: The small update over the published kit by the line players paste, the voice worker of that install, and a voice of the player's own from there to the uninstall
         shell: powershell
         run: ./install/tests/switches_checks.ps1 -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -BridgeDll (Resolve-Path 'bridge\dist\kafka_sapi.dll').Path -Runtime "$env:RUNNER_TEMP\runtime" -VoiceFolder "$env:RUNNER_TEMP\sovits\sovits-onnx"
       # Last, as it takes the runtime off this runner
