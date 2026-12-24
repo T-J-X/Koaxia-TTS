@@ -104,7 +104,7 @@ if (-not $KeepFiles -and $installDir -and (Test-Path -LiteralPath $installDir) -
 }
 # One on a drive that is not there cannot go now, and nothing remembers it after this
 foreach ($away in @(@($installDir) + $movedFrom | Where-Object { "$_" -match '^[A-Za-z]:\\' -and -not (Test-Path -LiteralPath ([IO.Path]::GetPathRoot($_))) } | Select-Object -Unique)) {
-    Write-Warning "Koaxia TTS is in $away, on a drive that is not there now. Delete that folder by hand once the drive is back."
+    Write-Warning "Koaxia TTS is in $away, on a drive that is not there now.$(if (-not $KeepFiles) { ' Delete that folder by hand once the drive is back.' })"
 }
 # Earlier install folders that an update had to leave, while they are still the kit's
 foreach ($earlierDir in @(@(Get-LegacyDefaultInstallDir) + $movedFrom | Select-Object -Unique)) {
