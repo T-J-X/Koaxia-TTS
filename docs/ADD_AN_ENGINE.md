@@ -130,7 +130,7 @@ Make `server/engines/<id>/engine.json`. Copy `server/engines/tone/engine.json` a
 ```
 
 - `id`: lower case letters, digits, `-` and `_`. It is the model id in `GET /models` and the worker's `--backend`.
-  Not `qwen`, `luxtts`, `qwen-1.7b`, `qwen-0.6b`, `stub`, `piper` or `hf`.
+  Not `qwen`, `luxtts`, `qwen-1.7b`, `qwen-0.6b`, `sovits-v2pro`, `stub`, `piper` or `hf`.
 - `module` and `class`: the `.py` file in this folder (without `.py`) and your `Backend` subclass in it.
 - `weights`: the model's folder, absolute or relative to this folder (`"."` is this folder). The worker gets it as
   `checkpoint`. The card says **Use model** only when every file in `required_files` is in it. Nothing is

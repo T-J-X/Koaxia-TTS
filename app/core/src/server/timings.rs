@@ -26,6 +26,10 @@ pub struct Timings {
     pub look: Duration,
     /// An idle worker is not parked within this long of a line: that line has set it loading again.
     pub line_wakes: Duration,
+    /// The voice worker's own: how long after a failed load it ends, so that /health says why for a moment, and how
+    /// often it looks whether the server that started it is still there (on Windows it is told).
+    pub exit_after_failure: Duration,
+    pub parent_look: Duration,
 }
 
 impl Default for Timings {
@@ -43,6 +47,8 @@ impl Default for Timings {
             slow_lines_to_restart: 3,
             look: s(0.25),
             line_wakes: s(30.0),
+            exit_after_failure: s(15.0),
+            parent_look: s(2.0),
         }
     }
 }
@@ -85,6 +91,8 @@ impl Timings {
                 "slow_lines_to_restart" => self.slow_lines_to_restart = secs as u32,
                 "look" => self.look = d,
                 "line_wakes" => self.line_wakes = d,
+                "exit_after_failure" => self.exit_after_failure = d,
+                "parent_look" => self.parent_look = d,
                 _ => {}
             }
         }

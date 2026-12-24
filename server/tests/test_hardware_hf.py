@@ -19,6 +19,7 @@ from kafkatts.models import (
     validate_hf_repo,
 )
 from fake_hf import FakeHF
+from supervisors import make_voice
 
 
 def test_hardware_does_not_import_torch():
@@ -148,7 +149,7 @@ def test_runtime_support_classification():
     assert classify_runtime_support("hexgrad/Kokoro-82M", tags=["kokoro"])[0] == "external_only"
 
 
-def test_hf_search_endpoint_and_offline_502(supervisors):
+def test_hf_search_endpoint_and_offline_502(supervisors, supervisor_kind, tmp_path):
     hw_16gb = {
         "gpu": {"name": "RTX 4080", "vram_total_gb": 16.0, "vram_free_gb": 12.0, "cuda_available": True, "driver": "560", "count": 1},
         "cpu": {"name": "Ryzen 7", "physical_cores": 8, "logical_threads": 16},
@@ -177,7 +178,8 @@ def test_hf_search_endpoint_and_offline_502(supervisors):
         },
     ]
     hf = FakeHF(lambda path: (200, json.dumps(sample_hf).encode("utf-8")))
-    sup = supervisors(models=True, hardware=hw_16gb, hf_endpoint=hf.endpoint, fake_worker="pass", start_worker=False)
+    sup = supervisors(models=True, hardware=hw_16gb, hf_endpoint=hf.endpoint, fake_worker="pass", start_worker=False,
+                      voice=make_voice(tmp_path / "a-voice"))
     port = sup.port
 
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
@@ -192,7 +194,9 @@ def test_hf_search_endpoint_and_offline_502(supervisors):
     r_mod = conn.getresponse()
     assert r_mod.status == 200
     d_mod = json.loads(r_mod.read().decode())
-    assert [m["id"] for m in d_mod["models"]] == [m.id for m in CATALOG]
+    # The one difference between the two lists: the Python server could not start a voice the exe speaks itself.
+    own = ["sovits-v2pro"] if supervisor_kind == "rust" else []
+    assert [m["id"] for m in d_mod["models"]] == [m.id for m in CATALOG] + own
     assert d_mod["hardware"]["gpu"]["vram_total_gb"] == 16.0
     conn.close()
 

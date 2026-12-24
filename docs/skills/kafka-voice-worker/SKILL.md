@@ -7,8 +7,12 @@ description: The contract between Koaxia TTS's server and the processes that spe
 
 The server (`app/core/src/server/`, or `server/kafkatts/supervisor.py`) never makes sound itself. It asks a child
 process, watches it, and lets the backup voice say a line when that child is late. This is what the child has to do. The
-code to compare with: `server/kafkatts/httpd.py` (the worker's side), `worker.rs` and `supervisor.rs` (the server's
-side).
+code to compare with: `server/kafkatts/httpd.py` and `voice_worker.rs` (the worker's side, in Python and Rust),
+`worker.rs` and `supervisor.rs` (the server's side). What both sides of a line share is in `frames.rs`.
+
+In Rust the voice is behind the trait `Voice` in `voice_worker.rs`, so `app/core` never sees ONNX Runtime. `hum` is the
+stub: `kafka_supervisor --voice-worker` speaks with it, and so does the exe in a `test-hooks` build. Which program a
+model starts is decided in one place, `cli::replace_worker_model_args`.
 
 ## Being started
 
@@ -19,7 +23,8 @@ side).
   only.
 - Open the port and answer `/health` before loading. Load on another thread. The server asks every second, waits two,
   and ends a child that has not answered for 90 s.
-- Look every 2 s whether the parent is still there; end with code 3 when it is not.
+- Look every 2 s whether the parent is still there (or wait on its handle, as the Rust one does on Windows); end with
+  code 3 when it is not.
 
 ## Requests
 
@@ -39,6 +44,7 @@ key.
   in `worker.rs` moves it to `worker.status` and takes `device_reason` out, or it would be a new key of the public
   `/health` (task B2.11).
 - The words "trying again at HH:MM" and "starting it again in" tell the installer that an error is not final. Keep them.
+- The server shows the child's last answer, up to a second old: its counts and state lag behind a line.
 - No key of `/health` is renamed, and `qwen` in `voice`, `lines_by_voice` and `X-Kafka-Voice` means "the main voice",
   whichever it is.
 
@@ -48,7 +54,7 @@ key.
 
 - Between 2 and 24,000 bytes in a frame, always an even number, never an empty frame before the end.
 - **Nothing to say** (no word in the line): only the end frame. The line counts as said.
-- **Failed before the first sound:** close without a frame. The backup voice then says the line.
+- **Failed before the first sound:** close without a frame, also after a 200. The backup voice then says the line.
 - **Failed after the first sound:** close without the end frame. The line stops there. Nobody says it again.
 
 ## Time
@@ -60,7 +66,8 @@ key.
 | 6 s | the bridge gives up, whoever was speaking |
 | 0.25 s | how often the server looks whether WoW has hung up. It then closes the connection: notice it at the next token and stop |
 
-One line at a time. A line that nobody wants any more must stop at once, or it makes the next ones late.
+One line at a time. A line that nobody wants any more must stop at once, or it makes the next ones late; one that was
+hung up while it waited its turn is never begun.
 
 ## Loading, failing, resting
 
@@ -99,6 +106,7 @@ open app. An update then asks the player to close it, or misses it and finds its
 
 ## Tests that pin this
 
-`server/tests/test_httpd.py` (the worker), `test_supervisor.py` and `supervisors.py` (both servers), `test_pipe.py`,
-`fake_worker.py` (a child that misbehaves on purpose), `switch_vectors.txt` (which server and transport). A new kind of
-child has to pass the same cases.
+`server/tests/test_httpd.py` (the Python worker), `app/core/src/server/voice_worker/tests.rs` (its cases for the Rust
+one), `test_voice_worker.py` (the Rust one under the real server), `test_supervisor.py` and `supervisors.py` (both
+servers), `test_pipe.py`, `fake_worker.py` (a child that misbehaves on purpose), `switch_vectors.txt` (which server and
+transport). A new kind of child has to pass the same cases.
