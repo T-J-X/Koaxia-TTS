@@ -57,7 +57,8 @@ def test_the_bundle_has_what_the_script_looks_for(parts):
     for name in re.findall(r"Join-Path \$here '([\w.-]+\.\w+)'", SCRIPT):
         assert name in {*listed, "files.txt", "report.txt", "work.json"}, name
     for way in re.findall(r"Runtime = '(\w+)'", SCRIPT):
-        assert f"{way}/onnxruntime.dll" in listed
+        # An older C++ runtime of Windows' must not get in: beside the library is where Windows looks first.
+        assert {f"{way}/{name}" for name in ("onnxruntime.dll", *bundle.VC_RUNTIME)} <= set(listed)
 
 
 def test_a_part_that_is_missing_stops_it(parts, capsys):
@@ -119,6 +120,7 @@ def test_the_script_names_every_device_and_never_auto():
     assert re.findall(r"--provider (\w+)", SCRIPT) == ["directml", "cuda", "cpu"]
     paste = (TOOLS / "sovits_speed_test_paste.txt").read_text(encoding="ascii")
     assert paste.count("\n") == 1 and "koaxia-speed-test*.zip" in paste and "speed-test.ps1" in paste
+    assert "Remove-Item" not in paste, "a second paste keeps the first report"
 
 
 def test_the_table_reads_whole_and_broken_reports(tmp_path, capsys, monkeypatch):

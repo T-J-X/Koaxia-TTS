@@ -400,6 +400,7 @@ fn measure(a: &Args, mut engine: SovitsEngine, report: &mut Value) -> Result<(),
     let mut result = Ok(());
     'rounds: for round in 0..=a.bench {
         for (i, line) in a.lines.iter().enumerate() {
+            let began = Instant::now();
             match engine.say_streaming(line, &stop, &mut |_| {}) {
                 Ok(take) if round == 0 => {
                     if let Some(dir) = &a.out {
@@ -409,7 +410,19 @@ fn measure(a: &Args, mut engine: SovitsEngine, report: &mut Value) -> Result<(),
                     first.push(take);
                 }
                 Ok(take) => takes[i].push(Take::of(&take)),
-                Err(Error::Stopped) => break 'rounds,
+                Err(Error::Stopped) => {
+                    // A slow device may finish no line at all: what this one took so far still says how slow.
+                    let ms = |d: &Duration| 1000.0 * d.as_secs_f64();
+                    let (start, tokens) = engine.unfinished();
+                    report["unfinished"] = json!({
+                        "line": i,
+                        "after_s": began.elapsed().as_secs_f64(),
+                        "start_of_line_ms": ms(&start),
+                        "tokens": tokens.len(),
+                        "token_ms": spread(tokens.iter().map(ms).collect()),
+                    });
+                    break 'rounds;
+                }
                 Err(e) => {
                     result = Err(e.to_string());
                     break 'rounds;

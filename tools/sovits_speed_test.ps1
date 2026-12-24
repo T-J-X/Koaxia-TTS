@@ -14,7 +14,7 @@ $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $attended = $env:KOAXIA_SPEED_TEST -ne 'ci'
 $idleSeconds = if ($attended) { 100 } else { 45 }
-$gameSeconds = if ($attended) { 75 } else { 45 }
+$gameSeconds = if ($attended) { 100 } else { 45 }   # the processor gets half: a graphics card is the question
 $takes = 20
 $loadSeconds = 15      # allowed for a load when the time left is worked out
 $hangSeconds = 150     # over its time by this much, a run is ended
@@ -22,6 +22,25 @@ $game = '^(Wow|WowT|WowB|WowClassic|WowClassicT|WowClassicB)$'
 $tooSlow = 1.5         # seconds for a second of speech: not tried again beside the game
 $runs = New-Object System.Collections.ArrayList
 $notes = New-Object System.Collections.ArrayList
+
+# One click in the classic console starts a selection, and a script that writes then stops until it ends; and a PC that is
+# left alone may go to sleep. Neither while this runs. Both end with this window.
+function Set-Quiet {
+    try {
+        Add-Type -Namespace '' -Name KoaxiaTest -MemberDefinition @'
+[DllImport("kernel32.dll")] public static extern System.IntPtr GetStdHandle(int n);
+[DllImport("kernel32.dll")] public static extern bool GetConsoleMode(System.IntPtr h, out uint m);
+[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(System.IntPtr h, uint m);
+[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);
+'@
+        [void][KoaxiaTest]::SetThreadExecutionState([uint32]2147483651)   # continuous, system and display required
+        $h = [KoaxiaTest]::GetStdHandle(-10)
+        $mode = [uint32]0
+        if ([KoaxiaTest]::GetConsoleMode($h, [ref]$mode)) {
+            [void][KoaxiaTest]::SetConsoleMode($h, (($mode -band (-bnot [uint32]0x40)) -bor [uint32]0x80))
+        }
+    } catch { }
+}
 
 function Say([string]$Text, [string]$Color = 'Gray') { Write-Host $Text -ForegroundColor $Color }
 
@@ -91,8 +110,8 @@ function Measure-Way($Way, [string]$State, [int]$Seconds, [int]$LeftAfter) {
     if ($Way.Id -eq 'cuda' -and -not $cuda.Lib) { $out.error = "not tried: $($cuda.Why)"; return $out }
     if ($State -ne 'idle') {
         $before = @($runs | Where-Object { $_.state -eq 'idle' -and $_.way -eq $Way.Id })[0]
-        if ($null -eq $before.cost) { $out.error = 'not tried: it did not work with nothing else running'; return $out }
-        if ($before.cost -gt $tooSlow) { $out.error = 'not tried: too slow with nothing else running'; return $out }
+        if ($null -eq $before.cost -and $before.error) { $out.error = 'not tried: it did not work with nothing else running'; return $out }
+        if ($null -eq $before.cost -or $before.cost -gt $tooSlow) { $out.error = 'not tried: too slow with nothing else running'; return $out }
     }
     $out.card_busy_before = Get-CardBusy
     $json = Join-Path $here 'work.json'
@@ -116,7 +135,15 @@ function Measure-Way($Way, [string]$State, [int]$Seconds, [int]$LeftAfter) {
     }
     $said = $process.StandardError.ReadToEndAsync()
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    $own = $null
     while (-not $process.WaitForExit(1000)) {
+        # Windows has an older DirectML.dll of its own: whether the bundle's is the one in use.
+        if ($null -eq $own -and $Way.Runtime -eq 'directml') {
+            try {
+                $dll = @($process.Modules | Where-Object { $_.ModuleName -ieq 'DirectML.dll' })[0]
+                if ($dll) { $own = $dll.FileName.StartsWith($here, [StringComparison]::OrdinalIgnoreCase) }
+            } catch { }
+        }
         $here_left = [Math]::Max(0, $Seconds + $loadSeconds - $clock.Elapsed.TotalSeconds)
         if ($attended) {
             $left = [Math]::Ceiling(($here_left + $LeftAfter) / 60)
@@ -151,22 +178,30 @@ function Measure-Way($Way, [string]$State, [int]$Seconds, [int]$LeftAfter) {
     $out.load_s = Get-Number ($report.load_ms / 1000) 2
     $out.first_line_after_load_s = Get-Number $report.first_line_after_load_s 2
     $out.out_of_time = $report.out_of_time
+    $out.own_directml = $own
     $out.peak_card_mb = Get-Number $report.peak_card_mb 0
     $out.peak_memory_mb = Get-Number $report.peak_rss_mb 0
+    # Without one measured take, what the first round took: slow is an answer too.
     $all = $report.all
-    if ($all) {
+    if (-not $all.takes -and $report.warm_up.takes) { $all = $report.warm_up; $out.first_round_only = $true }
+    if ($all.takes) {
         $out.takes = $all.takes
-        $out.cost = Get-Number $all.cost_per_second_overall
+        if (-not $out.first_round_only) { $out.cost = Get-Number $all.cost_per_second_overall }
         $out.token_ms = @((Get-Number $all.token_ms.median 1), (Get-Number $all.token_ms.p95 1))
         $out.start_ms = @((Get-Number $all.start_of_line_ms.median 0), (Get-Number $all.start_of_line_ms.p95 0))
         $out.decoder_ms = @((Get-Number $all.decoder_ms.median 0), (Get-Number $all.decoder_ms.p95 0))
         $out.decoder_per_second = Get-Number $all.decoder_per_second
     }
+    if ($report.unfinished) {
+        $u = $report.unfinished
+        $out.unfinished = [ordered]@{ line = $u.line; after_s = Get-Number $u.after_s 1; tokens = $u.tokens
+            token_ms = @((Get-Number $u.token_ms.median 1), (Get-Number $u.token_ms.p95 1)); start_ms = Get-Number $u.start_of_line_ms 0 }
+    }
     if ($null -eq $out.cost -and $report.warm_up.takes) { $out.warm_up_cost = Get-Number $report.warm_up.cost_per_second_overall }
     # The listening line is the last one; the others are ordinary sentences.
     $lines = @($report.lines | Where-Object { $_ })
     $ordinary = @($lines | Select-Object -First 5 | ForEach-Object { $_.first_audio_all_s })
-    $out.ordinary_first_sound_s = @((Get-Number (Get-Part $ordinary 0.5) 2), (Get-Number (Get-Part $ordinary 0.95) 2), $ordinary.Count)
+    $out.ordinary_first_sound_s = @((Get-Number (Get-Part $ordinary 0.5) 2), (Get-Number (Get-Part $ordinary 0.95) 2), (Get-Number (Get-Part $ordinary 1.0) 2), $ordinary.Count)
     if ($lines.Count -gt 5) {
         $long = @($lines[5].first_audio_all_s)
         $out.long_line_first_sound_s = @((Get-Number (Get-Part $long 0.5) 2), (Get-Number (Get-Part $long 1.0) 2), $long.Count)
@@ -187,18 +222,41 @@ function Write-Result($Run) {
     } elseif ($Run.error) {
         Say "  ${name}: $($Run.error)" 'Yellow'
     } else {
-        Say "  ${name}: too slow ($($Run.warm_up_cost) s of work for a second of speech)" 'Yellow'
+        Say "  ${name}: too slow, $(Get-Slow $Run)" 'Yellow'
     }
+}
+
+# How slow a way was that measured no line in its time.
+function Get-Slow($Run) {
+    if ($null -ne $Run.warm_up_cost) { return "$($Run.warm_up_cost) s of work for a second of speech, $($Run.token_ms[0]) ms a token" }
+    if ($Run.unfinished) { return "no line in its time: $($Run.unfinished.tokens) tokens, $($Run.unfinished.token_ms[0]) ms each" }
+    return 'not even one token'
 }
 
 function Measure-State([string]$State, [int]$Seconds) {
     $i = 0
     foreach ($way in $ways) {
         $i++
-        $run = Measure-Way $way $State $Seconds (($ways.Count - $i) * ($Seconds + $loadSeconds))
+        $time = if ($attended -and $State -ne 'idle' -and $way.Id -eq 'cpu') { [int]($Seconds / 2) } else { $Seconds }
+        $run = Measure-Way $way $State $time (($ways.Count - $i) * ($Seconds + $loadSeconds))
         [void]$runs.Add($run)
         Write-Result $run
         Save-Report
+    }
+}
+
+# Whether Koaxia TTS is on: its app, or only its voice server, which would keep a voice on the graphics card.
+function Test-Koaxia {
+    if (Test-Running '^(Koaxia TTS|true_kafka_tts)$') { return $true }
+    $client = New-Object System.Net.Sockets.TcpClient
+    try { return ($client.BeginConnect('127.0.0.1', 41729, $null, $null).AsyncWaitHandle.WaitOne(500) -and $client.Connected) }
+    catch { return $false }
+    finally { $client.Close() }
+}
+
+function Wait-Koaxia {
+    Wait-Until 'Koaxia TTS' '  Please quit Koaxia TTS: right-click its icon by the clock, then Quit (no icon? Start it first). The test goes on by itself.' {
+        -not (Test-Koaxia)
     }
 }
 
@@ -228,13 +286,20 @@ function Measure-Game([string]$State, [string]$Title, [string[]]$Ask) {
     Say $Title 'White'
     if ($attended) {
         foreach ($line in $Ask) { Say $line 'Cyan' }
-        $answer = Read-Host '  Press Enter to begin (or type s and Enter to leave this part out)'
-        if ("$answer".Trim() -ieq 's') { [void]$notes.Add("$State was left out"); return }
+        while ($true) {
+            # Not an Enter that was pressed earlier.
+            try { $Host.UI.RawUI.FlushInputBuffer() } catch { }
+            $answer = Read-Host '  Press Enter to begin (or type s and Enter to leave this part out)'
+            if ("$answer".Trim() -ieq 's') { [void]$notes.Add("$State was left out"); return }
+            if (Test-Running $game) { break }
+            Say '  World of Warcraft is not running yet. Start it and go into the world, then come back here.' 'Yellow'
+        }
+        Wait-Koaxia
         Say '  Back to the game now: it begins in 20 seconds. Three sounds tell you when it is done.' 'White'
         Start-Sleep -Seconds 20
-        if (-not (Test-Running $game)) { [void]$notes.Add("${State}: World of Warcraft was not running") }
     }
     Measure-State $State $gameSeconds
+    if ($attended -and -not (Test-Running $game)) { [void]$notes.Add("${State}: World of Warcraft was closed before the end") }
     Invoke-Sound
 }
 
@@ -248,15 +313,15 @@ function Save-Report {
     [void]$text.Add("Card: $(if ($first) { "$($first.card), driver $($first.driver), $($first.card_memory_mb) MB" } else { 'none was used' })")
     foreach ($note in $notes) { [void]$text.Add("Note: $note") }
     [void]$text.Add('')
-    [void]$text.Add('First sound: ordinary sentences, middle and 95 of 100, then the long line. Work: seconds for a second of speech (lower is better).')
+    [void]$text.Add('First sound: ordinary sentences, the middle, 95 of 100 and the slowest, then the long line. Work: seconds for a second of speech (lower is better).')
     foreach ($r in $runs) {
         $what = '{0}, {1}' -f $r.state, $r.way
         if ($null -ne $r.cost) {
-            $what += ': first sound {0} / {1} s, long line {2} s, work {3}, card memory {4} MB, takes {5}' -f `
-                $r.ordinary_first_sound_s[0], $r.ordinary_first_sound_s[1], $(if ($r.long_line_first_sound_s) { $r.long_line_first_sound_s[0] } else { '-' }),
+            $what += ': first sound {0} / {1} / {2} s of {3}, long line {4} s, work {5}, card memory {6} MB, takes {7}' -f `
+                $r.ordinary_first_sound_s[0], $r.ordinary_first_sound_s[1], $r.ordinary_first_sound_s[2], $r.ordinary_first_sound_s[3], $(if ($r.long_line_first_sound_s) { $r.long_line_first_sound_s[0] } else { '-' }),
                 $r.cost, $r.peak_card_mb, $r.takes
         }
-        elseif ($null -ne $r.warm_up_cost) { $what += ": out of time in the warm-up, work $($r.warm_up_cost), card memory $($r.peak_card_mb) MB" }
+        elseif (-not $r.error) { $what += ": too slow, $(Get-Slow $r), card memory $($r.peak_card_mb) MB" }
         if ($r.error) { $what += ": $($r.error)" }
         [void]$text.Add($what)
     }
@@ -266,6 +331,7 @@ function Save-Report {
     [System.IO.File]::WriteAllLines((Join-Path $here 'report.txt'), [string[]]$text)
 }
 
+Set-Quiet
 try { $Host.UI.RawUI.WindowTitle = 'Koaxia speed test' } catch { }
 Say ''
 Say 'Koaxia speed test' 'White'
@@ -287,9 +353,7 @@ if ($bad.Count) {
 Say ''
 Say 'Part 1 of 3: nothing else running' 'White'
 Wait-Until 'World of Warcraft' '  Please close World of Warcraft. The test goes on by itself.' { -not (Test-Running $game) }
-Wait-Until 'Koaxia TTS' '  Please quit Koaxia TTS: right-click its icon by the clock, then Quit. The test goes on by itself.' {
-    -not (Test-Running '^(Koaxia TTS|true_kafka_tts)$')
-}
+Wait-Koaxia
 if ($attended) { Say '  Leave the PC alone for about 6 minutes, please. You can go and make a tea.' }
 Measure-State 'idle' $idleSeconds
 Invoke-Sound

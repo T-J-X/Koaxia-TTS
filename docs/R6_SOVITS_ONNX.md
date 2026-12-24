@@ -165,9 +165,9 @@ the engine's whole speaking path linked in. LuxTTS's adds 1.04 MB (its Fourier t
 
 **The runtime that ships.** The Windows job now runs ONNX Runtime 1.24.4's DirectML build, where the numbers above are
 1.32's. On its processor side the parity test passes: 95 of 95 greedy tokens, audio within 3.1e-5. On a Windows
-runner (AMD EPYC 9V45, 4 vCPUs; one take of each of the six lines, 23 December): real-time factor 0.27 with int8 and 0.41 at full
-precision; a token 4.8 and 10.0 ms in the middle, 6.1 and 11.9 ms at 95 of 100; peak memory 765 and 971 MB. Runners
-differ, so this says nothing about 1.24.4 against 1.32.
+runner (AMD EPYC 9V45, 4 vCPUs; one take of each of the six lines, 23 December): real-time factor 0.27 with int8 and
+0.41 at full precision; a token 4.8 and 10.0 ms in the middle, 6.1 and 11.9 ms at 95 of 100; peak memory 765 and 971 MB.
+Runners differ, so this says nothing about 1.24.4 against 1.32.
 
 **DirectML, on Windows' software renderer.** The same job says a short line on DirectML's own code with no card behind it
 (`--provider directml-software`) and gets the processor's greedy tokens, all of them. So the graphs work there. Its speed
@@ -187,10 +187,11 @@ running, then twice beside the game.
    Windows version, and nothing else about the PC.
 
 CUDA needs NVIDIA's libraries, which the bundle does not hold: it takes those of the installed kit's PyTorch, and says
-so when there are none. The folder and the download are all it leaves.
+so when there are none. The folder and the download are all it leaves. A second paste makes a second folder.
 
 The workflow runs that same line on a second Windows machine and checks the report. No runner has a graphics card, so
-the two card rows are only seen there to fail with a reason.
+the two card rows are only seen there to fail with a reason. How the card is picked, what CUDA does and how fast either
+is, only the owner's PC can show.
 
 ## Not measured
 
