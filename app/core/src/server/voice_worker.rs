@@ -769,10 +769,17 @@ pub fn main(args: &[String], load: Load) -> i32 {
 }
 
 /// A stand-in for the voice: a hummed tone shaped like speech, `--stub-speed` times as fast as it plays
-/// (`StubBackend` in backends.py). `--stub-load-s` and `--stub-fail` say how it loads, `--device`, unless
-/// it is `cpu`, that it holds a graphics card. `cpu: ...` is the processor and why.
+/// (`StubBackend` in backends.py). `--stub-fail` and `--stub-load-s`, or `stub_load_s` in its `voice.json`, say how it
+/// loads. `--device`, unless it is `cpu`, says that it holds a graphics card; `cpu: ...` is the processor and why.
 pub fn hum(options: &Options) -> Result<Box<dyn Voice>, String> {
-    std::thread::sleep(seconds(options.number("--stub-load-s").unwrap_or(0.0)));
+    let voice_file = options.get("--checkpoint").map(|dir| Path::new(dir).join("voice.json"));
+    let load = voice_file.as_ref().and_then(|f| {
+        Json::parse(&std::fs::read_to_string(f).ok()?)
+            .ok()?
+            .get("stub_load_s")?
+            .py_float()
+    });
+    std::thread::sleep(seconds(load.or(options.number("--stub-load-s")).unwrap_or(0.0)));
     if options.has("--stub-fail") {
         return Err("the stub was told to fail (--stub-fail)".into());
     }
@@ -781,10 +788,7 @@ pub fn hum(options: &Options) -> Result<Box<dyn Voice>, String> {
         speed: options.number("--stub-speed").unwrap_or(4.0),
         on_card: device.is_some_and(|d| !d.starts_with("cpu")),
         device_reason: device.and_then(|d| d.strip_prefix("cpu: ")).map(String::from),
-        files: options
-            .get("--checkpoint")
-            .and_then(|dir| content_of(&[Path::new(dir).join("voice.json")]).ok())
-            .unwrap_or_default(),
+        files: voice_file.and_then(|f| content_of(&[f]).ok()).unwrap_or_default(),
     }))
 }
 

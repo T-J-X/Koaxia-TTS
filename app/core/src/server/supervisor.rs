@@ -68,6 +68,9 @@ pub fn py_repr(text: &str) -> String {
     out
 }
 
+/// How often a line that waits for a resting voice looks whether it is back.
+const WAKE_LOOK: Duration = Duration::from_millis(50);
+
 /// The worker's /speak request for a line the supervisor has already cleaned with the lexicon
 /// (`speak_body` in supervisor.py).
 pub fn speak_body(clean: &str, rate: i64) -> String {
@@ -886,7 +889,19 @@ impl Supervisor {
         } else {
             format!(", said as {}", py_repr(&first_chars(&clean, 80)))
         };
+        let started = Instant::now();
         self.worker.line_came();
+        let watch = watch_hangup(conn);
+        let gone = watch.gone.clone();
+        // She rests, and should be back in time: the line waits for her.
+        let mut waited = false;
+        while !self.worker.ready() && self.worker.back_before(started + self.t.first_audio) {
+            if gone.load(Ordering::SeqCst) {
+                return;
+            }
+            waited = true;
+            std::thread::sleep(WAKE_LOOK);
+        }
         let voice = self.voice();
         if voice == "none" {
             let mut body = Json::obj().with("error", "no voice ready yet");
@@ -894,12 +909,15 @@ impl Supervisor {
             conn.send_json(503, &body);
             return;
         }
-        let started = Instant::now();
-        let watch = watch_hangup(conn);
-        let gone = watch.gone.clone();
         let mut headers_sent = false;
         if voice == "qwen" {
-            let (outcome, sent) = self.relay(conn, &gone, speak_body(&clean, rate).as_bytes(), &text);
+            let (outcome, sent) = self.relay(
+                conn,
+                &gone,
+                speak_body(&clean, rate).as_bytes(),
+                &text,
+                waited.then_some(started),
+            );
             headers_sent = sent;
             match outcome.as_str() {
                 "said" => {
@@ -939,8 +957,8 @@ impl Supervisor {
         } else {
             let w = &writer;
             let speed = rate_to_speed(rate);
-            // From the model worker, which had it first and gave no audio: little of the bridge's wait is left
-            let hurry = voice == "qwen";
+            // After the model worker, which had it first and gave no audio, or was waited for: little of the bridge's wait is left
+            let hurry = voice == "qwen" || waited;
             self.piper
                 .say(&clean, speed, hurry, &mut |frame| w.write(frame), &|| w.alive())
         };
@@ -973,8 +991,17 @@ impl Supervisor {
     /// audio, so until then Piper can still take the line. Returns (outcome, whether the headers went out):
     /// "said"; "stopped" (the bridge hung up); "broken" (the worker failed after audio had gone out); or why it
     /// failed before any audio. The line is put on record just before the end frame goes on to the bridge.
-    fn relay(&self, conn: &mut Conn, gone: &Arc<AtomicBool>, body: &[u8], text: &str) -> (String, bool) {
+    /// `came`: when the line came, if it waited for the worker to load.
+    fn relay(
+        &self,
+        conn: &mut Conn,
+        gone: &Arc<AtomicBool>,
+        body: &[u8],
+        text: &str,
+        came: Option<Instant>,
+    ) -> (String, bool) {
         let started = Instant::now();
+        let by = came.unwrap_or(started) + self.t.first_audio;
         let mut sock = match self.worker.connect(Duration::from_secs(2)) {
             Ok(s) => s,
             Err(e) => return (format!("no answer: {e}"), false),
@@ -1004,8 +1031,11 @@ impl Supervisor {
         let mut last = Instant::now();
         let outcome = loop {
             let now = Instant::now();
-            if writer.is_none() && now.duration_since(started) > self.t.first_audio {
-                self.worker.line_was_slow(true);
+            if writer.is_none() && now > by {
+                self.worker.first_sound_after(now.duration_since(started));
+                if came.is_none() {
+                    self.worker.line_was_slow(true);
+                }
                 break format!("no audio within {:.0} s", self.t.first_audio.as_secs_f64());
             }
             if writer.is_some() && now.duration_since(last) > self.t.stall {
@@ -1061,6 +1091,7 @@ impl Supervisor {
                     Ok(w) => writer = Some(w),
                     Err(_) => break "stopped".into(),
                 }
+                self.worker.first_sound_after(started.elapsed());
                 self.worker.line_was_slow(false);
             }
             // Nothing after the end frame goes on over the pipe: there it would read as the start of the next

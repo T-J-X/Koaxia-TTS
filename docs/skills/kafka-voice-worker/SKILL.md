@@ -40,9 +40,8 @@ key.
 - The guard comes first (`guard::refusal`), then the key, compared in constant time: 403.
 - `error` means "did not load". A voice that works on the processor because the card failed is `ready`. The device goes
   into `backend` in brackets. The reason belongs in `worker.status`, which the child cannot write: the server makes
-  `worker` (`pid`, `starts`) itself and replaces the child's. So the child sends `device_reason`, and `Worker::health`
-  in `worker.rs` moves it to `worker.status` and takes `device_reason` out, or it would be a new key of the public
-  `/health` (task B2.11).
+  `worker` (`pid`, `starts`) itself and replaces the child's. So the child sends `device_reason`, only when there is
+  one, and `Worker::health` in `worker.rs` moves it to `worker.status`: it is no key of the public `/health`.
 - The words "trying again at HH:MM" and "starting it again in" tell the installer that an error is not final. Keep them.
 - The server shows the child's last answer, up to a second old: its counts and state lag behind a line.
 - No key of `/health` is renamed, and `qwen` in `voice`, `lines_by_voice` and `X-Kafka-Voice` means "the main voice",
@@ -90,6 +89,9 @@ hung up while it waited its turn is never begun.
   line, but not within 30 s of a line, because it trusts that the line woke it. So a `/speak` that comes to an `idle`
   worker has to be served: the Rust one still has its voice, turns `ready` and says it. The Python one has dropped the
   model: 503, and it **must start the load**.
+- The first line after a rest waits for a voice that the exe speaks itself, when its last load and the slowest first
+  sound of its last 8 lines fit in the 4.8 s (`Worker::back_before`, as measured by this server). Else, and as soon as
+  that no longer fits, the backup voice says it. A line that waited is never counted as slow.
 - Rest time, when nobody chose one (`--idle-unload-minutes`, else `voice-settings.json`): 10 minutes for Qwen and for
   SoVITS on a card, never for SoVITS on the processor. Only the worker knows which it is, so it reports the time.
 - A driver that never answers cannot be left from inside. The watch ends the process, code 3, when a load takes 20
@@ -97,6 +99,14 @@ hung up while it waited its turn is never begun.
   time, so a sleeping PC runs into neither.
 - Codes: 0 a normal end, 2 bad options or no port, 3 "start me again fresh".
 - The server ends a child without warning. Any file must survive that: write a new one, then swap it in.
+
+## The engine behind the Rust worker
+
+`app/shell/src/sovits.rs` is the one place that knows both `kafka_sovits` and the server; `app/core` never links ONNX
+Runtime. `kafka_sovits::pick` tries DirectML, then the processor, each with test lines. `onnxruntime.dll` comes from
+beside the exe by its full path: Windows has one of its own in System32, of another version. On a card the process gets
+above-normal priority; on the processor it keeps normal and takes a quarter of the logical cores (2 to 4). Raise `SOUND`
+there when a change to the engine changes how a voice sounds, or old lines play from the cache.
 
 ## The backup voice is asked another way
 
@@ -123,6 +133,7 @@ open app. An update then asks the player to close it, or misses it and finds its
 ## Tests that pin this
 
 `server/tests/test_httpd.py` (the Python worker), `app/core/src/server/voice_worker/tests.rs` (its cases for the Rust
-one), `test_voice_worker.py` (the Rust one under the real server), `test_supervisor.py` and `supervisors.py` (both
+one), `test_voice_worker.py` (the Rust one under the real server), `bridge/tests/sapi_sovits.ps1` (SAPI to SoVITS and back,
+on Windows), `test_supervisor.py` and `supervisors.py` (both
 servers), `test_pipe.py`, `fake_worker.py` (a child that misbehaves on purpose), `switch_vectors.txt` (which server and
 transport). A new kind of child has to pass the same cases.
