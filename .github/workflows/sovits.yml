@@ -5,6 +5,7 @@ name: sovits
 # audio, real-time factor and peak memory on the CPU, fp32 and int8, in the job summary with the takes uploaded for
 # listening. Windows (MSVC): the same graphs, the same parity test and the same numbers on the ONNX Runtime that ships
 # (1.24.4, the DirectML build), and one line through DirectML on Windows' software renderer, since no runner has a card.
+# Next to it a line through the whole of it: SAPI, the bridge, the server and this engine as its voice.
 # Then the owner's starter pack (tools/sovits_bundle.py) is packed, and run on another machine as the owner runs it, with
 # the public weights in the place of theirs. No
 # GPT-SoVITS code runs: its weights and data files are read (tools/fetch_sovits_weights.py), the networks are
@@ -13,9 +14,9 @@ name: sovits
 on:
   push:
     branches: [main]
-    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*", "tools/tests/*sovits*", "refs/kafka_ref_short.*", ".github/workflows/sovits.yml"]
+    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*", "tools/tests/*sovits*", "refs/kafka_ref_short.*", "app/shell/src/sovits.rs", "app/shell/Cargo.toml", "app/core/src/server/voice_worker.rs", "bridge/tests/sapi_sovits.ps1", ".github/workflows/sovits.yml"]
   pull_request:
-    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*", "tools/tests/*sovits*", "refs/kafka_ref_short.*", ".github/workflows/sovits.yml"]
+    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*", "tools/tests/*sovits*", "refs/kafka_ref_short.*", "app/shell/src/sovits.rs", "app/shell/Cargo.toml", "app/core/src/server/voice_worker.rs", "bridge/tests/sapi_sovits.ps1", ".github/workflows/sovits.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -282,6 +283,47 @@ jobs:
           name: koaxia-starter-pack
           retention-days: 30
           path: ${{ runner.temp }}/koaxia-starter-pack
+
+  # A line through everything that will speak on a player's PC: SAPI, the bridge, the pipe, the server and the process
+  # that speaks (app/shell/src/sovits.rs), on the processor, since no runner has a card.
+  server:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/target
+          key: sovits-server-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: sovits-server-
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v7
+        with:
+          name: sovits-onnx
+          path: ${{ runner.temp }}/sovits
+      - name: The app as a test build, with ONNX Runtime beside it as in an install
+        shell: pwsh
+        run: |
+          Push-Location app; cargo build --release -p true_kafka_tts --features test-hooks --locked; Pop-Location
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          pip download --no-deps --only-binary=:all: -d "$env:RUNNER_TEMP/wheels" onnxruntime-directml==1.24.4
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $to = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/app with SoVITS"
+          Copy-Item app/target/release/true_kafka_tts.exe "$to/Koaxia TTS.exe"
+          python -m zipfile -e (Get-ChildItem "$env:RUNNER_TEMP/wheels/*.whl").FullName "$env:RUNNER_TEMP/wheel"
+          Copy-Item "$env:RUNNER_TEMP/wheel/onnxruntime/capi/*.dll" $to
+          Get-ChildItem $to | Format-Table Name, Length
+      - name: SAPI, the pipe, the server, GPT-SoVITS and back (Windows PowerShell 5.1)
+        shell: powershell
+        timeout-minutes: 10
+        run: ./bridge/tests/sapi_sovits.ps1 -Dll bridge/dist/kafka_sapi.dll -Exe "$env:RUNNER_TEMP\app with SoVITS\Koaxia TTS.exe" -Voice "$env:RUNNER_TEMP\sovits\sovits-onnx"
 
   starter-pack:
     needs: windows

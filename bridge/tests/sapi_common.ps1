@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Shared by sapi_smoke.ps1 (the voice through the Python server, over HTTP) and sapi_pipe.ps1 (through the
-  Rust server, over its named pipe): the built DLL as a real SAPI voice, the way WoW uses it. Dot-source it
+  Rust server, over its named pipe) and sapi_sovits.ps1 (the same with GPT-SoVITS as the voice): the built DLL as a real SAPI voice, the way WoW uses it. Dot-source it
   with $Port (the server's) and $Work (a folder of the run's own) set.
 
   The COM class and the test voice go under HKLM exactly as install.ps1 writes them (SAPI lists no per-user
@@ -14,6 +14,7 @@ $VoiceName = 'Kafka Smoke Test'
 # The TTS server's pipe for this user: each account on a PC has its own (owner::my_pipe_name in the bridge).
 $PipeName = "KafkaTTS-$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)"
 $env:KAFKA_TTS_LOG_DIR = $Work   # the DLL logs here (it runs in this process)
+$SettingsKey = 'HKCU:\SOFTWARE\KafkaTTS'
 $failures = @()
 
 function Check([string]$name, [bool]$ok, [string]$detail) {
@@ -21,6 +22,18 @@ function Check([string]$name, [bool]$ok, [string]$detail) {
     Write-Host ("[{0}] {1}: {2}" -f $mark, $name, $detail)
     if (-not $ok) { $script:failures += $name }
 }
+
+# What players run is chosen here.
+function Get-Setting([string]$name) { (Get-ItemProperty $SettingsKey -Name $name -ErrorAction SilentlyContinue).$name }
+function Set-Setting([string]$name, $value) {
+    if ($null -eq $value) { Remove-ItemProperty $SettingsKey -Name $name -ErrorAction SilentlyContinue; return }
+    if (-not (Test-Path $SettingsKey)) { New-Item $SettingsKey -Force | Out-Null }
+    Set-ItemProperty $SettingsKey -Name $name -Value $value
+}
+
+# Whether a server has the pipe. Listed, not opened (Test-Path would connect to it); by pattern, as other programs' pipes
+# may have names .NET refuses. Windows lists no pipe whose server has gone, also while a client still holds its end.
+function Test-PipeThere { @([IO.Directory]::GetFiles('\\.\pipe\', "$PipeName*") | Where-Object { $_ -eq "\\.\pipe\$PipeName" }).Count -gt 0 }
 
 # Runs one check; an exception fails that check (with its message) instead of the whole run.
 function Try-Check([string]$name, [scriptblock]$body) {
