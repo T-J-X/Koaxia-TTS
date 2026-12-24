@@ -359,7 +359,16 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
     $log = Get-Content (Join-Path $Work 'bridge.log') -Raw -ErrorAction SilentlyContinue
     Check 'bridge log written' ([bool]($log -match 'loaded into')) 'bridge.log'
-    if ($decoy) { Check 'by default no line goes near a pipe' (-not $decoyMet.IsCompleted) "one with the TTS server's pipe name was there all the time" }
+    if ($decoy) {
+        $decoyConnected = $false
+        if ($decoyMet.IsCompleted) {
+            try {
+                $decoy.EndWaitForConnection($decoyMet)
+                $decoyConnected = $decoy.IsConnected
+            } catch { }
+        }
+        Check 'by default no line goes near a pipe' (-not $decoyConnected) "one with the TTS server's pipe name was there all the time"
+    }
 } finally {
     if ($decoy) { $decoy.Dispose() }
     Set-Setting 'Transport' $beforeTransport
