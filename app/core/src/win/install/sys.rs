@@ -27,7 +27,7 @@ use windows::Win32::System::Registry::{
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 
 use crate::install::folder::{self, Ace};
-use crate::install::rules;
+use crate::install::{ours, rules};
 use crate::win::OwnedHandle;
 
 fn ok(code: WIN32_ERROR) -> io::Result<()> {
@@ -280,16 +280,16 @@ pub fn new_beside(path: &Path) -> PathBuf {
 }
 
 /// Has one of the installer's files made whole: `make` makes it beside its place, then it goes there. Whatever stops the
-/// installer leaves the old file or the new one, never half of one. For folders that only administrators can change
-/// ([`write_user_file`] for any other).
+/// installer leaves the old file or the new one, never half of one. An error names the file. For folders that only administrators
+/// can change ([`write_user_file`] for any other).
 pub fn make_whole(path: &Path, make: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
     let new = new_beside(path);
     remove_tree(&new)?;
     let done = make(&new).and_then(|()| replace_file(&new, path));
-    if done.is_err() {
+    done.map_err(|e| {
         let _ = std::fs::remove_file(&new);
-    }
-    done
+        io::Error::new(e.kind(), format!("could not write {} ({e})", path.display()))
+    })
 }
 
 /// Writes one of the installer's own files whole ([`make_whole`]), and on the disk first: a power cut takes no part of it.
@@ -615,14 +615,16 @@ pub fn remove_user_file(path: &Path) -> io::Result<bool> {
     }
 }
 
-/// [`remove_user_file`] for a folder and everything in it, from the inside out. An error as soon as something is not where
-/// its path says: the folder it was listed in has become a link.
+/// [`remove_user_file`] for a folder and everything in it, from the inside out. What is in use does not keep the rest; the first
+/// such is the error. Nothing goes that is not where its path says: the folder it was listed in has become a link.
 pub fn remove_user_tree(path: &Path) -> io::Result<()> {
+    let mut stays = Ok(());
     if !is_link(path) && path.is_dir() {
         for entry in std::fs::read_dir(path)? {
-            remove_user_tree(&entry?.path())?;
+            stays = stays.and(remove_user_tree(&entry?.path()));
         }
     }
+    stays?;
     match remove_user_file(path) {
         Ok(_) => Ok(()),
         Err(e) => Err(io::Error::new(
@@ -697,38 +699,80 @@ pub fn pin_dir(path: &Path) -> io::Result<Held> {
     Ok(held)
 }
 
-/// Removes a pinned folder and what is in it: emptied while the pin keeps it in place, then the folder itself (a link
-/// put there in the last moment goes as a link).
-pub fn remove_pinned(path: &Path, pin: Held, last: &[&str]) -> io::Result<()> {
-    empty(path, last, remove_tree)?;
+/// What a Python that is in use means for the rest of its folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InUse {
+    /// It stays with it, for the next install: half a Python does not pass for a whole one.
+    KeepsAll,
+    /// It goes: this is an uninstall.
+    KeepsItself,
+}
+
+/// Removes a pinned install folder and what is in it: emptied while the pin keeps it in place, then the folder itself (a link
+/// put there in the last moment goes as a link). What is named in `last` goes at the end, its environment and its Python in the
+/// order of [`empty`].
+pub fn remove_pinned(path: &Path, pin: Held, last: &[&str], in_use: InUse) -> io::Result<()> {
+    let whole = |part: &Path| match ["venv", "python"].iter().any(|name| part.ends_with(name)) {
+        true => remove_tree_in_order(part, &ours::VENV_MARKS, in_use),
+        false => remove_tree(part),
+    };
+    empty(path, last, in_use, &whole)?;
     drop(pin);
     remove_user_file(path).map(|_| ())
 }
 
-/// [`remove_user_tree`], what is named in `last` at the end.
-pub fn remove_user_tree_in_order(path: &Path, last: &[&str]) -> io::Result<()> {
+/// [`remove_tree`] in the order of [`empty`], what is named in `last` at the end: in a folder that only administrators can change.
+pub fn remove_tree_in_order(path: &Path, last: &[&str], in_use: InUse) -> io::Result<()> {
     if !is_link(path) && path.is_dir() {
-        empty(path, last, remove_user_tree)?;
+        empty(path, last, in_use, &remove_tree)?;
+    }
+    remove_tree(path)
+}
+
+/// [`remove_user_tree`] in the order of [`empty`], what is named in `last` at the end.
+pub fn remove_user_tree_in_order(path: &Path, last: &[&str], in_use: InUse) -> io::Result<()> {
+    if !is_link(path) && path.is_dir() {
+        empty(path, last, in_use, &remove_user_tree)?;
     }
     remove_user_tree(path)
 }
 
-/// Empties a folder. Something in use does not keep the rest; the first such is the error. What is named in `last`, right in the
-/// folder, tells what the folder is: it goes when nothing else is left, in this order, and one in use keeps those after it. So
-/// the next run knows the folder as long as anything is in it.
-fn empty(path: &Path, last: &[&str], remove: fn(&Path) -> io::Result<()>) -> io::Result<()> {
+/// Everything in a folder goes, as far as it is not in use, but what is named in `names`, right in it.
+pub fn remove_all_but(path: &Path, names: &[&str]) {
+    for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
+        if !names.iter().any(|name| entry.file_name().eq_ignore_ascii_case(name)) {
+            let _ = remove_user_tree(&entry.path());
+        }
+    }
+}
+
+/// Empties a folder (`Remove-MarkedFolder`). A Python goes first, and one in use may keep the rest ([`InUse`]): half a Python, or
+/// half an environment, does not pass for a whole one. Anything else in use does not keep the rest; the first such is the error. The
+/// `names`, right in the folder, tell what the folder is: they go when nothing else is left, in this order, and one in use keeps
+/// those after it. So the next run knows the folder as long as anything is in it.
+fn empty(path: &Path, names: &[&str], in_use: InUse, remove: &dyn Fn(&Path) -> io::Result<()>) -> io::Result<()> {
+    /// The interpreter right in a Python's folder, and the folder it is in in an environment.
+    const PYTHON: [&str; 2] = ["python.exe", "Scripts"];
     let entries = std::fs::read_dir(path)?.collect::<io::Result<Vec<_>>>()?;
-    let place = |entry: &std::fs::DirEntry| {
-        last.iter()
+    let place = |entry: &std::fs::DirEntry, among: &[&str]| {
+        among
+            .iter()
             .position(|name| entry.file_name().eq_ignore_ascii_case(name))
     };
-    let (mut last, first): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| place(entry).is_some());
-    last.sort_by_key(place);
+    let (mut last, rest): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| place(entry, names).is_some());
+    let (python, rest): (Vec<_>, Vec<_>) = rest.into_iter().partition(|entry| place(entry, &PYTHON).is_some());
     let mut stays = Ok(());
-    for entry in first {
+    for entry in python {
+        stays = stays.and(remove(&entry.path()));
+    }
+    if in_use == InUse::KeepsAll && stays.is_err() {
+        return stays;
+    }
+    for entry in rest {
         stays = stays.and(remove(&entry.path()));
     }
     stays?;
+    last.sort_by_key(|entry| place(entry, names));
     last.iter().try_for_each(|entry| remove(&entry.path()))
 }
 
@@ -787,17 +831,17 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
     if is_link(path) || meta.file_type().is_symlink() {
         return std::fs::remove_dir(path).or_else(|_| std::fs::remove_file(path));
     }
-    let named = |what: &str, e: io::Error| {
-        io::Error::new(
-            e.kind(),
-            format!("could not remove {} ({what} in use?): {e}", path.display()),
-        )
-    };
     if !meta.is_dir() {
         clear_readonly(path);
-        return std::fs::remove_file(path).map_err(|e| named("is it", e));
+        return std::fs::remove_file(path).map_err(|e| {
+            io::Error::new(
+                e.kind(),
+                format!("could not remove {} (is it in use?): {e}", path.display()),
+            )
+        });
     }
-    std::fs::remove_dir_all(path).map_err(|e| named("a file in it is", e))
+    // (that stops at the first file in use: the rest goes all the same)
+    std::fs::remove_dir_all(path).or_else(|_| remove_user_tree(path))
 }
 
 fn clear_readonly(path: &Path) {
@@ -1775,7 +1819,7 @@ pub(super) mod tests {
         std::fs::create_dir(&theirs).unwrap();
         std::fs::write(theirs.join("save.dat"), "x").unwrap();
         junction(&kit.join("models"), &theirs);
-        remove_pinned(&kit, pin_dir(&kit).unwrap(), &[]).unwrap();
+        remove_pinned(&kit, pin_dir(&kit).unwrap(), &[], InUse::KeepsAll).unwrap();
         assert!(!kit.exists());
         assert!(theirs.join("save.dat").is_file());
         std::fs::remove_dir_all(&d).unwrap();
@@ -1796,7 +1840,8 @@ pub(super) mod tests {
             how.read(true).share_mode(0).open(file).unwrap()
         };
         let in_use = open(&kit.join(r"venv\in use.pyd"));
-        let clear = || remove_pinned(&kit, pin_dir(&kit).unwrap(), &["kafka_sapi.dll", "kit-version.txt"]);
+        let last = ["kafka_sapi.dll", "kit-version.txt"];
+        let clear = || remove_pinned(&kit, pin_dir(&kit).unwrap(), &last, InUse::KeepsAll);
         assert!(clear().is_err());
         let mut left: Vec<String> = tree_sizes(&kit).into_iter().map(|(file, _)| file).collect();
         left.sort();
@@ -1808,6 +1853,77 @@ pub(super) mod tests {
         assert_eq!(tree_sizes(&kit).len(), 2);
         drop(in_use);
         clear().unwrap();
+        assert!(!kit.exists());
+        // A Python that runs stays whole, but for an uninstall; one that has lost anything else has no interpreter any more
+        let python = d.join("python");
+        let [exe, dll, lib] = [r"python.exe", r"DLLs\a.dll", r"Lib\os.py"].map(|file| python.join(file));
+        let put = || {
+            for file in [&exe, &dll, &lib] {
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, "x").unwrap();
+            }
+        };
+        for (busy, how, stays) in [
+            (&exe, InUse::KeepsAll, vec![&exe, &dll, &lib]),
+            (&exe, InUse::KeepsItself, vec![&exe]),
+            (&dll, InUse::KeepsAll, vec![&dll]),
+            (&lib, InUse::KeepsItself, vec![&lib]),
+        ] {
+            put();
+            let in_use = open(busy);
+            assert!(remove_user_tree_in_order(&python, &[], how).is_err());
+            let left: Vec<&PathBuf> = [&exe, &dll, &lib].into_iter().filter(|file| file.exists()).collect();
+            assert_eq!(left, stays, "{} in use, {how:?}", busy.display());
+            drop(in_use);
+        }
+        remove_user_tree_in_order(&python, &[], InUse::KeepsAll).unwrap();
+        assert!(!python.exists());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// In an install folder an environment and a Python go in that order too, and one file in use keeps nothing else there.
+    #[test]
+    fn an_uninstall_takes_all_it_can() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let d = dir("for-good");
+        let kit = d.join("Koaxia TTS");
+        let files = [
+            r"assets\a.png",
+            r"models\one\config.json",
+            r"models\one\model.safetensors",
+            r"models\two\config.json",
+            r"python\DLLs\a.dll",
+            r"python\python.exe",
+            r"venv\.kafka-ok",
+            r"venv\Lib\torch\a.dll",
+            r"venv\Lib\torch\b.dll",
+            r"venv\Scripts\python.exe",
+            r"venv\Scripts\pythonw.exe",
+            r"venv\pyvenv.cfg",
+        ];
+        let marks = [r"venv\.kafka-ok", r"venv\pyvenv.cfg"];
+        for (busy, how, stays) in [
+            (r"models\one\config.json", InUse::KeepsAll, &[][..]),
+            (r"venv\Lib\torch\a.dll", InUse::KeepsAll, &marks[..]),
+            (r"venv\Scripts\python.exe", InUse::KeepsItself, &marks[..]),
+            (r"python\python.exe", InUse::KeepsItself, &[][..]),
+        ] {
+            for file in files {
+                let file = kit.join(file);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, "x").unwrap();
+            }
+            let mut open = std::fs::OpenOptions::new();
+            let in_use = open.read(true).share_mode(0).open(kit.join(busy)).unwrap();
+            let why = remove_pinned(&kit, pin_dir(&kit).unwrap(), &[], how).unwrap_err();
+            assert!(why.to_string().contains(busy), "{why}");
+            let mut want: Vec<&str> = std::iter::once(busy).chain(stays.iter().copied()).collect();
+            want.sort_unstable();
+            let left: Vec<String> = tree_sizes(&kit).into_iter().map(|(file, _)| file).collect();
+            assert_eq!(left, want, "{busy} in use, {how:?}");
+            drop(in_use);
+        }
+        remove_pinned(&kit, pin_dir(&kit).unwrap(), &[], InUse::KeepsAll).unwrap();
         assert!(!kit.exists());
         std::fs::remove_dir_all(&d).unwrap();
     }

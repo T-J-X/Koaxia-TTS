@@ -886,12 +886,13 @@ pub fn names_folder(engine_json: &str, from: &str, to: &str) -> bool {
     plain.match_indices(&from).any(|(at, _)| !there(&plain[at..]))
 }
 
-/// The free space an install needs on its disk, in GB, when the voice models are there already.
-pub const UPDATE_NEEDS_GB: u64 = 7;
-
-/// The free space an install needs on its disk, in GB (install.ps1's `$checkInstallDir`).
-pub fn install_needs_gb(has_models: bool) -> u64 {
-    if has_models { UPDATE_NEEDS_GB } else { 13 }
+/// The free space an install needs on its disk, in GB (`Get-RoomFor`): 1, and 6 more for the kit's voice model unless that is there
+/// already, and for the Python environment unless one is there that it keeps.
+pub fn install_needs_gb(has_model: bool, keeps_venv: bool) -> u64 {
+    [has_model, keeps_venv]
+        .iter()
+        .filter(|there| !**there)
+        .fold(1, |gb, _| gb + 6)
 }
 
 /// What the voice test waits for, `waited` seconds in, from the server's `/health`.
@@ -1483,8 +1484,8 @@ mod tests {
 
     #[test]
     fn room_for_the_install_itself() {
-        assert_eq!(install_needs_gb(true), UPDATE_NEEDS_GB);
-        assert_eq!((install_needs_gb(true), install_needs_gb(false)), (7, 13));
+        assert_eq!((install_needs_gb(false, false), install_needs_gb(true, false)), (13, 7));
+        assert_eq!((install_needs_gb(false, true), install_needs_gb(true, true)), (7, 1));
     }
 
     #[test]
