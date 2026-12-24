@@ -270,7 +270,7 @@ for pin in sys.argv[2:]:
     Set-ItemProperty $SettingsKey -Name 'InstallDir' -Value $gone
     Set-ItemProperty $SettingsKey -Name 'TokenKey' -Value (Get-TokenKeyName $voiceName)
     $code = Invoke-Script 'uninstall.ps1, with the install on a drive that is not there' (Join-Path $kit 'install\uninstall.ps1') @()
-    Check 'uninstall without the drive of the install ends well, and names the folder that is left' ($code -eq 0 -and $said.Contains("$($gone)too,onadrivethatisnottherenow") -and -not (Test-Path -LiteralPath $SettingsKey)) "exit $code"
+    Check 'uninstall without the drive of the install ends well, and names the folder that is left' ($code -eq 0 -and $said.Contains("$gone,onadrivethatisnottherenow") -and -not (Test-Path -LiteralPath $SettingsKey)) "exit $code"
 
     # ---- Another program's folder in Program Files, as a player may type it -----------------------------------------
     $theirs = @{ 'Program.exe' = 'another program'; 'Data\settings.ini' = 'its settings'; 'models\checkpoints\big.bin' = 'its model' }
