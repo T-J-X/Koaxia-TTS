@@ -48,6 +48,6 @@ function Test-Whole([string]$Pack) {
         $file = Get-Item -LiteralPath (Join-Path $Pack $name) -ErrorAction SilentlyContinue
         if ($null -eq $file -or $file.Length -ne [long]$size) { $name }
     })
-    if ($bad.Count) { Say "The download is not whole ($($bad.Count) files). Please download it again and paste the same line again." 'Red' }
+    if ($bad.Count) { Say "The download is not whole ($($bad.Count) files, such as $($bad[0])). Please download it again and paste the same line again." 'Red' }
     return ($bad.Count -eq 0)
 }

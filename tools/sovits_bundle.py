@@ -36,8 +36,8 @@ SCRIPTS = {"sovits_pack.ps1": "start.ps1", "sovits_speed_test.ps1": "speed-test.
            "export_sovits_onnx.py": "export/export_sovits_onnx.py", "sovits_arch.py": "export/sovits_arch.py"}
 START = '@powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0start.ps1"\r\n'
 PUBLIC = ("GPT_SoVITS/text", "GPT_SoVITS/pretrained_models/chinese-hubert-base", "GPT_SoVITS/pretrained_models/sv")
-# Nothing of these is needed to run it: headers, link libraries, the packages' own tests, what installs packages.
-UNUSED = ("*.lib", "*.pyi", "__pycache__", "include", "tests", "test", "testing_data", "pip", "pip-*", "setuptools*", "Scripts", "Doc",
+# Nothing of these is needed to run it: names with a dot in front (an artifact leaves them out by itself), headers, link libraries, the packages' own tests, what installs packages.
+UNUSED = (".*", "*.lib", "*.pyi", "__pycache__", "include", "tests", "test", "testing_data", "pip", "pip-*", "setuptools*", "Scripts", "Doc",
           "libs", "tcl", "idlelib", "ensurepip", "tkinter", "turtledemo")
 # Where the player's download is unpacked, a path may be about 90 long already, and Windows stops at 260.
 LONGEST_PATH = 165

@@ -40,7 +40,7 @@ def parts(tmp_path, monkeypatch):
     (tmp_path / "say.exe").write_text("exe")
     packages = tmp_path / "python" / "Lib" / "site-packages"
     for name in ("torch/lib/torch_cpu.dll", "torch/lib/torch_cpu.lib", "torch/test/kept.py", "torch/include/a.h", "numpy/testing/x.py",
-                 "numpy/tests/x.py", "pip/x.py", "g2p_en/homographs.en"):
+                 "numpy/tests/x.py", "pip/x.py", "numba/.keep", "g2p_en/homographs.en"):
         (packages / name).parent.mkdir(parents=True, exist_ok=True)
         (packages / name).write_text("x")
     for name in ("python.exe", "python3.dll", "python312.dll"):
