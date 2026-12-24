@@ -97,9 +97,9 @@ pub fn resolve_install_dir(requested: Option<&str>, registered: Option<&str>, pr
     }
 }
 
-/// `Get-EarlierKitFolders`: earlier kits' folders an install into `target` takes over: the registered one and the folder around
-/// it (the installer's window of 0.13.4 and 0.13.5 made a second install in there), those a move left something in (`moved_from`,
-/// HKLM `MovedFrom`), and the old default under Program Files. Not `target` itself, and never a drive's root. One may be inside
+/// `Get-EarlierKitFolders`: earlier kits' folders an install into `target` takes over: the registered one, those a move left
+/// something in (`moved_from`, HKLM `MovedFrom`), the folder around each (the installer's window of 0.13.4 and 0.13.5 made a second
+/// install in there), and the old default under Program Files. Not `target` itself, and never a drive's root. One may be inside
 /// the other: a player may choose a folder inside the one the kit is in now. They move in this order, the newest first: what it
 /// brings stays, and the same by another one is named.
 pub fn earlier_folders(
@@ -109,18 +109,18 @@ pub fn earlier_folders(
     program_files: &str,
 ) -> Vec<String> {
     let legacy_default = format!(r"{}\{LEGACY_INSTALL_DIR_NAME}", trim_dir(program_files));
-    let around = registered.and_then(|r| ancestors(r.trim()).into_iter().next());
-    let mut out: Vec<String> = Vec::new();
-    for f in registered
+    let known = registered
         .into_iter()
-        .chain(around.as_deref())
         .chain(moved_from.iter().map(String::as_str))
-        .chain([legacy_default.as_str()])
-        .map(str::trim)
+        .map(str::trim);
+    let and_around = known.flat_map(|f| std::iter::once(f.to_string()).chain(ancestors(f).into_iter().next()));
+    let mut out: Vec<String> = Vec::new();
+    for f in and_around
+        .chain([legacy_default])
         .filter(|f| !f.is_empty() && !is_drive_root(f))
     {
-        if !same_dir(f, target) && !out.iter().any(|o| same_dir(o, f)) {
-            out.push(trim_dir(f));
+        if !same_dir(&f, target) && !out.iter().any(|o| same_dir(o, &f)) {
+            out.push(trim_dir(&f));
         }
     }
     out
@@ -611,13 +611,18 @@ mod tests {
         );
         assert_eq!(
             earlier_folders(to, Some(to), &[], PF),
-            vec![around, r"C:\Program Files\KafkaTTS".to_string()]
+            vec![around.clone(), r"C:\Program Files\KafkaTTS".to_string()]
         );
         // The installer's window of 0.13.4 and 0.13.5 made a second install inside the one there was
         let second = r"D:\My Kafka\Koaxia TTS";
         assert_eq!(
             earlier_folders(second, Some(second), &[], PF),
             vec![r"D:\My Kafka".to_string(), r"C:\Program Files\KafkaTTS".into()]
+        );
+        // ... which counts too when that one was on a drive that was not there, and is only remembered
+        assert_eq!(
+            earlier_folders(r"E:\K", None, &[second.to_string()], PF)[..2],
+            [second.to_string(), r"D:\My Kafka".into()]
         );
         assert!(earlier_folders(r"C:\Program Files\KafkaTTS", None, &[], PF).is_empty());
         // One inside the other: the player chose a folder inside the one the kit is in now
@@ -632,6 +637,7 @@ mod tests {
             vec![
                 r"D:\K".to_string(),
                 r"E:\Old".into(),
+                around,
                 r"C:\Program Files\KafkaTTS".into()
             ],
             "the old default is the oldest"

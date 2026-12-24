@@ -504,7 +504,7 @@ pub fn extras_inside(folder: &Path, dir: &str, is_link: &dyn Fn(&Path) -> bool) 
 /// none, it is a folder to install into again; with any, it is somebody else's.
 pub fn not_kept(folder: &Path) -> Vec<String> {
     let venv = folder.join("venv");
-    let python = venv.join(".kafka-ok").is_file() || left_of_a_venv(&venv);
+    let python = marked(&venv) || left_of_a_venv(&venv);
     let kept = |e: &Entry| {
         let all = |is: &dyn Fn(&str) -> bool| {
             let inside = read_or_none(&e.path);
@@ -621,6 +621,11 @@ pub fn contents(folder: &Path, is_link: &dyn Fn(&Path) -> bool) -> Vec<String> {
     found
 }
 
+/// Whether an environment has one of the kit's marks.
+fn marked(venv: &Path) -> bool {
+    [VENV_OK, VENV_MADE].iter().any(|mark| venv.join(mark).is_file())
+}
+
 /// Whether an environment is what was left of the kit's when a file in it was in use: that has no `pyvenv.cfg` any more. Nor have
 /// those that conda or an old virtualenv makes, but there is a Python in them.
 fn left_of_a_venv(venv: &Path) -> bool {
@@ -647,10 +652,8 @@ pub enum Kit {
     None,
     /// The kit has left it: only what marks it is still there, because a file was in use.
     Left,
-    /// The kit's files are in it: an earlier install.
+    /// The kit's files are in it.
     There,
-    /// The kit is installed in it, or an install into it has begun.
-    Installed,
 }
 
 /// Which of the two in an install folder that have the name of the kit's Python and of its environment are not the kit's, or may
@@ -662,10 +665,11 @@ pub struct Theirs {
     pub venv: bool,
 }
 
-/// `Test-TheirVenv` and `Test-TheirPython`. An environment with the kit's mark is the kit's, and so is what is left of one
-/// ([`left_of_a_venv`]). One that is not finished is the kit's where nothing else is, or where the kit is installed and it was made
-/// from the Python there. But a program may have made one of its own since the kit has left: there it is the kit's only when both are
-/// true. A Python beside other programs' things is the kit's when the kit's environment was made from it.
+/// `Test-TheirVenv` and `Test-TheirPython`. An environment with one of the kit's marks is the kit's, and so is what is left of one
+/// ([`left_of_a_venv`]). One without a mark that is not finished (install.ps1, or an old kit, has begun it) is the kit's where
+/// nothing else is, and in a folder that the kit has left only when it was made from the Python there. Beside other programs'
+/// things it may be another's, also where the kit is installed: a program there may have made it since. A Python beside those is the
+/// kit's when the kit's environment was made from it.
 pub fn theirs(folder: &Path, kit: Kit) -> Theirs {
     let (python, venv) = (folder.join("python"), folder.join("venv"));
     let there = |path: &Path| std::fs::symlink_metadata(path).is_ok();
@@ -673,16 +677,13 @@ pub fn theirs(folder: &Path, kit: Kit) -> Theirs {
         .iter()
         .any(|name| !name.eq_ignore_ascii_case(SET_ASIDE));
     let from_there = made_from(folder, &python);
-    let kits = read(&venv).is_ok_and(|inside| {
-        let has = |name: &str| inside.iter().any(|e| e.name.eq_ignore_ascii_case(name));
-        let unfinished = || match kit {
-            Kit::None => false,
-            Kit::Left => from_there && !others,
-            Kit::There => !others,
-            Kit::Installed => from_there || !others,
-        };
-        inside.is_empty() || has(".kafka-ok") || left_of_a_venv(&venv) || (has("pyvenv.cfg") && unfinished())
-    });
+    let begun = || match kit {
+        Kit::None => false,
+        Kit::Left => from_there && !others,
+        Kit::There => !others,
+    };
+    let empty = || read(&venv).is_ok_and(|inside| inside.is_empty());
+    let kits = marked(&venv) || left_of_a_venv(&venv) || empty() || (there(&venv.join("pyvenv.cfg")) && begun());
     Theirs {
         python: there(&python) && others && !(kits && from_there),
         venv: there(&venv) && !kits,
@@ -695,7 +696,7 @@ pub fn theirs(folder: &Path, kit: Kit) -> Theirs {
 pub fn whole_venv(venv: &Path) -> bool {
     let programs = ["python.exe", "pythonw.exe"].map(|name| venv.join("Scripts").join(name));
     let here = |from: &str| Path::new(from).is_absolute() && !(cfg!(windows) && from.starts_with(['\\', '/']));
-    venv.join(".kafka-ok").is_file()
+    venv.join(VENV_OK).is_file()
         && programs.iter().all(|program| program.is_file())
         && home(venv).is_some_and(|from| here(&from) && Path::new(&from).join("python.exe").is_file())
 }
@@ -767,8 +768,12 @@ pub const LAST: [&str; 5] = [
     BRIDGE,
     "kit-version.txt",
 ];
+/// The kit's mark in a Python environment that is finished, in every kit since the first.
+pub const VENV_OK: &str = ".kafka-ok";
+/// The mark of the app's own installer in one from the moment it is begun.
+pub const VENV_MADE: &str = ".kafka-made";
 /// What tells the kit's Python environment from any other folder by that name.
-pub const VENV_MARKS: [&str; 2] = ["pyvenv.cfg", ".kafka-ok"];
+pub const VENV_MARKS: [&str; 3] = ["pyvenv.cfg", VENV_MADE, VENV_OK];
 
 /// Whether something in an install folder is one of the [`LAST`].
 pub fn goes_last(folder: &Path, part: &Path) -> bool {
@@ -1293,22 +1298,21 @@ mod tests {
         let root = scratch("environment");
         let (in_there, elsewhere) = (root.join("python").display().to_string(), r"C:\Python312".to_string());
         // (the kit's mark, the Python it was made from, whether anything else is in it)
-        let marked = (true, Some(&elsewhere), true);
-        let unfinished = (false, Some(&in_there), true);
-        let from_the_pcs = (false, Some(&elsewhere), true);
-        let left_over = (false, None, true);
-        let empty = (false, None, false);
-        let kinds = [marked, unfinished, from_the_pcs, left_over, empty];
+        let marked = (VENV_OK, Some(&elsewhere), true);
+        let begun = (VENV_MADE, Some(&in_there), true);
+        let without_a_mark = ("", Some(&in_there), true);
+        let from_the_pcs = ("", Some(&elsewhere), true);
+        let left_over = ("", None, true);
+        let empty = ("", None, false);
+        let kinds = [marked, begun, without_a_mark, from_the_pcs, left_over, empty];
         // Whose each of them is, in this order: `k`, the kit's
         for (kit, others, whose) in [
-            (Kit::Installed, false, "kkkkk"),
-            (Kit::There, false, "kkkkk"),
-            (Kit::Left, false, "kk-kk"),
-            (Kit::None, false, "k--kk"),
-            (Kit::Installed, true, "kk-kk"),
-            (Kit::There, true, "k--kk"),
-            (Kit::Left, true, "k--kk"),
-            (Kit::None, true, "k--kk"),
+            (Kit::There, false, "kkkkkk"),
+            (Kit::Left, false, "kkk-kk"),
+            (Kit::None, false, "kk--kk"),
+            (Kit::There, true, "kk--kk"),
+            (Kit::Left, true, "kk--kk"),
+            (Kit::None, true, "kk--kk"),
         ] {
             for ((mark, home, files), whose) in kinds.into_iter().zip(whose.chars()) {
                 let _ = std::fs::remove_dir_all(&root);
@@ -1317,8 +1321,8 @@ mod tests {
                 if others {
                     write(&root, "Game.exe", "the game");
                 }
-                if mark {
-                    write(&root, r"venv\.kafka-ok", "");
+                if !mark.is_empty() {
+                    write(&root, &format!(r"venv\{mark}"), "");
                 }
                 if let Some(home) = home {
                     write(&root, r"venv\pyvenv.cfg", &format!("home = {home}\r\n"));
@@ -1344,11 +1348,11 @@ mod tests {
         // What is no environment, whatever its name, is the player's
         std::fs::remove_dir_all(&root).unwrap();
         write(&root, r"venv\notes.txt", "mine");
-        assert!(theirs(&root, Kit::Installed).venv);
+        assert!(theirs(&root, Kit::There).venv);
         std::fs::remove_dir_all(root.join("venv")).unwrap();
-        assert_eq!(theirs(&root, Kit::Installed), Theirs::default(), "there is none");
+        assert_eq!(theirs(&root, Kit::There), Theirs::default(), "there is none");
         write(&root, "venv", "a file of mine");
-        assert!(theirs(&root, Kit::Installed).venv);
+        assert!(theirs(&root, Kit::There).venv);
         std::fs::remove_dir_all(root).unwrap();
     }
 

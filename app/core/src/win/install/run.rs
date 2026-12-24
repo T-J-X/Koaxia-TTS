@@ -621,7 +621,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     let task_dirs = e(steps::take_over(install_dir, earlier))?;
     // Locked, and held where it is until the install ends, before anything in it is deleted
     let (protected, _pin) = e(steps::protect_install_folder(install_dir))?;
-    // (asked while the environment that tells is there, and before anything says that the kit is installed here)
+    // (asked while the environment that tells whose the Python is is there)
     let theirs = steps::theirs(&dir);
     e(steps::make_room(&dir, theirs))?;
     e(steps::mark_unfinished(&dir, Some(version_text)))?;
@@ -779,13 +779,20 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     let venv_pythonw = venv.join(r"Scripts\pythonw.exe");
     let kit_wheels = kit.join("wheels");
     let offline = has_torch_wheel(&kit_wheels) && !o.standard;
-    let marker = venv.join(".kafka-ok");
+    let marker = venv.join(ours::VENV_OK);
+    let remove_venv = || {
+        e(sys::remove_tree_in_order(
+            &venv,
+            &ours::VENV_MARKS,
+            sys::InUse::KeepsAll,
+        ))
+    };
     let mut restart_needed = false;
     // A venv the installer did not make in a locked folder is never run as administrator: it is made again. A fast update
     // cannot make one (`kept_python_problem` has asked before anything changed)
     if venv_python.is_file() && !python::trusted_venv(&venv, Some(&dir)) {
         console::line("the Python environment could be changed by users: making it again");
-        e(sys::remove_tree(&venv))?;
+        remove_venv()?;
     }
     if o.skip_python && !venv_python.is_file() {
         let stayed = earlier
@@ -826,6 +833,9 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         // Not whole while its Python is replaced and pip works on it: a stop in between must not pass for a finished one at
         // the next update
         let finished = marker.is_file();
+        if venv.is_dir() {
+            e(sys::write_file(&venv.join(ours::VENV_MADE), b""))?; // (it stays known as the kit's)
+        }
         let _ = std::fs::remove_file(&marker);
         let mut py: Option<PathBuf> = o.python.clone().map(PathBuf::from);
         if python_comes {
@@ -865,12 +875,12 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         console::line(&format!("python: {}", py.display()));
         if venv_python.is_file() && !python::venv_base_ok(&venv, &py) {
             console::line("the old virtual environment was made with another Python: making it again");
-            e(sys::remove_tree(&venv))?;
+            remove_venv()?;
         } else if venv_python.is_file() && !finished {
             console::line(
                 "an earlier install stopped part way (or was an older version): making the virtual environment again",
             );
-            e(sys::remove_tree(&venv))?;
+            remove_venv()?;
         }
         if !venv_python.is_file() {
             e(python::make_venv(&py, &venv))?;
