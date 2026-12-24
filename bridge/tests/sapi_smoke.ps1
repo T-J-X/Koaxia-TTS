@@ -43,10 +43,15 @@ foreach ($key in 'TTS_MS_EN-US_ZIRA_11.0', 'TTS_MS_EN-US_DAVID_11.0', 'TTS_MS_EN
 $server = $null
 $beforeTransport = Get-Setting 'Transport'
 $beforeServerEngine = Get-Setting 'ServerEngine'
+$beforeMachineTransport = (Get-ItemProperty 'HKLM:\SOFTWARE\KafkaTTS' -Name 'Transport' -ErrorAction SilentlyContinue).Transport
+$beforeMachineServerEngine = (Get-ItemProperty 'HKLM:\SOFTWARE\KafkaTTS' -Name 'ServerEngine' -ErrorAction SilentlyContinue).ServerEngine
 # This run uses the Python stub.  Make that explicit so the bridge reads HTTP, even if a
 # developer or earlier test left a Rust/pipe setting in the registry.
 Set-Setting 'ServerEngine' 'python'
 Set-Setting 'Transport' 'http'
+New-Item 'HKLM:\SOFTWARE\KafkaTTS' -Force -ErrorAction Stop | Out-Null
+Set-ItemProperty 'HKLM:\SOFTWARE\KafkaTTS' -Name 'ServerEngine' -Value 'python'
+Set-ItemProperty 'HKLM:\SOFTWARE\KafkaTTS' -Name 'Transport' -Value 'http'
 # Sign a copy of the DLL and a helper script as the installer does (WoW loads only signed engines).
 $signedDll = Join-Path $Work 'kafka_sapi.dll'
 $signedScript = Join-Path $Work 'test-voice.ps1'
@@ -359,11 +364,21 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
     $log = Get-Content (Join-Path $Work 'bridge.log') -Raw -ErrorAction SilentlyContinue
     Check 'bridge log written' ([bool]($log -match 'loaded into')) 'bridge.log'
-    if ($decoy) { Check 'by default no line goes near a pipe' (-not $decoyMet.IsCompleted) "one with the TTS server's pipe name was there all the time" }
+    if ($decoy) { Check 'the HTTP run did not go near a pipe' (-not $decoyMet.IsCompleted) "one with the TTS server's pipe name was there all the time" }
 } finally {
     if ($decoy) { $decoy.Dispose() }
     Set-Setting 'Transport' $beforeTransport
     Set-Setting 'ServerEngine' $beforeServerEngine
+    foreach ($setting in @(
+        @{ Name = 'Transport'; Value = $beforeMachineTransport },
+        @{ Name = 'ServerEngine'; Value = $beforeMachineServerEngine }
+    )) {
+        if ($null -eq $setting.Value) {
+            Remove-ItemProperty 'HKLM:\SOFTWARE\KafkaTTS' -Name $setting.Name -ErrorAction SilentlyContinue
+        } else {
+            Set-ItemProperty 'HKLM:\SOFTWARE\KafkaTTS' -Name $setting.Name -Value $setting.Value
+        }
+    }
     Remove-BridgeCertificates
     Unregister-ScheduledTask -TaskName 'KafkaTTS_Smoke' -Confirm:$false -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName 'KafkaTTS_SmokeTray' -Confirm:$false -ErrorAction SilentlyContinue
