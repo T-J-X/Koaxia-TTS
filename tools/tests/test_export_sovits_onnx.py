@@ -175,6 +175,20 @@ def test_weights_of_another_kind_are_refused(tiny, change, says):
         arch.Sovits.from_checkpoint(ckpt)
 
 
+def test_other_sovits_weights_are_told_by_their_version(tiny):
+    def says(config, **tensors):
+        with pytest.raises(ValueError) as e:
+            arch.Sovits.from_checkpoint({"weight": tensors, "config": config})
+        return str(e.value).rsplit("but ", 1)[1]
+
+    text = "enc_p.text_embedding.weight"
+    assert says({"model": {"version": "v4"}}, **{"cfm.a": torch.ones(1)}) == "v4"
+    assert says({"model": {}}, **{"cfm.a": torch.ones(1), text: torch.ones(732, 2)}) == "v3 or v4"
+    assert says({"model": {}}, **{text: torch.ones(322, 2)}) == "v1"
+    assert says({}, **{text: torch.ones(732, 2)}) == "v2"
+    assert says({}, h=torch.ones(1)) == "another kind of file"
+
+
 def test_a_gpt_of_another_kind_is_refused(tiny):
     _, gpt, _ = tiny
     ckpt = gpt_checkpoint(gpt)

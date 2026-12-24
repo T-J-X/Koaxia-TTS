@@ -49,13 +49,15 @@ function Ask-Folder([string]$Title, [string]$Start) {
     return ''
 }
 
-function Ask-Clips([string]$Title, [switch]$Many) {
+function Ask-Files([string]$Title, [string]$Filter, [switch]$Many) {
     if (-not $attended) { return @(Get-Answer $Title | Where-Object { $_ }) }
     Add-Type -AssemblyName System.Windows.Forms
-    $dialog = New-Object System.Windows.Forms.OpenFileDialog -Property @{ Title = $Title; Multiselect = [bool]$Many; Filter = 'Sound (*.wav;*.flac;*.mp3;*.ogg)|*.wav;*.flac;*.mp3;*.ogg' }
+    $dialog = New-Object System.Windows.Forms.OpenFileDialog -Property @{ Title = $Title; Multiselect = [bool]$Many; Filter = $Filter }
     if (Show-Picker $dialog) { return @($dialog.FileNames) }
     return @()
 }
+
+$sound = 'Sound (*.wav;*.flac;*.mp3;*.ogg)|*.wav;*.flac;*.mp3;*.ogg'
 
 # The epochs in a weight folder, newest training first: GPT-SoVITS names them <name>-e15.ckpt and <name>_e8_s320.pth.
 function Get-Epochs([string]$Folder, [string]$Pattern) {
@@ -81,18 +83,6 @@ function Find-Weights([string]$Folder) {
     return $null
 }
 
-function Ask-Install([string]$Start) {
-    while ($true) {
-        Say '  Pick your GPT-SoVITS folder in the window that opens (the one with GPT_weights_v2Pro in it).' 'Cyan'
-        $folder = Ask-Folder 'Your GPT-SoVITS folder' $Start
-        if (-not $folder) { return $null }
-        $found = Find-Weights $folder
-        if ($found) { return $found }
-        Say '  There are no trained v2 Pro weights in it: it needs a .ckpt in GPT_weights_v2Pro and a .pth in SoVITS_weights_v2Pro.' 'Yellow'
-        if ((Ask-Line 'Enter to pick another folder, or n and Enter to stop') -ieq 'n') { return $null }
-    }
-}
-
 function Ask-Epoch([string]$What, $Found) {
     if ($Found.Count -eq 1) { Say "  ${What}: epoch $($Found[0].Epoch) of $($Found[0].Name) (the only one there)"; return $Found[0] }
     Say "  ${What}:" 'White'
@@ -104,14 +94,45 @@ function Ask-Epoch([string]$What, $Found) {
     }
 }
 
+# The two weight files: from the lists of a GPT-SoVITS folder ($Known is the last one), or picked one by one wherever
+# they are now. Nothing when the player goes back.
+function Ask-Weights([string]$Known) {
+    while ($true) {
+        Say '  Where are the two files of your training, a .ckpt (GPT) and a .pth (SoVITS)?' 'Cyan'
+        Say '    1  Where GPT-SoVITS put them: I pick the epochs from a list'
+        Say '    2  Somewhere else, or renamed: I pick the two files myself'
+        $answer = Ask-Line '1 or 2 and Enter, or only Enter to go back'
+        if ($answer -eq '') { return $null }
+        if ($answer -eq '1') {
+            $found = $null
+            if ($Known -and (Test-Path -LiteralPath $Known)) { $found = Find-Weights $Known }
+            if (-not $found) {
+                Say '  Pick your GPT-SoVITS folder in the window that opens (the one with GPT_weights_v2Pro in it).' 'Cyan'
+                $folder = Ask-Folder 'Your GPT-SoVITS folder' ''
+                if (-not $folder) { continue }
+                $found = Find-Weights $folder
+            }
+            if ($found) { return @{ Install = $found.Folder; Gpt = (Ask-Epoch 'GPT' $found.Gpt).File; Sovits = (Ask-Epoch 'SoVITS' $found.Sovits).File } }
+            Say '  There are no trained v2 Pro weights in it (a .ckpt in GPT_weights_v2Pro and a .pth in SoVITS_weights_v2Pro). If your files are somewhere else, take 2.' 'Yellow'
+        }
+        elseif ($answer -eq '2') {
+            Say '  Pick the GPT file in the window that opens (.ckpt), then the SoVITS file in the next one (.pth).' 'Cyan'
+            $gpt = @(Ask-Files 'The GPT file (.ckpt)' 'GPT weights (*.ckpt)|*.ckpt')[0]
+            if (-not $gpt) { continue }
+            $sovits = @(Ask-Files 'The SoVITS file (.pth)' 'SoVITS weights (*.pth)|*.pth')[0]
+            if ($sovits) { return @{ Install = $Known; Gpt = $gpt; Sovits = $sovits } }
+        }
+    }
+}
+
 function Ask-Voice {
     Say '  Your main clip: 3 to 10 seconds of her, clean, the one you use as the reference in GPT-SoVITS.' 'Cyan'
-    $clip = @(Ask-Clips 'The main clip, 3 to 10 seconds')[0]
+    $clip = @(Ask-Files 'The main clip, 3 to 10 seconds' $sound)[0]
     if (-not $clip) { return $null }
     $words = ''
     while (-not $words) { $words = Ask-Line 'Type exactly what she says in it, then Enter' }
     Say '  Two or three more clips of her, for the sound of the voice (hold Ctrl to pick several; close the window for none).' 'Cyan'
-    return @{ Clip = $clip; Words = $words; Extra = @(Ask-Clips 'Two or three more clips' -Many) }
+    return @{ Clip = $clip; Words = $words; Extra = @(Ask-Files 'Two or three more clips' $sound -Many) }
 }
 
 function Read-Choices {
@@ -137,6 +158,8 @@ function Start-Quiet([string]$File, [string[]]$Arguments, [scriptblock]$Progress
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
+    # Both programs write UTF-8. Read as anything else, a folder's name is not known again, and so not hidden.
+    $info.StandardOutputEncoding = $info.StandardErrorEncoding = New-Object System.Text.UTF8Encoding $false
     # The caches of its packages stay in the pack, and none of them looks on the internet.
     foreach ($setting in 'NUMBA_CACHE_DIR', 'HF_HOME', 'TORCH_HOME') { $info.EnvironmentVariables[$setting] = Join-Path $here 'cache' }
     foreach ($setting in 'HF_HUB_OFFLINE', 'TRANSFORMERS_OFFLINE') { $info.EnvironmentVariables[$setting] = '1' }
@@ -156,14 +179,17 @@ function Start-Quiet([string]$File, [string[]]$Arguments, [scriptblock]$Progress
     return @{ Code = $process.ExitCode; Said = $said.Result; Errors = $errors.Result; Seconds = $clock.Elapsed.TotalSeconds }
 }
 
-# The last thing a program said, for the screen: without folders and without the names of the player's files.
+# Why a program ended (what it said of a weight file, else its last line), for the screen: without folders and without the names of the player's files.
 function Get-Reason($Result) {
-    $last = @("$($Result.Said)`n$($Result.Errors)" -split "`r?`n" | Where-Object { $_.Trim() }) | Select-Object -Last 1
-    return (Hide-Private "$last")
+    $lines = @("$($Result.Said)`n$($Result.Errors)" -split "`r?`n" | Where-Object { $_.Trim() })
+    $about = @($lines | Where-Object { $_ -match '^the (GPT''s|SoVITS) file, ' }) + @($lines | Select-Object -Last 1)
+    $reason = Hide-Private "$($about[0])"
+    return $reason.Substring(0, [Math]::Min(300, $reason.Length))
 }
 
 function Set-OwnFiles($Choice) {
     $ownFiles.Clear()
+    [void]$ownFiles.Add($Choice.name)   # it can hold the start of a file's name
     foreach ($file in @($Choice.gpt, $Choice.sovits, $Choice.clip; $Choice.extra) | Where-Object { $_ }) {
         # With its folder, as Python quotes it, and alone.
         foreach ($name in $file, $file.Replace('\', '\\'), (Split-Path $file -Leaf)) { [void]$ownFiles.Add($name) }
@@ -222,13 +248,20 @@ function Say-Lines([string]$Name, [string]$Folder) {
 
 function Open-Listen { if ($attended) { Start-Process explorer.exe -ArgumentList "`"$listen`"" } }
 
+# The epoch of a weight file, or the start of its name when GPT-SoVITS did not name it.
+function Get-ShortName([string]$File, [string]$Pattern) {
+    $leaf = Split-Path $File -Leaf
+    if ($leaf -match $Pattern) { return $Matches[2] }
+    $base = [System.IO.Path]::GetFileNameWithoutExtension($leaf)
+    return $base.Substring(0, [Math]::Min(24, $base.Length)).Trim(' ', '.')
+}
+
 # A name that says which epochs it is; the same choice keeps its name, and other files get another.
 function Get-VoiceName($Choice, $Made) {
     $key = { param($C) @($C.gpt; $C.sovits; $C.clip; $C.words; $C.extra) -join '|' }
     $same = @($Made | Where-Object { (& $key $_) -eq (& $key $Choice) })
     if ($same.Count) { return $same[0].name }
-    [void]((Split-Path $Choice.gpt -Leaf) -match $gptPattern); $name = "GPT $($Matches[2])"
-    [void]((Split-Path $Choice.sovits -Leaf) -match $sovitsPattern); $name += ", SoVITS $($Matches[2])"
+    $name = "GPT $(Get-ShortName $Choice.gpt $gptPattern), SoVITS $(Get-ShortName $Choice.sovits $sovitsPattern)"
     $free = $name; $n = 1
     while (@($Made | Where-Object { $_.name -eq $free }).Count) { $n++; $free = "$name ($n)" }
     return $free
@@ -241,7 +274,11 @@ function Add-Voice($Choice) {
     [void](New-Item -ItemType Directory -Force -Path $voicesFolder)
     Save-Choices (@($made | Where-Object { $_.name -ne $Choice.name }) + @([pscustomobject]$Choice))
     Set-OwnFiles $Choice
-    if (-not (Export-Voice $Choice)) { return }
+    if (-not (Export-Voice $Choice)) {
+        # Kept, for its clips and words, but a voice that works stays the last one.
+        Save-Choices (@([pscustomobject]$Choice) + @($made | Where-Object { $_.name -ne $Choice.name }))
+        return
+    }
     if (-not (Test-Path -LiteralPath (Join-Path $listen 'public voice\line5.wav'))) { [void](Say-Lines 'public voice' (Join-Path $here 'voice')) }
     if (Say-Lines $Choice.name (Join-Path $voicesFolder $Choice.name)) {
         Say "  She has said six lines, and so has the public voice. The folder `"Listen`" opens: play the same number in each." 'White'
@@ -255,13 +292,9 @@ function New-Voice([string]$Keep) {
     $choice = @{ name = '' }
     if ($Keep -eq 'epochs') { $choice.install = $last.install; $choice.gpt = $last.gpt; $choice.sovits = $last.sovits }
     else {
-        $found = $null
-        if ($last -and (Test-Path -LiteralPath $last.install)) { $found = Find-Weights $last.install }
-        if (-not $found) { $found = Ask-Install }
-        if (-not $found) { return }
-        $choice.install = $found.Folder
-        $choice.gpt = (Ask-Epoch 'GPT' $found.Gpt).File
-        $choice.sovits = (Ask-Epoch 'SoVITS' $found.Sovits).File
+        $weights = Ask-Weights "$($last.install)"
+        if (-not $weights) { return }
+        $choice.install = $weights.Install; $choice.gpt = $weights.Gpt; $choice.sovits = $weights.Sovits
     }
     if ($Keep -eq 'clips') { $choice.clip = $last.clip; $choice.words = $last.words; $choice.extra = @($last.extra) }
     else {
@@ -292,7 +325,7 @@ while ($true) {
     Say "What now?$(if ($ready) { " (Your voice: $($last.name))" })" 'White'
     Say "  1  Measure how fast she is here, and in the game (about $(if ($ready) { 20 } else { 17 }) minutes)"
     if ($last) {
-        Say '  2  Try another epoch, with the same clips'
+        Say '  2  Try another epoch or other files, with the same clips'
         Say '  3  Try other clips, with the same epochs'
         Say '  4  Make the last voice again (after a new pack)'
         Say '  5  Open the folder with what she said'

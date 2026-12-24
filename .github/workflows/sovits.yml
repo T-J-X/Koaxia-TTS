@@ -281,10 +281,15 @@ jobs:
           Copy-Item refs/kafka_ref_short.wav "$around\clips\main clip.wav"
           Copy-Item refs/kafka_ref_short.wav "$around\clips\another.wav"
           $words = (Get-Content refs/kafka_ref_short.txt -Raw).Trim()
-          # The folder; the older GPT epoch, second in the list (of SoVITS there is one); the clip, its words, one more
-          # clip; then the measurement, and close.
-          ConvertTo-Json @($around, '2', "$around\clips\main clip.wav", $words, @("$around\clips\another.wav"), '1', '') | Out-File "$env:RUNNER_TEMP/answers.json" -Encoding utf8
-          '[""]' | Out-File "$env:RUNNER_TEMP/close.json" -Encoding utf8
+          # From the lists; the folder; the older GPT epoch, second in the list (of SoVITS there is one); the clip, its
+          # words, one more clip; then the measurement, and close.
+          ConvertTo-Json @('1', $around, '2', "$around\clips\main clip.wav", $words, @("$around\clips\another.wav"), '1', '') | Out-File "$env:RUNNER_TEMP/answers.json" -Encoding utf8
+          # A renamed pair in one plain folder, picked file by file: first something else named .pth, then the right one.
+          New-Item -ItemType Directory -Force "$around\kept" | Out-Null
+          Copy-Item "$public/s1v3.ckpt" "$around\kept\my best one.ckpt"
+          Copy-Item "$public/v2Pro/s2Gv2Pro.pth" "$around\kept\hers.pth"
+          Copy-Item "$public/s1v3.ckpt" "$around\kept\older.pth"
+          ConvertTo-Json @('2', '2', "$around\kept\my best one.ckpt", "$around\kept\older.pth", '2', '2', "$around\kept\my best one.ckpt", "$around\kept\hers.pth", '') | Out-File "$env:RUNNER_TEMP/kept.json" -Encoding utf8
           "AROUND=$around" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           Get-ChildItem -Recurse -File $install | ForEach-Object { "$($_.FullName) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" } | Out-File "$env:RUNNER_TEMP/before.txt"
       - name: The owner's paste, on Windows PowerShell 5.1
@@ -298,15 +303,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "the pack ended with $LASTEXITCODE" }
           $new = @(Get-ChildItem $env:TEMP, $env:LOCALAPPDATA, $env:APPDATA, $env:USERPROFILE -Name -Force) | Where-Object { $before -notcontains $_ }
           "New in the temporary, settings and user folders: $(if ($new) { $new -join ', ' } else { 'nothing' })"
-      - name: The same paste again remembers the voice and unpacks nothing
+      - name: The same paste again remembers the voice, unpacks nothing, and takes renamed files from any folder
         shell: powershell
         env:
           KOAXIA_PACK: ci
-          KOAXIA_ANSWERS: ${{ runner.temp }}\close.json
+          KOAXIA_ANSWERS: ${{ runner.temp }}\kept.json
         run: |
           $said = Invoke-Expression (Get-Content tools/sovits_pack_paste.txt -Raw) 6>&1 | Out-String
           $said
           if ($LASTEXITCODE -ne 0 -or $said -notmatch 'Your voice: GPT 5, SoVITS 8' -or $said -match 'Unpacking') { throw 'it did not come back to the voice' }
+          if ($said -notmatch 'the SoVITS file, <your file>: not v2 Pro or v2 Pro Plus SoVITS weights') { throw 'the wrong file was not named as such' }
+          if ($said -notmatch 'Your voice: GPT my best one, SoVITS hers') { throw 'the renamed files did not become a voice' }
       - name: The voice is there, its install is as it was, and the report has the numbers and nothing private
         shell: powershell
         run: |
@@ -314,7 +321,7 @@ jobs:
           Get-ChildItem -Recurse -File $voices | ForEach-Object { '{0,12:N0}  {1}' -f $_.Length, $_.FullName.Substring($voices.Length) }
           Get-Content "$voices\GPT 5, SoVITS 8\made.log"
           foreach ($file in 'sovits-onnx.json', 'voice.json', 't2s_int8.onnx', 't2s_step_fp16.onnx') { if (-not (Test-Path "$voices\GPT 5, SoVITS 8\$file")) { throw "the voice has no $file" } }
-          foreach ($who in 'public voice', 'GPT 5, SoVITS 8') { if (@(Get-ChildItem "$voices\Listen\$who" -Filter *.wav).Count -ne 6) { throw "$who did not say six lines" } }
+          foreach ($who in 'public voice', 'GPT 5, SoVITS 8', 'GPT my best one, SoVITS hers') { if (@(Get-ChildItem "$voices\Listen\$who" -Filter *.wav).Count -ne 6) { throw "$who did not say six lines" } }
           $now = Get-ChildItem -Recurse -File "$env:AROUND\GPT-SoVITS-v2pro" | ForEach-Object { "$($_.FullName) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" }
           if (Compare-Object @(Get-Content "$env:RUNNER_TEMP\before.txt" -Encoding UTF8) @($now)) { throw 'the GPT-SoVITS folder changed' }
           $to = @(Get-ChildItem (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path -Directory)
@@ -328,7 +335,7 @@ jobs:
               if ($run.error -or $run.device -ne 'CPU' -or $run.onnx_runtime -ne '1.24.4' -or -not $run.warm_up_cost -and -not $run.cost) { throw "the processor was not measured: $($run | ConvertTo-Json -Compress)" }
             } elseif (-not $run.error) { throw "$($run.way) has no reason, on a machine without a card" }
           }
-          foreach ($private in ':\', '\\', $env:USERNAME, $env:COMPUTERNAME, 'tester', 'somebody', 'main clip') {
+          foreach ($private in ':\', '\\', $env:USERNAME, $env:COMPUTERNAME, 'tester', 'somebody', 'main clip', 'my best') {
             if ($report.ToLower().Contains($private.ToLower())) { throw "the report has $private in it" }
           }
           foreach ($script in 'common.ps1', 'speed-test.ps1', 'start.ps1') {
@@ -378,7 +385,7 @@ jobs:
           Save-Choices $was
           Save-Choices (@(Read-Choices) + @([pscustomobject]@{ name = 'none'; extra = @() }))
           $now = @(Read-Choices)
-          if ($now.Count -ne 2 -or "$($now[0].extra)" -ne "$($was[0].extra)" -or @($now[0].extra).Count -ne 1 -or @($now[1].extra).Count) { throw "the choices came back as $(Get-Content $choicesFile -Raw)" }
+          if ($now.Count -ne $was.Count + 1 -or "$($now[0].extra)" -ne "$($was[0].extra)" -or @($now[0].extra).Count -ne 1 -or @($now[-1].extra).Count) { throw "the choices came back as $(Get-Content $choicesFile -Raw)" }
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -Namespace '' -Name Closer -MemberDefinition @'
           [DllImport("user32.dll")] public static extern System.IntPtr GetLastActivePopup(System.IntPtr h);
@@ -395,6 +402,6 @@ jobs:
           })
           $timer.Start()
           $folder = Ask-Folder 'Your GPT-SoVITS folder' ''
-          $clips = @(Ask-Clips 'Two or three more clips' -Many)
+          $clips = @(Ask-Files 'Two or three more clips' 'Sound (*.wav)|*.wav' -Many)
           $timer.Stop()
           if ($folder -ne '' -or $clips.Count -or $seen.closed -lt 2) { throw "'$folder', $($clips.Count) clips, $($seen.closed) windows closed" }

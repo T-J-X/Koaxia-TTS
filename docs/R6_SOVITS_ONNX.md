@@ -232,7 +232,7 @@ same lines with it and with the public voice, and measures how fast each way to 
 2. When it is in Downloads, paste the line of `tools/sovits_pack_paste.txt` into PowerShell. It unpacks the download
    beside itself and starts `tools/sovits_pack.ps1`.
 3. **Own voice.** It asks for the GPT-SoVITS folder and lists the epochs in `GPT_weights_v2Pro` and
-   `SoVITS_weights_v2Pro`; then for the main clip, its words, and more clips. The export makes the voice, checked with
+   `SoVITS_weights_v2Pro`, or for the two files themselves if they are elsewhere or renamed; then for the main clip, its words, and more clips. The export makes the voice, checked with
    `--verify`, in "Koaxia voices" in the user's folder, one folder for each choice of epochs and clips. If the int8 or the
    half precision model is over its limit, the voice is made again without it.
 4. **Listen.** Both voices say the six lines on the processor, into "Koaxia voices\Listen".

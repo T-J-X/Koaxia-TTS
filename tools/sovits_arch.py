@@ -550,11 +550,22 @@ class Sovits(nn.Module):
         self.codebook = nn.Embedding(1024, 768)
         self.sv_emb, self.ge_to512, self.prelu = nn.Linear(20480, voice), nn.Linear(voice, 512), nn.PReLU(voice)
 
+    @staticmethod
+    def version_of(ckpt: dict) -> str:
+        """What other SoVITS weights are, by the version in them or, in older ones, by their tensors."""
+        said = ckpt["config"].get("model", {}).get("version")
+        if said in ("v1", "v2", "v3", "v4"):
+            return said
+        if any(name.startswith("cfm.") for name in ckpt["weight"]):
+            return "v3 or v4"
+        text = ckpt["weight"].get("enc_p.text_embedding.weight")
+        return "another kind of file" if text is None else "v1" if text.shape[0] < 400 else "v2"
+
     @classmethod
     def from_checkpoint(cls, ckpt: dict) -> "Sovits":
         weights = dict(ckpt["weight"])
         if "sv_emb.weight" not in weights:
-            raise ValueError("not v2 Pro or v2 Pro Plus SoVITS weights: they have no speaker embedding (sv_emb)")
+            raise ValueError(f"not v2 Pro or v2 Pro Plus SoVITS weights, but {cls.version_of(ckpt)}")
         weights = {k: v for k, v in weights.items() if not k.startswith(cls.TRAINING_ONLY)}
         weights["codebook.weight"] = weights.pop("quantizer.vq.layers.0._codebook.embed")
         return load_exact(cls(ckpt["config"], weights["enc_p.text_embedding.weight"].shape[0]), weights)
