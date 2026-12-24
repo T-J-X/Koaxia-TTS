@@ -6,6 +6,7 @@
 //! context). The worker keeps its own rules (it exits after a failed load, a hung load, a lost GPU; it waits
 //! before loading while earlier tries keep failing); this side starts it again, backing off when it dies at once.
 
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::PathBuf;
@@ -18,6 +19,7 @@ use super::log::Log;
 use super::proc::{self, Spawner};
 use super::pyjson::Json;
 use super::timings::Timings;
+use crate::launch::VOICE_WORKER_ARG;
 
 /// A key nobody can guess: 128 random bits, as hex.
 pub fn fresh_key() -> std::io::Result<String> {
@@ -130,6 +132,12 @@ struct State {
     ever_ready: bool,
     /// Ended on purpose to free all its memory; the next line starts it.
     parked: bool,
+    /// When the voice that this exe speaks itself was woken from its rest, until it is ready again.
+    woken: Option<Instant>,
+    /// How long its last load took, from the start of the process until lines could go to it.
+    load_took: Option<Duration>,
+    /// How long its last lines took to their first sound, the newest last.
+    first_sounds: VecDeque<Duration>,
     /// A model swap is ending the old worker: the new one starts once it has gone.
     swapping: bool,
     /// When the last line came.
@@ -188,6 +196,9 @@ impl Worker {
                 starts: 0,
                 ever_ready: false,
                 parked: false,
+                woken: None,
+                load_took: None,
+                first_sounds: VecDeque::new(),
                 swapping: false,
                 line_at: None,
                 stopping: false,
@@ -274,6 +285,26 @@ impl Worker {
             .and_then(Json::as_str)
             .map(str::to_string);
         st.proc.as_mut().is_some_and(running) && matches!(state.as_deref(), Some("ready" | "idle"))
+    }
+
+    /// Whether the voice, woken from its rest, should give its first sound before `by`: as fast as its last load and the
+    /// slowest of its last lines. A load that already takes longer may still come, until its first sound no longer fits.
+    /// Never for a voice in Python, whose loads take far longer than a line can wait.
+    pub fn back_before(&self, by: Instant) -> bool {
+        let st = self.lock();
+        let (Some(woken), Some(load), Some(sound)) = (st.woken, st.load_took, st.first_sounds.iter().max()) else {
+            return false;
+        };
+        (woken + load).max(Instant::now()) + *sound <= by
+    }
+
+    /// A line had its first sound after `took`, or none until then.
+    pub fn first_sound_after(&self, took: Duration) {
+        let mut st = self.lock();
+        if st.first_sounds.len() == 8 {
+            st.first_sounds.pop_front();
+        }
+        st.first_sounds.push_back(took);
     }
 
     pub fn line_was_slow(&self, slow: bool) {
@@ -421,6 +452,8 @@ impl Worker {
             st.ever_ready = false;
             st.quick_deaths = 0;
             st.next_start = None;
+            (st.woken, st.load_took) = (None, None);
+            st.first_sounds.clear();
             let child = st.proc.take();
             // With the old worker out of the state, the watch would start the new one on its next tick, while
             // the old one may still hold its VRAM (ending a CUDA process can take seconds): held off until it
@@ -462,6 +495,7 @@ impl Worker {
             let was_ready = st.ever_ready;
             st.snapshot = None;
             st.parked = true;
+            st.woken = None;
             st.slow_lines = 0;
             (st.proc.take(), was_ready, (st.tries_before.clone(), st.picks))
         };
@@ -492,6 +526,7 @@ impl Worker {
                 return false;
             }
             st.parked = false;
+            st.woken = st.argv.iter().any(|a| a == VOICE_WORKER_ARG).then(Instant::now);
             st.next_start = None;
             st.quick_deaths = 0;
             // A fresh start on purpose: old trouble is not news.
@@ -526,10 +561,16 @@ impl Worker {
                 return;
             }
             self.tick();
+            // A line may be waiting for it.
+            let pause = if self.lock().woken.is_some() {
+                self.t.poll.min(self.t.look)
+            } else {
+                self.t.poll
+            };
             let (m, cv) = &self.wake;
             let woken = m.lock().unwrap_or_else(|e| e.into_inner());
             let (mut woken, _) = cv
-                .wait_timeout_while(woken, self.t.poll, |w| !*w)
+                .wait_timeout_while(woken, pause, |w| !*w)
                 .unwrap_or_else(|e| e.into_inner());
             *woken = false;
         }
@@ -575,6 +616,7 @@ impl Worker {
                         wait.as_secs_f64()
                     ));
                     st.last_error = Some(error);
+                    st.woken = None;
                     st.proc = None;
                     st.snapshot = None;
                     st.next_start = Some(now + wait);
@@ -596,12 +638,15 @@ impl Worker {
                     if state == "ready" {
                         if !st.ever_ready {
                             self.log.info("neural worker is ready: lines go to it now");
+                            st.load_took = Some(st.started_at.elapsed());
+                            st.woken = None;
                         }
                         st.ever_ready = true;
                         st.quick_deaths = 0;
                     }
                     if let Some(e) = health.get("error").filter(|e| e.truthy()) {
                         let text: String = e.py_str().chars().take(300).collect();
+                        st.woken = None;
                         st.last_error = Some(text.clone());
                         st.last_cause = Some(text);
                     }
