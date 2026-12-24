@@ -77,7 +77,7 @@ function Get-Ours {
             ("$($_.Name)" -eq 'msedgewebview2.exe' -and "$($_.CommandLine)" -match 'Koaxia|Kafka')) })
 }
 function Format-Processes($Processes) { return (@($Processes | ForEach-Object { "$($_.ProcessId) $($_.Name) [$($_.CommandLine)]" }) -join '; ') }
-function Get-App { @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { ($AppImageNames -contains "$($_.Name)") -and "$($_.CommandLine)" -notmatch '--(server|speak|install|update|uninstall|setup)' }) }
+function Get-App { @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { ($AppImageNames -contains "$($_.Name)") -and "$($_.CommandLine)" -notmatch '--(server|voice-worker|backup-voice|speak|install|update|uninstall|setup)' }) }
 function Get-Server { @(Get-Exe '--server( |$)') }
 function Get-Health { try { return Invoke-RestMethod "http://127.0.0.1:$port/health" -TimeoutSec 3 } catch { return $null } }
 function Test-Ready { $h = Get-Health; return ($h -and "$($h.state)" -eq 'ready') }

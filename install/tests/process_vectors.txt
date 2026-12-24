@@ -4,6 +4,8 @@
 #
 # server: ended with the server, and never the open app, which an update asks the player to close and opens again.
 # app: the open app. installer: the exe as its own installer. other: not ours.
+# Not in the table, because there the two differ: --setup and --update, which PowerShell closes like the app (an updater
+# runs from the exe that is about to be replaced) and the installer in the exe waits for or leaves open.
 # Of the app's exe its first argument decides, as in its main: the app speaks test lines, and those may hold any word.
 #
 # what | program | command line
@@ -23,6 +25,7 @@ app | Koaxia TTS.exe | "C:\Program Files\Koaxia TTS\Koaxia TTS.exe" --minimized
 app | Koaxia TTS.exe | "C:\Program Files\Koaxia TTS\Koaxia TTS.exe" --speak --voice "Spoken Players Kafka" --text "is the --server up"
 app | Koaxia TTS.exe | "C:\Program Files\Koaxia TTS\Koaxia TTS.exe" --speak --text "a --voice-worker and a --backup-voice"
 app | true_kafka_tts.exe | true_kafka_tts.exe --server-x
+app | Koaxia TTS.exe | "C:\a --server b\Koaxia TTS.exe" --minimized
 installer | Koaxia TTS.exe | "C:\k\app\Koaxia TTS.exe" --install --kit C:\k
 installer | Koaxia TTS.exe | "C:\Program Files\Koaxia TTS\Koaxia TTS.exe" --uninstall
 installer | true_kafka_tts.exe | C:\k\true_kafka_tts.exe --install-step stop-app
