@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::voice::Voice;
 use crate::{Error, Result, read_text};
 
-/// The graphs every line runs: the GPT and the decoder.
+/// The graphs every line runs: the GPT and the decoder. The GPT's other layout is [`crate::gpt`]'s business.
 pub const LINE_GRAPHS: [&str; 2] = ["t2s", "vits"];
 /// The graphs that only read reference clips (HuBERT, the quantizer, the speaker model and the reference
 /// encoder), written with `--voice-graphs`. A folder with a voice file does not need them.
@@ -99,7 +99,7 @@ pub struct OnnxStatus {
 }
 
 /// What `GET /models` shows for a folder of exported graphs. Ready means the line graphs, the front end's
-/// data and a config this build reads are there, and either a voice file that fits it or the graphs that encode
+/// data and a config this build reads are there (of the GPT, full precision or int8), and either a voice file that fits it or the graphs that encode
 /// the clips.
 pub fn onnx_status(folder: &Path) -> OnnxStatus {
     let file = |f: &str| folder.join(f).is_file();
@@ -108,7 +108,7 @@ pub fn onnx_status(folder: &Path) -> OnnxStatus {
         .map(|g| format!("{g}.onnx"))
         .chain(crate::text::FILES.iter().map(|f| f.to_string()))
         .chain(std::iter::once("sovits-onnx.json".to_string()))
-        .filter(|f| !file(f))
+        .filter(|f| !file(f) && !(f == "t2s.onnx" && file("t2s_int8.onnx")))
         .collect();
     let voice_file = file(VOICE_FILE);
     if !voice_file {
@@ -170,6 +170,11 @@ pub(crate) mod tests {
         crate::voice::tests::voice().write(&dir.join(VOICE_FILE)).unwrap();
         let with = onnx_status(&dir);
         assert!(with.ready && with.voice_file, "{with:?}");
+        std::fs::rename(dir.join("t2s.onnx"), dir.join("t2s_int8.onnx")).unwrap();
+        assert!(onnx_status(&dir).ready, "only the int8 GPT is enough");
+        std::fs::remove_file(dir.join("t2s_int8.onnx")).unwrap();
+        assert_eq!(onnx_status(&dir).missing, ["t2s.onnx"]);
+        std::fs::write(dir.join("t2s.onnx"), b"").unwrap();
         let cfg = SovitsConfig::load(&dir).unwrap();
         assert_eq!((cfg.gin_channels, cfg.eos(), cfg.noise_scale), (1024, 1024, 0.5));
         // Another layout, and sizes that make no model.

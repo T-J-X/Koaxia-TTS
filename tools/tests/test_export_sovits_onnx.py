@@ -24,7 +24,8 @@ sys.path.insert(0, str(TOOLS))
 import export_sovits_onnx as tool  # noqa: E402
 import sovits_arch as arch  # noqa: E402
 
-SYMBOLS = [*sorted({*tool.LINE.split(), *tool.TRANSCRIPT.split()}), *(f"other{i}" for i in range(20))]
+GRAPHS = ["t2s", *tool.TWO_GRAPHS, "vits", *tool.HALF_GRAPHS]
+SYMBOLS = [*sorted({*" ".join([*tool.LINES, tool.TRANSCRIPT]).split()}), *(f"other{i}" for i in range(20))]
 GPT = {
     "model": {"hidden_dim": 32, "embedding_dim": 32, "head": 4, "n_layer": 2, "vocab_size": 1025, "EOS": 1024,
               "phoneme_vocab_size": len(SYMBOLS)},
@@ -41,6 +42,7 @@ SOVITS = {
 
 @pytest.fixture(scope="module", autouse=True)
 def no_grad():
+    tool.LONGEST = 40  # tiny random weights never end a line
     with torch.no_grad():
         yield
 
@@ -101,7 +103,7 @@ def nets(tiny):
 @pytest.fixture(scope="module")
 def exported(nets, tmp_path_factory):
     out = tmp_path_factory.mktemp("sovits-onnx")
-    for name in ("t2s", "vits"):
+    for name in GRAPHS:
         tool.export(nets, name, {}, out)
     tool.quantize(out, seven_bits=True)  # random weights fill eight, and would overflow on a processor without VNNI
     return out
@@ -173,6 +175,20 @@ def test_weights_of_another_kind_are_refused(tiny, change, says):
         arch.Sovits.from_checkpoint(ckpt)
 
 
+def test_other_sovits_weights_are_told_by_their_version(tiny):
+    def says(config, **tensors):
+        with pytest.raises(ValueError) as e:
+            arch.Sovits.from_checkpoint({"weight": tensors, "config": config})
+        return str(e.value).rsplit("but ", 1)[1]
+
+    text = "enc_p.text_embedding.weight"
+    assert says({"model": {"version": "v4"}}, **{"cfm.a": torch.ones(1)}) == "v4"
+    assert says({"model": {}}, **{"cfm.a": torch.ones(1), text: torch.ones(732, 2)}) == "v3 or v4"
+    assert says({"model": {}}, **{text: torch.ones(322, 2)}) == "v1"
+    assert says({}, **{text: torch.ones(732, 2)}) == "v2"
+    assert says({}, h=torch.ones(1)) == "another kind of file"
+
+
 def test_a_gpt_of_another_kind_is_refused(tiny):
     _, gpt, _ = tiny
     ckpt = gpt_checkpoint(gpt)
@@ -185,14 +201,15 @@ def test_a_gpt_of_another_kind_is_refused(tiny):
 
 
 def test_the_graphs_match_pytorch(nets, exported):
-    assert tool.verify(nets, ["t2s", "vits"], None, voice(), SYMBOLS, exported).failed == []
+    assert tool.verify(nets, GRAPHS, None, voice(), SYMBOLS, exported).failed == []
 
 
 def test_graphs_of_other_weights_fail(nets, exported):
     torch.manual_seed(8)
     other = tool.Networks(arch.Gpt(GPT).eval(), arch.Sovits(SOVITS, len(SYMBOLS)).eval())
-    failed = " ".join(tool.verify(other, ["t2s", "vits"], None, voice(), SYMBOLS, exported).failed)
-    for what in ("logits", "greedy tokens", "int8", "audio at speed 1", "audio at speed 0.95"):
+    failed = " ".join(tool.verify(other, GRAPHS, None, voice(), SYMBOLS, exported).failed)
+    for what in ("the logits of a line's", "the two graphs' logits",
+                 "half precision: its logits", "half precision: audio", "int8", "audio at speed 1", "audio at speed 0.95"):
         assert what in failed, failed
 
 
@@ -208,6 +225,54 @@ def test_a_damaged_int8_gpt_fails(nets, exported, tmp_path):
     onnx.save(model, str(tmp_path / "t2s_int8.onnx"))
     failed = tool.verify(nets, ["t2s", "vits"], None, voice(), SYMBOLS, tmp_path).failed
     assert failed and all("int8" in what for what in failed), failed
+
+
+def test_a_step_graph_directml_would_build_again_is_refused(nets, exported):
+    import onnx
+    from onnx import TensorProto, helper
+
+    good = onnx.load(str(exported / "t2s_step.onnx"))
+    assert tool.rebuilds(good, 512) == []
+
+    def with_nodes(*nodes):
+        model = onnx.ModelProto.FromString(good.SerializeToString())
+        model.graph.node.extend(nodes)
+        return " ".join(tool.rebuilds(model, 512))
+
+    # The write position as a parameter: here, and after sums that hide where it came from.
+    axes = helper.make_node("Constant", [], ["zero"], value=helper.make_tensor("", TensorProto.INT64, [1], [0]))
+    assert "Slice cut takes a changing value, place," in with_nodes(
+        axes, helper.make_node("Slice", ["k0", "zero", "place"], ["cut"], name="cut"))
+    assert "Expand wide takes a changing value, sum," in with_nodes(
+        helper.make_node("Add", ["at", "place"], ["sum"]), helper.make_node("Expand", ["at", "sum"], ["wide"], name="wide"))
+    assert "Clip kept takes a changing value, low," in with_nodes(
+        helper.make_node("ReduceMin", ["k0"], ["low"], keepdims=0), helper.make_node("Clip", ["v0", "low"], ["kept"], name="kept"))
+    # A length that depends on a value, though none is a parameter.
+    assert "a free shape" in with_nodes(helper.make_node("NonZero", ["hidden"], ["where"], name="where"))
+    # The shape of a changing value does not change.
+    assert with_nodes(helper.make_node("Shape", ["k0"], ["shape"]), helper.make_node("Reshape", ["v0", "shape"], ["same"])) == ""
+
+    free = onnx.ModelProto.FromString(good.SerializeToString())
+    next(v for v in free.graph.input if v.name == "k0").type.tensor_type.shape.dim[2].dim_param = "S"
+    assert "the input k0 has a free shape" in " ".join(tool.rebuilds(free, 512))
+    newer = onnx.ModelProto.FromString(good.SerializeToString())
+    newer.opset_import[0].version = 21
+    assert "opset 17 to 20" in " ".join(tool.rebuilds(newer, 512))
+
+
+def test_half_precision_keeps_full_inputs_and_outputs(exported):
+    import onnxruntime as ort
+
+    kinds = {}
+    for name in tool.HALF_GRAPHS:
+        session = ort.InferenceSession(str(exported / f"{name}.onnx"), providers=["CPUExecutionProvider"])
+        kinds[name] = {v.name: v.type for v in [*session.get_inputs(), *session.get_outputs()]}
+        assert (exported / f"{name}.onnx").stat().st_size < 0.7 * (exported / f"{name[:-5]}.onnx").stat().st_size
+    assert kinds["t2s_step_fp16"]["k0"] == kinds["t2s_step_fp16"]["v1_out"] == "tensor(float16)"
+    assert kinds["t2s_start_fp16"]["k0_out"] == "tensor(float16)"
+    full = [kinds["t2s_start_fp16"]["logits"], kinds["t2s_step_fp16"]["logits"],
+            *(kinds["vits_fp16"][n] for n in ("ge", "noise", "noise_scale", "audio"))]
+    assert set(full) == {"tensor(float)"}
 
 
 def test_a_line_that_never_ends_loses_its_first_token_as_in_gpt_sovits():
@@ -236,6 +301,41 @@ def test_a_number_that_is_not_one_fails():
     assert report.failed == ["nan", "over"]
     assert tool.apart([1.0, 2.0], [1.0]) == float("inf")
     assert tool.differing([1, 2, 3], [1, 5]) == 2
+
+
+def test_a_near_tie_does_not_refuse_good_weights_and_a_real_difference_does():
+    """Two tokens as good as equal: rounding alone sends one GPT another way than the other."""
+    def gpt(shift: float):
+        def call(phones, tokens, start):
+            logits = np.zeros(1025)
+            logits[[7, 9]] = 3.0, 3.0 + shift
+            if start > 14:
+                logits[1024] = 9.0
+            return logits
+        return call
+
+    kept = tool.Kept(gpt(1e-6))
+    line, _ = tool.greedy(kept, [1, 2], [3], 1024, 50)
+    other, _ = tool.greedy(gpt(-1e-6), [1, 2], [3], 1024, 50)
+    assert line != other and len(kept.calls) == len(line) + 1
+    assert tool.led(kept.calls, gpt(-1e-6)) < 1e-5 and tool.led(kept.calls, gpt(0.5)) > 0.4
+
+
+@pytest.mark.parametrize("good", [0, 1, 4])
+def test_a_gpt_that_says_nan_fails_from_whichever_call_on(good):
+    """`max` passes over a NaN unless it comes first."""
+    said = [np.zeros(8) for _ in range(6)]
+    answers = iter(said[:good] + [np.full(8, np.nan)] * (6 - good))
+    assert max(0.0, tool.led([((), s) for s in said], lambda: next(answers))) == float("inf")
+
+
+def test_a_long_clip_is_refused_before_it_is_read(tmp_path):
+    sf = pytest.importorskip("soundfile")
+    for package in ("torchaudio", "resampy"):
+        pytest.importorskip(package)
+    sf.write(tmp_path / "long.wav", np.zeros(61 * 8000, np.float32), 8000)
+    with pytest.raises(SystemExit, match="61 s long"):
+        tool.read_clip(tmp_path / "long.wav", 32000, 2048, 640)
 
 
 # --- the command ---------------------------------------------------------------------------------------------------

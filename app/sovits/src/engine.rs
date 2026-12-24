@@ -13,8 +13,8 @@ use ort::session::Session;
 use ort::session::SessionOutputs;
 use ort::value::{Tensor, TensorRef};
 
-use crate::config::{LINE_GRAPHS, SovitsConfig, VOICE_FILE};
-use crate::gpt::{Generated, Gpt};
+use crate::config::{SovitsConfig, VOICE_FILE};
+use crate::gpt::{Generated, Gpt, token_limit};
 use crate::sampler::Sampling;
 use crate::text::{FrontEnd, Phones, Split, fragments, with_stop};
 use crate::voice::Voice;
@@ -50,7 +50,7 @@ impl Default for Settings {
 }
 
 /// One fragment as it is made: its audio (with the pause after it) and what it took.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Fragment {
     pub audio: Vec<f32>,
     pub phones: Phones,
@@ -84,6 +84,11 @@ impl Synthesis {
         self.seconds() / self.elapsed.as_secs_f64().max(1e-6)
     }
 
+    /// Seconds of work for a second of speech.
+    pub fn cost(&self) -> f64 {
+        self.elapsed.as_secs_f64() / self.seconds()
+    }
+
     pub fn tokens(&self) -> usize {
         self.fragments.iter().map(|f| f.tokens.len()).sum()
     }
@@ -92,6 +97,9 @@ impl Synthesis {
         self.fragments.iter().map(f).sum()
     }
 }
+
+/// What [`SovitsEngine::warm_up`] says.
+const WARM_UP: &str = "Keep your voice down.";
 
 pub struct SovitsEngine {
     gpt: Gpt,
@@ -120,14 +128,20 @@ pub(crate) fn open(model_dir: &Path, graphs: &[&str], opts: &EngineOptions) -> R
             model_dir.join(format!("{name}.onnx"))
         }
     };
-    let mut last_err = None;
-    for &device in candidates(opts.provider) {
-        let built = graphs
+    on_a_device(opts, |device| {
+        graphs
             .iter()
             .map(|g| session(&env, &file(g), device, opts.threads))
-            .collect::<Result<Vec<_>>>();
-        match built {
-            Ok(sessions) => return Ok((sessions, device)),
+            .collect()
+    })
+}
+
+/// What `load` makes on the first device the provider choice allows that can.
+fn on_a_device<T>(opts: &EngineOptions, mut load: impl FnMut(Device) -> Result<T>) -> Result<(T, Device)> {
+    let mut last_err = None;
+    for &device in candidates(opts.provider) {
+        match load(device) {
+            Ok(made) => return Ok((made, device)),
             Err(e @ Error::Format(_)) => return Err(e),
             Err(e) => last_err = Some(e),
         }
@@ -173,11 +187,17 @@ impl SovitsEngine {
             return Err(Error::Format("the voice's transcript has no English word in it".into()));
         }
         let transcript_ids = transcript.ids;
-        let (sessions, device) = open(model_dir, &LINE_GRAPHS, opts)?;
-        let [t2s, vits] =
-            <[Session; 2]>::try_from(sessions).map_err(|_| Error::Runtime("not two line graphs".into()))?;
+        let env = runtime(opts.runtime.as_deref())?;
+        let given = [voice.prompt.len(), transcript_ids.len()];
+        let decoder = model_dir.join(if opts.fp16 { "vits_fp16.onnx" } else { "vits.onnx" });
+        let ((gpt, vits), device) = on_a_device(opts, |device| {
+            Ok((
+                Gpt::load(model_dir, &env, device, opts, &cfg, given)?,
+                session(&env, &decoder, device, opts.threads)?,
+            ))
+        })?;
         Ok(SovitsEngine {
-            gpt: Gpt::new(t2s, device, &cfg)?,
+            gpt,
             vits,
             cfg,
             front,
@@ -192,6 +212,11 @@ impl SovitsEngine {
 
     pub fn device(&self) -> Device {
         self.device
+    }
+
+    /// Whether the GPT's caches have a fixed length ([`crate::gpt`]).
+    pub fn fixed_cache(&self) -> bool {
+        self.gpt.is_fixed()
     }
 
     /// What the GPT took of a line that was stopped: its first call, and each token after it.
@@ -270,6 +295,21 @@ impl SovitsEngine {
         Ok(out)
     }
 
+    /// Says a short line that nobody hears, so that the first real one does not wait for what a device does once.
+    /// Gives the seconds of work it took for a second of speech.
+    pub fn warm_up(&mut self, stop: &Stop) -> Result<f64> {
+        Ok(self.say_warm_up(stop)?.cost())
+    }
+
+    pub(crate) fn say_warm_up(&mut self, stop: &Stop) -> Result<Synthesis> {
+        self.say_streaming(WARM_UP, stop, &mut |_| {})
+    }
+
+    /// The seed of every line from now on. `None`: a new one each line.
+    pub fn set_seed(&mut self, seed: Option<u64>) {
+        self.seed = seed;
+    }
+
     /// The seed of a line: the configured one, or a new one each line.
     fn line_seed(&mut self) -> u64 {
         self.lines += 1;
@@ -285,8 +325,9 @@ impl SovitsEngine {
     /// The semantic tokens of a fragment's phonemes, in this voice.
     pub fn generate(&mut self, line_ids: &[i64], seed: u64, stop: &Stop) -> Result<Generated> {
         let phones = [&self.transcript_ids[..], line_ids].concat();
+        let limit = token_limit(line_ids.len());
         self.gpt
-            .generate(&phones, &self.voice.prompt, &self.settings.sampling, seed, stop)
+            .generate(&phones, &self.voice.prompt, limit, &self.settings.sampling, seed, stop)
     }
 
     /// Upstream's `SynthesizerTrn.decode`: semantic tokens and the fragment's phonemes to 32 kHz audio, with

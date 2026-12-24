@@ -1,13 +1,18 @@
 //! `sovits-say`: lines through the Rust GPT-SoVITS engine, for checks and measurements.
 //!
 //! ```text
-//! sovits-say --model <onnx folder> [--voice <voice.json>] [--provider auto|cpu|cuda|directml] [--threads N]
-//!            [--int8] [--runtime <onnxruntime library>] [--seed N] [--top-k N] [--top-p F] [--temperature F]
-//!            [--speed F] [--split cut0|cut3|cut4] [--interval S] [--bench N] [--for SECONDS] [--json <file>]
-//!            [--out <folder>] [--lines <file>] "<text>" ["<text>" ...]
+//! sovits-say --model <onnx folder> [--voice <voice.json>] [--provider auto|cpu|cuda|directml] [--pick]
+//!            [--threads N] [--int8|--fp16] [--cache fixed|growing] [--runtime <onnxruntime library>] [--seed N]
+//!            [--top-k N] [--top-p F] [--temperature F] [--speed F] [--split cut0|cut3|cut4] [--interval S]
+//!            [--bench N] [--for SECONDS] [--json <file>] [--out <folder>] [--until-closed]
+//!            [--lines <file>] "<text>" ["<text>" ...]
 //! sovits-say --model <onnx folder> --ref <clip> --ref-text <file> [--aux <clip>]... [--save-voice <file>] ...
 //! sovits-say --model <onnx folder> --phones "<text>" ...
 //! ```
+//!
+//! `--pick` takes the first of the provider's devices, or the processor, that says a test line right and in time.
+//!
+//! `--until-closed` ends it when its standard input ends: with the program that started it.
 //!
 //! The voice is the folder's `voice.json` unless `--voice` names another, or `--ref` encodes clips (which
 //! needs a folder exported with `--voice-graphs`). `--save-voice` writes that to a `voice.json`. Neither it nor the
@@ -48,6 +53,7 @@ struct Args {
     settings: Settings,
     bench: usize,
     limit: Option<Duration>,
+    pick: bool,
     json: Option<PathBuf>,
     out: Option<PathBuf>,
     phones_only: bool,
@@ -55,10 +61,10 @@ struct Args {
 }
 
 const USAGE: &str = "usage: sovits-say --model <folder> [--voice file | --ref clip --ref-text file [--aux clip]... \
-                     [--save-voice file]] [--provider auto|cpu|cuda|directml] [--threads N] [--int8] \
+                     [--save-voice file]] [--provider auto|cpu|cuda|directml] [--pick] [--threads N] [--int8|--fp16] [--cache fixed|growing] \
                      [--runtime lib] [--seed N] [--top-k N] [--top-p F] [--temperature F] [--speed F] \
                      [--split cut0|cut3|cut4] [--interval S] [--bench N] [--for seconds] [--json file] \
-                     [--out folder] [--phones] [--lines file] \"text\" [\"text\" ...]";
+                     [--out folder] [--until-closed] [--phones] [--lines file] \"text\" [\"text\" ...]";
 
 /// The checkout of this repository that `path` is in, or would be made in: this one, another clone or a worktree.
 fn checkout_around(path: &Path) -> Option<PathBuf> {
@@ -111,8 +117,17 @@ fn parse() -> Result<Args, String> {
             "--aux" => aux.push(value()?.into()),
             "--save-voice" => a.save_voice = Some(value()?.into()),
             "--provider" => a.opts.provider = value()?.parse()?,
+            "--pick" => a.pick = true,
             "--threads" => a.opts.threads = number(name, value()?)?,
             "--int8" => a.opts.int8 = true,
+            "--fp16" => a.opts.fp16 = true,
+            "--cache" => {
+                a.opts.fixed_cache = Some(match value()?.as_str() {
+                    "fixed" => true,
+                    "growing" => false,
+                    other => return Err(format!("--cache is fixed or growing, not {other:?}")),
+                })
+            }
             "--runtime" => a.opts.runtime = Some(value()?.into()),
             "--seed" => a.opts.seed = Some(number(name, value()?)?),
             "--top-k" => sampling.top_k = number(name, value()?)?,
@@ -132,6 +147,12 @@ fn parse() -> Result<Args, String> {
             "--json" => a.json = Some(value()?.into()),
             "--out" => a.out = Some(value()?.into()),
             "--phones" => a.phones_only = true,
+            "--until-closed" => {
+                std::thread::spawn(|| {
+                    let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+                    std::process::exit(3);
+                });
+            }
             "-h" | "--help" => return Err(USAGE.into()),
             _ if name.starts_with("--") => return Err(format!("unknown option {name}\n{USAGE}")),
             _ => a.lines.push(arg),
@@ -344,7 +365,19 @@ fn run(a: Args) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|err| format!("cannot create {}: {err}", dir.display()))?;
     }
     let started = Instant::now();
+    let mut picked = json!(null);
     let engine = match voice {
+        _ if a.pick => {
+            let voice = voice.map_or_else(|| Voice::read(&a.model.join("voice.json")), Ok);
+            voice
+                .and_then(|voice| kafka_sovits::pick(&a.model, &voice, &a.opts))
+                .map(|p| {
+                    let refused = p.refused.iter().map(|r| json!({ "way": r.way.name(), "why": r.why }));
+                    picked = json!({ "way": p.way.name(), "cost": p.cost, "refused": refused.collect::<Vec<_>>() });
+                    eprintln!("picked: {picked}");
+                    p.engine
+                })
+        }
         Some(voice) => SovitsEngine::load_with_voice(&a.model, voice, &a.opts),
         None => SovitsEngine::load(&a.model, &a.opts),
     };
@@ -353,7 +386,9 @@ fn run(a: Args) -> Result<(), String> {
         "asked_for": format!("{:?}", a.opts.provider),
         "runtime_version": runtime_version(),
         "int8": a.opts.int8,
+        "fp16": a.opts.fp16,
         "threads": a.opts.threads,
+        "picked": picked,
         "seed": a.opts.seed,
         "voice_encode_ms": encode.as_millis() as u64,
         "load_ms": load.as_millis() as u64,
@@ -375,6 +410,7 @@ fn measure(a: &Args, mut engine: SovitsEngine, report: &mut Value) -> Result<(),
     let device = engine.device();
     let card = device.card();
     report["device"] = json!(device.name());
+    report["fixed_cache"] = json!(engine.fixed_cache());
     report["card"] = json!(card.as_ref().map(|c| &c.name));
     report["driver"] = json!(card.as_ref().and_then(|c| c.driver.as_ref()));
     report["card_memory_mb"] = json!(card.as_ref().map(|c| c.memory_mb));
