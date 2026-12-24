@@ -965,10 +965,20 @@ try {
         New-Kit $old
         New-Kit $locked
         Reset-Known $locked
-        $both = & $needs $true
-        foreach ($rel in 'models', 'venv') { Remove-KitTree (Join-Path $locked $rel) }
-        $one = & $needs $true
-        Check 'Get-RoomFor: 7 for the small update too when an install on another drive comes along, but not for what one left there' ("$both $one" -eq '7 1') "$both $one"
+        $asked = @(& $needs $true)
+        $mine = Join-Path $locked 'models\My--Voice\model.safetensors'
+        Write-Stub $mine 'x'
+        Invoke-Quiet { & (Join-Path $env:SystemRoot 'System32\fsutil.exe') sparse setflag $mine } | Out-Null
+        $file = [IO.File]::OpenWrite($mine)
+        $file.SetLength(5GB)
+        $file.Dispose()
+        $asked += & $needs $true
+        foreach ($rel in 'venv', $model) { Remove-KitTree (Join-Path $locked $rel) }
+        $asked += & $needs $true
+        Write-Stub (Join-Path $new 'models\My--Voice\model.safetensors') 'another by that name'   # (so it stays where it is)
+        $asked += & $needs $true
+        Check 'Get-RoomFor: what comes from another drive is copied: 13 GB with the environment and the model of the kit, and the models of the player on top, as far as they come' (($asked -join ' ') -eq '13 18 6 1') ($asked -join ' ')
+        Remove-KitTree $new
         foreach ($folder in $old, $locked) { Remove-KitTree $folder }
         Reset-Known
     }

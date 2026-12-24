@@ -2682,14 +2682,30 @@ function Remove-HalfCopies([string]$InstallDir) {
 function Get-RoomFor([string]$InstallDir, [bool]$SmallKit) {
     # What an install into $InstallDir needs on its drive and what is free there, in whole GB: @{ Drive; Needs; Free }. What is there
     # already, or in an earlier install folder on the same drive that moves here (step 2), needs no room: the voice models, and for
-    # the small update the Python environment, which it keeps (one on another drive is copied, and may come first). Half copies go
-    # before anything big comes (Remove-HalfCopies).
+    # the small update the Python environment, which it keeps. What the new folder lacks and one on another drive has is copied, in
+    # the order they move in. Half copies go before anything big comes (Remove-HalfCopies).
     $drive = [IO.Path]::GetPathRoot($InstallDir)
     $earlier = @(Get-EarlierKitFolders $InstallDir)
     $folders = @(@($InstallDir) + $earlier | Where-Object { [IO.Path]::GetPathRoot($_) -ieq $drive })
-    $copied = @($earlier | Where-Object { [IO.Path]::GetPathRoot($_) -ine $drive -and ((Test-Path -LiteralPath "$_\models") -or (Test-Path -LiteralPath "$_\venv")) }).Count -gt 0
     $has = { param([string]$Rel) @($folders | Where-Object { Test-Path -LiteralPath (Join-Path $_ $Rel) }).Count -gt 0 }
-    $needs = if (-not (& $has 'models')) { 13 } elseif ($SmallKit -and -not $copied -and (& $has 'venv\.kafka-ok') -and (& $has 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors')) { 1 } else { 7 }
+    $kitModel = 'Qwen--Qwen3-TTS-12Hz-1.7B-Base'
+    $needs = if (-not (& $has 'models')) { 13 } elseif ($SmallKit -and (& $has 'venv\.kafka-ok') -and (& $has "models\$kitModel\model.safetensors")) { 1 } else { 7 }
+    $kits = 0   # (GB of the kit's own that are copied: its environment has 6, its voice model 5)
+    $own = 0    # (bytes of the player's models that are)
+    $known = @(Get-ChildItem -LiteralPath (Join-Path $InstallDir 'models') -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+    $whole = Test-WholeVenv (Join-Path $InstallDir 'venv')
+    foreach ($from in $earlier) {
+        $copied = [IO.Path]::GetPathRoot($from) -ine $drive
+        if (-not $whole -and (Test-WholeVenv "$from\venv")) { $whole = $true; if ($copied) { $kits += 6 } }
+        foreach ($model in @(Get-ChildItem -LiteralPath "$from\models" -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $known -notcontains $_.Name -and -not (Test-LinkPath $_.FullName) })) {
+            $known += $model.Name
+            if (-not $copied) { continue }
+            if ($model.Name -eq $kitModel) { $kits += 5; continue }
+            foreach ($file in @(Get-ChildItem -LiteralPath $model.FullName -Recurse -File -Force -ErrorAction SilentlyContinue)) { $own += $file.Length }
+        }
+    }
+    if ($kits) { $needs = [Math]::Max($needs, $kits + 2) }
+    $needs += [Math]::Round($own / 1GB)
     $free = (New-Object IO.DriveInfo $drive).AvailableFreeSpace
     foreach ($half in @(Get-HalfCopies $InstallDir)) {
         foreach ($file in @(Get-ChildItem -LiteralPath $half -Recurse -File -Force -ErrorAction SilentlyContinue)) { $free += $file.Length }
