@@ -94,7 +94,14 @@ def test_what_a_kit_brings_is_known_by_its_content():
     asked = function(COMMON, "Test-KitContent")
     # the folder of the kit's model is the player's once their weights are in it too: beside the kit's, or in a folder of their own
     assert "((Test-KitWeights $Folder $Rel) -and -not (Test-OtherWeights (Join-Path $Folder $Rel)))" in asked
-    assert "'model.safetensors', 'speech_tokenizer', '.cache' -contains $entry.Name" in function(COMMON, "Test-OtherWeights")
+    others = function(COMMON, "Test-OtherWeights")
+    assert "'model.safetensors', 'speech_tokenizer', '.cache' -contains $entry.Name" in others
+    # theirs also under a name that has more behind it (put aside by renaming), or any name when they are big. No other file of the kit's is
+    assert "if ($entry.Name -match $WeightsNames -or $entry.Length -gt 10MB) { return $true }" in others
+    names = pattern("WeightsNames")
+    assert all(names.search(name) for name in ("model.safetensors.bak", "Model.SAFETENSORS_old", "last.ckpt", "model.safetensors (2)")) and not names.search("model.binary.txt")
+    beside = {rel: int(size) for rel, (size, _) in weights.items() if rel.count("/") == 2 and not rel.endswith("/model.safetensors")}
+    assert len(beside) == 8 and not [rel for rel, size in beside.items() if names.search(rel) or size > 3 << 20], beside
     same = function(COMMON, "Test-SameContent")
     assert same.index("Test-HalfCopy $Path") < same.index("Get-Sum $Path")
     # asked for before anything is copied over it, and where an uninstall and a move decide whose it is

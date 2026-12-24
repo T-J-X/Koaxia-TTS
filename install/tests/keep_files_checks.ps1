@@ -171,9 +171,9 @@ try {
     & $whose "the kit's weights" $true
     foreach ($rel in 'speech_tokenizer\model.safetensors', '.cache\huggingface\download\x.bin', 'README.md') { Write-Stub (Join-Path $alone "$model\$rel") 'of the model' }
     & $whose "the kit's weights and all that comes with them" $true
-    foreach ($rel in 'my-lora.safetensors', 'last.ckpt', 'checkpoint-500\model.safetensors', 'my run\checkpoint-500\model.safetensors') {
+    foreach ($rel in 'my-lora.safetensors', 'last.ckpt', 'checkpoint-500\model.safetensors', 'my run\checkpoint-500\model.safetensors', 'model.safetensors.bak', 'model.safetensors_old', 'my run.zip') {
         $theirs = Join-Path $alone "$model\$rel"
-        Write-Stub $theirs 'a fine-tune of mine'
+        Write-Stub $theirs $(if ($rel -like '*.zip') { 'a fine-tune of mine' * 1MB } else { 'a fine-tune of mine' })
         & $whose "the kit's weights and $rel" $false $true
         Remove-Item -LiteralPath $theirs -Force
     }
