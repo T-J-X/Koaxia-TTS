@@ -126,10 +126,10 @@ CUDA as a download and the processor. B2 goes on either way.
 - [ ] **B2.12 The Rust server and the pipe for everyone.** *After: the owner's check on 0.13.6; D6.* The default changes
   in the app, the bridge (new DLL) and `kafka_server.py` together with `switch_vectors.txt`.
   - Done when: an Alpha with it has been out before B5.5 lands, and what players reported is fixed.
-- [ ] **B4.1 Which device, and why.** *After: B2.11.* From `backend` and `worker.status` into one place in core; the
+- [x] **B4.1 Which device, and why.** *After: B2.11.* From `backend` and `worker.status` into one place in core; the
   pages read it from there, with the name of the card the voice chose.
   - Done when: tests cover a card, a processor with a reason, resting, and an older server that says nothing.
-- [ ] **B4.2 A voice folder is a card.** *After: B2.4.* `%USERPROFILE%\Koaxia voices\<name>\`. Its card, badge, words
+- [x] **B4.2 A voice folder is a card.** *After: B2.4.* `%USERPROFILE%\Koaxia voices\<name>\`. Its card, badge, words
   and rest time. No Remove button, no path shown. `app/core` gets the check of the folder from `app/shell`, which
   passes `kafka_sovits::onnx_status`.
   - Done when: without a folder the list is today's; with one there is one more card, it can be picked and stays picked
