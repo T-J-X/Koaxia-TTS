@@ -156,10 +156,10 @@ async function refuseOutsideKit(id) {
   if (panel.hf_locked && card && card.locked) throw new Error(panel.hf_locked);
 }
 
-// ?own=offered|active|incomplete: a voice of the player's own among the cards; ?own=python: there is one, and the
-// server that runs cannot speak with it
+// ?own=offered|incomplete: a voice of the player's own among the cards; ?own=card|processor|resting: it is picked, and
+// where it runs; ?own=python: there is one, and the server that runs cannot speak with it
 const ownVoice = params.get('own');
-const ownPanel = async (which) => (await modelsData).own_voice[which];
+const own = async (which = ownVoice) => (which ? (await modelsData).own_voice[which] : null);
 
 const hfMock = { repo: null, cancelled: false, reads: 0, panel: null };   // what a preview's clicks changed
 
@@ -231,7 +231,7 @@ const ANSWERS = {
   app_info: () => APP_INFO,
   async health({ who }) {
     const data = await healthData;
-    const s = data.states[state];
+    const s = (await own()) || data.states[state];
     const name = String(who || '').trim() || data.who;
     const status = { ...s.status, greeting: s.status.greeting.replace(`Hi ${data.who},`, `Hi ${name},`) };
     return { status, health: s.health };
@@ -395,11 +395,11 @@ const ANSWERS = {
 
   // The Models tab and the live readout (C5).
   // The cards stay as a Use or a Remove left them (the server's list after it), as the server's would.
-  models_panel: async () => opened(hfMock.panel || (ownVoice ? await ownPanel(ownVoice) : (await models()).models_panel)),
+  models_panel: async () => opened(hfMock.panel || ((await own()) || (await models())).models_panel),
   async model_use({ id }) {
     await refuseOutsideKit(id);
-    const own = id.startsWith('sovits-v2pro:') && await ownPanel('active');
-    const answer = own ? { ok: true, panel: own, note: null } : pick((await models()).model_use, id);
+    const mine = id.startsWith('sovits-v2pro:') && await own('card');
+    const answer = mine ? { ok: true, panel: mine.models_panel, note: null } : pick((await models()).model_use, id);
     if (!answer.panel) return answer;
     hfMock.panel = answer.panel;
     return { ...answer, panel: opened(answer.panel) };
@@ -445,7 +445,7 @@ const ANSWERS = {
     await refuseOutsideKit(id);
     return pick((await models()).hf_use, id);
   },
-  system_stats: async () => (await models()).system_stats,
+  system_stats: async () => ((await own()) || (await models())).system_stats,
   system_stats_pause: () => null,
 };
 
