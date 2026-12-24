@@ -116,11 +116,10 @@ impl PhraseCache {
             self.path(&kept.voice, key)?
         };
         let bytes = std::fs::read(&path).ok()?;
-        let (pairs, odd) = bytes.as_chunks::<2>();
-        if pairs.is_empty() || !odd.is_empty() || pairs.len() > LONGEST {
+        let Some(sound) = unpack(&bytes).map(Arc::new) else {
+            let _ = std::fs::remove_file(&path); // it would stand in the way of a good one
             return None;
-        }
-        let sound = Arc::new(pairs.iter().map(|&p| i16::from_le_bytes(p)).collect::<Vec<_>>());
+        };
         // Used now: the oldest go first.
         let _ = std::fs::File::options()
             .write(true)
@@ -132,30 +131,33 @@ impl PhraseCache {
         Some(sound)
     }
 
-    /// Keeps a line that was said to its end.
-    pub fn put(&self, key: Key, sound: Vec<i16>) {
+    /// Keeps a line that was said to its end: from here on it is found. What comes back is for [`PhraseCache::save`].
+    pub fn put(&self, key: Key, sound: Vec<i16>) -> Option<Unsaved> {
         if self.most == 0 || sound.is_empty() || sound.len() > LONGEST {
-            return;
+            return None;
         }
         let sound = Arc::new(sound);
-        let path = {
-            let mut kept = self.kept();
-            let path = self.path(&kept.voice, &key);
-            kept.add(key, sound.clone(), self.most);
-            path
-        };
-        let Some(path) = path.filter(|p| !p.exists()) else {
-            return;
-        };
-        let bytes: Vec<u8> = sound.iter().flat_map(|s| s.to_le_bytes()).collect();
-        // Swapped in whole: the server may end this process at any moment.
-        let tmp = path.with_extension("tmp");
-        if std::fs::write(&tmp, bytes).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
-            self.prune();
-        }
+        let mut kept = self.kept();
+        let path = self.path(&kept.voice, &key);
+        kept.add(key, sound.clone(), self.most);
+        Some(Unsaved { path: path?, sound })
     }
 
-    /// Where the folder keeps a line, or would. The name tells nothing about what is said.
+    /// Writes a line to the folder. A disk may take its time, so nothing waits for this.
+    pub fn save(&self, line: Unsaved) {
+        if line.path.is_file() {
+            return;
+        }
+        // Swapped in whole: the server may end this process at any moment.
+        let tmp = line.path.with_extension("tmp");
+        let written = std::fs::write(&tmp, pack(&line.sound)).and_then(|()| std::fs::rename(&tmp, &line.path));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&tmp); // a full disk
+        }
+        self.prune();
+    }
+
+    /// Where the folder keeps a line, or would. No line is in its name.
     fn path(&self, voice: &str, key: &Key) -> Option<PathBuf> {
         let mut hash = Sha256::new();
         for part in ["1", voice, &key.rate.to_string(), &key.text] {
@@ -188,6 +190,29 @@ impl PhraseCache {
             }
         }
     }
+}
+
+/// A line that is kept in memory and not yet in the folder.
+pub struct Unsaved {
+    path: PathBuf,
+    sound: Arc<Vec<i16>>,
+}
+
+/// How many bytes of its hash stand before the sound: a crash or a power cut can leave a file short or full of zeros.
+const CHECK: usize = 16;
+
+fn pack(sound: &[i16]) -> Vec<u8> {
+    let bytes: Vec<u8> = sound.iter().flat_map(|s| s.to_le_bytes()).collect();
+    let mut file = Sha256::digest(&bytes)[..CHECK].to_vec();
+    file.extend(bytes);
+    file
+}
+
+fn unpack(file: &[u8]) -> Option<Vec<i16>> {
+    let (check, bytes) = file.split_at_checked(CHECK)?;
+    let (pairs, odd) = bytes.as_chunks::<2>();
+    let good = !pairs.is_empty() && odd.is_empty() && Sha256::digest(bytes)[..CHECK] == *check;
+    good.then(|| pairs.iter().map(|&p| i16::from_le_bytes(p)).collect())
 }
 
 fn hex(hash: Sha256) -> String {
@@ -230,6 +255,12 @@ mod tests {
         Key::of(&[text.to_string()], rate).unwrap()
     }
 
+    fn keep(c: &PhraseCache, key: Key, sound: Vec<i16>) {
+        if let Some(line) = c.put(key, sound) {
+            c.save(line);
+        }
+    }
+
     fn cache(most: u64, dir: &Path, voice: &str) -> PhraseCache {
         let c = PhraseCache::new(most, Some(dir.to_path_buf()));
         c.set_voice(voice.into());
@@ -240,18 +271,18 @@ mod tests {
     #[test]
     fn the_line_used_longest_ago_goes_first_and_a_long_one_is_not_kept() {
         let c = PhraseCache::new(10, None);
-        c.put(key("a", 0), vec![1, 2]);
-        c.put(key("b", 0), vec![3, 4]);
+        keep(&c, key("a", 0), vec![1, 2]);
+        keep(&c, key("b", 0), vec![3, 4]);
         assert_eq!(*c.get(&key("a", 0)).unwrap(), [1, 2]); // now the newest
-        c.put(key("c", 0), vec![5, 6]);
+        keep(&c, key("c", 0), vec![5, 6]);
         assert!(c.get(&key("b", 0)).is_none() && c.get(&key("a", 0)).is_some() && c.get(&key("c", 0)).is_some());
         assert_eq!(c.counts(), (2, 3));
         let all = PhraseCache::new(u64::MAX, None);
-        all.put(key("long", 0), vec![1; LONGEST + 1]);
-        all.put(key("none", 0), vec![]);
+        keep(&all, key("long", 0), vec![1; LONGEST + 1]);
+        keep(&all, key("none", 0), vec![]);
         assert_eq!(all.counts(), (0, 0));
         let off = PhraseCache::new(0, None);
-        off.put(key("a", 0), vec![1]);
+        keep(&off, key("a", 0), vec![1]);
         assert!(off.get(&key("a", 0)).is_none());
         assert_eq!(Key::of(&[], 0), None);
         assert_eq!((key("a", 99), key("a", -99)), (key("a", 10), key("a", -10)));
@@ -262,7 +293,7 @@ mod tests {
     fn it_lasts_over_a_restart_and_belongs_to_one_voice() {
         let dir = folder("restart");
         let said = vec![258i16, -3, 7];
-        cache(1 << 20, &dir, "a").put(key("good game", 0), said.clone());
+        keep(&cache(1 << 20, &dir, "a"), key("good game", 0), said.clone());
         let again = cache(1 << 20, &dir, "a");
         assert_eq!(*again.get(&key("good game", 0)).unwrap(), said);
         assert_eq!(again.counts(), (1, 1));
@@ -273,33 +304,49 @@ mod tests {
         assert!(again.get(&key("good game", 0)).is_none());
         again.set_voice("a".into());
         assert!(again.get(&key("good game", 0)).is_some());
-        // A file that somebody cut is no line.
+        // A file that is cut, empty or full of zeros is no line, and makes room for a good one.
         let file = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
-        assert_eq!(std::fs::read(&file).unwrap(), [2, 1, 253, 255, 7, 0]);
-        for broken in [&b"123"[..], b""] {
+        let good = std::fs::read(&file).unwrap();
+        assert_eq!(good[CHECK..], [2, 1, 253, 255, 7, 0]);
+        for broken in [&good[..good.len() - 2], &good[..CHECK], b"123", b"", &[0; 40]] {
             std::fs::write(&file, broken).unwrap();
-            assert!(cache(1 << 20, &dir, "a").get(&key("good game", 0)).is_none());
+            let c = cache(1 << 20, &dir, "a");
+            assert!(c.get(&key("good game", 0)).is_none(), "{broken:?}");
+            keep(&c, key("good game", 0), said.clone());
+            assert_eq!(std::fs::read(&file).unwrap(), good);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_line_that_cannot_be_written_leaves_nothing_behind() {
+        let dir = folder("full");
+        let c = cache(1 << 20, &dir, "a");
+        let line = c.put(key("a", 0), vec![1; 4]).unwrap();
+        let path = line.path.clone();
+        std::fs::create_dir_all(path.join("in the way")).unwrap(); // so that the last step fails
+        c.save(line);
+        assert!(path.is_dir() && !path.with_extension("tmp").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn the_folder_stays_small() {
         let dir = folder("small");
-        let c = cache(20, &dir, "a");
+        let c = cache(50, &dir, "a");
         std::fs::write(dir.join("never-finished.tmp"), [0; 8]).unwrap();
         std::fs::write(dir.join("notes.txt"), [0; 100]).unwrap(); // not ours
         for (i, name) in ["a", "b", "c", "d"].into_iter().enumerate() {
             std::thread::sleep(Duration::from_millis(30)); // the files' times tell which is older
-            c.put(key(name, 0), vec![i as i16; 4]);
+            keep(&c, key(name, 0), vec![i as i16; 4]); // 24 bytes
         }
-        let fresh = || cache(20, &dir, "a");
+        let fresh = || cache(50, &dir, "a");
         assert!(!dir.join("never-finished.tmp").exists() && dir.join("notes.txt").exists());
         assert!(fresh().get(&key("a", 0)).is_none() && fresh().get(&key("b", 0)).is_none());
         std::thread::sleep(Duration::from_millis(30));
         assert!(fresh().get(&key("c", 0)).is_some()); // used: now younger than d
         std::thread::sleep(Duration::from_millis(30));
-        c.put(key("e", 0), vec![9; 4]);
+        keep(&c, key("e", 0), vec![9; 4]);
         assert!(fresh().get(&key("d", 0)).is_none() && fresh().get(&key("c", 0)).is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }

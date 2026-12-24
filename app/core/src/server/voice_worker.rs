@@ -17,7 +17,7 @@ use super::guard::{self, RefusalLog};
 use super::http::{self, Conn};
 use super::load_tries::{LoadTries, Session, unix_now, wait_after};
 use super::log::{self, Log};
-use super::phrase_cache::{Key, LONGEST, PhraseCache, content_of};
+use super::phrase_cache::{Key, LONGEST, PhraseCache, Unsaved, content_of};
 use super::pyjson::{Json, float_repr, py_round};
 use super::settings;
 use super::stretch::{Wsola, speed_of};
@@ -41,6 +41,14 @@ pub enum SayError {
     Failed(String),
 }
 
+/// How a sentence ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spoken {
+    Whole,
+    /// At the voice's limit for its length and not by itself: it is played, and not kept to be played again.
+    Cut,
+}
+
 /// A voice that is loaded and has said a line on the device it will use. Dropping it frees the device.
 pub trait Voice: Send {
     /// Where it runs, for people ("DirectML").
@@ -49,15 +57,16 @@ pub trait Voice: Send {
     /// Whether it holds memory of a graphics card, which games want back after a while without a line.
     fn on_card(&self) -> bool;
 
-    /// Everything its sound depends on besides the line: which model file runs, its settings (speed, pause, seed) and
-    /// what is in its files ([`content_of`](super::phrase_cache::content_of)). A line said before is played again only
-    /// while this is the same.
+    /// Everything its sound depends on besides the line: which model file runs, its settings (speed, pause, seed), what
+    /// is in its files ([`content_of`](super::phrase_cache::content_of); one that cannot be read fails the load), and
+    /// something that changes when an update changes the engine's sound. A line said before is played again only while
+    /// this is the same.
     fn identity(&self) -> String;
 
     /// Says one sentence and gives `sound` its samples as they are made: 24 kHz mono, -1..1, with the pause that this
-    /// voice wants after it. One without a word is no error and has no sound. `over` turns true once nobody wants the line: look at it at
-    /// every token and return [`SayError::Stopped`], because the next line waits behind this one.
-    fn say(&mut self, text: &str, over: &Arc<AtomicBool>, sound: &mut dyn FnMut(&[f32])) -> Result<(), SayError>;
+    /// voice wants after it. One without a word is no error and has no sound. `over` turns true once nobody wants the
+    /// line: look at it at every token and return [`SayError::Stopped`], because the next line waits behind this one.
+    fn say(&mut self, text: &str, over: &Arc<AtomicBool>, sound: &mut dyn FnMut(&[f32])) -> Result<Spoken, SayError>;
 }
 
 /// Loads the voice that the options name and warms it up, or says why not. It may take minutes.
@@ -505,8 +514,8 @@ impl Service {
                     seconds_of(line.sent),
                     line.first.map_or("none".into(), |d| format!("{} ms", d.as_millis()))
                 ));
-                if let Some((key, sound)) = line.keep.take() {
-                    self.cache.put(key, sound);
+                if let Some(unsaved) = line.unsaved.take() {
+                    self.cache.save(unsaved);
                 }
             }
             Err(SayError::Stopped) => self
@@ -534,16 +543,22 @@ impl Service {
         let asked = Instant::now();
         let sentences = textnorm::for_own_voice(text, &self.words.get());
         let key = Key::of(&sentences, rate);
-        let mut line = Said::default();
-        if let Some(sound) = key.as_ref().and_then(|k| self.cache.get(k)) {
+        let said_before = || {
+            let sound = self.cache.get(key.as_ref()?)?;
+            let mut line = Said::default();
             line.send(&sound, asked, writer);
+            Some(line)
+        };
+        if let Some(line) = said_before() {
             return Ok(line);
         }
-        line.keep = key.map(|k| (k, Vec::new()));
         let pace = speed_of(rate);
         let mut voice = lock(&self.voice);
         if over.load(Ordering::SeqCst) {
             return Err(SayError::Stopped); // while it waited its turn
+        }
+        if let Some(line) = said_before() {
+            return Ok(line); // by the line it waited for
         }
         let voice = voice
             .as_mut()
@@ -554,7 +569,11 @@ impl Service {
             st.saying = Some((st.begun, over.clone()));
         }
         let started = Instant::now();
-        let mut said = Ok(());
+        let mut line = Said {
+            keep: Some(Vec::new()),
+            ..Said::default()
+        };
+        let mut said = Ok(Spoken::Whole);
         for sentence in sentences {
             if over.load(Ordering::SeqCst) {
                 said = Err(SayError::Stopped);
@@ -565,15 +584,19 @@ impl Service {
                 line.made += samples.len();
                 line.made_and_send(&stretch.push(samples), started, writer);
             });
-            if said.is_err() {
-                break;
+            match said {
+                Ok(Spoken::Whole) => {}
+                Ok(Spoken::Cut) => line.keep = None,
+                Err(_) => break,
             }
             line.made_and_send(&stretch.flush(), started, writer);
         }
         lock(&self.st).saying = None;
         said?;
-        if over.load(Ordering::SeqCst) {
-            line.keep = None; // whatever the voice says of it, it may be cut
+        // Whatever the voice says of a line that nobody wanted any more, it may be cut.
+        let keep = line.keep.take().filter(|_| !over.load(Ordering::SeqCst));
+        if let Some((key, sound)) = key.zip(keep) {
+            line.unsaved = self.cache.put(key, sound);
         }
         let (made, took) = (seconds_of(line.made), started.elapsed().as_secs_f64());
         if made >= 0.32 && took > 0.0 {
@@ -603,8 +626,9 @@ struct Said {
     made: usize,
     sent: usize,
     first: Option<Duration>,
-    /// What went out, to play again: not for one that comes from there, nor for a long one.
-    keep: Option<(Key, Vec<i16>)>,
+    /// What went out so far, while it may be played again.
+    keep: Option<Vec<i16>>,
+    unsaved: Option<Unsaved>,
 }
 
 impl Said {
@@ -618,12 +642,11 @@ impl Said {
     }
 
     fn made_and_send(&mut self, samples: &[f32], since: Instant, writer: &Writer) {
+        let good = samples.iter().all(|s| s.is_finite()); // the others become silence
         let samples = pcm16(samples);
-        self.keep = self
-            .keep
-            .take()
-            .filter(|(_, so_far)| so_far.len() + samples.len() <= LONGEST);
-        if let Some((_, so_far)) = &mut self.keep {
+        let keep = self.keep.take();
+        self.keep = keep.filter(|so_far| good && so_far.len() + samples.len() <= LONGEST);
+        if let Some(so_far) = &mut self.keep {
             so_far.extend_from_slice(&samples);
         }
         self.send(&samples, since, writer);
@@ -768,10 +791,10 @@ impl Voice for Hum {
         format!("hum {} {}", self.speed, self.files)
     }
 
-    fn say(&mut self, text: &str, over: &Arc<AtomicBool>, sound: &mut dyn FnMut(&[f32])) -> Result<(), SayError> {
+    fn say(&mut self, text: &str, over: &Arc<AtomicBool>, sound: &mut dyn FnMut(&[f32])) -> Result<Spoken, SayError> {
         use std::f64::consts::TAU;
         if !text.chars().any(char::is_alphanumeric) {
-            return Ok(());
+            return Ok(Spoken::Whole);
         }
         let rate = f64::from(SAMPLE_RATE);
         let total = ((text.chars().count() as f64 / 14.0).max(0.4) * rate) as usize;
@@ -792,7 +815,7 @@ impl Voice for Hum {
             std::thread::sleep(seconds(samples.len() as f64 / rate / self.speed));
             sound(&samples);
         }
-        Ok(())
+        Ok(Spoken::Whole)
     }
 }
 
