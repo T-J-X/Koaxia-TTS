@@ -451,9 +451,11 @@ class Report:
 
 
 def apart(a, b) -> float:
-    """The largest absolute difference; infinite when the shapes differ."""
+    """The largest absolute difference; infinite when the shapes differ or a value is no number, which `max` would pass
+    over."""
     a, b = np.asarray(a, np.float64), np.asarray(b, np.float64)
-    return float(np.abs(a - b).max()) if a.shape == b.shape else math.inf
+    most = float(np.abs(a - b).max()) if a.shape == b.shape else math.inf
+    return most if math.isfinite(most) else math.inf
 
 
 def differing(a: list[int], b: list[int]) -> int:

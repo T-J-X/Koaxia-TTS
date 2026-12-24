@@ -321,6 +321,14 @@ def test_a_near_tie_does_not_refuse_good_weights_and_a_real_difference_does():
     assert tool.led(kept.calls, gpt(-1e-6)) < 1e-5 and tool.led(kept.calls, gpt(0.5)) > 0.4
 
 
+@pytest.mark.parametrize("good", [0, 1, 4])
+def test_a_gpt_that_says_nan_fails_from_whichever_call_on(good):
+    """`max` passes over a NaN unless it comes first."""
+    said = [np.zeros(8) for _ in range(6)]
+    answers = iter(said[:good] + [np.full(8, np.nan)] * (6 - good))
+    assert max(0.0, tool.led([((), s) for s in said], lambda: next(answers))) == float("inf")
+
+
 def test_a_long_clip_is_refused_before_it_is_read(tmp_path):
     sf = pytest.importorskip("soundfile")
     for package in ("torchaudio", "resampy"):
