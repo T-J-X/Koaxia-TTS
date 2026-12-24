@@ -77,7 +77,7 @@ CUDA as a download and the processor. B2 goes on either way.
 
 ## Phase 2: she speaks in the app (chats B2 and B4, and one task of B5)
 
-- [ ] **B2.1 Shared frames.** *After: M1.* The frame writer, end frame and hang-up watch in
+- [x] **B2.1 Shared frames.** *After: M1.* The frame writer, end frame and hang-up watch in
   `app/core/src/server/frames.rs`; the key's names shared.
   - Done when: every server test passes unchanged, and no empty or odd frame can be made.
 - [ ] **B2.2 The worker's server, with a stub voice.** *After: B2.1.* `app/core/src/server/voice_worker.rs` behind a
