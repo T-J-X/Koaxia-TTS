@@ -52,6 +52,6 @@ function Test-Whole([string]$Pack) {
         $file = Get-Item -LiteralPath (Join-Path $Pack $name) -ErrorAction SilentlyContinue
         if ($null -eq $file -or $file.Length -ne [long]$size) { $name }
     })
-    if ($bad.Count) { Say "Of this pack $($bad.Count) files are missing or not whole, such as $($bad[0])." 'Red' }
+    if ($bad.Count) { Say "Missing or not whole in this pack: $($bad.Count), such as $($bad[0])." 'Red' }
     return ($bad.Count -eq 0)
 }
