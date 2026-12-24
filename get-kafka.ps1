@@ -386,16 +386,18 @@ try {
     $canFastUpdate = $false
     if ($existingInstallDir -and ($env:KAFKA_FULL_KIT -ne '1') -and (Test-Path -LiteralPath $existingInstallDir)) {
         # A move to another drive that was cut off left some of it in the earlier folder (MovedFrom): the installer goes on with that,
-        # so it counts too. Of two environments install.ps1 takes the first of these.
+        # so it counts too.
         $places = @(@($existingInstallDir) + @((Get-Item -LiteralPath $SettingsKey).GetValue('MovedFrom')) | Where-Object { "$_" -match '^[A-Za-z]:\\.' -and (Test-Path -LiteralPath "$_") })
-        $venvDir = "$(@($places | ForEach-Object { Join-Path $_ 'venv' } | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'Scripts\python.exe') }) | Select-Object -First 1)"
-        $hasVenvOk = [bool]$venvDir -and (Test-Path -LiteralPath (Join-Path $venvDir '.kafka-ok'))
-        if ($hasVenvOk) {
-            # The interpreter the venv was made from must still be there (pyvenv.cfg's home), as Test-KeptVenv has it
-            $cfgLine = @(Get-Content -LiteralPath (Join-Path $venvDir 'pyvenv.cfg') -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { "$_" -match '^\s*home\s*=' }) | Select-Object -First 1
+        # The first whole environment in them, as install.ps1 takes it (install\common.ps1 Test-WholeVenv; this is its copy): with the
+        # interpreter it was made from still there (pyvenv.cfg's home)
+        $venvDir = ''
+        foreach ($venv in @($places | ForEach-Object { "$_\venv" })) {
+            $cfgLine = @(Get-Content -LiteralPath "$venv\pyvenv.cfg" -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { "$_" -match '^\s*home\s*=' }) | Select-Object -First 1
             $venvHome = ("$cfgLine" -replace '^\s*home\s*=\s*', '').Trim()
-            if (-not $venvHome -or -not (Test-Path -LiteralPath "$venvHome\python.exe")) { $hasVenvOk = $false }
+            $lacks = @("$venv\.kafka-ok", "$venv\Scripts\python.exe", "$venv\Scripts\pythonw.exe", "$venvHome\python.exe" | Where-Object { -not (Test-Path -LiteralPath $_) })
+            if ($venvHome -and -not $lacks.Count) { $venvDir = $venv; break }
         }
+        $hasVenvOk = [bool]$venvDir
         if ($hasVenvOk) {
             # The installer runs that Python as administrator, so it keeps only one that no other program can change
             # (install\common.ps1 Test-TrustedVenv), in an install folder no other can change (Test-OnlyAdminsChange). Asked before it

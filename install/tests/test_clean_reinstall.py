@@ -105,7 +105,9 @@ def test_what_is_kept():
     assert "HKCU" not in CLEAN and "$SettingsKey" not in CLEAN
     # a whole venv stays (a fast update reuses it; its processes were ended by command line); a half-made one goes
     kept = function(COMMON, "Test-KeptVenv")
-    assert "'.kafka-ok'" in kept and "Get-VenvHome $Venv" in kept and "'Scripts\\python.exe'" in kept
+    whole = function(COMMON, "Test-WholeVenv")
+    assert "if (-not (Test-WholeVenv $Venv)) { return $false }" in kept and "Get-VenvHome $Venv" in whole
+    assert "'.kafka-ok', 'Scripts\\python.exe', 'Scripts\\pythonw.exe'" in whole
     # read from its files: nothing of it runs before the folder is known to be administrators' (test_elevated_runs.py)
     assert "$have = Get-VenvPackages $Venv" in kept and "$have[$name] -ne $VenvPins[$name]" in kept
 

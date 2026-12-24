@@ -3387,7 +3387,7 @@ $pollTimer.Add_Tick({
     $switches += if ((Find-El 'ChkTasks').IsChecked) { '-StartWithWindows' } else { '-NoTask' }
     # The venv may still be in an earlier install folder that moves here first (install.ps1 makes it when it is not)
     $venvHomes = @($script:finalDir) + @(Get-EarlierInstalls $script:finalDir)
-    $venvKept = @($venvHomes | Where-Object { (Test-Path -LiteralPath (Join-Path $_ 'venv\.kafka-ok')) -and (Test-Path -LiteralPath (Join-Path $_ 'venv\Scripts\python.exe')) })
+    $venvKept = @($venvHomes | Where-Object { Test-WholeVenv (Join-Path $_ 'venv') })
     if ($FastUpdate -and $venvKept.Count -gt 0) { $switches += '-SkipPython' }
     $psExe = Join-Path $PSHOME 'powershell.exe'
 
