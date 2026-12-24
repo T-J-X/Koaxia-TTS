@@ -140,6 +140,7 @@ fn parse() -> Result<Args, String> {
             "--speed" => a.settings.speed = number(name, value()?)?,
             "--split" => a.settings.split = value()?.parse()?,
             "--interval" => a.settings.fragment_interval = number(name, value()?)?,
+            "--stream-chunks" => a.settings.stream_chunk_tokens = Some(24),
             "--bench" => a.bench = number(name, value()?)?,
             "--for" => a.limit = Some(Duration::from_secs(number(name, value()?)?)),
             "--lines" => {

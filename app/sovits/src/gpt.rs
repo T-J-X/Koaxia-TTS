@@ -201,6 +201,10 @@ struct Room {
     session: Session,
     start: IoBinding,
     steps: Vec<IoBinding>,
+    /// Reusable attention-mask buffer for `Fixed::next` (avoids per-token heap allocation).
+    hidden_buf: Vec<bool>,
+    /// Prompt length already bound on `start` so repeated lines skip re-copying the prompt tensor.
+    prompt_len: usize,
 }
 
 impl Fixed {
@@ -295,6 +299,8 @@ impl Fixed {
             session,
             start,
             steps,
+            hidden_buf: vec![true; places],
+            prompt_len: 0,
         });
         Ok(self.rooms.len() - 1)
     }
@@ -323,8 +329,11 @@ impl Fixed {
         filled.resize(padded, 0);
         room.start.bind_input("phones", &ints([1, padded], filled)?)?;
         room.start.bind_input("real", &ints([1], vec![phones.len() as i64])?)?;
-        room.start
-            .bind_input("tokens", &ints([1, prompt.len()], prompt.to_vec())?)?;
+        if room.prompt_len != prompt.len() {
+            room.start
+                .bind_input("tokens", &ints([1, prompt.len()], prompt.to_vec())?)?;
+            room.prompt_len = prompt.len();
+        }
         (self.place, self.turn) = (used, 0);
         logits_of(&self.start.run_binding(&room.start)?)
     }
@@ -335,14 +344,19 @@ impl Fixed {
         if self.place >= room.places {
             return Err(too_long());
         }
-        let hidden: Vec<bool> = (0..room.places).map(|i| i > self.place).collect();
+        let split = (self.place + 1).min(room.places);
+        room.hidden_buf[..split].fill(false);
+        room.hidden_buf[split..].fill(true);
         let turn = self.turn;
         self.turn = (turn + 1) % room.steps.len();
         let binding = &mut room.steps[turn];
         binding.bind_input("token", &ints([1, 1], vec![token])?)?;
         binding.bind_input("at", &ints([1], vec![at as i64])?)?;
         binding.bind_input("place", &ints([1], vec![self.place as i64])?)?;
-        binding.bind_input("hidden", &Tensor::from_array(([1, 1, 1, room.places], hidden))?)?;
+        binding.bind_input(
+            "hidden",
+            &Tensor::from_array(([1, 1, 1, room.places], room.hidden_buf.clone()))?,
+        )?;
         self.place += 1;
         logits_of(&room.session.run_binding(binding)?)
     }
@@ -432,6 +446,22 @@ impl Gpt {
         seed: u64,
         stop: &Stop,
     ) -> Result<Generated> {
+        self.generate_with_callback(phones, prompt, limit, sampling, seed, stop, |_| Ok(()))
+    }
+
+    /// Like [`Gpt::generate`], calling `on_tokens` with the newly generated tokens so far after each token
+    /// is appended so callers can decode early chunks before the whole sentence finishes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn generate_with_callback(
+        &mut self,
+        phones: &[i64],
+        prompt: &[i64],
+        limit: usize,
+        sampling: &Sampling,
+        seed: u64,
+        stop: &Stop,
+        mut on_tokens: impl FnMut(&[i64]) -> Result<()>,
+    ) -> Result<Generated> {
         if phones.is_empty() || prompt.is_empty() {
             return Err(Error::Format("a line needs phonemes and a voice's prompt".into()));
         }
@@ -453,7 +483,6 @@ impl Gpt {
 
         let mut step = 0;
         let cut = loop {
-            let t = Instant::now();
             // The end token is the last of the vocabulary: out of reach for the first steps.
             let live = if step < MIN_STEPS { eos } else { self.vocab };
             let logits_now = &mut logits[..live];
@@ -469,15 +498,17 @@ impl Gpt {
                 tokens.remove(prompt.len());
                 break true;
             }
+            on_tokens(&tokens[prompt.len()..])?;
             stop.check()?;
             step += 1;
             let at = tokens.len() - 1;
+            let t_step = Instant::now();
             let made = match &mut self.graphs {
                 Graphs::Growing(g) => g.call(&[], &tokens[at..], at)?,
                 Graphs::Fixed(g) => g.next(tokens[at], at)?,
             };
             logits = self.sized(made)?;
-            self.pace.1.push(t.elapsed());
+            self.pace.1.push(t_step.elapsed());
         };
         let tokens = tokens.split_off(prompt.len());
         if tokens.is_empty() {

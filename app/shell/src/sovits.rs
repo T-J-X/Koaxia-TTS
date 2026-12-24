@@ -57,7 +57,9 @@ pub fn load(options: &Options) -> Result<Box<dyn Voice>, String> {
         ..EngineOptions::default()
     };
     let voice = kafka_sovits::Voice::read(&folder.join(VOICE_FILE)).map_err(words)?;
-    let picked = pick(folder, &voice, &opts).map_err(words)?;
+    let mut picked = pick(folder, &voice, &opts).map_err(words)?;
+    // Enable mid-sentence overlap-add chunk streaming for live speech (cuts first sound to ~150-250 ms).
+    picked.engine.settings.stream_chunk_tokens = Some(24);
     let refused: Vec<String> = picked
         .refused
         .iter()
