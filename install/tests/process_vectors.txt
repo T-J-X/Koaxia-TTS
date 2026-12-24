@@ -1,0 +1,33 @@
+# What a running program is to Stop, an update and an uninstall. Two programs decide it: the app and the installer in it
+# (app/core/src/launch.rs is_server_process, install/rules.rs role) and the PowerShell installer (install/common.ps1
+# Get-KafkaServerProcesses, Get-VoiceStudioProcesses). Their tests both read this table.
+#
+# server: ended with the server, and never the open app, which an update asks the player to close and opens again.
+# app: the open app. installer: the exe as its own installer. other: not ours.
+# Of the app's exe its first argument decides, as in its main: the app speaks test lines, and those may hold any word.
+#
+# what | program | command line
+server | pythonw.exe | "C:\Py\pythonw.exe" "C:\Kafka\server\kafka_server.py" --port 41729
+server | Python.exe | python KAFKA_SERVER.PY
+server | python3.12.exe | python3.12 kafka_server.py --worker
+server | pythonw.exe | "C:\Kafka\venv\Scripts\pythonw.exe" -m kafkatts.piper_proc --piper C:\Kafka\piper\voice.onnx
+server | Koaxia TTS.exe | "C:\Program Files\Koaxia TTS\Koaxia TTS.exe" --server
+server | True Kafka TTS.exe | "C:\Kafka\True Kafka TTS.exe" --server --python x k.py
+server | true_kafka_tts.exe | true_kafka_tts.exe --server --python x k.py
+server | Koaxia TTS.exe | "C:\Program Files\Koaxia TTS\Koaxia TTS.exe" --voice-worker --checkpoint "D:\her voice" --port 50123 --parent-pid 12
+server | Koaxia TTS.exe | "C:\Program Files\Koaxia TTS\Koaxia TTS.exe" --backup-voice --piper "C:\Program Files\Koaxia TTS\piper\voice.onnx"
+server | koaxia-phonemes.exe | "C:\Program Files\Koaxia TTS\koaxia-phonemes.exe"
+server | Koaxia-Phonemes.exe | koaxia-phonemes.exe
+app | Koaxia TTS.exe | "C:\Program Files\Koaxia TTS\Koaxia TTS.exe"
+app | Koaxia TTS.exe | "C:\Program Files\Koaxia TTS\Koaxia TTS.exe" --minimized
+app | Koaxia TTS.exe | "C:\Program Files\Koaxia TTS\Koaxia TTS.exe" --speak --voice "Spoken Players Kafka" --text "is the --server up"
+app | Koaxia TTS.exe | "C:\Program Files\Koaxia TTS\Koaxia TTS.exe" --speak --text "a --voice-worker and a --backup-voice"
+app | true_kafka_tts.exe | true_kafka_tts.exe --server-x
+installer | Koaxia TTS.exe | "C:\k\app\Koaxia TTS.exe" --install --kit C:\k
+installer | Koaxia TTS.exe | "C:\Program Files\Koaxia TTS\Koaxia TTS.exe" --uninstall
+installer | true_kafka_tts.exe | C:\k\true_kafka_tts.exe --install-step stop-app
+other | pythonw.exe | pythonw C:\Kafka\server\worker.py
+other | notepad.exe | notepad C:\Kafka\server\kafka_server.py
+other | other.exe | other.exe --server
+other | other.exe | other.exe --voice-worker
+other | Wow.exe | "D:\WoW\Wow.exe"

@@ -116,7 +116,7 @@ CUDA as a download and the processor. B2 goes on either way.
 - [ ] **B2.9 Wait for her after a rest.** *After: B2.7.* Hold the first line when her last load and first sound fit in
   the time; else the backup voice, as today.
   - Done when: tests cover fits, does not fit, and a load that takes longer than last time.
-- [ ] **B2.10 Every process check knows the new programs.** *After: M1.* `app/core/src/launch.rs`,
+- [x] **B2.10 Every process check knows the new programs.** *After: M1.* `app/core/src/launch.rs`,
   `app/core/src/install/rules.rs`, `app/core/src/win/install/procs.rs`, `install/common.ps1`.
   - Done when: Stop, update and uninstall find a `--voice-worker`, a `--backup-voice` and a `koaxia-phonemes.exe` from
     the install folder that outlived the server, and never take one of them for the open app, in Rust and PowerShell.
