@@ -67,8 +67,8 @@ function Step([string]$Text) {
 # Stops with what failed and the one thing to do.
 function Fail([string]$What, [string]$Fix) { throw "$What`n  Do this: $Fix" }
 function GB([double]$Bytes) { return [Math]::Round($Bytes / 1GB, 1) }
-# Versions (as install\common.ps1 and the tray read them): kit-v0.12.0 is Alpha 0.12.0; the first kits,
-# kit-v1 .. kit-v11, count as 0.1.0 .. 0.11.0. A tag with no version (a test's) is shown as it is.
+# Versions (as install\common.ps1 and the tray read them): kit-v0.12.0 is Alpha 0.12.0, kit-v0.100.0 is
+# Beta 0.1.0; the first kits, kit-v1 .. kit-v11, count as 0.1.0 .. 0.11.0. A tag with no version (a test's) is shown as it is.
 function Get-KitVersion([string]$Tag) {
     if ($Tag -and $Tag -match '(?<![A-Za-z0-9])v(\d{1,6})(?:\.(\d{1,6}))?(?:\.(\d{1,6}))?') {
         if ($null -eq $Matches[2]) { return New-Object Version 0, ([int]$Matches[1]), 0 }
@@ -81,6 +81,7 @@ function Get-KitName([string]$Tag) {
     $v = Get-KitVersion $Tag
     if ($v -eq (New-Object Version 0, 0, 0)) { return $Tag }
     $num = "$($v.Major).$($v.Minor).$($v.Build)"
+    if ($v.Major -eq 0 -and $v.Minor -ge 100 -and $v.Minor % 100 -eq 0) { return "Beta 0.$($v.Minor / 100).$($v.Build)" }
     if ($v.Major -eq 0) { return "Alpha $num" }
     return $num
 }
