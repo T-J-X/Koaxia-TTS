@@ -28,6 +28,9 @@ const KEY: &str = "0123456789abcdef0123456789abcdef";
 /// Each way says every line this often, in turn with the other way.
 const ROUNDS: usize = 2;
 
+/// A line whose first sound takes longer says where the time went.
+const SLOW: Duration = Duration::from_millis(5);
+
 /// The gate of `docs/RUST_PLAN.md`, section 3: the ring is worth finishing only above one of these.
 const FIRST_SOUND: Duration = Duration::from_millis(10);
 const STALL: Duration = Duration::from_millis(20);
@@ -121,6 +124,9 @@ impl Script {
 
 /// One line as the server saw it.
 struct Take {
+    /// From asking until the worker's port had taken the connection, its program was known to be this user's and the
+    /// request was written: today's way only.
+    steps: [Duration; 3],
     /// From asking until the voice was reached, and until the first sound was in the server's hands.
     reached: Duration,
     first: Duration,
@@ -133,6 +139,7 @@ impl Take {
     fn new(asked: Instant, first: Instant, made: &[Instant], got: &[Instant]) -> Take {
         assert_eq!(made.len(), got.len(), "a piece is missing");
         Take {
+            steps: [Duration::ZERO; 3],
             reached: made[0].duration_since(asked),
             first: first.duration_since(asked),
             pieces: got.iter().zip(made).map(|(g, m)| g.duration_since(*m)).collect(),
@@ -170,9 +177,11 @@ fn today(port: u16, text: &str, shape: &Shape, script: &Script) -> Take {
     let asked = Instant::now();
     let mut sock =
         TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), Duration::from_secs(2)).unwrap();
+    let connected = asked.elapsed();
     // `worker::connect` with a key: the program on the port must run as this user.
     #[cfg(windows)]
     crate::win::owner::peer_is_mine(&sock).unwrap();
+    let known = asked.elapsed();
     let _ = sock.set_nodelay(true);
     let mut request = format!(
         "POST /speak HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{KEY_HEADER}: {KEY}\r\nConnection: close\r\n\r\n",
@@ -181,6 +190,7 @@ fn today(port: u16, text: &str, shape: &Shape, script: &Script) -> Take {
     .into_bytes();
     request.extend_from_slice(body.as_bytes());
     sock.write_all(&request).unwrap();
+    let written = asked.elapsed();
     let chunks = read_on_a_thread(sock.try_clone().unwrap());
     let ends = shape.ends_in_frames();
     let (mut head, mut end, mut frames) = (Some(Vec::new()), FrameEnd::default(), 0);
@@ -213,8 +223,20 @@ fn today(port: u16, text: &str, shape: &Shape, script: &Script) -> Take {
             got.push(at);
         }
     }
-    let take = Take::new(asked, first.expect("sound"), &lock(&script.made), &got);
+    let mut take = Take::new(asked, first.expect("sound"), &lock(&script.made), &got);
+    take.steps = [connected, known, written];
     let _ = sock.shutdown(Shutdown::Both);
+    if take.first > SLOW {
+        println!(
+            "  a slow line: connected after {} ms, the port's program known after {}, asked after {}, the voice \
+             reached after {}, first sound after {}",
+            ms(connected),
+            ms(known),
+            ms(written),
+            ms(take.reached),
+            ms(take.first)
+        );
+    }
     take
 }
 
@@ -278,16 +300,12 @@ fn through_ring(ring: &Ring, writer: &Thread, shape: &Shape, script: &Script) ->
     Take::new(asked, first.expect("sound"), &lock(&script.made), &got)
 }
 
-/// Processor time so far. On Linux this process's own: both ends, and every thread that has ended. On Windows the
-/// whole PC's, which is more: there the two ways are compared with each other, and with no limit.
+/// The processor time of this process so far: both ends, and every thread that has ended. `None` where neither
+/// Linux nor Windows says.
 fn work_so_far() -> Option<Duration> {
     #[cfg(windows)]
     {
-        let all = crate::win::sysstats::cpu_times().ok()?;
-        // Windows counts the idle time as kernel time too. Its unit is 100 ns.
-        Some(Duration::from_nanos(
-            (all.kernel + all.user).saturating_sub(all.idle) * 100,
-        ))
+        Some(crate::win::sysstats::tests::process_cpu())
     }
     #[cfg(not(windows))]
     {
@@ -299,12 +317,10 @@ fn work_so_far() -> Option<Duration> {
     }
 }
 
-/// Whether [`work_so_far`] counts this process alone.
-const OWN_WORK: bool = cfg!(not(windows));
-
 /// Every take of one shape one way.
 #[derive(Default)]
 struct Sum {
+    steps: [Vec<Duration>; 3],
     reached: Vec<Duration>,
     first: Vec<Duration>,
     pieces: Vec<Duration>,
@@ -318,6 +334,9 @@ impl Sum {
         let before = work_so_far();
         for _ in 0..shape.takes {
             let take = takes();
+            for (all, step) in self.steps.iter_mut().zip(take.steps) {
+                all.push(step);
+            }
             self.reached.push(take.reached);
             self.first.push(take.first);
             self.pieces.extend(take.pieces);
@@ -326,6 +345,20 @@ impl Sum {
         self.speech += shape.seconds() * shape.takes as f64;
         if let (Some(before), Some(after)) = (before, work_so_far()) {
             *self.work.get_or_insert(Duration::ZERO) += after - before;
+        }
+    }
+
+    fn take_in(&mut self, other: Sum) {
+        for (all, new) in self.steps.iter_mut().zip(other.steps) {
+            all.extend(new);
+        }
+        self.reached.extend(other.reached);
+        self.first.extend(other.first);
+        self.pieces.extend(other.pieces);
+        self.whole.extend(other.whole);
+        self.speech += other.speech;
+        if let Some(work) = other.work {
+            *self.work.get_or_insert(Duration::ZERO) += work;
         }
     }
 
@@ -349,8 +382,8 @@ fn ms(d: Duration) -> String {
 fn row(way: &str, sum: &Sum) -> String {
     format!(
         "  {way:<9} first sound {} / {} / {} ms (middle / 95 of 100 / longest), the voice reached after {} ms; \
-         a piece {} / {} / {} ms (middle / 99 of 100 / longest); the line {} ms; {} {} ms for a second of speech; \
-         {} takes, {} pieces",
+         a piece {} / {} / {} ms (middle / 99 of 100 / longest); the line {} ms; processor {} ms for a second of \
+         speech; {} takes, {} pieces",
         ms(at(&sum.first, 50)),
         ms(at(&sum.first, 95)),
         ms(at(&sum.first, 100)),
@@ -359,11 +392,6 @@ fn row(way: &str, sum: &Sum) -> String {
         ms(at(&sum.pieces, 99)),
         ms(at(&sum.pieces, 100)),
         ms(at(&sum.whole, 50)),
-        if OWN_WORK {
-            "processor"
-        } else {
-            "the whole PC's processor"
-        },
         sum.work_for_a_second().map_or("not measured".into(), ms),
         sum.first.len(),
         sum.pieces.len(),
@@ -378,9 +406,13 @@ fn line(n: usize) -> String {
     format!("Take {letters} is a line of the length that a player hears.")
 }
 
+/// One way for a line to go: its name, and what says a line of a shape that way.
+type Way<'a> = (&'static str, Box<dyn FnMut(&Shape, &str) -> Take + 'a>);
+
 #[test]
 #[ignore]
 fn link_overhead() {
+    // Every shape has takes enough for "95 of 100": at least 40 over the rounds.
     let shapes = [
         Shape::of(5, 0, false, 100),
         Shape::of(5, 24, false, 100),
@@ -390,7 +422,7 @@ fn link_overhead() {
         Shape::of(5, 24, true, 25),
         Shape::of(5, 1, true, 20),
         Shape::of(1, 1, true, 40),
-        Shape::of(15, 24, true, 8),
+        Shape::of(15, 24, true, 20),
     ];
     let samples: Arc<Vec<f32>> = Arc::new(
         (0..15 * SAMPLE_RATE as usize)
@@ -418,6 +450,17 @@ fn link_overhead() {
     let (r, voice, sound, reader) = (ring.clone(), script.clone(), samples.clone(), std::thread::current());
     let writer = std::thread::spawn(move || write_ring(&r, &voice, &sound, &reader));
 
+    let mut ways: Vec<Way> = vec![
+        (
+            "today",
+            Box::new(|shape, text| today(worker.port, text, shape, &script)),
+        ),
+        (
+            "a ring",
+            Box::new(|shape, _| through_ring(&ring, writer.thread(), shape, &script)),
+        ),
+    ];
+
     // Once each, unmeasured: the first line of a process pays for what the next ones find ready.
     let mut said = 0;
     let mut next_line = || {
@@ -426,57 +469,70 @@ fn link_overhead() {
     };
     for shape in &shapes {
         *lock(&script.shape) = Some(shape.clone());
-        today(worker.port, &next_line(), shape, &script);
-        through_ring(&ring, writer.thread(), shape, &script);
+        for (_, say) in &mut ways {
+            say(shape, &next_line());
+        }
     }
 
-    let mut sums: Vec<(Sum, Sum)> = shapes.iter().map(|_| Default::default()).collect();
+    let mut sums: Vec<Vec<Sum>> = shapes
+        .iter()
+        .map(|_| ways.iter().map(|_| Sum::default()).collect())
+        .collect();
     for round in 1..=ROUNDS {
         println!("round {round} of {ROUNDS}");
-        for (shape, (all_today, all_ring)) in shapes.iter().zip(&mut sums) {
+        for (shape, all) in shapes.iter().zip(&mut sums) {
             *lock(&script.shape) = Some(shape.clone());
-            let (mut now_today, mut now_ring) = (Sum::default(), Sum::default());
-            now_today.add(shape, || today(worker.port, &next_line(), shape, &script));
-            now_ring.add(shape, || through_ring(&ring, writer.thread(), shape, &script));
-            println!(
-                " {} ({:.0} KB)\n{}\n{}",
-                shape.name,
-                shape.seconds() * 48.0,
-                row("today", &now_today),
-                row("a ring", &now_ring)
-            );
-            for (all, now) in [(&mut *all_today, now_today), (&mut *all_ring, now_ring)] {
-                all.reached.extend(now.reached);
-                all.first.extend(now.first);
-                all.pieces.extend(now.pieces);
-                all.whole.extend(now.whole);
-                all.speech += now.speech;
-                if let Some(work) = now.work {
-                    *all.work.get_or_insert(Duration::ZERO) += work;
-                }
+            println!(" {} ({:.0} KB)", shape.name, shape.seconds() * 48.0);
+            for ((way, say), all) in ways.iter_mut().zip(all) {
+                let mut now = Sum::default();
+                now.add(shape, || say(shape, &next_line()));
+                println!("{}", row(way, &now));
+                all.take_in(now);
             }
         }
     }
+    let names: Vec<&str> = ways.iter().map(|(name, _)| *name).collect();
+    drop(ways);
     ring.stop.store(true, Ordering::SeqCst);
     writer.thread().unpark();
     writer.join().unwrap();
 
     println!("all rounds");
-    let (mut first, mut stall, mut work) = (Duration::ZERO, Duration::ZERO, None::<Duration>);
-    for (shape, (all_today, all_ring)) in shapes.iter().zip(&sums) {
-        println!(
-            " {}\n{}\n{}",
-            shape.name,
-            row("today", all_today),
-            row("a ring", all_ring)
-        );
-        first = first.max(at(&all_today.first, 95));
+    let (mut stall, mut work, mut lines) = (Duration::ZERO, None::<Duration>, Sum::default());
+    let mut first = Duration::ZERO;
+    for (shape, all) in shapes.iter().zip(sums) {
+        println!(" {}", shape.name);
+        for (way, sum) in names.iter().zip(&all) {
+            println!("{}", row(way, sum));
+        }
+        let Some(today) = all.into_iter().next() else {
+            continue;
+        };
+        first = first.max(at(&today.first, 95));
         // The gate's pieces are those that come as a voice makes them: one for the line, or paced.
         if shape.paced || shape.pieces.len() == 1 {
-            stall = stall.max(at(&all_today.pieces, 99));
+            stall = stall.max(at(&today.pieces, 99));
         }
-        work = work.max(all_today.work_for_a_second().filter(|_| OWN_WORK));
+        work = work.max(today.work_for_a_second());
+        lines.take_in(today);
     }
+    let [connected, known, asked] = &lines.steps;
+    println!(
+        "today, all {} lines: first sound {} / {} / {} / {} ms (middle / 95 of 100 / 99 of 100 / longest); {} of \
+         them took more than {} ms. The middle line: connected after {} ms, the port's program known after {}, \
+         asked after {}, the voice reached after {}",
+        lines.first.len(),
+        ms(at(&lines.first, 50)),
+        ms(at(&lines.first, 95)),
+        ms(at(&lines.first, 99)),
+        ms(at(&lines.first, 100)),
+        lines.first.iter().filter(|first| **first > SLOW).count(),
+        ms(SLOW),
+        ms(at(connected, 50)),
+        ms(at(known, 50)),
+        ms(at(asked, 50)),
+        ms(at(&lines.reached, 50)),
+    );
     println!(
         "the gate, today's link at its worst shape: first sound {} ms for 95 of 100 (the ring goes on above {}), a \
          piece {} ms for 99 of 100 (above {}), processor {} ms for a second of speech (above {})",
