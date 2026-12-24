@@ -20,6 +20,9 @@
   the voice is picked on the Models tab and the server speaks with it, and it stays the voice from there on: through the
   app's update, Quit and the uninstall, which all meet a voice that holds ONNX Runtime open, and none of which changes the
   folder. (Without -VoiceFolder the app's update finds ONNX Runtime taken out of the install, and brings it again.)
+  With -ByWindow the first update goes as a player has it who pastes the line: the published kit's app and its Python server
+  run on when the switches change, the installer opens its window, and its own buttons start and finish it. Else that app has
+  been opened again with the switches on, and nobody is asked.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File install\tests\switches_checks.ps1 -StepExe app\target\release\true_kafka_tts.exe -BridgeDll bridge\dist\kafka_sapi.dll
@@ -35,7 +38,9 @@ param(
     [string]$VoiceFolder = '',
     [int]$GitHubPort = 41915,
     [int]$PagePort = 41916,
-    [int]$LinePort = 41918
+    [int]$LinePort = 41918,
+    [switch]$ByWindow,
+    [int]$WindowPort = 41919
 )
 $ErrorActionPreference = 'Stop'
 if ($env:CI -ne 'true') { throw 'this test installs into the real Program Files: run it on a CI runner' }
@@ -178,12 +183,13 @@ function Test-Running([string]$When, [datetime]$Since) {
     $got = @((Get-Status 'GET' '/health'), (Get-Status 'GET' '/models'), (Get-Status 'POST' '/speak'))
     Check "${When}: the port answers GET /health and nothing else" (($got -join ',') -eq '200,403,403') ($got -join ',')
 }
-# JavaScript in the app's page, through the port the test build opens for it; the value, or $null when the app ended first
-function Invoke-Page([string]$Expression) {
+# JavaScript in the app's page, or in the one named, through the port the test build opens for it; the value, or $null when the
+# program ended first
+function Invoke-Page([string]$Expression, [int]$DebugPort = $PagePort, [string[]]$Pages = @('', 'index.html')) {
     $page = $null
     $found = Wait-Until {
         # (Windows PowerShell gives a JSON list as one object)
-        try { $list = Invoke-RestMethod "http://127.0.0.1:$PagePort/json/list" -TimeoutSec 2; $script:page = @($list | ForEach-Object { $_ } | Where-Object { $_.type -eq 'page' -and ([Uri]$_.url).AbsolutePath.TrimStart('/') -in '', 'index.html' }) | Select-Object -First 1 } catch { $script:page = $null }
+        try { $list = Invoke-RestMethod "http://127.0.0.1:$DebugPort/json/list" -TimeoutSec 2; $script:page = @($list | ForEach-Object { $_ } | Where-Object { $_.type -eq 'page' -and ([Uri]$_.url).AbsolutePath.TrimStart('/') -in $Pages }) | Select-Object -First 1 } catch { $script:page = $null }
         [bool]$script:page
     } 60
     if (-not $found) { throw "the app's page did not open its port ($(Format-Processes (Get-App)))" }
@@ -209,6 +215,11 @@ function Invoke-Page([string]$Expression) {
             }
         }
     } catch [Net.WebSockets.WebSocketException] { return $null } finally { $socket.Dispose() }
+}
+# What the installer's window shows; $null when it has gone
+function Get-SetupScreen {
+    $told = Invoke-Page "JSON.stringify(!document.body || !document.body.classList.contains('is-ready') ? { screen: '' } : { screen: document.body.dataset.screen, title: document.getElementById('title').textContent, button: document.getElementById('install').textContent, folder: document.getElementById('folder-path').textContent, line: document.getElementById('line').textContent, more: document.getElementById('more').textContent, notes: document.getElementById('notes').textContent })" $WindowPort 'installer.html'
+    if ($told) { return ($told | ConvertFrom-Json) }
 }
 # One of the app's own commands, as its page calls it: what it answered, or $null when the app ended first
 function Invoke-App([string]$Command, [string]$Arguments = '{}') {
@@ -288,10 +299,16 @@ try {
     Confirm-Key $hkcu
     foreach ($n in $switches.Keys) { Set-ItemProperty -LiteralPath $hkcu -Name $n -Value $switches[$n] }
     foreach ($n in $hooks.Keys) { Set-Item "Env:$n" $hooks[$n]; [Environment]::SetEnvironmentVariable($n, $hooks[$n], 'User') }
-    [void](Stop-VoiceStudio)
-    Stop-KafkaServer
-    Start-ScheduledTask -TaskName $TrayTaskName
-    Check "$Published opened again runs the server in its exe, with the pipe" (Wait-Until { @(Get-App).Count -eq 1 -and @(Get-Server).Count -eq 1 -and (Test-Ready) -and @(Get-Pipes).Count -eq 1 } 120) (Format-Processes (Get-Ours))
+    if ($ByWindow) {
+        Check "$Published runs on meanwhile: its app, and its server in Python" (@(Get-App).Count -eq 1 -and @(Get-Server).Count -eq 0 -and (Test-Ready) -and
+            @(Get-Ours | Where-Object { "$($_.CommandLine)" -match 'kafka_server\.py' }).Count -ge 1 -and @(Get-Pipes).Count -eq 0) (Format-Processes (Get-Ours))
+    } else {
+        [void](Stop-VoiceStudio)
+        Stop-KafkaServer
+        Start-ScheduledTask -TaskName $TrayTaskName
+        Check "$Published opened again runs the server in its exe, with the pipe" (Wait-Until { @(Get-App).Count -eq 1 -and @(Get-Server).Count -eq 1 -and (Test-Ready) -and @(Get-Pipes).Count -eq 1 } 120) (Format-Processes (Get-Ours))
+    }
+    $publisheds = @(Get-Ours | ForEach-Object { [int]$_.ProcessId })
     if ($VoiceFolder) {
         # A voice of the player's own, where the starter pack leaves one: there before the update, as on their PC
         $madeVoices = -not (Test-Path -LiteralPath $voices)
@@ -325,7 +342,13 @@ try {
     $api = "http://127.0.0.1:$LinePort"
     if (-not (Wait-Until { try { [void](Invoke-RestMethod "$api/repos/T-J-X/True-Kafka-TTS/releases" -TimeoutSec 2); $true } catch { $false } } 30)) { throw 'the stand-in for GitHub did not start' }
     $kitRoot = Join-Path $root 'kit of the line'   # (a space, as a user's folder may have one)
-    $lineEnv = @{ 'KAFKA_KIT_TEST' = '1'; 'KAFKA_KIT_API' = $api; 'KAFKA_KIT_DIR' = $kitRoot; 'KAFKA_KIT_NONINTERACTIVE' = '1' }
+    $lineEnv = @{ 'KAFKA_KIT_TEST' = '1'; 'KAFKA_KIT_API' = $api; 'KAFKA_KIT_DIR' = $kitRoot }
+    if ($ByWindow) {
+        # Its page gets a port of its own: the app's opens behind it. And the installer gets what a player's gets, no more
+        $lineEnv['KAFKA_APP_TEST_BROWSER_ARGS'] = "--remote-debugging-port=$WindowPort"
+        $lineEnv['KAFKA_APP_TEST_INSTALL_ARGS'] = ''
+    } else { $lineEnv['KAFKA_KIT_NONINTERACTIVE'] = '1' }
+    $getKafka = Join-Path $repo 'get-kafka.ps1'
     $lineOut = Join-Path $root 'line.out'
     $installers = New-Object Collections.Generic.List[string]
     $since = Get-Date
@@ -333,13 +356,33 @@ try {
     foreach ($n in $lineEnv.Keys) { Set-Item "Env:$n" $lineEnv[$n] }
     try {
         $run = Start-Process -FilePath 'powershell.exe' -PassThru -NoNewWindow -RedirectStandardOutput $lineOut -RedirectStandardError "$lineOut.err" `
-            -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $repo 'get-kafka.ps1')`""
+            -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$getKafka`""
         $null = $run.Handle
-        $ended = Wait-Until { foreach ($i in @(Get-Exe '--install --kit')) { if (-not $installers.Contains("$($i.CommandLine)")) { $installers.Add("$($i.CommandLine)") } }
-                              $run.HasExited } 900
+        $note = { foreach ($i in @(Get-Exe '--(install|setup) --kit')) { if (-not $installers.Contains("$($i.CommandLine)")) { $installers.Add("$($i.CommandLine)") } } }
+        if ($ByWindow) {
+            [void](Wait-Until { . $note; $run.HasExited -or @(Get-Exe '--setup --kit').Count } 300)
+            $screen = $null
+            $opened = -not $run.HasExited -and (Wait-Until { $script:screen = Get-SetupScreen; $screen -and $screen.screen -eq 'setup' } 60)
+            Check 'the installer opens its window, and offers the update of the folder that is there' ($opened -and $screen.title -match 'Update' -and $screen.button -match 'Update' -and $screen.folder -ieq $home1) ($screen | ConvertTo-Json -Compress)
+            if (-not $opened) { throw "no window ($(Format-Processes (Get-Ours)))" }
+            # The line pasted again while that window is open
+            $its = @(Get-ChildItem -LiteralPath (Join-Path $kitRoot 'kit') -Recurse -File | ForEach-Object { $_.FullName })
+            $env:KAFKA_KIT_NONINTERACTIVE = '1'
+            $again = Invoke-Exe 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $getKafka) 120
+            Remove-Item Env:\KAFKA_KIT_NONINTERACTIVE
+            Check 'the line pasted again meanwhile names the window to close, and takes nothing from its kit' ($again.Code -eq 1 -and $again.Said -match '"Koaxia TTS Setup"' -and
+                $its.Count -gt 20 -and @($its | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -eq 0) "exit $($again.Code), $($its.Count) files: $($again.Said)"
+            [void](Invoke-Page "document.getElementById('install').click()" $WindowPort 'installer.html')
+            [void](Wait-Until { . $note; $script:screen = Get-SetupScreen; -not $screen -or $screen.screen -in 'done', 'stopped', 'declined', 'cancelled' } 600)
+            Check 'it installs, and says so' ($screen -and $screen.screen -eq 'done') ($screen | ConvertTo-Json -Compress)
+            Write-Host "      $($screen | ConvertTo-Json -Compress)"
+            [void](Invoke-Page "document.getElementById('finish').click()" $WindowPort 'installer.html')
+        }
+        $ended = Wait-Until { . $note; $run.HasExited } $(if ($ByWindow) { 60 } else { 900 })
         if (-not $ended) { Stop-Process -Id $run.Id -Force -ErrorAction SilentlyContinue }
     } finally {
-        foreach ($n in $lineEnv.Keys) { Remove-Item "Env:$n" -ErrorAction SilentlyContinue }
+        Get-Exe '--setup --kit' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        foreach ($n in $lineEnv.Keys) { if ($hooks.ContainsKey($n)) { Set-Item "Env:$n" $hooks[$n] } else { Remove-Item "Env:$n" -ErrorAction SilentlyContinue } }
         try { Stop-Process -Id $line.Id -Force -ErrorAction Stop } catch { }
     }
     $said = (@(Get-Content -LiteralPath $lineOut, "$lineOut.err" -ErrorAction SilentlyContinue) -join "`n") -replace "$([char]27)\[[0-9;]*m", ''
@@ -348,8 +391,10 @@ try {
     Check 'the update by the line ends well' ($ended -and $run.ExitCode -eq 0 -and "$(Get-Content -LiteralPath (Join-Path $home1 'kit-version.txt'))" -like 'kit-v0.99.0*') "ended: $ended, exit $($run.ExitCode)"
     $got = @(Get-Content -LiteralPath $asked -ErrorAction SilentlyContinue)
     Check 'the line took the small update, and no part of the whole kit' (@($got | Where-Object { $_ -match '/KafkaTTS_update\.zip ' }).Count -ge 1 -and @($got | Where-Object { $_ -match '\.zip\.\d{3} ' }).Count -eq 0) ($got -join '; ')
-    $byExe = '--install --kit "?' + [regex]::Escape((Join-Path $kitRoot 'kit\KafkaTTS_update')) + '"? --fast-update --yes'
+    $its = [regex]::Escape((Join-Path $kitRoot 'kit\KafkaTTS_update'))
+    $byExe = if ($ByWindow) { "--install --kit `"$its`" --no-questions --window [0-9a-f]{16} --fast-update " } else { "--install --kit `"?$its`"? --fast-update --yes" }
     Check 'and had the kit''s own exe install it, as InstallerEngine says' (@($installers | Where-Object { $_ -match $byExe }).Count -ge 1) ($installers -join '; ')
+    Check 'what ran before it was ended' (@(Get-Ours | Where-Object { $publisheds -contains [int]$_.ProcessId }).Count -eq 0) "$($publisheds -join ', '): $(Format-Processes (Get-Ours))"
     Test-Running 'after the update' $since
     Test-Runtime 'after the update'
     Test-OwnVoice 'after the update'
