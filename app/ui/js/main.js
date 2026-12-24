@@ -12,6 +12,7 @@
 // to a toast over the footer.
 
 import { call, errorText, inApp, listen, windowAction } from './api.js';
+import { startBurst, stopBurst } from './burst.js';
 import * as hero from './hero.js';
 import { voiceScene } from './hero/turns.js';
 import * as lens from './lens.js';
@@ -295,31 +296,6 @@ function wake(on) {
     clearTimeout(pollTimer);
     stopBurst();
   }
-}
-
-// ---- The BY TJX burst: 0.26 s every 3.77 s ----
-// A one-shot CSS animation a timer starts, so nothing runs between them, nor while the window cannot be seen,
-// nor with reduced motion.
-const BURST_EVERY = 3770;
-const BURST_FIRST = 3300;
-let burstTimer = 0;
-
-function startBurst() {
-  stopBurst();
-  if (reducedMotion.matches) return;
-  const logo = document.querySelector('.tjx-logo');
-  const run = () => {
-    logo.classList.remove('is-pulsing');
-    void logo.offsetWidth;
-    logo.classList.add('is-pulsing');
-    burstTimer = setTimeout(run, BURST_EVERY);
-  };
-  burstTimer = setTimeout(run, BURST_FIRST);
-}
-
-function stopBurst() {
-  clearTimeout(burstTimer);
-  document.querySelector('.tjx-logo').classList.remove('is-pulsing');
 }
 
 // ---- Status ----

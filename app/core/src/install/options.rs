@@ -5,6 +5,7 @@
 
 use super::names::DEFAULT_VOICE_NAME;
 use super::rules::clean_arg;
+use crate::setup::choices::WINDOW_ARG;
 use crate::update::Channel;
 
 /// The argument that runs the exe as the installer (elevated).
@@ -20,11 +21,12 @@ pub const STEP_ARG: &str = "--install-step";
 pub const EXIT_OK: i32 = 0;
 pub const EXIT_FAILED: i32 = 1;
 pub const EXIT_CANCELLED: i32 = 3;
-/// The updater: another one is downloading on this PC.
+/// The updater: another one is downloading on this PC. The installer with a window: another one is installing.
 pub const EXIT_BUSY: i32 = 4;
 /// A fast update cannot keep this PC's Python environment: nothing was changed, and the full kit installs.
 pub const EXIT_FULL_KIT: i32 = 5;
-/// The updater: its folder cannot be made one that only administrators can change (then it has nowhere to say so).
+/// The updater, and the installer with a window: its folder cannot be made one that only administrators can change (then
+/// it has nowhere to say so).
 pub const EXIT_NO_FOLDER: i32 = 6;
 /// The voice test spoke with the Piper backup (the real voice was not ready in time): installed, with a note.
 pub const EXIT_PIPER_ONLY: i32 = 0;
@@ -88,6 +90,8 @@ pub struct InstallOptions {
     pub no_voice_test: bool,
     /// Do not open the app at the end (tests).
     pub no_launch: bool,
+    /// The install's name when a window watches it (`setup/progress.rs`): there is no console then, and no question.
+    pub window: Option<String>,
 }
 
 impl Default for InstallOptions {
@@ -113,6 +117,7 @@ impl Default for InstallOptions {
             check: false,
             no_voice_test: false,
             no_launch: false,
+            window: None,
         }
     }
 }
@@ -297,6 +302,14 @@ where
             }
             "--no-voice-test" => o.no_voice_test = true,
             "--no-launch" => o.no_launch = true,
+            WINDOW_ARG => {
+                let run = value(&mut i, WINDOW_ARG)?;
+                if !crate::setup::progress::is_run(&run) {
+                    return Err(format!("{WINDOW_ARG} takes 8 to 32 letters and digits"));
+                }
+                o.window = Some(run);
+                o.yes = true;
+            }
             other => return Err(format!("--install does not take {other}")),
         }
         i += 1;
@@ -319,6 +332,49 @@ mod tests {
         assert_eq!(Engine::from_values(Some(""), Some("rust")), Engine::Rust);
         assert_eq!(Engine::from_values(Some("ps"), Some("rust")), Engine::PowerShell);
         assert_eq!(Engine::from_values(None, None), Engine::PowerShell);
+    }
+
+    #[test]
+    fn what_the_window_starts_the_installer_with() {
+        use crate::setup::choices::{Answers, install_params};
+        // (as Windows splits this line: no value here has a quote or ends in a backslash)
+        let split = |line: &str| -> Vec<String> {
+            let mut words = Vec::new();
+            for (i, part) in line.split('"').enumerate() {
+                if i % 2 == 1 {
+                    words.push(part.to_string());
+                } else {
+                    words.extend(part.split_whitespace().map(str::to_string));
+                }
+            }
+            words
+        };
+        let read = |line: String| match parse(split(&line)) {
+            Ok(Some(Command::Install(o))) => *o,
+            other => panic!("{line}: {other:?}"),
+        };
+        let mut answers = Answers {
+            dir: r"D:\Games and voices\Koaxia TTS".into(),
+            name: "Thrall".into(),
+            start_with_windows: true,
+        };
+        let o = read(install_params(r"C:\k 1", false, "0123456789abcdef", Some(&answers)));
+        assert_eq!(
+            (o.kit.as_str(), o.window.as_deref()),
+            (r"C:\k 1", Some("0123456789abcdef"))
+        );
+        assert_eq!(o.install_dir.as_deref(), Some(answers.dir.as_str()));
+        assert_eq!(o.player_name.as_deref(), Some("Thrall"));
+        assert!(o.yes && !o.unattended && !o.skip_python && o.start_with_windows && !o.no_task);
+        answers.name.clear();
+        answers.start_with_windows = false;
+        let o = read(install_params(r"C:\k", true, "0123456789abcdef", Some(&answers)));
+        assert_eq!(o.player_name.as_deref(), Some(""));
+        assert!(o.skip_python && o.no_task && !o.start_with_windows);
+        // Nothing else passes for an install's name
+        for run in ["", "short", r"..\..\elsewhere", "0123456789abcde\u{e9}"] {
+            assert!(parse(["--install", "--kit", "k", "--window", run]).is_err(), "{run}");
+        }
     }
 
     #[test]

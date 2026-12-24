@@ -61,6 +61,25 @@ fn ask(exe: &Path, params: &str) -> io::Result<Option<Option<OwnedHandle>>> {
     }
 }
 
+/// The exit code of a process that ends within `ms`; `None`: it still runs.
+pub(crate) fn ended_within(process: &OwnedHandle, ms: u32) -> io::Result<Option<i32>> {
+    use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+    // SAFETY: an open process handle with SYNCHRONIZE and query rights (ShellExecuteExW's).
+    unsafe {
+        match WaitForSingleObject(process.raw(), ms) {
+            WAIT_OBJECT_0 => {}
+            WAIT_TIMEOUT => return Ok(None),
+            _ => return Err(io::Error::last_os_error()),
+        }
+        let mut code = 0u32;
+        if GetExitCodeProcess(process.raw(), &mut code) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Some(code.cast_signed()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
