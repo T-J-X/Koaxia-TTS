@@ -217,12 +217,13 @@ fn read_array(counter: PDH_HCOUNTER) -> io::Result<Vec<(String, f64)>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::time::{Duration, Instant};
     use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 
-    fn process_cpu() -> Duration {
+    /// The processor time this process has used so far: every thread, also those that have ended.
+    pub(crate) fn process_cpu() -> Duration {
         let (mut c, mut e, mut k, mut u) = (
             FILETIME::default(),
             FILETIME::default(),
