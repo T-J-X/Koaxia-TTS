@@ -247,7 +247,7 @@ fn rt(e: impl std::fmt::Display) -> Error {
 /// memory pattern off).
 pub fn session(env: &Environment, path: &Path, device: Device, threads: usize) -> Result<Session> {
     if !path.is_file() {
-        return Err(Error::Format(format!("missing {}", path.display())));
+        return Err(Error::Format(format!("missing {}", crate::file_name(path))));
     }
     let mut b = Session::builder(env)?
         .with_optimization_level(GraphOptimizationLevel::All)
@@ -268,7 +268,7 @@ pub fn session(env: &Environment, path: &Path, device: Device, threads: usize) -
             .map_err(rt)?,
     };
     b.commit_from_file(path)
-        .map_err(|e| Error::Runtime(format!("{}: {e}", path.display())))
+        .map_err(|e| crate::load_failure(path, &e.to_string()))
 }
 
 /// The devices to try, in order, for a provider choice.
