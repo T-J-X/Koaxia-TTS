@@ -104,6 +104,11 @@ pub fn changes() {
     tell(|report, _| report.changes());
 }
 
+/// The app was open when this began, and the window opens it again when this is over.
+pub fn reopen() {
+    tell(|report, _| report.reopen());
+}
+
 pub fn stopped(why: &str, full_kit: bool) {
     tell(|report, _| report.stopped(why, full_kit));
 }
