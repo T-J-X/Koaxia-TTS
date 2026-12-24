@@ -63,6 +63,7 @@ pub fn version(text: &str) -> String {
     let tag = text.split_whitespace().next().unwrap_or("");
     crate::version::format_kit_version(tag)
         .trim_start_matches("Alpha ")
+        .trim_start_matches("Beta ")
         .to_string()
 }
 
@@ -90,5 +91,6 @@ mod tests {
     fn the_badge_has_the_number_alone() {
         assert_eq!(version("kit-v0.14.0 (9cbd7fb)\r\n"), "0.14.0");
         assert_eq!(version("kit-v0.13.6"), "0.13.6");
+        assert_eq!(version("kit-v0.100.0 (9cbd7fb)"), "0.1.0", "Beta 0.1.0");
     }
 }

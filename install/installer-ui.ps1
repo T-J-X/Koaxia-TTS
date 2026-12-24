@@ -93,13 +93,12 @@ if (-not $savedPlayer) { $savedPlayer = Get-RegValue $SettingsKey 'PlayerName' }
 if ($savedPlayer -and -not $PSBoundParameters.ContainsKey('PlayerName')) { $PlayerName = "$savedPlayer" }
 $smallKit = Test-SmallKit $Kit
 $sourceText = if (($FastUpdate -or $smallKit) -and $existingInstall) { 'Fast update: keeps the voice model and Python' } elseif ($hasOfflineKit) { 'All-in-one kit: installs without downloading' } elseif ($smallKit) { 'Fast update: needs Koaxia TTS installed already' } else { 'Online setup: downloads what the kit does not carry' }
-# The kit's version for the badge (kit-version.txt, as Get-KitVersion reads it); none in a checkout of the repository
+# The kit's version for the badge (kit-version.txt, as Format-KitVersion reads it: the number alone); none in a checkout of the repository
 $kitVersionText = ''
 try {
     $kvFile = Join-Path $Kit 'kit-version.txt'
     if (Test-Path -LiteralPath $kvFile) {
-        $kv = Get-KitVersion "$(Get-Content -LiteralPath $kvFile -TotalCount 1)"
-        if ($kv -ne (New-Object Version 0, 0, 0)) { $kitVersionText = "$($kv.Major).$($kv.Minor).$($kv.Build)" }
+        $kitVersionText = (Format-KitVersion "$(Get-Content -LiteralPath $kvFile -TotalCount 1)") -replace '^(Alpha|Beta) ', ''
     }
 } catch { }
 if (-not $kitVersionText -and $PreviewOnly) { $kitVersionText = 'preview' }

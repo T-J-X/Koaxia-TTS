@@ -1,10 +1,13 @@
-# Version numbers (Alpha)
+# Version numbers (Alpha and Beta)
 
 ## The policy
 
-- **Channel name: Alpha.** Every `0.x.y` release is an Alpha, and the UI shows it as **Alpha 0.x.y**
-  (for example "Alpha 0.12.2"). The first release that is not an Alpha will be `1.0.0`, and it shows as
-  plain `1.0.0`.
+- **Alpha.** A `0.x.y` release is an Alpha, and the UI shows it as **Alpha 0.x.y** (for example "Alpha 0.12.2").
+- **Beta.** Beta 0.X.Y is tagged `kit-v0.(X times 100).Y`, and the UI shows it as **Beta 0.X.Y**: `kit-v0.100.0` is
+  Beta 0.1.0, `kit-v0.100.1` is Beta 0.1.1, `kit-v0.200.0` is Beta 0.2.0. The updater compares numbers, and `kit-v1`
+  already is 0.1.0, so a kit tagged 0.1.0 would never be offered to anyone; this way a Beta sorts above every Alpha.
+  An Alpha never gets a MINOR of 100 or more. Apps up to 0.13.7 call it "Alpha 0.100.0" in their update card.
+- The first release that is neither will be `1.0.0`, and it shows as plain `1.0.0`.
 - **Version: `0.MINOR.PATCH`.**
   - Bump **MINOR** for features. That means anything a player can see or use that was not there before:
     a new tab, a new model backend, a new installer step, a changed default. PATCH goes back to 0.
@@ -35,7 +38,10 @@ The rule:
   is 0.
 - No match means `0.0.0`, which is shown as nothing.
 - Accepted examples: `kit-v0.12.2`, `v0.12.0 (abc1234)` (a `kit-version.txt` line), `kit-v11`.
-- Display: major 0 shows as `Alpha 0.x.y`. Major 1 or higher shows the bare number.
+- Display: major 0 with a MINOR of 100 or more that divides by 100 shows as `Beta 0.(MINOR / 100).PATCH`, every other
+  major 0 as `Alpha 0.x.y`. Major 1 or higher shows the bare number. Parsing and order know nothing of names.
+- Badges with the number alone (the logo, both installers) take the name off what is shown, never the number from the tag.
+  The app's page has only the tag of an update that is ready: `versionOf` in `app/ui/js/update.js` follows the same rule.
 
 ## Which version is installed
 
@@ -72,7 +78,8 @@ The rule:
   - already has `kit.json` attached (the last file a build uploads),
   - and is newer than the installed version (`select_kit_update` in `version.rs`, `Select-KitUpdate` in `common.ps1`).
 - While the major version is 0, publish **only on the alpha channel**. A 0.x release published as
-  `stable` would reach stable users as a "Latest" release but still show as "Alpha 0.x.y" everywhere.
+  `stable` would reach stable users as a "Latest" release but still show as "Alpha 0.x.y" everywhere. A Beta is a
+  pre-release on the alpha channel too.
   `stable` waits for 1.0.0.
 
 ## Release flow

@@ -58,7 +58,7 @@ def log_dir() -> Path:
     return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "KafkaTTS"
 
 
-# A kit is tagged kit-v0.12.0 and reads "Alpha 0.12.0" (every 0.x.y is an Alpha); the first kits, kit-v1 ..
+# A kit is tagged kit-v0.12.0 and reads "Alpha 0.12.0"; kit-v0.100.0 reads "Beta 0.1.0"; the first kits, kit-v1 ..
 # kit-v11, count as 0.1.0 .. 0.11.0. common.ps1 (Voice Studio, the installer) and get-kafka.ps1 read them alike.
 KIT_VERSION = re.compile(r"(?<![A-Za-z0-9])v(\d{1,6})(?:\.(\d{1,6}))?(?:\.(\d{1,6}))?", re.IGNORECASE)
 
@@ -73,10 +73,12 @@ def parse_kit_version(tag: str) -> tuple[int, int, int]:
 
 
 def format_kit_version(tag: str) -> str:
-    """'Alpha 0.12.0' (a 1.x or later is just '1.2.0'); '' when the tag has no version."""
+    """'Alpha 0.12.0', 'Beta 0.1.0' for kit-v0.100.0, just '1.2.0' from 1.0.0 on; '' when the tag has no version."""
     ver = parse_kit_version(tag)
     if ver == (0, 0, 0):
         return ""
+    if ver[0] == 0 and ver[1] >= 100 and ver[1] % 100 == 0:
+        return f"Beta 0.{ver[1] // 100}.{ver[2]}"
     num = ".".join(str(n) for n in ver)
     return f"Alpha {num}" if ver[0] == 0 else num
 

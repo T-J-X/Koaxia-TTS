@@ -1124,10 +1124,11 @@ function Parse-KitVersion([string]$Tag) {
 }
 
 function Format-KitVersion([string]$Tag) {
-    # 'Alpha 0.12.0' (a 1.x or later is just '1.2.0'); '' when the tag has no version.
+    # 'Alpha 0.12.0', 'Beta 0.1.0' for kit-v0.100.0 (docs/VERSIONING.md), just '1.2.0' from 1.0.0 on; '' when the tag has no version.
     $v = Get-KitVersion $Tag
     if ($v -eq (New-Object Version 0, 0, 0)) { return '' }
     $num = "$($v.Major).$($v.Minor).$($v.Build)"
+    if ($v.Major -eq 0 -and $v.Minor -ge 100 -and $v.Minor % 100 -eq 0) { return "Beta 0.$($v.Minor / 100).$($v.Build)" }
     if ($v.Major -eq 0) { return "Alpha $num" }
     return $num
 }

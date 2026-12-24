@@ -167,7 +167,7 @@ their PC, and she speaks in WoW. Other players see nothing new.
 - [ ] **B3.4 Fast enough, and still her.** *After: B3.3.* First sound of a rescued line on Windows; the owner compares
   old and new.
   - Done when: 95 of 100 rescued lines start within 1.2 s beside a load, and the owner hears no difference.
-- [ ] **B5.1 The name Beta 0.1.0.** *After: M1. Goes into the next Alpha.* The display rule (plan, section 4) in all
+- [x] **B5.1 The name Beta 0.1.0.** *After: M1. Goes into the next Alpha.* The display rule (plan, section 4) in all
   four readers and every place that prints the raw number, and in `docs/VERSIONING.md`.
   - Done when: the shared vectors have `kit-v0.100.0`, `kit-v0.100.1`, `kit-v0.200.0` and an offer from `kit-v0.13.6`,
     and pass in Rust, Python and PowerShell 5.1.
