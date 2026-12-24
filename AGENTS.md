@@ -3,6 +3,10 @@
 Read this first, then `SKILLS.md`. It holds for every session that touches this repo, and above all for the
 Rust app (`app/`).
 
+Read both from the checkout, after you fetch and check out the branch you work on: the copy a session was shown
+when it started can be older, and lack rules that are below. In a brief for an agent you start, quote the rules it
+needs; do not rely on the copy it is shown.
+
 ## What this is
 
 Koaxia TTS (named True Kafka TTS up to Alpha 0.13.3; the repo keeps that name) is a Windows text-to-speech kit for
@@ -15,9 +19,11 @@ World of Warcraft.
 - `install/`: the installer (Windows PowerShell 5.1), the Setup Guide (`tutorial.html`), and the old WPF window
   (`helper-ui.ps1`: still shipped as a fallback, started by nothing).
 - `app/`: `Koaxia TTS.exe` (cargo builds `true_kafka_tts.exe`): the window and tray, the server in Rust (`--server`)
-  and the installer in the exe (`--install`, `--update`, `--uninstall`, its window `--setup`: `docs/R3_INSTALLER.md`). Tauri 2 with a WebView2 UI.
+  with its voice worker (`--voice-worker`), and the installer in the exe (`--install`, `--update`, `--uninstall`, its
+  window `--setup`: `docs/R3_INSTALLER.md`). Tauri 2 with a WebView2 UI.
   `app/core` (logic, builds and tests on Linux), `app/shell` (the Tauri binary), `app/ui` (static HTML, CSS and ES
-  modules; no framework, no bundler), `app/lux` (LuxTTS on ONNX, `docs/R4_LUXTTS_ONNX.md`).
+  modules; no framework, no bundler), `app/lux` (LuxTTS on ONNX, `docs/R4_LUXTTS_ONNX.md`), `app/sovits`
+  (GPT-SoVITS v2 Pro on ONNX, `docs/R6_SOVITS_ONNX.md`).
 - `tools/`: kit building, screenshots (`shot_app.js`, `shot_installer.js`, `shot_tutorial.js`, `ui_shots.py`).
 
 What players run is chosen by settings under `SOFTWARE\KafkaTTS` (HKCU first, then HKLM): `ServerEngine` `rust` or
@@ -48,7 +54,7 @@ code now, not the look to copy.
 - Merges too: merge locally with the same `-c user.name=TJX -c user.email=TJX@Ngage.com` and push. Never
   GitHub's merge button or merge API: GitHub authors those commits with the account's personal email.
 - Committed files contain no real names, no `C:\Users\<name>` paths and no AI tool names. That includes branch
-  names that start with one: write "the phase branch" or "PR #12".
+  names that start with one: write "the phase branch".
 - `.ps1` files are pure ASCII with LF endings. `KIT:BEGIN..KIT:END` and `HERO:BEGIN..HERO:END` stay identical
   in `helper-ui.ps1`, `installer-ui.ps1` and `download-ui.ps1` (`install/tests/test_ui_design.py`).
 - The installer and `get-kafka.ps1` stay Windows PowerShell 5.1.
@@ -60,11 +66,13 @@ code now, not the look to copy.
 - The owner is hands-off: review your own work with the skills in `SKILLS.md`. Ask the owner only for what they
   alone can do (money, accounts, physical access such as live checks on their Windows PC with an RTX GPU).
 - Rust work (`app/`, `bridge/`) uses the best Rust skills, in every session and every agent it starts (owner,
-  2026-12-15): the project's `kafka-rust-app` before writing code, `kafka-rust-review` before a PR leaves draft,
-  `kafka-windows-ci` for `cfg(windows)` code and red CI, and the Rust CLI Skills plugin's skills for the kind of work
-  (`SKILLS.md`, "Rust skills"), with `rust-analyzer` when the session has it. A subagent doing Rust work is told
-  in its brief which of them to use. When a plugin skill is not loaded in a session, follow the project skills and
-  run that review as an agent with the same focus; say so in the PR body.
+  2026-12-15): the project's `kafka-rust-app` before writing code in `app/` and `kafka-bridge` in `bridge/`,
+  `kafka-rust-review` before a PR leaves draft, `kafka-windows-ci` for `cfg(windows)` code and red CI,
+  `kafka-onnx-voice` for `app/sovits`, `app/lux` and the export tools, `kafka-voice-worker` for whatever starts,
+  asks, stops or replaces a process that speaks, and the Rust CLI Skills plugin's skills for the kind of work
+  (`SKILLS.md`, "Rust skills"), with `rust-analyzer` when the session has it. A subagent doing Rust work is told in
+  its brief which of them to use. When a plugin skill is not loaded in a session, follow the project skills and run
+  that review as an agent with the same focus; say so in the PR body.
 - No reward-driven, self-scoring or evaluator-loop prompt optimisation.
 - Push your branch at least hourly (WIP commits as TJX are fine): a usage-limit stop or a reclaimed container
   must not lose work.
@@ -79,6 +87,11 @@ cargo test -p kafka_app_core --locked
 cargo clippy -p kafka_app_core --all-targets --locked -- -D warnings
 cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu --locked -- -D warnings
 cargo build --release -p true_kafka_tts --target x86_64-pc-windows-gnu --locked
+# Also, as CI runs them: code behind the test-hooks feature, and the two voice crates when you touch them
+cargo test -p kafka_app_core --locked --features test-hooks
+cargo clippy -p kafka_app_core --all-targets --locked --features test-hooks -- -D warnings
+cargo test -p kafka_lux --locked && cargo clippy -p kafka_lux --all-targets --locked -- -D warnings
+cargo test -p kafka_sovits --locked && cargo clippy -p kafka_sovits --all-targets --locked -- -D warnings
 
 # UI screenshots (writes .ui-shots/app/<state>-<tab>.png; exits 1 on any console error)
 node tools/shot_app.js --state all --tab all
@@ -87,8 +100,9 @@ node tools/shot_installer.js   # the installer's window
 # Python (server, installer text checks, kit tools)
 python -m pytest server/tests install/tests tools/tests -q
 
-# Bridge
-(cd bridge && cargo test && cargo clippy --all-targets -- -D warnings)
+# Bridge (its own workspace)
+(cd bridge && cargo fmt --all -- --check && cargo test && cargo clippy --all-targets -- -D warnings)
+(cd bridge && cargo clippy --release --target x86_64-pc-windows-gnu -- -D warnings)
 python tools/bridge_dll.py build   # after a change in bridge/: the kit ships the committed bridge/dist/kafka_sapi.dll
 ```
 
