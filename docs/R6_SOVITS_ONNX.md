@@ -63,16 +63,23 @@ DirectML builds a graph again whenever a shape changes, or a value it reads in t
 cache that is longer at every token, so that is every token. `--two-graphs` writes the same GPT a second way, and the
 engine takes it on a card when the folder has it (the processor keeps `t2s.onnx`, which is faster there):
 
-- `t2s_start.onnx` reads the clip and the line once and fills caches of 512, 1024 or 2048 places. On DirectML the
-  phonemes are filled up to a multiple of 128, so most lines find a start graph that is built already.
+- `t2s_start.onnx` reads the clip and the line once and fills caches of 1024 or 2048 places. On DirectML the
+  phonemes are filled up to a multiple of 128, and at least to what an ordinary line comes to, so most lines find a
+  start graph that is built already.
 - `t2s_step.onnx` makes one token. Its shapes never change; where the token goes is a number that only ScatterElements
   reads, and which places count is a mask. The engine keeps two sets of caches on the device and swaps them.
 - `--verify` says the six lines with both graphs and compares every token with PyTorch (888 tokens, none differs). It
   also reads the step graph itself and refuses one with a free shape, or with a changing value where a shape is made
   (Slice, Range, Expand, Reshape and the like).
 
-A line whose clip, phonemes and longest answer do not fit in 1024 places takes the longer cache by itself. Old exports
-work as before.
+The cache of 1024 places is made ready at load, and every line that fits takes it, a short one too: a cache of its own
+would cost it a second copy of the model and, on DirectML, a start graph built again. A line whose clip, phonemes and
+longest answer do not fit takes the longer cache by itself; only one that really fills 2048 places is refused, with "too
+long to say in one go". Old exports work as before.
+
+**Still built again:** the decoder, whose shapes follow the line's length. Every line of a new length may wait for
+DirectML there. How long that is, only a card can show (the speed test says lines of six lengths). If it is much, the
+decoder needs a few fixed lengths too.
 
 **Half precision** (`--fp16`) writes those two and the decoder again at half the size, for cards. The caches are half
 precision too, the logits stay full. Held to PyTorch at full precision on the public weights, on a processor: the GPT's
@@ -82,14 +89,17 @@ decoder's error is 2 % of the audio's loudness (limit 5 %). `sovits-say --fp16` 
 ### Which device speaks
 
 `kafka_sovits::pick` tries the devices in order, half precision before full on a card, int8 before full on the processor.
-Each loads the model and says "Keep your voice down."; a card says it twice, because DirectML builds its programs the
-first time. A card is refused when it cannot load, gives values that are not numbers, has not said the line in 20 s, or
-then needs more than a second of work for a second of speech. The processor comes last and is only refused when it fails.
-Every refusal keeps its reason (`sovits-say --pick` prints them).
+Each loads the model and says "Keep your voice down."; a card then says an ordinary line of another length, and that one
+is timed, because DirectML builds its programs the first time and the decoder's for a new length. A card is refused when
+it cannot load, gives values that are not numbers, does not end the line or gives silence, has not said a line in 20 s,
+or needs more than a second of work for a second of speech. One that is lost or too slow is not tried again in full
+precision. When a card needs more than 0.4 s for a second of speech, the processor says the line too, and the faster one
+speaks. The processor comes last and is only refused when it fails. Every refusal keeps its reason (`sovits-say --pick`
+prints them). A driver that never answers cannot be left from inside: whoever calls `pick` ends the process then.
 
 For whoever drives the engine: `Error::NothingToSay`, `Error::Stopped` and `Error::CardLost` are told apart. A `Stop` ends a
 line within one token, and the engine is ready for the next at once. After `CardLost` nothing loaded on the card works
-again: load once more. `warm_up` says a line nobody hears; `set_seed` needs no reload.
+again: drop the engine, then load once more. `warm_up` says a line nobody hears; `set_seed` needs no reload.
 
 ## Does it say the same as GPT-SoVITS
 

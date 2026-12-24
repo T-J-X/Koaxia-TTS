@@ -50,7 +50,7 @@ impl Default for Settings {
 }
 
 /// One fragment as it is made: its audio (with the pause after it) and what it took.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Fragment {
     pub audio: Vec<f32>,
     pub phones: Phones,
@@ -82,6 +82,11 @@ impl Synthesis {
     /// Seconds of speech per second of work; 1 / real-time factor.
     pub fn speed(&self) -> f64 {
         self.seconds() / self.elapsed.as_secs_f64().max(1e-6)
+    }
+
+    /// Seconds of work for a second of speech.
+    pub fn cost(&self) -> f64 {
+        self.elapsed.as_secs_f64() / self.seconds()
     }
 
     pub fn tokens(&self) -> usize {
@@ -183,7 +188,7 @@ impl SovitsEngine {
         }
         let transcript_ids = transcript.ids;
         let env = runtime(opts.runtime.as_deref())?;
-        let given = voice.prompt.len() + transcript_ids.len();
+        let given = [voice.prompt.len(), transcript_ids.len()];
         let decoder = model_dir.join(if opts.fp16 { "vits_fp16.onnx" } else { "vits.onnx" });
         let ((gpt, vits), device) = on_a_device(opts, |device| {
             Ok((
@@ -293,8 +298,11 @@ impl SovitsEngine {
     /// Says a short line that nobody hears, so that the first real one does not wait for what a device does once.
     /// Gives the seconds of work it took for a second of speech.
     pub fn warm_up(&mut self, stop: &Stop) -> Result<f64> {
-        let said = self.say_streaming(WARM_UP, stop, &mut |_| {})?;
-        Ok(said.elapsed.as_secs_f64() / said.seconds())
+        Ok(self.say_warm_up(stop)?.cost())
+    }
+
+    pub(crate) fn say_warm_up(&mut self, stop: &Stop) -> Result<Synthesis> {
+        self.say_streaming(WARM_UP, stop, &mut |_| {})
     }
 
     /// The seed of every line from now on. `None`: a new one each line.

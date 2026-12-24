@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use kafka_lux::engine::candidates;
 
-use crate::{Device, EngineOptions, Error, Provider, Result, SovitsEngine, Stop, Voice};
+use crate::gpt::token_limit;
+use crate::{Device, EngineOptions, Error, Provider, Result, SovitsEngine, Stop, Synthesis, Voice};
 
 /// A device, and the version of the model that suits it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,14 +42,21 @@ pub struct Picked {
     pub way: Way,
     /// What came before it in the order, with the reasons.
     pub refused: Vec<Refused>,
-    /// Seconds of work for a second of the test line.
+    /// Seconds of work for a second of the last test line.
     pub cost: f64,
 }
 
-/// How long a card may take to say the test line once: the first time, DirectML builds its programs.
-const FIRST_LINE: Duration = Duration::from_secs(20);
+/// How long a card may take to say a test line: the first time, DirectML builds its programs.
+const LINE_TIME: Duration = Duration::from_secs(20);
 /// Seconds of work for a second of speech from which a card is no use: it would never catch up.
 const TOO_SLOW: f64 = 1.0;
+/// From here the processor may be as fast, so it is measured too, and the faster of the two speaks.
+const MAYBE_SLOWER: f64 = 0.4;
+/// The line that is timed: of an ordinary length, and another one than the warm-up's. The decoder's shapes follow the
+/// length, and DirectML may build it again for each, as it will in play.
+const TIMED: &str = "The guards at the northern gate change their watch when the second bell rings.";
+/// A louder sample than this is in every spoken line.
+const SILENT: f32 = 0.01;
 
 /// The ways to try for a folder, best first: half precision on a card, int8 on the processor, full precision where the
 /// folder has nothing smaller or the smaller one fails.
@@ -84,14 +92,49 @@ fn ways(folder: &Path, provider: Provider) -> Vec<Way> {
     ways
 }
 
+/// Why a way is refused.
+enum No {
+    /// Another version of the model may do on the same device.
+    ThisWay(Error),
+    /// The device is of no use: lost, or too slow.
+    ThisDevice(Error),
+}
+
+impl From<Error> for No {
+    fn from(e: Error) -> Self {
+        match e {
+            Error::CardLost(_) => No::ThisDevice(e),
+            _ => No::ThisWay(e),
+        }
+    }
+}
+
+fn too_slow(why: String) -> No {
+    No::ThisDevice(Error::Runtime(format!("too slow: {why}")))
+}
+
 /// The first way that `attempt` takes, and the ones before it.
-fn first_good<T>(ways: Vec<Way>, mut attempt: impl FnMut(Way) -> Result<T>) -> Result<(T, Way, Vec<Refused>)> {
+fn first_good<T>(
+    ways: Vec<Way>,
+    mut attempt: impl FnMut(Way) -> std::result::Result<T, No>,
+) -> Result<(T, Way, Vec<Refused>)> {
     let mut refused = Vec::new();
+    let mut useless = None;
     let mut last = Error::Format("the folder has no GPT that a device here can run: export the model again".into());
     for way in ways {
+        if useless == Some(way.device) {
+            continue;
+        }
         match attempt(way) {
             Ok(good) => return Ok((good, way, refused)),
-            Err(e) => {
+            Err(no) => {
+                let e = match no {
+                    No::ThisWay(e) => e,
+                    No::ThisDevice(e) => {
+                        useless = Some(way.device);
+                        e
+                    }
+                };
                 refused.push(Refused {
                     way,
                     why: e.to_string(),
@@ -103,9 +146,40 @@ fn first_good<T>(ways: Vec<Way>, mut attempt: impl FnMut(Way) -> Result<T>) -> R
     Err(last)
 }
 
-/// Loads a voice on the first device that says a test line right and in time. `opts.provider` names the devices to try,
-/// and the processor comes after them; its `int8`, `fp16` and `fixed_cache` are chosen here. An error means that the
-/// processor failed too.
+/// Whether a card said a line at all: values that are numbers can still be noise that never ends, or silence.
+fn check(said: &Synthesis) -> Result<()> {
+    let endless = |f: &crate::Fragment| f.tokens.len() >= token_limit(f.phones.ids.len());
+    let why = if said.fragments.iter().any(endless) {
+        "it did not end the test line"
+    } else if said.audio.iter().all(|s| s.abs() < SILENT) {
+        "it said the test line without a sound"
+    } else {
+        return Ok(());
+    };
+    Err(Error::Runtime(why.into()))
+}
+
+/// Says a test line on a card. Gives the seconds of work it took for a second of speech.
+fn say_on_card(engine: &mut SovitsEngine, line: Option<&str>) -> std::result::Result<f64, No> {
+    let stop = Stop::at(Instant::now() + LINE_TIME);
+    let said = match line {
+        Some(line) => engine.say_streaming(line, &stop, &mut |_| {}),
+        None => engine.say_warm_up(&stop),
+    };
+    let said = said.map_err(|e| match e {
+        Error::Stopped => too_slow(format!("no line in {} s", LINE_TIME.as_secs())),
+        e => e.into(),
+    })?;
+    check(&said)?;
+    Ok(said.cost())
+}
+
+/// Loads a voice on the first device that says two test lines right and in time. `opts.provider` names the devices to
+/// try, and the processor comes after them; its `int8`, `fp16` and `fixed_cache` are chosen here. An error means that
+/// the processor failed too.
+///
+/// The time a device may take is looked at between two calls into its driver. A driver that never comes back hangs this
+/// as well, so whoever calls it needs a time limit on the whole process.
 pub fn pick(folder: &Path, voice: &Voice, opts: &EngineOptions) -> Result<Picked> {
     let attempt = |way: Way| {
         let opts = EngineOptions {
@@ -126,25 +200,38 @@ pub fn pick(folder: &Path, voice: &Voice, opts: &EngineOptions) -> Result<Picked
             let cost = engine.warm_up(&Stop::new())?;
             return Ok((engine, cost));
         }
-        let slow = |why: String| Error::Runtime(format!("too slow: {why}"));
-        let first = Stop::at(Instant::now() + FIRST_LINE);
-        engine.warm_up(&first).map_err(|e| match e {
-            Error::Stopped => slow(format!("no line in {} s", FIRST_LINE.as_secs())),
-            e => e,
-        })?;
-        let cost = engine.warm_up(&Stop::new())?;
+        say_on_card(&mut engine, None)?;
+        let cost = say_on_card(&mut engine, Some(TIMED))?;
         if cost > TOO_SLOW {
-            return Err(slow(format!("{cost:.1} s of work for a second of speech")));
+            return Err(too_slow(format!("{cost:.1} s of work for a second of speech")));
         }
         Ok((engine, cost))
     };
-    let ((engine, cost), way, refused) = first_good(ways(folder, opts.provider), attempt)?;
-    Ok(Picked {
+    let ((engine, cost), way, mut refused) = first_good(ways(folder, opts.provider), attempt)?;
+    let mut picked = Picked {
         engine,
         way,
-        refused,
+        refused: Vec::new(),
         cost,
-    })
+    };
+    if way.device != Device::Cpu && cost > MAYBE_SLOWER {
+        // The same line on the processor. One that fails is no better.
+        let on_cpu = first_good(ways(folder, Provider::Cpu), attempt).and_then(|((mut engine, _), way, _)| {
+            let cost = engine.say_streaming(TIMED, &Stop::new(), &mut |_| {})?.cost();
+            Ok((engine, way, cost))
+        });
+        if let Ok((engine, cpu, on_cpu)) = on_cpu
+            && on_cpu < cost
+        {
+            refused.push(Refused {
+                way,
+                why: format!("slower than the processor: {cost:.2} s of work for a second of speech, not {on_cpu:.2}"),
+            });
+            (picked.engine, picked.way, picked.cost) = (engine, cpu, on_cpu);
+        }
+    }
+    picked.refused = refused;
+    Ok(picked)
 }
 
 #[cfg(test)]
@@ -179,8 +266,8 @@ mod tests {
             Way {
                 device: Device::Cpu, ..
             } => Ok("spoke"),
-            Way { fp16: true, .. } => Err(Error::Runtime("values that are not numbers".into())),
-            _ => Err(Error::CardLost("887A0005".into())),
+            Way { fp16: true, .. } => Err(Error::Runtime("values that are not numbers".into()).into()),
+            _ => Err(Error::CardLost("887A0005".into()).into()),
         })
         .unwrap();
         assert_eq!((on, way.name().as_str(), refused.len()), ("spoke", "CPU, int8", 2));
@@ -188,6 +275,37 @@ mod tests {
             refused[0].why.contains("not numbers") && refused[1].why.contains("887A0005"),
             "{refused:?}"
         );
+        // A lost or slow card is not tried again with another version of the model.
+        for no in [|| Error::CardLost("887A0005".into()).into(), || too_slow("9 s".into())] {
+            let (_, way, refused) = first_good(ways(&dir, Provider::DirectMl), |way| match way.device {
+                Device::Cpu => Ok(()),
+                _ => Err(no()),
+            })
+            .unwrap();
+            assert_eq!((way.name().as_str(), refused.len()), ("CPU, int8", 1));
+        }
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn noise_without_end_and_silence_are_not_a_line() {
+        let said = |tokens: usize, loud: f32| {
+            let phones = crate::text::Phones {
+                ids: vec![1; 10],
+                ..Default::default()
+            };
+            Synthesis {
+                audio: vec![0.0, loud, 0.0],
+                fragments: vec![crate::Fragment {
+                    tokens: vec![0; tokens],
+                    phones,
+                    ..Default::default()
+                }],
+                ..Synthesis::default()
+            }
+        };
+        assert!(check(&said(25, 0.3)).is_ok());
+        assert!(check(&said(token_limit(10), 0.3)).is_err());
+        assert!(check(&said(25, 1e-4)).is_err());
     }
 }
