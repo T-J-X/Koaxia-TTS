@@ -8,6 +8,7 @@ use std::sync::atomic::AtomicBool;
 use kafka_app_core::server::cli::Options;
 use kafka_app_core::server::frames::SAMPLE_RATE;
 use kafka_app_core::server::phrase_cache::content_of;
+use kafka_app_core::server::tuning::Tuning;
 use kafka_app_core::server::voice_worker::{SayError, Spoken, Voice};
 use kafka_lux::dsp::resample;
 use kafka_sovits::config::VOICE_FILE;
@@ -21,7 +22,10 @@ struct Sovits {
     engine: SovitsEngine,
     device: Device,
     device_reason: Option<String>,
-    identity: String,
+    way: Way,
+    seed: Option<u64>,
+    /// What is in the files its sound comes from.
+    content: String,
 }
 
 /// Loads the voice in the `--checkpoint` folder on the first device that says a test line right: a graphics card
@@ -75,10 +79,9 @@ pub fn load(options: &Options) -> Result<Box<dyn Voice>, String> {
         .collect();
     let content = content_of(&files).map_err(|e| format!("the voice's files cannot be read again: {e}"))?;
     Ok(Box::new(Sovits {
-        identity: format!(
-            "sovits {SOUND} {:?} {:?} {:?} {content}",
-            picked.way, opts.seed, picked.engine.settings
-        ),
+        way: picked.way,
+        seed: opts.seed,
+        content,
         device: picked.way.device,
         device_reason: (picked.way.device == Device::Cpu && !whys.is_empty()).then(|| whys.join("; ")),
         engine: picked.engine,
@@ -130,7 +133,15 @@ impl Voice for Sovits {
     }
 
     fn identity(&self) -> String {
-        self.identity.clone()
+        format!(
+            "sovits {SOUND} {:?} {:?} {:?} {}",
+            self.way, self.seed, self.engine.settings, self.content
+        )
+    }
+
+    fn tune(&mut self, tuning: Tuning) {
+        self.engine.settings.speed = tuning.speed;
+        self.engine.settings.fragment_interval = tuning.pause;
     }
 
     fn say(&mut self, text: &str, over: &Arc<AtomicBool>, sound: &mut dyn FnMut(&[f32])) -> Result<Spoken, SayError> {
