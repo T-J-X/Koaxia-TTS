@@ -140,6 +140,11 @@ misses on others: a review's 15 new lines were all wrong at first ("Everyone use
 that a verb is also what has an object after it. Words with one entry in the dictionary have one reading: "live" rhymes
 with "five" and "lead" is "led" everywhere.
 
+**English only.** The engine reads English and nothing else. Accents go ("Schöne" is read as "Schone"). A letter that
+has no English base is left out and the rest of the line is said: "Say Привет to him." becomes "Say to him." A line with
+nothing left, such as one in Cyrillic, Chinese or Korean, is not said: `Error::NothingToSay`. The voice worker counts
+such a line as said, so nothing is heard for it: the backup voice does not step in.
+
 ## Does it sound right
 
 The same six lines, base weights, the kit's 4.75 s clip, the recipe's settings:
@@ -222,6 +227,78 @@ Runners differ, so this says nothing about 1.24.4 against 1.32.
 (`--provider directml-software`) and gets the processor's greedy tokens, all of them. So the graphs work there. Its speed
 means nothing for a card.
 
+## v2 Pro Plus beside v2 Pro
+
+The makers offer two sizes, and their README (read on 24 December) does not compare them. (No version is called Ultra.)
+Both export with the same command and hold to PyTorch within the same limits, and the Rust engine says the same as
+PyTorch with both: 95 of 95 tokens on the Linux and the Windows runner, the audio within 4.3e-5 and 2.9e-5 with v2 Pro,
+1.7e-4 and 3.3e-5 with Plus (the test's limit is 5e-3). No graph had to change.
+
+The two share the GPT: the public weights are the same file (`s1v3.ckpt`), so the exported GPTs are the same to the byte,
+and the clip comes to the same tokens. With the same seed both say a line with the same words at the same pace (the same
+tokens), and nearly the same pauses: at full precision one pause in the six lines was half as long again with Plus.
+Only the decoder, which makes the sound, and the voice embedding differ.
+
+**On one machine.** Public weights, the kit's clip, the six lines, 24 December, this session's container (a shared Xeon,
+4 vCPUs, with VNNI, ONNX Runtime 1.32). The rows of two rounds are `sovits-say` with three takes of each line, the two
+versions in turn; the first round was the slower one for both:
+
+| | v2 Pro | v2 Pro Plus |
+| :-- | :-- | :-- |
+| SoVITS weights | 162 MB | 200 MB |
+| Decoder, full precision / half | 175 MB / 88 MB | 251 MB / 126 MB |
+| Files for a processor (int8 GPT) | 264 MB and 18 MB of English data | 340 MB and the same 18 MB |
+| Files for a card (half precision) | 406 MB and the same | 444 MB and the same |
+| Load, two rounds, int8 / full | 0.70 and 0.61 s / 1.08 and 0.87 s | 0.75 and 0.67 s / 1.05 and 0.89 s |
+| Time for a second of speech, int8, two rounds | 0.35 and 0.26 s | 0.58 and 0.34 s |
+| The same, full precision | 0.62 and 0.54 s | 0.56 and 0.45 s |
+| Of that the decoder, over the four runs | 0.10 to 0.18 s | 0.20 to 0.34 s |
+| First audio of the listening line, int8, two rounds (the middle of three takes) | 2.5 and 2.2 s | 4.8 and 2.7 s |
+| Peak memory, int8 / full (MiB) | 800 / 1024 | 1016 / 1247 |
+| The decoders alone, timed in turn, for a second of speech | 0.11 s | 0.20 s |
+| Likeness to the clip (speaker model; six lines by five seeds, full precision) | 0.802 | 0.807 |
+
+**On the CI runners**, the same day: both an AMD EPYC 7763 (the Ryzen 5000 generation, no VNNI), 4 vCPUs, Linux with
+ONNX Runtime 1.32 and Windows with 1.24. One take of each line, so rougher:
+
+| | v2 Pro | v2 Pro Plus |
+| :-- | :-- | :-- |
+| Linux: time for a second of speech, int8 / full | 0.45 s / 0.64 s | 0.75 s / 0.89 s |
+| Of that the decoder | 0.26 to 0.29 s | 0.55 s |
+| First audio of the listening line, int8 / full | 3.8 s / 4.9 s | 6.1 s / 7.1 s |
+| First audio, the middle of the six lines, int8 / full | 1.5 s / 2.4 s | 2.5 s / 3.5 s |
+| Windows: time for a second of speech, int8 / full | 0.50 s / 0.66 s | 0.83 s / 0.99 s |
+| Of that the decoder | 0.31 s | 0.64 s |
+| First audio of the listening line, int8 / full | 4.4 s / 5.5 s | 7.3 s / 8.5 s |
+| First audio, the middle of the six lines, int8 / full | 1.9 s / 2.6 s | 3.1 s / 3.9 s |
+
+- **The cost is the decoder's: about twice the time.** The two decoders alone (the full precision file in Python's ONNX
+  Runtime, the first sentence of each line, seven rounds in turn): 1.9 times, each pair between 1.6 and 2.1. The runners
+  agree (1.9 to 2.1). In seconds it depends on the processor: 0.1 s more for a second of speech in the container, 0.25
+  to 0.33 s more on the runners.
+- **With the long line Plus misses the deadline on the runners, and came near it in the container.** Piper says the line
+  when the first sentence is not there after 4.8 s, and the voice bridge gives up at 6 s. With int8 the listening line's
+  first sentence took 6.1 s (Linux) and 7.3 s (Windows) with Plus, 3.8 s and 4.4 s with v2 Pro; within one job Plus
+  added 2.3 and 2.9 s. (v2 Pro alone has taken 5.0 s for it on that processor: "Speed and memory".) Ordinary sentences
+  made it with both, with little to spare for Plus on Windows: 3.3 s and 4.7 s at most, against 2.1 s and 2.9 s. At
+  full precision Plus needed 0.99 s for a second of speech there, barely as fast as it speaks. In the container Plus
+  made the long line in five of six takes: 2.7 to 2.8 s in the faster round, 4.7 to 4.9 s in the slower one (v2 Pro:
+  2.1 to 3.5 s). A player's own processor is not measured.
+- **The container's rows for all the work are rough.** Its host was busy: the GPT, one and the same file, took up to 1.8
+  times as long in one run as in another. That is why Plus even looks faster there at full precision.
+- **On a card** neither is measured. The makers' README gives 0.028 s for a second of speech with v2 Pro Plus on a
+  4060 Ti, in a long text, and no figure for v2 Pro.
+- **The likeness does not tell them apart.** It is the cosine between what the speaker model, the one both are
+  conditioned on, gives for the clip and for one take, measured once, as a number beside the ear. Plus was closer in 14
+  of the 30 pairs of takes; the differences of the pairs have a mean of 0.005 and a standard deviation of 0.045. A short
+  take gives that model little to go on: with the six lines of one seed averaged first it is 0.844 and 0.847. Do not set
+  this beside the 0.87 under "Does it sound right": how that was taken is not recorded, and v2 Pro's takes here do not
+  reach it, though the rest of the recording scores 0.91 here and 0.90 there.
+
+The artifact `sovits-pro-and-plus` of a `sovits` run (Actions tab, signed in, kept 90 days) has the six lines by both at
+full precision, with the same seed, from the Linux job. Trained weights of one do not work as the other: changing means
+training SoVITS again. The owner's trained weights are v2 Pro.
+
 ## The starter pack for the owner
 
 One download, one line to paste: it puts the owner's own trained voice into the form Koaxia TTS will speak with, says the
@@ -234,10 +311,13 @@ same lines with it and with the public voice, and measures how fast each way to 
 2. When it is in Downloads, paste the line of `tools/sovits_pack_paste.txt` into PowerShell. It unpacks the download
    beside itself and starts `tools/sovits_pack.ps1`.
 3. **Own voice.** It asks for the GPT-SoVITS folder and lists the epochs in `GPT_weights_v2Pro` and
-   `SoVITS_weights_v2Pro`, or for the two files themselves if they are elsewhere or renamed; then for the main clip, its
-   words, and more clips. The export makes the voice, checked with `--verify`, in "Koaxia voices" in the user's folder,
-   some 1.6 GB, one folder for each choice of epochs and clips. A voice that works is never written over. If the int8 or
-   the half precision model is over its limit, the voice is made again without it.
+   `SoVITS_weights_v2Pro`, and of v2 Pro Plus in `GPT_weights_v2ProPlus` and `SoVITS_weights_v2ProPlus`, each with its
+   version; or for the two files themselves if they are elsewhere or renamed; then for the main clip, its words, and
+   more clips. The export makes the voice, checked with `--verify`, in "Koaxia voices" in the user's folder, some 1.6 GB
+   (1.8 GB for v2 Pro Plus), one folder for each choice of epochs and clips. Its name gives the two epochs, with "Plus"
+   when the SoVITS file came from the v2 Pro Plus folder; which of the two a voice is stands in its `sovits-onnx.json`.
+   A voice that works is never written over. If the int8 or the half precision model is over its limit, the voice is
+   made again without it.
 4. **Listen.** Both voices say the six lines on the processor, into "Koaxia voices\Listen", and the long one a second
    time in one piece ("line5 in one piece.wav"): GPT-SoVITS's own window does not cut a line at its full stops, as the
    game's lines are cut. With extra clips, the timbre is taken from those alone, as that window does, and no longer
@@ -278,7 +358,7 @@ is, only the owner's PC can show.
 - **The owner's trained weights**: the export takes them (the starter pack, or by hand as below); only they have them.
   Its test loads a checkpoint saved the way GPT-SoVITS saves trained ones.
 - **With the game running.** It was not, for any number here.
-- **v2 Pro Plus.**
+- **v2 Pro Plus on a graphics card, or trained.** What is measured of it is under "v2 Pro Plus beside v2 Pro".
 
 ## Licences
 
@@ -311,8 +391,8 @@ python -I tools\export_sovits_onnx.py --gpt-sovits <GPT-SoVITS> --out <a folder 
     --int8 --two-graphs --fp16 --verify
 ```
 
-The export runs for about two minutes. It is for v2 Pro weights; v2 Pro Plus differs only in sizes the checkpoint gives
-and should work, but has not been tried; other versions are refused.
+The export runs for about two minutes. It is for v2 Pro and v2 Pro Plus weights (for those, the folders
+`GPT_weights_v2ProPlus` and `SoVITS_weights_v2ProPlus`); other versions are refused.
 
 A trained voice is private, and this repository and its kits are public. So neither the export nor `sovits-say` writes a
 voice or a take inside a checkout, `.gitignore` and `tools/hygiene.py` keep model files and `voice.json` out of commits,
@@ -323,8 +403,8 @@ voice under a name of your own is yours to look after.
 
 What it has to supply, none of which changes the HTTP API:
 
-1. **GPU numbers first**, on the owner's PC: `sovits-say --provider directml`, and `cuda`. Half-precision graphs, which
-   the export cannot make yet, belong in that test. DirectML needs only `onnxruntime.dll` and `DirectML.dll`. The CUDA
+1. **GPU numbers first**, on the owner's PC: `sovits-say --provider directml`, and `cuda`. Half-precision graphs (`--fp16`,
+   made since) belong in that test. DirectML needs only `onnxruntime.dll` and `DirectML.dll`. The CUDA
    build also needs NVIDIA's CUDA and cuDNN libraries: from 1.27 on ONNX Runtime's packages on PyPI are for CUDA 13,
    while the kit's PyTorch carries CUDA 12.8, so sharing those takes 1.26 or a separate CUDA 12 build.
 2. **Where the model files come from**: a download of their own, or an export on the owner's PC. The kit's checks refuse
@@ -338,6 +418,11 @@ What it has to supply, none of which changes the HTTP API:
    `is_server_process` and the installers' process checks.
 7. A line that can be stopped, checked at every token, for when the caller hangs up or Piper has taken over.
 8. An engine id other than `sovits`, which the Python recipe uses; off by default.
+
+**What may come later: GPT-SoVITS V5.** The makers put its weights up on 5 October 2026: two SoVITS files of 766 MB
+each and a vocoder of its own, 58 MB. They promise "significantly improved voice similarity without SoVITS fine-tuning".
+Nothing here is built for it. By its files it is made like v3 and v4, a large model with a vocoder beside it, so another
+network than v2 Pro; and the owner's trained weights are for v2 Pro.
 
 **A shorter first step.** The Manager asked whether to begin with a small Python engine folder that starts `sovits-say`
 and passes it one sentence at a time. Yes, that is the way to start. The worker already supplies the text rules, the

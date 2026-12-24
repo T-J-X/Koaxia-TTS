@@ -1,4 +1,4 @@
-# The starter pack for Kafka's new voice (GPT-SoVITS v2 Pro): puts the player's own trained voice into the form that
+# The starter pack for Kafka's new voice (GPT-SoVITS v2 Pro or v2 Pro Plus): puts the player's own trained voice into the form that
 # Koaxia TTS will speak with, says the same lines with it and with the public voice, and measures how fast this PC is.
 #
 # tools/sovits_bundle.py packs this file as start.ps1; docs/R6_SOVITS_ONNX.md says how to get the pack. The voice is
@@ -61,34 +61,41 @@ function Ask-Files([string]$Title, [string]$Filter, [switch]$Many) {
 
 $sound = 'Sound (*.wav;*.flac;*.mp3;*.ogg)|*.wav;*.flac;*.mp3;*.ogg'
 
-# The epochs in a weight folder, newest training first: GPT-SoVITS names them <name>-e15.ckpt and <name>_e8_s320.pth.
-function Get-Epochs([string]$Folder, [string]$Pattern) {
+# The epochs in a weight folder: GPT-SoVITS names them <name>-e15.ckpt and <name>_e8_s320.pth.
+function Get-Epochs([string]$Folder, [string]$Pattern, [string]$Version) {
     if (-not (Test-Path -LiteralPath $Folder)) { return @() }
     return @(Get-ChildItem -LiteralPath $Folder -File | Where-Object { $_.Name -match $Pattern } | ForEach-Object {
         [void]($_.Name -match $Pattern)
-        [pscustomobject]@{ Name = $Matches[1]; Epoch = [int]$Matches[2]; File = $_.FullName; Date = $_.LastWriteTime }
-    } | Sort-Object @{ e = 'Date'; Descending = $true })
+        [pscustomobject]@{ Name = $Matches[1]; Epoch = [int]$Matches[2]; Version = $Version; File = $_.FullName; Date = $_.LastWriteTime }
+    })
+}
+
+# Those of v2 Pro and of v2 Pro Plus, which GPT-SoVITS keeps in a folder each; the newest first.
+function Get-Weights([string]$Place, [string]$Kind, [string]$Pattern) {
+    $found = @(Get-Epochs (Join-Path $Place "${Kind}_weights_v2Pro") $Pattern 'v2 Pro') +
+        @(Get-Epochs (Join-Path $Place "${Kind}_weights_v2ProPlus") $Pattern 'v2 Pro Plus')
+    return @($found | Sort-Object @{ e = 'Date'; Descending = $true })
 }
 
 $gptPattern = '^(.+?)-e(\d+)\.ckpt$'
 $sovitsPattern = '^(.+?)_e(\d+)_s\d+(?:_l\d+)?\.pth$'
 
-# The v2 Pro weights in the folder that was picked, in the one around it, or in one inside it (the Windows package
+# The weights in the folder that was picked, in the one around it, or in one inside it (the Windows package
 # unpacks into a second folder).
 function Find-Weights([string]$Folder) {
     $places = @($Folder; Split-Path $Folder -Parent; Get-ChildItem -LiteralPath $Folder -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
     foreach ($place in $places | Where-Object { $_ }) {
-        $gpt = @(Get-Epochs (Join-Path $place 'GPT_weights_v2Pro') $gptPattern)
-        $sovits = @(Get-Epochs (Join-Path $place 'SoVITS_weights_v2Pro') $sovitsPattern)
+        $gpt = @(Get-Weights $place 'GPT' $gptPattern)
+        $sovits = @(Get-Weights $place 'SoVITS' $sovitsPattern)
         if ($gpt.Count -and $sovits.Count) { return @{ Folder = $place; Gpt = $gpt; Sovits = $sovits } }
     }
     return $null
 }
 
 function Ask-Epoch([string]$What, $Found) {
-    if ($Found.Count -eq 1) { Say "  ${What}: epoch $($Found[0].Epoch) of $($Found[0].Name) (the only one there)"; return $Found[0] }
+    if ($Found.Count -eq 1) { Say "  ${What}: epoch $($Found[0].Epoch) of $($Found[0].Name), $($Found[0].Version) (the only one there)"; return $Found[0] }
     Say "  ${What}:" 'White'
-    for ($i = 0; $i -lt $Found.Count; $i++) { Say ('    {0,2}  epoch {1,-3} of {2}, made {3:d MMM HH:mm}' -f ($i + 1), $Found[$i].Epoch, $Found[$i].Name, $Found[$i].Date) }
+    for ($i = 0; $i -lt $Found.Count; $i++) { Say ('    {0,2}  epoch {1,-3} of {2}, {3}, made {4:d MMM HH:mm}' -f ($i + 1), $Found[$i].Epoch, $Found[$i].Name, $Found[$i].Version, $Found[$i].Date) }
     while ($true) {
         $n = 0
         $answer = Ask-Line "Which one? Its number at the left, 1 to $($Found.Count)"
@@ -109,13 +116,13 @@ function Ask-Weights([string]$Known) {
             $found = $null
             if ($Known -and (Test-Path -LiteralPath $Known)) { $found = Find-Weights $Known }
             if (-not $found) {
-                Say '  Pick your GPT-SoVITS folder in the window that opens (the one with GPT_weights_v2Pro in it).' 'Cyan'
+                Say '  Pick your GPT-SoVITS folder in the window that opens (the one with the GPT_weights and SoVITS_weights folders in it).' 'Cyan'
                 $folder = Ask-Folder 'Your GPT-SoVITS folder' ''
                 if (-not $folder) { continue }
                 $found = Find-Weights $folder
             }
             if ($found) { return @{ Install = $found.Folder; Gpt = (Ask-Epoch 'GPT' $found.Gpt).File; Sovits = (Ask-Epoch 'SoVITS' $found.Sovits).File } }
-            Say '  There are no trained v2 Pro weights in it (a .ckpt in GPT_weights_v2Pro and a .pth in SoVITS_weights_v2Pro). If your files are somewhere else, take 2.' 'Yellow'
+            Say '  There are no trained v2 Pro or v2 Pro Plus weights in it (a .ckpt in GPT_weights_v2Pro or GPT_weights_v2ProPlus, and a .pth in SoVITS_weights_v2Pro or SoVITS_weights_v2ProPlus). If your files are somewhere else, take 2.' 'Yellow'
         }
         elseif ($answer -eq '2') {
             Say '  Pick the GPT file in the window that opens (.ckpt), then the SoVITS file in the next one (.pth).' 'Cyan'
@@ -226,7 +233,7 @@ function Export-Voice($Choice) {
     $small = '--int8'; $half = '--fp16'
     $leftOut = Join-Path $out 'left-out.txt'   # which smaller version, and by how much: the speed test's report says it
     if (Test-Path -LiteralPath $leftOut) { Remove-Item -LiteralPath $leftOut }
-    Say "  Making the voice `"$($Choice.name)`". It takes some minutes and 1.6 GB, and the PC is busy meanwhile."
+    Say "  Making the voice `"$($Choice.name)`". It takes some minutes and up to 1.8 GB, and the PC is busy meanwhile."
     while ($true) {
         foreach ($file in @('sovits-onnx.json') + $steps) { if (Test-Path -LiteralPath (Join-Path $out $file)) { Remove-Item -LiteralPath (Join-Path $out $file) } }
         $arguments = @('-I', '-X', 'utf8', (Join-Path $here 'export\export_sovits_onnx.py'), '--gpt-sovits', (Join-Path $here 'public'),
@@ -304,10 +311,12 @@ function Open-Listen {
     if ($attended) { Start-Process explorer.exe -ArgumentList "`"$listen`"" }
 }
 
-# The epoch of a weight file, or the start of its name when GPT-SoVITS did not name it.
+# The epoch of a weight file, or the start of its name when GPT-SoVITS did not name it. With Plus for a SoVITS file that
+# lies where GPT-SoVITS keeps those of v2 Pro Plus: that file alone decides which of the two a voice is.
 function Get-ShortName([string]$File, [string]$Pattern) {
     $leaf = Split-Path $File -Leaf
-    if ($leaf -match $Pattern) { return $Matches[2] }
+    $plus = if ($File -match 'SoVITS_weights_v2ProPlus[\\/][^\\/]+$') { ' Plus' } else { '' }
+    if ($leaf -match $Pattern) { return "$($Matches[2])$plus" }
     $base = [System.IO.Path]::GetFileNameWithoutExtension($leaf)
     return $base.Substring(0, [Math]::Min(24, $base.Length)).Trim(' ', '.')
 }
@@ -321,11 +330,14 @@ function Get-VoiceName($Choice, $Made) {
     $broken = @($same | Where-Object { -not (Test-Voice $_.name) })
     if ($broken.Count) { return $broken[-1].name }
     $Made = @($Made | Where-Object { Test-Voice $_.name })
+    # The voices of these two files carry one name, the first one's: an older pack named them without "Plus".
+    $kin = @($Made | Where-Object { (& $weights $_) -eq (& $weights $Choice) })
     $name = "GPT $(Get-ShortName $Choice.gpt $gptPattern), SoVITS $(Get-ShortName $Choice.sovits $sovitsPattern)"
+    if ($kin.Count) { $name = $kin[0].name -replace ', (made again|other clips)( \d+)?$', '' }
     $taken = @($Made | ForEach-Object { $_.name })
     if ($taken -notcontains $name) { return $name }
     if ($same.Count) { $name += ', made again' }
-    elseif (@($Made | Where-Object { (& $weights $_) -eq (& $weights $Choice) }).Count) { $name += ', other clips' }
+    elseif ($kin.Count) { $name += ', other clips' }
     else { $name += ', other files' }
     $free = $name; $n = 1
     while ($taken -contains $free) { $n++; $free = "$name $n" }

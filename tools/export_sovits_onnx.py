@@ -1,4 +1,4 @@
-"""Export GPT-SoVITS v2 Pro to ONNX for the Rust engine (`app/sovits`), with the English front end's data and a voice.
+"""Export GPT-SoVITS v2 Pro or v2 Pro Plus to ONNX for the Rust engine (`app/sovits`), with the English front end's data and a voice.
 
     python -I tools/export_sovits_onnx.py --gpt-sovits <GPT-SoVITS folder> --out <onnx folder> \\
         [--gpt <GPT .ckpt>] [--sovits <SoVITS .pth>] [--ref-wav <clip> --ref-text <transcript>] [--aux-wav <clip>]... \\
@@ -9,7 +9,7 @@
 dictionaries, and by default the pretrained weights in GPT_SoVITS/pretrained_models); none of its code is imported or
 run: the networks are this repository's own (`tools/sovits_arch.py`), and weights load with `weights_only=True`.
 `--gpt` and `--sovits` take your own trained weights (GPT_weights_v2Pro/*.ckpt, SoVITS_weights_v2Pro/*.pth), so your
-own voice drops in. v2 Pro is what this is tested on; v2 Pro Plus differs only in sizes the checkpoint gives. Any other
+own voice drops in. v2 Pro Plus (the folders end in v2ProPlus) differs only in sizes the checkpoint gives. Any other
 version is refused: every tensor the networks need must be there, and none may be left over. `--out` may not be inside a
 checkout of this repository, which is public: a trained voice is private.
 
