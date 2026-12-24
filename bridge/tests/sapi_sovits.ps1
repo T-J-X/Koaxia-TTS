@@ -59,7 +59,7 @@ try {
         $child = Get-Process -Id $health.worker.pid
         Check 'it is the same exe' ($child.Path -eq $Exe) "pid $($child.Id), $($child.WorkingSet64 / 1MB -as [int]) MB"
         $want = if ($onCard) { 'AboveNormal' } else { 'Normal' }
-        Check 'its priority' ("$($child.PriorityClass)" -eq $want) "$($child.PriorityClass), expected $want"
+        Check 'its priority' ("$($child.PriorityClass)" -eq $want) "$($child.PriorityClass), expected $want; its server has $($server.PriorityClass)"
         # Windows has an onnxruntime.dll of its own in System32.
         $loaded = @($child.Modules | Where-Object { $_.ModuleName -match '^onnxruntime' } | ForEach-Object { $_.FileName })
         Check 'ONNX Runtime comes from beside the exe' ($loaded.Count -ge 1 -and -not ($loaded | Where-Object { (Split-Path $_) -ne (Split-Path $Exe) })) ($loaded -join ', ')
