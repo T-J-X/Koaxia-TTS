@@ -28,8 +28,9 @@ permissions; `com` scheduled tasks and shortcuts; `sign`; `procs`; `python`; `st
    --no-questions [--fast-update] --check` (no window; exit 0 yes, 5 this PC needs the full kit, else the reason on the
    last line it prints). So the new kit decides whether a fast update can keep this PC's Python environment, not the
    old one. On 5 the updater gets the full kit.
-4. While World of Warcraft runs, it waits. Then it starts the same command without `--check` and ends: the installer
-   opens its window, closes the app, and installs.
+4. While World of Warcraft runs, it waits. Then it asks the app, through its progress file, to open the kit's own window
+   (below), starts the same command without `--check` but with `--window <run>`, and ends: the installer closes the app
+   and installs. When no window comes within 15 s (the app has closed), the installer gets a console instead.
 
 Every kit is unpacked into a folder of its own (`kit\<tag>-1`, `-2`...: an installer that waits for Enter still runs from
 its one). A full kit stays there until an install has finished, and the next try uses it again when it is whole and still
@@ -100,6 +101,37 @@ exe; `install/tests/reinstall_checks.ps1` and `keep_files_checks.ps1`, the same 
 over a simulated 0.13.3 install (the Koaxia rename's migration), `rust` running the whole `--install`; and
 `install/tests/kit_exe_checks.ps1`, with the exe players get: which kit it installs.
 
+## The window
+
+`<kit>\app\Koaxia TTS.exe --setup --kit <kit> [--fast-update] [--watch <run>]` is the installer's window
+(`REDESIGN.md` section 12): `app/ui/installer.html`, `app/shell/src/setup.rs`, `app/core/src/setup/` (what it shows and
+says, tested on Linux) and `app/core/src/win/setup.rs`. It never runs as administrator.
+
+- **Who starts it.** On a first install `get-kafka.ps1`, and the window starts the installer when the player presses
+  Install (Windows asks then). In an update the app, for the installer the updater starts (`--watch`). Both only when the kit
+  has `install\setup-window.txt`: older kits have no `--setup`. The updater and the installer, which are administrators,
+  never start it.
+- **What the installer tells it** (`win/install/watched.rs`). With `--window <run>` the installer opens no console and asks
+  nothing. It writes where it is to `%ProgramData%\KafkaTTS\install-progress.json`: only administrators can write there, and
+  each writing is a whole new file. The window takes nothing from it but text and numbers, and only of its own `<run>`.
+- **What the window tells the installer.** Its command line, which the installer checks by its own rules as any other, and
+  cancel: the event `Local\KafkaTTS-Setup-Cancel-<run>`, which the player's account may set and nothing more. The
+  installer looks at it only before it changes anything.
+- **Closed while it installs**, the window hides and waits for the installer. It comes back when the install stopped or
+  left something to read.
+- **No window** as an administrator, without the WebView2 Runtime, when Windows cannot make the window, or when its page has
+  said nothing for 45 seconds: `--setup` starts the console installer. It ends with the
+  installer's exit code (3: closed before anything began). As an administrator it loads DLLs from `System32` only.
+- **What the app believes.** It opens the window of an update only when it does not run as an administrator itself, only once
+  the updater's folder is one that only administrators can change, and only from a kit in there.
+- **When the two lose each other.** An installer that could not make the event says so, and the window offers no Cancel. One
+  that is gone without a last word has "ended": the window does not say that it failed. After a try that stopped half way
+  it never says "nothing was changed", and never ends with 3.
+
+Tests: `cargo test -p kafka_app_core setup`; `node tools/shot_installer.js` (a picture of every screen, every button);
+`install/tests/setup_window_checks.ps1` (Windows CI: a real install through the window's own buttons, with the game running,
+a cancel, a stop half way, and the window closed), and the app's update in `switches_checks.ps1`.
+
 ## What is not the kit's stays
 
 An install, an update and an uninstall take away only what a kit put there. `install::ours` tells it by name, also as a
@@ -108,8 +140,8 @@ voice model it tells by content as well (`ours::kit_content`: size and SHA-256),
 of the kit's, by the same name. The voice model is 4 GB, so it is read only where one may go that is the player's
 (`ours::kit_model` goes by its size). A copy of the kit's that was stopped has that size too, and ends in zeros
 (`ours::half_model`): it is nobody's own, and no installed voice model either. The names and contents are the ones in
-common.ps1, which goes by the model's size alone, and a unit test holds the two against each other. Everything else in an
-install folder is the player's or another program's:
+common.ps1, and a unit test holds the two against each other. Everything else in an install folder is the player's or
+another program's:
 
 - **Choosing a folder.** One with anything else in it than an install keeps is refused, in Program Files too
   (`folder::install_folder_problem`), unless a kit is in it already, it is the registered one, or it has the kit's own name.
@@ -238,10 +270,12 @@ earlier one (`steps::earlier_note`, `steps::aside_note`).
 | `Set-DownloadHud` (the banner's progress) | `win::install::fetch::hud` (`%ProgramData%\KafkaTTS\update\ui\progress.json`, read by `kit_progress`) | `kit_progress::tests::*`; `tools/shot_app.js`, the update scenes |
 | 7. Start the installer elevated | the updater is elevated already: `win::install::fetch::start_installer` | update checks |
 
-`get-kafka.ps1` itself, with `InstallerEngine` `rust`, starts the kit's `app\Koaxia TTS.exe --install --kit <kit>`
-(`--fast-update` for a fast update, `--yes` unattended) elevated instead of `installer-ui.ps1`; exit codes: 0
+`get-kafka.ps1` itself, with `InstallerEngine` `rust`, starts the kit's window (`--setup`, above), or for a kit without one and
+unattended `app\Koaxia TTS.exe --install --kit <kit>` (`--fast-update` for a fast update, `--yes` unattended) elevated,
+instead of `installer-ui.ps1`; exit codes: 0
 installed, 3 cancelled before anything changed, 5 a fast update cannot keep this PC's Python environment (nothing
-changed; the window says how to get the full kit), anything else failed (the log is
+changed; the window says how to get the full kit), anything else failed or, with a window, 4 another installer runs and 6
+there is no safe folder for the log (the log is
 `%ProgramData%\KafkaTTS\install-live.log`).
 
 ## Safety checks kept, and the deferred security items fixed
@@ -272,11 +306,11 @@ Still open:
   decision.
 - **The first install, and an update by get-kafka.ps1,** unpack the kit into `%LOCALAPPDATA%\KafkaKit`, a folder the
   player's programs can write, and start it from there. A program already running as the player could swap a file
-  between the check and the start.
+  between the check and the start. With the window that time is longer: Windows asks once the player has pressed Install.
 - **A folder others could change** is locked before the installer works in it, but a program that had opened it before
   that, with the right to change its permissions, keeps that right until it closes it: it could open the folder again while
   the installer runs. Program Files has no such moment.
-- Started from a PowerShell window (get-kafka.ps1), the installer can end up writing and asking in that window, where a
+- Started from a PowerShell window without the installer's own window (get-kafka.ps1, no WebView2), the installer can end up writing and asking in that window, where a
   program of the player's could answer for them. Its questions are yes or no (install now; install Python or WebView2 from their makers),
   never a folder or a command.
 - Any program can start the installed exe as administrator with `--update` or `--uninstall`, and any user can create
@@ -303,8 +337,8 @@ Not with 0.13.4 or 0.13.5: their Rust installer has the faults this document's s
 first kit after them:
 
 1. With `InstallerEngine` `rust` (`reg add HKCU\SOFTWARE\KafkaTTS /v InstallerEngine /d rust /f`): Download update in the
-   app. Windows asks at once; the banner shows the download; then the installer's window opens and ends with
-   "INSTALLATION COMPLETE"; WoW speaks with "Spoken Players Kafka"; the models were not downloaded again.
+   app. Windows asks at once; the banner shows the download; then the installer's window opens, shows its seven steps and
+   opens the app at the end; WoW speaks with "Spoken Players Kafka"; the models were not downloaded again.
 2. The renamed app: Task Manager shows "Koaxia TTS"; Start menu > Koaxia TTS > Koaxia TTS opens it; the window says
    Koaxia TTS.
 3. Old names gone: no `C:\Program Files\KafkaTTS`, no "Kafka voice" Start menu folder, no `True Kafka TTS.exe`

@@ -105,7 +105,7 @@ def exported(nets, tmp_path_factory):
     out = tmp_path_factory.mktemp("sovits-onnx")
     for name in GRAPHS:
         tool.export(nets, name, {}, out)
-    tool.quantize(out)
+    tool.quantize(out, seven_bits=True)  # random weights fill eight, and would overflow on a processor without VNNI
     return out
 
 
