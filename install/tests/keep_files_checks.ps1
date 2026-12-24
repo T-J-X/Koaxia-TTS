@@ -742,6 +742,7 @@ try {
     Check "half an environment that an old kit made goes" (-not (Test-Path -LiteralPath (Join-Path $earlier 'venv')) -and -not (Test-Path -LiteralPath (Join-Path $earlier $SetAsideName))) $said
     Remove-KitTree $earlier
     # An environment that is not finished: made from the Python beside it, with nothing else in the folder, it is what a stopped install left
+    Reset-Known $new
     foreach ($rel in 'venv\Scripts\python.exe', 'python\python.exe') { Write-Stub (Join-Path $earlier $rel) 'x' }
     Write-Stub (Join-Path $earlier 'venv\pyvenv.cfg') "home = $earlier\python`r`n"
     $own = Test-KitsVenv $earlier
