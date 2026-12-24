@@ -526,7 +526,8 @@ class TwoGraphs:
 # What these operators take after their data decides the program DirectML builds (the first such input of each).
 PARAMETERS = {"ConstantOfShape": 0, "Range": 0, "CumSum": 1, "Expand": 1, "OneHot": 1, "Pad": 1, "ReduceSum": 1,
               "Reshape": 1, "Resize": 1, "Slice": 1, "Split": 1, "Squeeze": 1, "Tile": 1, "TopK": 1, "Trilu": 1,
-              "Unsqueeze": 1}
+              "Unsqueeze": 1, "Clip": 1, "Upsample": 1, "MaxUnpool": 2, "Col2Im": 1,
+              **{f"Reduce{kind}": 1 for kind in ("L1", "L2", "LogSum", "LogSumExp", "Max", "Mean", "Min", "Prod", "SumSquare")}}
 
 
 def rebuilds(model, room: int) -> list[str]:
