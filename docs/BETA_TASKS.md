@@ -8,9 +8,11 @@ the owner's answers (plan, section 4).
 
 - [x] **O1. Say go**, and answer D2 to D6. Done on 23 December, except D5 (the licence). D1 (which voice players get)
   can wait until phase 3.
-- [ ] **O2. First speed test** (B1.4): one paste, then a few minutes of play when it asks for it. Send back the report.
-- [ ] **O3. Export your trained voice** on the PC that has GPT-SoVITS: one command, about two minutes. *After B1.8, so
-  that once is enough.*
+- [ ] **O2. The starter pack** (B1.4): one paste. It asks for your GPT-SoVITS folder, your epochs and your clips, makes
+  your voice, and lets you hear it beside the public one. Then the speed test: a few minutes of play when it asks for it.
+  Send back the report.
+- [ ] **O3. Export your trained voice**: part of O2 now (your change of 24 December). Another epoch, or a newer pack, is
+  one key in the same window.
 - [ ] **O4. Second speed test** (B1.10), with the new model files and with your own voice. Then gate A: is she fast
   enough, and is it her?
 - [ ] **O5. Gate B:** put your voice folder in its place, pick it in the Models tab, and play.
@@ -42,26 +44,27 @@ window is in a kit.
 - [x] **B1.4 Test bundle.** *After: B1.3.* A zip and one line to paste: `sovits-say.exe`, ONNX Runtime 1.24.4 with
   `DirectML.dll`, ONNX Runtime 1.26 for CUDA (with the CUDA files of the kit's own PyTorch), the public voice, the
   lines, a script. It names each device, never `auto`. It runs idle, then asks for the game, then writes one report
-  without names or paths in it.
+  without names or paths in it. *Since 24 December a starter pack:* it also makes the owner's own voice from their
+  weights and clips (O3), with a Python of its own, and says the lines with both voices.
   - Done when: it runs on a clean Windows runner for the processor. Then the owner runs it (O2).
 - [x] **B1.5 The runtime that ships, in CI.** *After: B1.2.* The parity test and the speed run on ONNX Runtime 1.24.4's
   DirectML build, with the processor. CI has only used 1.32.
   - Done when: parity passes on Windows with that DLL.
-- [ ] **B1.6 Two graphs instead of one.** *After: B1.2. Does not wait for O2.* A start graph and a step graph with every
+- [x] **B1.6 Two graphs instead of one.** *After: B1.2. Does not wait for O2.* A start graph and a step graph with every
   shape fixed: cache of 512, 1024 or 2048 places, a write position, a mask; opset 17 to 20, standard operators only.
   Nothing that changes from step to step is a parameter of Slice, Range, Expand, Reshape, Tile, ConstantOfShape,
   Trilu or Unsqueeze.
   - Files: `tools/sovits_arch.py`, `tools/export_sovits_onnx.py`, its test.
   - Done when: `--verify` gives the same greedy tokens as PyTorch on the six lines, and refuses a step graph with a free
     shape or with a changing value in one of those places.
-- [ ] **B1.7 The engine's loop for it.** *After: B1.6.* Two sets of cache buffers on the device, bound once and swapped.
+- [x] **B1.7 The engine's loop for it.** *After: B1.6.* Two sets of cache buffers on the device, bound once and swapped.
   A longer line takes a longer cache or is split. Old exports still work.
   - Files: `app/sovits/src/{gpt,config}.rs`, `app/sovits/tests/parity.rs`.
   - Done when: parity passes with both layouts on Linux and Windows, and the time for a token is reported for both.
-- [ ] **B1.8 Half precision.** *After: B1.6.* `--fp16`, logits in full precision, a drift check like the int8 one; the
+- [x] **B1.8 Half precision.** *After: B1.6.* `--fp16`, logits in full precision, a drift check like the int8 one; the
   engine takes the cache's type from the graph.
   - Done when: the drift is inside a written limit, and the engine loads it. The owner's second test proves the sound.
-- [ ] **B1.9 Ready for live use.** *After: B1.2.* Stop at any token, a length limit from the text, a warm-up line, a
+- [x] **B1.9 Ready for live use.** *After: B1.2.* Stop at any token, a length limit from the text, a warm-up line, a
   seed that changes without a reload, and errors that tell "nothing to say", "stopped" and "card lost" apart.
   `onnx_status` accepts a folder with only the int8 model.
   - Done when: a test stops a line within one token and the next line starts at once; parity is unchanged.
@@ -69,6 +72,8 @@ window is in a kit.
   accept or go on; keep the reasons and the name of the chosen card. int8 on the processor, fp16 on a card. Then the
   second bundle for the owner (O4). It can also speak with a voice folder the owner names: its takes stay on that
   PC, and the report says only "own voice".
+  - If a card is slow at lines of a new length: the decoder is still built again for each (`docs/R6_SOVITS_ONNX.md`),
+    and needs a few fixed lengths as the GPT has.
   - Done when: a device that loads and then fails ends on the processor with its reason, and `docs/R6_SOVITS_ONNX.md`
     has the owner's numbers for idle, limited and unlimited game.
 

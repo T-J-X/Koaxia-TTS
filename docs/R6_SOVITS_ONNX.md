@@ -37,7 +37,7 @@ GPL code.
 | Piece | Where | What it does |
 | :-- | :-- | :-- |
 | Networks | `tools/sovits_arch.py` | The GPT, the SoVITS decoder and the reference encoders in plain PyTorch, written for this repository. They load a checkpoint only if every tensor fits: none missing, none left over |
-| Export | `tools/export_sovits_onnx.py` | The weights to ONNX, the clips to `voice.json`, the English data files; `--int8`, `--verify`, `--fixtures`, `--reference`. It reads GPT-SoVITS's data files and runs none of its code |
+| Export | `tools/export_sovits_onnx.py` | The weights to ONNX, the clips to `voice.json`, the English data files; `--int8`, `--two-graphs`, `--fp16`, `--verify`, `--fixtures`, `--reference`. It reads GPT-SoVITS's data files and runs none of its code |
 | Engine | `app/sovits` (crate `kafka_sovits`) | Text to phonemes, the GPT's loop, the decoder; ONNX Runtime is loaded by R4's loader (`app/lux`), not a second one |
 | CLI | `sovits-say` | Lines to WAV files, with first audio, real-time factor, each stage's time, loudness and pauses |
 | Checks | `tools/tests/test_export_sovits_onnx.py`, `app/sovits/tests/parity.rs`, `app/sovits/tests/packages.rs`, `.github/workflows/sovits.yml` | Export against PyTorch, Rust against PyTorch, the front end against the Python packages it replaces; the numbers on Linux and Windows |
@@ -56,6 +56,50 @@ GPL code.
 What the reference clips come to is worked out once, by the export, and kept in `voice.json` (22 KB): the first clip's
 tokens and transcript, and the voice embedding averaged over all the clips. So the HuBERT and speaker models (another
 660 MB) are never needed to speak. `--voice-graphs` exports them too, for an app that takes a new clip by itself.
+
+### The GPT for graphics cards: two graphs of fixed shapes
+
+DirectML builds a graph again whenever a shape changes, or a value it reads in the processor's memory. `t2s.onnx` has a
+cache that is longer at every token, so that is every token. `--two-graphs` writes the same GPT a second way, and the
+engine takes it on a card when the folder has it (the processor keeps `t2s.onnx`, which is faster there):
+
+- `t2s_start.onnx` reads the clip and the line once and fills caches of 1024 or 2048 places. On DirectML the
+  phonemes are filled up to a multiple of 128, and at least to what an ordinary line comes to, so most lines find a
+  start graph that is built already.
+- `t2s_step.onnx` makes one token. Its shapes never change; where the token goes is a number that only ScatterElements
+  reads, and which places count is a mask. The engine keeps two sets of caches on the device and swaps them.
+- `--verify` says the six lines with both graphs and compares every token with PyTorch (888 tokens, none differs). It
+  also reads the step graph itself and refuses one with a free shape, or with a changing value where a shape is made
+  (Slice, Range, Expand, Reshape and the like).
+
+The cache of 1024 places is made ready at load, and every line that fits takes it, a short one too: a cache of its own
+would cost it a second copy of the model and, on DirectML, a start graph built again. A line whose clip, phonemes and
+longest answer do not fit takes the longer cache by itself; only one that really fills 2048 places is refused, with "too
+long to say in one go". Old exports work as before.
+
+**Still built again:** the decoder, whose shapes follow the line's length. Every line of a new length may wait for
+DirectML there. How long that is, only a card can show (the speed test says lines of six lengths). If it is much, the
+decoder needs a few fixed lengths too.
+
+**Half precision** (`--fp16`) writes those two and the decoder again at half the size, for cards. The caches are half
+precision too, the logits stay full. Held to PyTorch at full precision on the public weights, on a processor: the GPT's
+numbers are 0.1 % off (the limit is 1 %) and it would pick another token at 1.7 % of the steps (limit 10 %); the
+decoder's error is 2 % of the audio's loudness (limit 5 %). `sovits-say --fp16` speaks with them.
+
+### Which device speaks
+
+`kafka_sovits::pick` tries the devices in order, half precision before full on a card, int8 before full on the processor.
+Each loads the model and says "Keep your voice down."; a card then says an ordinary line of another length, and that one
+is timed, because DirectML builds its programs the first time and the decoder's for a new length. A card is refused when
+it cannot load, gives values that are not numbers, does not end the line or gives silence, has not said a line in 20 s,
+or needs more than a second of work for a second of speech. One that is lost or too slow is not tried again in full
+precision. When a card needs more than 0.4 s for a second of speech, the processor says the line too, and the faster one
+speaks. The processor comes last and is only refused when it fails. Every refusal keeps its reason (`sovits-say --pick`
+prints them). A driver that never answers cannot be left from inside: whoever calls `pick` ends the process then.
+
+For whoever drives the engine: `Error::NothingToSay`, `Error::Stopped` and `Error::CardLost` are told apart. A `Stop` ends a
+line within one token, and the engine is ready for the next at once. After `CardLost` nothing loaded on the card works
+again: drop the engine, then load once more. `warm_up` says a line nobody hears; `set_seed` needs no reload.
 
 ## Does it say the same as GPT-SoVITS
 
@@ -143,7 +187,10 @@ depending on what else its host was doing; int8 on two threads, 0.46 in a quiet 
 - **CPUs without VNNI** (the int8 instructions Ryzen 5000 and most Intel desktops before the 12th generation lack) still
   gain: on the Windows runner the int8 GPT took 8.6 ms a token against 17.1.
 - **There is room left.** In a profile of the int8 GPT only about 28 % of a step was the matrix products; the rest was
-  joining caches and small operations. A graph with fixed caches is the next thing to try if the CPU matters.
+  joining caches and small operations.
+- **Caches of a fixed length do not help a processor.** In this session's container, one line, two rounds: 8.5 and 9.0 ms a
+  token with the cache that grows, 10.6 and 10.7 with the two graphs; with int8 5.1 and 5.2 against 7.2 and 5.9. So the
+  export makes no int8 version of them.
 - Encoding a new clip in Rust (only with `--voice-graphs`) took 2.8 s and 1.0 GB at its peak.
 
 GPT-SoVITS's own Python on this container, five of the lines, greedy, and Rust saying the same lines within the same ten
@@ -173,32 +220,57 @@ Runners differ, so this says nothing about 1.24.4 against 1.32.
 (`--provider directml-software`) and gets the processor's greedy tokens, all of them. So the graphs work there. Its speed
 means nothing for a card.
 
-## The speed test for the owner
+## The starter pack for the owner
 
-One download, one line to paste, one report: how fast each way to run the voice is on that PC, first with nothing else
-running, then twice beside the game.
+One download, one line to paste: it puts the owner's own trained voice into the form Koaxia TTS will speak with, says the
+same lines with it and with the public voice, and measures how fast each way to run it is on that PC.
 
-1. The `sovits` workflow packs it (`tools/sovits_bundle.py`): the artifact `koaxia-speed-test`, about 600 MB, on the
-   page of a run under the repository's Actions tab. GitHub gives artifacts only to people who are signed in, and keeps
-   this one for 30 days. It holds `sovits-say.exe`, both ONNX Runtime builds, the public voice and the script.
-2. When it is in Downloads, paste the line of `tools/sovits_speed_test_paste.txt` into PowerShell. It unpacks the
-   download beside itself and starts the test: 6 minutes alone, then twice 5 while the game runs.
-3. The report is on the clipboard at the end, and in `report.txt` in that folder. It names the card, its driver and the
-   Windows version, and nothing else about the PC.
+1. The `sovits` workflow packs it (`tools/sovits_bundle.py`): the artifact `koaxia-starter-pack`, on the page of a run
+   under the repository's Actions tab. GitHub gives artifacts only to people who are signed in, and keeps this one for 30
+   days. It holds `sovits-say.exe`, both ONNX Runtime builds, the public voice, the export with a Python of its own, and
+   the scripts.
+2. When it is in Downloads, paste the line of `tools/sovits_pack_paste.txt` into PowerShell. It unpacks the download
+   beside itself and starts `tools/sovits_pack.ps1`.
+3. **Own voice.** It asks for the GPT-SoVITS folder and lists the epochs in `GPT_weights_v2Pro` and
+   `SoVITS_weights_v2Pro`, or for the two files themselves if they are elsewhere or renamed; then for the main clip, its
+   words, and more clips. The export makes the voice, checked with `--verify`, in "Koaxia voices" in the user's folder,
+   some 1.6 GB, one folder for each choice of epochs and clips. A voice that works is never written over. If the int8 or
+   the half precision model is over its limit, the voice is made again without it.
+4. **Listen.** Both voices say the six lines on the processor, into "Koaxia voices\Listen".
+5. **Measure** (`tools/sovits_speed_test.ps1`): about 9 minutes alone, then twice 5 while the game runs, with the own
+   voice. The report is on the clipboard at the end, and in "Koaxia voices\Measured". It names the card, its
+   driver and the Windows version, and nothing else about the PC; of the voices it says "public voice" and "own voice".
+   What was said for it is beside it. When Koaxia TTS came on while it measured, the report says so.
 
-CUDA needs NVIDIA's libraries, which the bundle does not hold: it takes those of the installed kit's PyTorch, and says
-so when there are none. The folder and the download are all it leaves. A second paste makes a second folder.
+The same line pasted again comes back to a menu: another epoch, other clips, the same voice again, or the measurement.
+The choices are in "Koaxia voices", so a newer pack makes the same voice again with one key, beside the old one.
 
-The workflow runs that same line on a second Windows machine and checks the report. No runner has a graphics card, so
-the two card rows are only seen there to fail with a reason. How the card is picked, what CUDA does and how fast either
+`--verify` says its line after the kit's clip, whatever clip the voice is made of (`--verify-with`): the weights are what
+it is to judge. The logits are compared along PyTorch's own line, so that two tokens as good as equal do not send one of
+them another way and refuse a good voice. With the words of the kit's clip and the tokens of another, the GPT rambled, and good weights came out
+at up to 0.086 for int8, over the limit of 0.05. Now they are at 0.031 with the kit's clip and with another.
+
+Every program and library in the pack is checked for the libraries it asks for: each has to be in the pack or belong to
+Windows. A build machine has Microsoft's C++ runtime and would never miss it; a player's PC may.
+
+**GPT-SoVITS's own Python is not used.** The pack brings the versions CI exports with, so it makes no difference whether
+GPT-SoVITS is the Windows package or a conda install, and nothing in its folder is run or changed: two weight files are
+read. The public files the export needs (HuBERT, the speaker model, the dictionaries) are in the pack too.
+
+CUDA needs NVIDIA's libraries, which the pack does not hold: it takes those of the installed kit's PyTorch, and says so
+when there are none. The pack leaves its folder, the download and "Koaxia voices".
+
+The workflow runs that same line on a second Windows machine, with the public weights under other names in the place of
+the owner's, and checks the voice, the report and that the GPT-SoVITS folder is as it was. No runner has a graphics card,
+so the card rows are only seen there to fail with a reason. How the card is picked, what CUDA does and how fast either
 is, only the owner's PC can show.
 
 ## Not measured
 
 - **On a graphics card**: speed, memory, and what DirectML's building its program again for every token costs (the cache
   grows). The caches are bound on the device, so they should not cross main memory; that is untested.
-- **The owner's trained weights**: the export takes them (below); only they have them. Its test loads a checkpoint
-  saved the way GPT-SoVITS saves trained ones.
+- **The owner's trained weights**: the export takes them (the starter pack, or by hand as below); only they have them.
+  Its test loads a checkpoint saved the way GPT-SoVITS saves trained ones.
 - **With the game running.** It was not, for any number here.
 - **v2 Pro Plus.**
 
@@ -230,7 +302,7 @@ that Python):
 python -I tools\export_sovits_onnx.py --gpt-sovits <GPT-SoVITS> --out <a folder outside this repository> ^
     --gpt <GPT-SoVITS>\GPT_weights_v2Pro\<yours>.ckpt --sovits <GPT-SoVITS>\SoVITS_weights_v2Pro\<yours>.pth ^
     --ref-wav <main clip, 3 to 10 s> --ref-text <its exact words, a text file> --aux-wav <clip> --aux-wav <clip> ^
-    --int8 --verify
+    --int8 --two-graphs --fp16 --verify
 ```
 
 The export runs for about two minutes. It is for v2 Pro weights; v2 Pro Plus differs only in sizes the checkpoint gives
