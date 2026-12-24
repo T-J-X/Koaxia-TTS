@@ -310,6 +310,9 @@ function Save-Report {
     [void]$text.Add("Windows: $($version.Major).$($version.Minor).$($version.Build)")
     [void]$text.Add("Card: $(if ($first) { "$($first.card), driver $($first.driver), $($first.card_memory_mb) MB" } else { 'none was used' })")
     foreach ($note in $notes) { [void]$text.Add("Note: $note") }
+    if ($Own -and (Test-Path -LiteralPath (Join-Path $Own 'left-out.txt'))) {
+        foreach ($line in @(Get-Content -LiteralPath (Join-Path $Own 'left-out.txt') | Where-Object { $_ })) { [void]$text.Add("Own voice, a smaller version left out: $line") }
+    }
     [void]$text.Add('')
     [void]$text.Add('First sound: ordinary sentences, the middle, 95 of 100 and the slowest, then the long line. Work: seconds for a second of speech (lower is better).')
     foreach ($r in $runs) {
