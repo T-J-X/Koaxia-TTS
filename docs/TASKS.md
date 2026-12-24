@@ -89,6 +89,9 @@ the commit's id.
 - **Candidate fix in the tree:** the refusal for an unusual rate says "save it at 32000, 44100 or 48000". Reword it
   so that nobody raises the rate of a clip that already has a common one, and say in the starter pack's words that
   the original recording is the best clip.
+- **Rust only.** Scripts that measure a clip are for finding the cause and stay in scratch. If a check turns out to
+  be worth having for every voice (a clip whose rate was raised, a clip that clips), it is written in Rust in
+  `app/sovits`, where `Clip::prepare` already reads the clip, and it says what it found in words a player can act on.
 - **Done when:** the cause is named with its number and its picture, the fix is in, and the owner has heard the
   line before and after and says it is her.
 - **Who can finish it:** the clips, the numbers and the pictures: a cloud session, if the owner gives it the files.

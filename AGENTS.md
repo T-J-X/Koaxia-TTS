@@ -53,6 +53,14 @@ code now, not the look to copy.
 
 ## Rules (the owner's; no exceptions)
 
+- **The end product is Rust only** (owner, 2026-12-24: "The end product is rust only don't forget that ever"). What a
+  player installs and runs is `Koaxia TTS.exe` and the voice bridge: no Python, and nothing that needs one. Beta 0.1.0
+  is that kit (`docs/BETA_PLAN.md`). So anything a player's PC would run is written in Rust: a feature, a fix, a check
+  on a clip, a tool. Python is for the build side alone (exporting a voice, building a kit, the tests, measuring), and
+  a script used to find something out stays in scratch. Never add a Python file that a kit would need, and never make
+  the Rust code wait on one. What the decisions log already keeps outside Rust stays as decided there: the page in
+  WebView2, the one line players paste (`get-kafka.ps1`) with the small `install.ps1` that older updaters ask for, and
+  the phoneme helper, which is GPL code in a program of its own.
 - Commit as `TJX <TJX@Ngage.com>`:
   `git -c user.name=TJX -c user.email=TJX@Ngage.com commit ...`. No `Co-Authored-By` or any other trailer.
   On the owner's own PC commits are GPG-signed as `TJX` with the account's GitHub noreply address. `tools/hygiene.py`

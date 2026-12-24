@@ -13,6 +13,7 @@ one below is held by something in the tree.
 
 | Habit | What it means here | Held by |
 | :-- | :-- | :-- |
+| The product is Rust only | Whatever runs on a player's PC is Rust. Python builds, exports, tests and measures, and never ships. A script that found something out stays in scratch; what it taught goes into Rust | `AGENTS.md`, the first rule (owner, 24 December); `docs/BETA_PLAN.md`, section 1 |
 | Read before you write | A ported behaviour names the `.ps1` or Python it mirrors. A new idea is checked against the decisions log first | `docs/skills/kafka-rust-review/SKILL.md`, "Correctness" |
 | Measure, then change | A speed claim has a number from before and after, same machine, same lines. A number is measured, read in the code, or an estimate, and says which | `docs/RUST_PLAN.md` (its three tags), `docs/skills/kafka-hot-path/SKILL.md` |
 | Heard, not assumed | A voice change is done when the owner has heard it. A session that cannot listen says "not heard" | `docs/skills/kafka-voice-listen/SKILL.md` |
@@ -46,8 +47,9 @@ Koaxia TTS.exe --install / --update    the installer, with its own window (--set
   The bridge gives up at 6 s. Every speed number is read against these two.
 - **Three settings** under `SOFTWARE\KafkaTTS` (HKCU first, then HKLM) choose what runs: `ServerEngine` (`rust` or
   `python`), `Transport` (`pipe` or `http`), `InstallerEngine` (`ps` or `rust`).
-- **Python is still there** in the Alphas: the old server, the model worker for Qwen3-TTS and LuxTTS, the backup voice.
-  Beta 0.1.0 is the kit without it (`docs/BETA_PLAN.md`).
+- **The end product is Rust only** (owner, 24 December). Python is still in the Alphas: the old server, the model
+  worker for Qwen3-TTS and LuxTTS, the backup voice. Beta 0.1.0 is the kit without it (`docs/BETA_PLAN.md`), and
+  nothing new may lean on it. Python stays on the build side: exporting a voice, building a kit, the tests.
 - **GPL code stays apart.** Piper and espeak-ng run in their own process. Nothing of theirs is linked into the exe.
 - **The server's HTTP API and the guard do not change.** The page never calls the server; every call goes through a
   Tauri command and `core::server_api`.

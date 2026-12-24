@@ -454,6 +454,11 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
     log. Task T2.
   - The ring of shared memory is not finished before a number says that the transport costs time: `docs/RUST_PLAN.md`,
     section 3, stands until then. Task T3.
+  - **Rust only.** Owner, the same day: "The end product is rust only don't forget that ever". It is the first rule in
+    `AGENTS.md` now. It does not change what Beta 0.1.0 is; it says that nothing built on the way there may add to what
+    needs Python on a player's PC, and that a check or a tool for players is written in Rust. Python stays where the
+    plan has it, on the build side. What earlier entries keep outside Rust stays: the page in WebView2 (14 December),
+    `get-kafka.ps1` (14 December) and the phoneme helper (D4).
 
 ## Rulings between clusters
 
