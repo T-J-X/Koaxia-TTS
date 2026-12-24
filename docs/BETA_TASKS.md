@@ -72,6 +72,8 @@ window is in a kit.
   accept or go on; keep the reasons and the name of the chosen card. int8 on the processor, fp16 on a card. Then the
   second bundle for the owner (O4). It can also speak with a voice folder the owner names: its takes stay on that
   PC, and the report says only "own voice".
+  - If a card is slow at lines of a new length: the decoder is still built again for each (`docs/R6_SOVITS_ONNX.md`),
+    and needs a few fixed lengths as the GPT has.
   - Done when: a device that loads and then fails ends on the processor with its reason, and `docs/R6_SOVITS_ONNX.md`
     has the owner's numbers for idle, limited and unlimited game.
 
