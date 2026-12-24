@@ -6,7 +6,8 @@
 - **Beta.** Beta 0.X.Y is tagged `kit-v0.(X times 100).Y`, and the UI shows it as **Beta 0.X.Y**: `kit-v0.100.0` is
   Beta 0.1.0, `kit-v0.100.1` is Beta 0.1.1, `kit-v0.200.0` is Beta 0.2.0. The updater compares numbers, and `kit-v1`
   already is 0.1.0, so a kit tagged 0.1.0 would never be offered to anyone; this way a Beta sorts above every Alpha.
-  An Alpha never gets a MINOR of 100 or more. Apps up to 0.13.7 call it "Alpha 0.100.0" in their update card.
+  An Alpha never gets a MINOR of 100 or more. Where a version is typed
+  (`KAFKA_KIT_VERSION`, the release workflow) it is the tag's number: 0.100.0, not 0.1.0. Apps up to 0.13.7 call it "Alpha 0.100.0" in their update card.
 - The first release that is neither will be `1.0.0`, and it shows as plain `1.0.0`.
 - **Version: `0.MINOR.PATCH`.**
   - Bump **MINOR** for features. That means anything a player can see or use that was not there before:
@@ -78,8 +79,7 @@ The rule:
   - already has `kit.json` attached (the last file a build uploads),
   - and is newer than the installed version (`select_kit_update` in `version.rs`, `Select-KitUpdate` in `common.ps1`).
 - While the major version is 0, publish **only on the alpha channel**. A 0.x release published as
-  `stable` would reach stable users as a "Latest" release but still show as "Alpha 0.x.y" everywhere. A Beta is a
-  pre-release on the alpha channel too.
+  `stable` would reach stable users as a "Latest" release but still show as an Alpha or a Beta everywhere.
   `stable` waits for 1.0.0.
 
 ## Release flow
