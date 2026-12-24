@@ -65,6 +65,10 @@ pub fn load(options: &Options) -> Result<Box<dyn Voice>, String> {
         eprintln!("GPT-SoVITS: the padded decoder failed ({e}), so it is left as it was");
         picked.engine.faster.padded_decoder = false;
     }
+    if picked.engine.faster != Faster::default() {
+        // Beside the line below in the worker's console log: whoever tries it sees that the switch was read.
+        eprintln!("GPT-SoVITS: SpeedTrial is on, {:?}", picked.engine.faster);
+    }
     let refused: Vec<String> = picked
         .refused
         .iter()
@@ -103,10 +107,13 @@ pub fn load(options: &Options) -> Result<Box<dyn Voice>, String> {
 }
 
 /// What the player's `SpeedTrial` says (`kafka_app_core::launch::speed_trial`). Nothing, where there is no registry.
+#[cfg(windows)]
 fn speed_trial() -> SpeedTrial {
-    #[cfg(windows)]
-    return kafka_app_core::win::settings::speed_trial();
-    #[cfg(not(windows))]
+    kafka_app_core::win::settings::speed_trial()
+}
+
+#[cfg(not(windows))]
+fn speed_trial() -> SpeedTrial {
     SpeedTrial::default()
 }
 
@@ -118,6 +125,16 @@ fn faster(trial: SpeedTrial, device: Device) -> Faster {
         padded_decoder: trial.padding && matches!(device, Device::DirectMl | Device::DirectMlSoftware),
         chunks: (trial.chunks && device != Device::Cpu).then_some(FIRST_CHUNK),
     }
+}
+
+/// A voice's identity with the trial it speaks with. A line said with a trial on is another take: it is never played
+/// for the same line without it, nor the other way round. Without one the identity is what it was before there were
+/// trials, so nobody's saved lines are made anew.
+fn with_trial(identity: String, faster: Faster) -> String {
+    if faster == Faster::default() {
+        return identity;
+    }
+    format!("{identity} {faster:?}")
 }
 
 /// ONNX Runtime from the install folder, by its full path only: never one that PATH or a variable names.
@@ -183,12 +200,7 @@ impl Voice for Sovits {
             "sovits {SOUND} {:?} {:?} {:?} {}",
             self.way, self.seed, self.engine.settings, self.content
         );
-        // A line said with a trial on is another take: it is never played for the same line without it, nor the
-        // other way round. Without one the identity is what it was, so nobody's saved lines are made anew.
-        match self.engine.faster {
-            faster if faster == Faster::default() => identity,
-            faster => format!("{identity} {faster:?}"),
-        }
+        with_trial(identity, self.engine.faster)
     }
 
     fn tune(&mut self, tuning: Tuning) {
@@ -271,8 +283,8 @@ mod tests {
         let nothing = Faster::default();
         for device in [Device::DirectMl, Device::DirectMlSoftware, Device::Cuda, Device::Cpu] {
             assert_eq!(faster(SpeedTrial::default(), device), nothing, "{device:?}");
-            assert_eq!(faster(trial(true, true), Device::Cpu), nothing);
         }
+        assert_eq!(faster(trial(true, true), Device::Cpu), nothing);
         let both = faster(trial(true, true), Device::DirectMl);
         assert_eq!((both.padded_decoder, both.chunks), (true, Some(FIRST_CHUNK)));
         assert_eq!(faster(trial(true, false), Device::DirectMlSoftware).chunks, None);
@@ -283,6 +295,22 @@ mod tests {
         );
         #[cfg(not(windows))]
         assert_eq!(speed_trial(), SpeedTrial::default());
+    }
+
+    #[test]
+    fn lines_said_before_are_kept_unless_a_trial_is_on() {
+        let before = "sovits 1 Way { .. } Some(1234) Settings { .. } 0123abcd".to_string();
+        assert_eq!(with_trial(before.clone(), Faster::default()), before);
+        let padded = Faster {
+            padded_decoder: true,
+            chunks: None,
+        };
+        let pieces = Faster {
+            padded_decoder: false,
+            chunks: Some(FIRST_CHUNK),
+        };
+        let (a, b) = (with_trial(before.clone(), padded), with_trial(before.clone(), pieces));
+        assert!(a != before && b != before && a != b && a.starts_with(&before));
     }
 
     #[test]

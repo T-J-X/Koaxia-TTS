@@ -837,6 +837,48 @@ mod tests {
         assert!(same.iter().all(|&s| (s - 0.25).abs() < 1e-6));
     }
 
+    /// On the real weights (`KAFKA_SOVITS_MODEL` and `ORT_DYLIB_PATH`, as `tests/parity.rs`; without them it passes
+    /// without a look): the step graph's start keeps the clip's tokens bound from line to line, and binds them again
+    /// when they are others, also others of the same length.
+    #[test]
+    fn other_tokens_of_a_clip_are_not_taken_for_the_ones_bound_before() {
+        let Some(model) = std::env::var_os("KAFKA_SOVITS_MODEL").map(std::path::PathBuf::from) else {
+            eprintln!("KAFKA_SOVITS_MODEL is not set: skipped");
+            return;
+        };
+        if !model.join("t2s_step.onnx").is_file() {
+            return;
+        }
+        let opts = EngineOptions {
+            provider: crate::Provider::Cpu,
+            fixed_cache: Some(true),
+            ..EngineOptions::default()
+        };
+        let greedy = Sampling {
+            top_k: 1,
+            top_p: 1.0,
+            temperature: 1.0,
+            ..Settings::default().sampling
+        };
+        let say = |engine: &mut SovitsEngine, prompt: &[i64]| {
+            let ids = engine.front.phones("Keep your voice down.").ids;
+            let phones = [&engine.transcript_ids[..], &ids[..]].concat();
+            let limit = token_limit(ids.len());
+            let made = engine.gpt.generate(&phones, prompt, limit, &greedy, 1, &Stop::new());
+            made.unwrap().tokens
+        };
+        let mut engine = SovitsEngine::load(&model, &opts).unwrap();
+        let prompt = engine.voice.prompt.clone();
+        let other: Vec<i64> = prompt.iter().rev().copied().collect();
+        assert!(engine.fixed_cache() && other != prompt);
+        let first = say(&mut engine, &prompt);
+        let second = say(&mut engine, &other);
+        let want = say(&mut SovitsEngine::load(&model, &opts).unwrap(), &other);
+        assert!(second == want, "the line was said after the tokens of the clip before");
+        assert_ne!(first, second);
+        assert_eq!(say(&mut engine, &prompt), first);
+    }
+
     #[test]
     fn a_missing_folder_is_a_clear_error() {
         let e = SovitsEngine::load(Path::new("/nonexistent"), &EngineOptions::default());
