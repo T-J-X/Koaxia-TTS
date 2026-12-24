@@ -59,14 +59,14 @@ fn checkout_around(path: &Path) -> Option<PathBuf> {
 }
 
 /// Refuses to put a voice where git or a kit could pick it up: they know a voice by the name `voice.json`.
-fn keep_private(save_voice: Option<&Path>, out: Option<&Path>) -> Result<(), String> {
+fn keep_private(save_voice: Option<&Path>, out: Option<&Path>, json: Option<&Path>) -> Result<(), String> {
     if save_voice.is_some_and(|p| p.file_name() != Some("voice.json".as_ref())) {
         return Err("--save-voice writes a voice.json: end the path with that name".into());
     }
-    for path in [save_voice, out].into_iter().flatten() {
+    for path in [save_voice, out, json].into_iter().flatten() {
         if let Some(checkout) = checkout_around(path) {
             return Err(format!(
-                "{} is inside {}, a checkout of a public repository: a trained voice is private, so choose a folder \
+                "{} is inside {}, a checkout of a public repository: a voice and its takes are private, so choose a folder \
                  outside it",
                 path.display(),
                 checkout.display()
@@ -127,7 +127,7 @@ fn parse() -> Result<Args, String> {
         return Err("--ref needs --ref-text (a file with the clip's exact words), and not --voice".into());
     }
     a.clips.extend(aux);
-    keep_private(a.save_voice.as_deref(), a.out.as_deref())?;
+    keep_private(a.save_voice.as_deref(), a.out.as_deref(), a.json.as_deref())?;
     Ok(a)
 }
 
@@ -344,12 +344,13 @@ mod tests {
         std::fs::write(dir.join("clone/tools/make_kit.sh"), b"").unwrap();
         let refused = |voice: Option<&str>, out: Option<&str>| {
             let at = |p: &str| dir.join(p);
-            keep_private(voice.map(at).as_deref(), out.map(at).as_deref()).is_err()
+            keep_private(voice.map(at).as_deref(), out.map(at).as_deref(), None).is_err()
         };
         assert!(refused(Some("clone/server/engines/mine/voice.json"), None));
         assert!(refused(None, Some("clone/outputs/mine")));
         assert!(refused(Some("my_voice.json"), None));
         assert!(!refused(Some("mine/voice.json"), Some("takes")));
+        assert!(keep_private(None, None, Some(&dir.join("clone/report.json"))).is_err());
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(dir.join("clone"), dir.join("link")).unwrap();

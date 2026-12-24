@@ -90,7 +90,9 @@ The front end against what the Python packages gave (`app/sovits/tests/packages.
 words, split (wordsegment) and read (g2p_en). For words with two readings GPT-SoVITS asks nltk's tagger, which is not
 here; a rule reads the words around them. On 151 lines a player might write, the rule reads 3 wrong and the tagger 20
 ("Please read the rules", "Close the door", "I used my trinket"). The rule was tuned on those lines, so expect more
-misses on others.
+misses on others: a review's 15 new lines were all wrong at first ("Everyone use your potions"), and led to the rule
+that a verb is also what has an object after it. Words with one entry in the dictionary have one reading: "live" rhymes
+with "five" and "lead" is "led" everywhere.
 
 ## Does it sound right
 
