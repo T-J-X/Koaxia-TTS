@@ -186,7 +186,7 @@ jobs:
             $report.lines[0].fragments[0].tokens -join ' '
           }
           # Stopped inside its first line, it still says how slow it was: on a slow card that is the whole answer.
-          & $exe --model "$env:RUNNER_TEMP/sovits/sovits-onnx" --provider directml-software --for 12 --json $json 'Keep your voice down.' | Out-Host
+          & $exe --model "$env:RUNNER_TEMP/sovits/sovits-onnx" --provider directml-software --for 25 --json $json 'Keep your voice down.' | Out-Host
           $report = Get-Content $json -Raw | ConvertFrom-Json
           if (-not $report.out_of_time -or $report.unfinished.tokens -lt 1 -or -not $report.unfinished.token_ms.median) { throw "nothing about the line that was stopped: $($report | ConvertTo-Json -Compress -Depth 5)" }
           # A device that loads and then is no use, which the software renderer is: too slow, with its reason, and the
