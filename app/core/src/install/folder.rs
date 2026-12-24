@@ -98,9 +98,10 @@ pub fn resolve_install_dir(requested: Option<&str>, registered: Option<&str>, pr
 }
 
 /// `Get-EarlierKitFolders`: earlier kits' folders an install into `target` takes over: the registered one and the folder around
-/// it (the installer's window of 0.13.4 and 0.13.5 made a second install in there), the old default under Program Files, and
-/// those a move left something in (`moved_from`, HKLM `MovedFrom`). Not `target` itself, and never a drive's root. One may be
-/// inside the other: a player may choose a folder inside the one the kit is in now.
+/// it (the installer's window of 0.13.4 and 0.13.5 made a second install in there), those a move left something in (`moved_from`,
+/// HKLM `MovedFrom`), and the old default under Program Files. Not `target` itself, and never a drive's root. One may be inside
+/// the other: a player may choose a folder inside the one the kit is in now. They move in this order, the newest first: what it
+/// brings stays, and the same by another one is named.
 pub fn earlier_folders(
     target: &str,
     registered: Option<&str>,
@@ -113,8 +114,8 @@ pub fn earlier_folders(
     for f in registered
         .into_iter()
         .chain(around.as_deref())
-        .chain([legacy_default.as_str()])
         .chain(moved_from.iter().map(String::as_str))
+        .chain([legacy_default.as_str()])
         .map(str::trim)
         .filter(|f| !f.is_empty() && !is_drive_root(f))
     {
@@ -180,7 +181,10 @@ pub struct FolderFacts {
     pub admin_owned: bool,
     /// The kit's own files are in it (`Test-KitFolder`: `kafka_sapi.dll`, `kit-version.txt` or `server\kafka_server.py`).
     pub kit_marks: bool,
-    /// Without the kit's files in it: the names in it that are not what an install keeps ([`ours::not_kept`]).
+    /// The kit has left it, but for a file that was in use and what marks it: no install any more.
+    pub left: bool,
+    /// Without the kit in it: the names in it that are not what an install keeps ([`ours::not_kept`]). When the kit has left it,
+    /// those that no kit put there.
     pub not_kept: Vec<String>,
     /// It is in a folder of another install ([`inside_an_install`]).
     pub inside_install: Option<String>,
@@ -205,8 +209,8 @@ pub fn registered_here(registered: Option<&str>, disk_there: impl Fn(&str) -> bo
 
 /// `Get-InstallFolderProblem`: why the installer must not install into `full` ('' when it may), from its facts.
 ///
-/// In Program Files too, a folder that is there without the kit in it is refused when it holds somebody else's things: the
-/// kit would write over them. Not one by the kit's own name, or one with only what an install keeps.
+/// In Program Files too, a folder that is there without the kit in it, or that the kit has left, is refused when it holds somebody
+/// else's things: the kit would write over them. Not one by the kit's own name, or one with only what an install keeps.
 ///
 /// The folder an earlier kit registered, and the usual one, are taken where they are, as install.ps1 takes them: with a
 /// folder above that the player could rename (also `C:\Program Files` itself, once they made it theirs), or made by the
@@ -231,7 +235,8 @@ pub fn install_folder_problem(full: &str, f: &FolderFacts) -> Option<String> {
             "is inside {outer}, where Koaxia TTS is installed: choose that folder, or one outside it"
         ));
     }
-    if f.exists && !f.kit_marks && !f.registered && !kits_name(&full) && !f.not_kept.is_empty() {
+    let kit = (f.kit_marks && !f.left) || f.registered || kits_name(&full);
+    if f.exists && !kit && !f.not_kept.is_empty() {
         return Some(format!(
             r"has other things in it ({}): choose a new or empty folder (for example {full}\{INSTALL_DIR_NAME})",
             ours::join_names(&f.not_kept, 3)
@@ -423,9 +428,15 @@ pub fn same_file(one: &Path, other: &Path) -> bool {
 /// that may lead back into `old`. A folder that cannot be read counts as lost.
 pub fn lost_with(old: &Path, new: &Path, is_link: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
     let direct = |path: &Path| !path.ancestors().any(|p| !p.as_os_str().is_empty() && is_link(p));
-    // (of a link, only another one to the same place is a copy: what it points at stays, but nothing else leads there)
+    // (of a link, only another one to the same place is a copy, or that place itself: what it points at stays, but it may be all
+    // that leads there)
+    let leads = |path: &Path| std::fs::read_link(path).ok();
+    let place = |path: &Path| std::fs::canonicalize(path).ok();
     let same = |path: &Path, there: &Path| match is_link(path) {
-        true => std::fs::read_link(path).is_ok_and(|to| std::fs::read_link(there).is_ok_and(|other| other == to)),
+        true => {
+            leads(path).is_some_and(|to| leads(there) == Some(to))
+                || place(path).is_some_and(|to| place(there) == Some(to))
+        }
         false => direct(there) && same_file(path, there),
     };
     if is_link(old) || !old.is_dir() {
@@ -620,9 +631,10 @@ mod tests {
             earlier_folders(to, Some(r"D:\K"), &moved, PF),
             vec![
                 r"D:\K".to_string(),
-                r"C:\Program Files\KafkaTTS".into(),
-                r"E:\Old".into()
-            ]
+                r"E:\Old".into(),
+                r"C:\Program Files\KafkaTTS".into()
+            ],
+            "the old default is the oldest"
         );
     }
 
@@ -771,6 +783,17 @@ mod tests {
             ..game.clone()
         };
         assert_eq!(problem(r"C:\Program Files\Some Game", &stopped), None);
+        // One that the kit has left is the game's again, also with a mark still there because a file was in use
+        let left = FolderFacts {
+            left: true,
+            ..kit.clone()
+        };
+        assert!(problem(r"C:\Program Files\Some Game", &left).is_some());
+        let alone = FolderFacts {
+            not_kept: Vec::new(),
+            ..left
+        };
+        assert_eq!(problem(r"C:\Program Files\Some Game", &alone), None);
         // One by the kit's own name is the kit's, whatever an uninstall left in it
         for name in ["Koaxia TTS", "kafkatts"] {
             assert_eq!(problem(&format!(r"C:\Program Files\{name}"), &game), None);
@@ -1185,6 +1208,16 @@ mod tests {
             std::fs::remove_dir(new.join("refs/link")).unwrap();
             symlink(old.join("model"), new.join("refs/link")).unwrap();
             assert!(lost("refs").is_empty() && lost("refs/link").is_empty());
+            // ... or that place itself: the player made room on the disk of the old one
+            symlink(new.join("model"), old.join("bigger")).unwrap();
+            assert_eq!(lost("bigger"), vec![old.join("bigger")]);
+            std::fs::rename(new.join("model"), new.join("bigger")).unwrap();
+            std::fs::remove_file(old.join("bigger")).unwrap();
+            symlink(new.join("bigger"), old.join("bigger")).unwrap();
+            assert!(lost("bigger").is_empty());
+            std::fs::rename(new.join("bigger"), new.join("model")).unwrap();
+            assert_eq!(lost("bigger"), vec![old.join("bigger")], "one that leads nowhere");
+            std::fs::remove_file(old.join("bigger")).unwrap();
             // One in the new folder may lead back into the old one: it is no copy, a folder nor a file
             std::fs::remove_dir_all(new.join("model")).unwrap();
             symlink(old.join("model"), new.join("model")).unwrap();

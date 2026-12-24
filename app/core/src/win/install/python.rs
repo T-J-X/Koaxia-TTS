@@ -20,8 +20,8 @@ use windows::Win32::UI::Shell::{
 
 use super::console::{self, Tone};
 use super::sys;
-use crate::install::folder;
 use crate::install::rules::{self, PYTHON_PROBE};
+use crate::install::{folder, ours};
 use crate::win::CREATE_NO_WINDOW;
 
 /// The environment every program the installer starts gets: nothing of the player's (their `PYTHONPATH`,
@@ -420,21 +420,12 @@ pub fn venv_base_ok(venv: &Path, python: &Path) -> bool {
     capture(&venv.join(r"Scripts\python.exe"), &["-I", "-c", "import sys"]).0 == 0
 }
 
-/// `Test-KeptVenv`: whole (`.kafka-ok`), its base interpreter still there, and its packages the kit's pins. The
-/// packages are read from the venv's `site-packages` (`<name>-<version>.dist-info`), never by running the venv's
-/// Python: the venv may be in a folder users could change until the folder is locked (a finding of the R3 security
-/// review). `pins` is the kit's (`names::VENV_PINS`); a test passes others.
+/// `Test-KeptVenv`: whole ([`ours::whole_venv`]), and its packages the kit's pins. The packages are read from the venv's
+/// `site-packages` (`<name>-<version>.dist-info`), never by running the venv's Python: the venv may be in a folder users could
+/// change until the folder is locked (a finding of the R3 security review). `pins` is the kit's (`names::VENV_PINS`); a test passes
+/// others.
 pub fn kept_venv(venv: &Path, pins: &[(&str, &str)]) -> bool {
-    if !venv.join(".kafka-ok").is_file() || !venv.join(r"Scripts\python.exe").is_file() {
-        return false;
-    }
-    let Ok(cfg) = std::fs::read_to_string(venv.join("pyvenv.cfg")) else {
-        return false;
-    };
-    let Some(home) = rules::venv_home(&cfg) else {
-        return false;
-    };
-    if !Path::new(&home).join("python.exe").is_file() {
+    if !ours::whole_venv(venv) {
         return false;
     }
     let have = installed_packages(&venv.join(r"Lib\site-packages"));
