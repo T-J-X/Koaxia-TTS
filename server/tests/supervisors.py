@@ -313,6 +313,7 @@ def start(kind: str, tmp_path: Path, monkeypatch=None, *, worker: tuple = ("--st
     env = dict(os.environ, **env_fake)
     env["PYTHONPATH"] = os.pathsep.join([str(SERVER_DIR), env.get("PYTHONPATH", "")]).rstrip(os.pathsep)
     env["LOCALAPPDATA"] = str(tmp_path)  # nothing of the real install's is read or written
+    env.setdefault("KAFKA_TTS_TEST_TRANSPORT", "http")
     if timings:
         env["KAFKA_TTS_TEST_TIMINGS"] = ",".join(f"{k}={v}" for k, v in timings.items())
     if voice is not None:
