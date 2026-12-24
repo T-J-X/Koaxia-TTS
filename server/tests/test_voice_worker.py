@@ -11,13 +11,14 @@ import time
 import pytest
 
 from kafkatts.backends import StubBackend
-from kafkatts.httpd import Service
+from kafkatts.httpd import Service, earlier_failed_tries, note_load_try, windows_session
 from kafkatts.textnorm import LexiconFile
 from supervisors import call, kill_pid, make_voice, pid_alive, rust_exe, skip_unless_available, start, wait_for
 from test_models import _make_fake_model
 from test_supervisor import speak
 
-TIMINGS = {"poll": 0.2, "restart_again": 0.5, "restart_first": 0.5, "parent_look": 0.2, "exit_after_failure": 1}
+TIMINGS = {"poll": 0.2, "restart_again": 0.5, "restart_first": 0.5, "parent_look": 0.2, "exit_after_failure": 1,
+           "watch": 0.2}
 
 
 @pytest.fixture()
@@ -26,10 +27,11 @@ def run(tmp_path, monkeypatch):
     skip_unless_available("rust")
     started = []
 
-    def make(*options):
+    def make(*options, idle=None):
         folder = tmp_path / f"s{len(started)}"
         voice = make_voice(folder / "a-voice", folder / "state")
-        sup = start("rust", folder, monkeypatch, worker=options, checkpoint=voice, voice=voice, timings=TIMINGS)
+        sup = start("rust", folder, monkeypatch, worker=options, checkpoint=voice, voice=voice, timings=TIMINGS,
+                    idle_unload_minutes=idle)
         started.append(sup)
         return sup
 
@@ -103,6 +105,62 @@ def test_a_failed_load_is_told_and_a_fresh_worker_started(run):
     assert "told to fail" in h["error"]
     wait_for(lambda: sup.worker_starts >= 2, 20, "a second worker")
     assert "exit code 3" in sup.log_text()
+    # The second one waits, and Python reads the record as Rust wrote it.
+    h = wait_for(lambda: (lambda x: x if x and "trying again at" in (x["error"] or "") else None)(sup.health()), 20,
+                 "the wait")
+    assert h["state"] == "error" and h["error"].startswith("1 earlier try did not load")
+    assert earlier_failed_tries(sup.state_dir / "restarts.txt", session=windows_session()) == 1
+
+
+def test_a_picked_model_does_not_wait_for_the_failed_loads_of_another(tmp_path, monkeypatch):
+    skip_unless_available("rust")
+    kit = _make_fake_model(tmp_path / "bundled" / "Qwen--Qwen3-TTS-12Hz-1.7B-Base", "qwen-1.7b")
+    (kit / "config.json").write_text('{"model_type": "qwen3_tts", "tts_model_type": "base"}', encoding="ascii")
+    record = tmp_path / "state" / "restarts.txt"
+    voice = make_voice(tmp_path / "a-voice", tmp_path / "state")
+    note_load_try(record, 4, session=windows_session())  # as Python writes it
+    sup = start("rust", tmp_path, monkeypatch, worker=("--stub", "--stub-speed", "20", "--ref-text", "Hello."),
+                checkpoint=kit, voice=voice, timings=TIMINGS)
+
+    def waits():
+        return "5 earlier tries did not load" in ((sup.health() or {}).get("error") or "")
+
+    try:
+        for waiting, picked in (("sovits-v2pro", "qwen-1.7b"), ("qwen-1.7b", "sovits-v2pro")):
+            wait_for(waits, 30, f"{waiting} to wait")
+            assert sup.health()["model_id"] == waiting
+            assert sup.post("/model", {"id": waiting})[1]["action"] == "switched"  # the same one again: it still waits
+            wait_for(waits, 30, f"{waiting} to wait again")
+            assert sup.post("/model", {"id": picked})[1]["action"] == "switched"
+            ready(sup)
+            wait_for(lambda: not record.exists(), 5, "a clean record")
+            if picked == "qwen-1.7b":
+                # Now its own loads fail, and the other is picked.
+                note_load_try(record, 4, session=windows_session())
+                sup.kill_worker()
+    finally:
+        sup.stop()
+
+
+def test_it_rests_after_its_time_and_the_next_line_starts_it_again(run):
+    sup = run("--device", "card", "--stub-speed", "20", idle=0.01)  # 0.6 s
+    ready(sup)
+    pid = sup.worker_pid
+    wait_for(lambda: sup.parked and not pid_alive(pid), 15, "the worker to be ended")
+    assert sup.health()["state"] == "idle"
+    assert speak(sup.port, "Wake up.")[0] == 503  # no backup voice in this test
+    ready(sup)
+    assert speak(sup.port, "Wake up.")[:2] == (200, "qwen")
+    assert not (sup.state_dir / "restarts.txt").exists()
+
+
+@pytest.mark.parametrize("options, minutes", [(("--device", "card",), 10.0), ((), 0.0)], ids=["card", "processor"])
+def test_with_no_choice_only_a_card_is_freed(run, options, minutes):
+    sup = run(*options)
+    ready(sup)
+    settings = sup.get("/voice-settings")[1]
+    assert (settings["idle_unload_minutes"], settings["idle_unload_auto"]) == (minutes, True)
+    assert sup.health()["idle_unload_minutes"] == minutes
 
 
 def test_the_program_follows_the_model_that_is_picked(tmp_path, monkeypatch):

@@ -84,7 +84,7 @@ CUDA as a download and the processor. B2 goes on either way.
   trait; the test program `kafka_supervisor` gets the same mode.
   - Done when, on Linux with the real supervisor: a line is said, a hang-up stops it, a wrong key gets 403, and ending
     the server ends the worker.
-- [ ] **B2.3 Loading and failing.** *After: B2.2.* `restarts.txt`, the waits, the limits, `last-load.txt`, the watch on
+- [x] **B2.3 Loading and failing.** *After: B2.2.* `restarts.txt`, the waits, the limits, `last-load.txt`, the watch on
   the parent, resting and waking. Picking another model clears the old one's record.
   - Done when: the matching cases of `server/tests/test_httpd.py` pass in Rust, and a record written by one language
     reads the same in the other.

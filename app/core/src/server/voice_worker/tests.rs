@@ -1,5 +1,5 @@
 //! The worker over a real socket: the cases of `server/tests/test_httpd.py` that are about the process and not about
-//! Python's classes. Loading again, resting and the record of failed loads come with those parts.
+//! Python's classes. The record of failed loads by itself: load_tries.rs.
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -16,6 +16,9 @@ struct Scripted(Line);
 impl Voice for Scripted {
     fn device(&self) -> String {
         "test".into()
+    }
+    fn on_card(&self) -> bool {
+        true
     }
     fn say(&mut self, text: &str, over: &Arc<AtomicBool>, sound: &mut dyn FnMut(&[f32])) -> Result<(), SayError> {
         (self.0)(text, over, sound)
@@ -36,10 +39,12 @@ struct Running {
 }
 
 fn serve(args: &str, load: Load, key: Option<&str>) -> Running {
-    let args: Vec<String> = args.split_whitespace().map(str::to_string).collect();
-    let t = Timings::default().with("exit_after_failure=0.3");
-    let key = key.map(str::to_string);
-    let mut service = Service::new(Options::read(&args), load, key, Arc::new(Log::none()), t);
+    serve_in(None, "", args, load, key)
+}
+
+/// `dir`: the state folder. `timings`: as in `KAFKA_TTS_TEST_TIMINGS`.
+fn serve_in(dir: Option<&Path>, timings: &str, args: &str, load: Load, key: Option<&str>) -> Running {
+    let mut service = service(dir, timings, args, load, key);
     let (tx, left) = mpsc::channel();
     service.leave = Box::new(move |code| {
         let _ = tx.send(code);
@@ -56,6 +61,21 @@ fn serve(args: &str, load: Load, key: Option<&str>) -> Running {
         );
     });
     Running { port, left }
+}
+
+fn service(dir: Option<&Path>, timings: &str, args: &str, load: Load, key: Option<&str>) -> Service {
+    let args: Vec<String> = args.split_whitespace().map(str::to_string).collect();
+    let t = Timings::default().with("exit_after_failure=0.3").with(timings);
+    let key = key.map(str::to_string);
+    Service::new(Options::read(&args), load, key, dir, Arc::new(Log::none()), t)
+}
+
+/// An empty state folder.
+fn folder(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("kafka-voice-worker-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
 }
 
 impl Running {
@@ -101,8 +121,12 @@ impl Running {
         Json::parse(&String::from_utf8(body).unwrap()).unwrap()
     }
 
+    fn told(&self, key: &str) -> String {
+        self.health().get(key).unwrap().py_str()
+    }
+
     fn state(&self) -> String {
-        self.health().get("state").unwrap().py_str()
+        self.told("state")
     }
 
     fn ready(self) -> Running {
@@ -362,4 +386,174 @@ fn with_a_key_only_its_server_is_answered() {
     let mut end = FrameEnd::default();
     assert_eq!((status, end.feed(&body), end.done), (200, body.len(), true));
     assert!(body.len() > 1000 && body.ends_with(&END));
+}
+
+// test_a_failed_load_ends_the_server_for_a_fresh_one
+#[test]
+fn lines_after_a_failed_load_do_not_load_again_and_the_next_worker_waits() {
+    let dir = folder("failed");
+    let (tx, loads) = mpsc::channel();
+    let load: Load = Box::new(move |_| {
+        tx.send(()).unwrap();
+        Err("no memory".into())
+    });
+    let w = serve_in(Some(&dir), "", "", load, None);
+    wait_until("the load to fail", || w.state() == "error");
+    for _ in 0..3 {
+        assert_eq!(w.ask("POST", "/speak", "", r#"{"text": "hi"}"#).0, 503);
+    }
+    assert_eq!(w.left.recv_timeout(Duration::from_secs(10)), Ok(FRESH));
+    assert_eq!(loads.try_iter().count(), 1);
+    assert!(
+        std::fs::read_to_string(dir.join("restarts.txt"))
+            .unwrap()
+            .starts_with("1 ")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// test_after_failed_tries_a_fresh_server_waits_before_loading, test_the_last_good_load_time_is_kept_for_the_next_server
+#[test]
+fn after_failed_tries_it_waits_and_a_good_load_forgets_them() {
+    let dir = folder("waits");
+    let tries = LoadTries::in_folder(&dir);
+    tries.note(1, unix_now(), &Session::now());
+    let w = serve_in(Some(&dir), "retry_first=0.4", "", Box::new(hum), None);
+    let error = w.told("error");
+    assert_eq!(w.state(), "error");
+    assert!(
+        error.starts_with("2 earlier tries did not load") && error.contains("see qwen.log"),
+        "{error}"
+    );
+    assert!(
+        error.contains("; trying again at ") && error.as_bytes()[error.len() - 3] == b':',
+        "{error}"
+    );
+    // A line does not cut the wait short.
+    assert_eq!(w.ask("POST", "/speak", "", r#"{"text": "hi"}"#).0, 503);
+    assert_eq!(w.state(), "error");
+    let w = w.ready();
+    assert_eq!(w.told("error"), "None");
+    assert!(!dir.join("restarts.txt").exists());
+    std::fs::write(dir.join("last-load.txt"), "41.7\n").unwrap();
+    let load: Load = Box::new(|_| Err("no".into()));
+    assert_eq!(serve_in(Some(&dir), "", "", load, None).told("last_load_s"), "42");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// test_a_server_stopped_while_it_waits_tried_nothing
+#[test]
+fn one_that_is_ended_while_it_waits_tried_nothing() {
+    let dir = folder("nothing");
+    let line = format!("1 {:.0} {}", unix_now(), Session::now().logon);
+    std::fs::write(dir.join("restarts.txt"), &line).unwrap();
+    let w = serve_in(Some(&dir), "", "", Box::new(hum), None);
+    assert!(w.told("error").starts_with("1 earlier try did not load"));
+    assert_eq!(std::fs::read_to_string(dir.join("restarts.txt")).unwrap(), line);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// test_a_hung_load_ends_the_server
+#[test]
+fn a_load_that_hangs_ends_the_process() {
+    let load: Load = Box::new(|_| {
+        std::thread::sleep(Duration::from_secs(30));
+        Err("too late".into())
+    });
+    let w = serve_in(None, "watch=0.02,load_limit=0.1", "", load, None);
+    assert_eq!(w.left.recv_timeout(Duration::from_secs(10)), Ok(FRESH));
+    assert_eq!(w.state(), "loading");
+}
+
+#[test]
+fn a_voice_that_does_not_stop_ends_the_process() {
+    let w = serve_in(
+        None,
+        "watch=0.02,unwanted_limit=0.1",
+        "",
+        scripted(|text, _, sound| {
+            // A driver that does not answer: it never comes to its next token.
+            let stuck = if text == "stuck" { 30_000 } else { 400 };
+            sound(&[0.5; 240]);
+            std::thread::sleep(Duration::from_millis(stuck));
+            Ok(())
+        }),
+        None,
+    )
+    .ready();
+    // As long as somebody listens a line may take its time.
+    assert!(w.speak("slow").1);
+    assert!(w.left.try_recv().is_err());
+    let mut stuck = w.send("POST", "/speak", "", r#"{"text": "stuck"}"#);
+    stuck.read_exact(&mut [0; 12]).unwrap();
+    drop(stuck);
+    assert_eq!(w.left.recv_timeout(Duration::from_secs(10)), Ok(FRESH));
+}
+
+// test_time_asleep_is_not_load_time, test_a_load_started_on_waking_still_has_a_deadline
+#[test]
+fn a_limit_is_reached_by_looks_and_not_by_the_clock() {
+    let s = service(None, "", "", Box::new(hum), None);
+    let hour = Duration::from_secs(3600);
+    // An hour asleep during the load, or before it began: the clock says so, and nobody looked.
+    lock(&s.st).loading_since = Instant::now().checked_sub(hour).unwrap_or_else(Instant::now);
+    let mut looks = Looks::default();
+    // 20 minutes are 80 times 15 s, so the 81st look is the first that is sure of them.
+    assert!((0..80).all(|_| s.look(&mut looks).is_none()));
+    assert!(s.look(&mut looks).is_some());
+    // The next load starts from nothing.
+    lock(&s.st).state = State::Ready;
+    assert!(s.look(&mut looks).is_none() && looks.loading == 0);
+    // Each line that nobody wants has its own time, and one that is wanted has all it needs.
+    let over = Arc::new(AtomicBool::new(true));
+    for line in 1..=5 {
+        lock(&s.st).saying = Some((line, over.clone()));
+        assert!((0..2).all(|_| s.look(&mut looks).is_none()));
+    }
+    assert!(s.look(&mut looks).is_some());
+    over.store(false, Ordering::SeqCst);
+    assert!((0..100).all(|_| s.look(&mut looks).is_none()));
+}
+
+// test_idle_backend_loads_on_first_request: this one has not let go of its voice yet, so it says the line.
+#[test]
+fn it_rests_after_its_time_and_a_line_wakes_it() {
+    let w = serve_in(
+        None,
+        "watch=0.02",
+        "--device card --stub-speed 5 --idle-unload-minutes 0.005", // 0.3 s
+        Box::new(hum),
+        None,
+    )
+    .ready();
+    wait_until("the rest", || w.state() == "idle");
+    // It does not rest during a line, however long that is.
+    let long = w.send("POST", "/speak", "", &format!(r#"{{"text": "{}"}}"#, "a".repeat(400)));
+    let until = Instant::now() + Duration::from_millis(900);
+    wait_until("the line to begin", || w.state() == "ready");
+    while Instant::now() < until {
+        assert_eq!(w.state(), "ready");
+    }
+    drop(long);
+    wait_until("the next rest", || w.state() == "idle");
+    assert!(w.speak("Hello there.").1);
+    assert!(w.left.try_recv().is_err());
+}
+
+#[test]
+fn only_a_voice_on_a_card_rests_unless_somebody_chose() {
+    let dir = folder("rest");
+    let rest = |args: &str| {
+        serve_in(Some(&dir), "", args, Box::new(hum), None)
+            .ready()
+            .told("idle_unload_minutes")
+    };
+    assert_eq!((rest("--device card"), rest("")), ("10.0".into(), "0.0".into()));
+    // What the player chose is on the command line only when it is not 0: the file has it as well.
+    settings::save(&dir, "consistent", 1, Some(0.0));
+    assert_eq!(
+        (rest("--device card"), rest("--idle-unload-minutes 3")),
+        ("0.0".into(), "3.0".into())
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

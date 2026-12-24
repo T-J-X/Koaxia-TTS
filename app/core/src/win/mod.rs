@@ -16,6 +16,7 @@ pub mod notify;
 pub mod owner;
 pub mod pipe;
 pub mod process;
+pub mod session;
 pub mod settings;
 pub mod setup;
 pub mod speech;

@@ -6,7 +6,7 @@
 //! for the tests. The contract, field by field: `docs/skills/kafka-voice-worker/SKILL.md`.
 
 use std::net::{Shutdown, TcpListener};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -15,6 +15,7 @@ use super::cli::Options;
 use super::frames::{KEY_ENV, KEY_HEADER, SAMPLE_RATE, Writer, pcm16, watch_hangup};
 use super::guard::{self, RefusalLog};
 use super::http::{self, Conn};
+use super::load_tries::{LoadTries, Session, unix_now, wait_after};
 use super::log::{self, Log};
 use super::pyjson::{Json, float_repr, py_round};
 use super::settings;
@@ -42,6 +43,9 @@ pub trait Voice: Send {
     /// Where it runs, for people ("DirectML").
     fn device(&self) -> String;
 
+    /// Whether it holds memory of a graphics card, which games want back after a while without a line.
+    fn on_card(&self) -> bool;
+
     /// Says one line, cleaned already, and gives `sound` its samples as they are made: 24 kHz mono, -1..1. A line
     /// without a word in it is no error and has no sound. `over` turns true once nobody wants the line: look at it at
     /// every token and return [`SayError::Stopped`], because the next line waits behind this one.
@@ -55,6 +59,9 @@ pub type Load = Box<dyn Fn(&Options) -> Result<Box<dyn Voice>, String> + Send + 
 enum State {
     Loading,
     Ready,
+    /// Not needed for a while: the server may end this process, which frees all it holds. Until then the voice stays
+    /// loaded, and a line that comes first is simply said.
+    Idle,
     Error,
 }
 
@@ -63,6 +70,7 @@ impl State {
         match self {
             State::Loading => "loading",
             State::Ready => "ready",
+            State::Idle => "idle",
             State::Error => "error",
         }
     }
@@ -72,12 +80,41 @@ struct Status {
     state: State,
     error: Option<String>,
     device: Option<String>,
+    on_card: Option<bool>,
     loading_since: Instant,
-    loaded_in: Option<Duration>,
+    /// How long the last good load took, this process's or an earlier one's.
+    last_load_s: Option<f64>,
     lines: u64,
+    /// How many lines are being said or wait their turn, and when the last of them ended (or the voice was ready).
+    busy: usize,
+    last_used: Instant,
+    /// The line the voice is saying: its number, and the flag that says that nobody wants it any more.
+    saying: Option<(u64, Arc<AtomicBool>)>,
+    begun: u64,
     /// Seconds of speech for a second of work, averaged over the lines (`SpeedMeter` in pacing.py).
     speed: Option<f64>,
-    idle_unload_minutes: f64,
+    /// What the player chose; `None`: see [`Status::rest_minutes`].
+    chosen_rest: Option<f64>,
+}
+
+impl Status {
+    /// How many minutes without a line until the voice may rest; 0 is never. Unless somebody chose: on a card the usual
+    /// time, on the processor never, where it takes nothing from a game and long to load.
+    fn rest_minutes(&self) -> f64 {
+        self.chosen_rest.unwrap_or(match self.on_card {
+            Some(false) => 0.0,
+            _ => settings::GPU_IDLE_UNLOAD_MINUTES,
+        })
+    }
+}
+
+/// What the watch counts from one look to the next. It counts looks and not time: a PC that sleeps does not look, so its
+/// sleep is no part of a load or of a line.
+#[derive(Default)]
+struct Looks {
+    loading: u32,
+    /// The line that nobody wants, and how often it was still being said.
+    unwanted: Option<(u64, u32)>,
 }
 
 struct Service {
@@ -89,6 +126,7 @@ struct Service {
     /// What every call has to carry, in pipe mode.
     key: Option<String>,
     refusals: RefusalLog,
+    tries: Option<LoadTries>,
     log: Arc<Log>,
     t: Timings,
     /// Ends the process with a code.
@@ -105,8 +143,20 @@ fn same_key(given: &str, key: &str) -> bool {
 }
 
 impl Service {
-    fn new(options: Options, load: Load, key: Option<String>, log: Arc<Log>, t: Timings) -> Service {
-        let idle = options.number("--idle-unload-minutes").unwrap_or(0.0);
+    /// `state_dir`: where the logs, the settings and the record of failed loads are.
+    fn new(
+        options: Options,
+        load: Load,
+        key: Option<String>,
+        state_dir: Option<&Path>,
+        log: Arc<Log>,
+        t: Timings,
+    ) -> Service {
+        let chosen_rest = options
+            .number("--idle-unload-minutes")
+            .filter(|v: &f64| v.is_finite() && *v >= 0.0)
+            .or_else(|| settings::load(state_dir?).idle_unload_minutes);
+        let tries = state_dir.map(LoadTries::in_folder);
         Service {
             options,
             load,
@@ -115,14 +165,20 @@ impl Service {
                 state: State::Loading,
                 error: None,
                 device: None,
+                on_card: None,
                 loading_since: Instant::now(),
-                loaded_in: None,
+                last_load_s: tries.as_ref().and_then(LoadTries::last_load),
                 lines: 0,
+                busy: 0,
+                last_used: Instant::now(),
+                saying: None,
+                begun: 0,
                 speed: None,
-                idle_unload_minutes: idle,
+                chosen_rest,
             }),
             key,
             refusals: RefusalLog::default(),
+            tries,
             log,
             t,
             leave: Box::new(leave),
@@ -134,30 +190,66 @@ impl Service {
         self.options.get("--backend").unwrap_or("voice")
     }
 
-    /// Loads the voice on a thread of its own. When that fails the process ends a little later, because only a fresh
-    /// one can cure a driver that broke; until then /health says why.
+    /// Loads the voice on a thread of its own: at once, or after a wait when earlier loads did not end well. The port
+    /// answers meanwhile and /health says why, so nobody starts another worker.
     fn start_loading(self: &Arc<Self>) {
+        let session = Session::now();
+        let failed = self.tries.as_ref().map_or(0, |t| t.failed(unix_now(), &session));
+        let wait = wait_after(failed, self.t.retry_first, self.t.retry_max);
+        if !wait.is_zero() {
+            let tries = if failed == 1 { "try" } else { "tries" };
+            let why = format!(
+                "{failed} earlier {tries} did not load (a crash, a hang or an error: see qwen.log); trying again at {}",
+                crate::paths::clock_in(wait)
+            );
+            self.log.warning(&why);
+            self.failed(&why);
+        }
         let me = self.clone();
-        let started = std::thread::Builder::new()
-            .name("kafkatts-load".into())
-            .spawn(move || me.load());
-        if let Err(e) = started {
-            self.log.error(&format!("cannot start loading: {e}"));
+        self.thread("kafkatts-load", move || {
+            std::thread::sleep(wait);
+            // Not before the wait: a worker that is ended while it waits tried nothing.
+            if let Some(tries) = &me.tries {
+                tries.note(failed, unix_now(), &session);
+            }
+            me.load();
+        });
+        let me = self.clone();
+        self.thread("kafkatts-watch", move || me.watch());
+    }
+
+    /// Starts a thread this process cannot do without.
+    fn thread(&self, name: &str, run: impl FnOnce() + Send + 'static) {
+        if let Err(e) = std::thread::Builder::new().name(name.into()).spawn(run) {
+            self.log.error(&format!("cannot start the thread {name}: {e}"));
             (self.leave)(FRESH);
         }
     }
 
+    /// When it fails the process ends a little later, because only a fresh one can cure a driver that broke; until then
+    /// /health says why.
     fn load(&self) {
-        let since = lock(&self.st).loading_since;
+        let since = Instant::now();
+        {
+            let mut st = lock(&self.st);
+            (st.state, st.error, st.loading_since) = (State::Loading, None, since);
+        }
         match (self.load)(&self.options) {
             Ok(voice) => {
-                let device = voice.device();
+                let (device, on_card) = (voice.device(), voice.on_card());
                 *lock(&self.voice) = Some(voice);
                 let took = since.elapsed();
+                // Before anyone is told: the server may end a worker it knows to be ready, and then leaves the record as
+                // it is.
+                if let Some(tries) = &self.tries {
+                    tries.loaded(took);
+                }
                 let mut st = lock(&self.st);
                 st.state = State::Ready;
                 st.device = Some(device.clone());
-                st.loaded_in = Some(took);
+                st.on_card = Some(on_card);
+                st.last_load_s = Some(took.as_secs_f64());
+                st.last_used = Instant::now();
                 drop(st);
                 self.log.info(&format!(
                     "{} is ready on {device} after {:.1} s",
@@ -175,6 +267,51 @@ impl Service {
         }
     }
 
+    /// Ends the process when a load or a line hangs, and lets the voice rest. A driver that never answers cannot be left
+    /// from inside: only the end of the process helps.
+    fn watch(&self) {
+        let mut looks = Looks::default();
+        loop {
+            std::thread::sleep(self.t.watch);
+            if let Some(hung) = self.look(&mut looks) {
+                self.log.error(&format!("{hung}: this process ends for a fresh one"));
+                (self.leave)(FRESH);
+                return;
+            }
+        }
+    }
+
+    /// One look of the watch; says what hangs.
+    fn look(&self, looks: &mut Looks) -> Option<&'static str> {
+        // The first look may come right after the start: only what lies between two looks has surely passed.
+        let over = |looks: u32, limit: Duration| self.t.watch.saturating_mul(looks.saturating_sub(1)) >= limit;
+        let mut st = lock(&self.st);
+        looks.loading = if st.state == State::Loading {
+            looks.loading + 1
+        } else {
+            0
+        };
+        if over(looks.loading, self.t.load_limit) {
+            return Some("the load has taken too long");
+        }
+        let unwanted = st.saying.as_ref().filter(|(_, over)| over.load(Ordering::SeqCst));
+        looks.unwanted = unwanted.map(|(line, _)| match looks.unwanted {
+            Some((same, n)) if same == *line => (same, n + 1),
+            _ => (*line, 1),
+        });
+        if looks.unwanted.is_some_and(|(_, n)| over(n, self.t.unwanted_limit)) {
+            return Some("the voice does not stop a line that nobody wants");
+        }
+        let rest = st.rest_minutes();
+        if st.state == State::Ready && st.busy == 0 && rest > 0.0 && st.last_used.elapsed().as_secs_f64() > rest * 60.0
+        {
+            st.state = State::Idle;
+            self.log
+                .info(&format!("no line for {} min: the voice may rest", float_repr(rest)));
+        }
+        None
+    }
+
     fn failed(&self, why: &str) {
         let mut st = lock(&self.st);
         st.state = State::Error;
@@ -187,22 +324,22 @@ impl Service {
             Some(device) => format!("{} ({device})", self.model()),
             None => self.model().to_string(),
         };
-        let seconds = |d: Duration| d.as_secs_f64().round() as i64;
-        let loading = (st.state == State::Loading).then(|| seconds(st.loading_since.elapsed()));
+        let seconds = |s: f64| s.round() as i64;
+        let loading = (st.state == State::Loading).then(|| seconds(st.loading_since.elapsed().as_secs_f64()));
         Json::obj()
             .with("state", st.state.name())
             .with("error", st.error.clone())
             .with("backend", backend)
             .with("sample_rate", SAMPLE_RATE)
             .with("loading_s", loading)
-            .with("last_load_s", st.loaded_in.map(seconds))
+            .with("last_load_s", st.last_load_s.map(seconds))
             .with("speed", Json::Float(py_round(st.speed.unwrap_or(1.0), 3)))
             .with("lines", st.lines)
             .with("cached_lines", 0)
             .with("cache_hits", 0)
             .with("consistency", self.consistency())
             .with("seed", self.seed())
-            .with("idle_unload_minutes", Json::Float(py_round(st.idle_unload_minutes, 2)))
+            .with("idle_unload_minutes", Json::Float(py_round(st.rest_minutes(), 2)))
     }
 
     /// These two mean nothing to this voice. The server put them on the command line, and asks for them back.
@@ -267,8 +404,8 @@ impl Service {
         };
         let now = {
             let mut st = lock(&self.st);
-            st.idle_unload_minutes = minutes.unwrap_or(st.idle_unload_minutes);
-            st.idle_unload_minutes
+            st.chosen_rest = minutes.or(st.chosen_rest);
+            st.rest_minutes()
         };
         if minutes.is_some() {
             self.log
@@ -294,13 +431,23 @@ impl Service {
                 return;
             }
         };
-        let state = lock(&self.st).state;
+        let state = {
+            let mut st = lock(&self.st);
+            if st.state == State::Idle {
+                st.state = State::Ready;
+            }
+            if st.state == State::Ready {
+                st.busy += 1;
+            }
+            st.state
+        };
         if state != State::Ready {
             let mut body = Json::obj().with("error", format!("model {}", state.name()));
             body.merge(&self.health());
             conn.send_json(503, &body);
             return;
         }
+        let _busy = Busy(&self.st);
         let rate = SAMPLE_RATE.to_string();
         let head = http::head(
             200,
@@ -362,16 +509,23 @@ impl Service {
         let voice = voice
             .as_mut()
             .ok_or_else(|| SayError::Failed("the voice is not loaded".into()))?;
+        {
+            let mut st = lock(&self.st);
+            st.begun += 1;
+            st.saying = Some((st.begun, over.clone()));
+        }
         let started = Instant::now();
         let mut line = Said::default();
-        voice.say(text, over, &mut |samples| {
+        let said = voice.say(text, over, &mut |samples| {
             if samples.is_empty() {
                 return;
             }
             line.first.get_or_insert_with(|| started.elapsed());
             line.samples += samples.len();
             let _ = writer.sound(&pcm16(samples));
-        })?;
+        });
+        lock(&self.st).saying = None;
+        said?;
         let took = started.elapsed().as_secs_f64();
         if line.seconds() >= 0.32 && took > 0.0 {
             let speed = line.seconds() / took;
@@ -379,6 +533,17 @@ impl Service {
             st.speed = Some(st.speed.map_or(speed, |before| 0.7 * before + 0.3 * speed));
         }
         Ok(line)
+    }
+}
+
+/// A line that was let in: counted until it is dropped.
+struct Busy<'a>(&'a Mutex<Status>);
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        let mut st = lock(self.0);
+        st.busy -= 1;
+        st.last_used = Instant::now();
     }
 }
 
@@ -471,7 +636,7 @@ pub fn main(args: &[String], load: Load) -> i32 {
             return FRESH;
         }
     }
-    let service = Arc::new(Service::new(options, load, key, log.clone(), t));
+    let service = Arc::new(Service::new(options, load, key, log_path.parent(), log.clone(), t));
     log.info(&format!(
         "listening on http://127.0.0.1:{port} ({}, pid {})",
         service.model(),
@@ -488,7 +653,8 @@ pub fn main(args: &[String], load: Load) -> i32 {
 }
 
 /// A stand-in for the voice: a hummed tone shaped like speech, `--stub-speed` times as fast as it plays
-/// (`StubBackend` in backends.py). `--stub-load-s` and `--stub-fail` say how it loads.
+/// (`StubBackend` in backends.py). `--stub-load-s` and `--stub-fail` say how it loads, `--device`, unless
+/// it is `cpu`, that it holds a graphics card.
 pub fn hum(options: &Options) -> Result<Box<dyn Voice>, String> {
     std::thread::sleep(seconds(options.number("--stub-load-s").unwrap_or(0.0)));
     if options.has("--stub-fail") {
@@ -496,6 +662,7 @@ pub fn hum(options: &Options) -> Result<Box<dyn Voice>, String> {
     }
     Ok(Box::new(Hum {
         speed: options.number("--stub-speed").unwrap_or(4.0),
+        on_card: options.get("--device").is_some_and(|d| d != "cpu"),
     }))
 }
 
@@ -505,11 +672,16 @@ fn seconds(s: f64) -> Duration {
 
 struct Hum {
     speed: f64,
+    on_card: bool,
 }
 
 impl Voice for Hum {
     fn device(&self) -> String {
         "stub".into()
+    }
+
+    fn on_card(&self) -> bool {
+        self.on_card
     }
 
     fn say(&mut self, text: &str, over: &Arc<AtomicBool>, sound: &mut dyn FnMut(&[f32])) -> Result<(), SayError> {
