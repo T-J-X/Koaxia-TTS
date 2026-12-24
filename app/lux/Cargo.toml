@@ -14,9 +14,20 @@ rustfft = "6.4"
 serde = { workspace = true }
 serde_json = { workspace = true }
 
-# Already in the build through ort: to load the DirectML.dll beside onnxruntime.dll first (engine.rs).
-[target.'cfg(windows)'.dependencies]
+# Already in the build through ort: the runtime's version, and the DirectML.dll beside it loaded first (engine.rs).
 libloading = "0.9"
+
+# The card's name, driver and memory (card.rs): the crate and version of app/core.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
 
 [[bin]]
 name = "lux-say"

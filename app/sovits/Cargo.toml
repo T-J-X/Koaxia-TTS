@@ -1,0 +1,19 @@
+[package]
+name = "kafka_sovits"
+description = "GPT-SoVITS v2 Pro in-process through ONNX Runtime, with an English front end in Rust: the Rust SoVITS engine"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+# One ONNX Runtime loader for every in-process engine: kafka_lux's (load-dynamic, CPU, CUDA, DirectML).
+kafka_lux = { path = "../lux" }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-17", "cuda", "directml"] }
+regex = "1.13"
+rustfft = "6.4"
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[[bin]]
+name = "sovits-say"
+path = "src/bin/sovits_say.rs"

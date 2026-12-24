@@ -1,0 +1,326 @@
+"""The GPT-SoVITS v2 Pro export (tools/export_sovits_onnx.py, tools/sovits_arch.py) on tiny random weights.
+
+A GPT and a SoVITS decoder of a few thousand values go through checkpoints named as GPT-SoVITS names them, the export
+and its own checks. The real weights are checked the same way by hand and in the `sovits` workflow (`--verify`).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+np = pytest.importorskip("numpy")
+torch = pytest.importorskip("torch")
+pytest.importorskip("onnx")
+pytest.importorskip("onnxruntime")
+
+TOOLS = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(TOOLS))
+import export_sovits_onnx as tool  # noqa: E402
+import sovits_arch as arch  # noqa: E402
+
+SYMBOLS = [*sorted({*tool.LINE.split(), *tool.TRANSCRIPT.split()}), *(f"other{i}" for i in range(20))]
+GPT = {
+    "model": {"hidden_dim": 32, "embedding_dim": 32, "head": 4, "n_layer": 2, "vocab_size": 1025, "EOS": 1024,
+              "phoneme_vocab_size": len(SYMBOLS)},
+    "data": {"max_sec": 54},
+}
+SOVITS = {
+    "model": {"inter_channels": 8, "hidden_channels": 16, "filter_channels": 24, "n_heads": 2, "n_layers": 2,
+              "kernel_size": 3, "resblock": "1", "resblock_kernel_sizes": [3, 5], "resblock_dilation_sizes": [[1, 3], [1, 3]],
+              "upsample_rates": [10, 8, 2, 2, 2], "upsample_initial_channel": 64, "upsample_kernel_sizes": [16, 16, 8, 2, 2],
+              "gin_channels": 12},
+    "data": {"sampling_rate": 32000, "filter_length": 2048, "hop_length": 640, "win_length": 2048},
+}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def no_grad():
+    with torch.no_grad():
+        yield
+
+
+def gpt_checkpoint(net) -> dict:
+    """The network's tensors under GPT-SoVITS's names."""
+    names = {"text.weight": "ar_text_embedding.word_embeddings.weight", "text_alpha": "ar_text_position.alpha",
+             "audio.weight": "ar_audio_embedding.word_embeddings.weight", "audio_alpha": "ar_audio_position.alpha",
+             "no_bert": "bert_proj.bias", "predict.weight": "ar_predict_layer.weight"}
+    parts = {"qkv.": "self_attn.in_proj_", "out.": "self_attn.out_proj.", "up.": "linear1.", "down.": "linear2."}
+    out = {"model.bert_proj.weight": torch.ones(net.width, 1024)}
+    for name, t in net.state_dict().items():
+        if name.startswith("layers."):
+            _, i, rest = name.split(".", 2)
+            for ours, theirs in parts.items():
+                if rest.startswith(ours):
+                    rest = theirs + rest.removeprefix(ours)
+            name = f"h.layers.{i}.{rest}"
+        out["model." + names.get(name, name)] = t.half() if name.startswith("h.") else t
+    return {"weight": out, "config": GPT, "info": "GPT-e10"}
+
+
+def sovits_checkpoint(net, config=SOVITS) -> dict:
+    """The network's tensors under GPT-SoVITS's names: the generator's layers weight-normalised, the codebook inside the
+    quantizer, and what only training needs."""
+    out = {}
+    for name, t in net.state_dict().items():
+        if name == "codebook.weight":
+            out["quantizer.vq.layers.0._codebook.embed"] = t
+        elif name.startswith("dec.ups.") and name.endswith(".weight"):
+            norm = t.flatten(1).norm(dim=1).view(-1, 1, 1)
+            out[name + "_g"], out[name + "_v"] = norm, 3 * t  # any length of v is the same weight
+        else:
+            out[name] = t
+    out["enc_q.pre.weight"] = out["quantizer.vq.layers.0._codebook.inited"] = torch.ones(1)
+    out["quantizer.vq.layers.0._codebook.cluster_size"] = out["quantizer.vq.layers.0._codebook.embed_avg"] = torch.ones(1)
+    return {"weight": out, "config": config, "info": "e8_s248"}
+
+
+@pytest.fixture(scope="module")
+def tiny(tmp_path_factory):
+    """The checkpoints on disk, and the networks they came from."""
+    folder = tmp_path_factory.mktemp("tiny")
+    torch.manual_seed(7)
+    gpt, sovits = arch.Gpt(GPT).eval(), arch.Sovits(SOVITS, len(SYMBOLS)).eval()
+    torch.save(gpt_checkpoint(gpt), folder / "gpt.ckpt")
+    torch.save(sovits_checkpoint(sovits), folder / "sovits.pth")
+    return folder, gpt, sovits
+
+
+@pytest.fixture(scope="module")
+def nets(tiny):
+    folder, *_ = tiny
+    return tool.Networks(arch.Gpt.from_checkpoint(arch.load_checkpoint(folder / "gpt.ckpt")),
+                         arch.Sovits.from_checkpoint(arch.load_checkpoint(folder / "sovits.pth")))
+
+
+@pytest.fixture(scope="module")
+def exported(nets, tmp_path_factory):
+    out = tmp_path_factory.mktemp("sovits-onnx")
+    for name in ("t2s", "vits"):
+        tool.export(nets, name, {}, out)
+    tool.quantize(out, seven_bits=True)  # random weights fill eight, and would overflow on a processor without VNNI
+    return out
+
+
+def voice(seed: int = 3) -> dict:
+    torch.manual_seed(seed)
+    return {"prompt": torch.randint(0, 1024, (20,)).tolist(), "ge": torch.randn(12).tolist()}
+
+
+# --- checkpoints -------------------------------------------------------------------------------------------------
+
+
+def test_a_checkpoint_gives_back_the_networks(tiny, nets):
+    _, gpt, sovits = tiny
+    phones, tokens, start = torch.arange(9).unsqueeze(0), torch.arange(5).unsqueeze(0), torch.tensor([0])
+    want = gpt(phones, tokens, start, gpt.empty(), gpt.empty())[0]
+    got = nets.gpt(phones, tokens, start, nets.gpt.empty(), nets.gpt.empty())[0]
+    assert torch.allclose(want, got, atol=2e-2)  # the layers were stored in float16
+    args = (torch.arange(7).unsqueeze(0), phones, torch.randn(1, 12, 1), torch.randn(1, 8, 14), torch.tensor(0.5))
+    assert torch.allclose(sovits.decode(*args), nets.sovits.decode(*args), atol=1e-5)
+    assert nets.version == "v2Pro"
+
+
+def test_fine_tuned_weights_with_their_settings_object_load(tiny, tmp_path, monkeypatch):
+    # GPT-SoVITS saves a trained SoVITS with its settings as utils.HParams objects, and its version over the zip's "PK".
+    _, _, sovits = tiny
+    module = types.ModuleType("utils")
+    HParams = type("HParams", (), {"__module__": "utils"})
+    module.HParams = HParams
+    monkeypatch.setitem(sys.modules, "utils", module)
+
+    def settings(plain):
+        out = HParams()
+        for k, v in plain.items():
+            setattr(out, k, settings(v) if isinstance(v, dict) else v)
+        return out
+
+    path = tmp_path / "mine_e8_s248.pth"
+    torch.save(sovits_checkpoint(sovits, settings(SOVITS)), path)
+    path.write_bytes(b"05" + path.read_bytes()[2:])
+    ckpt = arch.load_checkpoint(path)
+    assert ckpt["config"] == SOVITS
+    arch.Sovits.from_checkpoint(ckpt)
+
+
+def test_code_in_a_checkpoint_is_refused(tmp_path):
+    class Planted:
+        def __reduce__(self):
+            return os.mkdir, (str(tmp_path / "ran"),)
+
+    torch.save({"weight": {}, "config": Planted()}, tmp_path / "planted.pth")
+    with pytest.raises(Exception, match="(?i)weights.only|unsupported"):
+        arch.load_checkpoint(tmp_path / "planted.pth")
+    assert not (tmp_path / "ran").exists()
+
+
+@pytest.mark.parametrize("change, says", [
+    (lambda w: w.pop("sv_emb.weight"), "not v2 Pro"),                              # v1, v2, v3 or v4
+    (lambda w: w.pop("dec.conv_post.weight"), "Missing key"),
+    (lambda w: w.update({"cfm.estimator.weight": torch.ones(1)}), "Unexpected key"),  # a part these networks lack
+    (lambda w: w.update({"ge_to512.weight": torch.ones(512, 13)}), "size mismatch"),
+])
+def test_weights_of_another_kind_are_refused(tiny, change, says):
+    _, _, sovits = tiny
+    ckpt = sovits_checkpoint(sovits)
+    change(ckpt["weight"])
+    with pytest.raises((ValueError, RuntimeError), match=says):
+        arch.Sovits.from_checkpoint(ckpt)
+
+
+def test_a_gpt_of_another_kind_is_refused(tiny):
+    _, gpt, _ = tiny
+    ckpt = gpt_checkpoint(gpt)
+    ckpt["weight"]["model.h.layers.2.linear1.weight"] = torch.ones(1)
+    with pytest.raises(RuntimeError, match="Unexpected key"):
+        arch.Gpt.from_checkpoint(ckpt)
+
+
+# --- the graphs and their checks -----------------------------------------------------------------------------------
+
+
+def test_the_graphs_match_pytorch(nets, exported):
+    assert tool.verify(nets, ["t2s", "vits"], None, voice(), SYMBOLS, exported).failed == []
+
+
+def test_graphs_of_other_weights_fail(nets, exported):
+    torch.manual_seed(8)
+    other = tool.Networks(arch.Gpt(GPT).eval(), arch.Sovits(SOVITS, len(SYMBOLS)).eval())
+    failed = " ".join(tool.verify(other, ["t2s", "vits"], None, voice(), SYMBOLS, exported).failed)
+    for what in ("logits", "greedy tokens", "int8", "audio at speed 1", "audio at speed 0.95"):
+        assert what in failed, failed
+
+
+def test_a_damaged_int8_gpt_fails(nets, exported, tmp_path):
+    import onnx
+    from onnx import numpy_helper
+
+    model = onnx.load(str(exported / "t2s_int8.onnx"))
+    weights = max((t for t in model.graph.initializer if t.name.endswith("_quantized")), key=lambda t: len(t.raw_data))
+    weights.CopyFrom(numpy_helper.from_array(0 * numpy_helper.to_array(weights), weights.name))
+    for name in ("t2s.onnx", "vits.onnx"):
+        (tmp_path / name).write_bytes((exported / name).read_bytes())
+    onnx.save(model, str(tmp_path / "t2s_int8.onnx"))
+    failed = tool.verify(nets, ["t2s", "vits"], None, voice(), SYMBOLS, tmp_path).failed
+    assert failed and all("int8" in what for what in failed), failed
+
+
+def test_a_line_that_never_ends_loses_its_first_token_as_in_gpt_sovits():
+    def never(phones, tokens, start):
+        row = np.zeros(1025, np.float32)
+        row[-1], row[len(phones) and 5 or (start % 900) + 6] = -9, 9
+        return row
+
+    made, _ = tool.greedy(never, [1, 2], [3], 1024, 50)
+    assert len(made) == 50 and 5 not in made  # 51 were made, 5 the first
+    assert len(tool.greedy(never, [1, 2], [3], 1024, 9999)[0]) == 1499
+
+    def ends(phones, tokens, start):
+        row = np.zeros(1025, np.float32)
+        row[1024 if start > 12 else start + 7] = 9
+        return row
+
+    assert len(tool.greedy(ends, [1, 2], [3], 1024, 50)[0]) == 12
+
+
+def test_a_number_that_is_not_one_fails():
+    report = tool.Report("a check")
+    report.check("nan", float("nan"), 1)
+    report.check("over", 2, 1)
+    report.check("at the limit", 1, 1)
+    assert report.failed == ["nan", "over"]
+    assert tool.apart([1.0, 2.0], [1.0]) == float("inf")
+    assert tool.differing([1, 2, 3], [1, 5]) == 2
+
+
+# --- the command ---------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("option", ["--out", "--fixtures"])
+def test_nothing_is_written_inside_a_checkout(option, tmp_path):
+    clone = tmp_path / "clone"
+    (clone / "tools").mkdir(parents=True)
+    (clone / "tools" / "make_kit.sh").touch()
+    for folder in (TOOLS.parent / "server" / "engines" / "mine", clone / "deep" / "down"):
+        folders = {"--out": str(tmp_path / "out"), option: str(folder)}
+        with pytest.raises(SystemExit, match="a trained voice is private"):
+            tool.main(["--gpt-sovits", str(tmp_path), *(x for pair in folders.items() for x in pair)])
+        assert not folder.exists()
+    assert tool.checkout_around(tmp_path / "out") is None
+
+
+def test_a_wrong_path_leaves_the_last_export_alone(nets, tmp_path, monkeypatch):
+    for package in ("soundfile", "torchaudio", "resampy"):
+        pytest.importorskip(package)
+    text = tmp_path / "GPT_SoVITS" / "text"
+    text.mkdir(parents=True)
+    (text / "symbols2.py").write_text("")
+    monkeypatch.setattr(tool.Networks, "load", lambda *_: nets)
+    monkeypatch.setattr(tool, "read_symbols", lambda _: SYMBOLS)
+    out = tmp_path / "out"
+    out.mkdir()
+    for name in ("sovits-onnx.json", "voice.json", "t2s.onnx", "symbols.txt"):
+        (out / name).write_text("the last export")
+    with pytest.raises(Exception, match="missing.wav"):
+        tool.main(["--gpt-sovits", str(tmp_path), "--out", str(out), "--ref-wav", str(tmp_path / "missing.wav")])
+    assert {p.name: p.read_text() for p in out.iterdir()} == dict.fromkeys(
+        ("sovits-onnx.json", "voice.json", "t2s.onnx", "symbols.txt"), "the last export")
+
+
+def test_a_run_of_gpt_sovits_is_not_written_over_and_fixtures_are_no_reference(tmp_path):
+    (tmp_path / "lines.json").write_text(json.dumps({"top_k": 1, "lines": []}))
+    with pytest.raises(SystemExit, match="not written over"):
+        tool.write_fixtures(None, None, None, SYMBOLS, tmp_path)
+    (tmp_path / "lines.json").write_text(json.dumps({"top_k": 1, "lines": [], "source": "tools/x.py --fixtures"}))
+    with pytest.raises(SystemExit, match="held to themselves"):
+        tool.against_reference(None, None, None, tmp_path)
+    with pytest.raises(SystemExit, match="the kit's own clip"):
+        tool.main(["--gpt-sovits", str(tmp_path), "--out", str(tmp_path / "o"), "--fixtures", str(tmp_path / "f"),
+                   "--aux-wav", "x.wav"])
+
+
+def test_hubert_with_tensors_missing_is_refused(tmp_path):
+    transformers = pytest.importorskip("transformers")
+    config = transformers.HubertConfig(hidden_size=16, num_hidden_layers=2, num_attention_heads=2, intermediate_size=16,
+                                       conv_dim=(8, 8), conv_stride=(5, 2), conv_kernel=(10, 3), num_feat_extract_layers=2,
+                                       num_conv_pos_embeddings=4, num_conv_pos_embedding_groups=2)
+    whole = transformers.HubertModel(config)
+    whole.save_pretrained(tmp_path / "whole")
+    tool.Hubert(tmp_path / "whole")
+    kept = {k: v for k, v in whole.state_dict().items() if not k.startswith("encoder.layers.1.")}
+    whole.save_pretrained(tmp_path / "cut", state_dict=kept)
+    with pytest.raises(ValueError, match="not whole"):
+        tool.Hubert(tmp_path / "cut")
+
+
+def test_a_missing_or_wrong_weights_file_is_named(tiny, tmp_path):
+    folder, *_ = tiny
+    for gpt, says in ((tmp_path / "none.ckpt", "none.ckpt"), (folder / "sovits.pth", "sovits.pth")):
+        with pytest.raises(SystemExit, match=says):
+            tool.Networks.load(tmp_path, gpt, folder / "sovits.pth")
+
+
+def test_symbols_are_read_without_running_the_file():
+    source = """
+import os
+os.mkdir("ran")
+pad = "_"
+c = ["b", "d"]
+v = ["a1", "a2"]
+ja_symbols = ["I", "N"]
+arpa = {"AH0", "B"}
+ko_symbols = ["ㄱ"]
+yue_symbols = {"Yb", "Ya"}
+symbols = [pad] + c + v
+"""
+    got = tool.read_symbols(source)
+    marks = ["!", "?", "…", ",", ".", "-", "SP", "SP2", "SP3", "UNK"]
+    assert got == sorted(["_", "b", "d", "a1", "a2", "I", "N", "AH0", "B", *marks]) + ["[", "]", "ㄱ", "Ya", "Yb"]
+    assert not Path("ran").exists()
+    with pytest.raises(SystemExit, match="not the symbol table"):
+        tool.read_symbols("pad = '_'")

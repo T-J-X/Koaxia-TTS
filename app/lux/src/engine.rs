@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 use ort::environment::Environment;
 use ort::ep;
 use ort::session::Session;
-use ort::session::builder::GraphOptimizationLevel;
+use ort::session::builder::{GraphOptimizationLevel, SessionBuilder};
 use ort::value::{Tensor, TensorRef};
 
+use crate::card::Card;
 use crate::clauses;
 use crate::config::{GRAPHS, LuxConfig};
 use crate::dsp::{self, Istft, N_BINS, N_MELS, Prompt};
@@ -27,6 +28,9 @@ pub enum Provider {
     Cpu,
     Cuda,
     DirectMl,
+    /// DirectML on Windows' software renderer. Never what a player gets: it lets a machine without a card (CI) run the
+    /// graphs through DirectML.
+    DirectMlSoftware,
 }
 
 impl std::str::FromStr for Provider {
@@ -37,7 +41,10 @@ impl std::str::FromStr for Provider {
             "cpu" => Ok(Provider::Cpu),
             "cuda" | "gpu" => Ok(Provider::Cuda),
             "directml" | "dml" => Ok(Provider::DirectMl),
-            other => Err(format!("unknown provider {other:?} (auto, cpu, cuda, directml)")),
+            "directml-software" => Ok(Provider::DirectMlSoftware),
+            other => Err(format!(
+                "unknown provider {other:?} (auto, cpu, cuda, directml, directml-software)"
+            )),
         }
     }
 }
@@ -48,6 +55,7 @@ pub enum Device {
     Cpu,
     Cuda,
     DirectMl,
+    DirectMlSoftware,
 }
 
 impl Device {
@@ -56,6 +64,17 @@ impl Device {
             Device::Cpu => "CPU",
             Device::Cuda => "CUDA",
             Device::DirectMl => "DirectML",
+            Device::DirectMlSoftware => "DirectML in software",
+        }
+    }
+
+    /// The graphics card this device is on this PC. `None` for the processor, and where Windows does not say.
+    pub fn card(self) -> Option<Card> {
+        match self {
+            Device::Cpu => None,
+            Device::Cuda => Card::cuda(),
+            Device::DirectMl => Card::fast(),
+            Device::DirectMlSoftware => Card::software(),
         }
     }
 }
@@ -138,10 +157,15 @@ pub struct Trace {
 /// and its environment (kept once built). A load or build that failed is tried again on the next call.
 struct Runtime {
     lib: Option<PathBuf>,
+    version: Option<String>,
     env: Option<Environment>,
 }
 
-static RUNTIME: Mutex<Runtime> = Mutex::new(Runtime { lib: None, env: None });
+static RUNTIME: Mutex<Runtime> = Mutex::new(Runtime {
+    lib: None,
+    version: None,
+    env: None,
+});
 
 /// Where ONNX Runtime is looked for when no path is given.
 pub fn default_runtime_path() -> Option<PathBuf> {
@@ -157,10 +181,10 @@ pub fn default_runtime_path() -> Option<PathBuf> {
     beside.is_file().then_some(beside)
 }
 
-/// Loads ONNX Runtime once per process. `None` takes whatever is loaded (or the default library); a later
-/// call naming another library is refused, since a process holds one ONNX Runtime: switching builds, CPU to
-/// DirectML say, takes a restart of the process.
-fn runtime(path: Option<&Path>) -> Result<Environment> {
+/// Loads ONNX Runtime once per process, for every in-process engine (LuxTTS and GPT-SoVITS). `None` takes
+/// whatever is loaded (or the default library); a later call naming another library is refused, since a process
+/// holds one ONNX Runtime: switching builds, CPU to DirectML say, takes a restart of the process.
+pub fn runtime(path: Option<&Path>) -> Result<Environment> {
     let mut rt = RUNTIME.lock().unwrap_or_else(|p| p.into_inner());
     let same_file = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
@@ -206,12 +230,31 @@ fn runtime(path: Option<&Path>) -> Result<Environment> {
     // Once this succeeds ort holds the library for the life of the process, whatever happens next.
     let builder = ort::init_from(&lib).map_err(|e| Error::Runtime(format!("cannot load {}: {e}", lib.display())))?;
     rt.lib = Some(lib.clone());
+    rt.version = library_version(&lib);
     let env = builder
         .with_name("kafka-lux")
         .build()
         .map_err(|e| Error::Runtime(format!("cannot start ONNX Runtime from {}: {e}", lib.display())))?;
     rt.env = Some(env.clone());
     Ok(env)
+}
+
+/// The version of the ONNX Runtime this process loaded ("1.24.4").
+pub fn runtime_version() -> Option<String> {
+    RUNTIME.lock().unwrap_or_else(|p| p.into_inner()).version.clone()
+}
+
+/// `OrtApiBase.GetVersionString` of a library that is loaded already.
+fn library_version(lib: &Path) -> Option<String> {
+    type Base = unsafe extern "system" fn() -> *const ort::sys::OrtApiBase;
+    // SAFETY: ort has loaded this very library and called the same function with the same signature. The string is a
+    // constant inside the library, copied before this handle is dropped, and ort keeps its own.
+    unsafe {
+        let library = libloading::Library::new(lib).ok()?;
+        let base = library.get::<Base>(b"OrtGetApiBase\0").ok()?();
+        let text = (base.as_ref()?.GetVersionString)();
+        Some(std::ffi::CStr::from_ptr(text).to_str().ok()?.to_string())
+    }
 }
 
 /// Windows looks for a DLL's dependencies beside the exe, in System32 and on PATH, not beside the DLL: an
@@ -231,7 +274,7 @@ fn load_with_its_folder(lib: &Path) -> Result<()> {
 }
 
 /// One named f32 output, or an error naming it (a graph from another export may name its outputs otherwise).
-fn output<'a>(outputs: &'a ort::session::SessionOutputs<'_>, name: &str) -> Result<(&'a [i64], &'a [f32])> {
+pub fn output<'a>(outputs: &'a ort::session::SessionOutputs<'_>, name: &str) -> Result<(&'a [i64], &'a [f32])> {
     let value = outputs
         .get(name)
         .ok_or_else(|| Error::Format(format!("the graph has no output named {name:?}")))?;
@@ -243,9 +286,51 @@ fn rt(e: impl std::fmt::Display) -> Error {
     Error::Runtime(e.to_string())
 }
 
-fn session(env: &Environment, path: &Path, device: Device, threads: usize) -> Result<Session> {
+/// The most of a card's memory one graph may keep in hand on CUDA. A voice is to stay under 2 GB beside a game, and
+/// without a limit ONNX Runtime takes what it can.
+const CUDA_LIMIT: usize = 2 << 30;
+
+/// CUDA for a voice beside a game. cuDNN picks its convolutions by rule: ONNX Runtime's default tries every way there is
+/// again for each new length of a line. Memory grows in powers of two, ONNX Runtime's default: grown by exactly what is
+/// asked for, a cache that is longer at every token finds no freed piece it fits in, and the limit is reached in a line.
+fn cuda() -> ep::ExecutionProviderDispatch {
+    ep::CUDA::default()
+        .with_conv_algorithm_search(ep::cuda::ConvAlgorithmSearch::Heuristic)
+        .with_memory_limit(CUDA_LIMIT)
+        .build()
+        .error_on_failure()
+}
+
+/// DirectML on the card Windows calls the fast one: left to itself with a number, a laptop would take its slow one.
+fn directml() -> ep::ExecutionProviderDispatch {
+    let dml = ep::DirectML::default();
+    match Card::fast() {
+        Some(card) => dml.with_device_id(card.index as i32),
+        None => dml.with_performance_preference(ep::directml::PerformancePreference::HighPerformance),
+    }
+    .build()
+    .error_on_failure()
+}
+
+#[cfg(windows)]
+fn on_software(mut b: SessionBuilder) -> Result<SessionBuilder> {
+    use ort::AsPointer;
+    let lib = RUNTIME.lock().unwrap_or_else(|p| p.into_inner()).lib.clone();
+    let lib = lib.ok_or_else(|| Error::Runtime("ONNX Runtime is not loaded".into()))?;
+    crate::card::software_directml(b.ptr_mut(), &lib)?;
+    Ok(b)
+}
+
+#[cfg(not(windows))]
+fn on_software(_: SessionBuilder) -> Result<SessionBuilder> {
+    Err(Error::Runtime("DirectML is only on Windows".into()))
+}
+
+/// One graph on one device, with the options every engine here uses (all graph optimisations; DirectML's
+/// memory pattern off).
+pub fn session(env: &Environment, path: &Path, device: Device, threads: usize) -> Result<Session> {
     if !path.is_file() {
-        return Err(Error::Format(format!("missing {}", path.display())));
+        return Err(Error::Format(format!("missing {}", crate::file_name(path))));
     }
     let mut b = Session::builder(env)?
         .with_optimization_level(GraphOptimizationLevel::All)
@@ -255,27 +340,28 @@ fn session(env: &Environment, path: &Path, device: Device, threads: usize) -> Re
     }
     b = match device {
         Device::Cpu => b,
-        Device::Cuda => b
-            .with_execution_providers([ep::CUDA::default().build().error_on_failure()])
-            .map_err(rt)?,
+        Device::Cuda => b.with_execution_providers([cuda()]).map_err(rt)?,
         // DirectML needs the memory pattern off and sequential execution (the default).
         Device::DirectMl => b
             .with_memory_pattern(false)
             .map_err(rt)?
-            .with_execution_providers([ep::DirectML::default().build().error_on_failure()])
+            .with_execution_providers([directml()])
             .map_err(rt)?,
+        Device::DirectMlSoftware => on_software(b.with_memory_pattern(false).map_err(rt)?)?,
     };
     b.commit_from_file(path)
-        .map_err(|e| Error::Runtime(format!("{}: {e}", path.display())))
+        .map_err(|e| crate::load_failure(path, &e.to_string()))
 }
 
-fn candidates(p: Provider) -> &'static [Device] {
+/// The devices to try, in order, for a provider choice.
+pub fn candidates(p: Provider) -> &'static [Device] {
     match p {
         Provider::Auto if cfg!(windows) => &[Device::Cuda, Device::DirectMl, Device::Cpu],
         Provider::Auto => &[Device::Cuda, Device::Cpu],
         Provider::Cpu => &[Device::Cpu],
         Provider::Cuda => &[Device::Cuda],
         Provider::DirectMl => &[Device::DirectMl],
+        Provider::DirectMlSoftware => &[Device::DirectMlSoftware],
     }
 }
 
