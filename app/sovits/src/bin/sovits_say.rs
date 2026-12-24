@@ -6,7 +6,8 @@
 //!            [--top-k N] [--top-p F] [--temperature F] [--speed F] [--split cut0|cut3|cut4] [--interval S]
 //!            [--bench N] [--for SECONDS] [--json <file>] [--out <folder>] [--until-closed]
 //!            [--lines <file>] "<text>" ["<text>" ...]
-//! sovits-say --model <onnx folder> --ref <clip> --ref-text <file> [--aux <clip>]... [--save-voice <file>] ...
+//! sovits-say --model <onnx folder> --ref <clip> --ref-text <file> [--aux <clip>]... [--timbre extra|all]
+//!            [--save-voice <file>] ...
 //! sovits-say --model <onnx folder> --phones "<text>" ...
 //! ```
 //!
@@ -15,7 +16,8 @@
 //! `--until-closed` ends it when its standard input ends: with the program that started it.
 //!
 //! The voice is the folder's `voice.json` unless `--voice` names another, or `--ref` encodes clips (which
-//! needs a folder exported with `--voice-graphs`). `--save-voice` writes that to a `voice.json`. Neither it nor the
+//! needs a folder exported with `--voice-graphs`). With `--aux` clips the timbre is theirs alone, as in GPT-SoVITS's
+//! own window; `--timbre all` takes the main clip too. `--save-voice` writes that to a `voice.json`. Neither it nor the
 //! takes may go into a checkout of this repository, which is public: a trained voice is private. The settings default
 //! to the recipe's (`docs/SOVITS_V2PRO.md`). `--phones` only prints the phonemes.
 //!
@@ -39,7 +41,7 @@ use kafka_lux::card::peak_memory_mb;
 use kafka_lux::dsp::wav_bytes;
 use kafka_lux::engine::runtime_version;
 use kafka_sovits::text::{FrontEnd, fragments};
-use kafka_sovits::{Card, EngineOptions, Error, Settings, SovitsConfig, SovitsEngine, Stop, Synthesis, Voice};
+use kafka_sovits::{Card, EngineOptions, Error, Settings, SovitsConfig, SovitsEngine, Stop, Synthesis, Timbre, Voice};
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -47,6 +49,7 @@ struct Args {
     model: PathBuf,
     voice: Option<PathBuf>,
     clips: Vec<PathBuf>,
+    timbre: Timbre,
     ref_text: Option<PathBuf>,
     save_voice: Option<PathBuf>,
     opts: EngineOptions,
@@ -61,7 +64,7 @@ struct Args {
 }
 
 const USAGE: &str = "usage: sovits-say --model <folder> [--voice file | --ref clip --ref-text file [--aux clip]... \
-                     [--save-voice file]] [--provider auto|cpu|cuda|directml] [--pick] [--threads N] [--int8|--fp16] [--cache fixed|growing] \
+                     [--timbre extra|all] [--save-voice file]] [--provider auto|cpu|cuda|directml] [--pick] [--threads N] [--int8|--fp16] [--cache fixed|growing] \
                      [--runtime lib] [--seed N] [--top-k N] [--top-p F] [--temperature F] [--speed F] \
                      [--split cut0|cut3|cut4] [--interval S] [--bench N] [--for seconds] [--json file] \
                      [--out folder] [--until-closed] [--phones] [--lines file] \"text\" [\"text\" ...]";
@@ -115,6 +118,7 @@ fn parse() -> Result<Args, String> {
             "--ref" => a.clips = vec![value()?.into()],
             "--ref-text" => a.ref_text = Some(value()?.into()),
             "--aux" => aux.push(value()?.into()),
+            "--timbre" => a.timbre = value()?.parse()?,
             "--save-voice" => a.save_voice = Some(value()?.into()),
             "--provider" => a.opts.provider = value()?.parse()?,
             "--pick" => a.pick = true,
@@ -352,7 +356,7 @@ fn run(a: Args) -> Result<(), String> {
             let words =
                 std::fs::read_to_string(file).map_err(|err| format!("cannot read {}: {err}", file.display()))?;
             let cfg = SovitsConfig::load(&a.model).map_err(e)?;
-            Some(Voice::encode(&a.model, &cfg, &a.clips, &words, &a.opts).map_err(e)?)
+            Some(Voice::encode(&a.model, &cfg, &a.clips, &words, a.timbre, &a.opts).map_err(e)?)
         }
         (None, None) => None,
     };
