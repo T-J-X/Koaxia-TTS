@@ -30,13 +30,22 @@ $sys = Join-Path $env:SystemRoot 'System32'
 $needs = 'msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'   # what onnxruntime.dll asks for
 function Get-There { return @($needs | Where-Object { Test-Path -LiteralPath (Join-Path $sys $_) }) }
 
-# The runtime's own packages, by Windows Installer: vc_redist would find them there and do nothing
-$packages = @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' | Where-Object {
-    "$($_.GetValue('DisplayName'))" -match '^Microsoft Visual C\+\+ .*X64 (Minimum|Additional) Runtime' -and "$($_.GetValue('DisplayVersion'))" -like '14.*' })
-foreach ($p in $packages) {
-    $what = "$($p.GetValue('DisplayName')) ($($p.GetValue('DisplayVersion')))"
-    $done = Start-Process -FilePath (Join-Path $sys 'msiexec.exe') -ArgumentList '/x', $p.PSChildName, '/qn', '/norestart' -Wait -PassThru
-    Write-Host "  took off ${what}: $($done.ExitCode)"
+# What Windows counts as installed of the runtime, version 14 (Visual Studio 2015 and later)
+function Get-RuntimeEntries([string]$Named) {
+    return @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
+        Where-Object { "$($_.GetValue('DisplayName'))" -match $Named -and "$($_.GetValue('DisplayVersion'))" -like '14.*' })
+}
+# Microsoft's setup first, by its own uninstall: one that is there would have the kit's do nothing, and a newer one would refuse it
+foreach ($b in Get-RuntimeEntries '^Microsoft Visual C\+\+ .*Redistributable \(x64\)') {
+    $setup = "$($b.GetValue('BundleCachePath'))"
+    if (-not $setup -or -not (Test-Path -LiteralPath $setup)) { continue }
+    $done = Start-Process -FilePath $setup -ArgumentList '/uninstall', '/quiet', '/norestart' -Wait -PassThru
+    Write-Host "  took off $($b.GetValue('DisplayName')): $($done.ExitCode)"
+}
+# Then what is left of its two packages, by Windows Installer (also when another program says it needs them)
+foreach ($p in Get-RuntimeEntries '^Microsoft Visual C\+\+ .*X64 (Minimum|Additional) Runtime') {
+    $done = Start-Process -FilePath (Join-Path $sys 'msiexec.exe') -ArgumentList '/x', $p.PSChildName, '/qn', '/norestart', 'IGNOREDEPENDENCIES=ALL' -Wait -PassThru
+    Write-Host "  took off $($p.GetValue('DisplayName')) ($($p.GetValue('DisplayVersion'))): $($done.ExitCode)"
 }
 # A file some program has open stays until a restart: under another name nobody finds it
 foreach ($name in Get-There) {
