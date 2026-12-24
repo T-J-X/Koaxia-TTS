@@ -371,6 +371,14 @@ jobs:
           $to = @(Get-ChildItem (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path -Directory)[0].FullName
           $ast = [Management.Automation.Language.Parser]::ParseFile("$to\start.ps1", [ref]$null, [ref]$null)
           $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { Invoke-Expression $_.Extent.Text }
+          # The remembered choices survive being read and saved again, the list of clips above all.
+          $choicesFile = Join-Path $env:USERPROFILE 'Koaxia voices\choices.json'
+          $was = @(Read-Choices)
+          $choicesFile = "$env:RUNNER_TEMP\choices.json"
+          Save-Choices $was
+          Save-Choices (@(Read-Choices) + @([pscustomobject]@{ name = 'none'; extra = @() }))
+          $now = @(Read-Choices)
+          if ($now.Count -ne 2 -or "$($now[0].extra)" -ne "$($was[0].extra)" -or @($now[0].extra).Count -ne 1 -or @($now[1].extra).Count) { throw "the choices came back as $(Get-Content $choicesFile -Raw)" }
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -Namespace '' -Name Closer -MemberDefinition @'
           [DllImport("user32.dll")] public static extern System.IntPtr GetLastActivePopup(System.IntPtr h);
