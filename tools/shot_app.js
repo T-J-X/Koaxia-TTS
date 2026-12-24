@@ -553,7 +553,7 @@ async function main() {
     await page.click('#update-dismiss');
     await gone();
     await page.evaluate(() => localStorage.setItem('koaxia-update', JSON.stringify({ ...JSON.parse(localStorage.getItem('koaxia-update')), started: performance.timeOrigin + performance.now() })));   // (the clock itself: Date.now is moved on above)
-    await page.goto(`${ORIGIN}/index.html?state=ready&tab=voice&shot=1&update=ready&downloading=35`, { waitUntil: 'load' });
+    await page.goto(`${ORIGIN}/index.html?state=ready&tab=voice&shot=1&update=ready&downloading=35&check=held`, { waitUntil: 'load' });
     await page.waitForFunction(() => window.__kafkaMock && window.__kafkaMock.ready, null, { timeout: 15000 });
     await page.waitForFunction(() => document.getElementById('update-word').textContent === 'Downloading 35%', null, { timeout: 5000 })
       .catch(() => problems.push(`[${label}] a page made again forgets the update that runs`));
@@ -562,7 +562,14 @@ async function main() {
     await page.click('#btn-update');
     await still();
     b = await banner();
-    check(!b.hidden && !b.download && b.title === 'Downloading 0.13.5', `the pill of an update followed again: ${JSON.stringify(b)}`);
+    check(!b.hidden && !b.download && b.title === 'Downloading', `the pill of an update followed again: ${JSON.stringify(b)}`);
+    // GitHub names the newest version after that: the card has it at once, not with the next news of the download.
+    await page.evaluate(() => { window.__kafkaMock.progress = null; window.__kafkaMock.letCheck(); });
+    await page.waitForFunction(() => document.getElementById('update-version').textContent === '0.13.5', null, { timeout: 5000 });
+    await still();
+    b = await banner();
+    check(!b.hidden && !b.download && b.title === 'Downloading 0.13.5' && b.pill === 'Downloading 35%', `the version of an update followed again: ${JSON.stringify(b)}`);
+    await page.evaluate(() => { delete window.__kafkaMock.progress; });
 
     // With reduced motion the card goes at once, with no slide.
     await page.emulateMedia({ reducedMotion: 'reduce' });

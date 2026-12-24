@@ -62,7 +62,7 @@ Write-Host '  removed the certificate the voice was signed with'
 # earlier kits gave it (True Kafka TTS.exe)
 if ($installDir) {
     foreach ($name in @($AppExeName) + $LegacyAppExeNames) {
-        $app = Join-Path $installDir $name
+        $app = "$installDir\$name"   # (Join-Path stops at a drive that is not there)
         try {
             if (Test-Path -LiteralPath $app) { Remove-Item -LiteralPath $app -Force; Write-Host "  removed $name" }
         } catch { Write-Warning "$name is in use: quit Koaxia TTS from its tray icon and delete $app by hand" }
@@ -102,6 +102,10 @@ if (-not $KeepFiles -and $installDir -and (Test-Path -LiteralPath $installDir) -
         try { Remove-KitTree $installDir } catch { Write-Warning "could not remove all of $($installDir): $($_.Exception.Message)" }
     }
 }
+# One on a drive that is not there cannot go now, and nothing remembers it after this
+foreach ($away in @(@($installDir) + $movedFrom | Where-Object { "$_" -match '^[A-Za-z]:\\' -and -not (Test-Path -LiteralPath ([IO.Path]::GetPathRoot($_))) } | Select-Object -Unique)) {
+    Write-Warning "Koaxia TTS is in $away, on a drive that is not there now.$(if (-not $KeepFiles) { ' Once the drive is back, copy what is yours out of that folder (voice models, clips, voice engines, lexicon edits), then delete it by hand.' })"
+}
 # Earlier install folders that an update had to leave, while they are still the kit's
 foreach ($earlierDir in @(@(Get-LegacyDefaultInstallDir) + $movedFrom | Select-Object -Unique)) {
     if ($KeepFiles -or -not (Test-KitFolder $earlierDir)) { continue }
@@ -112,7 +116,7 @@ foreach ($earlierDir in @(@(Get-LegacyDefaultInstallDir) + $movedFrom | Select-O
     Write-Step "Removing Koaxia TTS from $earlierDir (where an earlier one was)"
     # (a voice model in one that an update left may be the reason why: it stays, by the kit's name too)
     $models = $movedFrom -contains $earlierDir -and @(Get-ChildItem -LiteralPath (Join-Path $earlierDir 'models') -Force -ErrorAction SilentlyContinue).Count
-    if (-not $models -and -not @(Get-PlayersThings $earlierDir).Count) {
+    if (-not $models -and -not @(Get-PlayersThings $earlierDir).Count -and -not (Test-TheirVenv $earlierDir)) {
         try { Remove-KitTree $earlierDir } catch { Write-Warning "could not remove $($earlierDir): $($_.Exception.Message)" }
         continue
     }
