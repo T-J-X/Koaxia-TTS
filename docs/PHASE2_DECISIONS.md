@@ -392,6 +392,8 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   pre-release once those two fixes are in, and start the first SoVITS chat now?", the owner said "Yes". This covers 0.13.7
   only, as a pre-release: #115, #117, #118, #120, #121 and #122 on top of 0.13.6, with every check green on the exact
   commit released. The three Rust switches stay off by default. The installer's window (#116) is not part of it.
+  Published on 24 December from `main` f1882d2 (phase branch e6047cc). Three very rare cases are a little worse than in
+  0.13.6 and none costs a player's file; their fixes go into the next Alpha.
 - **2026-12-23. Go for Beta 0.1.0, in Rust.** Owner, to the same question: "Yes", then "Do it" and "Do it in rust". The
   Manager had said that a go means yes to four of the six questions in `docs/BETA_PLAN.md`, section 4:
   - **D2.** Qwen3-TTS, LuxTTS and voice engines added by hand leave with the Beta; the last Alpha keeps them. From the
@@ -451,14 +453,14 @@ Settled from the plan and this log, without the owner.
 
 ## Status
 
-Last check: 2026-12-23 23:40 UTC. Alpha 0.13.6 is published from `main` 1456cf5, which the phase branch contains. Next is
-Alpha 0.13.7, when #122 is in. What is left, in detail: `docs/ALPHA_TODO.md` and, for Beta 0.1.0, `docs/BETA_TASKS.md`.
+Last check: 2026-12-24 00:45 UTC. Alpha 0.13.7 is published from `main` f1882d2, which the phase branch contains. What is
+left, in detail: `docs/ALPHA_TODO.md` and, for Beta 0.1.0, `docs/BETA_TASKS.md`.
 
 | Part | State | PR | Next |
 | :-- | :-- | :-- | :-- |
 | C1 to C8, the app in Rust | Shipped since 0.13.0 | #12 | - |
-| The Stage look | Shipped: finished in 0.13.5, the penthouse in 0.13.6. A third arm in two pictures is gone from the next Alpha on | #95, #109, #120 | - |
-| R1 and R2: the server in Rust and the pipe | In the kit, switched off (`ServerEngine`, `Transport`) | #45, #94, #99, #105 | The owner's ten-minute check on 0.13.6. When it passes, both go on for everyone in the Alpha after it |
+| The Stage look | Shipped: finished in 0.13.5, the penthouse in 0.13.6. A third arm in two pictures is gone since 0.13.7 | #95, #109, #120 | - |
+| R1 and R2: the server in Rust and the pipe | In the kit, switched off (`ServerEngine`, `Transport`) | #45, #94, #99, #105 | The owner's ten-minute check on 0.13.7 (0.13.6 does as well). When it passes, both go on for everyone in the Alpha after it |
 | R3: the installer in the exe | In the kit, switched off (`InstallerEngine`) | #102, #104, #118, #121 | Its window (#116, `docs/REDESIGN.md` section 12), then the owner's check |
 | R4: LuxTTS in Rust | The engine is in the tree (`app/lux`), not in the app: LuxTTS still runs in the Python worker | #39 | GPU numbers from the owner's PC; wiring it in comes after R6 |
 | R5: a fast CPU voice in Rust | Not started; may fold into R6 | - | - |
