@@ -41,6 +41,12 @@ foreach ($key in 'TTS_MS_EN-US_ZIRA_11.0', 'TTS_MS_EN-US_DAVID_11.0', 'TTS_MS_EN
 }
 
 $server = $null
+$beforeTransport = Get-Setting 'Transport'
+$beforeServerEngine = Get-Setting 'ServerEngine'
+# This run uses the Python stub.  Make that explicit so the bridge reads HTTP, even if a
+# developer or earlier test left a Rust/pipe setting in the registry.
+Set-Setting 'ServerEngine' 'python'
+Set-Setting 'Transport' 'http'
 # Sign a copy of the DLL and a helper script as the installer does (WoW loads only signed engines).
 $signedDll = Join-Path $Work 'kafka_sapi.dll'
 $signedScript = Join-Path $Work 'test-voice.ps1'
@@ -52,7 +58,7 @@ Check 'signed and trusted (DLL + script)' ((Get-AuthenticodeSignature -LiteralPa
 $keyLeft = @(Get-ChildItem Cert:\CurrentUser\My, Cert:\LocalMachine\My | Where-Object { $_.Thumbprint -eq $thumbprint }).Count
 Check 'signing key deleted' ($keyLeft -eq 0) 'no private key left to sign anything else with'
 $Dll = $signedDll
-# This run sets no Transport, so it is what every player gets by default: each line over the port. All the while
+# This run explicitly uses the Python server and HTTP transport, so each line stays on the port. All the while
 # there is a pipe with the name the TTS server's would have, which takes a caller and never answers: no line may
 # go near it.
 $decoy = $null
@@ -356,6 +362,8 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     if ($decoy) { Check 'by default no line goes near a pipe' (-not $decoyMet.IsCompleted) "one with the TTS server's pipe name was there all the time" }
 } finally {
     if ($decoy) { $decoy.Dispose() }
+    Set-Setting 'Transport' $beforeTransport
+    Set-Setting 'ServerEngine' $beforeServerEngine
     Remove-BridgeCertificates
     Unregister-ScheduledTask -TaskName 'KafkaTTS_Smoke' -Confirm:$false -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName 'KafkaTTS_SmokeTray' -Confirm:$false -ErrorAction SilentlyContinue
