@@ -150,7 +150,7 @@ async function main() {
   // mode: 'menu' or 'confirm' (the tray menu window), 'update' (the window with an update ready, then the update
   // card driven through its buttons; 'update-rust': with the installer in the exe, which has no window of its own
   // while it downloads), 'penthouse' (the Voice tab with its other scene, looked at and not driven), or 'own-...' (the
-  // Models tab with a voice of the player's own; the names are in app/ui/dev/mock.js).
+  // tab with a voice of the player's own; the names are in app/ui/dev/mock.js).
   async function shoot(state, tab, mode) {
     const update = mode === 'update' || mode === 'update-rust';
     const penthouse = mode === 'penthouse';
@@ -281,7 +281,7 @@ async function main() {
         console.log(`${label}: threads light ${rest} px at rest, ${loud} px speaking; ${seen.join('; ')}`);
       }
       if (own && tab === 'models') {   // the readout comes round again once the page knows the server's state
-        await page.waitForFunction(() => /^(?!.*Checking).*Model /.test(document.getElementById('live-model').textContent), null, { timeout: 5000 });
+        await page.waitForFunction(() => /Model |not running/.test(document.getElementById('live-model').textContent), null, { timeout: 5000 });
       }
       const file = path.join(opts.out, `${label}.png`);
       const picture = await page.screenshot({ path: file, animations: 'disabled', omitBackground: true });
@@ -294,8 +294,19 @@ async function main() {
         if (cards.some((text) => /\b0 GB/.test(text))) problems.push(`[${label}] a card says 0 GB: ${cards.join(' | ')}`);
         const fit = await fitOf(page, tab);
         if (fit.over > 0 || fit.cut.length) problems.push(`[${label}] the tab does not fit: ${JSON.stringify(fit)}`);
-        const names = tab === 'health' ? await page.locator('.tier').first().textContent() : await page.textContent('#live-model');
-        if (/RTX/.test(names) && own !== 'card' && tab === 'health') problems.push(`[${label}] it names the card: ${names}`);
+        if (own === 'processor') {   // no page names the graphics card then, its hints included
+          const names = await page.evaluate(() => [...document.querySelectorAll('body, body *')].filter((n) => n.checkVisibility()).flatMap((n) =>
+            [...n.childNodes].filter((c) => c.nodeType === 3).map((c) => c.textContent)
+              .concat(['title', 'data-tip', 'aria-label', 'aria-description'].map((a) => n.getAttribute(a) || ''))).filter((t) => /RTX|NVIDIA/.test(t)));
+          if (names.length) problems.push(`[${label}] it names the card: ${names.join(' | ')}`);
+        }
+        const picked = !['offered', 'incomplete', 'python'].includes(own);
+        if (tab === 'models') {
+          const row = await page.evaluate(() => ({ off: [...document.querySelectorAll('[data-kind="stability"]')].every((b) => b.disabled),
+            on: Boolean(document.querySelector('[data-kind="stability"][aria-pressed="true"]')), free: document.getElementById('btn-free-vram').textContent }));
+          const want = picked ? { off: true, on: false, free: 'Unload now' } : { off: false, on: true, free: 'Free VRAM now' };
+          if (JSON.stringify(row) !== JSON.stringify(want)) problems.push(`[${label}] Voice stability and Unload: ${JSON.stringify(row)}`);
+        }
         if (own === 'offered') {
           await page.locator('.model-card').last().getByRole('button', { name: 'Use model' }).click();
           await page.waitForFunction(() => document.querySelector('.model-card:last-child').dataset.state === 'active', null, { timeout: 5000 });
@@ -1569,11 +1580,13 @@ async function main() {
       if (opts.tabs.includes('voice')) await shoot(state, 'voice', 'penthouse');
       await shoot(state, null, 'menu');
     }
-    if (opts.tabs.includes('models') && opts.states.includes('ready')) {
-      for (const own of ['offered', 'incomplete', 'python', 'card', 'processor', 'resting']) await shoot('ready', 'models', `own-${own}`);
-    }
-    if (opts.tabs.includes('health') && opts.states.includes('ready')) {
-      for (const own of ['card', 'processor', 'resting']) await shoot('ready', 'health', `own-${own}`);
+    // A voice of the player's own: offered and not (Models only), and picked, in every state she can be in.
+    if (opts.states.includes('ready')) {
+      const picked = ['card', 'processor', 'loading', 'resting', 'backup', 'offline'];
+      const scenes = { voice: picked, wow: ['processor'], health: picked, models: ['offered', 'incomplete', 'python', ...picked] };
+      for (const tab of opts.tabs) {
+        for (const own of scenes[tab] || []) await shoot(own === 'offline' ? 'offline' : 'ready', tab, `own-${own}`);
+      }
     }
     await shoot(opts.states[0], 'voice', 'update');
     await shoot(opts.states[0], 'voice', 'update-rust');

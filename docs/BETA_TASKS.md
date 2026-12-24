@@ -134,12 +134,12 @@ CUDA as a download and the processor. B2 goes on either way.
   passes `kafka_sovits::onnx_status`.
   - Done when: without a folder the list is today's; with one there is one more card, it can be picked and stays picked
     after a restart; an update and an uninstall keep the files; no card says "0 GB VRAM".
-- [ ] **B4.3 The tabs.** *After: B4.1.* Health, Models and Voice words, the resting stability row, the counters.
+- [x] **B4.3 The tabs.** *After: B4.1.* Health, Models and Voice words, the resting stability row, the counters.
   - Done when: no page names the graphics card while the processor speaks, and every page still fits without scrolling.
 - [ ] **B4.4 Speed and pause.** *After: B4.2, B2.7, B2.8.* Two controls with "back to the recipe", kept in a file of
   their own.
   - Done when: a change is heard on the next line without a restart, and no HTTP route changed.
-- [ ] **B4.5 Previews.** *After: B4.3.* The four states on SoVITS, plus: processor with a reason, resting, an own voice.
+- [x] **B4.5 Previews.** *After: B4.3.* The four states on SoVITS, plus: processor with a reason, resting, an own voice.
   - Done when: `node tools/shot_app.js --state all --tab all` ends without an error and every new state is in the PR.
 - [ ] **B5.3 The runtime in the kit.** *After: B1.5.* `onnxruntime.dll` and `DirectML.dll` beside the exe, in the full
   kit and in the small update, with hashes and licence texts. Both installers copy them, and uninstall knows them.
