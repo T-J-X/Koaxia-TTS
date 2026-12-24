@@ -1226,8 +1226,8 @@ $WebView2Bootstrapper = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'
 
 # The app's exe when it is not the app: the TTS server in Rust and what speaks for it, and the exe's own installer. Its first
 # argument says so, as in its main: the app speaks test lines too, and those may hold any word.
-$AppServerModes = '^\s*("[^"]*"|\S+)\s+--(server|voice-worker|backup-voice)(\s|$)'
-$AppOtherModes = '^\s*("[^"]*"|\S+)\s+--(server|voice-worker|backup-voice|install|uninstall|install-step)(\s|$)'
+$AppServerModes = '^\s*("[^"]*"|[^"\s]\S*)\s+--(server|voice-worker|backup-voice)(\s|$)'
+$AppOtherModes = '^\s*("[^"]*"|[^"\s]\S*)\s+--(server|voice-worker|backup-voice|install|uninstall|install-step)(\s|$)'
 
 function Get-VoiceStudioProcesses {
     # The app: Koaxia TTS.exe by its program's name (its speak mode too, but not when it runs as the server or the

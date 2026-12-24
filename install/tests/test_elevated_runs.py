@@ -268,7 +268,7 @@ def test_get_kafka_takes_the_small_update_only_where_the_installer_will():
 
 
 def test_doctor_knows_both_servers_and_the_pipe():
-    assert "@(Get-KafkaServerProcesses).Count -eq 0" in DOCTOR and "Win32_Process" not in DOCTOR
+    assert "@(Get-KafkaServerProcesses | Where-Object" in DOCTOR and "Win32_Process" not in DOCTOR
     assert "Send-ServerPost $Port '/wake'" in DOCTOR and "'piper_console.log'" in DOCTOR
     # whoever took the pipe's name while no server runs learns who asked, and can do nothing in their name
     assert "[Security.Principal.TokenImpersonationLevel]::Identification" in function(COMMON, "Send-ServerPost")
