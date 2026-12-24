@@ -69,7 +69,9 @@ Judge by the greedy take (top_k 1) for equality only. In use, top_k 1 is not all
 - `--provider auto` falls back to the processor in silence. Never measure with it; read `device` in the report.
 - In the shipped exe the runtime is loaded from the install folder by its full path. `ORT_DYLIB_PATH` is for development
   only.
-- ONNX Runtime needs the Visual C++ runtime.
+- ONNX Runtime 1.24.4 needs Microsoft's Visual C++ runtime 14.44 or newer, which a full kit's `vc_redist.x64.exe` installs
+  (`tools/kit.py` `VC_RUNTIME_MIN` holds a kit to it; `install/tests/vc_runtime_checks.ps1` shows a PC without it). The exe
+  itself needs none.
 
 ## Measuring
 

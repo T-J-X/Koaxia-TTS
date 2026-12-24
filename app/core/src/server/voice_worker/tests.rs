@@ -24,6 +24,12 @@ impl Voice for Scripted {
     fn device_reason(&self) -> Option<String> {
         None
     }
+    fn card_refused(&self) -> bool {
+        false
+    }
+    fn speed(&self) -> Option<f64> {
+        None
+    }
     fn identity(&self) -> String {
         "test".into()
     }
@@ -613,6 +619,54 @@ fn only_a_voice_on_a_card_rests_unless_somebody_chose() {
         ("0.0".into(), "3.0".into())
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The hummed voice as the engine says it came out: where it runs, and what its load found.
+fn loaded_as(found: fn(&mut Hum)) -> Load {
+    Box::new(move |_| {
+        let mut voice = Hum {
+            speed: 50.0,
+            on_card: false,
+            device_reason: None,
+            card_refused: false,
+            measured: None,
+            files: String::new(),
+        };
+        found(&mut voice);
+        Ok(Box::new(voice))
+    })
+}
+
+#[test]
+fn a_voice_that_a_card_refused_rests_so_that_the_next_load_tries_the_card_again() {
+    // The game had filled the card when she was loaded. With a rest time of "never" she would stay on the processor for
+    // as long as the server runs, also when the game is long over.
+    let full = |v: &mut Hum| {
+        v.device_reason = Some("DirectML: not enough memory".into());
+        v.card_refused = true;
+    };
+    let w = serve("", loaded_as(full), None).ready();
+    assert_eq!(w.told("idle_unload_minutes"), "10.0");
+    // What the player chose stands.
+    let w = serve("--idle-unload-minutes 0.5", loaded_as(full), None).ready();
+    assert_eq!(w.told("idle_unload_minutes"), "0.5");
+    // A PC without a card has nothing to try again: loading takes long there, and she takes nothing from a game.
+    let no_card = |v: &mut Hum| v.device_reason = Some("DirectML: no device".into());
+    let w = serve("", loaded_as(no_card), None).ready();
+    assert_eq!(w.told("idle_unload_minutes"), "0.0");
+}
+
+#[test]
+fn her_speed_is_the_one_of_her_test_line_until_she_has_said_more() {
+    // Kafka Doctor and the installers call a card that makes speech at less than 1.3 times real time too slow. They ask
+    // before she has said a line, or after one that was only played again.
+    let speed = |w: &Running| w.health().get("speed").unwrap().py_float().unwrap();
+    let w = serve("", loaded_as(|v| v.measured = Some(8.0)), None).ready();
+    assert_eq!(speed(&w), 8.0);
+    // From then on her lines count as well: this one is hummed 50 times as fast as it plays, at most.
+    assert!(w.speak("Hello there, this is a line.").1);
+    let after = speed(&w);
+    assert!(after != 8.0 && after < 0.7 * 8.0 + 0.3 * 51.0, "{after}");
 }
 
 #[test]

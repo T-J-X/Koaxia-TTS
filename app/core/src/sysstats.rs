@@ -269,8 +269,8 @@ pub struct LoadedModel {
     pub text: String,
     /// The Models tab's longer line, after `text`.
     pub detail: String,
-    /// "on the processor", when that is where it runs, else "".
-    pub place: String,
+    /// It is loaded and runs on the processor: then no graphics card is named beside it.
+    pub on_processor: bool,
 }
 
 /// The model `/health` says is loaded (`None`: nothing answered).
@@ -281,7 +281,7 @@ pub fn loaded_model(health: Option<&Value>) -> LoadedModel {
             name: String::new(),
             text: "offline".into(),
             detail: "The TTS server is not running.".into(),
-            place: String::new(),
+            on_processor: false,
         };
     };
     let name = match h.get("model_name").filter(|v| truthy(v)) {
@@ -289,7 +289,6 @@ pub fn loaded_model(health: Option<&Value>) -> LoadedModel {
         None => DEFAULT_MODEL_NAME.into(),
     };
     let on = runs(health);
-    let place = String::new();
     match text(h.get("state")).to_ascii_lowercase().as_str() {
         "ready" => LoadedModel {
             state: ModelState::Loaded,
@@ -299,11 +298,7 @@ pub fn loaded_model(health: Option<&Value>) -> LoadedModel {
                 Runs::Processor => on_the_processor(health),
                 Runs::Unknown => "Loaded.".into(),
             },
-            place: if on == Runs::Processor {
-                "on the processor".into()
-            } else {
-                place
-            },
+            on_processor: on == Runs::Processor,
             name,
         },
         "loading" => LoadedModel {
@@ -314,7 +309,7 @@ pub fn loaded_model(health: Option<&Value>) -> LoadedModel {
                 if on == Runs::Card { " into VRAM" } else { "" }
             ),
             name,
-            place,
+            on_processor: false,
         },
         "idle" => LoadedModel {
             state: ModelState::None,
@@ -324,14 +319,14 @@ pub fn loaded_model(health: Option<&Value>) -> LoadedModel {
                 if on == Runs::Card { "VRAM is free. " } else { "" }
             ),
             name,
-            place,
+            on_processor: false,
         },
         _ => LoadedModel {
             state: ModelState::None,
             text: "none".into(),
             detail: format!("{name} is not loaded. Piper speaks."),
             name,
-            place,
+            on_processor: false,
         },
     }
 }
@@ -389,9 +384,15 @@ pub fn system_stats(cpu_pct: Option<f64>, gpu: Option<&GpuReading>, health: Opti
             (Some(u), None) => format!("{} GB", gb(u)),
             _ => String::new(),
         };
+        // By name it would read as the card she runs on.
+        let name = if runs(health) == Runs::Processor {
+            "Graphics card"
+        } else {
+            &g.name
+        };
         GpuStats {
-            short_name: short_gpu_name(&g.name),
-            name: g.name.clone(),
+            short_name: short_gpu_name(name),
+            name: name.into(),
             busy_pct: g.busy_pct,
             busy_text: pct_text(g.busy_pct),
             vram_pct: match (g.used_bytes, g.total_bytes) {

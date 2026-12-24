@@ -76,6 +76,10 @@ window is in a kit.
     and needs a few fixed lengths as the GPT has.
   - Done when: a device that loads and then fails ends on the processor with its reason, and `docs/R6_SOVITS_ONNX.md`
     has the owner's numbers for idle, limited and unlimited game.
+- [x] **B1.12 The pack makes a voice as GPT-SoVITS's own window does.** *After: B1.4.* With extra clips the timbre
+  comes from those alone (`--timbre all` is the other way, and `voice.json` says which), and in "Listen" both voices
+  say the long line a second time in one piece.
+  - Done when: the pack's run on a clean Windows has both, and key 4 makes a voice of an older pack again that way.
 
 **Gate A.** The limits in the plan, section 7, and the owner's ear. If no card passes, the owner decides here between
 CUDA as a download and the processor. B2 goes on either way.
@@ -134,17 +138,17 @@ CUDA as a download and the processor. B2 goes on either way.
   passes `kafka_sovits::onnx_status`.
   - Done when: without a folder the list is today's; with one there is one more card, it can be picked and stays picked
     after a restart; an update and an uninstall keep the files; no card says "0 GB VRAM".
-- [ ] **B4.3 The tabs.** *After: B4.1.* Health, Models and Voice words, the resting stability row, the counters.
+- [x] **B4.3 The tabs.** *After: B4.1.* Health, Models and Voice words, the resting stability row, the counters.
   - Done when: no page names the graphics card while the processor speaks, and every page still fits without scrolling.
 - [ ] **B4.4 Speed and pause.** *After: B4.2, B2.7, B2.8.* Two controls with "back to the recipe", kept in a file of
   their own.
   - Done when: a change is heard on the next line without a restart, and no HTTP route changed.
-- [ ] **B4.5 Previews.** *After: B4.3.* The four states on SoVITS, plus: processor with a reason, resting, an own voice.
+- [x] **B4.5 Previews.** *After: B4.3.* The four states on SoVITS, plus: processor with a reason, resting, an own voice.
   - Done when: `node tools/shot_app.js --state all --tab all` ends without an error and every new state is in the PR.
-- [ ] **B5.3 The runtime in the kit.** *After: B1.5.* `onnxruntime.dll` and `DirectML.dll` beside the exe, in the full
+- [x] **B5.3 The runtime in the kit.** *After: B1.5.* `onnxruntime.dll` and `DirectML.dll` beside the exe, in the full
   kit and in the small update, with hashes and licence texts. Both installers copy them, and uninstall knows them.
-  - Done when: on a Windows runner the small update over 0.13.6 leaves them in place, and `--voice-worker` starts with
-    them.
+  - Done when: on a Windows runner the small update over the published kit (0.13.7 by now, not 0.13.6) leaves them in
+    place, and `--voice-worker` starts with them.
 
 **Gate B.** An Alpha with B2, B4 and B5.3, published with the owner's OK for it. The owner's own voice folder is on
 their PC, and she speaks in WoW. Other players see nothing new.
@@ -167,7 +171,7 @@ their PC, and she speaks in WoW. Other players see nothing new.
 - [ ] **B3.4 Fast enough, and still her.** *After: B3.3.* First sound of a rescued line on Windows; the owner compares
   old and new.
   - Done when: 95 of 100 rescued lines start within 1.2 s beside a load, and the owner hears no difference.
-- [ ] **B5.1 The name Beta 0.1.0.** *After: M1. Goes into the next Alpha.* The display rule (plan, section 4) in all
+- [x] **B5.1 The name Beta 0.1.0.** *After: M1. Goes into the next Alpha.* The display rule (plan, section 4) in all
   four readers and every place that prints the raw number, and in `docs/VERSIONING.md`.
   - Done when: the shared vectors have `kit-v0.100.0`, `kit-v0.100.1`, `kit-v0.200.0` and an offer from `kit-v0.13.6`,
     and pass in Rust, Python and PowerShell 5.1.

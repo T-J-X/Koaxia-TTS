@@ -67,6 +67,12 @@ if ($installDir) {
             if (Test-Path -LiteralPath $app) { Remove-Item -LiteralPath $app -Force; Write-Host "  removed $name" }
         } catch { Write-Warning "$name is in use: quit Koaxia TTS from its tray icon and delete $app by hand" }
     }
+    foreach ($name in $KitRuntimeNames + 'onnxruntime-licenses.txt') {   # what only the app uses
+        $part = "$installDir\$name"
+        try {
+            if ((Test-Path -LiteralPath $part) -and ($KitFileNames -contains $name -or (Test-KitRuntime $part))) { Remove-Item -LiteralPath $part -Force; Write-Host "  removed $name" }
+        } catch { Write-Warning "$name is in use: delete $part by hand" }
+    }
 }
 
 # This script may be running from inside the folder: its last step then waits until it has ended (ping waits about 3 seconds)

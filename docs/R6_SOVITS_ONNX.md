@@ -54,7 +54,9 @@ GPL code.
    sentence plays once all of it is made.
 
 What the reference clips come to is worked out once, by the export, and kept in `voice.json` (22 KB): the first clip's
-tokens and transcript, and the voice embedding averaged over all the clips. So the HuBERT and speaker models (another
+tokens and transcript, and the voice embedding (the timbre). With extra clips the embedding is averaged over those
+alone, as GPT-SoVITS's own window does (its `inp_refs`), and the file says so (`"timbre": "extra"`); `--timbre all`
+averages the first clip in, as its `api_v2` does. So the HuBERT and speaker models (another
 660 MB) are never needed to speak. `--voice-graphs` exports them too, for an app that takes a new clip by itself.
 
 ### The GPT for graphics cards: two graphs of fixed shapes
@@ -236,7 +238,11 @@ same lines with it and with the public voice, and measures how fast each way to 
    words, and more clips. The export makes the voice, checked with `--verify`, in "Koaxia voices" in the user's folder,
    some 1.6 GB, one folder for each choice of epochs and clips. A voice that works is never written over. If the int8 or
    the half precision model is over its limit, the voice is made again without it.
-4. **Listen.** Both voices say the six lines on the processor, into "Koaxia voices\Listen".
+4. **Listen.** Both voices say the six lines on the processor, into "Koaxia voices\Listen", and the long one a second
+   time in one piece ("line5 in one piece.wav"): GPT-SoVITS's own window does not cut a line at its full stops, as the
+   game's lines are cut. With extra clips, the timbre is taken from those alone, as that window does, and no longer
+   from the main clip too (`--timbre all` of the export tool and of `sovits-say` is the other way, GPT-SoVITS's
+   `api_v2`); `voice.json` says which (`"timbre"`). A voice of an older pack is made again that way with key 4.
 5. **Measure** (`tools/sovits_speed_test.ps1`): about 9 minutes alone, then twice 5 while the game runs, with the own
    voice. The report is on the clipboard at the end, and in "Koaxia voices\Measured". It names the card, its
    driver and the Windows version, and nothing else about the PC; of the voices it says "public voice" and "own voice".
@@ -286,7 +292,7 @@ is, only the owner's PC can show.
 | ERes2NetV2 (3D-Speaker), only to encode clips | Apache-2.0 |
 | `ort`, `regex`, `rustfft`, `serde` | MIT or Apache-2.0 |
 | ONNX Runtime | MIT |
-| `DirectML.dll`, in ONNX Runtime's DirectML build | Microsoft's own terms, **not MIT**; the package carries no notice for it. Read them before a kit ships it |
+| `DirectML.dll`, in ONNX Runtime's DirectML build | Microsoft's own terms, **not MIT**; the wheel carries no notice for it. A kit has the terms and the third-party notices from Microsoft's own package in `onnxruntime-licenses.txt` (`tools/kit-inputs/directml-licenses.txt`): section 1a allows giving the file out in an application for Windows, not by itself |
 
 The exe links nothing GPL. The export writes `LICENSES.txt`, a list of what came from where. Before the model ships, the
 full texts with their copyright lines have to go with it, and ONNX Runtime's `LICENSE` and `ThirdPartyNotices.txt` with

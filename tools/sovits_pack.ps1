@@ -133,7 +133,7 @@ function Ask-Voice {
     if (-not $clip) { return $null }
     $words = ''
     while (-not $words) { $words = Ask-Line 'Type exactly what she says in it, then Enter' }
-    Say '  Two or three more clips of her, each under a minute, for the sound of the voice (hold Ctrl to pick several; close the window for none).' 'Cyan'
+    Say '  Two or three more clips of her, each under a minute: the sound of the voice is taken from these alone, as in GPT-SoVITS''s own window (hold Ctrl to pick several; close the window for none, and it is taken from the main clip).' 'Cyan'
     return @{ Clip = $clip; Words = $words; Extra = @(Ask-Files 'Two or three more clips' $sound -Many) }
 }
 
@@ -265,14 +265,37 @@ function Export-Voice($Choice) {
     }
 }
 
-# Both voices say the same six lines on the processor, for the ear.
-function Say-Lines([string]$Name, [string]$Folder) {
+# Both voices say the same six lines on the processor, for the ear: each line cut at its full stops, as the game would
+# get it, and the long one a second time in one piece, as GPT-SoVITS's own window says a line. $Missing: only what is not
+# there yet (the public voice says the same every time).
+function Say-Lines([string]$Name, [string]$Folder, [switch]$Missing) {
     $out = Join-Path $listen $Name
     [void](New-Item -ItemType Directory -Force -Path $out)
-    $arguments = @('--model', $Folder, '--runtime', (Join-Path $here 'directml\onnxruntime.dll'), '--provider', 'cpu', '--seed', '1234', '--out', $out, '--lines', (Join-Path $here 'lines.txt'), '--until-closed')
+    $lines = @(Get-Content -LiteralPath (Join-Path $here 'lines.txt') -Encoding UTF8 | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $long = 0
+    for ($i = 1; $i -lt $lines.Count; $i++) { if ($lines[$i].Length -gt $lines[$long].Length) { $long = $i } }
+    $whole = Join-Path $out "line$long in one piece.wav"
+    $arguments = @('--model', $Folder, '--runtime', (Join-Path $here 'directml\onnxruntime.dll'), '--provider', 'cpu', '--seed', '1234', '--until-closed')
     if (Test-Path -LiteralPath (Join-Path $Folder 't2s_int8.onnx')) { $arguments += '--int8' }
-    $result = Start-Quiet (Join-Path $here 'sovits-say.exe') $arguments { "She says six lines: $Name" }
-    if ($result.Code -ne 0) { Say "  She could not say the lines: $(Get-Reason $result)" 'Red'; return $false }
+    if (-not ($Missing -and (Test-Path -LiteralPath (Join-Path $out "line$($lines.Count - 1).wav")))) {
+        $result = Start-Quiet (Join-Path $here 'sovits-say.exe') ($arguments + @('--out', $out, '--lines', (Join-Path $here 'lines.txt'))) { "She says six lines: $Name" }
+        if ($result.Code -ne 0) { Say "  She could not say the lines: $(Get-Reason $result)" 'Red'; return $false }
+    }
+    if (-not ($Missing -and (Test-Path -LiteralPath $whole))) {
+        # The program names its takes by their place in the file, so this one is said into a folder of its own.
+        $alone = Join-Path $out 'in one piece'
+        if (Test-Path -LiteralPath $alone) { Remove-Item -LiteralPath $alone -Recurse -Force }
+        [void](New-Item -ItemType Directory -Path $alone)
+        [System.IO.File]::WriteAllText((Join-Path $alone 'line.txt'), $lines[$long])
+        $result = Start-Quiet (Join-Path $here 'sovits-say.exe') ($arguments + @('--split', 'cut0', '--out', $alone, '--lines', (Join-Path $alone 'line.txt'))) { "She says the long line in one piece: $Name" }
+        if ($result.Code -eq 0) {
+            # Not Move-Item: a name with [ or ] in it is a pattern to that.
+            if (Test-Path -LiteralPath $whole) { Remove-Item -LiteralPath $whole -Force }
+            [System.IO.File]::Move((Join-Path $alone 'line0.wav'), $whole)
+        }
+        Remove-Item -LiteralPath $alone -Recurse -Force -ErrorAction SilentlyContinue
+        if ($result.Code -ne 0) { Say "  She could not say the long line in one piece: $(Get-Reason $result)" 'Red'; return $false }
+    }
     return $true
 }
 
@@ -321,9 +344,9 @@ function Add-Voice($Choice) {
     Set-OwnFiles $Choice
     if (-not (Export-Voice $Choice)) { return }
     Save-Choices ($others + @([pscustomobject]$Choice))
-    if (-not (Test-Path -LiteralPath (Join-Path $listen 'public voice\line5.wav'))) { [void](Say-Lines 'public voice' (Join-Path $here 'voice')) }
+    [void](Say-Lines 'public voice' (Join-Path $here 'voice') -Missing)
     if (Say-Lines $Choice.name (Join-Path $voicesFolder $Choice.name)) {
-        Say "  She has said six lines, and so has the public voice. The folder `"Listen`" opens: play the same number in each." 'White'
+        Say "  She has said six lines, and so has the public voice, and the long one once more in one piece. The folder `"Listen`" opens: play the same number in each." 'White'
         Open-Listen
     }
 }
@@ -353,6 +376,7 @@ Say ''
 Say 'Koaxia starter pack: Kafka''s new voice' 'White'
 Say 'Your weights, your clips, what she says and every name and folder stay on this PC. Nothing is sent anywhere.'
 Say 'Your GPT-SoVITS folder is only read. The voices go to the folder "Koaxia voices" in your user folder.'
+Say 'New in this pack: her sound comes from your extra clips alone, as in GPT-SoVITS''s own window, and she says the long line in one piece too.' 'Cyan'
 if (-not (Test-Whole $here)) {
     # The pasted line unpacks the download once more when this file is gone.
     Remove-Item -LiteralPath $PSCommandPath -Force

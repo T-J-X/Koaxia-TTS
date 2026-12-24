@@ -71,7 +71,7 @@ fn rust_matches_pytorch() {
     };
     let encodes = model.join("hubert.onnx").is_file();
     let mut voice = if encodes {
-        Voice::encode(&model, &cfg, &[clip], &words, &opts).unwrap()
+        Voice::encode(&model, &cfg, &[clip], &words, Default::default(), &opts).unwrap()
     } else {
         Voice::read(&model.join("voice.json")).unwrap()
     };

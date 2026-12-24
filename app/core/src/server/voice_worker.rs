@@ -61,6 +61,12 @@ pub trait Voice: Send {
     /// Why it runs on the processor when a graphics card was tried first, for people.
     fn device_reason(&self) -> Option<String>;
 
+    /// Whether the next load may get the graphics card that this one did not, because it was full or busy.
+    fn card_refused(&self) -> bool;
+
+    /// Seconds of speech for a second of work in the line it said while it loaded, when that was timed.
+    fn speed(&self) -> Option<f64>;
+
     /// Everything its sound depends on besides the line: which model file runs, its settings (speed, pause, seed), what
     /// is in its files ([`content_of`](super::phrase_cache::content_of); one that cannot be read fails the load), and
     /// something that changes when an update changes the engine's sound. A line said before is played again only while
@@ -105,7 +111,8 @@ struct Status {
     error: Option<String>,
     device: Option<String>,
     device_reason: Option<String>,
-    on_card: Option<bool>,
+    /// Whether it rests when nobody chose a time.
+    rests: Option<bool>,
     loading_since: Instant,
     /// How long the last good load took, this process's or an earlier one's.
     last_load_s: Option<f64>,
@@ -124,9 +131,10 @@ struct Status {
 
 impl Status {
     /// How many minutes without a line until the voice may rest; 0 is never. Unless somebody chose: on a card the usual
-    /// time, on the processor never, where it takes nothing from a game and long to load.
+    /// time, on the processor never, where it takes nothing from a game and long to load. But one that a card refused
+    /// rests too: the next load tries the card again, and the game that filled it may be over by then.
     fn rest_minutes(&self) -> f64 {
-        self.chosen_rest.unwrap_or(match self.on_card {
+        self.chosen_rest.unwrap_or(match self.rests {
             Some(false) => 0.0,
             _ => settings::GPU_IDLE_UNLOAD_MINUTES,
         })
@@ -209,7 +217,7 @@ impl Service {
                 error: None,
                 device: None,
                 device_reason: None,
-                on_card: None,
+                rests: None,
                 loading_since: Instant::now(),
                 last_load_s: tries.as_ref().and_then(LoadTries::last_load),
                 lines: 0,
@@ -293,6 +301,7 @@ impl Service {
                 let (device, on_card, reason) = (voice.device(), voice.on_card(), voice.device_reason());
                 #[cfg(windows)]
                 crate::win::process::set_priority(on_card);
+                let (rests, speed) = (on_card || voice.card_refused(), voice.speed());
                 self.cache.set_voice(voice.identity());
                 *lock(&self.voice) = Some(voice);
                 let took = since.elapsed();
@@ -304,7 +313,8 @@ impl Service {
                 let mut st = lock(&self.st);
                 st.state = State::Ready;
                 st.device = Some(device.clone());
-                st.on_card = Some(on_card);
+                st.rests = Some(rests);
+                st.speed = speed;
                 st.device_reason = reason.clone();
                 st.last_load_s = Some(took.as_secs_f64());
                 st.last_used = Instant::now();
@@ -811,6 +821,8 @@ pub fn hum(options: &Options) -> Result<Box<dyn Voice>, String> {
         tuning: Tuning::RECIPE,
         on_card: device.is_some_and(|d| !d.starts_with("cpu")),
         device_reason: device.and_then(|d| d.strip_prefix("cpu: ")).map(String::from),
+        card_refused: false,
+        measured: None,
         files: voice_file.and_then(|f| content_of(&[f]).ok()).unwrap_or_default(),
     }))
 }
@@ -824,6 +836,8 @@ struct Hum {
     tuning: Tuning,
     on_card: bool,
     device_reason: Option<String>,
+    card_refused: bool,
+    measured: Option<f64>,
     /// What is in its `voice.json`, when it has one.
     files: String,
 }
@@ -839,6 +853,14 @@ impl Voice for Hum {
 
     fn device_reason(&self) -> Option<String> {
         self.device_reason.clone()
+    }
+
+    fn card_refused(&self) -> bool {
+        self.card_refused
+    }
+
+    fn speed(&self) -> Option<f64> {
+        self.measured
     }
 
     fn identity(&self) -> String {

@@ -291,6 +291,9 @@ pub struct ModelsPanel {
     pub hf_locked: Option<&'static str>,
     /// Stands under the heading in place of what the tab is for ([`own_voice_hint`]).
     pub hint: Option<&'static str>,
+    /// The model picked is SoVITS: Voice stability rests, since the voice keeps the settings it was tuned with, and the
+    /// words name no VRAM.
+    pub sovits: bool,
 }
 
 const TIP_ACTIVE: &str = "Kafka speaks with this model now";
@@ -462,7 +465,15 @@ pub fn models_panel(models: Option<&Value>) -> ModelsPanel {
         vram_note: vram_note(list),
         hf_locked: hf_locked(),
         hint: None,
+        sovits: sovits_picked(list),
     }
+}
+
+/// Whether the model of `list` that is in use is SoVITS.
+fn sovits_picked(list: &[Value]) -> bool {
+    list.iter()
+        .find(|m| m.get("active").is_some_and(truthy))
+        .is_some_and(|m| text(m.get("id")).starts_with(crate::server::cli::SOVITS))
 }
 
 /// The cards as [`models_panel`], with the server's state word from `/health` (`ready`, `loading`, `idle`,
@@ -510,6 +521,7 @@ pub fn models_offline(last: Option<&Value>) -> ModelsPanel {
         vram_note: vram_note(list),
         hf_locked: hf_locked(),
         hint: None,
+        sovits: sovits_picked(list),
     }
 }
 
@@ -856,16 +868,18 @@ pub fn idle_set(answer: &Answer, previous: Option<&Value>) -> SettingsChange {
     SettingsChange { ok: false, view, line }
 }
 
-/// `Invoke-FreeVram` came back: the memory note.
-pub fn vram_freed(answer: &Answer) -> Line {
+/// `Invoke-FreeVram` came back: the memory note. `sovits`: the voice picked may run on the processor.
+pub fn vram_freed(answer: &Answer, sovits: bool) -> Line {
     if answer.code == 200 && answer.ok() {
-        Line::new("VRAM freed. The next line loads the voice again.", Tone::Ok)
+        let done = if sovits { "Voice unloaded" } else { "VRAM freed" };
+        Line::new(format!("{done}. The next line loads the voice again."), Tone::Ok)
     } else if !answer.answered() {
         Line::new("TTS server offline", Tone::Bad)
     } else {
         Line::new(
             format!(
-                "Could not free VRAM: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left of this window.",
+                "Could not {}: {}. Try again in a moment; if it keeps failing, press Restart at the bottom left of this window.",
+                if sovits { "unload the voice" } else { "free VRAM" },
                 answer.error_text()
             ),
             Tone::Bad,

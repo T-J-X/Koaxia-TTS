@@ -210,10 +210,10 @@ async fn set_idle_unload(host: State<'_, HostState>, minutes: f64) -> Result<Set
 /// Free VRAM now (`POST /unload`): ends the worker; the next line starts it again.
 #[tauri::command]
 async fn free_vram(host: State<'_, HostState>) -> Result<Line, String> {
-    let client = host.client();
+    let (client, sovits) = (host.client(), host.life.status().sovits);
     blocking(move || {
         let a = post(client, "/unload", json!({}), timeouts::UNLOAD);
-        models::vram_freed(&a)
+        models::vram_freed(&a, sovits)
     })
     .await
 }

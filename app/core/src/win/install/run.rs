@@ -707,6 +707,7 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
             steps::strip_zone(&dir.join(f));
         }
     }
+    steps::install_runtime(kit, &dir);
     let kit_assets = kit.join(r"install\assets");
     if kit_assets.is_dir() {
         e(sys::copy_tree_files(&kit_assets, &dir.join("assets")))?;
@@ -2037,6 +2038,17 @@ fn remove_install(d: &str, all: bool, whose: Whose) -> bool {
                 "{name} is in use: quit Koaxia TTS from its tray icon and delete {} by hand",
                 exe.display()
             ));
+        }
+    }
+    // (what only the app uses)
+    for name in RUNTIME_DLLS.into_iter().chain([RUNTIME_LICENSES]) {
+        let part = dir.join(name);
+        if !part.is_file() || !ours::kits_file(dir, name) {
+            continue;
+        }
+        match std::fs::remove_file(&part) {
+            Ok(()) => console::line(&format!("removed {name}")),
+            Err(_) => console::warn(&format!("{name} is in use: delete {} by hand", part.display())),
         }
     }
     if !all {

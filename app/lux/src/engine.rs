@@ -240,6 +240,7 @@ pub fn runtime(path: Option<&Path>) -> Result<Environment> {
     rt.version = library_version(&lib);
     let env = builder
         .with_name("kafka-lux")
+        .with_telemetry(false) // (Microsoft's own builds report how they are used, unless told not to)
         .build()
         .map_err(|e| Error::Runtime(format!("cannot start ONNX Runtime from {}: {e}", lib.display())))?;
     rt.env = Some(env.clone());

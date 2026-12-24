@@ -769,7 +769,7 @@ fn clear_open_code(p: &Path) -> io::Result<()> {
     let named = |e: &std::fs::DirEntry| e.file_name().to_string_lossy().into_owned();
     let beside_app = entries(p)
         .filter(|e| !e.file_type().is_ok_and(|t| t.is_dir()) && folder::open_code(&named(e)))
-        .map(|e| (ours::kit_file(&named(&e)), e.path()));
+        .map(|e| (ours::kits_file(p, &named(&e)), e.path()));
     let server = p.join("server");
     let beside_server = entries(&server)
         .filter(|e| !ours::server_kept(&named(e)))
@@ -2292,6 +2292,33 @@ pub fn install_app_exe(kit: &Path, install_dir: &Path) -> io::Result<Option<Path
     strip_zone(&to);
     let _ = sys::flush_file(&to); // after a power cut it is the one there is to open
     Ok(Some(to))
+}
+
+/// `Install-KitRuntime`: ONNX Runtime and DirectML with their licences, from the kit's `app\` folder to beside the app, the
+/// one place it takes them from. Another program's file by such a name stays. Only the voice in the exe needs them, so an
+/// install never stops over one.
+pub fn install_runtime(kit: &Path, install_dir: &Path) {
+    for name in RUNTIME_DLLS.into_iter().chain([RUNTIME_LICENSES]) {
+        let (from, to) = (kit.join("app").join(name), install_dir.join(name));
+        if !from.is_file() || folder::same_file(&from, &to) {
+            continue;
+        }
+        // A copy is made as `<name>.new` first, which may be another program's too.
+        let theirs = [name.to_string(), format!("{name}.new")]
+            .into_iter()
+            .find(|n| std::fs::symlink_metadata(install_dir.join(n)).is_ok() && !ours::kits_file(install_dir, n));
+        if let Some(theirs) = theirs {
+            console::warn(&format!(
+                "leaving {} as it is: it is another program's, not the kit's",
+                install_dir.join(theirs).display()
+            ));
+            continue;
+        }
+        match sys::copy_file(&from, &to) {
+            Ok(()) => strip_zone(&to),
+            Err(e) => console::warn(&format!("could not copy {name} to {}: {e}", install_dir.display())),
+        }
+    }
 }
 
 /// Takes away the "downloaded from the internet" mark a copy keeps (Windows would ask before running it).

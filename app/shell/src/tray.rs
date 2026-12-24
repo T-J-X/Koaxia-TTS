@@ -295,7 +295,7 @@ pub fn view<R: Runtime>(app: &AppHandle<R>) -> TrayView {
         mode: lock(&app.state::<TrayState>().menu).mode,
         header: tray_core::menu_header(state.kit_version()),
         colour: status.colour,
-        items: tray_core::menu_items(status.online),
+        items: tray_core::menu_items(status.online, status.sovits),
         state_line: status.state_line,
     }
 }

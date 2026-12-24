@@ -93,7 +93,11 @@ hung up while it waited its turn is never begun.
   sound of its last 8 lines fit in the 4.8 s (`Worker::back_before`, as measured by this server). Else, and as soon as
   that no longer fits, the backup voice says it, and the next lines do not wait for that load. A line that waited is never counted as slow.
 - Rest time, when nobody chose one (`--idle-unload-minutes`, else `voice-settings.json`): 10 minutes for Qwen and for
-  SoVITS on a card, never for SoVITS on the processor. Only the worker knows which it is, so it reports the time.
+  SoVITS on a card, never for SoVITS on the processor. But 10 minutes there too when a card of this PC was tried and
+  refused (`Voice::card_refused`): a game had filled it, and only the next load tries it again. Only the worker knows
+  which it is, so it reports the time.
+- `speed` begins with the test line of the load (`Voice::speed`) and goes on with her lines. Kafka Doctor and the
+  installers call less than 1.3 too slow, and they may ask before she has said a line.
 - A driver that never answers cannot be left from inside. The watch ends the process, code 3, when a load takes 20
   minutes or when a line is still being said 30 s after nobody wants it. It counts its own looks, every 15 s, and not the
   time, so a sleeping PC runs into neither.

@@ -32,7 +32,7 @@ otherwise.
 2. `docs/REDESIGN.md`: the look (the owner's "Stage" redesign), with renders in `docs/design/shots/`.
 3. `docs/ALPHA_TODO.md`: what is left, and the release checklist (section 10).
 4. `docs/PHASE2_PLAN.md`: the build plan, the shared decisions and the clusters.
-5. `docs/VERSIONING.md`: the version rule (`kit-v0.MINOR.PATCH`, shown as "Alpha 0.x.y") and the release flow.
+5. `docs/VERSIONING.md`: the version rule (`kit-v0.MINOR.PATCH`, shown as "Alpha 0.x.y", or "Beta 0.X.Y" for a MINOR of X times 100) and the release flow.
 6. `docs/RUST_PLAN.md`: why the Rust app and server look the way they do.
 7. `docs/BETA_PLAN.md` and `docs/BETA_TASKS.md`: what Beta 0.1.0 is (SoVITS in Rust, no Python), its order, gates and
    tasks.
