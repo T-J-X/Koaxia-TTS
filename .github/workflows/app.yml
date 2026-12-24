@@ -136,6 +136,9 @@ jobs:
       - name: Live readout (the GPU counters read as the app reads them, and what a reading costs)
         working-directory: app
         run: cargo test -p kafka_app_core --locked --lib win::sysstats -- --nocapture --test-threads 1
+      - name: What the link from the server to its voice worker costs a line (docs/RUST_PLAN.md section 3; fails above its gate)
+        working-directory: app
+        run: cargo test --release -p kafka_app_core --locked --lib link_overhead -- --ignored --nocapture
       - name: The exe needs no Visual C++ runtime DLL
         shell: powershell
         run: |
