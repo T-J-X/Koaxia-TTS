@@ -705,7 +705,15 @@ pub fn remove_pinned(path: &Path, pin: Held, last: &[&str]) -> io::Result<()> {
     remove_user_file(path).map(|_| ())
 }
 
-/// [`remove_user_tree`], what is named in `last` at the end.
+/// [`remove_tree`] in the order of [`empty`], what is named in `last` at the end: in a folder that only administrators can change.
+pub fn remove_tree_in_order(path: &Path, last: &[&str]) -> io::Result<()> {
+    if !is_link(path) && path.is_dir() {
+        empty(path, last, remove_tree)?;
+    }
+    remove_tree(path)
+}
+
+/// [`remove_user_tree`] in the order of [`empty`], what is named in `last` at the end.
 pub fn remove_user_tree_in_order(path: &Path, last: &[&str]) -> io::Result<()> {
     if !is_link(path) && path.is_dir() {
         empty(path, last, remove_user_tree)?;
@@ -713,22 +721,28 @@ pub fn remove_user_tree_in_order(path: &Path, last: &[&str]) -> io::Result<()> {
     remove_user_tree(path)
 }
 
-/// Empties a folder. Something in use does not keep the rest; the first such is the error. What is named in `last`, right in the
-/// folder, tells what the folder is: it goes when nothing else is left, in this order, and one in use keeps those after it. So
-/// the next run knows the folder as long as anything is in it.
-fn empty(path: &Path, last: &[&str], remove: fn(&Path) -> io::Result<()>) -> io::Result<()> {
+/// Empties a folder (`Remove-MarkedFolder`). A Python goes first, and one in use keeps the rest: half a Python, or half an
+/// environment, does not pass for a whole one. Anything else in use does not keep the rest; the first such is the error. The
+/// `names`, right in the folder, tell what the folder is: they go when nothing else is left, in this order, and one in use keeps
+/// those after it. So the next run knows the folder as long as anything is in it.
+fn empty(path: &Path, names: &[&str], remove: fn(&Path) -> io::Result<()>) -> io::Result<()> {
+    /// The interpreter right in a Python's folder, and the folder it is in in an environment.
+    const PYTHON: [&str; 2] = ["python.exe", "Scripts"];
     let entries = std::fs::read_dir(path)?.collect::<io::Result<Vec<_>>>()?;
-    let place = |entry: &std::fs::DirEntry| {
-        last.iter()
+    let place = |entry: &std::fs::DirEntry, among: &[&str]| {
+        among
+            .iter()
             .position(|name| entry.file_name().eq_ignore_ascii_case(name))
     };
-    let (mut last, first): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| place(entry).is_some());
-    last.sort_by_key(place);
+    let (mut last, rest): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| place(entry, names).is_some());
+    let (python, rest): (Vec<_>, Vec<_>) = rest.into_iter().partition(|entry| place(entry, &PYTHON).is_some());
+    python.iter().try_for_each(|entry| remove(&entry.path()))?;
     let mut stays = Ok(());
-    for entry in first {
+    for entry in rest {
         stays = stays.and(remove(&entry.path()));
     }
     stays?;
+    last.sort_by_key(|entry| place(entry, names));
     last.iter().try_for_each(|entry| remove(&entry.path()))
 }
 
@@ -1809,6 +1823,21 @@ pub(super) mod tests {
         drop(in_use);
         clear().unwrap();
         assert!(!kit.exists());
+        // A Python that runs stays whole, and one that has lost anything has no interpreter any more
+        let python = d.join("python");
+        let (exe, lib) = (python.join("python.exe"), python.join("Lib").join("os.py"));
+        std::fs::create_dir_all(lib.parent().unwrap()).unwrap();
+        for file in [&exe, &lib] {
+            std::fs::write(file, "x").unwrap();
+        }
+        for (busy, runs) in [(&exe, true), (&lib, false)] {
+            let in_use = open(busy);
+            assert!(remove_user_tree_in_order(&python, &[]).is_err());
+            assert!(lib.exists() && exe.exists() == runs);
+            drop(in_use);
+        }
+        remove_user_tree_in_order(&python, &[]).unwrap();
+        assert!(!python.exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
 

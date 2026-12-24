@@ -375,9 +375,36 @@ An improved version of today's app, not a new design. The spec is the `HERO:BEGI
   pipe in WoW (steps in #99); turning them on for everyone is a separate decision after that.
   Published on 23 December from `main` 1456cf5 (phase branch 5447634), with #104, #108 and the wording (#111) in it.
   The steps for the Rust server and the pipe are now in `docs/ALPHA_TODO.md` section 10.
+- **2026-12-23. Kafka has two arms.** Owner: "she has 3 arms in the hero". The penthouse (Voice tab, in 0.13.6) and the walk
+  (installer) each had a raised gloved hand too many. It is taken out of the art and the cut-out, the room behind it is
+  back, and the thread that went round it is gone or on her other wrist. The other scenes were looked at: two arms each.
 - **2026-12-23. The `get-kafka.ps1` fixes go live with 0.13.6, not before.** The owner told the merge orchestrator "You
   have my okay"; whether that meant `main` at once was never confirmed, so nothing was pushed ahead of the release. They
   went live with it.
+- **2026-12-23. Beta 0.1.0 is to be the full Rust build with SoVITS.** Owner: "If you could write a handover on how to
+  impliment Sovits into this rust build to be fully rust that would be insane so beta 0.1.0 can be that", and "We of
+  course need all skills / agents / tasks.md for this". The plan is `docs/BETA_PLAN.md`, the tasks `docs/BETA_TASKS.md`,
+  with two new skills (`kafka-onnx-voice`, `kafka-voice-worker`). Players will see "Beta 0.1.0"; its tag is
+  `kit-v0.100.0`, because the updater would take 0.1.0 for older than 0.13. Building starts when the owner says go. The
+  plan's section 4 has six questions that only the owner can answer; until they do, the earlier decisions stand (what an
+  update keeps, which voices stay, what is switched on for everyone).
+- **2026-12-23. Alpha 0.13.7 is published once #121 and #122 are in.** Asked "Should I publish Alpha 0.13.7 as a
+  pre-release once those two fixes are in, and start the first SoVITS chat now?", the owner said "Yes". This covers 0.13.7
+  only, as a pre-release: #115, #117, #118, #120, #121 and #122 on top of 0.13.6, with every check green on the exact
+  commit released. The three Rust switches stay off by default. The installer's window (#116) is not part of it.
+- **2026-12-23. Go for Beta 0.1.0, in Rust.** Owner, to the same question: "Yes", then "Do it" and "Do it in rust". The
+  Manager had said that a go means yes to four of the six questions in `docs/BETA_PLAN.md`, section 4:
+  - **D2.** Qwen3-TTS, LuxTTS and voice engines added by hand leave with the Beta; the last Alpha keeps them. From the
+    Beta on this replaces "LuxTTS counts as allowed" with Qwen3-TTS 0.6B (15 Dec), and "an update keeps voice engines
+    added by hand" (22 Dec) as far as speaking goes: an engine's files stay where they are.
+  - **D3.** The update to the Beta deletes Python, PyTorch and the kit's own Qwen model, once the new voice has spoken. For
+    that update this replaces "keeps the downloaded models" for the kit's own model, and the ruling of 14 Dec that a
+    working Python environment is kept. Voices downloaded in the Models tab stay.
+  - **D4.** The backup voice stays the same, with a small helper program under the GPL-3.0 in a process of its own.
+  - **D6.** The Rust server with the pipe, and the Rust installer, each go on for everyone in an Alpha before the Beta, once
+    each has passed the owner's own check. Until then "the defaults stay" (22 Dec) holds.
+  - **Open:** D1, which voice players get, and D5, the project's licence.
+  R6's wait for a go ends with this. SoVITS in Rust goes on beside the rest of the Rust build, in the order of the plan.
 
 ## Rulings between clusters
 
@@ -424,16 +451,16 @@ Settled from the plan and this log, without the owner.
 
 ## Status
 
-Last check: 2026-12-23 17:35 UTC. Alpha 0.13.6 is published from `main` 1456cf5, which the phase branch contains. What is
-left, in detail: `docs/ALPHA_TODO.md`.
+Last check: 2026-12-23 23:40 UTC. Alpha 0.13.6 is published from `main` 1456cf5, which the phase branch contains. Next is
+Alpha 0.13.7, when #122 is in. What is left, in detail: `docs/ALPHA_TODO.md` and, for Beta 0.1.0, `docs/BETA_TASKS.md`.
 
 | Part | State | PR | Next |
 | :-- | :-- | :-- | :-- |
 | C1 to C8, the app in Rust | Shipped since 0.13.0 | #12 | - |
-| The Stage look | Shipped: finished in 0.13.5, the penthouse in 0.13.6 | #95, #109 | The owner's view of it on their PC |
-| R1 and R2: the server in Rust and the pipe | In the kit, switched off (`ServerEngine`, `Transport`) | #45, #94, #99, #105 | The owner's ten-minute check on 0.13.6, then their OK to turn both on for everyone |
-| R3: the installer in the exe | In the kit, switched off (`InstallerEngine`) | #102, #104 | #106's keep rules (R3's next PR), then its window (`docs/REDESIGN.md` section 12), then the owner's check and OK |
+| The Stage look | Shipped: finished in 0.13.5, the penthouse in 0.13.6. A third arm in two pictures is gone from the next Alpha on | #95, #109, #120 | - |
+| R1 and R2: the server in Rust and the pipe | In the kit, switched off (`ServerEngine`, `Transport`) | #45, #94, #99, #105 | The owner's ten-minute check on 0.13.6. When it passes, both go on for everyone in the Alpha after it |
+| R3: the installer in the exe | In the kit, switched off (`InstallerEngine`) | #102, #104, #118, #121 | Its window (#116, `docs/REDESIGN.md` section 12), then the owner's check |
 | R4: LuxTTS in Rust | The engine is in the tree (`app/lux`), not in the app: LuxTTS still runs in the Python worker | #39 | GPU numbers from the owner's PC; wiring it in comes after R6 |
 | R5: a fast CPU voice in Rust | Not started; may fold into R6 | - | - |
-| R6: SoVITS v2 Pro in Rust | Stage 1 measured, paused | #83 | The owner's go for stage 2, with a speed test on their PC |
+| R6: SoVITS v2 Pro in Rust, now Beta 0.1.0 | Going: phase 1, the engine and the graphics card | #83 | The guards and the engine land, then the owner's speed test (`docs/BETA_TASKS.md`, B1.1 to B1.4) |
 | Qwen3-TTS | Stays in the Python worker: there is no Rust version of it | - | - |

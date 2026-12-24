@@ -32,6 +32,10 @@ over this file.
   the player's own files and another program's stay, are set aside or come along, and are named. A stop at any moment
   leaves whole files, and the next install finishes the work. It stays switched off.
 - **Its Start menu entry is whole at every moment** (#117): a stop no longer leaves one that opens nothing.
+- **The PowerShell installer keeps more, and downloads less** (#122). The player's own voice model in the place of the
+  kit's stays, and so does another program's Python. A file in use, or a window closed at any moment of a move, no longer
+  costs the Python environment. A first install that stops goes on where it was. An install in a folder with letters
+  outside ASCII gets the small update again, and one on a drive that is gone no longer stops the one-line installer.
 
 It needs the owner's OK for that release, and every check green on the exact commit released. What Alpha 0.13.6 brought
 is in this file's history (5447634) and in the pull requests #99 to #111.

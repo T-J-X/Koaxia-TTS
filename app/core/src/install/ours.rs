@@ -73,7 +73,7 @@ const KIT_CONTENT: [(&str, &[(u64, &str)]); 7] = [
     ),
     (
         KIT_MODEL,
-        // (common.ps1 goes by the size alone. A model trained further has the same)
+        // (a model trained further has the same size)
         &[(
             3_857_413_744,
             "38fc7fc51c5e776e840414b6fd443962e9411b9654888fd7913e4da643cb857c",
@@ -156,8 +156,9 @@ pub fn kit_brings(rel: &str) -> bool {
 }
 
 /// `Test-KitContent`: whether `rel` in an install folder is what a kit brings by that name. With anything else in it, it is the
-/// player's own. A model folder without any weights is what a stopped install left, and so are weights that were cut short. It
-/// reads the voice model to its end, 4 GB: [`kit_model`] is enough where nothing goes that may be the player's.
+/// player's own. A model folder without any weights is what a stopped install left, and so is a copy that was stopped
+/// ([`half_copy`]). It reads the voice model to its end, 4 GB: [`kit_model`] is enough where nothing goes that may be the
+/// player's.
 pub fn kit_content(folder: &Path, rel: &str) -> bool {
     let Some((name, known)) = KIT_CONTENT.iter().find(|(name, _)| name.eq_ignore_ascii_case(rel)) else {
         return false;
@@ -174,14 +175,15 @@ pub fn kit_content(folder: &Path, rel: &str) -> bool {
         return true;
     }
     let mut sum = None;
-    let is = |(kits, its): &(u64, &str)| {
-        size == Some(*kits)
-            && sum
-                .get_or_insert_with(|| sha256(&path, *kits))
-                .as_deref()
-                .is_some_and(|sum| sum.eq_ignore_ascii_case(its))
+    let mut is = |its: &str, size: u64| {
+        let sum = sum.get_or_insert_with(|| sha256(&path, size));
+        sum.as_deref().is_some_and(|sum| sum.eq_ignore_ascii_case(its))
     };
-    (model && half_model(folder)) || known.iter().any(is)
+    // (a small one is never half there)
+    let half = |size: u64| size > 1 << 20 && half_copy(&path);
+    known
+        .iter()
+        .any(|(kits, its)| size == Some(*kits) && (half(*kits) || is(its, *kits)))
 }
 
 /// Whether the voice model in an install folder is the kit's by its name and the size of its weights.
@@ -202,40 +204,66 @@ pub fn own_model(folder: &Path, rel: &str) -> bool {
     has_weights(&under(folder, rel)) && !kit_content(folder, rel)
 }
 
-/// Whether weights are right in a model's folder, by the names they are saved under. In one that cannot be read there may be.
+/// Whether weights are in a model's folder, those a voice is loaded from or any other ([`other_weights`]).
 fn has_weights(model: &Path) -> bool {
-    read(model).map_or_else(
-        |e| e.kind() != std::io::ErrorKind::NotFound,
-        |inside| inside.iter().any(weights),
-    )
+    std::fs::symlink_metadata(model.join(WEIGHTS)).is_ok() || other_weights(model)
 }
 
-fn weights(file: &Entry) -> bool {
+/// `Test-OtherWeights`: whether weights are in a model's folder beside [`WEIGHTS`], by the names they are saved under: a model
+/// saved in parts, one the player switches to by renaming, or some in folders of their own, however deep, as training saves
+/// them. In a folder that cannot be read there may be, and in one that is a link, which no kit makes and nothing looks behind.
+fn other_weights(model: &Path) -> bool {
+    let mut todo = vec![model.to_path_buf()];
+    while let Some(at) = todo.pop() {
+        let inside = match read(&at) {
+            Ok(inside) => inside,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return true,
+        };
+        for entry in inside {
+            if at == model && among(&entry.name, &[WEIGHTS, "speech_tokenizer", ".cache"]) {
+                continue;
+            }
+            if (!entry.folder && weights(&entry.name)) || (entry.folder && entry.link) {
+                return true;
+            }
+            if entry.folder {
+                todo.push(entry.path);
+            }
+        }
+    }
+    false
+}
+
+fn weights(name: &str) -> bool {
     let kinds = [".safetensors", ".bin", ".pt", ".pth", ".ckpt", ".gguf", ".onnx"];
-    !file.folder && kinds.iter().any(|kind| ends(&file.name, kind))
+    kinds.iter().any(|kind| ends(name, kind))
 }
 
-/// Whether the player's weights are in the folder of the kit's voice model too: beside the kit's, or in a folder of their own, as
-/// training saves them. (The server loads only that folder, so who has two may keep both in there.)
+/// Whether the player's weights are in the folder of the kit's voice model too. (The server loads only that folder, so who has two
+/// may keep both in there.)
 fn weights_beside(folder: &Path) -> bool {
-    let kits = |e: &Entry| among(&e.name, &[WEIGHTS, "speech_tokenizer", ".cache"]);
-    let theirs = |e: &Entry| !kits(e) && (weights(e) || (e.folder && has_weights(&e.path)));
-    read_or_none(&under(folder, KIT_MODEL)).iter().any(theirs)
+    other_weights(&under(folder, KIT_MODEL))
 }
 
-/// Whether the voice model in an install folder is a copy of the kit's that was stopped, by the PowerShell installer or a power
-/// cut: a file has its whole size as soon as Windows begins to copy it, and its end is written last.
+/// Whether the voice model in an install folder is a copy of the kit's that was stopped.
 pub fn half_model(folder: &Path) -> bool {
+    kit_model(folder) && half_copy(&under(folder, KIT_MODEL).join(WEIGHTS))
+}
+
+/// `Test-HalfCopy`: whether a file is a copy that was stopped, by the PowerShell installer or a power cut: it has its whole size as
+/// soon as Windows begins to copy it, and its end is written last.
+fn half_copy(path: &Path) -> bool {
     use std::io::{Read as _, Seek as _, SeekFrom};
     let end = || -> std::io::Result<Vec<u8>> {
-        let mut file = std::fs::File::open(under(folder, KIT_MODEL).join(WEIGHTS))?;
+        let mut file = std::fs::File::open(path)?;
         let from = file.metadata()?.len().saturating_sub(1 << 16);
         file.seek(SeekFrom::Start(from))?;
         let mut end = Vec::new();
         file.read_to_end(&mut end)?;
         Ok(end)
     };
-    kit_model(folder) && end().is_ok_and(|end| end.iter().all(|byte| *byte == 0))
+    end().is_ok_and(|end| end.iter().all(|byte| *byte == 0))
 }
 
 /// The SHA-256 of a file of this size. That of a voice model is remembered: it takes a while, and is asked for more than once.
@@ -318,11 +346,12 @@ fn kit_asset(path: &str) -> bool {
     }
 }
 
-/// Something in a folder: its name, its path, and whether it is a folder (a link to one too).
+/// Something in a folder: its name, its path, whether it is a folder (a link to one too), and whether it is a link.
 struct Entry {
     name: String,
     path: PathBuf,
     folder: bool,
+    link: bool,
 }
 
 /// What is right in a folder, in the order of its names; an error when it cannot be read whole.
@@ -335,6 +364,7 @@ fn read(folder: &Path) -> std::io::Result<Vec<Entry>> {
                 name: entry.file_name().to_string_lossy().into_owned(),
                 path: entry.path(),
                 folder: kind.is_dir() || leads_to_folder(&entry.path(), kind),
+                link: kind.is_symlink(),
             })
         })
         .collect::<std::io::Result<Vec<Entry>>>()?;
@@ -375,18 +405,38 @@ pub fn others_inside(folder: &Path) -> Vec<String> {
     let Ok(entries) = read(folder) else {
         return vec!["(it cannot be read)".into()];
     };
-    let kits = |e: &Entry| {
-        let whole = if ends(&e.name, COPYING) {
-            &e.name[..e.name.len() - COPYING.len()]
-        } else {
-            &e.name
-        };
-        match e.folder {
-            true => among(whole, &KIT_FOLDERS) || (e.name.eq_ignore_ascii_case("install") && kit_scripts(&e.path)),
-            false => kit_file(&e.name) || of_windows(&e.name),
+    let kits = |e: &Entry| match e.folder {
+        true => {
+            among(&e.name, &KIT_FOLDERS)
+                || half_folder(e)
+                || (e.name.eq_ignore_ascii_case("install") && kit_scripts(&e.path))
         }
+        false => kit_file(&e.name) || of_windows(&e.name),
     };
     entries.into_iter().filter(|e| !kits(e)).map(|e| e.name).collect()
+}
+
+/// Whether something right in an install folder is what a stopped move of a whole folder left there (`models.copying`).
+fn half_folder(entry: &Entry) -> bool {
+    let whole = entry.name.len().checked_sub(COPYING.len());
+    let whole = whole
+        .filter(|_| ends(&entry.name, COPYING))
+        .map(|len| &entry.name[..len]);
+    entry.folder && whole.is_some_and(|name| among(name, &KIT_FOLDERS) || name.eq_ignore_ascii_case(SET_ASIDE))
+}
+
+/// `Remove-HalfCopies`' list: half a copy in an install folder, up to all the voice models: a move to there was stopped, and the
+/// next one did not go on with it (it came from another folder first, say).
+pub fn half_copies(folder: &Path, is_link: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
+    let models = folder.join("models");
+    let half_model = |e: &Entry| ends(&e.name, COPYING);
+    let folders = read_or_none(folder).into_iter().filter(half_folder);
+    let in_models = Some(models).filter(|models| direct(models, is_link));
+    let in_models = in_models.map(|models| read_or_none(&models)).unwrap_or_default();
+    folders
+        .chain(in_models.into_iter().filter(half_model))
+        .map(|half| half.path)
+        .collect()
 }
 
 /// The folders among [`others_inside`]: other programs' (`set aside` is the installer's own).
@@ -557,34 +607,71 @@ pub fn contents(folder: &Path, is_link: &dyn Fn(&Path) -> bool) -> Vec<String> {
     found
 }
 
-/// Whether the Python environment in an install folder was made from `python\` in there, which is the kit's then.
-pub fn own_python(folder: &Path) -> bool {
+/// Whether the Python environment in an install folder was made from this Python: from the one in there (`python\`), or from
+/// another, which has moved or has to come along.
+pub fn made_from(folder: &Path, python: &Path) -> bool {
     let cfg = std::fs::read_to_string(folder.join("venv").join("pyvenv.cfg")).unwrap_or_default();
     let from = super::rules::venv_home(&cfg).unwrap_or_default();
-    super::folder::same_dir(&from, &folder.join("python").display().to_string())
+    super::folder::same_dir(&from, &python.display().to_string())
 }
 
-/// `Test-TheirPython`: whether `python\` in an install folder may be another program's: there are other things than the kit's in
-/// the folder, and the kit's environment was not made from that Python.
-pub fn their_python(folder: &Path) -> bool {
-    let others = || {
-        others_inside(folder)
-            .iter()
-            .any(|name| !name.eq_ignore_ascii_case(SET_ASIDE))
-    };
-    std::fs::symlink_metadata(folder.join("python")).is_ok() && others() && !own_python(folder)
+/// What a folder has to do with the kit: that tells whose an environment without the kit's mark in there is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kit {
+    /// Nothing in it is the kit's by its name.
+    None,
+    /// The kit's files are in it: an earlier install, or what was left of one.
+    There,
+    /// The kit is installed in it, or an install into it has begun.
+    Installed,
 }
 
-/// `Remove-KitParts`' list: the kit's own in an install folder that stays, each thing only when it is the kit's. What
-/// [`players_things`] names is not in it, nor what is reached through a link, nor what is in the folder `keep` in there. The
-/// [`LAST`] come last: when it is closed half way, the next run still knows the folder.
-pub fn kit_parts(folder: &Path, keep: Option<&str>, is_link: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
+/// Which of the two in an install folder that have the name of the kit's Python and of its environment are not the kit's, or may
+/// not be. Asked before anything in there moves or goes, and before anything says that the kit is installed there: the
+/// environment tells whose the Python is, and where it is tells whose the environment is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Theirs {
+    pub python: bool,
+    pub venv: bool,
+}
+
+/// `Test-KitsVenv` and `Test-TheirPython`. An environment with the kit's mark is the kit's. So is what was left of one when a file
+/// in it was in use, which has no `pyvenv.cfg` any more, and one that is not finished; but beside other programs' things only one
+/// that was made from the Python there, where the kit is installed: a program may have made one of its own since the kit has left.
+/// A Python beside other programs' things is the kit's when the kit's environment was made from it.
+pub fn theirs(folder: &Path, kit: Kit) -> Theirs {
+    let (python, venv) = (folder.join("python"), folder.join("venv"));
+    let there = |path: &Path| std::fs::symlink_metadata(path).is_ok();
+    let others = others_inside(folder)
+        .iter()
+        .any(|name| !name.eq_ignore_ascii_case(SET_ASIDE));
+    let from_there = made_from(folder, &python);
+    let kits = read(&venv).is_ok_and(|inside| {
+        let has = |name: &str| inside.iter().any(|e| e.name.eq_ignore_ascii_case(name));
+        has(".kafka-ok")
+            || match (has("pyvenv.cfg"), kit) {
+                (_, Kit::None) => false,
+                (true, Kit::Installed) => !others || from_there,
+                (true, Kit::There) => !others,
+                (false, _) => inside.is_empty() || has("Scripts") || has("Lib"),
+            }
+    });
+    Theirs {
+        python: there(&python) && others && !(kits && from_there),
+        venv: there(&venv) && !kits,
+    }
+}
+
+/// `Get-KitParts`: the kit's own in an install folder that stays, each thing only when it is the kit's. What [`players_things`]
+/// names is not in it, nor what `theirs` says of its Python and environment, what is reached through a link, or what is in the
+/// folder `keep` in there. The [`LAST`] come last: when it is closed half way, the next run still knows the folder.
+pub fn kit_parts(folder: &Path, keep: Option<&str>, theirs: Theirs, is_link: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
     let others = others_inside(folder);
     let mut go: Vec<PathBuf> = Vec::new();
     let mut last: Vec<PathBuf> = Vec::new();
     for entry in read_or_none(folder) {
         let kits = match entry.folder {
-            true => ends(&entry.name, COPYING) && !others.contains(&entry.name),
+            true => half_folder(&entry),
             false => kit_file(&entry.name),
         };
         let list = if among(&entry.name, &LAST) { &mut last } else { &mut go };
@@ -592,21 +679,22 @@ pub fn kit_parts(folder: &Path, keep: Option<&str>, is_link: &dyn Fn(&Path) -> b
             list.push(entry.path);
         }
     }
-    let python = folder.join("python");
-    if python.is_dir() && !their_python(folder) {
-        go.push(python); // (before the environment that says whose it is)
-    }
-    let venv = folder.join("venv");
-    if VENV_MARKS.iter().any(|mark| venv.join(mark).is_file()) {
-        go.push(venv);
+    // (the Python before the environment that says whose it is)
+    for (name, theirs) in [("python", theirs.python), ("venv", theirs.venv)] {
+        let path = folder.join(name);
+        if path.is_dir() && !theirs {
+            go.push(path);
+        }
     }
     for dir in ["models", "piper", "refs", "server"] {
         let path = folder.join(dir);
         if !path.is_dir() || !direct(&path, is_link) || keep == Some(dir) {
             continue;
         }
-        let inside = read_or_none(&path).into_iter();
-        go.extend(inside.filter(|e| kits_own(folder, dir, &e.name)).map(|e| e.path));
+        let mut inside = read_or_none(&path);
+        inside.sort_by_key(|e| e.name.eq_ignore_ascii_case("lexicon.default.txt")); // (last: it tells that the other is the kit's)
+        let kits = inside.into_iter().filter(|e| kits_own(folder, dir, &e.name));
+        go.extend(kits.map(|e| e.path));
     }
     let install = folder.join("install");
     if install.is_dir() && !others.iter().any(|o| o.eq_ignore_ascii_case("install")) && direct(&install, is_link) {
@@ -740,6 +828,14 @@ mod tests {
         path.is_symlink()
     }
 
+    fn their_python(folder: &Path) -> bool {
+        theirs(folder, Kit::There).python
+    }
+
+    fn kit_parts(folder: &Path, keep: Option<&str>, is_link: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
+        super::kit_parts(folder, keep, theirs(folder, Kit::There), is_link)
+    }
+
     fn sorted(mut names: Vec<String>) -> Vec<String> {
         names.sort();
         names
@@ -871,10 +967,16 @@ mod tests {
             r"refs\kafka_ref_clean.wav.copying",
             r"models\My--Voice.copying\half.bin",
             r"models.copying\x\y.bin",
+            r"set aside.copying\notes.txt",
         ] {
             write(&alone, half, "half written");
         }
         assert_eq!(theirs(&alone), Vec::<String>::new());
+        let halves = half_copies(&alone, &link);
+        let wanted = [r"models.copying", r"set aside.copying", r"models\My--Voice.copying"];
+        assert_eq!(halves, wanted.map(|half| under(&alone, half)));
+        let parts = kit_parts(&alone, None, &link);
+        assert!(halves.iter().all(|half| parts.contains(half)));
         // The kit unpacked as it is in git has an install folder; any other program's is not the kit's
         write(&alone, r"install\setup.log", "theirs");
         write(&alone, r"install\install.ps1", "theirs");
@@ -915,6 +1017,12 @@ mod tests {
         assert!(!kit_content(&root, KIT_MODEL) && own_model(&root, KIT_MODEL));
         assert!(players_things(&root, &link).contains(&KIT_MODEL.to_string()));
         std::fs::remove_file(part).unwrap();
+        // ... or as training saves them, in folders of their own: the kit's must not go on top of what is beside those
+        let run = weights.parent().unwrap().join("my run");
+        write(&run, r"logs\checkpoint-500\pytorch_model.bin", "mine");
+        assert!(!kit_content(&root, KIT_MODEL) && own_model(&root, KIT_MODEL));
+        std::fs::remove_dir_all(run).unwrap();
+        assert!(kit_content(&root, KIT_MODEL) && !own_model(&root, KIT_MODEL));
         // The player's weights beside the kit's keep the folder, and its name on the list, but are no model to set aside. What a
         // download from Hugging Face leaves beside it keeps nothing
         std::fs::write(&weights, "the kit's").unwrap();
@@ -926,7 +1034,12 @@ mod tests {
             write(&root, &format!(r"{KIT_MODEL}\{of_the_kit}"), "");
         }
         assert!(kits_own(&root, "models", "Qwen--Qwen3-TTS-12Hz-1.7B-Base"));
-        for of_the_player in ["model.mine.safetensors", r"checkpoint-500\MODEL.SAFETENSORS"] {
+        for of_the_player in [
+            "model.mine.safetensors",
+            r"checkpoint-500\MODEL.SAFETENSORS",
+            r"my run\checkpoint-500\model.safetensors",
+            r"my run\speech_tokenizer\model.safetensors",
+        ] {
             let theirs = under(weights.parent().unwrap(), of_the_player);
             std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
             std::fs::write(&theirs, "mine").unwrap();
@@ -939,9 +1052,9 @@ mod tests {
         // One of the same size as the kit's is known by what is in it, and one whose end a stopped copy did not write is nobody's
         let model_of = |end: &[u8]| {
             use std::io::{Seek as _, Write as _};
-            let mut file = std::fs::File::create(&weights).unwrap();
+            let mut file = with_a_hole(&weights);
             file.write_all(b"mine").unwrap();
-            file.set_len(KIT_CONTENT.last().unwrap().1[0].0).unwrap(); // (takes no space: a file with a hole)
+            file.set_len(KIT_CONTENT.last().unwrap().1[0].0).unwrap();
             file.seek(std::io::SeekFrom::End(-(end.len() as i64))).unwrap();
             file.write_all(end).unwrap();
         };
@@ -956,12 +1069,37 @@ mod tests {
         std::fs::write(&weights, [0; 100]).unwrap();
         assert!(!half_model(&root) && !kit_content(&root, KIT_MODEL) && own_model(&root, KIT_MODEL));
         std::fs::remove_file(&weights).unwrap();
+        // The same for the kit's Piper voice; a clip is never half there
+        for (rel, half) in [
+            (r"piper\en_US-kafka-medium.onnx", true),
+            (r"refs\kafka_ref_clean.wav", false),
+        ] {
+            let size = KIT_CONTENT.iter().find(|(name, _)| *name == rel).unwrap().1[0].0;
+            with_a_hole(&under(&root, rel)).set_len(size).unwrap();
+            assert_eq!(kit_content(&root, rel), half, "{rel}");
+        }
         // A folder by a clip's name is no clip
         std::fs::remove_file(under(&root, r"refs\kafka_ref_short.wav")).ok();
         assert!(!kit_content(&root, r"refs\kafka_ref_short.wav"), "there is none");
         write(&root, r"refs\kafka_ref_short.wav\x", "a folder");
         assert!(!kit_content(&root, r"refs\kafka_ref_short.wav"));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A new file that takes no space where nothing is written. Windows has to be told: else it writes all the zeros, and 4 GB
+    /// of them kept its disk from every other test for 20 seconds.
+    fn with_a_hole(path: &Path) -> std::fs::File {
+        let file = std::fs::File::create(path).unwrap();
+        #[cfg(windows)]
+        {
+            let fsutil = crate::win::install::sys::system32("fsutil.exe");
+            let said = std::process::Command::new(fsutil)
+                .args(["sparse", "setflag"])
+                .arg(path)
+                .output();
+            assert!(said.as_ref().is_ok_and(|o| o.status.success()), "{said:?}");
+        }
+        file
     }
 
     /// The same size as the kit's voice model, and something else in it: 4 GB to read, so only when asked for (5 s with
@@ -972,7 +1110,7 @@ mod tests {
         let root = scratch("same-size");
         let weights = under(&root, KIT_MODEL).join(WEIGHTS);
         std::fs::create_dir_all(weights.parent().unwrap()).unwrap();
-        let mut file = std::fs::File::create(&weights).unwrap();
+        let mut file = with_a_hole(&weights);
         file.set_len(KIT_CONTENT.last().unwrap().1[0].0).unwrap();
         std::io::Seek::seek(&mut file, std::io::SeekFrom::End(-4)).unwrap();
         std::io::Write::write_all(&mut file, b"mine").unwrap();
@@ -1036,11 +1174,7 @@ mod tests {
         let contents: Vec<String> = KIT_CONTENT
             .iter()
             .flat_map(|(name, known)| {
-                // (the script goes by the voice model's size alone)
-                let known = known.iter().map(|(size, sum)| match *name == KIT_MODEL {
-                    true => size.to_string(),
-                    false => format!("{size} {sum}"),
-                });
+                let known = known.iter().map(|(size, sum)| format!("{size} {sum}"));
                 std::iter::once(name.to_string()).chain(known)
             })
             .collect();
@@ -1099,6 +1233,61 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// Beside another program's things the environment is the kit's by its mark, or while it is made where the kit is installed.
+    #[test]
+    fn whose_an_environment_is() {
+        let root = scratch("environment");
+        let (in_there, elsewhere) = (root.join("python").display().to_string(), r"C:\Python312".to_string());
+        // (the kit's mark, the Python it was made from, whether anything else is in it)
+        let marked = (true, Some(&elsewhere), true);
+        let unfinished = (false, Some(&in_there), true);
+        let from_the_pcs = (false, Some(&elsewhere), true);
+        let left_over = (false, None, true);
+        let empty = (false, None, false);
+        let kinds = [marked, unfinished, from_the_pcs, left_over, empty];
+        // Whose each of them is, in this order: `k`, the kit's
+        for (kit, others, whose) in [
+            (Kit::Installed, false, "kkkkk"),
+            (Kit::There, false, "kkkkk"),
+            (Kit::None, false, "k----"),
+            (Kit::Installed, true, "kk-kk"),
+            (Kit::There, true, "k--kk"),
+            (Kit::None, true, "k----"),
+        ] {
+            for ((mark, home, files), whose) in kinds.into_iter().zip(whose.chars()) {
+                let _ = std::fs::remove_dir_all(&root);
+                std::fs::create_dir_all(root.join("venv")).unwrap();
+                write(&root, r"python\python.exe", "a Python");
+                if others {
+                    write(&root, "Game.exe", "the game");
+                }
+                if mark {
+                    write(&root, r"venv\.kafka-ok", "");
+                }
+                if let Some(home) = home {
+                    write(&root, r"venv\pyvenv.cfg", &format!("home = {home}\r\n"));
+                }
+                if files {
+                    write(&root, r"venv\Lib\site-packages\torch\lib\c10.dll", "");
+                }
+                let now = theirs(&root, kit);
+                let what = format!("{kit:?}, others: {others}, {mark}, {home:?}, {files}: {now:?}");
+                assert_eq!(now.venv, whose != 'k', "{what}");
+                let kits_python = !others || (whose == 'k' && home == Some(&in_there));
+                assert_eq!(now.python, !kits_python, "{what}");
+            }
+        }
+        // What is no environment, whatever its name, is the player's
+        std::fs::remove_dir_all(&root).unwrap();
+        write(&root, r"venv\notes.txt", "mine");
+        assert!(theirs(&root, Kit::Installed).venv);
+        std::fs::remove_dir_all(root.join("venv")).unwrap();
+        assert_eq!(theirs(&root, Kit::Installed), Theirs::default(), "there is none");
+        write(&root, "venv", "a file of mine");
+        assert!(theirs(&root, Kit::Installed).venv);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn only_the_kits_own_goes_from_a_folder_that_stays() {
         let root = scratch("parts");
@@ -1138,8 +1327,10 @@ mod tests {
             last.eq(LAST),
             "until then it can be run again, and the folder is known as the kit's"
         );
-        let at = |name: &str| parts.iter().position(|part| *part == mixed.join(name));
+        let at = |name: &str| parts.iter().position(|part| *part == under(&mixed, name));
         assert!(at("python").unwrap() < at("venv").unwrap(), "that says whose it is");
+        let (tells, other) = (r"server\lexicon.default.txt", r"server\requirements.txt");
+        assert!(at(tells).unwrap() > at(other).unwrap(), "it tells whose lexicon.txt is");
         assert!(
             !kit_parts(&mixed, Some("models"), &link)
                 .iter()
@@ -1194,6 +1385,9 @@ mod tests {
         write(&theirs, r"venv\pyvenv.cfg", "home = C:\\Python312\r\n");
         assert!(!kit_parts(&theirs, None, &link).contains(&theirs.join("python")));
         assert!(kit_parts(&theirs, None, &link).contains(&theirs.join("venv")));
+        // ... and so is an environment that has not the kit's mark
+        std::fs::remove_file(under(&theirs, r"venv\.kafka-ok")).unwrap();
+        assert!(!kit_parts(&theirs, None, &link).contains(&theirs.join("venv")));
         std::fs::remove_dir_all(root).unwrap();
     }
 

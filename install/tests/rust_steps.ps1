@@ -77,6 +77,9 @@ function Test-KitFolder([string]$Folder) { return (Test-RustStep 'kit-folder' @(
 function Test-TheirPython([string]$Folder) { return (Test-RustStep 'their-python' @('--path', $Folder)) }
 function Get-PlayersThings([string]$Folder) { return (Get-RustList 'players-things' @('--path', $Folder)) }
 function Remove-KitParts([string]$Folder) { [void](Invoke-RustStep 'remove-kit-parts' @('--path', $Folder)) }
+function Get-KitParts([string]$Folder, [switch]$KitsPython) { return (Get-RustList 'kit-parts' (@('--path', $Folder) + @(if ($KitsPython) { '--kits-python' }))) }
+function Save-MoveOrder([string[]]$MoveFrom) { [void](Invoke-RustStep 'save-move-order' @($MoveFrom | ForEach-Object { '--from'; $_ })) }
+function Remove-HalfCopies([string]$InstallDir) { Remove-KitCode $InstallDir }   # (one of its steps)
 function Move-Aside([string]$Path, [string]$Folder, [string]$Why) { [void](Invoke-RustStep 'move-aside' @('--path', $Path, '--install-dir', $Folder, '--why', $Why)) }
 function Copy-VoiceFile([string]$From, [string]$InstallDir, [string]$Rel) { [void](Invoke-RustStep 'copy-voice-file' @('--from', $From, '--install-dir', $InstallDir, '--rel', $Rel)) }
 function Resolve-KitInstallDir([string]$Requested) { return (Invoke-RustStep 'resolve-dir') }

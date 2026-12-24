@@ -604,7 +604,7 @@ try {
     if ($Engine -eq 'ps') {
         # install.ps1's own lines, as they stand: its settings (step 4), then the COM class and the voice (step 5)
         $installText = [IO.File]::ReadAllText((Join-Path $install 'install.ps1'))
-        $installParts = @(foreach ($part in @(@('Confirm-Key $SettingsKey', 'Clear-AppQuitFlag -User $User'),
+        $installParts = @(foreach ($part in @(@('Confirm-Key $SettingsKey   # never emptied', 'Clear-AppQuitFlag -User $User'),
                                               @('# ---- 5. The COM class and the voice token', '# Desktop icons for everyone on the PC'))) {
             $from = $installText.IndexOf($part[0])
             $to = $installText.IndexOf($part[1], [Math]::Max($from, 0))

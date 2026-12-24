@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::names::{BRIDGE, INSTALL_DIR_NAME, KEPT_FOLDERS, LEGACY_INSTALL_DIR_NAME};
+use super::names::{APP_EXE, BRIDGE, INSTALL_DIR_NAME, KEPT_FOLDERS, LEGACY_INSTALL_DIR_NAME};
 use super::ours;
 
 /// A path without a trailing backslash (a drive's root keeps its own: `C:\`).
@@ -27,6 +27,11 @@ pub fn is_within(inner: &str, outer: &str) -> bool {
     let i = trim_dir(inner).to_lowercase();
     let o = trim_dir(outer).to_lowercase();
     i == o || i.starts_with(&format!("{}\\", o.trim_end_matches('\\')))
+}
+
+/// `exe` is the app of the kit in this folder: `<kit>\app\Koaxia TTS.exe`.
+pub fn is_kits_app(exe: &str, kit: &str) -> bool {
+    same_dir(exe, &format!(r"{}\app\{APP_EXE}", kit.trim_end_matches('\\')))
 }
 
 /// `C:\` for `C:\a\b`, `\\server\share\` for a UNC path.
@@ -93,9 +98,10 @@ pub fn resolve_install_dir(requested: Option<&str>, registered: Option<&str>, pr
 }
 
 /// `Get-EarlierKitFolders`: earlier kits' folders an install into `target` takes over: the registered one and the folder around
-/// it (the installer's window of 0.13.4 and 0.13.5 made a second install in there), the old default under Program Files, and
-/// those a move left something in (`moved_from`, HKLM `MovedFrom`). Not `target` itself, and never a drive's root. One may be
-/// inside the other: a player may choose a folder inside the one the kit is in now.
+/// it (the installer's window of 0.13.4 and 0.13.5 made a second install in there), those a move left something in (`moved_from`,
+/// HKLM `MovedFrom`), and the old default under Program Files. Not `target` itself, and never a drive's root. One may be inside
+/// the other: a player may choose a folder inside the one the kit is in now. They move in this order, the newest first: what it
+/// brings stays, and the same by another one is named.
 pub fn earlier_folders(
     target: &str,
     registered: Option<&str>,
@@ -108,8 +114,8 @@ pub fn earlier_folders(
     for f in registered
         .into_iter()
         .chain(around.as_deref())
-        .chain([legacy_default.as_str()])
         .chain(moved_from.iter().map(String::as_str))
+        .chain([legacy_default.as_str()])
         .map(str::trim)
         .filter(|f| !f.is_empty() && !is_drive_root(f))
     {
@@ -418,9 +424,15 @@ pub fn same_file(one: &Path, other: &Path) -> bool {
 /// that may lead back into `old`. A folder that cannot be read counts as lost.
 pub fn lost_with(old: &Path, new: &Path, is_link: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
     let direct = |path: &Path| !path.ancestors().any(|p| !p.as_os_str().is_empty() && is_link(p));
-    // (of a link, only another one to the same place is a copy: what it points at stays, but nothing else leads there)
+    // (of a link, only another one to the same place is a copy, or that place itself: what it points at stays, but it may be all
+    // that leads there)
+    let leads = |path: &Path| std::fs::read_link(path).ok();
+    let place = |path: &Path| std::fs::canonicalize(path).ok();
     let same = |path: &Path, there: &Path| match is_link(path) {
-        true => std::fs::read_link(path).is_ok_and(|to| std::fs::read_link(there).is_ok_and(|other| other == to)),
+        true => {
+            leads(path).is_some_and(|to| leads(there) == Some(to))
+                || place(path).is_some_and(|to| place(there) == Some(to))
+        }
         false => direct(there) && same_file(path, there),
     };
     if is_link(old) || !old.is_dir() {
@@ -526,6 +538,23 @@ mod tests {
         assert_eq!(trim_dir(r"C:\"), r"C:\");
         assert!(same_dir(r"c:\program files\kafkatts\", r"C:\Program Files\KafkaTTS"));
         assert!(is_within(r"C:\K\models", r"C:\K"));
+        // A kit may be in any folder, or at a drive's root (a USB stick)
+        assert!(is_kits_app(r"c:\kits\K\APP\koaxia tts.exe", r"C:\Kits\K\"));
+        assert!(is_kits_app(r"E:\app\Koaxia TTS.exe", r"E:\"));
+        for (exe, kit) in [
+            (r"C:\Program Files\Koaxia TTS\Koaxia TTS.exe", r"C:\"),
+            (
+                r"C:\Program Files\Koaxia TTS\Koaxia TTS.exe",
+                r"C:\Program Files\Koaxia TTS",
+            ),
+            (r"D:\Koaxia TTS\Koaxia TTS.exe", r"D:\"),
+            (r"D:\K\app\Koaxia TTS.exe", r"D:\"),
+            (r"D:\K\app\Koaxia TTS.exe", r"D:\K\app"),
+            (r"D:\K2\app\Koaxia TTS.exe", r"D:\K"),
+            (r"D:\K\app\setup.exe", r"D:\K"),
+        ] {
+            assert!(!is_kits_app(exe, kit), "{exe} for {kit}");
+        }
         assert!(!is_within(r"C:\K2", r"C:\K"));
         assert_eq!(path_root(r"D:\Games\K"), r"D:\");
         assert_eq!(path_root(r"\\nas\share\K"), r"\\nas\share\");
@@ -598,9 +627,10 @@ mod tests {
             earlier_folders(to, Some(r"D:\K"), &moved, PF),
             vec![
                 r"D:\K".to_string(),
-                r"C:\Program Files\KafkaTTS".into(),
-                r"E:\Old".into()
-            ]
+                r"E:\Old".into(),
+                r"C:\Program Files\KafkaTTS".into()
+            ],
+            "the old default is the oldest"
         );
     }
 
@@ -1163,6 +1193,16 @@ mod tests {
             std::fs::remove_dir(new.join("refs/link")).unwrap();
             symlink(old.join("model"), new.join("refs/link")).unwrap();
             assert!(lost("refs").is_empty() && lost("refs/link").is_empty());
+            // ... or that place itself: the player made room on the disk of the old one
+            symlink(new.join("model"), old.join("bigger")).unwrap();
+            assert_eq!(lost("bigger"), vec![old.join("bigger")]);
+            std::fs::rename(new.join("model"), new.join("bigger")).unwrap();
+            std::fs::remove_file(old.join("bigger")).unwrap();
+            symlink(new.join("bigger"), old.join("bigger")).unwrap();
+            assert!(lost("bigger").is_empty());
+            std::fs::rename(new.join("bigger"), new.join("model")).unwrap();
+            assert_eq!(lost("bigger"), vec![old.join("bigger")], "one that leads nowhere");
+            std::fs::remove_file(old.join("bigger")).unwrap();
             // One in the new folder may lead back into the old one: it is no copy, a folder nor a file
             std::fs::remove_dir_all(new.join("model")).unwrap();
             symlink(old.join("model"), new.join("model")).unwrap();

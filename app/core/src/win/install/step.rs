@@ -137,7 +137,7 @@ fn one(step: &str, a: &[String]) -> Result<String, String> {
         "clean-player-name" => Ok(crate::health::clean_player_name(need(a, "--name")?)),
         // What the keep-files checks ask (install/tests/keep_files_checks.ps1 -Engine rust)
         "kit-folder" => Ok(tf(steps::kit_folder(Path::new(need(a, "--path")?)))),
-        "their-python" => Ok(tf(ours::their_python(Path::new(need(a, "--path")?)))),
+        "their-python" => Ok(tf(steps::theirs(Path::new(need(a, "--path")?)).python)),
         "aside-note" => {
             let note = steps::aside_note(Path::new(need(a, "--install-dir")?));
             Ok(note.map(|(note, _)| note).unwrap_or_default())
@@ -155,9 +155,26 @@ fn one(step: &str, a: &[String]) -> Result<String, String> {
         "save-install-elsewhere" => io(steps::save_install_elsewhere()),
         "save-start-with-windows" => io(steps::save_start_with_windows(need(a, "--on")? == "True")),
         "players-things" => Ok(ours::players_things(Path::new(need(a, "--path")?), &sys::is_link).join("|")),
-        "remove-kit-parts" => Ok(tf(steps::remove_kit_parts(Path::new(need(a, "--path")?), None, None))),
+        "remove-kit-parts" => {
+            let folder = Path::new(need(a, "--path")?);
+            Ok(tf(steps::remove_kit_parts(folder, None, steps::theirs(folder), None)))
+        }
+        "kit-parts" => {
+            let folder = Path::new(need(a, "--path")?);
+            let mut theirs = steps::theirs(folder);
+            theirs.python &= !a.iter().any(|x| x == "--kits-python");
+            let parts = ours::kit_parts(folder, None, theirs, &sys::is_link);
+            let parts: Vec<String> = parts.iter().map(|part| part.display().to_string()).collect();
+            Ok(parts.join("|"))
+        }
+        "save-move-order" => {
+            let earlier: Vec<String> = all(a, "--from").into_iter().map(str::to_string).collect();
+            io(steps::save_move_order(&earlier))
+        }
         "resolve-dir" => {
-            let registered = steps::registered_dir().map(steps::registered_really);
+            let named = steps::registered_dir();
+            let registered = folder::registered_here(named.as_deref(), sys::drive_there);
+            let registered = registered.map(|r| steps::registered_really(r.to_string()));
             Ok(folder::resolve_install_dir(
                 None,
                 registered.as_deref(),

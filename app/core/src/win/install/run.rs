@@ -230,7 +230,7 @@ fn close_again(course: &mut Course) -> R<()> {
 /// What the checks before any change have settled.
 struct Plan {
     kit: PathBuf,
-    version_text: Option<String>,
+    version_text: String,
     kit_version: String,
     full_kit: bool,
     install_dir: String,
@@ -253,17 +253,17 @@ fn full(path: &str) -> R<String> {
     sys::full_path(path).map_err(|e| format!("{path} is not a usable path: {e}"))
 }
 
-/// The exe players get installs only the kit it came in (`<kit>\app\Koaxia TTS.exe`): a program of the player's could
-/// else start it with a folder of its own, and what Windows asks about would be Koaxia TTS while that folder's Python
-/// runs as administrator.
+/// The exe players get installs only the kit it came with: it is that kit's app (`folder::is_kits_app`), as the kit brings it. That
+/// one has no signature, an installed one has. What Windows asks the player about is then what is installed.
 fn own_kit(kit: &str) -> R<()> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let me = sys::real_path(&me.display().to_string());
-    if folder::is_within(&me, kit) || cfg!(feature = "test-hooks") {
+    if cfg!(feature = "test-hooks") || (folder::is_kits_app(&me, kit) && !sign::this_exe_is_signed()) {
         return Ok(());
     }
     Err(format!(
-        r"this Koaxia TTS.exe is not that kit's: run {kit}\app\{APP_EXE} instead, or the one-line installer"
+        "this Koaxia TTS.exe did not come with that kit: use the one-line installer, or {} as the kit's zip has it",
+        Path::new(kit).join("app").join(APP_EXE).display()
     ))
 }
 
@@ -278,9 +278,12 @@ fn prepare(o: &InstallOptions) -> Result<Plan, Stopped> {
     // below that refuses a link on the way means one in the kit
     let kit_s = sys::real_path(&full(&o.kit)?);
     let kit = PathBuf::from(&kit_s);
-    if !kit.join("kit-version.txt").is_file() && !kit.join("server").is_dir() {
-        return Err(format!("{kit_s} is not an unpacked kit (no server folder)").into());
-    }
+    let version_text = rules::kit_version_text(&kit).map_err(|lacks| {
+        format!(
+            "{kit_s} is not a whole kit (it has no {}): extract the kit's zip again, with room on the disk for all of it, or use the one-line installer",
+            lacks.replace('/', "\\")
+        )
+    })?;
     own_kit(&kit_s)?;
     let named = steps::registered_dir();
     let registered = folder::registered_here(named.as_deref(), sys::drive_there);
@@ -294,9 +297,8 @@ fn prepare(o: &InstallOptions) -> Result<Plan, Stopped> {
         Some(n) => n.clone(),
         None => crate::win::settings::player_name().unwrap_or_default(),
     };
-    let version_text = std::fs::read_to_string(kit.join("kit-version.txt")).ok();
     let plan = Plan {
-        kit_version: rules::kit_version_label(version_text.as_deref()),
+        kit_version: rules::kit_version_label(&version_text),
         version_text,
         full_kit: kit.join("kit-manifest.txt").is_file(),
         install_dir,
@@ -400,17 +402,19 @@ const KIT_BRIDGE: &str = r"bridge\dist\kafka_sapi.dll";
 const CLIP: &str = r"refs\kafka_ref_clean.wav";
 
 /// Why this PC's Python environment cannot be kept (`None`: it can), for an install that brings none: the one in the
-/// install folder, or in the earlier folder that moves there. The same questions the install asks later, when the
-/// earlier kit is already taken apart: there they would come too late.
+/// install folder, or in an earlier folder that moves there; a whole one takes the place of half of one
+/// (`steps::move_earlier_folder`). The same questions the install asks later, when the earlier kit is already taken apart: there
+/// they would come too late.
 fn kept_python_problem(plan: &Plan) -> Option<String> {
-    let has_venv = |d: &&str| Path::new(d).join(r"venv\Scripts\python.exe").is_file();
-    let here = Some(plan.install_dir.as_str()).filter(has_venv);
-    let moving = plan.earlier.iter().map(String::as_str).find(has_venv);
-    let Some(dir) = here.or(moving) else {
+    let places = || std::iter::once(&plan.install_dir).chain(&plan.earlier);
+    let whole = |d: &&String| steps::whole_environment(Path::new(d)) && steps::code_is_kept(d);
+    let any = |d: &&String| Path::new(d).join(r"venv\Scripts\python.exe").is_file();
+    let Some(dir) = places().find(whole).or_else(|| places().find(any)) else {
         return Some("there is no Python environment on this PC to keep".into());
     };
     let venv = Path::new(dir).join("venv");
-    let why = if !steps::code_is_kept(dir) || !python::trusted_venv(&venv, here.map(Path::new)) {
+    let held = (dir == &plan.install_dir).then_some(Path::new(dir));
+    let why = if !steps::code_is_kept(dir) || !python::trusted_venv(&venv, held) {
         "other programs could change it"
     } else if !python::kept_venv(&venv, &plan.pins()) {
         "it is not whole, or not this kit's"
@@ -558,11 +562,13 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     // The app's logon task goes until step 6: whether it was there is kept meanwhile
     e(steps::save_start_with_windows(!no_task))?;
     let task_dirs = e(steps::take_over(install_dir, earlier))?;
-    // (an earlier folder that became this one whole may have brought one; asked while the environment that tells is there)
-    let their_python = ours::their_python(&dir);
     // Locked, and held where it is until the install ends, before anything in it is deleted
     let (protected, _pin) = e(steps::protect_install_folder(install_dir))?;
-    e(steps::mark_unfinished(&dir, version_text.as_deref()))?;
+    // (asked while the environment that tells is there, and before anything says that the kit is installed here)
+    let theirs = steps::theirs(&dir);
+    e(steps::make_room(&dir, theirs))?;
+    e(steps::mark_unfinished(&dir, Some(version_text)))?;
+    e(steps::known_here(install_dir))?;
     // The app first, in the Start menu and in the tray at logon: whatever stops the rest (an error, this window closed,
     // the power gone), there is one to open. The old entries go only then
     let app_exe = e(steps::install_app_exe(kit, &dir))?;
@@ -766,11 +772,11 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
         let _ = std::fs::remove_file(&marker);
         let mut py: Option<PathBuf> = o.python.clone().map(PathBuf::from);
         if python_comes {
-            if private.exists() && their_python {
+            if private.exists() && theirs.python {
                 let why = "it may be another program's, and this kit brings a Python by that name";
                 e(steps::set_aside(&private, &dir, why))?;
-            } else if private.exists() {
-                e(sys::remove_tree(&private))?;
+            } else {
+                e(sys::remove_tree_in_order(&private, &[]))?;
             }
             if sys::patiently(|| std::fs::rename(&coming, &private)).is_err() {
                 e(sys::copy_tree_files(&coming, &private))?; // (an antivirus still looks at something in it)
@@ -1209,11 +1215,10 @@ fn install_inner(o: &InstallOptions, course: &mut Course) -> Result<i32, Stopped
     // WoW can use the voice, and nothing below stops the install: from now on this kit is what is installed (the app reads
     // it when it starts below), after a power cut too
     let _ = sys::flush_disk(&dir);
-    let version = dir.join("kit-version.txt");
-    match version_text {
-        Some(_) => e(sys::copy_file(&kit.join("kit-version.txt"), &version))?,
-        None => e(std::fs::remove_file(&version))?,
-    }
+    e(sys::copy_file(
+        &kit.join("kit-version.txt"),
+        &dir.join("kit-version.txt"),
+    ))?;
     // Nothing below needs the kit again, and this window may be closed during the voice test
     fetch::forget();
     course.app_closed = None;
@@ -1973,11 +1978,15 @@ fn remove_install(d: &str, all: bool, whose: Whose) -> bool {
     if keep.is_none() {
         steps::say_model_is_read(dir);
     }
-    let whole = keep.is_none() && ours::players_things(dir, &sys::is_link).is_empty() && !folder::is_drive_root(d);
+    let theirs = steps::theirs(dir); // (while the environment, and HKLM, still say so)
+    let whole = keep.is_none()
+        && !theirs.venv
+        && ours::players_things(dir, &sys::is_link).is_empty()
+        && !folder::is_drive_root(d);
     if !whole {
         console::line(&format!("Removing Koaxia TTS from {d}"));
-        let all = steps::remove_kit_parts(dir, keep, Some(pin));
-        let stays = steps::what_stays(dir, keep, but);
+        let all = steps::remove_kit_parts(dir, keep, theirs, Some(pin));
+        let stays = steps::what_stays(dir, keep, theirs, but);
         if !stays.is_empty() {
             steps::say_left(
                 &format!("{d} stays, because this in it {may_be}. Delete what you no longer need by hand:"),

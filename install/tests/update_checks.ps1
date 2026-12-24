@@ -39,7 +39,8 @@ function Check([string]$Name, $Ok, [string]$Detail = '') {
 
 $pf = [Environment]::GetFolderPath('ProgramFiles')
 $home1 = Join-Path $pf 'Koaxia TTS'
-foreach ($d in $home1, (Join-Path $pf 'KafkaTTS')) { if (Test-Path -LiteralPath $d) { throw "$d exists: this test needs a PC without the kit" } }
+$chosen = Join-Path $pf 'My Voice'
+foreach ($d in $home1, $chosen, (Join-Path $pf 'KafkaTTS')) { if (Test-Path -LiteralPath $d) { throw "$d exists: this test needs a PC without the kit" } }
 $drive = if (Test-Path 'D:\') { 'D:' } else { 'C:' }
 $root = "$drive\kafka_update"
 $games = "$drive\kafka_update_games"
@@ -78,7 +79,7 @@ function Remove-Leftovers {
     foreach ($t in $TaskName, $TrayTaskName, 'KafkaTTS Voice Test') { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $programs -Recurse -Force -ErrorAction SilentlyContinue
     foreach ($l in 'Test Kafka Voice.lnk', 'Kafka Doctor.lnk') { Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) $l) -Force -ErrorAction SilentlyContinue }
-    foreach ($d in $home1, $root, $games, $updates) { Remove-Folder $d }
+    foreach ($d in $home1, $chosen, $root, $games, $updates) { Remove-Folder $d }
     Remove-Item -LiteralPath $SettingsKey -Recurse -Force -ErrorAction SilentlyContinue
 }
 function Get-Version { return "$(Get-Content -LiteralPath (Join-Path $home1 'kit-version.txt') -ErrorAction SilentlyContinue | Select-Object -First 1)" }
@@ -387,14 +388,27 @@ try {
     $pending = @((Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue).PendingFileRenameOperations | Where-Object { "$_" -match 'Koaxia|KafkaTTS' })
     Check 'at its next start Windows deletes only names nothing else will have' (@($pending | Where-Object { "$_" -notmatch 'KafkaTTS\\removed-\d+-\d+\.exe$' }).Count -eq 0 -and $pending.Count -ge 1) ($pending -join '; ')
 
-    # ---- 7. A custom folder inside a folder the player owns -----------------------------------------------------------
-    Write-Host '==== 7. A custom folder'
+    # ---- 7. A first install into a folder of the player's choice, closed while it makes the Python environment ---------
+    Write-Host '==== 7. A first install that stops'
     Remove-Item Env:KAFKA_APP_TEST_VENV_PINS -ErrorAction SilentlyContinue
+    $common = @('--yes', '--no-launch', '--no-voice-test', '--port', "$ServerPort", '--voice-name', $voiceName)
+    $exe0 = Join-Path $kit "app\$exeName"
+    Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
+    $p = Start-Process -FilePath $exe0 -ArgumentList (@('--install', '--kit', "`"$kit`"", '--install-dir', "`"$chosen`"") + $common) -PassThru -WindowStyle Hidden
+    [void](Wait-Until { (Get-Log) -match 'PYTHON & PYTORCH' } 120)
+    try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { }
+    Stop-Ours
+    $known = (Invoke-Exe $StepExe @('--install-step', 'resolve-dir')).Said
+    $says = "$(Get-Content -LiteralPath (Join-Path $chosen 'kit-version.txt') -ErrorAction SilentlyContinue | Select-Object -First 1)"
+    Check 'the next one goes on in the folder it was to go to, and it does not count as installed' ($known -match "result=$([regex]::Escape($chosen))(\s|$)" -and $says -eq 'unfinished' -and -not (Get-RegValue $SettingsKey 'TokenKey')) "$known [$says]"
+    $r = Invoke-Exe (Join-Path $chosen $exeName) @('--uninstall', '--yes')
+    Check 'and an uninstall takes that one away' ($r.Code -eq 0 -and -not (Test-Path -LiteralPath $chosen) -and -not (Test-Path -LiteralPath $SettingsKey)) "exit $($r.Code) $($r.Said)"
+
+    # ---- 8. A custom folder inside a folder the player owns -----------------------------------------------------------
+    Write-Host '==== 8. A custom folder'
     New-Item -ItemType Directory -Force -Path $custom | Out-Null
     & icacls.exe $games /setowner '*S-1-5-32-545' /T /C /Q | Out-Null
     & icacls.exe $games /grant '*S-1-5-32-545:(OI)(CI)M' /T /C /Q | Out-Null
-    $common = @('--yes', '--no-launch', '--no-voice-test', '--port', "$ServerPort", '--voice-name', $voiceName)
-    $exe0 = Join-Path $kit "app\$exeName"
     $r = Invoke-Exe $exe0 (@('--install', '--kit', $kit, '--install-dir', $custom) + $common)
     Check 'one that is only named on the command line is refused' ($r.Code -eq 1 -and $r.Said -match 'can rename or replace') $r.Said
     # What an earlier kit left there, as install.ps1 did before it locked such a folder: the player's, registered
