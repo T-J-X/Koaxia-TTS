@@ -156,8 +156,9 @@ async function refuseOutsideKit(id) {
   if (panel.hf_locked && card && card.locked) throw new Error(panel.hf_locked);
 }
 
-// ?own=offered|incomplete: a voice of the player's own among the cards; ?own=card|processor|resting: it is picked, and
-// where it runs; ?own=python: there is one, and the server that runs cannot speak with it
+// ?own=offered|incomplete: a voice of the player's own among the cards; ?own=card|processor: it is picked, and where it
+// runs; ?own=loading|resting|backup|offline: it is picked and another voice speaks (the last with ?state=offline);
+// ?own=python: there is one, and the server that runs cannot speak with it
 const ownVoice = params.get('own');
 const own = async (which = ownVoice) => (which ? (await modelsData).own_voice[which] : null);
 
@@ -258,11 +259,11 @@ const ANSWERS = {
   // ?visible=hidden: as the exe started with --minimized, before the tray shows the window.
   app_visibility: () => (params.get('visible') === 'hidden' ? 'hidden' : 'shown'),
   async tray_state() {
-    const s = (await healthData).states[state];
+    const s = (await own()) || (await healthData).states[state];
     const online = state !== 'offline';
     const items = [
       ['open', 'Open Koaxia TTS'], ['test_voice', 'Test voice'],
-      ['server', online ? 'Restart TTS server' : 'Start TTS server'], ['free_vram', 'Free VRAM now'],
+      ['server', online ? 'Restart TTS server' : 'Start TTS server'], ['free_vram', s.status.sovits ? 'Unload the voice now' : 'Free VRAM now'],
       ['check_updates', 'Check for updates'], ['doctor', 'Run Kafka Doctor'], ['logs', 'Open logs folder'],
       ['quit', 'Quit Koaxia TTS'],
     ].map(([id, label]) => ({ id, label, strong: id === 'open', rule_before: id === 'quit' }));
@@ -410,10 +411,10 @@ const ANSWERS = {
     hfMock.panel = answer.panel;
     return { ...answer, panel: opened(answer.panel) };
   },
-  voice_settings: async () => (await models()).voice_settings,
+  voice_settings: async () => ((await own()) || (await models())).voice_settings,
   set_stability: async ({ preset }) => pick((await models()).set_stability, preset),
   set_idle_unload: async ({ minutes }) => pick((await models()).set_idle_unload, String(minutes)),
-  free_vram: async () => (await models()).free_vram,
+  free_vram: async () => ((await own()) || (await models())).free_vram,
   hardware_line: async () => (await models()).hardware_line,
   // Only the kit's voices (0.13.1): as the host, these refuse with the hint the cards and the search show.
   async hf_search() {

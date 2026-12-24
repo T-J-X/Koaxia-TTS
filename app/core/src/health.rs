@@ -48,7 +48,7 @@ pub struct LiveStatus {
     /// `checking` before the first answer.
     pub state: String,
     pub state_line: String,
-    /// "Qwen 37  ·  Piper 4", with "  ·  Cache 5" when there were cache hits.
+    /// "Qwen 37  ·  Piper 4", with "  ·  Cache 5" when there were cache hits; "Kafka 37" with SoVITS.
     pub stats_line: String,
     pub qwen_lines: String,
     pub piper_lines: String,
@@ -58,6 +58,8 @@ pub struct LiveStatus {
     /// "Restart" with a server, "Start" without one.
     pub server_button: String,
     pub online: bool,
+    /// The model picked is SoVITS ([`speaks_with_sovits`]): it may run on the processor, so its words name no VRAM.
+    pub sovits: bool,
     /// The voice a test line is spoken with now.
     pub speaker: Speaker,
 }
@@ -188,6 +190,7 @@ pub fn checking(who: &str) -> LiveStatus {
         tray_tip: tray_tip(StateColour::Grey, None),
         server_button: "Restart".into(),
         online: false,
+        sovits: false,
         speaker: Speaker {
             engine: String::new(),
             colour: StateColour::Grey,
@@ -270,7 +273,9 @@ pub fn live_status(health: Option<&Value>, port: u16, who: &str) -> LiveStatus {
         .and_then(number)
         .map(|n| n.round_ties_even() as i64)
         .unwrap_or(0);
-    let mut stats_line = format!("Qwen {qwen_lines}  {DOT}  Piper {piper_lines}");
+    let sovits = health.is_some_and(speaks_with_sovits);
+    let main = if sovits { "Kafka" } else { "Qwen" };
+    let mut stats_line = format!("{main} {qwen_lines}  {DOT}  Piper {piper_lines}");
     if cache_hits > 0 {
         stats_line += &format!("  {DOT}  Cache {cache_hits}");
     }
@@ -287,6 +292,7 @@ pub fn live_status(health: Option<&Value>, port: u16, who: &str) -> LiveStatus {
         tray_tip: tray_tip(colour, health),
         server_button: if health.is_some() { "Restart" } else { "Start" }.into(),
         online: health.is_some(),
+        sovits,
         speaker: speaker(health),
     }
 }
@@ -532,7 +538,8 @@ pub fn greeting(health: Option<&Value>, who: &str) -> String {
         );
     }
     if st.eq_ignore_ascii_case("idle") {
-        let says = if is_piper(h.get("voice")) {
+        // (SoVITS says it herself when she is back in time.)
+        let says = if is_piper(h.get("voice")) && !speaks_with_sovits(h) {
             "; Piper says that one"
         } else {
             ""

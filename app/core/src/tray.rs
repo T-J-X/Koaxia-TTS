@@ -60,13 +60,15 @@ impl TrayItem {
         TrayItem::Quit,
     ];
 
-    /// The item's words; the server item says Start while no server answers.
-    pub fn label(self, server_online: bool) -> &'static str {
+    /// The item's words; the server item says Start while no server answers. `sovits`: the voice picked may run on the
+    /// processor, so nothing is said of VRAM.
+    pub fn label(self, server_online: bool, sovits: bool) -> &'static str {
         match self {
             TrayItem::Open => "Open Koaxia TTS",
             TrayItem::TestVoice => "Test voice",
             TrayItem::Server if server_online => "Restart TTS server",
             TrayItem::Server => "Start TTS server",
+            TrayItem::FreeVram if sovits => "Unload the voice now",
             TrayItem::FreeVram => "Free VRAM now",
             TrayItem::CheckUpdates => "Check for updates",
             TrayItem::Doctor => "Run Kafka Doctor",
@@ -92,12 +94,12 @@ pub struct MenuItem {
 }
 
 /// The menu's items, in order.
-pub fn menu_items(server_online: bool) -> Vec<MenuItem> {
+pub fn menu_items(server_online: bool, sovits: bool) -> Vec<MenuItem> {
     TrayItem::ALL
         .into_iter()
         .map(|item| MenuItem {
             id: item,
-            label: item.label(server_online),
+            label: item.label(server_online, sovits),
             strong: item == TrayItem::Open,
             rule_before: item.rule_before(),
         })
@@ -235,7 +237,7 @@ mod tests {
     fn the_menu_reads_as_the_wpf_one() {
         assert_eq!(menu_header("Alpha 0.12.2"), "KOAXIA TTS  \u{00B7}  ALPHA 0.12.2");
         assert_eq!(menu_header(""), "KOAXIA TTS");
-        let labels: Vec<_> = menu_items(true).iter().map(|i| i.label).collect();
+        let labels: Vec<_> = menu_items(true, false).iter().map(|i| i.label).collect();
         assert_eq!(
             labels,
             [
@@ -249,8 +251,9 @@ mod tests {
                 "Quit Koaxia TTS"
             ]
         );
-        assert_eq!(menu_items(false)[2].label, "Start TTS server");
-        let items = menu_items(true);
+        assert_eq!(menu_items(false, false)[2].label, "Start TTS server");
+        assert_eq!(menu_items(true, true)[3].label, "Unload the voice now");
+        let items = menu_items(true, false);
         assert!(items[0].strong && items.iter().filter(|i| i.strong).count() == 1);
         let ruled: Vec<_> = items.iter().filter(|i| i.rule_before).map(|i| i.id).collect();
         assert_eq!(ruled, [TrayItem::Quit]);
@@ -284,13 +287,13 @@ mod tests {
         assert_eq!(crate::PRODUCT_NAME, "Koaxia TTS");
         let name = crate::PRODUCT_NAME;
         for online in [true, false] {
-            assert_eq!(TrayItem::Open.label(online), format!("Open {name}"));
-            assert_eq!(TrayItem::Quit.label(online), format!("Quit {name}"));
+            assert_eq!(TrayItem::Open.label(online, false), format!("Open {name}"));
+            assert_eq!(TrayItem::Quit.label(online, false), format!("Quit {name}"));
         }
         assert_eq!(BALLOON_TITLE, format!("{name} is still running"));
-        assert_eq!(TrayItem::Doctor.label(true), "Run Kafka Doctor");
+        assert_eq!(TrayItem::Doctor.label(true, false), "Run Kafka Doctor");
         for item in TrayItem::ALL {
-            assert!(!item.label(true).contains("True Kafka"), "{item:?}");
+            assert!(!item.label(true, false).contains("True Kafka"), "{item:?}");
         }
     }
 
