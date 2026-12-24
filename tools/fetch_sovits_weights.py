@@ -1,9 +1,9 @@
-"""The public GPT-SoVITS v2 Pro weights and data files `tools/export_sovits_onnx.py` reads, laid out as an install.
+"""The public GPT-SoVITS v2 Pro and v2 Pro Plus weights and data files `tools/export_sovits_onnx.py` reads, laid out as an install.
 
     python tools/fetch_sovits_weights.py <folder>
     python -I tools/export_sovits_onnx.py --gpt-sovits <folder> --out <onnx folder> --int8 --verify
 
-For checks and measurements (the `sovits` workflow, a PC without GPT-SoVITS): some 620 MB, every file pinned by its
+For checks and measurements (the `sovits` workflow, a PC without GPT-SoVITS): some 820 MB, every file pinned by its
 SHA-256. None of it goes into the repository or a kit, and nothing is downloaded when a voice speaks. The weights are
 lj1995/GPT-SoVITS on Hugging Face (MIT; chinese-hubert-base is TencentGameMate's, MIT; the speaker model is
 3D-Speaker's, Apache-2.0). The data files are RVC-Boss/GPT-SoVITS's (MIT): the symbol table and three dictionaries. The
@@ -25,6 +25,8 @@ FILES = (
      "87133414860ea14ff6620c483a3db5ed07b44be42e2c3fcdad65523a729a745a", 155284856),
     (WEIGHTS + "v2Pro/s2Gv2Pro.pth", "GPT_SoVITS/pretrained_models/v2Pro/s2Gv2Pro.pth",
      "0f8ead815234365edf045c6d86370ed6e4f440e8195be77ff0ea72684ad406a5", 162303657),
+    (WEIGHTS + "v2Pro/s2Gv2ProPlus.pth", "GPT_SoVITS/pretrained_models/v2Pro/s2Gv2ProPlus.pth",
+     "d42a22bbbf65fb2bbdd45ad6a66841156977db45c7aabe0a6992ff378d9c7d3b", 200125741),
     (WEIGHTS + "sv/pretrained_eres2netv2w24s4ep4.ckpt", "GPT_SoVITS/pretrained_models/sv/pretrained_eres2netv2w24s4ep4.ckpt",
      "4f5a0bf73c61eb41b174e1bb54e7ee3c83233892be8e0af1f187024e8e581a35", 107528697),
     (WEIGHTS + "chinese-hubert-base/config.json", "GPT_SoVITS/pretrained_models/chinese-hubert-base/config.json",
