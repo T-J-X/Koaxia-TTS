@@ -2,7 +2,7 @@
 
     python -I tools/export_sovits_onnx.py --gpt-sovits <GPT-SoVITS folder> --out <onnx folder> \\
         [--gpt <GPT .ckpt>] [--sovits <SoVITS .pth>] [--ref-wav <clip> --ref-text <transcript>] [--aux-wav <clip>]... \\
-        [--two-graphs] [--int8] [--voice-graphs] [--verify] [--fixtures <folder>] [--reference <folder>]
+        [--two-graphs [--fp16]] [--int8] [--voice-graphs] [--verify] [--fixtures <folder>] [--reference <folder>]
 
 `--gpt-sovits` is a GPT-SoVITS install or checkout. Its data files are read (the symbol table, the English
 dictionaries, and by default the pretrained weights in GPT_SoVITS/pretrained_models); none of its code is imported or
@@ -35,11 +35,14 @@ differs from the last call's, or a value it reads as a parameter does, and the c
   and the line's, `place` = M + real + the line's tokens before it is where the cache takes it, and `hidden` is true
   for every place after that. With `room` set (512, 1024 or 2048), no shape in the graph is free.
 
+--fp16 also writes t2s_start_fp16.onnx, t2s_step_fp16.onnx and vits_fp16.onnx, the same three graphs in half precision:
+half the size, for graphics cards only. The caches are half precision too; every other input and output stays float32.
+
 --voice-graphs also writes the four graphs that encode clips, so the engine can take a new clip by itself (some 600 MB
 more): hubert.onnx (wav16k (1, T) -> ssl (1, 768, F)), vq_encode.onnx (ssl -> codes (1, F / 2) int64), sv.onnx (fbank
 (1, F, 80) -> sv_emb (1, 20480)), ref_ge.onnx (refer (1, 1025, F), sv_emb -> ge).
 
---int8 also writes t2s_int8.onnx (dynamic int8 weights in the GPT).
+--int8 also writes t2s_int8.onnx (dynamic int8 weights in the GPT), for processors.
 
 --verify runs every graph written against PyTorch on the clip and one line, and holds each error to a limit: greedy
 tokens must be the same. The two graphs say all six lines, and the step graph may have no free shape and nothing that
@@ -79,10 +82,14 @@ OPSET = 17
 STOPS = "，。？！,.?!~:：—…"
 VOICE_GRAPHS = ("hubert", "vq_encode", "sv", "ref_ge")
 TWO_GRAPHS = ("t2s_start", "t2s_step")
+HALF_GRAPHS = ("t2s_start_fp16", "t2s_step_fp16", "vits_fp16")
 CONFIG = "sovits-onnx.json"
 # How far the int8 GPT's logits may be from PyTorch's (RMS over RMS). The public weights give 0.03; with one of the 24
 # layers zeroed, 0.06 to 0.15.
 INT8_DRIFT = 0.05
+# The same for the half precision GPT (the public weights give 0.001), and the decoder's audio: its error's RMS over the
+# audio's (0.02; single samples are further off, at the attack of a consonant).
+FP16_DRIFT, FP16_AUDIO = 0.01, 0.05
 ROOT = Path(__file__).resolve().parents[1]
 KIT_CLIP, KIT_WORDS = ROOT / "refs" / "kafka_ref_short.wav", ROOT / "refs" / "kafka_ref_short.txt"
 # The cache lengths the step graph is for: a clip's tokens, a line's phonemes and up to a minute of speech.
@@ -195,6 +202,9 @@ class Networks:
             "t2s": lambda: T2s(self.gpt),
             "t2s_start": lambda: Call(self.gpt, "start"),
             "t2s_step": lambda: T2sStep(self.gpt),
+            "t2s_start_fp16": lambda: Call(self.gpt.halved(), "start"),
+            "t2s_step_fp16": lambda: T2sStep(self.gpt.halved()),
+            "vits_fp16": lambda: Call(self.sovits.halved(), "decode"),
             "vits": lambda: Call(self.sovits, "decode"),
             "hubert": lambda: self.hubert,
             "vq_encode": lambda: Call(self.sovits, "prompt"),
@@ -219,18 +229,19 @@ def export(nets: Networks, name: str, clip: dict, out: Path) -> None:
         inputs, outputs = ["phones", "tokens", "start", *cache_names(layers)], ["logits", *cache_names(layers, "_out")]
         free = {"phones": {1: "N"}, "tokens": {1: "M"}, **{c: {2: "S"} for c in cache_names(layers)},
                 **{c: {2: "S_out"} for c in cache_names(layers, "_out")}}
-    elif name == "t2s_start":
+    elif name in ("t2s_start", "t2s_start_fp16"):
         args = (phones, torch.tensor([30]), torch.arange(23).unsqueeze(0), torch.tensor([ROOMS[0]]))
         inputs, outputs = ["phones", "real", "tokens", "room"], ["logits", *cache_names(layers, "_out")]
         free = {"phones": {1: "N"}, "tokens": {1: "M"}, **{c: {2: "room"} for c in cache_names(layers, "_out")}}
-    elif name == "t2s_step":
-        cache = [torch.zeros(1, gpt.heads, ROOMS[0], gpt.width // gpt.heads) for _ in range(2 * layers)]
+    elif name in ("t2s_step", "t2s_step_fp16"):
+        kind = torch.float16 if name.endswith("_fp16") else torch.float32
+        cache = [torch.zeros(1, gpt.heads, ROOMS[0], gpt.width // gpt.heads, dtype=kind) for _ in range(2 * layers)]
         hidden = torch.arange(ROOMS[0]).view(1, 1, 1, -1) > 60
         args = (torch.tensor([[7]]), torch.tensor([23]), torch.tensor([60]), hidden, *cache)
         inputs = ["token", "at", "place", "hidden", *cache_names(layers)]
         outputs = ["logits", *cache_names(layers, "_out")]
         free = {"hidden": {3: "room"}, **{c: {2: "room"} for c in inputs[4:] + outputs[1:]}}
-    elif name == "vits":
+    elif name in ("vits", "vits_fp16"):
         args = (torch.arange(31).unsqueeze(0), phones, torch.zeros(1, m["gin_channels"], 1),
                 torch.zeros(1, m["inter_channels"], 65), torch.tensor(0.5))
         inputs, outputs = ["codes", "phones", "ge", "noise", "noise_scale"], ["audio"]
@@ -588,14 +599,15 @@ def verify(nets: Networks, names: list[str], clip: dict | None, voice: dict, sym
     got, first_onnx = greedy(OnnxT2s(session("t2s"), nets.gpt), *said)
     report.check("the first call's logits", apart(first, first_onnx), 1e-2)
     report.check(f"greedy tokens that differ, of {len(want)}", differing(want, got), 0)
-    if "t2s_step" in names:
+    for name in (n for n in names if n.startswith("t2s_step")):
         import onnx
 
-        model = onnx.load(str(out / "t2s_step.onnx"))
+        model = onnx.load(str(out / f"{name}.onnx"))
         for room in ROOMS:
             found = rebuilds(model, room)
             print("".join(f"    {what}\n" for what in found[:5]), end="")
-            report.check(f"the step graph with {room} places: what DirectML would build again for", len(found), 0)
+            report.check(f"{name} with {room} places: what DirectML would build again for", len(found), 0)
+    if "t2s_step" in names:
         graphs = TwoGraphs(session("t2s_start"), session("t2s_step"), len(nets.gpt.layers), ROOMS[1])
         ids, apart_, other, made = {s: i for i, s in enumerate(symbols)}, 0.0, 0, 0
         for text in LINES:
@@ -606,6 +618,11 @@ def verify(nets: Networks, names: list[str], clip: dict | None, voice: dict, sym
             made += len(theirs)
         report.check("the start graph's logits", apart_, 1e-2)
         report.check(f"the two graphs' greedy tokens that differ, of {made} in {len(LINES)} lines", other, 0)
+    if "t2s_step_fp16" in names:
+        halves = TwoGraphs(session("t2s_start_fp16"), session("t2s_step_fp16"), len(nets.gpt.layers), ROOMS[1])
+        share, drift = side_by_side(TorchT2s(nets.gpt), halves, *said[:3], want)
+        report.check("half precision: the share of those tokens it would not pick", share, 0.1)
+        report.check("half precision: its logits' distance, as a share of their size", drift, FP16_DRIFT)
     if (out / "t2s_int8.onnx").is_file():
         share, drift = side_by_side(TorchT2s(nets.gpt), OnnxT2s(session("t2s_int8"), nets.gpt), *said[:3], want)
         report.check("int8: the share of those tokens it would not pick", share, 0.2)
@@ -616,11 +633,17 @@ def verify(nets: Networks, names: list[str], clip: dict | None, voice: dict, sym
     for speed in (1.0, 0.95):
         noise = noise_for(len(want), speed, channels)
         audio = nets.sovits.decode(torch.tensor([want]), torch.tensor([line]), ge, noise, torch.tensor(0.5)).numpy()
-        made = vits.run(None, {"codes": np.array([want], np.int64), "phones": np.array([line], np.int64),
-                               "ge": ge.numpy(), "noise": noise.numpy(), "noise_scale": np.array(0.5, np.float32)})[0]
+        feed = {"codes": np.array([want], np.int64), "phones": np.array([line], np.int64), "ge": ge.numpy(),
+                "noise": noise.numpy(), "noise_scale": np.array(0.5, np.float32)}
+        made = vits.run(None, feed)[0]
         rms = float(np.sqrt((audio ** 2).mean()))
         report.check(f"audio at speed {speed:g}, as a share of its RMS ({rms:.3f})",
                      apart(made, audio) / max(rms, 1e-9), 0.01)
+        if "vits_fp16" in names:
+            made = session("vits_fp16").run(None, feed)[0]
+            far = float(np.sqrt(((made - audio) ** 2).mean())) if made.shape == audio.shape else math.inf
+            report.check(f"half precision: audio at speed {speed:g}, its error's RMS as a share of the audio's",
+                         far / max(rms, 1e-9), FP16_AUDIO)
     report.check("silent lines", float(rms < 1e-3), 0)
     return report
 
@@ -713,6 +736,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--aux-wav", type=Path, action="append", default=[], help="a clip for the timbre only (repeatable)")
     ap.add_argument("--voice-graphs", action="store_true", help="also write the graphs that encode clips")
     ap.add_argument("--two-graphs", action="store_true", help="also write the GPT as two graphs, for graphics cards")
+    ap.add_argument("--fp16", action="store_true", help="with --two-graphs: those and the decoder in half precision too")
     ap.add_argument("--int8", action="store_true", help="also write the GPT with int8 weights")
     ap.add_argument("--verify", action="store_true", help="hold every graph to PyTorch; exit code 1 if one is off")
     ap.add_argument("--fixtures", type=Path, help="write the Rust parity test's fixtures there")
@@ -722,6 +746,8 @@ def main(argv: list[str] | None = None) -> int:
         if checkout := checkout_around(folder):
             raise SystemExit(f"{folder} is inside {checkout}, a checkout of a public repository: a trained voice is "
                              "private, so choose a folder outside it")
+    if args.fp16 and not args.two_graphs:
+        raise SystemExit("--fp16 needs --two-graphs")
     if args.fixtures and (args.aux_wav or args.ref_wav != KIT_CLIP or args.ref_text != KIT_WORDS):
         raise SystemExit("--fixtures is for the kit's own clip: the Rust parity test knows no other")
 
@@ -748,13 +774,14 @@ def main(argv: list[str] | None = None) -> int:
     # What an earlier export left would be mixed with this one's (an int8 GPT of other weights, say). The settings
     # file is written last: without it the engine does not load the folder.
     args.out.mkdir(parents=True, exist_ok=True)
-    for name in (CONFIG, "voice.json", *(f"{g}.onnx" for g in ("t2s", "t2s_int8", *TWO_GRAPHS, "vits", *VOICE_GRAPHS))):
+    for name in (CONFIG, "voice.json", *(f"{g}.onnx" for g in ("t2s", "t2s_int8", *TWO_GRAPHS, *HALF_GRAPHS, "vits", *VOICE_GRAPHS))):
         (args.out / name).unlink(missing_ok=True)
     write_text_data(text, symbols, args.out)
     (args.out / "voice.json").write_text(json.dumps(voice), encoding="utf-8", newline="\n")
     print(f"voice.json: {voice['clips']} clip(s), {len(voice['prompt'])} tokens")
 
-    names = ["t2s", *(TWO_GRAPHS if args.two_graphs else ()), "vits", *(VOICE_GRAPHS if args.voice_graphs else ())]
+    names = ["t2s", *(TWO_GRAPHS if args.two_graphs else ()), "vits", *(HALF_GRAPHS if args.fp16 else ()),
+             *(VOICE_GRAPHS if args.voice_graphs else ())]
     for name in names:
         export(nets, name, clips[0], args.out)
     if args.int8:
