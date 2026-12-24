@@ -288,6 +288,7 @@ try {
     Write-Stub (Join-Path $out 'kit.json') '{}'   # the last file a release gets: it is ready
     $first = @(Get-App)[0].ProcessId
     Open-App
+    if ($Runtime) { foreach ($f in Get-ChildItem -LiteralPath $Runtime -File) { Remove-Item -LiteralPath (Join-Path $home1 $f.Name) -Force -ErrorAction SilentlyContinue } }   # this update brings them again
     $since = Get-Date
     $said = Invoke-App 'download_update'
     Check 'the button starts the exe''s own update, with no window of its own' ("$said" -match '"window":false') "$said"

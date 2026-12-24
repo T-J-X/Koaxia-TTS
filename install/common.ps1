@@ -1300,12 +1300,14 @@ function Install-KitRuntime([string]$Kit, [string]$InstallDir) {
     foreach ($name in $KitRuntimeNames + 'onnxruntime-licenses.txt') {
         $from = Join-Path $Kit "app\$name"
         $to = Join-Path $InstallDir $name
-        if (-not (Test-Path -LiteralPath $from) -or (Test-SameFile $from $to)) { continue }
-        if ((Test-Path -LiteralPath $to) -and $KitRuntimeNames -contains $name -and -not (Test-KitRuntime $to)) {
-            Write-Warning "leaving $to as it is: it is another program's, not the kit's"
-            continue
-        }
-        try { Copy-Item -LiteralPath $from -Destination $to -Force } catch { Write-Warning "could not copy $name to $($InstallDir): $($_.Exception.Message)" }
+        try {   # (also one that cannot be read)
+            if (-not (Test-Path -LiteralPath $from) -or (Test-SameFile $from $to)) { continue }
+            if ((Test-Path -LiteralPath $to) -and $KitRuntimeNames -contains $name -and -not (Test-KitRuntime $to)) {
+                Write-Warning "leaving $to as it is: it is another program's, not the kit's"
+                continue
+            }
+            Copy-Item -LiteralPath $from -Destination $to -Force
+        } catch { Write-Warning "could not copy $name to $($InstallDir): $($_.Exception.Message)" }
     }
 }
 

@@ -224,12 +224,14 @@ jobs:
       - name: The installer's window (--setup) in WebView2 (test build; Setup, declined, a real install with the game running, a stop half way, closed)
         shell: powershell
         run: ./install/tests/setup_window_checks.ps1 -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -BridgeDll (Resolve-Path 'bridge\dist\kafka_sapi.dll').Path -Python python
+      - name: ONNX Runtime and DirectML, as the kit has them
+        run: python tools/kit.py runtime --out "$env:RUNNER_TEMP\runtime"
       - name: Clean reinstall over a simulated 0.12.2 install, with the exe players get (Windows PowerShell 5.1)
         shell: powershell
-        run: ./install/tests/reinstall_checks.ps1 -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -Python python
+        run: ./install/tests/reinstall_checks.ps1 -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -Python python -Runtime "$env:RUNNER_TEMP\runtime"
       - name: The same clean reinstall checks against the installer in the exe (R3, InstallerEngine rust; the test build's --install-step)
         shell: powershell
-        run: ./install/tests/reinstall_checks.ps1 -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -Python python -Engine rust -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path
+        run: ./install/tests/reinstall_checks.ps1 -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -Python python -Engine rust -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -Runtime "$env:RUNNER_TEMP\runtime"
       - name: What is not the kit's stays, with the installer in the exe (bridge.yml runs the same checks for the PowerShell one)
         shell: powershell
         run: ./install/tests/keep_files_checks.ps1 -Engine rust -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path
@@ -247,10 +249,7 @@ jobs:
         run: ./install/tests/update_checks.ps1 -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -BridgeDll (Resolve-Path 'bridge\dist\kafka_sapi.dll').Path -Python python
       - name: All three Rust switches on (server, pipe, installer) on top of the published kit, from the first update to the uninstall
         shell: powershell
-        run: |
-          python tools/kit.py runtime --out "$env:RUNNER_TEMP\runtime"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          ./install/tests/switches_checks.ps1 -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -BridgeDll (Resolve-Path 'bridge\dist\kafka_sapi.dll').Path -Runtime "$env:RUNNER_TEMP\runtime"
+        run: ./install/tests/switches_checks.ps1 -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -BridgeDll (Resolve-Path 'bridge\dist\kafka_sapi.dll').Path -Runtime "$env:RUNNER_TEMP\runtime"
       - name: Rounded transparent window (the desktop shows in its corners) and its idle cost against the old opaque one
         shell: powershell
         run: ./tools/app_window_check.ps1 -Exe "$env:RUNNER_TEMP\app-exe\Koaxia TTS.exe" -TestExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -OutDir "$env:RUNNER_TEMP\app-window"

@@ -2303,10 +2303,14 @@ pub fn install_runtime(kit: &Path, install_dir: &Path) {
         if !from.is_file() || folder::same_file(&from, &to) {
             continue;
         }
-        if std::fs::symlink_metadata(&to).is_ok() && !ours::kits_file(install_dir, name) {
+        // A copy is made as `<name>.new` first, which may be another program's too.
+        let theirs = [name.to_string(), format!("{name}.new")]
+            .into_iter()
+            .find(|n| std::fs::symlink_metadata(install_dir.join(n)).is_ok() && !ours::kits_file(install_dir, n));
+        if let Some(theirs) = theirs {
             console::warn(&format!(
                 "leaving {} as it is: it is another program's, not the kit's",
-                to.display()
+                install_dir.join(theirs).display()
             ));
             continue;
         }
