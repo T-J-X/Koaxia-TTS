@@ -58,8 +58,34 @@ impl From<ort::Error> for Error {
     }
 }
 
+/// A file as an error may name it: without its folder, which can hold the player's name.
+pub(crate) fn file_name(path: &std::path::Path) -> std::borrow::Cow<'_, str> {
+    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy()
+}
+
+/// A graph that did not load, by the file's name alone: ONNX Runtime writes the whole path.
+fn load_failure(path: &std::path::Path, said: &str) -> Error {
+    let name = file_name(path);
+    Error::Runtime(format!("{name}: {}", said.replace(&*path.to_string_lossy(), &name)))
+}
+
 pub type Result<T> = std::result::Result<T, Error>;
 
 pub(crate) fn read_file(path: &std::path::Path) -> Result<Vec<u8>> {
     std::fs::read(path).map_err(|e| Error::Io(format!("cannot read {}", path.display()), e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_graph_that_does_not_load_is_named_without_its_folder() {
+        let path = std::path::Path::new("/home/someone/voice/t2s.onnx");
+        let said = load_failure(path, "Load model from /home/someone/voice/t2s.onnx failed: not whole");
+        assert_eq!(
+            said.to_string(),
+            "ONNX Runtime: t2s.onnx: Load model from t2s.onnx failed: not whole"
+        );
+    }
 }
