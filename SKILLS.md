@@ -4,14 +4,16 @@ Read `AGENTS.md` first. This file lists the skills to use, and when.
 
 ## Project skills (in this repo)
 
-They live in `docs/skills/<name>/SKILL.md`, in the standard skill format. To make them invocable by name in
-your session, copy them into your agent's personal skills folder at the start of the session, for example
-`mkdir -p ~/<agent dir>/skills && cp -r docs/skills/* ~/<agent dir>/skills/`. If you cannot, read the
-`SKILL.md` and follow it.
+They live in `docs/skills/<name>/SKILL.md`, in the standard skill format. To invoke them by name, copy them over
+your agent's personal skills folder at the start of every session, for example
+`mkdir -p ~/<agent dir>/skills && cp -r docs/skills/* ~/<agent dir>/skills/`. Do it also when the names already
+work, and again when a skill changes on the phase branch: a session can start with old copies, and with some skills
+missing. The `SKILL.md` in the checkout always wins; if you cannot copy, read it and follow it.
 
 | Skill | Use it |
 | :-- | :-- |
-| `kafka-rust-app` | Before writing code in `app/`: where things go, adding a command, UI rules, the checks to run. |
+| `kafka-rust-app` | Before writing code in `app/`: where things go, adding a command or a crate, UI rules, the checks to run. |
+| `kafka-bridge` | Before writing code in `bridge/`: what runs inside the game, the settings it reads, whose server a line goes to, the DLL the kit ships, its tests and checks. |
 | `kafka-rust-review` | On your Rust diff before the PR leaves draft: correctness against the PowerShell, panics, handles and `unsafe`, the UI thread, security, hygiene. |
 | `kafka-ui-review` | After any UI change: shots of every state and tab, side by side with the approved design (`docs/REDESIGN.md`), the owner's look rules, accessibility, weight. |
 | `kafka-windows-ci` | For `cfg(windows)` code and red CI: cross-compiling, tests that run in the `windows` job, reading logs and artifacts with `gh api`. |
@@ -37,19 +39,24 @@ language server from **rust-analyzer-lsp**, both in the plugin directory; they l
 them. Until a plugin skill is loaded in a session, follow the project skills and run that skill's review as an agent
 with the same focus, and say so in the PR body.
 
+Until the owner enables them (not yet on 2026-12-24), no session can read the plugin skills' text. So the focus of
+a skill that is not loaded is its row's kind of work, and each row says first where this codebase's own rule is.
+
 | When | Skills |
 | :-- | :-- |
-| Before writing code | `kafka-rust-app`; `rust-design` and `rust-implement` for a new module or crate; `rust-idiomatic` throughout |
-| Errors, panics, `Result` across a boundary | `rust-errors` |
-| Tests (unit, integration, the parity and CI tests) | `rust-testing`, `rust-cli-testing` |
-| Threads, locks, channels, async, the UI thread | `rust-concurrency` |
-| Hot paths, allocation, startup, frame and poll cost | `rust-performance`, `rust-memory` (with a measuring agent: numbers, not guesses) |
-| Child processes, pipes, Job Objects, the worker and helpers | `rust-processes` |
-| Files, paths, the registry, the kit's folders | `rust-filesystem`, `rust-io` |
-| Command-line entries (`--server`, `--speak`, dev binaries) | `rust-cli-interface` |
-| Builds, features, cross-compiling, the release profile | `rust-build`, `rust-distribution`, `kafka-windows-ci` |
-| Something broken you cannot see | `rust-debugging` |
+| Before writing code | `kafka-rust-app` in `app/` (a new crate, binary or folder: its "Adding a crate, a binary or a folder"), `kafka-bridge` in `bridge/`; `rust-design` and `rust-implement` for a new module or crate; `rust-idiomatic` throughout |
+| Errors, panics, `Result` across a boundary | `kafka-rust-review` ("Correctness"); `rust-errors` |
+| Tests (unit, integration, the parity and CI tests) | `kafka-rust-app` ("Test and check"); `kafka-windows-ci` for what only runs on Windows; `kafka-onnx-voice` for the voices' parity tests; `rust-testing`, `rust-cli-testing` |
+| Threads, locks, channels, async, the UI thread | `kafka-rust-review` ("Concurrency and the UI thread"); `rust-concurrency` |
+| Hot paths, allocation, startup, frame and poll cost | A voice: `kafka-onnx-voice` ("Measuring"). The app: the `measure:` lines of `app/shell/tests/lifecycle/lifecycle.ps1` in the `windows` job, and `tools/app_window_check.ps1`. The bridge: `pipe::tests::overhead` (`bridge.yml`). `rust-performance`, `rust-memory` (numbers, not guesses) |
+| Child processes, pipes, Job Objects, the worker and helpers | `kafka-voice-worker`; `kafka-rust-review` ("Windows and unsafe"); `rust-processes` |
+| Files, paths, the registry, the kit's folders | `kafka-rust-review` ("Correctness", "Windows and unsafe"); `rust-filesystem`, `rust-io` |
+| Command-line entries (`--server`, `--voice-worker`, `--speak`, `--install`, `--update`, `--uninstall`, `--setup`, and the dev binaries `kafka_supervisor`, `lux-say`, `sovits-say`) | The first argument picks the mode in `app/shell/src/main.rs`, before the single instance and the window. The installer, setup, server and speak modes have hand-written, tested parsers in `app/core` (`install/options.rs`, `setup/choices.rs`, `server/cli.rs`, `speech.rs`); the app's own `--minimized` is read in `app/shell/src/host.rs`. A new mode: `kafka-voice-worker`, "Being known". `rust-cli-interface` |
+| Builds, features, cross-compiling, the release profile | `kafka-windows-ci`. Profiles: `app/Cargo.toml` (`panic = "abort"`, small) and `bridge/Cargo.toml` (`panic = "unwind"`, static CRT in `bridge/.cargo/config.toml`). Code behind `test-hooks`: run the `--features test-hooks` test and clippy lines of `app.yml` too. `rust-build`, `rust-distribution` |
+| Something broken you cannot see | CI logs: `kafka-windows-ci`. The exe has no console and ends on a panic: read `app.log`, `server.log`, `qwen.log`, `*_console.log` and `bridge.log` in `%LOCALAPPDATA%\KafkaTTS` (`server::log::note_panics` writes the crash line; `--verbose` adds the server's debug lines). `rust-debugging` |
 | Go-to-definition and diagnostics while editing | `rust-analyzer` (rust-analyzer-lsp) |
+| Voices on ONNX (`app/sovits`, `app/lux`, export tools, voice files) | `kafka-onnx-voice` |
+| A process that speaks for the server (the voice worker, the backup voice) | `kafka-voice-worker`, `rust-processes` |
 | Before the PR leaves draft | `kafka-rust-review`, then `code-review` and `simplify` on the whole diff, and a separate Rust review agent |
 
 ## By kind of work (owner, 2026-12-11; logged in `docs/PHASE2_DECISIONS.md`)
@@ -57,11 +64,11 @@ with the same focus, and say so in the PR body.
 Plugin skills load only once the owner enables their plugin. Until then, run the same review as a subagent
 with a focused brief (give it the diff, the plan section and the files to read, not your conclusions).
 
-| Work | Skills | Review agents |
+| Work (by the phase 2 clusters; later work goes by its kind) | Skills | Review agents |
 | :-- | :-- | :-- |
-| UI and UX (C3, C4, C5, C7) | `kafka-ui-review`; `frontend-design`; `design-critique`; `accessibility-review`; VectorLab UI/UX motion, reduced-motion, keyboard, typography and ux-audit | A visual-review agent that opens every `tools/shot_app.js` render next to `docs/design/shots/` |
+| UI and UX (C3, C4, C5, C7) | `kafka-ui-review`; `design-critique`; `accessibility-review`; `frontend-design` and the VectorLab UI/UX skills (motion, reduced-motion, keyboard, typography, ux-audit) when your session lists them (the decision of 2026-12-11 does not name their plugin) | A visual-review agent that opens every `tools/shot_app.js` render next to `docs/design/shots/` |
 | Speed and protocols (C2 host and Job Object, C5 stats poll, C7 stage, `core::server_api`) | `kafka-rust-review`; Rust CLI Skills `rust-performance`, `rust-concurrency`, `rust-processes`, `rust-errors`, `rust-testing` | A measuring agent: startup time, idle CPU with the window hidden, frame time, memory, poll cost. Numbers, not guesses |
-| TTS (C2 server launch, C3 `--speak` via SAPI, C5 Models tab) | `kafka-windows-ci` | A parity agent briefed on `server/`, `bridge/` and the phase 1 tests (`server/tests/test_launch.py`, `bridge/tests/sapi_smoke.ps1`, `install/tests/test_models_tab.py`) |
+| TTS (C2 server launch, C3 `--speak` via SAPI, C5 Models tab) | `kafka-windows-ci`; `kafka-onnx-voice`; `kafka-voice-worker` | A parity agent briefed on `server/`, `bridge/` and the phase 1 tests (`server/tests/test_launch.py`, `bridge/tests/sapi_smoke.ps1`, `install/tests/test_models_tab.py`) and the Rust voices' parity tests (`app/lux/tests/parity.rs`, `app/sovits/tests/parity.rs`) |
 | Everyone | `kafka-cluster-finish`; `code-review`; `simplify` | A separate Rust review agent before merging; `security-review` for C2 and C6 (Job Object, registry, updater, installer) at least |
 
 The PR body says which reviews ran and what they changed.
