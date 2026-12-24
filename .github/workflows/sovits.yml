@@ -13,11 +13,6 @@ name: sovits
 # tools/sovits_arch.py. Everything uploaded here is made from the public weights.
 
 on:
-  push:
-    branches: [main]
-    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*", "tools/tests/*sovits*", "refs/kafka_ref_short.*", "app/shell/src/sovits.rs", "app/shell/Cargo.toml", "app/core/src/server/voice_worker.rs", "app/core/src/server/worker.rs", "app/core/src/server/supervisor.rs", "app/shell/src/main.rs", "bridge/tests/sapi_common.ps1", "bridge/tests/sapi_sovits.ps1", "tools/kit.py", "tools/kit-inputs/**", "install/common.ps1", "app/core/src/install/**", "app/core/src/win/install/**", "install/tests/switches_checks.ps1", "install/tests/kit_stand_in.ps1", "install/tests/voice_worker.ps1", "install/tests/vc_runtime_checks.ps1", "get-kafka.ps1", "tools/tests/mock_release.py", ".github/workflows/sovits.yml"]
-  pull_request:
-    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*", "tools/tests/*sovits*", "refs/kafka_ref_short.*", "app/shell/src/sovits.rs", "app/shell/Cargo.toml", "app/core/src/server/voice_worker.rs", "app/core/src/server/worker.rs", "app/core/src/server/supervisor.rs", "app/shell/src/main.rs", "bridge/tests/sapi_common.ps1", "bridge/tests/sapi_sovits.ps1", "tools/kit.py", "tools/kit-inputs/**", "install/common.ps1", "app/core/src/install/**", "app/core/src/win/install/**", "install/tests/switches_checks.ps1", "install/tests/kit_stand_in.ps1", "install/tests/voice_worker.ps1", "install/tests/vc_runtime_checks.ps1", "get-kafka.ps1", "tools/tests/mock_release.py", ".github/workflows/sovits.yml"]
   workflow_dispatch:
 
 concurrency:

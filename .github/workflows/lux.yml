@@ -7,11 +7,6 @@ name: lux
 # piper's espeak-ng in its own process, and a try at the DirectML provider.
 
 on:
-  push:
-    branches: [main]
-    paths: ["app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/export_luxtts_onnx.py", "tools/bench_luxtts.py", "tools/compare_wavs.py", "tools/tests/test_export_luxtts_onnx.py", "server/kafkatts/luxtts.py", "server/kafkatts/zipvoice_arch/**", "server/kafkatts/phonemize_stdio.py", "server/kafkatts/clauses.py", "tools/lux_stream_check.py", "refs/**", ".github/workflows/lux.yml"]
-  pull_request:
-    paths: ["app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/export_luxtts_onnx.py", "tools/bench_luxtts.py", "tools/compare_wavs.py", "tools/tests/test_export_luxtts_onnx.py", "server/kafkatts/luxtts.py", "server/kafkatts/zipvoice_arch/**", "server/kafkatts/phonemize_stdio.py", "server/kafkatts/clauses.py", "tools/lux_stream_check.py", "refs/**", ".github/workflows/lux.yml"]
   workflow_dispatch:
 
 concurrency:

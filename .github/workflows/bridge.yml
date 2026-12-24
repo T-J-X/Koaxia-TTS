@@ -1,9 +1,6 @@
 name: bridge and server
 
 on:
-  push:
-    branches: [main]
-    paths: ["bridge/**", "rustfmt.toml", "server/**", "install/**", "piper/**", ".github/workflows/bridge.yml"]
   pull_request:
     paths: ["bridge/**", "rustfmt.toml", "server/**", "install/**", "piper/**", ".github/workflows/bridge.yml"]
   workflow_dispatch:

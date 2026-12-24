@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 148 36" width="148" height="36" role="img" aria-label="Quick Install">
+  <defs>
+    <linearGradient id="pbg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D946EF"/>
+      <stop offset="52%" stop-color="#7C3AED"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+    <linearGradient id="pbd" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F9A8D4" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#7DD3FC" stop-opacity="0.9"/>
+    </linearGradient>
+  </defs>
+  <rect x="0.75" y="0.75" width="146.5" height="34.5" rx="17.25" fill="url(#pbg)" stroke="url(#pbd)" stroke-width="1.2"/>
+  <g transform="translate(15, 10)"><path d="M 8 2 V 10.5 M 4.8 7.6 L 8 11 L 11.2 7.6 M 3 13.5 H 13" fill="none" stroke="#FFFFFF" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <text x="38" y="22.5" fill="#FFFFFF" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12.5" font-weight="600" letter-spacing="0.25">Quick Install</text>
+</svg>

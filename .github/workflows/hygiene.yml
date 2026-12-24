@@ -1,7 +1,7 @@
 name: hygiene
 
 # The repo's commit rules on every pull request (tools/hygiene.py): commits authored and committed as
-# TJX <TJX@Ngage.com>, no attribution trailers, and no AI tool names or personal paths in added lines.
+# TJX, no attribution trailers, and no AI tool names or personal paths in added lines.
 
 on:
   pull_request:

@@ -4,13 +4,13 @@
 
 <br />
 
-[Quick Install](#quick-install) &nbsp;&middot;&nbsp;
-[Hear Kafka](#hear-kafka) &nbsp;&middot;&nbsp;
-[Inside the Studio](#inside-the-studio) &nbsp;&middot;&nbsp;
-[Speed &amp; Engines](#speed--engines) &nbsp;&middot;&nbsp;
-[Architecture](#under-the-hood) &nbsp;&middot;&nbsp;
-[WoW Setup](#in-world-of-warcraft) &nbsp;&middot;&nbsp;
-[Details](#details)
+<a href="#quick-install"><img src="docs/design/nav-install.svg" height="36" alt="Quick Install" /></a>&nbsp;
+<a href="#hear-kafka"><img src="docs/design/nav-hear.svg" height="36" alt="Hear Kafka" /></a>&nbsp;
+<a href="#inside-the-studio"><img src="docs/design/nav-studio.svg" height="36" alt="Inside the Studio" /></a>&nbsp;
+<a href="#speed--engines"><img src="docs/design/nav-speed.svg" height="36" alt="Speed &amp; Engines" /></a>&nbsp;
+<a href="#under-the-hood"><img src="docs/design/nav-arch.svg" height="36" alt="Architecture" /></a>&nbsp;
+<a href="#in-world-of-warcraft"><img src="docs/design/nav-wow.svg" height="36" alt="WoW Setup" /></a>&nbsp;
+<a href="#details"><img src="docs/design/nav-details.svg" height="36" alt="Details" /></a>
 
 <br />
 
