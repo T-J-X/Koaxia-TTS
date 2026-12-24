@@ -1183,7 +1183,10 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)], python_comes: b
         set_aside(&planted, p, why)?;
     }
     set_files_aside(p)?;
-    make_room(p, theirs(p))?;
+    let theirs = theirs(p);
+    if kit_folder(p) {
+        make_room(p, theirs)?; // (in any other folder it stays where it is)
+    }
     for (dir, marks) in [
         ("install", &["install.ps1", "common.ps1"][..]),
         ("venv", &[][..]),
@@ -1198,7 +1201,7 @@ pub fn remove_kit_code(install_dir: &str, pins: &[(&str, &str)], python_comes: b
             continue;
         }
         let marked = marks.iter().all(|m| path.join(m).is_file());
-        if !marked {
+        if !marked || (dir == "venv" && theirs.venv) {
             // (a server\ without it holds only what stays: a lock, or a run that stopped, has cleared it already)
             if dir != "server" {
                 console::warn(&format!("leaving {}: it does not look like the kit's", path.display()));
@@ -2755,6 +2758,22 @@ mod tests {
         move_all(&old, &new, true);
         assert!(!old.join("python").exists() && !old.join("venv").exists() && own_python(&new));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Another program's environment gives way where a kit is, and stays where it is in any other folder.
+    #[test]
+    fn an_environment_is_set_aside_only_beside_a_kit() {
+        let dir = scratch("own-venv");
+        let venv = dir.join(r"venv\pyvenv.cfg");
+        put(venv.clone(), r"home = C:\Python312");
+        remove_kit_code(&dir.display().to_string(), &[], false).unwrap();
+        assert!(venv.is_file() && !dir.join(ours::SET_ASIDE).exists());
+        for file in ["kit-version.txt", "Game.exe"] {
+            put(dir.join(file), "");
+        }
+        remove_kit_code(&dir.display().to_string(), &[], false).unwrap();
+        assert!(!venv.exists() && dir.join(ours::SET_ASIDE).join(r"venv\pyvenv.cfg").is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// What is there already, or comes along from an earlier folder on the same disk, needs no room; half copies go first.
