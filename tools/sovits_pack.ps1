@@ -61,7 +61,7 @@ function Ask-Files([string]$Title, [string]$Filter, [switch]$Many) {
 
 $sound = 'Sound (*.wav;*.flac;*.mp3;*.ogg)|*.wav;*.flac;*.mp3;*.ogg'
 
-# The epochs in a weight folder, newest training first: GPT-SoVITS names them <name>-e15.ckpt and <name>_e8_s320.pth.
+# The epochs in a weight folder: GPT-SoVITS names them <name>-e15.ckpt and <name>_e8_s320.pth.
 function Get-Epochs([string]$Folder, [string]$Pattern, [string]$Version) {
     if (-not (Test-Path -LiteralPath $Folder)) { return @() }
     return @(Get-ChildItem -LiteralPath $Folder -File | Where-Object { $_.Name -match $Pattern } | ForEach-Object {
@@ -311,11 +311,11 @@ function Open-Listen {
     if ($attended) { Start-Process explorer.exe -ArgumentList "`"$listen`"" }
 }
 
-# The epoch of a weight file, with Plus when it lies where GPT-SoVITS keeps those of v2 Pro Plus, or the start of its
-# name when GPT-SoVITS did not name it.
+# The epoch of a weight file, or the start of its name when GPT-SoVITS did not name it. With Plus for a SoVITS file that
+# lies where GPT-SoVITS keeps those of v2 Pro Plus: that file alone decides which of the two a voice is.
 function Get-ShortName([string]$File, [string]$Pattern) {
     $leaf = Split-Path $File -Leaf
-    $plus = if ($File -match '_weights_v2ProPlus[\\/][^\\/]+$') { ' Plus' } else { '' }
+    $plus = if ($File -match 'SoVITS_weights_v2ProPlus[\\/][^\\/]+$') { ' Plus' } else { '' }
     if ($leaf -match $Pattern) { return "$($Matches[2])$plus" }
     $base = [System.IO.Path]::GetFileNameWithoutExtension($leaf)
     return $base.Substring(0, [Math]::Min(24, $base.Length)).Trim(' ', '.')

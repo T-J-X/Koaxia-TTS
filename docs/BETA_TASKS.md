@@ -80,7 +80,7 @@ window is in a kit.
   better".* The public Plus weights, pinned, through the same export and parity test; one table; the six lines by both.
   The starter pack lists the epochs of both versions.
   - Done when: parity passes with both on Linux and Windows, `docs/R6_SOVITS_ONNX.md` has the table, and the takes
-    are there to hear. Which one it is, the owner decides by ear.
+    are there to hear. Nothing waits for it: the owner's trained weights are v2 Pro.
 - [x] **B1.12 The pack makes a voice as GPT-SoVITS's own window does.** *After: B1.4.* With extra clips the timbre
   comes from those alone (`--timbre all` is the other way, and `voice.json` says which), and in "Listen" both voices
   say the long line a second time in one piece.
