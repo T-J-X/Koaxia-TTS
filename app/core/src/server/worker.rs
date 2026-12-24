@@ -137,6 +137,8 @@ struct State {
     stopping: bool,
     /// The restarts record as it was before this worker started (see [`Worker::end_on_purpose`]).
     tries_before: Option<Vec<u8>>,
+    /// How often another model was picked: a record from before the last time is never written back.
+    picks: u64,
 }
 
 pub struct Worker {
@@ -190,6 +192,7 @@ impl Worker {
                 line_at: None,
                 stopping: false,
                 tries_before: None,
+                picks: 0,
             }),
             wake: (Mutex::new(false), Condvar::new()),
             cwd,
@@ -370,7 +373,8 @@ impl Worker {
 
     /// End a worker this side chose to end (a model swap, Free VRAM now, idle time). One ended while it loaded
     /// did not fail to load: its try comes off the record, or the next worker would wait minutes first.
-    fn end_on_purpose(&self, mut child: Child, was_ready: bool, tries_before: Option<Vec<u8>>) {
+    /// `before`: the record from before that try, and [`State::picks`] when the worker was taken out of the state.
+    fn end_on_purpose(&self, mut child: Child, was_ready: bool, before: (Option<Vec<u8>>, u64)) {
         let _ = child.kill();
         let until = Instant::now() + Duration::from_secs(10);
         loop {
@@ -387,7 +391,9 @@ impl Worker {
         if was_ready {
             return; // a good load already cleared the record
         }
-        let _ = match tries_before {
+        let (tries_before, picks) = before;
+        let st = self.lock(); // no pick between the look and the write
+        let _ = match tries_before.filter(|_| st.picks == picks) {
             None => std::fs::remove_file(record),
             Some(bytes) => std::fs::write(record, bytes),
         };
@@ -401,9 +407,10 @@ impl Worker {
                 let _ = std::fs::remove_file(record);
             }
         };
-        let (child, was_ready, tries) = {
+        let (child, was_ready, before) = {
             let mut st = self.lock();
             st.argv = argv;
+            st.picks += u64::from(another_model);
             let was_ready = st.ever_ready;
             st.snapshot = None;
             st.last_error = None;
@@ -420,7 +427,7 @@ impl Worker {
             } else {
                 forget();
             }
-            (child, was_ready, st.tries_before.clone())
+            (child, was_ready, (st.tries_before.clone(), st.picks))
         };
         if let Some(mut child) = child {
             if running(&mut child) {
@@ -428,7 +435,7 @@ impl Worker {
                     "offloading previous worker (pid {}) for model switch",
                     child.id()
                 ));
-                self.end_on_purpose(child, was_ready, tries);
+                self.end_on_purpose(child, was_ready, before);
             }
             forget();
             self.lock().swapping = false;
@@ -440,7 +447,7 @@ impl Worker {
     /// Returns the pid it ended. `idle`: the pid the watch found idle; nothing is done if, since, it was
     /// replaced, parked or sent a line.
     pub fn park(&self, why: &str, idle: Option<u32>) -> Option<u32> {
-        let (child, was_ready, tries) = {
+        let (child, was_ready, before) = {
             let mut st = self.lock();
             if let Some(pid) = idle {
                 let same = st.proc.as_ref().is_some_and(|c| c.id() == pid);
@@ -453,7 +460,7 @@ impl Worker {
             st.snapshot = None;
             st.parked = true;
             st.slow_lines = 0;
-            (st.proc.take(), was_ready, st.tries_before.clone())
+            (st.proc.take(), was_ready, (st.tries_before.clone(), st.picks))
         };
         let mut child = child?;
         if !running(&mut child) {
@@ -463,7 +470,7 @@ impl Worker {
         self.log.info(&format!(
             "ending the Qwen3-TTS worker (pid {pid}) to free all of its memory ({why}); the next line starts it again"
         ));
-        self.end_on_purpose(child, was_ready, tries);
+        self.end_on_purpose(child, was_ready, before);
         Some(pid)
     }
 
@@ -885,6 +892,14 @@ http.server.HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])
                 assert_eq!(record.exists(), left, "another model: {another}, runs: {runs}");
             }
         }
+        // Nor when it is picked while another call (new voice settings, Free VRAM now) is still ending the old one.
+        let record = dir.join("restarts.txt");
+        let w = worker(vec!["unused".into()], Some(record.clone()), Timings::default());
+        let taken_out = (Some(b"2 1700000000 logon\n".to_vec()), w.peek(|s| s.picks));
+        std::fs::write(&record, "3 1700000100 logon\n").unwrap();
+        w.replace_argv(vec!["unused".into()], true);
+        w.end_on_purpose(sleeper(), false, taken_out);
+        assert!(!record.exists());
         // test_a_worker_that_loaded_keeps_its_cleared_record_when_ended
         let record = dir.join("restarts.txt");
         let _ = std::fs::remove_file(&record);

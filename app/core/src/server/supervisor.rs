@@ -463,15 +463,16 @@ impl Supervisor {
         (200, Json::obj().with("ok", true).with("woke", woke))
     }
 
-    /// Persists `spec` as active and offloads and restarts the worker on it.
-    pub fn switch_to_model(&self, spec: &ModelSpec) -> Result<(), String> {
+    /// Persists `spec` as active and offloads and restarts the worker on it. `new_files`: it was downloaded just now, so
+    /// what failed to load before was something else.
+    fn switch_to_model(&self, spec: &ModelSpec, new_files: bool) -> Result<(), String> {
         let Some(mm) = &self.models else {
             return Ok(());
         };
         let Some(local) = mm.resolve_path(spec) else {
             return Err(format!("model {} is not installed yet", spec.id));
         };
-        let another = !mm.active_id().eq_ignore_ascii_case(&spec.id);
+        let another = new_files || !mm.active_id().eq_ignore_ascii_case(&spec.id);
         mm.save_active_id(&spec.id);
         let argv = cli::replace_worker_model_args(
             &self.worker.argv(),
@@ -528,7 +529,7 @@ impl Supervisor {
                         .with("models", Json::Array(mm.list_models())),
                 );
             }
-            if let Err(e) = self.switch_to_model(&spec) {
+            if let Err(e) = self.switch_to_model(&spec, false) {
                 self.log.error(&e);
             }
             return (
@@ -557,7 +558,7 @@ impl Supervisor {
             spec.clone(),
             Some(Box::new(move |ready: ModelSpec| {
                 if let Some(sup) = me.upgrade()
-                    && let Err(e) = sup.switch_to_model(&ready)
+                    && let Err(e) = sup.switch_to_model(&ready, true)
                 {
                     sup.log.error(&e);
                 }

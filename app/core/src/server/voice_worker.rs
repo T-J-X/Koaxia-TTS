@@ -572,6 +572,9 @@ impl Service {
         }
         lock(&self.st).saying = None;
         said?;
+        if over.load(Ordering::SeqCst) {
+            line.keep = None; // whatever the voice says of it, it may be cut
+        }
         let (made, took) = (seconds_of(line.made), started.elapsed().as_secs_f64());
         if made >= 0.32 && took > 0.0 {
             let speed = made / took;
