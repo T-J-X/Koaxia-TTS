@@ -257,7 +257,9 @@ $fullKitHow = "Get the full kit, which makes it again: in PowerShell, run `$env:
 $smallKit = Test-SmallKit $Kit
 if ($smallKit) { $SkipPython = $true }
 if ($SkipPython) {
-    $keptVenv = @(@($InstallDir) + $moveFrom | ForEach-Object { Join-Path $_ 'venv' } | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'Scripts\python.exe') }) | Select-Object -First 1
+    # (a whole one before what is left of another, which gives way to it: common.ps1 Clear-VenvPlaces)
+    $venvs = @(@($InstallDir) + $moveFrom | ForEach-Object { Join-Path $_ 'venv' } | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'Scripts\python.exe') })
+    $keptVenv = @(@($venvs | Where-Object { Test-WholeVenv $_ }) + $venvs) | Select-Object -First 1
     $why = ''
     if ($keptVenv -and (-not (Test-OnlyAdminsChange (Split-Path $keptVenv)) -or -not (Test-TrustedVenv $keptVenv))) {
         $why = "Programs without administrator rights could change the Python environment in $keptVenv, and the installer runs it as administrator."

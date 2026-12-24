@@ -279,7 +279,7 @@ class Wow {
     . ([scriptblock]::Create($common.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'New-AdminOnlyAcl' }, $true).Extent.Text))
     foreach ($d in $now, $earlier) { [void][IO.Directory]::CreateDirectory($d, (New-AdminOnlyAcl)) }
     foreach ($d in "$now\python", "$now\models\Qwen--Qwen3-TTS-12Hz-1.7B-Base", "$earlier\piper", "$earlier\venv\Scripts", "$earlier\venv\Lib\site-packages") { New-Item -ItemType Directory -Force -Path $d | Out-Null }
-    foreach ($f in "$now\kafka_sapi.dll", "$now\python\python.exe", "$now\models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors", "$earlier\kafka_sapi.dll", "$earlier\piper\en_US-kafka-medium.onnx", "$earlier\venv\.kafka-ok") { Set-Content -LiteralPath $f -Value 'x' }
+    foreach ($f in "$now\kafka_sapi.dll", "$now\python\python.exe", "$now\models\Qwen--Qwen3-TTS-12Hz-1.7B-Base\model.safetensors", "$earlier\kafka_sapi.dll", "$earlier\piper\en_US-kafka-medium.onnx", "$earlier\venv\.kafka-ok", "$earlier\venv\Scripts\pythonw.exe") { Set-Content -LiteralPath $f -Value 'x' }
     [IO.File]::WriteAllText("$earlier\venv\pyvenv.cfg", "home = $now\python`r`n")   # (UTF-8 without a mark, as Python writes it)
     $pins = & ([scriptblock]::Create($ast.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$pins' }, $true).Right.Extent.Text))
     $has = @($pins.Keys | ForEach-Object { "$_=$($pins[$_])" }) -join ';'
