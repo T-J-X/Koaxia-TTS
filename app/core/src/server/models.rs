@@ -238,8 +238,7 @@ impl ModelSpec {
 }
 
 /// What a voice of the player's own says that this build cannot speak with.
-pub const VOICE_NOT_WHOLE: &str =
-    "Not complete, or made by another version. Make it again with the starter pack.";
+pub const VOICE_NOT_WHOLE: &str = "Not complete, or made by another version. Make it again with the starter pack.";
 
 /// One row of [`CATALOG_TABLE`].
 pub struct CatalogEntry {

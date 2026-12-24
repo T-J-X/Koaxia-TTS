@@ -289,6 +289,10 @@ async function main() {
       if (own) {
         const cards = await page.locator('.model-card').allTextContents();
         if (cards.some((text) => /\b0 GB/.test(text))) problems.push(`[${label}] a card says 0 GB: ${cards.join(' | ')}`);
+        const fit = await fitOf(page, tab);
+        if (fit.over > 0 || fit.cut.length) problems.push(`[${label}] the tab does not fit: ${JSON.stringify(fit)}`);
+        const names = tab === 'health' ? await page.locator('.tier').first().textContent() : await page.textContent('#live-model');
+        if (/RTX/.test(names) && own !== 'card' && tab === 'health') problems.push(`[${label}] it names the card: ${names}`);
         if (own === 'offered') {
           await page.locator('.model-card').last().getByRole('button', { name: 'Use model' }).click();
           await page.waitForFunction(() => document.querySelector('.model-card:last-child').dataset.state === 'active', null, { timeout: 5000 });
@@ -1563,7 +1567,10 @@ async function main() {
       await shoot(state, null, 'menu');
     }
     if (opts.tabs.includes('models') && opts.states.includes('ready')) {
-      for (const own of ['offered', 'active', 'incomplete', 'python']) await shoot('ready', 'models', `own-${own}`);
+      for (const own of ['offered', 'incomplete', 'python', 'card', 'processor', 'resting']) await shoot('ready', 'models', `own-${own}`);
+    }
+    if (opts.tabs.includes('health') && opts.states.includes('ready')) {
+      for (const own of ['card', 'processor', 'resting']) await shoot('ready', 'health', `own-${own}`);
     }
     await shoot(opts.states[0], 'voice', 'update');
     await shoot(opts.states[0], 'voice', 'update-rust');

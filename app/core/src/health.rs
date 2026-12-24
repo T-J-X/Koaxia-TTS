@@ -76,6 +76,102 @@ const DOT: char = '\u{00B7}';
 /// The model's name when `/health` does not give one.
 pub const DEFAULT_MODEL_NAME: &str = "Qwen3-TTS 1.7B";
 
+/// Where the main voice runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Runs {
+    Card,
+    Processor,
+    /// It is not loaded, or an older server does not say.
+    Unknown,
+}
+
+/// The one place that reads the device from `/health`. SoVITS names it in brackets in `backend` ("(DirectML)", "(CPU)").
+/// Every other model counts as on the card, which is what its texts have always said.
+pub fn runs(health: Option<&Value>) -> Runs {
+    let Some(h) = health.filter(|h| speaks_with_sovits(h)) else {
+        return Runs::Card;
+    };
+    let backend = text(h.get("backend"));
+    let device = backend.rsplit_once('(').map_or("", |(_, d)| d.trim_end_matches(')'));
+    match device {
+        _ if !text(h.get("state")).eq_ignore_ascii_case("ready") => Runs::Unknown,
+        "CPU" => Runs::Processor,
+        "DirectML" | "CUDA" => Runs::Card,
+        _ => Runs::Unknown,
+    }
+}
+
+/// Whether the model `/health` names is SoVITS, loaded or not.
+pub fn speaks_with_sovits(h: &Value) -> bool {
+    // Only the model's id is there while nothing is loaded.
+    ["model_id", "backend"]
+        .iter()
+        .any(|key| text(h.get(key)).starts_with(crate::server::cli::SOVITS))
+}
+
+/// Why a voice on the processor is not on the card, in a few plain words, from `worker.status`. The server's own words
+/// are a driver's, and may hold a path, so they are for the log. `None`: nobody says why.
+fn why_not_the_card(health: Option<&Value>) -> Option<&'static str> {
+    let said = text(health?.get("worker")?.get("status")).to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| said.contains(w));
+    if said.is_empty() {
+        None
+    } else if has(&["card was lost"]) {
+        Some("the card stopped answering")
+    } else if has(&["too slow"]) {
+        Some("the card is too slow for it")
+    } else if has(&["test line"]) {
+        Some("the card spoke it wrong")
+    } else if has(&["out of memory", "not enough memory", "8007000e"]) {
+        Some("the card has too little free memory")
+    } else {
+        Some("no card here could load it")
+    }
+}
+
+/// "It runs on the processor, not on the graphics card: the card is too slow for it."
+pub fn on_the_processor(health: Option<&Value>) -> String {
+    match why_not_the_card(health) {
+        Some(why) => format!("It runs on the processor, not on the graphics card: {why}."),
+        None => "It runs on the processor.".into(),
+    }
+}
+
+/// Kafka's own card on the Health tab.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct VoiceCard {
+    pub title: String,
+    pub text: String,
+}
+
+/// `card`: the name of the graphics card the voice takes.
+pub fn voice_card(health: Option<&Value>, card: Option<&str>) -> VoiceCard {
+    let name = match text(health.and_then(|h| h.get("model_name"))).trim() {
+        "" => "Kafka's neural voice".to_string(),
+        name => name.to_string(),
+    };
+    let (title, text) = match runs(health) {
+        Runs::Card => {
+            let card = card.map(str::trim).filter(|c| !c.is_empty()).unwrap_or("the GPU");
+            ("Kafka (GPU)", format!("{name} on {card}"))
+        }
+        // (short: the card holds three lines)
+        Runs::Processor => (
+            "Kafka (CPU)",
+            match why_not_the_card(health) {
+                Some(why) => format!("{name} on the processor: {why}"),
+                None => format!("{name} on the processor"),
+            },
+        ),
+        Runs::Unknown => ("Kafka", name),
+    };
+    VoiceCard {
+        title: title.into(),
+        text,
+    }
+}
+
 /// The status before the first `/health` answer.
 pub fn checking(who: &str) -> LiveStatus {
     LiveStatus {
@@ -152,7 +248,9 @@ pub fn live_status(health: Option<&Value>, port: u16, who: &str) -> LiveStatus {
             };
         } else if st.eq_ignore_ascii_case("idle") {
             colour = StateColour::Amber;
-            state_line = format!("{model} Resting  {DOT}  VRAM free, the next line wakes it");
+            // (whether it held the card's memory, nobody says any more)
+            let freed = if runs(health) == Runs::Card { "VRAM free, " } else { "" };
+            state_line = format!("{model} Resting  {DOT}  {freed}the next line wakes it");
         } else if is_piper(h.get("voice")) {
             colour = StateColour::Amber;
             state_line = "Kafka Piper CPU Backup Active".into();
@@ -437,9 +535,12 @@ pub fn greeting(health: Option<&Value>, who: &str) -> String {
         } else {
             ""
         };
-        return format!(
-            "Hi {who}, my voice model is resting so your graphics card has its memory back. The next line wakes it{says}."
-        );
+        let freed = if runs(health) == Runs::Card {
+            " so your graphics card has its memory back"
+        } else {
+            ""
+        };
+        return format!("Hi {who}, my voice model is resting{freed}. The next line wakes it{says}.");
     }
     // An error: the TTS server answered, so it runs, and its Piper voice covers unless that failed too. The error's
     // own words are for the logs and the state line; this line is also read aloud.
@@ -473,6 +574,7 @@ pub fn tray_tip(colour: StateColour, health: Option<&Value>) -> String {
     let state_is = |want: &str| health.is_some_and(|h| text(h.get("state")).eq_ignore_ascii_case(want));
     let tip = match colour {
         StateColour::Green => "TTS server ready",
+        StateColour::Amber if state_is("idle") && runs(health) != Runs::Card => "TTS server resting",
         StateColour::Amber if state_is("idle") => "TTS server resting, VRAM free",
         StateColour::Amber if state_is("loading") && health.is_some_and(|h| is_piper(h.get("voice"))) => {
             "TTS server loading, Piper speaks"
@@ -669,6 +771,72 @@ mod tests {
             "just a few more minutes"
         );
         assert_eq!(eta(json!({"loading_s": 119})), "a few minutes");
+    }
+
+    fn sovits(state: &str, device: &str, status: Value) -> Value {
+        json!({"state": state, "model_id": "sovits-v2pro:0a1b2c3d4e5f", "model_name": "GPT-SoVITS v2 Pro",
+            "backend": format!("sovits-v2pro{device}"), "voice": "qwen", "worker": {"pid": 1, "starts": 1, "status": status}})
+    }
+
+    #[test]
+    fn the_voice_card_says_where_she_runs_and_why() {
+        let card = |h: &Value| {
+            let c = voice_card(Some(h), Some("NVIDIA GeForce RTX 3070 Ti"));
+            (c.title, c.text)
+        };
+        let on_card = sovits("ready", " (DirectML)", Value::Null);
+        assert_eq!(runs(Some(&on_card)), Runs::Card);
+        assert_eq!(card(&on_card).1, "GPT-SoVITS v2 Pro on NVIDIA GeForce RTX 3070 Ti");
+
+        let slow = "DirectML: ONNX Runtime: too slow: 1.40 s of work for a second of speech";
+        let on_processor = sovits("ready", " (CPU)", json!(slow));
+        assert_eq!(
+            card(&on_processor),
+            (
+                "Kafka (CPU)".into(),
+                "GPT-SoVITS v2 Pro on the processor: the card is too slow for it".into()
+            )
+        );
+        // Not an error: blue and ready.
+        assert_eq!(
+            live_status(Some(&on_processor), 41729, "there").colour,
+            StateColour::Green
+        );
+        // A driver's own words may hold a path, and stay in the log.
+        let path =
+            json!("DirectML: ONNX Runtime: Load model from C:\\Users\\me\\Koaxia voices\\hers\\vits.onnx failed");
+        assert!(
+            card(&sovits("ready", " (CPU)", path))
+                .1
+                .ends_with("no card here could load it")
+        );
+
+        // A server that does not say: no card is named.
+        let silent = sovits("ready", "", Value::Null);
+        assert_eq!(card(&silent), ("Kafka".into(), "GPT-SoVITS v2 Pro".into()));
+        assert_eq!(on_the_processor(Some(&silent)), "It runs on the processor.");
+        // Every other model reads as before, and so does no server.
+        let qwen = json!({"state": "ready", "backend": "qwen3-tts", "model_name": "Qwen3-TTS 1.7B"});
+        assert_eq!(card(&qwen).1, "Qwen3-TTS 1.7B on NVIDIA GeForce RTX 3070 Ti");
+        let none = voice_card(None, None);
+        assert_eq!(
+            (none.title.as_str(), none.text.as_str()),
+            ("Kafka (GPU)", "Kafka's neural voice on the GPU")
+        );
+    }
+
+    #[test]
+    fn a_resting_sovits_says_nothing_of_vram() {
+        let resting = json!({"state": "idle", "parked": true, "model_id": "sovits-v2pro:0a1b2c3d4e5f",
+            "model_name": "GPT-SoVITS v2 Pro", "voice": "piper"});
+        let s = live_status(Some(&resting), 41729, "there");
+        assert_eq!(
+            s.state_line,
+            "GPT-SoVITS v2 Pro Resting  \u{b7}  the next line wakes it"
+        );
+        assert_eq!(s.tray_tip, "TTS server resting");
+        assert!(!s.greeting.contains("graphics card"), "{}", s.greeting);
+        assert_eq!(voice_card(Some(&resting), Some("RTX")).title, "Kafka");
     }
 
     #[test]

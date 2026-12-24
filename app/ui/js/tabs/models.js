@@ -407,7 +407,7 @@ function drawMeter(key, pct, text) {
 
 /** The loaded model's state in the words of the live line; the host's own sentence is in its hint. */
 function modelWords(m) {
-  if (m.state === 'loaded') return `Model ${m.name || m.text} loaded`;
+  if (m.state === 'loaded') return `Model ${m.name || m.text} loaded${m.place ? `, ${m.place}` : ''}`;
   if (m.state === 'loading') return `Model ${m.name} loading`;
   if (m.state === 'none') return m.name ? `Model ${m.name} not loaded` : 'No model loaded';
   if (m.state === 'offline') return 'TTS server not running';
