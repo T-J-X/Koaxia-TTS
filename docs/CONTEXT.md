@@ -1,0 +1,168 @@
+# Koaxia TTS: the whole picture
+
+Written on 2026-12-24 for a session that starts with nothing but a clone. Read `AGENTS.md` first, then this, then
+`SKILLS.md`, then `docs/TASKS.md`. It tells you what the project is, how it got here, where it stands, and how work
+is expected to be done. It decides nothing: the owner's dated decisions in `docs/PHASE2_DECISIONS.md` win over every
+other document, this one included. Where a document and the code disagree about what *is*, the code is right and the
+document is behind.
+
+## 1. The bar
+
+Work here as an engineer would who has done this for 39 years. That is not a title. It is a set of habits, and each
+one below is held by something in the tree.
+
+| Habit | What it means here | Held by |
+| :-- | :-- | :-- |
+| Read before you write | A ported behaviour names the `.ps1` or Python it mirrors. A new idea is checked against the decisions log first | `docs/skills/kafka-rust-review/SKILL.md`, "Correctness" |
+| Measure, then change | A speed claim has a number from before and after, same machine, same lines. A number is measured, read in the code, or an estimate, and says which | `docs/RUST_PLAN.md` (its three tags), `docs/skills/kafka-hot-path/SKILL.md` |
+| Heard, not assumed | A voice change is done when the owner has heard it. A session that cannot listen says "not heard" | `docs/skills/kafka-voice-listen/SKILL.md` |
+| The same output, proven | The Rust voice is held to PyTorch token by token and sample by sample. A graph over its limit is not shipped | `app/sovits/tests/parity.rs`, `tools/export_sovits_onnx.py --verify` |
+| Errors are values | `Result` across every boundary. The release exe ends on a panic, so a panic is a crash for a player | `app/Cargo.toml` (`panic = "abort"`), `kafka-rust-review` |
+| `unsafe` is small and argued | One operation in a block, a `// SAFETY:` comment that names the invariant, and in `app/core` only under `src/win/` | `kafka-rust-review`, "Windows and unsafe"; `docs/skills/kafka-shm-ring/SKILL.md` |
+| A process that can hang is not trusted | The voice runs in a process of its own, in a kill-on-close job, with time limits, and the backup voice takes the line | `docs/skills/kafka-voice-worker/SKILL.md` |
+| Nothing moves that nobody sees | No polling, no animation, no work while the window is hidden | `docs/skills/kafka-ui-review/SKILL.md`, "Check the weight" |
+| Two programs never disagree in silence | A rule that lives in several programs has one shared table of cases that all their tests read | `server/tests/switch_vectors.txt`, `app/core/tests/version_vectors.json` |
+| Private stays private | Trained weights, clips and takes never enter a commit, a PR, a log or a kit | `tools/hygiene.py`, `docs/skills/kafka-onnx-voice/SKILL.md` |
+| The exact commit | A release is the commit every check was green on. Nothing is published without the owner's OK for it | `docs/ALPHA_TODO.md`, section 10 |
+| Say what you did not do | A report names what was skipped, what was not measured and what was not heard | `docs/skills/kafka-cluster-finish/SKILL.md` |
+
+When a shortcut and one of these habits pull apart, the habit wins. When a handover and the tree pull apart, section 6
+says which wins.
+
+## 2. What it is
+
+A Windows text-to-speech kit for World of Warcraft. WoW speaks chat lines through a SAPI 5 voice; this kit is that
+voice, and the voice is Kafka.
+
+```
+WoW -> voice bridge (Rust DLL) -> named pipe -> Koaxia TTS.exe --server          word list, routing, deadlines
+                                                  |- Koaxia TTS.exe --voice-worker   SoVITS, graphics card or processor
+                                                  '- the backup voice                Piper's model, processor only
+Koaxia TTS.exe                         window and tray (Tauri 2, a WebView2 page)
+Koaxia TTS.exe --install / --update    the installer, with its own window (--setup)
+```
+
+- **Deadlines.** The server gives the main voice 4.8 s to make its first sound; then the backup voice says the line.
+  The bridge gives up at 6 s. Every speed number is read against these two.
+- **Three settings** under `SOFTWARE\KafkaTTS` (HKCU first, then HKLM) choose what runs: `ServerEngine` (`rust` or
+  `python`), `Transport` (`pipe` or `http`), `InstallerEngine` (`ps` or `rust`).
+- **Python is still there** in the Alphas: the old server, the model worker for Qwen3-TTS and LuxTTS, the backup voice.
+  Beta 0.1.0 is the kit without it (`docs/BETA_PLAN.md`).
+- **GPL code stays apart.** Piper and espeak-ng run in their own process. Nothing of theirs is linked into the exe.
+- **The server's HTTP API and the guard do not change.** The page never calls the server; every call goes through a
+  Tauri command and `core::server_api`.
+
+## 3. How it got here
+
+| When | What |
+| :-- | :-- |
+| Up to Alpha 0.12.3 | "True Kafka TTS": PowerShell windows, a Python server, a Python tray |
+| 15 December, Alpha 0.13.0 | The app in Rust (clusters C1 to C8), still on the Python server |
+| 15 December | The owner picks the "Stage" redesign and the name Koaxia TTS (`docs/REDESIGN.md`) |
+| 15 to 16 December, 0.13.1 to 0.13.4 | Fixes, LuxTTS by clause, the pipe (R2) and the installer in the exe (R3) behind switches, the rename |
+| 23 December, 0.13.5 and 0.13.6 | The new bridge, the finished look, installer fixes |
+| 23 December | The owner asks for Beta 0.1.0: SoVITS, all in Rust, no Python. Answers D2, D3, D4 and D6 |
+| 24 December, 0.13.7 | Rules for keeping a player's files in both installers |
+| 24 December, 0.13.8 | The Rust build: SoVITS speaks in the app, ONNX Runtime in the kit, the installer's own window |
+
+R1 to R6 are the tracks that moved the rest into Rust: R1 the server, R2 the pipe, R3 the installer, R4 LuxTTS on ONNX
+(built, not used by the app), R5 a fast processor voice (not started), R6 GPT-SoVITS v2 Pro on ONNX, which became
+Beta 0.1.0.
+
+## 4. Where it stands on 2026-12-24
+
+- **`main` is 0e51302, and Alpha 0.13.8 was published from it** (a pre-release, 14:19 UTC). The phase branch was merged
+  into `main` and is gone. No pull request is open.
+- **The Rust server and the pipe are the default in 0.13.8** (commit 9fe0069, the first step of task B2.12): with
+  nothing saved, a player gets `rust` and `pipe`. `server/tests/switch_vectors.txt` is the table. The installer's
+  default is still `ps`. `docs/ALPHA_TODO.md` section 2 and the status table of the decisions log were written before
+  that commit and still say `python` and `http`: the code is right.
+- **Beta 0.1.0, by `docs/BETA_TASKS.md`.** Done: the engine, two fixed-shape graphs for cards, half precision, the
+  voice worker, the text rules, the phrase cache, the own voice as a card, the runtime in the kit, the name. Open:
+  B1.10 (choose the device by a test line, with the owner's numbers), B2.12 (its "done when": what players report),
+  B4.4 (speed and pause controls), all of phase 3 (B3, B5.2, B5.4 to B5.10, B4.6, B4.7) and phase 4 (B6).
+- **Gates.** A (fast enough on the owner's card, and is it her?) is open. B (the owner's own voice in WoW, on an Alpha)
+  can be tried on 0.13.8. C and D are far.
+- **The owner's own tasks** are O2 to O6 in `docs/BETA_TASKS.md`, and the live checks in `docs/ALPHA_TODO.md`
+  section 10. Still waiting for the owner (`docs/ALPHA_TODO.md` section 5): a licence for the repository (D5), release
+  signing, a trademark search, the plugins for Rust skills.
+- **CI.** Since 0e51302 the long workflows (`sovits`, `lux`) start by hand only, and `bridge` on pull requests only.
+  `hygiene` runs on every pull request. `app`, `ui` and `kit tools` run for their own paths.
+
+## 5. What exists only on the owner's PC
+
+A session on the owner's Windows PC handed over on 24 December. None of the following is on GitHub. Every number is
+**as reported from that PC, not reproduced in CI**.
+
+| Work | State there | Reported |
+| :-- | :-- | :-- |
+| The decoder's inputs padded to fixed lengths, so DirectML builds its program once; a warm-up for each length | Tested, not committed. Files: `app/sovits/src/gpt.rs`, `engine.rs`, `bin/sovits_say.rs`, `app/shell/src/sovits.rs` | The crate's tests and clippy pass |
+| Sound sent in chunks of 24 tokens, joined with 20 ms crossfades | The same four files | On an RTX 3070 Ti, half precision, DirectML: first sound after 0.16 to 0.17 s, 0.12 to 0.13 s of work for a second of speech, 713 MB of memory, 676 MB of graphics memory |
+| The GPT's loop without allocation, and a callback for each token | The same four files | |
+| `KafkaShm`: a ring of shared memory for the sound | Unfinished, never compiled, wired into nothing | |
+| The owner's trained voice with seven clips | Installed there | **The last two takes sounded robotic to the owner** |
+
+- The fixed lengths are what task B1.10 asks for, and the numbers are evidence for gate A. They count once they are
+  taken again by `sovits-say` from a commit.
+- `docs/RUST_PLAN.md` section 3 says: do not build a shared-memory ring, the sound is 48 KB a second, unless profiling
+  says otherwise. So `KafkaShm` needs a measured reason before anyone finishes it (`docs/TASKS.md`, T3).
+- How that code reaches the repository, and the robotic voice: `docs/TASKS.md`.
+
+## 6. Where that handover and this repository disagree
+
+| About | The handover says | What holds |
+| :-- | :-- | :-- |
+| Who commits | The GitHub noreply address, GPG-signed | Both are right, each in its place. On the owner's PC: that identity, signed. In a session without the owner's key: `TJX <TJX@Ngage.com>`. `tools/hygiene.py` passes both and nothing else |
+| `main` | "Push a signed commit to `origin/main`" | A session never pushes to `main`. It pushes its branch and opens a pull request. The owner squashes it into `main` on their PC, signed (owner, 24 December). So every commit on `main` is verified |
+| The shell | Windows PowerShell 5.1, no `&&` | True on the owner's PC, and for every `.ps1` in the tree. A cloud session runs Linux and bash |
+| Paths and disks | Ask for every path; nothing on the system drive | True on the owner's PC (`AGENTS.md`, "On the owner's Windows PC"). No such path is ever committed |
+| Skills | `rust-skills`, `rust-patterns`, `rust-profiling`, `unsafe-rust-review`, `fluent-windows-11-ui` | None of those exist here. `SKILLS.md` has a table of what to use for each |
+| The installer's default | "defaults to PowerShell unless set to `rust`" | Right: `InstallerEngine` is `ps` until the owner says otherwise. The values are `ps` and `rust` |
+| The next release | "Once 0.13.8+ is live" | 0.13.8 is published |
+
+## 7. Traps that have cost time before
+
+- `sovits-say --provider auto` falls back to the processor without a word. Name the provider and read `device` in the
+  report.
+- DirectML builds a graph again when a shape changes, and also when a value it reads in processor memory changes. A
+  first run of a new shape is a compile, not speed.
+- "Steady" never means `top_k` 1: one line ran on for 23 seconds. The recipe's settings are fixed
+  (`docs/SOVITS_V2PRO.md`).
+- A clip does not need a higher sample rate. `Clip::prepare` in `app/sovits/src/voice.rs` resamples it, as upstream
+  does. Raising the rate by another tool adds nothing and can add a metallic sound.
+- A new model inherits nothing from the old one's failures only because the record is cleared when another model is
+  picked. Keep that when you touch loading.
+- The guards know a private voice by its file name. A voice under another name is nobody's but its owner's to look
+  after. Never loosen a pattern.
+- `get-kafka.ps1` is read from `main` by every player's one-line install. A change to it is live the moment it lands.
+- An update is done by updaters that are already on players' PCs and cannot unlearn what they expect
+  (`docs/BETA_PLAN.md`, section 6, B5).
+- A plugin skill that is not loaded cannot be read. Follow the project skill and run the review as an agent.
+
+## 8. Who can check what
+
+| Where | Can | Cannot |
+| :-- | :-- | :-- |
+| A cloud session (Linux) | `app/core`, `app/lux`, `app/sovits` tests and clippy, the cross build for Windows, the Python tests, the screenshots, the voice on the processor, the parity tests | Run the exe, a graphics card, DirectML on a card, WoW, the installer, listen |
+| Windows CI | Everything `cfg(windows)`, the exe starting and speaking, both installers, the voice on the processor and on DirectML's software renderer | A graphics card, WoW, listen |
+| The owner's PC | A real card, the game running, a real consent prompt, the owner's trained voice | |
+| The owner | How she sounds. Money, accounts, the signed merge into `main` | |
+
+A task in `docs/TASKS.md` says which of these can finish it. If the answer is the owner's PC, the session's job ends
+at a green pull request and an exact list of what to run and what to listen for.
+
+## 9. Where to look
+
+| For | Read |
+| :-- | :-- |
+| Rules, commands, layout | `AGENTS.md` |
+| Which skill for which work | `SKILLS.md`, `docs/skills/` |
+| What the owner decided, and when | `docs/PHASE2_DECISIONS.md` |
+| What is next, from the handover | `docs/TASKS.md` |
+| Beta 0.1.0: what, why, in which order | `docs/BETA_PLAN.md`, `docs/BETA_TASKS.md` |
+| What is left of the Alpha, and the release checks | `docs/ALPHA_TODO.md` |
+| The voice in Rust: how it works, what was measured | `docs/R6_SOVITS_ONNX.md`, `docs/SOVITS_V2PRO.md` |
+| The installer in the exe | `docs/R3_INSTALLER.md` |
+| The look | `docs/REDESIGN.md`, `docs/design/shots/` |
+| Versions and releasing | `docs/VERSIONING.md` |
+| Why the Rust build looks the way it does | `docs/RUST_PLAN.md` |
