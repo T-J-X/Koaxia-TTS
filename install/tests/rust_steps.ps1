@@ -83,6 +83,7 @@ function Get-KitParts([string]$Folder, [switch]$KitsPython) { return (Get-RustLi
 function Save-MoveOrder([string[]]$MoveFrom) { [void](Invoke-RustStep 'save-move-order' @($MoveFrom | ForEach-Object { '--from'; $_ })) }
 function Remove-HalfCopies([string]$InstallDir) { Remove-KitCode $InstallDir }   # (one of its steps)
 function Move-Aside([string]$Path, [string]$Folder, [string]$Why) { [void](Invoke-RustStep 'move-aside' @('--path', $Path, '--install-dir', $Folder, '--why', $Why)) }
+function Install-KitRuntime([string]$Kit, [string]$InstallDir) { [void](Invoke-RustStep 'install-runtime' @('--kit', $Kit, '--install-dir', $InstallDir)) }
 function Copy-VoiceFile([string]$From, [string]$InstallDir, [string]$Rel) { [void](Invoke-RustStep 'copy-voice-file' @('--from', $From, '--install-dir', $InstallDir, '--rel', $Rel)) }
 function Resolve-KitInstallDir([string]$Requested) { return (Invoke-RustStep 'resolve-dir') }
 function Get-EarlierKitFolders([string]$InstallDir) { return (Get-RustList 'earlier-folders' @('--install-dir', $InstallDir)) }

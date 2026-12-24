@@ -141,10 +141,10 @@ CUDA as a download and the processor. B2 goes on either way.
   - Done when: a change is heard on the next line without a restart, and no HTTP route changed.
 - [ ] **B4.5 Previews.** *After: B4.3.* The four states on SoVITS, plus: processor with a reason, resting, an own voice.
   - Done when: `node tools/shot_app.js --state all --tab all` ends without an error and every new state is in the PR.
-- [ ] **B5.3 The runtime in the kit.** *After: B1.5.* `onnxruntime.dll` and `DirectML.dll` beside the exe, in the full
+- [x] **B5.3 The runtime in the kit.** *After: B1.5.* `onnxruntime.dll` and `DirectML.dll` beside the exe, in the full
   kit and in the small update, with hashes and licence texts. Both installers copy them, and uninstall knows them.
-  - Done when: on a Windows runner the small update over 0.13.6 leaves them in place, and `--voice-worker` starts with
-    them.
+  - Done when: on a Windows runner the small update over the published kit (0.13.7 by now, not 0.13.6) leaves them in
+    place, and `--voice-worker` starts with them.
 
 **Gate B.** An Alpha with B2, B4 and B5.3, published with the owner's OK for it. The owner's own voice folder is on
 their PC, and she speaks in WoW. Other players see nothing new.

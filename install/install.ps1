@@ -377,6 +377,7 @@ Copy-Item -LiteralPath (Join-Path $Kit 'server\lexicon.txt') -Destination $lexic
 # The app (Koaxia TTS.exe): from the kit's app\ folder. A kit without it (one made from the repository
 # without --app) installs the voice and says so.
 $appExe = Install-AppExe -Kit $Kit -InstallDir $InstallDir
+Install-KitRuntime -Kit $Kit -InstallDir $InstallDir
 Copy-Item -LiteralPath @('common.ps1', 'uninstall.ps1', 'test-voice.ps1', 'simulate-wow.ps1', 'Test Kafka Voice.cmd', 'doctor.ps1',
                   'Kafka Doctor.cmd', 'Uninstall.cmd', 'kafka_tray.py', 'tray-helper.ps1', 'helper-ui.ps1', 'tutorial.html' | ForEach-Object { Join-Path $PSScriptRoot $_ }) `
           -Destination $InstallDir -Force

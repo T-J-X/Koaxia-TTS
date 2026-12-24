@@ -9,8 +9,8 @@
 .DESCRIPTION
   The kit: the repository's install scripts and reference clips, the bridge DLL of bridge\dist, a copy of the runner's
   Python as the kit's own, five small packages with the names and versions of the kit's pins (the "PyTorch" among them
-  answers the installer's GPU probe), a voice model and a Piper voice of random bytes, a server that only sleeps, and no
-  app. The small update is the same without python, wheels, models and piper, as kit.yml makes it. Its common.ps1 is the
+  answers the installer's GPU probe), a voice model, a Piper voice and ONNX Runtime's DLLs of random bytes, a server that
+  only sleeps, and no app. The small update is the same without python, wheels, models and piper, as kit.yml makes it. Its common.ps1 is the
   repository's with two functions replaced at the end, because a runner has no NVIDIA card and no speakers: Get-NvidiaGpus
   and Invoke-VoiceTest (elevated_checks.ps1 runs the real one for a voice that is not there).
 #>
@@ -42,9 +42,9 @@ function Write-Stub([string]$Path, [string]$Text) {
     New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
     [IO.File]::WriteAllText($Path, $Text)
 }
-function Write-Random([string]$Path) {
+function Write-Random([string]$Path, [int]$Seed = 5) {
     $bytes = New-Object byte[] 65536
-    (New-Object Random 5).NextBytes($bytes)
+    (New-Object Random $Seed).NextBytes($bytes)
     New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
     [IO.File]::WriteAllBytes($Path, $bytes)
 }
@@ -83,6 +83,9 @@ try {
     Write-Stub (Join-Path $kit 'server\kafkatts\__init__.py') '# the kit stand-in'
     $kitClip = Join-Path $kit 'refs\kafka_ref_clean.wav'
     Write-Random (Join-Path $kit 'piper\en_US-kafka-medium.onnx')
+    $seed = 11   # (each its own bytes: one under the other's name would be seen)
+    foreach ($f in $KitRuntimeNames) { Write-Random (Join-Path $kit "app\$f") $seed; $seed++ }
+    Write-Stub (Join-Path $kit 'app\onnxruntime-licenses.txt') 'their licences'
     $model = Join-Path $kit 'models\Qwen--Qwen3-TTS-12Hz-1.7B-Base'
     Write-Stub (Join-Path $model 'config.json') '{"tts_model_type": "base"}'
     Write-Stub (Join-Path $model 'speech_tokenizer\config.json') '{}'
@@ -90,7 +93,7 @@ try {
     # What this kit brings is the kit's: its stand-ins by their own size and SHA-256 (a checkout on Windows may have changed the
     # line ends of the text files too)
     $content = @(foreach ($rel in @($KitContent.Keys)) {
-        $file = Get-Item -LiteralPath (Join-Path $kit "$rel$(if ($rel -like 'models\*') { '\model.safetensors' })") -ErrorAction SilentlyContinue
+        $file = Get-Item -LiteralPath (Join-Path $kit "$(if ($KitRuntimeNames -contains $rel) { 'app\' })$rel$(if ($rel -like 'models\*') { '\model.safetensors' })") -ErrorAction SilentlyContinue
         if ($file) { "`$KitContent['$rel'] = @('$($file.Length) $((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash)')" }
     }) -join "`r`n"
     $text = [IO.File]::ReadAllText((Join-Path $install 'common.ps1')) + "`r`n$content`r`n"
@@ -206,9 +209,14 @@ for pin in sys.argv[2:]:
     Write-Stub $clip 'the voice of the player, in the place of the kit''s'
     Set-ItemProperty $SettingsKey -Name 'LuxStream' -Value 'on'
     $made = "$(Get-Content -LiteralPath $marker -Raw)"
+    $beside = $KitRuntimeNames + 'onnxruntime-licenses.txt'
+    Check 'the first install: ONNX Runtime, DirectML and their licences are in the install folder' (@($beside | Where-Object { -not (Test-Path -LiteralPath (Join-Path $dir $_)) }).Count -eq 0)
+    foreach ($f in $beside) { Remove-Item -LiteralPath (Join-Path $dir $f) -Force -ErrorAction SilentlyContinue }   # as a kit before them left it
     Set-KitVersion '0.99.1'
     $code = Invoke-Script 'install.ps1 -SkipPython, over it' $installer ($common + '-SkipPython')
     Check 'the update ends well and keeps the Python environment' ($code -eq 0 -and (Get-InstalledVersion) -like 'kit-v0.99.1*' -and "$(Get-Content -LiteralPath $marker -Raw)" -eq $made) "exit $code"
+    Check 'the update brings ONNX Runtime, DirectML and their licences' (@($beside | Where-Object {
+        -not (Test-Path -LiteralPath (Join-Path $dir $_)) -or (Get-FileHash -LiteralPath (Join-Path $dir $_)).Hash -ne (Get-FileHash -LiteralPath (Join-Path $kit "app\$_")).Hash }).Count -eq 0)
     Check 'the update keeps the voice engine added by hand and the switch set for everyone' ((Test-Path -LiteralPath (Join-Path $dir 'server\engines\mine\engine.json')) -and
         (Get-RegValue $SettingsKey 'LuxStream') -eq 'on' -and $said -match 'Yourvoiceengines:keptmine')
     Check "the update sets a clip of the player's aside that has the name of the kit's, and says so" ((Get-FileHash -LiteralPath $clip).Hash -eq (Get-FileHash -LiteralPath $kitClip).Hash -and
@@ -273,7 +281,7 @@ for pin in sys.argv[2:]:
     Check 'uninstall without the drive of the install ends well, and names the folder that is left' ($code -eq 0 -and $said.Contains("$gone,onadrivethatisnottherenow") -and -not (Test-Path -LiteralPath $SettingsKey)) "exit $code"
 
     # ---- Another program's folder in Program Files, as a player may type it -----------------------------------------
-    $theirs = @{ 'Program.exe' = 'another program'; 'Data\settings.ini' = 'its settings'; 'models\checkpoints\big.bin' = 'its model' }
+    $theirs = @{ 'Program.exe' = 'another program'; 'Data\settings.ini' = 'its settings'; 'DirectML.dll' = 'its own DirectML, as games have one'; 'models\checkpoints\big.bin' = 'its model' }
     foreach ($rel in $theirs.Keys) { Write-Stub (Join-Path $shared $rel) $theirs[$rel] }
     $into = $common + @('-InstallDir', $shared)
     $code = Invoke-Script "install.ps1 -InstallDir, into another program's folder" $installer $into
@@ -294,6 +302,8 @@ for pin in sys.argv[2:]:
     $code = Invoke-Script 'install.ps1 -InstallDir, where an earlier kit went into such a folder' $installer $into
     Check 'an install that is there already is updated' ($code -eq 0 -and $said -match 'INSTALLATIONCOMPLETE' -and (Test-Path -LiteralPath (Join-Path $shared 'server\kafka_server.py')) -and
         (Test-TrustedVenv (Join-Path $shared 'venv')) -and [IO.File]::ReadAllText((Join-Path $shared 'server\lexicon - Copy.txt')) -eq 'mine=myne') "exit $code"
+    Check "a DirectML.dll of the other program stays as it is, the kit's ONNX Runtime goes beside it, and the install says so" ([IO.File]::ReadAllText((Join-Path $shared 'DirectML.dll')) -eq $theirs['DirectML.dll'] -and
+        (Test-Path -LiteralPath (Join-Path $shared 'onnxruntime.dll')) -and $said -match 'DirectML\.dllasitis')
     Check "a pyvenv.cfg in the install folder is set aside, and the Python environment is made from the kit's own Python" ((Get-VenvHome (Join-Path $shared 'venv')) -ieq (Join-Path $shared 'python') -and
         -not (Test-Path -LiteralPath (Join-Path $shared 'pyvenv.cfg')) -and [IO.File]::ReadAllText((Join-Path $shared 'set aside\pyvenv.cfg')) -eq "home = $another" -and $said -match 'Setaside:pyvenv\.cfg') (Get-VenvHome (Join-Path $shared 'venv'))
     Check 'the clip that could not move keeps the earlier folder, and the end of the install says so' ([IO.File]::ReadAllText((Join-Path $legacy 'refs\mine.wav')) -eq 'another clip' -and

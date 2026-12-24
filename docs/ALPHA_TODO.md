@@ -29,10 +29,11 @@ It is the Rust build for the owner's PC. For everybody else the three settings b
 new for Beta 0.1.0 lies unused.
 
 - **With the Rust server, SoVITS speaks in the app** (#83, #125, #127, #129, #130, #140, #144, #146): GPT-SoVITS v2 Pro in
-  the exe itself, on the graphics card, else on the processor. ONNX Runtime and DirectML for it lie beside the app
-  (#150), so an update is about 35 MB, not 20.
+  the exe itself, on the graphics card, else on the processor. ONNX Runtime and DirectML for it lie beside the app, with
+  their licences (#150), so an update is about 35 MB, not 20. Another program's file by such a name stays.
 - **A voice of the player's own is a card in the Models tab** (#147), when there is one in "Koaxia voices" in their user
   folder. The starter pack (#131) puts it there. The app says where it runs, and why when that is not the graphics card.
+  When a game had filled the card, the next load after a rest tries it again. Kafka Doctor hears a measured speed.
 - **The installer in the exe has its own window** (#116), and tells what is the kit's, another program's or the player's
   as the PowerShell one does (#139).
 - **Stop, an update and an uninstall know the new programs** (#149), with either installer.
@@ -115,6 +116,9 @@ rest is in this file's history before 2026-12-22.
   against both servers.
 - `bridge and server`: the bridge, Windows speaking through it, the Python server, the installer's checks.
 - `ui screens`: the PowerShell screens. `kit tools`: the kit builder, the joiner, the one-liner.
+- `sovits`: the voice in the exe held to PyTorch; the small update over the published kit by the pasted line with all three
+  switches on, the voice worker and a voice of the player's own from that install; a PC without Microsoft's C++ runtime.
+  It starts only for its own paths: where they did not start it on the commit released, run it by hand there.
 - `hygiene`, on every PR: who made each commit, no trailers, no personal paths.
 
 ### The owner's live checks
@@ -181,7 +185,7 @@ your own voice before that, or comes later: then leave out step 5.
   'ServerEngine=rust','Transport=pipe','InstallerEngine=rust' | ForEach-Object { $n, $v = $_ -split '='; reg add HKCU\SOFTWARE\KafkaTTS /v $n /d $v /f }; irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex
   ```
 
-- [ ] 2. The installer opens in its own new window. Click **Install**, and **Yes** when Windows asks about Koaxia TTS. It
+- [ ] 2. The installer opens in its own new window. Click **Update**, and **Yes** when Windows asks about Koaxia TTS. It
   says that the publisher is unknown: that is right, the app is not signed. At the end the app opens.
 - [ ] 3. The app's icon by the clock has no dot after a minute or two: her voice is ready.
 - [ ] 4. Start WoW and let her read some lines.

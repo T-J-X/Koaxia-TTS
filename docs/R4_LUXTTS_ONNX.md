@@ -28,7 +28,8 @@ engine also runs upstream's `text_encoder.onnx` and `fm_decoder.onnx` (Vocos mus
 - ZipVoice architecture (k2-fsa, in `server/kafkatts/zipvoice_arch/`): Apache-2.0.
 - The 24 kHz Vocos head: MIT.
 - `ort` (MIT or Apache-2.0), `rustfft` (MIT or Apache-2.0), ONNX Runtime (MIT). `DirectML.dll`, which its DirectML
-  build brings, is under Microsoft's own terms, not MIT: read them before a kit ships it.
+  build brings, is under Microsoft's own terms, not MIT: a kit has them beside the file (`onnxruntime-licenses.txt`, from
+  `tools/kit-inputs/directml-licenses.txt`), and they allow giving it out in an application for Windows.
 - espeak-ng (GPL-3.0): only in its own process, as today (the helper runs on the kit's Python with piper's
   bundled copy). The exe links nothing of it.
 
