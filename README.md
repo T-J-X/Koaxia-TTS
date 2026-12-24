@@ -4,13 +4,13 @@
 
 <br />
 
-[Quick Install](#-quick-install) &nbsp;&middot;&nbsp;
-[Hear Kafka](#-hear-kafka) &nbsp;&middot;&nbsp;
-[Inside the Studio](#-inside-the-studio) &nbsp;&middot;&nbsp;
-[Speed &amp; Engines](#-speed--engines) &nbsp;&middot;&nbsp;
-[Architecture](#-under-the-hood) &nbsp;&middot;&nbsp;
-[WoW Setup](#-in-world-of-warcraft) &nbsp;&middot;&nbsp;
-[Details](#-details)
+[Quick Install](#quick-install) &nbsp;&middot;&nbsp;
+[Hear Kafka](#hear-kafka) &nbsp;&middot;&nbsp;
+[Inside the Studio](#inside-the-studio) &nbsp;&middot;&nbsp;
+[Speed &amp; Engines](#speed--engines) &nbsp;&middot;&nbsp;
+[Architecture](#under-the-hood) &nbsp;&middot;&nbsp;
+[WoW Setup](#in-world-of-warcraft) &nbsp;&middot;&nbsp;
+[Details](#details)
 
 <br />
 
@@ -22,7 +22,7 @@
 
 ---
 
-## ⚡ Quick Install
+## Quick Install
 
 1. Install [Spoken Players - Chat TTS](https://www.curseforge.com/wow/addons/spoken-players-chat-tts) *(and its optional [Voicepack](https://spokenplayers.sahnet.ee) first if you use it)*, then close **World of Warcraft**.
 2. Open **Windows PowerShell** and paste:
@@ -39,7 +39,7 @@ irm https://raw.githubusercontent.com/T-J-X/Koaxia-TTS/main/get-kafka.ps1 | iex
 
 ---
 
-## 🎧 Hear Kafka
+## Hear Kafka
 
 Real unedited output rendered locally by Koaxia TTS:
 
@@ -66,7 +66,7 @@ Real unedited output rendered locally by Koaxia TTS:
 
 ---
 
-## ✨ Inside the Studio
+## Inside the Studio
 
 <table>
   <tr>
@@ -103,7 +103,7 @@ Real unedited output rendered locally by Koaxia TTS:
 
 ---
 
-## 🚀 Speed &amp; Engines
+## Speed &amp; Engines
 
 <div align="center">
   <img src="docs/design/readme-benchmarks.svg" width="100%" alt="Koaxia TTS Engine Speed and Memory Comparison" />
@@ -121,7 +121,7 @@ Real unedited output rendered locally by Koaxia TTS:
 
 ---
 
-## 🧠 Under the Hood
+## Under the Hood
 
 <div align="center">
   <img src="docs/design/readme-architecture.svg" width="100%" alt="Koaxia TTS Signal Flow Architecture" />
@@ -134,7 +134,7 @@ Real unedited output rendered locally by Koaxia TTS:
 
 ---
 
-## 🎮 In World of Warcraft
+## In World of Warcraft
 
 1. **Launch World of Warcraft** after installing *(WoW reads the Windows SAPI voice list only at startup)*.
 2. Type `/sp` in chat and pick **Spoken Players Kafka** for any player, channel, or yourself *(also works in WoW &rarr; Options &rarr; Accessibility &rarr; Text to Speech)*.
@@ -142,7 +142,7 @@ Real unedited output rendered locally by Koaxia TTS:
 
 ---
 
-## 📋 Details
+## Details
 
 <details>
 <summary><strong>System Requirements</strong></summary>
