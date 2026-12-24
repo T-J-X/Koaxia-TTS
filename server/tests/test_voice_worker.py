@@ -92,6 +92,32 @@ def test_a_line_that_wow_no_longer_wants_stops_at_the_next_token(run):
     assert sup.worker_starts == 1
 
 
+def test_a_line_said_before_lasts_over_a_restart_but_not_over_another_voice(run):
+    sup = run("--stub-speed", "2")
+    ready(sup)
+    text = "Everybody stands behind the pillar when the second wave comes down."  # 4.8 s, so 2.4 s to make
+
+    def says(hits):
+        asked = time.monotonic()
+        assert speak(sup.port, text) == (200, "qwen", pytest.approx(4.8, abs=0.1), True)
+        took = time.monotonic() - asked
+        assert json.loads(call(sup.worker_port, "GET", "/health")[2])["cache_hits"] == hits
+        return took
+
+    def another_worker():
+        starts = sup.worker_starts
+        sup.kill_worker()
+        wait_for(lambda: sup.worker_starts > starts, 20, "a fresh worker")
+        ready(sup)
+
+    assert says(hits=0) > 2 and says(hits=1) < 1
+    another_worker()
+    assert says(hits=1) < 1
+    (sup.state_dir.parent / "a-voice" / "voice.json").write_text('{"other": 1}', encoding="ascii")
+    another_worker()
+    assert says(hits=0) > 2
+
+
 def test_the_worker_ends_with_the_server(run):
     sup = run()
     ready(sup)
