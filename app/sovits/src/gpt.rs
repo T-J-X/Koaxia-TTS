@@ -22,9 +22,9 @@ use crate::{Device, Error, Result, Stop};
 const MAX_STEPS: usize = 1500;
 /// Upstream bars the end token for the first 11 steps (at least 0.4 s of speech).
 const MIN_STEPS: usize = 11;
-/// The cache lengths the step graph is for: the clip's tokens, every phoneme and the line's tokens. The shortest that
-/// holds the line is taken.
-const ROOMS: [usize; 3] = [512, 1024, 2048];
+/// The cache lengths the step graph is for: the clip's tokens, every phoneme and the line's tokens. A line takes the
+/// shortest that is ready and holds it.
+const ROOMS: [usize; 2] = [1024, 2048];
 /// On DirectML the phonemes are padded to a multiple of this, so that most lines start with the shapes of the one before.
 const PADDED: usize = 128;
 /// The room kept at load for the line itself: about 60 phonemes and what they may come to.
@@ -183,6 +183,8 @@ struct Fixed {
     shape: [usize; 4],
     start: Session,
     rooms: Vec<Room>,
+    /// The least that the phonemes are padded to on DirectML: the transcript and a usual line.
+    least: usize,
     /// The line's: which of `rooms`, the cache's next free place, and which of the two bindings is next.
     now: usize,
     place: usize,
@@ -200,14 +202,15 @@ struct Room {
 }
 
 impl Fixed {
-    /// `usual`: how many places a usual line takes; that room is made ready now, any other when a line needs it.
+    /// `given` is how many tokens and phonemes the voice puts before every line. The room for a usual line of it is made
+    /// ready now, a longer one when a line needs it.
     fn new(
         [start_file, step_file]: [PathBuf; 2],
         env: &Environment,
         device: Device,
         threads: usize,
         cfg: &SovitsConfig,
-        usual: usize,
+        [prompt, transcript]: [usize; 2],
     ) -> Result<Self> {
         let names = cache_names(cfg.layers);
         let start = session_with(env, &start_file, device, threads, &[])?;
@@ -221,25 +224,26 @@ impl Fixed {
             shape: [1, cfg.heads, 0, cfg.hidden / cfg.heads],
             start,
             rooms: Vec::new(),
+            least: (transcript + USUAL_LINE).next_multiple_of(PADDED),
             now: 0,
             place: 0,
             turn: 0,
         };
-        graphs.now = graphs.room_for(usual)?;
+        let usual = prompt + transcript + USUAL_LINE + token_limit(USUAL_LINE);
+        graphs.now = graphs.room_for(usual.max(prompt + graphs.padded(1)))?;
         Ok(graphs)
     }
 
-    /// The shortest room with this many places, made ready if it is not yet.
+    /// The shortest ready room with this many places, or a longer one made ready. So a short line never waits for a
+    /// room of its own, and DirectML does not build the start graph again between a short line and an ordinary one.
     fn room_for(&mut self, places: usize) -> Result<usize> {
-        let Some(places) = ROOMS.into_iter().find(|&r| r >= places) else {
-            return Err(Error::Format(format!(
-                "the line is too long to say in one go ({places} places, and there are {})",
-                ROOMS[ROOMS.len() - 1]
-            )));
-        };
-        if let Some(i) = self.rooms.iter().position(|r| r.places == places) {
+        let ready = self.rooms.iter().enumerate().filter(|(_, r)| r.places >= places);
+        if let Some((i, _)) = ready.min_by_key(|(_, r)| r.places) {
             return Ok(i);
         }
+        let Some(places) = ROOMS.into_iter().find(|&r| r >= places) else {
+            return Err(too_long());
+        };
         let room = [("room", places as i64)];
         let session = session_with(&self.env, &self.step_file, self.device, self.threads, &room)?;
         check_caches(
@@ -296,16 +300,22 @@ impl Fixed {
     /// The phonemes with their padding.
     fn padded(&self, phones: usize) -> usize {
         match self.device {
-            Device::DirectMl | Device::DirectMlSoftware => phones.next_multiple_of(PADDED),
+            Device::DirectMl | Device::DirectMlSoftware => phones.next_multiple_of(PADDED).max(self.least),
             Device::Cpu | Device::Cuda => phones,
         }
     }
 
-    /// A line's first call. `most` is how many tokens it may take; that many places are kept free after the phonemes.
+    /// A line's first call. `most` is how many tokens it may take, and its room has places for them all, or is the
+    /// longest there is: people take under half of `most`, so a long sentence still fits in that.
     fn first(&mut self, phones: &[i64], prompt: &[i64], most: usize) -> Result<Vec<f32>> {
         let padded = self.padded(phones.len());
         let used = prompt.len() + phones.len();
-        self.now = self.room_for((used + most).max(prompt.len() + padded))?;
+        let longest = ROOMS[ROOMS.len() - 1];
+        if used + MIN_STEPS > longest {
+            return Err(too_long());
+        }
+        let padded = padded.min(longest - prompt.len());
+        self.now = self.room_for((used + most).min(longest).max(prompt.len() + padded))?;
         let room = &mut self.rooms[self.now];
         let mut filled = phones.to_vec();
         filled.resize(padded, 0);
@@ -321,7 +331,7 @@ impl Fixed {
     fn next(&mut self, token: i64, at: usize) -> Result<Vec<f32>> {
         let room = &mut self.rooms[self.now];
         if self.place >= room.places {
-            return Err(Error::Runtime("the GPT's cache is full".into()));
+            return Err(too_long());
         }
         let hidden: Vec<bool> = (0..room.places).map(|i| i > self.place).collect();
         let turn = self.turn;
@@ -336,6 +346,10 @@ impl Fixed {
     }
 }
 
+fn too_long() -> Error {
+    Error::Format("the line is too long to say in one go".into())
+}
+
 fn logits_of(outputs: &SessionOutputs<'_>) -> Result<Vec<f32>> {
     let logits = output(outputs, "logits")?.1.to_vec();
     // A half-precision graph can overflow on some devices: an error now, not a minute of one token.
@@ -348,14 +362,14 @@ fn logits_of(outputs: &SessionOutputs<'_>) -> Result<Vec<f32>> {
 impl Gpt {
     /// The GPT of a folder on one device. `fixed` asks for the layout with caches of a fixed length, or against it; left
     /// out, a graphics card takes it where the folder has it, and the processor does not. `given` is how many tokens
-    /// and phonemes the voice puts before every line.
+    /// and how many phonemes the voice puts before every line.
     pub(crate) fn load(
         folder: &Path,
         env: &Environment,
         device: Device,
         opts: &crate::EngineOptions,
         cfg: &SovitsConfig,
-        given: usize,
+        given: [usize; 2],
     ) -> Result<Self> {
         let end = if opts.fp16 { "_fp16.onnx" } else { ".onnx" };
         let files = ["t2s_start", "t2s_step"].map(|name| folder.join(format!("{name}{end}")));
@@ -378,8 +392,7 @@ impl Gpt {
             None => device != Device::Cpu && there,
         };
         let graphs = if fixed {
-            let usual = given + USUAL_LINE + token_limit(USUAL_LINE);
-            Graphs::Fixed(Fixed::new(files, env, device, opts.threads, cfg, usual)?)
+            Graphs::Fixed(Fixed::new(files, env, device, opts.threads, cfg, given)?)
         } else {
             let file = if opts.int8 { "t2s_int8.onnx" } else { "t2s.onnx" };
             let session = session_with(env, &folder.join(file), device, opts.threads, &[])?;
@@ -483,7 +496,7 @@ mod tests {
         for phones in [1, 35, 200] {
             assert!(token_limit(phones) >= 25 * phones / 7 + 25, "{phones}");
         }
-        // A usual line of a voice with a 10 s clip fits the middle room.
-        assert!(265 + 120 + USUAL_LINE + token_limit(USUAL_LINE) <= ROOMS[1]);
+        // A usual line of a voice with a 10 s clip fits the shorter room.
+        assert!(265 + 120 + USUAL_LINE + token_limit(USUAL_LINE) <= ROOMS[0]);
     }
 }

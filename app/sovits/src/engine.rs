@@ -180,7 +180,7 @@ impl SovitsEngine {
         }
         let transcript_ids = transcript.ids;
         let env = runtime(opts.runtime.as_deref())?;
-        let given = voice.prompt.len() + transcript_ids.len();
+        let given = [voice.prompt.len(), transcript_ids.len()];
         let decoder = model_dir.join(if opts.fp16 { "vits_fp16.onnx" } else { "vits.onnx" });
         let ((gpt, vits), device) = on_a_device(opts, |device| {
             Ok((
