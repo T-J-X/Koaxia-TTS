@@ -393,7 +393,10 @@ impl Worker {
         }
         let (tries_before, picks) = before;
         let st = self.lock(); // no pick between the look and the write
-        let _ = match tries_before.filter(|_| st.picks == picks) {
+        if st.picks != picks {
+            return; // that cleared the record, and what is in it by now is the new model's
+        }
+        let _ = match tries_before {
             None => std::fs::remove_file(record),
             Some(bytes) => std::fs::write(record, bytes),
         };
@@ -898,8 +901,13 @@ http.server.HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])
         let taken_out = (Some(b"2 1700000000 logon\n".to_vec()), w.peek(|s| s.picks));
         std::fs::write(&record, "3 1700000100 logon\n").unwrap();
         w.replace_argv(vec!["unused".into()], true);
-        w.end_on_purpose(sleeper(), false, taken_out);
         assert!(!record.exists());
+        w.end_on_purpose(sleeper(), false, taken_out.clone());
+        assert!(!record.exists());
+        // By then the new model may have begun, and its own try counts.
+        std::fs::write(&record, "1 1700000200 logon\n").unwrap();
+        w.end_on_purpose(sleeper(), false, taken_out);
+        assert!(record.exists());
         // test_a_worker_that_loaded_keeps_its_cleared_record_when_ended
         let record = dir.join("restarts.txt");
         let _ = std::fs::remove_file(&record);

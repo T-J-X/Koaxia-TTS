@@ -23,8 +23,9 @@ impl Voice for Scripted {
     fn identity(&self) -> String {
         "test".into()
     }
-    fn say(&mut self, text: &str, over: &Arc<AtomicBool>, sound: &mut dyn FnMut(&[f32])) -> Result<(), SayError> {
-        (self.0)(text, over, sound)
+    fn say(&mut self, text: &str, over: &Arc<AtomicBool>, sound: &mut dyn FnMut(&[f32])) -> Result<Spoken, SayError> {
+        (self.0)(text, over, sound)?;
+        Ok(if text == "runaway." { Spoken::Cut } else { Spoken::Whole })
     }
 }
 
@@ -641,6 +642,11 @@ fn a_line_said_before_plays_without_the_voice() {
             tx.send(text.to_string()).unwrap();
             sound(&[0.25; 4800]);
             match text {
+                "noise." => sound(&[f32::NAN]),
+                "long." => {
+                    (0..16).for_each(|_| sound(&[0.5; 24_000]));
+                    sound(&[0.5; 10]); // would fit again
+                }
                 "bad." => return Err(SayError::Failed("no".into())),
                 "busy." | "cut." => {
                     while !over.load(Ordering::SeqCst) {
@@ -678,12 +684,33 @@ fn a_line_said_before_plays_without_the_voice() {
     }
     let said: Vec<String> = asked.try_iter().collect();
     assert_eq!(said, ["Pull in three.", "bad.", "busy", "bad."]);
-    // Nor one that was cut, though the voice calls it said.
+    // Nor one that was cut though the voice calls it said, that ran into the voice's limit, that was no sound, or that is
+    // longer than 15 s.
     for _ in 0..2 {
+        let lines: u32 = w.told("lines").parse().unwrap();
         let cut = w.send("POST", "/speak", "", r#"{"text": "cut."}"#);
         assert_eq!(asked.recv_timeout(Duration::from_secs(10)).unwrap(), "cut.");
         drop(cut);
+        wait_until("the cut line", || w.told("lines") == (lines + 1).to_string());
     }
+    for (text, samples) in [("runaway.", 4800), ("noise.", 4801), ("long.", 388_810)] {
+        for _ in 0..2 {
+            assert_eq!(w.speak(text).0.len(), samples, "{text}");
+            assert_eq!(asked.try_recv().as_deref(), Ok(text));
+        }
+    }
+    // The same line several times at once is said once.
+    let busy = w.send("POST", "/speak", "", r#"{"text": "busy."}"#);
+    assert_eq!(asked.recv().unwrap(), "busy.");
+    let mut same = [0; 3].map(|_| w.send("POST", "/speak", "", r#"{"text": "Inc!"}"#));
+    std::thread::sleep(Duration::from_millis(300)); // they wait behind it by now
+    drop(busy);
+    for conn in &mut same {
+        let mut reply = Vec::new();
+        conn.read_to_end(&mut reply).unwrap();
+        assert!(reply.len() > 9600 && reply.ends_with(&END));
+    }
+    assert_eq!(asked.try_iter().collect::<Vec<_>>(), ["Inc."]);
     // A fresh worker finds it on the disk.
     let again = serve_in(Some(&dir), "", "", voice(tx), None).ready();
     assert_eq!(again.speak("Pull in three!"), first);
