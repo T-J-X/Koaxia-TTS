@@ -288,7 +288,11 @@ function Say-Lines([string]$Name, [string]$Folder, [switch]$Missing) {
         [void](New-Item -ItemType Directory -Path $alone)
         [System.IO.File]::WriteAllText((Join-Path $alone 'line.txt'), $lines[$long])
         $result = Start-Quiet (Join-Path $here 'sovits-say.exe') ($arguments + @('--split', 'cut0', '--out', $alone, '--lines', (Join-Path $alone 'line.txt'))) { "She says the long line in one piece: $Name" }
-        if ($result.Code -eq 0) { Move-Item -LiteralPath (Join-Path $alone 'line0.wav') -Destination $whole -Force }
+        if ($result.Code -eq 0) {
+            # Not Move-Item: a name with [ or ] in it is a pattern to that.
+            if (Test-Path -LiteralPath $whole) { Remove-Item -LiteralPath $whole -Force }
+            [System.IO.File]::Move((Join-Path $alone 'line0.wav'), $whole)
+        }
         Remove-Item -LiteralPath $alone -Recurse -Force -ErrorAction SilentlyContinue
         if ($result.Code -ne 0) { Say "  She could not say the long line in one piece: $(Get-Reason $result)" 'Red'; return $false }
     }
