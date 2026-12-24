@@ -14,9 +14,9 @@ name: sovits
 on:
   push:
     branches: [main]
-    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*", "tools/tests/*sovits*", "refs/kafka_ref_short.*", "app/shell/src/sovits.rs", "app/shell/Cargo.toml", "app/core/src/server/voice_worker.rs", "app/core/src/server/worker.rs", "app/core/src/server/supervisor.rs", "app/shell/src/main.rs", "bridge/tests/sapi_common.ps1", "bridge/tests/sapi_sovits.ps1", ".github/workflows/sovits.yml"]
+    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*", "tools/tests/*sovits*", "refs/kafka_ref_short.*", "app/shell/src/sovits.rs", "app/shell/Cargo.toml", "app/core/src/server/voice_worker.rs", "app/core/src/server/worker.rs", "app/core/src/server/supervisor.rs", "app/shell/src/main.rs", "bridge/tests/sapi_common.ps1", "bridge/tests/sapi_sovits.ps1", "tools/kit.py", "tools/kit-inputs/**", "install/common.ps1", "app/core/src/install/**", "app/core/src/win/install/**", "install/tests/switches_checks.ps1", "install/tests/kit_stand_in.ps1", "install/tests/voice_worker.ps1", "install/tests/vc_runtime_checks.ps1", "get-kafka.ps1", "tools/tests/mock_release.py", ".github/workflows/sovits.yml"]
   pull_request:
-    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*", "tools/tests/*sovits*", "refs/kafka_ref_short.*", "app/shell/src/sovits.rs", "app/shell/Cargo.toml", "app/core/src/server/voice_worker.rs", "app/core/src/server/worker.rs", "app/core/src/server/supervisor.rs", "app/shell/src/main.rs", "bridge/tests/sapi_common.ps1", "bridge/tests/sapi_sovits.ps1", ".github/workflows/sovits.yml"]
+    paths: ["app/sovits/**", "app/lux/**", "app/Cargo.toml", "app/Cargo.lock", "tools/*sovits*", "tools/tests/*sovits*", "refs/kafka_ref_short.*", "app/shell/src/sovits.rs", "app/shell/Cargo.toml", "app/core/src/server/voice_worker.rs", "app/core/src/server/worker.rs", "app/core/src/server/supervisor.rs", "app/shell/src/main.rs", "bridge/tests/sapi_common.ps1", "bridge/tests/sapi_sovits.ps1", "tools/kit.py", "tools/kit-inputs/**", "install/common.ps1", "app/core/src/install/**", "app/core/src/win/install/**", "install/tests/switches_checks.ps1", "install/tests/kit_stand_in.ps1", "install/tests/voice_worker.ps1", "install/tests/vc_runtime_checks.ps1", "get-kafka.ps1", "tools/tests/mock_release.py", ".github/workflows/sovits.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -289,7 +289,7 @@ jobs:
   server:
     needs: linux
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v4
@@ -313,17 +313,27 @@ jobs:
         run: |
           Push-Location app; cargo build --release -p true_kafka_tts --features test-hooks --locked; Pop-Location
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          pip download --no-deps --only-binary=:all: -d "$env:RUNNER_TEMP/wheels" onnxruntime-directml==1.24.4
-          if ($LASTEXITCODE -ne 0) { exit 1 }
           $to = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/app with SoVITS"
           Copy-Item app/target/release/true_kafka_tts.exe "$to/Koaxia TTS.exe"
-          python -m zipfile -e (Get-ChildItem "$env:RUNNER_TEMP/wheels/*.whl").FullName "$env:RUNNER_TEMP/wheel"
-          Copy-Item "$env:RUNNER_TEMP/wheel/onnxruntime/capi/*.dll" $to
+          python tools/kit.py runtime --out "$env:RUNNER_TEMP/runtime"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Copy-Item "$env:RUNNER_TEMP/runtime/*" $to
           Get-ChildItem $to | Format-Table Name, Length
       - name: SAPI, the pipe, the server, GPT-SoVITS and back (Windows PowerShell 5.1)
         shell: powershell
         timeout-minutes: 10
         run: ./bridge/tests/sapi_sovits.ps1 -Dll bridge/dist/kafka_sapi.dll -Exe "$env:RUNNER_TEMP\app with SoVITS\Koaxia TTS.exe" -Voice "$env:RUNNER_TEMP\sovits\sovits-onnx"
+      - name: The small update over the published kit by the line players paste, the voice worker of that install, and a voice of the player's own from there to the uninstall
+        shell: powershell
+        run: ./install/tests/switches_checks.ps1 -StepExe (Resolve-Path 'app\target\release\true_kafka_tts.exe').Path -BridgeDll (Resolve-Path 'bridge\dist\kafka_sapi.dll').Path -Runtime "$env:RUNNER_TEMP\runtime" -VoiceFolder "$env:RUNNER_TEMP\sovits\sovits-onnx"
+      # Last, as it takes the runtime off this runner
+      - name: A PC without Microsoft's C++ runtime, before and after the kit's own vc_redist
+        shell: powershell
+        run: |
+          curl.exe -q -sSfL --retry 5 --retry-all-errors -o "$env:RUNNER_TEMP\vc_redist.x64.exe" https://aka.ms/vs/17/release/vc_redist.x64.exe
+          python -c "import pathlib, sys; sys.path.insert(0, 'tools'); import kit; v = kit.file_version(pathlib.Path(sys.argv[1]).read_bytes()); print('vc_redist', v); sys.exit(v < kit.VC_RUNTIME_MIN)" "$env:RUNNER_TEMP\vc_redist.x64.exe"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./install/tests/vc_runtime_checks.ps1 -Exe "$env:RUNNER_TEMP\app with SoVITS\Koaxia TTS.exe" -Voice "$env:RUNNER_TEMP\sovits\sovits-onnx" -Redist "$env:RUNNER_TEMP\vc_redist.x64.exe"
 
   starter-pack:
     needs: windows

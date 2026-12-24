@@ -1104,7 +1104,7 @@ function Register-StudioTrayTask([string]$Task = 'KafkaTTS Tray', [string]$Exe, 
 }
 
 # ---- Versions and updates -----------------------------------------------------------------------
-# A kit is tagged kit-v0.12.0 on GitHub and reads "Alpha 0.12.0" (every 0.x.y is an Alpha). The first
+# A kit is tagged kit-v0.12.0 on GitHub and reads "Alpha 0.12.0"; kit-v0.100.0 reads "Beta 0.1.0". The first
 # kits were kit-v1 .. kit-v11: they count as 0.1.0 .. 0.11.0. get-kafka.ps1 and kafka_tray.py read
 # versions the same way (get-kafka.ps1 is fetched on its own, so it keeps its own copy).
 
@@ -1124,10 +1124,11 @@ function Parse-KitVersion([string]$Tag) {
 }
 
 function Format-KitVersion([string]$Tag) {
-    # 'Alpha 0.12.0' (a 1.x or later is just '1.2.0'); '' when the tag has no version.
+    # 'Alpha 0.12.0', 'Beta 0.1.0' for kit-v0.100.0 (docs/VERSIONING.md), just '1.2.0' from 1.0.0 on; '' when the tag has no version.
     $v = Get-KitVersion $Tag
     if ($v -eq (New-Object Version 0, 0, 0)) { return '' }
     $num = "$($v.Major).$($v.Minor).$($v.Build)"
+    if ($v.Major -eq 0 -and $v.Minor -ge 100 -and $v.Minor % 100 -eq 0) { return "Beta 0.$($v.Minor / 100).$($v.Build)" }
     if ($v.Major -eq 0) { return "Alpha $num" }
     return $num
 }
@@ -1294,6 +1295,23 @@ function Install-AppExe([string]$Kit, [string]$InstallDir) {
         throw "cannot replace $appExe (is Koaxia TTS still open? Quit it from its tray icon and run Install Kafka again): $_"
     }
     return $appExe
+}
+
+function Install-KitRuntime([string]$Kit, [string]$InstallDir) {
+    # ONNX Runtime and DirectML with their licences, from the kit's app\ folder to beside the app, the one place it takes them from.
+    # Another program's file by such a name stays. Only the voice in the exe needs them, so an install never stops over one.
+    foreach ($name in $KitRuntimeNames + 'onnxruntime-licenses.txt') {
+        $from = Join-Path $Kit "app\$name"
+        $to = Join-Path $InstallDir $name
+        try {   # (also one that cannot be read)
+            if (-not (Test-Path -LiteralPath $from) -or (Test-SameFile $from $to)) { continue }
+            if ((Test-Path -LiteralPath $to) -and $KitRuntimeNames -contains $name -and -not (Test-KitRuntime $to)) {
+                Write-Warning "leaving $to as it is: it is another program's, not the kit's"
+                continue
+            }
+            Copy-Item -LiteralPath $from -Destination $to -Force
+        } catch { Write-Warning "could not copy $name to $($InstallDir): $($_.Exception.Message)" }
+    }
 }
 
 function New-AppShortcut([string]$InstallDir, [string]$AppExe) {
@@ -1892,13 +1910,16 @@ function Test-OnlyAdminsChange([string]$Full) {
 # another program's: an update keeps it, and uninstall leaves it.
 $KitFolderNames = @('models', 'piper', 'refs', 'python', 'venv', 'server', 'assets')
 $KitFileNames = @($AppExeName) + $LegacyAppExeNames + @('kafka_sapi.dll', 'kit-version.txt', 'common.ps1', 'uninstall.ps1', 'test-voice.ps1', 'simulate-wow.ps1', 'doctor.ps1',
-    'tray-helper.ps1', 'helper-ui.ps1', 'kafka_tray.py', 'tutorial.html', 'Test Kafka Voice.cmd', 'Kafka Doctor.cmd', 'Uninstall.cmd', 'start-server.cmd')
+    'tray-helper.ps1', 'helper-ui.ps1', 'kafka_tray.py', 'tutorial.html', 'Test Kafka Voice.cmd', 'Kafka Doctor.cmd', 'Uninstall.cmd', 'start-server.cmd', 'onnxruntime-licenses.txt')
+$KitRuntimeNames = @('onnxruntime.dll', 'DirectML.dll')   # beside the app too, and there games have theirs by the same names: the kit's by their content
 $KitServerNames = @('kafka_server.py', 'kafkatts', 'requirements.txt', 'requirements-fast.txt', '__pycache__', 'engines-copying')
 $KitServerKept = @('lexicon.txt', 'lexicon.default.txt', 'engines')   # in server\ too, and the player's once they change it
-# What a kit brings that a player may put their own in the place of: its Piper voice, the clips Kafka is cloned from, and the voice
-# model (its model.safetensors: a fine-tuned one has the same size). Each with its size in bytes and its SHA-256
+# What a kit brings that a player may put their own in the place of: its Piper voice, the clips Kafka is cloned from, the files
+# of $KitRuntimeNames, and the voice model (its model.safetensors: a fine-tuned one has the same size). Each with its size in bytes and its SHA-256
 # (tools/kit-inputs/kit-files.sha256). The same in every kit so far, the text files also with Windows' line ends; those of a new one are added (test_keep_files.py).
 $KitContent = @{
+    'onnxruntime.dll'                       = @('21111832 302c69f9779d63ef4ab90316e59444c4acbaca7fe3455020d79d10bcfcb00715')
+    'DirectML.dll'                          = @('18527776 b73972115320e906a49602f2027a3266622881b0d325ba685e0f165a9482a8d7')
     'piper\en_US-kafka-medium.onnx'         = @('63516050 4e77730294ebd545f26aea4e3c3396c21c763fbd9be97a80492a67e73056e71c')
     'piper\en_US-kafka-medium.onnx.json'    = @('5944 c62411701a5a8c32cd775f273e111c754d0e52b79581d1db7f9690f84b5eb62b',
         '6523 524626a2d85258745039a8154f03f2126bded219e79d1e169ea68c54505ae73b')
@@ -1969,6 +1990,12 @@ function Test-SameContent([string]$Path, [string[]]$Known) {
     return $false
 }
 
+function Test-KitRuntime([string]$Path) {
+    # Whether a file right in an install folder is the kit's ONNX Runtime or DirectML, or a copy of it that was stopped
+    $name = (Split-Path $Path -Leaf) -replace '\.(new|copying)$', ''
+    return [bool]($KitRuntimeNames -contains $name -and (Test-SameContent $Path $KitContent[$name]))
+}
+
 function Test-OtherWeights([string]$ModelDir) {
     # Whether a voice model's folder has weights beside its model.safetensors: a model saved in parts, one the player switches to
     # by renaming, or one in a folder of its own. Something big (no other file the kit brings there has 3 MB) is none of the kit's
@@ -2012,7 +2039,7 @@ function Get-OthersInside([string]$Folder) {
         if ($_.PSIsContainer) {
             # (X.copying is what a stopped move to another drive left; install\ only with the kit's own scripts in it)
             $KitFolderNames -notcontains ($_.Name -replace '\.copying$', '') -and $_.Name -ne "$SetAsideName.copying" -and -not ($_.Name -eq 'install' -and (Test-Path -LiteralPath (Join-Path $_.FullName 'install.ps1')) -and (Test-Path -LiteralPath (Join-Path $_.FullName 'common.ps1')))
-        } else { -not (Test-KitName $_.Name $KitFileNames) -and $WindowsFileNames -notcontains $_.Name }
+        } else { -not (Test-KitName $_.Name $KitFileNames) -and $WindowsFileNames -notcontains $_.Name -and -not (Test-KitRuntime $_.FullName) }
     } | ForEach-Object { $_.Name })
 }
 
@@ -2042,7 +2069,7 @@ function Get-NotKept([string]$Folder) {
         (-not (Test-Path -LiteralPath (Join-Path $Folder 'venv\pyvenv.cfg')) -and (Test-KitsVenv $Folder))
     return @(Get-ChildItem -LiteralPath $Folder -Force -ErrorAction SilentlyContinue | Where-Object {
         $inside = if ($_.PSIsContainer -and $_.Name -in 'models', 'server') { @(Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name } | Where-Object { $WindowsFileNames -notcontains $_ }) } else { @() }
-        if (-not $_.PSIsContainer) { -not (Test-KitName $_.Name $KitFileNames) -and $WindowsFileNames -notcontains $_.Name }
+        if (-not $_.PSIsContainer) { -not (Test-KitName $_.Name $KitFileNames) -and $WindowsFileNames -notcontains $_.Name -and -not (Test-KitRuntime $_.FullName) }
         elseif ($_.Name -eq 'models') { @($inside | Where-Object { $_ -notmatch $ModelNames }).Count -gt 0 }
         elseif ($_.Name -eq 'server') { @($inside | Where-Object { ($KitServerKept + $KitServerNames) -notcontains $_ }).Count -gt 0 }
         elseif ($_.Name -in 'python', 'venv') { -not $python }
@@ -2330,7 +2357,7 @@ function Protect-InstallFolder([string]$Folder) {
     $code = @(Get-ChildItem -LiteralPath $full -File -Force | Where-Object { $_.Extension -in $CodeExtensions -and $_.Name -ne 'kafka_sapi.dll' }) +
         @(Get-ChildItem -LiteralPath (Join-Path $full 'server') -Force -ErrorAction SilentlyContinue | Where-Object { $KitServerKept -notcontains $_.Name })
     foreach ($item in $code) {
-        if (-not (Test-KitName $item.Name ($KitFileNames + $KitServerNames))) {
+        if (-not (Test-KitName $item.Name ($KitFileNames + $KitServerNames)) -and -not (Test-KitRuntime $item.FullName)) {
             Move-Aside $item.FullName $full "it is not the kit's, and anyone could change this folder until now. Look at it before you use it again"
         } elseif ($item.PSIsContainer) { Remove-KitTree $item.FullName } else { Remove-Item -LiteralPath $item.FullName -Force }
     }
@@ -2793,7 +2820,7 @@ function Get-KitParts([string]$Folder, [string[]]$Keep = @(), [switch]$KitsPytho
     # half way, the next run still knows it. $Keep: files and folders right in $Folder to leave out. -KitsPython: python\ is the
     # kit's (the environment that says so has moved).
     $mine = @(Get-PlayersThings $Folder)
-    $go = @(Get-ChildItem -LiteralPath $Folder -File -Force -ErrorAction SilentlyContinue | Where-Object { (Test-KitName $_.Name $KitFileNames) -and $Keep -notcontains $_.Name } |
+    $go = @(Get-ChildItem -LiteralPath $Folder -File -Force -ErrorAction SilentlyContinue | Where-Object { ((Test-KitName $_.Name $KitFileNames) -or (Test-KitRuntime $_.FullName)) -and $Keep -notcontains $_.Name } |
         ForEach-Object { $_.FullName })
     # (python\ first: the environment tells whose it is)
     if ($KitsPython -or -not (Test-TheirPython $Folder)) { $go += Join-Path $Folder 'python' }

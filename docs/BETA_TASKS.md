@@ -145,10 +145,10 @@ CUDA as a download and the processor. B2 goes on either way.
   - Done when: a change is heard on the next line without a restart, and no HTTP route changed.
 - [ ] **B4.5 Previews.** *After: B4.3.* The four states on SoVITS, plus: processor with a reason, resting, an own voice.
   - Done when: `node tools/shot_app.js --state all --tab all` ends without an error and every new state is in the PR.
-- [ ] **B5.3 The runtime in the kit.** *After: B1.5.* `onnxruntime.dll` and `DirectML.dll` beside the exe, in the full
+- [x] **B5.3 The runtime in the kit.** *After: B1.5.* `onnxruntime.dll` and `DirectML.dll` beside the exe, in the full
   kit and in the small update, with hashes and licence texts. Both installers copy them, and uninstall knows them.
-  - Done when: on a Windows runner the small update over 0.13.6 leaves them in place, and `--voice-worker` starts with
-    them.
+  - Done when: on a Windows runner the small update over the published kit (0.13.7 by now, not 0.13.6) leaves them in
+    place, and `--voice-worker` starts with them.
 
 **Gate B.** An Alpha with B2, B4 and B5.3, published with the owner's OK for it. The owner's own voice folder is on
 their PC, and she speaks in WoW. Other players see nothing new.
@@ -171,7 +171,7 @@ their PC, and she speaks in WoW. Other players see nothing new.
 - [ ] **B3.4 Fast enough, and still her.** *After: B3.3.* First sound of a rescued line on Windows; the owner compares
   old and new.
   - Done when: 95 of 100 rescued lines start within 1.2 s beside a load, and the owner hears no difference.
-- [ ] **B5.1 The name Beta 0.1.0.** *After: M1. Goes into the next Alpha.* The display rule (plan, section 4) in all
+- [x] **B5.1 The name Beta 0.1.0.** *After: M1. Goes into the next Alpha.* The display rule (plan, section 4) in all
   four readers and every place that prints the raw number, and in `docs/VERSIONING.md`.
   - Done when: the shared vectors have `kit-v0.100.0`, `kit-v0.100.1`, `kit-v0.200.0` and an offer from `kit-v0.13.6`,
     and pass in Rust, Python and PowerShell 5.1.

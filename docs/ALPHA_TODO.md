@@ -1,7 +1,7 @@
 # Koaxia TTS: what is left (Alpha)
 
-As of 2026-12-24, after Alpha 0.13.7 (published that day). The owner's dated decisions in `PHASE2_DECISIONS.md` win
-over this file.
+As of 2026-12-24, with everything for Alpha 0.13.8 in the phase branch. The owner's dated decisions in
+`PHASE2_DECISIONS.md` win over this file.
 
 ## Start here
 
@@ -23,10 +23,20 @@ over this file.
     (administrator). Both take `-Engine ps` or `-Engine rust`.
   - `bridge\tests\sapi_smoke.ps1 -Dll <kafka_sapi.dll>`: Windows speaking through the voice (administrator).
 
-## 1. The next Alpha: what it has so far
+## 1. Alpha 0.13.8: what is in it
 
+It is the Rust build for the owner's PC. For everybody else the three settings below stay at their defaults, and what is
+new for Beta 0.1.0 lies unused.
+
+- **With the Rust server, SoVITS speaks in the app** (#83, #125, #127, #129, #130, #140, #144, #146): GPT-SoVITS v2 Pro in
+  the exe itself, on the graphics card, else on the processor. ONNX Runtime and DirectML for it lie beside the app, with
+  their licences (#150), so an update is about 35 MB, not 20. Another program's file by such a name stays.
+- **A voice of the player's own is a card in the Models tab** (#147), when there is one in "Koaxia voices" in their user
+  folder. The starter pack (#131) puts it there. The app says where it runs, and why when that is not the graphics card.
+  When a game had filled the card, the next load after a rest tries it again. Kafka Doctor hears a measured speed.
 - **The installer in the exe has its own window** (#116), and tells what is the kit's, another program's or the player's
-  as the PowerShell one does (#139). It stays switched off, so a player sees nothing of it.
+  as the PowerShell one does (#139).
+- **Stop, an update and an uninstall know the new programs** (#149), with either installer.
 - **Voice models and voices stay out of this repository and its kits** (#124). A pull request that adds one fails, and
   the kit tools refuse it. Someone's own trained voice is private.
 - **The PowerShell installer: what the review of #122 found** (#141), all rare:
@@ -41,9 +51,11 @@ over this file.
     what it copies there, the player's own voice models too, before anything changes.
   - After a Download update that stopped, the player is told which button to click, or gets the line to paste.
 - **The update bar** says how far a download is from its first moment on (#142).
+- **A Beta reads as one** (#151): this app will offer `kit-v0.100.0` as "Beta 0.1.0" (`VERSIONING.md`).
 
-It needs the owner's OK for that release, and every check green on the exact commit released. What Alpha 0.13.7 brought
-is in this file's history (e6047cc) and in the pull requests #115 and #117 to #123.
+The owner left the decision to publish it to the Manager on 24 December ("all I want is rust build"). It needs every check
+green on the exact commit released. What Alpha 0.13.7 brought is in this file's history (e6047cc) and in the pull requests
+#115 and #117 to #123.
 
 ## 2. Next: the full Rust build
 
@@ -52,15 +64,16 @@ Each one needs its findings fixed, green Windows CI with all three on, the owner
 
 | Setting | Default | The Rust value | What is in the way |
 | :-- | :-- | :-- | :-- |
-| `ServerEngine` | `python` | `rust` | Never tried on a real PC with WoW: the owner's check in section 10. The audit's findings are fixed in 0.13.6 |
+| `ServerEngine` | `python` | `rust` | Never tried on a real PC with WoW: the owner's check in section 10, on 0.13.8. The audit's findings are fixed since 0.13.6 |
 | `Transport` | `http` | `pipe` | The same. Only from 0.13.6 on: the bridge up to 0.13.4 has no pipe, and with 0.13.5 a Rust server that cannot run leaves only the backup voice |
-| `InstallerEngine` | `ps` | `rust` | Since 0.13.7 it keeps what is not the kit's, as `ps` does. From the next kit on it has a window of its own (`R3_INSTALLER.md`). Never tried on a real PC: the owner's check there |
+| `InstallerEngine` | `ps` | `rust` | Since 0.13.7 it keeps what is not the kit's, as `ps` does. Since 0.13.8 it has a window of its own (`R3_INSTALLER.md`). Never tried on a real PC: the same check |
 
-`get-kafka.ps1` on `main` changes its default only after a kit with that window is out.
+When all three run well on the owner's PC with WoW, they go on for everyone in the Alpha after it, `get-kafka.ps1` on
+`main` with them.
 
 **SoVITS is Beta 0.1.0** (owner, 23 December): GPT-SoVITS v2 Pro inside the app, with no Python and no second server.
-`BETA_PLAN.md` and `BETA_TASKS.md` say what is built, in which order, and what the owner is asked. Until then
-`SOVITS_V2PRO.md` is how to add it by hand.
+`BETA_PLAN.md` and `BETA_TASKS.md` say what is built, in which order, and what the owner is asked. The Python server still
+takes it by hand (`SOVITS_V2PRO.md`).
 
 ## 3. The rest of the look
 
@@ -103,6 +116,9 @@ rest is in this file's history before 2026-12-22.
   against both servers.
 - `bridge and server`: the bridge, Windows speaking through it, the Python server, the installer's checks.
 - `ui screens`: the PowerShell screens. `kit tools`: the kit builder, the joiner, the one-liner.
+- `sovits`: the voice in the exe held to PyTorch; the small update over the published kit by the pasted line with all three
+  switches on, the voice worker and a voice of the player's own from that install; a PC without Microsoft's C++ runtime.
+  It starts only for its own paths: where they did not start it on the commit released, run it by hand there.
 - `hygiene`, on every PR: who made each commit, no trailers, no personal paths.
 
 ### The owner's live checks
@@ -110,7 +126,7 @@ rest is in this file's history before 2026-12-22.
 Only the owner can run these: they need a Windows PC with an RTX card and WoW. They run on the published Alpha, and
 what they find goes into the next one.
 
-**On Alpha 0.13.7, with the normal settings**
+**On Alpha 0.13.8, with the normal settings or the Rust ones**
 
 - [ ] 1. First of all: WoW speaks a chat line with Spoken Players Kafka (`/sp` shows the voice). The bridge came with
   0.13.6, and nobody has reported yet that it speaks in WoW. (The one before it passed on 23 December.)
@@ -159,35 +175,27 @@ what they find goes into the next one.
 - [ ] The Voice tab shows the penthouse, and half an hour later the microphone. The footer says "WoW: voice loaded" while
   WoW is open, and gives the time of the last line by your own clock.
 
-**The Rust server and the pipe, about ten minutes** (#99; every line is for a normal PowerShell, not as administrator)
+**The Rust build, on Alpha 0.13.8: about fifteen minutes.** Do this first. The starter pack (`R6_SOVITS_ONNX.md`) has made
+your own voice before that, or comes later: then leave out step 5.
 
-- [ ] 1. Right-click the tray icon and choose **Quit Koaxia TTS**.
-- [ ] 2. Paste:
+- [ ] 1. Close WoW. Click Start, type PowerShell, press Enter, and paste this. It switches the three settings on and gets
+  the update:
 
   ```powershell
-  reg add HKCU\SOFTWARE\KafkaTTS /v ServerEngine /d rust /f
-  reg add HKCU\SOFTWARE\KafkaTTS /v Transport /d pipe /f
+  'ServerEngine=rust','Transport=pipe','InstallerEngine=rust' | ForEach-Object { $n, $v = $_ -split '='; reg add HKCU\SOFTWARE\KafkaTTS /v $n /d $v /f }; irm https://raw.githubusercontent.com/T-J-X/True-Kafka-TTS/main/get-kafka.ps1 | iex
   ```
 
-- [ ] 3. Open Koaxia TTS from the Start menu and wait until its icon by the clock has no dot.
-- [ ] 4. Paste this. It shows a line from just now that ends with "TCP answers only GET /health":
+- [ ] 2. The installer opens in its own new window. Click **Update**, and **Yes** when Windows asks about Koaxia TTS. It
+  says that the publisher is unknown: that is right, the app is not signed. At the end the app opens.
+- [ ] 3. The app's icon by the clock has no dot after a minute or two: her voice is ready.
+- [ ] 4. Start WoW and let her read some lines.
+- [ ] 5. Models tab: your own voice is a card. Click **Use model**, wait until it says Active, and let WoW read some lines
+  again. The Health tab says whether she runs on the graphics card.
+- [ ] 6. If something is wrong, open the Health tab and send what **Kafka Doctor** writes. To go back, paste this, then
+  quit Koaxia TTS from its icon and open it again:
 
   ```powershell
-  Select-String "$env:LOCALAPPDATA\KafkaTTS\server.log" -Pattern 'serving .*pipe' | Select-Object -Last 1
-  ```
-
-- [ ] 5. Start WoW and let her read some lines. Also switch the voice model once, and use Free VRAM once.
-- [ ] 6. Paste this. It shows Wow.exe and, under it, "runs go over it":
-
-  ```powershell
-  Select-String "$env:LOCALAPPDATA\KafkaTTS\bridge.log" -Pattern 'loaded into .*Wow|runs go over it' | Select-Object -Last 4
-  ```
-
-- [ ] 7. To go back, paste this, then quit Koaxia TTS from its icon and open it again:
-
-  ```powershell
-  reg add HKCU\SOFTWARE\KafkaTTS /v ServerEngine /d python /f
-  reg add HKCU\SOFTWARE\KafkaTTS /v Transport /d http /f
+  'ServerEngine=python','Transport=http','InstallerEngine=ps' | ForEach-Object { $n, $v = $_ -split '='; reg add HKCU\SOFTWARE\KafkaTTS /v $n /d $v /f }
   ```
 
 **Once, when it suits**
@@ -195,8 +203,6 @@ what they find goes into the next one.
 - [ ] 16. Uninstall removes the app, its Start menu folder and both tasks. The Voicepack's own Kafka is back, unless an
   earlier kit had lost it (the end of the install says so). What is yours in the install folder stays, and is named.
 - [ ] 17. (Optional) On a PC without WebView2, the installer downloads it by itself, and the app opens afterwards.
-
-**Not yet:** `InstallerEngine` `rust`. Its window (#116) comes with the kit after 0.13.7. Then it is the owner's to try.
 
 **Passed on 0.13.1 (15 December):** the update check and the channel button; Free VRAM and switching between the three
 voices; the CPU and GPU numbers against Task Manager; the tray's Check for updates after a logon; browser shortcuts

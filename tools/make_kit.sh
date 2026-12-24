@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build KafkaTTS_kit.zip: one folder "KafkaTTS" with everything needed to install the voice.
 #   bash tools/make_kit.sh [output.zip]
-#   bash tools/make_kit.sh --with-model <Qwen3-TTS-12Hz-1.7B-Base folder> [--offline <folder>] [--app <exe>] [output.zip]
+#   bash tools/make_kit.sh --with-model <Qwen3-TTS-12Hz-1.7B-Base folder> [--offline <folder>] [--app <exe>]
+#                          [--runtime <folder>] [output.zip]
 # With --with-model the kit carries the voice model (about 4.5 GB) in models\, and the installer
 # copies it instead of downloading it.
 # With --offline it also carries what the installer would otherwise download, so a PC needs no
@@ -12,6 +13,8 @@
 # With --app it carries the app, Koaxia TTS.exe (built from app/ on Windows, see kit.yml), as
 # app\Koaxia TTS.exe, where the installer copies it from. Without it the kit has no app (tests and
 # builds from the repository may leave it out): a warning says so, and tools/kit.py verify fails it.
+# With --runtime it carries ONNX Runtime and DirectML beside the app, with their licences: what is in the
+# folder that `tools/kit.py runtime` fills. The same warning and check when it is left out.
 # KIT_NAME names the top folder (default KafkaTTS; give each release its own, e.g. KafkaTTS_v2, so an
 # old unzipped kit is never mistaken for it) and KIT_VERSION is printed by the installer.
 # The kit lists every file with its size in kit-manifest.txt: the installer stops on a kit that is
@@ -21,6 +24,7 @@ NAME="${KIT_NAME:-KafkaTTS}"
 MODEL=""
 OFFLINE=""
 APP=""
+RUNTIME=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --with-model) MODEL="$(realpath "$2")"; shift 2
@@ -31,10 +35,14 @@ while [ $# -gt 0 ]; do
         || { echo "--offline needs python/python.exe (3.12), wheels/torch-*-cp312-*.whl and vc_redist.x64.exe in $OFFLINE" >&2; exit 1; } ;;
     --app) APP="$(realpath "$2")"; shift 2
       [ -f "$APP" ] || { echo "--app needs the built exe (Koaxia TTS.exe): $APP is not a file" >&2; exit 1; } ;;
+    --runtime) RUNTIME="$(realpath "$2")"; shift 2
+      [ -f "$RUNTIME/onnxruntime.dll" ] && [ -f "$RUNTIME/DirectML.dll" ] && [ -f "$RUNTIME/onnxruntime-licenses.txt" ] \
+        || { echo "--runtime needs the folder that tools/kit.py runtime fills: $RUNTIME" >&2; exit 1; } ;;
     *) break ;;
   esac
 done
 [ -n "$APP" ] || echo "warning: no --app: the kit has no app/Koaxia TTS.exe" >&2
+[ -n "$RUNTIME" ] || echo "warning: no --runtime: the kit has no ONNX Runtime" >&2
 cd "$(dirname "$0")/.."
 OUT="$(realpath -m "${1:-KafkaTTS_kit.zip}")"
 STAGE="$(mktemp -d)"
@@ -91,6 +99,10 @@ fi
 if [ -n "$APP" ]; then
   mkdir -p "$STAGE/KafkaTTS/app"
   ln -s "$APP" "$STAGE/KafkaTTS/app/Koaxia TTS.exe"
+fi
+if [ -n "$RUNTIME" ]; then
+  mkdir -p "$STAGE/KafkaTTS/app"
+  for f in onnxruntime.dll DirectML.dll onnxruntime-licenses.txt; do ln -s "$RUNTIME/$f" "$STAGE/KafkaTTS/app/$f"; done
 fi
 find "$STAGE" \( -name '__pycache__' -o -name '.pytest_cache' \) -type d -prune -exec rm -rf {} +
 echo "$VERSION" > "$STAGE/KafkaTTS/kit-version.txt"

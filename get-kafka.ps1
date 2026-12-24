@@ -67,8 +67,8 @@ function Step([string]$Text) {
 # Stops with what failed and the one thing to do.
 function Fail([string]$What, [string]$Fix) { throw "$What`n  Do this: $Fix" }
 function GB([double]$Bytes) { return [Math]::Round($Bytes / 1GB, 1) }
-# Versions (as install\common.ps1 and the tray read them): kit-v0.12.0 is Alpha 0.12.0; the first kits,
-# kit-v1 .. kit-v11, count as 0.1.0 .. 0.11.0. A tag with no version (a test's) is shown as it is.
+# Versions (as install\common.ps1 and the tray read them): kit-v0.12.0 is Alpha 0.12.0, kit-v0.100.0 is
+# Beta 0.1.0; the first kits, kit-v1 .. kit-v11, count as 0.1.0 .. 0.11.0. A tag with no version (a test's) is shown as it is.
 function Get-KitVersion([string]$Tag) {
     if ($Tag -and $Tag -match '(?<![A-Za-z0-9])v(\d{1,6})(?:\.(\d{1,6}))?(?:\.(\d{1,6}))?') {
         if ($null -eq $Matches[2]) { return New-Object Version 0, ([int]$Matches[1]), 0 }
@@ -81,6 +81,7 @@ function Get-KitName([string]$Tag) {
     $v = Get-KitVersion $Tag
     if ($v -eq (New-Object Version 0, 0, 0)) { return $Tag }
     $num = "$($v.Major).$($v.Minor).$($v.Build)"
+    if ($v.Major -eq 0 -and $v.Minor -ge 100 -and $v.Minor % 100 -eq 0) { return "Beta 0.$($v.Minor / 100).$($v.Build)" }
     if ($v.Major -eq 0) { return "Alpha $num" }
     return $num
 }
@@ -172,10 +173,19 @@ function Assert-KitDir([string]$Dir) {
     if ($env:KAFKA_KIT_DIR -and $others.Count) { Fail "$Dir has something in it that is not a kit ($($others[0].Name))." "give the download a folder of its own (`$env:KAFKA_KIT_DIR), or move that out. $Again" }
 }
 
+function Assert-KitClosed([string]$Dir) {
+    # The setup window of an earlier try (InstallerEngine rust) runs from the kit it installs. Windows deletes no program that
+    # runs, and the kit would lose the files before it: asked before anything is downloaded, and again before the folder goes.
+    $name = [IO.Path]::GetFileNameWithoutExtension($RustInstallerExe)
+    $open = @(Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object { try { "$($_.Path)".StartsWith("$Dir\", 'OrdinalIgnoreCase') } catch { $false } })
+    if ($open.Count) { Fail 'The window "Koaxia TTS Setup" of an earlier try is still open.' "go on in that window, or close it. $Again" }
+}
+
 function Remove-KitDir([string]$Dir) {
     # The kit an earlier run unpacked
     if (-not (Test-Path -LiteralPath $Dir)) { return }
     Assert-KitDir $Dir
+    Assert-KitClosed $Dir
     Remove-Item -LiteralPath $Dir -Recurse -Force
 }
 
@@ -257,14 +267,14 @@ try {
     try {
         if ($env:KAFKA_KIT_VERSION) {
             $want = $env:KAFKA_KIT_VERSION.Trim() -replace '^kit-', ''
-            if ($want -match '^\d') { $want = "v$want" }   # 0.12.0 is the release kit-v0.12.0
+            if ($want -match '^\d') { $want = "v$want" }   # 0.12.0 is the release kit-v0.12.0 (and Beta 0.1.0's number is 0.100.0)
             $release = Invoke-RestMethod -Uri "$Api/repos/$Repo/releases/tags/kit-$want" -Headers $headers -TimeoutSec 30
         } else {
             $all = @(Invoke-RestMethod -Uri "$Api/repos/$Repo/releases?per_page=50" -Headers $headers -TimeoutSec 30)
             $release = $all | ForEach-Object { $_ } | Where-Object {
                 $ra = @($_.assets)
                 $ready = (@($ra | Where-Object { $_.name -eq 'kit.json' -or $_.name -eq 'SHA256SUMS.txt' }).Count -gt 0)
-                # Every 0.x is an Alpha (docs/VERSIONING.md), also where GitHub does not call it a pre-release (kit-v1 to kit-v8)
+                # Every 0.x is an Alpha or a Beta (docs/VERSIONING.md), also where GitHub does not call it a pre-release (kit-v1 to kit-v8)
                 $stable = (-not $_.prerelease) -and ((Get-KitVersion "$($_.tag_name)").Major -ge 1)
                 (-not $_.draft) -and $ready -and ($_.tag_name -like 'kit-*') -and (($Channel -eq 'alpha') -or $stable)
             } | Sort-Object @{ Expression = { Get-KitVersion "$($_.tag_name)" }; Descending = $true },
@@ -380,6 +390,7 @@ try {
     $unpackedMark = Join-Path $Root "unpacked-$tag.txt"
     $kitFolder = Join-Path $kitDir ($zipName -replace '\.zip$', '')
     $haveKit = (Test-Path -LiteralPath $unpackedMark) -and (Test-Path -LiteralPath (Join-Path $kitFolder 'install\install.ps1'))
+    if (-not $haveKit) { Assert-KitClosed $kitDir }
 
     # Fast update mode: when a healthy existing install already has the Qwen 1.7B model, Piper ONNX,
     # and verified Python/PyTorch venv, download only the tiny ~10 MB code/UI/bridge update archive

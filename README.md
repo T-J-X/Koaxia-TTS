@@ -17,7 +17,7 @@ Hear her first: [a dungeon run](outputs/kafka_voice_lines/Kafka_03_dungeon_run.w
 - **Windows 10 or 11**, 64-bit.
 - **An NVIDIA graphics card, RTX 20-series or newer**, with a recent driver and about 5 GB of its memory free while WoW runs. With less, switch to a lighter model afterwards. AMD and Intel cards do not work: the installer stops.
 - **About 29 GB free on C:** while installing. The voice keeps about 13 GB.
-- **A download of about 8 GB.** Updates are usually about 20 MB.
+- **A download of about 8 GB.** Updates are usually about 35 MB.
 - **World of Warcraft** with the [Spoken Players - Chat TTS](https://www.curseforge.com/wow/addons/spoken-players-chat-tts) addon. Kafka speaks English: chat in other languages may sound wrong.
 
 ## Install

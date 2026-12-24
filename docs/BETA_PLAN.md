@@ -95,7 +95,7 @@ is a full download. The sound settings are the ones from the owner's own trial.
   `kit-v0.100.1`, Beta 0.2.0 is `kit-v0.200.0`. It sorts above every Alpha and below 1.0.0. Parsers and ordering stay,
   only the words shown change: major 0 with a minor of 100 or more that divides by 100 reads "Beta 0.X.Y", every other
   0.x.y stays "Alpha". This replaces the rule in `docs/VERSIONING.md` that every 0.x.y is an Alpha. A Beta is still a
-  pre-release on the `alpha` update channel. Apps up to 0.13.6 will call it "Alpha 0.100.0" in their update card, and
+  pre-release on the `alpha` update channel. Apps up to 0.13.7 will call it "Alpha 0.100.0" in their update card, and
   nothing can change that. So the rule goes into the next Alpha: players on that one see "Beta 0.1.0" offered.
 - **DirectML first.** It is Microsoft's way to use a graphics card, made for any DirectX 12 card (NVIDIA, AMD, Intel),
   and adds 40 MB. Whether this voice runs well on it is not known yet; gate A finds out. NVIDIA's own files (CUDA) add

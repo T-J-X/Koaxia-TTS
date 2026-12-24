@@ -14,6 +14,10 @@ pub const APP_EXE: &str = "Koaxia TTS.exe";
 pub const LEGACY_APP_EXES: [&str; 2] = ["True Kafka TTS.exe", "true_kafka_tts.exe"];
 /// Every image name the app runs under, lower case (processes are found by it).
 pub const APP_IMAGES_LOWER: [&str; 3] = ["koaxia tts.exe", "true kafka tts.exe", "true_kafka_tts.exe"];
+/// What the voice in the exe runs on (`app/shell/src/sovits.rs`), beside the exe in the kit and in an install
+/// (`$KitRuntimeNames`), and the licences of both.
+pub const RUNTIME_DLLS: [&str; 2] = ["onnxruntime.dll", "DirectML.dll"];
+pub const RUNTIME_LICENSES: &str = "onnxruntime-licenses.txt";
 
 /// The voice engine WoW loads, in the install folder; the kit's new one beside it until it is signed.
 pub const BRIDGE: &str = "kafka_sapi.dll";

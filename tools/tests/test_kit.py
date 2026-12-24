@@ -87,13 +87,16 @@ def fake_inputs(base: Path) -> tuple[Path, Path]:
     write(offline / "vc_redist.x64.exe", b"MZ" + b"\0" * 100)
     shutil.copyfile(kit.LOCK, offline / "locked.txt")
     write(base / "app-exe" / "Koaxia TTS.exe", fake_pe())
+    for name in kit.RUNTIME_FILES:
+        write(offline / "runtime" / name, name)
     return offline, model
 
 
-def make_kit(repo: Path, offline: Path, model: Path, out: Path, app: bool = True, **run) -> Path:
+def make_kit(repo: Path, offline: Path, model: Path, out: Path, app: bool = True, runtime: bool = True, **run) -> Path:
     """make_kit.sh with the stand-ins; the app exe is the one fake_inputs wrote next to offline/."""
     env = dict(os.environ, KIT_NAME=KIT_NAME, KIT_VERSION="test")
     exe = ["--app", str(offline.parent / "app-exe" / "Koaxia TTS.exe")] if app else []
+    exe += ["--runtime", str(offline / "runtime")] if runtime else []
     subprocess.run(["bash", str(repo / "tools" / "make_kit.sh"), "--with-model", str(model),
                     "--offline", str(offline), *exe, str(out)], check=True, env=env, cwd=repo, **run)
     return out
@@ -217,6 +220,43 @@ def test_a_kit_without_the_app_fails(stand_ins, tmp_path, capfd):
     f = failed(no_app)
     assert "layout: every required file is there" in f
     assert "the app is a 64-bit Windows exe" in f
+
+
+def test_the_runtime_lies_beside_the_app(stand_ins, built, tmp_path, capfd):
+    """`app/shell/src/sovits.rs` looks for it nowhere else, and only the pinned files are let through."""
+    repo, offline, model = stand_ins
+    with zipfile.ZipFile(built) as z:
+        for name in kit.RUNTIME_FILES:
+            assert z.read(f"{KIT_NAME}/app/{name}") == name.encode()
+    pinned = "ONNX Runtime, DirectML and their licences are the pinned ones"
+    assert pinned in failed(built, input_hashes=True)
+    known = {f"app/{name}": (hashlib.sha256(name.encode()).hexdigest(), len(name)) for name in kit.RUNTIME_FILES}
+    assert pinned not in failed(built, input_hashes=True, kit_files=known)
+    without = make_kit(repo, offline, model, tmp_path / "without.zip", runtime=False)
+    assert "warning: no --runtime" in capfd.readouterr().err
+    assert "layout: every required file is there" in failed(without)
+
+
+def test_the_small_update_has_the_runtime_too():
+    steps = (REPO / ".github/workflows/kit.yml").read_text()
+    update = steps[steps.index('UPD="$WORK'):steps.index("KafkaTTS_update.zip.sha256")]
+    assert 'python tools/kit.py runtime --out "$UPD/app"' in update
+    assert '--runtime "$WORK/inputs/runtime"' in steps
+
+
+def test_the_runtime_is_checked_before_a_kit_gets_it(tmp_path):
+    for name in kit.RUNTIME_FILES:
+        write(tmp_path / name, name)
+    known = {f"app/{name}": (hashlib.sha256(name.encode()).hexdigest(), len(name)) for name in kit.RUNTIME_FILES}
+    assert kit.runtime_files(tmp_path, known) == []   # what is there and right is not downloaded again
+
+
+def test_the_version_of_a_windows_program():
+    def says(version: str) -> bytes:
+        return b"MZ" + "FileVersion\0\0".encode("utf-16-le") + version.encode("utf-16-le") + b"\0\0"
+    assert kit.file_version(says("14.44.35211.0")) == (14, 44, 35211, 0) > kit.VC_RUNTIME_MIN
+    assert kit.file_version(says("14.38.33130.0")) < kit.VC_RUNTIME_MIN
+    assert kit.file_version(b"MZ") == () < kit.VC_RUNTIME_MIN
 
 
 def test_an_app_that_is_not_a_64_bit_exe_fails(built, tmp_path):
