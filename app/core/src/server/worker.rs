@@ -805,6 +805,39 @@ http.server.HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])
 "#;
 
     #[test]
+    fn a_line_waits_for_a_voice_that_is_back_in_time_with_its_first_sound() {
+        let s = Duration::from_secs;
+        let voice = || vec!["exe".to_string(), VOICE_WORKER_ARG.to_string()];
+        let w = worker(voice(), None, Timings::default());
+        let back_in = |secs| w.back_before(Instant::now() + s(secs));
+        assert!(!back_in(100), "nothing is known yet");
+        w.lock().load_took = Some(s(20));
+        w.first_sound_after(s(10));
+        assert!(!back_in(100), "it does not rest");
+        w.lock().parked = true;
+        w.unpark("a line came");
+        assert!(back_in(31) && !back_in(29));
+        w.first_sound_after(s(1));
+        assert!(!back_in(29), "the slowest of the last lines counts");
+        for _ in 0..7 {
+            w.first_sound_after(s(1));
+        }
+        assert!(back_in(22) && !back_in(20));
+        // It takes longer than last time.
+        w.lock().woken = Instant::now().checked_sub(s(60));
+        assert!(back_in(2) && !back_in(0));
+        w.replace_argv(voice(), true);
+        assert!(!back_in(100), "another model");
+        // A voice in Python is never waited for.
+        let w = worker(vec!["python".into()], None, Timings::default());
+        w.lock().load_took = Some(s(1));
+        w.first_sound_after(s(1));
+        w.lock().parked = true;
+        w.unpark("a line came");
+        assert!(!w.back_before(Instant::now() + s(100)));
+    }
+
+    #[test]
     fn a_worker_with_a_key_answers_its_supervisor_and_nobody_else() {
         let key = fresh_key().unwrap();
         assert!(key.len() == 32 && key != fresh_key().unwrap(), "{key}");
