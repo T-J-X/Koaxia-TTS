@@ -1,13 +1,15 @@
 //! `sovits-say`: lines through the Rust GPT-SoVITS engine, for checks and measurements.
 //!
 //! ```text
-//! sovits-say --model <onnx folder> [--voice <voice.json>] [--provider auto|cpu|cuda|directml] [--threads N]
-//!            [--int8|--fp16] [--cache fixed|growing] [--runtime <onnxruntime library>] [--seed N]
-//!            [--top-k N] [--top-p F] [--temperature F] [--speed F] [--split cut0|cut3|cut4] [--interval S] [--bench N] [--for SECONDS] [--json <file>]
-//!            [--out <folder>] [--lines <file>] "<text>" ["<text>" ...]
+//! sovits-say --model <onnx folder> [--voice <voice.json>] [--provider auto|cpu|cuda|directml] [--pick]
+//!            [--threads N] [--int8|--fp16] [--cache fixed|growing] [--runtime <onnxruntime library>] [--seed N]
+//!            [--top-k N] [--top-p F] [--temperature F] [--speed F] [--split cut0|cut3|cut4] [--interval S]
+//!            [--bench N] [--for SECONDS] [--json <file>] [--out <folder>] [--lines <file>] "<text>" ["<text>" ...]
 //! sovits-say --model <onnx folder> --ref <clip> --ref-text <file> [--aux <clip>]... [--save-voice <file>] ...
 //! sovits-say --model <onnx folder> --phones "<text>" ...
 //! ```
+//!
+//! `--pick` takes the first of the provider's devices, or the processor, that says a test line right and in time.
 //!
 //! The voice is the folder's `voice.json` unless `--voice` names another, or `--ref` encodes clips (which
 //! needs a folder exported with `--voice-graphs`). `--save-voice` writes that to a `voice.json`. Neither it nor the
@@ -48,6 +50,7 @@ struct Args {
     settings: Settings,
     bench: usize,
     limit: Option<Duration>,
+    pick: bool,
     json: Option<PathBuf>,
     out: Option<PathBuf>,
     phones_only: bool,
@@ -55,7 +58,7 @@ struct Args {
 }
 
 const USAGE: &str = "usage: sovits-say --model <folder> [--voice file | --ref clip --ref-text file [--aux clip]... \
-                     [--save-voice file]] [--provider auto|cpu|cuda|directml] [--threads N] [--int8|--fp16] [--cache fixed|growing] \
+                     [--save-voice file]] [--provider auto|cpu|cuda|directml] [--pick] [--threads N] [--int8|--fp16] [--cache fixed|growing] \
                      [--runtime lib] [--seed N] [--top-k N] [--top-p F] [--temperature F] [--speed F] \
                      [--split cut0|cut3|cut4] [--interval S] [--bench N] [--for seconds] [--json file] \
                      [--out folder] [--phones] [--lines file] \"text\" [\"text\" ...]";
@@ -111,6 +114,7 @@ fn parse() -> Result<Args, String> {
             "--aux" => aux.push(value()?.into()),
             "--save-voice" => a.save_voice = Some(value()?.into()),
             "--provider" => a.opts.provider = value()?.parse()?,
+            "--pick" => a.pick = true,
             "--threads" => a.opts.threads = number(name, value()?)?,
             "--int8" => a.opts.int8 = true,
             "--fp16" => a.opts.fp16 = true,
@@ -352,7 +356,19 @@ fn run(a: Args) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|err| format!("cannot create {}: {err}", dir.display()))?;
     }
     let started = Instant::now();
+    let mut picked = json!(null);
     let engine = match voice {
+        _ if a.pick => {
+            let voice = voice.map_or_else(|| Voice::read(&a.model.join("voice.json")), Ok);
+            voice
+                .and_then(|voice| kafka_sovits::pick(&a.model, &voice, &a.opts))
+                .map(|p| {
+                    let refused = p.refused.iter().map(|r| json!({ "way": r.way.name(), "why": r.why }));
+                    picked = json!({ "way": p.way.name(), "cost": p.cost, "refused": refused.collect::<Vec<_>>() });
+                    eprintln!("picked: {picked}");
+                    p.engine
+                })
+        }
         Some(voice) => SovitsEngine::load_with_voice(&a.model, voice, &a.opts),
         None => SovitsEngine::load(&a.model, &a.opts),
     };
@@ -363,6 +379,7 @@ fn run(a: Args) -> Result<(), String> {
         "int8": a.opts.int8,
         "fp16": a.opts.fp16,
         "threads": a.opts.threads,
+        "picked": picked,
         "seed": a.opts.seed,
         "voice_encode_ms": encode.as_millis() as u64,
         "load_ms": load.as_millis() as u64,

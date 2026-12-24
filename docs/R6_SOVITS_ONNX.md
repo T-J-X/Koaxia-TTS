@@ -79,6 +79,18 @@ precision too, the logits stay full. Held to PyTorch at full precision on the pu
 numbers are 0.1 % off (the limit is 1 %) and it would pick another token at 1.7 % of the steps (limit 10 %); the
 decoder's error is 2 % of the audio's loudness (limit 5 %). `sovits-say --fp16` speaks with them.
 
+### Which device speaks
+
+`kafka_sovits::pick` tries the devices in order, half precision before full on a card, int8 before full on the processor.
+Each loads the model and says "Keep your voice down."; a card says it twice, because DirectML builds its programs the
+first time. A card is refused when it cannot load, gives values that are not numbers, has not said the line in 20 s, or
+then needs more than a second of work for a second of speech. The processor comes last and is only refused when it fails.
+Every refusal keeps its reason (`sovits-say --pick` prints them).
+
+For whoever drives the engine: `Error::NothingToSay`, `Error::Stopped` and `Error::CardLost` are told apart. A `Stop` ends a
+line within one token, and the engine is ready for the next at once. After `CardLost` nothing loaded on the card works
+again: load once more. `warm_up` says a line nobody hears; `set_seed` needs no reload.
+
 ## Does it say the same as GPT-SoVITS
 
 `tools/sovits_reference.py` ran GPT-SoVITS's own code once (its checkout of 2026-11-12, the public weights, the kit's

@@ -4,10 +4,11 @@
 //! (`KAFKA_SOVITS_FIXTURES`), and ONNX Runtime (`ORT_DYLIB_PATH`). The run is either this repository's own networks
 //! (the same tool's `--fixtures`) or GPT-SoVITS itself (`tools/sovits_reference.py --top-k 1`); both write the
 //! same files. A folder exported without `--voice-graphs` cannot encode the clip: its `voice.json` speaks, and the
-//! clip's features are compared all the same. A folder with the GPT as two graphs is held to it in both layouts. Without the first two the test says so and passes.
+//! clip's features are compared all the same. A folder with the GPT as two graphs is held to it in both layouts. Without the
+//! first two the test says so and passes.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kafka_lux::dsp::read_wav;
 use kafka_sovits::voice::Clip;
@@ -122,6 +123,22 @@ fn rust_matches_pytorch() {
                 1e3 * made.steps.iter().sum::<Duration>().as_secs_f64() / made.steps.len() as f64
             );
             assert!(far < 5e-3, "line {i}: the audio drifted by {far}");
+
+            // Its time runs out in the middle: the token under way is the last, and the next line is right at once.
+            let whole = made.prefill + made.steps.iter().sum::<Duration>();
+            let time = whole / 2;
+            let e = engine.generate(&phones.ids, 1, &Stop::at(Instant::now() + time)).err();
+            assert!(matches!(e, Some(kafka_sovits::Error::Stopped)), "{e:?}");
+            let (start, steps) = engine.unfinished();
+            assert!(steps.len() < theirs.len());
+            if let Some((_, before)) = steps.split_last() {
+                assert!(
+                    start + before.iter().sum::<Duration>() <= time,
+                    "it went on after its time"
+                );
+            }
+            let again = engine.generate(&phones.ids, 1, &Stop::new()).unwrap();
+            assert_eq!(again.tokens, theirs, "line {i}: after a line that was stopped");
         }
     }
 
