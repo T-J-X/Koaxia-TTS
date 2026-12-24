@@ -803,8 +803,7 @@ mod tests {
             StateColour::Green
         );
         // A driver's own words may hold a path, and stay in the log.
-        let path =
-            json!("DirectML: ONNX Runtime: Load model from C:\\Users\\me\\Koaxia voices\\hers\\vits.onnx failed");
+        let path = json!("DirectML: ONNX Runtime: Load model from D:\\Koaxia voices\\hers\\vits.onnx failed");
         assert!(
             card(&sovits("ready", " (CPU)", path))
                 .1
