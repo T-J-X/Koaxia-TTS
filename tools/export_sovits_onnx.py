@@ -186,14 +186,14 @@ class Networks:
 
     @classmethod
     def load(cls, weights: Path, gpt: Path, sovits: Path) -> "Networks":
-        def read(path, make):
+        def read(path, make, what=""):
             try:
                 return make(path)
             except (OSError, ValueError, KeyError, RuntimeError, pickle.UnpicklingError) as e:
-                raise SystemExit(f"{path}: {e}") from e
+                raise SystemExit(f"{what}{path}: {e}") from e
 
-        return cls(read(gpt, lambda p: arch.Gpt.from_checkpoint(arch.load_checkpoint(p))),
-                   read(sovits, lambda p: arch.Sovits.from_checkpoint(arch.load_checkpoint(p))),
+        return cls(read(gpt, lambda p: arch.Gpt.from_checkpoint(arch.load_checkpoint(p)), "the GPT's file, "),
+                   read(sovits, lambda p: arch.Sovits.from_checkpoint(arch.load_checkpoint(p)), "the SoVITS file, "),
                    read(weights / "sv" / "pretrained_eres2netv2w24s4ep4.ckpt", arch.SpeakerNet.from_file),
                    read(weights / "chinese-hubert-base", Hubert))
 

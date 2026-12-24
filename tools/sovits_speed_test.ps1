@@ -109,6 +109,7 @@ function Measure-Way($Way, $Voice, [string]$State, [int]$Seconds, [int]$LeftAfte
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardError = $true
+    $info.StandardErrorEncoding = New-Object System.Text.UTF8Encoding $false   # what sovits-say writes
     if ($Way.Id -eq 'cuda') { $info.EnvironmentVariables['PATH'] = "$($cuda.Lib);$env:PATH" }
     try {
         $process = [System.Diagnostics.Process]::Start($info)
