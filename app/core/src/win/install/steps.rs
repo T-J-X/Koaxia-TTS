@@ -934,19 +934,10 @@ pub fn stays_behind_a_link(item: &Path) -> bool {
 
 // ---- Whose Python and environment ---------------------------------------------------------------------
 
-/// [`ours::theirs`] of an install folder, by what HKLM and its `kit-version.txt` say of it: the kit is installed there, or an
-/// install of it has begun ([`mark_unfinished`]).
+/// [`ours::theirs`] of an install folder.
 pub fn theirs(install_dir: &Path) -> Theirs {
-    let full = install_dir.display().to_string();
-    let named = registered_dir().into_iter().flat_map(|d| [past_the_link(d.clone()), d]);
-    let version = install_dir.join("kit-version.txt");
-    let begun = || crate::version::said_in(&version).is_some_and(|kit| kit.stopped.is_some());
-    let kit = if named.into_iter().any(|d| folder::same_dir(&d, &full)) {
-        Kit::Installed
-    } else if kit_has_left(install_dir) {
+    let kit = if kit_has_left(install_dir) {
         Kit::Left
-    } else if begun() {
-        Kit::Installed
     } else if kit_folder(install_dir) {
         Kit::There
     } else {
@@ -968,8 +959,7 @@ fn theirs_beside(from: &Path, to: &Path) -> Theirs {
     its
 }
 
-/// Another program's environment in the install folder gives way to the kit's, before anything says that the kit is installed there:
-/// from then on one that was made from the Python beside it is taken for the kit's.
+/// Another program's environment in the install folder gives way to the kit's.
 pub fn make_room(install_dir: &Path, theirs: Theirs) -> io::Result<()> {
     let venv = install_dir.join("venv");
     if theirs.venv && std::fs::symlink_metadata(&venv).is_ok() {
@@ -1542,7 +1532,7 @@ fn move_earlier(src: &str, dst: &str) -> io::Result<bool> {
     console::line(&format!(
         "moving the earlier install {src} to {dst} (voice models, voice engines added by hand, Python and lexicon kept)"
     ));
-    let theirs = theirs_beside(sp, dp); // (while HKLM and the environments still say so)
+    let theirs = theirs_beside(sp, dp); // (while the environments still say so)
     // (the new install, or another earlier one, that is in there is no other program's thing)
     let mut installs = moved_from();
     installs.retain(|f| !folder::same_dir(f, src) && folder::is_within(f, src) && Path::new(f).is_dir());
@@ -1579,7 +1569,7 @@ fn move_earlier(src: &str, dst: &str) -> io::Result<bool> {
     let whole = in_one_go && move_whole(sp, dp);
     let mut some = whole;
     if whole {
-        // (another program's environment first: its paths still name the old folder, so nothing takes it for the kit's)
+        // (another program's environment first)
         let room = make_room(dp, theirs);
         if room.is_ok() {
             python_moved(src, dst);
@@ -1704,6 +1694,19 @@ fn python_moved(src: &str, dst: &str) {
             venv_moved(at, src, dst);
         }
     }
+}
+
+/// Whether each environment that was made from the Python in `src` can be told once that has moved ([`python_moved`]): its
+/// `pyvenv.cfg` may be in use, and then the two would be apart for good.
+fn can_be_told(src: &str, dst: &str) -> bool {
+    let python = Path::new(src).join("python");
+    let others = moved_from().into_iter().filter(|other| code_is_kept(other));
+    let mut all = [src, dst].map(String::from).into_iter().chain(others);
+    all.all(|dir| {
+        let cfg = Path::new(&dir).join("venv").join("pyvenv.cfg");
+        let same = || sys::write_file(&cfg, &std::fs::read(&cfg)?);
+        !ours::made_from(Path::new(&dir), &python) || !sys::no_link_on_way(&cfg) || same().is_ok()
+    })
 }
 
 /// `Update-MovedVenv`: the venv in `dir` names the folder it was made in, and the kit's Python it was made from: once that has
@@ -1921,6 +1924,11 @@ fn move_items(from: &Path, to: &Path, trusted: bool, kits: bool, theirs: Theirs)
         }
         if rel == "venv" && !ours::whole_venv(&item) {
             continue; // (no install keeps what is left of one, and there it would take another program's Python for its own)
+        }
+        if rel == "python" && !can_be_told(&src, &dst) {
+            warn(&item, "the environment that was made from it is in use");
+            now.not_moved.push(item);
+            continue;
         }
         // (its Python moves before the venv does, which is told at once: a run that stops there leaves a venv that still finds it)
         let placed = || match rel {
@@ -2999,6 +3007,39 @@ mod tests {
         let now = move_items(&old, &new, true, true).unwrap();
         assert!(now.not_moved.is_empty() && own_python(&new), "{now:?}");
         assert!(new.join(r"python\python.exe").is_file());
+        // The same when what names its Python is in use: nobody could tell it that this has moved
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let mut open = std::fs::OpenOptions::new();
+        let in_use = open.read(true).share_mode(1).open(new.join(r"venv\pyvenv.cfg"));
+        let now = move_items(&new, &old, true, true).unwrap();
+        assert_eq!(now.not_moved, [new.join("python"), new.join("venv")]);
+        assert!(whole_environment(&new) && !old.join("python").exists());
+        drop(in_use);
+        assert!(move_items(&new, &old, true, true).unwrap().not_moved.is_empty() && whole_environment(&old));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// After an uninstall that had to leave a file, and after a stop: a program has made a Python and an environment of its own
+    /// there by now. Also where the kit was, or is being installed, only a mark tells the kit's.
+    #[test]
+    fn what_a_program_makes_where_the_kit_was_is_its_own() {
+        let root = scratch("made-since");
+        let game = root.join("Some Game");
+        for file in ["Game.exe", r"python\python.exe", r"venv\Scripts\python.exe"] {
+            put(game.join(file), "of the game");
+        }
+        let home = game.join("python").display().to_string();
+        put(game.join(r"venv\pyvenv.cfg"), &format!("home = {home}"));
+        let both = Theirs {
+            python: true,
+            venv: true,
+        };
+        for kit in [None, Some("kit-v0.13.7")] {
+            mark_unfinished(&game, kit).unwrap();
+            assert_eq!(theirs(&game), both, "{kit:?}");
+        }
+        put(game.join("venv").join(ours::VENV_MADE), "");
+        assert_eq!(theirs(&game), Theirs::default(), "begun by this installer");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

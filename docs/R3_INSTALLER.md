@@ -154,13 +154,12 @@ another program's:
   (`run::own_model_in_the_way`). A `pyvenv.cfg` right in the folder goes there too: the Python in there would follow it
   to another one. So does a file by the name of one of the kit's folders (`models`, say).
 - **Whose Python and environment.** Another program may have a `python\` and a `venv\` of its own in a folder it shares with a
-  kit, or with what a kit left there. An environment is the kit's by its mark (`.kafka-ok`), and what is left of one is too: it
-  has no `pyvenv.cfg` any more, as those of conda and of an old virtualenv, but these have a Python in them. One that is not
-  finished is the kit's where nothing else is in the folder, or where the kit is installed and it was made from the `python\`
-  there; once the kit has left the folder, only when both are true. That `python\` is the kit's when the kit's environment was
-  made from it (`ours::theirs`). It is asked once, before anything moves or goes and before HKLM or `kit-version.txt` says that
-  the kit is installed there (`steps::theirs`). What is not the kit's stays in an earlier folder and is named, and is set aside
-  where the kit's own goes (`steps::make_room`).
+  kit, or with what a kit left there. An environment is the kit's by its mark: `.kafka-ok` in a finished one, and
+  `.kafka-made`, which this installer puts in one before anything else. What is left of one is too: it has no `pyvenv.cfg` any
+  more, as those of conda and of an old virtualenv, but these have a Python in them. One without a mark (install.ps1 has begun
+  it) is the kit's only where nothing else is in the folder. That `python\` is the kit's when the kit's environment was made from
+  it (`ours::theirs`). It is asked before anything moves or goes (`steps::theirs`). What is not the kit's stays in an earlier
+  folder and is named, and is set aside where the kit's own goes (`steps::make_room`).
 - **The old kit's code** goes by name. Other files in `server\`, such as a copy of the lexicon, stay
   (`steps::remove_kit_code`). An environment that is not kept goes after its `python\`, whose owner it names. Half copies of a
   move to here that nothing went on with, up to all the voice models, go too (`ours::half_copies`).
@@ -179,13 +178,14 @@ another program's:
   what it brings stays, and the same by an older one is named. One file in use keeps back what it belongs to, not every voice.
   To another disk the kit's own model goes first, and what the install can do without only as long as the room that it still needs
   stays free there (`steps::still_needs`): a voice that does not fit stays where it is, and is named.
-- **A Python environment and its Python stay together,** whatever a run that was stopped has left where. Without its Python an
-  environment would be thrown away, and a fast update brings no other. So the environment stays when something in its Python is
-  in use, and the next try moves both. What is left of an environment, or one whose Python is gone, does not move: it would take
-  whatever Python is there for its own. In the new folder, half a Python or half an environment gives way to a whole one
-  (`ours::whole_venv`), and a Python to the one that the environment names (`steps::clear_venv_places`). As soon as a Python has moved, every environment
-  that was made from it is told, also one that an earlier run left in another folder (`steps::python_moved`). When either goes,
-  what runs it goes first, so what is left of it never passes for a whole one (`sys::remove_tree_in_order`).
+- **A Python environment and its Python stay together,** whatever a run that was stopped has left where. Without its Python
+  an environment would be thrown away, and a fast update brings no other. So both stay when something in the Python, or the
+  file that names it, is in use, and the next try moves them. What is left of an environment, or one whose Python is gone,
+  does not move: it would take whatever Python is there for its own. In the new folder, half a Python or half an environment
+  gives way to a whole one (`ours::whole_venv`), and a Python to the one that the environment names
+  (`steps::clear_venv_places`). As soon as a Python has moved, every environment that was made from it is told, also one that
+  an earlier run left in another folder (`steps::python_moved`). When either goes, what runs it goes first, so what is left
+  of it never passes for a whole one (`sys::remove_tree_in_order`).
 - **What is left of an earlier folder** then goes, and last of it the uninstaller and what tells that the folder is the
   kit's (`ours::LAST`: with the bridge DLL and `kit-version.txt`). With a file in there in use they stay too, so the
   next install knows the folder and takes the rest away. A folder that was locked on the way and stays for something of

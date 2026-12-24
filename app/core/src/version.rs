@@ -115,24 +115,24 @@ pub fn installed_kit_tag(install_dir: &Path, local_appdata: &Path) -> String {
 /// window closes, so it lags behind an update). The first line, trimmed, without a byte-order mark;
 /// "" when neither says anything.
 pub fn installed_kit(install_dir: &Path, local_appdata: &Path) -> Installed {
-    let note = local_appdata.join("KafkaKit").join("installed.txt");
-    said_in(&install_dir.join("kit-version.txt"))
-        .or_else(|| said_in(&note))
-        .unwrap_or_default()
-}
-
-/// What one of those two files says, when it is there and says something.
-pub fn said_in(file: &Path) -> Option<Installed> {
-    let raw = fs::read(file).ok()?;
-    let text = String::from_utf8_lossy(&raw);
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    let mut lines = text.lines().map(str::trim);
-    let first = lines.next().filter(|first| !first.is_empty())?;
-    let of = lines.next().filter(|second| first == UNFINISHED && !second.is_empty());
-    Some(Installed {
-        tag: first.into(),
-        stopped: of.map(str::to_string),
-    })
+    for candidate in [
+        install_dir.join("kit-version.txt"),
+        local_appdata.join("KafkaKit").join("installed.txt"),
+    ] {
+        let Ok(raw) = fs::read(&candidate) else { continue };
+        let text = String::from_utf8_lossy(&raw);
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        let mut lines = text.lines().map(str::trim);
+        let first = lines.next().unwrap_or_default();
+        if !first.is_empty() {
+            let of = lines.next().filter(|second| first == UNFINISHED && !second.is_empty());
+            return Installed {
+                tag: first.into(),
+                stopped: of.map(str::to_string),
+            };
+        }
+    }
+    Installed::default()
 }
 
 /// The kit the app offers and its updater downloads, and the channel it is on: [`select_kit_update`]'s. For an install that
