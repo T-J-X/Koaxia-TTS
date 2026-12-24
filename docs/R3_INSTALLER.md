@@ -177,7 +177,8 @@ another program's:
   move out of it. Of several earlier folders each is remembered before the first one moves, in that order: the newest first, so
   what it brings stays, and the same by an older one is named. One file in use keeps back what it belongs to, not every voice.
   To another disk the kit's own model goes first, and what the install can do without only as long as the room that it still needs
-  stays free there (`steps::still_needs`): a voice that does not fit stays where it is, and is named.
+  stays free there (`steps::still_needs`): a voice that does not fit stays where it is, and is named. So the free space it asks
+  for has no room for the player's voices in it (`steps::room_for`; the script's `Get-RoomFor` counts them).
 - **A Python environment and its Python stay together,** whatever a run that was stopped has left where. Without its Python
   an environment would be thrown away, and a fast update brings no other. So both stay when something in the Python, or the
   file that names it, is in use, and the next try moves them. What is left of an environment, or one whose Python is gone,

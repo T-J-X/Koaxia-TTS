@@ -84,6 +84,8 @@ const KIT_CONTENT: [(&str, &[(u64, &str)]); 7] = [
 pub const KIT_MODEL: &str = r"models\Qwen--Qwen3-TTS-12Hz-1.7B-Base";
 /// The file with a voice model's weights.
 pub const WEIGHTS: &str = "model.safetensors";
+/// What this installer copies the kit's weights to first.
+const WEIGHTS_NEW: &str = "model.safetensors.new";
 /// Explorer's own, in any folder.
 const WINDOWS_FILES: [&str; 2] = ["desktop.ini", "Thumbs.db"];
 /// `$SetAsideName`: where an install puts what must not run, or stay, where it is.
@@ -160,27 +162,34 @@ pub fn kit_brings(rel: &str) -> bool {
 /// ([`half_copy`]). It reads the voice model to its end, 4 GB: [`kit_model`] is enough where nothing goes that may be the
 /// player's.
 pub fn kit_content(folder: &Path, rel: &str) -> bool {
-    let Some((name, known)) = KIT_CONTENT.iter().find(|(name, _)| name.eq_ignore_ascii_case(rel)) else {
+    let (model, there) = (rel.eq_ignore_ascii_case(KIT_MODEL), under(folder, rel));
+    let path = if model { there.join(WEIGHTS) } else { there.clone() };
+    match std::fs::symlink_metadata(&path) {
+        Ok(_) => brought(rel, &path),
+        Err(_) => model && !has_weights(&there),
+    }
+}
+
+/// `Test-SameContent`: whether the file at `path` is what a kit brings by the path `rel` in an install folder (of its voice model,
+/// the weights), or a copy of that which was stopped ([`half_copy`]).
+fn brought(rel: &str, path: &Path) -> bool {
+    let Some((_, known)) = KIT_CONTENT.iter().find(|(name, _)| name.eq_ignore_ascii_case(rel)) else {
         return false;
     };
-    let (model, there) = (*name == KIT_MODEL, under(folder, name));
-    let path = if model { there.join(WEIGHTS) } else { there.clone() };
-    // (a link by that name is the player's: no kit makes one)
-    let Ok(file) = std::fs::symlink_metadata(&path) else {
-        return model && !has_weights(&there);
-    };
-    let size = file.is_file().then_some(file.len());
     #[cfg(any(test, feature = "test-hooks"))]
-    if stand_in::known(name, &path) {
+    if stand_in::known(rel, path) {
         return true;
     }
+    // (a link is the player's: no kit makes one)
+    let file = std::fs::symlink_metadata(path).ok().filter(|file| file.is_file());
+    let size = file.map(|file| file.len());
     let mut sum = None;
     let mut is = |its: &str, size: u64| {
-        let sum = sum.get_or_insert_with(|| sha256(&path, size));
+        let sum = sum.get_or_insert_with(|| sha256(path, size));
         sum.as_deref().is_some_and(|sum| sum.eq_ignore_ascii_case(its))
     };
     // (a small one is never half there)
-    let half = |size: u64| size > 1 << 20 && half_copy(&path);
+    let half = |size: u64| size > 1 << 20 && half_copy(path);
     known
         .iter()
         .any(|(kits, its)| size == Some(*kits) && (half(*kits) || is(its, *kits)))
@@ -212,8 +221,14 @@ fn has_weights(model: &Path) -> bool {
 /// `Test-OtherWeights`: whether weights are in a model's folder beside [`WEIGHTS`]: a model saved in parts, one the player
 /// switches to by renaming, or some in folders of their own, however deep, as training saves them. They are known by their names
 /// ([`weights`]), and anything big is none of the kit's either, whatever it is called. In a folder that cannot be read there may
-/// be some, and in one that is a link, which no kit makes and nothing looks behind.
+/// be some, and in one that is a link, which no kit makes and nothing looks behind. `model.safetensors.new` is what this installer
+/// leaves of the kit's when it is closed while it copies them, unless something else is in it.
 fn other_weights(model: &Path) -> bool {
+    let rel = format!(r"models\{}", model.file_name().unwrap_or_default().to_string_lossy());
+    let half_written = |entry: &Entry| {
+        entry.name.eq_ignore_ascii_case(WEIGHTS_NEW)
+            && (std::fs::symlink_metadata(&entry.path).is_ok_and(|file| file.len() == 0) || brought(&rel, &entry.path))
+    };
     let mut todo = vec![model.to_path_buf()];
     while let Some(at) = todo.pop() {
         let inside = match read(&at) {
@@ -222,8 +237,7 @@ fn other_weights(model: &Path) -> bool {
             Err(_) => return true,
         };
         for entry in inside {
-            // (the kit's, also half written)
-            if at == model && among(whole_name(&entry.name), &[WEIGHTS, "speech_tokenizer", ".cache"]) {
+            if at == model && (among(&entry.name, &[WEIGHTS, "speech_tokenizer", ".cache"]) || half_written(&entry)) {
                 continue;
             }
             let theirs = match entry.folder {
@@ -1081,7 +1095,7 @@ mod tests {
             r".cache\huggingface\x.bin",
             "README.md",
             "model.binary.txt",
-            "model.safetensors.new", // (what an install leaves that is stopped while it copies the model)
+            "model.safetensors.new", // (what an install leaves that is stopped as it begins to copy the model)
         ] {
             write(&root, &format!(r"{KIT_MODEL}\{of_the_kit}"), "");
         }
@@ -1109,14 +1123,25 @@ mod tests {
             std::fs::remove_file(theirs).unwrap();
         }
         // One of the same size as the kit's is known by what is in it, and one whose end a stopped copy did not write is nobody's
-        let model_of = |end: &[u8]| {
+        let a_model = |weights: &Path, end: &[u8]| {
             use std::io::{Seek as _, Write as _};
-            let mut file = with_a_hole(&weights);
+            let mut file = with_a_hole(weights);
             file.write_all(b"mine").unwrap();
             file.set_len(KIT_CONTENT.last().unwrap().1[0].0).unwrap();
             file.seek(std::io::SeekFrom::End(-(end.len() as i64))).unwrap();
             file.write_all(end).unwrap();
         };
+        // (so is one by the name that this installer copies the kit's under)
+        let new = weights.with_file_name(WEIGHTS_NEW);
+        a_model(&new, b"");
+        assert!(
+            kits_own(&root, "models", "Qwen--Qwen3-TTS-12Hz-1.7B-Base"),
+            "half of the kit's"
+        );
+        std::fs::write(&new, "a fine-tune of mine").unwrap();
+        assert!(!kits_own(&root, "models", "Qwen--Qwen3-TTS-12Hz-1.7B-Base"));
+        std::fs::remove_file(new).unwrap();
+        let model_of = |end: &[u8]| a_model(&weights, end);
         model_of(b"");
         assert!(kit_model(&root) && kit_content(&root, KIT_MODEL) && !own_model(&root, KIT_MODEL));
         assert!(half_model(&root));

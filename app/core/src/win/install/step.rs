@@ -111,13 +111,6 @@ fn one(step: &str, a: &[String]) -> Result<String, String> {
             .map_err(|e| e.to_string()),
         "kept-venv" => Ok(tf(super::python::kept_venv(Path::new(need(a, "--venv")?), &pin_refs))),
         "whole-venv" => Ok(tf(ours::whole_venv(Path::new(need(a, "--venv")?)))),
-        "room-for" => {
-            let to = need(a, "--install-dir")?;
-            let earlier = steps::earlier_kit_folders(to, steps::registered_dir().as_deref());
-            let room = steps::room_for(to, &earlier, a.iter().any(|x| x == "--fast-update"));
-            let free = crate::win::hardware::disk_free(Path::new(&folder::path_root(to))).map_err(|e| e.to_string())?;
-            Ok(format!("{}|{}", room.needs_gb, (free + room.comes_free) >> 30))
-        }
         "remove-kit-code" => io(steps::remove_kit_code(need(a, "--install-dir")?, &pin_refs, false)),
         "folder-problem" => Ok(steps::install_folder_problem(need(a, "--install-dir")?).unwrap_or_default()),
         "protect-folder" => steps::protect_install_folder(need(a, "--install-dir")?)
