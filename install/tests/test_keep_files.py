@@ -95,8 +95,9 @@ def test_what_a_kit_brings_is_known_by_its_content():
     # the folder of the kit's model is the player's once their weights are in it too: beside the kit's, or in a folder of their own
     assert "((Test-KitWeights $Folder $Rel) -and -not (Test-OtherWeights (Join-Path $Folder $Rel)))" in asked
     others = function(COMMON, "Test-OtherWeights")
-    # (X.new: half a copy that the app's own installer left)
-    assert "'model.safetensors', 'model.safetensors.new', 'speech_tokenizer', '.cache' -contains $entry.Name" in others
+    # (model.safetensors.new: half a copy that the app's own installer left, or the player's own by that name)
+    assert "'model.safetensors', 'speech_tokenizer', '.cache' -contains $entry.Name -or" in others
+    assert "$entry.Name -eq 'model.safetensors.new' -and (Test-SameContent $entry.FullName $KitContent[" in others
     # theirs also under a name that has more behind it (put aside by renaming), or any name when they are big. No other file of the kit's is
     assert "if ($entry.Name -match $WeightsNames -or $entry.Length -gt 10MB) { return $true }" in others
     names = pattern("WeightsNames")
@@ -405,7 +406,7 @@ def test_an_environment_is_read_as_python_writes_it():
 def test_the_python_of_an_environment_is_looked_for_on_this_pc():
     """pyvenv.cfg names it. Only a path on a drive of this PC counts."""
     whole = function(COMMON, "Test-WholeVenv")
-    assert "$home_ -match '^[A-Za-z]:\\\\' -and (Test-Path -LiteralPath \"$home_\\python.exe\" -PathType Leaf)" in whole
+    assert "\"$home_\\\" -match '^[A-Za-z]:\\\\' -and (Test-Path -LiteralPath \"$home_\\python.exe\" -PathType Leaf)" in whole
     assert GET_KAFKA.index("if ($venvHome -notmatch '^[A-Za-z]:\\\\') { continue }") < GET_KAFKA.index("$lacks = @(") < GET_KAFKA.index('if (-not $lacks.Count) { $venvDir = $venv; break }')
 
 
@@ -431,6 +432,8 @@ def test_a_drive_that_is_unplugged_is_said():
     """The uninstall stopped at Join-Path, half way. The one-line installer got the whole kit without a word."""
     assert "Join-Path $installDir $name" not in UNINSTALL
     away = UNINSTALL.index("on a drive that is not there now")
+    # what is in there may be the player's, and nothing remembers the folder after this
+    assert "copy what is yours out of that folder" in UNINSTALL[away:away + 300]
     assert UNINSTALL.index("Removing the voice") < away < UNINSTALL.index("Remove-Item -LiteralPath $SettingsKey -Recurse")
     asked = GET_KAFKA.index("Go on without that drive?")
     assert GET_KAFKA.index("$gone = if ($hasVoice -and") < asked < GET_KAFKA.index("$fastUpdateMode = ")

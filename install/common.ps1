@@ -1970,13 +1970,15 @@ function Test-SameContent([string]$Path, [string[]]$Known) {
 function Test-OtherWeights([string]$ModelDir) {
     # Whether a voice model's folder has weights beside its model.safetensors: a model saved in parts, one the player switches to
     # by renaming, or one in a folder of its own. Something big (no other file the kit brings there has 3 MB) is none of the kit's
-    # either, whatever its name. Nothing is looked for through a link. (X.new is a half copy of the app's own installer's)
+    # either, whatever its name. Nothing is looked for through a link. (model.safetensors.new is the kit's when it has its content, or
+    # is half a copy of it: the app's own installer was closed)
     $todo = New-Object Collections.Generic.Stack[string]
     $todo.Push($ModelDir)
     while ($todo.Count) {
         $at = $todo.Pop()
         foreach ($entry in @(Get-ChildItem -LiteralPath $at -Force -ErrorAction SilentlyContinue)) {
-            if ($at -eq $ModelDir -and 'model.safetensors', 'model.safetensors.new', 'speech_tokenizer', '.cache' -contains $entry.Name) { continue }
+            if ($at -eq $ModelDir -and ('model.safetensors', 'speech_tokenizer', '.cache' -contains $entry.Name -or
+                ($entry.Name -eq 'model.safetensors.new' -and (Test-SameContent $entry.FullName $KitContent["models\$(Split-Path $ModelDir -Leaf)"])))) { continue }
             if (-not $entry.PSIsContainer) { if ($entry.Name -match $WeightsNames -or $entry.Length -gt 10MB) { return $true } }
             elseif (-not (Test-LinkPath $entry.FullName)) { $todo.Push($entry.FullName) }
         }
@@ -2470,7 +2472,7 @@ function Test-WholeVenv([string]$Venv) {
     # file in use may lack one), and so is the Python it was made from (pyvenv.cfg's home, a path on a drive of this PC)
     foreach ($rel in '.kafka-ok', 'Scripts\python.exe', 'Scripts\pythonw.exe') { if (-not (Test-Path -LiteralPath "$Venv\$rel" -PathType Leaf)) { return $false } }
     $home_ = (Get-VenvHome $Venv).TrimEnd('\')
-    return [bool]($home_ -match '^[A-Za-z]:\\' -and (Test-Path -LiteralPath "$home_\python.exe" -PathType Leaf))
+    return [bool]("$home_\" -match '^[A-Za-z]:\\' -and (Test-Path -LiteralPath "$home_\python.exe" -PathType Leaf))
 }
 
 function Test-KeptVenv([string]$Venv) {
