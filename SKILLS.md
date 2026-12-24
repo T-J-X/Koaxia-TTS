@@ -7,7 +7,7 @@ Read `AGENTS.md` first. This file lists the skills to use, and when.
 They live in `docs/skills/<name>/SKILL.md`, in the standard skill format. To invoke them by name, copy them over
 your agent's personal skills folder at the start of every session, for example
 `mkdir -p ~/<agent dir>/skills && cp -r docs/skills/* ~/<agent dir>/skills/`. Do it also when the names already
-work, and again when a skill changes on the phase branch: a session can start with old copies, and with some skills
+work, and again when a skill changes on `main`: a session can start with old copies, and with some skills
 missing. The `SKILL.md` in the checkout always wins; if you cannot copy, read it and follow it.
 
 | Skill | Use it |
@@ -20,6 +20,10 @@ missing. The `SKILL.md` in the checkout always wins; if you cannot copy, read it
 | `kafka-cluster-finish` | When your cluster seems done: scope, checks, reviews, hygiene, report and merge. |
 | `kafka-onnx-voice` | Before touching `app/sovits`, `app/lux` or an export tool, when measuring a voice, and whenever voice files are handled. |
 | `kafka-voice-worker` | Before changing how the server starts, asks, stops or replaces a process that speaks. |
+| `kafka-voice-listen` | When a voice sounds wrong, and before calling a change to its sound done: the clips first, then one change at a time, the checks that need no ear, and what only the owner's ear decides. |
+| `kafka-hot-path` | Before a change that is meant to make something faster, and when reporting a speed: what to measure, how, on which machine, and what counts as proof. |
+| `kafka-shm-ring` | Before finishing or reviewing memory shared between two processes (the `KafkaShm` ring), and for the `unsafe` around it: the measured reason first, layout, atomics, waiting, a dead peer. |
+| `kafka-installer-ux` | Before changing what a player sees while installing or updating: which installer runs, console windows, which window is in front, when setup closes. |
 
 ## Platform skills (use them when your session has them)
 
@@ -48,16 +52,32 @@ a skill that is not loaded is its row's kind of work, and each row says first wh
 | Errors, panics, `Result` across a boundary | `kafka-rust-review` ("Correctness"); `rust-errors` |
 | Tests (unit, integration, the parity and CI tests) | `kafka-rust-app` ("Test and check"); `kafka-windows-ci` for what only runs on Windows; `kafka-onnx-voice` for the voices' parity tests; `rust-testing`, `rust-cli-testing` |
 | Threads, locks, channels, async, the UI thread | `kafka-rust-review` ("Concurrency and the UI thread"); `rust-concurrency` |
-| Hot paths, allocation, startup, frame and poll cost | A voice: `kafka-onnx-voice` ("Measuring"). The app: the `measure:` lines of `app/shell/tests/lifecycle/lifecycle.ps1` in the `windows` job, and `tools/app_window_check.ps1`. The bridge: `pipe::tests::overhead` (`bridge.yml`). `rust-performance`, `rust-memory` (numbers, not guesses) |
+| Hot paths, allocation, startup, frame and poll cost | `kafka-hot-path` first. A voice: `kafka-onnx-voice` ("Measuring"). The app: the `measure:` lines of `app/shell/tests/lifecycle/lifecycle.ps1` in the `windows` job, and `tools/app_window_check.ps1`. The bridge: `pipe::tests::overhead` (`bridge.yml`). `rust-performance`, `rust-memory` (numbers, not guesses) |
 | Child processes, pipes, Job Objects, the worker and helpers | `kafka-voice-worker`; `kafka-rust-review` ("Windows and unsafe"); `rust-processes` |
+| Memory shared between processes, and any new `unsafe` | `kafka-shm-ring`; `kafka-rust-review` ("Windows and unsafe"); `rust-concurrency`, `rust-memory` |
+| The installer in the exe and its window (`--install`, `--update`, `--uninstall`, `--setup`) | `kafka-installer-ux`; `kafka-ui-review` for the window; `kafka-windows-ci`; `rust-processes` |
 | Files, paths, the registry, the kit's folders | `kafka-rust-review` ("Correctness", "Windows and unsafe"); `rust-filesystem`, `rust-io` |
 | Command-line entries (`--server`, `--voice-worker`, `--speak`, `--install`, `--update`, `--uninstall`, `--setup`, and the dev binaries `kafka_supervisor`, `lux-say`, `sovits-say`) | The first argument picks the mode in `app/shell/src/main.rs`, before the single instance and the window. The installer, setup, server and speak modes have hand-written, tested parsers in `app/core` (`install/options.rs`, `setup/choices.rs`, `server/cli.rs`, `speech.rs`); the app's own `--minimized` is read in `app/shell/src/host.rs`. A new mode: `kafka-voice-worker`, "Being known". `rust-cli-interface` |
 | Builds, features, cross-compiling, the release profile | `kafka-windows-ci`. Profiles: `app/Cargo.toml` (`panic = "abort"`, small) and `bridge/Cargo.toml` (`panic = "unwind"`, static CRT in `bridge/.cargo/config.toml`). Code behind `test-hooks`: run the `--features test-hooks` test and clippy lines of `app.yml` too. `rust-build`, `rust-distribution` |
 | Something broken you cannot see | CI logs: `kafka-windows-ci`. The exe has no console and ends on a panic: read `app.log`, `server.log`, `qwen.log`, `*_console.log` and `bridge.log` in `%LOCALAPPDATA%\KafkaTTS` (`server::log::note_panics` writes the crash line; `--verbose` adds the server's debug lines). `rust-debugging` |
 | Go-to-definition and diagnostics while editing | `rust-analyzer` (rust-analyzer-lsp) |
-| Voices on ONNX (`app/sovits`, `app/lux`, export tools, voice files) | `kafka-onnx-voice` |
+| Voices on ONNX (`app/sovits`, `app/lux`, export tools, voice files) | `kafka-onnx-voice`; `kafka-voice-listen` whenever the sound may change |
 | A process that speaks for the server (the voice worker, the backup voice) | `kafka-voice-worker`, `rust-processes` |
 | Before the PR leaves draft | `kafka-rust-review`, then `code-review` and `simplify` on the whole diff, and a separate Rust review agent |
+
+## Names other handovers use
+
+A handover from another tool or PC may name skills that do not exist here. Use these in their place:
+
+| It says | Here |
+| :-- | :-- |
+| `rust-skills`, `rust-patterns` | `kafka-rust-app` or `kafka-bridge` before writing, `kafka-rust-review` after; the Rust CLI Skills plugin's `rust-idiomatic`, `rust-design` and `rust-implement` once it is loaded |
+| `rust-testing` | `kafka-rust-app` ("Test and check"), `kafka-windows-ci`; the plugin's `rust-testing` once it is loaded |
+| `rust-profiling` | `kafka-hot-path`; the plugin's `rust-performance` and `rust-memory` once it is loaded |
+| `unsafe-rust-review` | `kafka-shm-ring` for shared memory, `kafka-rust-review` ("Windows and unsafe") for the rest |
+| `fluent-windows-11-ui` | `kafka-installer-ux` and `kafka-ui-review`. The look is `docs/REDESIGN.md`, not a system's default style |
+| `code-review`, `requesting-code-review`, a `code-reviewer` agent | `kafka-rust-review`, then the platform's `code-review`, and a fresh review agent that gets the diff and the plan, not your conclusions |
+| A `research` agent | A read-only search agent with a narrow brief; it finds code, it does not review it |
 
 ## By kind of work (owner, 2026-12-11; logged in `docs/PHASE2_DECISIONS.md`)
 
