@@ -230,8 +230,8 @@ means nothing for a card.
 
 The makers offer two sizes and do not say in words which is better. (No version is called Ultra.) Both export with the
 same command and hold to PyTorch within the same limits, and the Rust engine says the same as PyTorch with both: 95 of
-95 tokens, and on the Linux runner the audio within 4.3e-5 with v2 Pro and 1.7e-4 with Plus (the test's limit is 5e-3).
-No graph had to change.
+95 tokens on the Linux and the Windows runner, the audio within 4.3e-5 and 2.9e-5 with v2 Pro, 1.7e-4 and 3.3e-5 with
+Plus (the test's limit is 5e-3). No graph had to change.
 
 The two share the GPT: the public weights are the same file (`s1v3.ckpt`), so the exported GPTs are the same to the byte,
 and the clip comes to the same tokens. With the same seed both say a line with the same words, pace and pauses. Only the
@@ -253,22 +253,29 @@ decoder, which makes the sound, and the voice embedding differ.
 | Peak memory, int8 / full | 800 MB / 1024 MB | 1016 MB / 1247 MB |
 | Likeness to the clip (speaker model, 30 takes) | 0.802 | 0.807 |
 
-**On the CI runners**, 4 vCPUs each, one take of each line, so rougher:
+**On the CI runners**, the same day: both an AMD EPYC 7763 (the Ryzen 5000 generation, no VNNI), 4 vCPUs, Linux with
+ONNX Runtime 1.32 and Windows with 1.24. One take of each line, so rougher:
 
 | | v2 Pro | v2 Pro Plus |
 | :-- | :-- | :-- |
-| Linux, AMD EPYC 7763 (the Ryzen 5000 generation, no VNNI): work for a second of speech, int8 / full | 0.45 s / 0.64 s | 0.75 s / 0.89 s |
+| Linux: work for a second of speech, int8 / full | 0.45 s / 0.64 s | 0.75 s / 0.89 s |
 | Its decoder, for a second of speech | 0.26 to 0.29 s | 0.55 s |
 | First sound of the listening line, int8 / full | 3.8 s / 4.9 s | 6.1 s / 7.1 s |
-| First sound, the middle of all sentences, int8 / full | 1.5 s / 2.4 s | 2.5 s / 3.5 s |
+| First sound, the middle of the six lines, int8 / full | 1.5 s / 2.4 s | 2.5 s / 3.5 s |
+| Windows: work for a second of speech, int8 / full | 0.50 s / 0.66 s | 0.83 s / 0.99 s |
+| Its decoder, for a second of speech | 0.31 s | 0.64 s |
+| First sound of the listening line, int8 / full | 4.4 s / 5.5 s | 7.3 s / 8.5 s |
+| First sound, the middle of the six lines, int8 / full | 1.9 s / 2.6 s | 3.1 s / 3.9 s |
 
 - **The cost is the decoder's: about twice the time.** In the container the two decoders were timed in turn, seven
-  rounds of six lengths: 1.9 times, each pair between 1.6 and 2.1. The Linux runner agrees (1.9 to 2.1). What that comes to
-  depends on the processor: 0.1 s more for a second of speech in the container, 0.3 s more on the runner without VNNI.
-- **On a processor of the Ryzen 5000 kind, v2 Pro Plus misses the deadline where v2 Pro makes it.** Piper says the line
-  when the first sentence is not there after 4.8 s. With int8 the listening line's first sentence took 6.1 s with Plus
-  and 3.8 s with v2 Pro; ordinary sentences made it with both (3.3 s at most with Plus, 2.1 s with v2 Pro). So on
-  processors Plus is for the fast ones.
+  rounds of six lengths: 1.9 times, each pair between 1.6 and 2.1. The runners agree (1.9 to 2.1). In seconds it depends
+  on the processor: 0.1 s more for a second of speech in the container, 0.25 to 0.33 s more on the runners.
+- **On the slower processor Plus misses the deadline with the long line.** Piper says the line when the first sentence
+  is not there after 4.8 s, and the voice bridge gives up at 6 s. With int8 the listening line's first sentence took
+  6.1 s (Linux) and 7.3 s (Windows) with Plus, 3.8 s and 4.4 s with v2 Pro. Ordinary sentences made it with both, with
+  little to spare for Plus on Windows: 3.3 s and 4.7 s at most, against 2.1 s and 2.9 s. At full precision Plus needed
+  0.99 s for a second of speech there, barely as fast as it speaks. So on a processor Plus is for the fast ones. A
+  player's own processor of that generation is not measured.
 - **The container's rows for all the work are rough.** Its host was busy: the GPT, one and the same file, took up to 1.8
   times as long in one run as in another. That is why Plus even looks faster there at full precision.
 - **On a card** neither is measured. The makers give 0.028 s for a second of speech with v2 Pro Plus on a 4060 Ti, in a
@@ -276,9 +283,9 @@ decoder, which makes the sound, and the voice embedding differ.
 - **The likeness does not tell them apart.** Plus was closer in 14 of 30 pairs of takes. The means differ by 0.005, one
   pair by 0.045 (standard deviation). It is the cosine between what the speaker model, the one both are conditioned on,
   gives for the clip and for one take, measured once, as a number beside the ear. A short take gives that model little
-  to go on: with the six lines of a round averaged first it is 0.844 and 0.847. The 0.87 under "Does it sound right" is stage
-  1's, of other takes; the rest of the recording scores 0.91 here and 0.90 there, so the two scales are close, but do
-  not set the tables side by side.
+  to go on: with the six lines of a round averaged first it is 0.844 and 0.847. The 0.87 under "Does it sound right" is
+  stage 1's, of other takes; the rest of the recording scores 0.91 here and 0.90 there, so the two scales are close, but
+  do not set the tables side by side.
 
 The artifact `sovits-pro-and-plus` has the six lines by both, with the same seed. The ear decides. Trained weights of one
 do not work as the other: changing means training SoVITS again.
